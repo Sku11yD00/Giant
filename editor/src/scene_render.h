@@ -231,6 +231,7 @@ struct SceneFrame {
     // Dense scatter layers' items as the GPU's foliage kinds (FrameInput::foliage), made
     // each frame; each kind holds one user of its material (foliage_held, last frame's).
     std::vector<render::FoliageKind> foliage;
+    bool foliage_coming = false; // a visible dense layer has items (their meshes may be loading still)
     std::vector<u32> foliage_held;
     // The masked layers' bits (FoliageMaskSync::bits: each layer keeps its own while its tiles
     // are made); none: given in order each frame (world::dense_mask(layers, water)'s).

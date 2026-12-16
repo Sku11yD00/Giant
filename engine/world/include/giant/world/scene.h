@@ -600,6 +600,9 @@ constexpr usize k_max_scatter_outline = 256;          // points
 constexpr usize k_max_dense_scatter_kinds = 16;
 constexpr float k_min_dense_reach = 1.0f;
 constexpr float k_max_dense_reach = 256.0f;
+// A placed layer's draw distance (ScatterLayer::draw_distance): 0 (as far as the placer places), or this range.
+constexpr float k_min_scatter_draw_distance = 32.0f;
+constexpr float k_max_scatter_draw_distance = 20000.0f;
 
 constexpr float k_min_scatter_spacing = 0.25f; // metres
 constexpr float k_max_scatter_spacing = 1000.0f;
@@ -740,6 +743,10 @@ struct ScatterLayer {
     // k_max_dense_scatter_kinds items over all dense layers are drawn.
     bool dense = false;
     float reach = 40.0f; // dense only: k_min_dense_reach to k_max_dense_reach metres
+    // Placed (not dense) only: cells whose centre is farther than this from the camera draw none of
+    // it, so pebbles and bushes stop near while trees go on (the budget of instances goes to what is
+    // seen); its points still count for layers avoiding it there. 0: as far as the placer places.
+    float draw_distance = 0.0f;
     // Dense only: none grows on ground under water (lakes, rivers, the sea).
     bool keep_out_of_water = true;
     u32 seed = 1;

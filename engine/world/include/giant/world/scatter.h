@@ -36,6 +36,7 @@ struct ScatterPoint {
     u32 layer = 0;
     u32 item = 0;
     Transform transform;
+    bool operator==(const ScatterPoint&) const = default;
 };
 
 // The points the grid has in a cell: at most this many a layer.

@@ -1590,6 +1590,9 @@ struct FrameInput {
     // crush clock's tick now (1 to k_foliage_crush_ticks; 0: nothing bent).
     std::span<const FoliageKind> foliage;
     u32 crush_now = 0;
+    // Foliage is on its way (kinds whose meshes are still loading): its room (RendererDesc::
+    // foliage_instances) is made now, while the scene comes in, not in play when the first arrives.
+    bool foliage_coming = false;
 };
 
 struct RenderStats {

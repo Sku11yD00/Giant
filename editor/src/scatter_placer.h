@@ -34,6 +34,8 @@ struct ScatterStats {
     u32 building = 0;   // cells waiting to be placed, or being placed
     u32 cut_short = 0;  // cells cut short or left out (k_max_instances_per_cell, max_instances)
     u64 placed = 0;     // cells placed, ever
+    u64 unchanged = 0;  // of them, placed again just as they were drawn (nothing drawn again), ever
+    u64 discarded = 0;  // placements made and not wanted by the time they came (a newer one was on its way), ever
 };
 
 class ScatterPlacer {
@@ -115,11 +117,13 @@ private:
     struct Placed {
         Cell cell;
         u64 key = 0; // layers and ground it was made from
+        u64 kits = 0; // the kits' piece counts it was made with (ScatterPlacer::m_kits)
     };
     struct Result {
         world::CellCoord cell;
         u64 serial = 0;
         u64 key = 0;
+        u64 kits = 0;
         Cell placed;
         std::vector<u32> weights; // instances a point of each item draws (by first[layer] + item)
         std::vector<u32> first;
@@ -129,8 +133,12 @@ private:
 
     void want(world::CellCoord cell, bool first = false);
     void want_around(world::CellCoord cell);
+    void bring_forward(); // the cells wanted first (m_front) to the queue's front, nearest first
     u64 key_of(const world::Terrain& terrain, world::CellCoord cell) const;
     void drop_all();
+    static bool same_drawn(const Placed& now, const Result& r);
+    static bool out_of_reach(const world::ScatterLayer& l, double distance2); // past its draw_distance
+    double reach_distance2(world::CellCoord cell) const; // to the camera's cell, centre to centre (squared)
     void remove(world::CellCoord cell);
     double farthest2() const; // of the cells placed (squared; -1: none)
 
@@ -142,6 +150,8 @@ private:
     u64 m_terrain = 0; // the terrain's identity, as last seen
     u64 m_serial = 0;
     u64 m_placed_count = 0;
+    u64 m_unchanged = 0;
+    u64 m_discarded = 0;
     u64 m_instances = 0; // in m_cells
     world::CellCoord m_camera_cell{0, 0};
     double m_radius = -1.0; // as last seen
@@ -153,6 +163,7 @@ private:
     std::unordered_set<world::CellCoord, world::CellCoordHash> m_capped;    // by the cell cap: not retried
     std::deque<world::CellCoord> m_queue;
     std::unordered_set<world::CellCoord, world::CellCoordHash> m_queued;
+    std::vector<world::CellCoord> m_front; // wanted first this frame (bring_forward)
     struct Flight {
         u64 serial = 0;
         u64 key = 0;
