@@ -113,6 +113,16 @@ struct DabsNear {
         return std::clamp<i64>(static_cast<i64>(std::floor((v - from) / bin)), 0, side - 1);
     }
     bool empty() const { return dabs.empty(); }
+    // Whether any dab holding (x, z) meets `test` (each dab holding it is in its square).
+    template <typename Test> bool any_holding(double x, double z, Test&& test) const {
+        if (!bounds.holds(x, z)) return false;
+        if (first.empty()) return std::any_of(dabs.begin(), dabs.end(), test);
+        const usize k = static_cast<usize>(square(z, bounds.z0, side_z) * side_x + square(x, bounds.x0, side_x));
+        for (u32 j = first[k]; j < first[k + 1]; ++j) {
+            if (test(dabs[in[j]])) return true;
+        }
+        return false;
+    }
     bool holds(double x, double z) const {
         if (!bounds.holds(x, z)) return false;
         const auto inside = [&](const ScatterDab& d) {

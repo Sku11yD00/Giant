@@ -1576,6 +1576,8 @@ bool dense_foliage(const world::Scene& scene, const render::Renderer& renderer, 
             if (mesh == render::k_no_mesh) continue; // (not loaded yet)
             render::FoliageKind f;
             f.mesh = mesh;
+            // (Kept out of water alone: past the masks sent, it stands as far as the eye goes.)
+            f.far_without_mask = l.area == std::nullopt && l.outline.size() < 3 && l.erase.empty();
             f.material = material_index(item.material, out, has_uvs(item.shape, found));
             held.push_back(f.material);
             f.spacing = std::max(l.spacing, render::k_min_foliage_spacing);

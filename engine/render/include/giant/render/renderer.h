@@ -524,6 +524,11 @@ struct FoliageKind {
     // Its bit (0 to 15) of the mask's texels (set_foliage_mask): grows only where it is set, and
     // nowhere on a tile with no mask. k_no_foliage_mask: everywhere.
     u32 mask = k_no_foliage_mask;
+    // Past where it grows the ground takes its colour (RenderSettings::far_grass) by how much its
+    // leaf hides; a masked kind fades out over 48 m past its reach (where the masks sent end), but
+    // for a kind whose mask keeps it out of water alone (no area, outline or erased dabs), which
+    // stands on to the horizon.
+    bool far_without_mask = false;
     bool operator==(const FoliageKind&) const = default;
 };
 inline constexpr u32 k_max_foliage_kinds = 16;
@@ -1090,6 +1095,12 @@ struct RenderSettings {
     // lower blades go by how much leaf it holds there, times this (0 to 4;
     // 0: none).
     float grass_shade = 1.0f;
+    // Far grass (lit views, with terrain layers): past where GPU foliage grows (the last third of a
+    // kind's reach, and on to the horizon) the ground takes each kind's colour from afar (its
+    // material's, with its texture's cut-out average), by how much of the ground its leaf hides
+    // there by its rules (more where the view grazes); this scales the leaf (0 to 1; 0: bare ground
+    // past the grass).
+    float far_grass = 1.0f;
     // Characters in the light (lit views, FrameInput::occluders): their
     // bodies shut the sky's and bounced light out round them (a person
     // standing on the ground darkens it round their feet) and give back
@@ -2283,6 +2294,8 @@ private:
     // GPU foliage: its ground uploaded (every frame, within the budget), and this frame's grown
     // into the instance buffer's room after the scene's (m_foliage_kinds, m_foliage_grown).
     void grow_foliage(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame, float distance);
+    void far_grass(rhi::CommandList& cmd, std::span<const gpu::FoliageGrow> table);
+    float far_grass_leaf(const FoliageKind& f, double spacing) const;
     void shade_grass(rhi::CommandList& cmd, const rhi::TransientMemory& params, std::span<const gpu::FoliageGrow> table,
                      const DVec3& eye);
     // Skin relief's lists for a raster pass of the main view (relief_build.slang).
@@ -2568,6 +2581,8 @@ private:
     float m_grass_base_z = 0.0f;
     float m_grass_reach = 0.0f;           // and how far from the camera it shades
     bool m_grass_shaded = false;          // written this frame
+    rhi::BufferHandle m_far_grass;        // the kinds for the ground's far grass (terrain.slang's far_grass)
+    bool m_far_grass_ready = false;       // written this frame
     std::vector<FoliageKind> m_foliage_kinds; // grown this frame (their meshes ready)
     u32 m_foliage_grown = 0;               // room for them after the scene's instances (0: none grown)
     // Over that room, every kind is thinned alike (its points with the lowest picks kept, the

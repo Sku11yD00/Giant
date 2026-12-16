@@ -637,7 +637,7 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
          "apart; add one to the graph first (op paint, wired into what places, e.g. a merge with the rest). "
          "restore: takes erased dabs back where the stroke passes (their middles within it). clear: forgets all "
          "erased dabs (and, with `node`, that node's painted ones). Only cells near the stroke are placed again. "
-         "Strokes are saved with the scene (at most 4096 dabs each list). Undoable.",
+         "Strokes are saved with the scene (at most 65536 dabs each list). Undoable.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"layer", "mode"}},
@@ -696,13 +696,12 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
                  if (paint != nullptr) paint->dabs.clear();
              } else if (mode == "restore") {
                  std::vector<world::ScatterDab> kept;
+                 const std::vector<usize> under = world::dabs_under(changed.erase, stroke);
+                 usize next = 0;
                  for (usize i = 0; i < changed.erase.size(); ++i) {
                      const world::ScatterDab& d = changed.erase[i];
-                     const bool under = std::any_of(stroke.begin(), stroke.end(), [&](const world::ScatterDab& s) {
-                         const double dx = d.x - s.x, dz = d.z - s.z;
-                         return dx * dx + dz * dz <= double{s.radius} * s.radius;
-                     });
-                     if (under) {
+                     if (next < under.size() && under[next] == i) {
+                         ++next;
                          restored.push_back({i, d});
                      } else {
                          kept.push_back(d);
@@ -749,16 +748,33 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
                  *list({}) = changed.erase;
                  context.record(scene_change(
                      state,
+                     // (One pass each way: tens of thousands of dabs taken back are not moved one by one.)
                      [list, restored] {
                          if (auto* d = list({})) {
-                             for (const auto& [at, dab] : restored) d->insert(d->begin() + static_cast<std::ptrdiff_t>(std::min(at, d->size())), dab);
+                             std::vector<world::ScatterDab> whole;
+                             whole.reserve(d->size() + restored.size());
+                             usize from = 0;
+                             for (const auto& [at, dab] : restored) {
+                                 while (whole.size() < at && from < d->size()) whole.push_back((*d)[from++]);
+                                 whole.push_back(dab);
+                             }
+                             whole.insert(whole.end(), d->begin() + static_cast<std::ptrdiff_t>(from), d->end());
+                             *d = std::move(whole);
                          }
                      },
                      [list, restored] {
                          if (auto* d = list({})) {
-                             for (auto it = restored.rbegin(); it != restored.rend(); ++it) {
-                                 if (it->first < d->size()) d->erase(d->begin() + static_cast<std::ptrdiff_t>(it->first));
+                             std::vector<world::ScatterDab> kept;
+                             kept.reserve(d->size());
+                             usize next = 0;
+                             for (usize i = 0; i < d->size(); ++i) {
+                                 if (next < restored.size() && restored[next].first == i) {
+                                     ++next;
+                                     continue;
+                                 }
+                                 kept.push_back((*d)[i]);
                              }
+                             *d = std::move(kept);
                          }
                      }));
                  return CommandResult::success(out);

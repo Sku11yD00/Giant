@@ -1937,6 +1937,29 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   stands for it (a dab under 0.25 m may miss every centre); water anywhere
   in the scene masks layers kept out of it on every tile (tiles far from
   it are made once, all set).
+  **Far grass (`RenderSettings::far_grass`).** Grown foliage ends at its
+  reach, and the ground past it would show bare: in the terrain pass
+  (terrain.slang's `far_grass`, reading this frame's `FoliageGrow` table
+  copied to a buffer, as the pass's push constants are full) ground past
+  the first two thirds of each kind's reach takes the kind's colour from
+  afar (its material colour times its base texture's average over the
+  texels its alpha cutoff keeps, `Material::base_color_average`, baked on
+  the CPU) by how much of the ground its leaf hides: the leaf a square
+  metre as the grass shade weighs it (density x mesh radius x top x mean
+  squared scale / spacing squared, unthinned), with the same clump noise,
+  height, slope and mask the GPU grows it by, hidden as 1 - exp(-leaf /
+  view cosine) (looking along the ground hides more), ramping in over the
+  last third of the reach. Kinds together hide 1 - (1 - w1)(1 - w2)...,
+  coloured by their shares; the hidden ground's bumps flatten and a
+  clump-sized brightness noise keeps it from one flat sheet. The colour is
+  darkened a quarter (a meadow from afar shades itself), but only as the
+  blades' own ground shade (`grass_shade`, over the reach's last twelfth
+  and the shade grid's edge) fades out, so the two never stack. Masks are
+  read once a pixel (all masked kinds share the texel). A kind held by an
+  area, outline or erased dabs fades out over 48 m past its reach (its
+  mask tiles end a tile past it); one kept out of water alone counts on to
+  the horizon where no tile is (so far riverbeds take its colour). Only
+  with terrain layers (the terrain pass), and only while GPU foliage grows.
   **Grass shade (`RenderSettings::grass_shade`).** Grown foliage casts no
   shadow of its own (the shadow cache plans from CPU instances, and a page
   a blade would cost what a field cannot pay), so the light a field of

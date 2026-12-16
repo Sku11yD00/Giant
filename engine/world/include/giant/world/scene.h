@@ -579,7 +579,7 @@ struct ScatterDab {
     float radius = 1.0f;
     bool operator==(const ScatterDab&) const = default;
 };
-constexpr usize k_max_scatter_dabs = 4096; // a layer's erase, or a paint node's
+constexpr usize k_max_scatter_dabs = 65536; // a layer's erase, or a paint node's
 constexpr float k_min_scatter_dab_radius = 0.1f;
 constexpr float k_max_scatter_dab_radius = 256.0f;
 

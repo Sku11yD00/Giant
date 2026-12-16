@@ -1760,6 +1760,15 @@ GIANT_TEST("brush_scatter: erase and paint by stroke, only the cells near it pla
     GIANT_CHECK(count() == all && f.state.scene.scatter[0].erase.empty());
     GIANT_CHECK(f.run("redo").ok);
     GIANT_CHECK(count() == erased);
+    // Restoring the middle of the stroke, then undo: the list as it was, in its order; redo again.
+    const std::vector<world::ScatterDab> stroke_dabs = f.state.scene.scatter[0].erase;
+    r = f.run("brush_scatter", {{"layer", "rocks"}, {"mode", "restore"}, {"points", {{90, 30}}}, {"radius", 1}});
+    GIANT_CHECK(r.ok && r.value["dabs_changed"] == 1 && r.value["erased_dabs"] == stroke_dabs.size() - 1);
+    GIANT_CHECK(f.state.scene.scatter[0].erase.front() == stroke_dabs.front() &&
+                f.state.scene.scatter[0].erase.back() == stroke_dabs.back());
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.scatter[0].erase == stroke_dabs);
+    GIANT_CHECK(f.run("redo").ok && f.state.scene.scatter[0].erase.size() == stroke_dabs.size() - 1);
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.scatter[0].erase == stroke_dabs);
     GIANT_CHECK(f.run("brush_scatter", {{"layer", "rocks"}, {"mode", "erase"}, {"points", {{0, 0}}}, {"radius", 0.1}}).ok);
     GIANT_CHECK(f.run("brush_scatter", {{"layer", "rocks"}, {"mode", "clear"}}).ok);
     GIANT_CHECK(count() == all);

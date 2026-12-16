@@ -5168,6 +5168,118 @@ GIANT_TEST("render: d3d12 the grass's shade darkens the ground between blades, n
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 past where grass grows the ground takes its colour; far_grass 0, bare ground") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 64, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // From 10 m straight above (0, 0), 60 degrees: grey terrain ground out to the frame's corners (about
+    // 8 m), and a red kind reaching 4 m (its ground's colour from 2.7 m out, all of it past 4 m): half
+    // metre cubes a quarter metre apart, about 1.7 of leaf a square metre (most of the ground hidden).
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.settings.multisampling = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.settings.voxel_far_field = false;
+    frame.settings.grass_shade = 0.0f;
+    frame.settings.grow_pixels = 0.0f;
+    frame.settings.tone_mapper = ToneMapper::linear;
+    frame.view.position = {0.0, 10.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {200.0f, 1.0f, 200.0f};
+    std::vector<Material> materials(2);
+    materials[0].terrain = true;
+    materials[1].base_color = {1.0f, 0.0f, 0.0f};
+    materials[1].two_sided = true;
+    std::vector<TerrainLayer> layers(1);
+    layers[0].base_color = {0.5f, 0.5f, 0.5f};
+    frame.materials = materials;
+    frame.instances = instances;
+    frame.terrain_layers = layers;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {1.0f, 1.0f, 1.0f};
+    renderer->set_foliage_ground_grid(64.0, 2);
+    for (i32 z = -1; z <= 0; ++z) {
+        for (i32 x = -1; x <= 0; ++x) GIANT_CHECK(renderer->set_foliage_heights(x, z, std::vector<float>(4, 0.0f)));
+    }
+    std::vector<FoliageKind> kinds(1);
+    kinds[0].mesh = renderer->builtin(BuiltinMesh::cube);
+    kinds[0].material = 1;
+    kinds[0].density = 1.0f;
+    kinds[0].spacing = 0.25f;
+    kinds[0].scale_min = 0.5f;
+    kinds[0].scale_max = 0.5f;
+    kinds[0].reach = 4.0f;
+    frame.foliage = kinds;
+    const auto draw = [&](float far) {
+        frame.settings.far_grass = far;
+        int quiet = 0;
+        for (int i = 0; i < 64 && (i < 4 || quiet < 3); ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+            const RenderStats& st = renderer->last_stats();
+            quiet = st.streamed_in == 0 && st.waiting == 0 && st.foliage_ground_waiting == 0 ? quiet + 1 : 0;
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const std::vector<u8> bare = draw(0.0f);
+    const std::vector<u8> grassy = draw(1.0f);
+    GIANT_CHECK(renderer->last_stats().foliage_grown > 10);
+    GIANT_CHECK(bare.size() == k_w * k_h * 4 && grassy.size() == bare.size());
+    if (bare.size() == k_w * k_h * 4 && grassy.size() == bare.size()) {
+        // Within 1.7 m of under the camera (the middle): unchanged (the same cubes). Past 4.3 m: red over
+        // grey (ground, or the last grown cubes, red too).
+        u32 middle_kept = 0, middle = 0, far_red = 0, far = 0;
+        for (u32 y = 0; y < k_h; ++y) {
+            for (u32 x = 0; x < k_w; ++x) {
+                const double dx = (x + 0.5) / k_w * 2.0 - 1.0, dy = (y + 0.5) / k_h * 2.0 - 1.0;
+                const double r = std::sqrt(dx * dx + dy * dy); // 1: 5.8 m out (10 m x tan 30)
+                const usize i = (usize{y} * k_w + x) * 4;
+                if (r < 0.3) {
+                    ++middle;
+                    middle_kept += std::abs(int(bare[i]) - int(grassy[i])) <= 2 && std::abs(int(bare[i + 1]) - int(grassy[i + 1])) <= 2 ? 1u : 0u;
+                } else if (r > 0.75) {
+                    ++far;
+                    far_red += grassy[i] > bare[i] + 10 && grassy[i + 1] + 30 < bare[i + 1] ? 1u : 0u;
+                }
+            }
+        }
+        std::printf("    middle: %u of %u kept; far: %u of %u red\n", middle_kept, middle, far_red, far);
+        GIANT_CHECK(middle > 0 && middle_kept > middle * 9 / 10);
+        GIANT_CHECK(far > 0 && far_red > far * 9 / 10);
+    }
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 multisampled, a hairstyle's layers of cards are one surface: a pixel of hair shades one other at most") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

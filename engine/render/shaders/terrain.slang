@@ -36,10 +36,13 @@ struct TerrainPush {
     uint mesh_offset;
     uint materials;      // the frame's material table, the default last
     uint material_offset;
-    uint material_count;
-    uint layers;         // TerrainLayer each, layer_count of them (1 to k_max_terrain_layers)
+    uint material_count; // bits 0 to 23; bits 24 to 27: the layers' count (1 to k_max_terrain_layers)
+    uint layers;         // TerrainLayer each
     uint layers_offset;
-    uint layer_count;
+    // Far grass (renderer.cpp's far_grass): a word, the kinds (at most 16), then 12 spare bytes,
+    // then their gpu::FoliageGrow entries of 256 bytes; k_no_texture: none. Past where a kind grows,
+    // the ground takes its colour by how thick it stands there.
+    uint foliage;
     uint surface;        // write: rgba16_float, full size
     uint normal;         // write: rgba16_float, full size
     // Multisampling (samples.slang): each pixel's other surfaces (r32_uint;
@@ -229,8 +232,178 @@ bool is_ground(uint2 vis) {
     }
     const uint instance = read_buffer(push.visible).Load(push.visible_offset + (vis.x - 1) * 8);
     const uint material = read_buffer(push.instances).Load(push.instance_offset + instance * k_instance_bytes + 52);
-    const uint material_at = push.material_offset + min(material & 0x7FFFFFFFu, push.material_count) * k_material_bytes;
+    const uint material_at = push.material_offset + min(material & 0x7FFFFFFFu, push.material_count & 0xFFFFFFu) * k_material_bytes;
     return (read_buffer(push.materials).Load(material_at + 48) & k_material_terrain) != 0u;
+}
+
+// --- Far grass (foliage.slang's growing rules, read from its kinds' gpu::FoliageGrow) ---
+
+static const uint k_foliage_empty = 0xFFFFFFFFu;
+static const uint k_foliage_grow_bytes = 256;
+static const uint k_foliage_mask_side = 128; // renderer.h's k_foliage_mask_side
+static const uint k_max_far_kinds = 16;
+// A meadow seen from afar is darker than one blade in the sun (the blades shade each other and
+// the ground between): the kind's colour is taken this much.
+static const float k_far_grass_shade = 0.75;
+static const float k_far_grass_roughness = 0.85;
+// A kind with a mask fades out over this many metres past its reach (its tiles end a tile past it).
+static const float k_far_mask_fade = 48.0;
+// The grass's shade grid's reach each way (renderer.cpp's shade_grass: (k_foliage_shade_side / 2 - 1)
+// x k_foliage_shade_texel); it fades out over the last 8 m (foliage.slang's cs_shade).
+static const float k_far_shade_edge = 63.5;
+
+uint far_hash(uint x) {
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return x;
+}
+
+float far_unit(uint seed, int i, int j, uint k) {
+    const uint h = far_hash(far_hash(far_hash(seed ^ (k * 0x9E3779B9u)) ^ uint(i)) ^ (uint(j) * 0x85EBCA77u));
+    return float(h >> 8) * (1.0 / 16777216.0);
+}
+
+// foliage.slang's foliage_clump for the kind at `at`.
+float far_clump(ByteAddressBuffer t, uint at, float x, float z) {
+    const float size = asfloat(t.Load(at + 92u));
+    if (!(size > 0.0)) {
+        return 1.0;
+    }
+    const float gx = (x + asfloat(t.Load(at + 132u))) / size;
+    const float gz = (z + asfloat(t.Load(at + 136u))) / size;
+    const float fx = floor(gx), fz = floor(gz);
+    const int i = asint(t.Load(at + 124u)) + int(fx), j = asint(t.Load(at + 128u)) + int(fz);
+    const float tx = gx - fx, tz = gz - fz;
+    const float sx = tx * tx * (3.0 - 2.0 * tx), sz = tz * tz * (3.0 - 2.0 * tz);
+    const uint s = t.Load(at + 44u) ^ 0x5bd1e995u;
+    const float a = far_unit(s, i, j, 7u), b = far_unit(s, i + 1, j, 7u);
+    const float c = far_unit(s, i, j + 1, 7u), d = far_unit(s, i + 1, j + 1, 7u);
+    const float ab = a + (b - a) * sx;
+    return ab + ((c + (d - c) * sx) - ab) * sz;
+}
+
+// The mask's texel (all masked kinds' bits) at camera-relative (x, z), read through the kind at `at`
+// (every masked kind shares the table, pool and tile): -1 no mask tile there.
+int far_mask(ByteAddressBuffer t, uint at, float x, float z) {
+    const uint pool = t.Load(at + 220u);
+    if (pool == k_foliage_empty) {
+        return -1;
+    }
+    const float texel = asfloat(t.Load(at + 224u));
+    const float gx = x + asfloat(t.Load(at + 200u)), gz = z + asfloat(t.Load(at + 204u));
+    const int2 l = int2(int(floor(gx / texel)), int(floor(gz / texel)));
+    const int n = int(k_foliage_mask_side);
+    const int2 tl = int2(floor_div(l.x, n), floor_div(l.y, n));
+    const int tx = asint(t.Load(at + 192u)) + tl.x, tz = asint(t.Load(at + 196u)) + tl.y;
+    uint h = (uint(tx) * 0x9E3779B1u) ^ (uint(tz) * 0x85EBCA77u);
+    h ^= h >> 15;
+    h *= 0x2C1B3C6Du;
+    h ^= h >> 12;
+    const uint table = t.Load(at + 208u), offset = t.Load(at + 212u), mask = t.Load(at + 216u);
+    ByteAddressBuffer tb = read_buffer(table);
+    uint slot = h & mask;
+    uint block = k_foliage_empty;
+    for (uint k = 0; k <= mask; ++k) {
+        const uint4 e = tb.Load4(offset + 16 + slot * 16);
+        if (e.z == k_foliage_empty) {
+            break;
+        }
+        if (int(e.x) == tx && int(e.y) == tz) {
+            block = e.z;
+            break;
+        }
+        slot = (slot + 1) & mask;
+    }
+    if (block == k_foliage_empty) {
+        return -1;
+    }
+    const int2 i = l - tl * n;
+    const uint a = block + uint(i.y * n + i.x) * 2u;
+    const uint word = read_buffer(pool).Load(a & ~3u);
+    return int((a & 2u) != 0u ? word >> 16 : word & 0xFFFFu);
+}
+
+// Past where each dense kind grows (the last third of its reach, where its grown clumps thin out, and
+// on), the ground takes the kind's colour from afar (renderer.cpp's far_grass: its material's colour
+// with its texture's cut-out average) by how much of the ground its leaf hides there by its own rules
+// (leaf a square metre, clumps, height, slope, mask), more where the view grazes: a meadow stays a
+// meadow to the horizon instead of ending in a line. Kinds together hide 1 - (1 - w1)(1 - w2)...,
+// coloured by their shares. Returns how much of the ground they hide (its bumps are flattened by it).
+float far_grass(float3 world, float3 geo, float height, inout float3 color, inout float roughness) {
+    ByteAddressBuffer t = read_buffer(push.foliage);
+    const uint kinds = min(t.Load(0u), k_max_far_kinds);
+    const float d = length(world.xz);
+    // (Looking along the ground, the blades between hide more of it.)
+    const float view_cos = max(abs(dot(geo, world)) / max(length(world), 1e-3), 0.2);
+    const float2 xz = world.xz + push.camera_xz;
+    const float grid = saturate((k_far_shade_edge - max(abs(world.x), abs(world.z))) / 8.0);
+    bool mask_known = false;
+    int mask_texel = -1;
+    float bare = 1.0, weight = 0.0;
+    float3 sum = float3(0.0, 0.0, 0.0);
+    [loop] for (uint k = 0u; k < kinds; ++k) {
+        const uint at = 16u + k * k_foliage_grow_bytes;
+        const float reach = asfloat(t.Load(at + 100u));
+        const float from = reach * (2.0 / 3.0);
+        const float tint = asfloat(t.Load(at + 236u));
+        if (!(tint > 0.0) || !(reach > 0.0) || d < from) {
+            continue;
+        }
+        const float ramp = saturate((d - from) / max(reach - from, 1e-3));
+        if (!(height >= asfloat(t.Load(at + 68u)) && height <= asfloat(t.Load(at + 72u)))) {
+            continue;
+        }
+        if (!(geo.y <= asfloat(t.Load(at + 76u)) + 1e-5 && geo.y >= asfloat(t.Load(at + 80u)) - 1e-5)) {
+            continue;
+        }
+        const uint bits = t.Load(at + 240u);
+        float keep = 1.0;
+        const uint mask_bit = t.Load(at + 228u);
+        if (mask_bit != k_foliage_empty) {
+            if (!mask_known) {
+                mask_known = true;
+                mask_texel = far_mask(t, at, world.x, world.z);
+            }
+            if (mask_texel < 0) {
+                // No mask tile: only a kind kept out of water alone takes it as grown (bit 0).
+                if ((bits & 1u) == 0u) {
+                    continue;
+                }
+            } else if (((uint(mask_texel) >> mask_bit) & 1u) == 0u) {
+                continue;
+            } else if ((bits & 1u) == 0u) {
+                // The mask's tiles end a tile past the reach: fade out before them, not in a line.
+                keep = saturate((reach + k_far_mask_fade - d) / k_far_mask_fade);
+            }
+        }
+        float leaf = tint;
+        const float clumping = asfloat(t.Load(at + 96u));
+        if (clumping > 0.0) {
+            leaf *= 1.0 - clumping + clumping * far_clump(t, at, world.x, world.z);
+        }
+        const float w = (1.0 - exp(-leaf / view_cos)) * ramp * keep;
+        if (!(w > 0.0)) {
+            continue;
+        }
+        // The blades' own shade of the ground (shading's grass_through) fades out over the reach's
+        // last twelfth: the far look's darkening takes over as it goes (bits 8 to 15: its strength).
+        const float near_shade = saturate((1.0 - ramp) * 4.0) * grid * float((bits >> 8) & 0xFFu) * (1.0 / 255.0);
+        const float3 kc = asfloat(uint3(t.Load(at + 244u), t.Load(at + 248u), t.Load(at + 252u)));
+        sum += w * kc * lerp(k_far_grass_shade, 1.0, near_shade);
+        weight += w;
+        bare *= 1.0 - w;
+    }
+    const float hidden = 1.0 - bare;
+    if (hidden > 0.0 && weight > 0.0) {
+        // Clump-sized brightness drifts (2 m and 1 m cells): no flat sheet from afar.
+        const float fuzz = terrain_noise(xz, 2048.0) * 0.6 + terrain_noise(xz, 4096.0) * 0.4;
+        color = lerp(color, sum / weight * lerp(0.88, 1.12, fuzz), hidden);
+        roughness = lerp(roughness, k_far_grass_roughness, hidden);
+    }
+    return hidden;
 }
 
 [shader("compute")]
@@ -285,7 +458,7 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
     const float3 dir_dx = dir + f.ray_x.xyz * (2.0 / f.width);
     const float3 dir_dy = dir - f.ray_y.xyz * (2.0 / f.height);
 
-    const uint count = clamp(push.layer_count, 1u, k_max_terrain_layers);
+    const uint count = clamp(push.material_count >> 24, 1u, k_max_terrain_layers);
     const float slope = degrees(acos(saturate(abs(geo.y))));
     const float height = world.y + push.camera_y;
     // The footprint: the neighbours' rays met with the surface's plane.
@@ -384,6 +557,10 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
             roughness += w[i] * r;
             bump += w[i] * nb;
         }
+    }
+    // Far grass: past where each dense kind grows, the ground takes its colour (its own look from afar).
+    if (push.foliage != k_no_texture) {
+        bump *= 1.0 - far_grass(world, geo, height, color, roughness); // (grass hides the ground's bumps)
     }
     // Brightness drifting slowly over tens and hundreds of metres.
     const float2 xz = world.xz + push.camera_xz;
