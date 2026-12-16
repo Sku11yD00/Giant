@@ -2156,10 +2156,13 @@ void WaterWake::follow_edits(const world::Scene& scene, double seconds, bool sim
                 box->z0 = std::min(box->z0, m_edit_box.z0);
                 box->x1 = std::max(box->x1, m_edit_box.x1);
                 box->z1 = std::max(box->z1, m_edit_box.z1);
-            } else {
+            } else if (const std::optional<EditBox> own = edited(m_pending_from, scene.water)) {
                 // (Far from what moves: one window over both would be wide and coarse, and slow
                 // to make on every edit. What moved stands as its shape now; this edit's own.)
                 clear(false);
+                box = own;
+            } else {
+                box.reset(); // (only a body far off taken away: simply gone, as when asleep; what moves goes on)
             }
         }
         if (box && !wake_edit(scene, m_pending_from, *box, editing() ? surface : nullptr)) {

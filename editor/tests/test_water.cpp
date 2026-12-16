@@ -231,4 +231,13 @@ GIANT_TEST("water commands: a lake whose outline crosses itself or has no area, 
     GIANT_CHECK(!f.run("set_water", {{"name", "pond"}, {"kind", "sea"}}).ok);
     GIANT_CHECK(f.run("set_water", {{"name", "sea"}, {"level", 0.5}, {"new_name", "the sea"}}).ok);
     GIANT_CHECK(f.run("set_water", {{"name", "the sea"}, {"kind", "sea"}}).ok);
+    // A bad lake's kind given unchanged: still only its level changed.
+    GIANT_CHECK(f.run("set_water", {{"name", "bad"}, {"kind", "lake"}, {"level", 1.5}}).ok);
+    // A scene file with two seas: each still changed.
+    world::Water sea2;
+    sea2.name = "sea2";
+    sea2.kind = world::WaterKind::sea;
+    f.state.scene.water.push_back(sea2);
+    GIANT_CHECK(f.run("set_water", {{"name", "sea2"}, {"level", 1.0}}).ok);
+    GIANT_CHECK(f.run("set_water", {{"name", "the sea"}, {"level", 0.25}}).ok);
 }

@@ -6376,7 +6376,8 @@ window; an edit far from what moves (`near_edit`: over 32 m or a quarter of
 the larger box's side away) lets what moves stand as its shape and wakes a
 window of its own, so edits across a big map do not stretch one coarse,
 slow window over them all (the cells look only at the bodies their row
-crosses, so a window over many lakes stays cheap to wake); a lake's level alone dragged further (`shift_levels`) only moves
+crosses, so a window over many lakes stays cheap to wake); a body far off
+only taken away is simply gone, and what moves goes on; a lake's level alone dragged further (`shift_levels`) only moves
 its held cells' levels (a new `hold_version` uploaded), nothing woken,
 unless a held cell would come to stand under its ground or the bodies are
 no longer the wake's. It runs on the

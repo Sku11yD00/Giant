@@ -464,8 +464,17 @@ GIANT_TEST("live water: an edit far from what moves wakes its own window; one ne
     run.frames(0.3);
     GIANT_CHECK(wake.editing() && wake.grid()->width() == 64);
     GIANT_CHECK(wake.origin().x > 28.0 && wake.origin().z > 28.0);
-    // A third beside it: near, the same window grows (or stays) over both.
+    // A third beside it: near, woken again in the same window (it fits), not one of its own.
+    const DVec3 far_at = wake.origin();
+    const u64 woken = wake.edit_wakes();
     scene.water.push_back(pond("beside", 170, 200, 14.0f));
     run.frames(0.3);
-    GIANT_CHECK(wake.editing() && wake.origin().x <= 170.0);
+    GIANT_CHECK(wake.editing() && wake.edit_wakes() > woken);
+    GIANT_CHECK(wake.origin().x == far_at.x && wake.origin().z == far_at.z);
+    // The first pond taken away while these move: far, so simply gone (nothing woken to drain it), and
+    // what moves goes on in its window.
+    const u64 woken_again = wake.edit_wakes();
+    scene.water.erase(scene.water.begin() + 1);
+    run.frames(0.3);
+    GIANT_CHECK(wake.editing() && wake.edit_wakes() == woken_again && wake.origin().x == far_at.x);
 }
