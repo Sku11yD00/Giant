@@ -520,14 +520,11 @@ std::optional<Sound> load_wav(const std::string& path) {
     return decode_wav(*bytes);
 }
 
-std::vector<u8> encode_wav(std::span<const float> interleaved, u32 channels) {
+std::vector<u8> wav_header(u32 data_bytes, u32 channels) {
     if (channels < 1 || channels > 8) return {};
     const u32 ch = channels;
-    const usize frame_bytes = 2 * ch;
-    const usize most = (0xFFFFFFFFu - 64) / frame_bytes * frame_bytes;
-    const u32 data_bytes = static_cast<u32>(std::min(interleaved.size() / ch * frame_bytes, most));
     std::vector<u8> b;
-    b.reserve(44 + data_bytes);
+    b.reserve(44);
     b.insert(b.end(), {'R', 'I', 'F', 'F'});
     put_u32(b, 36 + data_bytes);
     b.insert(b.end(), {'W', 'A', 'V', 'E', 'f', 'm', 't', ' '});
@@ -540,10 +537,33 @@ std::vector<u8> encode_wav(std::span<const float> interleaved, u32 channels) {
     put_u16(b, 16);
     b.insert(b.end(), {'d', 'a', 't', 'a'});
     put_u32(b, data_bytes);
-    for (usize k = 0; k < data_bytes / 2; ++k) {
-        const float x = std::isfinite(interleaved[k]) ? std::clamp(interleaved[k], -1.0f, 1.0f) : 0.0f;
-        put_u16(b, static_cast<u16>(static_cast<i16>(std::lround(x * 32767.0f))));
+    return b;
+}
+
+u32 wav_most_frames(u32 channels) {
+    if (channels < 1 || channels > 8) return 0;
+    return (0xFFFFFFFFu - 64) / (2 * channels);
+}
+
+void append_pcm16(std::vector<u8>& out, std::span<const float> samples) {
+    const usize at = out.size();
+    out.resize(at + 2 * samples.size());
+    u8* b = out.data() + at;
+    for (const float s : samples) {
+        const float x = std::isfinite(s) ? std::clamp(s, -1.0f, 1.0f) : 0.0f;
+        const u16 v = static_cast<u16>(static_cast<i16>(std::lround(x * 32767.0f)));
+        *b++ = static_cast<u8>(v & 0xFF);
+        *b++ = static_cast<u8>(v >> 8);
     }
+}
+
+std::vector<u8> encode_wav(std::span<const float> interleaved, u32 channels) {
+    if (channels < 1 || channels > 8) return {};
+    const usize frames = std::min<usize>(interleaved.size() / channels, wav_most_frames(channels));
+    const u32 data_bytes = static_cast<u32>(frames * 2 * channels);
+    std::vector<u8> b = wav_header(data_bytes, channels);
+    b.reserve(44 + data_bytes);
+    append_pcm16(b, interleaved.first(frames * channels));
     return b;
 }
 

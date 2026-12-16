@@ -231,6 +231,17 @@ const Sound* Mixer::sound(SoundId id) const {
     return m_sounds[id - 1].get();
 }
 
+std::shared_ptr<const Sound> Mixer::shared_sound(SoundId id) const {
+    if (id == k_no_sound || id > m_sounds.size()) return nullptr;
+    return m_sounds[id - 1];
+}
+
+Pan pan_of(const Vec3& direction, const Vec3& right) {
+    const float side = std::clamp(dot(direction, right), -1.0f, 1.0f);
+    const float angle = (side + 1.0f) * (k_pi / 4.0f);
+    return {std::cos(angle), std::sin(angle)};
+}
+
 void Mixer::play(Play play) {
     if (sound(play.sound) == nullptr) return;
     Pending p;
@@ -473,10 +484,9 @@ void Mixer::mix_beds(u32 n, float* chunk) {
         }
         if (b.sound == nullptr) continue;
         // Equal power left to right, towards both alike as it spreads.
-        const float side = std::clamp(dot(b.direction, m_right), -1.0f, 1.0f);
-        const float angle = (side + 1.0f) * (k_pi / 4.0f);
-        const float l_want = b.target * (std::cos(angle) + (0.70710678f - std::cos(angle)) * b.spread);
-        const float r_want = b.target * (std::sin(angle) + (0.70710678f - std::sin(angle)) * b.spread);
+        const Pan pan = pan_of(b.direction, m_right);
+        const float l_want = b.target * (pan.left + (0.70710678f - pan.left) * b.spread);
+        const float r_want = b.target * (pan.right + (0.70710678f - pan.right) * b.spread);
         const float l0 = b.left, r0 = b.right;
         const float e = b.next != b.id ? ease_out : ease;
         const float l1 = l0 + (l_want - l0) * e, r1 = r0 + (r_want - r0) * e;
@@ -506,12 +516,11 @@ void Mixer::render(float* out, u32 frames) {
         if (!v.active) continue;
         for (u32 k = 0; k < v.count; ++k) {
             Voice::TapState& t = v.taps[k];
-            const float side = std::clamp(dot(t.direction, m_right), -1.0f, 1.0f);
-            const float angle = (side + 1.0f) * (k_pi / 4.0f);
+            const Pan pan = pan_of(t.direction, m_right);
             t.was_left = t.left;
             t.was_right = t.right;
-            t.left = std::cos(angle) * t.gain;
-            t.right = std::sin(angle) * t.gain;
+            t.left = pan.left * t.gain;
+            t.right = pan.right * t.gain;
             if (!t.panned) {
                 t.was_left = t.left;
                 t.was_right = t.right;

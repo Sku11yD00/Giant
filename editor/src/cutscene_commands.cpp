@@ -1265,6 +1265,8 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
              if (state.cutscenes == nullptr) return no_cutscenes();
              return CommandResult::success(state_json(*state.cutscenes));
          }});
+
+    register_export_commands(registry, state);
 }
 
 } // namespace giant::editor

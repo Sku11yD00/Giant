@@ -64,6 +64,14 @@ struct Play {
 };
 inline constexpr float k_min_rate = 0.125f, k_max_rate = 4.0f;
 
+// Equal-power panning: the left and right gains (cos and sin of a quarter
+// turn across) of a sound heard from `direction` (world, unit, from the
+// listener) by a listener whose right is `right`.
+struct Pan {
+    float left = 0.70710678f, right = 0.70710678f;
+};
+Pan pan_of(const Vec3& direction, const Vec3& right);
+
 // A sound played round and round where the listener is (water lapping, a
 // river), set each frame by the game: how loud (0 to 4), how dull (Hz),
 // and where from (`direction`, world, from the listener; `spread` 0: from
@@ -102,6 +110,8 @@ public:
     // Game thread.
     SoundId add_sound(Sound sound);
     const Sound* sound(SoundId id) const; // (game thread)
+    // The same, shared: kept alive by what holds it (a worker reading it while the mixer may go).
+    std::shared_ptr<const Sound> shared_sound(SoundId id) const; // (game thread)
     void play(Play play);
     // Where the listener faces: its right and up (world, unit) for panning.
     void set_listener(const Vec3& right, const Vec3& up);

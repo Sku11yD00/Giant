@@ -157,6 +157,8 @@ public:
     // the mix rendered and dropped (so what plays ends; at most 0.25 s); lip
     // sync baked since taken on.
     void update(const EditorCamera& camera, double seconds);
+    // The listener's right (world, level) for a view turned `yaw_degrees` (as the camera's: 0 looks down -Z).
+    static Vec3 right_of(float yaw_degrees);
     const DVec3& listener() const { return m_listener; }
 
     // Each frame: the weather shown (null: none) and the ground under it. Rain, snow and fog take the
