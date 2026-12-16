@@ -247,13 +247,15 @@ GIANT_TEST("water rocks: the eddies' field runs on smoothly as one passes a poin
     }
 }
 
-GIANT_TEST("water rocks: other water (a pool under a fall, a stretch above) is not parted") {
+GIANT_TEST("water rocks: other water (a pool under a fall, a stretch above) is not parted, faded not cut") {
     world::WaterObstacle o = rock(1.0f, 2.0f);
     o.level = 10.0f;
-    GIANT_CHECK(world::obstacle_water(o, o.x + 2.0, o.z, 10.3));
-    GIANT_CHECK(world::obstacle_water(o, o.x + 20.0, o.z, 7.5)); // (a river falling 0.15 a metre past it)
-    GIANT_CHECK(!world::obstacle_water(o, o.x + 2.0, o.z, 6.0));
-    GIANT_CHECK(!world::obstacle_water(o, o.x + 2.0, o.z, 13.0));
+    GIANT_CHECK(world::obstacle_water(o, o.x + 2.0, o.z, 10.3) == 1.0);
+    GIANT_CHECK(world::obstacle_water(o, o.x + 20.0, o.z, 3.5) == 1.0); // (a river falling 0.3 a metre past it)
+    GIANT_CHECK(world::obstacle_water(o, o.x + 2.0, o.z, 6.0) == 0.0);
+    GIANT_CHECK(world::obstacle_water(o, o.x + 2.0, o.z, 13.0) == 0.0);
+    const double between = world::obstacle_water(o, o.x, o.z, 11.25); // (faded, not cut)
+    GIANT_CHECK(between > 0.4 && between < 0.6);
 }
 
 GIANT_TEST("water rocks: a cube turned about up is no wider; one on its side is as wide as its side") {
@@ -358,4 +360,29 @@ GIANT_TEST("water rocks: thousands changed at once are worked out over a few fra
     GIANT_CHECK(rocks.stats().found == 5000 && rocks.stats().things_waiting == 5000 - WaterRocks::k_looks_per_frame);
     for (int i = 0; i < 4; ++i) rocks.update(scene, 2, nullptr, nullptr, {0.0, 0.0, 0.0});
     for (const world::WaterObstacle& o : rocks.near_physics()) GIANT_CHECK(std::fabs(o.flow_x - 5.0f) < 1e-4f);
+}
+
+GIANT_TEST("water rocks: a rock moved far off leaves nothing behind; water changed while it was far is seen") {
+    world::Scene scene;
+    scene.water.push_back(river());
+    scene.add(cube(1, {0.0, 0.5, 0.0}, 2.0f));
+    WaterRocks rocks;
+    rocks.update(scene, 1, nullptr, nullptr, {0.0, 0.0, 0.0});
+    GIANT_CHECK(rocks.stats().found == 1);
+    scene.modify(1)->transform.position = {3000.0, 0.5, 0.0};
+    for (int i = 0; i < 3; ++i) rocks.update(scene, 1, nullptr, nullptr, {0.0, 0.0, 0.0});
+    GIANT_CHECK(rocks.stats().found == 0 && rocks.near().empty());
+    // Back; the camera goes away; the river is taken away; the camera comes back: gone.
+    scene.modify(1)->transform.position = {0.0, 0.5, 0.0};
+    rocks.update(scene, 1, nullptr, nullptr, {0.0, 0.0, 0.0});
+    GIANT_CHECK(rocks.stats().found == 1);
+    rocks.update(scene, 1, nullptr, nullptr, {3000.0, 0.0, 0.0});
+    world::Water lake;
+    lake.name = "far";
+    lake.kind = world::WaterKind::lake;
+    lake.outline = {{5000.0, 5000.0}, {5100.0, 5000.0}, {5100.0, 5100.0}};
+    scene.water = {lake};
+    rocks.update(scene, 2, nullptr, nullptr, {3000.0, 0.0, 0.0});
+    for (int i = 0; i < 3; ++i) rocks.update(scene, 2, nullptr, nullptr, {0.0, 0.0, 0.0});
+    GIANT_CHECK(rocks.stats().found == 0 && rocks.near().empty());
 }

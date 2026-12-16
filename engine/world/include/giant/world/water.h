@@ -165,10 +165,12 @@ inline constexpr double k_obstacle_least_speed = 0.15; // m/s: slower water shed
 inline constexpr double k_obstacle_reach = 6.0;     // of its radius round it the parting is felt (faded from 4)
 inline constexpr double k_obstacle_covered = 1.0;   // of its radius its top may be under the surface and still felt
 // Water whose surface is farther from its own level than k_obstacle_rise, and
-// k_obstacle_rise_per a metre away (a river falling past it), is other water
-// (a pool under a fall, a stretch above it): not parted.
+// k_obstacle_rise_per a metre away (a river falling past it: rapids up to
+// a fall's slope, WaterFalls::k_fall_slope), is other water (a pool under a
+// fall, a stretch above it): not parted, faded out over k_obstacle_rise_fade.
 inline constexpr double k_obstacle_rise = 1.0;
-inline constexpr double k_obstacle_rise_per = 0.15;
+inline constexpr double k_obstacle_rise_per = 0.35;
+inline constexpr double k_obstacle_rise_fade = 0.5;
 struct WaterObstacle {
     double x = 0.0;      // where it meets the surface (its middle there)
     double z = 0.0;
@@ -195,8 +197,9 @@ ObstacleFlow obstacle_flow(const WaterObstacle& o, double x, double z, double se
 double obstacle_phase(const WaterObstacle& o, double seconds);
 // The same, from a phase (what the renderer is given).
 ObstacleFlow obstacle_flow_at_phase(const WaterObstacle& o, double x, double z, double phase);
-// Whether water at (x, z) whose surface is at `level` is its water (k_obstacle_rise).
-bool obstacle_water(const WaterObstacle& o, double x, double z, double level);
+// How much water at (x, z) whose surface is at `level` is its water (k_obstacle_rise): 1 its own,
+// 0 other water, between where it fades. What it does there is taken this much.
+double obstacle_water(const WaterObstacle& o, double x, double z, double level);
 // The box round it where it does anything (x0, z0, x1, z1).
 void obstacle_bounds(const WaterObstacle& o, double& x0, double& z0, double& x1, double& z1);
 

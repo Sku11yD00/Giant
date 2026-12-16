@@ -510,7 +510,8 @@ static const float k_obstacle_reach = 6.0;
 static const float k_obstacle_covered = 1.0;
 static const float k_obstacle_gravity = 9.81;
 static const float k_obstacle_rise = 1.0;
-static const float k_obstacle_rise_per = 0.15;
+static const float k_obstacle_rise_per = 0.35;
+static const float k_obstacle_rise_fade = 0.5;
 
 struct ObstacleField {
     float2 flow;  // added to the water's own (m/s)
@@ -700,7 +701,9 @@ ObstaclesHere obstacles_here(float3 p, float step) {
         } else if (dot(d, d) > side * side) {
             continue;
         }
-        if (abs(p.y - o1.w) > k_obstacle_rise + k_obstacle_rise_per * length(d)) {
+        const float share = saturate(1.0 - (abs(p.y - o1.w) - (k_obstacle_rise + k_obstacle_rise_per * length(d))) /
+                                             k_obstacle_rise_fade);
+        if (share <= 0.0) {
             continue;
         }
         const ObstacleField here = obstacle_one(o0, o1, xz, true);
@@ -711,9 +714,9 @@ ObstaclesHere obstacles_here(float3 p, float step) {
         const float s = max(step, 0.002 * r);
         const ObstacleField along_x = obstacle_one(o0, o1, xz + float2(s, 0.0), false);
         const ObstacleField along_z = obstacle_one(o0, o1, xz + float2(0.0, s), false);
-        out.flow += here.flow;
-        out.slope += float2(along_x.height - here.height, along_z.height - here.height) / s;
-        out.foam = max(out.foam, here.foam);
+        out.flow += here.flow * share;
+        out.slope += float2(along_x.height - here.height, along_z.height - here.height) / s * share;
+        out.foam = max(out.foam, here.foam * share);
         out.any = true;
     }
     return out;

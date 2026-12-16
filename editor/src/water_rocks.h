@@ -125,7 +125,9 @@ private:
         world::Transform transform;
         world::Shape shape = world::Shape::cube;
         std::string mesh_name;
+        std::string mesh_key; // (its name as the library keeps it)
         const MeshLibrary::Mesh* mesh = nullptr;
+        Vec3 box_lo{}, box_hi{}; // the mesh's box when worked out
         u64 looked = 0; // the frame it was last worked out (0: to be)
         bool stale = false; // changed, waiting for a frame's room to be worked out (its old one kept)
         bool has = false;
@@ -152,6 +154,7 @@ private:
     };
     const Items& items_of(const std::shared_ptr<const std::vector<world::ScatterLayer>>& layers,
                           const MeshLibrary* meshes);
+    static void fill(Items& items, const MeshLibrary* meshes);
 
     Settings m_settings;
     Stats m_stats;
@@ -168,6 +171,7 @@ private:
     u64 m_list_identity = 0;
     u64 m_list_edits = ~u64{0};
     std::unordered_map<const void*, Items> m_items;
+    std::vector<const void*> m_items_changed; // (this frame: layer lists whose rocks' boxes changed)
     std::unordered_map<world::CellCoord, CellRocks, world::CellCoordHash> m_cells;
     std::vector<std::pair<double, world::WaterObstacle>> m_ranked; // (distance over radius, it)
     std::vector<world::WaterObstacle> m_near;

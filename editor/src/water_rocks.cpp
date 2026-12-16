@@ -237,10 +237,16 @@ const WaterRocks::Items& WaterRocks::items_of(const std::shared_ptr<const std::v
     it.seen = m_frame;
     if (it.layers == layers) return it;
     it.layers = layers;
+    fill(it, meshes);
+    return it;
+}
+
+void WaterRocks::fill(Items& it, const MeshLibrary* meshes) {
+    const std::vector<world::ScatterLayer>& layers = *it.layers;
     it.boxes.clear();
-    it.boxes.resize(layers->size());
-    for (usize l = 0; l < layers->size(); ++l) {
-        const world::ScatterLayer& layer = (*layers)[l];
+    it.boxes.resize(layers.size());
+    for (usize l = 0; l < layers.size(); ++l) {
+        const world::ScatterLayer& layer = layers[l];
         it.boxes[l].resize(layer.items.size());
         for (usize i = 0; i < layer.items.size(); ++i) {
             const world::ScatterItem& item = layer.items[i];
@@ -255,7 +261,6 @@ const WaterRocks::Items& WaterRocks::items_of(const std::shared_ptr<const std::v
             b.rock = most >= k_least_radius;
         }
     }
-    return it;
 }
 
 void WaterRocks::update(const world::Scene& scene, u64 water_version, const MeshLibrary* meshes,
@@ -291,9 +296,24 @@ void WaterRocks::update(const world::Scene& scene, u64 water_version, const Mesh
     }
     const u64 mesh_version = meshes != nullptr ? meshes->version() : 0;
     const bool meshes_changed = mesh_version != m_mesh_version;
+    m_items_changed.clear();
     if (meshes_changed) {
+        // (Its version moves with every mesh loaded: only layer lists whose rocks' boxes changed redone.)
         m_mesh_version = mesh_version;
-        m_items.clear();
+        for (auto& [key, it] : m_items) {
+            const std::vector<std::vector<ItemBox>> was = it.boxes;
+            fill(it, meshes);
+            bool same = was.size() == it.boxes.size();
+            for (usize l = 0; same && l < was.size(); ++l) {
+                same = was[l].size() == it.boxes[l].size();
+                for (usize i = 0; same && i < was[l].size(); ++i) {
+                    const ItemBox& a = was[l][i];
+                    const ItemBox& b = it.boxes[l][i];
+                    same = a.rock == b.rock && a.round == b.round && a.lo == b.lo && a.hi == b.hi;
+                }
+            }
+            if (!same) m_items_changed.push_back(key);
+        }
     }
     const auto near_moved = [&](double x0, double z0, double x1, double z1) {
         for (const std::array<double, 4>& b : moved_water) {
@@ -336,19 +356,20 @@ void WaterRocks::update(const world::Scene& scene, u64 water_version, const Mesh
             }
             continue;
         }
-        // (Far off: not looked at now; kept as it was.)
-        if (std::fabs(e.transform.position.x - camera.x) > k_reach + margin ||
-            std::fabs(e.transform.position.z - camera.z) > k_reach + margin) {
-            continue;
-        }
         const bool is_mesh = e.shape == world::Shape::mesh;
+        // (Meshes loaded since: one whose mesh or its box changed worked out again.)
+        bool mesh_moved = false;
+        if (is_mesh && meshes_changed && k.looked != 0 && k.mesh_name == e.mesh && meshes != nullptr) {
+            const MeshLibrary::Mesh* now = meshes->find_normalized(k.mesh_key);
+            mesh_moved = now != k.mesh || (now != nullptr && (!(now->box_min == k.box_lo) || !(now->box_max == k.box_hi)));
+        }
         // (A mesh not loaded yet: looked for again now and then; any mesh loaded again: worked out again.)
         const bool waiting = is_mesh && k.mesh == nullptr && meshes != nullptr && (m_frame - k.looked) >= 30;
         const bool water_moved_here =
             !moved_water.empty() && near_moved(e.transform.position.x - margin, e.transform.position.z - margin,
                                                e.transform.position.x + margin, e.transform.position.z + margin);
         if (k.stale || k.looked == 0 || k.id != e.id || !(k.transform == e.transform) || k.shape != e.shape ||
-            (is_mesh && (meshes_changed || k.mesh_name != e.mesh)) || waiting || water_moved_here) {
+            (is_mesh && k.mesh_name != e.mesh) || mesh_moved || waiting || water_moved_here) {
             // (No room left this frame: its old one kept, worked out on a later one.)
             if (budget == 0) {
                 k.stale = true;
@@ -362,10 +383,16 @@ void WaterRocks::update(const world::Scene& scene, u64 water_version, const Mesh
             k.shape = e.shape;
             if (!is_mesh) {
                 k.mesh_name.clear();
-            } else if (k.mesh_name != e.mesh) {
+                k.mesh_key.clear();
+            } else if (k.mesh_name != e.mesh || k.mesh_key.empty()) {
                 k.mesh_name = e.mesh;
+                k.mesh_key = MeshLibrary::normalize(e.mesh);
             }
-            k.mesh = is_mesh && meshes != nullptr ? meshes->find_normalized(MeshLibrary::normalize(e.mesh)) : nullptr;
+            k.mesh = is_mesh && meshes != nullptr ? meshes->find_normalized(k.mesh_key) : nullptr;
+            if (k.mesh != nullptr) {
+                k.box_lo = k.mesh->box_min;
+                k.box_hi = k.mesh->box_max;
+            }
             k.looked = m_frame;
             const bool had = k.has;
             k.has = false;
@@ -406,7 +433,9 @@ void WaterRocks::update(const world::Scene& scene, u64 water_version, const Mesh
                 }
                 CellRocks& kept = m_cells[coord];
                 kept.seen = m_frame;
-                if (meshes_changed ||
+                const bool items_moved = std::find(m_items_changed.begin(), m_items_changed.end(),
+                                                   static_cast<const void*>(cell->layers.get())) != m_items_changed.end();
+                if (items_moved ||
                     (!moved_water.empty() && near_moved(x0 - margin, z0 - margin, x1 + margin, z1 + margin))) {
                     kept.serial = 0; // (looked through again)
                     kept.building = 0;

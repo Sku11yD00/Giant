@@ -468,9 +468,11 @@ double obstacle_phase(const WaterObstacle& o, double seconds) {
     return std::clamp(t - std::floor(t), 0.0, 1.0);
 }
 
-bool obstacle_water(const WaterObstacle& o, double x, double z, double level) {
+double obstacle_water(const WaterObstacle& o, double x, double z, double level) {
     const double d = std::hypot(x - o.x, z - o.z);
-    return std::fabs(level - static_cast<double>(o.level)) <= k_obstacle_rise + k_obstacle_rise_per * d;
+    const double off = std::fabs(level - static_cast<double>(o.level)) - (k_obstacle_rise + k_obstacle_rise_per * d);
+    if (!std::isfinite(off)) return 0.0;
+    return std::clamp(1.0 - off / k_obstacle_rise_fade, 0.0, 1.0);
 }
 
 void obstacle_bounds(const WaterObstacle& o, double& x0, double& z0, double& x1, double& z1) {

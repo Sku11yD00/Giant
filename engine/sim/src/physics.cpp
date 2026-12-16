@@ -840,11 +840,13 @@ struct PhysicsWorld::Impl {
         double fx = 0.0, fz = 0.0, h = 0.0;
         for (const Obstacle& ob : obstacles) {
             if (x < ob.x0 || x > ob.x1 || z < ob.z0 || z > ob.z1) continue;
-            if (!world::obstacle_water(ob.o, x, z, here.level)) continue; // (other water: a pool under a fall)
+            // (Other water, a pool under a fall: none.)
+            const double share = world::obstacle_water(ob.o, x, z, here.level);
+            if (!(share > 0.0)) continue;
             const world::ObstacleFlow f = world::obstacle_flow(ob.o, x, z, swell_seconds);
-            fx += f.flow_x;
-            fz += f.flow_z;
-            h += f.height;
+            fx += f.flow_x * share;
+            fz += f.flow_z * share;
+            h += f.height * share;
         }
         here.flow_x = static_cast<float>(here.flow_x + fx);
         here.flow_z = static_cast<float>(here.flow_z + fz);
