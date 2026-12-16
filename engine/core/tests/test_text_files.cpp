@@ -3,6 +3,7 @@
 
 #include "giant_test.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <string>
 #include <system_error>
@@ -22,6 +23,13 @@ GIANT_TEST("text files: written whole and read back, with a limit on the size re
     GIANT_CHECK(read_text_file(file, text.size()) == text && !read_text_file(file, text.size() - 1));
     GIANT_CHECK(write_text_file(file, "") && read_text_file(file) == std::string()); // over the old one
     GIANT_CHECK(!write_text_file(folder / "none" / "a.txt", "x") && !read_text_file(folder)); // no such folder; a folder
+    // Bytes: the same, any byte values, none past the limit, not a folder.
+    GIANT_CHECK(write_text_file(file, text));
+    const auto bytes = read_binary_file(file);
+    GIANT_CHECK(bytes && bytes->size() == text.size() && std::equal(bytes->begin(), bytes->end(), text.begin(), [](u8 b, char c) { return b == static_cast<u8>(c); }));
+    GIANT_CHECK(read_binary_file(file, text.size()) && !read_binary_file(file, text.size() - 1));
+    GIANT_CHECK(!read_binary_file(folder) && !read_binary_file(folder / "missing.bin"));
+    GIANT_CHECK(write_text_file(file, "") && read_binary_file(file) && read_binary_file(file)->empty());
     // A write that cannot take its name (a folder has it) leaves nothing half written beside it.
     std::filesystem::create_directories(folder / "taken" / "inside");
     GIANT_CHECK(!write_text_file(folder / "taken", "x") && !std::filesystem::exists(folder / "taken.partial"));

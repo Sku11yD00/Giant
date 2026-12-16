@@ -28,6 +28,24 @@ std::optional<std::string> read_text_file(const std::filesystem::path& path, usi
     return text;
 }
 
+std::optional<std::vector<u8>> read_binary_file(const std::filesystem::path& path, usize most) {
+    std::error_code error;
+    const auto size = std::filesystem::file_size(path, error);
+    if (error || size > most) {
+        return std::nullopt;
+    }
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+        return std::nullopt;
+    }
+    std::vector<u8> bytes(static_cast<usize>(size));
+    file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    if (static_cast<usize>(file.gcount()) != bytes.size()) {
+        return std::nullopt;
+    }
+    return bytes;
+}
+
 bool write_text_file(const std::filesystem::path& path, const std::string& text) {
     std::filesystem::path partial = path;
     partial += ".partial";

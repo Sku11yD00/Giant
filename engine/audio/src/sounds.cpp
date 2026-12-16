@@ -2,11 +2,13 @@
 #include "giant/audio/sounds.h"
 
 #include "giant/core/math.h"
+#include "giant/core/text_files.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 
@@ -513,10 +515,9 @@ std::optional<Sound> decode_wav(std::span<const u8> b) {
 }
 
 std::optional<Sound> load_wav(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) return std::nullopt;
-    const std::vector<u8> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    return decode_wav(bytes);
+    const std::optional<std::vector<u8>> bytes = read_binary_file(std::filesystem::path(path));
+    if (!bytes) return std::nullopt;
+    return decode_wav(*bytes);
 }
 
 std::vector<u8> encode_wav(std::span<const float> interleaved, u32 channels) {

@@ -2,6 +2,7 @@
 
 #include "giant/core/log.h"
 #include "giant/core/text.h"
+#include "giant/core/text_files.h"
 #include "giant/texture/texture.h"
 
 #include <algorithm>
@@ -114,14 +115,13 @@ ReliefImage relief_image(const texture::Image& image) {
 }
 
 bool load_relief_image(const std::string& path, ReliefImage& out, std::string& error) {
-    std::ifstream file(path_from_utf8(path), std::ios::binary);
-    if (!file) {
-        error = "cannot open the file";
+    const std::optional<std::vector<u8>> bytes = read_binary_file(path_from_utf8(path));
+    if (!bytes) {
+        error = "cannot read the file";
         return false;
     }
-    std::vector<u8> bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     texture::Image image;
-    if (!texture::decode_image(bytes, image, error)) return false;
+    if (!texture::decode_image(*bytes, image, error)) return false;
     out = relief_image(image);
     if (out.levels.empty()) {
         error = "the image is empty";
