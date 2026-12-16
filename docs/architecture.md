@@ -5683,6 +5683,37 @@ waves' clock is the game's time (not a screenshot's; paused, it stands
 still; it keeps up with physics stepped by a command). `set_render_settings` `water` turns it
 off; `last_frame.water` counts triangles drawn, dropped and overflow.
 
+Waterfalls throw up mist and spray (W4d, `editor/src/water_falls.h`),
+made by themselves from the scene's rivers: a fall is a run of a visible,
+flowing river's stretches whose surface drops at least 0.35 m a metre,
+1.5 m or more in all (a sheer fall, two points a hair apart, too), cut
+down to its steepest part (the stretches round its steepest at least half
+as steep), what lies on either side of that looked at again (steep rapids
+below a sheer drop, or a cascade above a sheer lip, are falls of their
+own), its
+foot that part's last point. Off each foot, across its width and a little
+downstream, the built-in `mist` (born up to 0.3 of the drop high, rising
+slowly, drifting on the current and the wind, puffs 0.6 plus 0.12 times
+the root of drop times width the look's size, at most 10) and `spray`
+(thrown up and out downstream at up to 0.3 of the falling water's speed,
+ending on the lowest water two widths on) are born by the fall's power,
+drop times flow times width: spray 0.6 a second for each, at most 600;
+mist 0.12, at most 160, and never more than keeps 6 puffs over each spot
+of its cloud's ground (so its puffs, and the overdraw of standing in
+them, stay bounded however much power falls). Within 250 m of the camera
+all of it; farther, fewer mist puffs and bigger (down to a tenth), no
+spray past 500 m, nothing past 2.5 km; the nearest first. A river
+RiverBelow runs falls with the share of its flow coming down to the
+fall's foot (`RiverBelow::flow_at`: above the window all of it), and its
+centimetre step at the window's side is no fall.
+Given to EffectsState within the waterfalls' own budgets (`add_burst`
+`Share::water`, a sixteenth of the renderer's births, apart from the
+weather's and the effects'), on the game clock (paused: none),
+deterministic; the falls found again only when the drawn water changes
+(`WaterMeshes::version`). `set_water_falls` (`on`, `amount`),
+`get_water_falls` (the falls found, what they gave), `get_effects`
+`emitting.water_falls` and the Effects panel.
+
 Under the surface (W3): FrameInput::underwater names the water the
 camera is over (the editor's camera_water: world::water_at at the camera,
 off in a room under it, PhysicsWorld::water_reaches as the physics keeps
