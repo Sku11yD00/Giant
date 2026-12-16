@@ -1,0 +1,56 @@
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on wasapi
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] editor: first frame drawn
+[info] editor: frame time 28.639382 ms
+[info] editor: frame time 10.672356 ms
+[info] editor: frame time 10.309824 ms
+[info] editor: frame time 9.608673 ms
+[info] editor: frame time 9.825924 ms
+[info] editor: rendered 2608 frames
+(the window is a background one: never focused, so Windows may give it less time than a window in front; the budgets were set in front)
+river_pictures: mouth_beck_-985
+river_pictures: mouth_down_beck_-985
+river_pictures: mouth_beck_-233
+river_pictures: mouth_down_beck_-233
+river_pictures: mouth_beck_2_366
+river_pictures: mouth_down_beck_2_366
+river_pictures: mouth_beck_2_725
+river_pictures: mouth_down_beck_2_725
+river_pictures: mouth_beck_3_759
+river_pictures: mouth_down_beck_3_759
+river_pictures: mouth_beck_3_1000
+river_pictures: mouth_down_beck_3_1000
+river_pictures: along_-950
+river_pictures: above_-950
+river_pictures: along_-800
+river_pictures: above_-800
+river_pictures: along_-650
+river_pictures: above_-650
+river_pictures: along_-500
+river_pictures: above_-500
+river_pictures: along_-350
+river_pictures: above_-350
+river_pictures: along_-200
+river_pictures: above_-200
+river_pictures: along_-50
+river_pictures: above_-50
+river_pictures: along_100
+river_pictures: above_100
+river_pictures: along_250
+river_pictures: above_250
+river_pictures: along_400
+river_pictures: above_400
+river_pictures: along_550
+river_pictures: above_550
+river_pictures: along_700
+river_pictures: above_700
+river_pictures: along_850
+river_pictures: above_850
+hide_run4: focus handed back 0 times
+hide_run: editor/game window had the foreground in 0 checks
