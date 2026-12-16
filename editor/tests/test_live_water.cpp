@@ -428,3 +428,44 @@ GIANT_TEST("live water: windows up to the most cells wake at the spacing they ar
         GIANT_CHECK(woke == tried);
     }
 }
+
+GIANT_TEST("live water: an edit far from what moves wakes its own window; one near shares it") {
+    using Box = WaterWake::EditBox;
+    // Overlapping, or within 32 m / a quarter of the larger side: near.
+    GIANT_CHECK(WaterWake::near_edit(Box{0, 0, 100, 100}, Box{50, 50, 150, 150}));
+    GIANT_CHECK(WaterWake::near_edit(Box{0, 0, 100, 100}, Box{130, 0, 160, 100}));
+    GIANT_CHECK(WaterWake::near_edit(Box{0, 0, 400, 400}, Box{490, 0, 500, 10})); // (a quarter of 400)
+    GIANT_CHECK(!WaterWake::near_edit(Box{0, 0, 100, 100}, Box{140, 0, 160, 100}));
+    GIANT_CHECK(!WaterWake::near_edit(Box{0, 0, 40, 40}, Box{1000, 1000, 1040, 1040}));
+    GIANT_CHECK(!WaterWake::near_edit(Box{1000, 1000, 1040, 1040}, Box{0, 0, 40, 40}));
+
+    world::Scene scene = slope_scene();
+    JobSystem jobs(2);
+    sim::PhysicsWorld physics(jobs);
+    WaterWake wake;
+    wake.set_settings(small_window());
+    Run run{scene, wake, physics, nullptr, 0};
+    run.frames(0.2);
+    // A pond made on the south bank (high ground): a window over it.
+    const auto pond = [](const char* name, double x, double z, float level) {
+        world::Water w;
+        w.name = name;
+        w.kind = world::WaterKind::lake;
+        w.level = level;
+        w.outline = {{x, z}, {x + 24, z}, {x + 24, z + 24}, {x, z + 24}};
+        return w;
+    };
+    scene.water.push_back(pond("near", 4, 4, 8.0f));
+    run.frames(0.3);
+    GIANT_CHECK(wake.editing() && wake.grid()->width() == 64);
+    // Another on the north bank's far corner while it still moves: far (some 170 m off), so a window
+    // of its own, not one stretched over both (that one would start west of the first pond).
+    scene.water.push_back(pond("far", 200, 200, 14.0f));
+    run.frames(0.3);
+    GIANT_CHECK(wake.editing() && wake.grid()->width() == 64);
+    GIANT_CHECK(wake.origin().x > 28.0 && wake.origin().z > 28.0);
+    // A third beside it: near, the same window grows (or stays) over both.
+    scene.water.push_back(pond("beside", 170, 200, 14.0f));
+    run.frames(0.3);
+    GIANT_CHECK(wake.editing() && wake.origin().x <= 170.0);
+}

@@ -124,6 +124,21 @@ std::string apply_water(const Json& args, Water& w) {
         }
     }
     if (const auto bad = world::check_water(w)) return *bad;
+    // (only when the outline or kind is set, so a lake saved with a bad shore can still be changed)
+    if (args.contains("outline") || args.contains("kind")) {
+        if (const auto bad = world::check_lake_shore(w)) return *bad;
+    }
+    return {};
+}
+
+// A second sea: refused (one level everywhere the ground is under it; two would disagree).
+std::string second_sea(const Waters& waters, const Water& w, const std::string& was) {
+    if (w.kind != world::WaterKind::sea) return {};
+    for (const Water& o : waters) {
+        if (o.kind == world::WaterKind::sea && o.name != was) {
+            return "there is a sea already (\"" + o.name + "\"): a scene has one sea, set_water changes its level";
+        }
+    }
     return {};
 }
 
@@ -176,6 +191,7 @@ CommandResult add_waters(EditorState& state, CommandContext& context, std::vecto
             return CommandResult::failure("there is water named \"" + w.name + "\" already");
         }
         if (const auto bad = world::check_water(w)) return CommandResult::failure(w.name + ": " + *bad);
+        if (const auto bad = world::check_lake_shore(w)) return CommandResult::failure(w.name + ": " + *bad);
     }
     Waters before = waters;
     Json list = Json::array();
@@ -254,6 +270,7 @@ void register_water_commands(ai::CommandRegistry& registry, EditorState& state) 
              }
              Water w;
              if (std::string bad = apply_water(args, w); !bad.empty()) return CommandResult::failure(bad);
+             if (std::string bad = second_sea(waters, w, {}); !bad.empty()) return CommandResult::failure(bad);
              Waters before = waters;
              waters.push_back(w);
              record(state, context, std::move(before), waters);
@@ -285,6 +302,7 @@ void register_water_commands(ai::CommandRegistry& registry, EditorState& state) 
                  fields.erase("new_name");
              }
              if (std::string bad = apply_water(fields, changed); !bad.empty()) return CommandResult::failure(bad);
+             if (std::string bad = second_sea(waters, changed, name); !bad.empty()) return CommandResult::failure(bad);
              Waters before = waters;
              *w = changed;
              record(state, context, std::move(before), waters);

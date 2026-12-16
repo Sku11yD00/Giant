@@ -192,3 +192,43 @@ GIANT_TEST("water commands: trace_river leaves the puddles of rough ground to th
     GIANT_CHECK(r.ok && r.value["lakes_skipped"] == 0);
     GIANT_CHECK(f.state.scene.water.size() == 1); // no lake: each pit is a puddle under 100 square metres
 }
+
+GIANT_TEST("water commands: a lake whose outline crosses itself or has no area, or a second sea, is refused") {
+    Fixture f;
+    const auto lake = [](const char* name, Json outline) {
+        return Json{{"name", name}, {"kind", "lake"}, {"level", 1.0}, {"outline", std::move(outline)}};
+    };
+    // A bow tie, a line, three points that are two, a shore touching itself at a corner.
+    ai::CommandResult r = f.run("create_water", lake("bow", Json::array({{0, 0}, {10, 10}, {10, 0}, {0, 6}})));
+    GIANT_CHECK(!r.ok && r.error.find("crosses") != std::string::npos);
+    r = f.run("create_water", lake("line", Json::array({{0, 0}, {5, 5}, {10, 10}})));
+    GIANT_CHECK(!r.ok && r.error.find("no area") != std::string::npos);
+    GIANT_CHECK(!f.run("create_water", lake("two", Json::array({{0, 0}, {5, 5}, {5, 5}}))).ok);
+    GIANT_CHECK(!f.run("create_water", lake("pinch", Json::array({{0, 0}, {10, 0}, {5, 5}, {10, 10}, {0, 10}, {5, 5}}))).ok);
+    GIANT_CHECK(f.state.scene.water.empty());
+    // Points repeated one after another, or the first again at the end: fine (left out).
+    GIANT_CHECK(f.run("create_water", lake("pond", Json::array({{0, 0}, {10, 0}, {10, 0}, {10, 10}, {0, 10}, {0, 0}}))).ok);
+    // Changed to cross: refused, the pond as it was.
+    GIANT_CHECK(!f.run("set_water", {{"name", "pond"}, {"outline", Json::array({{0, 0}, {10, 10}, {10, 0}, {0, 6}})}}).ok);
+    GIANT_CHECK(f.state.scene.water[0].outline.size() == 6);
+    // A lake saved with a bad shore (not drawn) still opens, and its level can be changed.
+    world::Water bad;
+    bad.name = "bad";
+    bad.kind = world::WaterKind::lake;
+    bad.level = 1.0f;
+    bad.outline = {{0, 0}, {10, 10}, {10, 0}, {0, 6}};
+    GIANT_CHECK(!world::check_water(bad).has_value() && world::check_lake_shore(bad).has_value());
+    world::Scene with_bad;
+    with_bad.water.push_back(bad);
+    world::Scene loaded;
+    GIANT_CHECK(!world::load_scene(world::save_scene(with_bad), loaded).has_value() && loaded.water.size() == 1);
+    f.state.scene.water.push_back(bad);
+    GIANT_CHECK(f.run("set_water", {{"name", "bad"}, {"level", 2.0}}).ok);
+    // One sea: a second refused, made or changed to one; the sea renamed or changed is fine.
+    GIANT_CHECK(f.run("create_water", {{"name", "sea"}, {"kind", "sea"}, {"level", 0.0}}).ok);
+    r = f.run("create_water", {{"name", "ocean"}, {"kind", "sea"}, {"level", 0.0}});
+    GIANT_CHECK(!r.ok && r.error.find("sea already") != std::string::npos);
+    GIANT_CHECK(!f.run("set_water", {{"name", "pond"}, {"kind", "sea"}}).ok);
+    GIANT_CHECK(f.run("set_water", {{"name", "sea"}, {"level", 0.5}, {"new_name", "the sea"}}).ok);
+    GIANT_CHECK(f.run("set_water", {{"name", "the sea"}, {"kind", "sea"}}).ok);
+}
