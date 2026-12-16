@@ -1861,6 +1861,10 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   `InstanceStore` keeps after the scene's instances (anchored at the
   camera, their not-drawn bits set until the shader clears them), so
   culling, raster, shading and wind take them like any other instance.
+  A mirror's view (a lake's planar reflection) culls them too: grown for
+  the main view's frustum, which holds most of what water mirrors (the far
+  bank's grass and bushes stand over their reflection on screen); shadow
+  views do not (their cache keeps pages it could not keep up to date).
   `render/src/foliage.h` is its CPU twin, tested. The ground reaches the
   GPU through two `GroundTileStore`s (the terrain paint store,
   generalised: 4-byte samples, hash table of tiles): heights on the

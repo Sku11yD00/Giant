@@ -345,9 +345,10 @@ struct Renderer::FrameData {
     rhi::TransientMemory instances;
     rhi::TransientMemory meshes;
     u32 instance_count = 0;
-    // The scene's alone, without the GPU foliage after them: shadow and mirror views cull
-    // these (foliage is grown for the main view's frustum only, and the shadow cache keeps
-    // pages it could not keep up to date).
+    // The scene's alone, without the GPU foliage after them: shadow views cull these (the
+    // shadow cache keeps pages it could not keep up to date). A mirror's view culls the
+    // foliage too: grown for the main view's frustum, which holds what a lake mirrors of
+    // its banks seen across it (their reflection lies under them on screen).
     u32 scene_instance_count = 0;
     u32 tree_levels = 0; // deepest LOD tree of any mesh drawn
     bool occlusion = false;
@@ -4585,7 +4586,8 @@ float mirror_reach(const RenderSettings& settings, bool water) {
 bool Renderer::raster_mirror(rhi::CommandList& cmd, const FrameData& all, const FrameInput& frame,
                              const gpu::FrameConstants& base) {
     FrameData data = all;
-    data.instance_count = all.scene_instance_count; // (no foliage: grown for the main view)
+    // (The foliage too: grown for the main view, which sees most of what water mirrors,
+    // the far bank's grass and bushes over their reflection.)
     const MirrorView& m = *m_mirror;
     mirror_scissor(m, m_mirror_targets[m_mirror_set].width, m_mirror_targets[m_mirror_set].height, m_mirror_box);
     if (!m.on || data.instance_count == 0 || m_mirror_box[2] == 0 || m_mirror_box[3] == 0) {
@@ -5808,7 +5810,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         const bool mirrors = ensure_mirror_targets(0, settings.planar_reflection_scale);
         const bool waters = water_mirrors &&
                             ensure_mirror_targets(1, std::isfinite(settings.planar_water_scale) ? settings.planar_water_scale : 0.5f);
-        const bool lists = !m_valid.empty() && ensure_cull_buffers(m_mirror_cull, static_cast<u32>(m_valid.size()));
+        const bool lists = !m_valid.empty() && ensure_cull_buffers(m_mirror_cull, static_cast<u32>(m_valid.size()) + m_foliage_grown);
         if (lists && (mirrors || waters)) {
             // What the water pass saw of the seas and of the other water a frame or two
             // ago: a water's rectangle says little of what shows of it (a sea's is
