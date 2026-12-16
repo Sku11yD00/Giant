@@ -1,0 +1,168 @@
+﻿[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on wasapi
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] editor: first frame drawn
+[info] editor: imported @tree/broadleaf/1/wood: 23427 triangles, 489 clusters in 9 levels (0.14 s)
+[info] editor: imported @tree/broadleaf/1/leaves: 175896 triangles, 4641 clusters in 10 levels (0.24 s)
+[info] editor: imported @tree/broadleaf/2/wood: 25686 triangles, 526 clusters in 9 levels (0.13 s)
+[info] editor: imported @tree/broadleaf/2/leaves: 176208 triangles, 4684 clusters in 10 levels (0.23 s)
+[info] editor: imported @tree/broadleaf/3/wood: 24030 triangles, 481 clusters in 9 levels (0.14 s)
+[info] editor: imported @tree/broadleaf/3/leaves: 176064 triangles, 4688 clusters in 10 levels (0.22 s)
+[info] editor: imported @tree/conifer/1/wood: 28328 triangles, 679 clusters in 9 levels (0.20 s)
+[info] editor: imported @tree/conifer/1/leaves: 197584 triangles, 8322 clusters in 11 levels (0.38 s)
+[info] editor: imported @tree/conifer/2/wood: 35502 triangles, 862 clusters in 10 levels (0.21 s)
+[info] editor: imported @tree/conifer/2/leaves: 197000 triangles, 8305 clusters in 11 levels (0.38 s)
+[info] editor: imported C:/Users/gagem/AppData/Local/Temp/tmp66d1l39d/clump.glb: 54 triangles, 1 clusters in 1 levels (0.01 s)
+[info] editor: frame time 27.240635 ms
+[info] editor: frame time 20.716818 ms
+[info] editor: frame time 19.198790 ms
+[info] editor: frame time 16.667214 ms
+[info] editor: rendered 1200 frames
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on wasapi
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] editor: first frame drawn
+[info] editor: imported @tree/broadleaf/1/wood: 23427 triangles, 489 clusters in 9 levels (0.11 s)
+[info] editor: imported @tree/broadleaf/1/leaves: 175896 triangles, 4641 clusters in 10 levels (0.19 s)
+[info] editor: imported @tree/broadleaf/2/wood: 25686 triangles, 526 clusters in 9 levels (0.12 s)
+[info] editor: imported @tree/broadleaf/2/leaves: 176208 triangles, 4684 clusters in 10 levels (0.19 s)
+[info] editor: imported @tree/broadleaf/3/wood: 24030 triangles, 481 clusters in 9 levels (0.11 s)
+[info] editor: imported @tree/broadleaf/3/leaves: 176064 triangles, 4688 clusters in 10 levels (0.19 s)
+[info] editor: imported @tree/conifer/1/wood: 28328 triangles, 679 clusters in 9 levels (0.17 s)
+[info] editor: imported @tree/conifer/1/leaves: 197584 triangles, 8322 clusters in 11 levels (0.34 s)
+[info] editor: imported @tree/conifer/2/wood: 35502 triangles, 862 clusters in 10 levels (0.18 s)
+[info] editor: imported @tree/conifer/2/leaves: 197000 triangles, 8305 clusters in 11 levels (0.34 s)
+[info] editor: imported C:/Users/gagem/AppData/Local/Temp/tmpg5rfk2qf/clump.glb: 54 triangles, 1 clusters in 1 levels (0.00 s)
+[info] editor: frame time 26.458394 ms
+[info] editor: frame time 18.952290 ms
+[info] editor: frame time 19.284228 ms
+[info] editor: frame time 16.674923 ms
+[info] editor: rendered 1200 frames
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on wasapi
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] editor: first frame drawn
+[info] editor: imported @tree/broadleaf/1/wood: 23427 triangles, 489 clusters in 9 levels (0.12 s)
+[info] editor: imported @tree/broadleaf/1/leaves: 175896 triangles, 4641 clusters in 10 levels (0.20 s)
+[info] editor: imported @tree/broadleaf/2/wood: 25686 triangles, 526 clusters in 9 levels (0.12 s)
+[info] editor: imported @tree/broadleaf/2/leaves: 176208 triangles, 4684 clusters in 10 levels (0.19 s)
+[info] editor: imported @tree/broadleaf/3/wood: 24030 triangles, 481 clusters in 9 levels (0.11 s)
+[info] editor: imported @tree/broadleaf/3/leaves: 176064 triangles, 4688 clusters in 10 levels (0.19 s)
+[info] editor: imported @tree/conifer/1/wood: 28328 triangles, 679 clusters in 9 levels (0.18 s)
+[info] editor: imported @tree/conifer/1/leaves: 197584 triangles, 8322 clusters in 11 levels (0.35 s)
+[info] editor: imported @tree/conifer/2/wood: 35502 triangles, 862 clusters in 10 levels (0.19 s)
+[info] editor: imported @tree/conifer/2/leaves: 197000 triangles, 8305 clusters in 11 levels (0.34 s)
+[info] editor: imported C:/Users/gagem/AppData/Local/Temp/tmp3l6fhyje/clump.glb: 54 triangles, 1 clusters in 1 levels (0.00 s)
+[info] editor: frame time 26.276188 ms
+[info] editor: frame time 18.758076 ms
+[info] editor: frame time 19.334287 ms
+[info] editor: frame time 16.594217 ms
+[info] editor: rendered 1200 frames
+(the window is a background one: never focused, so Windows may give it less time than a window in front; the budgets were set in front)
+grass_stress_probe: room 65536: 3840x2054 pixels, NVIDIA GeForce RTX 5090
+foliage_probe: room 65536 in_grass: GPU total 15.91 ms; foliage 0.03, culling 0.21, raster 0.89, shading 7.00, shadows 0.52; kinds 4 grown 55854 wanted 55854 thin 1.0 waiting 0
+grass_stress_probe: room 65536 in_grass: foliage wanted 55854 grown 55854 (room 0) thin 1.0; about 502,686 blades (3,016,116 triangles of foliage) drawn; scene triangles 4,837,907 clusters 79,275 instances 47,521 overflow False
+foliage_probe: room 65536 across: GPU total 15.38 ms; foliage 0.02, culling 0.16, raster 0.75, shading 6.10, shadows 0.54; kinds 4 grown 41165 wanted 41165 thin 1.0 waiting 0
+grass_stress_probe: room 65536 across: foliage wanted 41165 grown 41165 (room 0) thin 1.0; about 370,485 blades (2,222,910 triangles of foliage) drawn; scene triangles 4,372,966 clusters 71,139 instances 42,543 overflow False
+foliage_probe: room 65536 high: GPU total 15.52 ms; foliage 0.03, culling 0.15, raster 0.83, shading 8.80, shadows 0.48; kinds 4 grown 39581 wanted 39581 thin 1.0 waiting 0
+grass_stress_probe: room 65536 high: foliage wanted 39581 grown 39581 (room 0) thin 1.0; about 356,229 blades (2,137,374 triangles of foliage) drawn; scene triangles 4,338,250 clusters 70,584 instances 40,872 overflow False
+grass_stress_probe: room 65536 walk: 242 frames, average 16.52 ms, median 16.59, p99 17.78, worst 17.86, hitches 0
+(the window is a background one: never focused, so Windows may give it less time than a window in front; the budgets were set in front)
+grass_stress_probe: room 524288: 3840x2054 pixels, NVIDIA GeForce RTX 5090
+foliage_probe: room 524288 in_grass: GPU total 15.97 ms; foliage 0.03, culling 0.21, raster 0.90, shading 7.02, shadows 0.48; kinds 4 grown 55854 wanted 55854 thin 1.0 waiting 0
+grass_stress_probe: room 524288 in_grass: foliage wanted 55854 grown 55854 (room 0) thin 1.0; about 502,686 blades (3,016,116 triangles of foliage) drawn; scene triangles 4,941,907 clusters 81,022 instances 48,853 overflow False
+foliage_probe: room 524288 across: GPU total 15.37 ms; foliage 0.02, culling 0.16, raster 0.75, shading 6.09, shadows 0.57; kinds 4 grown 41165 wanted 41165 thin 1.0 waiting 0
+grass_stress_probe: room 524288 across: foliage wanted 41165 grown 41165 (room 0) thin 1.0; about 370,485 blades (2,222,910 triangles of foliage) drawn; scene triangles 4,371,739 clusters 71,128 instances 42,536 overflow False
+foliage_probe: room 524288 high: GPU total 15.81 ms; foliage 0.02, culling 0.15, raster 0.83, shading 8.85, shadows 0.48; kinds 4 grown 39581 wanted 39581 thin 1.0 waiting 0
+grass_stress_probe: room 524288 high: foliage wanted 39581 grown 39581 (room 0) thin 1.0; about 356,229 blades (2,137,374 triangles of foliage) drawn; scene triangles 4,338,154 clusters 70,584 instances 40,872 overflow False
+grass_stress_probe: room 524288 walk: 242 frames, average 16.42 ms, median 16.53, p99 17.49, worst 17.52, hitches 0
+(the window is a background one: never focused, so Windows may give it less time than a window in front; the budgets were set in front)
+grass_stress_probe: room 2097152: 3840x2054 pixels, NVIDIA GeForce RTX 5090
+foliage_probe: room 2097152 in_grass: GPU total 15.96 ms; foliage 0.03, culling 0.22, raster 0.90, shading 6.97, shadows 0.52; kinds 4 grown 55854 wanted 55854 thin 1.0 waiting 0
+grass_stress_probe: room 2097152 in_grass: foliage wanted 55854 grown 55854 (room 0) thin 1.0; about 502,686 blades (3,016,116 triangles of foliage) drawn; scene triangles 5,012,844 clusters 82,092 instances 49,377 overflow False
+foliage_probe: room 2097152 across: GPU total 15.39 ms; foliage 0.02, culling 0.18, raster 0.76, shading 6.11, shadows 0.56; kinds 4 grown 41165 wanted 41165 thin 1.0 waiting 0
+grass_stress_probe: room 2097152 across: foliage wanted 41165 grown 41165 (room 0) thin 1.0; about 370,485 blades (2,222,910 triangles of foliage) drawn; scene triangles 4,376,275 clusters 71,199 instances 42,549 overflow False
+foliage_probe: room 2097152 high: GPU total 15.93 ms; foliage 0.03, culling 0.16, raster 0.83, shading 8.84, shadows 0.48; kinds 4 grown 39581 wanted 39581 thin 1.0 waiting 0
+grass_stress_probe: room 2097152 high: foliage wanted 39581 grown 39581 (room 0) thin 1.0; about 356,229 blades (2,137,374 triangles of foliage) drawn; scene triangles 4,338,152 clusters 70,584 instances 40,872 overflow False
+grass_stress_probe: room 2097152 walk: 242 frames, average 16.43 ms, median 16.54, p99 17.49, worst 18.03, hitches 0
+
+===== scatter_stress_probe.py (same build) =====
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on wasapi
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] editor: first frame drawn
+scatter_stress: NVIDIA GeForce RTX 5090 (d3d12)
+scatter_stress: undo/redo tools: ['undo', 'redo']
+[info] editor: imported @tree/broadleaf/1/wood: 23427 triangles, 489 clusters in 9 levels (0.12 s)
+[info] editor: imported @tree/broadleaf/1/leaves: 175896 triangles, 4641 clusters in 10 levels (0.20 s)
+[info] editor: imported @tree/broadleaf/2/wood: 25686 triangles, 526 clusters in 9 levels (0.12 s)
+[info] editor: imported @tree/broadleaf/2/leaves: 176208 triangles, 4684 clusters in 10 levels (0.20 s)
+[info] editor: imported @tree/broadleaf/3/wood: 24030 triangles, 481 clusters in 9 levels (0.12 s)
+[info] editor: imported @tree/broadleaf/3/leaves: 176064 triangles, 4688 clusters in 10 levels (0.19 s)
+[info] editor: imported @tree/conifer/1/wood: 28328 triangles, 679 clusters in 9 levels (0.17 s)
+[info] editor: imported @tree/conifer/1/leaves: 197584 triangles, 8322 clusters in 11 levels (0.34 s)
+[info] editor: imported @tree/conifer/2/wood: 35502 triangles, 862 clusters in 10 levels (0.18 s)
+[info] editor: imported @tree/conifer/2/leaves: 197000 triangles, 8305 clusters in 11 levels (0.35 s)
+(the window is a background one: never focused, so Windows may give it less time than a window in front; the budgets were set in front)
+scatter_stress: town alone: placed in 1.59 s over 21 frames; frames median 75.67 ms p99 102.02 worst 102.02 (20 over 25 ms); points 4787 cells 110 instances 9574 cut short 0 still building 0
+scatter_stress: layers the town has: ['grove 0', 'grove 1', 'grove 2', 'grove 3', 'grove 4', 'forest 0', 'forest 1', 'forest 2', 'forest 3']
+[info] editor: imported C:/Users/gagem/AppData/Local/Temp/tmptr_xjxca/pebble.glb: 64 triangles, 1 clusters in 1 levels (0.01 s)
+[info] editor: frame time 41.404902 ms
+scatter_stress: A: 32 add_scatter_layer calls: ms each [16.97, 16.36, 15.75, 15.85, 16.05, 15.86, 15.9, 16.09, 16.55, 16.13, 17.8, 18.36, 19.09, 19.0, 18.42, 18.57, 20.48, 20.31, 19.19, 19.11, 22.4, 19.2, 19.03, 18.49, 19.03, 19.4, 19.35, 19.99, 20.15, 19.99, 20.13, 20.36]; failures []
+scatter_stress: A: 32 sparse layers: placed in 0.41 s over 21 frames; frames median 17.14 ms p99 23.3 worst 23.3 (0 over 25 ms); points 83267 cells 114 instances 88054 cut short 0 still building 0
+scatter_stress: A: get_scatter took 18.21 ms
+scatter_stress: B: add_scatter_layer spacing 0.25 over 200 x 200 m: 5.80 ms 
+scatter_stress: B: 0.25 m points over 200 x 200 m: placed in 0.56 s over 21 frames; frames median 22.15 ms p99 38.5 worst 38.5 (6 over 25 ms); points 262432 cells 114 instances 267071 cut short 12 still building 0
+scatter_stress: B: get_scatter took 30.65 ms
+scatter_stress: C: set_scatter_layer spacing 0.5: 11.43 ms 
+scatter_stress: C: re-placed at 0.5 m: placed in 0.54 s over 21 frames; frames median 21.33 ms p99 37.04 worst 37.04 (5 over 25 ms); points 221600 cells 114 instances 226370 cut short 6 still building 0
+scatter_stress: D: graph layer with prune 0.6 over 80 x 80 m: 21.48 ms 
+scatter_stress: D: prune graph: placed in 0.62 s over 21 frames; frames median 22.8 ms p99 64.51 worst 64.51 (5 over 25 ms); points 221601 cells 114 instances 226370 cut short 6 still building 0
+scatter_stress: D: inspect_scatter_graph 29.52 ms: {"cell": [1, 0], "nodes": [{"id": "sample", "ms": 2.6361, "points": 68012, "used": true}, {"id": "field", "ms": 0.1639, "points": 42371, "used": true}, {"id": "clumps", "ms": 0.8271, "points": 42371, "used": true}, {"id": "apart", "ms": 2.871, "points": 2350, "used": true}], "placed": 2250}
+scatter_stress: E: stroke 5 refused after 28.04 ms: tool brush_scatter failed: erase: at most 4096 brush dabs
+scatter_stress: E: brush_scatter ms each [23.19, 27.95, 34.12, 28.24, 27.88, 28.04]; last null
+[info] editor: frame time 27.042329 ms
+scatter_stress: E: after erase strokes: placed in 0.46 s over 21 frames; frames median 22.23 ms p99 26.13 worst 26.13 (2 over 25 ms); points 220572 cells 114 instances 225341 cut short 6 still building 0
+scatter_stress: E: clear 10.19 ms 
+scatter_stress: E: after clear: placed in 0.49 s over 21 frames; frames median 22.92 ms p99 30.85 worst 30.85 (4 over 25 ms); points 221601 cells 114 instances 226370 cut short 6 still building 0
+[info] editor: frame time 15.699426 ms
+[info] editor: frame time 14.801708 ms
+scatter_stress: F: flight 4 m up over 280 m through all layers: {"frames": 603, "average_ms": 15.34, "median_ms": 15.59, "p99_ms": 17.6, "worst_ms": 18.1, "hitches": 0}
+scatter_stress: G: undo 0: 15.43 ms 
+scatter_stress: G: undo 1: 16.15 ms 
+scatter_stress: G: undo 2: 16.40 ms 
+scatter_stress: G: undo 3: 16.46 ms 
+scatter_stress: G: undo 4: 16.09 ms 
+scatter_stress: G: after 5 undos: placed in 0.38 s over 21 frames; frames median 16.18 ms p99 17.33 worst 17.33 (0 over 25 ms); points 221236 cells 108 instances 225846 cut short 6 still building 0
+scatter_stress: G: redo 0: 12.31 ms 
+scatter_stress: G: redo 1: 15.89 ms 
+scatter_stress: G: redo 2: 16.33 ms 
+scatter_stress: G: redo 3: 16.20 ms 
+scatter_stress: G: redo 4: 16.14 ms 
+scatter_stress: G: after 5 redos: placed in 0.38 s over 21 frames; frames median 16.24 ms p99 17.06 worst 17.06 (0 over 25 ms); points 221442 cells 108 instances 226052 cut short 6 still building 0
+[info] editor: frame time 16.412662 ms
+scatter_stress: H: 34 remove_scatter_layer calls: ms each [12.32, 15.64, 16.47, 17.39, 16.63, 17.22, 17.35, 16.3, 17.49, 15.77, 15.83, 16.77, 16.61, 15.8, 15.81, 16.11, 15.85, 17.73, 16.44, 17.23, 17.04, 16.14, 18.1, 15.85, 16.83, 17.43, 16.86, 17.2, 16.63, 16.38, 17.27, 17.03, 17.49, 17.27]
+scatter_stress: H: stress layers removed: placed in 0.74 s over 43 frames; frames median 16.03 ms p99 33.41 worst 33.41 (1 over 25 ms); points 4851 cells 108 instances 9702 cut short 0 still building 0
+scatter_stress: H: stress layers left: []; points now 4851 (town alone had 4787)
+scatter_stress: summary {"baseline": {"seconds": 1.59, "frames": 21, "median_ms": 75.67, "p99_ms": 102.02, "worst_ms": 102.02, "over_25ms": 20, "points": 4787, "cells": 110, "instances": 9574, "cut_short": 0, "still_building": 0}, "A_add_ms": {"median": 19.03, "worst": 22.4, "failures": 0}, "A_settle": {"seconds": 0.41, "frames": 21, "median_ms": 17.14, "p99_ms": 23.3, "worst_ms": 23.3, "over_25ms": 0, "points": 83267, "cells": 114, "instances": 88054, "cut_short": 0, "still_building": 0}, "A_get_scatter_ms": 18.21, "B_add_ms": 5.8, "B_settle": {"seconds": 0.56, "frames": 21, "median_ms": 22.15, "p99_ms": 38.5, "worst_ms": 38.5, "over_25ms": 6, "points": 262432, "cells": 114, "instances": 267071, "cut_short": 12, "still_building": 0}, "B_get_scatter_ms": 30.65, "C_set_ms": 11.43, "C_settle": {"seconds": 0.54, "frames": 21, "median_ms": 21.33, "p99_ms": 37.04, "worst_ms": 37.04, "over_25ms": 5, "points": 221600, "cells": 114, "instances": 226370, "cut_short": 6, "still_building": 0}, "D_add_ms": 21.48, "D_settle": {"seconds": 0.62, "frames": 21, "median_ms": 22.8, "p99_ms": 64.51, "worst_ms": 64.51, "over_25ms": 5, "points": 221601, "cells": 114, "instances": 226370, "cut_short": 6, "still_building": 0}, "D_inspect_ms": 29.52, "E_brush_ms": {"strokes": 6, "median": 28.04, "worst": 34.12, "last": null}, "E_settle": {"seconds": 0.46, "frames": 21, "median_ms": 22.23, "p99_ms": 26.13, "worst_ms": 26.13, "over_25ms": 2, "points": 220572, "cells": 114, "instances": 225341, "cut_short": 6, "still_building": 0}, "E_clear_settle": {"seconds": 0.49, "frames": 21, "median_ms": 22.92, "p99_ms": 30.85, "worst_ms": 30.85, "over_25ms": 4, "points": 221601, "cells": 114, "instances": 226370, "cut_short": 6, "still_building": 0}, "F_flight": {"frames": 603, "average_ms": 15.34, "median_ms": 15.59, "p99_ms": 17.6, "worst_ms": 18.1, "hitches": 0}, "G_after_undo": {"seconds": 0.38, "frames": 21, "median_ms": 16.18, "p99_ms": 17.33, "worst_ms": 17.33, "over_25ms": 0, "points": 221236, "cells": 108, "instances": 225846, "cut_short": 6, "still_building": 0}, "G_after_redo": {"seconds": 0.38, "frames": 21, "median_ms": 16.24, "p99_ms": 17.06, "worst_ms": 17.06, "over_25ms": 0, "points": 221442, "cells": 108, "instances": 226052, "cut_short": 6, "still_building": 0}, "H_settle": {"seconds": 0.74, "frames": 43, "median_ms": 16.03, "p99_ms": 33.41, "worst_ms": 33.41, "over_25ms": 1, "points": 4851, "cells": 108, "instances": 9702, "cut_short": 0, "still_building": 0}, "H_left": []}
+[info] editor: rendered 1338 frames
