@@ -350,6 +350,7 @@ struct Editor {
         register_scene_commands(commands, state);
         register_terrain_commands(commands, state);
         register_effects_commands(commands, state);
+        register_cutscene_commands(commands, state);
         register_people_commands(commands, state);
     }
     bool run(const char* name, const ai::Json& args = ai::Json::object()) { return commands.execute(name, args).ok; }
@@ -1316,6 +1317,37 @@ GIANT_TEST("world streaming: water is saved in world.json, comes back on open, a
     GIANT_CHECK(e.run("close_world") && e.run("new_scene") && e.state.scene.water.empty());
     GIANT_CHECK(e.run("open_world", {{"folder", e.folder()}}));
     GIANT_CHECK(e.state.scene.water.size() == 1 && e.state.scene.water[0] == sea);
+}
+
+GIANT_TEST("world streaming: cutscenes are saved in world.json and come back on open; far entities may be named") {
+    Editor e;
+    if (e.w.renderer == nullptr) return;
+    GIANT_CHECK(e.run("create_entities", {{"entities", {{{"position", {5, 0, 5}}}, {{"position", {2570, 0, 5}}}}}}));
+    const world::EntityId near_id = e.state.scene.entities()[0].id;
+    const world::EntityId far_id = e.state.scene.entities()[1].id;
+    const ai::Json cut = {{"name", "pan"},
+                          {"seconds", 4},
+                          {"end", "loop"},
+                          {"camera", {{{"t", 0}, {"position", {0, 5, 0}}}, {{"t", 4}, {"position", {10, 5, 0}}}}},
+                          {"tracks", {{{"entity", far_id}, {"keys", {{{"t", 0}, {"position", {2570, 0, 5}}}}}}}},
+                          {"sounds", {{{"t", 1}, {"sound", "tone"}, {"entity", near_id}}}}};
+    GIANT_CHECK(e.run("set_cutscene", cut));
+    GIANT_CHECK(e.run("save_world", {{"folder", e.folder()}}));
+    const std::vector<world::Cutscene> saved = e.state.scene.cutscenes;
+    GIANT_CHECK(!e.commands.execute("get_world").value["unsaved_settings"].get<bool>());
+    e.state.scene.cutscenes[0].seconds = 5.0;
+    GIANT_CHECK(e.commands.execute("get_world").value["unsaved_settings"].get<bool>());
+    GIANT_CHECK(e.run("close_world") && e.run("new_scene") && e.state.scene.cutscenes.empty());
+    GIANT_CHECK(e.run("open_world", {{"folder", e.folder()}}));
+    GIANT_CHECK(e.state.scene.cutscenes == saved);
+    e.settle(10.0, 10.0);
+    // The far cell is not loaded: its entity may still be named (it is kept, and skipped while away).
+    GIANT_CHECK(e.state.scene.find(far_id) == nullptr);
+    ai::Json again = cut;
+    again["seconds"] = 6;
+    GIANT_CHECK(e.run("set_cutscene", again));
+    const ai::Json listed = e.commands.execute("get_cutscenes").value;
+    GIANT_CHECK(listed["cutscenes"][0]["missing"] == ai::Json::array({far_id}));
 }
 
 GIANT_TEST("world streaming: effects are saved in world.json, come back on open, and renames wait for every cell") {

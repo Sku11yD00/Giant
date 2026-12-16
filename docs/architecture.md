@@ -6190,6 +6190,68 @@ but grit, which the rain keeps down). The
 gates that fly the storm count draws less the particles' two passes, which
 come and go with what is alive.
 
+## Cutscenes (timeline piece 1)
+
+A cutscene is world data (`world/cutscene.h`), saved with the scene and the
+world's world.json like effects: a `name`, a length in `seconds` (at most
+600), camera keys, entity tracks, clip and sound events, and what happens at
+its `end` (stop, hold, loop). At most 64 a scene; 1024 keys a track, 64
+tracks and 8192 track keys in all, 1024 clips and 1024 sounds a cutscene, so
+the largest is about 700 KB in memory (3.7 MB of text); and 65536 keys and
+16384 events in all a scene's cutscenes, so 64 of the largest cannot make a
+scene of hundreds of megabytes (seven of the largest fit). `load_cutscene` and the scene's reader
+share one strict path (unknown keys, non-finite or out-of-range numbers,
+keys out of order or two at one time are refused, with where); events are
+put in time order on reading, keys are not (two keys at once have no
+meaning to guess).
+
+Sampling is pure and in the world module: a binary search finds the stretch
+a time is in, a key's `ease` (linear or smoothstep) shapes the stretch from
+it to the next, positions run on a centripetal Catmull-Rom curve (worked out
+about the stretch's first key, so far positions keep their millimetres; a
+point on top of its neighbour is taken as an end, so repeated keys do not
+blow the curve up), the camera's yaw goes the short way round (359 to 1
+passes 0), rotations are slerped the short way, scales lerped. A track keys
+rotation and scale on every key or none; none leaves the entity's own.
+
+The editor's `CutsceneState` (editor/src/cutscene_state.h) plays one at a
+time, on a copy taken when it starts (`set_cutscene` refreshes the copy of
+the one playing, keeping its time). It is made at start-up and updated once
+a frame by the main loop after play's step, with the game's seconds: time
+on, then the camera where its keys put it, then its entities posed, then
+the events it passed run. The camera is taken over and handed back by value:
+the first frame it drives keeps the camera as it was; a frame that finds the
+camera other than what it last wrote (play's eyes moved it, a command set
+it) keeps that one instead, so play goes on from its own eyes and a
+`set_camera` meanwhile is not undone. The editor's fly camera does not take
+input while one drives. Entity tracks are view state, like animation: the
+poses go to the scene's drawing (`SceneFrame::cutscene`, looked up before
+every other pose) and never into the scene or the undo history; entities
+that start or stop being posed are redrawn (kept out of the voxel world
+while they move), the rest moved in place. Tracks whose entity is not in the
+scene (deleted, or a cell not loaded) are skipped and counted.
+
+Events fire once each as time passes them: a cursor per list stands at the
+first event not yet fired, and a step from a to b fires those in [a, b) (at
+the end [a, end], so one at the very end fires), whatever the step's size.
+`from` and seeks move the cursors by binary search without firing what they
+jump over. A loop fires the rest of its pass, skips whole passes a long step
+went over, then fires the new pass up to its time. Fired events go into a
+queue made once at its cap (two passes' worth) and are run by the main loop
+as the commands they stand for (`play_animation`, `speak` with its lip sync
+and subtitles, `play_sound`), off the undo history; a command cannot run
+commands, so those fired by `play_cutscene` or `step_cutscene` run on the
+next frame. A frame costs a binary search and a curve per track and no
+allocation once playing: the largest cutscene (64 tracks, 1024 camera keys)
+updates in a few microseconds (the stress test in editor/tests/test_cutscenes.cpp
+prints it). `step_cutscene` moves by an exact step for frames exported one
+by one (timeline piece 3).
+
+A line spoken by a moved entity comes from where its track has it. Known
+limits: hair and growth still follow an entity's scene place (or physics
+and walker pose), not a cutscene track's. An undo of a
+`set_cutscene` does not refresh the copy playing (play it again).
+
 ## Where water goes (living-ground plan, piece 1)
 
 The living-ground plan (design: https://claude.ai/artifact/HC6jLZSP1N7uTPdMHeGueV)

@@ -93,6 +93,7 @@ LiveSnapshot gather(EditorState& state, const ai::CommandRegistry& registry, std
         scene.container("people", state.scene.people);
         scene.container("water", state.scene.water);
         scene.container("effects", state.scene.effects);
+        scene.container("cutscenes", state.scene.cutscenes);
         scene.container("scatter layers", state.scene.scatter);
         scene.container("places", state.scene.places);
         scene.container("kits", state.scene.kits);
