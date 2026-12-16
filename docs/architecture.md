@@ -6234,9 +6234,11 @@ passes 0), rotations are slerped the short way, scales lerped. A track keys
 rotation and scale on every key or none; none leaves the entity's own.
 
 Editing: `set_cutscene` replaces one whole; `set_cutscene_key`,
-`remove_cutscene_key` and `key_camera_here` change one key (a camera key,
-or a track's, by its entity or its place), so neither the AI nor the undo
-history carries a whole cutscene for a small change. Every edit keeps the
+`remove_cutscene_key`, `move_cutscene_key` and `key_camera_here` change one
+key (a camera key, or a track's, by its entity or its place),
+`move_cutscene_event` and `remove_cutscene_event` one clip or sound (by its
+place in its list), `change_cutscene` its length or end, so neither the AI
+nor the undo history carries a whole cutscene for a small change. Every edit keeps the
 one cutscene before and after on the undo history (not the scene's list),
 and an edit, its undo and its redo are followed by the copy playing: at its
 time, or stopped and the view handed back when the cutscene is gone.
@@ -6303,6 +6305,77 @@ hair (unless grown), its physics body (what collides and what bullets hit)
 and a walker's simulation stay where the scene, the physics or the walker
 have it; a walker on a track is drawn on the track while it goes on walking
 where it was. Events run as commands, not by calling the state directly.
+
+### The Timeline panel (timeline piece 2)
+
+The editor's "Timeline" panel (Scene menu, closed by default;
+`editor/src/ui/timeline_panel.cpp`, drawing only) shows one of the scene's
+cutscenes as rows of markers along a time ruler: the camera's keys, a row a
+track (named for its entity, "(missing)" when the scene lacks it), its clips
+and its sounds. The wheel zooms about the pointer, sideways or with the
+middle button it pans, shift and the wheel scrolls the rows (a list clipper
+draws only the rows in view). Above the rows: a cutscene picker, New and
+Remove (`set_cutscene`, `remove_cutscene`), Play/Pause, Stop and Step
+(`play_cutscene`, `stop_cutscene`, `step_cutscene` a 30th of a second, its
+events fired), Preview, the time, the speed Play plays at, the end mode and
+the length (both `set_cutscene`), "Key camera here" (`key_camera_here` at
+the playhead) and "Key selected entity" (`set_cutscene_key` with where the
+scene has the entity, its rotation and scale too when its track keys them).
+
+Dragging on the ruler or an empty part of a row moves the playhead and holds
+the cutscene there (`play_cutscene` at speed 0, sent only when the time
+moved: the camera and the entities show that moment and nothing fires; a
+play scrubbed over goes on from where it is let go). `step_cutscene` is not
+used for the scrub: it only goes forward and fires the events it passes.
+Such a hold is the timeline's preview (`TimelineView::previewing`), and
+`settle_timeline_preview`, called every frame whether the panel is open or
+not, ends it with `stop_cutscene` when the panel is closed or another scene
+came (the view handed back, the entities back); a cutscene played on, or
+held by someone else's `play_cutscene`, is not the timeline's and is left
+alone. Click a marker to pick it; Delete (or the button) takes it out: a key
+by `remove_cutscene_key`, a clip or sound by `remove_cutscene_event`.
+Dragging a marker shows where it goes and sends one command on release (one
+undo step): `move_cutscene_key` puts the key, all it holds, back in time
+order (refused onto another key of its row), `move_cutscene_event` puts the
+event after those at its new time; dropped on the millisecond. The end mode
+and the length go by `change_cutscene`. None of these sends the cutscene
+whole: at the caps a `set_cutscene` of one is its JSON written, checked and
+read again (about 2 s in the debug ASan build), where these copy it once (a
+key drag's release about 10 ms there). Every command is queued while the
+panel draws and run after it, so it draws from the scene's cutscene with no
+copy a frame.
+
+The logic is in `editor/src/timeline_rows.h`, apart from ImGui and tested:
+rows built from a cutscene (into storage kept: built again, it allocates
+nothing but for longer labels), the ruler (seconds to pixels and back, zoom
+about a point, pan and clamps that keep some of the cutscene in view, round
+tick steps), the markers worth drawing in a row and the one under the
+pointer, and the edits. The rows are laid out again only when the
+cutscene's data changed: every cutscene edit, undo and redo counts
+`EditorState::cutscene_edits` up, and the scene's generation and identity
+are compared; entity names are taken again when the commands' `changes()`
+moved. A frame then costs, per row drawn, a binary search for the first
+marker in view and one for each pixel column after a marker (markers
+sharing a column are skipped), so a row never draws more than the strip's
+width whatever it holds, and nothing is allocated (the list of a row's
+markers is reserved at start). At the caps (1024 camera keys, 64 tracks of
+128 keys, 1024 clips and 1024 sounds: 11264 markers, 67 rows), built -O2:
+the rows take 33 us to build; a frame's markers over all 67 rows 55 us with
+the whole cutscene across 1600 px (every marker in a column of its own),
+16 us for the 20 or so rows the panel shows, 2 us with 10 s in view (254
+markers). In the debug ASan build: 155 us, 2.4 ms and 0.09 ms; a scrub step
+(`play_cutscene` copying the cutscene) 1.2 ms.
+
+`show_timeline` (`TimelineView`, view state on `EditorState`) is how the AI
+opens and steers it: the cutscene shown and the playhead are kept there,
+not in the panel, so the command works headless and the panel follows it;
+with `preview` it holds the cutscene at the playhead as a scrub does and
+moves it with the playhead after. Known limits: while a preview drives the
+view the editor camera does not fly (as with any cutscene driving it), so
+"Key camera here" keys the preview's own view; stop the preview to fly and
+key. "Key selected entity" keys where the scene has the entity, not where a
+preview draws it. A drag of a key or event in a cutscene naming an entity
+the scene lacks is refused by `set_cutscene` (as any whole edit of it is).
 
 ## Where water goes (living-ground plan, piece 1)
 

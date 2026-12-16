@@ -1,0 +1,326 @@
+#include "timeline_rows.h"
+
+#include "cutscene_state.h"
+#include "editor_commands.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdio>
+#include <initializer_list>
+
+namespace giant::editor {
+
+namespace {
+
+constexpr double k_same_time = 1e-6; // seconds: as the key commands' (a key this near is the one there)
+
+template <typename Item>
+void copy_times(const std::vector<Item>& items, std::vector<double>& out) {
+    out.resize(items.size());
+    for (usize i = 0; i < items.size(); ++i) out[i] = items[i].t;
+}
+
+void label_track(TimelineRow& row, const world::Scene& scene) {
+    const world::Entity* e = scene.find(row.entity);
+    char id[32];
+    std::snprintf(id, sizeof id, " #%llu", static_cast<unsigned long long>(row.entity));
+    if (e == nullptr) {
+        row.label = "(missing)";
+    } else if (e->name.empty()) {
+        row.label = "Entity";
+    } else {
+        row.label = e->name;
+    }
+    row.label += id;
+}
+
+void set_label(TimelineRow& row, const char* label) {
+    if (row.label != label) row.label = label;
+}
+
+template <typename Key>
+std::optional<usize> other_key_at(const std::vector<Key>& keys, double t, usize self) {
+    for (usize i = 0; i < keys.size(); ++i) {
+        if (i != self && std::fabs(keys[i].t - t) <= k_same_time) return i;
+    }
+    return std::nullopt;
+}
+
+// Where items[self] lands once moved to `t`: after those earlier (a key; `after_equal`: an event,
+// after those at `t` too), not counting itself.
+template <typename Item>
+u32 place_after_move(const std::vector<Item>& items, usize self, double t, bool after_equal) {
+    u32 before = 0;
+    for (usize i = 0; i < items.size(); ++i) {
+        if (i != self && (items[i].t < t || (after_equal && items[i].t <= t))) ++before;
+    }
+    return before;
+}
+
+const world::Cutscene* shown_cutscene(const EditorState& state) {
+    for (const world::Cutscene& c : state.scene.cutscenes) {
+        if (c.name == state.timeline_view.cutscene) return &c;
+    }
+    return nullptr;
+}
+
+} // namespace
+
+void build_timeline_rows(const world::Cutscene& cutscene, const world::Scene& scene, TimelineRows& out) {
+    const usize count = 3 + cutscene.tracks.size();
+    out.rows.resize(count);
+    out.seconds = cutscene.seconds;
+    out.markers = 0;
+    usize r = 0;
+    TimelineRow& camera = out.rows[r++];
+    camera.kind = TimelineRowKind::camera;
+    camera.track = 0;
+    camera.entity = 0;
+    set_label(camera, "Camera");
+    copy_times(cutscene.camera, camera.times);
+    for (usize i = 0; i < cutscene.tracks.size(); ++i) {
+        TimelineRow& row = out.rows[r++];
+        row.kind = TimelineRowKind::track;
+        row.track = static_cast<u32>(i);
+        row.entity = cutscene.tracks[i].entity;
+        label_track(row, scene);
+        copy_times(cutscene.tracks[i].keys, row.times);
+    }
+    TimelineRow& clips = out.rows[r++];
+    clips.kind = TimelineRowKind::clips;
+    clips.track = 0;
+    clips.entity = 0;
+    set_label(clips, "Clips");
+    copy_times(cutscene.clips, clips.times);
+    TimelineRow& sounds = out.rows[r++];
+    sounds.kind = TimelineRowKind::sounds;
+    sounds.track = 0;
+    sounds.entity = 0;
+    set_label(sounds, "Sounds");
+    copy_times(cutscene.sounds, sounds.times);
+    for (const TimelineRow& row : out.rows) out.markers += row.times.size();
+}
+
+void label_timeline_rows(TimelineRows& rows, const world::Scene& scene) {
+    for (TimelineRow& row : rows.rows) {
+        if (row.kind == TimelineRowKind::track) label_track(row, scene);
+    }
+}
+
+void TimeRuler::fit(double seconds) {
+    const double w = std::max(static_cast<double>(width), 1.0);
+    const double s = std::max(seconds, world::k_min_cutscene_seconds);
+    pixels_per_second = w / (s * 1.04);
+    start = -s * 0.02;
+    clamp(seconds);
+}
+
+void TimeRuler::zoom_at(float x, double factor, double seconds) {
+    if (!(factor > 0.0) || !std::isfinite(factor)) return;
+    const double t = t_of(x);
+    pixels_per_second *= factor;
+    clamp(seconds);
+    start = t - static_cast<double>(x - left) / pixels_per_second;
+    clamp(seconds);
+}
+
+void TimeRuler::pan(float pixels, double seconds) {
+    start += static_cast<double>(pixels) / pixels_per_second;
+    clamp(seconds);
+}
+
+void TimeRuler::clamp(double seconds) {
+    const double w = std::max(static_cast<double>(width), 1.0);
+    const double s = std::max(seconds, world::k_min_cutscene_seconds);
+    const double fewest = w / (s * 2.0);
+    if (!std::isfinite(pixels_per_second)) pixels_per_second = fewest;
+    pixels_per_second = std::clamp(pixels_per_second, std::min(fewest, k_most_pixels_per_second), k_most_pixels_per_second);
+    if (!std::isfinite(start)) start = 0.0;
+    const double shown = w / pixels_per_second;
+    // (A tenth of the view's width of slack each side: some of the cutscene stays in view.)
+    const double lo = -shown * 0.5;
+    const double hi = std::max(lo, s - shown * 0.1);
+    start = std::clamp(start, lo, hi);
+}
+
+double timeline_tick_step(double pixels_per_second, float min_pixels) {
+    const double want = static_cast<double>(std::max(min_pixels, 1.0f)) / std::max(pixels_per_second, 1e-9);
+    if (!std::isfinite(want)) return 1.0;
+    const double power = std::pow(10.0, std::floor(std::log10(want)));
+    for (const double m : {1.0, 2.0, 5.0}) {
+        if (power * m >= want * (1.0 - 1e-9)) return power * m;
+    }
+    return power * 10.0;
+}
+
+void visible_timeline_markers(const TimelineRow& row, const TimeRuler& ruler, float radius, std::vector<u32>& out) {
+    out.clear();
+    const std::vector<double>& times = row.times;
+    if (times.empty() || !(ruler.pixels_per_second > 0.0)) return;
+    const double from = ruler.t_of(ruler.left - radius);
+    const double to = ruler.t_of(ruler.left + ruler.width + radius);
+    auto it = std::lower_bound(times.begin(), times.end(), from);
+    while (it != times.end() && *it <= to) {
+        out.push_back(static_cast<u32>(it - times.begin()));
+        // The next column: those falling in this one are skipped by a binary search.
+        const float column = std::floor(ruler.x_of(*it)) + 1.0f;
+        const double next = ruler.t_of(column);
+        ++it;
+        if (it != times.end() && *it < next) it = std::lower_bound(it, times.end(), next);
+    }
+}
+
+std::optional<u32> timeline_marker_at(const TimelineRow& row, const TimeRuler& ruler, float x, float radius) {
+    const std::vector<double>& times = row.times;
+    if (times.empty() || !(ruler.pixels_per_second > 0.0)) return std::nullopt;
+    const double from = ruler.t_of(x - radius);
+    const double to = ruler.t_of(x + radius);
+    std::optional<u32> best;
+    float nearest = radius;
+    for (auto it = std::lower_bound(times.begin(), times.end(), from); it != times.end() && *it <= to; ++it) {
+        const float d = std::fabs(ruler.x_of(*it) - x);
+        if (d <= nearest) {
+            // (Ties: the first, as drawn on top of those after it in its column.)
+            if (!best || d < nearest) best = static_cast<u32>(it - times.begin());
+            nearest = d;
+        }
+    }
+    return best;
+}
+
+std::optional<double> timeline_marker_time(const world::Cutscene& c, const TimelineMarker& m) {
+    switch (m.kind) {
+    case TimelineRowKind::camera:
+        if (m.index < c.camera.size()) return c.camera[m.index].t;
+        return std::nullopt;
+    case TimelineRowKind::track:
+        if (m.track < c.tracks.size() && m.index < c.tracks[m.track].keys.size()) return c.tracks[m.track].keys[m.index].t;
+        return std::nullopt;
+    case TimelineRowKind::clips:
+        if (m.index < c.clips.size()) return c.clips[m.index].t;
+        return std::nullopt;
+    case TimelineRowKind::sounds:
+        if (m.index < c.sounds.size()) return c.sounds[m.index].t;
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+std::optional<TimelineEdit> remove_timeline_marker(const world::Cutscene& c, const TimelineMarker& m, std::string& why) {
+    const std::optional<double> t = timeline_marker_time(c, m);
+    if (!t) {
+        why = "that key or event is gone (changed since)";
+        return std::nullopt;
+    }
+    TimelineEdit edit;
+    switch (m.kind) {
+    case TimelineRowKind::camera:
+        edit.command = "remove_cutscene_key";
+        edit.args = {{"name", c.name}, {"t", *t}};
+        break;
+    case TimelineRowKind::track:
+        edit.command = "remove_cutscene_key";
+        edit.args = {{"name", c.name}, {"t", *t}, {"track", m.track}};
+        break;
+    case TimelineRowKind::clips:
+        edit.command = "remove_cutscene_event";
+        edit.args = {{"name", c.name}, {"clip", m.index}};
+        break;
+    case TimelineRowKind::sounds:
+        edit.command = "remove_cutscene_event";
+        edit.args = {{"name", c.name}, {"sound", m.index}};
+        break;
+    }
+    return edit;
+}
+
+std::optional<TimelineEdit> move_timeline_marker(const world::Cutscene& c, const TimelineMarker& m, double t, std::string& why) {
+    const std::optional<double> from = timeline_marker_time(c, m);
+    if (!from) {
+        why = "that key or event is gone (changed since)";
+        return std::nullopt;
+    }
+    if (!std::isfinite(t)) {
+        why = "not a time";
+        return std::nullopt;
+    }
+    t = std::clamp(t, 0.0, c.seconds);
+    TimelineEdit edit;
+    TimelineMarker moved = m;
+    const char* taken = "a key is already there (within a microsecond)";
+    switch (m.kind) {
+    case TimelineRowKind::camera:
+        if (other_key_at(c.camera, t, m.index)) {
+            why = taken;
+            return std::nullopt;
+        }
+        moved.index = place_after_move(c.camera, m.index, t, false);
+        edit.command = "move_cutscene_key";
+        edit.args = {{"name", c.name}, {"t", *from}, {"to", t}};
+        break;
+    case TimelineRowKind::track:
+        if (other_key_at(c.tracks[m.track].keys, t, m.index)) {
+            why = taken;
+            return std::nullopt;
+        }
+        moved.index = place_after_move(c.tracks[m.track].keys, m.index, t, false);
+        edit.command = "move_cutscene_key";
+        edit.args = {{"name", c.name}, {"t", *from}, {"to", t}, {"track", m.track}};
+        break;
+    case TimelineRowKind::clips:
+        moved.index = place_after_move(c.clips, m.index, t, true);
+        edit.command = "move_cutscene_event";
+        edit.args = {{"name", c.name}, {"clip", m.index}, {"to", t}};
+        break;
+    case TimelineRowKind::sounds:
+        moved.index = place_after_move(c.sounds, m.index, t, true);
+        edit.command = "move_cutscene_event";
+        edit.args = {{"name", c.name}, {"sound", m.index}, {"to", t}};
+        break;
+    }
+    edit.select = moved;
+    return edit;
+}
+
+ai::Json key_entity_args(const world::Cutscene& c, const world::Entity& e, double t) {
+    const DVec3& p = e.transform.position;
+    ai::Json args = {{"name", c.name}, {"t", t}, {"entity", e.id}, {"position", {p.x, p.y, p.z}}};
+    for (const world::EntityTrack& track : c.tracks) {
+        if (track.entity != e.id) continue;
+        if (track.turns) {
+            const Quat& q = e.transform.rotation;
+            args["rotation"] = {q.x, q.y, q.z, q.w};
+        }
+        if (track.scales) {
+            const Vec3& s = e.transform.scale;
+            args["scale"] = {s.x, s.y, s.z};
+        }
+    }
+    return args;
+}
+
+bool timeline_holds_preview(const EditorState& state) {
+    const CutsceneState* s = state.cutscenes;
+    return s != nullptr && s->playing() && s->speed() == 0.0f && !state.timeline_view.cutscene.empty() &&
+           s->cutscene().name == state.timeline_view.cutscene && shown_cutscene(state) != nullptr;
+}
+
+bool settle_timeline_preview(EditorState& state, ai::CommandRegistry& commands, bool panel_open, u64& seen_generation) {
+    const bool new_scene = seen_generation != state.scene_generation;
+    seen_generation = state.scene_generation;
+    TimelineView& view = state.timeline_view;
+    if (!view.previewing) return false;
+    const bool held = state.cutscenes != nullptr && state.cutscenes->playing() && state.cutscenes->speed() == 0.0f &&
+                      state.cutscenes->cutscene().name == view.cutscene;
+    if (!held) {
+        view.previewing = false; // (played on, stopped or replaced: no longer the timeline's)
+        return false;
+    }
+    if (panel_open && !new_scene) return false;
+    view.previewing = false;
+    const ai::CommandResult r = commands.execute("stop_cutscene", ai::Json::object(), {});
+    return r.ok;
+}
+
+} // namespace giant::editor

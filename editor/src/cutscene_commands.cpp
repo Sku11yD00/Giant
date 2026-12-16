@@ -3,6 +3,7 @@
 // undoable), and played in the view (not undoable, as play_sound is).
 #include "cutscene_state.h"
 #include "editor_commands.h"
+#include "timeline_rows.h"
 #include "world_streaming.h"
 
 #include "giant/core/assert.h"
@@ -233,6 +234,10 @@ Json state_json(const CutsceneState& s) {
     return j;
 }
 
+const Cutscene* find(const Cutscenes& list, const std::string& name) {
+    const auto it = std::find_if(list.begin(), list.end(), [&](const Cutscene& c) { return c.name == name; });
+    return it == list.end() ? nullptr : &*it;
+}
 Cutscene* find(Cutscenes& list, const std::string& name) {
     const auto it = std::find_if(list.begin(), list.end(), [&](const Cutscene& c) { return c.name == name; });
     return it == list.end() ? nullptr : &*it;
@@ -254,6 +259,7 @@ void put(Cutscenes& list, const std::string& name, const std::optional<Cutscene>
 // The one playing follows an edit of it (made, undone or redone): its
 // copy replaced at its time, or, gone, stopped and the view handed back.
 void follow_edit(EditorState& state, const std::string& name) {
+    ++state.cutscene_edits; // (the Timeline panel lays its rows out again)
     CutsceneState* playing = state.cutscenes;
     if (playing == nullptr || !playing->playing() || playing->cutscene().name != name) return;
     if (const Cutscene* c = find(state.scene.cutscenes, name)) {
@@ -516,6 +522,137 @@ void add(ai::CommandRegistry& registry, ai::CommandDesc desc) {
 
 CommandResult no_cutscenes() { return CommandResult::failure("cutscenes cannot be played here"); }
 
+// The track `args` name by `track` (its place) or `entity` (none: the count of tracks).
+usize track_named(const Cutscene& c, const Json& args) {
+    if (args.contains("track")) return std::min(args["track"].get<usize>(), c.tracks.size());
+    const world::EntityId id = args["entity"].get<world::EntityId>();
+    for (usize j = 0; j < c.tracks.size(); ++j) {
+        if (c.tracks[j].entity == id) return j;
+    }
+    return c.tracks.size();
+}
+
+// The event list `args` name (`clip` or `sound`, its place from 0), checked; null and `why` when not.
+struct EventNamed {
+    bool clip = true;
+    usize index = 0;
+};
+std::optional<EventNamed> event_named(const Cutscene& c, const Json& args, std::string& why) {
+    if (args.contains("clip") == args.contains("sound")) {
+        why = "give clip or sound (its place in the list, from 0), one of them";
+        return std::nullopt;
+    }
+    EventNamed e{args.contains("clip"), args[args.contains("clip") ? "clip" : "sound"].get<usize>()};
+    const usize count = e.clip ? c.clips.size() : c.sounds.size();
+    if (e.index >= count) {
+        why = "it has " + std::to_string(count) + (e.clip ? " clips" : " sounds") + " (counted from 0)";
+        return std::nullopt;
+    }
+    return e;
+}
+
+// Moves events[from] to `to`, after those already at that time; its new place.
+template <typename Event>
+usize move_event(std::vector<Event>& events, usize from, double to) {
+    Event e = std::move(events[from]);
+    e.t = to;
+    events.erase(events.begin() + static_cast<std::ptrdiff_t>(from));
+    const auto at = std::upper_bound(events.begin(), events.end(), to, [](double v, const Event& o) { return v < o.t; });
+    const usize index = static_cast<usize>(at - events.begin());
+    events.insert(at, std::move(e));
+    return index;
+}
+
+// Moves the key at `t` (within k_same_time) to `to`, back in time order: its new place, or why not.
+template <typename Key>
+std::optional<usize> move_key(std::vector<Key>& keys, double t, double to, std::string& why) {
+    const std::optional<usize> at = key_at(keys, t);
+    if (!at) {
+        why = "no key at that time (get_cutscenes lists them)";
+        return std::nullopt;
+    }
+    for (usize i = 0; i < keys.size(); ++i) {
+        if (i != *at && std::fabs(keys[i].t - to) <= k_same_time) {
+            why = "a key is already at " + std::to_string(to) + " s (remove it first)";
+            return std::nullopt;
+        }
+    }
+    Key k = keys[*at];
+    k.t = to;
+    keys.erase(keys.begin() + static_cast<std::ptrdiff_t>(*at));
+    const usize index = insert_at(keys, to);
+    keys.insert(keys.begin() + static_cast<std::ptrdiff_t>(index), k);
+    return index;
+}
+
+// One cutscene by name, copied to change (an edit command's start), or the failure to return.
+std::optional<Cutscene> copy_named(const EditorState& state, const Json& args, CommandResult& failure) {
+    const std::string name = args["name"].get<std::string>();
+    const Cutscene* found = find(state.scene.cutscenes, name);
+    if (found == nullptr) {
+        failure = CommandResult::failure("the scene has no cutscene named \"" + name + "\" (get_cutscenes lists them)");
+        return std::nullopt;
+    }
+    return *found;
+}
+
+// What show_timeline reports: the cutscene shown, its playhead and preview, the panel's view.
+Json timeline_view_json(const EditorState& state) {
+    const TimelineView& v = state.timeline_view;
+    const PanelSpec* panel = state.layout.find(k_timeline_panel);
+    Json out = {{"open", panel != nullptr && panel->open},
+                {"name", v.cutscene.empty() ? Json(nullptr) : Json(v.cutscene)},
+                {"time", v.playhead},
+                {"previewing", v.previewing && timeline_holds_preview(state)},
+                {"shown", {v.shown_from, v.shown_to}}};
+    if (const Cutscene* c = v.cutscene.empty() ? nullptr : find(state.scene.cutscenes, v.cutscene)) {
+        out["seconds"] = c->seconds;
+        out["counts"] = {{"camera_keys", c->camera.size()}, {"tracks", c->tracks.size()}, {"clips", c->clips.size()},
+                         {"sounds", c->sounds.size()}};
+    }
+    const CutsceneState* s = state.cutscenes;
+    out["playing"] = s != nullptr && s->playing() && s->cutscene().name == v.cutscene && !v.cutscene.empty();
+    return out;
+}
+
+// show_timeline's arguments made real, every one checked before any is taken.
+CommandResult show_timeline(const Json& args, EditorState& state) {
+    TimelineView& view = state.timeline_view;
+    if (args.empty()) return CommandResult::success(timeline_view_json(state));
+    std::string name = view.cutscene;
+    if (args.contains("name")) name = args["name"].get<std::string>();
+    const Cutscene* c = name.empty() ? nullptr : find(state.scene.cutscenes, name);
+    if (c == nullptr) {
+        if (name.empty()) return CommandResult::failure("no cutscene is shown: give its name (get_cutscenes lists them)");
+        return CommandResult::failure("the scene has no cutscene named \"" + name + "\" (get_cutscenes lists them)");
+    }
+    double time = name == view.cutscene ? std::min(view.playhead, c->seconds) : 0.0;
+    if (args.contains("time")) {
+        time = args["time"].get<double>();
+        if (time > c->seconds) {
+            return CommandResult::failure("time must be from 0 to its seconds (" + std::to_string(c->seconds) + ")");
+        }
+    }
+    const bool held = timeline_holds_preview(state);
+    const bool preview = args.contains("preview") ? args["preview"].get<bool>() : view.previewing && held;
+    if (preview && state.cutscenes == nullptr) return no_cutscenes();
+    const bool moved = name != view.cutscene || time != view.playhead;
+    view.cutscene = name;
+    view.playhead = time;
+    if (preview && (!held || moved || !view.previewing)) {
+        // Held at the playhead (as play_cutscene at speed 0): the view and its entities where it puts them.
+        const std::string error = state.cutscenes->play(state.scene, name, time, 0.0f);
+        if (!error.empty()) return CommandResult::failure(error);
+        state.cutscenes->apply_camera(state.camera);
+    } else if (!preview && view.previewing && held) {
+        state.cutscenes->cancel();
+        state.cutscenes->apply_camera(state.camera);
+    }
+    view.previewing = preview;
+    (void)state.layout.show(k_timeline_panel);
+    return CommandResult::success(timeline_view_json(state));
+}
+
 } // namespace
 
 void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& state) {
@@ -622,15 +759,7 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
                  if (!at) return CommandResult::failure("it has no camera key at that time (get_cutscenes lists them)");
                  c.camera.erase(c.camera.begin() + static_cast<std::ptrdiff_t>(*at));
              } else {
-                 usize i = c.tracks.size();
-                 if (args.contains("track")) {
-                     i = args["track"].get<usize>();
-                 } else {
-                     const world::EntityId id = args["entity"].get<world::EntityId>();
-                     for (usize j = 0; j < c.tracks.size(); ++j) {
-                         if (c.tracks[j].entity == id) i = j;
-                     }
-                 }
+                 const usize i = track_named(c, args);
                  if (i >= c.tracks.size()) return CommandResult::failure("it has no such track");
                  std::vector<world::EntityKey>& keys = c.tracks[i].keys;
                  const std::optional<usize> at = key_at(keys, t);
@@ -644,6 +773,124 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
              CommandResult r = commit(state, context, std::move(c), false);
              if (r.ok) r.value["track_removed"] = track_removed;
              return r;
+         }});
+
+    add(registry,
+        {"move_cutscene_key",
+         "Moves the key at `t` seconds (within a microsecond) to `to` seconds, keeping all it holds: a camera "
+         "key, or with `entity` or `track` that track's; put back in time order. Refused onto another key of "
+         "the same camera or track, or past the cutscene's end. One undo step (that cutscene alone kept), so "
+         "a key dragged on the timeline is one. The one playing follows at its time. Returns the counts and "
+         "`camera_key` or `track` and `track_key`: its new place.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"name", "t", "to"}},
+              {"properties", [] {
+                   Json p = key_properties(true);
+                   p["to"] = number(0, world::k_max_cutscene_seconds, "Where it goes: seconds from the start, within its seconds.");
+                   return p;
+               }()}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             CommandResult failure;
+             std::optional<Cutscene> c = copy_named(state, args, failure);
+             if (!c) return failure;
+             if (args.contains("entity") && args.contains("track")) return CommandResult::failure("give entity or track, not both");
+             const double t = args["t"].get<double>(), to = args["to"].get<double>();
+             if (to > c->seconds) return CommandResult::failure("to must be within its seconds (" + std::to_string(c->seconds) + ")");
+             std::string why;
+             Json out;
+             if (!args.contains("entity") && !args.contains("track")) {
+                 const std::optional<usize> index = move_key(c->camera, t, to, why);
+                 if (!index) return CommandResult::failure("camera: " + why);
+                 out = {{"camera_key", *index}};
+             } else {
+                 const usize i = track_named(*c, args);
+                 if (i >= c->tracks.size()) return CommandResult::failure("it has no such track");
+                 const std::optional<usize> index = move_key(c->tracks[i].keys, t, to, why);
+                 if (!index) return CommandResult::failure("track " + std::to_string(i) + ": " + why);
+                 out = {{"track", i}, {"track_key", *index}};
+             }
+             CommandResult r = commit(state, context, std::move(*c), false);
+             if (r.ok) r.value.update(out);
+             return r;
+         }});
+
+    const Json event_place = {{"type", "integer"}, {"minimum", 0}, {"maximum", world::k_max_cutscene_events - 1}};
+    add(registry,
+        {"move_cutscene_event",
+         "Moves one of a cutscene's events to `to` seconds: `clip` or `sound`, its place in that list (from 0, "
+         "in time order, as get_cutscenes gives them); it goes after those already at that time. One undo step "
+         "(that cutscene alone kept); the one playing follows at its time. Returns the counts and `clip` or "
+         "`sound`: its new place.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"name", "to"}},
+              {"properties",
+               {{"name", name_schema()},
+                {"clip", event_place},
+                {"sound", event_place},
+                {"to", number(0, world::k_max_cutscene_seconds, "Where it goes: seconds from the start, within its seconds.")}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             CommandResult failure;
+             std::optional<Cutscene> c = copy_named(state, args, failure);
+             if (!c) return failure;
+             std::string why;
+             const std::optional<EventNamed> e = event_named(*c, args, why);
+             if (!e) return CommandResult::failure(why);
+             const double to = args["to"].get<double>();
+             if (to > c->seconds) return CommandResult::failure("to must be within its seconds (" + std::to_string(c->seconds) + ")");
+             const usize index = e->clip ? move_event(c->clips, e->index, to) : move_event(c->sounds, e->index, to);
+             CommandResult r = commit(state, context, std::move(*c), false);
+             if (r.ok) r.value[e->clip ? "clip" : "sound"] = index;
+             return r;
+         }});
+
+    add(registry,
+        {"remove_cutscene_event",
+         "Takes one of a cutscene's events out: `clip` or `sound`, its place in that list (from 0, as "
+         "get_cutscenes gives them). One undo step (that cutscene alone kept); the one playing follows.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"name"}},
+              {"properties", {{"name", name_schema()}, {"clip", event_place}, {"sound", event_place}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             CommandResult failure;
+             std::optional<Cutscene> c = copy_named(state, args, failure);
+             if (!c) return failure;
+             std::string why;
+             const std::optional<EventNamed> e = event_named(*c, args, why);
+             if (!e) return CommandResult::failure(why);
+             if (e->clip) {
+                 c->clips.erase(c->clips.begin() + static_cast<std::ptrdiff_t>(e->index));
+             } else {
+                 c->sounds.erase(c->sounds.begin() + static_cast<std::ptrdiff_t>(e->index));
+             }
+             return commit(state, context, std::move(*c), false);
+         }});
+
+    add(registry,
+        {"change_cutscene",
+         "Changes a cutscene's length (`seconds`, 0.01 to 600: refused while a key or event lies past it) or "
+         "what happens at its `end` (stop, hold, loop) without sending it whole. Undoable (that cutscene alone "
+         "kept); the one playing follows at its time. Returns the counts.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"name"}},
+              {"properties",
+               {{"name", name_schema()},
+                {"seconds", number(world::k_min_cutscene_seconds, world::k_max_cutscene_seconds, "Its length.")},
+                {"end", {{"enum", {"stop", "hold", "loop"}}}}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             CommandResult failure;
+             std::optional<Cutscene> c = copy_named(state, args, failure);
+             if (!c) return failure;
+             if (args.contains("seconds")) c->seconds = args["seconds"].get<double>();
+             if (args.contains("end")) c->end = *world::cutscene_end_from_string(args["end"].get<std::string>());
+             return commit(state, context, std::move(*c), false);
          }});
 
     add(registry,
@@ -755,6 +1002,26 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
              state.cutscenes->apply_camera(state.camera);
              return CommandResult::success(state_json(*state.cutscenes));
          }});
+
+    add(registry,
+        {"show_timeline",
+         "Opens the Timeline panel on one of the scene's cutscenes (`name`; default: the one shown) with its playhead "
+         "at `time` seconds (default: where it was, or 0 for another cutscene). With `preview` true the cutscene is "
+         "held there in the view (as play_cutscene at speed 0: the camera and its entities where that time puts "
+         "them, no events fired), and moves with the playhead after; false ends such a preview (the view handed "
+         "back). A preview is ended too when the panel is closed or another scene is loaded. With no arguments it "
+         "changes nothing and reports: `open`, `name` (null: none), `time` (the playhead), `seconds`, `counts` of "
+         "its keys and events, `previewing`, `playing` (that cutscene plays now) and `shown` (the seconds across "
+         "the panel's width as last drawn; [0, 0] before). View state: not undoable. Nothing changes if any "
+         "argument is refused.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"name", name_schema()},
+                {"time", number(0, world::k_max_cutscene_seconds, "Where the playhead goes: seconds from its start, within its seconds.")},
+                {"preview", {{"type", "boolean"}, {"description", "Hold the cutscene at the playhead in the view (true) or stop holding it (false)."}}}}}},
+         false,
+         [&state](const Json& args, CommandContext&) { return show_timeline(args, state); }});
 
     add(registry,
         {"get_cutscene_state",
