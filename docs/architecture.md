@@ -3948,11 +3948,13 @@ in `resolve.slang`, costing nothing at a person's size and usual distances:
   more reads a skin pixel (three copies and the mean), and the smooth
   reads (eight in all, from one read); none farther off. The copies'
   places, levels and weights are worked out before any read, and every
-  copy and the mean is read whatever its weight (one not in weighs 0), so
+  copy and the mean is read whatever its weight (one not in weighs 0 and
+  reads the mean's 1x1 level, in cache), so
   the reads go out together with no branch round them (one wait on
   memory, not one a copy, in a shader too large to hide many). A copy's
   weight comes in from 0 at 1/16 of the way to its first texel a pixel,
-  so nothing pops. A copy is read bilinearly at a level of its own rather
+  so nothing pops. A copy is read bilinearly at a level of its own (at
+  level 0, where its texels are wider than a pixel, eased as below) rather
   than through the pixel's gradients with anisotropic filtering: by its
   footprint's shorter axis, the longer counting at most twice as much
   (level 0 while its texels are wider than a pixel). That is at most 2
@@ -3961,8 +3963,8 @@ in `resolve.slang`, costing nothing at a person's size and usual distances:
   longer axis's would blur a copy at grazing angles): a level sharper
   than the longer axis at grazing angles, the same seen square on. A
   multisampled edge pixel's other surfaces (a share of the pixel) read
-  skin's own normal map and the detail map itself plainly (one read in
-  place of the smooth read's four), and its copies and mean as any pixel,
+  skin's own normal map and the detail map itself in one eased read
+  (never the smooth read's four), and its copies and mean as any pixel,
   so where skin meets skin the band is as bumpy as either side. Copies stop where the map's texels over the
   uvs times the copy's scale pass 2^21, past which a float uv no longer
   steps them (a high tiling on a big map gets fewer). Streaming a sharper
@@ -3971,8 +3973,12 @@ in `resolve.slang`, costing nothing at a person's size and usual distances:
 - Pores keep a person's size, and what is not drawn roughens instead. On
   a mesh entity's skin drawn `scale` times a person's (k_material_skin_sized,
   scale over 1: a character, or anything skinned scaled up) the map's bumps
-  are drawn 1/scale as deep; its copies as fine as a person's pores
-  (scale/4^k under 1) are drawn whole, so her pores come back up close.
+  are drawn scale^-0.1 as deep (0.79 at 10x, 0.63 at 100x: at 1/scale
+  her skin read smooth from 3x, at scale^-0.2 faint from 30x), and past
+  100x (scale/100)^-0.4 shallower again (0.2 at 1000x: the map's own skin
+  cells, metres across there, read as straight-edged facets up close); its copies
+  as fine as a person's pores (scale/4^k under 1) are drawn at least as
+  deep, so her pores come back up close.
   What is not drawn, by that or because the map's texels are finer than a
   pixel (its levels average its slopes away: at a person's size and usual
   distances, nearly all of them; about one in the texels a pixel stays),
@@ -3996,10 +4002,15 @@ in `resolve.slang`, costing nothing at a person's size and usual distances:
   Front Specular alone; flesh (RLSSS) keeps its roughness (gloss 1). A
   scene saved before this kept gloss 1 on the entity's own part (the file's
   other parts take it fresh): set the mesh again to take the file's.
-- `bent_normal` reads a skin material's own normal map through a cubic
-  B-spline (`sample_smooth`, four bilinear reads of its largest level)
-  where its texels are wider than a pixel (fully from two pixels a texel),
-  so her body's shape shows no texel grid up close.
+- `bent_normal` reads a skin material's own normal map, and skin detail
+  its detail map, through a cubic B-spline (`sample_smooth`, four bilinear
+  reads of its largest level) where its texels are wider than a pixel
+  (fully from two pixels a texel), so her body's shape shows no texel grid
+  up close. A multisampled edge's other surfaces, and the detail map's
+  finer copies, read once at a uv eased across each texel (`eased_uv`,
+  smoothstep between texel centres): no crease along the texel grid for
+  one read. (Eased reads for the maps themselves too read a giant's pores
+  coarse and leathery as she walked; the owner's PC, 2026-12-16.)
 What these do not give (alone): a giant's silhouette is her mesh's
 triangles; skin relief (below) gives it shape up close.
 
