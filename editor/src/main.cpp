@@ -1146,7 +1146,7 @@ int run(const Options& options) {
         // What stands in running water near the camera (its eddies on the water's clock).
         water_rocks.update(state.scene, water_meshes.version(), &meshes, &scatter, state.camera.position);
         frame_obstacles.clear();
-        for (const world::WaterObstacle& o : water_rocks.near()) {
+        for (const world::WaterObstacle& o : water_rocks.for_render()) {
             frame_obstacles.push_back({{o.x, static_cast<double>(o.level), o.z}, o.radius, o.flow_x, o.flow_z, o.covered,
                                        static_cast<float>(world::obstacle_phase(o, water_seconds))});
         }

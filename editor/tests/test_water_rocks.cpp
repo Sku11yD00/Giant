@@ -156,12 +156,12 @@ GIANT_TEST("water rocks: things standing in the water are found by themselves; n
     WaterRocks rocks;
     rocks.update(scene, 1, nullptr, nullptr, {0.0, 0.0, 0.0});
     GIANT_CHECK(rocks.stats().found == 2 && rocks.stats().entities == 2 && rocks.stats().covered == 1);
-    GIANT_CHECK(rocks.near().size() == 2);
-    const world::WaterObstacle& first = rocks.near()[0];
+    GIANT_CHECK(rocks.for_render().size() == 2);
+    const world::WaterObstacle& first = rocks.for_render()[0];
     GIANT_CHECK(std::fabs(first.x - 10.0) < 1e-9 && std::fabs(first.z) < 1e-9);
     GIANT_CHECK(std::fabs(first.level - 1.0f) < 1e-5f && std::fabs(first.flow_x - 2.0f) < 1e-4f);
     GIANT_CHECK(std::fabs(first.radius - 2.0f * 0.5642f) < 0.01f && first.covered == 0.0f); // (a box: as wide as its area)
-    GIANT_CHECK(std::fabs(rocks.near()[1].covered - 0.4f) < 1e-4f);
+    GIANT_CHECK(std::fabs(rocks.for_render()[1].covered - 0.4f) < 1e-4f);
     // Moved onto the bank: gone the next frame. Back, and the water's version changes: found again.
     scene.modify(1)->transform.position.z = 40.0;
     rocks.update(scene, 1, nullptr, nullptr, {0.0, 0.0, 0.0});
@@ -169,7 +169,7 @@ GIANT_TEST("water rocks: things standing in the water are found by themselves; n
     scene.modify(1)->transform.position.z = 0.0;
     scene.water[0].flow = 4.0f;
     rocks.update(scene, 2, nullptr, nullptr, {0.0, 0.0, 0.0});
-    GIANT_CHECK(rocks.stats().found == 2 && std::fabs(rocks.near()[0].flow_x - 4.0f) < 1e-4f);
+    GIANT_CHECK(rocks.stats().found == 2 && std::fabs(rocks.for_render()[0].flow_x - 4.0f) < 1e-4f);
     // Hidden, then made to move: gone; shown again: back.
     scene.modify(1)->visible = false;
     rocks.update(scene, 2, nullptr, nullptr, {0.0, 0.0, 0.0});
@@ -187,10 +187,10 @@ GIANT_TEST("water rocks: things standing in the water are found by themselves; n
     GIANT_CHECK(rocks.stats().found == 1 && rocks.stats().covered == 0);
     // Far from the camera: none. Turned off: none.
     rocks.update(scene, 2, nullptr, nullptr, {5000.0, 0.0, 0.0});
-    GIANT_CHECK(rocks.stats().found == 0 && rocks.near().empty());
+    GIANT_CHECK(rocks.stats().found == 0 && rocks.for_render().empty());
     rocks.set_settings({false});
     rocks.update(scene, 2, nullptr, nullptr, {0.0, 0.0, 0.0});
-    GIANT_CHECK(rocks.near().empty() && rocks.near_physics().empty());
+    GIANT_CHECK(rocks.for_render().empty() && rocks.near_physics().empty());
 }
 
 GIANT_TEST("water rocks: the nearest for their size first, at most 32 for the renderer, 128 for physics") {
@@ -202,11 +202,11 @@ GIANT_TEST("water rocks: the nearest for their size first, at most 32 for the re
     WaterRocks rocks;
     rocks.update(scene, 1, nullptr, nullptr, {0.0, 0.0, 0.0});
     GIANT_CHECK(rocks.stats().found == 201);
-    GIANT_CHECK(rocks.near().size() == WaterRocks::k_most && rocks.near_physics().size() == WaterRocks::k_most_physics);
+    GIANT_CHECK(rocks.for_render().size() == WaterRocks::k_most && rocks.near_physics().size() == WaterRocks::k_most_physics);
     bool big = false;
-    for (const world::WaterObstacle& o : rocks.near()) big = big || o.radius > 5.0f;
+    for (const world::WaterObstacle& o : rocks.for_render()) big = big || o.radius > 5.0f;
     GIANT_CHECK(big);
-    for (const world::WaterObstacle& o : rocks.near()) GIANT_CHECK(o.radius > 5.0f || std::fabs(o.x) < 40.0);
+    for (const world::WaterObstacle& o : rocks.for_render()) GIANT_CHECK(o.radius > 5.0f || std::fabs(o.x) < 40.0);
 }
 
 GIANT_TEST("water rocks: obstacle_of takes a round thing's width where the surface cuts it") {
@@ -301,7 +301,7 @@ GIANT_TEST("water rocks: nothing worked out again for what stayed put; a cut or 
     // The river itself changed: all of them.
     scene.water[0].flow = 3.0f;
     rocks.update(scene, 4, nullptr, nullptr, {4.5, 0.0, 0.0});
-    GIANT_CHECK(rocks.looks() == looks + 50 && std::fabs(rocks.near()[0].flow_x - 3.0f) < 1e-4f);
+    GIANT_CHECK(rocks.looks() == looks + 50 && std::fabs(rocks.for_render()[0].flow_x - 3.0f) < 1e-4f);
     // Another added to the list: the rest kept by their ids.
     scene.add(cube(900, {30.0, 0.5, 6.0}, 2.0f));
     rocks.update(scene, 4, nullptr, nullptr, {4.5, 0.0, 0.0});
@@ -371,7 +371,7 @@ GIANT_TEST("water rocks: a rock moved far off leaves nothing behind; water chang
     GIANT_CHECK(rocks.stats().found == 1);
     scene.modify(1)->transform.position = {3000.0, 0.5, 0.0};
     for (int i = 0; i < 3; ++i) rocks.update(scene, 1, nullptr, nullptr, {0.0, 0.0, 0.0});
-    GIANT_CHECK(rocks.stats().found == 0 && rocks.near().empty());
+    GIANT_CHECK(rocks.stats().found == 0 && rocks.for_render().empty());
     // Back; the camera goes away; the river is taken away; the camera comes back: gone.
     scene.modify(1)->transform.position = {0.0, 0.5, 0.0};
     rocks.update(scene, 1, nullptr, nullptr, {0.0, 0.0, 0.0});
@@ -384,5 +384,5 @@ GIANT_TEST("water rocks: a rock moved far off leaves nothing behind; water chang
     scene.water = {lake};
     rocks.update(scene, 2, nullptr, nullptr, {3000.0, 0.0, 0.0});
     for (int i = 0; i < 3; ++i) rocks.update(scene, 2, nullptr, nullptr, {0.0, 0.0, 0.0});
-    GIANT_CHECK(rocks.stats().found == 0 && rocks.near().empty());
+    GIANT_CHECK(rocks.stats().found == 0 && rocks.for_render().empty());
 }

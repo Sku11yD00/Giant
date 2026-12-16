@@ -88,7 +88,7 @@ public:
 
     // This frame's, nearest (by radius over distance) first: the renderer's
     // (at most k_most), physics' (at most k_most_physics, the same first).
-    std::span<const world::WaterObstacle> near() const {
+    std::span<const world::WaterObstacle> for_render() const {
         return std::span<const world::WaterObstacle>(m_near).first(std::min<usize>(m_near.size(), k_most));
     }
     std::span<const world::WaterObstacle> near_physics() const { return m_near; }
