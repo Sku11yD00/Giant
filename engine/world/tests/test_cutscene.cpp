@@ -314,3 +314,15 @@ GIANT_TEST("cutscenes: a scene's cutscenes are held within their totals") {
     GIANT_CHECK(bad && bad->message.find("cutscenes a scene's cutscenes have at most 16384 clips and sounds") != std::string::npos);
     GIANT_CHECK(back.cutscenes.empty());
 }
+
+GIANT_TEST("cutscenes: the key at a time, within a microsecond, one left out on request") {
+    std::vector<world::CameraKey> keys;
+    for (const double t : {0.0, 1.0, 2.5, 4.0}) keys.push_back({t, {0, 0, 0}});
+    GIANT_CHECK(world::cutscene_key_at(keys, 2.5) == 2u);
+    GIANT_CHECK(world::cutscene_key_at(keys, 2.5 + 0.9e-6) == 2u && world::cutscene_key_at(keys, 2.5 - 0.9e-6) == 2u);
+    GIANT_CHECK(!world::cutscene_key_at(keys, 2.5 + 2e-6) && !world::cutscene_key_at(keys, 3.0));
+    GIANT_CHECK(world::cutscene_key_at(keys, 0.0) == 0u && world::cutscene_key_at(keys, 4.0) == 3u);
+    // The key itself left out (a key moved onto its own time is not "another key there").
+    GIANT_CHECK(!world::cutscene_key_at(keys, 1.0, 1) && world::cutscene_key_at(keys, 1.0, 0) == 1u);
+    GIANT_CHECK(!world::cutscene_key_at(std::vector<world::CameraKey>{}, 0.0));
+}

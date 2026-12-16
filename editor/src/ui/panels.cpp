@@ -88,7 +88,7 @@ bool contains_ignoring_case(const std::string& text, const std::string& needle) 
 } // namespace
 
 EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, const LogHistory& log)
-    : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_assets(commands, state), m_quick(commands, state) {
+    : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_timeline(commands, state), m_assets(commands, state), m_quick(commands, state) {
     // Every panel, in one list (editor_layout.h): a new one is one more line here (or an add_panel from
     // its own file), and it is in the Window menu, the layouts and list_panels/show_panel by itself.
     EditorLayout& layout = m_state.layout;
@@ -120,6 +120,9 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     add(ScatterGraphPanel::k_name, "World", DockSlot::bottom,
         "A scatter layer's graph as wired boxes, its points shown live, and the scatter brush.",
         [this] { m_scatter_graph.draw(); }, false);
+    add(TimelinePanel::k_name, "Scene", DockSlot::bottom,
+        "A cutscene's camera keys, tracks, clips and sounds along a time ruler: scrub, key, move and delete.",
+        [this] { m_timeline.draw(); }, false);
     add(k_water, "World", DockSlot::left_bottom, "Lakes, rivers and the sea.", [this] { draw_water(); });
     add(k_effects, "World", DockSlot::left_bottom, "Effects running, and buttons to play each once.", [this] { draw_effects(); });
     add(k_people, "World", DockSlot::right_bottom, "The people: who they are, what they do and why.", [this] { draw_people(); });
@@ -132,6 +135,9 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     // (Not every frame: whenever it is next looked at, the chat's box takes the keys only when asked.)
     layout.find(k_chat)->hidden = [this] { m_chat_focus = false; };
     layout.find(ScatterGraphPanel::k_name)->hidden = [this] { m_scatter_graph.hidden(); };
+    layout.find(TimelinePanel::k_name)->hidden = [this] { m_timeline.hidden(); };
+    // (No keyboard navigation in it: Space, the arrows, Home and End are the timeline's own keys.)
+    layout.find(TimelinePanel::k_name)->window_flags = ImGuiWindowFlags_NoNavInputs;
 
     layout.add_preset({"Big viewport", "Only the outliner, the details and the assets: the most room for the scene.", {k_outliner, k_details, k_assets}});
     layout.add_preset({"World building",
@@ -248,6 +254,9 @@ void EditorPanels::draw(const FrameInfo& frame) {
         }
         ImGui::End();
     }
+    // (A preview the timeline holds ends with its panel, or another scene.)
+    const PanelSpec* timeline_panel = layout.find(TimelinePanel::k_name);
+    m_timeline.follow(timeline_panel != nullptr && timeline_panel->open);
     m_quick.draw(view_min.x, view_min.y, view_max.x, view_max.y); // over the panels
     // A panel shown since (show_panel, show_assets): its tab in front, over the fresh layout's choice in its place,
     // until it has stayed in front a few frames (a tab bar picks each tab newly added to it).
