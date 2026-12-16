@@ -1,0 +1,65 @@
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on wasapi
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] editor: first frame drawn
+[info] editor: imported @tree/broadleaf/1/wood: 23427 triangles, 489 clusters in 9 levels (0.13 s)
+[info] editor: imported @tree/broadleaf/1/leaves: 175896 triangles, 4641 clusters in 10 levels (0.21 s)
+[info] editor: imported @tree/broadleaf/2/wood: 25686 triangles, 526 clusters in 9 levels (0.12 s)
+[info] editor: imported @tree/broadleaf/2/leaves: 176208 triangles, 4684 clusters in 10 levels (0.21 s)
+[info] editor: imported @tree/broadleaf/3/wood: 24030 triangles, 481 clusters in 9 levels (0.12 s)
+[info] editor: imported @tree/broadleaf/3/leaves: 176064 triangles, 4688 clusters in 10 levels (0.21 s)
+[info] editor: imported @tree/conifer/1/wood: 28328 triangles, 679 clusters in 9 levels (0.21 s)
+[info] editor: imported @tree/conifer/1/leaves: 197584 triangles, 8322 clusters in 11 levels (0.36 s)
+[info] editor: imported @tree/conifer/2/wood: 35502 triangles, 862 clusters in 10 levels (0.20 s)
+[info] editor: imported @tree/conifer/2/leaves: 197000 triangles, 8305 clusters in 11 levels (0.35 s)
+[info] editor: imported C:/Users/gagem/AppData/Local/Temp/tmptuhh4t5f/grass.glb: 54 triangles, 1 clusters in 1 levels (0.01 s)
+[info] editor: imported C:/Users/gagem/AppData/Local/Temp/tmptuhh4t5f/pebble.glb: 64 triangles, 1 clusters in 1 levels (0.01 s)
+[info] editor: imported C:/Users/gagem/AppData/Local/Temp/tmptuhh4t5f/twig.glb: 12 triangles, 1 clusters in 1 levels (0.00 s)
+[info] editor: frame time 35.023910 ms
+[info] editor: frame time 17.727206 ms
+[info] editor: frame time 19.261357 ms
+[info] editor: frame time 18.953237 ms
+[info] editor: frame time 21.781280 ms
+[info] editor: frame time 16.501789 ms
+[info] editor: frame time 15.467183 ms
+[info] editor: frame time 19.068528 ms
+[info] editor: frame time 18.223895 ms
+[info] editor: frame time 18.827342 ms
+[info] editor: rendered 2662 frames
+foliage_probe: NVIDIA GeForce RTX 5090 (d3d12)
+(the window is a background one: never focused, so Windows may give it less time than a window in front; the budgets were set in front)
+foliage_probe: 3840x2054 pixels
+foliage_probe: grass clump 54 triangles, pebble 64, twig 12
+foliage_probe: field foliage on: GPU total 16.36 ms; foliage 0.01, culling 0.19, raster 0.57, shading 7.36, shadows 0.54; kinds 3 grown 7348 wanted 7348 thin 1.0 waiting 0
+foliage_probe: field foliage off: GPU total 15.64 ms; culling 0.18, raster 0.50, shading 6.94, shadows 0.54; kinds 0 grown 0 wanted 0 thin 1.0 waiting 0
+foliage_probe: field foliage on again: GPU total 16.74 ms; foliage 0.01, culling 0.19, raster 0.57, shading 7.34, shadows 0.55; kinds 3 grown 7348 wanted 7348 thin 1.0 waiting 0
+foliage_probe: field: foliage costs 0.91 ms GPU
+foliage_probe: field reach x2: GPU total 16.28 ms; foliage 0.02, culling 0.20, raster 0.69, shading 7.31, shadows 0.58; kinds 3 grown 29597 wanted 29597 thin 1.0 waiting 0
+foliage_probe: field_down foliage on: GPU total 17.74 ms; foliage 0.01, culling 0.19, raster 0.58, shading 7.23, shadows 0.61; kinds 3 grown 7313 wanted 7313 thin 1.0 waiting 0
+foliage_probe: field_down foliage off: GPU total 16.18 ms; culling 0.18, raster 0.50, shading 6.80, shadows 0.64; kinds 0 grown 0 wanted 0 thin 1.0 waiting 0
+foliage_probe: field_down foliage on again: GPU total 16.81 ms; foliage 0.01, culling 0.19, raster 0.58, shading 7.22, shadows 0.64; kinds 3 grown 7313 wanted 7313 thin 1.0 waiting 0
+foliage_probe: field_down: foliage costs 1.09 ms GPU
+foliage_probe: edge foliage on: GPU total 19.67 ms; foliage 0.01, culling 0.19, raster 1.03, shading 11.30, shadows 0.52; kinds 3 grown 7705 wanted 7705 thin 1.0 waiting 0
+foliage_probe: edge foliage off: GPU total 16.48 ms; culling 0.19, raster 0.80, shading 9.37, shadows 0.54; kinds 0 grown 0 wanted 0 thin 1.0 waiting 0
+foliage_probe: edge foliage on again: GPU total 19.74 ms; foliage 0.01, culling 0.19, raster 1.03, shading 11.29, shadows 0.56; kinds 3 grown 7705 wanted 7705 thin 1.0 waiting 0
+foliage_probe: edge: foliage costs 3.22 ms GPU
+foliage_probe: high foliage on: GPU total 13.78 ms; foliage 0.01, culling 0.14, raster 0.48, shading 7.79, shadows 0.45; kinds 3 grown 1192 wanted 1192 thin 1.0 waiting 0
+foliage_probe: high foliage off: GPU total 13.06 ms; culling 0.14, raster 0.47, shading 7.22, shadows 0.45; kinds 0 grown 0 wanted 0 thin 1.0 waiting 0
+foliage_probe: high foliage on again: GPU total 13.88 ms; foliage 0.01, culling 0.14, raster 0.48, shading 7.83, shadows 0.46; kinds 3 grown 1192 wanted 1192 thin 1.0 waiting 0
+foliage_probe: high: foliage costs 0.77 ms GPU
+foliage_probe: field grass_shade 0: GPU total 16.25 ms; foliage 0.01, culling 0.19, raster 0.58, shading 7.18, shadows 0.57; kinds 3 grown 7348 wanted 7348 thin 1.0 waiting 0
+foliage_probe: field grass_shade 1: GPU total 16.48 ms; foliage 0.01, culling 0.19, raster 0.58, shading 7.35, shadows 0.57; kinds 3 grown 7348 wanted 7348 thin 1.0 waiting 0
+foliage_probe: field grass_shade 0: GPU total 16.27 ms; foliage 0.01, culling 0.20, raster 0.57, shading 7.18, shadows 0.58; kinds 3 grown 7348 wanted 7348 thin 1.0 waiting 0
+foliage_probe: field grass_shade 1: GPU total 16.37 ms; foliage 0.01, culling 0.19, raster 0.58, shading 7.32, shadows 0.56; kinds 3 grown 7348 wanted 7348 thin 1.0 waiting 0
+foliage_probe: field: the grass's shade costs +0.17 ms GPU
+foliage_probe: field_down grass_shade 0: GPU total 17.08 ms; foliage 0.01, culling 0.20, raster 0.58, shading 7.05, shadows 0.60; kinds 3 grown 7313 wanted 7313 thin 1.0 waiting 0
+foliage_probe: field_down grass_shade 1: GPU total 17.25 ms; foliage 0.01, culling 0.19, raster 0.58, shading 7.26, shadows 0.58; kinds 3 grown 7313 wanted 7313 thin 1.0 waiting 0
+foliage_probe: field_down grass_shade 0: GPU total 17.13 ms; foliage 0.01, culling 0.20, raster 0.58, shading 7.09, shadows 0.60; kinds 3 grown 7313 wanted 7313 thin 1.0 waiting 0
+foliage_probe: field_down grass_shade 1: GPU total 17.21 ms; foliage 0.01, culling 0.20, raster 0.58, shading 7.25, shadows 0.60; kinds 3 grown 7313 wanted 7313 thin 1.0 waiting 0
+foliage_probe: field_down: the grass's shade costs +0.13 ms GPU
+exit 0 
