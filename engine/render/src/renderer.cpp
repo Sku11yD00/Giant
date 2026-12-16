@@ -6679,12 +6679,19 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     m_stats.sun_pass = sun_pass;
     // Edge pixels' other surfaces in a pass of their own (resolve.slang's cs_edges): with the
     // own surface's sun and bounce light from their passes, which it lends them.
+    if (!m_multisampled && m_edge_surfaces.valid()) {
+        m_device.destroy(m_edge_surfaces); // (its memory back while multisampling is off)
+        m_edge_surfaces = {};
+    }
+    // (Its list keeps a pixel's x and y in 14 bits each.)
     bool edge_pass = frame.settings.edge_pass && sun_pass && m_multisampled && (half_bounce || !gi) &&
+                     m_width <= 16384 && m_height <= 16384 &&
                      m_edge_reset.valid() && m_edge_list.valid() && m_edge_args.valid() && m_edge_shade.valid();
     if (edge_pass && !m_edge_surfaces.valid() && !m_edges_failed) {
         // Room for a surface in two pixels (a wood at 4K lists about one in three, ...), the rest
         // shaded by shading itself.
-        m_edge_room = std::max(m_width * m_height / 2u, 1024u);
+        // (At most 65,535 groups of 64 to shade them with: a dispatch's most.)
+        m_edge_room = std::clamp(m_width * m_height / 2u, 1024u, 65535u * 64u);
         rhi::BufferDesc desc;
         desc.size = gpu::edge_buffer_bytes(m_width, m_height, m_edge_room);
         desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
@@ -6698,6 +6705,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             m_edge_dispatch = m_device.create_buffer(args);
         }
         m_edges_failed = !m_edge_surfaces.valid() || !m_edge_dispatch.valid();
+        m_edges_new = true;
         if (m_edges_failed) {
             log_warning("render", "edge surfaces: no memory for their list; shading shades them itself");
         }
@@ -6744,33 +6752,6 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         cmd.barrier(m_sun_shadow, rhi::ResourceState::shader_read);
         cmd.end_timing();
     }
-    if (edge_pass) {
-        // (resolve.slang's cs_edge_reset, cs_edge_list, cs_edge_args and cs_edges: shading's own
-        // push; the dispatch's arguments in ps_glass's `behind`.)
-        cmd.begin_timing("edge surfaces");
-        cmd.barrier(m_edge_surfaces, rhi::ResourceState::shader_write);
-        cmd.barrier(m_edge_dispatch, rhi::ResourceState::shader_write);
-        gpu::ResolvePush edges = push;
-        edges.behind = m_device.write_descriptor(m_edge_dispatch);
-        cmd.set_pipeline(m_edge_reset);
-        cmd.push(edges);
-        cmd.dispatch(1);
-        cmd.barrier(m_edge_surfaces, rhi::ResourceState::shader_write);
-        cmd.set_pipeline(m_edge_list);
-        cmd.push(edges);
-        cmd.dispatch((m_width + 7) / 8, (m_height + 7) / 8);
-        cmd.barrier(m_edge_surfaces, rhi::ResourceState::shader_write);
-        cmd.set_pipeline(m_edge_args);
-        cmd.push(edges);
-        cmd.dispatch(1);
-        cmd.barrier(m_edge_surfaces, rhi::ResourceState::shader_write);
-        cmd.barrier(m_edge_dispatch, rhi::ResourceState::indirect_argument);
-        cmd.set_pipeline(m_edge_shade);
-        cmd.push(edges);
-        cmd.dispatch_indirect(m_edge_dispatch, 0);
-        cmd.barrier(m_edge_surfaces, rhi::ResourceState::shader_read);
-        cmd.end_timing();
-    }
     // The light in the air (fog_light.slang), which shading's fog reads: from the sun's
     // shadows and the lamps, as shading has them.
     if (sky && m_air_light_on) {
@@ -6793,6 +6774,37 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         cmd.barrier(m_air_light, rhi::ResourceState::shader_read);
         cmd.end_timing();
         m_stats.air_light = true;
+    }
+    // (After the air light: the others' fog and light shafts are this frame's, as the own surface's.)
+    if (edge_pass) {
+        // (resolve.slang's cs_edge_reset, cs_edge_list, cs_edge_args and cs_edges: shading's own
+        // push; the dispatch's arguments in ps_glass's `behind`.)
+        cmd.begin_timing("edge surfaces");
+        cmd.barrier(m_edge_surfaces, rhi::ResourceState::shader_write);
+        cmd.barrier(m_edge_dispatch, rhi::ResourceState::shader_write);
+        gpu::ResolvePush edges = push;
+        edges.behind = m_device.write_descriptor(m_edge_dispatch);
+        if (m_edges_new) {
+            cmd.set_pipeline(m_edge_reset); // (after, cs_edge_args empties it for the next frame)
+            cmd.push(edges);
+            cmd.dispatch(1);
+            cmd.barrier(m_edge_surfaces, rhi::ResourceState::shader_write);
+            m_edges_new = false;
+        }
+        cmd.set_pipeline(m_edge_list);
+        cmd.push(edges);
+        cmd.dispatch((m_width + 7) / 8, (m_height + 7) / 8);
+        cmd.barrier(m_edge_surfaces, rhi::ResourceState::shader_write);
+        cmd.set_pipeline(m_edge_args);
+        cmd.push(edges);
+        cmd.dispatch(1);
+        cmd.barrier(m_edge_surfaces, rhi::ResourceState::shader_write);
+        cmd.barrier(m_edge_dispatch, rhi::ResourceState::indirect_argument);
+        cmd.set_pipeline(m_edge_shade);
+        cmd.push(edges);
+        cmd.dispatch_indirect(m_edge_dispatch, 0);
+        cmd.barrier(m_edge_surfaces, rhi::ResourceState::shader_read);
+        cmd.end_timing();
     }
     cmd.begin_timing("shading"); // (after the mirror's own)
     cmd.begin_render_pass(pass);

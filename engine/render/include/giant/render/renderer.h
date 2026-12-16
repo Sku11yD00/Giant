@@ -1053,8 +1053,9 @@ struct RenderSettings {
     bool sun_pass = true;
     // With multisampling (and the sun pass, and bounce light at half size when on): an edge
     // pixel's other surfaces listed and shaded in a pass of their own ("edge surfaces" in the
-    // GPU's timings), one to a lane, and mixed in by shading: the same picture, cheaper where
-    // edges crowd (under trees). False: shading shades them in turn after the pixel's own.
+    // GPU's timings), one to a lane, and mixed in by shading: the same picture (but the normal's
+    // change for a highlight's anti-aliasing, measured within the pixel), cheaper where edges
+    // crowd (under trees). False: shading shades them in turn after the pixel's own.
     bool edge_pass = true;
     // Contact shadows (lit views): the small shadows the sun's shadow maps
     // are too coarse for (a cup on a table, grass blades on the ground,
@@ -2547,6 +2548,7 @@ private:
     rhi::BufferHandle m_edge_dispatch;
     u32 m_edge_room = 0;
     bool m_edges_failed = false; // could not be made at this size: shading shades them itself
+    bool m_edges_new = false;    // made since its count was last set to none
     bool m_sun_ready = false;
     rhi::PipelineHandle m_contact_pass; // contact shadows (ao.slang's cs_contact)
     rhi::TextureHandle m_contact;       // the sun let through, full size

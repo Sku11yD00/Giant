@@ -2915,7 +2915,7 @@ void cs_sun(uint3 id : SV_DispatchThreadID) {
 // within shading's waves and read their light back, and lanes not yet met again after the
 // voxel marches gave black specks on the owner's PC, 2026-12-16.)
 
-// Before the list: its count back to none (one lane).
+// The list's count to none, once, when its buffer is new (cs_edge_args does it after).
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void cs_edge_reset(uint3 id : SV_DispatchThreadID) {
@@ -2953,10 +2953,15 @@ void cs_edge_list(uint3 id : SV_DispatchThreadID) {
     }
     const bool room = first + others <= extras.edge_room;
     edges.Store(k_edge_header + (pixel.y * extras.edge_width + pixel.x) * 4u, room ? first : k_edge_none);
-    if (room) {
-        const uint list_at = edge_list_at(extras);
+    const uint list_at = edge_list_at(extras);
+    if (!room) {
+        // (The slots below the room that a pixel straddling its end was given: none shaded.)
+        for (uint g = first; g < extras.edge_room; ++g) {
+            edges.Store(list_at + g * 4u, k_edge_none);
+        }
+    } else {
         for (uint g = 0u; g < others; ++g) {
-            edges.Store(list_at + (first + g) * 4u, pixel.x | (pixel.y << 13u) | (g << 26u));
+            edges.Store(list_at + (first + g) * 4u, pixel.x | (pixel.y << 14u) | (g << 28u));
         }
     }
 }
@@ -2969,6 +2974,7 @@ void cs_edge_args(uint3 id : SV_DispatchThreadID) {
     RWByteAddressBuffer edges = write_buffer(extras.edges_write);
     const uint count = min(edges.Load(0), extras.edge_room);
     edges.Store(4, count);
+    edges.Store(0, 0u); // (the next frame's list starts empty)
     write_buffer(push.behind).Store3(0, uint3((count + 63u) / 64u, 1u, 1u));
 }
 
@@ -2985,8 +2991,11 @@ void cs_edges(uint3 id : SV_DispatchThreadID) {
     }
     const Frame f = load_frame(push.frame, push.frame_offset);
     const uint word = edges.Load(edge_list_at(extras) + id.x * 4u);
-    const uint2 pixel = uint2(word & 0x1FFFu, (word >> 13u) & 0x1FFFu);
-    const uint other = word >> 26u;
+    if (word == k_edge_none) {
+        return; // (a slot of a pixel the list had no room for)
+    }
+    const uint2 pixel = uint2(word & 0x3FFFu, (word >> 14u) & 0x3FFFu);
+    const uint other = word >> 28u;
     const uint groups = read_texture_uint(extras.sample_groups).Load(int3(int2(pixel), 0));
     const uint2 vis = read_texture_uint2(push.vis).Load(int3(int2(pixel), 0));
     const bool drawn = vis.x != 0u;
@@ -2998,6 +3007,9 @@ void cs_edges(uint3 id : SV_DispatchThreadID) {
     float3 own_n = float3(0.0, 1.0, 0.0);
     if (drawn) {
         s = surface_at(f, extras, float4(float2(pixel) + 0.5, 0.5, 1.0), vis);
+    }
+    // (Past far_start the own surface may be the far field's voxels, whose turn lends nothing.)
+    if (drawn && !((extras.far_on & 1u) != 0u && length(s.world) > extras.far_start)) {
         if (extras.gi_on != 0) {
             lent = read_texture(extras.bounce).Load(int3(int2(pixel), 0));
             lendable = true;
