@@ -38,16 +38,29 @@ u64 ScatterPlacer::thin_to(std::vector<world::ScatterPoint>& points, const std::
     std::vector<std::pair<u64, u32>> order;
     order.reserve(points.size());
     for (usize n = 0; n < points.size(); ++n) order.emplace_back(spot_hash(points[n]), static_cast<u32>(n));
-    std::sort(order.begin(), order.end());
+    // Only the lowest `most` + 1 put in order (each point is at least one instance, so no more are
+    // kept): far less than sorting them all when a dense layer comes to a full cell.
+    usize sorted = static_cast<usize>(std::min<u64>(order.size(), most + 1));
+    std::partial_sort(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(sorted), order.end());
     u64 kept = 0;
     usize count = 0;
     for (; count < order.size(); ++count) {
+        if (count == sorted) { // (items of no instances: the rest in order too)
+            std::sort(order.begin() + static_cast<std::ptrdiff_t>(sorted), order.end());
+            sorted = order.size();
+        }
         const u64 w8 = weight(points[order[count].second]);
         if (kept + w8 > most) break;
         kept += w8;
     }
     below = order[count].first; // (count < size: the total is over `most`)
-    std::erase_if(points, [&](const world::ScatterPoint& p) { return spot_hash(p) >= below; });
+    std::vector<u8> keep(points.size(), 0);
+    for (usize n = 0; n < count; ++n) keep[order[n].second] = 1;
+    usize out = 0;
+    for (usize n = 0; n < points.size(); ++n) {
+        if (keep[n] != 0) points[out++] = points[n];
+    }
+    points.resize(out);
     return kept;
 }
 

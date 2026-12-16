@@ -5331,7 +5331,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         }
     }
     m_foliage_grown = m_foliage_kinds.empty() ? 0u : m_desc.foliage_instances;
-    if (gpu && !ensure_cull_buffers(m_cull, static_cast<u32>(m_valid.size()) + m_foliage_grown)) {
+    // Its room made as soon as the frame has foliage, not when the first kind's mesh streams in: the
+    // buffers sized for it (store, cull queues) are made then, while the scene comes in, not in play.
+    const u32 foliage_room = gpu && lit_view && settings.foliage && !frame.foliage.empty() ? m_desc.foliage_instances : 0u;
+    const u32 foliage_kept = std::max(m_foliage_grown, foliage_room);
+    if (gpu && !ensure_cull_buffers(m_cull, static_cast<u32>(m_valid.size()) + foliage_kept)) {
         m_valid.clear(); // out of memory: draw nothing
         m_drawn_cells.clear();
         m_valid_alone.clear();
@@ -5339,7 +5343,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     mark(CpuSection::instances);
     // Sun shadows: the lit view, with GPU culling (pages are drawn with it).
     plan_shadows(frame, settings.shadows && gpu && lit_view &&
-                            ensure_shadow_buffers(static_cast<u32>(m_valid.size()) + m_foliage_grown));
+                            ensure_shadow_buffers(static_cast<u32>(m_valid.size()))); // (the scene's: SceneInstancesOnly)
     track_skin_shadows(frame);
     mark(CpuSection::shadow_plan);
 
@@ -5347,11 +5351,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // the store may grow, which moves its not-drawn bits).
     const u32 material_count = static_cast<u32>(std::min<usize>(frame.materials.size(), k_max_materials));
     bool stored = false;
-    if (!m_valid.empty() || m_foliage_grown > 0) {
+    if (!m_valid.empty() || foliage_kept > 0) {
         stored = m_store->update(cmd, frame.instances.first(instance_count),
                                  instance_count == frame.instances.size() ? frame.cells
                                                                           : std::span<const CellRange>{},
-                                 material_count, frame.view.position, m_valid, m_foliage_grown);
+                                 material_count, frame.view.position, m_valid, foliage_kept);
         if (!stored) {
             m_foliage_grown = 0;
             m_valid.clear(); // out of memory: draw nothing
