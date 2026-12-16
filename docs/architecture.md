@@ -3931,9 +3931,8 @@ in `resolve.slang`, costing nothing at a person's size and usual distances:
   (kept along u and up the image, -v: a mirrored frame, so undoing the
   turn is turning the same way again). The map's first reading is smooth
   too where its texels pass a pixel (below). Cost up close: up to four
-  more reads a skin pixel (three copies and the mean), five in all (eight
-  where a texel is 4 to 8 pixels across or more, the smooth read's four);
-  none farther off. The copies'
+  more reads a skin pixel (three copies and the mean), and the smooth
+  reads (eight in all, from one read); none farther off. The copies'
   places, levels and weights are worked out before any read, and every
   copy and the mean is read whatever its weight (one not in weighs 0 and
   reads the mean's 1x1 level, in cache), so
@@ -3961,7 +3960,9 @@ in `resolve.slang`, costing nothing at a person's size and usual distances:
   a mesh entity's skin drawn `scale` times a person's (k_material_skin_sized,
   scale over 1: a character, or anything skinned scaled up) the map's bumps
   are drawn scale^-0.1 as deep (0.79 at 10x, 0.63 at 100x: at 1/scale
-  her skin read smooth from 3x, at scale^-0.2 faint from 30x); its copies
+  her skin read smooth from 3x, at scale^-0.2 faint from 30x), and past
+  100x (scale/100)^-0.4 shallower again (0.2 at 1000x: the map's own skin
+  cells, metres across there, read as straight-edged facets up close); its copies
   as fine as a person's pores (scale/4^k under 1) are drawn at least as
   deep, so her pores come back up close.
   What is not drawn, by that or because the map's texels are finer than a
@@ -3988,16 +3989,14 @@ in `resolve.slang`, costing nothing at a person's size and usual distances:
   scene saved before this kept gloss 1 on the entity's own part (the file's
   other parts take it fresh): set the mesh again to take the file's.
 - `bent_normal` reads a skin material's own normal map, and skin detail
-  its detail map and each finer copy, with no texel grid where the texels
-  are wider than a pixel: one read at a uv eased across each texel
-  (`eased_uv`, smoothstep between texel centres: bilinear reads showed the
-  grid as straight-edged facets on a 1000x giant up close), and where a
-  texel is 8 pixels across or more (from 4, blended) through a cubic
-  B-spline (`sample_smooth`, four bilinear reads of its largest level), as
-  the eased read's flat texel middles would show there as soft squares.
-  The B-spline was read from two pixels a texel; eased reads in its place
-  below 4 cut the cost of a giant's close skin (the detail cost ~2.4 ms of
-  shading at 4K with her filling the screen; the owner's PC, 2026-12-16).
+  its detail map, through a cubic B-spline (`sample_smooth`, four bilinear
+  reads of its largest level) where its texels are wider than a pixel
+  (fully from two pixels a texel), so her body's shape shows no texel grid
+  up close. A multisampled edge's other surfaces, and the detail map's
+  finer copies, read once at a uv eased across each texel (`eased_uv`,
+  smoothstep between texel centres): no crease along the texel grid for
+  one read. (Eased reads for the maps themselves too read a giant's pores
+  coarse and leathery as she walked; the owner's PC, 2026-12-16.)
 What these do not give (alone): a giant's silhouette is her mesh's
 triangles; skin relief (below) gives it shape up close.
 
