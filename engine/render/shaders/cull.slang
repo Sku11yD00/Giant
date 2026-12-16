@@ -11,6 +11,10 @@
 // Counter slots and layouts match engine/render/src/gpu_layout.h.
 #include "common.slang"
 
+// Past a mirror's far cut, what is big (at least k_far_kept_radius metres round, the ground's
+// tiles and hills) and drawn at least k_far_kept_pixels across stays.
+static const float k_far_kept_radius = 16.0;
+static const float k_far_kept_pixels = 12.0;
 static const uint k_slot_zero = 0;
 static const uint k_slot_visible = 1;
 static const uint k_slot_visible_pass0 = 2;
@@ -198,9 +202,14 @@ void cs_instances(uint3 id : SV_DispatchThreadID) {
     if (push.pass == 0 && !sphere_in_frustum(f, c, r)) {
         return;
     }
-    // (A view that stops short, a mirror's: nothing wholly past its distance.)
-    if (far_cut(f) > 0.0 && length(c - eye_of(f)) - r > far_cut(f)) {
-        return;
+    // (A view that stops short, a mirror's: nothing wholly past its distance but what is big
+    // there, the ground's tiles and hills, while its image shows them k_far_kept_pixels across:
+    // a lake mirrors its far shores sharp, not as the voxel cone's blocks.)
+    if (far_cut(f) > 0.0) {
+        const float d = length(c - eye_of(f));
+        if (d - r > far_cut(f) && (r < k_far_kept_radius || 2.0 * r * f.pixels_per_unit < k_far_kept_pixels * d)) {
+            return;
+        }
     }
     if (occluded(f, read_buffer(push.hzb), c, r, push.pass == 0)) {
         if (push.pass == 1) {

@@ -11529,7 +11529,10 @@ foliage too, as grown for the frame's own frustum), the sun and
   not by the planes through its far edges (which, for a sea, would keep
   everything over the water all round). Water has its own distance
   (`planar_water_distance`, 150 m; for a sea, the camera's height over
-  it), its own reach (`planar_water_far`, 200 m from the mirrored eye)
+  it), its own reach (`planar_water_far`, 500 m from the mirrored eye;
+  past it, as past a mirror's, only what is 16 m round or more, the
+  ground's tiles, while 12 pixels across in the image: a lake mirrors
+  its far hills sharp, not as the voxel cone's coarse blocks)
   and its own, smaller targets (`planar_water_scale`, a half: waves blur
   the image; 5 bytes a frame's pixel more, 10 MB at 1080p, 18 MB at
   1440p, 41 MB at 4K, made with the setting and dropped with it; half

@@ -984,8 +984,11 @@ struct RenderSettings {
     float planar_water_scale = 0.5f;
     float planar_water_distance = 150.0f;
     // How far water's mirrored view draws (planar_reflection_far is a
-    // mirror's): metres from the mirrored eye, 0: no limit.
-    float planar_water_far = 200.0f;
+    // mirror's): metres from the mirrored eye, 0: no limit. Past it (a
+    // mirror's too) only what is big still is (16 m round or more, the
+    // ground's tiles, while 12 pixels across in the image): a lake mirrors
+    // its far shores sharp, not as the voxel cone's blocks.
+    float planar_water_far = 500.0f;
     // Sun shadows (lit view, GPU culling only). Pages are drawn when shading
     // first asks for them and again when what casts onto them changes; at
     // most shadow_pages_per_frame a frame (at least one when any wait),

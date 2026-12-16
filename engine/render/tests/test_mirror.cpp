@@ -337,3 +337,32 @@ GIANT_TEST("mirror: its culling as a frustum round its own eye keeps what its pl
     GIANT_CHECK(!geometry::sphere_in_frustum(f, Vec3{0.0f, 0.0f, -3.5f} - m.eye, 0.1f));
     GIANT_CHECK(geometry::sphere_in_frustum(f, Vec3{0.0f, 0.0f, -3.5f} - m.eye, 1.0f));
 }
+
+GIANT_TEST("mirror: a big lake seen from just over it mirrors what stands across it") {
+    // The valley gate's basin lake (640 x 414 m round its shore, level 28) from 3 m over it, looking across.
+    Reflector lake;
+    lake.center = {55.5, 28.023, -35.5};
+    lake.across = {320.0f, 0.0f, 0.0f};
+    lake.up = {0.0f, 0.0f, -207.0f};
+    lake.water = true;
+    View view;
+    view.position = {-250.0, 31.0, -95.0};
+    const double dx = 100.0, dy = -3.0, dz = 35.0;
+    const float yaw = static_cast<float>(std::atan2(-dx, -dz));
+    const float pitch = static_cast<float>(std::atan2(dy, std::sqrt(dx * dx + dz * dz)));
+    view.orientation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, yaw) * quat_from_axis_angle({1.0f, 0.0f, 0.0f}, pitch);
+    const MirrorView m = mirror_view(lake, view, k_aspect, 150.0f);
+    GIANT_CHECK(m.on && m.water);
+    GIANT_CHECK(m.fade == 1.0f && about(m.offset, 2.977f, 1e-3f)); // (over the lake: the nearest of it under the camera)
+    const Mat4 own = Renderer::view_projection(view, k_aspect);
+    // Posts' tops across the lake, and a hill's: in the mirrored view, where the frame sees their reflections.
+    for (const DVec3 world : {DVec3{-193.4, 43.0, -75.1}, DVec3{-137.0, 40.0, -55.4}, DVec3{-100.0, 60.0, 40.0}}) {
+        const Vec3 thing{static_cast<float>(world.x - view.position.x), static_cast<float>(world.y - view.position.y),
+                         static_cast<float>(world.z - view.position.z)};
+        const Vec3 reflected{thing.x, static_cast<float>(2.0 * (28.023 - view.position.y)) - thing.y, thing.z};
+        const Vec3 seen = projected(own, reflected);
+        const Vec3 drawn = projected(m.view_proj, thing);
+        GIANT_CHECK(inside(m, thing));
+        GIANT_CHECK(about(drawn.x, -seen.x, 2e-3f) && about(drawn.y, seen.y, 2e-3f) && drawn.z > 0.0f && drawn.z < 1.0f);
+    }
+}

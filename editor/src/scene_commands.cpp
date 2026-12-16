@@ -2472,7 +2472,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "was drawn). planar_water_scale: its image's size, of the frame's (0.25 to 1, default 0.5: waves blur it). "
          "planar_water_distance: metres from the camera within which water gets its image (default 150; for a sea, "
          "the camera's height over it). planar_water_far: metres from the mirrored camera past which nothing is "
-         "drawn into water's image (default 200; 0: no limit; planar_reflection_far is a mirror's): further "
+         "drawn into water's image but what is big (16 m round or more, the ground's tiles: a mirror's too) "
+         "(default 500; 0: no limit; planar_reflection_far is a mirror's): further "
          "things show by the screen's and the voxels' reflections as before. Water gets a view only while the "
          "frame draws some of it, and the image has no ground textures (terrain shows its flat colour). "
          "shadows: sun shadows from virtual shadow pages (default on; lit view with GPU culling): pages "
@@ -2626,7 +2627,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"planar_water", {{"type", "boolean"}}},
                 {"planar_water_scale", number(0.25, 1, "Water's mirror image, of the frame's size. Default 0.5.")},
                 {"planar_water_distance", number(0, 10000, "Metres within which water gets its mirror image. Default 150.")},
-                {"planar_water_far", number(0, 100000, "Metres past which nothing is drawn into water's image. Default 200; 0: no limit.")},
+                {"planar_water_far", number(0, 100000, "Metres past which nothing but big things is drawn into water's image. Default 500; 0: no limit.")},
                 {"shadows", {{"type", "boolean"}}},
                 {"shadow_pages_per_frame", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4096},
                                             {"description", "Pages drawn a frame at most. Default 64."}}},
