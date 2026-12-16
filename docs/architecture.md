@@ -1936,7 +1936,46 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   as unmasked, half the tile bits about half). Limits: a texel's centre
   stands for it (a dab under 0.25 m may miss every centre); water anywhere
   in the scene masks layers kept out of it on every tile (tiles far from
-  it are made once, all set). Limits: generated foliage casts no sun shadow yet (the shadow
+  it are made once, all set).
+  **Grass shade (`RenderSettings::grass_shade`).** Grown foliage casts no
+  shadow of its own (the shadow cache plans from CPU instances, and a page
+  a blade would cost what a field cannot pay), so the light a field of
+  blades takes from the ground and from its own lower blades goes by how
+  much leaf stands there (`render/src/foliage.h`, the CPU twin):
+  `foliage.slang`'s `cs_shade`, after the kinds grow, fills a 256 x 256
+  grid of 0.5 m texels (128 m) about the camera, its edges fixed in the
+  world so it does not swim, with each blade kind's expected leaf a
+  square metre (its chance to grow there, with clumps, bands, mask and
+  crush, times a clump's leaf: as wide as its mesh's bounds and as tall
+  as its top, half filled, its size squared on average, over its spacing
+  squared; over the last third of its reach as the blades there are
+  thinned and grown, keep x grow^2, which holds until the growth is at
+  its most), how tall they stand (bent ones lower, grown ones taller) and
+  the ground's height: one thread a texel, a loop of kinds (texels past
+  every shading kind's reach written empty at once; crush and mask looked
+  up once a texel), faded out over the grid's last 8 m so a reach past
+  its 64 m ends smoothly; 1 MB, made at load. Not made when
+  `grass_shade` is 0. Shading (`grass_through` in
+  `shading_extras.slang`) reads it bilinearly (the top weighted by the
+  leaf) for every lit pixel within the reach: a point `above` metres over
+  the ground there has leaf x (1 - above / top) over it (and under the
+  ground, fading out a top's height down, so cellars under a meadow are
+  not in it), and takes exp(-0.5 x that / the sun's height, no lower than 0.15)
+  of the sun (Beer-Lambert through leaves turned every way) and exp(-0.7
+  x that) of the sky and bounce light, times `grass_shade` (0 to 4,
+  default 1). So the ground in a meadow and the roots of its blades are
+  darker than their tips, more under a low sun, and a crushed patch is
+  lighter; feet and rocks standing in the grass are shaded as deep as
+  they stand. Only blades shade (`FoliageGrow::shade`: a kind whose
+  material is `k_material_blades`): pebbles and twigs lie on the ground.
+  It is smooth: no blade casts its own shape (contact shadows and ambient
+  occlusion add those near the camera, on top). A clump's leaf is taken
+  from its bounds' radius, so a tall thin tuft counts wider than it is:
+  `grass_shade` tunes it. Expected leaf matches the clumps `foliage_point`
+  grows within 6% (0.4% near, 4% across the last third: tests), and on
+  WARP the floor between blade cubes takes 66 to 80% of the sun (73%
+  expected) while their tops keep it all. Voxel bounce light still sees a
+  meadow's ground in full sun. Limits: generated foliage casts no sun shadow onto other things (the shadow
   cache plans from CPU instances), mirrors see only what the main view
   grew, at most 16 kinds and `RendererDesc::foliage_instances` (65,536)
   a frame (`last_frame.foliage.wanted` past `grown` says how many were
