@@ -8789,6 +8789,25 @@ roughness: wetting adds none; `wet_surfaces` off leaves wet decals on).
 kinematic bodies; what stands near a wet thing inside its box (the
 ground under a crate's corner) is wetted with it.
 
+Drop-in lip sync. `AudioState::load` gives a sound with no `.lipsync`
+beside it (and `auto_lips`, at most 120 s) lip sync of its own on a
+one-worker `JobSystem`: the worker reads the WAV's bytes once, looks for
+`giant_cache/lipsync/<path hash>-<bytes hash>.lipsync` under the working
+folder (FNV-1a of the whole path in UTF-8, then of the file's bytes and
+the cache's version, so a take edited to the same size and time still
+bakes again), else decodes and bakes (`audio::bake_lipsync`, no text) and
+writes the entry as a temp file renamed into place, removing the same
+path's older entries and any temp file over an hour old (a file over
+256 MB is not baked, and says so). Results land under
+a mutex counted by an atomic, so `update()` takes no lock on frames with
+none; one set meanwhile by `bake_lip_sync` wins. A `.lipsync` beside the
+sound always wins and is read at load. A face with neither Character
+Creator visemes nor ARKit mouth shapes speaks with a jaw joint found by
+name (`find_jaw`, lip_shapes.h), turned about model x up to 12 degrees by
+how open the visemes are, the way that drops its chin (its child joint
+ahead, else the way it sits ahead of its parent, else model +z), read
+from the rest pose at each `speak`.
+
 ## Game saves (E4 part 1a)
 
 A game save is what a play made of the world, kept apart from the world:

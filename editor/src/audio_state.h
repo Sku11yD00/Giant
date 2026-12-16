@@ -9,6 +9,7 @@
 #include "giant/audio/mixer.h"
 #include "giant/audio/propagation.h"
 #include "giant/audio/shot.h"
+#include "giant/core/jobs.h"
 #include "giant/platform/audio_output.h"
 #include "giant/sim/physics.h"
 #include "giant/world/scene.h"
@@ -16,11 +17,14 @@
 #include "giant/world/weather.h"
 
 #include <array>
+#include <atomic>
+#include <filesystem>
 #include <functional>
-
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -88,8 +92,11 @@ private:
 
 class AudioState {
 public:
-    AudioState(); // the made sounds added: gunshot, crack, impact, click, tone, footfall, growth_pulse; lapping, sea, river, underwater
-    ~AudioState();
+    // The made sounds added: gunshot, crack, impact, click, tone, footfall, growth_pulse; lapping,
+    // sea, river, underwater. `lip_cache`: the folder lip sync baked for loaded sounds is kept in
+    // (main: giant_cache/lipsync in the working folder; empty: none kept, baked each time).
+    explicit AudioState(std::filesystem::path lip_cache = {});
+    ~AudioState(); // a lip sync bake under way finishes first; those not begun are dropped
     AudioState(const AudioState&) = delete;
     AudioState& operator=(const AudioState&) = delete;
 
@@ -107,7 +114,37 @@ public:
     // A WAV file as `name` (replacing none: a name is kept for good), with
     // its lip sync and subtitles where a .lipsync file lies beside it
     // (audio::lipsync_path_for). Empty: done; else why not.
-    std::string load(const std::string& name, const std::string& path);
+    //
+    // Drop-in lip sync: with no file beside it and `auto_lips`, a sound of
+    // at most k_auto_lips_seconds is given lip sync of its own (no text, so
+    // no subtitles) on a worker: read from the lip cache when that holds it
+    // for this file (its whole path and its bytes unchanged), else baked
+    // (audio::bake_lipsync) and kept there. Never written beside the sound:
+    // the user's folder is theirs. It is taken on by the first update after
+    // it is done (or finish_lip_bakes), and a lip sync set meanwhile
+    // (bake_lip_sync) stays. Every sound loaded is baked, not only those
+    // spoken: the first line said then has its lips too, a bake costs a
+    // worker a fraction of the sound's length once (the cache keeps it), and
+    // what is loaded by name is mostly voices (the effects are made here;
+    // sounds never spoken, such as pulse voices, are loaded with auto_lips
+    // off). Closing waits for a bake already running (it stops between its
+    // steps, so at most one step: under a second for a long line); bakes not
+    // begun are dropped. The cache is never pruned but for the same file's
+    // older entries and temp files an editor stopping mid-write left (an
+    // entry is some 15 kB a second of sound).
+    std::string load(const std::string& name, const std::string& path, bool auto_lips = true);
+    static constexpr double k_auto_lips_seconds = 120.0;
+    // Whether a sound has lip sync: none, being baked (or read from the cache), or ready.
+    enum class Lips : u8 { none, baking, ready };
+    Lips lips(const std::string& name) const;
+    static const char* to_string(Lips lips);
+    // Waits for the lip sync bakes under way and takes them on (tests, tools; a frame never waits).
+    void finish_lip_bakes();
+    // Bakes wait until let go again (tests: what shows meanwhile; finish_lip_bakes waits for ever while held).
+    void hold_lip_bakes(bool hold) { m_lip_hold->store(hold, std::memory_order_release); }
+    u64 lips_baked() const { return m_lips_baked; }   // bakes taken on, ever (one a lip sync set meanwhile beat: not)
+    u64 lips_cached() const { return m_lips_cached; } // read from the lip cache, ever
+    const std::filesystem::path& lip_cache() const { return m_lip_cache; }
     // A sound's lip sync (null: none). Shared: a line being spoken keeps its own.
     std::shared_ptr<const audio::LipSync> lipsync(const std::string& name) const;
     std::shared_ptr<const audio::LipSync> lipsync(audio::SoundId sound) const;
@@ -117,7 +154,8 @@ public:
     static constexpr usize k_max_sounds = 256;
 
     // Each frame: the listener at the camera; with no speakers, `seconds` of
-    // the mix rendered and dropped (so what plays ends; at most 0.25 s).
+    // the mix rendered and dropped (so what plays ends; at most 0.25 s); lip
+    // sync baked since taken on.
     void update(const EditorCamera& camera, double seconds);
     const DVec3& listener() const { return m_listener; }
 
@@ -294,6 +332,25 @@ private:
     WaterHeard m_water_heard;
     std::optional<audio::Heard> m_last;
     std::vector<float> m_scratch; // headless renders
+
+    // Drop-in lip sync (load): the bakes' results, handed over from the worker under m_lip_mutex
+    // (m_lips_landed counts them, so a frame with none takes no lock).
+    struct LipBake {
+        audio::SoundId sound = 0;
+        std::shared_ptr<const audio::LipSync> sync; // null: none (the file could not be read)
+        bool cached = false;                        // read from the lip cache
+    };
+    void take_lip_bakes();
+    std::filesystem::path m_lip_cache;
+    std::set<audio::SoundId> m_lips_baking;
+    u64 m_lips_baked = 0, m_lips_cached = 0;
+    std::mutex m_lip_mutex;
+    std::vector<LipBake> m_lip_done; // (m_lip_mutex)
+    std::atomic<u32> m_lips_landed{0};
+    std::atomic<bool> m_stopping{false};
+    std::shared_ptr<std::atomic<bool>> m_lip_hold = std::make_shared<std::atomic<bool>>(false);
+    WaitGroup m_lip_group;
+    std::unique_ptr<JobSystem> m_lip_jobs; // last: destroyed first
 };
 
 // The terrain's surface along a ray (a march with growing steps, then

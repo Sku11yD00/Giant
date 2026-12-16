@@ -724,9 +724,15 @@ std::string AnimationState::speak(const world::Scene& scene, const MeshLibrary& 
     if (mesh == nullptr) return "entity " + std::to_string(id) + " does not draw a skinned mesh (or is hidden)";
     LipRig found = LipRig::none;
     std::vector<LipShape> shapes = lip_shapes(mesh->skinned->clusters().morphs, &found);
-    if (rig != nullptr) *rig = found;
+    LipJaw jaw;
     if (shapes.empty()) {
-        return mesh->path + " has no mouth shapes (Character Creator's V_Open, V_Wide ... or ARKit's jawOpen, mouthFunnel ...)";
+        jaw = find_jaw(mesh->skinned->skeleton);
+        if (jaw.joint != k_no_jaw) found = LipRig::jaw;
+    }
+    if (rig != nullptr) *rig = found;
+    if (found == LipRig::none) {
+        return mesh->path + " has no mouth shapes (Character Creator's V_Open, V_Wide ... or ARKit's jawOpen, mouthFunnel ...) "
+                            "and no jaw joint (CC_Base_JawRoot, jaw, mixamorig:Jaw, DEF-jaw ...)";
     }
     std::string error;
     Animated* a = animate_now(scene, meshes, id, error);
@@ -734,6 +740,7 @@ std::string AnimationState::speak(const world::Scene& scene, const MeshLibrary& 
     m_commanded.insert(id);
     m_wanted.insert(id);
     a->lips = std::move(shapes);
+    a->jaw = jaw;
     a->rig = found;
     a->lips_found = true;
     a->speech = std::move(sync);
@@ -1085,6 +1092,12 @@ void AnimationState::pose(Timed timed) {
                 }
                 for (const auto& [joint, factor] : a.swell) {
                     if (!a.held_pose && joint < a.local.size()) a.local[joint].scale = a.local[joint].scale * factor;
+                }
+                // A line said by a face with no mouth shapes: its jaw turned open over the clip's
+                // pose, before the model matrices (its teeth and tongue go with it, and a reach
+                // works from it; the soft parts' jiggle, after, never hangs from a jaw).
+                if (!a.held_pose && a.speech != nullptr && a.rig == LipRig::jaw) {
+                    open_jaw(a.jaw, jaw_openness(audio::sample_visemes(*a.speech, a.speech_seconds)), a.local);
                 }
                 if (!a.held_pose) {
                     if (a.reaching) {

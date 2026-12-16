@@ -169,9 +169,10 @@ public:
     // Its lips move with a line being said (audio::LipSync, from its start,
     // `rate` times as fast: its voice's rate), the mouth shapes laid over its
     // morph weights (lip_shapes.h) until the line ends; a new line replaces
-    // it. Made animated now if it can be, as set_morphs. An error (and
-    // nothing changes) if its face has no mouth shapes of either set; `rig`:
-    // the set found. View state, as play.
+    // it. A face with no mouth shapes of either set turns its jaw joint open
+    // instead (find_jaw), over its clip's pose. Made animated now if it can
+    // be, as set_morphs. An error (and nothing changes) if it has neither
+    // mouth shapes nor a jaw; `rig`: what was found. View state, as play.
     std::string speak(const world::Scene& scene, const MeshLibrary& meshes, world::EntityId id,
                       std::shared_ptr<const audio::LipSync> sync, float rate, LipRig* rig = nullptr);
     bool speaking(world::EntityId id) const;
@@ -302,6 +303,7 @@ public:
         double speech_seconds = 0.0;
         float speech_rate = 1.0f;
         std::vector<LipShape> lips;
+        LipJaw jaw; // (rig jaw: no mouth shapes)
         LipRig rig = LipRig::none;
         bool lips_found = false;
         // Matching: its clips' database (building, or built), the matcher
