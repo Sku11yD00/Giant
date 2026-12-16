@@ -260,7 +260,7 @@ Scene::Scene(const Scene& other)
       water(other.water), places(other.places),
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
       routines(other.routines), behaviours(other.behaviours), routes(other.routes),
-      particle_looks(other.particle_looks), effects(other.effects),
+      particle_looks(other.particle_looks), effects(other.effects), cutscenes(other.cutscenes),
       m_character_animations(other.m_character_animations),
       m_character_animations_stamp(other.m_character_animations_stamp), m_entities(other.m_entities),
       m_index(other.m_index),
@@ -275,7 +275,7 @@ Scene::Scene(Scene&& other) noexcept
       people(std::move(other.people)), next_person_id(other.next_person_id),
       routines(std::move(other.routines)), behaviours(std::move(other.behaviours)), routes(std::move(other.routes)),
       particle_looks(std::move(other.particle_looks)),
-      effects(std::move(other.effects)), m_character_animations(std::move(other.m_character_animations)),
+      effects(std::move(other.effects)), cutscenes(std::move(other.cutscenes)), m_character_animations(std::move(other.m_character_animations)),
       m_character_animations_stamp(other.m_character_animations_stamp), m_entities(std::move(other.m_entities)),
       m_index(std::move(other.m_index)), m_next_id(other.m_next_id), m_damage(std::move(other.m_damage)),
       m_kept_kits(std::move(other.m_kept_kits)), m_game(std::move(other.m_game)),
@@ -329,6 +329,7 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         routes = std::move(other.routes);
         particle_looks = std::move(other.particle_looks);
         effects = std::move(other.effects);
+        cutscenes = std::move(other.cutscenes);
         m_entities = std::move(other.m_entities);
         m_index = std::move(other.m_index);
         m_next_id = other.m_next_id;
@@ -971,6 +972,62 @@ Json effects_json(std::span<const Effect> effects) {
         if (!(f.light == EffectLight{})) effect["light"] = effect_light_json(f.light);
         list.push_back(std::move(effect));
     }
+    return list;
+}
+
+Json cutscene_json(const Cutscene& c) {
+    Json camera = Json::array();
+    for (const CameraKey& k : c.camera) {
+        Json key = {{"t", k.t}, {"position", dvec3_json(k.position)}, {"yaw", k.yaw_degrees}, {"pitch", k.pitch_degrees}};
+        if (k.fov_degrees != 0.0f) key["vertical_fov_degrees"] = k.fov_degrees;
+        key["ease"] = to_string(k.ease);
+        camera.push_back(std::move(key));
+    }
+    Json tracks = Json::array();
+    for (const EntityTrack& tr : c.tracks) {
+        Json keys = Json::array();
+        for (const EntityKey& k : tr.keys) {
+            Json key = {{"t", k.t}, {"position", dvec3_json(k.position)}};
+            if (tr.turns) key["rotation"] = Json::array({k.rotation.x, k.rotation.y, k.rotation.z, k.rotation.w});
+            if (tr.scales) key["scale"] = vec3_json(k.scale);
+            key["ease"] = to_string(k.ease);
+            keys.push_back(std::move(key));
+        }
+        tracks.push_back({{"entity", tr.entity}, {"keys", std::move(keys)}});
+    }
+    Json clips = Json::array();
+    for (const ClipEvent& e : c.clips) {
+        clips.push_back({{"t", e.t},
+                         {"entity", e.entity},
+                         {"clip", e.clip},
+                         {"blend_seconds", e.blend_seconds},
+                         {"loop", e.loop},
+                         {"speed", e.speed}});
+    }
+    Json sounds = Json::array();
+    for (const SoundEvent& e : c.sounds) {
+        Json one = {{"t", e.t}, {"sound", e.sound}};
+        if (e.entity != 0) {
+            one["entity"] = e.entity;
+        } else {
+            one["at"] = dvec3_json(e.at);
+        }
+        one["loudness"] = e.loudness;
+        if (e.rate != 0.0f) one["rate"] = e.rate;
+        sounds.push_back(std::move(one));
+    }
+    return {{"name", c.name},
+            {"seconds", c.seconds},
+            {"end", to_string(c.end)},
+            {"camera", std::move(camera)},
+            {"tracks", std::move(tracks)},
+            {"clips", std::move(clips)},
+            {"sounds", std::move(sounds)}};
+}
+
+Json cutscenes_json(std::span<const Cutscene> cutscenes) {
+    Json list = Json::array();
+    for (const Cutscene& c : cutscenes) list.push_back(cutscene_json(c));
     return list;
 }
 
@@ -1669,6 +1726,7 @@ std::string save_scene(const Scene& scene) {
     if (!scene.effects.empty()) {
         out["effects"] = effects_json(scene.effects);
     }
+    if (!scene.cutscenes.empty()) out["cutscenes"] = cutscenes_json(scene.cutscenes);
     if (const Terrain& t = scene.terrain;
         !t.empty() || t.samples() != k_default_terrain_samples || !(t.material == TerrainMaterial{})) {
         out["terrain"] = terrain_json(t);
@@ -1705,6 +1763,14 @@ class Reader {
 public:
     Reader(const Json& object, std::string path, std::string& error)
         : m_object(object), m_path(std::move(path)), m_error(error) {
+        if (!object.is_object()) {
+            fail("", "must be an object");
+        }
+    }
+    // One inside another's `key` (its `index`th, if not npos): its path
+    // ("parent.key[index]") is made only when it is said (a failure).
+    Reader(const Json& object, const Reader& parent, const char* key, usize index, std::string& error)
+        : m_object(object), m_error(error), m_parent(&parent), m_key(key), m_index(index) {
         if (!object.is_object()) {
             fail("", "must be an object");
         }
@@ -1811,13 +1877,17 @@ public:
                 return;
             }
             float q[4];
+            double big = 0.0;
             for (usize i = 0; i < 4; ++i) {
                 if (!(*v)[i].is_number() || !std::isfinite((*v)[i].get<double>())) {
                     fail(key, "must be an array of 4 finite numbers");
                     return;
                 }
-                q[i] = (*v)[i].get<float>();
+                big = std::max(big, std::fabs((*v)[i].get<double>()));
             }
+            // (Huge values made unit in double first: in float their squares, or they, would overflow.)
+            const double scale = big > 1e18 ? big : 1.0;
+            for (usize i = 0; i < 4; ++i) q[i] = static_cast<float>((*v)[i].get<double>() / scale);
             const float length = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
             if (length < 1e-6f) {
                 fail(key, "must not be all zeros");
@@ -1872,18 +1942,27 @@ public:
         if (!ok()) {
             return;
         }
-        m_error = m_path;
+        m_error = path();
         if (!key.empty()) {
-            m_error += m_path.empty() ? "" : ".";
+            m_error += m_error.empty() ? "" : ".";
             m_error += key;
         }
         m_error += m_error.empty() ? "" : " ";
         m_error += problem;
     }
 
-    const std::string& path() const { return m_path; }
+    std::string path() const {
+        if (m_parent == nullptr) return m_path;
+        std::string p = m_parent->path();
+        if (!p.empty()) p += ".";
+        p += m_key;
+        if (m_index != std::string::npos) p += "[" + std::to_string(m_index) + "]";
+        return p;
+    }
 
     static bool within(double v, double minimum, double maximum) {
+        // (Past what a float holds it is compared whole: the cast would be undefined.)
+        if (!(std::fabs(v) <= static_cast<double>(std::numeric_limits<float>::max()))) return v >= minimum && v <= maximum;
         const float f = static_cast<float>(v);
         return f >= static_cast<float>(minimum) && f <= static_cast<float>(maximum);
     }
@@ -1899,6 +1978,9 @@ private:
     std::string m_path;
     std::string& m_error;
     std::set<std::string, std::less<>> m_seen;
+    const Reader* m_parent = nullptr; // (a path made when said: see the second constructor)
+    const char* m_key = nullptr;
+    usize m_index = std::string::npos;
 };
 
 void read_lighting(const Json& json, Lighting& l, std::string& error) {
@@ -2205,6 +2287,155 @@ void read_effects(Reader& root, std::vector<Effect>& out, std::string& error) {
             if (const auto bad = check_effect(f)) r.fail("", *bad);
         }
     });
+}
+
+// A list in a cutscene: an array of at most `most` objects, each read by
+// `read_one(json, index)` (its reader made with Reader(json, r, key, index, error)).
+template <typename Read>
+void read_cutscene_list(Reader& r, const char* key, usize most, const char* what, Read read_one) {
+    const Json* list = r.get(key, false);
+    if (list == nullptr || !r.ok()) return;
+    if (!list->is_array() || list->size() > most) {
+        r.fail(key, std::string("must be an array of at most ") + std::to_string(most) + " " + what);
+        return;
+    }
+    for (usize i = 0; r.ok() && i < list->size(); ++i) read_one((*list)[i], i);
+}
+
+std::optional<CutsceneEase> read_ease(Reader& r) {
+    std::string ease = "linear";
+    r.string("ease", ease, false, 16);
+    if (!r.ok()) return std::nullopt;
+    const auto e = cutscene_ease_from_string(ease);
+    if (!e) r.fail("ease", "must be linear or smooth");
+    return e;
+}
+
+// A track key's rotation: {pitch, yaw, roll} degrees (as create_entity and
+// set_entity take an entity's), or a quaternion [x, y, z, w] (as the scene
+// file keeps one).
+void read_key_rotation(Reader& r, Quat& out, std::string& error) {
+    const Json* v = r.get("rotation", false);
+    if (v == nullptr || !r.ok()) return;
+    if (!v->is_object()) {
+        r.quat("rotation", out);
+        return;
+    }
+    Reader rr(*v, r, "rotation", std::string::npos, error);
+    EulerDegrees e;
+    rr.number("pitch", e.pitch, -360, 360);
+    rr.number("yaw", e.yaw, -360, 360);
+    rr.number("roll", e.roll, -360, 360);
+    rr.finish();
+    if (rr.ok()) out = normalize(quat_from_euler(e));
+}
+
+void read_one_cutscene(Reader& r, Cutscene& c, std::string& error) {
+    r.string("name", c.name, true, k_max_cutscene_name_bytes);
+    r.get("seconds", true);
+    r.number("seconds", c.seconds, k_min_cutscene_seconds, k_max_cutscene_seconds);
+    std::string end = to_string(c.end);
+    r.string("end", end, false, 16);
+    if (r.ok()) {
+        if (const auto e = cutscene_end_from_string(end)) {
+            c.end = *e;
+        } else {
+            r.fail("end", "must be stop, hold or loop");
+        }
+    }
+    const double reach = k_max_cutscene_reach;
+    read_cutscene_list(r, "camera", k_max_cutscene_keys, "keys", [&](const Json& json, usize i) {
+        Reader kr(json, r, "camera", i, error);
+        CameraKey k;
+        kr.get("t", true);
+        kr.number("t", k.t, 0, k_max_cutscene_seconds);
+        kr.get("position", true);
+        kr.vec3("position", k.position, -reach, reach);
+        kr.number("yaw", k.yaw_degrees, -360, 360);
+        kr.number("pitch", k.pitch_degrees, -89, 89);
+        kr.number("vertical_fov_degrees", k.fov_degrees, k_min_cutscene_fov, k_max_cutscene_fov);
+        if (const auto e = read_ease(kr)) k.ease = *e;
+        kr.finish();
+        if (kr.ok()) c.camera.push_back(k);
+    });
+    read_cutscene_list(r, "tracks", k_max_cutscene_tracks, "tracks", [&](const Json& json, usize ti) {
+        Reader tr(json, r, "tracks", ti, error);
+        EntityTrack t;
+        tr.id("entity", t.entity, true);
+        const Json* keys = tr.get("keys", true);
+        if (keys != nullptr && tr.ok() && (!keys->is_array() || keys->empty() || keys->size() > k_max_cutscene_keys)) {
+            tr.fail("keys", "must be an array of 1 to " + std::to_string(k_max_cutscene_keys) + " keys");
+        }
+        for (usize i = 0; keys != nullptr && tr.ok() && i < keys->size(); ++i) {
+            const Json& one = (*keys)[i];
+            Reader kr(one, tr, "keys", i, error);
+            EntityKey k;
+            const bool turns = one.is_object() && one.contains("rotation");
+            const bool scales = one.is_object() && one.contains("scale");
+            if (i == 0) {
+                t.turns = turns;
+                t.scales = scales;
+            } else if (turns != t.turns) {
+                kr.fail("rotation", "must be given on every key of a track or none");
+            } else if (scales != t.scales) {
+                kr.fail("scale", "must be given on every key of a track or none");
+            }
+            kr.get("t", true);
+            kr.number("t", k.t, 0, k_max_cutscene_seconds);
+            kr.get("position", true);
+            kr.vec3("position", k.position, -reach, reach);
+            read_key_rotation(kr, k.rotation, error);
+            kr.vec3("scale", k.scale, 0.0001, 1e6);
+            if (const auto e = read_ease(kr)) k.ease = *e;
+            kr.finish();
+            if (kr.ok()) t.keys.push_back(k);
+        }
+        tr.finish();
+        if (tr.ok()) c.tracks.push_back(std::move(t));
+    });
+    read_cutscene_list(r, "clips", k_max_cutscene_events, "clips", [&](const Json& json, usize i) {
+        Reader er(json, r, "clips", i, error);
+        ClipEvent e;
+        er.get("t", true);
+        er.number("t", e.t, 0, k_max_cutscene_seconds);
+        er.id("entity", e.entity, true);
+        er.string("clip", e.clip, true, k_max_cutscene_clip_bytes);
+        er.number("blend_seconds", e.blend_seconds, 0, k_max_cutscene_blend);
+        er.boolean("loop", e.loop);
+        er.number("speed", e.speed, -k_max_cutscene_clip_speed, k_max_cutscene_clip_speed);
+        er.finish();
+        if (er.ok()) c.clips.push_back(std::move(e));
+    });
+    read_cutscene_list(r, "sounds", k_max_cutscene_events, "sounds", [&](const Json& json, usize i) {
+        Reader er(json, r, "sounds", i, error);
+        SoundEvent e;
+        er.get("t", true);
+        er.number("t", e.t, 0, k_max_cutscene_seconds);
+        er.string("sound", e.sound, true, k_max_cutscene_sound_bytes);
+        er.id("entity", e.entity, false);
+        er.vec3("at", e.at, -reach, reach);
+        er.number("loudness", e.loudness, 0, k_max_cutscene_loudness);
+        er.number("rate", e.rate, k_min_cutscene_sound_rate, k_max_cutscene_sound_rate);
+        if (er.ok() && json.is_object() && json.contains("entity") == json.contains("at")) {
+            er.fail("", "must have an entity (who says it) or at (where it is made), not both");
+        }
+        er.finish();
+        if (er.ok()) c.sounds.push_back(std::move(e));
+    });
+    if (!r.ok()) return;
+    // (Events in time order, whatever order a file by hand has; at one time, as given.)
+    std::stable_sort(c.clips.begin(), c.clips.end(), [](const ClipEvent& a, const ClipEvent& b) { return a.t < b.t; });
+    std::stable_sort(c.sounds.begin(), c.sounds.end(), [](const SoundEvent& a, const SoundEvent& b) { return a.t < b.t; });
+    if (const auto bad = check_cutscene(c)) r.fail("", *bad);
+}
+
+void read_cutscenes(Reader& root, std::vector<Cutscene>& out, std::string& error) {
+    read_named_list(root, "cutscenes", k_max_cutscenes, out, error, [&](Reader& r, const std::string&, Cutscene& c) {
+        read_one_cutscene(r, c, error);
+    });
+    if (error.empty()) {
+        if (const auto bad = check_cutscene_totals(out)) root.fail("cutscenes", *bad);
+    }
 }
 
 void read_weather(const Json& json, std::optional<Weather>& out, std::string& error) {
@@ -4117,6 +4348,25 @@ std::optional<LoadError> load_ground_recipe(std::string_view text, GroundRecipe&
     return std::nullopt;
 }
 
+std::string save_cutscene(const Cutscene& cutscene) { return cutscene_json(cutscene).dump(2) + "\n"; }
+
+std::optional<LoadError> load_cutscene(std::string_view text, Cutscene& out) {
+    Json json;
+    if (auto bad = parse(text, json)) {
+        return bad;
+    }
+    std::string error;
+    Reader r(json, "", error);
+    Cutscene c;
+    read_one_cutscene(r, c, error);
+    r.finish();
+    if (!error.empty()) {
+        return LoadError{error};
+    }
+    out = std::move(c);
+    return std::nullopt;
+}
+
 std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     Json json;
     if (auto bad = parse(text, json)) {
@@ -4155,6 +4405,7 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     read_routes(root, scene.routes, error);
     read_particle_looks(root, scene.particle_looks, error);
     read_effects(root, scene.effects, error);
+    read_cutscenes(root, scene.cutscenes, error);
     if (const Json* terrain = root.get("terrain", false); terrain != nullptr && root.ok()) {
         read_terrain(*terrain, scene.terrain, error);
     }
@@ -4307,6 +4558,7 @@ std::string save_world_index(const WorldIndex& world) {
     if (!world.effects.empty()) {
         out["effects"] = effects_json(world.effects);
     }
+    if (!world.cutscenes.empty()) out["cutscenes"] = cutscenes_json(world.cutscenes);
     std::vector<std::string> meshes = world.meshes;
     std::sort(meshes.begin(), meshes.end());
     meshes.erase(std::unique(meshes.begin(), meshes.end()), meshes.end());
@@ -4386,6 +4638,7 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
     read_routes(root, world.routes, error);
     read_particle_looks(root, world.particle_looks, error);
     read_effects(root, world.effects, error);
+    read_cutscenes(root, world.cutscenes, error);
     if (const Json* meshes = root.get("meshes", false); meshes != nullptr && root.ok()) {
         if (!meshes->is_array()) {
             root.fail("meshes", "must be an array of paths");

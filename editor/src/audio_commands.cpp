@@ -3,6 +3,7 @@
 // the mixer's state. View state, not undoable.
 #include "animation_state.h"
 #include "audio_state.h"
+#include "cutscene_state.h"
 #include "game_ui.h"
 #include "lip_shapes.h"
 #include "footfall_state.h"
@@ -268,6 +269,9 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
              }
              if (state.walkers != nullptr) {
                  if (const auto at = state.walkers->poses().find(id); at != state.walkers->poses().end()) root = at->second;
+             }
+             if (state.cutscenes != nullptr) { // (moved by the cutscene playing: drawn there first of all)
+                 if (const auto at = state.cutscenes->poses().find(id); at != state.cutscenes->poses().end()) root = at->second;
              }
              float grown = state.growth != nullptr ? state.growth->size(id) : 1.0f;
              if (!(grown > 0.0f) || !std::isfinite(grown)) grown = 1.0f;

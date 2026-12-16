@@ -115,6 +115,7 @@ class HairState;
 class PoseBakes;
 class SwingState;
 class EffectsState;
+class CutsceneState;
 class WeatherEffects;
 class WaterFalls;
 class NavState;
@@ -387,6 +388,8 @@ struct EditorState {
     // Effects given birth to (entities' and spawned: spawn_effect); set by
     // main (and tests). Null: nothing is emitted.
     EffectsState* effects = nullptr;
+    // The cutscene playing (play_cutscene); set by main (and tests). Null: none can play.
+    CutsceneState* cutscenes = nullptr;
     // The weather's particles (rain splashes, storm leaves and grit); set by
     // main (and tests). Null: none.
     WeatherEffects* weather_effects = nullptr;
@@ -555,6 +558,8 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
 void register_route_commands(ai::CommandRegistry& registry, EditorState& state);
 // The particle look and effect commands (effects_commands.cpp).
 void register_effects_commands(ai::CommandRegistry& registry, EditorState& state);
+// The cutscene commands (cutscene_commands.cpp).
+void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& state);
 // The physics commands (physics_commands.cpp).
 void register_physics_commands(ai::CommandRegistry& registry, EditorState& state);
 // get_physics's `moving_water`: the water that moves where the ground was struck by water

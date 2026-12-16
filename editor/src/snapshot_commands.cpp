@@ -5,6 +5,7 @@
 
 #include "animation_state.h"
 #include "audio_state.h"
+#include "cutscene_state.h"
 #include "effects_state.h"
 #include "hair_state.h"
 #include "live_snapshot.h"
@@ -93,6 +94,7 @@ LiveSnapshot gather(EditorState& state, const ai::CommandRegistry& registry, std
         scene.container("people", state.scene.people);
         scene.container("water", state.scene.water);
         scene.container("effects", state.scene.effects);
+        scene.container("cutscenes", state.scene.cutscenes);
         scene.container("scatter layers", state.scene.scatter);
         scene.container("places", state.scene.places);
         scene.container("kits", state.scene.kits);
@@ -138,6 +140,10 @@ LiveSnapshot gather(EditorState& state, const ai::CommandRegistry& registry, std
     if (state.effects != nullptr) {
         LiveReport effects = report.group("effects");
         state.effects->report_live(effects);
+    }
+    if (state.cutscenes != nullptr) {
+        LiveReport cutscenes = report.group("cutscenes");
+        state.cutscenes->report_live(cutscenes);
     }
     if (state.people != nullptr) {
         LiveReport people = report.group("people");

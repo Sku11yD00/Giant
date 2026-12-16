@@ -10,6 +10,7 @@
 #include "giant/core/math.h"
 #include "giant/core/types.h"
 #include "giant/world/cell.h"
+#include "giant/world/cutscene.h"
 #include "giant/world/damage.h"
 #include "giant/world/effects.h"
 #include "giant/world/material_maps.h"
@@ -1206,6 +1207,8 @@ public:
     // Particle looks and effects (effects.h), by name, in order (not tracked: compare).
     std::vector<ParticleLook> particle_looks;
     std::vector<Effect> effects;
+    // Cutscenes (cutscene.h), by name, in order, at most k_max_cutscenes (not tracked: compare).
+    std::vector<Cutscene> cutscenes;
 
     // Damage kept (damage.h), by cell: copied, saved and loaded with the
     // scene, not undone by itself (commands record it). Setting a cell's
@@ -1292,6 +1295,13 @@ std::string save_ground_recipe(const GroundRecipe& recipe);
 struct LoadError {
     std::string message; // what is wrong and where, for people and the AI
 };
+// A cutscene on its own (JSON text), as one of a scene's "cutscenes" (the
+// editor's commands take and give them so), and back: strict, as
+// load_scene (unknown keys refused, every value checked); clip and sound
+// events are put in time order (equal times kept in the order given).
+// `out` is replaced only on success.
+std::string save_cutscene(const Cutscene& cutscene);
+std::optional<LoadError> load_cutscene(std::string_view text, Cutscene& out);
 // Strict, like load_scene; `out` is replaced only on success.
 std::optional<LoadError> load_ground_recipe(std::string_view text, GroundRecipe& out);
 // Replaces `out` only on success. Unknown keys are errors (typos must not
@@ -1337,6 +1347,7 @@ struct WorldIndex {
     Routes routes;
     std::vector<ParticleLook> particle_looks;
     std::vector<Effect> effects;
+    std::vector<Cutscene> cutscenes;
     std::vector<std::string> meshes; // imported when the world opens
     std::vector<CellCoord> cells;    // cells that have a file
     // The ground: one sample spacing and material for every tile, and the
