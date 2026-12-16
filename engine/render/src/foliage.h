@@ -13,6 +13,8 @@
 //     twice) so what is left covers about as much.
 //   - Where a stomp tore the foliage out it is gone; where it bent it, it
 //     leans over (up to 80 degrees, a way of its own) and is squashed.
+//   - A masked kind (FoliageKind::mask) grows only where its bit of the
+//     mask texel under the point is set, and nowhere without a mask.
 #pragma once
 
 #include "giant/core/math.h"
@@ -50,9 +52,11 @@ struct FoliagePoint {
 };
 // Point (i, j) of `kind` seen from `eye` (x and z count), its reach times
 // `scale`: where it stands and how, or none (not taken, out of reach, off
-// the ground given or outside its bands, torn out).
+// the ground given or outside its bands, torn out, masked out). `mask`: the mask texel at (x, z),
+// none where there is no mask (only asked for a masked kind).
 std::optional<FoliagePoint> foliage_point(const FoliageKind& kind, i32 i, i32 j, const DVec3& eye, float scale,
                                           const std::function<std::optional<FoliageGround>(double, double)>& ground,
-                                          const std::function<FoliageCrush(double, double)>& crush);
+                                          const std::function<FoliageCrush(double, double)>& crush,
+                                          const std::function<std::optional<u16>(double, double)>& mask = {});
 
 } // namespace giant::render

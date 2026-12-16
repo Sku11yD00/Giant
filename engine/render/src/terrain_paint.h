@@ -43,6 +43,7 @@ public:
         rhi::TransientMemory table;
         u32 table_mask = 0; // entries - 1 (a power of two)
         rhi::BufferHandle pool;
+        u64 sent = 0; // bytes uploaded this frame
     };
     bool update(rhi::CommandList& cmd, u64 budget, bool table, Frame& out);
 

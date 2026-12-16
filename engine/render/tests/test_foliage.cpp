@@ -134,3 +134,26 @@ GIANT_TEST("foliage: the side looked at covers the reach") {
     k.reach = 10000.0f; // held to the most reach
     GIANT_CHECK(foliage_side(k, 1.0f) <= static_cast<u32>(2 * k_max_foliage_reach / 0.5f) + 2);
 }
+
+GIANT_TEST("foliage: a masked kind grows only where its bit of the mask is set, and nowhere without a mask") {
+    FoliageKind k;
+    k.spacing = 0.5f;
+    k.density = 1.0f;
+    k.reach = 20.0f;
+    k.mask = 3;
+    const auto half = [](double x, double) -> std::optional<u16> { return x < 0.0 ? u16{1u << 3} : u16{1u << 2}; };
+    const auto none = [](double, double) -> std::optional<u16> { return std::nullopt; };
+    u32 west = 0, east = 0, anywhere = 0;
+    for (i32 j = -10; j < 10; ++j) {
+        for (i32 i = -10; i < 10; ++i) {
+            const auto p = foliage_point(k, i, j, {}, 1.0f, flat, standing, half);
+            if (p) (p->position.x < 0.0 ? west : east) += 1;
+            if (foliage_point(k, i, j, {}, 1.0f, flat, standing, none)) ++anywhere;
+        }
+    }
+    GIANT_CHECK(west > 150 && east == 0 && anywhere == 0); // (of 400 points, half west)
+    // Not masked: the mask is not looked at.
+    k.mask = k_no_foliage_mask;
+    GIANT_CHECK(foliage_point(k, -3, 2, {}, 1.0f, flat, standing, none).has_value());
+    GIANT_CHECK(foliage_point(k, -3, 2, {}, 1.0f, flat, standing).has_value());
+}

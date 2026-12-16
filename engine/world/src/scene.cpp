@@ -1253,6 +1253,7 @@ Json scatter_json(std::span<const ScatterLayer> layers) {
         if (l.graph) layer["graph"] = scatter_graph_json(*l.graph);
         if (l.dense) layer["dense"] = true;
         if (l.dense || l.reach != none.reach) layer["reach"] = l.reach;
+        if (l.keep_out_of_water != none.keep_out_of_water) layer["keep_out_of_water"] = l.keep_out_of_water;
         Json items = Json::array();
         for (const ScatterItem& i : l.items) {
             Json item = {{"shape", to_string(i.shape)}};
@@ -3748,6 +3749,7 @@ void read_scatter_layer(const Json& json, const std::string& path, ScatterLayer&
     r.boolean("visible", l.visible);
     r.boolean("dense", l.dense);
     r.number("reach", l.reach, k_min_dense_reach, k_max_dense_reach);
+    r.boolean("keep_out_of_water", l.keep_out_of_water);
     if (const Json* v = r.get("seed", false); v != nullptr && r.ok()) {
         if (!v->is_number_unsigned() || v->get<u64>() > 0xFFFF'FFFFull) {
             r.fail("seed", "must be a whole number from 0 to 4294967295");

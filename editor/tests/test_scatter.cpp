@@ -1,6 +1,7 @@
 // Scatter in the editor: layers placed over the ground on a worker, drawn
 // with their cells, changed by undoable commands.
 #include "../src/editor_commands.h"
+#include "../src/foliage_mask_sync.h"
 #include "../src/mesh_library.h"
 #include "../src/physics_state.h"
 #include "../src/scatter_placer.h"
@@ -1207,8 +1208,10 @@ GIANT_TEST("dense scatter layers: grown on the GPU, not placed; their own rules;
     f.scatter.finish(f.state.scene, f.state.scene.terrain.take_changes());
     r = f.run("get_scatter");
     GIANT_CHECK(r.ok && r.value["points"] == 0); // none placed per cell
-    // Its own rules: no graph, area, outline, avoid; no kits or trees; reach in range.
-    GIANT_CHECK(!f.run("set_scatter_layer", {{"name", "grass"}, {"area", {{"from", {0, 0}}, {"to", {10, 10}}}}}).ok);
+    // Its own rules: no graph or avoid; no kits or trees; reach in range. An area holds it (a mask).
+    GIANT_CHECK(!f.run("set_scatter_layer", {{"name", "grass"}, {"graph", {{"nodes", {{{"id", "s"}, {"op", "sample"}}}}}}}).ok);
+    r = f.run("set_scatter_layer", {{"name", "grass"}, {"area", {{"from", {0, 0}}, {"to", {100, 60}}}}, {"keep_out_of_water", false}});
+    GIANT_CHECK(r.ok && r.value["area"]["to"][0] == 100.0 && r.value["keep_out_of_water"] == false);
     GIANT_CHECK(!f.run("set_scatter_layer", {{"name", "grass"}, {"reach", 300}}).ok);
     GIANT_CHECK(!f.run("set_scatter_layer", {{"name", "grass"}, {"items", {{{"tree", {{"height", 2}, {"trunk_radius", 0.1}}}}}}}).ok);
     // No layer avoids it.
@@ -1221,6 +1224,7 @@ GIANT_TEST("dense scatter layers: grown on the GPU, not placed; their own rules;
     world::Scene back;
     GIANT_CHECK(!world::load_scene(world::save_scene(f.state.scene), back).has_value());
     GIANT_CHECK(back.scatter.size() == 1 && back.scatter[0].dense && back.scatter[0].reach == 30.0f);
+    GIANT_CHECK(back.scatter[0].area && !back.scatter[0].keep_out_of_water);
     GIANT_CHECK(f.run("set_scatter_layer", {{"name", "grass"}, {"dense", false}}).ok);
     f.scatter.finish(f.state.scene, f.state.scene.terrain.take_changes());
     r = f.run("get_scatter");
@@ -1340,6 +1344,273 @@ GIANT_TEST("foliage ground sync: hands the renderer the tiles within reach, chan
     // No reach: all gone.
     sync.update(t, crush, {}, eye, 0.0, *renderer);
     GIANT_CHECK(sync.tiles() == 0 && renderer->foliage_ground_waiting() == 0);
+}
+
+GIANT_TEST("foliage mask sync: masks made for the tiles within reach; an erase stroke remakes only the tiles it touches") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    if (renderer == nullptr) return;
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {-256, -256}}, {"to", {255, 255}}, {"samples", 16}, {"height", 1}}).ok);
+    world::Scene& scene = f.state.scene;
+    FoliageGroundSync ground;
+    FoliageMaskSync masks;
+    const DVec3 eye{32.0, 0.0, 32.0};
+    const auto frame = [&](const DVec3& at, double reach) {
+        ground.update(scene.terrain, world::CrushMap{}, {}, at, reach, *renderer);
+        masks.finish(scene, at, reach, *renderer);
+    };
+    // No dense layer masked (one kept out of water by default, but none yet): no masks.
+    frame(eye, 10.0);
+    GIANT_CHECK(masks.tiles() == 0 && masks.sent().empty());
+    GIANT_CHECK(f.run("add_scatter_layer", {{"name", "grass"}, {"dense", true}, {"items", {{{"shape", "plane"}}}},
+                                            {"spacing", 0.5}, {"area", {{"from", {0, 0}}, {"to", {40, 40}}}}}).ok);
+    frame(eye, 10.0);
+    GIANT_CHECK(masks.tiles() == 9 && masks.sent().size() == 9); // the tile and one each way, as the ground's
+    // Nothing changed: nothing made.
+    const usize made = masks.made();
+    frame(eye, 10.0);
+    GIANT_CHECK(masks.sent().empty() && masks.made() == made);
+    // An erase stroke inside tile (0, 0): that tile alone.
+    GIANT_CHECK(f.run("brush_scatter", {{"layer", "grass"}, {"mode", "erase"}, {"points", {{10, 10}, {20, 12}}}, {"radius", 2}}).ok);
+    frame(eye, 10.0);
+    GIANT_CHECK(masks.sent().size() == 1 && masks.sent()[0] == (CellCoord{0, 0}));
+    // One across a tile's edge: both.
+    GIANT_CHECK(f.run("brush_scatter", {{"layer", "grass"}, {"mode", "erase"}, {"points", {{63, 30}}}, {"radius", 3}}).ok);
+    frame(eye, 10.0);
+    GIANT_CHECK(masks.sent().size() == 2);
+    // What it made is the world's mask: the stroke's texels without the bit, the area's with it.
+    const std::vector<u16> texels = world::dense_mask_tile(masks.mask(), scene.terrain, {0, 0});
+    const auto at = [&](double x, double z) {
+        return texels[static_cast<usize>(z * 2.0) * world::k_dense_mask_side + static_cast<usize>(x * 2.0)] & 1u;
+    };
+    GIANT_CHECK(at(10.2, 10.2) == 0 && at(30.2, 30.2) == 1 && at(50.2, 10.2) == 0 && at(15.2, 30.2) == 1);
+    // A lake: the tiles under its bounds again (the grass keeps out of water).
+    world::Water lake;
+    lake.name = "pond";
+    lake.level = 2.0f;
+    lake.outline = {{100.0, 100.0}, {110.0, 100.0}, {110.0, 110.0}, {100.0, 110.0}};
+    scene.water.push_back(lake);
+    frame(eye, 10.0);
+    GIANT_CHECK(masks.sent().size() == 1 && masks.sent()[0] == (CellCoord{1, 1}));
+    // Its colour: nothing.
+    scene.water.back().color = {0.5f, 0.5f, 0.5f};
+    frame(eye, 10.0);
+    GIANT_CHECK(masks.sent().empty());
+    // The area changed: every tile again.
+    GIANT_CHECK(f.run("set_scatter_layer", {{"name", "grass"}, {"area", {{"from", {0, 0}}, {"to", {60, 60}}}}}).ok);
+    frame(eye, 10.0);
+    GIANT_CHECK(masks.sent().size() == 9);
+    // Ground raised under a tile no water reaches: nothing (a crater's dent there costs nothing).
+    (*scene.terrain.modify({-1, -1}))[0] = 3.0f;
+    frame(eye, 10.0);
+    GIANT_CHECK(masks.sent().empty());
+    // Under the lake's tile: it again (and not those reading its edge: no water reaches them).
+    (*scene.terrain.modify({1, 1}))[0] = 3.0f;
+    frame(eye, 10.0);
+    GIANT_CHECK(masks.sent().size() == 1 && masks.sent()[0] == (CellCoord{1, 1}));
+    // Walking away: tiles two behind let go, new ones made.
+    frame({32.0 + 4 * 64.0, 0.0, 32.0}, 10.0);
+    GIANT_CHECK(masks.tiles() == 3 && masks.sent().size() == 3); // (x 3, three rows: no ground past it)
+    // No layer masked any more: all let go.
+    GIANT_CHECK(f.run("set_scatter_layer", {{"name", "grass"}, {"area", nullptr}, {"keep_out_of_water", false}}).ok);
+    GIANT_CHECK(f.run("brush_scatter", {{"layer", "grass"}, {"mode", "clear"}}).ok);
+    frame(eye, 10.0);
+    GIANT_CHECK(masks.tiles() == 0);
+}
+
+namespace {
+
+// The null renderer, a terrain 512 m across at 1 m high, and the ground and mask syncs.
+struct MaskFixture {
+    std::unique_ptr<rhi::Device> device;
+    std::unique_ptr<render::Renderer> renderer;
+    Fixture f;
+    FoliageGroundSync ground;
+    FoliageMaskSync masks;
+    MaskFixture() {
+        rhi::DeviceDesc desc;
+        desc.backend = rhi::Backend::null;
+        device = rhi::create_device(desc);
+        renderer = render::Renderer::create(*device);
+        GIANT_CHECK(f.run("create_terrain", {{"from", {-256, -256}}, {"to", {255, 255}}, {"samples", 16}, {"height", 1}}).ok);
+    }
+    world::Scene& scene() { return f.state.scene; }
+    void frame(const DVec3& at, double reach = 10.0) {
+        ground.update(scene().terrain, world::CrushMap{}, {}, at, reach, *renderer);
+        masks.finish(scene(), at, reach, *renderer);
+    }
+    bool layer(const char* name, Json more = Json::object()) {
+        Json args = {{"name", name}, {"dense", true}, {"items", {{{"shape", "plane"}}}}, {"spacing", 0.5}};
+        args.update(more);
+        return f.run("add_scatter_layer", args).ok;
+    }
+};
+
+world::Water pond() {
+    world::Water lake;
+    lake.name = "pond";
+    lake.level = 2.0f;
+    lake.outline = {{100.0, 100.0}, {110.0, 100.0}, {110.0, 110.0}, {100.0, 110.0}};
+    return lake;
+}
+
+} // namespace
+
+GIANT_TEST("foliage mask sync: kept out of water with no water is no mask: nothing made, grown unmasked") {
+    MaskFixture m;
+    if (m.renderer == nullptr) return;
+    const DVec3 eye{32.0, 0.0, 32.0};
+    GIANT_CHECK(m.layer("grass")); // (kept out of water by default)
+    m.frame(eye);
+    GIANT_CHECK(m.masks.tiles() == 0 && m.masks.made() == 0 && m.masks.bits().size() == 0);
+    MeshLibrary meshes(m.renderer.get());
+    SceneFrame frame;
+    frame.mask_bits = &m.masks.bits();
+    scene_frame(m.scene(), *m.renderer, meshes, frame);
+    GIANT_CHECK(frame.foliage.size() == 1 && frame.foliage[0].mask == render::k_no_foliage_mask);
+    // A crater's dent: nothing made.
+    (*m.scene().terrain.modify({0, 0}))[5] = -3.0f;
+    m.frame(eye);
+    GIANT_CHECK(m.masks.made() == 0);
+    // Water comes: masked, its tiles made; a hidden body is no water.
+    m.scene().water.push_back(pond());
+    m.scene().water.back().visible = false;
+    m.frame(eye);
+    GIANT_CHECK(m.masks.made() == 0);
+    m.scene().water.back().visible = true;
+    m.frame(eye);
+    GIANT_CHECK(m.masks.tiles() == 9 && m.masks.bits().bit_of("grass") == 0);
+    scene_frame(m.scene(), *m.renderer, meshes, frame);
+    GIANT_CHECK(frame.foliage.size() == 1 && frame.foliage[0].mask == 0);
+    // All masked layers hidden: nothing kept, nothing made (no all-empty tiles).
+    GIANT_CHECK(m.f.run("set_scatter_layer", {{"name", "grass"}, {"visible", false}}).ok);
+    const usize made = m.masks.made();
+    m.frame(eye);
+    GIANT_CHECK(m.masks.tiles() == 0 && m.masks.made() == made);
+}
+
+GIANT_TEST("foliage mask sync: tiles with no mask yet are made before tiles made again") {
+    MaskFixture m;
+    if (m.renderer == nullptr) return;
+    GIANT_CHECK(m.layer("grass", {{"area", {{"from", {0, 0}}, {"to", {40, 40}}}}}));
+    m.frame({32.0, 0.0, 32.0});
+    GIANT_CHECK(m.masks.tiles() == 9);
+    // The area changes (all nine again) as the camera moves a tile on (three new, further off
+    // than most of the nine): the first batch takes the new ones.
+    GIANT_CHECK(m.f.run("set_scatter_layer", {{"name", "grass"}, {"area", {{"from", {0, 0}}, {"to", {50, 50}}}}}).ok);
+    const DVec3 on{90.0, 0.0, 32.0}; // (by distance alone (2, -1) or (2, 1) would wait)
+    m.ground.update(m.scene().terrain, world::CrushMap{}, {}, on, 10.0, *m.renderer);
+    std::vector<CellCoord> first;
+    for (int i = 0; i < 2000 && first.empty(); ++i) {
+        m.masks.update(m.scene(), on, 10.0, *m.renderer);
+        first = m.masks.sent();
+        if (first.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    GIANT_CHECK(first.size() == 8 && m.masks.tiles() == 12);
+    for (const i32 z : {-1, 0, 1}) GIANT_CHECK(std::find(first.begin(), first.end(), CellCoord{2, z}) != first.end());
+    m.masks.finish(m.scene(), on, 10.0, *m.renderer);
+}
+
+GIANT_TEST("foliage mask sync: a layer keeps its bit when an earlier masked one is hidden; the bit let go waits for its tiles") {
+    MaskFixture m;
+    if (m.renderer == nullptr) return;
+    const DVec3 eye{32.0, 0.0, 32.0};
+    GIANT_CHECK(m.layer("a", {{"area", {{"from", {0, 0}}, {"to", {20, 20}}}}}));
+    GIANT_CHECK(m.layer("b", {{"area", {{"from", {0, 0}}, {"to", {40, 40}}}}}));
+    m.frame(eye);
+    GIANT_CHECK(m.masks.bits().bit_of("a") == 0 && m.masks.bits().bit_of("b") == 1);
+    MeshLibrary meshes(m.renderer.get());
+    SceneFrame frame;
+    frame.mask_bits = &m.masks.bits();
+    // a hidden: b keeps bit 1 (its tiles' texels stay right for it while they are made again).
+    GIANT_CHECK(m.f.run("set_scatter_layer", {{"name", "a"}, {"visible", false}}).ok);
+    m.masks.update(m.scene(), eye, 10.0, *m.renderer);
+    GIANT_CHECK(m.masks.bits().bit_of("b") == 1 && m.masks.bits().held() == 1u);
+    scene_frame(m.scene(), *m.renderer, meshes, frame);
+    GIANT_CHECK(frame.foliage.size() == 1 && frame.foliage[0].mask == 1);
+    GIANT_CHECK(m.masks.mask().rules.size() == 1 && m.masks.mask().rules[0].bit == 1);
+    // A layer added while the tiles still show a's bit: not given it.
+    GIANT_CHECK(m.layer("c", {{"area", {{"from", {0, 0}}, {"to", {10, 10}}}}}));
+    m.masks.update(m.scene(), eye, 10.0, *m.renderer);
+    GIANT_CHECK(m.masks.bits().bit_of("c") == 2);
+    // Every tile made again: bit 0 free, and the next layer takes it.
+    m.frame(eye);
+    GIANT_CHECK(m.masks.bits().held() == 0u);
+    GIANT_CHECK(m.layer("d", {{"area", {{"from", {0, 0}}, {"to", {30, 30}}}}}));
+    m.frame(eye);
+    GIANT_CHECK(m.masks.bits().bit_of("d") == 0 && m.masks.bits().bit_of("b") == 1 && m.masks.bits().bit_of("c") == 2);
+    scene_frame(m.scene(), *m.renderer, meshes, frame);
+    GIANT_CHECK(frame.foliage.size() == 3 && frame.foliage[0].mask == 1 && frame.foliage[1].mask == 2 &&
+                frame.foliage[2].mask == 0);
+    GIANT_CHECK(m.masks.mask() == world::dense_mask(m.scene().scatter, m.scene().water, m.masks.bits()));
+}
+
+GIANT_TEST("foliage mask sync: a stroke going on while a making is in flight ends as the world's mask") {
+    MaskFixture m;
+    if (m.renderer == nullptr) return;
+    const DVec3 eye{32.0, 0.0, 32.0};
+    GIANT_CHECK(m.layer("grass", {{"area", {{"from", {-60, -60}}, {"to", {120, 120}}}}}));
+    m.scene().water.push_back(pond());
+    m.frame(eye);
+    // Dab after dab, a frame each, the worker busy with the tiles before.
+    usize in_flight = 0;
+    std::vector<CellCoord> sent;
+    for (int k = 0; k < 12; ++k) {
+        const double x = -40.0 + 12.0 * k;
+        GIANT_CHECK(m.f.run("brush_scatter", {{"layer", "grass"}, {"mode", "erase"}, {"points", {{x, 30.0 + k}}}, {"radius", 2}}).ok);
+        m.masks.update(m.scene(), eye, 10.0, *m.renderer);
+        in_flight += m.masks.building() ? 1u : 0u;
+        sent.insert(sent.end(), m.masks.sent().begin(), m.masks.sent().end());
+    }
+    GIANT_CHECK(in_flight > 0);
+    m.masks.finish(m.scene(), eye, 10.0, *m.renderer);
+    const world::DenseMask want = world::dense_mask(m.scene().scatter, m.scene().water, m.masks.bits());
+    GIANT_CHECK(m.masks.mask() == want && want.rules[0].erase.size() == 12);
+    GIANT_CHECK(m.masks.mask().water().size() == 1);
+    for (const CellCoord c : {CellCoord{-1, 0}, CellCoord{0, 0}, CellCoord{1, 0}}) {
+        GIANT_CHECK(world::dense_mask_tile(m.masks.mask(), m.scene().terrain, c) == world::dense_mask_tile(want, m.scene().terrain, c));
+    }
+    // Nothing waits: the last of each tile handed over is the mask now.
+    m.masks.update(m.scene(), eye, 10.0, *m.renderer);
+    GIANT_CHECK(m.masks.sent().empty() && !m.masks.building());
+}
+
+GIANT_TEST("dense scatter layers: a masked one's kinds take its bit; its mask is set only inside its area") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    if (renderer == nullptr) return;
+    MeshLibrary meshes(renderer.get());
+    world::Scene scene;
+    flat(scene.terrain, 0, 0, 1, 0, 3.0f);
+    world::ScatterLayer plain = stones(0.5f);
+    plain.name = "pebbles";
+    plain.dense = true;
+    plain.keep_out_of_water = false; // (unmasked: grows everywhere)
+    world::ScatterLayer held = plain;
+    held.name = "grass";
+    held.area = world::ScatterArea{10.0, 10.0, 20.0, 20.0};
+    scene.scatter = {plain, held};
+    ScatterPlacer p;
+    place(p, scene);
+    SceneFrame frame;
+    scene_frame(scene, *renderer, meshes, frame, nullptr, nullptr, &p);
+    GIANT_CHECK(frame.foliage.size() == 2);
+    GIANT_CHECK(frame.foliage[0].mask == render::k_no_foliage_mask && frame.foliage[1].mask == 0);
+    const std::vector<u16> texels = world::dense_mask_tile(world::dense_mask(scene.scatter, scene.water), scene.terrain, {0, 0});
+    usize inside = 0, outside = 0;
+    for (u32 j = 0; j < world::k_dense_mask_side; ++j) {
+        for (u32 i = 0; i < world::k_dense_mask_side; ++i) {
+            if ((texels[j * world::k_dense_mask_side + i] & 1u) == 0) continue;
+            const double x = world::dense_mask_texel(0, i, 64.0), z = world::dense_mask_texel(0, j, 64.0);
+            (x >= 10.0 && x <= 20.0 && z >= 10.0 && z <= 20.0 ? inside : outside) += 1;
+        }
+    }
+    GIANT_CHECK(inside == 400 && outside == 0);
 }
 
 GIANT_TEST("dense scatter layers: a graph may not avoid one; changing one places nothing again") {
@@ -1722,9 +1993,21 @@ GIANT_TEST("add_scatter_biome: trees kept apart, bushes clear of trees, reeds on
         // Bushes: their distance from trees (forest 2.5 m, meadow 4, riverbank 2.5).
         const double clear = p == "meadow" ? 4.0 : p == "rocky_slope" ? 0.0 : 2.5;
         GIANT_CHECK(nearest(trees, bushes, false) >= clear - 1e-6);
-        // Grass and flowers above the pond's level.
+        // Grass and flowers kept out of the pond by their mask, not by a height (rivers and higher lakes too).
         for (const world::ScatterLayer& l : f.state.scene.scatter) {
-            if (l.dense) GIANT_CHECK(l.height_min > 2.0f && l.height_min < 2.2f);
+            if (l.dense) GIANT_CHECK(l.keep_out_of_water && l.height_min == -world::k_max_terrain_height);
+        }
+        {
+            const world::DenseMask mask = world::dense_mask(f.state.scene.scatter, f.state.scene.water);
+            GIANT_CHECK(!mask.rules.empty() && mask.water().size() == 1);
+            const std::vector<u16> texels = world::dense_mask_tile(mask, f.state.scene.terrain, {0, 1});
+            const auto at = [&](double x, double z) {
+                const auto i = static_cast<usize>(x / 64.0 * world::k_dense_mask_side);
+                const auto j = static_cast<usize>((z - 64.0) / 64.0 * world::k_dense_mask_side);
+                return texels[j * world::k_dense_mask_side + i];
+            };
+            GIANT_CHECK(at(10.0, 100.0) == 0);     // in the pond (ground under its level): none
+            GIANT_CHECK(at(50.0, 100.0) != 0);     // beside it, on the ramp over the water
         }
         // Nothing placed per cell in the pond (but reeds and shore stones, at its edge).
         for (const world::ScatterLayer& l : f.state.scene.scatter) {
@@ -1752,8 +2035,11 @@ GIANT_TEST("add_scatter_biome: trees kept apart, bushes clear of trees, reeds on
     ramp(f.state.scene);
     GIANT_CHECK(f.run("add_scatter_biome", {{"preset", "meadow"}, {"items", all_roles("meadow")}}).ok);
     for (const world::ScatterLayer& l : f.state.scene.scatter) {
-        if (l.dense) GIANT_CHECK(l.height_min == -world::k_max_terrain_height);
+        if (l.dense) GIANT_CHECK(l.height_min == -world::k_max_terrain_height && l.keep_out_of_water);
     }
+    // (Only kept out of water, with none: not masked at all, so no mask is made for them.)
+    GIANT_CHECK(world::dense_mask(f.state.scene.scatter, f.state.scene.water).empty());
+    for (const world::ScatterLayer& l : f.state.scene.scatter) GIANT_CHECK(!world::dense_layer_masked(l, false));
 }
 
 GIANT_TEST("add_scatter_biome: area and outline hold its graph layers' points; too many dense items refused") {
@@ -1768,7 +2054,7 @@ GIANT_TEST("add_scatter_biome: area and outline hold its graph layers' points; t
     usize placed = 0;
     for (const world::ScatterLayer& l : f.state.scene.scatter) {
         if (l.dense) {
-            GIANT_CHECK(!l.area && l.outline.empty() && !l.graph);
+            GIANT_CHECK(l.area && l.area->from_x == 10.0 && l.outline.size() == 3 && !l.graph); // (held by their mask)
             continue;
         }
         for (const world::ScatterPoint& q : placed_of(f.scatter, f.state.scene, l.name)) {

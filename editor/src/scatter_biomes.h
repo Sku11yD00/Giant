@@ -18,14 +18,12 @@
 
 namespace giant::editor {
 
-// Where a biome goes. Its graph layers keep inside `area` and `outline` (3 or more points; none:
-// everywhere); its dense layers cannot be held so (they grow about the camera by their own rules),
-// but keep to ground above `dry_above` metres when given (the lowest lake or sea's level, a little
-// over).
+// Where a biome goes: its layers keep inside `area` and `outline` (3 or more points; none:
+// everywhere), its graph layers by nodes, its dense layers by their own area and outline (a mask);
+// the dense layers keep out of water (ScatterLayer::keep_out_of_water).
 struct ScatterBiomeBounds {
     std::optional<world::ScatterArea> area;
     std::vector<world::GroundPoint> outline;
-    std::optional<float> dry_above;
 };
 
 struct ScatterBiome {

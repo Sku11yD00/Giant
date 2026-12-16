@@ -66,7 +66,8 @@ float foliage_bent(u32 texel, u32 now) {
 
 std::optional<FoliagePoint> foliage_point(const FoliageKind& kind, i32 i, i32 j, const DVec3& eye, float scale,
                                           const std::function<std::optional<FoliageGround>(double, double)>& ground,
-                                          const std::function<FoliageCrush(double, double)>& crush) {
+                                          const std::function<FoliageCrush(double, double)>& crush,
+                                          const std::function<std::optional<u16>(double, double)>& mask) {
     const double s = std::max(kind.spacing, k_min_foliage_spacing);
     const u32 seed = kind.seed;
     const float jitter = std::clamp(kind.jitter, 0.0f, 1.0f);
@@ -97,6 +98,10 @@ std::optional<FoliagePoint> foliage_point(const FoliageKind& kind, i32 i, i32 j,
     const float most_y = std::cos(degrees_to_radians(std::clamp(kind.slope_min, 0.0f, 90.0f)));
     const float least_y = std::cos(degrees_to_radians(std::clamp(kind.slope_max, 0.0f, 90.0f)));
     if (!(n.y <= most_y + 1e-5f && n.y >= least_y - 1e-5f)) return std::nullopt;
+    if (kind.mask < k_max_foliage_kinds) {
+        const std::optional<u16> texel = mask ? mask(x, z) : std::nullopt;
+        if (!texel || ((static_cast<u32>(*texel) >> kind.mask) & 1u) == 0) return std::nullopt;
+    }
     const FoliageCrush c = crush(x, z);
     if (c.gone) return std::nullopt;
     const float bent = std::clamp(c.bent, 0.0f, 1.0f);

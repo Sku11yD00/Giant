@@ -263,8 +263,7 @@ void ScatterGraphPanel::draw_target_picker() {
         }
         if (ImGui::BeginCombo("Layer", m_target.name.empty() ? "(pick one)" : m_target.name.c_str())) {
             for (const world::ScatterLayer& l : m_state.scene.scatter) {
-                if (l.dense) continue; // (grown on the GPU by its own rules: no graph)
-                const std::string label = l.name + (l.graph ? "" : "  (its own rules)");
+                const std::string label = l.name + (l.dense ? "  (dense: erase only)" : l.graph ? "" : "  (its own rules)");
                 if (ImGui::Selectable(label.c_str(), l.name == m_target.name)) {
                     m_target = {false, l.name};
                     m_selected.clear();
@@ -276,7 +275,9 @@ void ScatterGraphPanel::draw_target_picker() {
         for (const world::ScatterLayer& l : m_state.scene.scatter) {
             if (l.name == m_target.name) layer = &l;
         }
-        if (layer != nullptr && !layer->graph) {
+        if (layer != nullptr && layer->dense) {
+            ImGui::TextDisabled("Dense: grown on the GPU by its own rules (no graph); the brush erases it");
+        } else if (layer != nullptr && !layer->graph) {
             if (ImGui::Button("Place it by a graph")) {
                 ai::Json sample = {{"id", "sample"}, {"op", "sample"}, {"spacing", layer->spacing}, {"seed", layer->seed}};
                 run("set_scatter_layer", {{"name", layer->name}, {"graph", {{"nodes", {sample}}}}});
@@ -930,20 +931,26 @@ void ScatterGraphPanel::draw_brush() {
     }
     if (ImGui::BeginCombo("Brushes", b.layer.empty() ? "(pick a layer)" : b.layer.c_str())) {
         for (const world::ScatterLayer& l : m_state.scene.scatter) {
-            if (!l.dense && ImGui::Selectable(l.name.c_str(), l.name == b.layer)) b.layer = l.name;
+            if (ImGui::Selectable(l.name.c_str(), l.name == b.layer)) b.layer = l.name;
         }
         ImGui::EndCombo();
     }
-    for (int k = 0; k < 3; ++k) {
-        if (k > 0) ImGui::SameLine();
-        if (ImGui::RadioButton(k_modes[k], b.mode == k_modes[k])) b.mode = k_modes[k];
-    }
-    ImGui::SliderFloat("Radius (m)", &b.radius, 0.5f, 64.0f, "%.1f", ImGuiSliderFlags_Logarithmic);
-    b.radius = std::clamp(b.radius, 0.1f, 256.0f);
     const world::ScatterLayer* layer = nullptr;
     for (const world::ScatterLayer& l : m_state.scene.scatter) {
         if (l.name == b.layer) layer = &l;
     }
+    // (A dense layer grows wherever its rules let it: erased or restored, never painted.)
+    const bool dense = layer != nullptr && layer->dense;
+    if (dense && b.mode == "paint") b.mode = "erase";
+    for (int k = 0; k < 3; ++k) {
+        if (k > 0) ImGui::SameLine();
+        const bool paint = std::string_view(k_modes[k]) == "paint";
+        ImGui::BeginDisabled(dense && paint);
+        if (ImGui::RadioButton(k_modes[k], b.mode == k_modes[k])) b.mode = k_modes[k];
+        ImGui::EndDisabled();
+    }
+    ImGui::SliderFloat("Radius (m)", &b.radius, 0.5f, 64.0f, "%.1f", ImGuiSliderFlags_Logarithmic);
+    b.radius = std::clamp(b.radius, 0.1f, 256.0f);
     if (b.mode == "paint") {
         if (ImGui::BeginCombo("Paint node", b.node.empty() ? "(its only one)" : b.node.c_str())) {
             if (ImGui::Selectable("(its only one)", b.node.empty())) b.node.clear();

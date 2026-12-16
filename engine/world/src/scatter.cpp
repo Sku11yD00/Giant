@@ -454,9 +454,9 @@ std::optional<std::string> check_scatter_layer(const ScatterLayer& l, std::span<
     }
     if (auto bad = check_scatter_dabs(l.erase)) return "erase: " + *bad;
     if (l.dense) {
-        if (!l.erase.empty()) return "a dense layer has no erased dabs (stomps and crush clear it)";
-        if (l.graph || l.area || !l.outline.empty() || !l.avoid.empty()) {
-            return "a dense layer grows about the camera by its own rules: no graph, area, outline or avoid";
+        if (l.graph || !l.avoid.empty()) {
+            return "a dense layer grows about the camera by its own rules: no graph or avoid (area, outline and "
+                   "erased dabs hold it)";
         }
         if (!range(l.reach, k_min_dense_reach, k_max_dense_reach)) return "a dense layer's reach is 1 to 256 metres";
         for (const ScatterItem& i : l.items) {
@@ -733,14 +733,16 @@ namespace {
 bool same_but_graph(const ScatterLayer& a, const ScatterLayer& b) {
     [[maybe_unused]] const auto& [a_name, a_items, a_spacing, a_density, a_jitter, a_clump_size, a_clumping, a_height_min,
                                   a_height_max, a_slope_min, a_slope_max, a_area, a_outline, a_avoid, a_erase, a_graph,
-                                  a_dense, a_reach, a_seed, a_visible] = a;
+                                  a_dense, a_reach, a_keep_dry, a_seed, a_visible] = a;
     [[maybe_unused]] const auto& [b_name, b_items, b_spacing, b_density, b_jitter, b_clump_size, b_clumping, b_height_min,
                                   b_height_max, b_slope_min, b_slope_max, b_area, b_outline, b_avoid, b_erase, b_graph,
-                                  b_dense, b_reach, b_seed, b_visible] = b;
+                                  b_dense, b_reach, b_keep_dry, b_seed, b_visible] = b;
     return std::tie(a_name, a_items, a_spacing, a_density, a_jitter, a_clump_size, a_clumping, a_height_min, a_height_max,
-                    a_slope_min, a_slope_max, a_area, a_outline, a_avoid, a_erase, a_dense, a_reach, a_seed, a_visible) ==
+                    a_slope_min, a_slope_max, a_area, a_outline, a_avoid, a_erase, a_dense, a_reach, a_keep_dry, a_seed,
+                    a_visible) ==
            std::tie(b_name, b_items, b_spacing, b_density, b_jitter, b_clump_size, b_clumping, b_height_min, b_height_max,
-                    b_slope_min, b_slope_max, b_area, b_outline, b_avoid, b_erase, b_dense, b_reach, b_seed, b_visible);
+                    b_slope_min, b_slope_max, b_area, b_outline, b_avoid, b_erase, b_dense, b_reach, b_keep_dry, b_seed,
+                    b_visible);
 }
 
 } // namespace

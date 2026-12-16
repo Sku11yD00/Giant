@@ -9,6 +9,7 @@
 #include "giant/sim/forest.h"
 #include "giant/sim/scene_physics.h"
 #include "giant/world/crush_map.h"
+#include "giant/world/dense_mask.h"
 #include "giant/world/scene.h"
 
 #include <algorithm>
@@ -227,6 +228,9 @@ struct SceneFrame {
     // each frame; each kind holds one user of its material (foliage_held, last frame's).
     std::vector<render::FoliageKind> foliage;
     std::vector<u32> foliage_held;
+    // The masked layers' bits (FoliageMaskSync::bits: each layer keeps its own while its tiles
+    // are made); none: given in order each frame (world::dense_mask(layers, water)'s).
+    const world::DenseMaskBits* mask_bits = nullptr;
     std::vector<u32> scratch;
     std::vector<u32> piece_counts; // scratch: instances each piece of a moved kit draws
 

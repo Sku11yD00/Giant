@@ -22,6 +22,7 @@ static const uint k_crush_side = 256u;    // renderer.h k_foliage_crush_side
 static const uint k_gone_bit = 65536u;    // k_foliage_gone_bit
 static const uint k_crush_ticks = 65535u; // k_foliage_crush_ticks
 static const uint k_stand_ticks = 360u;   // k_foliage_stand_ticks
+static const uint k_mask_side = 128u;     // k_foliage_mask_side
 
 // A kind's grow parameters (gpu::FoliageGrow, 256 bytes a kind in an uploaded table; scalars in order):
 // the frame and buffers; the kind; its grid about the camera (point (i0 + di, j0 + dj), di and dj below
@@ -82,6 +83,12 @@ struct Grow {
     int tile_z;
     float origin_x;
     float origin_z;
+    uint mask_table;
+    uint mask_table_offset;
+    uint mask_mask;
+    uint mask_pool;
+    float mask_texel;
+    uint mask_bit;
 };
 static const uint k_grow_bytes = 256;
 
@@ -147,6 +154,12 @@ Grow load_grow() {
     g.tile_z = asint(b.Load(at + 196u));
     g.origin_x = asfloat(b.Load(at + 200u));
     g.origin_z = asfloat(b.Load(at + 204u));
+    g.mask_table = b.Load(at + 208u);
+    g.mask_table_offset = b.Load(at + 212u);
+    g.mask_mask = b.Load(at + 216u);
+    g.mask_pool = b.Load(at + 220u);
+    g.mask_texel = asfloat(b.Load(at + 224u));
+    g.mask_bit = b.Load(at + 228u);
     return g;
 }
 static Grow push;
@@ -289,6 +302,27 @@ float crush_at(float x, float z, out bool gone) {
     return left > k_stand_ticks ? 0.0 : float(left) / float(k_stand_ticks);
 }
 
+// Whether the kind's mask bit is set at (x, z) from the camera's tile's corner (a u16 a texel, two
+// to a word). No mask there (none uploaded, or not this tile's yet): grows nothing.
+bool mask_allows(float x, float z) {
+    if (push.mask_pool == k_empty) {
+        return false;
+    }
+    const int2 l = int2(int(floor(x / push.mask_texel)), int(floor(z / push.mask_texel)));
+    const int n = int(k_mask_side);
+    const int2 t = int2(floor_div(l.x, n), floor_div(l.y, n));
+    const uint block = tile_block(push.mask_table, push.mask_table_offset, push.mask_mask, push.tile_x + t.x,
+                                  push.tile_z + t.y);
+    if (block == k_empty) {
+        return false;
+    }
+    const int2 i = l - t * n;
+    const uint at = block + uint(i.y * n + i.x) * 2u;
+    const uint word = read_buffer(push.mask_pool).Load(at & ~3u);
+    const uint texel = (at & 2u) != 0u ? word >> 16 : word & 0xFFFFu;
+    return ((texel >> push.mask_bit) & 1u) != 0u;
+}
+
 // --- Turning ---
 
 float4 quat_axis_angle(float3 axis, float radians) {
@@ -366,6 +400,10 @@ void cs_grow(uint3 id : SV_DispatchThreadID) {
     }
     const float sway = mesh.top > 0.0 ? mesh.top * size * k_max_sway_lean * 1.05 : 0.0;
     if (!sphere_in_frustum(f, at, (length(mesh.bounds.xyz) + mesh.bounds.w) * size + sway + 0.5)) {
+        return;
+    }
+    // Held by a mask (area, outline, erased, out of water): looked up only for what is seen.
+    if (push.mask_bit != k_empty && !mask_allows(gx, gz)) {
         return;
     }
     bool gone;

@@ -1270,7 +1270,7 @@ GIANT_TEST("scatter brush: erase clears a stroke of rules and graph layers; laye
     scatter_cell(with, 1, t, {0, 0}, a);
     scatter_cell(without, 1, t, {0, 0}, b);
     GIANT_CHECK(near(a, 20.0, 20.0, 4.0) > near(b, 20.0, 20.0, 4.0));
-    // Bad dabs are refused; dense layers take none.
+    // Bad dabs are refused; dense layers take them (a mask holds them: dense_mask.h).
     ScatterLayer bad = l;
     bad.erase.push_back({0.0, 0.0, 0.0f});
     GIANT_CHECK(check_scatter_layer(bad).has_value());
@@ -1279,7 +1279,7 @@ GIANT_TEST("scatter brush: erase clears a stroke of rules and graph layers; laye
     ScatterLayer dense = rocks();
     dense.dense = true;
     dense.erase = {{0.0, 0.0, 1.0f}};
-    GIANT_CHECK(check_scatter_layer(dense).has_value());
+    GIANT_CHECK(!check_scatter_layer(dense).has_value());
 }
 
 GIANT_TEST("scatter brush: a paint node places points inside its dabs only, merged with the rest; saved as text") {
