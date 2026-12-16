@@ -694,8 +694,20 @@ struct ResolveExtras {
     u32 sun; // the sun's shadows in a pass of their own (r32_float), its descriptor (RenderSettings::sun_pass)
     u32 bounce_on;
     u32 sun_on; // 1: shading takes the own surface's sun from `sun`
+    // The grass's shade (foliage.slang's cs_shade, foliage.h): float4 a texel (leaf a square metre,
+    // its top over the ground, the ground's height from the eye, 1: known), grass_side a side of
+    // grass_texel metres, texel (0, 0)'s corner at camera-relative (grass_base_x, grass_base_z);
+    // the leaf times grass_strength (grass_on 0: none).
+    u32 grass;
+    u32 grass_on;
+    float grass_base_x;
+    float grass_base_z;
+    float grass_texel;
+    float grass_strength;
+    u32 grass_side;
+    float grass_reach; // metres from the camera past which it shades nothing
 };
-static_assert(sizeof(ResolveExtras) == 512);
+static_assert(sizeof(ResolveExtras) == 544);
 
 // A hair card look (render::HairCardLook, cleaned): resolve.slang's
 // hair_cards.
@@ -1553,12 +1565,26 @@ struct FoliageGrow {
     u32 mask_pool = 0;  // ~0: none (a masked kind then grows nothing)
     float mask_texel = 0.0f;
     u32 mask_bit = ~0u; // ~0: not masked
-    u32 pad[6] = {};
+    u32 shade = 0;      // 1: blades, which shade the ground and each other (cs_shade)
+    u32 pad[5] = {};
 };
 static_assert(sizeof(FoliageGrow) == 256);
+// cs_grow: the kind's parameters at params_offset. cs_shade: `kinds` of them from there, and the
+// grass shade's grid (side texels a side of `texel` metres, texel (0, 0)'s corner at camera-relative
+// (base_x, base_z)) written to `target` (float4 a texel: leaf, top, ground from the eye, known).
 struct FoliagePush {
     u32 params = 0;
     u32 params_offset = 0;
+    u32 kinds = 0;
+    u32 target = 0;
+    float base_x = 0.0f;
+    float base_z = 0.0f;
+    float texel = 0.0f;
+    u32 side = 0;
+    float reach = 0.0f; // cs_shade: the furthest shading kind's reach (none past it)
+    float edge = 0.0f;  // and the grid's reach each way from the camera (faded out over the last 8 m to it)
+    u32 pad[2] = {};
 };
+static_assert(sizeof(FoliagePush) == 48);
 
 } // namespace giant::render::gpu

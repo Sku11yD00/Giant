@@ -2111,6 +2111,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (screen && extras.contact_on != 0u && sun > 0.0 && dot(surface_n, f.sun_direction.xyz) > 0.0) {
         sun *= read_texture_float(extras.contact).Load(int3(int2(pixel), 0));
     }
+    // The grass's shade (foliage.h): the sun and sky through the blades over this point.
+    const float2 grass = grass_through(extras, world, f.sun_direction.y);
+    sun *= grass.x;
     // A leaf facing away from the sun: none of it on this face, whatever the crown's bent normal
     // says (the lookup was on its other side); what was found there shines through it below.
     const float leaf_shine = sun;
@@ -2186,6 +2189,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         ambient_occlusion(extras, f, pixel, world, surface_n, ao, bend);
         occlusion *= ao;
     }
+    occlusion *= grass.y;
     float3 bounced = float3(0.0, 0.0, 0.0);
     if (screen && extras.occlusion_on != 0u) {
         // Characters near: the light their bodies shut out, and give back.
