@@ -428,6 +428,19 @@ float4 sample_smooth(Texture2D<float4> t, float2 uv, float2 size) {
            g1.y * (g0.x * t.SampleLevel(wrap, float2(a.x, b.y), 0.0) + g1.x * t.SampleLevel(wrap, float2(b.x, b.y), 0.0));
 }
 
+// `uv` moved, by `amount` (0 to 1), so that one bilinear read at it
+// eases across each texel (smoothstep between texel centres, Quilez's
+// "improved texture interpolation"): one read in place of sample_smooth's
+// four, with no crease along the texel grid where the texels are wider
+// than a pixel (each texel's middle flat instead). For a map seen too
+// close for sample_smooth's cost: skin detail's own read and its copies.
+float2 eased_uv(float2 uv, float2 size, float amount) {
+    const float2 p = uv * size + 0.5;
+    const float2 i = floor(p);
+    const float2 f = p - i;
+    return (i + lerp(f, f * f * (3.0 - 2.0 * f), amount) - 0.5) / size;
+}
+
 // Texels of a `size` texture a pixel spans at uv steps `dx`, `dy` (the
 // longer way: under 1, its texels are wider than a pixel).
 float texels_per_pixel(float2 dx, float2 dy, float2 size) {
@@ -1277,7 +1290,10 @@ float3 skin_detail(Extras e, Hit s, float3 n, bool edge, out float lost) {
             texels *= k_detail_layer_step;
             depth *= k_detail_layer_depth;
             turn = turned(turn, k_detail_layer_turn);
-            places[layer] = turned(uv * scale, turn) + float2(0.37, 0.61) * float(layer + 1u);
+            // (A copy whose texels are wider than a pixel, read eased: bilinearly its
+            // texel grid showed as straight-edged facets on a 1000x giant up close.)
+            places[layer] = eased_uv(turned(uv * scale, turn) + float2(0.37, 0.61) * float(layer + 1u), size,
+                                     saturate(2.0 * (1.0 - texels)));
             turns[layer] = turn;
             // (A copy as fine as a person's pores or finer is drawn whole on a giant: her
             // pores come back up close.)
@@ -1289,8 +1305,9 @@ float3 skin_detail(Extras e, Hit s, float3 n, bool edge, out float lost) {
     }
     lost = k_detail_lost * whole * whole * saturate(1.0 - drawn * drawn);
     // Every read at once: the map's own (plainly on an edge's share), its mean, each copy.
-    const float2 xy = edge ? map.SampleGrad(wrap, uv, dx, dy).rg * 2.0 - 1.0
-                           : sharp_slopes(map, uv, dx, dy, size, own_texels);
+    // (Its texels wider than a pixel here: eased, one read in place of sharp_slopes' four. At 4K
+    // with a giant's close skin filling the screen the detail cost ~2.4 ms; the owner's PC, 2026-12-16.)
+    const float2 xy = map.SampleGrad(wrap, edge ? uv : eased_uv(uv, size, saturate(2.0 * (1.0 - own_texels))), dx, dy).rg * 2.0 - 1.0;
     const float2 mean = map.SampleLevel(wrap, uv, float(levels - 1u)).rg * 2.0 - 1.0;
     float2 fine[k_detail_layers];
     [unroll] for (uint layer = 0u; layer < k_detail_layers; ++layer) {

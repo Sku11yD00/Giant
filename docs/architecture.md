@@ -3985,7 +3985,11 @@ in `resolve.slang`, costing nothing at a person's size and usual distances:
 - `bent_normal` reads a skin material's own normal map through a cubic
   B-spline (`sample_smooth`, four bilinear reads of its largest level)
   where its texels are wider than a pixel (fully from two pixels a texel),
-  so her body's shape shows no texel grid up close.
+  so her body's shape shows no texel grid up close. Her detail map, and
+  each of its finer copies, is read once with its uv eased across each
+  texel where the texels are wider than a pixel (`eased_uv`: smoothstep
+  between texel centres, one read in place of four; bilinear reads showed
+  the texel grid as straight-edged facets on a 1000x giant up close).
 What these do not give (alone): a giant's silhouette is her mesh's
 triangles; skin relief (below) gives it shape up close.
 
