@@ -96,6 +96,7 @@ Vec3 vec(const Json& v) { return {v[0].get<float>(), v[1].get<float>(), v[2].get
 // Sets the fields given (outline and path replace the lists); a kind
 // changed drops the other kind's points unless given.
 std::string apply_water(const Json& args, Water& w) {
+    const world::WaterKind was_kind = w.kind;
     if (args.contains("kind")) {
         const auto kind = world::water_kind_from_name(args["kind"].get<std::string>());
         if (!kind) return "kind must be lake, river or sea";
@@ -124,6 +125,22 @@ std::string apply_water(const Json& args, Water& w) {
         }
     }
     if (const auto bad = world::check_water(w)) return *bad;
+    // (only when the outline or kind is set, so a lake saved with a bad shore can still be changed)
+    if (args.contains("outline") || w.kind != was_kind) {
+        if (const auto bad = world::check_lake_shore(w)) return *bad;
+    }
+    return {};
+}
+
+// A body made a sea while there is one: refused (one level everywhere the ground is under it; two
+// would disagree). A sea already (a scene file may hold two): changed freely.
+std::string second_sea(const Waters& waters, const Water& w, const std::string& was, bool was_sea) {
+    if (w.kind != world::WaterKind::sea || was_sea) return {};
+    for (const Water& o : waters) {
+        if (o.kind == world::WaterKind::sea && o.name != was) {
+            return "there is a sea already (\"" + o.name + "\"): a scene has one sea, set_water changes its level";
+        }
+    }
     return {};
 }
 
@@ -176,6 +193,7 @@ CommandResult add_waters(EditorState& state, CommandContext& context, std::vecto
             return CommandResult::failure("there is water named \"" + w.name + "\" already");
         }
         if (const auto bad = world::check_water(w)) return CommandResult::failure(w.name + ": " + *bad);
+        if (const auto bad = world::check_lake_shore(w)) return CommandResult::failure(w.name + ": " + *bad);
     }
     Waters before = waters;
     Json list = Json::array();
@@ -254,6 +272,7 @@ void register_water_commands(ai::CommandRegistry& registry, EditorState& state) 
              }
              Water w;
              if (std::string bad = apply_water(args, w); !bad.empty()) return CommandResult::failure(bad);
+             if (std::string bad = second_sea(waters, w, {}, false); !bad.empty()) return CommandResult::failure(bad);
              Waters before = waters;
              waters.push_back(w);
              record(state, context, std::move(before), waters);
@@ -285,6 +304,7 @@ void register_water_commands(ai::CommandRegistry& registry, EditorState& state) 
                  fields.erase("new_name");
              }
              if (std::string bad = apply_water(fields, changed); !bad.empty()) return CommandResult::failure(bad);
+             if (std::string bad = second_sea(waters, changed, name, w->kind == world::WaterKind::sea); !bad.empty()) return CommandResult::failure(bad);
              Waters before = waters;
              *w = changed;
              record(state, context, std::move(before), waters);

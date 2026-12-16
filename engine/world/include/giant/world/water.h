@@ -33,6 +33,12 @@ double shore_turn(const WaterPoint& o, const WaterPoint& a, const WaterPoint& b,
 // (touching counts; points in a straight line within a 1e-12 share of
 // its area squared count as on it). What the editor refuses to draw.
 bool shore_crosses_itself(std::span<const WaterPoint> shore);
+// Whether a lake's outline can be drawn (none for other kinds): refused
+// where it has no area (its points in a line) or crosses itself, points on
+// top of the one before (or the first) left out first, as the editor draws
+// it. Not in check_water, so a scene saved with such a lake still opens
+// (the lake is just not drawn); what the editor's water commands refuse.
+std::optional<std::string> check_lake_shore(const Water& w);
 std::optional<WaterKind> water_kind_from_name(std::string_view name);
 
 // The water at a point (x, z metres).

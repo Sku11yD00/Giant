@@ -5689,7 +5689,8 @@ The editor draws its water (W2c, editor/src/water_meshes.h): each visible
 body gets its own look (colour, absorption, turbidity, waves); a lake's
 shore is cut into triangles at its level by ear clipping (a shore that
 crosses itself is not drawn, counted in the stats panel and
-`last_frame.water.broken_lakes`), a river is a strip down its path (each
+`last_frame.water.broken_lakes`; the water commands refuse one,
+`world::check_lake_shore`, but a scene saved with one still opens), a river is a strip down its path (each
 point's width and level, widened at bends so each stretch keeps its
 width, at most doubled; square ends, as physics' `water_at` has them: no
 water past a river's first or last point, and past a point inside it the
@@ -6371,7 +6372,12 @@ body's outline over ground higher than its level holds nothing there.
 Roughness is fitted to the water as it will be. Edits close together wake
 it again at most every quarter second, in the same window while what
 changed fits it (8 cells to spare), so a long drag does not walk or grow the
-window; a lake's level alone dragged further (`shift_levels`) only moves
+window; an edit far from what moves (`near_edit`: over 32 m or a quarter of
+the larger box's side away) lets what moves stand as its shape and wakes a
+window of its own, so edits across a big map do not stretch one coarse,
+slow window over them all (the cells look only at the bodies their row
+crosses, so a window over many lakes stays cheap to wake); a body far off
+only taken away is simply gone, and what moves goes on; a lake's level alone dragged further (`shift_levels`) only moves
 its held cells' levels (a new `hold_version` uploaded), nothing woken,
 unless a held cell would come to stand under its ground or the bodies are
 no longer the wake's. It runs on the
