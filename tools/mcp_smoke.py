@@ -1418,7 +1418,7 @@ def main() -> int:
                          "set_autosave", "travel_player", "set_player_view", "set_player_start", "get_player_start", "get_game_ui", "set_game_ui", "show_toast", "ui_load_screen",
                          "ui_remove_screen", "ui_set_values", "ui_click", "ui_key", "get_ui_events",
                          "get_ui_screen", "ui_set_marker", "ui_remove_marker", "get_ui_markers", "ui_fade", "get_menu", "open_menu",
-                         "set_game_settings", "set_water_falls", "get_water_falls", "set_live_water", "get_live_water", "settle_water", "bake_pose", "get_baked_poses", "clear_baked_poses", "set_figure_settings"):
+                         "set_game_settings", "set_water_falls", "get_water_falls", "set_water_rocks", "get_water_rocks", "set_live_water", "get_live_water", "settle_water", "bake_pose", "get_baked_poses", "clear_baked_poses", "set_figure_settings"):
             check(expected in names, f"tool {expected} is listed")
 
         info = tool("get_engine_info")

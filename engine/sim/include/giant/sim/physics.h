@@ -588,6 +588,16 @@ public:
     // the water are woken when the swell first comes, and again each time
     // it has risen another quarter metre.
     void set_swell(const world::Swell& swell, double seconds);
+    // What stands in running water (world::WaterObstacle: the editor finds
+    // them, WaterRocks): the current at a point parts round each, runs slow
+    // behind it and turns in its eddies, and the surface rises at its nose
+    // and dips at its sides and in the eddies (world::obstacle_flow, on the
+    // swell's clock), so what floats or swims is carried round it, caught
+    // behind it. Copied (at most k_max_water_obstacles; the first kept); not
+    // the sea's. Bad numbers: that one left out.
+    static constexpr usize k_max_water_obstacles = 256;
+    void set_water_obstacles(std::span<const world::WaterObstacle> obstacles);
+    std::span<const world::WaterObstacle> water_obstacles() const;
     const world::Swell& swell() const;
     double swell_seconds() const;
     // Whether water whose surface is at `level` reaches `point` under it:

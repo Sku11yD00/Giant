@@ -3,6 +3,7 @@
 #include "editor_commands.h"
 #include "effects_state.h"
 #include "water_falls.h"
+#include "water_rocks.h"
 #include "weather_effects.h"
 #include "world_streaming.h"
 
@@ -328,6 +329,20 @@ void add(ai::CommandRegistry& registry, ai::CommandDesc desc) {
 } // namespace
 
 // The waterfalls' settings and, as of the last frame, what they gave and where they are (the first `most`).
+Json water_rocks_json(const WaterRocks& rocks, usize most) {
+    const WaterRocks::Stats& st = rocks.stats();
+    Json list = Json::array();
+    for (const world::WaterObstacle& o : rocks.near_physics()) {
+        if (list.size() >= most) break;
+        list.push_back({{"at", {o.x, o.level, o.z}},
+                        {"radius", o.radius},
+                        {"flow", {o.flow_x, o.flow_z}},
+                        {"covered", o.covered}});
+    }
+    return {{"on", rocks.settings().on}, {"found", st.found},     {"given", st.given}, {"entities", st.entities},
+            {"scatter", st.scatter},     {"covered", st.covered}, {"ms", st.ms},       {"rocks", list}};
+}
+
 Json water_falls_json(const WaterFalls& falls, std::span<const world::Water> water, usize most) {
     const WaterFalls::Stats& st = falls.stats();
     Json list = Json::array();
@@ -661,6 +676,38 @@ void register_effects_commands(ai::CommandRegistry& registry, EditorState& state
              if (state.water_falls == nullptr) return CommandResult::failure("waterfalls are not available");
              const usize most = args.contains("most") ? args["most"].get<usize>() : 64;
              return CommandResult::success(water_falls_json(*state.water_falls, state.scene.water, most));
+         }});
+    add(registry,
+        {"set_water_rocks",
+         "Water parting round what stands in it, found by itself: the scene's fixed mesh, cube and sphere "
+         "entities and the scatter's items that never fall (rocks), at least 0.2 m wide, whose box meets a lake's "
+         "or a river's surface (or lies just under it), near the camera. The current parts round each (a bow "
+         "wave at its nose, dips at its sides), runs slow behind it with eddies shed from either side in turn, "
+         "foam rings it, piles at its nose and trails off behind; what floats or swims is carried round it. "
+         "`on` false: none. View state: not saved.",
+         Json{{"type", "object"}, {"additionalProperties", false}, {"properties", {{"on", {{"type", "boolean"}}}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (state.water_rocks == nullptr) return CommandResult::failure("water rocks are not available");
+             WaterRocks::Settings s = state.water_rocks->settings();
+             if (args.contains("on")) s.on = args["on"].get<bool>();
+             state.water_rocks->set_settings(s);
+             return CommandResult::success(water_rocks_json(*state.water_rocks, 0));
+         }});
+    add(registry,
+        {"get_water_rocks",
+         "What stands in the water (set_water_rocks): the settings and, as of the last frame, how many were "
+         "`found` near the camera (of them `entities`, `scatter`, `covered`: under the surface), `given` to the "
+         "renderer (at most 32, the nearest for their size), and the `rocks` (`at` where each meets the surface, "
+         "`radius` there, `flow` coming at it, `covered`: metres its top is under; the first `most`, default 32).",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties", {{"most", {{"type", "integer"}, {"minimum", 0}, {"maximum", 256}}}}}},
+         true,
+         [&state](const Json& args, CommandContext&) {
+             if (state.water_rocks == nullptr) return CommandResult::failure("water rocks are not available");
+             const usize most = args.contains("most") ? args["most"].get<usize>() : 32;
+             return CommandResult::success(water_rocks_json(*state.water_rocks, most));
          }});
     add(registry,
         {"get_effects",

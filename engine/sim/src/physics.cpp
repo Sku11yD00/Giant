@@ -827,6 +827,28 @@ struct PhysicsWorld::Impl {
         double nearness = 0.0;
         world::WaterHere here;
     };
+    // What stands in running water (set_water_obstacles), each with the box round it where it does anything.
+    struct Obstacle {
+        world::WaterObstacle o;
+        double x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0;
+    };
+    std::vector<Obstacle> obstacles;
+    std::vector<world::WaterObstacle> obstacles_given; // (as given: water_obstacles())
+    // The water at a point parted by what stands in it there (not the sea's).
+    void part_round(world::WaterHere& here, double x, double z) const {
+        if (obstacles.empty() || here.water == nullptr || here.water->kind == world::WaterKind::sea) return;
+        double fx = 0.0, fz = 0.0, h = 0.0;
+        for (const Obstacle& ob : obstacles) {
+            if (x < ob.x0 || x > ob.x1 || z < ob.z0 || z > ob.z1) continue;
+            const world::ObstacleFlow f = world::obstacle_flow(ob.o, x, z, swell_seconds);
+            fx += f.flow_x;
+            fz += f.flow_z;
+            h += f.height;
+        }
+        here.flow_x = static_cast<float>(here.flow_x + fx);
+        here.flow_z = static_cast<float>(here.flow_z + fz);
+        here.level = static_cast<float>(here.level + h);
+    }
     mutable std::vector<WaterFound> water_found; // (water_over's scratch: the stepping thread's)
     mutable std::vector<WaterFound> water_asked; // (PhysicsWorld::water_at's: the caller's thread, between steps)
     std::optional<world::WaterHere> water_over(double x, double z, double bottom) const {
@@ -839,7 +861,8 @@ struct PhysicsWorld::Impl {
         // rivers (it was woken from them); a sea over it is the sea still.
         const bool moves = in_moving(x, z);
         if (moves && water_everywhere.empty()) {
-            const world::WaterHere here = moving_at(x, z);
+            world::WaterHere here = moving_at(x, z);
+            part_round(here, x, z);
             if (!(static_cast<double>(here.level) > bottom)) return std::nullopt;
             return here;
         }
@@ -881,6 +904,7 @@ struct PhysicsWorld::Impl {
         for (const WaterFound& f : found) {
             if (!best || f.here.level > best->level) best = f.here;
         }
+        if (best) part_round(*best, x, z);
         if (!best || !(static_cast<double>(best->level) > bottom)) return std::nullopt;
         return best;
     }
@@ -2098,6 +2122,8 @@ void PhysicsWorld::clear() {
     fresh->set_water(m_impl->water);
     fresh->swell = m_impl->swell;
     fresh->swell_seconds = m_impl->swell_seconds;
+    fresh->obstacles = m_impl->obstacles;
+    fresh->obstacles_given = m_impl->obstacles_given;
     // Characters carry on in the fresh world where they were.
     for (auto& [id, c] : m_impl->characters) {
         Impl::Character moved = c;
@@ -2629,6 +2655,25 @@ bool PhysicsWorld::has_moving_water() const { return m_impl->moving_water.on; }
 void PhysicsWorld::wake_in_water() { m_impl->wake_in_water(); }
 
 std::span<const world::Water> PhysicsWorld::water() const { return m_impl->water; }
+
+void PhysicsWorld::set_water_obstacles(std::span<const world::WaterObstacle> obstacles) {
+    m_impl->obstacles.clear();
+    m_impl->obstacles_given.clear();
+    for (const world::WaterObstacle& o : obstacles) {
+        if (m_impl->obstacles.size() >= k_max_water_obstacles) break;
+        if (!std::isfinite(o.x) || !std::isfinite(o.z) || !std::isfinite(o.level) || !std::isfinite(o.radius) ||
+            !(o.radius > 0.0f) || !std::isfinite(o.flow_x) || !std::isfinite(o.flow_z) || !std::isfinite(o.covered)) {
+            continue;
+        }
+        Impl::Obstacle ob;
+        ob.o = o;
+        world::obstacle_bounds(o, ob.x0, ob.z0, ob.x1, ob.z1);
+        m_impl->obstacles.push_back(ob);
+        m_impl->obstacles_given.push_back(o);
+    }
+}
+
+std::span<const world::WaterObstacle> PhysicsWorld::water_obstacles() const { return m_impl->obstacles_given; }
 
 void PhysicsWorld::set_swell(const world::Swell& swell, double seconds) {
     m_impl->swell = swell;

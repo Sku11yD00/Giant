@@ -5793,6 +5793,51 @@ deterministic; the falls found again only when the drawn water changes
 `get_water_falls` (the falls found, what they gave), `get_effects`
 `emitting.water_falls` and the Effects panel.
 
+Water parts round what stands in it (W4e: rocks, piers, posts, a boulder
+just covered; `editor/src/water_rocks.h`, `world::obstacle_flow`). Found
+by themselves each frame: the scene's shown fixed mesh, cube and sphere
+entities and the scatter's items that never fall (a tree's box is its
+crown), placed within 400 m of the camera, whose box meets a lake's or a
+river's surface at its middle (world::water_at), at least 0.2 m and at
+most 60 m wide there (a mesh or sphere as an ellipsoid in its box, a
+cube as a circle of its box's area), or whose top is under the surface by
+no more than its width (covered). Nothing is looked at again but what
+moved: an entity's transform and mesh are compared, a scatter cell's
+obstacles kept until it is placed again, everything found again when the
+water changes. Ranked by distance over radius (a big rock far off counts
+as near as a pebble close by), the first 32 go to the renderer
+(FrameInput::water_obstacles, uploaded after the waves: a count then each,
+camera-relative) and the first 128 to physics
+(PhysicsWorld::set_water_obstacles).
+
+The field is one function, CPU and GPU to the letter (water.cpp,
+water.slang's obstacle_one), in the current's own frame (U its speed
+there, R the radius): potential flow round a cylinder (the water never
+through it, 2U at its sides), faded out from 4 to 6 R; Bernoulli's height
+(U^2/2g piled at its nose, dips at its sides; none behind, where the wake
+replaces the ideal flow's tail); from 0.15 m/s a wake (a deficit of 0.45
+of U near it, back up against it, as wide as it and widening, faded over
+three eddy spacings) and a Karman street: an eddy leaves each side in turn
+every D / (St U) seconds (Strouhal 0.2), carried off at 0.8 U (spacing
+8 R whatever the speed), its circulation 2 U D fading over 4 sheddings, a
+Lamb-Oseen core 0.35 R widening as it goes, the surface dipped in it as a
+whirlpool's (0.69 (G / 2 pi r_c)^2 / g). The eddies' phase is the clock
+times the shedding rate, worked out in double (world::obstacle_phase; the
+renderer gets it, physics uses its own swell clock, the same seconds). A
+covered rock parts the water less (half, to nothing at a depth of its
+radius) and sheds nothing. The flow change is kept within 3 U, the height
+within R and 1.5 m. Physics adds it to the water at a point (not the
+sea's), so what floats or swims is carried round, caught behind, and what
+drifts into a rock with no body of its own is pushed back out to its rim.
+The renderer adds the flow to the vertex's (its waves carried along the
+parted current, roughened at the fast sides), leans the surface by the
+height's slope (finite differences a pixel apart), and froths: a ring
+where it meets the water (still water too, where waves lap), piled at its
+nose, trailing from its sides behind it, gathered in the eddies' cores, a
+boil over a boulder just covered in fast water, broken up by white_lumps.
+Pixels farther than its reach skip it at once. `set_water_rocks` (`on`),
+`get_water_rocks` and the Water panel's "Flow round rocks".
+
 Under the surface (W3): FrameInput::underwater names the water the
 camera is over (the editor's camera_water: world::water_at at the camera,
 off in a room under it, PhysicsWorld::water_reaches as the physics keeps
