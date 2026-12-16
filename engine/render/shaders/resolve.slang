@@ -448,14 +448,22 @@ float texels_per_pixel(float2 dx, float2 dy, float2 size) {
 }
 
 // A normal map's slopes (R and G, -1 to 1) at `uv`, filtered over the
-// pixel's footprint (`dx`, `dy`), but where its texels are wider than a
-// pixel (`texels` a pixel, of a `size` texture, under 1) through
-// sample_smooth: fully from two pixels a texel, bilinear down to one.
+// pixel's footprint (`dx`, `dy`); where its texels are wider than a pixel
+// (`texels` a pixel, of a `size` texture, under 1) one read at level 0 at
+// a uv eased across each texel (eased_uv: no crease along the texel grid),
+// and where they are k_smooth_from wide or more (a texel 8 pixels across:
+// there the eased read's flat texel middles would show as soft squares)
+// through sample_smooth's four, blended in from k_smooth_start.
+static const float k_smooth_start = 0.25; // texels a pixel: sample_smooth starts coming in under this
+static const float k_smooth_from = 0.125; // and is whole under this
 float2 sharp_slopes(Texture2D<float4> map, float2 uv, float2 dx, float2 dy, float2 size, float texels) {
-    const float smooth = saturate(2.0 * (1.0 - texels));
+    if (!(texels < 1.0)) {
+        return map.SampleGrad(get_sampler(k_sampler_anisotropic_wrap), uv, dx, dy).rg * 2.0 - 1.0;
+    }
+    const float smooth = saturate((k_smooth_start - texels) / (k_smooth_start - k_smooth_from));
     float2 xy = float2(0.0, 0.0);
     if (smooth < 1.0) {
-        xy = map.SampleGrad(get_sampler(k_sampler_anisotropic_wrap), uv, dx, dy).rg;
+        xy = map.SampleLevel(get_sampler(k_sampler_linear_wrap), eased_uv(uv, size, saturate(2.0 * (1.0 - texels))), 0.0).rg;
     }
     if (smooth > 0.0) {
         xy = lerp(xy, sample_smooth(map, uv, size).rg, smooth);
@@ -463,25 +471,36 @@ float2 sharp_slopes(Texture2D<float4> map, float2 uv, float2 dx, float2 dy, floa
     return xy * 2.0 - 1.0;
 }
 
+// One eased read of a normal map's slopes where its texels are wider than a pixel (as
+// sharp_slopes but never sample_smooth's four: for a multisampled edge's other surfaces).
+float2 eased_slopes(Texture2D<float4> map, float2 uv, float2 dx, float2 dy, float2 size, float texels) {
+    if (!(texels < 1.0)) {
+        return map.SampleGrad(get_sampler(k_sampler_anisotropic_wrap), uv, dx, dy).rg * 2.0 - 1.0;
+    }
+    return map.SampleLevel(get_sampler(k_sampler_linear_wrap), eased_uv(uv, size, saturate(2.0 * (1.0 - texels))), 0.0).rg * 2.0 -
+           1.0;
+}
+
 // The shading normal: the surface's bent by the material's normal map
 // (x and y in R and G, z rebuilt; in the frame of the tangent, made
 // perpendicular to the normal, and the bitangent its sign gives). Skin
 // seen so close that the map's texels are wider than a pixel (a giant's,
-// up close) reads it smoothly (sample_smooth) in place of bilinearly, but
-// for `edge`, one of a multisampled edge pixel's other surfaces (a share
-// of one pixel: plainly, one read).
+// up close) reads it smoothly (sharp_slopes) in place of bilinearly; for
+// `edge`, one of a multisampled edge pixel's other surfaces (a share of
+// one pixel), with one eased read (eased_slopes).
 float3 bent_normal(Hit s, bool edge) {
     if (s.textures.y == k_no_texture) {
         return s.n;
     }
     float2 xy;
-    if ((s.flags & k_material_skin) != 0u && !edge) {
+    if ((s.flags & k_material_skin) != 0u) {
         Texture2D<float4> map = read_texture_nonuniform(s.textures.y);
         uint w;
         uint h;
         map.GetDimensions(w, h);
         const float2 size = float2(max(w, 1u), max(h, 1u));
-        xy = sharp_slopes(map, s.uv, s.uv_dx, s.uv_dy, size, texels_per_pixel(s.uv_dx, s.uv_dy, size));
+        const float texels = texels_per_pixel(s.uv_dx, s.uv_dy, size);
+        xy = edge ? eased_slopes(map, s.uv, s.uv_dx, s.uv_dy, size, texels) : sharp_slopes(map, s.uv, s.uv_dx, s.uv_dy, size, texels);
     } else {
         xy = material_sample(s.textures.y, s).rg * 2.0 - 1.0;
     }
@@ -1159,18 +1178,22 @@ float3 skin_glow(Extras e, uint look_at, Hit s, float3 world, float3 n, float3 t
 // smallest level's), so a map that leans as a whole is not leant again. At a person's size and usual distances the map's texels are
 // far under a pixel and no copy is read: one read, as before.
 //
-// Cost up close (the map's texels under a pixel): the map's smooth read
-// (sample_smooth: four bilinear reads of its largest level), its mean (one
-// read of its 1x1 level, always in cache) and a bilinear read a copy,
-// eight in all, none waiting on another: the copies' places, levels and
+// Cost up close (the map's texels under a pixel): the map's own read
+// (sharp_slopes: one eased read, sample_smooth's four only where a texel
+// is 4 to 8 pixels across or more), its mean (one read of its 1x1 level,
+// always in cache) and one read a copy, five in all (eight in the
+// closest), none waiting on another: the copies' places, levels and
 // weights are worked out first and every copy and the mean is read
-// whatever its weight (0: one not in, its read wasted but in the same
-// wait), so the reads go out together, one wait on memory, not one a copy,
+// whatever its weight (0: one not in, its read at the mean's level, in
+// cache), so the reads go out together, one wait on memory, not one a copy,
 // with no branch for the compiler to hoist them out of. A copy comes in
 // from k_detail_least_fade of the way between its texels passing a pixel
 // and its own reaching one (its weight from 0 there, so nothing pops in).
 //
-// A copy is read bilinearly and trilinearly at a level of its own rather
+// A copy is read bilinearly and trilinearly at a level of its own (at
+// level 0, where its texels are wider than a pixel, at a uv eased across
+// each texel: bilinearly the texel grid showed as straight-edged facets on
+// a 1000x giant up close; the owner's PC, 2026-12-16) rather
 // than through the pixel's gradients with anisotropic filtering: by its
 // footprint's shorter axis, the longer one counting for at most
 // k_detail_copy_aniso times as much (log2(max(longer / k_detail_copy_aniso,
@@ -1201,8 +1224,8 @@ float3 skin_glow(Extras e, uint look_at, Hit s, float3 world, float3 n, float3 t
 //
 // `edge`: one of a multisampled edge pixel's other surfaces, a share of one
 // pixel: the copies and mean as any pixel (where skin meets skin the band
-// is as bumpy as either side), the map itself plainly (one read in place
-// of sample_smooth's four).
+// is as bumpy as either side), the map itself in one eased read
+// (eased_slopes, never sample_smooth's four).
 static const uint k_detail_layers = 3;          // finer copies at most (64 times finer than the map)
 static const float k_giant_detail_fade = 0.1;   // a giant's bumps: scale^-this as deep
 static const float k_detail_layer_step = 4.0;   // each copy's uvs: the one above's times this (two mip levels)
@@ -1299,15 +1322,15 @@ float3 skin_detail(Extras e, Hit s, float3 n, bool edge, out float lost) {
             // pores come back up close.)
             const float person = max(min(1.0, scale / scale_of), 1.0 / giant); // (and as deep as the map at least)
             weights[layer] = on ? depth * fade * person : 0.0;
+            // (One not in reads the map's smallest level, the mean's: in cache, no memory traffic.)
+            places[layer] = on ? places[layer] : uv;
             drawn = on ? max(drawn, fade * person) : drawn;
-            lods[layer] = max(log2(max(texels / k_detail_copy_aniso, own_shorter * scale)), 0.0);
+            lods[layer] = on ? max(log2(max(texels / k_detail_copy_aniso, own_shorter * scale)), 0.0) : float(levels - 1u);
         }
     }
     lost = k_detail_lost * whole * whole * saturate(1.0 - drawn * drawn);
     // Every read at once: the map's own (plainly on an edge's share), its mean, each copy.
-    // (Its texels wider than a pixel here: eased, one read in place of sharp_slopes' four. At 4K
-    // with a giant's close skin filling the screen the detail cost ~2.4 ms; the owner's PC, 2026-12-16.)
-    const float2 xy = map.SampleGrad(wrap, edge ? uv : eased_uv(uv, size, saturate(2.0 * (1.0 - own_texels))), dx, dy).rg * 2.0 - 1.0;
+    const float2 xy = edge ? eased_slopes(map, uv, dx, dy, size, own_texels) : sharp_slopes(map, uv, dx, dy, size, own_texels);
     const float2 mean = map.SampleLevel(wrap, uv, float(levels - 1u)).rg * 2.0 - 1.0;
     float2 fine[k_detail_layers];
     [unroll] for (uint layer = 0u; layer < k_detail_layers; ++layer) {
