@@ -64,7 +64,7 @@ private:
     void draw_inspector(const world::Cutscene& c);
     void draw_timeline(const world::Cutscene& c);
     void draw_row(const world::Cutscene& c, usize i, float row_height);
-    void keys(const world::Cutscene& c); // the panel's keys (the focused route)
+    void keys(const world::Cutscene* c); // the panel's keys (the focused route), claimed with none shown too
     double fps() const { return static_cast<double>(k_frame_rates[m_fps]); }
     // Play from the playhead, or pause one playing (Space, the button).
     void toggle_play(const world::Cutscene& c);

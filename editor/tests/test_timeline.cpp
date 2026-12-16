@@ -646,11 +646,11 @@ GIANT_TEST("timeline preview: only the play it started is its own (serial); Play
     const world::EntityId b = f.entity({0, 0, 5});
     GIANT_CHECK(f.run("set_cutscene", scene_cut(a, b)).ok);
     u64 seen = f.state.scene_generation;
-    // A preview neither locks the player (it would hold them still in Play) nor misses being skippable.
+    // A preview neither locks the player (it would hold them still in Play) nor is anything to skip.
     const u64 serial = f.cutscenes.serial();
     GIANT_CHECK(f.run("show_timeline", {{"name", "intro"}, {"time", 2}, {"preview", true}}).ok);
     GIANT_CHECK(f.cutscenes.serial() == serial + 1 && f.state.timeline_view.preview_serial == f.cutscenes.serial());
-    GIANT_CHECK(!f.cutscenes.lock_player() && !f.cutscenes.locks_player() && f.cutscenes.skippable());
+    GIANT_CHECK(!f.cutscenes.lock_player() && !f.cutscenes.locks_player() && !f.cutscenes.skippable());
     GIANT_CHECK(timeline_holds_preview(f.state));
     // Editor Play starts: the preview ends, though the panel is open.
     GIANT_CHECK(settle_timeline_preview(f.state, f.commands, true, true, seen) && !f.cutscenes.playing() && !f.state.timeline_view.previewing);
@@ -661,6 +661,27 @@ GIANT_TEST("timeline preview: only the play it started is its own (serial); Play
     GIANT_CHECK(!settle_timeline_preview(f.state, f.commands, false, true, seen) && f.cutscenes.playing() && !f.state.timeline_view.previewing);
     GIANT_CHECK(f.cutscenes.lock_player()); // (the AI's own: play_cutscene's default)
     GIANT_CHECK(f.run("stop_cutscene").ok);
+}
+
+GIANT_TEST("timeline pause in Play: a game's play paused is not taken as the preview, so it is not stopped") {
+    Fixture f;
+    const world::EntityId a = f.entity({0, 0, 0}, "hero");
+    const world::EntityId b = f.entity({0, 0, 5});
+    GIANT_CHECK(f.run("set_cutscene", scene_cut(a, b)).ok);
+    u64 seen = f.state.scene_generation;
+    f.state.timeline_view.cutscene = "intro";
+    // In Play: a play paused by the timeline (speed 0, as it was played) stays the game's.
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "intro"}, {"from", 2}, {"speed", 0}, {"lock_player", false}}).ok);
+    GIANT_CHECK(!adopt_timeline_preview(f.state, true) && !f.state.timeline_view.previewing);
+    GIANT_CHECK(!settle_timeline_preview(f.state, f.commands, true, true, seen) && f.cutscenes.playing());
+    // Holding the player still: not the timeline's either, in Play or not.
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "intro"}, {"from", 2}, {"speed", 0}}).ok && f.cutscenes.lock_player());
+    GIANT_CHECK(!adopt_timeline_preview(f.state, false) && !timeline_holds_preview(f.state));
+    GIANT_CHECK(!settle_timeline_preview(f.state, f.commands, false, false, seen) && f.cutscenes.playing());
+    // Out of Play, a scrub's hold (no lock) is the preview, ended with the panel.
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "intro"}, {"from", 3}, {"speed", 0}, {"lock_player", false}}).ok);
+    GIANT_CHECK(adopt_timeline_preview(f.state, false) && timeline_holds_preview(f.state));
+    GIANT_CHECK(settle_timeline_preview(f.state, f.commands, false, false, seen) && !f.cutscenes.playing());
 }
 
 GIANT_TEST("cutscene held: flying the camera takes it from the preview (its entities still posed) until it is played again") {
@@ -737,6 +758,13 @@ GIANT_TEST("timeline snapping: frames, the playhead and other markers within rea
     GIANT_CHECK(near(snap_timeline_time(2.995, rows, 1, 0, snap, 10.0), 3.0) && near(snap_timeline_time(2.985, rows, 1, 0, snap, 10.0), 2.98));
     // The dragged marker itself is no target.
     GIANT_CHECK(near(snap_timeline_time(1.52, rows, 1, 1, snap, 10.0), 46.0 / 30.0));
+    // The playhead where the dragged marker starts (a press puts it there) does not hold the drag.
+    snap.playhead = 1.51;
+    GIANT_CHECK(near(snap_timeline_time(1.56, rows, 1, 1, snap, 10.0), 47.0 / 30.0));
+    snap.playhead = 4.0;
+    // A length not whole frames: its end reached, snapped or scrubbed.
+    GIANT_CHECK(snap_timeline_time(10.009, rows, 0, 1, snap, 10.01) == 10.01 && timeline_frame_time(10.01, 30.0, true, 10.01) == 10.01);
+    GIANT_CHECK(timeline_frame_time(10.008, 30.0, true, 10.01) == 10.01 && near(timeline_frame_time(10.004, 30.0, true, 10.01), 10.0));
     // Off (Alt): the millisecond. Kept within the cutscene.
     snap.on = false;
     GIANT_CHECK(near(snap_timeline_time(4.0404, rows, 0, 1, snap, 10.0), 4.04, 1e-9));

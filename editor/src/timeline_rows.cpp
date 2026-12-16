@@ -316,7 +316,10 @@ double snap_timeline_time(double t, const TimelineRows& rows, usize row, u32 sel
             to = target;
         }
     };
-    if (snap.playhead >= 0.0) consider(snap.playhead);
+    // (Not the playhead where the dragged marker starts: a press puts it there, and it would hold the drag.)
+    const bool from_playhead = row < rows.rows.size() && self < rows.rows[row].times.size() &&
+                               std::fabs(rows.rows[row].times[self] - snap.playhead) <= world::k_cutscene_same_time;
+    if (snap.playhead >= 0.0 && !from_playhead) consider(snap.playhead);
     for (usize r = 0; r < rows.rows.size(); ++r) {
         const TimelineRow& other = rows.rows[r];
         const bool keys = other.kind == TimelineRowKind::camera || other.kind == TimelineRowKind::track;
@@ -342,7 +345,10 @@ double snap_timeline_time(double t, const TimelineRows& rows, usize row, u32 sel
 double timeline_frame_time(double t, double fps, bool snap, double seconds) {
     if (!std::isfinite(t)) return 0.0;
     const double step = snap && fps > 0.0 ? fps : 1000.0; // (no frames: the millisecond)
-    return std::clamp(std::round(t * step) / step, 0.0, seconds);
+    t = std::clamp(t, 0.0, seconds);
+    const double on = std::clamp(std::round(t * step) / step, 0.0, seconds);
+    // (A length not whole frames: its end is the last place, nearer than the frame before it.)
+    return seconds - t < std::fabs(t - on) ? seconds : on;
 }
 
 double timeline_step_frame(double t, double fps, int direction, double seconds) {
@@ -380,6 +386,14 @@ bool preview_still_held(const EditorState& state) {
 
 bool timeline_holds_preview(const EditorState& state) {
     return state.timeline_view.previewing && preview_still_held(state) && shown_cutscene(state) != nullptr;
+}
+
+bool adopt_timeline_preview(EditorState& state, bool in_play) {
+    TimelineView& view = state.timeline_view;
+    const CutsceneState* s = state.cutscenes;
+    view.previewing = !in_play && s != nullptr && s->playing() && !s->lock_player();
+    view.preview_serial = view.previewing ? s->serial() : 0;
+    return view.previewing;
 }
 
 bool settle_timeline_preview(EditorState& state, ai::CommandRegistry& commands, bool panel_open, bool in_play, u64& seen_generation) {

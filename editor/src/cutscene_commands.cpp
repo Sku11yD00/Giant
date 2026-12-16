@@ -751,7 +751,7 @@ CommandResult show_timeline(const Json& args, EditorState& state) {
     if (preview && (!held || moved || !view.previewing)) {
         // Held at the playhead (as play_cutscene at speed 0): the view and its entities where it puts
         // them. A preview neither holds the player still nor is anything to skip.
-        const std::string error = state.cutscenes->play(state.scene, name, time, 0.0f, false, true);
+        const std::string error = state.cutscenes->play(state.scene, name, time, 0.0f, false, false);
         if (!error.empty()) return CommandResult::failure(error); // (nothing changed: the view is set after)
         view.preview_serial = state.cutscenes->serial();
         state.cutscenes->apply_camera(state.camera);

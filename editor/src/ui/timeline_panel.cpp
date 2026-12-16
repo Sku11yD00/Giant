@@ -56,7 +56,7 @@ bool is_key(TimelineRowKind kind) { return kind == TimelineRowKind::camera || ki
 // play_cutscene's arguments holding `name` at `t` for the timeline: a preview neither holds the
 // player still nor is anything to skip past.
 ai::Json preview_args(const std::string& name, double t) {
-    return {{"name", name}, {"from", t}, {"speed", 0}, {"lock_player", false}, {"skippable", true}};
+    return {{"name", name}, {"from", t}, {"speed", 0}, {"lock_player", false}, {"skippable", false}};
 }
 
 } // namespace
@@ -96,9 +96,9 @@ void TimelinePanel::ran(const ai::CommandResult& r, const Queued& q) {
     switch (q.then) {
     case Then::nothing: break;
     case Then::previewing:
-        // (This play is the timeline's: only it is ended with the panel, not one the AI makes after.)
-        view.previewing = true;
-        view.preview_serial = m_state.cutscenes != nullptr ? m_state.cutscenes->serial() : 0;
+        // (This play is the timeline's: only it is ended with the panel, not one the AI makes after.
+        // Not in Play, nor one holding the player: a game's play paused stays paused, not stopped.)
+        (void)adopt_timeline_preview(m_state, m_state.play != nullptr && m_state.play->playing());
         break;
     case Then::played: view.previewing = false; break;
     case Then::select: m_picked = q.select; break;
@@ -197,6 +197,9 @@ void TimelinePanel::follow(bool panel_open) {
 
 void TimelinePanel::draw() {
     TimelineView& view = m_state.timeline_view;
+    // Focused (or its rows), the keys are the panel's: with no keyboard navigation in it ImGui would not
+    // say so, and under a pause menu in Play Space and the arrows would reach the menu too.
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows)) ImGui::SetNextFrameWantCaptureKeyboard(true);
     if (shown() == nullptr && !m_state.scene.cutscenes.empty()) {
         // (None shown, or the one shown is gone: the scene's first.)
         view.cutscene = m_state.scene.cutscenes.front().name;
@@ -210,6 +213,7 @@ void TimelinePanel::draw() {
         ImGui::TextDisabled("The scene has no cutscene: name one and press New (or ask Claude).");
         if (!m_error.empty()) ImGui::TextColored({1.0f, 0.45f, 0.4f, 1.0f}, "%s", m_error.c_str());
         view.shown_from = view.shown_to = 0.0;
+        keys(nullptr); // (Delete here never deletes the selected entity)
         run_queued();
         return;
     }
@@ -226,25 +230,34 @@ void TimelinePanel::draw() {
         ImGui::PopTextWrapPos();
     }
     draw_timeline(*c);
-    keys(*c);
+    keys(c);
     view.shown_from = m_ruler.start;
     view.shown_to = m_ruler.end();
     run_queued(); // (after drawing: the cutscene drawn stays as it is while it is drawn)
 }
 
-void TimelinePanel::keys(const world::Cutscene& c) {
+void TimelinePanel::keys(const world::Cutscene* c) {
     // The focused route: with the panel (or its rows) focused these keys are its own, ahead of the
-    // viewport's global ones (Delete there deletes the selected entity). Asked every frame, so the
-    // route is held whether or not a marker is picked. Not while a text field has the keys.
+    // viewport's global ones (Delete there deletes the selected entity). Asked every frame, with or
+    // without a cutscene shown, so the route is held whether or not a marker is picked. Not while a
+    // text field has the keys.
     if (ImGui::GetIO().WantTextInput) return;
     const ImGuiInputFlags focused = ImGuiInputFlags_RouteFocused;
-    if (ImGui::Shortcut(ImGuiKey_Delete, focused) && m_picked && !m_drag) remove_picked(c);
-    if (ImGui::Shortcut(ImGuiKey_Space, focused)) toggle_play(c);
-    if (ImGui::Shortcut(ImGuiKey_LeftArrow, focused | ImGuiInputFlags_Repeat)) step_frame(c, -1);
-    if (ImGui::Shortcut(ImGuiKey_RightArrow, focused | ImGuiInputFlags_Repeat)) step_frame(c, 1);
-    if (ImGui::Shortcut(ImGuiKey_Home, focused)) hold_at(c, 0.0);
-    if (ImGui::Shortcut(ImGuiKey_End, focused)) hold_at(c, c.seconds);
-    if (ImGui::Shortcut(ImGuiKey_K, focused)) run("key_camera_here", {{"name", c.name}, {"t", m_state.timeline_view.playhead}});
+    const bool remove = ImGui::Shortcut(ImGuiKey_Delete, focused);
+    const bool play = ImGui::Shortcut(ImGuiKey_Space, focused);
+    const bool back = ImGui::Shortcut(ImGuiKey_LeftArrow, focused | ImGuiInputFlags_Repeat);
+    const bool on = ImGui::Shortcut(ImGuiKey_RightArrow, focused | ImGuiInputFlags_Repeat);
+    const bool home = ImGui::Shortcut(ImGuiKey_Home, focused);
+    const bool end = ImGui::Shortcut(ImGuiKey_End, focused);
+    const bool key = ImGui::Shortcut(ImGuiKey_K, focused);
+    if (c == nullptr) return;
+    if (remove && m_picked && !m_drag) remove_picked(*c);
+    if (play) toggle_play(*c);
+    if (back) step_frame(*c, -1);
+    if (on) step_frame(*c, 1);
+    if (home) hold_at(*c, 0.0);
+    if (end) hold_at(*c, c->seconds);
+    if (key) run("key_camera_here", {{"name", c->name}, {"t", m_state.timeline_view.playhead}});
 }
 
 void TimelinePanel::draw_picker() {

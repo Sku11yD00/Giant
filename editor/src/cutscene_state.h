@@ -69,6 +69,7 @@ public:
     // a frame) neither copies it nor lets its entities go: its copy is
     // current already (every edit of it is followed by refresh), so it is
     // only moved to `from` (no events fired), its speed set and posed.
+    // Rule: every in-place write to scene.cutscenes calls follow_edit (cutscene_commands.cpp) or replaces the Scene.
     std::string play(const world::Scene& scene, std::string_view name, double from, float speed,
                      bool lock_player = true, bool skippable = true);
     // Replaces the one playing with its edited copy, at the same time (events

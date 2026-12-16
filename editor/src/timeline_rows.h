@@ -122,9 +122,9 @@ std::optional<TimelineEdit> change_timeline_key(const world::Cutscene& cutscene,
                                                 const TimelineKeyChange& change, std::string& why);
 
 // Snapping a marker dragged to `t` (rows.rows[`row`].times[`self`]): off (Alt held), to the
-// millisecond; on, to the playhead or another marker within `reach_pixels` (the nearest: of any row,
-// its own row's events too, not its own row's keys, where a key cannot go), else to the nearest
-// frame at `fps`. Kept within 0 to `seconds`. A binary search a row.
+// millisecond; on, to the playhead (not where the marker started) or another marker within
+// `reach_pixels` (the nearest: of any row, its own row's events too, not its own row's keys, where a
+// key cannot go), else to the nearest frame at `fps`. Kept within 0 to `seconds`. A binary search a row.
 struct TimelineSnap {
     bool on = true;
     double fps = 30.0;      // frames a second (0: no frames)
@@ -134,7 +134,8 @@ struct TimelineSnap {
 };
 double snap_timeline_time(double t, const TimelineRows& rows, usize row, u32 self, const TimelineSnap& snap, double seconds);
 // `t` on the nearest frame at `fps` (`snap` false or no fps: the nearest millisecond), within 0 to
-// `seconds`: where a scrub holds (a move within one frame sends nothing).
+// `seconds` (`seconds` itself when nearer, a length not whole frames): where a scrub holds (a move
+// within one frame sends nothing).
 double timeline_frame_time(double t, double fps, bool snap, double seconds);
 // The next frame's time after `t` at `fps` (direction 1) or the one before it (-1), on the frame
 // grid (a time on a frame goes a whole frame), within 0 to `seconds`.
@@ -148,6 +149,11 @@ ai::Json key_entity_args(const world::Cutscene& cutscene, const world::Entity& e
 // it started (TimelineView::preview_serial, CutsceneState::serial: no play since, the AI's own at
 // speed 0 neither) still plays so, at speed 0.
 bool timeline_holds_preview(const EditorState& state);
+// After the timeline played at speed 0 (a scrub, a pause, Preview): that play becomes its preview
+// (TimelineView::previewing, its serial) unless the editor is in Play (`in_play`: settle would stop
+// it the next frame, a game's play paused would be stopped) or it holds the player still (a game's
+// play paused, not the timeline's to end). True when adopted.
+bool adopt_timeline_preview(EditorState& state, bool in_play);
 // Each frame (the panels', open or not): a preview the timeline holds is ended (stop_cutscene: the
 // view handed back, the entities back) when its panel was closed, another scene came
 // (`seen_generation`, the scene generation it last saw, is moved on) or the editor is in Play
