@@ -1,0 +1,30 @@
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on wasapi
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] editor: first frame drawn
+[info] editor: frame time 25.911300 ms
+[info] editor: frame time 8.334183 ms
+[info] editor: frame time 8.332340 ms
+[info] editor: frame time 8.335167 ms
+[info] editor: rendered 2255 frames
+valley_gate: the height map written (1025x1025, 1.2 s)
+valley_gate: NVIDIA GeForce RTX 5090 (d3d12)
+(the window is a background one: never focused, so Windows may give it less time than a window in front; the budgets were set in front)
+valley_gate: 1920x1080 pixels
+valley_gate: the recipe (7 steps over 4.2 km2) took 1.0 s; water made: ['beck pool 1', 'beck', 'beck pool 2', 'beck 2', 'beck pool 3', 'beck 3']
+valley_gate: the lake is 7.575811196790884 m deep at most along the basin's middle
+valley_gate: the river's bed lies 2.85 m under the map on average
+valley_gate: loaded: stones 3264, road side 0, trees 112801, bushes 41941 placed (270807 instances); 8603 voxel bricks
+valley_gate: frame time over the flight (1608 frames sampled): average 8.33 ms, 99th percentile 9.51 ms, worst 10.74 ms, 0 hitches
+valley_gate: flying low: average 8.33 ms, 99th percentile 8.93 ms, worst 10.74 ms, 0 hitches; at most 33628 voxel work
+valley_gate: flying climb: average 8.33 ms, 99th percentile 9.66 ms, worst 10.70 ms, 0 hitches; at most 20906 voxel work
+valley_gate: the lake mirrored the valley at 121 stops over the basin
+valley_gate: pictures saved: screenshots/valley_gate_river.png, valley_gate_lake.png, valley_gate_high.png
+valley_gate: GPU time in one frame at the end, looking down at the lake 3.21 ms (streaming 0.00, voxels 0.00, gi 0.55, culling 0.11, raster 0.14, HZB 0.06, shadows 0.10, multisampling 0.03, ambient occlusion 0.04, contact shadows 0.02, bounce light 0.24, sun shadows 0.17, shading 1.17, screen reflections 0.05, water 0.40, post 0.07, anti-aliasing 0.04, UI 0.01 ms)
+valley_gate: PASS
+exit 0 
