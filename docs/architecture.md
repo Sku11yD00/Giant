@@ -5702,14 +5702,22 @@ into the water, the fall's foot: the fall is drawn as one) its current is
 carried out into the still water as a plume, fastest down its middle and
 slowing to nothing 6 widths out (20 to 300 m), running on straight past
 the river's end to there (the recipe's rivers end a few metres into
-their lakes), widening to 2.5 times from its banks at the mouth, its sides
+their lakes) but never past the shore of the still water its end lies
+in (stepped out half a width at a time, the last step halved down to
+the shore, and the plume's reach cut to there so its current fades out
+at the shore: past a small pool's wall it would lie as a sheet over the
+land, or in the air), widening to 2.5 times from its banks at the mouth
+(its sides, where its middle is in that water, drawn in to stay inside
+it: the widest each side reaches that is in it, never narrower than the
+river), its sides
 slowing over 1.5 widths so they meet the still water with no seam; where
 it flows in (its last end) the water churns white by its speed (0.15 a
-metre a second, at most 0.5), from none at the mouth to the most half a
+metre a second, at most 0.35), from none at the mouth to the most half a
 width out, gone 2 widths out; where a river leaves a lake its current is
 drawn towards its mouth, with no churn; three corners across (side,
 middle, side) at each end and every eighth of the reach between, at most
-8 to a stretch, none past the reach; a river wholly in a lake lies still), a sea is handed over as its level and look (the renderer
+8 to a stretch, none past the reach; a river with a plume is cut again
+when the still water its ends lie in changes, not for other water; a river wholly in a lake lies still), a sea is handed over as its level and look (the renderer
 draws its rings, W5a). The pass draws over itself in order, so bodies go
 lowest first (a
 river by its highest point, so at a river's mouth the river shows over
@@ -5822,7 +5830,12 @@ the first 0.1 m/s (slower, the two phases come together into still
 water's waves, never seen starting again); the clock is folded on the CPU in double. Faster
 water is rougher (taller, broader-glinting waves, up to 4 m/s, and
 rapids more: running water ripples even with `waves` 0) and foams on its
-crests from 2 m/s; rapids foam on most of their crests (white water).
+crests from 2 m/s; rapids foam on most of their crests (white water),
+the crests mixed with lumps of froth carried with the flow (value noise
+over the ground place, 1.6 and 0.8 m, from two starts half a period apart
+as the waves are, scaled back to one's spread where they cross-fade;
+`white_lumps`): the waves' few crests alone lie in a regular lattice of
+dots.
 Still, slow water never foams but at the shore. A sloping surface is lit
 as it leans (its slope added to the waves'; the bed seen through it
 bent only by the waves, not by its lean), and the caustics under it

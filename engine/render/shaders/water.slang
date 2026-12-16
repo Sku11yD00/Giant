@@ -494,6 +494,34 @@ float whitecap_foam(float share, float z, float crest, float waves, float footpr
     return saturate(foam) * saturate(waves);
 }
 
+// Where white water lies: the crests (0 to 1) mixed with value noise over
+// the ground place `at` (only with the sky's: `placed`; else the crests
+// alone), carried downstream with `flow` from two starts half a period
+// apart as the waves are (flowing_normal), each octave smoothed to its mean
+// as the pixel outgrows it. Its spread stays the crests' (about 0.5 round
+// 0.5), so the white's share is kept.
+float white_lumps(float crest, float2 at, float2 flow, float footprint, bool placed) {
+    if (!placed) {
+        return crest;
+    }
+    const float t0 = saturate(push.flow_clock / k_flow_period);
+    const float t1 = frac(t0 + 0.5);
+    const float w = abs(2.0 * t0 - 1.0);
+    const float2 at0 = at - flow * ((t0 - 0.5) * k_flow_period);
+    // (Slower than 0.1 m/s the two phases come together, as the waves' do.)
+    const float running = saturate(length(flow) / 0.1);
+    const float2 at1 = at - flow * ((t1 - 0.5) * k_flow_period) + float2(3.7, -2.3) * running;
+    const float coarse_seen = saturate(2.0 - footprint / 1.6);
+    const float fine_seen = saturate(2.0 - footprint / 0.4);
+    const float n0 = lerp(0.5, weather_noise(at0, 1.6, 61u), coarse_seen) * 0.6 + lerp(0.5, weather_noise(at0, 0.8, 63u), fine_seen) * 0.4;
+    const float n1 = lerp(0.5, weather_noise(at1, 1.6, 61u), coarse_seen) * 0.6 + lerp(0.5, weather_noise(at1, 0.8, 63u), fine_seen) * 0.4;
+    // (Two unlike patterns halfway averaged are calmer: scaled back to one's spread.)
+    const float spread = lerp(1.0, rsqrt(max((1.0 - w) * (1.0 - w) + w * w, 0.5)), running);
+    const float noise = 0.5 + (lerp(n0, n1, w) - 0.5) * spread;
+    // (Two halves summed: each about half as spread; scaled back to one's.)
+    return saturate(0.5 + ((crest - 0.5) * 0.4 + (noise - 0.5) * 1.2) * 1.15);
+}
+
 // The waves' normal on running water: carried `flow` (m/s) downstream
 // from two starts half a period apart, each faded out as it starts again
 // (a flow map's two phases; the second shifted so the two differ), the
@@ -859,10 +887,13 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float bed_depth = straight_full * max(-v.y, 0.0);
     const float shore = saturate(1.0 - bed_depth / k_foam_depth);
     const float shore_foam = look.waves > 0.0 ? saturate(shore * 1.6 - 1.0 + (crest - 0.5) * 1.5) * saturate(look.waves) : 0.0;
-    // White water: in rapids, and where it runs fast, on the crests carried down.
+    // White water: in rapids, and where it runs fast, on the crests carried down,
+    // broken up by lumps of froth carried with the flow (white_lumps: the waves'
+    // few crests alone lie in a regular lattice of dots).
     // (None on still or slow water: its crests stay clear.)
+    const float lumps = rapids > 0.0 || speed > 2.0 ? white_lumps(crest, at, i.flow, footprint, weather) : crest;
     const float white = rapids > 0.0 || speed > 2.0
-                            ? saturate(rapids * 1.7 + saturate((speed - 2.0) / 6.0) * 0.6 - 0.7 + (crest - 0.5) * 1.5) *
+                            ? saturate(rapids * 1.7 + saturate((speed - 2.0) / 6.0) * 0.6 - 0.7 + (lumps - 0.5) * 1.5) *
                                   saturate(rapids * 20.0 + (speed - 2.0))
                             : 0.0;
     // Surf: where it shoals, waves run in to the shore in bands (their
