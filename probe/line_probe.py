@@ -10,21 +10,20 @@ from gate_common import Editor
 from n2_gate import ALL_ON, set_resolution, settle
 from valley_gate import build_valley, wait_scatter, write_map
 
+# Round line2: the big lake at the basin's inlet (pool 2), where its reflections look blocky.
 VIEWS = [
-    ("down759", [758.7, 38.0, 35.3], [758.7, 8.0, 34.8]),
-    ("above100", [100.0, 88.0, 57.9], [100.0, 28.0, 56.9]),
-    ("lake3", [700.0, 10.5, 40.0], [790.0, 8.0, 30.0]),        # low over pool 3, looking across at the woods
-    ("lake3_far", [690.0, 16.0, 60.0], [800.0, 8.0, 20.0]),
+    ("inlet", [-271.4, 53.0, -101.5], [-222.9, 28.0, -89.5]),
+    ("inlet_low", [-250.0, 31.0, -95.0], [-150.0, 28.0, -60.0]),
+    ("basin_low", [-150.0, 30.0, -40.0], [0.0, 28.0, 60.0]),
 ]
 OFFS = [
     ("all", {}),
     ("planar_off", {"planar_water": False}),
-    ("screen_off", {"screen_space_reflections": False}),
+    ("far0", {"planar_water_far": 0.0}),
+    ("far600", {"planar_water_far": 600.0}),
     ("gi_off", {"gi": False}),
+    ("screen_off", {"screen_space_reflections": False}),
     ("reflections_off", {"reflections": False}),
-    ("shadows_off", {"shadows": False}),
-    ("msaa_off", {"multisampling": False}),
-    ("water_off", {"water": False}),
 ]
 
 
@@ -50,7 +49,8 @@ def main():
                 settle(editor, 4000)
                 editor.call("tools/call", {"name": "capture_screenshot",
                                            "arguments": {"max_width": 1920, "file_name": f"line_{view}_{name}"}})
-                out.write(f"line_{view}_{name}.png camera {pos} looking at {look} change {change}\n")
+                frame = tool("get_render_settings").get("last_frame", {})
+                out.write(f"line_{view}_{name}.png camera {pos} looking at {look} change {change} last_frame {frame}\n")
                 out.flush()
                 print(f"line_probe: {view} {name}")
         editor.close()
