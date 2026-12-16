@@ -741,7 +741,7 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
     add(registry,
         {"step_cutscene",
          "Moves the cutscene playing on by exactly `seconds` now (0 to 600; not times its speed): the view and "
-         "its entities where that time puts them, the events passed fired (played on the next frame). For "
+         "its entities where that time puts them, the events passed fired (played from the next frame, 32 a frame at most). For "
          "frames made one by one at a fixed step. View state, not undoable. Returns get_cutscene_state.",
          Json{{"type", "object"},
               {"additionalProperties", false},

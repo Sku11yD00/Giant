@@ -1508,7 +1508,8 @@ int run(const Options& options) {
         // editor's camera), its entities posed, and its events passed run as their commands.
         cutscenes.update(state.scene, game_delta);
         cutscenes.apply_camera(state.camera);
-        (void)cutscenes.run_fired(commands);
+        cutscenes.follow(state.scene); // (a key or menu swapped the scene this frame: old events dropped)
+        if (!menus.paused()) (void)cutscenes.run_fired(commands); // (a menu over play: events wait)
         play.place_figure(state.scene, walkers); // the player's body, where it stands (third person)
         // (And walking as the player does, if its clips are matched.)
         if (const auto body = play.figure_pose(); body && (body->velocity.x != 0.0f || body->velocity.z != 0.0f)) {

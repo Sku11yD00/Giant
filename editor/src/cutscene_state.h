@@ -130,7 +130,7 @@ public:
     bool held() const { return m_held; }       // at its end, held there (end: hold)
     bool drives_camera() const { return m_playing && !m_cutscene.camera.empty(); }
     // The player's keys and mouse kept from moving them (in play): it drives the view and was played with lock_player.
-    bool locks_player() const { return drives_camera() && m_lock_player; }
+    bool locks_player() const { return drives_camera() && m_lock_player && !m_held; } // (held at its end: the player is free again)
     bool skippable() const { return m_playing && m_skippable; }
     bool lock_player() const { return m_lock_player; }
     u32 passes() const { return m_passes; }    // times a looping one went round

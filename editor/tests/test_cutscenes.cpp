@@ -511,6 +511,7 @@ GIANT_TEST("cutscene playing: held at its end, an edit with other end events doe
     GIANT_CHECK(f.run("play_cutscene", {{"name", "walk"}}).ok);
     f.frame(20.0);
     GIANT_CHECK(f.cutscenes.held() && f.heard.names.size() == 5);
+    GIANT_CHECK(f.cutscenes.drives_camera() && !f.cutscenes.locks_player()); // (held: the player is free again)
     // Shorter (8 s): it ends at 8 now, held; what lies at or before 8 was passed.
     held["seconds"] = 8;
     held["camera"][1]["t"] = 8;
