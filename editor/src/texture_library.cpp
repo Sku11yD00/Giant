@@ -5,6 +5,7 @@
 #include "mesh_library.h"
 
 #include "giant/core/log.h"
+#include "giant/core/text_files.h"
 #include "giant/geometry/gltf.h"
 #include "giant/texture/texture.h"
 
@@ -58,16 +59,12 @@ texture::Kind kind_of(TextureLibrary::Slot slot) {
 }
 
 bool read_bytes(const std::filesystem::path& path, std::vector<u8>& out, std::string& error) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
-        error = "cannot open the file";
-        return false;
-    }
-    out.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-    if (file.bad()) {
+    std::optional<std::vector<u8>> bytes = read_binary_file(path);
+    if (!bytes) {
         error = "cannot read the file";
         return false;
     }
+    out = std::move(*bytes);
     return true;
 }
 
