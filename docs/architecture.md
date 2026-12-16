@@ -6293,6 +6293,54 @@ swimmers use the same lookup. Not yet: the surface's slope (bodies do
 not lean with its waves), and water beside a standing foot reads up to
 its lift high.
 
+**Live water in the editor (water reacting, piece 3a).** While not
+simulating, `WaterWake::follow_edits` compares the scene's water each frame
+with the last: a lake or river added, or its level, shore, path or flow
+changed (not a look; not the sea or the ground recipe's own water, which
+the recipe makes exactly) wakes a window over what changed, before and
+after, with a margin of 15 % and at least 8 cells (`wake_edit`; cells of
+`Settings::spacing`, else the box over `cells` less 16, 0.5 to 4 m; too
+wide for 512 cells at 4 m, the new shape stands at once as before). A body
+removed wakes nothing while all is asleep (it is simply gone); while water
+already moves for an edit, its removal counts, and its water drains. It
+starts from the water as it was on the ground as it is now (woken already,
+from its surface as the GPU last finished it, level and flow, so a drag
+carries on), holds its cells that are water after the edit at their new
+level (`edit_pull`, 1 a second) — a lake or river added fills from nothing,
+a changed river's ends are held at its new levels — and those round its
+side at the scene's (`pull`); cells whose water before was a body's that
+no longer stands over them (taken away, a shore drawn in, also inside
+another body's outline under that one's level) are let go and drain, and
+go on draining when a later edit wakes the same window (the last body taken
+away stops it: nothing is baked). The rest runs: raised, a lake climbs
+its shore and floods what lies under its new level; lowered, it draws back
+and a hollow keeps what ran into it; a river's new bed fills and runs. A
+body's outline over ground higher than its level holds nothing there.
+Roughness is fitted to the water as it will be. Edits close together wake
+it again at most every quarter second, in the same window while what
+changed fits it (8 cells to spare), so a long drag does not walk or grow the
+window; a lake's level alone dragged further (`shift_levels`) only moves
+its held cells' levels (a new `hold_version` uploaded), nothing woken,
+unless a held cell would come to stand under its ground or the bodies are
+no longer the wake's. It runs on the
+editor's own clock (the game's stands still while not simulating), and
+never moves the editor's ground (no dents, feet, slides or carving).
+Nothing is copied while playing, and the first frames after playing are no
+edit (the physics puts the saved water back). Settled (as below) and
+nothing edited for half a second (`ready_to_bake`), the editor runs
+`settle_water` (which fails while water moves, while an edit waits to be
+followed, or for another scene's water): `leave()` as a game's, then
+`WaterWake::standing` lets go of any lake with lower water just outside its
+shore over ground lower than it (the sheet still draining down a bank the
+lake drew back from, which would go on: dropped in turn until all left
+stand in hollows of their own); the rest are added to the scene as their
+own undo step, and it sleeps (`baked`: the bake wakes nothing, and nor does
+undoing it). With something to redo (an edit just undone) the editor lets
+the water go instead of baking (`let_go`): a new step would throw the redo
+away. Playing, another scene, or `set_live_water` `on` false ends it
+(`on` true also switches the moving water on). `get_live_water` reports
+it; the Water panel has its switch and whether water is moving.
+
 **Still again: it sleeps, and leaves a lake (piece 4a).** The window does
 not stay awake. `WaterWake` compares the surface read back for floating
 against the one half a second of the game's clock before (a frame apart

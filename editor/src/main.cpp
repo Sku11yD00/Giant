@@ -1455,11 +1455,9 @@ int run(const Options& options) {
         swell_track.update(weather.wind().velocity, water_seconds);
         physics.world().set_swell(swell_track.swell(), water_seconds);
         water_seconds += game_delta;
-        {
-            // What floats rides the water that moves, as the GPU last finished it.
-            const bool read = water_wake.awake() && renderer->water_sim_surface(water_sim_surface);
-            water_wake.float_on(physics.world(), read ? &water_sim_surface : nullptr);
-        }
+        // What floats rides the water that moves, as the GPU last finished it.
+        const bool water_surface_read = water_wake.awake() && renderer->water_sim_surface(water_sim_surface);
+        water_wake.float_on(physics.world(), water_surface_read ? &water_sim_surface : nullptr);
         physics.update(state.scene, scene_frame.take_for_followers(), game_delta);
         walkers.after_step(); // drawn where they walked
         ragdolls.after_step(); // posed by their bones (handed to the animation below)
@@ -1496,6 +1494,10 @@ int run(const Options& options) {
         footfalls.update(state.scene, physics, growth, &walkers, &animation, game_delta); // what its steps do to the world
         water_wake.update(state.scene, physics.take_dents(), footfalls.feet_now(), game_delta, physics.simulating(),
                           physics.runs());
+        // Live water in the editor: an edit to a lake or a river moves its water to the new shape, on
+        // the editor's clock (the game's stands still while not simulating), then bakes when still.
+        water_wake.follow_edits(state.scene, static_cast<double>(delta), physics.simulating(),
+                                water_surface_read ? &water_sim_surface : nullptr);
         const auto take_worn = [&] {
             // Ground that slid in the window (each second, and what is left when it is gone):
             // the terrain's from here on.
@@ -1505,7 +1507,17 @@ int run(const Options& options) {
             }
         };
         take_worn();
-        if (water_wake.settled()) {
+        if (water_wake.editing()) {
+            if (water_wake.ready_to_bake()) {
+                // (After an undo the edit's water is let go, not baked: a bake is a new step, and would
+                // throw away what can be redone.)
+                if (commands.can_redo()) {
+                    water_wake.let_go(state.scene);
+                } else {
+                    (void)commands.execute("settle_water", ai::Json::object(), {});
+                }
+            }
+        } else if (water_wake.settled()) {
             // Still again: it sleeps, and the water it leaves where the scene had none is a lake from now.
             physics.leave_water(state.scene, water_wake.leave(state.scene));
             lakes_filling.add(state.scene, water_wake.take_rising());
