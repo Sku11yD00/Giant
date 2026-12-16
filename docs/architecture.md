@@ -11489,7 +11489,8 @@ reflections are as sharp moving as standing still.
   roughness 0.1, none from 0.2) takes the image as its reflection in the
   voxel cone's place, and the screen's reflections leave it alone; every
   surface of a multisampled pixel does, so things in front of a mirror
-  keep clean edges. In the image: meshes with their materials, the sun and
+  keep clean edges. In the image: meshes with their materials (the GPU
+foliage too, as grown for the frame's own frustum), the sun and
   its shadows (the pages the mirrored pixels ask for come a frame later,
   as any do), lamps, global illumination, the sky and fog. Not in it: hair
   strands, particles, dust, rain and snow, water, decals, the ground's
