@@ -125,6 +125,7 @@ void CutsceneState::drop_fired() {
 
 void CutsceneState::seek(double seconds) {
     m_time = std::clamp(seconds, 0.0, m_cutscene.seconds);
+    m_shown = m_time;
     m_held = false;
     m_next_clip = first_at(m_cutscene.clips, m_time);
     m_next_sound = first_at(m_cutscene.sounds, m_time);
@@ -157,17 +158,17 @@ void CutsceneState::step(double seconds) {
     const double to = start + seconds;
     if (to < length) {
         fire_until(to, false);
-        m_time = to;
+        m_time = m_shown = to;
         return;
     }
     fire_until(length, true); // (an event at its very end too)
     switch (m_cutscene.end) {
     case world::CutsceneEnd::stop:
-        m_time = length;
+        m_time = m_shown = length;
         stop();
         return;
     case world::CutsceneEnd::hold:
-        m_time = length;
+        m_time = m_shown = length;
         m_held = true;
         return;
     case world::CutsceneEnd::loop: {
@@ -190,6 +191,12 @@ void CutsceneState::step(double seconds) {
         m_next_clip = std::max(m_next_clip, first_at(m_cutscene.clips, rest));
         m_next_sound = std::max(m_next_sound, first_at(m_cutscene.sounds, rest));
         m_time = rest;
+        // A step round the whole loop or more shows what it showed (m_shown kept): the moment it
+        // ends at is a point of the loop picked by the frame's length to the microsecond, so a
+        // loop shorter than a frame would throw the view and its entities about their whole path
+        // every frame (the voxel world following the camera, the entities' cells redrawn), a strobe
+        // that costs a frame many times a cutscene's. Shorter steps move it as any cutscene.
+        if (seconds < length) m_shown = rest;
         return;
     }
     }
@@ -221,7 +228,7 @@ void CutsceneState::fire_until(double to, bool inclusive) {
 }
 
 void CutsceneState::pose(const world::Scene& scene) {
-    if (!m_cutscene.camera.empty()) m_camera = world::sample_camera(m_cutscene.camera, m_time);
+    if (!m_cutscene.camera.empty()) m_camera = world::sample_camera(m_cutscene.camera, m_shown);
     m_posed = 0;
     m_missing = 0;
     for (const world::EntityTrack& track : m_cutscene.tracks) {
@@ -232,7 +239,7 @@ void CutsceneState::pose(const world::Scene& scene) {
             continue;
         }
         world::TrackPose p{e->transform.position, e->transform.rotation, e->transform.scale};
-        world::sample_track(track, m_time, p);
+        world::sample_track(track, m_shown, p);
         const world::Transform t{p.position, p.rotation, p.scale};
         auto [at, made] = m_poses.try_emplace(track.entity, t);
         if (made) {

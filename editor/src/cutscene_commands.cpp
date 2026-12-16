@@ -207,6 +207,7 @@ Json state_json(const CutsceneState& s) {
     if (c.name.empty()) return j;
     j["name"] = c.name;
     j["time"] = s.time();
+    j["shown_time"] = s.shown_time();
     j["seconds"] = c.seconds;
     j["speed"] = s.speed();
     j["end"] = world::to_string(c.end);
@@ -227,8 +228,8 @@ Json state_json(const CutsceneState& s) {
     j["clips_fired"] = s.clips_fired();
     j["sounds_fired"] = s.sounds_fired();
     j["queued"] = s.fired().size();
-    j["lock_player"] = s.lock_player();
-    j["skippable"] = s.skippable();
+    j["lock_player"] = s.lock_player(); // (both as played: also once it has ended)
+    j["skippable"] = s.skippable_flag();
     j["camera_given_up"] = s.camera_given_up();
     j["failed"] = s.failed();
     j["dropped"] = s.dropped();
