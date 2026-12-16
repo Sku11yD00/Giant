@@ -126,13 +126,20 @@ class WaterWake {
     };
     // What an edit changed, from the water before to after (none: nothing
     // live to move).
-    static std::optional<EditBox> edited(std::span<const world::Water> before, std::span<const world::Water> after);
+    // With `removals`, a body taken away too (its water drains).
+    static std::optional<EditBox> edited(std::span<const world::Water> before, std::span<const world::Water> after,
+                                         bool removals = false);
     void follow_edits(const world::Scene& scene, double seconds, bool simulating,
                       const render::WaterSimSurface* surface);
-    // Woken by an edit (wake_edit): false when the box is too wide.
+    // Woken by an edit (wake_edit): false when the box is too wide. Woken
+    // already, at the same spacing, with the box inside: the same window.
     bool wake_edit(const world::Scene& scene, std::span<const world::Water> before, const EditBox& box,
                    const render::WaterSimSurface* surface);
     bool editing() const { return m_grid != nullptr && m_edit; }
+    bool edit_waiting() const { return m_pending; }
+    u64 scene() const { return m_scene; }
+    // Asleep without baking (after an undo: a bake would end what can be redone), what is seen now.
+    void let_go(const world::Scene& scene);
     bool ready_to_bake() const { return editing() && settled() && m_quiet >= k_edit_quiet && !m_pending; }
     // Of the lakes leave() gave after an edit, those standing: a lake with
     // water lower than it just outside its shore (the scene's, or another
@@ -314,7 +321,10 @@ class WaterWake {
                       std::span<const float> flow_x, std::span<const float> flow_z);
     double lack(const render::WaterSimSurface& surface, const std::vector<u8>& wet) const;
     void wet_corners(const render::WaterSimSurface& surface, std::vector<u8>& wet) const;
-    void fit_roughness(ShallowWater& grid, const std::vector<float>& flow_x, const std::vector<float>& flow_z);
+    void fit_roughness(ShallowWater& grid, const std::vector<float>& levels, const std::vector<float>& depth,
+                       const std::vector<float>& flow_x, const std::vector<float>& flow_z);
+    // A drag of lakes' levels only, inside the window: its held cells follow (no wake). False: wake.
+    bool shift_levels(std::span<const world::Water> before, std::span<const world::Water> after);
     void begin_window(usize cells);
 
     Settings m_settings;
@@ -373,6 +383,10 @@ class WaterWake {
     double m_since_wake = 0.0;
     u64 m_edit_wakes = 0;
     u64 m_bakes = 0;
+    u32 m_after_play = 0;              // frames since play that are no edit yet
+    EditBox m_edit_box;                // what the last edit woke it over
+    static constexpr u32 k_held_by_none = ~0u;
+    std::vector<u32> m_hold_of;        // by cell: the body its hold is (k_held_by_none: none, or drained)
     u64 m_outside = 0;
     // Loose ground sliding (piece 5a): the cells that may slide, how far
     // each cell's ground stands from the terrain's own by it (what the

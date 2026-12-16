@@ -491,7 +491,10 @@ void register_water_commands(ai::CommandRegistry& registry, EditorState& state) 
          [&state](const Json& args, CommandContext&) {
              if (state.water_wake == nullptr) return CommandResult::failure("live water is not available");
              WaterWake::Settings s = state.water_wake->settings();
-             if (args.contains("on")) s.live_edits = args["on"].get<bool>();
+             if (args.contains("on")) {
+                 s.live_edits = args["on"].get<bool>();
+                 if (s.live_edits) s.on = true; // (the moving water itself, which live edits need)
+             }
              if (args.contains("edit_pull")) s.edit_pull = args["edit_pull"].get<float>();
              state.water_wake->set_settings(s);
              return CommandResult::success(live_water_json(*state.water_wake));
@@ -519,6 +522,8 @@ void register_water_commands(ai::CommandRegistry& registry, EditorState& state) 
          [&state](const Json&, CommandContext& context) {
              WaterWake* wake = state.water_wake;
              if (wake == nullptr || !wake->editing()) return CommandResult::failure("no water is moving after an edit");
+             if (wake->scene() != state.scene.identity()) return CommandResult::failure("the moving water is another scene's");
+             if (wake->edit_waiting()) return CommandResult::failure("an edit is still to be followed");
              if (!wake->settled()) return CommandResult::failure("the water is still moving");
              const double square = wake->grid() != nullptr ? 2.0 * static_cast<double>(wake->grid()->spacing()) : 1.0;
              std::vector<Water> lakes = WaterWake::standing(state.scene, wake->leave(state.scene), square);

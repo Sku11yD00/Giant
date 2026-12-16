@@ -1508,7 +1508,15 @@ int run(const Options& options) {
         };
         take_worn();
         if (water_wake.editing()) {
-            if (water_wake.ready_to_bake()) (void)commands.execute("settle_water", ai::Json::object(), {});
+            if (water_wake.ready_to_bake()) {
+                // (After an undo the edit's water is let go, not baked: a bake is a new step, and would
+                // throw away what can be redone.)
+                if (commands.can_redo()) {
+                    water_wake.let_go(state.scene);
+                } else {
+                    (void)commands.execute("settle_water", ai::Json::object(), {});
+                }
+            }
         } else if (water_wake.settled()) {
             // Still again: it sleeps, and the water it leaves where the scene had none is a lake from now.
             physics.leave_water(state.scene, water_wake.leave(state.scene));

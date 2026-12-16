@@ -65,10 +65,15 @@ struct Run {
     sim::PhysicsWorld& physics;
     std::unique_ptr<ShallowWater> solver;
     u64 start = 0;
+    u64 hold_version = 0;
     void frames(double seconds, double frame = 0.1) {
         for (double t = 0.0; t < seconds; t += frame) {
             render::WaterSimSurface surface;
             const bool read = wake.awake() && solver && start == wake.input().start;
+            if (read && wake.input().hold_version != hold_version) { // (holds moved: uploaded, as the GPU's are)
+                hold_version = wake.input().hold_version;
+                if (wake.input().hold.size() == solver->hold().size()) solver->hold().assign(wake.input().hold.begin(), wake.input().hold.end());
+            }
             if (read) {
                 const float dt = solver->settings().max_courant * solver->spacing() / wake.input().max_speed;
                 for (double done = 0.0; done < frame; done += static_cast<double>(dt)) solver->step(dt);
@@ -80,6 +85,7 @@ struct Run {
             if (wake.awake() && wake.input().start != start) { // (woken again: from its start)
                 solver = std::make_unique<ShallowWater>(*wake.grid());
                 start = wake.input().start;
+                hold_version = wake.input().hold_version;
             }
         }
     }
@@ -131,11 +137,19 @@ GIANT_TEST("live water: what an edit changed is boxed; a look, a removal, the se
 
 GIANT_TEST("live water: a lake raised in the editor climbs its shore from where it stood, held at its new "
            "level where it was; still and left alone it bakes, and nothing wakes for the bake") {
-    world::Scene scene = slope_scene();
     JobSystem jobs(2);
     sim::PhysicsWorld physics(jobs);
     WaterWake wake;
     wake.set_settings(small_window());
+    MeshLibrary meshes{nullptr};
+    EditorState state;
+    state.meshes = &meshes;
+    state.scene = slope_scene();
+    state.water_wake = &wake;
+    ai::CommandRegistry commands;
+    register_scene_commands(commands, state);
+    register_water_commands(commands, state);
+    world::Scene& scene = state.scene;
     Run run{scene, wake, physics, nullptr, 0};
     run.frames(0.3);
     GIANT_CHECK(!wake.awake()); // (nothing edited)
@@ -157,21 +171,13 @@ GIANT_TEST("live water: a lake raised in the editor climbs its shore from where 
     run.frames(20.0);
     GIANT_CHECK(run.level_at(80.0, 128.0) > 2.9);
     // Still, and nothing edited: ready, then baked by settle_water (no lake left: the lake covers it).
-    MeshLibrary meshes{nullptr};
-    EditorState state;
-    state.meshes = &meshes;
-    ai::CommandRegistry commands;
-    register_scene_commands(commands, state);
-    register_water_commands(commands, state);
-    state.water_wake = &wake;
     for (int k = 0; k < 200 && wake.editing() && !wake.ready_to_bake(); ++k) run.frames(0.1);
     GIANT_CHECK(wake.ready_to_bake());
-    state.scene = scene; // (a copy: another identity, so not followed from here)
-    wake.baked(state.scene);
-    // (The bake reads the scene it is given; here the state's copy of the same water.)
     ai::CommandResult r = commands.execute("settle_water", Json::object(), {});
-    GIANT_CHECK(r.ok && r.value["lakes"].empty() && !wake.awake() && wake.bakes() == 2);
+    GIANT_CHECK(r.ok && r.value["lakes"].empty() && !wake.awake() && wake.bakes() == 1);
     GIANT_CHECK(!commands.execute("settle_water", Json::object(), {}).ok); // (nothing moving)
+    run.frames(1.0);
+    GIANT_CHECK(!wake.awake()); // (the bake is no edit)
 }
 
 GIANT_TEST("live water: water an edit leaves in a hollow is baked as a lake, one undo step; undone, nothing wakes") {
@@ -204,7 +210,7 @@ GIANT_TEST("live water: water an edit leaves in a hollow is baked as a lake, one
     run.frames(30.0);
     GIANT_CHECK(wake.editing());
     GIANT_CHECK(commands.execute("set_water", {{"name", "lake"}, {"level", 2.0}}, {}).ok);
-    for (int k = 0; k < 600 && wake.editing() && !wake.ready_to_bake(); ++k) run.frames(0.1);
+    for (int k = 0; k < 2400 && wake.editing() && !wake.ready_to_bake(); ++k) run.frames(0.1);
     GIANT_CHECK(wake.ready_to_bake());
     const usize bodies = state.scene.water.size();
     const ai::CommandResult r = commands.execute("settle_water", Json::object(), {});
@@ -256,16 +262,25 @@ GIANT_TEST("live water: off, simulating, too wide an edit, or another scene: not
     scene.water[0].level = 2.55f;
     run.frames(0.3);
     GIANT_CHECK(wake.editing());
-    // Dragged on: woken again no sooner than k_rewake_seconds, from what was moving (its surface).
+    // A lake's level dragged on: its held cells follow, nothing woken again.
     const u64 woken = wake.edit_wakes();
     run.frames(2.0);
     scene.water[0].level = 2.6f;
     run.frames(0.1);
     scene.water[0].level = 2.7f;
     run.frames(0.1);
+    GIANT_CHECK(wake.edit_wakes() == woken && wake.editing() && !wake.edit_waiting());
+    // Its outline dragged on: woken again no sooner than k_rewake_seconds, from what was moving (its
+    // surface), in the same window.
+    const DVec3 at = wake.origin();
+    scene.water[0].outline[1].x = 204.0;
+    run.frames(0.1);
+    scene.water[0].outline[2].x = 204.0;
+    run.frames(0.1);
     GIANT_CHECK(wake.edit_wakes() == woken + 1);
     run.frames(0.3);
     GIANT_CHECK(wake.edit_wakes() == woken + 2 && wake.editing());
+    GIANT_CHECK(wake.origin().x == at.x && wake.origin().z == at.z);
     // Played: the edit's water is the scene's again.
     wake.update(scene, {}, {}, 0.1, true);
     GIANT_CHECK(!wake.awake());
@@ -274,4 +289,78 @@ GIANT_TEST("live water: off, simulating, too wide an edit, or another scene: not
     other.water[0].level = 2.2f;
     wake.follow_edits(other, 0.1, false, nullptr);
     GIANT_CHECK(!wake.awake());
+}
+
+GIANT_TEST("live water: switched by command; no bake while it moves, an edit waits or for another scene; "
+           "a lake taken away or drawn in drains, an added one fills; no wake for stopping play") {
+    JobSystem jobs(2);
+    sim::PhysicsWorld physics(jobs);
+    WaterWake wake;
+    WaterWake::Settings s = small_window();
+    s.on = false;
+    wake.set_settings(s);
+    MeshLibrary meshes{nullptr};
+    EditorState state;
+    state.meshes = &meshes;
+    state.scene = slope_scene();
+    state.water_wake = &wake;
+    ai::CommandRegistry commands;
+    register_scene_commands(commands, state);
+    register_water_commands(commands, state);
+    world::Scene& scene = state.scene;
+    Run run{scene, wake, physics, nullptr, 0};
+    // Switched on by command: the moving water with it.
+    ai::CommandResult r = commands.execute("set_live_water", {{"on", true}, {"edit_pull", 2.0}}, {});
+    GIANT_CHECK(r.ok && wake.settings().on && wake.settings().live_edits && wake.settings().edit_pull == 2.0f);
+    r = commands.execute("get_live_water", Json::object(), {});
+    GIANT_CHECK(r.ok && r.value["on"] == true && r.value["moving"] == false);
+    run.frames(0.2);
+    // Its shore drawn in (x 200 to 120): it wakes; its water within is held at its level.
+    scene.water[0].outline[1].x = 120.0;
+    scene.water[0].outline[2].x = 120.0;
+    run.frames(0.1);
+    GIANT_CHECK(wake.editing());
+    if (!wake.editing()) return;
+    GIANT_CHECK(wake.grid()->hold_rate()[cell_at(wake, 40.0, 128.0)] > 0.0f); // (still its water: held)
+    // Moving: no bake yet, and none while an edit waits.
+    GIANT_CHECK(!commands.execute("settle_water", Json::object(), {}).ok);
+    r = commands.execute("get_live_water", Json::object(), {});
+    GIANT_CHECK(r.ok && r.value["moving"] == true);
+    // A pond added on dry ground at x 150 (ground 4.7): it fills from nothing to about its level.
+    world::Water pond = scene.water[0];
+    pond.name = "pond";
+    pond.level = 5.5f;
+    pond.outline = {{136, 100}, {164, 100}, {164, 156}, {136, 156}};
+    scene.water.push_back(pond);
+    run.frames(0.05);
+    GIANT_CHECK(!commands.execute("settle_water", Json::object(), {}).ok); // (an edit waits, or it moves)
+    run.frames(30.0);
+    GIANT_CHECK(wake.editing() && run.level_at(150.0, 128.0) > 5.2);
+    // The pond taken away: it drains (its water was there only for it).
+    scene.water.pop_back();
+    run.frames(30.0);
+    GIANT_CHECK(wake.editing() && run.level_at(150.0, 128.0) < 5.0);
+    // Another scene's water moving: not baked into this one.
+    {
+        EditorState other_state;
+        other_state.meshes = &meshes;
+        other_state.scene = slope_scene();
+        other_state.water_wake = &wake;
+        ai::CommandRegistry other;
+        register_scene_commands(other, other_state);
+        register_water_commands(other, other_state);
+        const ai::CommandResult o = other.execute("settle_water", Json::object(), {});
+        GIANT_CHECK(!o.ok);
+    }
+    // Played and stopped: the physics' water put back is no edit.
+    wake.update(scene, {}, {}, 0.1, true);
+    wake.follow_edits(scene, 0.1, true, nullptr);
+    GIANT_CHECK(!wake.awake());
+    scene.water[0].level = 2.1f; // (as the game left it)
+    run.frames(1.0);
+    GIANT_CHECK(!wake.awake());
+    // Edited again afterwards: it wakes.
+    scene.water[0].level = 2.4f;
+    run.frames(0.1);
+    GIANT_CHECK(wake.editing());
 }
