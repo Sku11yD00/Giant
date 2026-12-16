@@ -12,6 +12,8 @@
 // has it. Each visible body has its own look.
 #pragma once
 
+#include <functional>
+
 #include "giant/core/math.h"
 #include "giant/core/types.h"
 #include "giant/render/renderer.h"
@@ -64,7 +66,7 @@ public:
     static constexpr double k_plume_fan = 2.5;
     static constexpr double k_plume_side = 1.5;
     static constexpr float k_churn_per_speed = 0.15f;
-    static constexpr float k_churn_most = 0.5f;
+    static constexpr float k_churn_most = 0.35f;
     static constexpr double k_churn_widths = 2.0;
     static constexpr double k_plume_piece = 0.125;
 
@@ -104,6 +106,7 @@ private:
         std::vector<u32> indices;                  // into `vertices`
         bool broken = false;
         std::vector<u8> still; // its points out in a lake (or the sea, at its last end) at its ends (rivers; empty: none)
+        u64 still_key = 0;     // the still water its plume is kept inside (rivers with a plume; else 0)
     };
     void assemble();
     // A river's plume out in a lake or the sea from its mouth (river_plume):
@@ -122,8 +125,11 @@ private:
         double width = 0.0, tx = 1.0, tz = 0.0, into = 0.0;
     };
     // A piece of plume from `a` to `c`: its corners.
+    // `inside` (given): whether a place lies in the still water the plume runs
+    // out into; its sides are drawn in to stay inside (never past its shore).
     static void river_plume(const Plume& plume, const PlumeEnd& a, const PlumeEnd& c,
-                            std::vector<render::WaterVertex>& vertices, std::vector<u32>& indices);
+                            std::vector<render::WaterVertex>& vertices, std::vector<u32>& indices,
+                            const std::function<bool(double, double)>& inside = {});
     std::vector<Body> m_bodies; // as the scene has them
     std::vector<world::Water> m_seen;
     bool m_built = false;

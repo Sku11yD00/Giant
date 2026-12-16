@@ -87,6 +87,17 @@ struct Extras {
     uint water_seen_on;
     float planar_reach;   // water: metres from the plane within which it shows the image
     float planar_far;     // how far from the mirrored eye the view drew (0: no limit)
+    // The grass's shade (foliage.slang's cs_shade; grass_on 0: none): float4 a texel (leaf a
+    // square metre, its top over the ground, the ground's height from the eye, 1: known),
+    // grass_side a side of grass_texel metres from camera-relative (grass_base_x, grass_base_z).
+    uint grass;
+    uint grass_on;
+    float grass_base_x;
+    float grass_base_z;
+    float grass_texel;
+    float grass_strength;
+    uint grass_side;
+    float grass_reach; // metres from the camera past which it shades nothing
 };
 
 Extras load_extras(uint descriptor, uint offset) {
@@ -218,7 +229,61 @@ Extras load_extras(uint descriptor, uint offset) {
     o.water_seen_on = seen.y;
     o.planar_reach = asfloat(seen.z);
     o.planar_far = asfloat(seen.w);
+    const uint4 gr = b.Load4(at + 512);
+    const uint4 gs = b.Load4(at + 528);
+    o.grass = gr.x;
+    o.grass_on = gr.y;
+    o.grass_base_x = asfloat(gr.z);
+    o.grass_base_z = asfloat(gr.w);
+    o.grass_texel = asfloat(gs.x);
+    o.grass_strength = asfloat(gs.y);
+    o.grass_side = gs.z;
+    o.grass_reach = asfloat(gs.w);
     return o;
+}
+
+// How much of the sun (x) and of the sky (y) the grass lets through to `world` (camera-relative;
+// foliage.h foliage_sun_through and foliage_sky_through): the leaf over it, by the shade's grid
+// (bilinear between its texels' middles, those with ground known; the top weighted by the leaf),
+// over the ground there.
+float2 grass_through(Extras e, float3 world, float sun_up) {
+    if (e.grass_on == 0u || dot(world.xz, world.xz) >= e.grass_reach * e.grass_reach) {
+        return float2(1.0, 1.0);
+    }
+    const float2 g = (world.xz - float2(e.grass_base_x, e.grass_base_z)) / e.grass_texel - 0.5;
+    const float2 c = floor(g);
+    const float side = float(e.grass_side);
+    if (!(c.x >= 0.0 && c.y >= 0.0 && c.x + 1.0 < side && c.y + 1.0 < side)) {
+        return float2(1.0, 1.0);
+    }
+    const float2 t = g - c;
+    const uint row = e.grass_side;
+    ByteAddressBuffer b = read_buffer(e.grass);
+    const uint at = (uint(c.y) * row + uint(c.x)) * 16u;
+    const float4 a = asfloat(b.Load4(at));
+    const float4 bx = asfloat(b.Load4(at + 16u));
+    const float4 cz = asfloat(b.Load4(at + row * 16u));
+    const float4 d = asfloat(b.Load4(at + row * 16u + 16u));
+    const float4 w = float4((1.0 - t.x) * (1.0 - t.y) * a.w, t.x * (1.0 - t.y) * bx.w, (1.0 - t.x) * t.y * cz.w, t.x * t.y * d.w);
+    const float weight = w.x + w.y + w.z + w.w;
+    if (!(weight > 1e-4)) {
+        return float2(1.0, 1.0);
+    }
+    const float4 leaves = w * float4(a.x, bx.x, cz.x, d.x);
+    const float leaf_sum = leaves.x + leaves.y + leaves.z + leaves.w;
+    if (!(leaf_sum > 0.0)) {
+        return float2(1.0, 1.0);
+    }
+    const float leaf = leaf_sum / weight * e.grass_strength;
+    const float top = dot(leaves, float4(a.y, bx.y, cz.y, d.y)) / leaf_sum;
+    const float ground = dot(w, float4(a.z, bx.z, cz.z, d.z)) / weight;
+    if (!(top > 0.0)) {
+        return float2(1.0, 1.0);
+    }
+    // (Under the ground, fading out a top's height down: a cellar under a meadow is not in it.)
+    const float above = world.y - ground;
+    const float over = leaf * saturate(1.0 - above / top) * saturate(1.0 + above / top);
+    return float2(exp(-0.5 * over / max(sun_up, 0.15)), exp(-0.7 * over));
 }
 
 // How much of the sun the hair near `world` (camera-relative) lets

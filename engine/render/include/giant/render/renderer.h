@@ -48,6 +48,7 @@ namespace giant::render {
 
 namespace gpu {
 struct MeshEntry; // src/gpu_layout.h
+struct FoliageGrow;
 struct Material;
 struct MaterialWind;
 struct GpuOccluder;
@@ -1084,6 +1085,11 @@ struct RenderSettings {
     // kind's reach times this, 0.25 to 2).
     bool foliage = true;
     float foliage_distance = 1.0f;
+    // The grass's shade (lit views): GPU foliage's blades cast no shadows,
+    // so the sun and sky a field of them takes from the ground and its own
+    // lower blades go by how much leaf it holds there, times this (0 to 4;
+    // 0: none).
+    float grass_shade = 1.0f;
     // Characters in the light (lit views, FrameInput::occluders): their
     // bodies shut the sky's and bounced light out round them (a person
     // standing on the ground darkens it round their feet) and give back
@@ -2271,6 +2277,8 @@ private:
     // GPU foliage: its ground uploaded (every frame, within the budget), and this frame's grown
     // into the instance buffer's room after the scene's (m_foliage_kinds, m_foliage_grown).
     void grow_foliage(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame, float distance);
+    void shade_grass(rhi::CommandList& cmd, const rhi::TransientMemory& params, std::span<const gpu::FoliageGrow> table,
+                     const DVec3& eye);
     // Skin relief's lists for a raster pass of the main view (relief_build.slang).
     void build_relief(rhi::CommandList& cmd, const FrameData& data, u32 pass);
     void draw_relief(rhi::CommandList& cmd, const FrameData& data);
@@ -2548,6 +2556,12 @@ private:
     rhi::PipelineHandle m_terrain_pass;   // terrain layers (terrain.slang's cs_terrain)
     rhi::PipelineHandle m_foliage_grow;   // GPU foliage (foliage.slang's cs_grow)
     rhi::BufferHandle m_foliage_counter;  // its instances written this frame (a uint)
+    rhi::PipelineHandle m_foliage_shade;  // the grass's shade (foliage.slang's cs_shade)
+    rhi::BufferHandle m_grass_shade;      // its grid (float4 a texel)
+    float m_grass_base_x = 0.0f;          // where it lay this frame: texel (0, 0)'s corner, camera-relative
+    float m_grass_base_z = 0.0f;
+    float m_grass_reach = 0.0f;           // and how far from the camera it shades
+    bool m_grass_shaded = false;          // written this frame
     std::vector<FoliageKind> m_foliage_kinds; // grown this frame (their meshes ready)
     u32 m_foliage_grown = 0;               // room for them after the scene's instances (0: none grown)
     // Over that room, every kind is thinned alike (its points with the lowest picks kept, the

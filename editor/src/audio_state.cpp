@@ -8,10 +8,14 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <thread>
 
 namespace giant::editor {
 
@@ -21,6 +25,149 @@ constexpr u32 k_march_steps = 1536;
 constexpr double k_lift = 0.05; // a terrain sample this far under the ray still counts as under it
 
 DVec3 along(const DVec3& from, const Vec3& d, double t) { return from + DVec3{d.x, d.y, d.z} * t; }
+
+// Drop-in lip sync (AudioState::load). The lip cache's files are named "<path hash>-<file hash>.lipsync":
+// the sound file's whole path (UTF-8), then its bytes (and k_lip_cache_version, so a bake that
+// changes makes the old ones stale). A file edited is baked again, and its older entries go.
+constexpr u64 k_fnv_basis = 1469598103934665603ull;
+constexpr u64 k_fnv_prime = 1099511628211ull;
+constexpr u64 k_lip_cache_version = 2;
+constexpr std::uintmax_t k_most_wav_bytes = 256u * 1024u * 1024u; // (120 s of 8-channel float at 96 kHz is under 370 MB: such a sound is not baked)
+constexpr auto k_stale_temp = std::chrono::hours(1); // a temp file this old was left by an editor that stopped mid-write
+constexpr std::uintmax_t k_most_lipsync_bytes = 16u * 1024u * 1024u; // 600 s of lip sync is under 9 MB
+
+u64 hash_bytes(u64 h, std::string_view bytes) {
+    for (const char c : bytes) h = (h ^ static_cast<u8>(c)) * k_fnv_prime;
+    return h;
+}
+
+u64 hash_u64(u64 h, u64 v) {
+    for (int i = 0; i < 8; ++i) h = (h ^ ((v >> (i * 8)) & 0xFF)) * k_fnv_prime;
+    return h;
+}
+
+std::string hex(u64 v) {
+    char text[17];
+    std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(v));
+    return text;
+}
+
+// A .lipsync file's lip sync (null: none there, too large, or not one; `warn`: say why when it is there).
+std::shared_ptr<const audio::LipSync> read_lipsync(const std::filesystem::path& path, bool warn) {
+    std::error_code size_error;
+    const auto bytes = std::filesystem::file_size(path, size_error);
+    if (size_error) return nullptr;
+    if (bytes > k_most_lipsync_bytes) {
+        if (warn) log_warning("audio", path.generic_string() + ": over 16 MB, not read (600 s of lip sync is under 9 MB)");
+        return nullptr;
+    }
+    std::ifstream file(path, std::ios::binary);
+    if (!file) return nullptr;
+    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    std::string error;
+    auto sync = audio::load_lipsync(text, error);
+    if (!sync) {
+        if (warn) log_warning("audio", path.generic_string() + ": " + error);
+        return nullptr;
+    }
+    return std::make_shared<const audio::LipSync>(std::move(*sync));
+}
+
+// What a lip sync bake found for a sound file (a worker's whole work): from the cache when it
+// holds the file as it is now, else baked and kept there (when there is a cache).
+struct LipFound {
+    std::shared_ptr<const audio::LipSync> sync;
+    bool cached = false;
+};
+LipFound find_or_bake_lips(const std::string& sound_path, const std::filesystem::path& cache, const std::atomic<bool>& stopping) {
+    // The file's bytes: the cache key is made from them (a size and time written can match an
+    // edited take), and the bake decodes them (the file read once here).
+    std::vector<u8> bytes;
+    {
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(std::filesystem::path(sound_path), ec);
+        if (ec) return {};
+        if (size > k_most_wav_bytes) {
+            log_warning("audio", "lip sync not worked out: over 256 MB (" + std::to_string(size / (1024u * 1024u)) + " MB)");
+            return {};
+        }
+        std::ifstream in(std::filesystem::path(sound_path), std::ios::binary);
+        if (!in) return {};
+        bytes.resize(static_cast<usize>(size));
+        in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        bytes.resize(static_cast<usize>(in.gcount()));
+    }
+    if (stopping.load(std::memory_order_relaxed)) return {};
+    // The cache's file for the sound as it is now (none when its path cannot be made whole).
+    std::filesystem::path cached;
+    std::string prefix;
+    if (!cache.empty()) {
+        std::error_code ec;
+        std::filesystem::path whole = std::filesystem::weakly_canonical(std::filesystem::path(sound_path), ec);
+        if (ec || whole.empty()) {
+            ec.clear();
+            whole = std::filesystem::absolute(std::filesystem::path(sound_path), ec);
+        }
+        if (!ec) {
+            // (UTF-8: a path the ANSI code page cannot hold does not throw on Windows.)
+            const std::u8string text = whole.generic_u8string();
+            prefix = hex(hash_bytes(k_fnv_basis, std::string_view(reinterpret_cast<const char*>(text.data()), text.size()))) + "-";
+            const u64 version = hash_u64(hash_bytes(k_fnv_basis, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size())),
+                                         k_lip_cache_version);
+            cached = cache / (prefix + hex(version) + ".lipsync");
+        }
+    }
+    if (!cached.empty()) {
+        if (auto sync = read_lipsync(cached, false)) return {std::move(sync), true};
+    }
+    if (stopping.load(std::memory_order_relaxed)) return {};
+    const std::optional<audio::Sound> sound = audio::decode_wav(bytes);
+    bytes = {};
+    if (!sound || sound->samples.empty() || sound->seconds() > AudioState::k_auto_lips_seconds) return {};
+    if (stopping.load(std::memory_order_relaxed)) return {};
+    auto sync = std::make_shared<const audio::LipSync>(audio::bake_lipsync(*sound));
+    if (!cached.empty() && !stopping.load(std::memory_order_relaxed)) {
+        // Written beside under a name no other thread or editor uses, then renamed: a reader
+        // never sees half a file.
+        const std::string text = audio::save_lipsync(*sync);
+        std::error_code ec;
+        std::filesystem::create_directories(cache, ec);
+        const u64 unique = hash_u64(hash_u64(k_fnv_basis, std::hash<std::thread::id>{}(std::this_thread::get_id())),
+                                    static_cast<u64>(std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::filesystem::path temp = cached;
+        temp += "." + hex(unique) + ".tmp";
+        bool written = false;
+        {
+            std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+            out.write(text.data(), static_cast<std::streamsize>(text.size()));
+            written = static_cast<bool>(out);
+        }
+        if (written) std::filesystem::rename(temp, cached, ec);
+        if (!written || ec) {
+            std::error_code ignored;
+            std::filesystem::remove(temp, ignored);
+        } else {
+            // The same sound file's older entries (since edited) go, and any temp file an
+            // editor that stopped mid-write left (an hour old: not one being written now).
+            const std::u8string name = cached.filename().u8string();
+            std::u8string start; // (hex: ASCII)
+            for (const char c : prefix) start.push_back(static_cast<char8_t>(c));
+            const auto now = std::filesystem::file_time_type::clock::now();
+            std::filesystem::directory_iterator it(cache, ec), end;
+            for (; !ec && it != end; it.increment(ec)) {
+                const std::u8string other = it->path().filename().u8string(); // (any name another tool left there: no throw)
+                std::error_code ignored;
+                if (other.size() == name.size() && other.starts_with(start) && other.ends_with(u8".lipsync") && other != name) {
+                    std::filesystem::remove(it->path(), ignored);
+                } else if (other.ends_with(u8".tmp")) {
+                    const auto when = std::filesystem::last_write_time(it->path(), ignored);
+                    if (!ignored && now - when > k_stale_temp) std::filesystem::remove(it->path(), ignored);
+                }
+            }
+        }
+    }
+    return {std::move(sync), false};
+}
 
 // Ground steeper is harder (bare rock on a cliff, soil on the flat).
 float slope_hardness(float base, const Vec3& normal) {
@@ -302,7 +449,8 @@ std::optional<audio::RayHit> march_terrain(const world::Terrain& terrain, const 
     return std::nullopt;
 }
 
-AudioState::AudioState() {
+AudioState::AudioState(std::filesystem::path lip_cache)
+    : m_lip_cache(std::move(lip_cache)), m_lip_jobs(std::make_unique<JobSystem>(1)) {
     m_names["gunshot"] = m_mixer.add_sound(audio::synth_gunshot());
     m_names["crack"] = m_mixer.add_sound(audio::synth_crack());
     m_names["impact"] = m_mixer.add_sound(audio::synth_impact());
@@ -321,7 +469,11 @@ AudioState::AudioState() {
     m_scratch.resize(static_cast<usize>(audio::k_sample_rate / 4) * 2);
 }
 
-AudioState::~AudioState() { m_output.reset(); }
+AudioState::~AudioState() {
+    m_output.reset();
+    m_stopping.store(true, std::memory_order_relaxed); // bakes not yet begun return at once
+    m_lip_jobs->wait(m_lip_group);
+}
 
 bool AudioState::open_device() {
     if (m_output != nullptr) return true;
@@ -345,32 +497,84 @@ std::vector<std::string> AudioState::names() const {
     return out;
 }
 
-std::string AudioState::load(const std::string& name, const std::string& path) {
+std::string AudioState::load(const std::string& name, const std::string& path, bool auto_lips) {
     if (name.empty()) return "no name";
     if (m_names.contains(name)) return "a sound is already called " + name;
     if (m_names.size() >= k_max_sounds) return "too many sounds";
     std::optional<audio::Sound> sound = audio::load_wav(path);
     if (!sound) return "not a WAV file it reads (16-bit PCM or 32-bit float): " + path;
     if (sound->samples.empty()) return "the file holds no sound: " + path;
+    const double seconds = sound->seconds();
     const audio::SoundId id = m_mixer.add_sound(std::move(*sound));
     m_names[name] = id;
     m_paths[name] = path;
     // Its lip sync beside it, if any (a bad one is said, and the sound still loads).
-    const std::string sync_path = audio::lipsync_path_for(path);
-    std::error_code size_error;
-    const auto sync_bytes = std::filesystem::file_size(sync_path, size_error);
-    if (!size_error && sync_bytes > 16u * 1024u * 1024u) {
-        log_warning("audio", sync_path + ": over 16 MB, not read (600 s of lip sync is under 9 MB)");
-    } else if (std::ifstream file(sync_path, std::ios::binary); file) {
-        const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-        std::string error;
-        if (auto sync = audio::load_lipsync(text, error)) {
-            m_lipsync[id] = std::make_shared<const audio::LipSync>(std::move(*sync));
-        } else {
-            log_warning("audio", sync_path + ": " + error);
-        }
+    if (auto sync = read_lipsync(audio::lipsync_path_for(path), true)) {
+        m_lipsync[id] = std::move(sync);
+    } else if (auto_lips && seconds <= k_auto_lips_seconds) {
+        // Else its own, on the worker (the WAV read again there: nothing copied here).
+        m_lips_baking.insert(id);
+        m_lip_jobs->submit(m_lip_group, [this, id, path, cache = m_lip_cache, hold = m_lip_hold] {
+            while (hold->load(std::memory_order_acquire) && !m_stopping.load(std::memory_order_relaxed)) {
+                std::this_thread::yield(); // (tests)
+            }
+            LipBake done;
+            done.sound = id;
+            if (!m_stopping.load(std::memory_order_relaxed)) {
+                // (Anything thrown still hands a result back: the sound never stays "baking".)
+                try {
+                    LipFound found = find_or_bake_lips(path, cache, m_stopping);
+                    done.sync = std::move(found.sync);
+                    done.cached = found.cached;
+                } catch (const std::exception& e) {
+                    log_warning("audio", std::string("lip sync bake failed: ") + e.what());
+                } catch (...) {
+                    log_warning("audio", "lip sync bake failed");
+                }
+            }
+            const std::lock_guard lock(m_lip_mutex);
+            m_lip_done.push_back(std::move(done));
+            m_lips_landed.fetch_add(1, std::memory_order_release); // (under the lock: take_lip_bakes zeroes it there)
+        });
     }
     return {};
+}
+
+void AudioState::take_lip_bakes() {
+    if (m_lips_landed.load(std::memory_order_acquire) == 0) return; // (no lock most frames)
+    std::vector<LipBake> done;
+    {
+        const std::lock_guard lock(m_lip_mutex);
+        done.swap(m_lip_done);
+        m_lips_landed.store(0, std::memory_order_relaxed);
+    }
+    for (LipBake& d : done) {
+        m_lips_baking.erase(d.sound);
+        if (d.sync == nullptr) continue;
+        // (One set meanwhile, bake_lip_sync's, stays: this one is dropped and not counted.)
+        if (m_lipsync.try_emplace(d.sound, std::move(d.sync)).second) ++(d.cached ? m_lips_cached : m_lips_baked);
+    }
+}
+
+void AudioState::finish_lip_bakes() {
+    m_lip_jobs->wait(m_lip_group);
+    take_lip_bakes();
+}
+
+AudioState::Lips AudioState::lips(const std::string& name) const {
+    const auto id = find(name);
+    if (!id) return Lips::none;
+    if (m_lipsync.contains(*id)) return Lips::ready;
+    return m_lips_baking.contains(*id) ? Lips::baking : Lips::none;
+}
+
+const char* AudioState::to_string(Lips lips) {
+    switch (lips) {
+    case Lips::baking: return "baking";
+    case Lips::ready: return "ready";
+    case Lips::none: break;
+    }
+    return "none";
 }
 
 std::shared_ptr<const audio::LipSync> AudioState::lipsync(const std::string& name) const {
@@ -399,6 +603,7 @@ std::string AudioState::path_of(const std::string& name) const {
 }
 
 void AudioState::update(const EditorCamera& camera, double seconds) {
+    take_lip_bakes();
     m_listener = camera.position;
     const float yaw = degrees_to_radians(camera.yaw_degrees);
     m_right = {std::cos(yaw), 0.0f, -std::sin(yaw)}; // yaw 0 looks down -Z: right is +X

@@ -8,16 +8,22 @@
 
 #include "giant_test.h"
 
+#include "giant/audio/lipsync.h"
 #include "giant/audio/sounds.h"
 #include "giant/world/scene.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <memory>
 #include <span>
 #include <filesystem>
+#include <fstream>
 #include <random>
 #include <string>
+#include <vector>
 
 using namespace giant;
 using namespace giant::editor;
@@ -222,6 +228,144 @@ GIANT_TEST("editor audio: record_audio writes what arrives when; load_sound read
     ai::CommandRegistry commands;
     register_audio_commands(commands, none);
     GIANT_CHECK(!commands.execute("get_audio", Json::object(), ai::ExecuteOptions{}).ok);
+}
+
+namespace {
+
+// A voice-like line, `seconds` long: a 140 Hz buzz swelling and fading as syllables do.
+std::vector<float> voice_like(double seconds) {
+    std::vector<float> samples(static_cast<usize>(seconds * audio::k_sample_rate));
+    for (usize i = 0; i < samples.size(); ++i) {
+        const double t = static_cast<double>(i) / audio::k_sample_rate;
+        const double syllable = std::max(0.0, std::sin(2.0 * 3.14159265358979 * 3.0 * t));
+        double buzz = 0.0;
+        for (int h = 1; h <= 8; ++h) buzz += std::sin(2.0 * 3.14159265358979 * 140.0 * h * t) / h;
+        samples[i] = static_cast<float>(0.15 * syllable * buzz);
+    }
+    return samples;
+}
+
+usize lipsync_files(const std::filesystem::path& dir) {
+    usize n = 0;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        n += it->path().extension() == ".lipsync" ? 1u : 0u;
+    }
+    return n;
+}
+
+} // namespace
+
+GIANT_TEST("editor audio: drop-in lip sync: baked once into the cache and read from it after; a .lipsync beside the sound wins") {
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / ("giant_audio_lips_" + std::to_string(std::random_device{}()));
+    std::filesystem::create_directories(dir);
+    const std::filesystem::path cache = dir / "cache";
+    const std::string wav = (dir / "line.wav").string();
+    GIANT_CHECK(audio::save_wav(wav, voice_like(1.0), 1));
+    const audio::LipSync expected = audio::bake_lipsync(*audio::load_wav(wav));
+    // First load: baked on the worker, kept in the cache, nothing written beside the sound.
+    {
+        AudioState a(cache);
+        GIANT_CHECK(a.load("line", wav).empty() && a.lips("line") == AudioState::Lips::baking && a.lipsync("line") == nullptr);
+        a.finish_lip_bakes();
+        GIANT_CHECK(a.lips("line") == AudioState::Lips::ready && a.lips_baked() == 1 && a.lips_cached() == 0);
+        GIANT_CHECK(a.lipsync("line") != nullptr && *a.lipsync("line") == expected && a.lipsync("line")->lines.empty());
+        GIANT_CHECK(lipsync_files(cache) == 1 && lipsync_files(dir) == 0);
+        // Another name for the same file: read from the cache.
+        GIANT_CHECK(a.load("again", wav).empty());
+        a.finish_lip_bakes();
+        GIANT_CHECK(a.lips_baked() == 1 && a.lips_cached() == 1 && *a.lipsync("again") == expected);
+    }
+    // A second run: read from the cache, not baked.
+    {
+        AudioState b(cache);
+        GIANT_CHECK(b.load("line", wav).empty());
+        b.finish_lip_bakes();
+        GIANT_CHECK(b.lips_baked() == 0 && b.lips_cached() == 1 && b.lipsync("line") != nullptr && *b.lipsync("line") == expected);
+    }
+    // The file changed: baked again, its old entry gone.
+    GIANT_CHECK(audio::save_wav(wav, voice_like(1.5), 1));
+    {
+        AudioState c(cache);
+        GIANT_CHECK(c.load("line", wav).empty());
+        c.finish_lip_bakes();
+        GIANT_CHECK(c.lips_baked() == 1 && c.lips_cached() == 0 && lipsync_files(cache) == 1);
+        GIANT_CHECK(c.lipsync("line") != nullptr && std::fabs(c.lipsync("line")->seconds() - 1.5) < 0.02);
+    }
+    // Another take of the same length and the same time written (a size and a time can match):
+    // its bytes differ, so baked again.
+    {
+        std::error_code ec;
+        const auto when = std::filesystem::last_write_time(wav, ec);
+        std::vector<float> take = voice_like(1.5);
+        for (float& x : take) x *= 0.5f;
+        GIANT_CHECK(audio::save_wav(wav, take, 1) && !ec);
+        std::filesystem::last_write_time(wav, when, ec);
+        GIANT_CHECK(!ec);
+        AudioState h(cache);
+        GIANT_CHECK(h.load("line", wav).empty());
+        h.finish_lip_bakes();
+        GIANT_CHECK(h.lips_baked() == 1 && h.lips_cached() == 0 && lipsync_files(cache) == 1);
+    }
+    // A temp file an editor stopped mid-write left (over an hour old) goes with the next bake;
+    // a fresh one (being written now) stays.
+    {
+        std::ofstream(cache / "left.lipsync.0123.tmp") << "half";
+        std::ofstream(cache / "fresh.lipsync.4567.tmp") << "half";
+        std::error_code ec;
+        std::filesystem::last_write_time(cache / "left.lipsync.0123.tmp",
+                                         std::filesystem::file_time_type::clock::now() - std::chrono::hours(2), ec);
+        GIANT_CHECK(!ec);
+        GIANT_CHECK(audio::save_wav(wav, voice_like(1.0), 1));
+        AudioState k(cache);
+        GIANT_CHECK(k.load("line", wav).empty());
+        k.finish_lip_bakes();
+        GIANT_CHECK(k.lips_baked() == 1 && !std::filesystem::exists(cache / "left.lipsync.0123.tmp") &&
+                    std::filesystem::exists(cache / "fresh.lipsync.4567.tmp"));
+    }
+    // Turned off: none.
+    {
+        AudioState d(cache);
+        GIANT_CHECK(d.load("line", wav, false).empty() && d.lips("line") == AudioState::Lips::none);
+        d.finish_lip_bakes();
+        GIANT_CHECK(d.lips("line") == AudioState::Lips::none && d.lips_baked() == 0 && d.lips_cached() == 0);
+    }
+    // A .lipsync beside it (a manual bake, with subtitles) wins: taken at once, nothing baked.
+    {
+        audio::LipSync beside = audio::bake_lipsync(*audio::load_wav(wav), "Open the gate.", "Guard");
+        std::ofstream(audio::lipsync_path_for(wav), std::ios::binary) << audio::save_lipsync(beside);
+        AudioState e(cache);
+        GIANT_CHECK(e.load("line", wav).empty() && e.lips("line") == AudioState::Lips::ready);
+        e.finish_lip_bakes();
+        GIANT_CHECK(e.lips_baked() == 0 && e.lips_cached() == 0 && e.lipsync("line") != nullptr &&
+                    e.lipsync("line")->lines.size() == 1 && e.lipsync("line")->speaker == "Guard");
+    }
+    std::filesystem::remove(audio::lipsync_path_for(wav));
+    // A lip sync set while the bake is under way (bake_lip_sync's) stays; the bake is dropped.
+    {
+        AudioState g;
+        g.hold_lip_bakes(true);
+        GIANT_CHECK(g.load("line", wav).empty() && g.lips("line") == AudioState::Lips::baking);
+        auto manual = std::make_shared<const audio::LipSync>(audio::bake_lipsync(*audio::load_wav(wav), "Halt.", "Guard"));
+        g.set_lipsync("line", manual);
+        g.hold_lip_bakes(false);
+        g.finish_lip_bakes();
+        GIANT_CHECK(g.lipsync("line") == manual && g.lips_baked() == 0 && g.lips("line") == AudioState::Lips::ready);
+    }
+    // Through the commands: load_sound and get_audio say how it stands.
+    {
+        Fixture f;
+        ai::CommandResult r = f.run("load_sound", {{"name", "line"}, {"path", wav}});
+        GIANT_CHECK(r.ok && r.value["lip_sync"] == "baking");
+        f.audio.finish_lip_bakes();
+        r = f.run("get_audio");
+        GIANT_CHECK(r.ok && r.value["lip_sync"]["line"] == "ready" && r.value["lip_sync_baked"] == 1 && !r.value["lip_sync"].contains("tone"));
+        r = f.run("load_sound", {{"name", "quiet"}, {"path", wav}, {"auto_lips", false}});
+        GIANT_CHECK(r.ok && r.value["lip_sync"] == "none");
+    }
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
 }
 
 GIANT_TEST("editor audio: a rifle shot past the camera cracks before its report; a pistol's only bangs; hits knock") {
