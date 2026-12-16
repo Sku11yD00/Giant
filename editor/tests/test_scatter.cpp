@@ -93,12 +93,15 @@ GIANT_TEST("scatter placer: cells with ground are placed as the rules say, again
     GIANT_CHECK(cell->points[5].transform == expected[5].transform);
     GIANT_CHECK(p.take_changed().size() == 16);
     // A tile changed: it and its neighbours are placed again (the others not).
-    scene.terrain.modify({0, 0})->at(0) = 2.0f;
+    for (float& h : *scene.terrain.modify({0, 0})) h = 2.0f;
     place(p, scene);
     GIANT_CHECK(p.stats().placed == 16 + 4);
     std::vector<CellCoord> changed = p.take_changed();
     std::sort(changed.begin(), changed.end(), [](CellCoord a, CellCoord b) { return a.z != b.z ? a.z < b.z : a.x < b.x; });
-    GIANT_CHECK(changed.size() == 4 && changed[0] == (CellCoord{0, 0}) && changed[3] == (CellCoord{1, 1}));
+    // (Of those, only the ones whose points moved draw again: the tile raised moves cell 0,0's.)
+    GIANT_CHECK(!changed.empty() && changed.size() <= 4 && changed[0] == (CellCoord{0, 0}));
+    for (const CellCoord c : changed) GIANT_CHECK(c.x <= 1 && c.z <= 1);
+    GIANT_CHECK(p.stats().unchanged == 4 - changed.size());
     // A tile gone: its cell's points go.
     scene.terrain.remove({3, 3});
     place(p, scene);
@@ -1342,9 +1345,17 @@ GIANT_TEST("dense scatter layers: drawn as the renderer's foliage kinds, each it
     scene_frame(scene, *renderer, meshes, frame, nullptr, nullptr, &p);
     GIANT_CHECK(frame.users[frame.foliage[0].material] == 1);
     for (const render::Instance& i : frame.instances) GIANT_CHECK(i.mesh == render::k_no_mesh); // none placed
+    GIANT_CHECK(frame.foliage_coming);
+    // An item whose mesh has not loaded: no kind yet, but foliage is coming (its room is made now).
+    world::Scene loading = scene;
+    loading.scatter[0].items.resize(1);
+    loading.scatter[0].items[0].shape = world::Shape::mesh;
+    loading.scatter[0].items[0].mesh = "not_loaded_yet";
+    scene_frame(loading, *renderer, meshes, frame, nullptr, nullptr, &p);
+    GIANT_CHECK(frame.foliage.empty() && frame.foliage_coming);
     scene.scatter[0].visible = false;
     scene_frame(scene, *renderer, meshes, frame, nullptr, nullptr, &p);
-    GIANT_CHECK(frame.foliage.empty());
+    GIANT_CHECK(frame.foliage.empty() && !frame.foliage_coming);
 }
 
 GIANT_TEST("stomps crush foliage: bent where pressed, gone where deep, standing again; stopping lets go") {
@@ -2222,4 +2233,85 @@ GIANT_TEST("brush_scatter: erasing a layer that runs a subgraph takes its points
         GIANT_CHECK(!(x >= 80.0 && x <= 100.0 && std::fabs(z - 30.0) < 4.9));
     }
     GIANT_CHECK(f.run("undo").ok && count() == all);
+}
+
+GIANT_TEST("scatter placer: a layer edited draws again only the cells its points are in; a slider dragged ends drawing the last") {
+    world::Scene scene;
+    flat(scene.terrain, 0, 0, 3, 3);
+    scene.scatter.push_back(stones());
+    world::ScatterLayer rocks = stones(16.0f);
+    rocks.name = "rocks";
+    rocks.area = world::ScatterArea{128.0, 0.0, 256.0, 256.0}; // cells x 2 and 3 only
+    scene.scatter.push_back(rocks);
+    ScatterPlacer p;
+    place(p, scene);
+    GIANT_CHECK(p.stats().cells == 16 && p.take_changed().size() == 16 && p.stats().unchanged == 0);
+    const ScatterPlacer::Cell* before = p.find({0, 0});
+    const u64 serial = before == nullptr ? 0 : before->serial;
+    // Rocks thinned: every cell is placed again (on the workers), but only the 8 holding rocks change.
+    scene.scatter[1].density = 0.5f;
+    place(p, scene);
+    std::vector<CellCoord> changed = p.take_changed();
+    GIANT_CHECK(p.stats().placed == 32 && p.stats().unchanged == 8);
+    GIANT_CHECK(changed.size() == 8);
+    for (const CellCoord c : changed) GIANT_CHECK(c.x >= 2);
+    // The cells left alone keep their placement (same serial), with the new layer list.
+    const ScatterPlacer::Cell* after = p.find({0, 0});
+    GIANT_CHECK(after != nullptr && after->serial == serial && after->layers != nullptr && (*after->layers)[1].density == 0.5f);
+    // A slider dragged: placements started frame after frame; those overtaken are thrown away unswapped
+    // and the last one drawn.
+    ScatterPlacer q;
+    q.cells_in_flight = 64;
+    place(q, scene);
+    q.take_changed();
+    for (int f = 0; f < 6; ++f) {
+        scene.scatter[0].density = 0.4f + 0.1f * static_cast<float>(f);
+        q.update(scene, {});
+    }
+    place(q, scene);
+    GIANT_CHECK(q.stats().building == 0);
+    std::vector<world::ScatterPoint> expected;
+    world::scatter_cell(scene.scatter, 0, scene.terrain, {1, 1}, expected);
+    usize stones_now = 0;
+    if (const ScatterPlacer::Cell* c = q.find({1, 1})) {
+        for (const world::ScatterPoint& pt : c->points) stones_now += pt.layer == 0 ? 1u : 0u;
+    }
+    GIANT_CHECK(stones_now == expected.size());
+}
+
+GIANT_TEST("scatter placer: a layer's draw distance keeps it to the cells near the camera; moving brings it along") {
+    world::Scene scene;
+    flat(scene.terrain, 0, 0, 3, 3);
+    scene.scatter.push_back(stones());
+    world::ScatterLayer pebbles = stones(4.0f);
+    pebbles.name = "pebbles";
+    pebbles.draw_distance = 100.0f;
+    scene.scatter.push_back(pebbles);
+    // Saved and checked.
+    world::Scene back;
+    GIANT_CHECK(!world::load_scene(world::save_scene(scene), back).has_value() && back.scatter[1].draw_distance == 100.0f);
+    world::ScatterLayer bad = pebbles;
+    bad.draw_distance = 10.0f;
+    GIANT_CHECK(world::check_scatter_layer(bad, {}).has_value());
+    bad.draw_distance = 100.0f;
+    bad.dense = true;
+    GIANT_CHECK(world::check_scatter_layer(bad, {}).has_value());
+    const auto pebbles_in = [](const ScatterPlacer& p, CellCoord c) {
+        usize n = 0;
+        if (const ScatterPlacer::Cell* cell = p.find(c)) {
+            for (const world::ScatterPoint& pt : cell->points) n += pt.layer == 1 ? 1u : 0u;
+        }
+        return n;
+    };
+    ScatterPlacer p;
+    p.camera = {32.0, 0.0, 32.0};
+    place(p, scene);
+    GIANT_CHECK(pebbles_in(p, {0, 0}) > 0 && pebbles_in(p, {1, 0}) > 0 && pebbles_in(p, {1, 1}) > 0);
+    GIANT_CHECK(pebbles_in(p, {2, 0}) == 0 && pebbles_in(p, {3, 3}) == 0 && points_in(p, {3, 3}) > 0); // (stones still)
+    p.take_changed();
+    // The camera crosses to the far side: pebbles there now, gone here; only cells crossing a distance change.
+    p.camera = {224.0, 0.0, 32.0};
+    place(p, scene);
+    GIANT_CHECK(pebbles_in(p, {3, 0}) > 0 && pebbles_in(p, {2, 0}) > 0 && pebbles_in(p, {0, 0}) == 0);
+    GIANT_CHECK(p.take_changed().size() < 16);
 }

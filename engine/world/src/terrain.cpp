@@ -26,11 +26,11 @@ Terrain::Identity& Terrain::Identity::operator=(const Identity&) {
 }
 
 namespace {
-u64 next_version() {
-    static std::atomic<u64> next{1};
-    return next.fetch_add(1, std::memory_order_relaxed);
-}
+std::atomic<u64> g_next_version{1};
+u64 next_version() { return g_next_version.fetch_add(1, std::memory_order_relaxed); }
 } // namespace
+
+u64 Terrain::latest_version() { return g_next_version.load(std::memory_order_relaxed) - 1; }
 
 Terrain::Terrain(double tile_size, bool holes) : m_tile_size(tile_size), m_holes(holes) {
     GIANT_ASSERT(tile_size > 0.0, "terrain tiles have a positive size");

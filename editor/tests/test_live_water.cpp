@@ -478,3 +478,132 @@ GIANT_TEST("live water: an edit far from what moves wakes its own window; one ne
     run.frames(0.3);
     GIANT_CHECK(wake.editing() && wake.edit_wakes() == woken_again && wake.origin().x == far_at.x);
 }
+
+GIANT_TEST("live water: ground dug beside a lake wakes it and the lake runs into the hole; ground edited far "
+           "from water, or while playing, wakes nothing") {
+    world::Scene scene = slope_scene();
+    scene.terrain.set({10, 10}, world::Terrain::Heights(64 * 64, 1.0f)); // (far from any water)
+    JobSystem jobs(2);
+    sim::PhysicsWorld physics(jobs);
+    WaterWake wake;
+    wake.set_settings(small_window());
+    Run run{scene, wake, physics, nullptr, 0};
+    run.frames(0.2);
+    GIANT_CHECK(!wake.awake());
+    // Far ground raised: nothing.
+    (*scene.terrain.modify({10, 10}))[0] = 3.0f;
+    run.frames(0.3);
+    GIANT_CHECK(!wake.awake() && wake.edit_wakes() == 0);
+    // A channel dug into the south bank from the lake's shallows (x 30 to 50, the bank's ground 7 m up,
+    // down to 0 from z 30 to the lake at 64): outside the lake's outline, dry, until the lake runs in.
+    {
+        world::Terrain::Heights& h = *scene.terrain.modify({0, 0});
+        for (u32 j = 30; j < 64; ++j) {
+            for (u32 i = 30; i <= 50; ++i) h[j * 64 + i] = 0.0f;
+        }
+    }
+    run.frames(0.3);
+    GIANT_CHECK(wake.editing() && wake.edit_wakes() == 1);
+    run.frames(15.0);
+    GIANT_CHECK(run.level_at(40.0, 45.0) > 1.0); // (water in the channel, the lake's level 2 drawing it)
+    GIANT_CHECK(run.level_at(40.0, 45.0) < 2.2);
+    // Played: the game's ground moves (a stomp), and stopping is no ground edit.
+    wake.follow_edits(scene, 0.1, true, nullptr);
+    (*scene.terrain.modify({1, 0}))[5] = 0.5f;
+    wake.update(scene, {}, {}, 0.1, true);
+    GIANT_CHECK(!wake.awake());
+    const u64 woken = wake.edit_wakes();
+    for (int k = 0; k < 6; ++k) wake.follow_edits(scene, 0.1, false, nullptr);
+    GIANT_CHECK(wake.edit_wakes() == woken && !wake.awake());
+}
+
+GIANT_TEST("live water: edits waiting together wake as clusters: the last one's and those near it, or those near "
+           "what moves; far ones stand at once") {
+    using Box = WaterWake::EditBox;
+    // Three lakes made all over a map in one quarter second: the last one's window alone.
+    std::vector<Box> parts{{0, 0, 80, 80, 1, false}, {1000, 0, 1080, 80, 2, false}, {2000, 0, 2080, 80, 3, false}};
+    std::optional<Box> b = WaterWake::gather(parts, nullptr);
+    GIANT_CHECK(b && b->x0 == 2000.0 && b->x1 == 2080.0 && b->body == 3);
+    // A ground tile beside the first and the first: together (the last one's cluster grows over those near it).
+    parts = {{2000, 0, 2080, 80, 3, false}, {0, 0, 80, 80, 1, false}, {90, 0, 154, 64, 1, false}};
+    b = WaterWake::gather(parts, nullptr);
+    GIANT_CHECK(b && b->x0 == 0.0 && b->x1 == 154.0 && b->body == 1);
+    // A chain: each near the next, all gathered.
+    parts = {{0, 0, 64, 64, 0, false}, {80, 0, 144, 64, 0, false}, {160, 0, 224, 64, 0, false}};
+    b = WaterWake::gather(parts, nullptr);
+    GIANT_CHECK(b && b->x0 == 0.0 && b->x1 == 224.0);
+    // Moving: those near it join it (its box kept in); far ones alone wake a window of their own.
+    const Box moving{0, 0, 100, 100, 5, false};
+    parts = {{110, 0, 150, 40, 2, false}, {3000, 0, 3040, 40, 4, false}};
+    b = WaterWake::gather(parts, &moving);
+    GIANT_CHECK(b && b->x0 == 0.0 && b->x1 == 150.0 && b->body == 2);
+    parts = {{3000, 0, 3040, 40, 4, false}};
+    b = WaterWake::gather(parts, &moving);
+    GIANT_CHECK(b && b->x0 == 3000.0 && b->body == 4);
+    // A body taken away near what moves drains with it; far from it, it is simply gone.
+    parts = {{20, 20, 40, 40, 0, true}};
+    b = WaterWake::gather(parts, &moving);
+    GIANT_CHECK(b && b->x0 == 0.0 && b->x1 == 100.0 && b->body == 0 && !b->removal);
+    parts = {{3000, 0, 3040, 40, 0, true}};
+    GIANT_CHECK(!WaterWake::gather(parts, &moving));
+    GIANT_CHECK(!WaterWake::gather({}, &moving) && !WaterWake::gather({}, nullptr));
+}
+
+GIANT_TEST("live water: ground edits that are not near water, or only stream in or out, wake nothing; a channel "
+           "dug in one stroke is followed past the tiles watched; a dig with a water edit in the same frame "
+           "still counts") {
+    world::Scene scene = slope_scene();
+    JobSystem jobs(2);
+    sim::PhysicsWorld physics(jobs);
+    WaterWake wake;
+    wake.set_settings(small_window());
+    Run run{scene, wake, physics, nullptr, 0};
+    run.frames(0.2);
+    // A pond on the north bank woken: what moves.
+    world::Water pond;
+    pond.name = "pond";
+    pond.kind = world::WaterKind::lake;
+    pond.level = 14.0f;
+    pond.outline = {{200, 200}, {224, 200}, {224, 224}, {200, 224}};
+    scene.water.push_back(pond);
+    run.frames(0.3);
+    GIANT_CHECK(wake.editing());
+    const u64 woken = wake.edit_wakes();
+    const DVec3 at = wake.origin();
+    // One sample changed in a watched tile, 40 m and more from any water and from what moves: nothing.
+    (*scene.terrain.modify({3, 1}))[20 * 64 + 60] += 0.5f; // (x 252, z 84)
+    run.frames(0.4);
+    GIANT_CHECK(wake.edit_wakes() == woken && wake.origin().x == at.x && wake.origin().z == at.z);
+    // A tile streamed out beside the lake, and back: no edit either.
+    world::Terrain::Heights kept = *scene.terrain.find({1, 2});
+    scene.terrain.remove({1, 2});
+    run.frames(0.3);
+    scene.terrain.set({1, 2}, kept);
+    run.frames(0.3);
+    GIANT_CHECK(wake.edit_wakes() == woken);
+    // ...but dug in once back (the lake's tile, x 64 to 128, z 128 to 192, under its level beside it).
+    (*scene.terrain.modify({1, 2}))[10 * 64 + 10] -= 1.0f;
+    run.frames(0.4);
+    GIANT_CHECK(wake.edit_wakes() == woken + 1);
+    // The lake's level changed and a hollow dug beside the pond in the same frame: both seen.
+    const u64 before_both = wake.edit_wakes();
+    scene.water[0].level = 2.2f;
+    (*scene.terrain.modify({3, 3}))[2 * 64 + 2] -= 1.0f; // (x 194, z 194: beside the pond)
+    run.frames(0.4);
+    GIANT_CHECK(wake.edit_wakes() > before_both);
+    // A channel dug in one stroke from the lake's shallows (x 30) east along z 130 to x 250: the window
+    // grows along it, tile by tile, past the tiles first watched.
+    run.frames(1.0);
+    for (i32 tx = 0; tx < 4; ++tx) {
+        world::Terrain::Heights& h = *scene.terrain.modify({tx, 2});
+        for (u32 j = 0; j < 6; ++j) {
+            for (u32 i = 0; i < 64; ++i) {
+                const double x = tx * 64.0 + i;
+                if (x >= 30.0 && x <= 250.0) h[j * 64 + i] = 0.0f;
+            }
+        }
+    }
+    run.frames(2.0);
+    GIANT_CHECK(wake.editing());
+    GIANT_CHECK(wake.origin().x + static_cast<double>(wake.grid()->spacing()) * wake.grid()->width() >= 250.0);
+}

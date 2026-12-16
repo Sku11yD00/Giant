@@ -30,7 +30,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install tools
-        run: sudo apt-get update && sudo apt-get install -y ninja-build clang-18 libclang-rt-18-dev libx11-dev libxext-dev
+        # The runner image's packages.microsoft.com source (nothing here comes from it: .NET is
+        # setup-dotnet's) sometimes answers 403 and fails apt-get update: it is dropped first.
+        run: |
+          grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f
+          sudo apt-get update && sudo apt-get install -y ninja-build clang-18 libclang-rt-18-dev libx11-dev libxext-dev
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'

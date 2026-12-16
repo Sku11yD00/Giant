@@ -989,6 +989,7 @@ GIANT_TEST("voxel scene: bricks prepared on the workers build the same world as 
         // The cubes' mesh forgotten with no word of it, and the slope over them moved: a worker
         // meets a mesh never looked up, which only the main thread may do. It looks it up and the
         // brick goes back to the workers, begun here no more than before.
+        b.voxels->set_most_sent_back(2); // (the way back to the main thread first, off by default)
         const u64 begun_before = b.voxels->begun_on_main_thread();
         GIANT_CHECK(b.voxels->sent_back_to_workers() == 0);
         const u32 looked_up = b.lookups[0];
@@ -999,6 +1000,31 @@ GIANT_TEST("voxel scene: bricks prepared on the workers build the same world as 
         GIANT_CHECK(workers ? b.voxels->sent_back_to_workers() >= 1 && b.voxels->begun_on_main_thread() == 0
                             : b.voxels->sent_back_to_workers() == 0 && b.voxels->begun_on_main_thread() > begun_before);
         GIANT_CHECK(b.voxels->probe(0, {-4.7, 3.3, 5.3}) == VoxelProbe::solid); // the heap, still
+        {
+            // Once a brick has gone back as often as it may (none, the default: as if the mesh
+            // had been forgotten again each time, cells streaming in and out under a fast flight), a worker
+            // builds it without the instances of the mesh never looked up; the main thread looks
+            // it up as the brick is placed, and the brick is built again whole. Never begun on the
+            // main thread (which took milliseconds of one frame at 90 m/s). The world after is
+            // the one the main thread builds (compared below, as `seen`).
+            b.voxels->set_most_sent_back(0);
+            const u64 sent_back_before = b.voxels->sent_back_to_workers();
+            const u64 begun_then = b.voxels->begun_on_main_thread();
+            const u32 looked = b.lookups[0];
+            b.voxels->forget_mesh(0);
+            b.instances[0].position.y += 0.11;
+            for (int i = 0; i < 20000 && (i < 2 || b.voxels->stats().pending > 0); ++i) b.step(0.5f);
+            GIANT_CHECK(b.voxels->stats().pending == 0 && b.lookups[0] == looked + 1);
+            if (workers) {
+                GIANT_CHECK(b.voxels->built_without_unknown_meshes() >= 1);
+                GIANT_CHECK(b.voxels->sent_back_to_workers() == sent_back_before);
+                GIANT_CHECK(b.voxels->begun_on_main_thread() == begun_then);
+            } else {
+                GIANT_CHECK(b.voxels->built_without_unknown_meshes() == 0);
+            }
+            GIANT_CHECK(b.voxels->probe(0, {-4.7, 3.3, 5.3}) == VoxelProbe::solid); // the heap, built again whole
+            look();
+        }
     }
     GIANT_CHECK(bricks[0] > 50 && bricks[0] == bricks[1]);
     GIANT_CHECK(seen[0].size() == seen[1].size() && seen[0] == seen[1]);
@@ -2240,4 +2266,76 @@ GIANT_TEST("voxel scene: far tiles are kept by group, and a voxel as wide as a t
     b.voxels->clear_far_tiles();
     settle(b);
     GIANT_CHECK(b.voxels->far_tiles() == 0 && b.voxels->stats().bricks == 0 && !at(-9, -9));
+}
+
+// Stress: a fast flight over a field of thousands of instances of hundreds of meshes, with dozens
+// of those meshes forgotten (with no word: as streaming drops and re-adds them) every frame, at
+// play's budget, so the workers keep meeting meshes never looked up. The main thread begins
+// none of them itself; bricks built without some of their instances are built again whole; and once the flight stops the world is the one a scene that
+// never forgot a mesh builds.
+GIANT_TEST("voxel scene: stress: meshes forgotten every frame of a fast flight never fall to the main thread") {
+    constexpr u32 k_meshes = 400;
+    const auto field = [](std::vector<Instance>& instances) {
+        for (u32 i = 0; i < 6000; ++i) {
+            Instance cube;
+            cube.mesh = 2 + i % k_meshes;
+            const float s = 0.3f + 0.2f * static_cast<float>(i % 7);
+            cube.scale = {s, s * 1.5f, s};
+            cube.position = {static_cast<double>(i % 300) * 0.4 - 10.0, 0.4 * static_cast<double>(i % 5),
+                             static_cast<double>(i / 300) * 0.8 - 8.0};
+            instances.push_back(cube);
+        }
+    };
+    Bench a(4096);
+    Bench b(4096);
+    for (Bench* bench : {&a, &b}) {
+        GIANT_CHECK(bench->voxels->init());
+        bench->cubes_below = 2 + k_meshes;
+        field(bench->instances);
+    }
+    u64 rng = 12345;
+    const auto next = [&rng] {
+        rng = rng * 6364136223846793005ull + 1442695040888963407ull;
+        return static_cast<u32>(rng >> 33);
+    };
+    u32 most_begun = 0;
+    u64 partial = 0;
+    // 120 m along x at 0.5 m a frame (90 m/s at 180 frames a second), out and back.
+    for (int frame = 0; frame < 480; ++frame) {
+        const double t = frame < 240 ? frame * 0.5 : (480 - frame) * 0.5;
+        a.camera = {t - 10.0, 1.0, 0.0};
+        for (int k = 0; k < 40; ++k) a.voxels->forget_mesh(2 + next() % k_meshes);
+        a.step(0.5f);
+        most_begun = std::max(most_begun, a.voxels->stats().begun_here);
+        partial += a.voxels->stats().partial;
+    }
+    for (int i = 0; i < 40000 && (i < 2 || a.voxels->stats().pending > 0); ++i) {
+        a.step(0.5f);
+        partial += a.voxels->stats().partial;
+    }
+    GIANT_CHECK(partial == a.voxels->built_without_unknown_meshes()); // (each frame's, for game_gate)
+    GIANT_CHECK(a.voxels->stats().pending == 0);
+    GIANT_CHECK(most_begun == 0 && a.voxels->begun_on_main_thread() == 0);
+    GIANT_CHECK(a.voxels->sent_back_to_workers() == 0); // (built without them at once: the default)
+    GIANT_CHECK(a.voxels->built_without_unknown_meshes() > 0);
+    // The same camera, never a mesh forgotten: the same world.
+    b.camera = a.camera;
+    b.step();
+    for (int i = 0; i < 40000 && b.voxels->stats().pending > 0; ++i) b.step();
+    GIANT_CHECK(b.voxels->stats().pending == 0);
+    u32 solid = 0;
+    bool same = true;
+    for (u32 level = 0; level < 2; ++level) {
+        for (double z = -7.9; z < 8.0; z += 0.3) {
+            for (double y = -1.0; y < 3.0; y += 0.3) {
+                for (double x = -17.9; x < 8.0; x += 0.3) {
+                    const VoxelProbe pa = a.voxels->probe(level, {x, y, z});
+                    same = same && pa == b.voxels->probe(level, {x, y, z});
+                    solid += pa == VoxelProbe::solid ? 1u : 0u;
+                }
+            }
+        }
+    }
+    GIANT_CHECK(same);
+    GIANT_CHECK(solid > 1000);
 }

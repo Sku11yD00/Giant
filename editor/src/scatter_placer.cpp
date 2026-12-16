@@ -70,6 +70,25 @@ u64 ScatterPlacer::thin_to(std::vector<world::ScatterPoint>& points, const std::
     return kept;
 }
 
+// Whether a placement draws just what the cell draws now: the same points, kits of the same pieces,
+// and every layer they name with the same name and items (all that is drawn of a layer, its trees and
+// what blocks the way included; another layer may differ, and so may their rules and graphs).
+bool ScatterPlacer::same_drawn(const Placed& now, const Result& r) {
+    if (now.kits != r.kits || now.cell.instances != r.placed.instances || !(now.cell.points == r.placed.points)) return false;
+    if (now.cell.layers == r.placed.layers) return true;
+    if (now.cell.layers == nullptr || r.placed.layers == nullptr) return false;
+    const Layers& a = *now.cell.layers;
+    const Layers& b = *r.placed.layers;
+    std::vector<u8> named(std::max(a.size(), b.size()), 0);
+    for (const world::ScatterPoint& p : r.placed.points) {
+        if (p.layer >= a.size() || p.layer >= b.size()) return false;
+        if (named[p.layer] != 0) continue;
+        named[p.layer] = 1;
+        if (a[p.layer].name != b[p.layer].name || !(a[p.layer].items == b[p.layer].items)) return false;
+    }
+    return true;
+}
+
 ScatterPlacer::ScatterPlacer() = default;
 
 ScatterPlacer::~ScatterPlacer() {
@@ -96,12 +115,19 @@ std::vector<world::CellCoord> ScatterPlacer::cells() const {
 }
 
 void ScatterPlacer::want(world::CellCoord cell, bool first) {
-    if (!m_queued.insert(cell).second) return;
-    if (first) {
-        m_queue.push_front(cell);
-    } else {
-        m_queue.push_back(cell);
-    }
+    // An edit's cells (`first`) go to the front, queued already or not, nearest first: all moved at
+    // once in the frame's update (one pass over the queue, not one a cell), so a brush stroke's cells
+    // are not left waiting behind a whole re-placing of the world.
+    if (first) m_front.push_back(cell);
+    if (m_queued.insert(cell).second) m_queue.push_back(cell);
+}
+
+void ScatterPlacer::bring_forward() {
+    if (m_front.empty()) return;
+    const std::unordered_set<world::CellCoord, world::CellCoordHash> front(m_front.begin(), m_front.end());
+    m_front.clear();
+    const auto mid = std::stable_partition(m_queue.begin(), m_queue.end(), [&](world::CellCoord c) { return front.contains(c); });
+    std::sort(m_queue.begin(), mid, [&](world::CellCoord a, world::CellCoord b) { return distance2(a) < distance2(b); });
 }
 
 // Edits come first (ahead of retries and far cells).
@@ -119,6 +145,11 @@ void ScatterPlacer::want_around(world::CellCoord c) {
 u64 ScatterPlacer::key_of(const world::Terrain& terrain, world::CellCoord cell) const {
     if (terrain.find(cell) == nullptr) return 0;
     u64 h = mix(0x51ED270B27u, m_layers_serial);
+    // The layers too far to draw here (draw_distance): crossing one places the cell again.
+    const double d2 = reach_distance2(cell);
+    for (usize k = 0; k < m_layers->size(); ++k) {
+        if (out_of_reach((*m_layers)[k], d2)) h = mix(h, 0xD15700 + k);
+    }
     for (i32 dz = -1; dz <= 1; ++dz) {
         for (i32 dx = -1; dx <= 1; ++dx) {
             const i64 x = i64{cell.x} + dx, z = i64{cell.z} + dz;
@@ -131,6 +162,19 @@ u64 ScatterPlacer::key_of(const world::Terrain& terrain, world::CellCoord cell) 
     const double x0 = cell.x * world::k_cell_size, z0 = cell.z * world::k_cell_size;
     h = mix(h, m_world.stamp(x0, z0, x0 + world::k_cell_size, z0 + world::k_cell_size));
     return h == 0 ? 1 : h;
+}
+
+bool ScatterPlacer::out_of_reach(const world::ScatterLayer& l, double distance2) {
+    const double d = static_cast<double>(l.draw_distance);
+    return d > 0.0 && distance2 > d * d;
+}
+
+// From the camera's cell's centre (not the camera): a camera bobbing about in its cell, or across a
+// border and back, does not flip the cells round a layer's draw distance each time.
+double ScatterPlacer::reach_distance2(world::CellCoord cell) const {
+    const double dx = (double(cell.x) - double(m_camera_cell.x)) * world::k_cell_size;
+    const double dz = (double(cell.z) - double(m_camera_cell.z)) * world::k_cell_size;
+    return dx * dx + dz * dz;
 }
 
 double ScatterPlacer::distance2(world::CellCoord cell) const {
@@ -266,7 +310,7 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
             for (i64 z = lo.z; z <= hi.z; ++z) {
                 for (i64 x = lo.x; x <= hi.x; ++x) {
                     const world::CellCoord c{static_cast<i32>(x), static_cast<i32>(z)};
-                    if (in_range(c) && terrain.find(c) != nullptr) want(c);
+                    if (in_range(c) && terrain.find(c) != nullptr) want(c, true); // (an edit's: first)
                 }
             }
         }
@@ -279,17 +323,42 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
             const std::lock_guard lock(m_mutex);
             done.swap(m_done);
         }
+        // (No longer in flight once back: the workers may start others while these wait their turn.)
+        m_in_flight -= static_cast<u32>(std::min<usize>(done.size(), m_in_flight));
         for (Result& r : done) m_arrived.push_back(std::move(r));
     }
     usize instances = 0;
     bool first = true;
     while (!m_arrived.empty()) {
         Result& r = m_arrived.front();
+        const auto w = m_wanted.find(r.cell);
+        // Results no longer wanted (a newer placement is on its way, or the cell went) go at once,
+        // taking none of the frame's budget.
+        if (w == m_wanted.end() || w->second.serial != r.serial) {
+            ++m_discarded;
+            m_arrived.pop_front();
+            continue;
+        }
+        // The same points from the same layers' items as drawn now (another layer changed, or the
+        // world away from what it reads): nothing changes, nothing is drawn again, no budget taken.
+        if (const auto now = m_cells.find(r.cell); now != m_cells.end() && same_drawn(now->second, r)) {
+            m_wanted.erase(w);
+            now->second.key = r.key;
+            now->second.cell.layers = r.placed.layers; // (the old list freed with the last cell holding it)
+            if (r.capped) {
+                m_capped.insert(r.cell);
+            } else {
+                m_capped.erase(r.cell);
+            }
+            m_cut_short.erase(r.cell);
+            ++m_placed_count;
+            ++m_unchanged;
+            m_arrived.pop_front();
+            continue;
+        }
         if (!first && instances + r.placed.instances > instances_per_frame) break;
         first = false;
-        --m_in_flight;
-        const auto w = m_wanted.find(r.cell);
-        if (w != m_wanted.end() && w->second.serial == r.serial) {
+        {
             m_wanted.erase(w);
             const u64 was = [&] {
                 const auto it = m_cells.find(r.cell);
@@ -351,7 +420,7 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
                 m_freed = m_freed || r.placed.instances < was;
                 m_instances = m_instances - was + r.placed.instances;
                 r.placed.serial = r.serial;
-                m_cells[r.cell] = {std::move(r.placed), r.key};
+                m_cells[r.cell] = {std::move(r.placed), r.key, r.kits};
                 m_changed.push_back(r.cell);
             }
             // An eviction may free more than this cell took: the rest is room.
@@ -375,11 +444,12 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
     }
     m_freed = false;
 
+    bring_forward();
     // Look at the cells wanted: start a placement where the key changed.
     std::optional<double> farthest; // of the cells placed, when the budget is full (worked out once)
     bool any = false;
     for (const world::ScatterLayer& l : *m_layers) any = any || (l.visible && !l.dense && !l.items.empty());
-    for (u32 looked = 0; looked < looks_per_frame && !m_queue.empty() && m_in_flight < cells_in_flight; ++looked) {
+    for (u32 looked = 0; looked < looks_per_frame && !m_queue.empty() && m_in_flight + m_arrived.size() < cells_in_flight; ++looked) {
         const world::CellCoord cell = m_queue.front();
         m_queue.pop_front();
         m_queued.erase(cell);
@@ -420,10 +490,14 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
                 if (const world::Terrain::Heights* h = terrain.find(n)) ground.set(n, *h);
             }
         }
-        // What a point of each item draws: a kit's pieces (decals too), or one.
+        // What a point of each item draws: a kit's pieces (decals too), or one. A layer too far to draw
+        // here is not placed (none of its points).
         std::vector<u32> first_item(m_layers->size() + 1, 0);
         std::vector<u32> weights;
+        std::vector<u8> too_far(m_layers->size(), 0);
+        const double d2 = reach_distance2(cell);
         for (usize k = 0; k < m_layers->size(); ++k) {
+            too_far[k] = out_of_reach((*m_layers)[k], d2) ? 1 : 0;
             for (const world::ScatterItem& item : (*m_layers)[k].items) {
                 u32 w8 = 1;
                 if (item.shape == world::Shape::kit) {
@@ -436,16 +510,18 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
         }
         const u64 serial = ++m_serial;
         m_wanted[cell] = {serial, key};
+        const u64 kits_now = m_kits;
         ++m_in_flight;
         JobSystem* const more = m_more.next(more_workers, m_jobs.worker_count());
         JobSystem& jobs = more != nullptr ? *more : m_jobs;
         jobs.submit(more != nullptr ? m_more.group() : m_jobs_done,
-                    [this, cell, serial, key, layers = m_layers, features = m_world.features(), ground = std::move(ground),
+                    [this, cell, serial, key, kits_now, too_far = std::move(too_far), layers = m_layers, features = m_world.features(), ground = std::move(ground),
                      weights = std::move(weights), first_item = std::move(first_item)]() mutable {
             Result r;
             r.cell = cell;
             r.serial = serial;
             r.key = key;
+            r.kits = kits_now;
             r.placed.layers = layers;
             // A cell over its cap thinned alike over all its layers (not the first layers kept whole, in
             // row order, and the rest left out).
@@ -453,6 +529,7 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
             // its cap plus a layer's points.)
             u64 below = std::numeric_limits<u64>::max();
             for (usize k = 0; k < layers->size(); ++k) {
+                if (too_far[k] != 0) continue; // (too far to draw here; layers avoiding it work its points out themselves)
                 world::scatter_cell(*layers, static_cast<u32>(k), ground, cell, r.placed.points, features.get());
                 r.placed.instances = thin_to(r.placed.points, weights, first_item, k_max_instances_per_cell, below);
             }
@@ -494,6 +571,8 @@ ScatterStats ScatterPlacer::stats() const {
     s.cut_short = static_cast<u32>(m_cut_short.size());
     for (const world::CellCoord c : m_capped) s.cut_short += m_cut_short.contains(c) ? 0u : 1u;
     s.placed = m_placed_count;
+    s.unchanged = m_unchanged;
+    s.discarded = m_discarded;
     return s;
 }
 

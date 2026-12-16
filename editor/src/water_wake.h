@@ -42,6 +42,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -124,17 +125,39 @@ class WaterWake {
     struct EditBox {
         double x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0;
         u32 body = 0; // a changed body in the water after (its look)
+        bool removal = false; // (edited_each: a body taken away, nothing changed in the water after)
     };
     // What an edit changed, from the water before to after (none: nothing
     // live to move).
     // With `removals`, a body taken away too (its water drains).
     static std::optional<EditBox> edited(std::span<const world::Water> before, std::span<const world::Water> after,
                                          bool removals = false);
+    // The same, each body apart (before and after together), the changed in the water after's order,
+    // then those taken away.
+    static std::vector<EditBox> edited_each(std::span<const world::Water> before, std::span<const world::Water> after,
+                                            bool removals = false);
+    // Of edits waiting (`parts`), the ones that wake together: those near what moves (`moving`, null:
+    // nothing), else the last and those near it, gathered while any is near the box they make. Far
+    // ones stand as their shape at once. None: nothing to wake (also only removals far from what moves).
+    static std::optional<EditBox> gather(std::span<const EditBox> parts, const EditBox* moving);
     // Whether a new edit's box is near enough the one moving to share its
     // window (within k_edit_near metres or a quarter of the larger side):
     // else what moves stands as its shape and the new edit wakes its own.
     static constexpr double k_edit_near = 32.0;
     static bool near_edit(const EditBox& a, const EditBox& b);
+    // Ground edited near water (piece 3b): ground tiles (whole world cells)
+    // within k_ground_reach metres of a lake or river (not the sea, not the
+    // recipe's water) and, while water moves, round the window's box, are
+    // watched by version; one changed wakes the water as an edit to the
+    // water does (from the water as it stands, on the new ground): dug
+    // beside a lake, water runs into the hole; raised under it, it runs off.
+    // At most k_ground_tiles_most tiles watched; the box woken is the
+    // samples that changed (each tile's heights kept, k_ground_copy_bytes).
+    static constexpr double k_ground_reach = 16.0;
+    static constexpr usize k_ground_tiles_most = 8192;
+    // The heights of watched tiles kept, to wake only over what an edit
+    // changed (not its whole 64 m tile): at most this many bytes of them.
+    static constexpr usize k_ground_copy_bytes = 16u << 20;
     void follow_edits(const world::Scene& scene, double seconds, bool simulating,
                       const render::WaterSimSurface* surface);
     // Woken by an edit (wake_edit): false when the box is too wide. Woken
@@ -156,7 +179,12 @@ class WaterWake {
     // (the surface's square).
     static std::vector<world::Water> standing(const world::Scene& scene, std::vector<world::Water> lakes, double step);
     // The scene's water baked (by the caller, from leave()): taken as seen, nothing woken by it.
-    void baked(const world::Scene& scene) { m_seen = scene.water; m_seen_scene = scene.identity(); ++m_bakes; }
+    void baked(const world::Scene& scene) {
+        m_seen = scene.water;
+        m_seen_scene = scene.identity();
+        ++m_bakes;
+        m_ground_stale = true; // (its new lakes' ground watched too)
+    }
     u64 edit_wakes() const { return m_edit_wakes; }
     u64 bakes() const { return m_bakes; }
 
@@ -391,6 +419,25 @@ class WaterWake {
     u64 m_bakes = 0;
     u32 m_after_play = 0;              // frames since play that are no edit yet
     EditBox m_edit_box;                // what the last edit woke it over
+    // Ground near water as last seen (version by tile), when to look afresh, and the
+    // ground edited waiting to wake it (with the body whose look it takes).
+    struct GroundSeen {
+        u64 version = 0;
+        std::vector<float> heights; // as last seen (empty past k_ground_copy_bytes: the whole tile counts)
+    };
+    std::unordered_map<world::CellCoord, GroundSeen, world::CellCoordHash> m_ground;
+    bool m_ground_stale = true;  // to be watched afresh (other bodies, a new window)
+    bool m_ground_valid = false; // the watch is this scene's ground as last seen (else no look: nothing to tell from)
+    std::vector<EditBox> m_ground_boxes; // (what changed in a tile each; bodies found when woken)
+    u64 m_ground_since = 0;              // the newest tile version at the last look or watch
+    u64 m_ground_edits = 0, m_ground_terrain = 0;
+    usize m_ground_tiles = 0;            // the terrain's tiles when watched (streamed in or out: watched afresh)
+    void watch_ground(const world::Scene& scene);
+    std::vector<EditBox> ground_edited(const world::Scene& scene);
+    // The body a ground edit's box wakes with: the first lake or river within k_ground_reach of it
+    // (a river by its stretches, not its bounds), else, moving already and the box that near its
+    // box, the edit's; else none (no water there to move).
+    std::optional<u32> ground_body(const world::Scene& scene, const EditBox& box) const;
     static constexpr u32 k_held_by_none = ~0u;
     std::vector<u32> m_hold_of;
     std::vector<u8> m_drain; // a cell each: let go to drain (its body gone from it), kept on a rewake in the same window        // by cell: the body its hold is (k_held_by_none: none, or drained)

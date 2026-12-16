@@ -1596,6 +1596,9 @@ struct FrameInput {
     // crush clock's tick now (1 to k_foliage_crush_ticks; 0: nothing bent).
     std::span<const FoliageKind> foliage;
     u32 crush_now = 0;
+    // Foliage is on its way (kinds whose meshes are still loading): its room (RendererDesc::
+    // foliage_instances) is made now, while the scene comes in, not in play when the first arrives.
+    bool foliage_coming = false;
 };
 
 struct RenderStats {
@@ -1654,6 +1657,8 @@ struct RenderStats {
     float voxel_find_ms = 0.0f;
     float voxel_bricks_ms = 0.0f;
     u32 voxel_begun_here = 0;
+    u32 voxel_begun_rescued = 0; // of those, taken with the workers standing still 30 frames
+    u32 voxel_partial = 0;       // placed built without meshes streaming dropped (built again whole)
     // Of voxel_cpu_ms, what the main thread spent not running (waiting, or kept off its core),
     // and what passed while it handed bricks to the worker threads.
     float voxel_stalled_ms = 0.0f;

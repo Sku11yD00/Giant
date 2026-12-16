@@ -2,6 +2,7 @@
 
 #include "giant/core/log.h"
 #include "giant/core/text.h"
+#include "giant/core/text_files.h"
 #include "giant/core/thread_time.h"
 #include "giant/geometry/fbx.h"
 #include "giant/geometry/gltf.h"
@@ -32,9 +33,7 @@ u64 fnv1a(std::string_view s, u64 h = 1469598103934665603ull) {
 }
 
 std::optional<std::vector<u8>> read_file(const std::filesystem::path& file) {
-    std::ifstream in(file, std::ios::binary);
-    if (!in) return std::nullopt;
-    return std::vector<u8>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return read_binary_file(file);
 }
 
 } // namespace

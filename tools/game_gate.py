@@ -181,7 +181,21 @@ def flight_text(speed, seconds, times, behind, caught_up, last):
             f"{behind['built'] / samples:.0f} bricks of {behind['marked'] / samples:.0f} marked a frame sampled, and "
             f"built every window again {behind['rebuilds']} times; changed instances waited their turn to be taken "
             f"in, {behind.get('owed', 0)} at most; the main thread began {behind.get('begun', 0)} bricks itself in "
-            f"the frames sampled (about every other one){took}")
+            f"the frames sampled (about every other one){why_begun(behind)}{took}")
+
+
+def why_begun(behind):
+    """Why the main thread began the bricks it did, and the bricks the workers built without meshes the
+    streaming had just dropped (then again whole), for editors that report them; else nothing."""
+    if "partial" not in behind:
+        return ""
+    begun = behind.get("begun", 0)
+    rescued = behind.get("rescued", 0)
+    why = "" if begun == 0 else \
+        f", {rescued} of them with the workers standing still 30 frames and {begun - rescued} for other reasons"
+    return why + ("" if behind["partial"] == 0 else
+                  f"; in those frames the workers built {behind['partial']} bricks without meshes the streaming had "
+                  "just dropped (then again whole)")
 
 
 def jump_text(metres, seconds, last, arriving):
@@ -258,6 +272,8 @@ def flown(editor, metres_from, speed, seconds, heights, real_gpu):
     editor.hover(240)  # (the frame times kept hold none of what came before)
     behind = {"most": 0, "end": 0, "built": 0, "marked": 0, "samples": 0, "rebuilds": 0, "owed": 0, "begun": 0,
               "slowest": None}
+    if "partial" in editor.last_frame()["voxels"]:  # (editors that report why a brick was begun here)
+        behind.update(rescued=0, partial=0)
     rebuilds = editor.last_frame()["voxels"]["rebuilds"]
     times = []
     at_rest = sorted(tool("get_engine_info")["frame_times"]["recent_ms"])  # (hovering)
@@ -283,6 +299,9 @@ def flown(editor, metres_from, speed, seconds, heights, real_gpu):
         behind["rebuilds"] = voxels["rebuilds"] - rebuilds
         behind["owed"] = max(behind["owed"], voxels["owed"])
         behind["begun"] += voxels["begun_here"]
+        if "partial" in behind:
+            behind["rescued"] += voxels.get("begun_rescued", 0)
+            behind["partial"] += voxels.get("partial", 0)
         if behind["slowest"] is None or voxels["cpu_ms"] > behind["slowest"]["cpu_ms"]:
             behind["slowest"] = voxels
         stop += 1

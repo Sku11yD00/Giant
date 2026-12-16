@@ -780,16 +780,21 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
 bool entity_moves(const SceneFrame& out, const world::Entity& e) {
     return (e.swing.on && sim::can_swing(e.shape)) || (out.walkers != nullptr && out.walkers->contains(e.id)) ||
            (out.ragdolls != nullptr && out.ragdolls->contains(e.id)) ||
-           (out.moving != nullptr && out.moving->contains(e.id)) || (out.growing != nullptr && out.growing->contains(e.id));
+           (out.moving != nullptr && out.moving->contains(e.id)) || (out.growing != nullptr && out.growing->contains(e.id)) ||
+           (out.cutscene != nullptr && out.cutscene->contains(e.id));
 }
 
-// Where an entity is drawn: grown, where GrowthState has it (one of those below with its
-// size on top); else the physics' pose, else its ragdoll's, else
-// its walker's, else its swing's, else where the scene has it.
+// Where an entity is drawn: grown, where GrowthState has it (one of those below with its size
+// on top, the cutscene's first); else where the cutscene playing moves it; else the physics' pose,
+// else its ragdoll's, else its walker's, else its swing's, else where the scene has it.
 const world::Transform& drawn_at(const SceneFrame& out, const world::Entity& e) {
     if (out.grown != nullptr) {
         const auto p = out.grown->find(e.id);
         if (p != out.grown->end()) return p->second;
+    }
+    if (out.cutscene != nullptr && !out.cutscene->empty()) {
+        const auto p = out.cutscene->find(e.id);
+        if (p != out.cutscene->end()) return p->second;
     }
     if (out.poses != nullptr) {
         const auto p = out.poses->find(e.id);
@@ -1182,6 +1187,7 @@ void start_over(const world::Scene& scene, const TerrainMeshes* terrain, const F
     out.users.clear();
     out.foliage.clear();
     out.foliage_held.clear(); // (their users went with the table)
+    out.foliage_coming = false;
     out.order.clear();
     out.instances.clear(); // laid out afresh
     out.free.clear();
@@ -1534,6 +1540,7 @@ bool dense_foliage(const world::Scene& scene, const render::Renderer& renderer, 
                    SceneFrame& out) {
     std::vector<u32> held;
     out.foliage.clear();
+    out.foliage_coming = false;
     // The masked layers' bits, as the mask's tiles have them (only kept out of water, with none:
     // not masked).
     const bool wet = world::has_water(scene.water);
@@ -1546,6 +1553,7 @@ bool dense_foliage(const world::Scene& scene, const render::Renderer& renderer, 
     for (usize index = 0; index < scene.scatter.size(); ++index) {
         const world::ScatterLayer& l = scene.scatter[index];
         if (!l.dense || !l.visible || l.items.empty()) continue;
+        out.foliage_coming = true;
         u32 mask = render::k_no_foliage_mask;
         if (world::dense_layer_masked(l, wet)) {
             const i32 bit = bits->bit_of(l.name);

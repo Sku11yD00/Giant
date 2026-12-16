@@ -5346,7 +5346,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     m_foliage_grown = m_foliage_kinds.empty() ? 0u : m_desc.foliage_instances;
     // Its room made as soon as the frame has foliage, not when the first kind's mesh streams in: the
     // buffers sized for it (store, cull queues) are made then, while the scene comes in, not in play.
-    const u32 foliage_room = gpu && lit_view && settings.foliage && !frame.foliage.empty() ? m_desc.foliage_instances : 0u;
+    const u32 foliage_room = gpu && lit_view && settings.foliage && (!frame.foliage.empty() || frame.foliage_coming) ? m_desc.foliage_instances : 0u;
     const u32 foliage_kept = std::max(m_foliage_grown, foliage_room);
     if (gpu && !ensure_cull_buffers(m_cull, static_cast<u32>(m_valid.size()) + foliage_kept)) {
         m_valid.clear(); // out of memory: draw nothing
@@ -7929,6 +7929,8 @@ void Renderer::copy_streaming_stats() {
     m_stats.voxel_find_ms = v.find_ms;
     m_stats.voxel_bricks_ms = v.bricks_ms;
     m_stats.voxel_begun_here = v.begun_here;
+    m_stats.voxel_begun_rescued = v.begun_rescued;
+    m_stats.voxel_partial = v.partial;
     m_stats.voxel_stalled_ms = v.stalled_ms;
     m_stats.voxel_handoff_ms = v.handoff_ms;
     m_stats.far_field = m_far_field;

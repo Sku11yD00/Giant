@@ -160,6 +160,10 @@ struct SceneFrame {
     const std::unordered_map<world::EntityId, world::Transform>* ragdolls = nullptr;
     const std::unordered_map<world::EntityId, world::Transform>* grown = nullptr; // (GrowthState: first of all)
     const std::unordered_set<world::EntityId>* growing = nullptr; // (those of them whose size is changing)
+    // Where the cutscene playing moves entities (CutsceneState::poses): drawn there before anything
+    // else but `grown` (which puts its size on top of these). Set by the owner, kept between
+    // scene_frame calls (null: none).
+    const std::unordered_map<world::EntityId, world::Transform>* cutscene = nullptr;
 
     // What an entity drew in its cell (instances from `first`, decals from
     // `decal_first`, within the cell's), so moving it can be done in place.
@@ -227,6 +231,7 @@ struct SceneFrame {
     // Dense scatter layers' items as the GPU's foliage kinds (FrameInput::foliage), made
     // each frame; each kind holds one user of its material (foliage_held, last frame's).
     std::vector<render::FoliageKind> foliage;
+    bool foliage_coming = false; // a visible dense layer has items (their meshes may be loading still)
     std::vector<u32> foliage_held;
     // The masked layers' bits (FoliageMaskSync::bits: each layer keeps its own while its tiles
     // are made); none: given in order each frame (world::dense_mask(layers, water)'s).

@@ -5,6 +5,8 @@
 
 #include "giant/audio/sounds.h"
 #include "giant/core/log.h"
+#include "giant/core/text.h"
+#include "giant/core/text_files.h"
 
 #include <algorithm>
 #include <array>
@@ -58,16 +60,15 @@ std::shared_ptr<const audio::LipSync> read_lipsync(const std::filesystem::path& 
     const auto bytes = std::filesystem::file_size(path, size_error);
     if (size_error) return nullptr;
     if (bytes > k_most_lipsync_bytes) {
-        if (warn) log_warning("audio", path.generic_string() + ": over 16 MB, not read (600 s of lip sync is under 9 MB)");
+        if (warn) log_warning("audio", path_to_utf8(path) + ": over 16 MB, not read (600 s of lip sync is under 9 MB)");
         return nullptr;
     }
-    std::ifstream file(path, std::ios::binary);
-    if (!file) return nullptr;
-    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    const std::optional<std::string> text = read_text_file(path, k_most_lipsync_bytes);
+    if (!text) return nullptr;
     std::string error;
-    auto sync = audio::load_lipsync(text, error);
+    auto sync = audio::load_lipsync(*text, error);
     if (!sync) {
-        if (warn) log_warning("audio", path.generic_string() + ": " + error);
+        if (warn) log_warning("audio", path_to_utf8(path) + ": " + error);
         return nullptr;
     }
     return std::make_shared<const audio::LipSync>(std::move(*sync));
