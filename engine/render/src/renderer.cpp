@@ -2472,6 +2472,9 @@ bool Renderer::ensure_cull_buffers(CullBuffers& c, u32 instance_count) {
     while (queue < k_most_queue && u64{queue} < u64{instance_count} * 4) queue *= 2;
     if ((c.grow & gpu::k_overflow_queue) != 0 && c.queue_capacity != 0) queue = std::max(queue, doubled(c.queue_capacity, k_most_queue));
     u32 visible = std::max(c.visible_capacity, k_visible_capacity);
+    // (Room for a cluster of each instance from the start, so a field of grown foliage, a cluster a
+    // clump, does not overflow it and have it made again in play.)
+    while (visible < k_most_visible && visible < instance_count) visible *= 2;
     if ((c.grow & gpu::k_overflow_visible) != 0 && c.visible_capacity != 0) visible = std::max(visible, doubled(c.visible_capacity, k_most_visible));
     c.grow = 0;
     // (The larger ones made before the old go: where they cannot be, the old stay in use.)
@@ -2588,6 +2591,7 @@ void Renderer::read_gpu_stats() {
         m_stats.local_shadow_no_room = cpu.local_shadow_no_room;
         m_stats.foliage_kinds = cpu.foliage_kinds;
         m_stats.foliage_ground_waiting = cpu.foliage_ground_waiting;
+        m_stats.foliage_room = cpu.foliage_room;
         m_stats.foliage_thin = cpu.foliage_thin;
         particle_stats();
         m_stats.particles_drawn = cpu.particles_drawn;
@@ -4835,6 +4839,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         since = now;
     };
     m_stats = {};
+    m_stats.foliage_room = m_desc.foliage_instances;
     m_shadow_draws = 0;
     m_shading_extras = {}; // until shading uploads this frame's
     m_grass_shaded = false; // until the grass's shade is made this frame
@@ -5328,7 +5333,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         }
     }
     m_foliage_grown = m_foliage_kinds.empty() ? 0u : m_desc.foliage_instances;
-    if (gpu && !ensure_cull_buffers(m_cull, static_cast<u32>(m_valid.size()) + m_foliage_grown)) {
+    // Its room made as soon as the frame has foliage, not when the first kind's mesh streams in: the
+    // buffers sized for it (store, cull queues) are made then, while the scene comes in, not in play.
+    const u32 foliage_room = gpu && lit_view && settings.foliage && !frame.foliage.empty() ? m_desc.foliage_instances : 0u;
+    const u32 foliage_kept = std::max(m_foliage_grown, foliage_room);
+    if (gpu && !ensure_cull_buffers(m_cull, static_cast<u32>(m_valid.size()) + foliage_kept)) {
         m_valid.clear(); // out of memory: draw nothing
         m_drawn_cells.clear();
         m_valid_alone.clear();
@@ -5336,7 +5345,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     mark(CpuSection::instances);
     // Sun shadows: the lit view, with GPU culling (pages are drawn with it).
     plan_shadows(frame, settings.shadows && gpu && lit_view &&
-                            ensure_shadow_buffers(static_cast<u32>(m_valid.size()) + m_foliage_grown));
+                            ensure_shadow_buffers(static_cast<u32>(m_valid.size()))); // (the scene's: SceneInstancesOnly)
     track_skin_shadows(frame);
     mark(CpuSection::shadow_plan);
 
@@ -5344,11 +5353,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // the store may grow, which moves its not-drawn bits).
     const u32 material_count = static_cast<u32>(std::min<usize>(frame.materials.size(), k_max_materials));
     bool stored = false;
-    if (!m_valid.empty() || m_foliage_grown > 0) {
+    if (!m_valid.empty() || foliage_kept > 0) {
         stored = m_store->update(cmd, frame.instances.first(instance_count),
                                  instance_count == frame.instances.size() ? frame.cells
                                                                           : std::span<const CellRange>{},
-                                 material_count, frame.view.position, m_valid, m_foliage_grown);
+                                 material_count, frame.view.position, m_valid, foliage_kept);
         if (!stored) {
             m_foliage_grown = 0;
             m_valid.clear(); // out of memory: draw nothing
@@ -6104,11 +6113,13 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 if (data.entries.data == nullptr || data.range.data == nullptr) {
                     data.entry_count = 0;
                     m_stats = {};
+                    m_stats.foliage_room = m_desc.foliage_instances;
                     particle_stats();
                 }
             }
         } else {
             m_stats = {}; // GPU culling with nothing to draw
+            m_stats.foliage_room = m_desc.foliage_instances;
             particle_stats();
             m_stats.from_gpu = true;
         }

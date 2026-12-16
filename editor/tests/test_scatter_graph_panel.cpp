@@ -85,7 +85,8 @@ GIANT_TEST("scatter graph panel: nodes are added, wired in order, unwired, renam
     GIANT_CHECK(!add_scatter_node(g, new_scatter_node(g, ScatterOp::keep, context), "sample", 200.0f, 0.0f));
     GIANT_CHECK(ids(g) == (std::vector<std::string>{"sample", "keep"}) && g.nodes[1].inputs == std::vector<std::string>{"sample"});
     GIANT_CHECK(g.nodes[1].has_xy && g.nodes[1].x == 200.0f);
-    // Ids stay unique; fields start as the scene reads them; subtract reads its input twice.
+    // Ids stay unique; fields start as the scene reads them; subtract reads the node given, then
+    // the latest other (never one node twice: the scene refuses that), and is refused with only one.
     const ScatterNode second = new_scatter_node(g, ScatterOp::sample, context);
     GIANT_CHECK(second.id == "sample_2");
     GIANT_CHECK(new_scatter_node(g, ScatterOp::slope, context).max == 90.0f);
@@ -93,7 +94,17 @@ GIANT_TEST("scatter graph panel: nodes are added, wired in order, unwired, renam
     GIANT_CHECK(new_scatter_node(g, ScatterOp::area, context).area.to_x == 132.0);
     GIANT_CHECK(!add_scatter_node(g, second, "", 0.0f, 0.0f));
     GIANT_CHECK(!add_scatter_node(g, new_scatter_node(g, ScatterOp::subtract, context), "keep", 0.0f, 0.0f));
-    GIANT_CHECK(g.nodes.back().inputs.size() == 2);
+    GIANT_CHECK((g.nodes.back().inputs == std::vector<std::string>{"keep", "sample_2"}));
+    GIANT_CHECK(!world::check_scatter_graph(g, 1, 0.0));
+    {
+        ScatterGraph lone;
+        GIANT_CHECK(!add_scatter_node(lone, new_scatter_node(lone, ScatterOp::sample, context), "", 0.0f, 0.0f));
+        const ScatterGraph lone_before = lone;
+        GIANT_CHECK(add_scatter_node(lone, new_scatter_node(lone, ScatterOp::subtract, context), "sample", 0.0f, 0.0f)
+                        .value_or("")
+                        .find("different") != std::string::npos);
+        GIANT_CHECK(lone == lone_before);
+    }
     // Wiring a later node into an earlier one puts the nodes back in order; a loop is refused.
     GIANT_CHECK(!add_scatter_node(g, new_scatter_node(g, ScatterOp::merge, context), "sample", 0.0f, 0.0f));
     GIANT_CHECK(!wire_scatter_nodes(g, "sample_2", "merge", 1));
@@ -112,6 +123,7 @@ GIANT_TEST("scatter graph panel: nodes are added, wired in order, unwired, renam
     GIANT_CHECK(g.output == "cut" && rename_scatter_node(g, "cut", "keep").has_value());
     // Taking a node out: those reading it read its first input (refused when a subtract would take a
     // node's points from themselves); the output hands on to its first input.
+    GIANT_CHECK(!wire_scatter_nodes(g, "merge", "cut", 1)); // (keep reads merge: cut would take merge from merge)
     const ScatterGraph before = g;
     GIANT_CHECK(remove_scatter_node(g, "keep").value_or("").find("from themselves") != std::string::npos && g == before);
     GIANT_CHECK(!wire_scatter_nodes(g, "sample", "cut", 1));
