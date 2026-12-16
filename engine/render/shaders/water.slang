@@ -1130,12 +1130,20 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // the waves' crests.
     const float bed_depth = straight_full * max(-v.y, 0.0);
     const float shore = saturate(1.0 - bed_depth / k_foam_depth);
-    const float shore_foam = look.waves > 0.0 ? saturate(shore * 1.6 - 1.0 + (crest - 0.5) * 1.5) * saturate(look.waves) : 0.0;
     // White water: in rapids, and where it runs fast, on the crests carried down,
     // broken up by lumps of froth carried with the flow (white_lumps: the waves'
     // few crests alone lie in a regular lattice of dots).
     // (None on still or slow water: its crests stay clear.)
-    const float lumps = rapids > 0.0 || speed > 2.0 ? white_lumps(crest, at, flow, footprint, weather) : crest;
+    const float lumps = rapids > 0.0 || speed > 2.0 || (shore > 0.0 && look.waves > 0.0)
+                            ? white_lumps(crest, at, flow, footprint, weather)
+                            : crest;
+    // The shore's foam: soft, thinning out over the shallows as it deepens
+    // and broken into lumps (carried down a river), never a solid band: its
+    // inner edge followed the depth's contour, which on a bank steeper than
+    // the ground's triangles are wide zig-zags with them, in white teeth.
+    const float shore_foam = look.waves > 0.0
+                                 ? saturate(shore * 1.25 - 0.45 + (lumps - 0.5) * 1.2) * shore * saturate(look.waves)
+                                 : 0.0;
     const float white = rapids > 0.0 || speed > 2.0
                             ? saturate(rapids * 1.7 + saturate((speed - 2.0) / 6.0) * 0.6 - 0.7 + (lumps - 0.5) * 1.5) *
                                   saturate(rapids * 20.0 + (speed - 2.0))

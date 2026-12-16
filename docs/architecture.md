@@ -5709,9 +5709,12 @@ where the screen's is sure; both skipped under thick foam), else the sky's air a
 hemisphere without the sky). The sun's glint, the moon's at night (it is
 the light then), is shadowed by the sun's pages and the clouds; the lamps
 in the pixel's cluster add highlights widened by their size, shadowed as
-shading's are. On wavy water foam shows where the bed comes near (from
-about 0.5 m straight down on the highest crests, nearly everywhere at
-the very edge), lit by sun, sky and lamps (unshadowed). Then the air,
+shading's are. On wavy water foam shows where the bed comes near, soft
+and broken into lumps of froth (`white_lumps`, carried down a river):
+thinning out as it deepens, none past about 0.45 m, most at the very
+edge. (A solid band's inner edge followed the depth's contour, which on
+a bank steeper than the ground's triangles are wide zig-zagged with them
+in white teeth.) It is lit by sun, sky and lamps (unshadowed). Then the air,
 as shading puts it over the scene (aerial perspective, fog, clouds, what
 falls, dust), over the water's own light; what is seen through it already
 holds its own air, which is taken off before the water dims it, and the
