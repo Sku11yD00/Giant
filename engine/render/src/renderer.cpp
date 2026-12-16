@@ -6557,7 +6557,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // (Edge pixels' other surfaces shared out over the wave: not on WARP, whose reads across
     // lanes gave the shared surfaces' light wrong on the CI's machines, 2026-12-15; right on the
     // owner's RTX 5090.)
-    const bool shared_edges = frame.settings.shared_edges && !m_device.adapter().software;
+    // (And only with multisampling on: no edges, nothing to share.)
+    const bool shared_edges = frame.settings.shared_edges && m_multisampled && !m_device.adapter().software;
     m_stats.shared_edges = shared_edges;
     extras.pass_flags = (sun_pass ? gpu::k_pass_sun : 0u) | (shared_edges ? gpu::k_pass_shared_edges : 0u);
     m_stats.sun_pass = sun_pass;

@@ -2349,7 +2349,9 @@ Shaded shade_pixel(float4 position, bool spread) {
     const uint others = surfaces - 1u;
     const uint lanes = WaveGetLaneCount();
     const uint lane = WaveGetLaneIndex();
-    const bool whole = (extras.pass_flags & k_pass_shared_edges) != 0u && WaveActiveCountBits(true) == WaveGetLaneCount();
+    // (Not asked with multisampling off, k_pass_shared_edges off then too: no wave's work for nothing.)
+    const bool whole = (extras.pass_flags & k_pass_shared_edges) != 0u && extras.sample_groups != k_no_texture &&
+                       WaveActiveCountBits(true) == WaveGetLaneCount();
     const uint total = whole ? WaveActiveSum(others) : others;
     // (Shared only where it saves turns: a wave whose pixels have one other each, leaves' and
     // grass's mostly, goes round as often either way.)
@@ -2375,7 +2377,11 @@ Shaded shade_pixel(float4 position, bool spread) {
         SunLent use_sun = sun_lent;
         if (shared && !own) {
             const uint first = WavePrefixSum(others); // this lane's others in the wave's list
-            const uint k = (turn - 1u) * lanes + lane;
+            // (Lanes past the list's end shade its last surface again, read by no one: every lane
+            // shades in a shared turn, so none goes ahead to the reads back while others still
+            // shade. With them let off, the reads back took stale light on the owner's PC: black specks
+            // along shaded leaves and trunks, 2026-12-16.)
+            const uint k = min((turn - 1u) * lanes + lane, total - 1u);
             // The last lane whose others start at or before k (lane 0's start at 0).
             uint at_lane = 0u;
             uint at_first = 0u;
@@ -2387,7 +2393,7 @@ Shaded shade_pixel(float4 position, bool spread) {
                 }
             }
             other = k - at_first;
-            dealt = k < total;
+            dealt = true;
             const uint p = WaveReadLaneAt(pixel.x | (pixel.y << 16u), at_lane);
             o_pixel = uint2(p & 0xFFFFu, p >> 16u);
             o_groups = WaveReadLaneAt(groups, at_lane);
@@ -2451,10 +2457,9 @@ Shaded shade_pixel(float4 position, bool spread) {
                 }
             }
         }
-        if (own) {
-            continue;
-        }
-        if (shared) {
+        // (No `continue` for the own turn: the reads back below stay where every lane meets again
+        // after the shading.)
+        if (shared && !own) {
             // Each lane's own others back from the lanes they were dealt to, in their order.
             const uint base = (turn - 1u) * lanes;
             const uint first = WavePrefixSum(others);
@@ -2467,7 +2472,7 @@ Shaded shade_pixel(float4 position, bool spread) {
                 // made, with every lane there, and not moved into a branch some lanes skip.)
                 mix_in(m, f, take ? r : float4(0.0, 0.0, 0.0, 0.0), take ? float(group_samples(groups, j)) / float(listed) : 0.0);
             }
-        } else {
+        } else if (!own) {
             mix_in(m, f, radiance, float(group_samples(groups, other)) / float(listed));
         }
     }

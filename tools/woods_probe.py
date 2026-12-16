@@ -15,7 +15,7 @@ import os
 import sys
 import tempfile
 
-from gate_common import Editor, describe, frame_stats
+from gate_common import Editor, decode_png, describe, frame_stats
 from n2_gate import set_resolution, settle
 import sandbox
 
@@ -47,6 +47,18 @@ CHANGES = (
     ("contact shadows off", {"contact_shadows": False}),
     ("local lights off", {"local_lights": False}),
 )
+
+
+def black_pixels(shot):
+    """How many pixels of a saved screenshot are (near) black: all three channels under 3. Shading that
+    loses a surface's light (a NaN, a lost mix) shows as black specks along edges, which a time does not."""
+    try:
+        with open(shot["saved_to"], "rb") as file:
+            _, _, pixels = decode_png(file.read())
+    except (KeyError, OSError, RuntimeError):
+        return None
+    view = memoryview(pixels)
+    return sum(1 for i in range(0, len(view), 4) if view[i] < 3 and view[i + 1] < 3 and view[i + 2] < 3)
 
 
 def shading(editor):
@@ -142,7 +154,8 @@ def main() -> int:
                   + ", ".join(f"{n} {ms:.2f}" for n, ms in most)
                   + f"; triangles {frame.get('triangles')}, multisampled {frame.get('multisampled')}, "
                     f"samples {frame.get('samples')}, overflow {frame.get('overflow')}")
-            tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_{name}_lit"})
+            black = black_pixels(tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_{name}_lit"}))
+            print(f"woods_probe: {name}: black pixels {black}")
             for view in ("lighting", "shadow_search", "shadow_filter", "far_woods"):
                 tool("set_render_settings", {"debug_view": view})
                 editor.hover(20)
@@ -179,6 +192,10 @@ def main() -> int:
                     tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_{name}_nobounce_lit"})
                 if label == "multisampling off":
                     tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_{name}_nomsaa"})
+                if label in ("multisampling off", "gi off", "shared edges off"):
+                    # (Black specks that come and go with a setting point at that setting's path.)
+                    shot = tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_{name}_black_check"})
+                    print(f"woods_probe: {name}: {label}: black pixels {black_pixels(shot)}")
                 tool("set_render_settings", undo)
                 editor.hover(20)
                 again, _ = shading(editor)
