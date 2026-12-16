@@ -164,6 +164,15 @@ struct Fixture {
         exporter.finish();
         return n;
     }
+    // Frames until `done` holds, waiting on the workers by the clock (a slow runner's workers may
+    // not have readied the folder in a set number of frames), ten seconds at most.
+    template <class Done> void frames_until(const Done& done) {
+        const auto began = std::chrono::steady_clock::now();
+        while (!done() && std::chrono::steady_clock::now() - began < std::chrono::seconds(10)) {
+            frame();
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+    }
 };
 
 Json simple_cut(world::EntityId id, double seconds = 2.0) {
@@ -405,7 +414,7 @@ GIANT_TEST("export: from and to, 24 and 60 fps; the world arriving and busy work
     GIANT_CHECK(f.run("export_cutscene", {{"name", "walk"}, {"fps", 24}, {"from", 1.0}, {"to", 2.5}, {"width", 32}, {"height", 32}, {"video", false}}).ok);
     // The world coming in: the frame waits (time does not move), then goes on once it is in.
     f.arriving = true;
-    for (int i = 0; i < 1000 && f.exporter.world_waits() < 5; ++i) f.frame(); // (after its folder is readied on a worker)
+    f.frames_until([&] { return f.exporter.world_waits() >= 5; }); // (after its folder is readied on a worker)
     GIANT_CHECK(f.exporter.taken() == 0 && f.exporter.world_waits() == 5 && near(f.cutscenes.time(), 1.0));
     f.arriving = false;
     f.run_out();
@@ -640,7 +649,7 @@ GIANT_TEST("timeline panel export: Export's arguments as export_cutscene takes t
     e.height = 32;
     e.folder = "from panel";
     GIANT_CHECK(f.run("export_cutscene", timeline_export_args("walk", e)).ok);
-    for (int i = 0; i < 1000 && f.exporter.taken() < 2; ++i) f.frame(); // (its folder readied on a worker first)
+    f.frames_until([&] { return f.exporter.taken() >= 2; }); // (its folder readied on a worker first)
     const ExportProgress during = export_progress(f.exporter);
     GIANT_CHECK(std::string(during.words.data()).starts_with("frame ") && during.done > 0.0f && during.done < 1.0f);
     f.run_out();
@@ -961,7 +970,7 @@ GIANT_TEST("export video: cancelled while ffmpeg reads nothing and runs on, it i
     fs::permissions(deaf, fs::perms::owner_all);
     f.exporter.find_ffmpeg = [deaf] { return deaf; };
     GIANT_CHECK(f.run("export_cutscene", {{"name", "walk"}, {"width", 256}, {"height", 256}}).ok);
-    for (int i = 0; i < 20; ++i) f.frame();
+    f.frames_until([&] { return f.exporter.taken() >= 1; });
     GIANT_CHECK(f.exporter.taken() >= 1);
     const auto began = std::chrono::steady_clock::now();
     GIANT_CHECK(f.run("cancel_export").ok);
