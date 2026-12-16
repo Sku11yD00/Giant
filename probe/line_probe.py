@@ -10,19 +10,22 @@ from gate_common import Editor
 from n2_gate import ALL_ON, set_resolution, settle
 from valley_gate import build_valley, wait_scatter, write_map
 
-# Round line3: does the lake's planar mirror show anything? Red, yellow and magenta posts across
-# the big lake at the basin inlet; "planar_only" turns off the other two reflections (voxel cone, screen ray).
+# Round line4: why the lake's planar mirror shows nothing. Posts standing 15 m out of the water
+# (near, middle, far) across the big lake at the basin inlet; the mirror alone ("planar_only": the voxel
+# cone and the screen ray off) with one thing changed at a time.
 VIEWS = [
     ("posts", [-250.0, 31.0, -95.0], [-150.0, 28.0, -60.0]),
-    ("posts_high", [-260.0, 45.0, -100.0], [-150.0, 28.0, -60.0]),
 ]
-POSTS = [([-193.4, 0.0, -75.1], [1.0, 0.1, 0.1]), ([-137.0, 0.0, -55.4], [1.0, 0.9, 0.1]), ([-80.0, 0.0, -35.0], [1.0, 0.1, 1.0])]
+POSTS = [([-235.0, 35.5, -90.0], [1.0, 0.1, 0.1]), ([-193.4, 35.5, -75.1], [1.0, 0.9, 0.1]), ([-137.0, 35.5, -55.4], [1.0, 0.1, 1.0])]
+ONLY = {"gi": False, "screen_space_reflections": False}
 OFFS = [
     ("all", {}),
-    ("planar_off", {"planar_water": False}),
-    ("planar_only", {"gi": False, "screen_space_reflections": False}),
-    ("planar_only_far0", {"gi": False, "screen_space_reflections": False, "planar_water_far": 0.0}),
-    ("nothing", {"gi": False, "screen_space_reflections": False, "planar_water": False}),
+    ("planar_only", dict(ONLY)),
+    ("planar_only_vertex", dict(ONLY, mesh_shaders=False)),
+    ("planar_only_scale1", dict(ONLY, planar_water_scale=1.0)),
+    ("planar_only_lod", dict(ONLY, lod_error_pixels=4.0)),
+    ("planar_only_nofoliage_far0", dict(ONLY, planar_water_far=0.0)),
+    ("nothing", dict(ONLY, planar_water=False)),
 ]
 
 
@@ -38,8 +41,8 @@ def main():
         build_valley(tool, map_file)
         tool("set_render_settings", ALL_ON)
         for at, color in POSTS:
-            made = tool("create_entity", {"shape": "cube", "position": at, "scale": [4.0, 30.0, 4.0],
-                                          "base_color": color, "stand": True})
+            made = tool("create_entity", {"shape": "cube", "position": at, "scale": [3.0, 15.0, 3.0],
+                                          "base_color": color})
             out.write(f"post {made.get('id')} at {made.get('position')}\n")
         for view, pos, look in VIEWS:
             tool("set_camera", {"position": pos, "look_at": look})
