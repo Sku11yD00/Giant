@@ -1442,11 +1442,13 @@ int run(const Options& options) {
                 (void)key_binds.handle_input(*play_input, state.scene, commands, ui->wants_keyboard(), keys_may_run);
             }
         } else if (!state.game_mode) { // (a game has no editor camera, brush or panels: its menus only)
-            // (A cutscene driving the view has the camera: the mouse and keys do not fly it meanwhile.)
-            if (cutscenes.drives_camera()) {
+            // (A cutscene driving the view has the camera: the mouse and keys do not fly it meanwhile.
+            // One held (a preview) gives it up to the person who flies it: its entities stay posed.)
+            if (cutscenes.drives_camera() && !cutscenes.camera_yields()) {
                 viewport_camera.reset();
             } else {
                 viewport_camera.handle_input(input, ui->wants_mouse());
+                if (viewport_camera.flying()) cutscenes.give_up_camera();
             }
             terrain_brush.update(input, ui->wants_mouse(), static_cast<float>(window->point_width()),
                                  static_cast<float>(window->point_height()), delta, state, commands);

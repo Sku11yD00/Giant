@@ -62,7 +62,14 @@ public:
     // those of the one before still waiting are dropped (counted). While it
     // drives the view in play, `lock_player` keeps the player's keys and
     // mouse from moving them; `skippable`: Esc (or stop_cutscene with
-    // `skip`) ends it. Empty: playing; else why not.
+    // `skip`) ends it. Each play is a new serial(); the camera is taken
+    // again (camera_given_up() cleared). Empty: playing; else why not.
+    //
+    // The same cutscene again in the same scene while it plays (a scrub: one
+    // a frame) neither copies it nor lets its entities go: its copy is
+    // current already (every edit of it is followed by refresh), so it is
+    // only moved to `from` (no events fired), its speed set and posed.
+    // Rule: every in-place write to scene.cutscenes calls follow_edit (cutscene_commands.cpp) or replaces the Scene.
     std::string play(const world::Scene& scene, std::string_view name, double from, float speed,
                      bool lock_player = true, bool skippable = true);
     // Replaces the one playing with its edited copy, at the same time (events
@@ -128,11 +135,22 @@ public:
     double time() const { return m_time; }
     float speed() const { return m_speed; }
     bool held() const { return m_held; }       // at its end, held there (end: hold)
-    bool drives_camera() const { return m_playing && !m_cutscene.camera.empty(); }
+    bool drives_camera() const { return m_playing && !m_cutscene.camera.empty() && !m_camera_given_up; }
     // The player's keys and mouse kept from moving them (in play): it drives the view and was played with lock_player.
     bool locks_player() const { return drives_camera() && m_lock_player && !m_held; } // (held at its end: the player is free again)
     bool skippable() const { return m_playing && m_skippable; }
     bool lock_player() const { return m_lock_player; }
+    bool skippable_flag() const { return m_skippable; } // as played (playing or not)
+    // Counts play() calls: which play this is (the Timeline panel's preview is the one it started).
+    u64 serial() const { return m_serial; }
+
+    // Held (speed 0) its camera may be given up: the person flies the editor camera (any fly input
+    // while it is held), and from then on until the next play() it poses its entities but leaves
+    // the camera's position and look where the person puts them (its field of view still keyed).
+    // Nothing is handed back for them when it ends: the person has the camera.
+    bool camera_yields() const { return drives_camera() && m_speed == 0.0f; }
+    void give_up_camera();
+    bool camera_given_up() const { return m_camera_given_up; }
     u32 passes() const { return m_passes; }    // times a looping one went round
     u32 posed() const { return m_posed; }      // entities its tracks posed last update
     u32 missing() const { return m_missing; }  // tracks whose entity is not in the scene (deleted, or a cell not loaded)
@@ -160,6 +178,8 @@ private:
     bool m_held = false;
     bool m_lock_player = true;
     bool m_skippable = true;
+    bool m_camera_given_up = false;
+    u64 m_serial = 0;
     double m_time = 0.0;
     float m_speed = 1.0f;
     u32 m_passes = 0;
