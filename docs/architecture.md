@@ -256,10 +256,16 @@ an offline cooker can use it without a device.
   spread each level averages away (Toksvig), so bumpy surfaces turn rough
   with distance instead of sparkling. Masks (any one channel, such as
   glTF occlusion) are BC4. The top level is resized to sides that are
-  multiples of 4 within `max_size`. A `.gtex` file is a 64-byte header
-  (kind, format, size, mips, layers, contents length, and a hash of header
-  and contents) and the contents in rhi's layout, so `read_file` hands `create_texture` the
-  bytes as they are and `level_offset` finds any level for streaming.
+  multiples of 4 within `max_size`. A `.gtex` file (version 3) is a 64-byte
+  header (kind, format, size, mips, layers, contents length, and a hash of
+  header, level table and contents), a table of each level's compressed
+  length, then each level as its own zstd frame (level 9, with a checksum):
+  up to about half the size of the blocks (1.9x smaller on 2K PBR
+  materials, 1.1-1.2x on noise-like ones;
+  the spike that measured it found neural compression would need frame
+  blending, so it is not used). `read_file` gives `create_texture` the
+  contents in rhi's layout, and `read_file_levels` reads and decompresses
+  only the levels streaming asks for.
   Smaller mips need not be multiples of 4, so a texture streamed from one
   of its levels (part 3b) starts only at a level whose sides are whole
   blocks (`render::coarsest_first_mip`).
@@ -320,7 +326,7 @@ an offline cooker can use it without a device.
   ready texture's residency and keeps it at least at its tail and at most
   as sharp as its materials wanted lately. Finer levels are read on a
   worker (at most `max_level_reads`, 4, at once, the furthest behind
-  first) from the texture's `.gtex` at the level's offset, or from the
+  first) from the texture's `.gtex` (those levels alone, `read_file_levels`), or from the
   cooked levels kept in memory when there is no cache, and handed to
   `stream_texture`; a read whose file changed or went makes it cook again
   (it draws what it has meanwhile), and no read starts while a newer

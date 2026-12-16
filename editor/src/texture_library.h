@@ -188,7 +188,7 @@ public:
     // waits), without uploading (tests).
     void wait_cooked();
     // wait_cooked, then uploads new cooks whole and puts every streamed
-    // texture up whole at once, read on this thread (tests, and a
+    // texture up whole at once, read and decompressed on this thread (tests, and a
     // screenshot that must show textures sharp; levels not wanted go again
     // after trim_after_updates, or at once over gpu_budget_bytes).
     void finish();
