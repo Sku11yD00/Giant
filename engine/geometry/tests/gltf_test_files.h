@@ -121,6 +121,7 @@ struct SkinOptions {
     bool repeated_names = false; // the arm's targets both named "smile"
     std::string arm_target_names; // the arm's two targets' names in their stead, a JSON list ("": smile, blink)
     bool mirrored_uvs = false; // uvs mirrored across the middle row (its vertices split for tangents)
+    std::string elbow_name = "elbow"; // the elbow joint's name (a jaw's, say)
     // With morphs: clips "smile" (the body's weights, linear over bend's
     // keys: smile 0 to 1, blink 0 to 0.5), "wink" (the sword's one target,
     // stepping 0.2 then 0.8) and "pout" (the body's, cubic: values smile
@@ -290,7 +291,7 @@ inline std::vector<u8> skinned_arm(const SkinOptions& o = {}) {
                        std::string(o.second_skin || o.two_nodes ? ",4" : "") + R"(]}],"nodes":[)" +
                        (o.small_root ? R"({"name":"shoulder","scale":[0.01,0.01,0.01],"children":[1]},)"
                                      : R"({"name":"shoulder","children":[1]},)") +
-                       R"({"name":"elbow","translation":[0,1,0],"children":[3]},)" +
+                       R"({"name":")" + o.elbow_name + R"(","translation":[0,1,0],"children":[3]},)" +
                        R"({"name":"body","mesh":0,"skin":0,"translation":[5,0,0]},)" +
                        R"({"name":"sword","mesh":1,"translation":[0,0.5,0]})" +
                        std::string(o.second_skin ? R"(,{"mesh":0,"skin":1})" : "") +

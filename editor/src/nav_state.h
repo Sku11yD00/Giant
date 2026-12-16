@@ -43,6 +43,8 @@
 
 namespace giant::editor {
 
+class LiveReport;
+
 // The boxes an entity stands in the way with (none for those that do not).
 void nav_obstacles(const world::Scene& scene, const world::Entity& e, const render::Renderer* renderer,
                    const MeshLibrary* meshes, std::vector<nav::Obstacle>& out);
@@ -94,6 +96,9 @@ public:
     usize stale() const { return m_dirty.size(); }
     u64 tiles_built() const { return m_built; } // ever
     const nav::NavSettings& settings() const { return m_map.settings(); }
+
+    // Its counts, for take_snapshot (live_snapshot.h).
+    void report_live(LiveReport& report) const;
 
 private:
     struct Inputs {

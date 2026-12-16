@@ -97,6 +97,27 @@ std::optional<std::string> check_water(const Water& w) {
     return std::nullopt;
 }
 
+std::optional<std::string> check_lake_shore(const Water& w) {
+    if (w.kind != WaterKind::lake) return std::nullopt;
+    std::vector<WaterPoint> points;
+    points.reserve(w.outline.size());
+    for (const WaterPoint& p : w.outline) {
+        if (points.empty() || !(p == points.back())) points.push_back(p);
+    }
+    while (points.size() > 1 && points.back() == points.front()) points.pop_back();
+    if (points.size() < 3) return "a lake's outline needs 3 or more different points";
+    const WaterPoint& o = points[0];
+    double area = 0.0;
+    for (usize i = 0; i < points.size(); ++i) {
+        const WaterPoint& a = points[i];
+        const WaterPoint& b = points[(i + 1) % points.size()];
+        area += (a.x - o.x) * (b.z - o.z) - (b.x - o.x) * (a.z - o.z);
+    }
+    if (!(std::fabs(area) > 0.0) || !std::isfinite(area)) return "a lake's outline has no area (its points lie in a line)";
+    if (shore_crosses_itself(points)) return "a lake's outline crosses or touches itself";
+    return std::nullopt;
+}
+
 bool water_bounds(const Water& w, double& min_x, double& min_z, double& max_x, double& max_z) {
     if (w.kind == WaterKind::sea) return false;
     min_x = min_z = std::numeric_limits<double>::infinity();

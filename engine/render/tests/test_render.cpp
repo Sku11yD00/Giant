@@ -4968,6 +4968,220 @@ GIANT_TEST("render: d3d12 multisampled, a pixel that holds three surfaces shows 
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 a masked foliage kind grows only where its bit of the ground's mask is set, none without one") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 64, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // From 10 m straight above (0, 0): flat ground at 0 on the four tiles meeting there, a floor
+    // under it, and one kind of blades growing everywhere it may.
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.settings.voxel_far_field = false;
+    frame.settings.grow_pixels = 0.0f;
+    frame.view.position = {0.0, 10.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {200.0f, 1.0f, 200.0f};
+    instances[0].position = {0.0, -1.0, 0.0};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
+    frame.materials = materials;
+    frame.instances = instances;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {1.0f, 1.0f, 1.0f};
+    renderer->set_foliage_ground_grid(64.0, 2);
+    for (i32 z = -1; z <= 0; ++z) {
+        for (i32 x = -1; x <= 0; ++x) GIANT_CHECK(renderer->set_foliage_heights(x, z, std::vector<float>(4, 0.0f)));
+    }
+    std::vector<FoliageKind> kinds(1);
+    kinds[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    kinds[0].density = 1.0f;
+    kinds[0].spacing = 0.5f;
+    kinds[0].reach = 20.0f;
+    // What a few frames grow (counted on the GPU, read back a frame or two late).
+    const auto grown = [&] {
+        frame.foliage = kinds;
+        int quiet = 0;
+        for (int i = 0; i < 64 && (i < 3 || quiet < 3); ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+            const RenderStats& st = renderer->last_stats();
+            quiet = st.streamed_in == 0 && st.waiting == 0 && st.foliage_ground_waiting == 0 ? quiet + 1 : 0;
+        }
+        device->wait_idle();
+        return renderer->last_stats().foliage_grown;
+    };
+    const u32 unmasked = grown();
+    GIANT_CHECK(unmasked > 100);
+    // Masked, no mask tiles: none.
+    kinds[0].mask = 0;
+    const u32 no_tiles = grown();
+    // Every bit set: as unmasked.
+    const usize texels = usize{k_foliage_mask_side} * k_foliage_mask_side;
+    for (i32 z = -1; z <= 0; ++z) {
+        for (i32 x = -1; x <= 0; ++x) GIANT_CHECK(renderer->set_foliage_mask(x, z, std::vector<u16>(texels, 0xFFFFu)));
+    }
+    const u32 all_set = grown();
+    // Bit 0 west of x = 0 alone (east: the other bits): about half.
+    for (i32 z = -1; z <= 0; ++z) {
+        GIANT_CHECK(renderer->set_foliage_mask(-1, z, std::vector<u16>(texels, 1u)));
+        GIANT_CHECK(renderer->set_foliage_mask(0, z, std::vector<u16>(texels, 0xFFFEu)));
+    }
+    const u32 west = grown();
+    std::printf("    grown: %u unmasked, %u masked without tiles, %u all bits set, %u with bit 0 west only\n", unmasked,
+                no_tiles, all_set, west);
+    GIANT_CHECK(no_tiles == 0);
+    GIANT_CHECK(all_set == unmasked);
+    GIANT_CHECK(std::abs(static_cast<double>(west) - 0.5 * unmasked) <= 0.1 * unmasked);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 the grass's shade darkens the ground between blades, not their tops, and only with blades") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 64, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // From 10 m straight above (0, 0), the sun overhead: a floor at 0, and cubes 0.3 m across grown
+    // on it every half metre (a blade kind: a two-sided material), their tops at 0.15 m.
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.settings.multisampling = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.settings.voxel_far_field = false;
+    frame.settings.grow_pixels = 0.0f;
+    frame.settings.tone_mapper = ToneMapper::linear; // (so light's ratios are the image's, sRGB undone)
+    frame.view.position = {0.0, 10.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {200.0f, 1.0f, 200.0f};
+    std::vector<Material> materials(2);
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
+    materials[1].base_color = {0.5f, 0.5f, 0.5f};
+    materials[1].two_sided = true;
+    frame.materials = materials;
+    frame.instances = instances;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {1.0f, 1.0f, 1.0f};
+    renderer->set_foliage_ground_grid(64.0, 2);
+    for (i32 z = -1; z <= 0; ++z) {
+        for (i32 x = -1; x <= 0; ++x) GIANT_CHECK(renderer->set_foliage_heights(x, z, std::vector<float>(4, 0.0f)));
+    }
+    std::vector<FoliageKind> kinds(1);
+    kinds[0].mesh = renderer->builtin(BuiltinMesh::cube);
+    kinds[0].material = 1;
+    kinds[0].density = 1.0f;
+    kinds[0].spacing = 0.5f;
+    kinds[0].jitter = 0.0f;
+    kinds[0].scale_min = 0.3f;
+    kinds[0].scale_max = 0.3f;
+    kinds[0].reach = 30.0f;
+    frame.foliage = kinds;
+    const auto draw = [&](float shade) {
+        frame.settings.grass_shade = shade;
+        int quiet = 0;
+        for (int i = 0; i < 64 && (i < 4 || quiet < 3); ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+            const RenderStats& st = renderer->last_stats();
+            quiet = st.streamed_in == 0 && st.waiting == 0 && st.foliage_ground_waiting == 0 ? quiet + 1 : 0;
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const std::vector<u8> plain = draw(0.0f);
+    const std::vector<u8> shaded = draw(4.0f);
+    GIANT_CHECK(renderer->last_stats().foliage_grown > 100);
+    GIANT_CHECK(plain.size() == k_w * k_h * 4 && shaded.size() == plain.size());
+    if (plain.size() == k_w * k_h * 4 && shaded.size() == plain.size()) {
+        // The cubes' tops (at 0.15 m, their own top: none over them) keep the sun's full light; the
+        // floor between them takes exp(-0.5 x 4 x 0.156) of it, about 73% (linear; 87% in sRGB's steps).
+        const auto linear = [](int v) {
+            const double c = v / 255.0;
+            return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+        };
+        u32 darker = 0, brighter = 0, kept = 0, as_expected = 0;
+        for (usize i = 0; i < k_w * k_h; ++i) {
+            const int a = plain[i * 4], b = shaded[i * 4];
+            brighter += b > a + 2 ? 1u : 0u;
+            kept += std::abs(a - b) <= 2 ? 1u : 0u;
+            if (b < a - 4 && a > 40) {
+                ++darker;
+                const double ratio = linear(b) / linear(a);
+                as_expected += ratio > 0.66 && ratio < 0.80 ? 1u : 0u;
+            }
+        }
+        std::printf("    of %u pixels: %u darker with the grass's shade (%u by 66 to 80%%), %u kept, %u brighter\n", k_w * k_h,
+                    darker, as_expected, kept, brighter);
+        GIANT_CHECK(brighter == 0);
+        GIANT_CHECK(darker > k_w * k_h / 3);
+        GIANT_CHECK(as_expected > darker * 9 / 10);
+        GIANT_CHECK(kept > k_w * k_h / 6);
+    }
+    // Not blades (a one-sided material): no shade.
+    kinds[0].material = 0;
+    frame.foliage = kinds;
+    const std::vector<u8> opaque_plain = draw(0.0f);
+    const std::vector<u8> opaque_shaded = draw(4.0f);
+    GIANT_CHECK(opaque_plain == opaque_shaded);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 multisampled, a hairstyle's layers of cards are one surface: a pixel of hair shades one other at most") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

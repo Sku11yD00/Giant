@@ -1,6 +1,7 @@
 #include "mesh_library.h"
 
 #include "cc_character.h"
+#include "live_snapshot.h"
 
 #include "giant/anim/motion.h"
 #include "giant/core/log.h"
@@ -23,6 +24,14 @@
 #include <vector>
 
 namespace giant::editor {
+
+void MeshLibrary::report_live(LiveReport& report) const {
+    report.container("meshes", m_meshes);
+    report.cache("mesh paths", m_by_path); // (every spelling asked for, kept)
+    report.container("animation lists", m_animations);
+    report.cache("animation files kept", m_animation_files); // (for the session, by design)
+    report.cache("animation files tried", m_tried);
+}
 
 namespace {
 

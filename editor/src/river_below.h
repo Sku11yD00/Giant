@@ -60,6 +60,11 @@ class RiverBelow {
     // at its end (0 dry to 1; 1 when not running).
     double flow_below() const;
     double flow_at_end() const;
+    // How much of its flow comes down to path point `point` of the river as
+    // last given to the scene (0 dry to 1): above the window's side all of
+    // it, at the side what is let in, below what runs in the stretch above;
+    // 1 when not running.
+    double flow_at(usize point) const;
     u64 writes() const { return m_writes; } // times the scene's river was changed, ever
 
   private:

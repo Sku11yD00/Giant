@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <numeric>
 
@@ -33,19 +34,27 @@ double order_level(const world::Water& w) {
     return top;
 }
 
-// A river's points that lie in a lake at its ends (its first ones up to the
-// first that does not, and its last ones likewise), 1 each: still there, so
-// where a river runs on into a lake (as the ground recipe's do, over the
-// lake's edge) its flow fades out over the stretch it crosses the shore by,
-// not at a line in the lake. A lake counts where the river's surface is at its
-// level (within k_still_level). Empty: none, or not a river.
+constexpr float k_still_level = 0.25f; // metres a river's surface may be off still water's level and run into it
+
+// A river's points that lie in a lake at its ends, or the sea at its last
+// (its first ones up to the first that does not, and its last ones
+// likewise), 1 each: there
+// its current spreads out into still water (the river's mouth: WaterMeshes'
+// plume), so where a river runs on into a lake (as the ground recipe's do,
+// over the lake's edge) its flow fades out in the lake, not at a line. A lake
+// counts where the river's surface is at its level (within k_still_level) and
+// inside its shore; the sea wherever the river is at its level. Empty: none,
+// or not a river.
 std::vector<u8> still_ends(std::span<const world::Water> water, const world::Water& river) {
-    constexpr float k_still_level = 0.25f; // metres
     std::vector<u8> still;
     if (river.kind != world::WaterKind::river || !river.visible || river.path.size() < 2) return still;
-    const auto in_lake = [&](const world::RiverPoint& p) {
+    const auto in_lake = [&](const world::RiverPoint& p, bool sea) {
         for (const world::Water& l : water) {
-            if (l.kind != world::WaterKind::lake || !l.visible || !(std::fabs(l.level - p.level) <= k_still_level)) {
+            if (l.kind == world::WaterKind::river || !l.visible || !(std::fabs(l.level - p.level) <= k_still_level)) {
+                continue;
+            }
+            if (l.kind == world::WaterKind::sea) {
+                if (sea) return true;
                 continue;
             }
             double x0, z0, x1, z1, nearness = 0.0;
@@ -56,8 +65,10 @@ std::vector<u8> still_ends(std::span<const world::Water> water, const world::Wat
     };
     const usize n = river.path.size();
     usize front = 0, back = 0;
-    while (front < n && in_lake(river.path[front])) ++front;
-    while (back < n - front && in_lake(river.path[n - 1 - back])) ++back;
+    // (The sea, which lies everywhere at its level, only at the river's last end: where it
+    // flows out to sea, not along a coastal plain near its level.)
+    while (front < n && in_lake(river.path[front], false)) ++front;
+    while (back < n - front && in_lake(river.path[n - 1 - back], true)) ++back;
     if (front == 0 && back == 0) return still;
     still.assign(n, 0);
     for (usize p = 0; p < front; ++p) still[p] = 1;
@@ -65,7 +76,138 @@ std::vector<u8> still_ends(std::span<const world::Water> water, const world::Wat
     return still;
 }
 
+// The still water a river's end lies in, which its plume is kept inside: a
+// lake at its level (within k_still_level) whose shore holds it, else (at its
+// last end only: `sea`) the sea at its level. Null: none.
+const world::Water* still_at(std::span<const world::Water> water, const world::RiverPoint& p, bool sea) {
+    const world::Water* found_sea = nullptr;
+    for (const world::Water& l : water) {
+        if (l.kind == world::WaterKind::river || !l.visible || !(std::fabs(l.level - p.level) <= k_still_level)) continue;
+        if (l.kind == world::WaterKind::sea) {
+            if (sea && found_sea == nullptr) found_sea = &l;
+            continue;
+        }
+        double x0, z0, x1, z1, nearness = 0.0;
+        if (!world::water_bounds(l, x0, z0, x1, z1) || p.x < x0 || p.x > x1 || p.z < z0 || p.z > z1) continue;
+        if (world::water_part_at(l, 0, p.x, p.z, nearness)) return &l;
+    }
+    return found_sea;
+}
+
+// The still water a river's plumes are kept inside (the bodies its ends lie
+// in: their kinds, levels and shores), summed up: the river is cut again when
+// it changes, and not when other water does.
+u64 still_key(std::span<const world::Water> water, const world::Water& river) {
+    u64 h = 1469598103934665603ull;
+    const auto mix = [&h](u64 v) { h = (h ^ v) * 1099511628211ull; };
+    const auto bits = [](double d) {
+        u64 u = 0;
+        std::memcpy(&u, &d, sizeof u);
+        return u;
+    };
+    for (const bool last : {false, true}) {
+        const world::Water* l = still_at(water, last ? river.path.back() : river.path.front(), last);
+        if (l == nullptr) {
+            mix(0);
+            continue;
+        }
+        mix(static_cast<u64>(l->kind) + 1);
+        mix(bits(static_cast<double>(l->level)));
+        for (const world::WaterPoint& q : l->outline) {
+            mix(bits(q.x));
+            mix(bits(q.z));
+        }
+    }
+    return h;
+}
+
+double smooth01(double t) {
+    t = std::clamp(t, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
 } // namespace
+
+void WaterMeshes::river_plume(const Plume& plume, const PlumeEnd& a, const PlumeEnd& c,
+                              std::vector<render::WaterVertex>& vertices, std::vector<u32>& indices,
+                              const std::function<bool(double, double)>& inside) {
+    // The river's current spreads out into the still water as a plume: fastest
+    // down its middle, fading out over `reach` (k_plume_widths of its width at
+    // the mouth, k_plume_least to k_plume_most metres), widening k_plume_fan
+    // times as it goes; its sides slow sooner (over k_plume_side widths), so
+    // its edges meet the still water without a seam. Where it comes in (its
+    // downstream mouth: `churn` 0 at a lake's outlet) the water churns, white
+    // by its speed, rising from nothing at the mouth to the most half a width
+    // out and fading by k_churn_widths. Three corners across (side, middle,
+    // side) at both ends and every k_plume_piece of the reach between (none
+    // past it: nothing changes there), so the middle's flow shows as a ridge.
+    const double reach = plume.reach;
+    const double side_reach = k_plume_side * plume.width;
+    const double rise = 0.5 * plume.width;
+    const double churn_reach = k_churn_widths * plume.width;
+    const double within = std::fabs(std::min(c.into, reach) - std::min(a.into, reach));
+    const usize pieces = std::clamp<usize>(static_cast<usize>(std::ceil(within / (k_plume_piece * reach))), 1, 8);
+    const double run = std::hypot(c.x - a.x, c.z - a.z);
+    const u32 first = static_cast<u32>(vertices.size());
+    for (usize k = 0; k <= pieces; ++k) {
+        const double t = static_cast<double>(k) / static_cast<double>(pieces);
+        const double into = a.into + (c.into - a.into) * t;
+        const double x = a.x + (c.x - a.x) * t, z = a.z + (c.z - a.z) * t;
+        const float level = a.level + (c.level - a.level) * static_cast<float>(t);
+        double tx = a.tx + (c.tx - a.tx) * t, tz = a.tz + (c.tz - a.tz) * t;
+        const double tl = std::hypot(tx, tz);
+        if (tl > 1e-9) {
+            tx /= tl;
+            tz /= tl;
+        } else if (run > 1e-9) {
+            tx = (c.x - a.x) / run;
+            tz = (c.z - a.z) / run;
+        } else {
+            tx = 1.0;
+            tz = 0.0;
+        }
+        const double own_half = 0.5 * std::max(a.width + (c.width - a.width) * t, 0.0);
+        double half = std::max(own_half, plume.half) * (1.0 + (k_plume_fan - 1.0) * smooth01(into / reach));
+        if (inside && inside(x, z)) {
+            // Drawn in to stay inside the still water (a small pool, a narrow
+            // arm of a lake): the widest each side reaches that is still in it,
+            // never narrower than the river itself. (A corner still out on the
+            // river, at its mouth, keeps its width.)
+            const auto fits = [&](double h) { return inside(x - tz * h, z + tx * h) && inside(x + tz * h, z - tx * h); };
+            if (!fits(half)) {
+                double lo = 0.0, hi = half;
+                for (int k2 = 0; k2 < 6; ++k2) {
+                    const double mid = 0.5 * (lo + hi);
+                    (fits(mid) ? lo : hi) = mid;
+                }
+                half = std::max(lo, own_half);
+            }
+        }
+        const double carry = 1.0 - smooth01(into / reach);
+        const double side_carry = 1.0 - smooth01(into / side_reach);
+        const double white = smooth01(into / rise) * (1.0 - smooth01((into - rise) / (churn_reach - rise)));
+        const float side_rapids = plume.rapids * static_cast<float>(side_carry);
+        const float middle_rapids = std::max(side_rapids, plume.churn * static_cast<float>(white));
+        const float flow_mid = static_cast<float>(plume.speed * carry);
+        const float flow_side = static_cast<float>(plume.speed * side_carry);
+        const auto put = [&](double ox, double oz, float flow, float rapids) {
+            render::WaterVertex v = vertex(x + ox, level, z + oz, static_cast<float>(tx) * flow, static_cast<float>(tz) * flow);
+            v.rapids = rapids;
+            v.slope_x = plume.slope_x;
+            v.slope_z = plume.slope_z;
+            vertices.push_back(v);
+        };
+        put(-tz * half, tx * half, flow_side, side_rapids); // left
+        put(0.0, 0.0, flow_mid, middle_rapids);              // middle
+        put(tz * half, -tx * half, flow_side, side_rapids);  // right
+    }
+    for (usize k = 0; k < pieces; ++k) {
+        const u32 at = first + static_cast<u32>(3 * k);
+        for (const u32 s : {0u, 1u}) {
+            indices.insert(indices.end(), {at + s, at + 3 + s, at + 1 + s, at + 1 + s, at + 3 + s, at + 4 + s});
+        }
+    }
+}
 
 render::WaterLook water_look(const world::Water& w) {
     render::WaterLook l;
@@ -253,11 +395,12 @@ void WaterMeshes::update(std::span<const world::Water> water) {
         for (usize i = 0; i < water.size(); ++i) {
             const world::Water& w = water[i];
             const std::vector<u8> still = still_ends(water, w);
+            const u64 key = still.empty() ? 0 : still_key(water, w);
             // Kept if its shape is the same as before (where it was, or by
             // name): its look and a lake's level are put on when put together.
             const auto same_shape = [&](const Body& b) {
                 return b.water.kind == w.kind && b.water.visible == w.visible && b.water.outline == w.outline &&
-                       b.water.path == w.path && b.water.flow == w.flow && b.still == still;
+                       b.water.path == w.path && b.water.flow == w.flow && b.still == still && b.still_key == key;
             };
             usize kept = taken.size();
             if (i < m_bodies.size() && taken[i] == 0 && same_shape(m_bodies[i])) kept = i;
@@ -273,6 +416,7 @@ void WaterMeshes::update(std::span<const world::Water> water) {
             Body b;
             b.water = w;
             b.still = still;
+            b.still_key = key;
             if (!w.visible) {
                 // Hidden: nothing to cut until shown.
             } else if (w.kind == world::WaterKind::lake) {
@@ -287,6 +431,28 @@ void WaterMeshes::update(std::span<const world::Water> water) {
             } else if (w.kind == world::WaterKind::river && w.path.size() >= 2) {
                 ++m_rebuilds;
                 const usize n = w.path.size();
+                // The still water each end runs into (its first end's, its last's),
+                // and whether a place lies in it: where its plume may run.
+                struct Still {
+                    const world::Water* body = nullptr;
+                    double x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0;
+                };
+                Still ends[2];
+                for (const bool last : {false, true}) {
+                    Still& e = ends[last ? 1 : 0];
+                    e.body = still_at(water, last ? w.path.back() : w.path.front(), last);
+                    if (e.body != nullptr && e.body->kind != world::WaterKind::sea &&
+                        !world::water_bounds(*e.body, e.x0, e.z0, e.x1, e.z1)) {
+                        e.body = nullptr;
+                    }
+                }
+                const auto in_still = [&](const Still& e, double x, double z) {
+                    if (e.body == nullptr) return false;
+                    if (e.body->kind == world::WaterKind::sea) return true;
+                    if (x < e.x0 || x > e.x1 || z < e.z0 || z > e.z1) return false;
+                    double nearness = 0.0;
+                    return world::water_part_at(*e.body, 0, x, z, nearness).has_value();
+                };
                 const auto dir = [&](usize from, usize to, double& dx, double& dz) {
                     dx = w.path[to].x - w.path[from].x;
                     dz = w.path[to].z - w.path[from].z;
@@ -319,6 +485,8 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                     slope = rise > 0.0 ? k_slope_most : (rise < 0.0 ? -k_slope_most : 0.0);
                     return false; // (no run: no way along it)
                 };
+                // (A river wholly in a lake: still all along.)
+                const bool all_still = !still.empty() && std::ranges::all_of(still, [](u8 v) { return v != 0; });
                 std::vector<Bank> banks(n);
                 for (usize p = 0; p < n; ++p) {
                     double ix = 0.0, iz = 0.0, ox = 0.0, oz = 0.0;
@@ -351,7 +519,7 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                         }
                     }
                     const double slope = stretches > 0 ? sum / stretches : 0.0;
-                    const float flow = still.empty() || still[p] == 0 ? w.flow : 0.0f;
+                    const float flow = all_still ? 0.0f : w.flow;
                     banks[p] = {rp.x - tz * half, rp.z + tx * half, rp.x + tz * half, rp.z - tx * half, tx, tz,
                                 static_cast<float>(tx) * flow, static_cast<float>(tz) * flow,
                                 static_cast<float>(tx * slope), static_cast<float>(tz * slope)};
@@ -385,10 +553,131 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                     return Bank{l(a.lx, c.lx), l(a.lz, c.lz), l(a.rx, c.rx), l(a.rz, c.rz), l(a.tx, c.tx), l(a.tz, c.tz),
                                 lf(a.fx, c.fx), lf(a.fz, c.fz), lf(a.slope_x, c.slope_x), lf(a.slope_z, c.slope_z)};
                 };
+                // The river's mouths (water plan W4c): where it runs on into a lake or
+                // the sea (`still`), the mouth is the last point that runs (at its
+                // first end, the first; below a fall into the water, the fall's
+                // foot: the fall is drawn as one), and each point out in the still
+                // water lies `into` metres along the river from it (-1: not out there).
+                std::vector<double> into(n, -1.0);
+                usize mouth_at[2] = {n, n}; // its first end's mouth, its last end's (n: none)
+                if (!still.empty() && !all_still) {
+                    usize front = 0, back = 0;
+                    while (front < n && still[front] != 0) ++front;
+                    while (back < n - front && still[n - 1 - back] != 0) ++back;
+                    const auto steep = [&](usize q) { return stretch_rapids[q] > 0.0f; }; // (stretch q to q + 1)
+                    if (front > 0) {
+                        usize m = front;
+                        while (m > 0 && steep(m - 1)) --m;
+                        mouth_at[0] = m;
+                        double d = 0.0;
+                        into[m] = 0.0;
+                        for (usize p = m; p-- > 0;) {
+                            d += std::hypot(w.path[p + 1].x - w.path[p].x, w.path[p + 1].z - w.path[p].z);
+                            into[p] = d;
+                        }
+                    }
+                    if (back > 0) {
+                        usize m = n - 1 - back;
+                        while (m + 1 < n && steep(m)) ++m;
+                        mouth_at[1] = m;
+                        double d = 0.0;
+                        into[m] = 0.0;
+                        for (usize p = m + 1; p < n; ++p) {
+                            d += std::hypot(w.path[p].x - w.path[p - 1].x, w.path[p].z - w.path[p - 1].z);
+                            into[p] = d;
+                        }
+                    }
+                }
+                // Each mouth's plume: its reach, the width it starts at (its banks
+                // there, widened at a bend), how white the river comes in.
+                // How far out each end's plume may reach (-1: its own reach): no
+                // further than the still water goes straight on past the river's end,
+                // so its current fades to nothing at the far shore, not at a line.
+                double room[2] = {-1.0, -1.0};
+                const auto plume_at = [&](usize mouth, bool downstream) {
+                    const world::RiverPoint& m = w.path[mouth];
+                    Plume pl;
+                    pl.width = std::max(static_cast<double>(m.width), 0.5);
+                    pl.reach = std::clamp(k_plume_widths * pl.width, k_plume_least, k_plume_most);
+                    const double limit = room[downstream ? 1 : 0];
+                    if (limit >= 0.0) pl.reach = std::max(std::min(pl.reach, limit), 1.0);
+                    pl.half = 0.5 * std::hypot(banks[mouth].lx - banks[mouth].rx, banks[mouth].lz - banks[mouth].rz);
+                    pl.speed = std::max(w.flow, 0.0f);
+                    pl.churn = downstream ? std::min(k_churn_most, pl.speed * k_churn_per_speed) : 0.0f;
+                    pl.rapids = point_rapids(mouth);
+                    return pl;
+                };
+                const auto plume_end = [&](usize q) {
+                    const world::RiverPoint& rp = w.path[q];
+                    return PlumeEnd{rp.x, rp.z, rp.level, std::max(static_cast<double>(rp.width), 0.0), banks[q].tx,
+                                    banks[q].tz, into[q]};
+                };
+                // Past the river's end out in still water, the plume runs on straight
+                // to its reach (a river that ends a few metres into a lake, as the
+                // recipe's do, would else end its current at a line), but only as far
+                // as that water goes: past its shore, over ground or a pool's wall, it
+                // would lie as a sheet on the land or in the air. Stepped out half a
+                // width at a time, the last step halved down to where the shore is.
+                const auto room_past = [&](usize end, usize mouth, bool downstream) {
+                    const Still& e = ends[downstream ? 1 : 0];
+                    const Plume pl = plume_at(mouth, downstream);
+                    if (!(into[end] < pl.reach)) return;
+                    const PlumeEnd from = plume_end(end);
+                    const double way = downstream ? 1.0 : -1.0;
+                    const double most = pl.reach - into[end];
+                    const auto in = [&](double d) { return in_still(e, from.x + way * from.tx * d, from.z + way * from.tz * d); };
+                    const double step = std::clamp(0.5 * pl.width, 1.0, 8.0);
+                    double more = 0.0;
+                    while (more < most) {
+                        const double next = std::min(more + step, most);
+                        if (!in(next)) {
+                            double lo = more, hi = next;
+                            for (int k = 0; k < 6; ++k) {
+                                const double mid = 0.5 * (lo + hi);
+                                (in(mid) ? lo : hi) = mid;
+                            }
+                            more = lo;
+                            room[downstream ? 1 : 0] = into[end] + more;
+                            return;
+                        }
+                        more = next;
+                    }
+                };
+                const auto tail = [&](usize end, usize mouth, bool downstream) {
+                    const Plume pl = plume_at(mouth, downstream);
+                    if (!(into[end] < pl.reach)) return;
+                    const PlumeEnd from = plume_end(end);
+                    const double way = downstream ? 1.0 : -1.0;
+                    const double more = pl.reach - into[end];
+                    PlumeEnd to = from;
+                    to.x += way * from.tx * more;
+                    to.z += way * from.tz * more;
+                    to.into = pl.reach;
+                    const Still& e = ends[downstream ? 1 : 0];
+                    const auto inside = [&](double x, double z) { return in_still(e, x, z); };
+                    if (downstream) {
+                        river_plume(pl, from, to, b.vertices, b.indices, inside);
+                    } else {
+                        river_plume(pl, to, from, b.vertices, b.indices, inside);
+                    }
+                };
+                if (mouth_at[0] < n) room_past(0, mouth_at[0], false);
+                if (mouth_at[1] < n) room_past(n - 1, mouth_at[1], true);
+                if (mouth_at[0] < n) tail(0, mouth_at[0], false);
+                if (mouth_at[1] < n) tail(n - 1, mouth_at[1], true);
                 // Each stretch its own corners (its slope its own where it is a
                 // waterfall): two across at each end, and where its white fades,
-                // two more a fade's length in.
+                // two more a fade's length in. Out in a lake or the sea from a
+                // mouth, the river's plume instead (river_plume).
                 for (usize p = 0; p + 1 < n; ++p) {
+                    if (into[p] >= 0.0 && into[p + 1] >= 0.0) {
+                        const bool downstream = mouth_at[1] < n && p >= mouth_at[1];
+                        const Still& e = ends[downstream ? 1 : 0];
+                        river_plume(plume_at(downstream ? mouth_at[1] : mouth_at[0], downstream), plume_end(p),
+                                    plume_end(p + 1), b.vertices, b.indices,
+                                    [&](double x, double z) { return in_still(e, x, z); });
+                        continue;
+                    }
                     double own = 0.0;
                     const bool sheer = !stretch_slope(p, own) && own != 0.0; // a waterfall: its own, the steepest
                     const double run = std::hypot(w.path[p + 1].x - w.path[p].x, w.path[p + 1].z - w.path[p].z);

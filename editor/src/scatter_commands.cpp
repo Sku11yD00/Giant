@@ -249,11 +249,16 @@ Json layer_properties() {
                    {"description", "Grass, twigs, pebbles: not placed per cell but grown by the GPU each frame "
                                    "about the camera out to `reach`, bent flat by stomps (standing again over 90 s) "
                                    "and torn out by deep ones. Items: meshes or built-in shapes (no kits or trees); "
-                                   "no area, outline, avoid or graph; no layer may avoid it. At most 16 items "
-                                   "over all dense layers are drawn. Default false."}}},
+                                   "no avoid or graph; no layer may avoid it. area, outline, erased dabs "
+                                   "(brush_scatter) and keep_out_of_water hold it through a mask of 0.5 m texels. "
+                                   "At most 16 items over all dense layers are drawn. Default false."}}},
         {"reach", number(world::k_min_dense_reach, world::k_max_dense_reach,
                          "Dense only: metres from the camera it grows to (thinned out over the last third). "
                          "Default 40.")},
+        {"keep_out_of_water", {{"type", "boolean"},
+                               {"description", "Dense only: none grows on ground under water (lakes, rivers, "
+                                               "the sea: where the water's surface is over the ground); only in a "
+                                               "scene with visible water (none: it costs nothing). Default true."}}},
     };
 }
 
@@ -365,6 +370,7 @@ std::string apply_layer(const Json& args, ScatterLayer& l, EditorState& state) {
     l.visible = args.value("visible", l.visible);
     l.dense = args.value("dense", l.dense);
     l.reach = args.value("reach", l.reach);
+    l.keep_out_of_water = args.value("keep_out_of_water", l.keep_out_of_water);
     if (const auto bad = world::check_scatter_layer(l, state.scene.scatter_graphs)) return *bad;
     return {};
 }
@@ -418,7 +424,8 @@ Json layer_json(const ScatterLayer& l) {
                 {"seed", l.seed},
                 {"visible", l.visible},
                 {"dense", l.dense},
-                {"reach", l.reach}};
+                {"reach", l.reach},
+                {"keep_out_of_water", l.keep_out_of_water}};
     out["area"] = l.area ? Json{{"from", {l.area->from_x, l.area->from_z}}, {"to", {l.area->to_x, l.area->to_z}}}
                          : Json(nullptr);
     Json outline = Json::array();
@@ -618,7 +625,8 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
         {"brush_scatter",
          "Paints or erases a scatter layer by hand, like a brush: a stroke through `points` ([x, z] metres, one "
          "or more) `radius` metres wide. erase: no point of the layer (its rules' or its graph's) is placed "
-         "within the stroke, and layers avoiding it see them gone (not on dense layers). paint: the layer's "
+         "within the stroke, and layers avoiding it see them gone (on a dense layer: none grows there, its mask "
+         "made again on the tiles the stroke touches). paint (not on dense layers): the layer's "
          "graph's paint node (`node`, or its only one) makes points inside the stroke too, about its spacing "
          "apart; add one to the graph first (op paint, wired into what places, e.g. a merge with the rest). "
          "restore: takes erased dabs back where the stroke passes (their middles within it). clear: forgets all "
@@ -647,6 +655,10 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
              if (mode != "clear" && path.empty()) return CommandResult::failure("a stroke needs one or more points");
              ScatterLayer changed = *layer;
              world::ScatterNode* paint = nullptr;
+             if (mode == "paint" && changed.dense) {
+                 return CommandResult::failure("a dense layer is not painted (it grows wherever its rules let it): "
+                                               "erase, restore or clear");
+             }
              if (mode == "paint" || (mode == "clear" && args.contains("node"))) {
                  if (!changed.graph) {
                      return CommandResult::failure("the layer has no graph, so no paint node (set_scatter_layer graph: "
@@ -981,12 +993,12 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
         roles[role] = {{"type", "array"}, {"items", item_schema()}, {"minItems", 1}, {"maxItems", world::k_max_scatter_items}};
     }
     Json biome_area = layer_properties()["area"];
-    biome_area["description"] = "The graph layers only within this rectangle (an area node in each graph); dense "
-                                "layers (grass, flowers) cannot be held to it. Null or left out: everywhere.";
+    biome_area["description"] = "Only within this rectangle (an area node in each graph; the dense layers' own "
+                                "area). Null or left out: everywhere.";
     Json biome_outline = layer_properties()["outline"];
     biome_outline["description"] = "The graph layers only inside this outline, 3 or more [x, z] points (an outline "
-                                   "node in each graph; inside `area` too when both are given); dense layers cannot "
-                                   "be held to it.";
+                                   "node in each graph, the dense layers' own outline; inside `area` too when both "
+                                   "are given).";
     Json biome_names = Json::array();
     for (const std::string_view b : scatter_biome_names()) biome_names.push_back(std::string(b));
     add(registry,
@@ -999,9 +1011,8 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
          "sea's); needs water: create_water) or "
          "rocky_slope (rocks, trees, bushes, grass, flowers: rocks on steep ground, sparse trees between). A role "
          "left out has no layer. Grass and flowers are dense layers (grown on the GPU about the camera; meshes or "
-         "shapes only; at most 16 items over all the scene's dense layers, more refused): `area` and `outline` "
-         "cannot hold them, and with a lake or the sea in the scene they grow only above the lowest one's level "
-         "(not kept out of rivers or higher lakes). `area` and `outline` hold the other layers. The layers are "
+         "shapes only; at most 16 items over all the scene's dense layers, more refused), kept out of water "
+         "(keep_out_of_water: lakes, rivers, the sea). `area` and `outline` hold every layer. The layers are "
          "named \"<prefix>_<role>\" (prefix default: the preset's name) and placed "
          "by graphs whose shared rules are graphs of the scene's library (biome/gentle_ground, biome/steep_ground, "
          "biome/thin_by_noise, biome/dry_land, biome/near_water), added when missing (ones there are "
@@ -1043,13 +1054,6 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
                  if (std::string bad = apply_layer(where, holder, state); !bad.empty()) return CommandResult::failure(bad);
                  bounds.area = holder.area;
                  bounds.outline = holder.outline;
-             }
-             // Grass and flowers out of the water: above the lowest lake or sea (rivers run downhill, so no
-             // one level keeps them out of a river).
-             for (const world::Water& w : state.scene.water) {
-                 if (!w.visible || w.kind == world::WaterKind::river) continue;
-                 const float above = w.level + 0.05f;
-                 bounds.dry_above = bounds.dry_above ? std::min(*bounds.dry_above, above) : above;
              }
              ScatterBiome biome;
              if (auto bad = make_scatter_biome(preset, prefix, items, args.value("seed", 1u), bounds, biome)) {

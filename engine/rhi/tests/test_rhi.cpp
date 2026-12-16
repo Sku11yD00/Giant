@@ -17,6 +17,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace giant;
@@ -295,6 +296,62 @@ GIANT_TEST("rhi: stale handles stop resolving after destroy") {
     GIANT_CHECK(texture_from_ui_id(ui_texture_id(texture)) == texture);
     GIANT_CHECK(ui_texture_id(texture) != 0);
     device->destroy(texture);
+}
+
+GIANT_TEST("rhi: live resources are grouped by name, the names kept by the device") {
+    auto device = null_device();
+    if (device == nullptr) {
+        GIANT_CHECK(false);
+        return;
+    }
+    const auto group = [&](std::string_view name, bool texture) {
+        for (const LiveResourceGroup& g : device->live_resources()) {
+            if (g.texture == texture && std::string_view(g.name) == name) {
+                return g;
+            }
+        }
+        return LiveResourceGroup{};
+    };
+    std::vector<BufferHandle> buffers;
+    for (u32 i = 0; i < 3; ++i) {
+        // Each name from a string that dies with the loop: the device keeps its own.
+        const std::string name = std::string("leaky ") + "buffer";
+        BufferDesc desc;
+        desc.size = 64 * (i + 1);
+        desc.name = name.c_str();
+        buffers.push_back(device->create_buffer(desc));
+    }
+    BufferDesc other;
+    other.size = 16;
+    other.name = "other";
+    const BufferHandle lone = device->create_buffer(other);
+    TextureDesc tdesc;
+    tdesc.width = 8;
+    tdesc.height = 4;
+    tdesc.format = Format::rgba8_unorm;
+    tdesc.name = "leaky buffer"; // a texture of that name is its own group
+    const TextureHandle texture = device->create_texture(tdesc);
+
+    GIANT_CHECK(std::string_view(device->describe(buffers[0])->name) == "leaky buffer");
+    const LiveResourceGroup leaky = group("leaky buffer", false);
+    GIANT_CHECK(leaky.count == 3 && leaky.bytes == 64 + 128 + 192);
+    GIANT_CHECK(group("other", false).count == 1 && group("other", false).bytes == 16);
+    const LiveResourceGroup tex = group("leaky buffer", true);
+    GIANT_CHECK(tex.count == 1 && tex.bytes == 8 * 4 * 4);
+    // Largest first.
+    const std::vector<LiveResourceGroup> all = device->live_resources();
+    for (usize i = 1; i < all.size(); ++i) {
+        GIANT_CHECK(all[i - 1].bytes >= all[i].bytes);
+    }
+
+    device->destroy(buffers[1]);
+    GIANT_CHECK(group("leaky buffer", false).count == 2 && group("leaky buffer", false).bytes == 64 + 192);
+    device->destroy(buffers[0]);
+    device->destroy(buffers[2]);
+    device->destroy(lone);
+    device->destroy(texture);
+    GIANT_CHECK(group("leaky buffer", false).count == 0 && group("leaky buffer", true).count == 0);
+    GIANT_CHECK(device->live_pipelines() == 0);
 }
 
 GIANT_TEST("rhi: descriptors exist only for the views a resource has") {

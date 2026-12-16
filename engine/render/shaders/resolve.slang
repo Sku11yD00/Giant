@@ -1060,13 +1060,36 @@ float glow_noise(float2 p) {
     return lerp(lerp(glow_hash(i), glow_hash(i + float2(1.0, 0.0)), u.x),
                 lerp(glow_hash(i + float2(0.0, 1.0)), glow_hash(i + float2(1.0, 1.0)), u.x), u.y);
 }
-// Thin winding lines over the uvs (a noise's middle contour, its field bent by another
-// noise), drifting with `flow`; `footprint`: the pixel's size in uv. Lines thinner than a
-// pixel would sparkle, so far off they fade into their average.
-float glow_lines(float2 uv, float scale, float flow, float footprint) {
-    float2 p = uv * scale;
-    p += float2(glow_noise(p * 0.5 + flow * 0.15), glow_noise(p * 0.5 + float2(17.3, 5.1) - flow * 0.15)) * 1.5;
-    const float v = glow_noise(p + float2(flow * 0.3, 0.0));
+// (pcg3d, Jarzynski and Olano 2020: one integer hash a lattice corner.)
+float glow_hash3(float3 p) {
+    uint3 v = uint3(int3(p)) * 1664525u + 1013904223u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z;
+    return float(v.x >> 8u) * (1.0 / 16777216.0);
+}
+float glow_noise3(float3 p) {
+    const float3 i = floor(p);
+    const float3 f = frac(p);
+    const float3 u = f * f * (3.0 - 2.0 * f);
+    const float a = lerp(lerp(glow_hash3(i), glow_hash3(i + float3(1, 0, 0)), u.x),
+                         lerp(glow_hash3(i + float3(0, 1, 0)), glow_hash3(i + float3(1, 1, 0)), u.x), u.y);
+    const float b = lerp(lerp(glow_hash3(i + float3(0, 0, 1)), glow_hash3(i + float3(1, 0, 1)), u.x),
+                         lerp(glow_hash3(i + float3(0, 1, 1)), glow_hash3(i + float3(1, 1, 1)), u.x), u.y);
+    return lerp(a, b, u.z);
+}
+// Thin winding lines over her body (a noise's middle contour, its field bent by another
+// noise), drifting with `flow`; `at`: the point from her feet in heights of her, so the
+// lines run on across her skin's parts (by their uvs they broke at each part's seam: a
+// hard edge round her hips); `footprint`: the pixel's size in her heights. Lines thinner
+// than a pixel would sparkle, so far off they fade into their average.
+float glow_lines(float3 at, float scale, float flow, float footprint) {
+    float3 p = at * scale;
+    p += float3(glow_noise3(p * 0.5 + flow * 0.15), glow_noise3(p * 0.5 + float3(17.3, 5.1, 2.9) - flow * 0.15),
+                glow_noise3(p * 0.5 + float3(4.2, 9.7, 13.5) + flow * 0.1)) * 1.5;
+    const float v = glow_noise3(p + float3(flow * 0.3, 0.0, 0.0));
     // (The bent field changes about three times as fast as the uvs: a pixel spans that much of it.)
     const float pixel = footprint * scale * 3.0;
     const float width = 0.035 + pixel * 0.5;
@@ -1074,7 +1097,7 @@ float glow_lines(float2 uv, float scale, float flow, float footprint) {
     // Further, faded into what it averages to (a line's share of the field) before it is under a pixel.
     return lerp(line, min(width * 1.2, 1.0), saturate((pixel - 0.1) * 4.0));
 }
-float3 skin_glow(Extras e, uint look_at, Hit s, float3 world, float3 n, float3 to_eye) {
+float3 skin_glow(Extras e, uint look_at, Hit s, float3 world, float3 n, float3 to_eye, float pixel_size) {
     ByteAddressBuffer b = read_buffer(e.skin_looks);
     const uint w = b.Load(look_at + k_skin_glow_look);
     if (w == 0xFFFFFFFFu) {
@@ -1089,10 +1112,11 @@ float3 skin_glow(Extras e, uint look_at, Hit s, float3 world, float3 n, float3 t
     const float core_strength = asfloat(b.Load(at + 80));
     const float facing = saturate(abs(dot(n, to_eye)));
     const float rim = (1.0 - facing) * (1.0 - facing) * (1.0 - facing);
+    pixel_size /= max(facing, 0.25); // (a slanting surface's pixel spans more of her: the rim's lines fade sooner)
     float glow = shares.x + shares.y * rim;
     if (shares.z > 0.0) {
-        const float footprint = max(length(s.uv_dx), length(s.uv_dy));
-        glow += shares.z * glow_lines(s.uv, shares.w, band.x, footprint);
+        const float height = max(feet.w, 1e-3);
+        glow += shares.z * glow_lines((world - feet.xyz) / height, shares.w, band.x, pixel_size / height);
     }
     if (band.y > 0.0) {
         const float h = (world.y - feet.y) / max(feet.w, 1e-3);
@@ -1147,9 +1171,11 @@ float3 skin_glow(Extras e, uint look_at, Hit s, float3 world, float3 n, float3 t
 // the same seen square on. (The copies fade in by the longer axis, as
 // before: at grazing angles fewer are in at all.)
 //
-// A giant's pores keep a person's size: the map's bumps (and its copies')
-// are drawn 1/scale as deep on a character's skin (k_material_skin_sized)
-// drawn `scale` times a person's. What is not drawn, because of that or
+// A giant's pores keep near a person's size: the map's bumps (and its
+// copies') are drawn scale^-k_giant_detail_fade as deep on a character's
+// skin (k_material_skin_sized) drawn `scale` times a person's (0.63 of the
+// depth at 10x, 0.4 at 100x: at 1/scale her skin read smooth from 3x, at a
+// whole depth a coarse pebbled hide; the owner's PC, 2026-12-16). What is not drawn, because of that or
 // because the map's texels are finer than a pixel (its levels average its
 // slopes away: at a person's size and usual distances, nearly all of
 // them), is not lost: it roughens the highlight instead (`lost`, as
@@ -1164,6 +1190,7 @@ float3 skin_glow(Extras e, uint look_at, Hit s, float3 world, float3 n, float3 t
 // is as bumpy as either side), the map itself plainly (one read in place
 // of sample_smooth's four).
 static const uint k_detail_layers = 3;          // finer copies at most (64 times finer than the map)
+static const float k_giant_detail_fade = 0.2;   // a giant's bumps: scale^-this as deep
 static const float k_detail_layer_step = 4.0;   // each copy's uvs: the one above's times this (two mip levels)
 static const float k_detail_layer_depth = 0.6;  // each copy's bumps: this deep of the one above's
 static const float2 k_detail_layer_turn = float2(-0.7374, 0.6755); // cos, sin of the golden angle (2.4 radians)
@@ -1199,8 +1226,9 @@ float3 skin_detail(Extras e, Hit s, float3 n, bool edge, out float lost) {
     if (d.x == k_no_texture || !(whole > 0.0)) {
         return n;
     }
-    // (A giant's: her pores a person's size, the map's drawn 1/scale as deep.)
-    const float giant = (s.flags & k_material_skin_sized) != 0u && s.scale > 1.0 ? s.scale : 1.0;
+    // (A giant's: her pores nearer a person's size, the map's drawn shallower as she grows.)
+    const float scale_of = (s.flags & k_material_skin_sized) != 0u && s.scale > 1.0 ? s.scale : 1.0;
+    const float giant = pow(scale_of, k_giant_detail_fade); // (how much shallower)
     const float strength = whole / giant;
     Texture2D<float4> map = read_texture_nonuniform(d.x);
     const SamplerState wrap = get_sampler(k_sampler_anisotropic_wrap);
@@ -1252,7 +1280,7 @@ float3 skin_detail(Extras e, Hit s, float3 n, bool edge, out float lost) {
             turns[layer] = turn;
             // (A copy as fine as a person's pores or finer is drawn whole on a giant: her
             // pores come back up close.)
-            const float person = min(1.0, scale / giant);
+            const float person = max(min(1.0, scale / scale_of), 1.0 / giant); // (and as deep as the map at least)
             weights[layer] = on ? depth * fade * person : 0.0;
             drawn = on ? max(drawn, fade * person) : drawn;
             lods[layer] = max(log2(max(texels / k_detail_copy_aniso, own_shorter * scale)), 0.0);
@@ -1910,7 +1938,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // specks on her shaded hand at 10x; a person's thin ears and fingers are unchanged.
         skin_through = float3(b.y, k_skin_reach_mm / max(a.x, 1e-4),
                               sized ? k_skin_least_through * max(s.scale - 1.0, 0.0) : 0.0);
-        emissive += skin_glow(extras, skin_at, s, world, n, safe_normalize(-from_eye, n));
+        emissive += skin_glow(extras, skin_at, s, world, n, safe_normalize(-from_eye, n),
+                              length(from_eye) * 2.0 / max(f.p11 * f.height, 1e-6));
     }
     hair_cards(extras, s, n, occlusion, lobes, base, metal);
     const float canopy = asfloat(materials.Load(material_at + 60));
@@ -2086,6 +2115,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (screen && extras.contact_on != 0u && sun > 0.0 && dot(surface_n, f.sun_direction.xyz) > 0.0) {
         sun *= read_texture_float(extras.contact).Load(int3(int2(pixel), 0));
     }
+    // The grass's shade (foliage.h): the sun and sky through the blades over this point.
+    const float2 grass = grass_through(extras, world, f.sun_direction.y);
+    sun *= grass.x;
     // A leaf facing away from the sun: none of it on this face, whatever the crown's bent normal
     // says (the lookup was on its other side); what was found there shines through it below.
     const float leaf_shine = sun;
@@ -2161,6 +2193,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         ambient_occlusion(extras, f, pixel, world, surface_n, ao, bend);
         occlusion *= ao;
     }
+    occlusion *= grass.y;
     float3 bounced = float3(0.0, 0.0, 0.0);
     if (screen && extras.occlusion_on != 0u) {
         // Characters near: the light their bodies shut out, and give back.

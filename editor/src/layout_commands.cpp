@@ -88,7 +88,6 @@ CommandResult show_scatter_graph(const Json& args, EditorState& state) {
         const std::string name = args["layer"].get<std::string>();
         const world::ScatterLayer* l = find_layer(scene, name);
         if (l == nullptr) return CommandResult::failure("no scatter layer named " + name + " (get_scatter lists them)");
-        if (l->dense) return CommandResult::failure("layer " + name + " is dense (grown on the GPU by its own rules): it has no graph");
         target = {false, name, {}};
     } else if (args.contains("subgraph")) {
         const std::string name = args["subgraph"].get<std::string>();
@@ -132,9 +131,12 @@ CommandResult show_scatter_graph(const Json& args, EditorState& state) {
         if (!brush.layer.empty()) {
             const world::ScatterLayer* l = find_layer(scene, brush.layer);
             if (l == nullptr) return CommandResult::failure("brush: no scatter layer named " + brush.layer);
-            if (l->dense) return CommandResult::failure("brush: layer " + brush.layer + " is dense: it is not brushed");
         }
         if (b.contains("mode")) brush.mode = b["mode"].get<std::string>();
+        if (const world::ScatterLayer* l = find_layer(scene, brush.layer); l != nullptr && l->dense && brush.mode == "paint") {
+            if (b.contains("mode")) return CommandResult::failure("brush: layer " + brush.layer + " is dense: it is erased, not painted");
+            brush.mode = "erase"; // (a dense layer picked with the paint brush on)
+        }
         if (b.contains("radius")) brush.radius = b["radius"].get<float>();
         if (b.contains("node")) {
             brush.node = b["node"].get<std::string>();
@@ -179,7 +181,8 @@ void register_layout_commands(ai::CommandRegistry& registry, EditorState& state)
          "node (node; \"\" none) so its points round the camera are shown live in the viewport, and sets the scatter "
          "brush (brush: on or off, mode, radius in metres, the layer brushed (default: the one shown), the paint node, "
          "and ring_at [x, z] to draw its circle there while the pointer is not over the viewport, null: not; turning the "
-         "brush on or off in the panels clears it). Fields "
+         "brush on or off in the panels clears it; a dense layer is erased or restored, not painted: brushing one "
+         "with paint picked turns it to erase). Fields "
          "left out stay as they are. With no arguments it changes nothing and reports: what the panel shows (taken: "
          "the panel has drawn the last request), the brush, and the live preview's last result (the layer and node "
          "as placed, points: shown over all 9 cells round the camera, cut: more there than shown, counts: each node's "

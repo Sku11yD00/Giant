@@ -724,7 +724,7 @@ struct ScatterLayer {
     std::vector<GroundPoint> outline; // none, or 3 or more points: only inside them (and the area)
     std::vector<ScatterAvoid> avoid;  // keeps clear of earlier layers' points
     // Erased by hand (brush_scatter): no point of the layer, its rules' or its graph's, inside
-    // these dabs (layers avoiding it see them gone too). Not on dense layers.
+    // these dabs (layers avoiding it see them gone too). On a dense layer: none grows there.
     std::vector<ScatterDab> erase;
     // A graph places the points instead of the rules above (spacing to
     // avoid are then not used; area, outline and avoid must be left out:
@@ -733,11 +733,14 @@ struct ScatterLayer {
     // Dense: grass, twigs, pebbles. Not placed per cell but grown by the
     // GPU each frame within `reach` metres of the camera (thinned out over
     // its last third), bent by stomps and torn out by deep ones. Its items
-    // are meshes or built-in shapes (no kits or trees); it has no area,
-    // outline, avoid rules or graph, and no layer avoids it. At most
+    // are meshes or built-in shapes (no kits or trees); it has no avoid
+    // rules or graph, and no layer avoids it; its area, outline and erased
+    // dabs hold it through a mask (world/dense_mask.h). At most
     // k_max_dense_scatter_kinds items over all dense layers are drawn.
     bool dense = false;
     float reach = 40.0f; // dense only: k_min_dense_reach to k_max_dense_reach metres
+    // Dense only: none grows on ground under water (lakes, rivers, the sea).
+    bool keep_out_of_water = true;
     u32 seed = 1;
     bool visible = true;
     bool operator==(const ScatterLayer&) const = default;

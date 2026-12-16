@@ -45,6 +45,13 @@ double RiverBelow::flow_below() const {
     return running() && m_network.size() > 0 && m_flow > 0.0 ? m_network.flow(0) / m_flow : 1.0;
 }
 
+double RiverBelow::flow_at(usize point) const {
+    if (!running() || !(m_flow > 0.0) || point < m_first) return 1.0;
+    const double flow = point > m_first ? (point - m_first - 1 < m_network.size() ? m_network.flow(point - m_first - 1) : 0.0)
+                                        : m_let_in * m_flow;
+    return std::clamp(flow / m_flow, 0.0, 1.0);
+}
+
 double RiverBelow::flow_at_end() const {
     return running() && m_network.size() > 0 && m_flow > 0.0
                ? m_network.flow(m_network.size() - 1) / m_flow

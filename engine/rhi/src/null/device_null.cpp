@@ -5,6 +5,7 @@
 // clears are real, so tests can read results back. Draws and dispatches are
 // counted but produce no pixels.
 #include "../backends.h"
+#include "../labels.h"
 #include "../pool.h"
 
 #include "giant/core/assert.h"
@@ -224,6 +225,7 @@ public:
                      "only gpu-memory buffers can be written by shaders");
         NullBuffer buffer;
         buffer.desc = desc;
+        buffer.desc.name = m_labels.keep(desc.name);
         buffer.memory.assign(desc.size, 0);
         std::copy(initial.begin(), initial.end(), buffer.memory.begin());
         if (m_recording && desc.memory == Memory::gpu) {
@@ -250,6 +252,7 @@ public:
         const usize size = static_cast<usize>(texture_bytes(desc));
         NullTexture texture;
         texture.desc = desc;
+        texture.desc.name = m_labels.keep(desc.name);
         texture.pixels.assign(size, 0);
         std::copy(initial.begin(), initial.end(), texture.pixels.begin());
         if (m_recording) {
@@ -409,6 +412,8 @@ public:
     }
 
     const FrameStats& last_frame_stats() const override { return m_last_stats; }
+    std::vector<LiveResourceGroup> live_resources() const override { return group_live(m_buffers, m_textures); }
+    usize live_pipelines() const override { return m_pipelines.live_count(); }
     std::span<const GpuTiming> gpu_timings() const override { return m_timings; }
     float gpu_frame_ms() const override { return 0.0f; }
 
@@ -473,6 +478,7 @@ private:
     }
 
     AdapterInfo m_info;
+    Labels m_labels; // before the pools: their descs point into it
     Pool<NullBuffer, BufferTag> m_buffers;
     Pool<NullTexture, TextureTag> m_textures;
     Pool<NullPipeline, PipelineTag> m_pipelines;

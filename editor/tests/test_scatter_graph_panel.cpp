@@ -518,14 +518,13 @@ GIANT_TEST("show_scatter_graph: names are checked, the request and the brush set
 
     // Refused: nothing taken.
     GIANT_CHECK(!f.run("show_scatter_graph", {{"layer", "nope"}}).ok);
-    GIANT_CHECK(!f.run("show_scatter_graph", {{"layer", "grass"}}).ok); // dense: no graph
     GIANT_CHECK(!f.run("show_scatter_graph", {{"subgraph", "nope"}}).ok);
     GIANT_CHECK(!f.run("show_scatter_graph", {{"layer", "rocks"}, {"subgraph", "lib"}}).ok);
     GIANT_CHECK(!f.run("show_scatter_graph", {{"node", "s"}}).ok); // no target yet
     GIANT_CHECK(!f.run("show_scatter_graph", {{"layer", "rocks"}, {"node", "nope"}}).ok);
     GIANT_CHECK(!f.run("show_scatter_graph", {{"layer", "rocks"}, {"brush", {{"mode", "smudge"}}}}).ok);
     GIANT_CHECK(!f.run("show_scatter_graph", {{"layer", "rocks"}, {"brush", {{"node", "s"}}}}).ok); // not a paint node
-    GIANT_CHECK(!f.run("show_scatter_graph", {{"layer", "rocks"}, {"brush", {{"layer", "grass"}}}}).ok);
+    GIANT_CHECK(!f.run("show_scatter_graph", {{"layer", "rocks"}, {"brush", {{"layer", "grass"}, {"mode", "paint"}}}}).ok); // dense: not painted
     GIANT_CHECK(!f.run("show_scatter_graph", {{"layer", "rocks"}, {"brush", {{"radius", 0.0}}}}).ok);
     GIANT_CHECK(f.state.scatter_graph_view.serial == 0 && !f.state.layout.find("Scatter graph")->open);
     GIANT_CHECK(!f.state.scatter_brush.enabled && f.state.scatter_brush.layer.empty());
@@ -615,4 +614,30 @@ GIANT_TEST("scatter graph panel: the preview's markers grow with the UI font and
     GIANT_CHECK(std::abs(preview_mark_scale(32.0f, 2054.0f) - 32.0f / 13.0f) < 1e-5f);
     GIANT_CHECK(preview_mark_scale(1e9f, 1e9f) == 8.0f);
     GIANT_CHECK(preview_mark_scale(std::nanf(""), std::numeric_limits<float>::infinity()) == 1.0f);
+}
+
+GIANT_TEST("show_scatter_graph: a dense layer is shown and brushed to erase, never painted") {
+    Fixture f;
+    register_layout_commands(f.commands, f.state);
+    PanelSpec panel;
+    panel.name = "Scatter graph";
+    GIANT_CHECK(f.state.layout.add_panel(std::move(panel)));
+    rocks(f);
+    GIANT_CHECK(f.run("add_scatter_layer", {{"name", "grass"}, {"dense", true}, {"items", {{{"shape", "cube"}}}}}).ok);
+    // Shown (no graph: its own rules), brushed with the brush's mode left as it was (erase).
+    const ai::CommandResult shown = f.run("show_scatter_graph", {{"layer", "grass"}, {"brush", {{"enabled", true}}}});
+    GIANT_CHECK(shown.ok && shown.value["layer"] == "grass");
+    GIANT_CHECK(f.state.scatter_brush.enabled && f.state.scatter_brush.layer == "grass" && f.state.scatter_brush.mode == "erase");
+    // Paint asked for: refused; restore taken.
+    GIANT_CHECK(!f.run("show_scatter_graph", {{"brush", {{"mode", "paint"}}}}).ok);
+    GIANT_CHECK(f.run("show_scatter_graph", {{"brush", {{"mode", "restore"}}}}).ok && f.state.scatter_brush.mode == "restore");
+    // Paint picked on the rocks, then the grass brushed: it turns to erase.
+    GIANT_CHECK(f.run("show_scatter_graph", {{"brush", {{"layer", "rocks"}, {"mode", "paint"}}}}).ok);
+    GIANT_CHECK(f.run("show_scatter_graph", {{"brush", {{"layer", "grass"}}}}).ok && f.state.scatter_brush.mode == "erase");
+    // The stroke itself: erase and restore on the dense layer, paint refused.
+    GIANT_CHECK(f.run("brush_scatter", {{"layer", "grass"}, {"mode", "erase"}, {"points", {{10, 10}, {20, 10}}}, {"radius", 2}}).ok);
+    GIANT_CHECK(!f.state.scene.scatter.back().erase.empty());
+    GIANT_CHECK(!f.run("brush_scatter", {{"layer", "grass"}, {"mode", "paint"}, {"points", {{10, 10}}}}).ok);
+    GIANT_CHECK(f.run("brush_scatter", {{"layer", "grass"}, {"mode", "restore"}, {"points", {{10, 10}, {20, 10}}}, {"radius", 3}}).ok);
+    GIANT_CHECK(f.state.scene.scatter.back().erase.empty());
 }

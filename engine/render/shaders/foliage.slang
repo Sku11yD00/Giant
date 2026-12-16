@@ -22,6 +22,7 @@ static const uint k_crush_side = 256u;    // renderer.h k_foliage_crush_side
 static const uint k_gone_bit = 65536u;    // k_foliage_gone_bit
 static const uint k_crush_ticks = 65535u; // k_foliage_crush_ticks
 static const uint k_stand_ticks = 360u;   // k_foliage_stand_ticks
+static const uint k_mask_side = 128u;     // k_foliage_mask_side
 
 // A kind's grow parameters (gpu::FoliageGrow, 256 bytes a kind in an uploaded table; scalars in order):
 // the frame and buffers; the kind; its grid about the camera (point (i0 + di, j0 + dj), di and dj below
@@ -82,18 +83,37 @@ struct Grow {
     int tile_z;
     float origin_x;
     float origin_z;
+    uint mask_table;
+    uint mask_table_offset;
+    uint mask_mask;
+    uint mask_pool;
+    float mask_texel;
+    uint mask_bit;
+    uint shade; // 1: blades, which shade the ground and each other (cs_shade)
 };
 static const uint k_grow_bytes = 256;
 
+// cs_grow: the kind's parameters at params_offset. cs_shade: `kinds` of them from params_offset on,
+// and the grass shade's grid (`side` texels a side, `texel` metres; texel (0, 0)'s corner at
+// camera-relative (base_x, base_z)) written to `target`.
 struct FoliagePush {
     uint params;
     uint params_offset;
+    uint kinds;
+    uint target;
+    float base_x;
+    float base_z;
+    float texel;
+    uint side;
+    float reach; // the furthest shading kind's reach
+    float edge;  // the grid's reach each way from the camera
+    uint pad0;
+    uint pad1;
 };
 ConstantBuffer<FoliagePush> push_constants : register(b0);
 
-Grow load_grow() {
+Grow load_grow_at(uint at) {
     ByteAddressBuffer b = read_buffer(push_constants.params);
-    const uint at = push_constants.params_offset;
     Grow g;
     g.frame = b.Load(at + 0u);
     g.frame_offset = b.Load(at + 4u);
@@ -147,8 +167,16 @@ Grow load_grow() {
     g.tile_z = asint(b.Load(at + 196u));
     g.origin_x = asfloat(b.Load(at + 200u));
     g.origin_z = asfloat(b.Load(at + 204u));
+    g.mask_table = b.Load(at + 208u);
+    g.mask_table_offset = b.Load(at + 212u);
+    g.mask_mask = b.Load(at + 216u);
+    g.mask_pool = b.Load(at + 220u);
+    g.mask_texel = asfloat(b.Load(at + 224u));
+    g.mask_bit = b.Load(at + 228u);
+    g.shade = b.Load(at + 232u);
     return g;
 }
+Grow load_grow() { return load_grow_at(push_constants.params_offset); }
 static Grow push;
 
 
@@ -289,6 +317,29 @@ float crush_at(float x, float z, out bool gone) {
     return left > k_stand_ticks ? 0.0 : float(left) / float(k_stand_ticks);
 }
 
+// The mask texel at (x, z) from the camera's tile's corner (a u16 a texel, two to a word): a bit a
+// masked kind. No mask there (none uploaded, or not this tile's yet): 0, so none grows.
+uint mask_texel_at(float x, float z) {
+    if (push.mask_pool == k_empty) {
+        return 0u;
+    }
+    const int2 l = int2(int(floor(x / push.mask_texel)), int(floor(z / push.mask_texel)));
+    const int n = int(k_mask_side);
+    const int2 t = int2(floor_div(l.x, n), floor_div(l.y, n));
+    const uint block = tile_block(push.mask_table, push.mask_table_offset, push.mask_mask, push.tile_x + t.x,
+                                  push.tile_z + t.y);
+    if (block == k_empty) {
+        return 0u;
+    }
+    const int2 i = l - t * n;
+    const uint at = block + uint(i.y * n + i.x) * 2u;
+    const uint word = read_buffer(push.mask_pool).Load(at & ~3u);
+    return (at & 2u) != 0u ? word >> 16 : word & 0xFFFFu;
+}
+
+// Whether the kind's mask bit is set at (x, z).
+bool mask_allows(float x, float z) { return ((mask_texel_at(x, z) >> push.mask_bit) & 1u) != 0u; }
+
 // --- Turning ---
 
 float4 quat_axis_angle(float3 axis, float radians) {
@@ -368,6 +419,10 @@ void cs_grow(uint3 id : SV_DispatchThreadID) {
     if (!sphere_in_frustum(f, at, (length(mesh.bounds.xyz) + mesh.bounds.w) * size + sway + 0.5)) {
         return;
     }
+    // Held by a mask (area, outline, erased, out of water): looked up only for what is seen.
+    if (push.mask_bit != k_empty && !mask_allows(gx, gz)) {
+        return;
+    }
     bool gone;
     const float bent = crush_at(gx, gz, gone);
     if (gone) {
@@ -409,4 +464,111 @@ void cs_grow(uint3 id : SV_DispatchThreadID) {
     b.Store4(base + 48u, uint4(push.mesh, push.material, asuint(size), push.anchor));
     // Drawn: its not-drawn bit cleared.
     b.InterlockedAnd(f.skip_offset + (index >> 5) * 4u, ~(1u << (index & 31u)));
+}
+
+// --- The grass's shade (foliage.h foliage_shade_at) ---
+
+// Over the last third of the reach: the leaf a square metre (keep x grow^2) and the height (grow)
+// of what is kept and grown there (foliage.h foliage_fade).
+float2 shade_fade(float d, float reach) {
+    const float fade_from = reach * (2.0 / 3.0);
+    if (!(d > fade_from)) {
+        return float2(1.0, 1.0);
+    }
+    if (!(d < reach)) {
+        return float2(0.0, 1.0);
+    }
+    const float keep = 1.0 - (d - fade_from) / (reach - fade_from);
+    const float grow = min(k_most_spread, 1.0 / sqrt(max(keep, 1e-6)));
+    return float2(keep * grow * grow, grow);
+}
+
+// A texel a thread: the kinds' expected leaf a square metre over the ground at its middle, and how
+// tall it stands. Written as float4(leaf, top, the ground's height from the eye, 1: known; 0: no
+// ground there yet, or nothing shading, nothing shaded). Faded out over the grid's last 8 m (a
+// reach past it ends there smoothly, not at a square's edge).
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_shade(uint3 id : SV_DispatchThreadID) {
+    const uint side = push_constants.side;
+    if (id.x >= side || id.y >= side) {
+        return;
+    }
+    const float x = push_constants.base_x + (float(id.x) + 0.5) * push_constants.texel;
+    const float z = push_constants.base_z + (float(id.y) + 0.5) * push_constants.texel;
+    const float d = length(float2(x, z));
+    const float edge = saturate((push_constants.edge - max(abs(x), abs(z))) / 8.0);
+    float4 out = float4(0.0, 0.0, 0.0, 0.0);
+    RWByteAddressBuffer target = write_buffer(push_constants.target);
+    const uint at = (id.y * side + id.x) * 16u;
+    if (!(d < push_constants.reach) || !(edge > 0.0)) {
+        target.Store4(at, asuint(out)); // (past every kind's reach: none)
+        return;
+    }
+    const uint stride = k_grow_bytes;
+    ByteAddressBuffer params = read_buffer(push_constants.params);
+    push = load_grow_at(push_constants.params_offset);
+    const float gx = x + push.origin_x, gz = z + push.origin_z;
+    float height;
+    float3 n;
+    if (ground_at(gx, gz, height, n)) {
+        out.z = height - push.eye_y;
+        out.w = 1.0;
+        // The crush and the mask, looked up once (the kinds share their tables) when first wanted.
+        bool crushed_known = false, gone = false;
+        float bent = 0.0;
+        bool mask_known = false;
+        uint mask_texel = 0u;
+        float tall = 0.0;
+        for (uint k = 0u; k < push_constants.kinds; ++k) {
+            const uint kind_at = push_constants.params_offset + k * stride;
+            // (Whether it shades, and its reach, before the rest of it.)
+            if (params.Load(kind_at + 232u) == 0u || !(d < asfloat(params.Load(kind_at + 100u)))) {
+                continue;
+            }
+            push = load_grow_at(kind_at);
+            if (!(height >= push.height_min && height <= push.height_max)) {
+                continue;
+            }
+            if (!(n.y <= push.slope_min + 1e-5 && n.y >= push.slope_max - 1e-5)) {
+                continue;
+            }
+            const MeshEntry mesh = load_mesh(read_buffer(push.meshes), push.mesh_offset + push.mesh * k_mesh_bytes);
+            if (mesh.levels == 0u || !(mesh.top > 0.0) || !(mesh.bounds.w > 0.0)) {
+                continue;
+            }
+            float take = push.density;
+            if (push.clumping > 0.0) {
+                take *= 1.0 - push.clumping + push.clumping * foliage_clump(x, z);
+            }
+            const float2 fade = shade_fade(d, push.reach);
+            const float lo = push.scale_min, hi = push.scale_max;
+            const float leaf = take * fade.x * mesh.bounds.w * mesh.top * ((lo * lo + lo * hi + hi * hi) / 3.0) /
+                               (push.spacing * push.spacing);
+            if (!(leaf > 0.0)) {
+                continue;
+            }
+            if (push.mask_bit != k_empty) {
+                if (!mask_known) {
+                    mask_known = true;
+                    mask_texel = mask_texel_at(gx, gz);
+                }
+                if (((mask_texel >> push.mask_bit) & 1u) == 0u) {
+                    continue;
+                }
+            }
+            if (!crushed_known) {
+                crushed_known = true;
+                bent = crush_at(gx, gz, gone);
+            }
+            if (gone) {
+                continue;
+            }
+            out.x += leaf;
+            tall += leaf * mesh.top * 0.5 * (lo + hi) * fade.y * (1.0 - k_squash * bent);
+        }
+        out.y = out.x > 0.0 ? tall / out.x : 0.0;
+        out.x *= edge;
+    }
+    target.Store4(at, asuint(out));
 }

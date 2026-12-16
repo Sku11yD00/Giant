@@ -318,40 +318,198 @@ GIANT_TEST("water meshes: a river foams in rapids where it falls steeply, calm w
     GIANT_CHECK(std::fabs(most - 0.5f) < 0.01f);
 }
 
-GIANT_TEST("water meshes: a river running on into a lake at its level stills there, its flow fading over the shore") {
-    // A lake 40 m square at level 5 (x 60 to 100); a river along z = 20 from x 0 to 70, level 5,
-    // flowing 2 m/s: its last point lies in the lake, the one before (x 50) outside it.
+GIANT_TEST("water meshes: a river running on into a lake or the sea carries its current out as a plume, spreading and fading") {
+    // A lake 140 m long at level 5 (x 60 to 200); a river 6 m wide along z = 20 from x 0 to 140,
+    // level 5, flowing 2 m/s, a point every 10 m from x 50: its points from x 60 lie in the lake,
+    // x 50 is its mouth (the last that runs).
     world::Water lake;
     lake.name = "lake";
     lake.kind = world::WaterKind::lake;
     lake.level = 5.0f;
-    lake.outline = {{60.0, 0.0}, {100.0, 0.0}, {100.0, 40.0}, {60.0, 40.0}};
+    lake.outline = {{60.0, -40.0}, {200.0, -40.0}, {200.0, 80.0}, {60.0, 80.0}};
     world::Water r;
     r.name = "river";
     r.kind = world::WaterKind::river;
     r.flow = 2.0f;
-    r.path = {{0.0, 20.0, 6.0f, 5.0f}, {50.0, 20.0, 6.0f, 5.0f}, {70.0, 20.0, 6.0f, 5.0f}};
-    const auto flow_at = [](WaterMeshes& m, double x) {
-        float most = -1.0f;
+    r.path = {{0.0, 20.0, 6.0f, 5.0f}};
+    for (double x = 50.0; x <= 140.0; x += 10.0) r.path.push_back({x, 20.0, 6.0f, 5.0f});
+    // At a place along the river: the middle's flow and white, the sides' flow, and how wide it is.
+    struct Across {
+        float middle = -1.0f, side = -1.0f, middle_white = -1.0f;
+        double half = 0.0;
+    };
+    const auto across = [](const WaterMeshes& m, double x) {
+        Across a;
         for (const render::WaterVertex& c : m.vertices()) {
-            if (std::fabs(c.position.x - x) < 1e-3 && c.position.y < 5.5) most = std::max(most, std::fabs(c.flow_x));
+            const double off = std::fabs(c.position.z - 20.0);
+            if (std::fabs(c.position.x - x) > 1e-3 || off > 20.0) continue; // (the river's, not the lake's corners)
+            if (off < 1e-6) {
+                a.middle = std::max(a.middle, std::fabs(c.flow_x));
+                a.middle_white = std::max(a.middle_white, c.rapids);
+            } else {
+                a.side = std::max(a.side, std::fabs(c.flow_x));
+                a.half = std::max(a.half, off);
+            }
         }
-        return most;
+        return a;
     };
     WaterMeshes m;
     m.update(std::vector<world::Water>{lake, r});
-    GIANT_CHECK(flow_at(m, 0.0) == 2.0f && flow_at(m, 50.0) == 2.0f && flow_at(m, 70.0) == 0.0f);
-    // A lake well below it is not where it runs: it flows on to its end.
+    // Upstream it runs as ever; at the mouth the plume starts at the river's speed, churning white.
+    GIANT_CHECK(across(m, 0.0).side == 2.0f);
+    const Across mouth = across(m, 50.0);
+    GIANT_CHECK(mouth.middle == 2.0f && mouth.side == 2.0f);
+    // It churns white just out from the mouth (none at it: no line across the river).
+    GIANT_CHECK(mouth.middle_white == 0.0f);
+    float churned = 0.0f;
+    for (const render::WaterVertex& c : m.vertices()) {
+        if (c.position.x > 50.0 && c.position.x < 62.0 && std::fabs(c.position.z - 20.0) < 1e-6) churned = std::max(churned, c.rapids);
+    }
+    GIANT_CHECK(churned > 0.25f && churned <= WaterMeshes::k_churn_most);
+    // Out in the lake (reach: 6 widths, 36 m): the middle slows steadily, the sides sooner, the
+    // white fades, and the plume widens.
+    float was = 2.0f;
+    double was_half = mouth.half;
+    for (double x = 60.0; x <= 140.0; x += 10.0) {
+        const Across a = across(m, x);
+        GIANT_CHECK(a.middle >= 0.0f && a.middle <= was && a.side <= a.middle && a.half >= was_half);
+        was = a.middle;
+        was_half = a.half;
+    }
+    GIANT_CHECK(across(m, 60.0).middle > 1.5f && across(m, 70.0).side < 0.1f && across(m, 70.0).middle_white < 0.1f);
+    GIANT_CHECK(across(m, 90.0).middle == 0.0f && across(m, 140.0).side == 0.0f);
+    GIANT_CHECK(std::fabs(across(m, 140.0).half - 3.0 * WaterMeshes::k_plume_fan) < 1e-6);
+    // A lake well below it is not where it runs: it flows on to its end, no plume.
     world::Water low = lake;
     low.level = 3.0f;
     WaterMeshes m2;
     m2.update(std::vector<world::Water>{low, r});
-    GIANT_CHECK(flow_at(m2, 70.0) == 2.0f);
+    GIANT_CHECK(across(m2, 140.0).side == 2.0f && across(m2, 140.0).middle == -1.0f);
+    // The sea at its level: a plume too.
+    world::Water sea;
+    sea.name = "sea";
+    sea.kind = world::WaterKind::sea;
+    sea.level = 5.0f;
+    WaterMeshes m3;
+    m3.update(std::vector<world::Water>{sea, r});
+    // (Every point is at the sea's level: from its last end the whole river lies in it, still all along.)
+    GIANT_CHECK(across(m3, 0.0).middle == -1.0f && across(m3, 0.0).side == 0.0f);
+    world::Water higher = r;
+    higher.path[0].level = 8.0f;
+    higher.path[1].level = 6.0f;
+    WaterMeshes m4;
+    m4.update(std::vector<world::Water>{sea, higher});
+    GIANT_CHECK(across(m4, 0.0).side == 2.0f && across(m4, 60.0).middle > 1.5f && across(m4, 140.0).middle == 0.0f);
+    // A river that ends 10 m into the lake (as the recipe's do): its plume runs on past its end
+    // to its reach, 36 m out, still slowing steadily.
+    world::Water short_run = r;
+    short_run.path.resize(3); // x 0, 50, 60
+    WaterMeshes m5;
+    m5.update(std::vector<world::Water>{lake, short_run});
+    GIANT_CHECK(across(m5, 60.0).middle > 1.5f && across(m5, 86.0).middle == 0.0f && across(m5, 86.0).side == 0.0f);
+    float tail_most = 0.0f;
+    for (const render::WaterVertex& c : m5.vertices()) {
+        if (c.position.x > 61.0 && c.position.x < 85.0 && std::fabs(c.position.z - 20.0) < 1e-6) tail_most = std::max(tail_most, c.flow_x);
+    }
+    GIANT_CHECK(tail_most > 0.1f && tail_most < 1.6f);
+    // Leaving a lake at its first end (the same river turned round, flowing out of the lake
+    // westwards): drawn towards its mouth at x 50, no white where it leaves.
+    world::Water out = r;
+    std::reverse(out.path.begin(), out.path.end());
+    WaterMeshes m6;
+    m6.update(std::vector<world::Water>{lake, out});
+    const Across leaving = across(m6, 60.0);
+    GIANT_CHECK(leaving.middle > 1.5f && leaving.middle_white == 0.0f && across(m6, 140.0).middle == 0.0f);
+    for (const render::WaterVertex& c : m6.vertices()) GIANT_CHECK(c.flow_x <= 0.0f && c.rapids == 0.0f);
+    // A fall into the lake: drawn as a fall (its own slope, white), the plume from its foot.
+    world::Water fall = r;
+    fall.path[1].level = 9.0f; // x 50 at 9 m, x 60 in the lake at 5
+    fall.path[0].level = 9.0f;
+    WaterMeshes m7;
+    m7.update(std::vector<world::Water>{lake, fall});
+    bool sloped = false;
+    for (const render::WaterVertex& c : m7.vertices()) sloped = sloped || (c.slope_x < -0.1f && c.rapids == 1.0f);
+    GIANT_CHECK(sloped && across(m7, 60.0).middle == 2.0f && across(m7, 70.0).middle > 1.5f);
     // The lake moved away: the river is cut again, flowing to its end.
     world::Water away = lake;
-    for (world::WaterPoint& p : away.outline) p.x += 200.0;
+    for (world::WaterPoint& p : away.outline) p.x += 300.0;
     m.update(std::vector<world::Water>{away, r});
-    GIANT_CHECK(flow_at(m, 70.0) == 2.0f);
+    GIANT_CHECK(across(m, 140.0).side == 2.0f);
+}
+
+GIANT_TEST("water meshes: a river's plume stays inside the pool it runs into, never past its shore") {
+    // A pool 20 m across at level 5 (x 55 to 75, z 12 to 28); a river 6 m wide along z = 20 ending
+    // 5 m into it (x 0, 50, 60), flowing 2 m/s: its plume would reach 36 m out and fan to 15 m wide.
+    world::Water pool;
+    pool.name = "pool";
+    pool.kind = world::WaterKind::lake;
+    pool.level = 5.0f;
+    pool.outline = {{55.0, 12.0}, {75.0, 12.0}, {75.0, 28.0}, {55.0, 28.0}};
+    world::Water r;
+    r.name = "river";
+    r.kind = world::WaterKind::river;
+    r.flow = 2.0f;
+    r.path = {{0.0, 20.0, 6.0f, 5.0f}, {50.0, 20.0, 6.0f, 5.0f}, {60.0, 20.0, 6.0f, 5.0f}};
+    WaterMeshes m;
+    m.update(std::vector<world::Water>{pool, r});
+    // Every corner of the plume (past the mouth at x 50) inside the pool's shore.
+    usize plume = 0;
+    double furthest = 0.0;
+    for (const render::WaterVertex& c : m.vertices()) {
+        if (c.position.x <= 50.0 + 1e-6 || std::fabs(c.position.z - 20.0) > 20.0) continue;
+        if (c.position.x > 55.0 + 1e-6 && std::fabs(c.position.y - 5.0) < 1e-6 && (c.flow_x != 0.0f || c.rapids != 0.0f)) {
+            ++plume;
+            GIANT_CHECK(c.position.x <= 75.0 + 1e-6 && c.position.z >= 12.0 - 1e-6 && c.position.z <= 28.0 + 1e-6);
+        }
+        if (std::fabs(c.position.z - 20.0) < 1e-6) furthest = std::max(furthest, static_cast<double>(c.position.x)); // (its middle)
+    }
+    GIANT_CHECK(plume > 0 && furthest > 74.0); // (out to its far shore)
+    // Its current fades to nothing at that shore (not at a line), and nowhere is it narrower
+    // than the river (no gap between the river's end and its plume).
+    for (const render::WaterVertex& c : m.vertices()) {
+        if (std::fabs(c.position.z - 20.0) < 1e-6 && std::fabs(c.position.x - furthest) < 1e-6) GIANT_CHECK(c.flow_x == 0.0f);
+    }
+    for (double x : {50.0, 60.0}) {
+        double half = 0.0;
+        for (const render::WaterVertex& c : m.vertices()) {
+            if (std::fabs(c.position.x - x) < 1e-6 && std::fabs(c.position.z - 20.0) <= 8.0) half = std::max(half, std::fabs(c.position.z - 20.0));
+        }
+        GIANT_CHECK(half >= 3.0 - 1e-6);
+    }
+    // A sea just under the pool's level beside it: the plume still stays in the pool (the sea is
+    // where a river's last end lies in it, not wherever it is near its level).
+    world::Water sea;
+    sea.name = "sea";
+    sea.kind = world::WaterKind::sea;
+    sea.level = 4.9f;
+    WaterMeshes s2;
+    s2.update(std::vector<world::Water>{sea, pool, r});
+    for (const render::WaterVertex& c : s2.vertices()) {
+        if (c.position.x > 55.0 && std::fabs(c.position.z - 20.0) < 1e-6) GIANT_CHECK(c.position.x <= 75.0 + 1e-6);
+    }
+    // A pool elsewhere changed: the river is not cut again.
+    world::Water other = pool;
+    other.name = "other";
+    for (world::WaterPoint& q : other.outline) q.x += 500.0;
+    m.update(std::vector<world::Water>{pool, r, other});
+    const usize cuts = m.rebuilds();
+    other.level = 6.0f;
+    m.update(std::vector<world::Water>{pool, r, other});
+    GIANT_CHECK(m.rebuilds() == cuts);
+    // The pool grown (to x 120): the plume is cut again, now running out to its reach (x 86: 36 m from its mouth).
+    world::Water wide = pool;
+    wide.outline[1].x = 120.0;
+    wide.outline[2].x = 120.0;
+    wide.outline[0].z = -40.0;
+    wide.outline[1].z = -40.0;
+    wide.outline[2].z = 80.0;
+    wide.outline[3].z = 80.0;
+    m.update(std::vector<world::Water>{wide, r});
+    double reach = 0.0;
+    for (const render::WaterVertex& c : m.vertices()) {
+        if (std::fabs(c.position.z - 20.0) < 1e-6 && c.position.x > 50.0) reach = std::max(reach, static_cast<double>(c.position.x));
+    }
+    GIANT_CHECK(std::fabs(reach - 86.0) < 1e-6);
 }
 
 GIANT_TEST("water meshes: a cut leaves a rectangle out of lakes and rivers, the rest of their area kept") {

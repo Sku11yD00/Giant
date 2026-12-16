@@ -39,6 +39,8 @@
 
 namespace giant::editor {
 
+class LiveReport;
+
 class PhysicsState {
 public:
     PhysicsState();
@@ -326,6 +328,9 @@ public:
     sim::PhysicsWorld& world() { return m_physics; }
     const sim::PhysicsWorld& world() const { return m_physics; }
     const sim::ScenePhysics& bodies() const { return m_bodies; }
+
+    // Its counts, for take_snapshot (live_snapshot.h).
+    void report_live(LiveReport& report) const;
 
 private:
     // A new scene: the forest's trunks go before the scene's bodies clear the world.

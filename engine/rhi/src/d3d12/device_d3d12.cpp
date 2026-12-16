@@ -7,6 +7,7 @@
 // (heap_ranges.h); everything else is a committed allocation.
 #include "../backends.h"
 #include "../heap_ranges.h"
+#include "../labels.h"
 #include "../pool.h"
 #include "../spare.h"
 
@@ -479,6 +480,16 @@ public:
     CommandList* begin_frame(SwapChain* swap_chain) override;
     void end_frame() override;
     const FrameStats& last_frame_stats() const override { return m_last_stats; }
+    std::vector<LiveResourceGroup> live_resources() const override { return group_live(m_buffers, m_textures); }
+    usize live_pipelines() const override { return m_pipelines.live_count(); }
+    VideoMemory video_memory() const override {
+        DXGI_QUERY_VIDEO_MEMORY_INFO local{};
+        if (m_adapter3 == nullptr ||
+            FAILED(m_adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local))) {
+            return {};
+        }
+        return {local.CurrentUsage, local.Budget};
+    }
     DeviceCounts counts() const override {
         DeviceCounts total = m_counts;
         total.allocations += m_spare_heaps_made.load(std::memory_order_relaxed); // (made on the spare's thread)
@@ -622,6 +633,8 @@ private:
     float m_wait_ms = 0.0f; // the last frame's waits for the GPU: begin_frame's and end_frame's (FrameStats)
     DWORD m_gpu_wait_timeout_ms = k_gpu_wait_timeout_ms; // how long the GPU may take over a frame before it is called lost
     float m_release_ms = 0.0f;
+    ComPtr<IDXGIAdapter3> m_adapter3; // its video memory budget and use (video_memory)
+    Labels m_labels; // before the pools: their descs point into it
     Pool<DxBuffer, BufferTag> m_buffers;
     Pool<DxTexture, TextureTag> m_textures;
     Pool<DxPipeline, PipelineTag> m_pipelines;
@@ -781,6 +794,7 @@ bool D3D12Device::init(const DeviceDesc& desc) {
     m_info.name = narrow(adapter_desc.Description);
     m_info.software = (adapter_desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
     m_info.dedicated_video_memory = adapter_desc.DedicatedVideoMemory;
+    adapter.As(&m_adapter3); // (video_memory; none on very old DXGI: 0 then)
 
     D3D12_FEATURE_DATA_SHADER_MODEL shader_model{D3D_SHADER_MODEL_6_6};
     if (SUCCEEDED(m_device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shader_model,
@@ -1533,6 +1547,7 @@ BufferHandle D3D12Device::create_buffer(const BufferDesc& desc, std::span<const 
     }
     DxBuffer b;
     b.desc = desc;
+    b.desc.name = m_labels.keep(desc.name);
     D3D12_HEAP_TYPE heap = D3D12_HEAP_TYPE_DEFAULT;
     D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
     if (desc.memory == Memory::upload) {
@@ -1848,6 +1863,7 @@ TextureHandle D3D12Device::create_texture(const TextureDesc& desc, std::span<con
     heap.Type = D3D12_HEAP_TYPE_DEFAULT;
     DxTexture t;
     t.desc = desc;
+    t.desc.name = m_labels.keep(desc.name);
     if (!check_gpu(m_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &rd,
                                                      D3D12_RESOURCE_STATE_COMMON, nullptr,
                                                      IID_PPV_ARGS(&t.resource)),
@@ -2027,7 +2043,7 @@ TextureHandle D3D12Device::add_swap_chain_texture(ComPtr<ID3D12Resource> resourc
     t.desc.height = height;
     t.desc.format = hdr ? Format::rgb10a2_unorm : Format::rgba8_srgb;
     t.desc.usage = TextureUsage::render_target;
-    t.desc.name = "back buffer";
+    t.desc.name = m_labels.keep("back buffer");
     t.state = ResourceState::present;
     t.rtv = m_rtv_heap.allocate();
     t.ui_rtv = m_rtv_heap.allocate();

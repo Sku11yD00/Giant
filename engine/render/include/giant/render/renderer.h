@@ -48,6 +48,7 @@ namespace giant::render {
 
 namespace gpu {
 struct MeshEntry; // src/gpu_layout.h
+struct FoliageGrow;
 struct Material;
 struct MaterialWind;
 struct GpuOccluder;
@@ -497,8 +498,11 @@ struct Instance {
 // within its height and slope (degrees) on the ground given by
 // set_foliage_ground, thinned out (and the rest grown to cover) over the
 // last third of `reach`, bent flat where stomps pressed it and left out
-// where they tore it out (set_foliage_crush). Grown for the main view's
+// where they tore it out (set_foliage_crush), and, with a `mask` bit, only
+// where that bit of the ground's mask is set (set_foliage_mask: areas,
+// outlines, erased dabs, water kept out). Grown for the main view's
 // frustum only: a mirror or a shadow sees just what that view grew.
+inline constexpr u32 k_no_foliage_mask = 0xFFFFFFFFu;
 struct FoliageKind {
     MeshId mesh = 0;
     u32 material = 0; // into FrameInput::materials
@@ -517,6 +521,9 @@ struct FoliageKind {
     float clumping = 0.0f;   // 0 even, 1 only in clumps
     float reach = 40.0f;     // metres from the camera it grows to (at most k_max_foliage_reach)
     u32 seed = 1;
+    // Its bit (0 to 15) of the mask's texels (set_foliage_mask): grows only where it is set, and
+    // nowhere on a tile with no mask. k_no_foliage_mask: everywhere.
+    u32 mask = k_no_foliage_mask;
     bool operator==(const FoliageKind&) const = default;
 };
 inline constexpr u32 k_max_foliage_kinds = 16;
@@ -528,6 +535,8 @@ inline constexpr u32 k_foliage_crush_side = 256;
 inline constexpr u32 k_foliage_gone_bit = 1u << 16;
 inline constexpr u32 k_foliage_crush_ticks = 65535;     // ticks run 1 to this and wrap
 inline constexpr u32 k_foliage_stand_ticks = 360;       // from flat to standing
+// The mask grid's texels a ground tile's side (set_foliage_mask): a u16 each, a bit a masked kind.
+inline constexpr u32 k_foliage_mask_side = 128;
 
 // The mask a decal stamps (shapes for now; image stamps arrive with textures).
 enum class DecalShape : u32 {
@@ -1082,6 +1091,11 @@ struct RenderSettings {
     // kind's reach times this, 0.25 to 2).
     bool foliage = true;
     float foliage_distance = 1.0f;
+    // The grass's shade (lit views): GPU foliage's blades cast no shadows,
+    // so the sun and sky a field of them takes from the ground and its own
+    // lower blades go by how much leaf it holds there, times this (0 to 4;
+    // 0: none).
+    float grass_shade = 1.0f;
     // Characters in the light (lit views, FrameInput::occluders): their
     // bodies shut the sky's and bounced light out round them (a person
     // standing on the ground darkens it round their feet) and give back
@@ -1717,7 +1731,7 @@ struct RenderStats {
     u32 weather_cover_bodies = 0; // big bodies' capsules sheltering in it (k_cover_body_radius)
     u32 dust_puffs = 0;         // dust puffs drawn
     u32 foliage_kinds = 0;      // GPU foliage kinds grown this frame (their meshes ready)
-    u32 foliage_ground_waiting = 0; // its ground tiles (heights and crush) not uploaded yet
+    u32 foliage_ground_waiting = 0; // its ground tiles (heights, crush and masks) not uploaded yet
     u32 foliage_grown = 0;      // instances grown (from the GPU a frame or two late; at most RendererDesc::foliage_instances)
     u32 foliage_wanted = 0;     // instances the kinds asked for: past foliage_grown, the rest were left out
     float foliage_thin = 1.0f;  // the share of each kind's density grown: under 1 while it asks for more than there is room for
@@ -2047,6 +2061,10 @@ public:
     void set_foliage_ground_grid(double tile_size, u32 samples);
     bool set_foliage_heights(i32 tile_x, i32 tile_z, std::vector<float> heights);
     bool set_foliage_crush(i32 tile_x, i32 tile_z, std::vector<u32> texels);
+    // Where masked kinds (FoliageKind::mask) may grow: k_foliage_mask_side^2 texels a tile (texel
+    // (i, j) at row j, its centre standing for it), bit b set where the kind of mask b grows. Kept
+    // like the heights (empty removes); a masked kind grows nothing on a tile without one.
+    bool set_foliage_mask(i32 tile_x, i32 tile_z, std::vector<u16> texels);
     void clear_foliage_ground();
     usize foliage_ground_waiting() const;
     usize terrain_paint_tiles() const;   // painted, uploaded or not
@@ -2079,6 +2097,15 @@ public:
     void render(rhi::CommandList& cmd, rhi::TextureHandle target, const FrameInput& frame);
 
     const RenderStats& last_stats() const { return m_stats; }
+    // What it holds now, for finding leaks (the editor's take_snapshot):
+    // meshes added and not removed (their geometry is in the shared cluster
+    // pool, which no GPU buffer row shows), skinned meshes (copies too), textures.
+    struct LiveCounts {
+        u32 meshes = 0;
+        u32 skinned = 0;
+        u32 textures = 0;
+    };
+    LiveCounts live_counts() const;
     // The moving water's surface the GPU is done with (WaterSimSurface): false
     // when there is none from the last few frames (or no GPU: nothing runs).
     // Fills `out`'s vectors (no allocation once they are as big).
@@ -2255,6 +2282,8 @@ private:
     // GPU foliage: its ground uploaded (every frame, within the budget), and this frame's grown
     // into the instance buffer's room after the scene's (m_foliage_kinds, m_foliage_grown).
     void grow_foliage(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame, float distance);
+    void shade_grass(rhi::CommandList& cmd, const rhi::TransientMemory& params, std::span<const gpu::FoliageGrow> table,
+                     const DVec3& eye);
     // Skin relief's lists for a raster pass of the main view (relief_build.slang).
     void build_relief(rhi::CommandList& cmd, const FrameData& data, u32 pass);
     void draw_relief(rhi::CommandList& cmd, const FrameData& data);
@@ -2367,6 +2396,7 @@ private:
     std::unique_ptr<GroundTileStore> m_paint; // painted terrain tiles
     std::unique_ptr<GroundTileStore> m_foliage_heights; // GPU foliage's ground
     std::unique_ptr<GroundTileStore> m_foliage_crush;
+    std::unique_ptr<GroundTileStore> m_foliage_mask;
     std::unique_ptr<ParticleRing> m_particles;  // the particles alive (their births and spans)
     std::unique_ptr<WaterSim> m_water_sim;      // water that moves (made at init, one window)
     u64 m_water_sim_start = 0;
@@ -2531,6 +2561,12 @@ private:
     rhi::PipelineHandle m_terrain_pass;   // terrain layers (terrain.slang's cs_terrain)
     rhi::PipelineHandle m_foliage_grow;   // GPU foliage (foliage.slang's cs_grow)
     rhi::BufferHandle m_foliage_counter;  // its instances written this frame (a uint)
+    rhi::PipelineHandle m_foliage_shade;  // the grass's shade (foliage.slang's cs_shade)
+    rhi::BufferHandle m_grass_shade;      // its grid (float4 a texel)
+    float m_grass_base_x = 0.0f;          // where it lay this frame: texel (0, 0)'s corner, camera-relative
+    float m_grass_base_z = 0.0f;
+    float m_grass_reach = 0.0f;           // and how far from the camera it shades
+    bool m_grass_shaded = false;          // written this frame
     std::vector<FoliageKind> m_foliage_kinds; // grown this frame (their meshes ready)
     u32 m_foliage_grown = 0;               // room for them after the scene's instances (0: none grown)
     // Over that room, every kind is thinned alike (its points with the lowest picks kept, the

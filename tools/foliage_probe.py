@@ -9,7 +9,13 @@ here: a few dozen triangles each), and at a few places: the GPU's passes
 with foliage on and off (measured next to each other, so drift cancels),
 last_frame.foliage (kinds, grown, wanted, thin), and pictures. Then
 simulates and stomps craters and footprints into the grass: the crushed
-grass is pictured at once and again after it stood up (90 s).
+grass is pictured at once and again after it stood up (90 s). Last, the
+grass masks: the grass unmasked (keep_out_of_water off) against the grass
+held to an area, with an erased stroke and a lake in it (foliage_mask_*),
+its GPU cost both ways.
+Then the grass's shade (grass_shade 0 against 1) at two places: its GPU cost and pictures
+(foliage_shade_*). FOLIAGE_STEPS (comma-separated: places, shade, stomp, masks; default all)
+runs only those.
 Pictures are saved as screenshots/foliage_<place>_<what>.png next to the editor.
 """
 import json
@@ -152,6 +158,70 @@ def measure(editor, label):
     return total, passes
 
 
+def grass_masks(editor, tool):
+    """A dense layer held by an area, an erased stroke and a lake: pictured from above and from the
+    ground, and its foliage cost against the same grass unmasked."""
+    at, look = PLACES["field"]
+    heights = tool("get_terrain", {"points": [[at[0], at[2]], [look[0], look[2]], [75.0, 60.0]]})["heights"]
+    ground = heights[2]
+    eye = [at[0], heights[0] + at[1], at[2]]
+    look_at = [look[0], heights[1] + look[1], look[2]]
+    above = ([75.0, ground + 30.0, 35.0], [75.0, ground, 62.0])
+
+    def shoot(what):
+        for name, (position, target) in (("ground", (eye, look_at)), ("above", above)):
+            tool("set_camera", {"position": position, "look_at": target})
+            editor.hover(40)
+            tool("capture_screenshot", {"max_width": 3840, "file_name": f"foliage_mask_{what}_{name}"})
+        tool("set_camera", {"position": eye, "look_at": look_at})
+        editor.hover(30)
+        return measure(editor, f"grass {what}")[0]
+
+    tool("set_scatter_layer", {"name": "grass", "keep_out_of_water": False})
+    plain = shoot("plain")
+    # The same grass masked but allowed everywhere (no water near): what the mask's lookup costs alone.
+    tool("set_scatter_layer", {"name": "grass", "keep_out_of_water": True})
+    everywhere = shoot("everywhere")
+    print(f"foliage_probe: grass masks: the lookup costs {everywhere - plain:+.2f} ms GPU (same grass grown)")
+    tool("set_scatter_layer", {"name": "grass", "keep_out_of_water": True,
+                               "area": {"from": [50.0, 30.0], "to": [100.0, 90.0]}})
+    tool("brush_scatter", {"layer": "grass", "mode": "erase", "radius": 1.5,
+                           "points": [[64.0, 50.0], [70.0, 53.0], [76.0, 52.0], [82.0, 56.0]]})
+    tool("create_water", {"name": "probe_pond", "kind": "lake", "level": ground + 0.4,
+                          "outline": [[78.0, 62.0], [90.0, 60.0], [93.0, 70.0], [84.0, 76.0], [76.0, 71.0]]})
+    masked = shoot("held")
+    print(f"foliage_probe: grass masks: {plain:.2f} ms GPU unmasked, {masked:.2f} ms held (area, stroke, lake); "
+          f"{masked - plain:+.2f} ms")
+    tool("set_render_settings", {"foliage": False})
+    editor.hover(10)
+    off = measure(editor, "grass masks foliage off")[0]
+    print(f"foliage_probe: grass masks: foliage costs {plain - off:.2f} ms unmasked, {masked - off:.2f} ms held "
+          f"(fewer grown: the area holds less ground)")
+    tool("set_render_settings", {"foliage": True})
+
+
+def grass_shade(editor, tool):
+    """The grass's shade off and on, from the ground and looking down: pictures and GPU cost."""
+    for name in ("field", "field_down"):
+        at, look = PLACES[name]
+        heights = tool("get_terrain", {"points": [[at[0], at[2]], [look[0], look[2]]]})["heights"]
+        tool("set_camera", {"position": [at[0], heights[0] + at[1], at[2]],
+                            "look_at": [look[0], heights[1] + look[1], look[2]]})
+        editor.hover(60)
+        totals = {}
+        for shade in (0.0, 1.0, 0.0, 1.0):
+            tool("set_render_settings", {"grass_shade": shade})
+            editor.hover(20)
+            total, _ = measure(editor, f"{name} grass_shade {shade:g}")
+            totals.setdefault(shade, []).append(total)
+            if len(totals[shade]) == 1:
+                tool("capture_screenshot", {"max_width": 3840, "file_name": f"foliage_shade_{name}_{shade:g}"})
+        off = sum(totals[0.0]) / len(totals[0.0])
+        on = sum(totals[1.0]) / len(totals[1.0])
+        print(f"foliage_probe: {name}: the grass's shade costs {on - off:+.2f} ms GPU")
+    tool("set_render_settings", {"grass_shade": 1.0})
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         print(__doc__)
@@ -170,10 +240,11 @@ def main() -> int:
         print(f"foliage_probe: {width}x{height} pixels")
         town_h = sandbox.build_town(tool)
         tool("set_time", {"on": False})
+        steps = set(os.environ.get("FOLIAGE_STEPS", "places,shade,stomp,masks").replace(" ", "").split(","))
         with tempfile.TemporaryDirectory() as folder:
             foliage_layers(tool, folder)
             editor.hover(60)
-            for name, (at, look) in PLACES.items():
+            for name, (at, look) in PLACES.items() if "places" in steps else ():
                 heights = tool("get_terrain", {"points": [[at[0], at[2]], [look[0], look[2]]]})["heights"]
                 position = [at[0], heights[0] + at[1], at[2]]
                 look_at = [look[0], heights[1] + look[1], look[2]]
@@ -199,30 +270,38 @@ def main() -> int:
                     tool("capture_screenshot", {"max_width": 3840, "file_name": f"foliage_{name}_lighting"})
                     tool("set_render_settings", {"debug_view": "lit"})
                     editor.hover(10)
-            # Stomps: a crater and a line of footprints in the field, seen from above it.
-            at, look = PLACES["field_down"]
-            h = tool("get_terrain", {"points": [[70.0, 55.0]]})["heights"][0]
-            tool("set_camera", {"position": [62.0, h + 9.0, 40.0], "look_at": [70.0, h, 55.0]})
-            tool("simulate", {"on": True})
-            tool("dent_ground", {"point": [70.0, 0.0, 55.0], "radius": 4.0, "depth": 1.0})
-            for k in range(6):
-                tool("dent_ground", {"point": [64.0 + 2.2 * k, 0.0, 47.0 + 1.5 * k], "radius": 0.5, "depth": 0.06,
-                                     "stretch": 2.2, "yaw": 34})
-            editor.hover(30)
-            measure(editor, "stomped")
-            tool("capture_screenshot", {"max_width": 3840, "file_name": "foliage_stomp_now"})
-            started = time.monotonic()
-            while time.monotonic() - started < 45:
-                editor.hover(10)
-            tool("capture_screenshot", {"max_width": 3840, "file_name": "foliage_stomp_45s"})
-            while time.monotonic() - started < 100:
-                editor.hover(10)
-            measure(editor, "stood up")
-            tool("capture_screenshot", {"max_width": 3840, "file_name": "foliage_stomp_100s"})
-            tool("simulate", {"on": False})
+            if "shade" in steps:
+                grass_shade(editor, tool)
+            if "stomp" in steps:
+                stomps(editor, tool)
+            if "masks" in steps:
+                grass_masks(editor, tool)
         return 0
     finally:
         editor.close()
+
+
+def stomps(editor, tool):
+    """A crater and a line of footprints in the field, seen from above it, as it stands again."""
+    h = tool("get_terrain", {"points": [[70.0, 55.0]]})["heights"][0]
+    tool("set_camera", {"position": [62.0, h + 9.0, 40.0], "look_at": [70.0, h, 55.0]})
+    tool("simulate", {"on": True})
+    tool("dent_ground", {"point": [70.0, 0.0, 55.0], "radius": 4.0, "depth": 1.0})
+    for k in range(6):
+        tool("dent_ground", {"point": [64.0 + 2.2 * k, 0.0, 47.0 + 1.5 * k], "radius": 0.5, "depth": 0.06,
+                             "stretch": 2.2, "yaw": 34})
+    editor.hover(30)
+    measure(editor, "stomped")
+    tool("capture_screenshot", {"max_width": 3840, "file_name": "foliage_stomp_now"})
+    started = time.monotonic()
+    while time.monotonic() - started < 45:
+        editor.hover(10)
+    tool("capture_screenshot", {"max_width": 3840, "file_name": "foliage_stomp_45s"})
+    while time.monotonic() - started < 100:
+        editor.hover(10)
+    measure(editor, "stood up")
+    tool("capture_screenshot", {"max_width": 3840, "file_name": "foliage_stomp_100s"})
+    tool("simulate", {"on": False})
 
 
 if __name__ == "__main__":

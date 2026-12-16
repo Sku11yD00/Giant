@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <span>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -395,7 +396,7 @@ GIANT_TEST("texture: .gtex files round trip and bad ones are refused") {
     Cooked cooked;
     GIANT_CHECK(cook(bumpy_normals(16, 16), options, cooked, error));
     const std::vector<u8> file = write_file(cooked);
-    GIANT_CHECK(file.size() == k_file_header_bytes + cooked.contents.size());
+    GIANT_CHECK(file.size() > k_file_header_bytes + 8 * 5 && file.size() < k_file_header_bytes + 8 * 5 + cooked.contents.size() + 64);
 
     Cooked back;
     GIANT_CHECK(read_file(file, back, error));
@@ -412,7 +413,13 @@ GIANT_TEST("texture: .gtex files round trip and bad ones are refused") {
         return !ok && !why.empty() && out.contents.empty();
     };
     std::vector<u8> bad = file;
-    bad[k_file_header_bytes + 5] ^= 0x40; // a flipped bit in the contents
+    bad[k_file_header_bytes + 2] ^= 0x40; // a flipped bit in the level table
+    GIANT_CHECK(refused(bad));
+    bad = file;
+    bad[file.size() - 6] ^= 0x40; // in the last level's compressed bytes (or its checksum)
+    GIANT_CHECK(refused(bad));
+    bad = file;
+    bad[k_file_header_bytes + 8 * 5 + 20] ^= 0x01; // in the first level's
     GIANT_CHECK(refused(bad));
     GIANT_CHECK(refused(std::vector<u8>(file.begin(), file.end() - 1))); // cut short
     GIANT_CHECK(refused(std::vector<u8>(file.begin(), file.begin() + 10)));
@@ -464,6 +471,117 @@ GIANT_TEST("texture: .gtex files round trip and bad ones are refused") {
     odd = cooked;
     odd.kind = Kind::color; // BC5 is never colour
     GIANT_CHECK(write_file(odd).empty());
+}
+
+GIANT_TEST("texture: .gtex levels are compressed and read alone") {
+    // A smooth 256 x 256 colour: its blocks repeat, so the file is far smaller than the blocks.
+    Image smooth;
+    smooth.width = 256;
+    smooth.height = 256;
+    smooth.rgba.resize(256 * 256 * 4);
+    for (u32 y = 0; y < 256; ++y) {
+        for (u32 x = 0; x < 256; ++x) {
+            u8* p = &smooth.rgba[(y * 256 + x) * 4];
+            p[0] = static_cast<u8>(x / 32 * 32);
+            p[1] = static_cast<u8>(y / 32 * 32);
+            p[2] = 90;
+            p[3] = 255;
+        }
+    }
+    CookOptions options;
+    options.kind = Kind::color;
+    std::string error;
+    Cooked cooked;
+    GIANT_CHECK(cook(smooth, options, cooked, error));
+    const std::vector<u8> file = write_file(cooked);
+    GIANT_CHECK(!file.empty() && file.size() * 4 < cooked.contents.size());
+    Cooked back;
+    GIANT_CHECK(read_file(file, back, error) && back.contents == cooked.contents);
+
+    const std::string bytes(file.begin(), file.end());
+    const auto levels = [&](const std::string& data, const rhi::TextureDesc& desc, u32 first, u32 end, std::vector<u8>& out) {
+        std::istringstream in(data);
+        std::string why;
+        const bool ok = read_file_levels(in, desc, first, end, out, why);
+        GIANT_CHECK(ok == why.empty());
+        return ok;
+    };
+    std::vector<u8> out;
+    const u32 mips = cooked.desc.mips;
+    GIANT_CHECK(mips == 9);
+    for (const auto& [first, end] : {std::pair{0u, mips}, std::pair{3u, mips}, std::pair{2u, 5u}, std::pair{8u, 9u}, std::pair{4u, 4u}}) {
+        GIANT_CHECK(levels(bytes, cooked.desc, first, end, out));
+        const u64 a = level_offset(cooked.desc, 0, first);
+        const u64 b = level_offset(cooked.desc, 0, end);
+        GIANT_CHECK(out.size() == b - a && std::equal(out.begin(), out.end(), cooked.contents.begin() + static_cast<std::ptrdiff_t>(a)));
+    }
+    // Another texture's description, levels past the last, a damaged level, a file cut short: refused.
+    rhi::TextureDesc other = cooked.desc;
+    other.width = 128;
+    GIANT_CHECK(!levels(bytes, other, 0, 1, out) && out.empty());
+    GIANT_CHECK(!levels(bytes, cooked.desc, 3, mips + 1, out));
+    GIANT_CHECK(!levels(bytes, cooked.desc, 5, 4, out));
+    std::string damaged = bytes;
+    damaged[damaged.size() - 3] ^= 0x10; // the smallest level's
+    GIANT_CHECK(!levels(damaged, cooked.desc, mips - 1, mips, out) && out.empty());
+    GIANT_CHECK(levels(damaged, cooked.desc, 0, 2, out)); // the others still read alone
+    GIANT_CHECK(!levels(bytes.substr(0, bytes.size() / 2), cooked.desc, 0, mips, out));
+    GIANT_CHECK(!levels(bytes.substr(0, 40), cooked.desc, 0, 1, out));
+
+    // A table whose lengths wrap round to the right total is refused, never read past the file.
+    std::vector<u8> wrapped = file;
+    const auto put64 = [&](usize at, u64 v) {
+        for (u32 i = 0; i < 8; ++i) wrapped[at + i] = static_cast<u8>(v >> (i * 8));
+    };
+    const auto get64 = [&](usize at) {
+        u64 v = 0;
+        for (u32 i = 0; i < 8; ++i) v |= static_cast<u64>(file[at + i]) << (i * 8);
+        return v;
+    };
+    const u64 first = get64(k_file_header_bytes);
+    const u64 second = get64(k_file_header_bytes + 8);
+    put64(k_file_header_bytes, first + (u64{1} << 63));
+    put64(k_file_header_bytes + 8, second + (u64{1} << 63));
+    Cooked refused;
+    GIANT_CHECK(!read_file(wrapped, refused, error) && refused.contents.empty());
+    GIANT_CHECK(!levels(std::string(wrapped.begin(), wrapped.end()), cooked.desc, 2, 3, out)); // skipped lengths checked too
+    // A header that claims a huge texture over a few bytes asks for no memory: its frames do not fit.
+    std::vector<u8> huge = file;
+    rhi::TextureDesc wide = cooked.desc;
+    wide.width = 16384;
+    const u64 wide_bytes = rhi::texture_bytes(wide);
+    for (u32 i = 0; i < 4; ++i) huge[16 + i] = static_cast<u8>(16384u >> (i * 8));
+    for (u32 i = 0; i < 8; ++i) huge[40 + i] = static_cast<u8>(wide_bytes >> (i * 8));
+    error.clear();
+    GIANT_CHECK(!read_file(huge, refused, error) && error.find("does not decompress") != std::string::npos);
+}
+
+GIANT_TEST("texture: a .gtex of several layers reads back, and its first layer's levels alone") {
+    Cooked layered;
+    layered.kind = Kind::mask;
+    layered.desc.width = 16;
+    layered.desc.height = 16;
+    layered.desc.format = rhi::Format::bc4_unorm;
+    layered.desc.mips = 3; // 16, 8, 4
+    layered.desc.layers = 3;
+    layered.desc.array = true;
+    layered.contents.resize(static_cast<usize>(rhi::texture_bytes(layered.desc)));
+    u32 seed = 7;
+    for (u8& b : layered.contents) {
+        seed = seed * 1664525u + 1013904223u;
+        b = static_cast<u8>(seed >> 24);
+    }
+    const std::vector<u8> file = write_file(layered);
+    GIANT_CHECK(!file.empty());
+    Cooked back;
+    std::string error;
+    GIANT_CHECK(read_file(file, back, error) && back.contents == layered.contents && back.desc.layers == 3);
+    std::istringstream in(std::string(file.begin(), file.end()));
+    std::vector<u8> out;
+    GIANT_CHECK(read_file_levels(in, layered.desc, 1, 3, out, error));
+    const u64 a = level_offset(layered.desc, 0, 1);
+    const u64 b = level_offset(layered.desc, 0, 3);
+    GIANT_CHECK(out.size() == b - a && std::equal(out.begin(), out.end(), layered.contents.begin() + static_cast<std::ptrdiff_t>(a)));
 }
 
 GIANT_TEST("texture: roughness and metallic stay apart when they do not move together") {

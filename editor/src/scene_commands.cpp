@@ -975,6 +975,7 @@ Json render_settings_json(const EditorState& state) {
             {"shadow_softness", state.render_settings.shadow_softness},
             {"foliage", state.render_settings.foliage},
             {"foliage_distance", state.render_settings.foliage_distance},
+            {"grass_shade", state.render_settings.grass_shade},
             {"character_occlusion", state.render_settings.character_occlusion},
             {"gi_characters", state.render_settings.gi_characters},
             {"subsurface_scattering", state.render_settings.subsurface_scattering},
@@ -2644,6 +2645,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"shadow_softness", number(0, 4, "How soft the sun's shadows get with distance from what casts them. 1: the real sun; 0.5: the default; 0: hard.")},
                 {"foliage", {{"type", "boolean"}, {"description", "Dense scatter layers (grass, twigs, pebbles) grown by the GPU about the camera. Default on."}}},
                 {"foliage_distance", number(0.25, 2, "Times each dense layer's reach it grows out to. Default 1.")},
+                {"grass_shade", number(0, 4, "How dark dense grass makes the ground and its own lower blades (the sun and sky through its leaf). Default 1; 0: none.")},
                 {"character_occlusion", {{"type", "boolean"}}},
                 {"gi_characters", {{"type", "boolean"}}},
                 {"subsurface_scattering", {{"type", "boolean"}}},
@@ -2788,6 +2790,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.shadow_softness = args.value("shadow_softness", r.shadow_softness);
              r.foliage = args.value("foliage", r.foliage);
              r.foliage_distance = args.value("foliage_distance", r.foliage_distance);
+             r.grass_shade = args.value("grass_shade", r.grass_shade);
              r.character_occlusion = args.value("character_occlusion", r.character_occlusion);
              r.gi_characters = args.value("gi_characters", r.gi_characters);
              r.subsurface_scattering = args.value("subsurface_scattering", r.subsurface_scattering);

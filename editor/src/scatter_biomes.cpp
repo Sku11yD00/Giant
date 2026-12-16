@@ -281,7 +281,9 @@ std::optional<std::string> make_scatter_biome(std::string_view biome, std::strin
             l.clumping = s.clumping;
             l.slope_max = s.slope_max;
             l.reach = s.reach;
-            if (bounds.dry_above) l.height_min = *bounds.dry_above;
+            l.area = bounds.area;
+            l.outline = bounds.outline;
+            l.keep_out_of_water = true;
         } else {
             world::ScatterGraph g;
             if (auto bad = layer_graph(s.graph, prefix, items, bounds, g)) return "preset " + l.name + ": " + *bad; // (a bug)

@@ -116,6 +116,7 @@ class PoseBakes;
 class SwingState;
 class EffectsState;
 class WeatherEffects;
+class WaterFalls;
 class NavState;
 class WalkerState;
 class FollowerState;
@@ -142,6 +143,7 @@ class LakesFilling;
 class RiverBelow;
 class HitTargets;
 class WorldStreaming;
+class LiveReport;
 
 // Where the main thread's time went in a frame, for finding what makes a
 // slow one (get_engine_info's `phases_since`).
@@ -388,6 +390,8 @@ struct EditorState {
     // The weather's particles (rain splashes, storm leaves and grit); set by
     // main (and tests). Null: none.
     WeatherEffects* weather_effects = nullptr;
+    // Waterfalls' mist and spray (water_falls.h); set by main (and tests). Null: none.
+    WaterFalls* water_falls = nullptr;
     // Where people can walk and paths over it; set by main (and tests).
     // Null: no navigation.
     NavState* nav = nullptr;
@@ -438,8 +442,9 @@ struct EditorState {
     // (and tests). Null: no game saves.
     GameSaves* saves = nullptr;
     // The water that moves where the ground is struck, and the lakes it left still rising
-    // (get_physics's `moving_water`); set by main. Null: none.
-    const WaterWake* water_wake = nullptr;
+    // (get_physics's `moving_water`); also the water moving after an edit in the editor
+    // (settle_water, set_live_water); set by main. Null: none.
+    WaterWake* water_wake = nullptr;
     const LakesFilling* lakes_filling = nullptr;
     const RiverBelow* river_below = nullptr;
     // The game's own UI over the scene (get_game_ui, show_toast); set by main.
@@ -484,6 +489,11 @@ struct EditorState {
     bool scripts_unload_requested = false;
     u32 scripts_running = 0;         // updated by the main loop
     bool dotnet_available = true;    // false once starting .NET failed
+    // The renderer, read only (take_snapshot's counts). Null in tests.
+    const render::Renderer* renderer = nullptr;
+    // Adds the C# scripts' memory to a snapshot (take_snapshot), if .NET has
+    // started (never starts it). Set by the main loop; empty in tests.
+    std::function<void(LiveReport&)> report_scripts;
 
     // The chat with Claude (chat.h). Null where there is none (tests).
     ChatLink* chat = nullptr;
@@ -608,6 +618,9 @@ void register_ragdoll_commands(ai::CommandRegistry& registry, EditorState& state
 void register_chat_commands(ai::CommandRegistry& registry, EditorState& state);
 // load_scripts, unload_scripts, get_scripts (script_commands.cpp).
 void register_script_commands(ai::CommandRegistry& registry, EditorState& state);
+// take_snapshot, list_snapshots, compare_snapshots, clear_snapshots: what is
+// alive now, for finding leaks (live_snapshot.h, snapshot_commands.cpp).
+void register_snapshot_commands(ai::CommandRegistry& registry, EditorState& state);
 // The mod commands (mods_commands.cpp).
 void register_mod_commands(ai::CommandRegistry& registry, EditorState& state);
 // list_panels, show_panel, set_editor_layout (editor_layout.h), show_scatter_graph (ScatterGraphView).

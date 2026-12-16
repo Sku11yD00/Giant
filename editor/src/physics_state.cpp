@@ -1,5 +1,7 @@
 #include "physics_state.h"
 
+#include "live_snapshot.h"
+
 #include "giant/core/assert.h"
 #include "giant/world/water.h"
 
@@ -9,6 +11,16 @@
 #include <thread>
 
 namespace giant::editor {
+
+void PhysicsState::report_live(LiveReport& report) const {
+    report.add("bodies", m_physics.size());
+    report.add("forest bodies", m_forest.bodies());
+    report.container("stand-ins", m_stand_ins);
+    report.container("dent marks", m_dents);
+    report.container("recent hits", m_recent);
+    report.container("cells with kept trees waiting", m_kept_waiting);
+    report.container("rivers run", m_rivers_run);
+}
 
 namespace {
 

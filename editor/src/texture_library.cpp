@@ -1,5 +1,7 @@
 #include "texture_library.h"
 
+#include "live_snapshot.h"
+
 #include "mesh_library.h"
 
 #include "giant/core/log.h"
@@ -7,8 +9,10 @@
 #include "giant/texture/texture.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <exception>
 #include <fstream>
 #include <functional>
@@ -17,6 +21,24 @@
 #include <thread>
 
 namespace giant::editor {
+
+void TextureLibrary::report_live(LiveReport& report) const {
+    u64 ready = 0, ready_bytes = 0, failed = 0, unloaded = 0, cooking = 0;
+    for (const Entry& e : m_entries) {
+        switch (e.status) {
+        case Status::ready: ++ready; ready_bytes += e.bytes; break;
+        case Status::failed: ++failed; break;
+        case Status::unloaded: ++unloaded; break;
+        case Status::cooking: ++cooking; break;
+        }
+    }
+    report.container("textures known", m_entries);
+    report.add("textures on the GPU", ready, ready_bytes);
+    report.add("textures failed", failed);
+    report.add("textures unloaded", unloaded);
+    report.add("textures cooking", cooking);
+    report.cache("texture names", m_lookup); // (every spelling asked for, kept)
+}
 
 namespace {
 
@@ -245,7 +267,31 @@ usize TextureLibrary::KeyHash::operator()(const Key& k) const {
 
 TextureLibrary::TextureLibrary(render::Renderer* renderer, std::filesystem::path cache, u32 workers)
     : m_renderer(renderer), m_cache(std::move(cache)), m_workers(std::max(workers, 1u)),
-      m_jobs(std::make_unique<JobSystem>(m_workers)) {}
+      m_jobs(std::make_unique<JobSystem>(m_workers)) {
+    // Files of another .gtex version are never read again (their names hash the version): they go,
+    // on a worker, so an engine update does not leave the old cache behind.
+    if (!m_cache.empty()) {
+        m_jobs->submit(m_group, [this] {
+            std::error_code ec;
+            std::filesystem::directory_iterator it(m_cache, ec), end;
+            for (; !ec && it != end && !m_stopping.load(std::memory_order_relaxed); it.increment(ec)) {
+                if (it->path().extension() != ".gtex") continue;
+                std::array<char, 8> head{};
+                {
+                    std::ifstream in(it->path(), std::ios::binary);
+                    in.read(head.data(), static_cast<std::streamsize>(head.size()));
+                    if (!in) continue;
+                }
+                u32 version = 0;
+                for (u32 i = 0; i < 4; ++i) version |= static_cast<u32>(static_cast<u8>(head[4 + i])) << (i * 8);
+                if (std::memcmp(head.data(), "GTEX", 4) == 0 && version != texture::k_file_version) {
+                    std::error_code ignored;
+                    std::filesystem::remove(it->path(), ignored);
+                }
+            }
+        });
+    }
+}
 
 TextureLibrary::~TextureLibrary() {
     m_stopping.store(true, std::memory_order_relaxed); // jobs not yet begun return at once
@@ -816,19 +862,16 @@ void TextureLibrary::stream() {
                         done->error = "its levels are not all kept";
                     }
                 } else {
-                    // The .gtex as cooked: its header, then the contents.
-                    std::error_code ec;
-                    const auto size = std::filesystem::file_size(file, ec);
+                    // The .gtex as cooked: only these levels read and decompressed.
                     std::ifstream in(file, std::ios::binary);
-                    if (ec || !in || size != texture::k_file_header_bytes + rhi::texture_bytes(desc)) {
-                        done->error = "its cooked file changed or is gone";
+                    std::string why;
+                    if (!in) {
+                        done->error = "its cooked file is gone";
+                    } else if (texture::read_file_levels(in, desc, to, from, done->bytes, why) &&
+                               done->bytes.size() == end - begin) {
+                        done->ok = true;
                     } else {
-                        done->bytes.resize(static_cast<usize>(end - begin));
-                        in.seekg(static_cast<std::streamoff>(texture::k_file_header_bytes + begin));
-                        in.read(reinterpret_cast<char*>(done->bytes.data()),
-                                static_cast<std::streamsize>(done->bytes.size()));
-                        done->ok = static_cast<bool>(in);
-                        if (!done->ok) done->error = "its cooked file is cut short";
+                        done->error = "its cooked file changed: " + why;
                     }
                 }
             } catch (const std::exception& ex) {
@@ -931,15 +974,9 @@ void TextureLibrary::make_whole(Ref ref) {
     if (e.contents != nullptr && e.contents->size() == size) {
         all = *e.contents;
     } else if (!e.file.empty()) {
-        std::error_code ec;
-        const auto file_size = std::filesystem::file_size(e.file, ec);
         std::ifstream in(e.file, std::ios::binary);
-        if (!ec && in && file_size == texture::k_file_header_bytes + size) {
-            read.resize(static_cast<usize>(size));
-            in.seekg(static_cast<std::streamoff>(texture::k_file_header_bytes));
-            in.read(reinterpret_cast<char*>(read.data()), static_cast<std::streamsize>(read.size()));
-            if (in) all = read;
-        }
+        std::string why;
+        if (in && texture::read_file_levels(in, e.desc, 0, e.desc.mips, read, why) && read.size() == size) all = read;
     }
     const render::TextureId id = all.empty() ? render::k_no_texture : m_renderer->add_texture(e.desc, all, 0);
     if (id == render::k_no_texture) {

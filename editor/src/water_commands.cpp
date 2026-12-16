@@ -1,6 +1,7 @@
 // Water commands: lakes, rivers and the sea (world/water.h). Scene data
 // (saved with the scene and the world's world.json, undoable).
 #include "editor_commands.h"
+#include "water_wake.h"
 #include "physics_state.h"
 
 #include "giant/core/assert.h"
@@ -95,6 +96,7 @@ Vec3 vec(const Json& v) { return {v[0].get<float>(), v[1].get<float>(), v[2].get
 // Sets the fields given (outline and path replace the lists); a kind
 // changed drops the other kind's points unless given.
 std::string apply_water(const Json& args, Water& w) {
+    const world::WaterKind was_kind = w.kind;
     if (args.contains("kind")) {
         const auto kind = world::water_kind_from_name(args["kind"].get<std::string>());
         if (!kind) return "kind must be lake, river or sea";
@@ -123,6 +125,22 @@ std::string apply_water(const Json& args, Water& w) {
         }
     }
     if (const auto bad = world::check_water(w)) return *bad;
+    // (only when the outline or kind is set, so a lake saved with a bad shore can still be changed)
+    if (args.contains("outline") || w.kind != was_kind) {
+        if (const auto bad = world::check_lake_shore(w)) return *bad;
+    }
+    return {};
+}
+
+// A body made a sea while there is one: refused (one level everywhere the ground is under it; two
+// would disagree). A sea already (a scene file may hold two): changed freely.
+std::string second_sea(const Waters& waters, const Water& w, const std::string& was, bool was_sea) {
+    if (w.kind != world::WaterKind::sea || was_sea) return {};
+    for (const Water& o : waters) {
+        if (o.kind == world::WaterKind::sea && o.name != was) {
+            return "there is a sea already (\"" + o.name + "\"): a scene has one sea, set_water changes its level";
+        }
+    }
     return {};
 }
 
@@ -175,6 +193,7 @@ CommandResult add_waters(EditorState& state, CommandContext& context, std::vecto
             return CommandResult::failure("there is water named \"" + w.name + "\" already");
         }
         if (const auto bad = world::check_water(w)) return CommandResult::failure(w.name + ": " + *bad);
+        if (const auto bad = world::check_lake_shore(w)) return CommandResult::failure(w.name + ": " + *bad);
     }
     Waters before = waters;
     Json list = Json::array();
@@ -214,6 +233,20 @@ void add(ai::CommandRegistry& registry, EditorState& state, ai::CommandDesc desc
 
 } // namespace
 
+// Live water in the editor: its settings and what it is doing now.
+Json live_water_json(const WaterWake& wake) {
+    const WaterWake::Settings& s = wake.settings();
+    Json j = {{"on", s.on && s.live_edits},
+              {"edit_pull", s.edit_pull},
+              {"moving", wake.editing()},
+              {"still_for", wake.editing() ? wake.still_for() : 0.0},
+              {"ready_to_bake", wake.ready_to_bake()},
+              {"woken", wake.edit_wakes()},
+              {"baked", wake.bakes()}};
+    if (const auto c = wake.editing() ? wake.cut() : std::nullopt) j["window"] = {c->x0, c->z0, c->x1, c->z1};
+    return j;
+}
+
 void register_water_commands(ai::CommandRegistry& registry, EditorState& state) {
     add(registry, state,
         {"create_water",
@@ -239,6 +272,7 @@ void register_water_commands(ai::CommandRegistry& registry, EditorState& state) 
              }
              Water w;
              if (std::string bad = apply_water(args, w); !bad.empty()) return CommandResult::failure(bad);
+             if (std::string bad = second_sea(waters, w, {}, false); !bad.empty()) return CommandResult::failure(bad);
              Waters before = waters;
              waters.push_back(w);
              record(state, context, std::move(before), waters);
@@ -270,6 +304,7 @@ void register_water_commands(ai::CommandRegistry& registry, EditorState& state) 
                  fields.erase("new_name");
              }
              if (std::string bad = apply_water(fields, changed); !bad.empty()) return CommandResult::failure(bad);
+             if (std::string bad = second_sea(waters, changed, name, w->kind == world::WaterKind::sea); !bad.empty()) return CommandResult::failure(bad);
              Waters before = waters;
              *w = changed;
              record(state, context, std::move(before), waters);
@@ -458,6 +493,71 @@ void register_water_commands(ai::CommandRegistry& registry, EditorState& state) 
                  out["at"] = std::move(at);
              }
              return CommandResult::success(std::move(out));
+         }});
+    add(registry, state,
+        {"set_live_water",
+         "Live water in the editor: while not simulating, an edit to a lake or a river (its level, shore, "
+         "path or flow; added) wakes the water round what changed, and it moves to its new shape (climbs a "
+         "shore, floods what lies under a lake's new level, drains back, runs into a river's new bed) on "
+         "the editor's own clock, then, still and left alone, bakes (settle_water). `on` false: an edit's new "
+         "shape stands at once. `edit_pull` (0.1 to 100 a second, default 1): how fast water that was there "
+         "before and after is drawn to its new level. Only what is given changes. View state: not saved.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"on", {{"type", "boolean"}}},
+                {"edit_pull", {{"type", "number"}, {"minimum", 0.1}, {"maximum", 100}}}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (state.water_wake == nullptr) return CommandResult::failure("live water is not available");
+             WaterWake::Settings s = state.water_wake->settings();
+             if (args.contains("on")) {
+                 s.live_edits = args["on"].get<bool>();
+                 if (s.live_edits) s.on = true; // (the moving water itself, which live edits need)
+             }
+             if (args.contains("edit_pull")) s.edit_pull = args["edit_pull"].get<float>();
+             state.water_wake->set_settings(s);
+             return CommandResult::success(live_water_json(*state.water_wake));
+         }});
+    add(registry, state,
+        {"get_live_water",
+         "Live water in the editor (set_live_water): `on`, `edit_pull`, whether water is `moving` after an "
+         "edit (its `window`: x0, z0, x1, z1), how long it has lain `still_for` (seconds), whether it is "
+         "`ready_to_bake`, and the windows `woken` by edits and `baked`, ever.",
+         Json{{"type", "object"}, {"additionalProperties", false}},
+         true,
+         [&state](const Json&, CommandContext&) {
+             if (state.water_wake == nullptr) return CommandResult::failure("live water is not available");
+             return CommandResult::success(live_water_json(*state.water_wake));
+         }});
+    add(registry, state,
+        {"settle_water",
+         "Bakes the water moving after an edit in the editor (set_live_water), once it lies still: the water "
+         "standing where the scene has none (a hollow it ran into) becomes lakes at its level (new names, at "
+         "most 8, none under 4 square metres), and it sleeps; the scene's own bodies stay as edited. The "
+         "editor runs it by itself when the water has lain still and nothing was edited for half a second. "
+         "Undoable. Fails with nothing moving, or while it still moves.",
+         Json{{"type", "object"}, {"additionalProperties", false}},
+         false,
+         [&state](const Json&, CommandContext& context) {
+             WaterWake* wake = state.water_wake;
+             if (wake == nullptr || !wake->editing()) return CommandResult::failure("no water is moving after an edit");
+             if (wake->scene() != state.scene.identity()) return CommandResult::failure("the moving water is another scene's");
+             if (wake->edit_waiting()) return CommandResult::failure("an edit is still to be followed");
+             if (!wake->settled()) return CommandResult::failure("the water is still moving");
+             const double square = wake->grid() != nullptr ? 2.0 * static_cast<double>(wake->grid()->spacing()) : 1.0;
+             std::vector<Water> lakes = WaterWake::standing(state.scene, wake->leave(state.scene), square);
+             (void)wake->take_rising();
+             Waters before = state.scene.water;
+             Json names = Json::array();
+             for (Water& lake : lakes) {
+                 if (state.scene.water.size() >= world::k_max_waters || find(state.scene.water, lake.name) != nullptr) continue;
+                 names.push_back(lake.name);
+                 state.scene.water.push_back(std::move(lake));
+             }
+             if (!names.empty()) record(state, context, std::move(before), state.scene.water);
+             wake->baked(state.scene);
+             return CommandResult::success({{"lakes", std::move(names)}, {"live_water", live_water_json(*wake)}});
          }});
 }
 

@@ -20,6 +20,7 @@
 #include "hair.h"
 #include "particles.h"
 #include "water_sim.h"
+#include "foliage.h"
 #include "gpu_layout.h"
 #include "render_shaders.h"
 #include "shadow_pages.h"
@@ -423,7 +424,7 @@ Renderer::~Renderer() {
           m_shadow_clear_pages, m_shadow_clear_words, m_light_clear, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_sky_ambient_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_bloom_up, m_post,
-          m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_water_copy, m_water, m_particle_prepare, m_particle_draw, m_particle_composite,
+          m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_particle_prepare, m_particle_draw, m_particle_composite,
           m_resolve_spread, m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
@@ -455,6 +456,7 @@ Renderer::~Renderer() {
     m_device.destroy(m_terrain_surface);
     m_device.destroy(m_terrain_normal);
     m_device.destroy(m_foliage_counter);
+    m_device.destroy(m_grass_shade);
     for (const rhi::TextureHandle t : m_bloom_downs) {
         m_device.destroy(t);
     }
@@ -581,6 +583,15 @@ bool Renderer::init() {
     m_paint = std::make_unique<GroundTileStore>(m_device);
     m_foliage_heights = std::make_unique<GroundTileStore>(m_device, u64{1} << 28, 4, "foliage heights");
     m_foliage_crush = std::make_unique<GroundTileStore>(m_device, u64{1} << 28, 4, "foliage crush");
+    m_foliage_mask = std::make_unique<GroundTileStore>(m_device, u64{1} << 26, 2, "foliage mask");
+    {
+        // The grass's shade (shade_grass): made at load, never mid-game.
+        rhi::BufferDesc desc;
+        desc.size = u64{k_foliage_shade_side} * k_foliage_shade_side * 16;
+        desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
+        desc.name = "foliage: the grass's shade";
+        m_grass_shade = m_device.create_buffer(desc);
+    }
     m_particles = std::make_unique<ParticleRing>();
     m_water_sim = std::make_unique<WaterSim>(m_device); // its pipelines and window at load, never mid-game
     m_grooms = std::make_unique<Grooms>();
@@ -646,6 +657,7 @@ bool Renderer::init() {
     m_particle_prepare = compute(shaders::particles_prepare_cs(), "particles: light each");
     m_terrain_pass = compute(shaders::terrain_cs(), "terrain layers");
     m_foliage_grow = compute(shaders::foliage_grow_cs(), "foliage: grow");
+    m_foliage_shade = compute(shaders::foliage_shade_cs(), "foliage: the grass's shade");
     m_subsurface_pass = compute(shaders::subsurface_cs(), "subsurface scattering");
     {
         const SubsurfaceKernel kernel = subsurface_kernel();
@@ -985,7 +997,7 @@ bool Renderer::init() {
           m_reflect, m_resolve_direct, m_shadow_vertex, m_shadow_clear_pages, m_shadow_clear_words, m_light_clear,
           m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cover_pass,
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_sky_ambient_pass, m_skin, m_histogram_clear, m_histogram,
-          m_bloom_down, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_water_copy,
+          m_bloom_down, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
           m_water, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
           m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
@@ -1682,6 +1694,14 @@ void Renderer::follow_shown_groups(bool shadows_on) {
     }
 }
 
+Renderer::LiveCounts Renderer::live_counts() const {
+    LiveCounts out;
+    out.meshes = static_cast<u32>(m_meshes.size() - std::min(m_free_meshes.size(), m_meshes.size()));
+    out.skinned = static_cast<u32>(m_skinned.size());
+    out.textures = static_cast<u32>(m_textures.size() - std::min(m_free_textures.size(), m_textures.size()));
+    return out;
+}
+
 void Renderer::remove_mesh(MeshId id) {
     if (id >= m_meshes.size() || std::find(m_builtin.begin(), m_builtin.end(), id) != m_builtin.end()) {
         return;
@@ -1819,6 +1839,7 @@ void Renderer::set_foliage_ground_grid(double tile_size, u32 samples) {
     }
     m_foliage_heights->set_grid(tile_size, samples);
     m_foliage_crush->set_grid(tile_size, k_foliage_crush_side);
+    m_foliage_mask->set_grid(tile_size, k_foliage_mask_side);
 }
 
 bool Renderer::set_foliage_heights(i32 tile_x, i32 tile_z, std::vector<float> heights) {
@@ -1833,12 +1854,21 @@ bool Renderer::set_foliage_crush(i32 tile_x, i32 tile_z, std::vector<u32> texels
     return m_foliage_crush->set(tile_x, tile_z, std::move(bytes));
 }
 
+bool Renderer::set_foliage_mask(i32 tile_x, i32 tile_z, std::vector<u16> texels) {
+    std::vector<u8> bytes(texels.size() * sizeof(u16));
+    if (!texels.empty()) std::memcpy(bytes.data(), texels.data(), bytes.size());
+    return m_foliage_mask->set(tile_x, tile_z, std::move(bytes));
+}
+
 void Renderer::clear_foliage_ground() {
     m_foliage_heights->clear();
     m_foliage_crush->clear();
+    m_foliage_mask->clear();
 }
 
-usize Renderer::foliage_ground_waiting() const { return m_foliage_heights->waiting() + m_foliage_crush->waiting(); }
+usize Renderer::foliage_ground_waiting() const {
+    return m_foliage_heights->waiting() + m_foliage_crush->waiting() + m_foliage_mask->waiting();
+}
 
 const rhi::TextureDesc* Renderer::texture(TextureId id) const {
     const TextureSlot* t = texture_slot(id);
@@ -3360,10 +3390,15 @@ void Renderer::cull_walk(rhi::CommandList& cmd, const CullBuffers& c, const gpu:
 // scene's (their not-drawn bits cleared), before culling.
 void Renderer::grow_foliage(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame, float distance) {
     const bool growing = m_foliage_grown > 0 && data.instances.buffer.valid();
-    const u64 budget = std::max<u64>(m_desc.foliage_ground_bytes_per_frame, 1);
-    GroundTileStore::Frame heights, crush;
+    // One budget for the three stores, the heights first (each still sends a tile a frame at least).
+    u64 budget = std::max<u64>(m_desc.foliage_ground_bytes_per_frame, 1);
+    const auto rest = [&](const GroundTileStore::Frame& f) { budget = std::max<u64>(budget - std::min(budget, f.sent), 1); };
+    GroundTileStore::Frame heights, crush, mask;
     const bool have_heights = m_foliage_heights->update(cmd, budget, growing, heights);
+    rest(heights);
     const bool have_crush = m_foliage_crush->update(cmd, budget, growing, crush);
+    rest(crush);
+    const bool have_mask = m_foliage_mask->update(cmd, budget, growing, mask);
     m_stats.foliage_ground_waiting = static_cast<u32>(foliage_ground_waiting());
     m_stats.foliage_kinds = 0;
     if (!growing || !have_heights) return;
@@ -3465,6 +3500,18 @@ void Renderer::grow_foliage(rhi::CommandList& cmd, const FrameData& data, const 
             g.crush_pool = m_device.read_descriptor(crush.pool);
         }
         g.crush_texel = static_cast<float>(tile / k_foliage_crush_side);
+        // Masked (a bit of the mask's texels): no mask uploaded, none grows.
+        g.mask_bit = f.mask < k_max_foliage_kinds ? f.mask : rhi::k_no_descriptor;
+        g.mask_pool = rhi::k_no_descriptor;
+        if (g.mask_bit != rhi::k_no_descriptor && have_mask) {
+            g.mask_table = mask.table.descriptor;
+            g.mask_table_offset = mask.table.offset;
+            g.mask_mask = mask.table_mask;
+            g.mask_pool = m_device.read_descriptor(mask.pool);
+        }
+        g.mask_texel = static_cast<float>(tile / k_foliage_mask_side);
+        // Blades (its material's flag, set as the materials went up) shade the ground and each other.
+        g.shade = f.material < m_gpu_materials.size() && (m_gpu_materials[f.material].flags & gpu::k_material_blades) != 0u ? 1u : 0u;
         g.crush_now = frame.crush_now;
         g.tile_x = static_cast<i32>(tx);
         g.tile_z = static_cast<i32>(tz);
@@ -3489,8 +3536,47 @@ void Renderer::grow_foliage(rhi::CommandList& cmd, const FrameData& data, const 
         cmd.dispatch(groups_of(table[k].side * table[k].side, 64)); // (kinds take slots by an atomic: no waits between)
     }
     cmd.barrier(data.instances.buffer, rhi::ResourceState::shader_read);
+    // (Not when it is off.)
+    const float shade = frame.settings.grass_shade;
+    if (!std::isfinite(shade) || shade > 0.0f) { // (a bad number shades at 1, as shading takes it)
+        shade_grass(cmd, params, table, eye);
+    }
     cmd.end_timing();
     m_stats.foliage_kinds = static_cast<u32>(table.size());
+}
+
+// The grass's shade (foliage.slang's cs_shade, foliage.h): the blade kinds' leaf over the ground on a
+// grid about the camera, fixed in the world (texel edges on multiples of its size), for shading.
+void Renderer::shade_grass(rhi::CommandList& cmd, const rhi::TransientMemory& params,
+                           std::span<const gpu::FoliageGrow> table, const DVec3& eye) {
+    float reach = 0.0f; // the furthest blades shading
+    for (const gpu::FoliageGrow& g : table) {
+        if (g.shade != 0u) reach = std::max(reach, g.reach);
+    }
+    if (!(reach > 0.0f) || !m_grass_shade.valid()) return;
+    const double t = k_foliage_shade_texel;
+    const double half = 0.5 * k_foliage_shade_side;
+    const double cx = std::clamp(std::floor(eye.x / t), -2.0e9, 2.0e9), cz = std::clamp(std::floor(eye.z / t), -2.0e9, 2.0e9);
+    gpu::FoliagePush p;
+    p.params = params.descriptor;
+    p.params_offset = static_cast<u32>(params.offset);
+    p.kinds = static_cast<u32>(table.size());
+    p.target = m_device.write_descriptor(m_grass_shade);
+    p.base_x = static_cast<float>((cx - half) * t - eye.x);
+    p.base_z = static_cast<float>((cz - half) * t - eye.z);
+    p.texel = static_cast<float>(t);
+    p.side = k_foliage_shade_side;
+    p.reach = reach;
+    p.edge = static_cast<float>((half - 1.0) * t); // (texels past the camera's: the grid's reach each way, less one)
+    cmd.barrier(m_grass_shade, rhi::ResourceState::shader_write);
+    cmd.set_pipeline(m_foliage_shade);
+    cmd.push(p);
+    cmd.dispatch(groups_of(k_foliage_shade_side, 8), groups_of(k_foliage_shade_side, 8), 1);
+    cmd.barrier(m_grass_shade, rhi::ResourceState::shader_read);
+    m_grass_base_x = p.base_x;
+    m_grass_base_z = p.base_z;
+    m_grass_reach = std::min(reach, static_cast<float>(half * t * 1.4143));
+    m_grass_shaded = true;
 }
 
 void Renderer::cull_on_gpu(rhi::CommandList& cmd, const FrameData& data) {
@@ -4563,6 +4649,7 @@ bool Renderer::shade_mirror(rhi::CommandList& cmd, const FrameData& data, const 
     e.reflect_on = 0;
     e.ao_on = 0;
     e.contact_on = 0;
+    e.grass_on = 0;
     e.occlusion_on = 0;
     e.terrain_on = 0;
     e.hair_casters = 0;
@@ -4750,6 +4837,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     m_stats = {};
     m_shadow_draws = 0;
     m_shading_extras = {}; // until shading uploads this frame's
+    m_grass_shaded = false; // until the grass's shade is made this frame
     // Particles are born whatever is drawn (their clock runs on).
     update_particles(cmd, frame);
     // Water that moves runs on whatever is drawn (its clock is the game's).
@@ -6480,6 +6568,17 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     extras.ao_on = ambient_occlusion ? 1u : 0u;
     extras.contact = contact_shadows ? m_device.read_descriptor(m_contact) : data.frame.descriptor;
     extras.contact_on = contact_shadows ? 1u : 0u;
+    // The grass's shade, grown this frame (lit views).
+    const float grass_strength = std::isfinite(frame.settings.grass_shade) ? std::clamp(frame.settings.grass_shade, 0.0f, 4.0f) : 1.0f;
+    const bool grass = lit_view && m_grass_shaded && grass_strength > 0.0f;
+    extras.grass = grass ? m_device.read_descriptor(m_grass_shade) : data.frame.descriptor;
+    extras.grass_on = grass ? 1u : 0u;
+    extras.grass_base_x = m_grass_base_x;
+    extras.grass_base_z = m_grass_base_z;
+    extras.grass_texel = static_cast<float>(k_foliage_shade_texel);
+    extras.grass_strength = grass_strength;
+    extras.grass_side = k_foliage_shade_side;
+    extras.grass_reach = m_grass_reach;
     extras.occlusion = character_occlusion ? m_device.read_descriptor(m_occlusion) : data.frame.descriptor;
     extras.occlusion_on = character_occlusion ? 1u : 0u;
     extras.terrain_surface = terrain ? m_device.read_descriptor(m_terrain_surface) : data.frame.descriptor;

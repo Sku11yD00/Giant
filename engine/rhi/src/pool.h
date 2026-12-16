@@ -65,6 +65,15 @@ public:
         }
     }
 
+    template <typename F>
+    void for_each(F&& f) const {
+        for (usize i = 1; i < m_slots.size(); ++i) {
+            if (m_slots[i].alive) {
+                f(HandleType{static_cast<u32>(i), m_slots[i].generation}, m_slots[i].value);
+            }
+        }
+    }
+
     usize live_count() const { return m_slots.size() - 1 - m_free.size(); }
 
 private:

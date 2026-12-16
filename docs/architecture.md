@@ -256,10 +256,16 @@ an offline cooker can use it without a device.
   spread each level averages away (Toksvig), so bumpy surfaces turn rough
   with distance instead of sparkling. Masks (any one channel, such as
   glTF occlusion) are BC4. The top level is resized to sides that are
-  multiples of 4 within `max_size`. A `.gtex` file is a 64-byte header
-  (kind, format, size, mips, layers, contents length, and a hash of header
-  and contents) and the contents in rhi's layout, so `read_file` hands `create_texture` the
-  bytes as they are and `level_offset` finds any level for streaming.
+  multiples of 4 within `max_size`. A `.gtex` file (version 3) is a 64-byte
+  header (kind, format, size, mips, layers, contents length, and a hash of
+  header, level table and contents), a table of each level's compressed
+  length, then each level as its own zstd frame (level 9, with a checksum):
+  up to about half the size of the blocks (1.9x smaller on 2K PBR
+  materials, 1.1-1.2x on noise-like ones;
+  the spike that measured it found neural compression would need frame
+  blending, so it is not used). `read_file` gives `create_texture` the
+  contents in rhi's layout, and `read_file_levels` reads and decompresses
+  only the levels streaming asks for.
   Smaller mips need not be multiples of 4, so a texture streamed from one
   of its levels (part 3b) starts only at a level whose sides are whole
   blocks (`render::coarsest_first_mip`).
@@ -320,7 +326,7 @@ an offline cooker can use it without a device.
   ready texture's residency and keeps it at least at its tail and at most
   as sharp as its materials wanted lately. Finer levels are read on a
   worker (at most `max_level_reads`, 4, at once, the furthest behind
-  first) from the texture's `.gtex` at the level's offset, or from the
+  first) from the texture's `.gtex` (those levels alone, `read_file_levels`), or from the
   cooked levels kept in memory when there is no cache, and handed to
   `stream_texture`; a read whose file changed or went makes it cook again
   (it draws what it has meanwhile), and no read starts while a newer
@@ -1761,9 +1767,8 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   bushes, rocks and reeds graphs sharing library graphs `biome/...` (ground
   slope, noise thinning, distance to water), added when missing so a user
   edits the rule once. Its `area` and `outline` go in as nodes after each
-  graph's first points (`points`); dense layers cannot be held so, but their
-  `height_min` is set just over the lowest lake or sea (rivers and higher
-  lakes are not kept out). Reeds and shore stones are made `along` the
+  graph's first points (`points`); dense layers take them as their own
+  `area` and `outline` and keep out of water (grass masks, below). Reeds and shore stones are made `along` the
   water's lines rather than sampled everywhere and filtered. Spacings keep a
   whole biome near 160 instances a cell on average (half a million within
   the placer's 2 km); a biome whose dense items would pass the 16 foliage
@@ -1870,7 +1875,107 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   (`resolve.slang`); without it a field's every pixel was an edge of
   three blades, shaded three times over (5 to 10 ms at 4K on the owner's
   5090). Blades still get ambient occlusion from the screen, and
-  contact shadows on faces towards the sun. Limits: generated foliage casts no sun shadow yet (the shadow
+  contact shadows on faces towards the sun.
+  **Grass masks (dense layers: area, outline, erase, water).** A dense
+  layer takes an `area`, an `outline` and erased dabs (`brush_scatter`
+  erase, restore and clear; never paint) like any other, and
+  `keep_out_of_water` (default on) keeps it off ground under a lake, a
+  river or the sea, in a scene that has visible water: with none it is no
+  rule at all (no bit, no tiles, no work; a layer only kept out of water
+  grows unmasked). Under water means the ground under the surface of a
+  body that covers the texel's centre, as `water_at` has it: inside a
+  lake's shore (the even-odd crossing test), within half a river's width
+  of the nearest of its stretches that reaches the point (its level taken
+  along it), or anywhere for the sea; where bodies overlap the highest
+  surface counts, the same test physics and the water's look use, so
+  recipe rivers and the higher lakes are kept out too, which the biome
+  presets' `height_min` over the lowest lake never did. `cs_grow` cannot
+  afford polygons and dab lists a point, so the CPU bakes them
+  (`world/dense_mask.h`): a third `GroundTileStore` beside heights and
+  crush holds per ground tile 128 x 128 texels (0.5 m on 64 m tiles) of a
+  u16, bit b set where the masked layer of bit b may grow (the visible
+  masked dense layers with items, at most 16: as many as kinds can be
+  drawn; `FoliageKind::mask`). Bits are kept by layer name
+  (`DenseMaskBits`, which the sync owns and `SceneFrame::mask_bits` reads):
+  hiding or emptying a layer leaves the others' bits, so the tiles' old
+  texels stay right for them while they are made again, and a bit let go
+  is given again only once no tile shows it. Layers with none of those
+  rules have no bit and never read it. A masked kind tests its bit after the
+  frustum test (so only points in view pay: one table probe and one load,
+  like the crush) and grows nothing on a tile without a mask; a 32 KB
+  tile, about 5.4 MB for the 13 x 13 tiles the widest reach keeps. The
+  three foliage stores share `foliage_ground_bytes_per_frame`, heights
+  first (each still sends one tile a frame).
+  `editor/src/foliage_mask_sync.h`'s `FoliageMaskSync` keeps the tiles
+  FoliageGroundSync keeps while some drawn layer is masked: each frame
+  `same_dense_mask` asks, without allocating, whether the rules (or the
+  water's shapes and levels, not its looks) changed; a stroke going on
+  (dabs added at the end) only adds its new dabs (`extend_dense_mask`, in
+  place when no making reads the mask; the water is shared between masks);
+  otherwise `dense_mask_changes` gives the areas to make again (a changed
+  dab's circle, a body's old and new bounds) or none for everywhere (an
+  area, outline, bit or the sea changed). A lake whose level alone moved
+  skips the tiles over both levels, or under both and wholly inside its
+  shore (`dense_mask_keeps_tile`). A tile is made again when its ground,
+  or the tiles past it its last texels blend into, change only if some
+  body's bounds reach it (or there is a sea): a crater dent far from water
+  costs nothing. Tiles are made on its own worker 8 at a time, tiles with
+  no mask yet first (a masked kind grows nothing there), then nearest,
+  from a copy of the rules and of the ground they read (only where water
+  reaches), and handed over when done: a stroke remakes one or two tiles a
+  fraction of a millisecond each, off the frame; until a tile's new mask
+  is in it shows the old one. `dense_mask_tile` reads the ground from the
+  tile's samples directly (as `height_at` would), skips a body whose
+  surface is under all the tile's ground, compares heights alone (or fills
+  the tile) where a lake's shore holds the whole tile or for the sea, and
+  otherwise crosses each row with only the shore edges reaching the tile
+  and bins rivers' stretches near it; it is tested texel for texel against
+  `dense_mask_allows` (lakes holding a tile, crossing it, missing it, the
+  sea), the GPU's rule against `foliage_point`'s `mask`, and on WARP
+  (`render: d3d12 a masked foliage kind ...`: none without tiles, all bits
+  as unmasked, half the tile bits about half). Limits: a texel's centre
+  stands for it (a dab under 0.25 m may miss every centre); water anywhere
+  in the scene masks layers kept out of it on every tile (tiles far from
+  it are made once, all set).
+  **Grass shade (`RenderSettings::grass_shade`).** Grown foliage casts no
+  shadow of its own (the shadow cache plans from CPU instances, and a page
+  a blade would cost what a field cannot pay), so the light a field of
+  blades takes from the ground and from its own lower blades goes by how
+  much leaf stands there (`render/src/foliage.h`, the CPU twin):
+  `foliage.slang`'s `cs_shade`, after the kinds grow, fills a 256 x 256
+  grid of 0.5 m texels (128 m) about the camera, its edges fixed in the
+  world so it does not swim, with each blade kind's expected leaf a
+  square metre (its chance to grow there, with clumps, bands, mask and
+  crush, times a clump's leaf: as wide as its mesh's bounds and as tall
+  as its top, half filled, its size squared on average, over its spacing
+  squared; over the last third of its reach as the blades there are
+  thinned and grown, keep x grow^2, which holds until the growth is at
+  its most), how tall they stand (bent ones lower, grown ones taller) and
+  the ground's height: one thread a texel, a loop of kinds (texels past
+  every shading kind's reach written empty at once; crush and mask looked
+  up once a texel), faded out over the grid's last 8 m so a reach past
+  its 64 m ends smoothly; 1 MB, made at load. Not made when
+  `grass_shade` is 0. Shading (`grass_through` in
+  `shading_extras.slang`) reads it bilinearly (the top weighted by the
+  leaf) for every lit pixel within the reach: a point `above` metres over
+  the ground there has leaf x (1 - above / top) over it (and under the
+  ground, fading out a top's height down, so cellars under a meadow are
+  not in it), and takes exp(-0.5 x that / the sun's height, no lower than 0.15)
+  of the sun (Beer-Lambert through leaves turned every way) and exp(-0.7
+  x that) of the sky and bounce light, times `grass_shade` (0 to 4,
+  default 1). So the ground in a meadow and the roots of its blades are
+  darker than their tips, more under a low sun, and a crushed patch is
+  lighter; feet and rocks standing in the grass are shaded as deep as
+  they stand. Only blades shade (`FoliageGrow::shade`: a kind whose
+  material is `k_material_blades`): pebbles and twigs lie on the ground.
+  It is smooth: no blade casts its own shape (contact shadows and ambient
+  occlusion add those near the camera, on top). A clump's leaf is taken
+  from its bounds' radius, so a tall thin tuft counts wider than it is:
+  `grass_shade` tunes it. Expected leaf matches the clumps `foliage_point`
+  grows within 6% (0.4% near, 4% across the last third: tests), and on
+  WARP the floor between blade cubes takes 66 to 80% of the sun (73%
+  expected) while their tops keep it all. Voxel bounce light still sees a
+  meadow's ground in full sun. Limits: generated foliage casts no sun shadow onto other things (the shadow
   cache plans from CPU instances), mirrors see only what the main view
   grew, at most 16 kinds and `RendererDesc::foliage_instances` (65,536)
   a frame (`last_frame.foliage.wanted` past `grown` says how many were
@@ -2576,8 +2681,8 @@ moved, turned off or given other numbers, and the ground follows.
   next to the pool that stand level with its lake, as the walls reach
   across (the channel's width and six samples, so no dry notch beside it
   where the lake spreads wider than the river's water), its waves 0.5 as the lake's, and its speed
-  from the running stretch alone (the drawn river stills where it lies in
-  the lake, below). Each pool 0.25 m deep
+  from the running stretch alone (the drawn river carries its current out
+  into the lake as a plume, W4c below). Each pool 0.25 m deep
   or more gets a lake at its lowest (last) level, since a pool's level
   still falls a little along it and its banks stand only the 0.4 m
   freeboard over it: the basin that level fills from the pool's deepest
@@ -5584,14 +5689,36 @@ The editor draws its water (W2c, editor/src/water_meshes.h): each visible
 body gets its own look (colour, absorption, turbidity, waves); a lake's
 shore is cut into triangles at its level by ear clipping (a shore that
 crosses itself is not drawn, counted in the stats panel and
-`last_frame.water.broken_lakes`), a river is a strip down its path (each
+`last_frame.water.broken_lakes`; the water commands refuse one,
+`world::check_lake_shore`, but a scene saved with one still opens), a river is a strip down its path (each
 point's width and level, widened at bends so each stretch keeps its
 width, at most doubled; square ends, as physics' `water_at` has them: no
 water past a river's first or last point, and past a point inside it the
 stretch beyond has the water at its own width, the stretch before only
 in the wedge outside a bend; where a river's end points lie
-in a lake at its level, within 0.25 m, their flow is 0, so it fades out
-over the stretch that crosses the shore), a sea is handed over as its level and look (the renderer
+in a lake at its level, within 0.25 m (or, at its last end only, at a
+sea's level within as much), the river's mouth (W4c,
+`WaterMeshes::river_plume`): from its last point that runs (below a fall
+into the water, the fall's foot: the fall is drawn as one) its current is
+carried out into the still water as a plume, fastest down its middle and
+slowing to nothing 6 widths out (20 to 300 m), running on straight past
+the river's end to there (the recipe's rivers end a few metres into
+their lakes) but never past the shore of the still water its end lies
+in (stepped out half a width at a time, the last step halved down to
+the shore, and the plume's reach cut to there so its current fades out
+at the shore: past a small pool's wall it would lie as a sheet over the
+land, or in the air), widening to 2.5 times from its banks at the mouth
+(its sides, where its middle is in that water, drawn in to stay inside
+it: the widest each side reaches that is in it, never narrower than the
+river), its sides
+slowing over 1.5 widths so they meet the still water with no seam; where
+it flows in (its last end) the water churns white by its speed (0.15 a
+metre a second, at most 0.35), from none at the mouth to the most half a
+width out, gone 2 widths out; where a river leaves a lake its current is
+drawn towards its mouth, with no churn; three corners across (side,
+middle, side) at each end and every eighth of the reach between, at most
+8 to a stretch, none past the reach; a river with a plume is cut again
+when the still water its ends lie in changes, not for other water; a river wholly in a lake lies still), a sea is handed over as its level and look (the renderer
 draws its rings, W5a). The pass draws over itself in order, so bodies go
 lowest first (a
 river by its highest point, so at a river's mouth the river shows over
@@ -5609,6 +5736,37 @@ and takes the water out of the voxel world. The
 waves' clock is the game's time (not a screenshot's; paused, it stands
 still; it keeps up with physics stepped by a command). `set_render_settings` `water` turns it
 off; `last_frame.water` counts triangles drawn, dropped and overflow.
+
+Waterfalls throw up mist and spray (W4d, `editor/src/water_falls.h`),
+made by themselves from the scene's rivers: a fall is a run of a visible,
+flowing river's stretches whose surface drops at least 0.35 m a metre,
+1.5 m or more in all (a sheer fall, two points a hair apart, too), cut
+down to its steepest part (the stretches round its steepest at least half
+as steep), what lies on either side of that looked at again (steep rapids
+below a sheer drop, or a cascade above a sheer lip, are falls of their
+own), its
+foot that part's last point. Off each foot, across its width and a little
+downstream, the built-in `mist` (born up to 0.3 of the drop high, rising
+slowly, drifting on the current and the wind, puffs 0.6 plus 0.12 times
+the root of drop times width the look's size, at most 10) and `spray`
+(thrown up and out downstream at up to 0.3 of the falling water's speed,
+ending on the lowest water two widths on) are born by the fall's power,
+drop times flow times width: spray 0.6 a second for each, at most 600;
+mist 0.12, at most 160, and never more than keeps 6 puffs over each spot
+of its cloud's ground (so its puffs, and the overdraw of standing in
+them, stay bounded however much power falls). Within 250 m of the camera
+all of it; farther, fewer mist puffs and bigger (down to a tenth), no
+spray past 500 m, nothing past 2.5 km; the nearest first. A river
+RiverBelow runs falls with the share of its flow coming down to the
+fall's foot (`RiverBelow::flow_at`: above the window all of it), and its
+centimetre step at the window's side is no fall.
+Given to EffectsState within the waterfalls' own budgets (`add_burst`
+`Share::water`, a sixteenth of the renderer's births, apart from the
+weather's and the effects'), on the game clock (paused: none),
+deterministic; the falls found again only when the drawn water changes
+(`WaterMeshes::version`). `set_water_falls` (`on`, `amount`),
+`get_water_falls` (the falls found, what they gave), `get_effects`
+`emitting.water_falls` and the Effects panel.
 
 Under the surface (W3): FrameInput::underwater names the water the
 camera is over (the editor's camera_water: world::water_at at the camera,
@@ -5673,7 +5831,12 @@ the first 0.1 m/s (slower, the two phases come together into still
 water's waves, never seen starting again); the clock is folded on the CPU in double. Faster
 water is rougher (taller, broader-glinting waves, up to 4 m/s, and
 rapids more: running water ripples even with `waves` 0) and foams on its
-crests from 2 m/s; rapids foam on most of their crests (white water).
+crests from 2 m/s; rapids foam on most of their crests (white water),
+the crests mixed with lumps of froth carried with the flow (value noise
+over the ground place, 1.6 and 0.8 m, from two starts half a period apart
+as the waves are, scaled back to one's spread where they cross-fade;
+`white_lumps`): the waves' few crests alone lie in a regular lattice of
+dots.
 Still, slow water never foams but at the shore. A sloping surface is lit
 as it leans (its slope added to the waves'; the bed seen through it
 bent only by the waves, not by its lean), and the caustics under it
@@ -6182,6 +6345,59 @@ physics has the scene's water everywhere again. The sound of water and
 swimmers use the same lookup. Not yet: the surface's slope (bodies do
 not lean with its waves), and water beside a standing foot reads up to
 its lift high.
+
+**Live water in the editor (water reacting, piece 3a).** While not
+simulating, `WaterWake::follow_edits` compares the scene's water each frame
+with the last: a lake or river added, or its level, shore, path or flow
+changed (not a look; not the sea or the ground recipe's own water, which
+the recipe makes exactly) wakes a window over what changed, before and
+after, with a margin of 15 % and at least 8 cells (`wake_edit`; cells of
+`Settings::spacing`, else the box over `cells` less 16, 0.5 to 4 m; too
+wide for 512 cells at 4 m, the new shape stands at once as before). A body
+removed wakes nothing while all is asleep (it is simply gone); while water
+already moves for an edit, its removal counts, and its water drains. It
+starts from the water as it was on the ground as it is now (woken already,
+from its surface as the GPU last finished it, level and flow, so a drag
+carries on), holds its cells that are water after the edit at their new
+level (`edit_pull`, 1 a second) — a lake or river added fills from nothing,
+a changed river's ends are held at its new levels — and those round its
+side at the scene's (`pull`); cells whose water before was a body's that
+no longer stands over them (taken away, a shore drawn in, also inside
+another body's outline under that one's level) are let go and drain, and
+go on draining when a later edit wakes the same window (the last body taken
+away stops it: nothing is baked). The rest runs: raised, a lake climbs
+its shore and floods what lies under its new level; lowered, it draws back
+and a hollow keeps what ran into it; a river's new bed fills and runs. A
+body's outline over ground higher than its level holds nothing there.
+Roughness is fitted to the water as it will be. Edits close together wake
+it again at most every quarter second, in the same window while what
+changed fits it (8 cells to spare), so a long drag does not walk or grow the
+window; an edit far from what moves (`near_edit`: over 32 m or a quarter of
+the larger box's side away) lets what moves stand as its shape and wakes a
+window of its own, so edits across a big map do not stretch one coarse,
+slow window over them all (the cells look only at the bodies their row
+crosses, so a window over many lakes stays cheap to wake); a body far off
+only taken away is simply gone, and what moves goes on; a lake's level alone dragged further (`shift_levels`) only moves
+its held cells' levels (a new `hold_version` uploaded), nothing woken,
+unless a held cell would come to stand under its ground or the bodies are
+no longer the wake's. It runs on the
+editor's own clock (the game's stands still while not simulating), and
+never moves the editor's ground (no dents, feet, slides or carving).
+Nothing is copied while playing, and the first frames after playing are no
+edit (the physics puts the saved water back). Settled (as below) and
+nothing edited for half a second (`ready_to_bake`), the editor runs
+`settle_water` (which fails while water moves, while an edit waits to be
+followed, or for another scene's water): `leave()` as a game's, then
+`WaterWake::standing` lets go of any lake with lower water just outside its
+shore over ground lower than it (the sheet still draining down a bank the
+lake drew back from, which would go on: dropped in turn until all left
+stand in hollows of their own); the rest are added to the scene as their
+own undo step, and it sleeps (`baked`: the bake wakes nothing, and nor does
+undoing it). With something to redo (an edit just undone) the editor lets
+the water go instead of baking (`let_go`): a new step would throw the redo
+away. Playing, another scene, or `set_live_water` `on` false ends it
+(`on` true also switches the moving water on). `get_live_water` reports
+it; the Water panel has its switch and whether water is moving.
 
 **Still again: it sleeps, and leaves a lake (piece 4a).** The window does
 not stay awake. `WaterWake` compares the surface read back for floating
@@ -8579,6 +8795,25 @@ roughness: wetting adds none; `wet_surfaces` off leaves wet decals on).
 kinematic bodies; what stands near a wet thing inside its box (the
 ground under a crate's corner) is wetted with it.
 
+Drop-in lip sync. `AudioState::load` gives a sound with no `.lipsync`
+beside it (and `auto_lips`, at most 120 s) lip sync of its own on a
+one-worker `JobSystem`: the worker reads the WAV's bytes once, looks for
+`giant_cache/lipsync/<path hash>-<bytes hash>.lipsync` under the working
+folder (FNV-1a of the whole path in UTF-8, then of the file's bytes and
+the cache's version, so a take edited to the same size and time still
+bakes again), else decodes and bakes (`audio::bake_lipsync`, no text) and
+writes the entry as a temp file renamed into place, removing the same
+path's older entries and any temp file over an hour old (a file over
+256 MB is not baked, and says so). Results land under
+a mutex counted by an atomic, so `update()` takes no lock on frames with
+none; one set meanwhile by `bake_lip_sync` wins. A `.lipsync` beside the
+sound always wins and is read at load. A face with neither Character
+Creator visemes nor ARKit mouth shapes speaks with a jaw joint found by
+name (`find_jaw`, lip_shapes.h), turned about model x up to 12 degrees by
+how open the visemes are, the way that drops its chin (its child joint
+ahead, else the way it sits ahead of its parent, else model +z), read
+from the rest pose at each `speak`.
+
 ## Game saves (E4 part 1a)
 
 A game save is what a play made of the world, kept apart from the world:
@@ -9551,6 +9786,53 @@ place (`EditorLayout::show`), over a fresh layout's own choice there. The
 keyboard focus moves with it only when it was in that place (a tab bar keeps
 the focused window's tab chosen) and nothing is being typed in or dragged;
 elsewhere the tab is chosen without taking the focus.
+
+## Finding leaks: live-object snapshots
+
+Something made on every load, stomp or reload and never let go does not
+show in a frame time; it shows hours later as a full card or a stutter
+when the OS starts paging. `take_snapshot` (editor/src/live_snapshot.h,
+snapshot_commands.cpp) records what is alive now and `compare_snapshots`
+lines snapshots up, in the spirit of Unity's Memory Profiler diff:
+
+- GPU: `Device::live_resources()` walks the buffer and texture pools and
+  groups them by name and kind (bytes: buffer sizes and `texture_bytes`,
+  the driver's padding not counted); `live_pipelines()`; and
+  `video_memory()` (DXGI `QueryVideoMemoryInfo`, what the driver counts
+  for the program, and its budget). All buffers and all textures are rows
+  too: a leak of resources each named apart (a cell's, an entity's) only
+  shows in the sum. Mesh geometry lives in the shared cluster pool, a
+  buffer of fixed size, so `Renderer::live_counts()` (meshes, skinned
+  meshes, textures) is added as well. A `BufferDesc`/`TextureDesc` name is the caller's
+  pointer, which may die with a `std::string`: the device now keeps its
+  own copy of each different name (`rhi/src/labels.h`, at most 4096,
+  then "(more names)"), so `describe()` hands out names that stay good too.
+- The program's memory: `platform::process_memory()` (Windows: working
+  set and private bytes, `K32GetProcessMemoryInfo`; Linux: `/proc/self/status`
+  RssAnon + VmSwap, so memory never touched counts on Linux only once used).
+- C# scripts: `ScriptHost::memory()` (managed `MemoryReport`: GC heap,
+  committed bytes, bytes allocated, assemblies loaded, and unloaded
+  assemblies not gone: every `ScriptSet.Unload` registers a weak
+  reference, so a context something holds, a static, an event handler, a
+  thread, shows on every path, failed loads too). .NET's numbers are the
+  whole process's (the scripts, Giant.Scripting, the chat). Never starts .NET.
+- The editor's systems add rows through `report_live(LiveReport&)`
+  (meshes, textures, physics, effects, people; container bytes are their
+  elements' own size, not what those point to; hair, nav, animation's
+  copies), plus the scene's lists and the undo steps. What grows by design
+  (caches kept for the session, the capped undo steps, the streamed pool)
+  is added with `add_by_design`/`cache`: shown, never marked.
+
+The method: take a snapshot, repeat one action several times taking a
+snapshot after each, compare them all. A row that grew at every step and
+never fell (`grew_every_step`) is the likely leak; with four or more,
+`grew_most_steps` (never fell, grew at all steps but one) catches a leak
+on most repeats. Churn (made and let go) does not show, and `totals` move
+with everything so are never marked. Two snapshots can mark nothing: the
+command says so. Between the first and last, `managed_allocated_bytes_per_frame`
+checks the C# side of rule 9.
+Taking a snapshot walks every resource and makes JSON: it is a tool, not
+something for every frame (rule 9).
 
 ## Bringing assets in, favourites, tags and renaming (editor UI plan, piece 6)
 

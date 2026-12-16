@@ -48,6 +48,8 @@
 
 namespace giant::editor {
 
+class LiveReport;
+
 class MeshLibrary {
 public:
     // A skinned file's body: its geometry, which never changes once made
@@ -223,6 +225,8 @@ public:
     // the new import fails.
     Loaded reload(std::string_view path);
     const Mesh* find(std::string_view path) const;
+    // Its counts, for take_snapshot (live_snapshot.h).
+    void report_live(LiveReport& report) const;
     // For a path already normalised (as entities store it): a hash lookup,
     // cheap enough to run per entity per frame.
     const Mesh* find_normalized(const std::string& path) const;

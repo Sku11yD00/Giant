@@ -20,6 +20,8 @@
 #include "giant/world/water.h"
 #include "giant/world/effects.h"
 #include "../effects_state.h"
+#include "../water_falls.h"
+#include "../water_wake.h"
 #include "../hair_state.h"
 #include "giant/world/weather.h"
 
@@ -811,12 +813,14 @@ void EditorPanels::draw_scatter() {
         };
         bool visible = l.visible;
         if (ImGui::Checkbox(name.c_str(), &visible)) set("visible", visible);
-        if (!l.dense) {
-            ImGui::SameLine();
-            if (ImGui::SmallButton(l.graph ? "Edit graph" : "Graph...")) {
-                m_scatter_graph.show_layer(name);
-                m_state.layout.set_open(ScatterGraphPanel::k_name, true);
-                ImGui::SetWindowFocus(ScatterGraphPanel::k_name);
+        {
+            if (!l.dense) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton(l.graph ? "Edit graph" : "Graph...")) {
+                    m_scatter_graph.show_layer(name);
+                    m_state.layout.set_open(ScatterGraphPanel::k_name, true);
+                    ImGui::SetWindowFocus(ScatterGraphPanel::k_name);
+                }
             }
             ImGui::SameLine();
             // On and off; on brings up the Scatter graph panel (its settings), and closing it turns it off.
@@ -833,8 +837,10 @@ void EditorPanels::draw_scatter() {
                 }
             }
             if (brushing) ImGui::PopStyleColor();
-            ImGui::SetItemTooltip("Erase, paint or restore it by dragging over the ground (Scatter graph panel: its settings; "
-                                  "closing that panel turns the brush off)");
+            ImGui::SetItemTooltip(l.dense ? "Erase or restore it by dragging over the ground (Scatter graph panel: its "
+                                            "settings; closing that panel turns the brush off)"
+                                          : "Erase, paint or restore it by dragging over the ground (Scatter graph panel: its "
+                                            "settings; closing that panel turns the brush off)");
         }
         if (l.graph) { // its nodes say where (set_scatter_layer graph; inspect_scatter_graph)
             ImGui::TextDisabled("Placed by a graph of %zu nodes", l.graph->nodes.size());
@@ -856,6 +862,14 @@ void EditorPanels::draw_scatter() {
         }
         if (l.dense) {
             ImGui::TextDisabled("Dense: grown by the GPU round the camera");
+            bool dry = l.keep_out_of_water;
+            if (ImGui::Checkbox("Keep out of water", &dry)) set("keep_out_of_water", dry);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Off ground under lakes, rivers and the sea (no cost without water)");
+            const bool outlined = l.outline.size() >= 3;
+            if (l.area || outlined || !l.erase.empty()) {
+                ImGui::TextDisabled("%s%s%zu erased dabs", l.area ? "Inside an area; " : "", outlined ? "inside an outline; " : "",
+                                    l.erase.size());
+            }
             float reach = l.reach;
             if (ImGui::SliderFloat("Reach (m)", &reach, world::k_min_dense_reach, world::k_max_dense_reach, "%.0f",
                                    ImGuiSliderFlags_Logarithmic)) {
@@ -896,6 +910,23 @@ void EditorPanels::draw_scatter() {
 }
 
 void EditorPanels::draw_water() {
+    if (m_state.water_wake != nullptr) {
+        // Live water: an edit moves the water to its new shape, then it bakes (set_live_water, settle_water).
+        const WaterWake& wake = *m_state.water_wake;
+        bool live = wake.settings().on && wake.settings().live_edits;
+        if (ImGui::Checkbox("Live water (edits flow, then bake)", &live)) run("set_live_water", {{"on", live}}, 0);
+        if (wake.editing()) {
+            ImGui::SameLine();
+            if (wake.ready_to_bake()) {
+                ImGui::TextDisabled("baking");
+            } else {
+                ImGui::TextDisabled("water moving (still %.0f s)", wake.still_for());
+            }
+        } else if (wake.bakes() > 0) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("baked");
+        }
+    }
     if (m_state.scene.water.empty()) {
         ImGui::TextDisabled("No water (create_water adds a lake, a river or the sea).");
         return;
@@ -938,6 +969,13 @@ void EditorPanels::draw_effects() {
         ImGui::TextDisabled("%u effect lights (%u past the nearest %u)", st.lights, st.lights_cut,
                             EffectsState::k_max_effect_lights);
         ImGui::TextDisabled("Weather: %u particles, %u cut", st.weather, st.weather_cut);
+        if (m_state.water_falls != nullptr && m_state.water_falls->stats().falls > 0) {
+            const WaterFalls::Stats& f = m_state.water_falls->stats();
+            ImGui::TextDisabled("Waterfalls: %u (%u near), mist %u, spray %u, %u cut", f.falls, f.near, f.mist,
+                                f.spray, f.cut);
+            bool on = m_state.water_falls->settings().on;
+            if (ImGui::Checkbox("Waterfall mist and spray", &on)) run("set_water_falls", {{"on", on}}, 0);
+        }
         const EffectsState::EventCounts& ev = m_state.effects->events;
         ImGui::TextDisabled("From events: %llu hits, %llu splashes, %llu dust, %llu steps, %llu refused",
                             static_cast<unsigned long long>(ev.hits), static_cast<unsigned long long>(ev.splashes),

@@ -55,6 +55,8 @@
 
 namespace giant::editor {
 
+class LiveReport;
+
 // The part of a shape hair grows from: the cube or sphere (1 m, centred,
 // sized by `scale`) above the top `top` share of its height, its triangles
 // cut at that height, its normals those of the sized shape. Other shapes:
@@ -165,6 +167,9 @@ public:
         std::span<const Vec3> guide_points; // as simulated (or at rest), the groom's space
     };
     bool view(world::EntityId id, View& out) const;
+
+    // Its counts, for take_snapshot (live_snapshot.h).
+    void report_live(LiveReport& report) const;
 
 private:
     struct Grown; // a job's result

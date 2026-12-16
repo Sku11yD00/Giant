@@ -237,12 +237,14 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
          "by the world. Its size is how much it has grown (as its footfalls': one only placed large "
          "sounds as a person). A sound is sped or slowed whole (its pace with its pitch); nothing is said for it: "
          "the game picks the sound. A sound with lip sync (bake_lip_sync; load_sound reads it from beside the "
-         "file) moves the speaker's mouth with it (a skinned character whose face has Character Creator's "
-         "visemes or ARKit's mouth shapes; slowed with the voice) and shows its subtitles in the game's UI "
+         "file, or works it out by itself) moves the speaker's mouth with it (a skinned character whose face has "
+         "Character Creator's visemes or ARKit's mouth shapes, else whose skeleton has a jaw joint, turned open "
+         "up to 12 degrees; slowed with the voice) and shows its subtitles in the game's UI "
          "(set_subtitles). Not undoable, nothing is saved. Returns `at` (the mouth), `size`, "
          "`rate`, `loudness` (at 1 m, as played), how it is heard, as play_sound, and with lip sync `lips` "
-         "(the face's shapes used: character_creator, arkit, or none with `lips_error` saying why) and "
-         "`subtitles` (its lines).",
+         "(what moves: character_creator, arkit, jaw, or none with `lips_error` saying why) and "
+         "`subtitles` (its lines); `lip_sync` \"baking\" while load_sound still works its lip sync out (said "
+         "without lips, and no `lips` yet).",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", Json::array({"id"})},
@@ -284,8 +286,11 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
              out["rate"] = args.contains("rate") ? p->rate : AudioState::voice_rate(size, state.audio->voice_pitch);
              out["loudness"] = p->loudness * AudioState::voice_gain(size);
              out["device"] = state.audio->device();
-             // Its lips and subtitles, where the sound has lip sync.
-             if (const auto sync = state.audio->lipsync(with_sound["sound"].get<std::string>())) {
+             // Its lips and subtitles, where the sound has lip sync (one still being worked out: said without,
+             // `lip_sync` "baking", and no `lips` until it has some).
+             const std::string sound_name = with_sound["sound"].get<std::string>();
+             if (state.audio->lips(sound_name) == AudioState::Lips::baking) out["lip_sync"] = "baking";
+             if (const auto sync = state.audio->lipsync(sound_name)) {
                  const float rate = args.contains("rate") ? p->rate : AudioState::voice_rate(size, state.audio->voice_pitch);
                  std::string lips_error = "animation is not available";
                  LipRig rig = LipRig::none;
@@ -295,7 +300,8 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
                  }
                  out["lips"] = !lips_error.empty()                  ? "none"
                                : rig == LipRig::character_creator ? "character_creator"
-                                                                  : "arkit";
+                               : rig == LipRig::arkit             ? "arkit"
+                                                                  : "jaw";
                  if (!lips_error.empty()) out["lips_error"] = lips_error;
                  if (state.game_ui != nullptr) {
                      state.game_ui->say(!sync->speaker.empty() ? sync->speaker : e->name, sync, rate);
@@ -449,21 +455,31 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
     add(registry,
         {"load_sound",
          "Loads a WAV file (16-bit PCM or 32-bit float, mono or stereo, any rate: mixed to mono at 48 kHz) as "
-         "the sound `name`, for play_sound. A name, once given, is kept (256 sounds at most).",
+         "the sound `name`, for play_sound and speak. A name, once given, is kept (256 sounds at most). Its lip "
+         "sync: a .lipsync file beside it (bake_lip_sync's, with subtitles) is read now; else, with `auto_lips` "
+         "(default true) and at most 120 s long, it is worked out in the background with no text (no subtitles), "
+         "or read from the editor's cache (giant_cache/lipsync in the working folder, by the file's whole path "
+         "and its bytes: baked once), never written beside the sound. Returns `name`, `seconds` and "
+         "`lip_sync`: \"ready\", \"baking\" (speak plays it without lips until it is done, a moment) or \"none\".",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", Json::array({"name", "path"})},
               {"properties",
                {{"name", {{"type", "string"}, {"minLength", 1}, {"maxLength", 64}}},
-                {"path", {{"type", "string"}, {"minLength", 1}, {"maxLength", 1024}}}}}},
+                {"path", {{"type", "string"}, {"minLength", 1}, {"maxLength", 1024}}},
+                {"auto_lips",
+                 {{"type", "boolean"},
+                  {"description", "Lip sync worked out for it when no .lipsync lies beside it (default true)."}}}}}},
          false,
          [&state](const Json& args, CommandContext&) {
              if (state.audio == nullptr) return CommandResult::failure("audio is not available");
              const std::string name = args["name"].get<std::string>();
-             const std::string error = state.audio->load(name, args["path"].get<std::string>());
+             const std::string error = state.audio->load(name, args["path"].get<std::string>(), args.value("auto_lips", true));
              if (!error.empty()) return CommandResult::failure(error);
              const audio::Sound* s = state.audio->mixer().sound(*state.audio->find(name));
-             return CommandResult::success({{"name", name}, {"seconds", s != nullptr ? s->seconds() : 0.0}});
+             return CommandResult::success({{"name", name},
+                                            {"seconds", s != nullptr ? s->seconds() : 0.0},
+                                            {"lip_sync", AudioState::to_string(state.audio->lips(name))}});
          }});
 
     add(registry,
@@ -484,7 +500,8 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
          "`dropped` plays, voices `stolen` (cut short for a play no quieter than what they had left), `peak` of the last render before the limiter, `reverb_seconds`), sounds `played`, `shots` heard (fire), bullet `impacts` heard, `footfalls` heard (a grown foot put down: set_footfalls) and the last one's `footfall_loudness` (at 1 m), `footfall_rate` (how slowed for its size) and `footfall_heard` (its loudest tap as played, 1 at most), `splashes` heard (things gone into water) and the last one's `splash_loudness` and `splash_plop` (a small thing's plop, not a splash), the weather's `air` (1 dry; rain, snow and fog take the highs sooner) and `snow_cover` (deadening echoes off the ground), "
          "`ambience` (sounds played round and round heard now), `muffle` (Hz: the whole mix's lowpass; under water a few hundred), "
          "the `water` heard round the listener (`shore`, `sea` and `river` loudness about 0 to 1.5, `under` the surface, `depth` metres), "
-         "and the last one's `heard` (as play_sound returns).",
+         "the last one's `heard` (as play_sound returns), and the loaded sounds' lip sync (`lip_sync` {name: \"ready\", "
+         "\"baking\" or \"none\"}; `lip_sync_baked` and `lip_sync_cached`: worked out by load_sound, or read from its cache, ever).",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}}, false,
          [&state](const Json&, CommandContext&) {
              if (state.audio == nullptr) return CommandResult::failure("audio is not available");
@@ -524,6 +541,13 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
                  out["heard"] = heard_json(*a.last(), a.listener(), a.listener());
                  out["heard"].erase("distance"); // (where it was made is not kept)
              }
+             Json lips = Json::object();
+             for (const std::string& name : a.names()) {
+                 if (!a.path_of(name).empty()) lips[name] = AudioState::to_string(a.lips(name));
+             }
+             out["lip_sync"] = std::move(lips);
+             out["lip_sync_baked"] = a.lips_baked();
+             out["lip_sync_cached"] = a.lips_cached();
              return CommandResult::success(std::move(out));
          }});
 }

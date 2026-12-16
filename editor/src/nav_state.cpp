@@ -1,5 +1,7 @@
 #include "nav_state.h"
 
+#include "live_snapshot.h"
+
 #include "giant/world/water.h"
 
 #include <algorithm>
@@ -7,6 +9,11 @@
 #include <limits>
 
 namespace giant::editor {
+
+void NavState::report_live(LiveReport& report) const {
+    report.container("nav obstacles placed", m_placed);
+    report.container("nav cells with obstacles", m_in_cell);
+}
 
 namespace {
 

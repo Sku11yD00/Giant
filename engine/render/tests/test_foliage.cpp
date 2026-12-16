@@ -3,6 +3,7 @@
 #include "giant_test.h"
 
 #include <cmath>
+#include <cstdio>
 
 using namespace giant;
 using namespace giant::render;
@@ -133,4 +134,148 @@ GIANT_TEST("foliage: the side looked at covers the reach") {
     GIANT_CHECK(foliage_side(k, 2.0f) >= 320);
     k.reach = 10000.0f; // held to the most reach
     GIANT_CHECK(foliage_side(k, 1.0f) <= static_cast<u32>(2 * k_max_foliage_reach / 0.5f) + 2);
+}
+
+GIANT_TEST("foliage: a masked kind grows only where its bit of the mask is set, and nowhere without a mask") {
+    FoliageKind k;
+    k.spacing = 0.5f;
+    k.density = 1.0f;
+    k.reach = 20.0f;
+    k.mask = 3;
+    const auto half = [](double x, double) -> std::optional<u16> { return x < 0.0 ? u16{1u << 3} : u16{1u << 2}; };
+    const auto none = [](double, double) -> std::optional<u16> { return std::nullopt; };
+    u32 west = 0, east = 0, anywhere = 0;
+    for (i32 j = -10; j < 10; ++j) {
+        for (i32 i = -10; i < 10; ++i) {
+            const auto p = foliage_point(k, i, j, {}, 1.0f, flat, standing, half);
+            if (p) (p->position.x < 0.0 ? west : east) += 1;
+            if (foliage_point(k, i, j, {}, 1.0f, flat, standing, none)) ++anywhere;
+        }
+    }
+    GIANT_CHECK(west > 150 && east == 0 && anywhere == 0); // (of 400 points, half west)
+    // Not masked: the mask is not looked at.
+    k.mask = k_no_foliage_mask;
+    GIANT_CHECK(foliage_point(k, -3, 2, {}, 1.0f, flat, standing, none).has_value());
+    GIANT_CHECK(foliage_point(k, -3, 2, {}, 1.0f, flat, standing).has_value());
+}
+
+GIANT_TEST("foliage: the grass's shade is the blades' expected leaf, as tall as they stand, and none from non-blades") {
+    FoliageKind grass;
+    grass.spacing = 0.5f;
+    grass.density = 0.8f;
+    grass.scale_min = 1.0f;
+    grass.scale_max = 1.0f;
+    grass.reach = 30.0f;
+    const FoliageKind kinds[] = {grass, grass};
+    const FoliageShadeMesh blades{0.5f, 0.3f, true};
+    const FoliageShadeMesh pebbles{0.1f, 0.1f, false};
+    const DVec3 eye{0.0, 1.7, 0.0};
+    // One kind of blades: 0.8 clumps a spacing squared, each 0.3 x 0.5 m of leaf.
+    const FoliageShadeMesh one[] = {blades, pebbles};
+    const FoliageShade s = foliage_shade_at(kinds, one, 3.0, 2.0, eye, 1.0f, flat, standing);
+    GIANT_CHECK(std::fabs(s.leaf - 0.8f * 0.15f / 0.25f) < 1e-4f);
+    GIANT_CHECK(std::fabs(s.top - 0.5f) < 1e-5f);
+    // Two: twice the leaf, as tall.
+    const FoliageShadeMesh two[] = {blades, blades};
+    const FoliageShade d = foliage_shade_at(kinds, two, 3.0, 2.0, eye, 1.0f, flat, standing);
+    GIANT_CHECK(std::fabs(d.leaf - 2.0f * s.leaf) < 1e-4f);
+    GIANT_CHECK(std::fabs(d.top - 0.5f) < 1e-5f);
+    // No blades: none.
+    const FoliageShadeMesh none[] = {pebbles, pebbles};
+    GIANT_CHECK(foliage_shade_at(kinds, none, 3.0, 2.0, eye, 1.0f, flat, standing).leaf == 0.0f);
+    // No ground known: none.
+    const auto nowhere = [](double, double) -> std::optional<FoliageGround> { return std::nullopt; };
+    GIANT_CHECK(foliage_shade_at(kinds, one, 3.0, 2.0, eye, 1.0f, nowhere, standing).leaf == 0.0f);
+}
+
+GIANT_TEST("foliage: the grass's shade follows its blades thinned and grown over the last third of the reach, and follows bands, masks and crush") {
+    FoliageKind grass;
+    grass.spacing = 0.5f;
+    grass.reach = 30.0f;
+    grass.height_max = 5.0f;
+    const FoliageKind kinds[] = {grass};
+    const FoliageShadeMesh mesh[] = {{0.5f, 0.3f, true}};
+    const DVec3 eye{0.0, 1.7, 0.0};
+    const float near = foliage_shade_at(kinds, mesh, 5.0, 0.0, eye, 1.0f, flat, standing).leaf;
+    GIANT_CHECK(near > 0.0f);
+    GIANT_CHECK(foliage_shade_at(kinds, mesh, 19.0, 0.0, eye, 1.0f, flat, standing).leaf == near);
+    // Half kept at 25 m, grown by 1.41: as much leaf, standing 1.41 times as tall.
+    const FoliageShade mid = foliage_shade_at(kinds, mesh, 25.0, 0.0, eye, 1.0f, flat, standing);
+    GIANT_CHECK(std::fabs(mid.leaf - near) < 1e-4f);
+    GIANT_CHECK(std::fabs(mid.top - 0.5f * std::sqrt(2.0f)) < 1e-4f);
+    // A twentieth kept at 29.5 m, grown by 2 at most: a fifth of the leaf.
+    const FoliageShade edge = foliage_shade_at(kinds, mesh, 29.5, 0.0, eye, 1.0f, flat, standing);
+    GIANT_CHECK(std::fabs(edge.leaf - 0.2f * near) < 1e-3f);
+    GIANT_CHECK(std::fabs(edge.top - 1.0f) < 1e-4f);
+    GIANT_CHECK(foliage_shade_at(kinds, mesh, 30.5, 0.0, eye, 1.0f, flat, standing).leaf == 0.0f);
+    // Twice the distance setting: twice the reach.
+    GIANT_CHECK(foliage_shade_at(kinds, mesh, 30.5, 0.0, eye, 2.0f, flat, standing).leaf == near);
+    // Above its height band: none.
+    const auto high = [](double, double) -> std::optional<FoliageGround> { return FoliageGround{6.0f, {0.0f, 1.0f, 0.0f}}; };
+    GIANT_CHECK(foliage_shade_at(kinds, mesh, 5.0, 0.0, eye, 1.0f, high, standing).leaf == 0.0f);
+    // Torn out: none; half bent: lower.
+    const auto torn = [](double, double) { return FoliageCrush{0.0f, true}; };
+    GIANT_CHECK(foliage_shade_at(kinds, mesh, 5.0, 0.0, eye, 1.0f, flat, torn).leaf == 0.0f);
+    const auto half = [](double, double) { return FoliageCrush{0.5f, false}; };
+    const FoliageShade bent = foliage_shade_at(kinds, mesh, 5.0, 0.0, eye, 1.0f, flat, half);
+    GIANT_CHECK(bent.leaf == near);
+    GIANT_CHECK(std::fabs(bent.top - 0.5f * (1.0f - 0.85f * 0.5f)) < 1e-5f);
+    // Masked: only where its bit is set, none without a mask.
+    FoliageKind masked = grass;
+    masked.mask = 2;
+    const FoliageKind masked_kinds[] = {masked};
+    const auto bit2 = [](double, double) -> std::optional<u16> { return u16{4}; };
+    const auto bit1 = [](double, double) -> std::optional<u16> { return u16{2}; };
+    GIANT_CHECK(foliage_shade_at(masked_kinds, mesh, 5.0, 0.0, eye, 1.0f, flat, standing, bit2).leaf == near);
+    GIANT_CHECK(foliage_shade_at(masked_kinds, mesh, 5.0, 0.0, eye, 1.0f, flat, standing, bit1).leaf == 0.0f);
+    GIANT_CHECK(foliage_shade_at(masked_kinds, mesh, 5.0, 0.0, eye, 1.0f, flat, standing).leaf == 0.0f);
+}
+
+GIANT_TEST("foliage: the grass's expected leaf is what its grown clumps hold, on average") {
+    FoliageKind grass;
+    grass.spacing = 0.4f;
+    grass.density = 0.6f;
+    grass.scale_min = 0.6f;
+    grass.scale_max = 1.4f;
+    grass.clumping = 0.7f;
+    grass.clump_size = 4.0f;
+    grass.reach = 60.0f;
+    const FoliageShadeMesh mesh{0.5f, 0.3f, true};
+    const DVec3 eye{0.0, 1.7, 0.0};
+    // The clumps grown in a 20 m square well within reach, and in a strip across the last third of
+    // it (thinned and grown), against the expected leaf over them.
+    const double s = grass.spacing;
+    const auto compare = [&](i32 i0, i32 i1, i32 j0, i32 j1, const char* where) {
+        double grown = 0.0, expected = 0.0;
+        for (i32 j = j0; j < j1; ++j) {
+            for (i32 i = i0; i < i1; ++i) {
+                const std::optional<FoliagePoint> p = foliage_point(grass, i, j, eye, 1.0f, flat, standing);
+                if (p) grown += double(mesh.radius) * mesh.top * double(p->scale.x) * p->scale.x;
+                expected += double(foliage_leaf(grass, mesh, (i + 0.5) * s, (j + 0.5) * s, eye, 1.0f)) * s * s;
+            }
+        }
+        std::printf("    leaf %s: %.2f m2 grown, %.2f expected\n", where, grown, expected);
+        GIANT_CHECK(std::fabs(grown - expected) < 0.06 * expected);
+    };
+    compare(0, 50, 0, 50, "over a 20 m square");
+    compare(100, 150, -25, 25, "40 to 60 m out (the last third)");
+}
+
+GIANT_TEST("foliage: the grass lets through less sun and sky the deeper in it, and less of a low sun") {
+    const FoliageShade s{1.2f, 0.5f};
+    GIANT_CHECK(foliage_sun_through(s, 0.0f, 1.0f) < foliage_sun_through(s, 0.25f, 1.0f));
+    GIANT_CHECK(foliage_sun_through(s, 0.25f, 1.0f) < 1.0f);
+    GIANT_CHECK(foliage_sun_through(s, 0.5f, 1.0f) == 1.0f);
+    GIANT_CHECK(foliage_sun_through(s, 2.0f, 1.0f) == 1.0f);
+    GIANT_CHECK(std::fabs(foliage_sun_through(s, 0.0f, 1.0f) - std::exp(-0.6f)) < 1e-6f);
+    GIANT_CHECK(foliage_sun_through(s, 0.0f, 0.3f) < foliage_sun_through(s, 0.0f, 1.0f));
+    GIANT_CHECK(foliage_sun_through(s, 0.0f, 0.01f) == foliage_sun_through(s, 0.0f, 0.15f)); // (no lower than that)
+    GIANT_CHECK(std::fabs(foliage_sky_through(s, 0.0f) - std::exp(-0.84f)) < 1e-6f);
+    GIANT_CHECK(foliage_sky_through(s, 0.25f) > foliage_sky_through(s, 0.0f));
+    // Under the ground: fading out a top's height down.
+    GIANT_CHECK(std::fabs(foliage_leaf_over(s, -0.25f) - 0.6f) < 1e-6f);
+    GIANT_CHECK(foliage_sun_through(s, -0.5f, 1.0f) == 1.0f);
+    GIANT_CHECK(foliage_sky_through(s, -3.0f) == 1.0f);
+    GIANT_CHECK(foliage_sun_through(FoliageShade{}, 0.0f, 1.0f) == 1.0f);
+    GIANT_CHECK(foliage_sky_through(FoliageShade{}, 0.0f) == 1.0f);
 }

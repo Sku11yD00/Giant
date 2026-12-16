@@ -29,14 +29,17 @@
 #include "chat_bridge.h"
 #include "editor_commands.h"
 #include "lakes_filling.h"
+#include "live_snapshot.h"
 #include "mcp_pump.h"
 #include "mesh_library.h"
 #include "asset_index.h"
 #include "asset_thumbnails.h"
 #include "texture_library.h"
+#include "foliage_mask_sync.h"
 #include "scene_render.h"
 #include "effects_state.h"
 #include "event_effects.h"
+#include "water_falls.h"
 #include "weather_effects.h"
 #include "ui/imgui_layer.h"
 #include "viewport_camera.h"
@@ -333,7 +336,29 @@ std::filesystem::path settings_folder() {
 class ScriptRunner {
 public:
     ScriptRunner(ai::CommandRegistry& commands, editor::EditorState& state)
-        : m_commands(commands), m_state(state) {}
+        : m_commands(commands), m_state(state) {
+        // take_snapshot's scripts rows: only once .NET runs (a snapshot never starts it).
+        m_state.report_scripts = [this](editor::LiveReport& report) {
+            if (m_host == nullptr) {
+                return;
+            }
+            const script::ManagedMemory memory = m_host->memory();
+            if (!memory.known) {
+                return;
+            }
+            report.add("assemblies loaded", memory.sets);
+            report.add("unloaded assemblies still held", memory.lingering_sets);
+            report.add("scripts running", memory.scripts);
+            editor::LiveReport totals = report.group(editor::k_live_totals);
+            // (.NET's numbers are the whole process's: the scripts, Giant.Scripting and the chat.)
+            totals.add("managed heap (all .NET)", 0, memory.heap_bytes);
+            totals.add("managed memory held from the OS (all .NET, as of its last collection)", 0, memory.committed_bytes);
+            totals.add(editor::k_managed_allocated, 0, memory.allocated_bytes);
+        };
+    }
+    ~ScriptRunner() { m_state.report_scripts = nullptr; }
+    ScriptRunner(const ScriptRunner&) = delete;
+    ScriptRunner& operator=(const ScriptRunner&) = delete;
 
     void update(float delta_seconds) {
         if (m_state.scripts_unload_requested) {
@@ -602,6 +627,7 @@ int run(const Options& options) {
             if (!notes_error.empty()) log_warning("editor", "asset notes: " + notes_error);
         }
     }
+    state.renderer = renderer.get();
     // Cooked material textures are kept beside the working folder's assets
     // between sessions (cooking a 4K map takes seconds; reading it back, not).
     editor::TextureLibrary textures(renderer.get(), "giant_cache/textures"); // after the renderer: released first
@@ -617,6 +643,7 @@ int run(const Options& options) {
     state.terrain_meshes = &terrain_meshes;
     editor::TerrainPaintSync terrain_paint; // the tiles' paint, handed to the renderer
     editor::FoliageGroundSync foliage_ground; // the ground (and stomps) GPU foliage grows on
+    editor::FoliageMaskSync foliage_mask;     // where its masked layers may grow (areas, erased, water)
     terrain_meshes.skirt_depth = 8.0f; // hides the gaps where the far ground's chunks meet the tiles
     // The ground near the camera pushed up by its layers' relief images (after the ground's
     // meshes, which it draws in place of: released first).
@@ -654,6 +681,8 @@ int run(const Options& options) {
     state.effects = &effects;
     editor::WeatherEffects weather_effects; // rain splashing, a storm's leaves and grit, near the camera
     state.weather_effects = &weather_effects;
+    editor::WaterFalls water_falls; // mist and spray at the foot of every waterfall
+    state.water_falls = &water_falls;
     editor::NavState nav(renderer.get(), &meshes, &scatter); // after what it reads
     state.nav = &nav;
     editor::WalkerState walkers(physics, nav); // after both: its characters and searches go first
@@ -721,7 +750,7 @@ int run(const Options& options) {
     editor::connect_ragdolls(state);
     editor::connect_growth(state);
     editor::connect_followers(state); // after the walkers', the ragdolls' and the growth's
-    editor::AudioState audio; // the speakers when shown (hidden runs: tests, gates, stay silent)
+    editor::AudioState audio("giant_cache/lipsync"); // the speakers when shown (hidden runs: tests, gates, stay silent)
     editor::WaterHearing water_hearing; // the water heard round the camera, a few ways a frame
     if (!options.hidden) audio.open_device();
     state.audio = &audio;
@@ -787,6 +816,7 @@ int run(const Options& options) {
     std::vector<rhi::UiDrawList> ui_lists; // the game's UI, then the panels
     // Before the scripts: their OnStop may run commands (a raycast reads it).
     editor::SceneFrame scene_frame; // reused every frame
+    scene_frame.mask_bits = &foliage_mask.bits(); // (the bits its tiles are made with)
     scene_frame.textures = &textures;
     physics.take_frame_changes = [&scene_frame] { return scene_frame.take_for_followers(); };
     editor::EditorPanels panels(commands, state, log_history);
@@ -1046,6 +1076,7 @@ int run(const Options& options) {
             }
             const std::vector<world::CellCoord> crushed = physics.take_crushed();
             foliage_ground.update(state.scene.terrain, physics.crush(), crushed, state.camera.position, reach, *renderer);
+            foliage_mask.update(state.scene, state.camera.position, reach, *renderer);
             input.foliage = scene_frame.foliage;
             input.crush_now = physics.crush().now();
         }
@@ -1424,11 +1455,9 @@ int run(const Options& options) {
         swell_track.update(weather.wind().velocity, water_seconds);
         physics.world().set_swell(swell_track.swell(), water_seconds);
         water_seconds += game_delta;
-        {
-            // What floats rides the water that moves, as the GPU last finished it.
-            const bool read = water_wake.awake() && renderer->water_sim_surface(water_sim_surface);
-            water_wake.float_on(physics.world(), read ? &water_sim_surface : nullptr);
-        }
+        // What floats rides the water that moves, as the GPU last finished it.
+        const bool water_surface_read = water_wake.awake() && renderer->water_sim_surface(water_sim_surface);
+        water_wake.float_on(physics.world(), water_surface_read ? &water_sim_surface : nullptr);
         physics.update(state.scene, scene_frame.take_for_followers(), game_delta);
         walkers.after_step(); // drawn where they walked
         ragdolls.after_step(); // posed by their bones (handed to the animation below)
@@ -1465,6 +1494,10 @@ int run(const Options& options) {
         footfalls.update(state.scene, physics, growth, &walkers, &animation, game_delta); // what its steps do to the world
         water_wake.update(state.scene, physics.take_dents(), footfalls.feet_now(), game_delta, physics.simulating(),
                           physics.runs());
+        // Live water in the editor: an edit to a lake or a river moves its water to the new shape, on
+        // the editor's clock (the game's stands still while not simulating), then bakes when still.
+        water_wake.follow_edits(state.scene, static_cast<double>(delta), physics.simulating(),
+                                water_surface_read ? &water_sim_surface : nullptr);
         const auto take_worn = [&] {
             // Ground that slid in the window (each second, and what is left when it is gone):
             // the terrain's from here on.
@@ -1474,7 +1507,17 @@ int run(const Options& options) {
             }
         };
         take_worn();
-        if (water_wake.settled()) {
+        if (water_wake.editing()) {
+            if (water_wake.ready_to_bake()) {
+                // (After an undo the edit's water is let go, not baked: a bake is a new step, and would
+                // throw away what can be redone.)
+                if (commands.can_redo()) {
+                    water_wake.let_go(state.scene);
+                } else {
+                    (void)commands.execute("settle_water", ai::Json::object(), {});
+                }
+            }
+        } else if (water_wake.settled()) {
             // Still again: it sleeps, and the water it leaves where the scene had none is a lake from now.
             physics.leave_water(state.scene, water_wake.leave(state.scene));
             lakes_filling.add(state.scene, water_wake.take_rising());
@@ -1504,6 +1547,10 @@ int run(const Options& options) {
                 },
                 [&pw](const DVec3& p) { return editor::WeatherEffects::sheltered_in(pw, p); });
         }
+        // Waterfalls' mist and spray (their own share of the births).
+        water_falls.update(effects, state.scene.water, water_meshes.version(), state.camera.position, game_delta,
+                           {river_below.running() ? std::string_view(river_below.river()) : std::string_view(),
+                            [&river_below](usize point) { return river_below.flow_at(point); }});
         // The pulses' sparkles, stones and dust (after the weather's: they never take its share), sound, shake, swell.
         editor::pulse_world(state);
         mark(editor::FramePhase::effects);
