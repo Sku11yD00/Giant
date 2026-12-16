@@ -15,7 +15,7 @@ import os
 import sys
 import tempfile
 
-from gate_common import Editor, describe, frame_stats
+from gate_common import Editor, decode_png, describe, frame_stats
 from n2_gate import set_resolution, settle
 import sandbox
 
@@ -49,13 +49,25 @@ CHANGES = (
 )
 
 
+def black_pixels(shot):
+    """How many pixels of a saved screenshot are (near) black: all three channels under 3. Shading that
+    loses a surface's light (a NaN, a lost mix) shows as black specks along edges, which a time does not."""
+    try:
+        with open(shot["saved_to"], "rb") as file:
+            _, _, pixels = decode_png(file.read())
+    except (KeyError, OSError, RuntimeError):
+        return None
+    view = memoryview(pixels)
+    return sum(1 for i in range(0, len(view), 4) if view[i] < 3 and view[i + 1] < 3 and view[i + 2] < 3)
+
+
 def shading(editor):
-    """The shading pass's time plus the bounce light and sun shadow passes ahead of it, where there are
-    some (those parts of shading's work moved there)."""
+    """The shading pass's time plus the bounce light, sun shadow and edge surface passes ahead of it,
+    where there are some (those parts of shading's work moved there)."""
     passes = editor.gpu_passes(30)
     ms = passes.get("shading")
     if ms is not None:
-        ms += passes.get("bounce light", 0.0) + passes.get("sun shadows", 0.0)
+        ms += passes.get("bounce light", 0.0) + passes.get("sun shadows", 0.0) + passes.get("edge surfaces", 0.0)
     return ms, passes
 
 
@@ -142,7 +154,8 @@ def main() -> int:
                   + ", ".join(f"{n} {ms:.2f}" for n, ms in most)
                   + f"; triangles {frame.get('triangles')}, multisampled {frame.get('multisampled')}, "
                     f"samples {frame.get('samples')}, overflow {frame.get('overflow')}")
-            tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_{name}_lit"})
+            black = black_pixels(tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_{name}_lit"}))
+            print(f"woods_probe: {name}: black pixels {black}")
             for view in ("lighting", "shadow_search", "shadow_filter", "far_woods"):
                 tool("set_render_settings", {"debug_view": view})
                 editor.hover(20)
@@ -154,6 +167,8 @@ def main() -> int:
                 changes = changes + (("bounce pass off", {"half_size_bounce": False}),)
             if "sun_pass" in base:
                 changes = changes + (("sun pass off", {"sun_pass": False}),)
+            if "edge_pass" in base:
+                changes = changes + (("edge pass off", {"edge_pass": False}),)
             for label, change in (() if QUICK else changes):
                 on, _ = shading(editor)
                 undo = {key: base.get(key) for key in change}
@@ -177,6 +192,10 @@ def main() -> int:
                     tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_{name}_nobounce_lit"})
                 if label == "multisampling off":
                     tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_{name}_nomsaa"})
+                if label in ("multisampling off", "gi off", "edge pass off"):
+                    # (Black specks that come and go with a setting point at that setting's path.)
+                    shot = tool("capture_screenshot", {"max_width": 3840, "file_name": f"woods_{name}_black_check"})
+                    print(f"woods_probe: {name}: {label}: black pixels {black_pixels(shot)}")
                 tool("set_render_settings", undo)
                 editor.hover(20)
                 again, _ = shading(editor)

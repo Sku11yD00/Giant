@@ -630,14 +630,14 @@ GIANT_TEST("render: passes are timed on the GPU, in order") {
     frame.settings.antialiasing = false;
     s.draw(frame);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "culling", "raster", "HZB", "culling",
-                                                     "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "contact shadows", "bounce light", "sun shadows", "shading", "screen reflections", "post"}));
+                                                     "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "contact shadows", "bounce light", "sun shadows", "edge surfaces", "shading", "screen reflections", "post"}));
     GIANT_CHECK(s.renderer->last_stats().ambient_occlusion);
     // Ambient occlusion off, or a debug view: no pass.
     frame.settings.ambient_occlusion = false;
     s.draw(frame);
     GIANT_CHECK(!s.renderer->last_stats().ambient_occlusion);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "culling", "raster", "HZB", "culling",
-                                                     "raster", "HZB", "shadows", "multisampling", "contact shadows", "bounce light", "sun shadows", "shading", "screen reflections", "post"}));
+                                                     "raster", "HZB", "shadows", "multisampling", "contact shadows", "bounce light", "sun shadows", "edge surfaces", "shading", "screen reflections", "post"}));
     frame.settings.ambient_occlusion = true;
     frame.settings.ambient_occlusion_radius = NAN; // (kept in range)
     frame.settings.debug_view = DebugView::clusters;
@@ -655,14 +655,14 @@ GIANT_TEST("render: passes are timed on the GPU, in order") {
     s.draw(frame);
     GIANT_CHECK(!s.renderer->last_stats().contact_shadows);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "culling", "raster", "HZB", "culling",
-                                                     "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "bounce light", "sun shadows", "shading", "screen reflections", "post"}));
+                                                     "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "bounce light", "sun shadows", "edge surfaces", "shading", "screen reflections", "post"}));
     frame.settings.contact_shadows = true;
     // Screen reflections: timed apart from shading, only when on.
     frame.settings.screen_space_reflections = false;
     s.draw(frame);
     GIANT_CHECK(names() == (std::vector<std::string>{"streaming", "voxels", "gi", "culling", "raster", "HZB", "culling",
                                                      "raster", "HZB", "shadows", "multisampling", "ambient occlusion", "contact shadows",
-                                                     "bounce light", "sun shadows", "shading", "post"}));
+                                                     "bounce light", "sun shadows", "edge surfaces", "shading", "post"}));
     frame.settings.screen_space_reflections = true;
     frame.settings.debug_view = DebugView::clusters;
     s.draw(frame);
@@ -4952,6 +4952,108 @@ GIANT_TEST("render: d3d12 multisampled, a pixel that holds three surfaces shows 
     GIANT_CHECK(std::abs(kinds_four[crossing] - blade_four[crossing]) > 3); // (not merged as one kind's)
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 multisampled, edge pixels' other surfaces shaded in their own pass come out as shaded in turn") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 96, k_h = 96;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // Sheets over a floor in the sun, seen from above and a little aslant, so edges cross
+    // pixels everywhere along them and the sheets' shadows fall on the floor: the edge pass
+    // (sun pass on, bounce light off) against shading's own turns.
+    FrameInput frame;
+    std::vector<Instance> instances(4);
+    for (u32 i = 0; i < 3; ++i) {
+        instances[i].mesh = renderer->builtin(i == 2 ? BuiltinMesh::sphere : BuiltinMesh::plane);
+        instances[i].scale = {1.3f, 1.0f, 2.1f};
+        instances[i].position = DVec3{299.3 + 0.9 * i, 0.4 * i, 0.3 * i - 0.2};
+        instances[i].rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 0.37f * float(i + 1));
+    }
+    instances[3].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[3].scale = {200.0f, 1.0f, 200.0f};
+    instances[3].position = {300.0, -1.0, 0.0};
+    instances[3].material = 1;
+    std::vector<Material> materials(2);
+    materials[0].base_color = {0.6f, 0.5f, 0.4f};
+    materials[0].roughness = 0.4f;
+    materials[1].base_color = {0.1f, 0.15f, 0.05f};
+    materials[1].roughness = 0.9f;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.settings.voxel_far_field = false;
+    frame.settings.grow_pixels = 0.0f;
+    frame.view.position = {300.0, 8.0, 3.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.25f);
+    frame.materials = materials;
+    frame.instances = instances;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_direction = {0.357f, 0.894f, 0.268f};
+    frame.lighting.sun_light = {1.0f, 1.0f, 1.0f};
+    frame.lighting.sky_light = {0.4f, 0.4f, 0.4f};
+    frame.lighting.ground_light = {0.3f, 0.3f, 0.3f};
+    const auto draw = [&](bool edge_pass) {
+        frame.settings.edge_pass = edge_pass;
+        int quiet = 0;
+        for (int i = 0; i < 64 && (i < 3 || quiet < 4); ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+            const RenderStats& st = renderer->last_stats();
+            quiet = st.streamed_in == 0 && st.waiting == 0 ? quiet + 1 : 0;
+        }
+        device->wait_idle();
+        GIANT_CHECK(renderer->last_stats().multisampled);
+        GIANT_CHECK(renderer->last_stats().sun_pass);
+        GIANT_CHECK(renderer->last_stats().edge_pass == edge_pass);
+        return device->read_texture(target);
+    };
+    GIANT_CHECK(RenderSettings{}.edge_pass);
+    const std::vector<u8> turns = draw(false);
+    const std::vector<u8> pass = draw(true);
+    GIANT_CHECK(renderer->last_stats().edge_room >= 1024);
+    GIANT_CHECK(turns.size() == usize{k_w} * k_h * 4 && pass.size() == turns.size());
+    if (pass.size() != turns.size()) return;
+    int most = 0;
+    u32 apart = 0;
+    u32 black = 0;
+    u32 black_turns = 0;
+    for (usize i = 0; i < turns.size(); i += 4) {
+        int d = 0;
+        for (usize c = 0; c < 3; ++c) {
+            d = std::max(d, std::abs(int(pass[i + c]) - int(turns[i + c])));
+        }
+        most = std::max(most, d);
+        apart += d > 2 ? 1u : 0u;
+        black += pass[i] < 3 && pass[i + 1] < 3 && pass[i + 2] < 3 ? 1u : 0u;
+        black_turns += turns[i] < 3 && turns[i + 1] < 3 && turns[i + 2] < 3 ? 1u : 0u;
+    }
+    std::printf("    edge pass against shading's turns: %d levels apart at most, %u pixels over 2; black %u against %u\n",
+                most, apart, black, black_turns);
+    // (The same but for the normal's change across a pixel, which the pass measures between the
+    // pixel's own surfaces: a highlight a little wider or narrower at an edge.)
+    GIANT_CHECK(apart <= 8 && most <= 12);
+    GIANT_CHECK(black <= black_turns);
 }
 
 GIANT_TEST("render: d3d12 a masked foliage kind grows only where its bit of the ground's mask is set, none without one") {
