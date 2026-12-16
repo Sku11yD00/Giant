@@ -145,6 +145,10 @@ public:
     // set or modified, kept by copies; 0 for no tile. Equal versions are
     // equal heights, so "unchanged since" is one compare.
     u64 version(CellCoord cell) const;
+    // The newest version handed out so far, by any terrain (versions only
+    // grow, so a tile whose version is over it changed since; restore() can
+    // put an older one back).
+    static u64 latest_version();
 
     // The surface at a point on the ground (x, z), exactly as the finest
     // mesh draws it (each square of samples is two triangles, split from

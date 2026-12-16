@@ -2196,18 +2196,58 @@ bool watched_body(const world::Water& w) {
     return w.visible && !w.from_recipe && w.kind != world::WaterKind::sea;
 }
 
+// The boxes of ground a body's water lies on: a lake's bounds, a river's stretches (each with its
+// half width), so a long winding river is not its whole bounding box.
+template <typename F>
+void body_boxes(const world::Water& w, F&& each) {
+    if (w.kind == world::WaterKind::river) {
+        for (usize i = 0; i + 1 < w.path.size(); ++i) {
+            const world::RiverPoint& a = w.path[i];
+            const world::RiverPoint& b = w.path[i + 1];
+            const double half = 0.5 * static_cast<double>(std::max(a.width, b.width));
+            each(std::min(a.x, b.x) - half, std::min(a.z, b.z) - half, std::max(a.x, b.x) + half,
+                 std::max(a.z, b.z) + half);
+        }
+        return;
+    }
+    double x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0;
+    if (world::water_bounds(w, x0, z0, x1, z1)) each(x0, z0, x1, z1);
+}
+
 } // namespace
+
+std::optional<u32> WaterWake::ground_body(const world::Scene& scene, const EditBox& box) const {
+    const double r = k_ground_reach;
+    for (usize k = 0; k < scene.water.size(); ++k) {
+        const world::Water& w = scene.water[k];
+        if (!watched_body(w)) continue;
+        bool near = false;
+        body_boxes(w, [&](double x0, double z0, double x1, double z1) {
+            near = near || (x0 - r <= box.x1 && box.x0 <= x1 + r && z0 - r <= box.z1 && box.z0 <= z1 + r);
+        });
+        if (near) return static_cast<u32>(k);
+    }
+    if (editing() && m_edit_box.body < scene.water.size() && m_edit_box.x0 - r <= box.x1 && box.x0 <= m_edit_box.x1 + r &&
+        m_edit_box.z0 - r <= box.z1 && box.z0 <= m_edit_box.z1 + r) {
+        return m_edit_box.body;
+    }
+    return std::nullopt;
+}
 
 void WaterWake::watch_ground(const world::Scene& scene) {
     m_ground_stale = false;
     std::unordered_map<world::CellCoord, GroundSeen, world::CellCoordHash> was;
     was.swap(m_ground);
     const world::Terrain& t = scene.terrain;
+    m_ground_since = world::Terrain::latest_version();
+    m_ground_edits = t.edits();
+    m_ground_terrain = t.identity();
+    m_ground_tiles = t.size();
     if (t.empty()) return;
     usize copied = 0;
     const usize tile_bytes = static_cast<usize>(t.samples()) * t.samples() * sizeof(float);
     const auto keep = [&](world::CellCoord c) {
-        if (m_ground.size() >= k_ground_tiles_most || m_ground.contains(c)) return;
+        if (m_ground.contains(c)) return;
         const world::Terrain::Heights* h = t.find(c);
         if (h == nullptr) return;
         GroundSeen seen;
@@ -2215,14 +2255,14 @@ void WaterWake::watch_ground(const world::Scene& scene) {
         // (Seen already as it is: its copy kept, not made again each wake.)
         if (const auto it = was.find(c); it != was.end() && it->second.version == seen.version) {
             seen.heights.swap(it->second.heights);
-        } else if (copied + tile_bytes <= k_ground_copy_bytes) {
-            seen.heights.assign(h->begin(), h->end());
         }
+        if (seen.heights.empty() && copied + tile_bytes <= k_ground_copy_bytes) seen.heights.assign(h->begin(), h->end());
         if (!seen.heights.empty() && copied + tile_bytes > k_ground_copy_bytes) seen.heights.clear();
         if (!seen.heights.empty()) copied += tile_bytes;
         m_ground.emplace(c, std::move(seen));
     };
     const auto watch = [&](double x0, double z0, double x1, double z1) {
+        if (m_ground.size() >= k_ground_tiles_most) return;
         const world::CellCoord a = t.tile_of(x0 - k_ground_reach, z0 - k_ground_reach);
         const world::CellCoord b = t.tile_of(x1 + k_ground_reach, z1 + k_ground_reach);
         // (Wider than the cap: only its tiles there are, looked up one by one, never the whole span.)
@@ -2230,39 +2270,58 @@ void WaterWake::watch_ground(const world::Scene& scene) {
         if (span > static_cast<double>(k_ground_tiles_most)) {
             for (const auto& [cell, heights] : t.tiles()) {
                 (void)heights;
+                if (m_ground.size() >= k_ground_tiles_most) return;
                 if (cell.x >= a.x && cell.x <= b.x && cell.z >= a.z && cell.z <= b.z) keep(cell);
             }
             return;
         }
         for (i32 z = a.z; z <= b.z; ++z) {
-            for (i32 x = a.x; x <= b.x; ++x) keep({x, z});
+            for (i32 x = a.x; x <= b.x; ++x) {
+                if (m_ground.size() >= k_ground_tiles_most) return;
+                keep({x, z});
+            }
         }
     };
-    // The bodies' ground first (what moves round them is the cap's to drop).
-    for (const world::Water& w : scene.water) {
-        double x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0;
-        if (watched_body(w) && world::water_bounds(w, x0, z0, x1, z1)) watch(x0, z0, x1, z1);
-    }
+    // What moves first (its own surroundings never left out), then the bodies' ground.
     if (editing()) watch(m_edit_box.x0, m_edit_box.z0, m_edit_box.x1, m_edit_box.z1);
+    for (const world::Water& w : scene.water) {
+        if (watched_body(w)) body_boxes(w, watch);
+    }
 }
 
 std::vector<WaterWake::EditBox> WaterWake::ground_edited(const world::Scene& scene) {
     const world::Terrain& t = scene.terrain;
+    std::vector<EditBox> out;
+    if (t.edits() == m_ground_edits && t.identity() == m_ground_terrain) return out; // (nothing changed: no look)
+    m_ground_edits = t.edits();
+    m_ground_terrain = t.identity();
+    if (t.size() != m_ground_tiles) m_ground_stale = true; // (tiles streamed in or out: watched afresh, no edit)
     const double ts = t.tile_size();
     const double sp = t.spacing();
     const u32 n = t.samples();
-    std::vector<EditBox> out;
-    for (auto& [cell, seen] : m_ground) {
-        const u64 now = t.version(cell);
-        if (now == seen.version) continue;
-        seen.version = now;
+    const usize whole = static_cast<usize>(n) * n;
+    // Tiles changed, and, where what changed reaches a tile's side, the tile past it if it changed
+    // since the last look too (a channel dug out in one stroke, past the tiles watched).
+    std::vector<world::CellCoord> look;
+    for (const auto& [cell, seen] : m_ground) {
+        if (t.version(cell) != seen.version) look.push_back(cell);
+    }
+    std::vector<world::CellCoord> gone;
+    usize past = 0;
+    for (usize q = 0; q < look.size(); ++q) {
+        const world::CellCoord cell = look[q];
         const world::Terrain::Heights* h = t.find(cell);
-        // (A sample's heights are its surface's out to the next sample on each side, and the tile's
-        // first row and column are also the surface of the tiles before it: a spacing more round.)
+        auto it = m_ground.find(cell);
+        if (h == nullptr) { // (streamed out or taken away: no ground, no edit)
+            if (it != m_ground.end()) gone.push_back(cell);
+            continue;
+        }
+        if (it == m_ground.end()) it = m_ground.emplace(cell, GroundSeen{}).first; // (found past a side)
+        GroundSeen& seen = it->second;
+        seen.version = t.version(cell);
         EditBox box{cell.x * ts - sp, cell.z * ts - sp, (cell.x + 1) * ts, (cell.z + 1) * ts, 0, false};
-        if (h == nullptr) {
-            seen.heights.clear(); // (taken away: its whole ground)
-        } else if (seen.heights.size() == h->size() && h->size() == static_cast<usize>(n) * n) {
+        bool sides[4] = {true, true, true, true}; // (-x, +x, -z, +z: what changed reaches it)
+        if (seen.heights.size() == whole && h->size() == whole) {
             u32 i0 = n, j0 = n, i1 = 0, j1 = 0;
             for (u32 j = 0; j < n; ++j) {
                 for (u32 i = 0; i < n; ++i) {
@@ -2277,28 +2336,32 @@ std::vector<WaterWake::EditBox> WaterWake::ground_edited(const world::Scene& sce
             }
             std::copy(h->begin(), h->end(), seen.heights.begin());
             if (i0 > i1) continue; // (no height changed: paint)
+            // (A sample's heights are its surface's out to the next sample on each side, and the tile's
+            // first row and column are also the surface of the tiles before it.)
             box = EditBox{cell.x * ts + (static_cast<double>(i0) - 1.0) * sp, cell.z * ts + (static_cast<double>(j0) - 1.0) * sp,
                           cell.x * ts + (static_cast<double>(i1) + 1.0) * sp, cell.z * ts + (static_cast<double>(j1) + 1.0) * sp,
                           0, false};
+            sides[0] = i0 <= 1;
+            sides[1] = i1 + 2 >= n;
+            sides[2] = j0 <= 1;
+            sides[3] = j1 + 2 >= n;
+        } else {
+            seen.heights.clear(); // (no copy to tell: the whole tile)
         }
-        // Its look: the first body near it (else, moving already, the edit's; else none: no water to wake).
-        bool found = false;
-        for (usize k = 0; k < scene.water.size() && !found; ++k) {
-            const world::Water& w = scene.water[k];
-            double x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0;
-            if (!watched_body(w) || !world::water_bounds(w, x0, z0, x1, z1)) continue;
-            if (x0 - k_ground_reach <= box.x1 && box.x0 <= x1 + k_ground_reach && z0 - k_ground_reach <= box.z1 &&
-                box.z0 <= z1 + k_ground_reach) {
-                box.body = static_cast<u32>(k);
-                found = true;
+        out.push_back(box);
+        const world::CellCoord next[4] = {{cell.x - 1, cell.z}, {cell.x + 1, cell.z}, {cell.x, cell.z - 1}, {cell.x, cell.z + 1}};
+        for (int k = 0; k < 4; ++k) {
+            if (!sides[k] || past >= 256 || m_ground.contains(next[k]) ||
+                std::find(look.begin(), look.end(), next[k]) != look.end()) {
+                continue;
+            }
+            if (t.find(next[k]) != nullptr && t.version(next[k]) > m_ground_since) {
+                look.push_back(next[k]);
+                ++past;
             }
         }
-        if (!found && editing() && m_edit_box.body < scene.water.size()) {
-            box.body = m_edit_box.body;
-            found = true;
-        }
-        if (found) out.push_back(box);
     }
+    for (const world::CellCoord c : gone) m_ground.erase(c);
     return out;
 }
 
@@ -2327,6 +2390,9 @@ void WaterWake::follow_edits(const world::Scene& scene, double seconds, bool sim
         if (m_after_play > 0) --m_after_play;
         return;
     }
+    // Ground edited near water, against the ground as last watched (before the watch is made afresh
+    // for water changed this frame too, which would take it as seen).
+    std::vector<EditBox> ground = m_ground_stale ? std::vector<EditBox>{} : ground_edited(scene);
     if (!std::ranges::equal(scene.water, m_seen)) {
         m_quiet = 0.0;
         if (!m_pending && shift_levels(m_seen, scene.water)) {
@@ -2340,15 +2406,14 @@ void WaterWake::follow_edits(const world::Scene& scene, double seconds, bool sim
     } else {
         m_quiet += seconds;
     }
-    // Ground edited near water: woken as an edit to it is, the water as it stands on the new ground.
-    if (!m_ground_stale) {
-        const std::vector<EditBox> ground = ground_edited(scene);
-        if (!ground.empty()) {
-            m_quiet = 0.0;
-            if (!m_pending) m_pending_from = m_seen;
-            m_pending = true;
-            m_ground_boxes.insert(m_ground_boxes.end(), ground.begin(), ground.end());
-        }
+    // Woken as an edit to it is, the water as it stands on the new ground (only near water, or near
+    // what moves).
+    std::erase_if(ground, [&](const EditBox& b) { return !ground_body(scene, b); });
+    if (!ground.empty()) {
+        m_quiet = 0.0;
+        if (!m_pending) m_pending_from = m_seen;
+        m_pending = true;
+        m_ground_boxes.insert(m_ground_boxes.end(), ground.begin(), ground.end());
     }
     m_since_wake += seconds;
     if (m_pending && (!editing() || m_since_wake >= k_rewake_seconds)) {
@@ -2358,7 +2423,12 @@ void WaterWake::follow_edits(const world::Scene& scene, double seconds, bool sim
         // those stand as their shape at once (one window over edits all over a map would be wide,
         // coarse and slow to make).
         std::vector<EditBox> parts = edited_each(m_pending_from, scene.water, editing());
-        parts.insert(parts.end(), m_ground_boxes.begin(), m_ground_boxes.end());
+        for (EditBox g : m_ground_boxes) { // (bodies found now: the water may have changed since)
+            if (const std::optional<u32> body = ground_body(scene, g)) {
+                g.body = *body;
+                parts.push_back(g);
+            }
+        }
         std::optional<EditBox> box = gather(parts, editing() ? &m_edit_box : nullptr);
         if (box && editing() && !near_edit(*box, m_edit_box)) {
             clear(false);

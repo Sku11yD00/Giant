@@ -179,7 +179,12 @@ class WaterWake {
     // (the surface's square).
     static std::vector<world::Water> standing(const world::Scene& scene, std::vector<world::Water> lakes, double step);
     // The scene's water baked (by the caller, from leave()): taken as seen, nothing woken by it.
-    void baked(const world::Scene& scene) { m_seen = scene.water; m_seen_scene = scene.identity(); ++m_bakes; }
+    void baked(const world::Scene& scene) {
+        m_seen = scene.water;
+        m_seen_scene = scene.identity();
+        ++m_bakes;
+        m_ground_stale = true; // (its new lakes' ground watched too)
+    }
     u64 edit_wakes() const { return m_edit_wakes; }
     u64 bakes() const { return m_bakes; }
 
@@ -422,9 +427,16 @@ class WaterWake {
     };
     std::unordered_map<world::CellCoord, GroundSeen, world::CellCoordHash> m_ground;
     bool m_ground_stale = true;
-    std::vector<EditBox> m_ground_boxes; // (a changed tile each)
+    std::vector<EditBox> m_ground_boxes; // (what changed in a tile each; bodies found when woken)
+    u64 m_ground_since = 0;              // the newest tile version when last looked
+    u64 m_ground_edits = 0, m_ground_terrain = 0;
+    usize m_ground_tiles = 0;            // the terrain's tiles when watched (streamed in or out: watched afresh)
     void watch_ground(const world::Scene& scene);
     std::vector<EditBox> ground_edited(const world::Scene& scene);
+    // The body a ground edit's box wakes with: the first lake or river within k_ground_reach of it
+    // (a river by its stretches, not its bounds), else, moving already and the box that near its
+    // box, the edit's; else none (no water there to move).
+    std::optional<u32> ground_body(const world::Scene& scene, const EditBox& box) const;
     static constexpr u32 k_held_by_none = ~0u;
     std::vector<u32> m_hold_of;
     std::vector<u8> m_drain; // a cell each: let go to drain (its body gone from it), kept on a rewake in the same window        // by cell: the body its hold is (k_held_by_none: none, or drained)

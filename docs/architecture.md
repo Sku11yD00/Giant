@@ -6382,13 +6382,22 @@ together (made within one rewake) are gathered as clusters (`gather`):
 those near what moves wake it again with it, else the last edit and those
 near it, grown while any is near; the rest stand as their shape at once.
 Ground edited near water wakes it too (piece 3b): tiles within 16 m of a
-lake or river (not the sea or the recipe's water) and round what moves
-are watched by version (at most 8192), with their heights kept (16 MB at
-most) so a changed tile wakes only over the samples that changed; the
-water then runs as it stands onto the new ground (dug beside a lake, it
-runs into the hole; raised under it, it runs off) and bakes as an edit's
-does. Ground changed while playing, or by what play left (stomps,
-carving), is no edit; a lake's level alone dragged further (`shift_levels`) only moves
+lake, of a river's stretches (each its own box, not the river's bounds)
+or of what moves (those first) are watched by version (at most 8192),
+with their heights kept (16 MB at most) so a changed tile wakes only over
+the samples that changed, and only with a body within 16 m of that (or
+what moves, within 16 m of its box); where what changed reaches a tile's
+side, the tile past it is looked at too if its version is newer than the
+last look (`Terrain::latest_version`), so a channel dug out in one stroke
+is followed past the tiles watched. The water then starts as it stands,
+on the new ground: dug beside a lake, it runs into the hole; raised under
+it, the water over the raised ground is less (none above the lake's
+level) and is not pushed aside. It bakes as an edit's does. Tiles
+streamed in or out are no edit (the watch is made afresh); ground changed
+while playing is no edit, though keeping a play's damage after it
+(`keep_damage`) is. The watch is looked at only when the terrain's
+`edits()` moved, against the ground as last watched before water changed
+that frame is taken in, so a dig and a water edit together both count; a lake's level alone dragged further (`shift_levels`) only moves
 its held cells' levels (a new `hold_version` uploaded), nothing woken,
 unless a held cell would come to stand under its ground or the bodies are
 no longer the wake's. It runs on the
