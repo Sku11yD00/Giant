@@ -95,7 +95,7 @@ static const float k_water_f0 = 0.02;        // reflectance seen straight down (
 static const float k_scatter_per_turbidity = 1.5; // metres^-1 of scattering at turbidity 1
 static const float k_refraction_reach = 4.0; // metres through the water the bend is worked out over, at most
 static const uint k_look_bytes = 48u;          // gpu::WaterLook's size
-static const float k_foam_depth = 0.6;       // metres of water at which shore foam fades out entirely (it shows from about 0.5 m, on the highest crests)
+static const float k_foam_depth = 0.6;       // metres of water at which shore foam fades out entirely (faint past about 0.4 m, in its biggest lumps)
 static const float k_foam_albedo = 0.8;
 // Ice (the sky's Sky::ice): still water freezes over out from the shallows.
 static const float k_ice_reach = 1.5;          // metres deep the ice has reached at half frozen (Sky::ice 0.5)
@@ -1134,9 +1134,9 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // broken up by lumps of froth carried with the flow (white_lumps: the waves'
     // few crests alone lie in a regular lattice of dots).
     // (None on still or slow water: its crests stay clear.)
-    const float lumps = rapids > 0.0 || speed > 2.0 || (shore > 0.0 && look.waves > 0.0)
-                            ? white_lumps(crest, at, flow, footprint, weather)
-                            : crest;
+    // (Under whole ice no foam shows.)
+    const bool lumpy = rapids > 0.0 || speed > 2.0 || (shore > 0.0 && look.waves > 0.0 && frozen < 1.0);
+    const float lumps = lumpy ? white_lumps(crest, at, flow, footprint, weather) : crest;
     // The shore's foam: soft, thinning out over the shallows as it deepens
     // and broken into lumps (carried down a river), never a solid band: its
     // inner edge followed the depth's contour, which on a bank steeper than
@@ -1173,7 +1173,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     float parted_foam = 0.0;
     if (obstacle_foam > 0.02) {
         // (The white water's lumps where it has them: the same.)
-        const float broken = rapids > 0.0 || speed > 2.0 ? lumps : white_lumps(crest, at, flow, footprint, weather);
+        const float broken = lumpy ? lumps : white_lumps(crest, at, flow, footprint, weather);
         parted_foam = saturate(obstacle_foam * 1.5 - 0.45 + (broken - 0.5) * 1.2) * saturate(obstacle_foam * 4.0);
     }
     const float foam = max(max(max(max(shore_foam, white), surf_foam), caps), parted_foam) * (1.0 - frozen);

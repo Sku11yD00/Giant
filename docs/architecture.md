@@ -5715,7 +5715,8 @@ the light then), is shadowed by the sun's pages and the clouds; the lamps
 in the pixel's cluster add highlights widened by their size, shadowed as
 shading's are. On wavy water foam shows where the bed comes near, soft
 and broken into lumps of froth (`white_lumps`, carried down a river):
-thinning out as it deepens, none past about 0.45 m, most at the very
+thinning out as it deepens (faint past about 0.4 m, in its biggest
+lumps, none from 0.6 m), most at the very
 edge. (A solid band's inner edge followed the depth's contour, which on
 a bank steeper than the ground's triangles are wide zig-zagged with them
 in white teeth.) It is lit by sun, sky and lamps (unshadowed). Then the air,
@@ -11462,7 +11463,13 @@ reflections are as sharp moving as standing still.
   reflector's edges and the reflector's plane, and no further than
   `planar_reflection_far` from its eye (250 m; 0: no limit; `far_cut` in
   `common.slang`: nothing hides anything from this culling, so without it
-  a mirror would draw all the world in its cone). The cluster groups and
+  a mirror would draw all the world in its cone). With a far limit, what
+  its image shows under 3 pixels across is left out anywhere, and past
+  the limit all but what is big: 32 m in radius or more by its mesh's own
+  bounds (no sway's or growth's reach: the ground's tiles, never a tree),
+  while 12 pixels across (`cull.slang`'s `k_far_kept_*`): a lake mirrors
+  its far hills sharp, where the voxel cone gave coarse square blocks
+  (seen on the owner's PC, December 2026). The cluster groups and
   textures it needs are asked of the streamer with the frame's own (one
   request list, `CullPush::request_counters`), so what only the mirror
   shows loads as fine as what the camera sees. It is drawn into a
@@ -11492,7 +11499,8 @@ reflections are as sharp moving as standing still.
   keep clean edges. In the image: meshes with their materials (the GPU
 foliage too, as grown for the frame's own frustum), the sun and
   its shadows (the pages the mirrored pixels ask for come a frame later,
-  as any do), lamps, global illumination, the sky and fog. Not in it: hair
+  as any do), lamps, global illumination, the sky and fog. Not in it: the
+  grass's shade (its blades there a little lighter than the frame's), hair
   strands, particles, dust, rain and snow, water, decals, the ground's
   layers (terrain shows its flat colour), the far field's voxels,
   volumetric clouds and the air over the view (their targets are the
@@ -11502,7 +11510,9 @@ foliage too, as grown for the frame's own frustum), the sun and
   light). Timed as "mirror";
   `RenderStats::planar_reflection` (`last_frame.planar_reflection`) says
   one was drawn, `planar_reflector` which. Known limits: one reflector a frame (a second mirror in
-  view falls back on the two above); nothing hides the reflector or
+  view falls back on the two above); its culling lists do not grow when
+  they overflow, as the frame's do (1M clusters: what overflows is not
+  in the image); nothing hides the reflector or
   anything in its view from the culling (a mirror behind a wall is still
   drawn; the far limit alone bounds it); the image's depth is as fine as
   an ordinary view's with a near plane at about 0.6 of the camera's
@@ -11530,9 +11540,10 @@ foliage too, as grown for the frame's own frustum), the sun and
   everything over the water all round). Water has its own distance
   (`planar_water_distance`, 150 m; for a sea, the camera's height over
   it), its own reach (`planar_water_far`, 500 m from the mirrored eye;
-  past it, as past a mirror's, only what is 16 m round or more, the
-  ground's tiles, while 12 pixels across in the image: a lake mirrors
-  its far hills sharp, not as the voxel cone's coarse blocks)
+  past it, as past a mirror's, only what is big: see below) and its
+  own reach for the GPU foliage grown for the frame
+  (`planar_water_foliage`, 60 m; a mirror's image shows none: what it
+  sees behind the camera was never grown)
   and its own, smaller targets (`planar_water_scale`, a half: waves blur
   the image; 5 bytes a frame's pixel more, 10 MB at 1080p, 18 MB at
   1440p, 41 MB at 4K, made with the setting and dropped with it; half

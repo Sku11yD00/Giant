@@ -346,8 +346,11 @@ struct CullPush {
     u32 relief_reach;
     u32 relief_reach_offset;
     u32 relief_reach_count;
-    u32 pad0;
-    u32 pad1;
+    // Instances from this one on are the GPU's foliage: past foliage_reach metres from the
+    // view's eye they are left out (a mirror's view: RenderSettings::planar_water_foliage).
+    // ~0u: none counted so.
+    u32 foliage_from;
+    float foliage_reach;
 };
 static_assert(sizeof(CullPush) == 128);
 
