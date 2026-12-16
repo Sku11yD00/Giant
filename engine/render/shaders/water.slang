@@ -508,12 +508,16 @@ float white_lumps(float crest, float2 at, float2 flow, float footprint, bool pla
     const float t1 = frac(t0 + 0.5);
     const float w = abs(2.0 * t0 - 1.0);
     const float2 at0 = at - flow * ((t0 - 0.5) * k_flow_period);
-    const float2 at1 = at - flow * ((t1 - 0.5) * k_flow_period) + float2(3.7, -2.3);
+    // (Slower than 0.1 m/s the two phases come together, as the waves' do.)
+    const float running = saturate(length(flow) / 0.1);
+    const float2 at1 = at - flow * ((t1 - 0.5) * k_flow_period) + float2(3.7, -2.3) * running;
     const float coarse_seen = saturate(2.0 - footprint / 1.6);
     const float fine_seen = saturate(2.0 - footprint / 0.4);
     const float n0 = lerp(0.5, weather_noise(at0, 1.6, 61u), coarse_seen) * 0.6 + lerp(0.5, weather_noise(at0, 0.8, 63u), fine_seen) * 0.4;
     const float n1 = lerp(0.5, weather_noise(at1, 1.6, 61u), coarse_seen) * 0.6 + lerp(0.5, weather_noise(at1, 0.8, 63u), fine_seen) * 0.4;
-    const float noise = lerp(n0, n1, w);
+    // (Two unlike patterns halfway averaged are calmer: scaled back to one's spread.)
+    const float spread = lerp(1.0, rsqrt(max((1.0 - w) * (1.0 - w) + w * w, 0.5)), running);
+    const float noise = 0.5 + (lerp(n0, n1, w) - 0.5) * spread;
     // (Two halves summed: each about half as spread; scaled back to one's.)
     return saturate(0.5 + ((crest - 0.5) * 0.4 + (noise - 0.5) * 1.2) * 1.15);
 }

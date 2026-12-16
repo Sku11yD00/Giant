@@ -460,10 +460,42 @@ GIANT_TEST("water meshes: a river's plume stays inside the pool it runs into, ne
         if (c.position.x > 55.0 + 1e-6 && std::fabs(c.position.y - 5.0) < 1e-6 && (c.flow_x != 0.0f || c.rapids != 0.0f)) {
             ++plume;
             GIANT_CHECK(c.position.x <= 75.0 + 1e-6 && c.position.z >= 12.0 - 1e-6 && c.position.z <= 28.0 + 1e-6);
-            furthest = std::max(furthest, static_cast<double>(c.position.x));
         }
+        if (std::fabs(c.position.z - 20.0) < 1e-6) furthest = std::max(furthest, static_cast<double>(c.position.x)); // (its middle)
     }
-    GIANT_CHECK(plume > 0 && furthest > 70.0); // (out to near its far shore)
+    GIANT_CHECK(plume > 0 && furthest > 74.0); // (out to its far shore)
+    // Its current fades to nothing at that shore (not at a line), and nowhere is it narrower
+    // than the river (no gap between the river's end and its plume).
+    for (const render::WaterVertex& c : m.vertices()) {
+        if (std::fabs(c.position.z - 20.0) < 1e-6 && std::fabs(c.position.x - furthest) < 1e-6) GIANT_CHECK(c.flow_x == 0.0f);
+    }
+    for (double x : {50.0, 60.0}) {
+        double half = 0.0;
+        for (const render::WaterVertex& c : m.vertices()) {
+            if (std::fabs(c.position.x - x) < 1e-6 && std::fabs(c.position.z - 20.0) <= 8.0) half = std::max(half, std::fabs(c.position.z - 20.0));
+        }
+        GIANT_CHECK(half >= 3.0 - 1e-6);
+    }
+    // A sea just under the pool's level beside it: the plume still stays in the pool (the sea is
+    // where a river's last end lies in it, not wherever it is near its level).
+    world::Water sea;
+    sea.name = "sea";
+    sea.kind = world::WaterKind::sea;
+    sea.level = 4.9f;
+    WaterMeshes s2;
+    s2.update(std::vector<world::Water>{sea, pool, r});
+    for (const render::WaterVertex& c : s2.vertices()) {
+        if (c.position.x > 55.0 && std::fabs(c.position.z - 20.0) < 1e-6) GIANT_CHECK(c.position.x <= 75.0 + 1e-6);
+    }
+    // A pool elsewhere changed: the river is not cut again.
+    world::Water other = pool;
+    other.name = "other";
+    for (world::WaterPoint& q : other.outline) q.x += 500.0;
+    m.update(std::vector<world::Water>{pool, r, other});
+    const usize cuts = m.rebuilds();
+    other.level = 6.0f;
+    m.update(std::vector<world::Water>{pool, r, other});
+    GIANT_CHECK(m.rebuilds() == cuts);
     // The pool grown (to x 120): the plume is cut again, now running out to its reach (x 86: 36 m from its mouth).
     world::Water wide = pool;
     wide.outline[1].x = 120.0;
