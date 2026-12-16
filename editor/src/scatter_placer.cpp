@@ -1,6 +1,7 @@
 #include "scatter_placer.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -17,6 +18,38 @@ u64 mix(u64 h, u64 v) {
 bool in_i32(i64 v) { return v >= std::numeric_limits<i32>::min() && v <= std::numeric_limits<i32>::max(); }
 
 } // namespace
+
+u64 ScatterPlacer::spot_hash(const world::ScatterPoint& p) {
+    return mix(mix(mix(0x5CA77E2ull, std::bit_cast<u64>(p.transform.position.x)), std::bit_cast<u64>(p.transform.position.z)),
+               p.layer);
+}
+
+u64 ScatterPlacer::thin_to(std::vector<world::ScatterPoint>& points, const std::vector<u32>& weights,
+                           const std::vector<u32>& first, u64 most, u64& below) {
+    const auto weight = [&](const world::ScatterPoint& p) -> u64 { return weights[first[p.layer] + p.item]; };
+    // Only those hashing under `below` stay (what an earlier thinning left out stays out).
+    if (below != std::numeric_limits<u64>::max()) {
+        std::erase_if(points, [&](const world::ScatterPoint& p) { return spot_hash(p) >= below; });
+    }
+    u64 total = 0;
+    for (const world::ScatterPoint& p : points) total += weight(p);
+    if (total <= most) return total;
+    // Ranked by the hash of where each stands (and its layer): an even, fixed pick over the whole cell.
+    std::vector<std::pair<u64, u32>> order;
+    order.reserve(points.size());
+    for (usize n = 0; n < points.size(); ++n) order.emplace_back(spot_hash(points[n]), static_cast<u32>(n));
+    std::sort(order.begin(), order.end());
+    u64 kept = 0;
+    usize count = 0;
+    for (; count < order.size(); ++count) {
+        const u64 w8 = weight(points[order[count].second]);
+        if (kept + w8 > most) break;
+        kept += w8;
+    }
+    below = order[count].first; // (count < size: the total is over `most`)
+    std::erase_if(points, [&](const world::ScatterPoint& p) { return spot_hash(p) >= below; });
+    return kept;
+}
 
 ScatterPlacer::ScatterPlacer() = default;
 
@@ -395,20 +428,16 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
             r.serial = serial;
             r.key = key;
             r.placed.layers = layers;
-            for (usize k = 0; k < layers->size() && !r.capped; ++k) {
-                const usize from = r.placed.points.size();
+            // A cell over its cap thinned alike over all its layers (not the first layers kept whole, in
+            // row order, and the rest left out).
+            // (Thinned as each layer comes, under a falling hash, so a cell never holds much more than
+            // its cap plus a layer's points.)
+            u64 below = std::numeric_limits<u64>::max();
+            for (usize k = 0; k < layers->size(); ++k) {
                 world::scatter_cell(*layers, static_cast<u32>(k), ground, cell, r.placed.points, features.get());
-                for (usize n = from; n < r.placed.points.size(); ++n) {
-                    const world::ScatterPoint& p = r.placed.points[n];
-                    const u32 w8 = weights[first_item[p.layer] + p.item];
-                    if (r.placed.instances + w8 > k_max_instances_per_cell) {
-                        r.placed.points.resize(n);
-                        r.capped = true;
-                        break;
-                    }
-                    r.placed.instances += w8;
-                }
+                r.placed.instances = thin_to(r.placed.points, weights, first_item, k_max_instances_per_cell, below);
             }
+            r.capped = below != std::numeric_limits<u64>::max();
             r.weights = std::move(weights);
             r.first = std::move(first_item);
             const std::lock_guard lock(m_mutex);

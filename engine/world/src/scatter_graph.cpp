@@ -1560,8 +1560,11 @@ void scatter_detail::graph_placements(std::span<const ScatterLayer> layers, usiz
         made[n] = std::move(pts);
     }
     if (points != nullptr) {
+        // In the cell as placements are (cell_of: its far edges the next cell's), so a point on an edge
+        // is the one cell's, not counted and drawn again by each cell that touches it.
         for (Pt& p : made[*output]) {
-            if (box.holds(p.x, p.z) && on_ground(p, terrain)) points->push_back({p.x, p.ground, p.z, p.density});
+            const bool in_cell = p.x >= box.x0 && p.x < box.x1 && p.z >= box.z0 && p.z < box.z1;
+            if (in_cell && on_ground(p, terrain)) points->push_back({p.x, p.ground, p.z, p.density});
         }
         return;
     }

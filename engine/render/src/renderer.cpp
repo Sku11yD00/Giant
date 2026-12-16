@@ -2472,6 +2472,9 @@ bool Renderer::ensure_cull_buffers(CullBuffers& c, u32 instance_count) {
     while (queue < k_most_queue && u64{queue} < u64{instance_count} * 4) queue *= 2;
     if ((c.grow & gpu::k_overflow_queue) != 0 && c.queue_capacity != 0) queue = std::max(queue, doubled(c.queue_capacity, k_most_queue));
     u32 visible = std::max(c.visible_capacity, k_visible_capacity);
+    // (Room for a cluster of each instance from the start, so a field of grown foliage, a cluster a
+    // clump, does not overflow it and have it made again in play.)
+    while (visible < k_most_visible && visible < instance_count) visible *= 2;
     if ((c.grow & gpu::k_overflow_visible) != 0 && c.visible_capacity != 0) visible = std::max(visible, doubled(c.visible_capacity, k_most_visible));
     c.grow = 0;
     // (The larger ones made before the old go: where they cannot be, the old stay in use.)
