@@ -920,11 +920,21 @@ void EditorPanels::draw_water() {
             if (wake.ready_to_bake()) {
                 ImGui::TextDisabled("baking");
             } else {
-                ImGui::TextDisabled("water moving (still %.0f s)", wake.still_for());
+                // (Still for the water's own seconds, which run edit_speed times as fast.)
+                ImGui::TextDisabled("water moving (still %.1f s)",
+                                    wake.still_for() / static_cast<double>(std::max(wake.settings().edit_speed, 1.0f)));
             }
         } else if (wake.bakes() > 0) {
             ImGui::SameLine();
             ImGui::TextDisabled("baked");
+        }
+        if (live) {
+            float speed = wake.settings().edit_speed;
+            ImGui::SetNextItemWidth(160.0f);
+            if (ImGui::SliderFloat("Settle speed", &speed, 1.0f, 16.0f, "%.0fx")) {
+                run("set_live_water", {{"edit_speed", speed}}, 0);
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("How many times real time an edit's water runs before it bakes");
         }
     }
     if (m_state.scene.water.empty()) {

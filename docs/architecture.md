@@ -6405,9 +6405,13 @@ while playing is no edit, though keeping a play's damage after it
 `edits()` moved, against the ground as last watched before water changed
 that frame is taken in, so a dig and a water edit together both count; an edit's water runs
 faster than real time (piece 3c: `edit_speed`, 8 times by default, as far
-as 2 million cell steps a frame allow, and never more than the GPU's steps
-take, so its clock still tells the water's own seconds for lying still):
-a raised lake is ready to bake about 6 times sooner; a lake's level alone dragged further (`shift_levels`) only moves
+as 2 million cell steps a frame allow, at most 0.9 s of its own a frame
+and never more than the GPU's steps take, so its clock still tells the
+water's own seconds for lying still; at 1 the steps a frame stay
+`max_steps`): a raised lake is ready to bake several times sooner (about
+6 in the CPU test). Its waves and flow play like a time-lapse while it
+settles; `edit_pull` and `still_for` are in the water's own seconds. The
+Water panel has a Settle speed slider; a lake's level alone dragged further (`shift_levels`) only moves
 its held cells' levels (a new `hold_version` uploaded), nothing woken,
 unless a held cell would come to stand under its ground or the bodies are
 no longer the wake's. It runs on the

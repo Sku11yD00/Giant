@@ -2460,10 +2460,14 @@ void WaterWake::follow_edits(const world::Scene& scene, double seconds, bool sim
     // still tells true seconds of the water's own to look for it lying still by).
     const float max_speed = std::isfinite(m_settings.max_speed) ? std::clamp(m_settings.max_speed, 0.1f, 1000.0f) : 10.0f;
     const double dt = static_cast<double>(m_grid->settings().max_courant * m_grid->spacing() / max_speed);
-    const u32 most = std::clamp(static_cast<u32>(k_edit_cell_steps / std::max<usize>(m_grid->cells(), 1)),
-                                m_settings.max_steps, 64u);
+    const u32 most = m_settings.edit_speed > 1.0f
+                         ? std::clamp(static_cast<u32>(k_edit_cell_steps / std::max<usize>(m_grid->cells(), 1)),
+                                      m_settings.max_steps, 64u)
+                         : m_settings.max_steps;
     double run = seconds * static_cast<double>(m_settings.edit_speed);
-    if (run > seconds) run = std::max(seconds, std::min(run, 0.9 * most * dt));
+    // (And under k_edit_most_seconds a frame: a slow frame's run would be past what the renderer takes
+    // in one, 1 s, and past watch()'s compare, which starts lying still over again.)
+    if (run > seconds) run = std::max(seconds, std::min({run, 0.9 * most * dt, k_edit_most_seconds}));
     m_input.seconds = run;
     m_clock += run;
     m_input.max_speed = m_settings.max_speed;

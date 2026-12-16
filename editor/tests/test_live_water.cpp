@@ -639,4 +639,22 @@ GIANT_TEST("live water: an edit's water runs faster than real time (edit_speed),
     const double real = settle(1.0f);
     const double fast = settle(8.0f);
     GIANT_CHECK(fast * 3.0 < real);
+    // Slow frames (a third of a second): never more than 0.9 s of the water's own a frame, so it still
+    // comes to lie still and bakes.
+    {
+        world::Scene scene = slope_scene();
+        JobSystem jobs(2);
+        sim::PhysicsWorld physics(jobs);
+        WaterWake wake;
+        wake.set_settings(small_window());
+        Run run{scene, wake, physics, nullptr, 0};
+        run.frames(0.2);
+        scene.water[0].level = 2.5f;
+        double t = 0.0;
+        for (; t < 60.0 && !wake.ready_to_bake(); t += 0.33) {
+            run.frames(0.33, 0.33);
+            GIANT_CHECK(!wake.editing() || wake.input().seconds <= WaterWake::k_edit_most_seconds + 1e-9);
+        }
+        GIANT_CHECK(wake.ready_to_bake());
+    }
 }
