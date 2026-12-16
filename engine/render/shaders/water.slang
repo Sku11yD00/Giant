@@ -94,6 +94,7 @@ ConstantBuffer<WaterPush> push : register(b0);
 static const float k_water_f0 = 0.02;        // reflectance seen straight down (n 1.33)
 static const float k_scatter_per_turbidity = 1.5; // metres^-1 of scattering at turbidity 1
 static const float k_refraction_reach = 4.0; // metres through the water the bend is worked out over, at most
+static const uint k_look_bytes = 48u;          // gpu::WaterLook's size
 static const float k_foam_depth = 0.6;       // metres of water at which shore foam fades out entirely (it shows from about 0.5 m, on the highest crests)
 static const float k_foam_albedo = 0.8;
 // Ice (the sky's Sky::ice): still water freezes over out from the shallows.
@@ -168,7 +169,7 @@ float under_level_at(float2 xz) {
     float level = push.under_level;
     if (push.under_swell != 0u) {
         ByteAddressBuffer b = read_buffer(push.data);
-        const uint at = push.looks_offset + min(push.under_look, push.look_count - 1u) * 32u;
+        const uint at = push.looks_offset + min(push.under_look, push.look_count - 1u) * k_look_bytes;
         level += swell_at(xz, asfloat(b.Load(at + 28u))).height;
     }
     return level;
@@ -238,7 +239,7 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
     }
     if ((look & k_swell_bit) != 0u) {
         // Risen or fallen with the swell, by its look's waves.
-        const uint look_at = push.looks_offset + min(look & ~k_swell_bit, push.look_count - 1u) * 32u;
+        const uint look_at = push.looks_offset + min(look & ~k_swell_bit, push.look_count - 1u) * k_look_bytes;
         p.y += swell_at(p.xz, asfloat(b.Load(look_at + 28u))).height;
     }
     const Frame f = load_frame(push.frame, push.frame_offset);
@@ -257,11 +258,12 @@ struct Look {
     float turbidity;
     float3 absorption;
     float waves;
+    float surf; // the share of the surf running in to its shores (a narrow lake's none)
 };
 
 Look load_look(uint index) {
     ByteAddressBuffer b = read_buffer(push.data);
-    const uint at = push.looks_offset + min(index, push.look_count - 1u) * 32u;
+    const uint at = push.looks_offset + min(index, push.look_count - 1u) * k_look_bytes;
     const float4 a = asfloat(b.Load4(at));
     const float4 c = asfloat(b.Load4(at + 16u));
     Look l;
@@ -269,6 +271,7 @@ Look load_look(uint index) {
     l.turbidity = a.w;
     l.absorption = c.xyz;
     l.waves = c.w;
+    l.surf = asfloat(b.Load(at + 32u));
     return l;
 }
 
@@ -1148,11 +1151,13 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float bed_slope = bed_change / max(footprint, 1e-6);
     const float shelving = saturate(bed_slope / k_surf_shelving) * saturate(2.0 - bed_slope / k_surf_edge) *
                            saturate(1.0 - speed / k_surf_still);
-    if (look.waves > 0.0 && bed_depth < k_surf_depth && shelving > 0.0) {
+    // (Only where the wind has room to raise waves that break: a narrow lake,
+    // a pond, has none; its depth's contours drew lines down its bed.)
+    if (look.waves > 0.0 && look.surf > 0.0 && bed_depth < k_surf_depth && shelving > 0.0) {
         const float theta = 6.2831853 * (bed_depth / k_surf_spacing + push.surf_clock / k_surf_period);
         const float band = pow(saturate(0.5 + 0.5 * sin(theta)), 6.0);
         const float breaking = saturate(1.2 - bed_depth / k_break_depth);
-        surf_foam = saturate(band * breaking * push.surf * saturate(look.waves) * (0.6 + crest)) * shelving;
+        surf_foam = saturate(band * breaking * push.surf * look.surf * saturate(look.waves) * (0.6 + crest)) * shelving;
     }
     const float caps = whitecap_foam(push.whitecaps, push.whitecap_z, crest, look.waves, footprint, at, sky_on, sky.wind,
                                      push.rain_clock);

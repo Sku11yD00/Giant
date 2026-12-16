@@ -1350,6 +1350,10 @@ struct WaterLook {
     Vec3 absorption{0.45f, 0.09f, 0.065f}; // light lost a metre, per channel (0 to 10)
     float turbidity = 0.1f;                // 0 clear to 1 muddy
     float waves = 1.0f;                    // 0 still to 4
+    // The share of the surf that runs in to its shores (0 to 1): waves only
+    // grow high enough to break where the wind has room (world::surf_share:
+    // a narrow lake's none).
+    float surf = 1.0f;
 };
 struct WaterVertex {
     DVec3 position{}; // world, on the surface

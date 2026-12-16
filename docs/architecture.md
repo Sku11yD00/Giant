@@ -5952,7 +5952,13 @@ side, not a beach). None on running water (fading out with its speed,
 gone from 0.3 m/s: a river carries its waves down it, and the bands lit
 the foot of each bank and a crater's sides every wave). The depth is the screen's: a floating body's or a
 sunken rock's gently sloping top within 1.8 m of the surface gets surf
-of its own.
+of its own. Only as much as the body's fetch lets waves grow
+(`world::surf_share`, the look's `surf`): its open water's run, 4 x area
+/ shore length for a lake (a round lake's width, twice a strip's), twice
+a river's mean width, the sea's unlimited; none under 40 m, all of it
+from 400 m, between as its square root (wave height grows so, JONSWAP).
+A narrow lake (a river's basin filled, 13 m across) has none: its
+depth's contours drew white lines down its bed.
 
 The sea's swell (W5a). `world::sea_swell(wind)` gives four long sines:
 three running with the wind, the longest about as long as the sea that

@@ -490,6 +490,13 @@ GIANT_TEST("water render: under water where the near plane dips under the camera
     l.absorption = {-1.0f, 50.0f, std::nanf("")};
     const gpu::WaterLook g = pack_water_look(l);
     GIANT_CHECK(g.absorption[0] == 0.0f && g.absorption[1] == 10.0f && g.absorption[2] == WaterLook{}.absorption.z);
+    GIANT_CHECK(g.surf == 1.0f); // (the default: all of it)
+    l.surf = 2.0f;
+    GIANT_CHECK(pack_water_look(l).surf == 1.0f);
+    l.surf = -1.0f;
+    GIANT_CHECK(pack_water_look(l).surf == 0.0f);
+    l.surf = std::nanf("");
+    GIANT_CHECK(pack_water_look(l).surf == 1.0f);
 }
 
 GIANT_TEST("water render: the camera's water dims the view with no surfaces drawn, only where the near plane is under (null device)") {

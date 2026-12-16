@@ -1262,8 +1262,10 @@ struct WaterLook {
     float turbidity;
     float absorption[3];
     float waves;
+    float surf; // 0 to 1
+    float pad[3];
 };
-static_assert(sizeof(WaterLook) == 32);
+static_assert(sizeof(WaterLook) == 48);
 // One travelling wave: height steepness / k * sin(k * dot(dir, xz) + phase),
 // xz camera-relative (the camera's own place folded into phase).
 struct WaterWave {
