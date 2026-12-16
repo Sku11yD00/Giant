@@ -10129,8 +10129,18 @@ Done in N2 part 2:
   3.5 ms of the worst frame in a flight at 90 m/s on an RTX 5090 PC.
   A mesh that went or came is looked up again at once all the same (its
   instances wait their turn): a worker that met one never looked up over
-  a brick would hand the brick back, and after two such the main thread
-  would begin it itself, whole, in one frame (`begun_here`).
+  a brick builds the brick without those instances (`partial`); the main
+  thread looks their meshes up as it places it, and the brick is built
+  again whole ahead of its level's queue. (Handing the brick back to the
+  main thread to look them up first, `set_most_sent_back`, cost the main
+  thread a fifth more in a stress test of meshes streaming out under a
+  90 m/s flight: off by default. Until 12-16 the brick went back twice,
+  then the main thread began it itself, whole, in one frame:
+  `begun_here`, 4.3 ms of the worst frame of a flight at 90 m/s on an
+  RTX 5090 PC.) `voxels.partial` counts such bricks placed in a frame,
+  and `voxels.begun_rescued` the bricks of `begun_here` taken because
+  the workers had finished none for 30 frames; game_gate's flight lines
+  say both.
   `voxels.owed` counts the instances waiting (part of `pending`, so a
   loading screen waits for them, and the far field leaves one a mesh
   until it is looked at) and `voxels.looks` those compared this frame.

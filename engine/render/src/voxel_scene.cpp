@@ -70,9 +70,6 @@ constexpr double k_help_ms = 4.0;
 constexpr usize k_most_under_way = 512;
 constexpr usize k_batch = 16;
 constexpr usize k_worker_items = 2048;
-// A brick a worker left for a mesh never looked up goes back to the workers this many times (the
-// meshes forgotten again meanwhile, each time), then is the main thread's.
-constexpr u32 k_most_sent_back = 2;
 // An instance whose sphere's radius is at most this share of a voxel is added as one point
 // (BrickBuilder::add_point), not triangle by triangle: a quarter, so it spans a voxel or two.
 constexpr float k_point_share = 0.25f;
@@ -1714,9 +1711,8 @@ void VoxelScene::see_changes(std::span<const Instance> instances, std::span<cons
                     m_owed_whatever.add(i); // (its mesh is another now, though nothing of the instance differs)
                     if (is_stale[id] == 1) {
                         // Looked up now, once (its instances are taken in over the frames to
-                        // come): a worker meeting one never looked up over a brick hands the
-                        // brick back for that, and after two such it is the main thread's to
-                        // begin, whole, in one frame.
+                        // come): a worker meeting one never looked up over a brick builds it
+                        // without them, then again once the main thread has looked them up.
                         is_stale[id] = 2;
                         mesh_cache(id, meshes);
                     }
@@ -2624,6 +2620,12 @@ bool VoxelScene::take(const Build& b, FindScratch& scratch, bool one_share) {
 bool VoxelScene::prepare(Build& b, FindScratch& scratch) {
     std::vector<Copy>& found = scratch.copies;
     bool ruled = false;
+    // Sent back to the workers as often as it may be (a mesh over it forgotten again each time:
+    // cells streaming in and out under a fast flight): built here all the same, without the
+    // instances whose meshes were never looked up, and built again once the main thread has
+    // looked them up (`partial`). Never begun whole on the main thread for it: over a coarse
+    // brick's thousands of instances that took milliseconds of one frame.
+    const bool last_chance = b.sent_back >= m_most_sent_back.load(std::memory_order_relaxed);
     std::shared_ptr<MeshCache> hold; // (a mesh forgotten meanwhile: its entry stays while looked at)
     if (m_ruling_out && !found.empty()) {
         // Most bricks under an instance's bounds have none of its triangles near (the air over a
@@ -2646,17 +2648,17 @@ bool VoxelScene::prepare(Build& b, FindScratch& scratch) {
                     b.unknown.push_back(last);
                 }
                 unknown = true;
-                return false;
+                return last_chance; // (the last time: left out, see below)
             }
             return cache == nullptr || !may_touch(copy, *cache, b.box, voxel); // (no mesh: a build skips it too)
         });
-        if (unknown) {
+        if (unknown && !last_chance) {
             // Every mesh never looked up is told at once (each once): one trip to the main thread.
             std::sort(b.unknown.begin(), b.unknown.end());
             b.unknown.erase(std::unique(b.unknown.begin(), b.unknown.end()), b.unknown.end());
             return false;
         }
-        ruled = found.empty();
+        ruled = found.empty() && !unknown;
     }
     b.items.reserve(found.size());
     GatherRun run;
@@ -2666,7 +2668,11 @@ bool VoxelScene::prepare(Build& b, FindScratch& scratch) {
             b.unknown.push_back(copy.instance.mesh);
         }
     }
-    if (!b.unknown.empty()) {
+    if (!b.unknown.empty() && last_chance) {
+        std::sort(b.unknown.begin(), b.unknown.end());
+        b.unknown.erase(std::unique(b.unknown.begin(), b.unknown.end()), b.unknown.end());
+        b.partial = true; // (its items are the rest: those of meshes known)
+    } else if (!b.unknown.empty()) {
         b.items.clear();
         b.meshes.clear();
         b.cuts.clear();
@@ -2686,6 +2692,7 @@ void VoxelScene::begin_here(const std::shared_ptr<Build>& job, const MeshLookup&
         return;
     }
     ++m_begun_here;
+    m_begun_rescued += b.rescued ? 1u : 0u;
     find(b.box);
     std::sort(m_found.begin(), m_found.end()); // (the order a worker adds them in: take)
     bool ruled = false;
@@ -2951,7 +2958,15 @@ bool VoxelScene::gather(const MeshLookup& meshes, const std::function<bool()>& o
 
 bool VoxelScene::finish_build(rhi::CommandList& cmd, bool& pool_writable, const Build& build) {
     const bool ok = place_build(cmd, pool_writable, build);
-    if (build.again) {
+    const Key key{build.level, build.brick};
+    if (build.partial && m_clipmap.contains(build.level, build.brick)) {
+        // Built without the instances of meshes never looked up (looked up now): built again
+        // whole ahead of every other brick of its level, so a hole lasts a frame or two.
+        if (m_pending.insert(key).second) {
+            ++m_stats.marked;
+        }
+        m_order[build.level].push_front(key); // (a key queued twice is built once: start_build)
+    } else if (build.again) {
         // Built again with what changed: marked once placed, so a first build counts as built
         // (it waits its turn with the rest, not ahead of every brick never built).
         mark(build.level, build.brick);
@@ -3101,10 +3116,12 @@ void VoxelScene::update(rhi::CommandList& cmd, const DVec3& camera, std::span<co
     m_stats.marked = 0;
     m_stats.looks = 0;
     m_stats.shift_ms = m_stats.changes_ms = m_stats.find_ms = m_stats.bricks_ms = 0.0f;
-    m_stats.begun_here = 0;
+    m_stats.begun_here = m_stats.begun_rescued = m_stats.partial = 0;
     m_stats.stalled_ms = m_stats.handoff_ms = 0.0f;
     m_handoff_ms = 0.0;
     const u64 begun_before = m_begun_here;
+    const u64 rescued_before = m_begun_rescued;
+    const u64 partial_before = m_partial;
     m_placed.clear();
     m_rebuilt.clear();
     if (!m_pool.valid()) {
@@ -3155,6 +3172,15 @@ void VoxelScene::update(rhi::CommandList& cmd, const DVec3& camera, std::span<co
             m_most_blocks_in_a_brick = std::max(m_most_blocks_in_a_brick, done->block_count);
             m_progress_at = done->prepared ? m_updates : m_progress_at;
             stepped = stepped || !nothing;
+            if (done->partial && m_clipmap.contains(done->level, done->brick)) {
+                // Built without the instances of meshes never looked up (prepare): looked up now
+                // (once each; a pass over its clusters), and the brick is built again with them
+                // (finish_build marks it).
+                for (const MeshId id : done->unknown) {
+                    mesh_cache(id, meshes);
+                }
+                ++m_partial;
+            }
             if (!finish_build(cmd, pool_writable, *done)) {
                 failed = true;
                 ++i;
@@ -3351,7 +3377,7 @@ void VoxelScene::update(rhi::CommandList& cmd, const DVec3& camera, std::span<co
         if (m_gathering != nullptr) {
             gather(meshes, out_of_time);
             stepped = true;
-        } else if (for_main != nullptr && !for_main->unknown.empty() && for_main->sent_back < k_most_sent_back) {
+        } else if (for_main != nullptr && !for_main->unknown.empty() && for_main->sent_back < m_most_sent_back.load(std::memory_order_relaxed)) {
             // One a worker left for a mesh never looked up, which only the main thread may do:
             // looked up (a pass over its clusters), and the brick goes back to the workers.
             Build& b = *for_main;
@@ -3360,6 +3386,7 @@ void VoxelScene::update(rhi::CommandList& cmd, const DVec3& camera, std::span<co
             }
             b.unknown.clear();
             b.again = false; // (it reads the scene afresh)
+            b.rescued = false;
             ++b.sent_back;
             ++m_sent_back;
             b.queued_at = m_updates;
@@ -3370,9 +3397,9 @@ void VoxelScene::update(rhi::CommandList& cmd, const DVec3& camera, std::span<co
             }
             stepped = true;
         } else if (for_main != nullptr) {
-            // The main thread's own (set_preparing_on_workers(false)), one sent back to the
-            // workers more than once, or one it met while helping or with the workers starved
-            // (work, `here`): found and copied here.
+            // The main thread's own (set_preparing_on_workers(false)), or one it met while
+            // helping or with the workers starved (work, `here`): found and copied here. (One
+            // sent back to the workers as often as it may be is theirs still: prepare.)
             for_main->unknown.clear();
             begin_here(for_main, meshes);
             if (m_gathering != nullptr) {
@@ -3412,6 +3439,7 @@ void VoxelScene::update(rhi::CommandList& cmd, const DVec3& camera, std::span<co
                      (state == Build::k_waiting && m_updates - m_progress_at > k_most_waiting_updates)) &&
                     m_updates - b->queued_at > k_most_waiting_updates) {
                     rescued = true;
+                    b->rescued = true; // (begun here if one share does not hold it: counted apart)
                     stepped = state == Build::k_queued ? b->run() : work(*b, true);
                     break;
                 }
@@ -3470,6 +3498,8 @@ void VoxelScene::update(rhi::CommandList& cmd, const DVec3& camera, std::span<co
     m_stats.missing = static_cast<u32>(m_retry.size());
     m_stats.overflow = m_stats.missing > 0;
     m_stats.begun_here = static_cast<u32>(m_begun_here - begun_before);
+    m_stats.begun_rescued = static_cast<u32>(m_begun_rescued - rescued_before);
+    m_stats.partial = static_cast<u32>(m_partial - partial_before);
     part(m_stats.bricks_ms);
     const double passed = elapsed();
     m_stats.cpu_ms = static_cast<float>(passed);
@@ -3494,7 +3524,7 @@ void VoxelScene::idle() {
     m_stats.looks = 0;
     m_stats.cpu_ms = 0.0f;
     m_stats.shift_ms = m_stats.changes_ms = m_stats.find_ms = m_stats.bricks_ms = 0.0f;
-    m_stats.begun_here = 0;
+    m_stats.begun_here = m_stats.begun_rescued = m_stats.partial = 0;
     m_stats.stalled_ms = m_stats.handoff_ms = 0.0f;
 }
 

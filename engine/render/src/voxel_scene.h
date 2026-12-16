@@ -95,9 +95,16 @@ struct VoxelStats {
     float find_ms = 0.0f;
     float bricks_ms = 0.0f;
     // Bricks the main thread began itself this frame. With the workers preparing them: only one
-    // sent back to them twice for its meshes, or one over many that the main thread met while
-    // helping or with the workers starved.
+    // over many that the main thread met while helping (a loading screen) or with the workers
+    // starved. (One sent back to them for its meshes as often as it may be is still theirs:
+    // built without those, then again.)
     u32 begun_here = 0;
+    // Of begun_here, those taken because the workers had finished none for 30 frames (no core to
+    // run on, or a loading screen's work in the way). And bricks placed this frame that a worker
+    // built without the instances of meshes never looked up (streaming dropped them meanwhile):
+    // built again whole, ahead of their level's queue.
+    u32 begun_rescued = 0;
+    u32 partial = 0;
     // Of cpu_ms (which is time passed, not time run), what the main thread spent not running:
     // waiting on something or kept off its core. And what passed while it handed bricks to the
     // worker threads (which takes no lock: next to nothing, unless a woken worker took its core).
@@ -210,6 +217,10 @@ public:
     // (Tests) bricks sent back to the workers once the main thread had looked up their meshes,
     // and the most instances and water triangles any brick placed was built from.
     u64 sent_back_to_workers() const { return m_sent_back; }
+    u64 built_without_unknown_meshes() const { return m_partial; } // ever (tests)
+    // (Tests) how many times a brick goes back to the workers for meshes never looked up before
+    // a worker builds it without them (0).
+    void set_most_sent_back(u32 times) { m_most_sent_back.store(times, std::memory_order_relaxed); }
     u32 most_instances_in_a_brick() const { return m_most_in_a_brick; }
     u32 most_water_triangles_in_a_brick() const { return m_most_water_in_a_brick; }
     u32 most_blocks_in_a_brick() const { return m_most_blocks_in_a_brick; } // far tiles' columns
@@ -361,8 +372,9 @@ private:
         static constexpr u32 k_gathering = 0, k_queued = 1, k_running = 2, k_built = 3, k_cancelled = 4;
         // Waiting: handed to the workers with nothing found yet; one of them finds what is over
         // it, copies it and builds it (VoxelScene::work). For main: a worker met a mesh never
-        // looked up, which only the main thread does (it goes back to the workers after), or the
-        // workers are not preparing (set_preparing_on_workers): begun there.
+        // looked up, which only the main thread does (it goes back to the workers after; only with
+        // set_most_sent_back), or one share of the scene did not hold it on the main thread, or
+        // the workers are not preparing (set_preparing_on_workers): begun there.
         static constexpr u32 k_waiting = 5, k_for_main = 6;
         Box box;               // its bounds, world
         bool ruled = false;    // emptied because no instance over it has a triangle near
@@ -390,6 +402,11 @@ private:
         // went back to the workers once they were.
         std::vector<MeshId> unknown;
         u32 sent_back = 0;
+        // Built by a worker without the instances whose meshes were never looked up (`unknown`),
+        // once it had gone back to the workers m_most_sent_back times: the main thread looks
+        // them up as it places it, and it is built again.
+        bool partial = false;
+        bool rescued = false; // (main thread only) taken here, the workers standing still
         std::vector<u32> found; // (gathering) the instances over it, and the next to copy
         u32 next = 0;
         u32 count = 0;          // items, once gathered (items itself is the builder's then)
@@ -565,7 +582,8 @@ private:
     bool work(Build& build, bool here);
     // With a share of the scene held (one after another, for a brick over many): what is over the
     // brick, copied into the scratch. Then, with none: ruled out, the rest made the build's
-    // items; false when a mesh was never looked up (`unknown`): the main thread's to look up.
+    // items; false when a mesh was never looked up (`unknown`): the main thread's to look up
+    // (once the brick has gone back m_most_sent_back times: true, built without them, `partial`).
     // `one_share`: false from take if one share does not find them all (the main thread's own
     // way of beginning it then: begin_here).
     bool take(const Build& build, FindScratch& scratch, bool one_share);
@@ -783,6 +801,17 @@ private:
     u64 m_begun_here = 0;
     double m_handoff_ms = 0.0; // this update's (VoxelStats::handoff_ms)
     u64 m_sent_back = 0;
+    // A brick a worker meets a mesh never looked up over goes back to the workers this many times
+    // (the main thread looking the meshes up each time), then a worker builds it without those
+    // instances, and it is built again once the main thread has looked their meshes up
+    // (Build::partial). None by default: in a stress test of meshes streaming in and out under a
+    // 90 m/s flight, going back cost the main thread a fifth more time in all than building
+    // partial at once (6,500 trips for 800 partial builds, against none for 2,800), with no
+    // worse frame and as quick to settle. Such a mesh was dropped by the streaming: its
+    // instances are mostly going too.
+    std::atomic<u32> m_most_sent_back{0}; // (read by the workers)
+    u64 m_partial = 0;
+    u64 m_begun_rescued = 0;
     u32 m_most_in_a_brick = 0;
     u32 m_most_water_in_a_brick = 0;
     u32 m_most_blocks_in_a_brick = 0;

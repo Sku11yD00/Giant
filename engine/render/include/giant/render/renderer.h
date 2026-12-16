@@ -1651,6 +1651,8 @@ struct RenderStats {
     float voxel_find_ms = 0.0f;
     float voxel_bricks_ms = 0.0f;
     u32 voxel_begun_here = 0;
+    u32 voxel_begun_rescued = 0; // of those, taken with the workers standing still 30 frames
+    u32 voxel_partial = 0;       // placed built without meshes streaming dropped (built again whole)
     // Of voxel_cpu_ms, what the main thread spent not running (waiting, or kept off its core),
     // and what passed while it handed bricks to the worker threads.
     float voxel_stalled_ms = 0.0f;
