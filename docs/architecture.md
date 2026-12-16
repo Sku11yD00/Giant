@@ -3971,11 +3971,13 @@ in `resolve.slang`, costing nothing at a person's size and usual distances:
   more reads a skin pixel (three copies and the mean), and the smooth
   reads (eight in all, from one read); none farther off. The copies'
   places, levels and weights are worked out before any read, and every
-  copy and the mean is read whatever its weight (one not in weighs 0), so
+  copy and the mean is read whatever its weight (one not in weighs 0 and
+  reads the mean's 1x1 level, in cache), so
   the reads go out together with no branch round them (one wait on
   memory, not one a copy, in a shader too large to hide many). A copy's
   weight comes in from 0 at 1/16 of the way to its first texel a pixel,
-  so nothing pops. A copy is read bilinearly at a level of its own rather
+  so nothing pops. A copy is read bilinearly at a level of its own (at
+  level 0, where its texels are wider than a pixel, eased as below) rather
   than through the pixel's gradients with anisotropic filtering: by its
   footprint's shorter axis, the longer counting at most twice as much
   (level 0 while its texels are wider than a pixel). That is at most 2
@@ -3984,8 +3986,8 @@ in `resolve.slang`, costing nothing at a person's size and usual distances:
   longer axis's would blur a copy at grazing angles): a level sharper
   than the longer axis at grazing angles, the same seen square on. A
   multisampled edge pixel's other surfaces (a share of the pixel) read
-  skin's own normal map and the detail map itself plainly (one read in
-  place of the smooth read's four), and its copies and mean as any pixel,
+  skin's own normal map and the detail map itself in one eased read
+  (never the smooth read's four), and its copies and mean as any pixel,
   so where skin meets skin the band is as bumpy as either side. Copies stop where the map's texels over the
   uvs times the copy's scale pass 2^21, past which a float uv no longer
   steps them (a high tiling on a big map gets fewer). Streaming a sharper
@@ -3994,8 +3996,12 @@ in `resolve.slang`, costing nothing at a person's size and usual distances:
 - Pores keep a person's size, and what is not drawn roughens instead. On
   a mesh entity's skin drawn `scale` times a person's (k_material_skin_sized,
   scale over 1: a character, or anything skinned scaled up) the map's bumps
-  are drawn 1/scale as deep; its copies as fine as a person's pores
-  (scale/4^k under 1) are drawn whole, so her pores come back up close.
+  are drawn scale^-0.1 as deep (0.79 at 10x, 0.63 at 100x: at 1/scale
+  her skin read smooth from 3x, at scale^-0.2 faint from 30x), and past
+  100x (scale/100)^-0.4 shallower again (0.2 at 1000x: the map's own skin
+  cells, metres across there, read as straight-edged facets up close); its copies
+  as fine as a person's pores (scale/4^k under 1) are drawn at least as
+  deep, so her pores come back up close.
   What is not drawn, by that or because the map's texels are finer than a
   pixel (its levels average its slopes away: at a person's size and usual
   distances, nearly all of them; about one in the texels a pixel stays),
@@ -4019,10 +4025,15 @@ in `resolve.slang`, costing nothing at a person's size and usual distances:
   Front Specular alone; flesh (RLSSS) keeps its roughness (gloss 1). A
   scene saved before this kept gloss 1 on the entity's own part (the file's
   other parts take it fresh): set the mesh again to take the file's.
-- `bent_normal` reads a skin material's own normal map through a cubic
-  B-spline (`sample_smooth`, four bilinear reads of its largest level)
-  where its texels are wider than a pixel (fully from two pixels a texel),
-  so her body's shape shows no texel grid up close.
+- `bent_normal` reads a skin material's own normal map, and skin detail
+  its detail map, through a cubic B-spline (`sample_smooth`, four bilinear
+  reads of its largest level) where its texels are wider than a pixel
+  (fully from two pixels a texel), so her body's shape shows no texel grid
+  up close. A multisampled edge's other surfaces, and the detail map's
+  finer copies, read once at a uv eased across each texel (`eased_uv`,
+  smoothstep between texel centres): no crease along the texel grid for
+  one read. (Eased reads for the maps themselves too read a giant's pores
+  coarse and leathery as she walked; the owner's PC, 2026-12-16.)
 What these do not give (alone): a giant's silhouette is her mesh's
 triangles; skin relief (below) gives it shape up close.
 
@@ -6265,12 +6276,28 @@ passes 0), rotations are slerped the short way, scales lerped. A track keys
 rotation and scale on every key or none; none leaves the entity's own.
 
 Editing: `set_cutscene` replaces one whole; `set_cutscene_key`,
-`remove_cutscene_key` and `key_camera_here` change one key (a camera key,
-or a track's, by its entity or its place), so neither the AI nor the undo
-history carries a whole cutscene for a small change. Every edit keeps the
-one cutscene before and after on the undo history (not the scene's list),
-and an edit, its undo and its redo are followed by the copy playing: at its
-time, or stopped and the view handed back when the cutscene is gone.
+`remove_cutscene_key`, `move_cutscene_key` and `key_camera_here` change one
+key (a camera key, or a track's, by its entity or its place),
+`add_cutscene_event`, `move_cutscene_event` and `remove_cutscene_event` one
+clip or sound (the last two by its place in its list, `clip_event` or
+`sound_event`), `change_cutscene` its length or end, so the AI never sends a
+whole cutscene for a small change. On the undo history, `set_cutscene`,
+`remove_cutscene`, `set_cutscene_key`, `remove_cutscene_key` and
+`key_camera_here` keep the one cutscene before and after (not the scene's
+list: at the caps two copies are about 1.4 MB a step); `move_cutscene_key`,
+`move_cutscene_event`, `remove_cutscene_event`, `add_cutscene_event` and
+`change_cutscene` keep only what changed (a key's two times; an event's
+places and times, or the event itself; the old and new length and end): a
+few dozen bytes a step, so dragging keys about at the caps does not fill
+memory. Each finds its cutscene again by name when undone or redone (every
+later step is undone first, so a key's time or an event's place is where it
+was). A no-op is refused (`change_cutscene` with neither field, a key or
+event moved onto its own time) or records nothing (`change_cutscene` to the
+values it has). An edit, its undo and its redo are followed by the copy
+playing (`EditorState::cutscene_edits` counted): at its time, or stopped
+and the view handed back when the cutscene is gone. "The key at `t`" is
+`world::cutscene_key_at` (within `k_cutscene_same_time`, a microsecond; a
+binary search), shared by the commands and the timeline.
 
 The editor's `CutsceneState` (editor/src/cutscene_state.h) plays one at a
 time, on a copy taken when it starts. It is made at start-up; each frame
@@ -6285,7 +6312,14 @@ than what it last wrote (play's eyes rewrite position and look every frame,
 a command set it) keeps that one instead, so play goes on from its own eyes,
 a `set_camera` meanwhile is not undone, and the field of view, which play
 never writes, comes back as it was. The editor's fly camera does not take
-input while one drives. In play, one played with `lock_player` (the
+input while one drives, but for one held at speed 0 (a preview): flying it
+then gives the camera up (`give_up_camera`): its entities stay posed and its
+field of view keyed, but where the camera is and looks are the person's,
+never handed back, until the next `play` (a scrub) takes the camera again.
+Each `play` counts `serial()` up. Playing the same cutscene again in the
+same scene while it plays (a scrub sends one a frame) neither copies it nor
+lets its entities go (its copy is current: every edit is followed by
+`refresh`); it is only moved, its speed set and posed. In play, one played with `lock_player` (the
 default) holds the player still while it drives the view: the player's keys
 and mouse are not given to play (Esc still is), and what was held is let
 go. One played `skippable` (the default) is ended by Esc while it drives the
@@ -6334,6 +6368,121 @@ hair (unless grown), its physics body (what collides and what bullets hit)
 and a walker's simulation stay where the scene, the physics or the walker
 have it; a walker on a track is drawn on the track while it goes on walking
 where it was. Events run as commands, not by calling the state directly.
+
+### The Timeline panel (timeline piece 2)
+
+The editor's "Timeline" panel (Scene menu, closed by default;
+`editor/src/ui/timeline_panel.cpp`, drawing only) shows one of the scene's
+cutscenes as rows of markers along a time ruler: the camera's keys, a row a
+track (named for its entity, "(missing)" when the scene lacks it), its clips
+and its sounds. The wheel zooms about the pointer, sideways or with the
+middle button it pans, shift and the wheel scrolls the rows (a list clipper
+draws only the rows in view). Above the rows: a cutscene picker, New (off
+while the name is taken: `set_cutscene` would replace that one) and Remove
+(`set_cutscene`, `remove_cutscene`), Play/Pause, Stop and Step
+(`play_cutscene`, `stop_cutscene`, `step_cutscene` a frame, its events
+fired), Preview, the time (and frame), the speed Play plays at, the end
+mode and the length (both `change_cutscene`), "Key camera here"
+(`key_camera_here` at the playhead), "Key selected entity"
+(`set_cutscene_key` with where the scene has the entity, its rotation and
+scale too when its track keys them), "Add event" (a popup putting a clip on
+the selected entity, its names from its skinned mesh, or a sound, its names
+from those loaded, said by the selected entity or made where the view is, at
+the playhead: `add_cutscene_event`) and the frame rate (24, 30 or 60) that
+snapping and stepping go by.
+
+Dragging on the ruler or an empty part of a row moves the playhead and holds
+the cutscene there (`play_cutscene` at speed 0 with `lock_player` false,
+sent only when the time moved: on a frame, or with Alt held a millisecond,
+so a move within one sends nothing; the camera and the entities show that
+moment and nothing fires). A scrub is the state's fast path (the same
+cutscene again: no copy, no entities let go). A play scrubbed over goes on
+from where it is let go, as it was played (its speed, `lock_player` and
+`skippable`; Pause and a speed change carry them too), also when the panel
+is closed or hidden mid-scrub. `step_cutscene` is not used for the scrub: it
+only goes forward and fires the events it passes. Such a hold is the
+timeline's preview (`TimelineView::previewing`, and
+`TimelineView::preview_serial`, the play it is by `CutsceneState::serial`),
+and `settle_timeline_preview`, called every frame whether the panel is open
+or not, ends it with `stop_cutscene` when the panel is closed, another scene
+came or the editor's Play started (the view handed back, the entities back;
+a preview never holds the player still in any case). Any later play, also
+the AI's own `play_cutscene` at speed 0 of the same cutscene, is not the
+timeline's and is left alone.
+
+Click a marker to pick it (the playhead goes to it, held there while
+previewing). The key inspector shows the picked marker: its exact time
+(moved there by `move_cutscene_key` or `move_cutscene_event`), its frame,
+and for a key its ease and position (`set_cutscene_key` at its time), and
+Go to. Delete (or the button) takes it out: a key by
+`remove_cutscene_key`, a clip or sound by `remove_cutscene_event`. Dragging
+a marker (once past 3 pixels it follows the pointer, back near its start
+too) shows where it goes and sends one command on release (one undo step):
+`move_cutscene_key` puts the key, all it holds, back in time order (refused
+onto another key of its row), `move_cutscene_event` puts the event after
+those at its new time. A drag snaps (`snap_timeline_time`) to the playhead
+or another marker within 6 pixels (any row's, its own row's events too, not
+its own row's keys, where a key cannot go), else to the nearest frame; Alt
+held, to the millisecond. The picked marker is drawn on top, also when its
+pixel column shows another.
+
+Keys, on the focused route (`ImGui::Shortcut` with `RouteFocused`, asked
+every frame while the panel or its rows have focus, so they come before the
+viewport's global keys; the panel takes no keyboard navigation, so the
+arrows and Space are its own): Space plays or pauses, Left and Right a frame
+back and on (back is the scrub's way, nothing fired; on is `step_cutscene`
+while it plays or is held, its events fired), Home and End the ends, K keys
+the camera at the playhead, Delete takes the picked marker out (with the
+panel focused and nothing picked, Delete does nothing: it never deletes the
+selected entity from there). None of these clash with the viewport's W, E,
+R, F, Delete and Ctrl+D or Ctrl+P and Ctrl+Space: the focused route wins
+where they overlap, and the chords differ elsewhere.
+
+None of these sends the cutscene whole, and the small edits keep only what
+changed on the undo history (above). Every command is queued while the
+panel draws and run after it, so it draws from the scene's cutscene with no
+copy a frame.
+
+The logic is in `editor/src/timeline_rows.h`, apart from ImGui and tested:
+rows built from a cutscene (into storage kept: built again, it allocates
+nothing but for longer labels), the ruler (seconds to pixels and back, zoom
+about a point, pan and clamps that keep some of the cutscene in view, round
+tick steps), the markers worth drawing in a row and the one under the
+pointer, snapping and frame steps, and the edits. The rows are laid out
+again only when the cutscene's data changed: every cutscene edit, undo and
+redo counts `EditorState::cutscene_edits` up, and the scene's generation and
+identity are compared; entity names are taken again when the commands'
+`changes()` moved. A frame then costs, per row drawn, a binary search for
+the first marker in view and one for each pixel column after a marker
+(markers sharing a column are skipped), so a row never draws more than the
+strip's width whatever it holds, and nothing is allocated: the list of a
+row's markers is reserved at start for 8192 (an 8K-wide strip and its
+slack) and never grown (a wider strip leaves its far end bare). At the caps
+(1024 camera keys, 64 tracks of 128 keys, 1024 clips and 1024 sounds: 11264
+markers, 67 rows), built -O2: the rows take 33 us to build; a frame's
+markers over all 67 rows 55 us with the whole cutscene across 1600 px
+(every marker in a column of its own), 16 us for the 20 or so rows the
+panel shows, 2 us with 10 s in view (254 markers). In the debug ASan build
+a scrub step (`play_cutscene` on the fast path) is about 0.6 ms, mostly its
+JSON, where a fresh play copying the cutscene was 1.2 ms; a key drag's
+release (`move_cutscene_key`) about 1.4 ms, where copying the cutscene twice
+for undo was 10 ms. The test checks what is bounded (markers a row against
+pixel columns, the list never grown, a scrub re-played in place) and only
+prints the times.
+
+`show_timeline` (`TimelineView`, view state on `EditorState`) is how the AI
+opens and steers it: the cutscene shown and the playhead are kept there,
+not in the panel, so the command works headless and the panel follows it;
+with `preview` it holds the cutscene at the playhead as a scrub does and
+moves it with the playhead after (the view is changed only once the play
+has started: a refused one changes nothing). While a preview drives the
+view, flying the editor camera (the right mouse button over the viewport)
+takes the camera from it (`camera_given_up`) until the playhead moves
+again, so scrub to a time, fly to the view wanted and press "Key camera
+here" (or K): it keys where the camera was flown, the preview left on.
+Known limits: "Key selected entity" keys where the scene has the entity,
+not where a preview draws it; one marker is picked at a time (no
+multi-select, copy or paste yet).
 
 ## Where water goes (living-ground plan, piece 1)
 
@@ -6542,12 +6691,20 @@ streamed in or out are no edit (the watch is made afresh); ground changed
 while playing is no edit, though keeping a play's damage after it
 (`keep_damage`) is. The watch is looked at only when the terrain's
 `edits()` moved, against the ground as last watched before water changed
-that frame is taken in, so a dig and a water edit together both count; a lake's level alone dragged further (`shift_levels`) only moves
+that frame is taken in, so a dig and a water edit together both count. A lake's level alone dragged further (`shift_levels`) only moves
 its held cells' levels (a new `hold_version` uploaded), nothing woken,
 unless a held cell would come to stand under its ground or the bodies are
 no longer the wake's. It runs on the
 editor's own clock (the game's stands still while not simulating), and
 never moves the editor's ground (no dents, feet, slides or carving).
+An edit's water runs faster than real time (piece 3c: `edit_speed`, 8
+times by default, as far as 2 million cell steps a frame allow, at most
+0.9 s of its own a frame and never more than the GPU's steps take, so its
+clock still tells the water's own seconds for lying still; at 1 the steps
+a frame stay `max_steps`): a raised lake is ready to bake several times
+sooner (about 6 in the CPU test). Its waves and flow play like a
+time-lapse while it settles; `edit_pull` and `still_for` are in the
+water's own seconds. The Water panel has a Settle speed slider.
 Nothing is copied while playing, and the first frames after playing are no
 edit (the physics puts the saved water back). Settled (as below) and
 nothing edited for half a second (`ready_to_bake`), the editor runs
@@ -10152,8 +10309,18 @@ Done in N2 part 2:
   3.5 ms of the worst frame in a flight at 90 m/s on an RTX 5090 PC.
   A mesh that went or came is looked up again at once all the same (its
   instances wait their turn): a worker that met one never looked up over
-  a brick would hand the brick back, and after two such the main thread
-  would begin it itself, whole, in one frame (`begun_here`).
+  a brick builds the brick without those instances (`partial`); the main
+  thread looks their meshes up as it places it, and the brick is built
+  again whole ahead of its level's queue. (Handing the brick back to the
+  main thread to look them up first, `set_most_sent_back`, cost the main
+  thread a fifth more in a stress test of meshes streaming out under a
+  90 m/s flight: off by default. Until 12-16 the brick went back twice,
+  then the main thread began it itself, whole, in one frame:
+  `begun_here`, 4.3 ms of the worst frame of a flight at 90 m/s on an
+  RTX 5090 PC.) `voxels.partial` counts such bricks placed in a frame,
+  and `voxels.begun_rescued` the bricks of `begun_here` taken because
+  the workers had finished none for 30 frames; game_gate's flight lines
+  say both.
   `voxels.owed` counts the instances waiting (part of `pending`, so a
   loading screen waits for them, and the far field leaves one a mesh
   until it is looked at) and `voxels.looks` those compared this frame.

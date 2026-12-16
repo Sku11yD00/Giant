@@ -83,6 +83,7 @@ class WaterWake {
         // moves to its new shape (wake_edit).
         bool live_edits = true;
         float edit_pull = 1.0f; // how fast water both before and after an edit is drawn to its new level (1/s; 0.1 to 100)
+        float edit_speed = 8.0f; // an edit's water runs this many times real time (1 to 16), within k_edit_cell_steps
     };
     const Settings& settings() const { return m_settings; }
     // Numbers that are none, or out of range, are put within it.
@@ -121,6 +122,10 @@ class WaterWake {
     // it comes (near_edit).
     static constexpr double k_rewake_seconds = 0.25;
     static constexpr double k_edit_quiet = 0.5;
+    // At most this many cell steps a frame for an edit's water run faster
+    // than real time (8 steps a frame at 512 x 512 cells, 32 at 256).
+    static constexpr usize k_edit_cell_steps = usize{1} << 21;
+    static constexpr double k_edit_most_seconds = 0.9; // of the water's own a frame, sped up
     static constexpr double k_edit_margin = 0.15; // of the box's side, round it (at least 8 cells)
     struct EditBox {
         double x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0;
@@ -219,7 +224,7 @@ class WaterWake {
     // Water thinner than this over the ground round it is a film: it keeps the window awake only
     // half a minute longer than the deeper water does.
     static constexpr float k_film = 0.05f;
-    double still_for() const { return m_still; }
+    double still_for() const { return m_still; } // (the water's own seconds: edit_speed times real ones while an edit's moves)
     // What it leaves as it goes to sleep (when settled; else nothing, and
     // it stays awake): the water standing where the scene has none (a
     // crater beside a lake that broke into it, a hole wider than its

@@ -76,7 +76,9 @@ struct Run {
             }
             if (read) {
                 const float dt = solver->settings().max_courant * solver->spacing() / wake.input().max_speed;
-                for (double done = 0.0; done < frame; done += static_cast<double>(dt)) solver->step(dt);
+                // (The seconds the wake asked for: an edit's water runs faster than real time.)
+                const double run = wake.input().seconds;
+                for (double done = 0.0; done < run; done += static_cast<double>(dt)) solver->step(dt);
                 surface = surface_of_grid(*solver, start);
             }
             wake.float_on(physics, read ? &surface : nullptr);
@@ -606,4 +608,53 @@ GIANT_TEST("live water: ground edits that are not near water, or only stream in 
     run.frames(2.0);
     GIANT_CHECK(wake.editing());
     GIANT_CHECK(wake.origin().x + static_cast<double>(wake.grid()->spacing()) * wake.grid()->width() >= 250.0);
+}
+
+GIANT_TEST("live water: an edit's water runs faster than real time (edit_speed), so it is ready to bake sooner, "
+           "and never asks for more steps than a frame may take") {
+    const auto settle = [](float speed) {
+        world::Scene scene = slope_scene();
+        JobSystem jobs(2);
+        sim::PhysicsWorld physics(jobs);
+        WaterWake wake;
+        WaterWake::Settings s = small_window();
+        s.edit_speed = speed;
+        wake.set_settings(s);
+        Run run{scene, wake, physics, nullptr, 0};
+        run.frames(0.2);
+        scene.water[0].level = 2.5f;
+        double t = 0.0;
+        for (; t < 120.0 && !wake.ready_to_bake(); t += 0.1) {
+            run.frames(0.1);
+            if (wake.editing()) {
+                const float dt = wake.grid()->settings().max_courant * wake.grid()->spacing() / wake.input().max_speed;
+                GIANT_CHECK(wake.input().seconds <= wake.input().max_steps * static_cast<double>(dt) + 1e-9);
+            }
+        }
+        GIANT_CHECK(wake.ready_to_bake());
+        // (Climbed as at real time: the lake's level on its new shore.)
+        GIANT_CHECK(std::abs(run.level_at(70.0, 128.0) - 2.5) < 0.1);
+        return t;
+    };
+    const double real = settle(1.0f);
+    const double fast = settle(8.0f);
+    GIANT_CHECK(fast * 3.0 < real);
+    // Slow frames (a third of a second): never more than 0.9 s of the water's own a frame, so it still
+    // comes to lie still and bakes.
+    {
+        world::Scene scene = slope_scene();
+        JobSystem jobs(2);
+        sim::PhysicsWorld physics(jobs);
+        WaterWake wake;
+        wake.set_settings(small_window());
+        Run run{scene, wake, physics, nullptr, 0};
+        run.frames(0.2);
+        scene.water[0].level = 2.5f;
+        double t = 0.0;
+        for (; t < 60.0 && !wake.ready_to_bake(); t += 0.33) {
+            run.frames(0.33, 0.33);
+            GIANT_CHECK(!wake.editing() || wake.input().seconds <= WaterWake::k_edit_most_seconds + 1e-9);
+        }
+        GIANT_CHECK(wake.ready_to_bake());
+    }
 }

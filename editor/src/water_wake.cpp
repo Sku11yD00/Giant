@@ -268,6 +268,7 @@ void WaterWake::set_settings(const Settings& settings) {
     s.still_seconds =
         std::isfinite(s.still_seconds) ? std::clamp(s.still_seconds, 1.0f, 600.0f) : 5.0f;
     s.edit_pull = std::isfinite(s.edit_pull) ? std::clamp(s.edit_pull, 0.1f, 100.0f) : 1.0f;
+    s.edit_speed = std::isfinite(s.edit_speed) ? std::clamp(s.edit_speed, 1.0f, 16.0f) : 8.0f;
     s.slump_seconds =
         std::isfinite(s.slump_seconds) ? std::clamp(s.slump_seconds, 0.05f, 2.0f) : 0.125f;
     const auto slope = [](float v, float or_else) {
@@ -2454,10 +2455,23 @@ void WaterWake::follow_edits(const world::Scene& scene, double seconds, bool sim
         return;
     }
     m_input.on = true;
-    m_input.seconds = seconds;
-    m_clock += seconds;
+    // Faster than real time (piece 3c): an edit's water runs edit_speed times as fast, as far as
+    // k_edit_cell_steps a frame allow (never behind: the GPU takes every step asked, so the clock
+    // still tells true seconds of the water's own to look for it lying still by).
+    const float max_speed = std::isfinite(m_settings.max_speed) ? std::clamp(m_settings.max_speed, 0.1f, 1000.0f) : 10.0f;
+    const double dt = static_cast<double>(m_grid->settings().max_courant * m_grid->spacing() / max_speed);
+    const u32 most = m_settings.edit_speed > 1.0f
+                         ? std::clamp(static_cast<u32>(k_edit_cell_steps / std::max<usize>(m_grid->cells(), 1)),
+                                      m_settings.max_steps, 64u)
+                         : m_settings.max_steps;
+    double run = seconds * static_cast<double>(m_settings.edit_speed);
+    // (And under k_edit_most_seconds a frame: a slow frame's run would be past what the renderer takes
+    // in one, 1 s, and past watch()'s compare, which starts lying still over again.)
+    if (run > seconds) run = std::max(seconds, std::min({run, 0.9 * most * dt, k_edit_most_seconds}));
+    m_input.seconds = run;
+    m_clock += run;
     m_input.max_speed = m_settings.max_speed;
-    m_input.max_steps = m_settings.max_steps;
+    m_input.max_steps = most;
 }
 
 } // namespace giant::editor

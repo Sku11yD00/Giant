@@ -97,6 +97,21 @@ struct ScatterGraphView {
     Preview preview;
 };
 
+// What the Timeline panel shows (show_timeline; view state, like the camera). Commands run without
+// the panel (headless), so this is the truth both go by: the cutscene shown and the playhead, which
+// the panel and show_timeline set and the panel follows while that cutscene plays. `previewing`:
+// the cutscene is held at the playhead (played at speed 0) for the timeline, by a scrub or
+// show_timeline's preview; closing the panel or another scene ends such a preview
+// (settle_timeline_preview, timeline_rows.h).
+struct TimelineView {
+    std::string cutscene; // the one shown (empty: none; the panel picks the scene's first)
+    double playhead = 0.0; // seconds
+    bool previewing = false;
+    u64 preview_serial = 0; // the play (CutsceneState::serial) the preview is: only that one is the timeline's to end
+    // As the panel last drew (written back by it; 0 to 0 before it has drawn): the seconds across its width.
+    double shown_from = 0.0, shown_to = 0.0;
+};
+
 class MeshLibrary;
 class Thumbnails;
 class TextureLibrary;
@@ -316,6 +331,11 @@ struct EditorState {
     ScatterBrushSettings scatter_brush;
     // What the Scatter graph panel shows (show_scatter_graph): view state.
     ScatterGraphView scatter_graph_view;
+    // What the Timeline panel shows (show_timeline): view state.
+    TimelineView timeline_view;
+    // Counts up with every change to the scene's cutscenes (an edit, its undo and redo): what the
+    // Timeline panel compares to build its rows again only when they changed.
+    u64 cutscene_edits = 0;
     // Whether a brush has the viewport's left mouse button (the terrain's or the scatter's): picking
     // and the move handles then stand aside.
     bool mouse_tool_active() const { return brush.enabled || scatter_brush.enabled; }
@@ -558,7 +578,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
 void register_route_commands(ai::CommandRegistry& registry, EditorState& state);
 // The particle look and effect commands (effects_commands.cpp).
 void register_effects_commands(ai::CommandRegistry& registry, EditorState& state);
-// The cutscene commands (cutscene_commands.cpp).
+// The cutscene commands, and show_timeline (TimelineView) (cutscene_commands.cpp).
 void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& state);
 // The physics commands (physics_commands.cpp).
 void register_physics_commands(ai::CommandRegistry& registry, EditorState& state);

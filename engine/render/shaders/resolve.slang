@@ -428,6 +428,20 @@ float4 sample_smooth(Texture2D<float4> t, float2 uv, float2 size) {
            g1.y * (g0.x * t.SampleLevel(wrap, float2(a.x, b.y), 0.0) + g1.x * t.SampleLevel(wrap, float2(b.x, b.y), 0.0));
 }
 
+// `uv` moved, by `amount` (0 to 1), so that one bilinear read at it
+// eases across each texel (smoothstep between texel centres, Quilez's
+// "improved texture interpolation"): one read in place of sample_smooth's
+// four, with no crease along the texel grid where the texels are wider
+// than a pixel (each texel's middle flat instead). For a map seen too
+// close for sample_smooth's cost: skin detail's copies, and a
+// multisampled edge's other surfaces' reads (eased_slopes).
+float2 eased_uv(float2 uv, float2 size, float amount) {
+    const float2 p = uv * size + 0.5;
+    const float2 i = floor(p);
+    const float2 f = p - i;
+    return (i + lerp(f, f * f * (3.0 - 2.0 * f), amount) - 0.5) / size;
+}
+
 // Texels of a `size` texture a pixel spans at uv steps `dx`, `dy` (the
 // longer way: under 1, its texels are wider than a pixel).
 float texels_per_pixel(float2 dx, float2 dy, float2 size) {
@@ -437,7 +451,9 @@ float texels_per_pixel(float2 dx, float2 dy, float2 size) {
 // A normal map's slopes (R and G, -1 to 1) at `uv`, filtered over the
 // pixel's footprint (`dx`, `dy`), but where its texels are wider than a
 // pixel (`texels` a pixel, of a `size` texture, under 1) through
-// sample_smooth: fully from two pixels a texel, bilinear down to one.
+// sample_smooth: fully from two pixels a texel, bilinear down to one. (Not
+// eased_uv's one read: from two to eight pixels a texel that read a giant's
+// pores coarse and leathery as she walked; the owner's PC, 2026-12-16.)
 float2 sharp_slopes(Texture2D<float4> map, float2 uv, float2 dx, float2 dy, float2 size, float texels) {
     const float smooth = saturate(2.0 * (1.0 - texels));
     float2 xy = float2(0.0, 0.0);
@@ -450,25 +466,36 @@ float2 sharp_slopes(Texture2D<float4> map, float2 uv, float2 dx, float2 dy, floa
     return xy * 2.0 - 1.0;
 }
 
+// One eased read of a normal map's slopes where its texels are wider than a pixel (as
+// sharp_slopes but never sample_smooth's four: for a multisampled edge's other surfaces).
+float2 eased_slopes(Texture2D<float4> map, float2 uv, float2 dx, float2 dy, float2 size, float texels) {
+    if (!(texels < 1.0)) {
+        return map.SampleGrad(get_sampler(k_sampler_anisotropic_wrap), uv, dx, dy).rg * 2.0 - 1.0;
+    }
+    return map.SampleLevel(get_sampler(k_sampler_linear_wrap), eased_uv(uv, size, saturate(2.0 * (1.0 - texels))), 0.0).rg * 2.0 -
+           1.0;
+}
+
 // The shading normal: the surface's bent by the material's normal map
 // (x and y in R and G, z rebuilt; in the frame of the tangent, made
 // perpendicular to the normal, and the bitangent its sign gives). Skin
 // seen so close that the map's texels are wider than a pixel (a giant's,
-// up close) reads it smoothly (sample_smooth) in place of bilinearly, but
-// for `edge`, one of a multisampled edge pixel's other surfaces (a share
-// of one pixel: plainly, one read).
+// up close) reads it smoothly (sharp_slopes) in place of bilinearly; for
+// `edge`, one of a multisampled edge pixel's other surfaces (a share of
+// one pixel), with one eased read (eased_slopes).
 float3 bent_normal(Hit s, bool edge) {
     if (s.textures.y == k_no_texture) {
         return s.n;
     }
     float2 xy;
-    if ((s.flags & k_material_skin) != 0u && !edge) {
+    if ((s.flags & k_material_skin) != 0u) {
         Texture2D<float4> map = read_texture_nonuniform(s.textures.y);
         uint w;
         uint h;
         map.GetDimensions(w, h);
         const float2 size = float2(max(w, 1u), max(h, 1u));
-        xy = sharp_slopes(map, s.uv, s.uv_dx, s.uv_dy, size, texels_per_pixel(s.uv_dx, s.uv_dy, size));
+        const float texels = texels_per_pixel(s.uv_dx, s.uv_dy, size);
+        xy = edge ? eased_slopes(map, s.uv, s.uv_dx, s.uv_dy, size, texels) : sharp_slopes(map, s.uv, s.uv_dx, s.uv_dy, size, texels);
     } else {
         xy = material_sample(s.textures.y, s).rg * 2.0 - 1.0;
     }
@@ -1148,16 +1175,19 @@ float3 skin_glow(Extras e, uint look_at, Hit s, float3 world, float3 n, float3 t
 //
 // Cost up close (the map's texels under a pixel): the map's smooth read
 // (sample_smooth: four bilinear reads of its largest level), its mean (one
-// read of its 1x1 level, always in cache) and a bilinear read a copy,
-// eight in all, none waiting on another: the copies' places, levels and
+// read of its 1x1 level, always in cache) and one read a copy, eight in
+// all, none waiting on another: the copies' places, levels and
 // weights are worked out first and every copy and the mean is read
-// whatever its weight (0: one not in, its read wasted but in the same
-// wait), so the reads go out together, one wait on memory, not one a copy,
+// whatever its weight (0: one not in, its read at the mean's level, in
+// cache), so the reads go out together, one wait on memory, not one a copy,
 // with no branch for the compiler to hoist them out of. A copy comes in
 // from k_detail_least_fade of the way between its texels passing a pixel
 // and its own reaching one (its weight from 0 there, so nothing pops in).
 //
-// A copy is read bilinearly and trilinearly at a level of its own rather
+// A copy is read bilinearly and trilinearly at a level of its own (at
+// level 0, where its texels are wider than a pixel, at a uv eased across
+// each texel: bilinearly the texel grid showed as straight-edged facets on
+// a 1000x giant up close; the owner's PC, 2026-12-16) rather
 // than through the pixel's gradients with anisotropic filtering: by its
 // footprint's shorter axis, the longer one counting for at most
 // k_detail_copy_aniso times as much (log2(max(longer / k_detail_copy_aniso,
@@ -1173,9 +1203,14 @@ float3 skin_glow(Extras e, uint look_at, Hit s, float3 world, float3 n, float3 t
 //
 // A giant's pores keep near a person's size: the map's bumps (and its
 // copies') are drawn scale^-k_giant_detail_fade as deep on a character's
-// skin (k_material_skin_sized) drawn `scale` times a person's (0.63 of the
-// depth at 10x, 0.4 at 100x: at 1/scale her skin read smooth from 3x, at a
-// whole depth a coarse pebbled hide; the owner's PC, 2026-12-16). What is not drawn, because of that or
+// skin (k_material_skin_sized) drawn `scale` times a person's (0.79 of the
+// depth at 10x, 0.63 at 100x: at 1/scale her skin read smooth from 3x, at a
+// whole depth a coarse pebbled hide, at scale^-0.2 faint from 30x; the
+// owner's PC, 2026-12-16), and past 100x (scale/100)^-0.4 shallower again
+// (0.36 at 300x, 0.2 at 1000x): there the map's own pattern, its skin
+// cells, is drawn metres across, and at 0.5 deep read as straight-edged
+// facets up close on a 1000x giant (gone with the detail off: not her
+// triangles or relief). What is not drawn, because of that or
 // because the map's texels are finer than a pixel (its levels average its
 // slopes away: at a person's size and usual distances, nearly all of
 // them), is not lost: it roughens the highlight instead (`lost`, as
@@ -1187,10 +1222,12 @@ float3 skin_glow(Extras e, uint look_at, Hit s, float3 world, float3 n, float3 t
 //
 // `edge`: one of a multisampled edge pixel's other surfaces, a share of one
 // pixel: the copies and mean as any pixel (where skin meets skin the band
-// is as bumpy as either side), the map itself plainly (one read in place
-// of sample_smooth's four).
+// is as bumpy as either side), the map itself in one eased read
+// (eased_slopes, never sample_smooth's four).
 static const uint k_detail_layers = 3;          // finer copies at most (64 times finer than the map)
-static const float k_giant_detail_fade = 0.2;   // a giant's bumps: scale^-this as deep
+static const float k_giant_detail_fade = 0.1;   // a giant's bumps: scale^-this as deep
+static const float k_giant_detail_far = 100.0;  // and past this scale, (scale / this)^-k_giant_far_fade shallower again
+static const float k_giant_far_fade = 0.4;
 static const float k_detail_layer_step = 4.0;   // each copy's uvs: the one above's times this (two mip levels)
 static const float k_detail_layer_depth = 0.6;  // each copy's bumps: this deep of the one above's
 static const float2 k_detail_layer_turn = float2(-0.7374, 0.6755); // cos, sin of the golden angle (2.4 radians)
@@ -1228,7 +1265,8 @@ float3 skin_detail(Extras e, Hit s, float3 n, bool edge, out float lost) {
     }
     // (A giant's: her pores nearer a person's size, the map's drawn shallower as she grows.)
     const float scale_of = (s.flags & k_material_skin_sized) != 0u && s.scale > 1.0 ? s.scale : 1.0;
-    const float giant = pow(scale_of, k_giant_detail_fade); // (how much shallower)
+    const float giant = pow(scale_of, k_giant_detail_fade) *
+                        pow(max(scale_of / k_giant_detail_far, 1.0), k_giant_far_fade); // (how much shallower)
     const float strength = whole / giant;
     Texture2D<float4> map = read_texture_nonuniform(d.x);
     const SamplerState wrap = get_sampler(k_sampler_anisotropic_wrap);
@@ -1276,20 +1314,24 @@ float3 skin_detail(Extras e, Hit s, float3 n, bool edge, out float lost) {
             texels *= k_detail_layer_step;
             depth *= k_detail_layer_depth;
             turn = turned(turn, k_detail_layer_turn);
-            places[layer] = turned(uv * scale, turn) + float2(0.37, 0.61) * float(layer + 1u);
+            // (A copy whose texels are wider than a pixel, read eased: bilinearly its
+            // texel grid showed as straight-edged facets on a 1000x giant up close.)
+            places[layer] = eased_uv(turned(uv * scale, turn) + float2(0.37, 0.61) * float(layer + 1u), size,
+                                     saturate(2.0 * (1.0 - texels)));
             turns[layer] = turn;
             // (A copy as fine as a person's pores or finer is drawn whole on a giant: her
             // pores come back up close.)
             const float person = max(min(1.0, scale / scale_of), 1.0 / giant); // (and as deep as the map at least)
             weights[layer] = on ? depth * fade * person : 0.0;
+            // (One not in reads the map's smallest level, the mean's: in cache, no memory traffic.)
+            places[layer] = on ? places[layer] : uv;
             drawn = on ? max(drawn, fade * person) : drawn;
-            lods[layer] = max(log2(max(texels / k_detail_copy_aniso, own_shorter * scale)), 0.0);
+            lods[layer] = on ? max(log2(max(texels / k_detail_copy_aniso, own_shorter * scale)), 0.0) : float(levels - 1u);
         }
     }
     lost = k_detail_lost * whole * whole * saturate(1.0 - drawn * drawn);
-    // Every read at once: the map's own (plainly on an edge's share), its mean, each copy.
-    const float2 xy = edge ? map.SampleGrad(wrap, uv, dx, dy).rg * 2.0 - 1.0
-                           : sharp_slopes(map, uv, dx, dy, size, own_texels);
+    // Every read at once: the map's own (one eased read on an edge's share), its mean, each copy.
+    const float2 xy = edge ? eased_slopes(map, uv, dx, dy, size, own_texels) : sharp_slopes(map, uv, dx, dy, size, own_texels);
     const float2 mean = map.SampleLevel(wrap, uv, float(levels - 1u)).rg * 2.0 - 1.0;
     float2 fine[k_detail_layers];
     [unroll] for (uint layer = 0u; layer < k_detail_layers; ++layer) {
@@ -2382,8 +2424,8 @@ Shaded shade_pixel(float4 position, bool spread) {
             beside = false;
             if (v.x != 0u) {
                 h = surface_at(f, extras, through, v);
-                // (A share of the pixel: skin's own normal map and its detail map read plainly, but
-                // the detail's finer copies as any pixel's.)
+                // (A share of the pixel: skin's own normal map and its detail map in one eased read
+                // each, the detail's finer copies as any pixel's.)
                 h.shading_n = skin_detail(extras, h, skin_wrinkle_normal(extras, h, bent_normal(h, true)), true, h.detail_variance);
                 beside = vis.x != 0u && abs(length(h.world) - own_far) <= max(0.25, 0.01 * own_far);
             }

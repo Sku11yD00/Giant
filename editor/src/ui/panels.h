@@ -12,6 +12,7 @@
 #include "../people_list.h"
 #include "../steady_passes.h"
 #include "scatter_graph_panel.h"
+#include "timeline_panel.h"
 #include "asset_browser.h"
 #include "quick_find.h"
 #include "viewport_tools.h"
@@ -83,6 +84,7 @@ private:
 
     ViewportTools m_viewport; // click to pick, the handles, the viewport's keys
     ScatterGraphPanel m_scatter_graph; // the Scatter graph panel, its preview and the scatter brush's circle
+    TimelinePanel m_timeline;          // the Timeline panel: a cutscene's keys and events, its playhead
     AssetBrowser m_assets;    // the Assets panel
     QuickFind m_quick;        // Ctrl+P's find box and Ctrl+Space's asset drawer
     std::vector<std::string> m_front_tabs; // a fresh layout's front tab in each place, chosen once docked
