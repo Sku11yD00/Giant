@@ -238,6 +238,7 @@ Json live_water_json(const WaterWake& wake) {
     const WaterWake::Settings& s = wake.settings();
     Json j = {{"on", s.on && s.live_edits},
               {"edit_pull", s.edit_pull},
+              {"edit_speed", s.edit_speed},
               {"moving", wake.editing()},
               {"still_for", wake.editing() ? wake.still_for() : 0.0},
               {"ready_to_bake", wake.ready_to_bake()},
@@ -501,12 +502,15 @@ void register_water_commands(ai::CommandRegistry& registry, EditorState& state) 
          "shore, floods what lies under a lake's new level, drains back, runs into a river's new bed) on "
          "the editor's own clock, then, still and left alone, bakes (settle_water). `on` false: an edit's new "
          "shape stands at once. `edit_pull` (0.1 to 100 a second, default 1): how fast water that was there "
-         "before and after is drawn to its new level. Only what is given changes. View state: not saved.",
+         "before and after is drawn to its new level; `edit_speed` (1 to 16, default 8): how many times real time "
+         "an edit's water runs (as far as 2 million cell steps a frame allow), so it settles and bakes sooner. "
+         "Only what is given changes. View state: not saved.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties",
                {{"on", {{"type", "boolean"}}},
-                {"edit_pull", {{"type", "number"}, {"minimum", 0.1}, {"maximum", 100}}}}}},
+                {"edit_pull", {{"type", "number"}, {"minimum", 0.1}, {"maximum", 100}}},
+                {"edit_speed", {{"type", "number"}, {"minimum", 1}, {"maximum", 16}}}}}},
          false,
          [&state](const Json& args, CommandContext&) {
              if (state.water_wake == nullptr) return CommandResult::failure("live water is not available");
@@ -516,6 +520,7 @@ void register_water_commands(ai::CommandRegistry& registry, EditorState& state) 
                  if (s.live_edits) s.on = true; // (the moving water itself, which live edits need)
              }
              if (args.contains("edit_pull")) s.edit_pull = args["edit_pull"].get<float>();
+             if (args.contains("edit_speed")) s.edit_speed = args["edit_speed"].get<float>();
              state.water_wake->set_settings(s);
              return CommandResult::success(live_water_json(*state.water_wake));
          }});

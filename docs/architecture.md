@@ -6403,7 +6403,11 @@ streamed in or out are no edit (the watch is made afresh); ground changed
 while playing is no edit, though keeping a play's damage after it
 (`keep_damage`) is. The watch is looked at only when the terrain's
 `edits()` moved, against the ground as last watched before water changed
-that frame is taken in, so a dig and a water edit together both count; a lake's level alone dragged further (`shift_levels`) only moves
+that frame is taken in, so a dig and a water edit together both count; an edit's water runs
+faster than real time (piece 3c: `edit_speed`, 8 times by default, as far
+as 2 million cell steps a frame allow, and never more than the GPU's steps
+take, so its clock still tells the water's own seconds for lying still):
+a raised lake is ready to bake about 6 times sooner; a lake's level alone dragged further (`shift_levels`) only moves
 its held cells' levels (a new `hold_version` uploaded), nothing woken,
 unless a held cell would come to stand under its ground or the bodies are
 no longer the wake's. It runs on the
