@@ -1993,12 +1993,20 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   renderer looks at each placement the frame it arrives; a cell whose
   layers come to more is thinned evenly over all of them and all its
   ground by a stable hash of each point's place, `ScatterPlacer::thin_to`,
-  never its later layers or rows dropped whole) and
+  never its later layers or rows dropped whole; a layer's `draw_distance`
+  leaves it out of cells whose centre is farther, the cell's key taking
+  which layers are, so only cells crossing one as the camera moves are
+  placed again) and
   all cells together `max_instances` (524288; a kit item counts its
   pieces, and a kit's piece count is part of every cell's key). A cell
   arriving over the budget takes room from farther cells, cells out of
   range go before any arrive, and cells cut short try again when room
-  frees. The scene's instance list reserves room for scatter once, so it
+  frees. A placement that comes back drawing just what the cell draws (the
+same points, kits and items of the layers they name: another layer was
+edited) changes nothing and is not handed on, so an edit draws again only
+the cells it changed; placements overtaken by a newer one are dropped
+before the frame's budget, and an edit's cells (brush strokes, moved
+paths) go to the front of the queue, nearest first. The scene's instance list reserves room for scatter once, so it
   never doubles in a frame. A cell is placed again when its
   tile or a neighbour's changes (TerrainMeshes::last_changes) or the layers
   change (compared each frame), and keyed by the layers and those 9 tile

@@ -842,6 +842,18 @@ void EditorPanels::draw_scatter() {
                                           : "Erase, paint or restore it by dragging over the ground (Scatter graph panel: its "
                                             "settings; closing that panel turns the brush off)");
         }
+        if (!l.dense) {
+            bool limited = l.draw_distance > 0.0f;
+            if (ImGui::Checkbox("Limit draw distance", &limited)) set("draw_distance", limited ? 300.0f : 0.0f);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cells farther away draw none of this layer: small things stop near");
+            if (limited) {
+                float far = l.draw_distance;
+                if (ImGui::SliderFloat("Draw distance (m)", &far, world::k_min_scatter_draw_distance, world::k_max_scatter_draw_distance, "%.0f",
+                                       ImGuiSliderFlags_Logarithmic)) {
+                    set("draw_distance", std::clamp(far, world::k_min_scatter_draw_distance, world::k_max_scatter_draw_distance));
+                }
+            }
+        }
         if (l.graph) { // its nodes say where (set_scatter_layer graph; inspect_scatter_graph)
             ImGui::TextDisabled("Placed by a graph of %zu nodes", l.graph->nodes.size());
             ImGui::PopID();

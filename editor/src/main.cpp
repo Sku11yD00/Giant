@@ -1091,6 +1091,7 @@ int run(const Options& options) {
             foliage_ground.update(state.scene.terrain, physics.crush(), crushed, state.camera.position, reach, *renderer);
             foliage_mask.update(state.scene, state.camera.position, reach, *renderer);
             input.foliage = scene_frame.foliage;
+            input.foliage_coming = scene_frame.foliage_coming;
             input.crush_now = physics.crush().now();
         }
         input.decals = scene_frame.decals;

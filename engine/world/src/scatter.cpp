@@ -294,6 +294,7 @@ Canopy scatter_canopy(std::span<const ScatterLayer> layers, std::span<const std:
     const double square_area = k_canopy_square * k_canopy_square;
     const i32 last = static_cast<i32>(k_canopy_columns) - 1;
     for (usize l = 0; l < layers.size() && l < shapes.size(); ++l) {
+        if (layers[l].draw_distance > 0.0f) continue; // (drawn near only: none in the far scatter)
         const std::vector<ScatterShape>& of = shapes[l];
         for_placements(layers, l, terrain, cell, features, [&](const Placement& at) {
             if (at.item >= of.size()) return;
@@ -453,6 +454,10 @@ std::optional<std::string> check_scatter_layer(const ScatterLayer& l, std::span<
         }
     }
     if (auto bad = check_scatter_dabs(l.erase)) return "erase: " + *bad;
+    if (l.draw_distance != 0.0f && !range(l.draw_distance, k_min_scatter_draw_distance, k_max_scatter_draw_distance)) {
+        return "draw_distance is 0 (as far as placed) or 32 to 20000 metres";
+    }
+    if (l.dense && l.draw_distance != 0.0f) return "a dense layer grows out to its reach: no draw_distance";
     if (l.dense) {
         if (l.graph || !l.avoid.empty()) {
             return "a dense layer grows about the camera by its own rules: no graph or avoid (area, outline and "
@@ -733,15 +738,15 @@ namespace {
 bool same_but_graph(const ScatterLayer& a, const ScatterLayer& b) {
     [[maybe_unused]] const auto& [a_name, a_items, a_spacing, a_density, a_jitter, a_clump_size, a_clumping, a_height_min,
                                   a_height_max, a_slope_min, a_slope_max, a_area, a_outline, a_avoid, a_erase, a_graph,
-                                  a_dense, a_reach, a_keep_dry, a_seed, a_visible] = a;
+                                  a_dense, a_reach, a_draw, a_keep_dry, a_seed, a_visible] = a;
     [[maybe_unused]] const auto& [b_name, b_items, b_spacing, b_density, b_jitter, b_clump_size, b_clumping, b_height_min,
                                   b_height_max, b_slope_min, b_slope_max, b_area, b_outline, b_avoid, b_erase, b_graph,
-                                  b_dense, b_reach, b_keep_dry, b_seed, b_visible] = b;
+                                  b_dense, b_reach, b_draw, b_keep_dry, b_seed, b_visible] = b;
     return std::tie(a_name, a_items, a_spacing, a_density, a_jitter, a_clump_size, a_clumping, a_height_min, a_height_max,
-                    a_slope_min, a_slope_max, a_area, a_outline, a_avoid, a_erase, a_dense, a_reach, a_keep_dry, a_seed,
+                    a_slope_min, a_slope_max, a_area, a_outline, a_avoid, a_erase, a_dense, a_reach, a_draw, a_keep_dry, a_seed,
                     a_visible) ==
            std::tie(b_name, b_items, b_spacing, b_density, b_jitter, b_clump_size, b_clumping, b_height_min, b_height_max,
-                    b_slope_min, b_slope_max, b_area, b_outline, b_avoid, b_erase, b_dense, b_reach, b_keep_dry, b_seed,
+                    b_slope_min, b_slope_max, b_area, b_outline, b_avoid, b_erase, b_dense, b_reach, b_draw, b_keep_dry, b_seed,
                     b_visible);
 }
 

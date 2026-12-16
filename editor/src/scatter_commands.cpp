@@ -255,6 +255,10 @@ Json layer_properties() {
         {"reach", number(world::k_min_dense_reach, world::k_max_dense_reach,
                          "Dense only: metres from the camera it grows to (thinned out over the last third). "
                          "Default 40.")},
+        {"draw_distance", number(0.0, world::k_max_scatter_draw_distance,
+                                 "Placed layers only: cells whose centre is farther than this many metres from "
+                                 "the camera draw none of it (32 to 20000; 0, the default: as far as placed), so "
+                                 "small things stop near and the instance budget goes to what is seen.")},
         {"keep_out_of_water", {{"type", "boolean"},
                                {"description", "Dense only: none grows on ground under water (lakes, rivers, "
                                                "the sea: where the water's surface is over the ground); only in a "
@@ -371,6 +375,7 @@ std::string apply_layer(const Json& args, ScatterLayer& l, EditorState& state) {
     l.dense = args.value("dense", l.dense);
     l.reach = args.value("reach", l.reach);
     l.keep_out_of_water = args.value("keep_out_of_water", l.keep_out_of_water);
+    l.draw_distance = args.value("draw_distance", l.draw_distance);
     if (const auto bad = world::check_scatter_layer(l, state.scene.scatter_graphs)) return *bad;
     return {};
 }
@@ -425,7 +430,8 @@ Json layer_json(const ScatterLayer& l) {
                 {"visible", l.visible},
                 {"dense", l.dense},
                 {"reach", l.reach},
-                {"keep_out_of_water", l.keep_out_of_water}};
+                {"keep_out_of_water", l.keep_out_of_water},
+                {"draw_distance", l.draw_distance}};
     out["area"] = l.area ? Json{{"from", {l.area->from_x, l.area->from_z}}, {"to", {l.area->to_x, l.area->to_z}}}
                          : Json(nullptr);
     Json outline = Json::array();
@@ -855,6 +861,9 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
                  out["instances"] = s.instances;
                  out["building"] = s.building;
                  out["cells_cut_short"] = s.cut_short;
+                 out["cells_placed"] = s.placed;
+                 out["cells_unchanged"] = s.unchanged; // (placed again just as drawn: nothing drawn again)
+                 out["results_discarded"] = s.discarded;
              }
              if (state.far_scatter != nullptr) out["far"] = far_json(*state.far_scatter);
              return CommandResult::success(std::move(out));

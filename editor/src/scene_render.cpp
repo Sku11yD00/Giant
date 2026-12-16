@@ -1182,6 +1182,7 @@ void start_over(const world::Scene& scene, const TerrainMeshes* terrain, const F
     out.users.clear();
     out.foliage.clear();
     out.foliage_held.clear(); // (their users went with the table)
+    out.foliage_coming = false;
     out.order.clear();
     out.instances.clear(); // laid out afresh
     out.free.clear();
@@ -1534,6 +1535,7 @@ bool dense_foliage(const world::Scene& scene, const render::Renderer& renderer, 
                    SceneFrame& out) {
     std::vector<u32> held;
     out.foliage.clear();
+    out.foliage_coming = false;
     // The masked layers' bits, as the mask's tiles have them (only kept out of water, with none:
     // not masked).
     const bool wet = world::has_water(scene.water);
@@ -1546,6 +1548,7 @@ bool dense_foliage(const world::Scene& scene, const render::Renderer& renderer, 
     for (usize index = 0; index < scene.scatter.size(); ++index) {
         const world::ScatterLayer& l = scene.scatter[index];
         if (!l.dense || !l.visible || l.items.empty()) continue;
+        out.foliage_coming = true;
         u32 mask = render::k_no_foliage_mask;
         if (world::dense_layer_masked(l, wet)) {
             const i32 bit = bits->bit_of(l.name);
