@@ -340,7 +340,7 @@ Json water_rocks_json(const WaterRocks& rocks, usize most) {
                         {"covered", o.covered}});
     }
     return {{"on", rocks.settings().on}, {"found", st.found},     {"given", st.given}, {"entities", st.entities},
-            {"scatter", st.scatter},     {"covered", st.covered}, {"ms", st.ms},       {"rocks", list}};
+            {"scatter", st.scatter},     {"covered", st.covered}, {"waiting", st.cells_waiting + st.things_waiting}, {"ms", st.ms},       {"rocks", list}};
 }
 
 Json water_falls_json(const WaterFalls& falls, std::span<const world::Water> water, usize most) {

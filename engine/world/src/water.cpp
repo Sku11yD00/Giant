@@ -468,6 +468,11 @@ double obstacle_phase(const WaterObstacle& o, double seconds) {
     return std::clamp(t - std::floor(t), 0.0, 1.0);
 }
 
+bool obstacle_water(const WaterObstacle& o, double x, double z, double level) {
+    const double d = std::hypot(x - o.x, z - o.z);
+    return std::fabs(level - static_cast<double>(o.level)) <= k_obstacle_rise + k_obstacle_rise_per * d;
+}
+
 void obstacle_bounds(const WaterObstacle& o, double& x0, double& z0, double& x1, double& z1) {
     const CurrentFrame f = frame_of(o);
     x0 = x1 = o.x;
@@ -575,7 +580,10 @@ ObstacleFlow obstacle_flow_at_phase(const WaterObstacle& o, double x, double z, 
                 const double moved = vx - r;
                 const double vy = sign * r * (1.0 + 0.12 * moved / spacing);
                 const double core = 0.35 * r * std::sqrt(1.0 + moved / r);
-                const double gamma = -sign * strength * weight * fade_across;
+                // (Felt within a spacing along of it, faded out there: only the two each side of a
+                // point are summed, so one dropped as the point passes is none by then.)
+                const double along = 1.0 - smooth(0.5 * spacing, spacing, std::fabs(px - vx));
+                const double gamma = -sign * strength * weight * fade_across * along;
                 const double ex = px - vx, ey = py - vy;
                 const double d2 = ex * ex + ey * ey;
                 const double c2 = core * core;

@@ -840,6 +840,7 @@ struct PhysicsWorld::Impl {
         double fx = 0.0, fz = 0.0, h = 0.0;
         for (const Obstacle& ob : obstacles) {
             if (x < ob.x0 || x > ob.x1 || z < ob.z0 || z > ob.z1) continue;
+            if (!world::obstacle_water(ob.o, x, z, here.level)) continue; // (other water: a pool under a fall)
             const world::ObstacleFlow f = world::obstacle_flow(ob.o, x, z, swell_seconds);
             fx += f.flow_x;
             fz += f.flow_z;
@@ -2660,7 +2661,7 @@ void PhysicsWorld::set_water_obstacles(std::span<const world::WaterObstacle> obs
     m_impl->obstacles.clear();
     m_impl->obstacles_given.clear();
     for (const world::WaterObstacle& o : obstacles) {
-        if (m_impl->obstacles.size() >= k_max_water_obstacles) break;
+        if (m_impl->obstacles.size() >= k_most_water_obstacles) break;
         if (!std::isfinite(o.x) || !std::isfinite(o.z) || !std::isfinite(o.level) || !std::isfinite(o.radius) ||
             !(o.radius > 0.0f) || !std::isfinite(o.flow_x) || !std::isfinite(o.flow_z) || !std::isfinite(o.covered)) {
             continue;

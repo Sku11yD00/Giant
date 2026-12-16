@@ -1276,7 +1276,7 @@ struct WaterObstacle {
     float flow_z;
     float covered;
     float phase;
-    float pad;
+    float level; // its water's surface, camera-relative
 };
 static_assert(sizeof(WaterObstacle) == 32);
 struct WaterPush {

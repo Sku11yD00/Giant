@@ -6981,14 +6981,15 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         for (u32 i = 0; i < obstacle_count; ++i) {
             const WaterObstacle& o = frame.water_obstacles[i];
             const double x = o.position.x - frame.view.position.x, z = o.position.z - frame.view.position.z;
+            const double level = o.position.y - frame.view.position.y;
             // (A bad number: left out.)
-            if (!std::isfinite(x) || !std::isfinite(z) || !std::isfinite(o.radius) || !(o.radius > 0.0f) ||
+            if (!std::isfinite(x) || !std::isfinite(z) || !std::isfinite(level) || !std::isfinite(o.radius) || !(o.radius > 0.0f) ||
                 !std::isfinite(o.flow_x) || !std::isfinite(o.flow_z) || !std::isfinite(o.covered) ||
                 !std::isfinite(o.phase)) {
                 continue;
             }
             out[given++] = {static_cast<float>(x), static_cast<float>(z), o.radius, o.flow_x, o.flow_z,
-                            std::max(o.covered, 0.0f), o.phase - std::floor(o.phase), 0.0f};
+                            std::max(o.covered, 0.0f), o.phase - std::floor(o.phase), static_cast<float>(level)};
         }
         std::memcpy(bytes + obstacles_at, &given, sizeof(u32));
     }

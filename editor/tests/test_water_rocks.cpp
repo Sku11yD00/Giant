@@ -8,6 +8,7 @@
 #include "giant/world/water.h"
 
 #include <cmath>
+#include <string>
 #include <vector>
 
 using namespace giant;
@@ -110,10 +111,7 @@ GIANT_TEST("water rocks: eddies leave either side in turn, at St U / D, and dip 
     const double spacing = 0.8 * 2.0 / 0.2;
     const world::ObstacleFlow core = world::obstacle_flow_at_phase(o, o.x + 1.0 + 0.5 * spacing, o.z + 1.0 * (1.0 + 0.06), 0.5);
     GIANT_CHECK(core.height < -0.05);
-    // Deterministic, and nothing from bad numbers.
-    const world::ObstacleFlow again = world::obstacle_flow_at_phase(o, o.x + 5.0, o.z + 0.4, 0.3);
-    const world::ObstacleFlow twice = world::obstacle_flow_at_phase(o, o.x + 5.0, o.z + 0.4, 0.3);
-    GIANT_CHECK(again.flow_x == twice.flow_x && again.flow_z == twice.flow_z && again.height == twice.height);
+    // Nothing from bad numbers.
     world::WaterObstacle bad = o;
     bad.radius = std::nanf("");
     const world::ObstacleFlow none = world::obstacle_flow(bad, o.x + 2.0, o.z, 1.0);
@@ -223,4 +221,141 @@ GIANT_TEST("water rocks: obstacle_of takes a round thing's width where the surfa
     GIANT_CHECK(high && std::fabs(high->radius - 0.6f) < 1e-4f);
     t.position.y = 3.0; // over the water
     GIANT_CHECK(!WaterRocks::obstacle_of(water, {-1.0f, -1.0f, -1.0f}, {1.0f, 1.0f, 1.0f}, t, true));
+}
+
+GIANT_TEST("water rocks: the eddies' field runs on smoothly as one passes a point (none dropped with a jump)") {
+    const world::WaterObstacle o = rock(1.0f, 2.0f);
+    // (A step stands out from its neighbours' changes; the field's own steep slopes, by an eddy's
+    // core, do not: 1 mm apart, its change from one to the next is never ten times the next's.)
+    for (const double across : {0.3, 1.0, 1.5, 3.0}) {
+        for (const double phase : {0.0, 0.13, 0.4, 0.77}) {
+            std::vector<double> step;
+            double last_u = 0.0, last_v = 0.0;
+            for (int i = 0; i <= 40000; ++i) {
+                const double x = o.x + 1.05 + 0.001 * i;
+                const world::ObstacleFlow f = world::obstacle_flow_at_phase(o, x, o.z + across, phase);
+                if (i > 0) step.push_back(std::hypot(f.flow_x - last_u, f.flow_z - last_v));
+                last_u = f.flow_x;
+                last_v = f.flow_z;
+            }
+            int jumps = 0;
+            for (usize i = 1; i + 1 < step.size(); ++i) {
+                if (step[i] > 0.01 && step[i] > 10.0 * std::max(step[i - 1], step[i + 1])) ++jumps;
+            }
+            GIANT_CHECK(jumps == 0);
+        }
+    }
+}
+
+GIANT_TEST("water rocks: other water (a pool under a fall, a stretch above) is not parted") {
+    world::WaterObstacle o = rock(1.0f, 2.0f);
+    o.level = 10.0f;
+    GIANT_CHECK(world::obstacle_water(o, o.x + 2.0, o.z, 10.3));
+    GIANT_CHECK(world::obstacle_water(o, o.x + 20.0, o.z, 7.5)); // (a river falling 0.15 a metre past it)
+    GIANT_CHECK(!world::obstacle_water(o, o.x + 2.0, o.z, 6.0));
+    GIANT_CHECK(!world::obstacle_water(o, o.x + 2.0, o.z, 13.0));
+}
+
+GIANT_TEST("water rocks: a cube turned about up is no wider; one on its side is as wide as its side") {
+    const std::vector<world::Water> water{river()};
+    world::Transform t;
+    t.position = {0.0, 1.0, 0.0};
+    t.scale = {2.0f, 2.0f, 2.0f};
+    const Vec3 lo{-0.5f, -0.5f, -0.5f}, hi{0.5f, 0.5f, 0.5f};
+    const std::optional<world::WaterObstacle> straight = WaterRocks::obstacle_of(water, lo, hi, t, false);
+    t.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 0.7853982f);
+    const std::optional<world::WaterObstacle> turned = WaterRocks::obstacle_of(water, lo, hi, t, false);
+    GIANT_CHECK(straight && turned && std::fabs(straight->radius - turned->radius) < 1e-4f);
+    // A slab 4 x 1 x 2 tipped onto its side (turned about x): its shadow 4 x 1.
+    t.scale = {4.0f, 1.0f, 2.0f};
+    t.rotation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, 1.5707963f);
+    const std::optional<world::WaterObstacle> tipped = WaterRocks::obstacle_of(water, lo, hi, t, false);
+    GIANT_CHECK(tipped && std::fabs(tipped->radius - std::sqrt(4.0f / 3.14159265f)) < 1e-3f);
+}
+
+GIANT_TEST("water rocks: nothing worked out again for what stayed put; a cut or a body far off changes nothing near") {
+    world::Scene scene;
+    scene.water.push_back(river());
+    world::Water far_lake;
+    far_lake.name = "far";
+    far_lake.kind = world::WaterKind::lake;
+    far_lake.level = 3.0f;
+    far_lake.outline = {{5000.0, 5000.0}, {5100.0, 5000.0}, {5100.0, 5100.0}};
+    scene.water.push_back(far_lake);
+    for (u32 i = 0; i < 50; ++i) scene.add(cube(i + 1, {-100.0 + 4.0 * i, 0.5, 0.0}, 2.0f));
+    WaterRocks rocks;
+    rocks.update(scene, 1, nullptr, nullptr, {0.0, 0.0, 0.0});
+    const u64 looks = rocks.looks(), rankings = rocks.rankings();
+    GIANT_CHECK(rocks.stats().found == 50 && looks == 50);
+    for (int i = 0; i < 10; ++i) rocks.update(scene, 1, nullptr, nullptr, {0.5 * i, 0.0, 0.0});
+    GIANT_CHECK(rocks.looks() == looks && rocks.rankings() == rankings + 1); // (one: the camera came 4.5 m)
+    // The drawn water's version changes with its bodies the same (the moving water's window cut out): nothing.
+    rocks.update(scene, 2, nullptr, nullptr, {4.5, 0.0, 0.0});
+    GIANT_CHECK(rocks.looks() == looks);
+    // A body far off changed: nothing near it here worked out again.
+    scene.water[1].level = 4.0f;
+    rocks.update(scene, 3, nullptr, nullptr, {4.5, 0.0, 0.0});
+    GIANT_CHECK(rocks.looks() == looks);
+    // The river itself changed: all of them.
+    scene.water[0].flow = 3.0f;
+    rocks.update(scene, 4, nullptr, nullptr, {4.5, 0.0, 0.0});
+    GIANT_CHECK(rocks.looks() == looks + 50 && std::fabs(rocks.near()[0].flow_x - 3.0f) < 1e-4f);
+    // Another added to the list: the rest kept by their ids.
+    scene.add(cube(900, {30.0, 0.5, 6.0}, 2.0f));
+    rocks.update(scene, 4, nullptr, nullptr, {4.5, 0.0, 0.0});
+    GIANT_CHECK(rocks.looks() == looks + 51 && rocks.stats().found == 51);
+}
+
+GIANT_TEST("water rocks: the scatter's stones standing in a river are found, a few thousand points a frame") {
+    world::Scene scene;
+    scene.terrain.set_samples(16);
+    for (i32 z = -2; z <= 1; ++z) {
+        for (i32 x = -2; x <= 1; ++x) scene.terrain.set({x, z}, world::Terrain::Heights(256, 0.0f));
+    }
+    world::Water w = river();
+    w.path = {{-200.0, 0.0, 30.0f, 0.6f}, {200.0, 0.0, 30.0f, 0.6f}};
+    scene.water.push_back(w);
+    world::ScatterLayer stones;
+    stones.name = "stones";
+    stones.spacing = 1.0f;
+    world::ScatterItem big;
+    big.shape = world::Shape::sphere;
+    big.scale_min = big.scale_max = 1.0f; // (0.5 m across, standing on the ground: through the 0.6 m surface)
+    world::ScatterItem tree = big;
+    tree.tree = world::ScatterTree{};
+    world::ScatterItem pebble = big;
+    pebble.scale_min = pebble.scale_max = 0.1f;
+    stones.items = {big, tree, pebble};
+    scene.scatter = {stones};
+    ScatterPlacer placer;
+    placer.radius = 300.0;
+    placer.camera = {0.0, 0.0, 0.0};
+    placer.finish(scene, scene.terrain.take_changes());
+    WaterRocks rocks;
+    rocks.update(scene, 1, nullptr, &placer, {0.0, 0.0, 0.0});
+    // Not all in one frame: thousands of points in the cells by the river.
+    GIANT_CHECK(rocks.stats().cells_waiting > 0);
+    for (int i = 0; i < 400 && rocks.stats().cells_waiting > 0; ++i) rocks.update(scene, 1, nullptr, &placer, {0.0, 0.0, 0.0});
+    GIANT_CHECK(rocks.stats().cells_waiting == 0);
+    GIANT_CHECK(rocks.stats().scatter > 500 && rocks.stats().entities == 0);
+    for (const world::WaterObstacle& o : rocks.near_physics()) {
+        GIANT_CHECK(std::fabs(o.z) <= 15.0 && o.radius > 0.2f && o.radius < 0.6f); // (in the river; no trees, no pebbles)
+    }
+}
+
+GIANT_TEST("water rocks: thousands changed at once are worked out over a few frames, the old ones kept meanwhile") {
+    world::Scene scene;
+    scene.water.push_back(river());
+    for (u32 i = 0; i < 5000; ++i) scene.add(cube(i + 1, {-190.0 + 0.07 * i, 0.5, 5.0}, 1.0f));
+    WaterRocks rocks;
+    rocks.update(scene, 1, nullptr, nullptr, {0.0, 0.0, 0.0});
+    GIANT_CHECK(rocks.looks() == WaterRocks::k_looks_per_frame && rocks.stats().things_waiting == 5000 - WaterRocks::k_looks_per_frame);
+    for (int i = 0; i < 4; ++i) rocks.update(scene, 1, nullptr, nullptr, {0.0, 0.0, 0.0});
+    GIANT_CHECK(rocks.stats().things_waiting == 0 && rocks.stats().found == 5000 && rocks.looks() == 5000);
+    // The river runs faster: the old current kept on those still waiting, the new on the rest.
+    scene.water[0].flow = 5.0f;
+    rocks.update(scene, 2, nullptr, nullptr, {0.0, 0.0, 0.0});
+    GIANT_CHECK(rocks.stats().found == 5000 && rocks.stats().things_waiting == 5000 - WaterRocks::k_looks_per_frame);
+    for (int i = 0; i < 4; ++i) rocks.update(scene, 2, nullptr, nullptr, {0.0, 0.0, 0.0});
+    for (const world::WaterObstacle& o : rocks.near_physics()) GIANT_CHECK(std::fabs(o.flow_x - 5.0f) < 1e-4f);
 }

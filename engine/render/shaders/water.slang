@@ -509,6 +509,8 @@ static const float k_obstacle_least_speed = 0.15;
 static const float k_obstacle_reach = 6.0;
 static const float k_obstacle_covered = 1.0;
 static const float k_obstacle_gravity = 9.81;
+static const float k_obstacle_rise = 1.0;
+static const float k_obstacle_rise_per = 0.15;
 
 struct ObstacleField {
     float2 flow;  // added to the water's own (m/s)
@@ -521,7 +523,7 @@ uint obstacles_at() {
 }
 
 // One obstacle's field at `xz` (camera-relative): `o0` x, z, radius, flow_x;
-// `o1` flow_z, covered, phase. `foamed`: work out the foam too.
+// `o1` flow_z, covered, phase, level. `foamed`: work out the foam too.
 ObstacleField obstacle_one(float4 o0, float4 o1, float2 xz, bool foamed) {
     ObstacleField out;
     out.flow = float2(0.0, 0.0);
@@ -617,7 +619,8 @@ ObstacleField obstacle_one(float4 o0, float4 o1, float2 xz, bool foamed) {
                 const float moved = vx - r;
                 const float vy = sign * r * (1.0 + 0.12 * moved / spacing);
                 const float core = 0.35 * r * sqrt(1.0 + moved / r);
-                const float gamma = -sign * strength * weight * fade_across;
+                const float along = 1.0 - smoothstep(0.5 * spacing, spacing, abs(px - vx));
+                const float gamma = -sign * strength * weight * fade_across * along;
                 const float ex = px - vx;
                 const float ey = py - vy;
                 const float d2 = ex * ex + ey * ey;
@@ -664,7 +667,8 @@ struct ObstaclesHere {
     float foam;
     bool any;
 };
-ObstaclesHere obstacles_here(float2 xz, float step) {
+ObstaclesHere obstacles_here(float3 p, float step) {
+    const float2 xz = p.xz;
     ObstaclesHere out;
     out.flow = float2(0.0, 0.0);
     out.slope = float2(0.0, 0.0);
@@ -677,15 +681,31 @@ ObstaclesHere obstacles_here(float2 xz, float step) {
         const uint o = at + 16u + i * 32u;
         const float4 o0 = asfloat(b.Load4(o));
         const float4 o1 = asfloat(b.Load4(o + 16u));
-        // (Far from it: nothing; quickly, before the frame round it.)
+        // (Out of the box round it where it does anything, or other water (world::obstacle_water):
+        // nothing, quickly.)
         const float r = o0.z;
         const float2 d = xz - o0.xy;
-        const float reach = r * (k_obstacle_reach + 1.0) + k_obstacle_carry * 2.0 * r / k_obstacle_strouhal * k_obstacle_eddies;
-        if (dot(d, d) > reach * reach) {
+        const float side = k_obstacle_reach * r;
+        const float u0 = length(float2(o0.w, o1.x));
+        if (u0 > 1e-6) {
+            const float2 e = float2(o0.w, o1.x) / u0;
+            const float px = dot(d, e);
+            const float py = dot(d, float2(-e.y, e.x));
+            const float back = !(o1.y > 0.0) && u0 >= k_obstacle_least_speed
+                                   ? r + k_obstacle_carry * 2.0 * r / k_obstacle_strouhal * k_obstacle_eddies + 3.0 * r
+                                   : side;
+            if (px < -side || px > back || abs(py) > side) {
+                continue;
+            }
+        } else if (dot(d, d) > side * side) {
+            continue;
+        }
+        if (abs(p.y - o1.w) > k_obstacle_rise + k_obstacle_rise_per * length(d)) {
             continue;
         }
         const ObstacleField here = obstacle_one(o0, o1, xz, true);
-        if (here.foam <= 0.0 && all(here.flow == float2(0.0, 0.0))) {
+        // (Next to nothing here: its slope not worked out.)
+        if (here.foam < 0.01 && dot(here.flow, here.flow) < 1e-6 * max(u0 * u0, 1e-2) && abs(here.height) < 1e-3) {
             continue;
         }
         const float s = max(step, 0.002 * r);
@@ -974,7 +994,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     float2 flow = i.flow;
     float obstacle_foam = 0.0;
     {
-        const ObstaclesHere parted = obstacles_here(p.xz, max(footprint, 0.01));
+        const ObstaclesHere parted = obstacles_here(p, max(footprint, 0.01));
         if (parted.any) {
             flow += parted.flow;
             lean += clamp(parted.slope, -2.0, 2.0);
@@ -1135,8 +1155,9 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                                      push.rain_clock);
     // Round what stands in it: broken up by lumps of froth carried off with the flow.
     float parted_foam = 0.0;
-    if (obstacle_foam > 0.0) {
-        const float broken = white_lumps(crest, at, flow, footprint, weather);
+    if (obstacle_foam > 0.02) {
+        // (The white water's lumps where it has them: the same.)
+        const float broken = rapids > 0.0 || speed > 2.0 ? lumps : white_lumps(crest, at, flow, footprint, weather);
         parted_foam = saturate(obstacle_foam * 1.5 - 0.45 + (broken - 0.5) * 1.2) * saturate(obstacle_foam * 4.0);
     }
     const float foam = max(max(max(max(shore_foam, white), surf_foam), caps), parted_foam) * (1.0 - frozen);

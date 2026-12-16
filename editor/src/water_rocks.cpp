@@ -2,10 +2,14 @@
 
 #include <chrono>
 #include <cmath>
+#include <limits>
 
 namespace giant::editor {
 
 namespace {
+
+constexpr double k_grid = 64.0;          // metres: the squares the bodies' parts are found by
+constexpr double k_grid_most = 4096.0;   // squares a part may cover (more: looked at anywhere)
 
 // A built-in shape's box (its own, before its transform).
 constexpr Vec3 k_unit_lo{-0.5f, -0.5f, -0.5f};
@@ -29,78 +33,229 @@ bool box_of(world::Shape shape, const MeshLibrary::Mesh* mesh, Vec3& lo, Vec3& h
     return false;
 }
 
-} // namespace
+i64 square(double v) { return static_cast<i64>(std::floor(v / k_grid)); }
+u64 square_key(i64 x, i64 z) { return (static_cast<u64>(static_cast<u32>(x)) << 32) | static_cast<u32>(z); }
 
-std::optional<world::WaterObstacle> WaterRocks::obstacle_of(std::span<const world::Water> water, const Vec3& box_min,
-                                                            const Vec3& box_max, const world::Transform& t,
-                                                            bool round) {
-    // Its box in the world (its corners turned and sized).
-    double x0 = 0.0, y0 = 0.0, z0 = 0.0, x1 = 0.0, y1 = 0.0, z1 = 0.0;
-    for (int c = 0; c < 8; ++c) {
-        const Vec3 corner{(c & 1) ? box_max.x : box_min.x, (c & 2) ? box_max.y : box_min.y,
-                          (c & 4) ? box_max.z : box_min.z};
-        const Vec3 sized{corner.x * t.scale.x, corner.y * t.scale.y, corner.z * t.scale.z};
-        const Vec3 turned = rotate(t.rotation, sized);
-        const double x = t.position.x + turned.x, y = t.position.y + turned.y, z = t.position.z + turned.z;
-        x0 = c == 0 ? x : std::min(x0, x);
-        x1 = c == 0 ? x : std::max(x1, x);
-        y0 = c == 0 ? y : std::min(y0, y);
-        y1 = c == 0 ? y : std::max(y1, y);
-        z0 = c == 0 ? z : std::min(z0, z);
-        z1 = c == 0 ? z : std::max(z1, z);
-    }
-    if (!std::isfinite(x0) || !std::isfinite(x1) || !std::isfinite(y0) || !std::isfinite(y1) || !std::isfinite(z0) ||
-        !std::isfinite(z1)) {
+bool overlaps(const std::array<double, 4>& a, double x0, double z0, double x1, double z1) {
+    return x1 >= a[0] && x0 <= a[2] && z1 >= a[1] && z0 <= a[3];
+}
+
+// The obstacle a thing with box (lo, hi) under `t` makes in the water `here_at` finds.
+template <typename Here>
+std::optional<world::WaterObstacle> shape_obstacle(const Vec3& lo, const Vec3& hi, const world::Transform& t,
+                                                   bool round, const Here& here_at) {
+    // Its box's half sizes along its own axes, sized, and those axes turned.
+    const double h[3] = {0.5 * (hi.x - lo.x) * std::fabs(t.scale.x), 0.5 * (hi.y - lo.y) * std::fabs(t.scale.y),
+                         0.5 * (hi.z - lo.z) * std::fabs(t.scale.z)};
+    const Vec3 mid_local{0.5f * (lo.x + hi.x) * t.scale.x, 0.5f * (lo.y + hi.y) * t.scale.y,
+                         0.5f * (lo.z + hi.z) * t.scale.z};
+    const Vec3 mid_turned = rotate(t.rotation, mid_local);
+    const Vec3 axis[3] = {rotate(t.rotation, Vec3{1.0f, 0.0f, 0.0f}), rotate(t.rotation, Vec3{0.0f, 1.0f, 0.0f}),
+                          rotate(t.rotation, Vec3{0.0f, 0.0f, 1.0f})};
+    const double cx = t.position.x + mid_turned.x, cy = t.position.y + mid_turned.y, cz = t.position.z + mid_turned.z;
+    // How high it reaches over and under its middle, and its shadow's area seen from above
+    // (a box's: each pair of faces as much as it faces up).
+    double hy = 0.0;
+    for (int i = 0; i < 3; ++i) hy += std::fabs(axis[i].y) * h[i];
+    const double shadow = 4.0 * (h[1] * h[2] * std::fabs(axis[0].y) + h[0] * h[2] * std::fabs(axis[1].y) +
+                                 h[0] * h[1] * std::fabs(axis[2].y));
+    if (!std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(cz) || !std::isfinite(hy) ||
+        !std::isfinite(shadow)) {
         return std::nullopt;
     }
-    const double cx = 0.5 * (x0 + x1), cz = 0.5 * (z0 + z1);
-    const std::optional<world::WaterHere> here = world::water_at(water, cx, cz);
+    const std::optional<world::WaterHere> here = here_at(cx, cz);
     if (!here) return std::nullopt;
     const double level = here->level;
-    if (!(y0 < level)) return std::nullopt; // over the water (on a bank, or above it)
-    // Its width at its middle: the circle as big (a box's: of the same area).
-    const double hx = 0.5 * (x1 - x0), hz = 0.5 * (z1 - z0), hy = 0.5 * (y1 - y0);
-    const double widest = std::sqrt(hx * hz) * (round ? 1.0 : 1.1284);
+    if (!(cy - hy < level)) return std::nullopt; // over the water (on a bank, or above it)
+    // Its widest across: a circle of its shadow's area (an ellipsoid's shadow: pi/4 of its box's).
+    const double widest = std::sqrt(shadow * (round ? 0.25 : 1.0 / 3.14159265358979));
     world::WaterObstacle o;
     o.x = cx;
     o.z = cz;
     o.level = here->level;
     o.flow_x = here->flow_x;
     o.flow_z = here->flow_z;
-    if (y1 < level) {
+    if (cy + hy < level) {
         // Covered: felt while its top is near enough the surface.
-        o.covered = static_cast<float>(level - y1);
+        o.covered = static_cast<float>(level - (cy + hy));
         o.radius = static_cast<float>(widest);
         if (!(o.covered <= world::k_obstacle_covered * widest)) return std::nullopt;
     } else if (round && hy > 0.0) {
         // An ellipsoid's width where the surface cuts it.
-        const double t_up = (level - 0.5 * (y0 + y1)) / hy;
-        o.radius = static_cast<float>(widest * std::sqrt(std::max(1.0 - t_up * t_up, 0.0)));
+        const double up = (level - cy) / hy;
+        o.radius = static_cast<float>(widest * std::sqrt(std::max(1.0 - up * up, 0.0)));
     } else {
         o.radius = static_cast<float>(widest);
     }
-    if (!(o.radius >= k_least_radius) || !(o.radius <= k_most_radius)) return std::nullopt;
+    if (!(o.radius >= WaterRocks::k_least_radius) || !(o.radius <= WaterRocks::k_most_radius)) return std::nullopt;
     return o;
 }
 
+} // namespace
+
+std::optional<world::WaterObstacle> WaterRocks::obstacle_of(std::span<const world::Water> water, const Vec3& box_min,
+                                                            const Vec3& box_max, const world::Transform& t,
+                                                            bool round) {
+    return shape_obstacle(box_min, box_max, t, round, [&](double x, double z) { return world::water_at(water, x, z); });
+}
+
+std::optional<world::WaterObstacle> WaterRocks::obstacle(const Vec3& lo, const Vec3& hi, const world::Transform& t,
+                                                         bool round) const {
+    // (No part's box near its place: no water.)
+    const float reach = std::max({std::fabs(lo.x), std::fabs(lo.y), std::fabs(lo.z), std::fabs(hi.x),
+                                  std::fabs(hi.y), std::fabs(hi.z)}) *
+                        std::max({std::fabs(t.scale.x), std::fabs(t.scale.y), std::fabs(t.scale.z)}) * 1.7321f;
+    if (!std::isfinite(reach) || !std::isfinite(t.position.x) || !std::isfinite(t.position.z)) return std::nullopt;
+    if (!near_water(t.position.x - reach, t.position.z - reach, t.position.x + reach, t.position.z + reach)) {
+        return std::nullopt;
+    }
+    return shape_obstacle(lo, hi, t, round, [&](double x, double z) { return water_here(x, z); });
+}
+
+std::optional<world::WaterHere> WaterRocks::water_here(double x, double z) const {
+    if (!std::isfinite(x) || !std::isfinite(z)) return std::nullopt;
+    // Each body's nearest part reaching the point, then the highest surface (world::water_at's).
+    struct Found {
+        u32 water;
+        double nearness;
+        world::WaterHere here;
+    };
+    std::array<Found, 8> found{};
+    usize count = 0;
+    std::optional<world::WaterHere> best;
+    const auto offer = [&](u32 n) {
+        const Part& p = m_parts[n];
+        if (x < p.x0 || x > p.x1 || z < p.z0 || z > p.z1) return;
+        double nearness = 0.0;
+        const std::optional<world::WaterHere> h = world::water_part_at(m_water[p.water], p.segment, x, z, nearness);
+        if (!h) return;
+        for (usize i = 0; i < count; ++i) {
+            if (found[i].water != p.water) continue;
+            if (nearness < found[i].nearness) found[i] = {p.water, nearness, *h};
+            return;
+        }
+        if (count < found.size()) {
+            found[count++] = {p.water, nearness, *h};
+        } else if (!best || h->level > best->level) {
+            best = h; // (more bodies over one point than kept: each part on its own)
+        }
+    };
+    for (const u32 n : m_everywhere) offer(n);
+    const auto at = m_grid.find(square_key(square(x), square(z)));
+    if (at != m_grid.end()) {
+        for (const u32 n : at->second) offer(n);
+    }
+    for (usize i = 0; i < count; ++i) {
+        if (!best || found[i].here.level > best->level) best = found[i].here;
+    }
+    return best;
+}
+
+bool WaterRocks::take_water(const world::Scene& scene, std::vector<std::array<double, 4>>& changed) {
+    if (scene.water == m_water) return false;
+    constexpr double far = 1.0e12;
+    const auto bounds = [&](const world::Water& w) {
+        std::array<double, 4> b{-far, -far, far, far};
+        if (w.kind == world::WaterKind::sea || !world::water_bounds(w, b[0], b[1], b[2], b[3])) {
+            b = {-far, -far, far, far};
+        }
+        return b;
+    };
+    // What changed: bodies not found the same by name, before and after.
+    const auto same_in = [](const std::vector<world::Water>& list, const world::Water& w) {
+        for (const world::Water& o : list) {
+            if (o.name == w.name) return o == w;
+        }
+        return false;
+    };
+    for (const world::Water& w : m_water) {
+        if (!same_in(scene.water, w)) changed.push_back(bounds(w));
+    }
+    for (const world::Water& w : scene.water) {
+        if (!same_in(m_water, w)) changed.push_back(bounds(w));
+    }
+    m_water = scene.water;
+    m_parts.clear();
+    m_everywhere.clear();
+    m_grid.clear();
+    for (usize i = 0; i < m_water.size(); ++i) {
+        const world::Water& w = m_water[i];
+        if (!w.visible) continue;
+        const auto add = [&](u32 segment, double x0, double z0, double x1, double z1, bool anywhere) {
+            const u32 n = static_cast<u32>(m_parts.size());
+            m_parts.push_back({static_cast<u32>(i), segment, x0, z0, x1, z1});
+            if (anywhere || !std::isfinite(x0) || !std::isfinite(x1) || !std::isfinite(z0) || !std::isfinite(z1)) {
+                m_everywhere.push_back(n);
+                return;
+            }
+            const i64 sx0 = square(x0), sz0 = square(z0), sx1 = square(x1), sz1 = square(z1);
+            if (static_cast<double>(sx1 - sx0 + 1) * static_cast<double>(sz1 - sz0 + 1) > k_grid_most) {
+                m_everywhere.push_back(n);
+                return;
+            }
+            for (i64 sz = sz0; sz <= sz1; ++sz) {
+                for (i64 sx = sx0; sx <= sx1; ++sx) m_grid[square_key(sx, sz)].push_back(n);
+            }
+        };
+        if (w.kind == world::WaterKind::sea) {
+            add(0, -far, -far, far, far, true);
+        } else if (w.kind == world::WaterKind::lake) {
+            double x0, z0, x1, z1;
+            if (world::water_bounds(w, x0, z0, x1, z1)) add(0, x0, z0, x1, z1, false);
+        } else {
+            for (usize s = 0; s + 1 < w.path.size(); ++s) {
+                const world::RiverPoint& a = w.path[s];
+                const world::RiverPoint& b = w.path[s + 1];
+                const double half = 0.5 * std::max(a.width, b.width);
+                add(static_cast<u32>(s), std::min(a.x, b.x) - half, std::min(a.z, b.z) - half,
+                    std::max(a.x, b.x) + half, std::max(a.z, b.z) + half, false);
+            }
+        }
+    }
+    return true;
+}
+
 bool WaterRocks::near_water(double x0, double z0, double x1, double z1) const {
-    for (const Body& b : m_bodies) {
-        if (b.everywhere || (x1 >= b.x0 && x0 <= b.x1 && z1 >= b.z0 && z0 <= b.z1)) return true;
+    if (!m_everywhere.empty()) return true;
+    const i64 sx0 = square(x0), sz0 = square(z0), sx1 = square(x1), sz1 = square(z1);
+    for (i64 sz = sz0; sz <= sz1; ++sz) {
+        for (i64 sx = sx0; sx <= sx1; ++sx) {
+            const auto at = m_grid.find(square_key(sx, sz));
+            if (at == m_grid.end()) continue;
+            for (const u32 n : at->second) {
+                const Part& p = m_parts[n];
+                if (x1 >= p.x0 && x0 <= p.x1 && z1 >= p.z0 && z0 <= p.z1) return true;
+            }
+        }
     }
     return false;
 }
 
-std::optional<world::WaterObstacle> WaterRocks::of(const world::Scene& scene, const Vec3& lo, const Vec3& hi,
-                                                   const world::Transform& t, bool round) const {
-    // (Its box round its place, quickly: no body's ground near it, no water.)
-    const float reach = std::max({std::fabs(lo.x), std::fabs(lo.y), std::fabs(lo.z), std::fabs(hi.x),
-                                  std::fabs(hi.y), std::fabs(hi.z)}) *
-                        std::max({std::fabs(t.scale.x), std::fabs(t.scale.y), std::fabs(t.scale.z)}) * 1.7321f;
-    if (!std::isfinite(reach)) return std::nullopt;
-    if (!near_water(t.position.x - reach, t.position.z - reach, t.position.x + reach, t.position.z + reach)) {
-        return std::nullopt;
+const WaterRocks::Items& WaterRocks::items_of(const std::shared_ptr<const std::vector<world::ScatterLayer>>& layers,
+                                              const MeshLibrary* meshes) {
+    Items& it = m_items[layers.get()];
+    it.seen = m_frame;
+    if (it.layers == layers) return it;
+    it.layers = layers;
+    it.boxes.clear();
+    it.boxes.resize(layers->size());
+    for (usize l = 0; l < layers->size(); ++l) {
+        const world::ScatterLayer& layer = (*layers)[l];
+        it.boxes[l].resize(layer.items.size());
+        for (usize i = 0; i < layer.items.size(); ++i) {
+            const world::ScatterItem& item = layer.items[i];
+            if (item.tree) continue; // (its box is its crown)
+            const MeshLibrary::Mesh* mesh = item.shape == world::Shape::mesh && meshes != nullptr
+                                                ? meshes->find_normalized(MeshLibrary::normalize(item.mesh))
+                                                : nullptr;
+            ItemBox& b = it.boxes[l][i];
+            if (!box_of(item.shape, mesh, b.lo, b.hi, b.round)) continue;
+            // (Too small to part the water even at its biggest: grass, pebbles.)
+            const float most = std::max(b.hi.x - b.lo.x, b.hi.z - b.lo.z) * 0.5f * std::max(item.scale_max, item.scale_min);
+            b.rock = most >= k_least_radius;
+        }
     }
-    return obstacle_of(scene.water, lo, hi, t, round);
+    return it;
 }
 
 void WaterRocks::update(const world::Scene& scene, u64 water_version, const MeshLibrary* meshes,
@@ -111,76 +266,114 @@ void WaterRocks::update(const world::Scene& scene, u64 water_version, const Mesh
         m_stats.ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - started).count();
     };
     if (!m_settings.on) {
-        m_entities.clear();
-        m_cells.clear();
-        m_water_version = ~u64{0};
-        m_ranked_once = false;
+        if (m_ranked_once || !m_water.empty()) {
+            const Settings keep = m_settings;
+            const u64 rankings = m_rankings, looks = m_looks;
+            *this = WaterRocks{};
+            m_settings = keep;
+            m_rankings = rankings;
+            m_looks = looks;
+            m_frame = 1;
+        }
         m_stats = {};
-        m_near.clear();
         took();
         return;
     }
     bool changed = !m_ranked_once;
+    m_stats.cells_waiting = 0;
+    m_stats.things_waiting = 0;
+    // The water: its bodies compared only when the drawn water changed (its version), what lay near
+    // a body that changed worked out again.
+    std::vector<std::array<double, 4>> moved_water;
     if (water_version != m_water_version) {
-        changed = true;
-        // The water changed: every obstacle found again.
         m_water_version = water_version;
-        m_entities.clear();
-        m_cells.clear();
-        m_bodies.clear();
-        for (const world::Water& w : scene.water) {
-            if (!w.visible) continue;
-            Body b;
-            b.everywhere = !world::water_bounds(w, b.x0, b.z0, b.x1, b.z1);
-            m_bodies.push_back(b);
+        if (take_water(scene, moved_water)) changed = true;
+    }
+    const u64 mesh_version = meshes != nullptr ? meshes->version() : 0;
+    const bool meshes_changed = mesh_version != m_mesh_version;
+    if (meshes_changed) {
+        m_mesh_version = mesh_version;
+        m_items.clear();
+    }
+    const auto near_moved = [&](double x0, double z0, double x1, double z1) {
+        for (const std::array<double, 4>& b : moved_water) {
+            if (overlaps(b, x0, z0, x1, z1)) return true;
         }
-    }
-    if (m_bodies.empty()) {
-        m_stats = {};
-        m_near.clear();
-        took();
-        return;
-    }
-    // The scene's fixed things, each looked at again only when it moved or changed (kept by its
-    // place in the list: nothing allocated or looked up for one that stayed put).
+        return false;
+    };
+    const double margin = 2.0 * k_most_radius;
+    usize budget = k_looks_per_frame; // things worked out this frame
+    // The scene's fixed things, each worked out again only when it changed (kept by its place in
+    // the list, and by its id across a change of the list: nothing allocated or looked up for one
+    // that stayed put).
     const std::vector<world::Entity>& entities = scene.entities();
-    if (scene.identity() != m_list_identity || scene.list_edits() != m_list_edits || m_entities.size() != entities.size()) {
+    if (scene.identity() != m_list_identity || scene.list_edits() != m_list_edits ||
+        m_things.size() != entities.size()) {
+        std::unordered_map<world::EntityId, Thing> was;
+        if (scene.identity() == m_list_identity) {
+            for (Thing& t : m_things) {
+                if (t.looked != 0) was.emplace(t.id, std::move(t));
+            }
+        }
         m_list_identity = scene.identity();
         m_list_edits = scene.list_edits();
-        m_entities.assign(entities.size(), Kept{});
-        changed = true;
+        m_things.assign(entities.size(), Thing{});
+        for (usize i = 0; i < entities.size(); ++i) {
+            const auto at = was.find(entities[i].id);
+            if (at != was.end()) m_things[i] = std::move(at->second);
+        }
+        changed = true; // (one gone: ranked again)
     }
     for (usize i = 0; i < entities.size(); ++i) {
         const world::Entity& e = entities[i];
-        Kept& k = m_entities[i];
-        // (Hidden, moving or not a solid shape now: none. Far off: not looked at, forgotten.)
+        Thing& k = m_things[i];
+        // (Hidden, moving or not a solid shape now: none.)
         if (!e.visible || e.body != world::BodyKind::fixed || e.person != 0 ||
-            (e.shape != world::Shape::mesh && e.shape != world::Shape::cube && e.shape != world::Shape::sphere) ||
-            std::fabs(e.transform.position.x - camera.x) > k_reach + 2.0 * k_most_radius ||
-            std::fabs(e.transform.position.z - camera.z) > k_reach + 2.0 * k_most_radius) {
+            (e.shape != world::Shape::mesh && e.shape != world::Shape::cube && e.shape != world::Shape::sphere)) {
             if (k.looked != 0) {
                 changed = changed || k.has;
-                k = Kept{};
+                k = Thing{};
             }
             continue;
         }
+        // (Far off: not looked at now; kept as it was.)
+        if (std::fabs(e.transform.position.x - camera.x) > k_reach + margin ||
+            std::fabs(e.transform.position.z - camera.z) > k_reach + margin) {
+            continue;
+        }
         const bool is_mesh = e.shape == world::Shape::mesh;
-        // (A mesh not loaded yet: looked for again now and then.)
+        // (A mesh not loaded yet: looked for again now and then; any mesh loaded again: worked out again.)
         const bool waiting = is_mesh && k.mesh == nullptr && meshes != nullptr && (m_frame - k.looked) >= 30;
-        if (k.looked == 0 || k.id != e.id || !(k.transform == e.transform) || k.shape != e.shape ||
-            (is_mesh && k.mesh_name != e.mesh) || waiting) {
+        const bool water_moved_here =
+            !moved_water.empty() && near_moved(e.transform.position.x - margin, e.transform.position.z - margin,
+                                               e.transform.position.x + margin, e.transform.position.z + margin);
+        if (k.stale || k.looked == 0 || k.id != e.id || !(k.transform == e.transform) || k.shape != e.shape ||
+            (is_mesh && (meshes_changed || k.mesh_name != e.mesh)) || waiting || water_moved_here) {
+            // (No room left this frame: its old one kept, worked out on a later one.)
+            if (budget == 0) {
+                k.stale = true;
+                ++m_stats.things_waiting;
+                continue;
+            }
+            --budget;
+            k.stale = false;
             k.id = e.id;
             k.transform = e.transform;
             k.shape = e.shape;
-            k.mesh_name = is_mesh ? e.mesh : std::string();
+            if (!is_mesh) {
+                k.mesh_name.clear();
+            } else if (k.mesh_name != e.mesh) {
+                k.mesh_name = e.mesh;
+            }
             k.mesh = is_mesh && meshes != nullptr ? meshes->find_normalized(MeshLibrary::normalize(e.mesh)) : nullptr;
             k.looked = m_frame;
             const bool had = k.has;
             k.has = false;
+            ++m_looks;
             Vec3 lo, hi;
             bool round = false;
             if (box_of(e.shape, k.mesh, lo, hi, round)) {
-                if (std::optional<world::WaterObstacle> o = of(scene, lo, hi, e.transform, round)) {
+                if (std::optional<world::WaterObstacle> o = obstacle(lo, hi, e.transform, round)) {
                     k.obstacle = *o;
                     k.has = true;
                 }
@@ -188,77 +381,89 @@ void WaterRocks::update(const world::Scene& scene, u64 water_version, const Mesh
             changed = changed || had || k.has;
         }
     }
-    // The scatter's items placed near the camera, each cell's kept until it is placed again.
-    if (placer != nullptr) {
+    // The scatter's items placed near the camera: each cell's kept until it is placed again (or a
+    // body near it or a mesh changes), looked through within k_looks_per_frame (with the entities) a frame,
+    // the nearest cells first, what it had standing till then.
+    if (placer != nullptr && !m_parts.empty()) {
         const world::CellCoord lo = world::cell_of({camera.x - k_reach, 0.0, camera.z - k_reach});
         const world::CellCoord hi = world::cell_of({camera.x + k_reach, 0.0, camera.z + k_reach});
+        struct Waiting {
+            double distance;
+            world::CellCoord coord;
+            const ScatterPlacer::Cell* cell;
+        };
+        std::vector<Waiting> waiting; // (a few cells: placed ones near water, changed)
         for (i32 cz = lo.z; cz <= hi.z; ++cz) {
             for (i32 cx = lo.x; cx <= hi.x; ++cx) {
                 const world::CellCoord coord{cx, cz};
                 const ScatterPlacer::Cell* cell = placer->find(coord);
-                if (cell == nullptr) continue;
-                // (No body's ground over the cell: nothing in it.)
+                if (cell == nullptr || cell->layers == nullptr) continue;
+                // (No part's ground near the cell: nothing in it.)
                 const double x0 = cx * world::k_cell_size, z0 = cz * world::k_cell_size;
-                if (!near_water(x0 - k_most_radius, z0 - k_most_radius, x0 + world::k_cell_size + k_most_radius,
-                                z0 + world::k_cell_size + k_most_radius)) {
+                const double x1 = x0 + world::k_cell_size, z1 = z0 + world::k_cell_size;
+                if (!near_water(x0 - k_most_radius, z0 - k_most_radius, x1 + k_most_radius, z1 + k_most_radius)) {
                     continue;
                 }
-                CellKept& kept = m_cells[coord];
-                if (kept.seen == 0 || kept.serial != cell->serial) {
-                    changed = true;
-                    kept.serial = cell->serial;
-                    kept.obstacles.clear();
-                    const std::vector<world::ScatterLayer>* layers = cell->layers.get();
-                    // Each item's box, found once for the cell (none: not a rock).
-                    std::vector<std::vector<std::optional<std::pair<Vec3, Vec3>>>> boxes;
-                    std::vector<std::vector<u8>> rounds;
-                    if (layers != nullptr) {
-                        boxes.resize(layers->size());
-                        rounds.resize(layers->size());
-                        for (usize l = 0; l < layers->size(); ++l) {
-                            const world::ScatterLayer& layer = (*layers)[l];
-                            boxes[l].resize(layer.items.size());
-                            rounds[l].resize(layer.items.size(), 0);
-                            for (usize i = 0; i < layer.items.size(); ++i) {
-                                const world::ScatterItem& item = layer.items[i];
-                                if (item.tree) continue; // (its box is its crown)
-                                const MeshLibrary::Mesh* mesh =
-                                    item.shape == world::Shape::mesh && meshes != nullptr
-                                        ? meshes->find_normalized(MeshLibrary::normalize(item.mesh))
-                                        : nullptr;
-                                Vec3 blo, bhi;
-                                bool round = false;
-                                if (!box_of(item.shape, mesh, blo, bhi, round)) continue;
-                                // (Too small to part the water even at its biggest: grass, pebbles.)
-                                const float most = std::max(bhi.x - blo.x, bhi.z - blo.z) * 0.5f *
-                                                   std::max(item.scale_max, item.scale_min);
-                                if (!(most >= k_least_radius)) continue;
-                                boxes[l][i] = std::pair{blo, bhi};
-                                rounds[l][i] = round ? 1 : 0;
-                            }
-                        }
-                    }
-                    for (const world::ScatterPoint& p : cell->points) {
-                        if (p.layer >= boxes.size() || p.item >= boxes[p.layer].size()) continue;
-                        const std::optional<std::pair<Vec3, Vec3>>& box = boxes[p.layer][p.item];
-                        if (!box) continue;
-                        if (std::optional<world::WaterObstacle> o =
-                                of(scene, box->first, box->second, p.transform, rounds[p.layer][p.item] != 0)) {
-                            kept.obstacles.push_back(*o);
-                        }
-                    }
-                }
+                CellRocks& kept = m_cells[coord];
                 kept.seen = m_frame;
+                if (meshes_changed ||
+                    (!moved_water.empty() && near_moved(x0 - margin, z0 - margin, x1 + margin, z1 + margin))) {
+                    kept.serial = 0; // (looked through again)
+                    kept.building = 0;
+                }
+                if (kept.serial == cell->serial) continue;
+                if (kept.building != cell->serial) {
+                    kept.building = cell->serial;
+                    kept.next = 0;
+                    kept.made.clear();
+                }
+                const double mx = 0.5 * (x0 + x1) - camera.x, mz = 0.5 * (z0 + z1) - camera.z;
+                waiting.push_back({mx * mx + mz * mz, coord, cell});
             }
         }
-        changed = std::erase_if(m_cells, [&](const auto& kv) { return kv.second.seen != m_frame; }) > 0 || changed;
+        std::sort(waiting.begin(), waiting.end(),
+                  [](const Waiting& a, const Waiting& b) { return a.distance < b.distance; });
+        for (const Waiting& w : waiting) {
+            CellRocks& kept = m_cells[w.coord];
+            if (budget == 0) {
+                ++m_stats.cells_waiting;
+                continue;
+            }
+            const Items& items = items_of(w.cell->layers, meshes);
+            const std::vector<world::ScatterPoint>& points = w.cell->points;
+            const usize end = std::min(points.size(), kept.next + budget);
+            for (usize n = kept.next; n < end; ++n) {
+                const world::ScatterPoint& p = points[n];
+                if (p.layer >= items.boxes.size() || p.item >= items.boxes[p.layer].size()) continue;
+                const ItemBox& box = items.boxes[p.layer][p.item];
+                if (!box.rock) continue;
+                ++m_looks;
+                if (std::optional<world::WaterObstacle> o = obstacle(box.lo, box.hi, p.transform, box.round)) {
+                    kept.made.push_back(*o);
+                }
+            }
+            budget -= end - kept.next;
+            kept.next = end;
+            if (kept.next >= points.size()) {
+                kept.obstacles.swap(kept.made);
+                kept.made.clear();
+                kept.serial = kept.building;
+                kept.building = 0;
+                m_cells_in = true; // (ranked within a few frames: cells come in one after another)
+            } else {
+                ++m_stats.cells_waiting;
+            }
+        }
+        if (std::erase_if(m_cells, [&](const auto& kv) { return kv.second.seen != m_frame; }) > 0) changed = true;
+        std::erase_if(m_items, [&](const auto& kv) { return m_frame - kv.second.seen > 600; });
     } else if (!m_cells.empty()) {
         m_cells.clear();
         changed = true;
     }
     // Ranked again when anything changed or the camera has come a few metres (the nearest few
     // hardly change their order over that: nothing done for what stayed put).
-    if (changed || std::hypot(camera.x - m_ranked_at.x, camera.z - m_ranked_at.z) > k_rank_move) {
+    if (changed || std::hypot(camera.x - m_ranked_at.x, camera.z - m_ranked_at.z) > k_rank_move ||
+        (m_cells_in && m_frame - m_ranked_frame >= k_rank_frames)) {
         rank(camera);
     }
     took();
@@ -267,9 +472,13 @@ void WaterRocks::update(const world::Scene& scene, u64 water_version, const Mesh
 void WaterRocks::rank(const DVec3& camera) {
     m_ranked_once = true;
     m_ranked_at = camera;
-    const float ms = m_stats.ms;
+    m_ranked_frame = m_frame;
+    m_cells_in = false;
+    ++m_rankings;
+    const u32 cells = m_stats.cells_waiting, things = m_stats.things_waiting;
     m_stats = {};
-    m_stats.ms = ms;
+    m_stats.cells_waiting = cells;
+    m_stats.things_waiting = things;
     m_ranked.clear();
     m_near.clear();
     const auto offer = [&](const world::WaterObstacle& o) {
@@ -278,7 +487,7 @@ void WaterRocks::rank(const DVec3& camera) {
         m_ranked.emplace_back(std::max(d - o.radius, 0.0) / o.radius, o);
         return true;
     };
-    for (const Kept& k : m_entities) {
+    for (const Thing& k : m_things) {
         if (k.has && offer(k.obstacle)) ++m_stats.entities;
     }
     for (const auto& [coord, kept] : m_cells) {

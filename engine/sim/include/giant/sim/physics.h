@@ -593,9 +593,9 @@ public:
     // behind it and turns in its eddies, and the surface rises at its nose
     // and dips at its sides and in the eddies (world::obstacle_flow, on the
     // swell's clock), so what floats or swims is carried round it, caught
-    // behind it. Copied (at most k_max_water_obstacles; the first kept); not
+    // behind it. Copied (at most k_most_water_obstacles; the first kept); not
     // the sea's. Bad numbers: that one left out.
-    static constexpr usize k_max_water_obstacles = 256;
+    static constexpr usize k_most_water_obstacles = 256;
     void set_water_obstacles(std::span<const world::WaterObstacle> obstacles);
     std::span<const world::WaterObstacle> water_obstacles() const;
     const world::Swell& swell() const;

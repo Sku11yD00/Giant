@@ -153,7 +153,8 @@ float swell_scale(const Water& water);
 // Lamb-Oseen vortex: its core widening as it goes) and dipping the surface
 // there (as a whirlpool does: the spin's pressure). One whose top is under
 // the surface (a boulder just covered) parts the current less, the more
-// so the deeper it is, and sheds no eddies: a hump over it.
+// so the deeper it is, and sheds no eddies (the water over it rises at its
+// nose and tail and dips at its sides; in fast water a boil of foam is drawn).
 //
 // The renderer draws the same (water.slang's obstacle_flow, from
 // render::WaterObstacle) and physics carries what floats and swims by it.
@@ -163,6 +164,11 @@ inline constexpr double k_obstacle_eddies = 4.0;    // eddies a side behind it b
 inline constexpr double k_obstacle_least_speed = 0.15; // m/s: slower water sheds no eddies (and has no wake)
 inline constexpr double k_obstacle_reach = 6.0;     // of its radius round it the parting is felt (faded from 4)
 inline constexpr double k_obstacle_covered = 1.0;   // of its radius its top may be under the surface and still felt
+// Water whose surface is farther from its own level than k_obstacle_rise, and
+// k_obstacle_rise_per a metre away (a river falling past it), is other water
+// (a pool under a fall, a stretch above it): not parted.
+inline constexpr double k_obstacle_rise = 1.0;
+inline constexpr double k_obstacle_rise_per = 0.15;
 struct WaterObstacle {
     double x = 0.0;      // where it meets the surface (its middle there)
     double z = 0.0;
@@ -189,6 +195,8 @@ ObstacleFlow obstacle_flow(const WaterObstacle& o, double x, double z, double se
 double obstacle_phase(const WaterObstacle& o, double seconds);
 // The same, from a phase (what the renderer is given).
 ObstacleFlow obstacle_flow_at_phase(const WaterObstacle& o, double x, double z, double phase);
+// Whether water at (x, z) whose surface is at `level` is its water (k_obstacle_rise).
+bool obstacle_water(const WaterObstacle& o, double x, double z, double level);
 // The box round it where it does anything (x0, z0, x1, z1).
 void obstacle_bounds(const WaterObstacle& o, double& x0, double& z0, double& x1, double& z1);
 
