@@ -999,6 +999,31 @@ GIANT_TEST("voxel scene: bricks prepared on the workers build the same world as 
         GIANT_CHECK(workers ? b.voxels->sent_back_to_workers() >= 1 && b.voxels->begun_on_main_thread() == 0
                             : b.voxels->sent_back_to_workers() == 0 && b.voxels->begun_on_main_thread() > begun_before);
         GIANT_CHECK(b.voxels->probe(0, {-4.7, 3.3, 5.3}) == VoxelProbe::solid); // the heap, still
+        {
+            // Once a brick has gone back as often as it may (none here: as if the mesh had been
+            // forgotten again each time, cells streaming in and out under a fast flight), a worker
+            // builds it without the instances of the mesh never looked up; the main thread looks
+            // it up as the brick is placed, and the brick is built again whole. Never begun on the
+            // main thread (which took milliseconds of one frame at 90 m/s). The world after is
+            // the one the main thread builds (compared below, as `seen`).
+            b.voxels->set_most_sent_back(0);
+            const u64 sent_back_before = b.voxels->sent_back_to_workers();
+            const u64 begun_then = b.voxels->begun_on_main_thread();
+            const u32 looked = b.lookups[0];
+            b.voxels->forget_mesh(0);
+            b.instances[0].position.y += 0.11;
+            for (int i = 0; i < 20000 && (i < 2 || b.voxels->stats().pending > 0); ++i) b.step(0.5f);
+            GIANT_CHECK(b.voxels->stats().pending == 0 && b.lookups[0] == looked + 1);
+            if (workers) {
+                GIANT_CHECK(b.voxels->built_without_unknown_meshes() >= 1);
+                GIANT_CHECK(b.voxels->sent_back_to_workers() == sent_back_before);
+                GIANT_CHECK(b.voxels->begun_on_main_thread() == begun_then);
+            } else {
+                GIANT_CHECK(b.voxels->built_without_unknown_meshes() == 0);
+            }
+            GIANT_CHECK(b.voxels->probe(0, {-4.7, 3.3, 5.3}) == VoxelProbe::solid); // the heap, built again whole
+            look();
+        }
     }
     GIANT_CHECK(bricks[0] > 50 && bricks[0] == bricks[1]);
     GIANT_CHECK(seen[0].size() == seen[1].size() && seen[0] == seen[1]);
