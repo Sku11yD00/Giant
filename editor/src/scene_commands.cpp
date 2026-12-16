@@ -1063,6 +1063,7 @@ Json render_settings_json(const EditorState& state) {
                 {"owed", s.voxel_owed}, {"looks", s.voxel_looks},
                 {"shift_ms", s.voxel_shift_ms}, {"changes_ms", s.voxel_changes_ms}, {"find_ms", s.voxel_find_ms},
                 {"bricks_ms", s.voxel_bricks_ms}, {"begun_here", s.voxel_begun_here},
+                {"begun_rescued", s.voxel_begun_rescued}, {"partial", s.voxel_partial},
                 {"stalled_ms", s.voxel_stalled_ms}, {"handoff_ms", s.voxel_handoff_ms}}},
               {"far_field", {{"on", s.far_field}, {"culled", s.far_culled}}},
               {"shadows",

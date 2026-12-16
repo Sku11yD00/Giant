@@ -1711,9 +1711,8 @@ void VoxelScene::see_changes(std::span<const Instance> instances, std::span<cons
                     m_owed_whatever.add(i); // (its mesh is another now, though nothing of the instance differs)
                     if (is_stale[id] == 1) {
                         // Looked up now, once (its instances are taken in over the frames to
-                        // come): a worker meeting one never looked up over a brick hands the
-                        // brick back for that, and after two such builds it without them (then
-                        // again, once the main thread has looked them up).
+                        // come): a worker meeting one never looked up over a brick builds it
+                        // without them, then again once the main thread has looked them up.
                         is_stale[id] = 2;
                         mesh_cache(id, meshes);
                     }
@@ -2693,6 +2692,7 @@ void VoxelScene::begin_here(const std::shared_ptr<Build>& job, const MeshLookup&
         return;
     }
     ++m_begun_here;
+    m_begun_rescued += b.rescued ? 1u : 0u;
     find(b.box);
     std::sort(m_found.begin(), m_found.end()); // (the order a worker adds them in: take)
     bool ruled = false;
@@ -3116,10 +3116,12 @@ void VoxelScene::update(rhi::CommandList& cmd, const DVec3& camera, std::span<co
     m_stats.marked = 0;
     m_stats.looks = 0;
     m_stats.shift_ms = m_stats.changes_ms = m_stats.find_ms = m_stats.bricks_ms = 0.0f;
-    m_stats.begun_here = 0;
+    m_stats.begun_here = m_stats.begun_rescued = m_stats.partial = 0;
     m_stats.stalled_ms = m_stats.handoff_ms = 0.0f;
     m_handoff_ms = 0.0;
     const u64 begun_before = m_begun_here;
+    const u64 rescued_before = m_begun_rescued;
+    const u64 partial_before = m_partial;
     m_placed.clear();
     m_rebuilt.clear();
     if (!m_pool.valid()) {
@@ -3384,6 +3386,7 @@ void VoxelScene::update(rhi::CommandList& cmd, const DVec3& camera, std::span<co
             }
             b.unknown.clear();
             b.again = false; // (it reads the scene afresh)
+            b.rescued = false;
             ++b.sent_back;
             ++m_sent_back;
             b.queued_at = m_updates;
@@ -3436,6 +3439,7 @@ void VoxelScene::update(rhi::CommandList& cmd, const DVec3& camera, std::span<co
                      (state == Build::k_waiting && m_updates - m_progress_at > k_most_waiting_updates)) &&
                     m_updates - b->queued_at > k_most_waiting_updates) {
                     rescued = true;
+                    b->rescued = true; // (begun here if one share does not hold it: counted apart)
                     stepped = state == Build::k_queued ? b->run() : work(*b, true);
                     break;
                 }
@@ -3494,6 +3498,8 @@ void VoxelScene::update(rhi::CommandList& cmd, const DVec3& camera, std::span<co
     m_stats.missing = static_cast<u32>(m_retry.size());
     m_stats.overflow = m_stats.missing > 0;
     m_stats.begun_here = static_cast<u32>(m_begun_here - begun_before);
+    m_stats.begun_rescued = static_cast<u32>(m_begun_rescued - rescued_before);
+    m_stats.partial = static_cast<u32>(m_partial - partial_before);
     part(m_stats.bricks_ms);
     const double passed = elapsed();
     m_stats.cpu_ms = static_cast<float>(passed);
@@ -3518,7 +3524,7 @@ void VoxelScene::idle() {
     m_stats.looks = 0;
     m_stats.cpu_ms = 0.0f;
     m_stats.shift_ms = m_stats.changes_ms = m_stats.find_ms = m_stats.bricks_ms = 0.0f;
-    m_stats.begun_here = 0;
+    m_stats.begun_here = m_stats.begun_rescued = m_stats.partial = 0;
     m_stats.stalled_ms = m_stats.handoff_ms = 0.0f;
 }
 

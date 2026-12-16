@@ -99,6 +99,12 @@ struct VoxelStats {
     // starved. (One sent back to them for its meshes as often as it may be is still theirs:
     // built without those, then again.)
     u32 begun_here = 0;
+    // Of begun_here, those taken because the workers had finished none for 30 frames (no core to
+    // run on, or a loading screen's work in the way). And bricks placed this frame that a worker
+    // built without the instances of meshes never looked up (streaming dropped them meanwhile):
+    // built again whole, ahead of their level's queue.
+    u32 begun_rescued = 0;
+    u32 partial = 0;
     // Of cpu_ms (which is time passed, not time run), what the main thread spent not running:
     // waiting on something or kept off its core. And what passed while it handed bricks to the
     // worker threads (which takes no lock: next to nothing, unless a woken worker took its core).
@@ -213,7 +219,7 @@ public:
     u64 sent_back_to_workers() const { return m_sent_back; }
     u64 built_without_unknown_meshes() const { return m_partial; } // ever (tests)
     // (Tests) how many times a brick goes back to the workers for meshes never looked up before
-    // a worker builds it without them (2).
+    // a worker builds it without them (0).
     void set_most_sent_back(u32 times) { m_most_sent_back.store(times, std::memory_order_relaxed); }
     u32 most_instances_in_a_brick() const { return m_most_in_a_brick; }
     u32 most_water_triangles_in_a_brick() const { return m_most_water_in_a_brick; }
@@ -366,8 +372,9 @@ private:
         static constexpr u32 k_gathering = 0, k_queued = 1, k_running = 2, k_built = 3, k_cancelled = 4;
         // Waiting: handed to the workers with nothing found yet; one of them finds what is over
         // it, copies it and builds it (VoxelScene::work). For main: a worker met a mesh never
-        // looked up, which only the main thread does (it goes back to the workers after), or the
-        // workers are not preparing (set_preparing_on_workers): begun there.
+        // looked up, which only the main thread does (it goes back to the workers after; only with
+        // set_most_sent_back), or one share of the scene did not hold it on the main thread, or
+        // the workers are not preparing (set_preparing_on_workers): begun there.
         static constexpr u32 k_waiting = 5, k_for_main = 6;
         Box box;               // its bounds, world
         bool ruled = false;    // emptied because no instance over it has a triangle near
@@ -399,6 +406,7 @@ private:
         // once it had gone back to the workers m_most_sent_back times: the main thread looks
         // them up as it places it, and it is built again.
         bool partial = false;
+        bool rescued = false; // (main thread only) taken here, the workers standing still
         std::vector<u32> found; // (gathering) the instances over it, and the next to copy
         u32 next = 0;
         u32 count = 0;          // items, once gathered (items itself is the builder's then)
@@ -793,12 +801,17 @@ private:
     u64 m_begun_here = 0;
     double m_handoff_ms = 0.0; // this update's (VoxelStats::handoff_ms)
     u64 m_sent_back = 0;
-    // A brick a worker left for a mesh never looked up goes back to the workers this many times
-    // (the meshes forgotten again meanwhile, each time), then a worker builds it without those
+    // A brick a worker meets a mesh never looked up over goes back to the workers this many times
+    // (the main thread looking the meshes up each time), then a worker builds it without those
     // instances, and it is built again once the main thread has looked their meshes up
-    // (Build::partial).
-    std::atomic<u32> m_most_sent_back{2}; // (read by the workers)
+    // (Build::partial). None by default: in a stress test of meshes streaming in and out under a
+    // 90 m/s flight, going back cost the main thread a fifth more time in all than building
+    // partial at once (6,500 trips for 800 partial builds, against none for 2,800), with no
+    // worse frame and as quick to settle. Such a mesh was dropped by the streaming: its
+    // instances are mostly going too.
+    std::atomic<u32> m_most_sent_back{0}; // (read by the workers)
     u64 m_partial = 0;
+    u64 m_begun_rescued = 0;
     u32 m_most_in_a_brick = 0;
     u32 m_most_water_in_a_brick = 0;
     u32 m_most_blocks_in_a_brick = 0;

@@ -989,6 +989,7 @@ GIANT_TEST("voxel scene: bricks prepared on the workers build the same world as 
         // The cubes' mesh forgotten with no word of it, and the slope over them moved: a worker
         // meets a mesh never looked up, which only the main thread may do. It looks it up and the
         // brick goes back to the workers, begun here no more than before.
+        b.voxels->set_most_sent_back(2); // (the way back to the main thread first, off by default)
         const u64 begun_before = b.voxels->begun_on_main_thread();
         GIANT_CHECK(b.voxels->sent_back_to_workers() == 0);
         const u32 looked_up = b.lookups[0];
@@ -1000,8 +1001,8 @@ GIANT_TEST("voxel scene: bricks prepared on the workers build the same world as 
                             : b.voxels->sent_back_to_workers() == 0 && b.voxels->begun_on_main_thread() > begun_before);
         GIANT_CHECK(b.voxels->probe(0, {-4.7, 3.3, 5.3}) == VoxelProbe::solid); // the heap, still
         {
-            // Once a brick has gone back as often as it may (none here: as if the mesh had been
-            // forgotten again each time, cells streaming in and out under a fast flight), a worker
+            // Once a brick has gone back as often as it may (none, the default: as if the mesh
+            // had been forgotten again each time, cells streaming in and out under a fast flight), a worker
             // builds it without the instances of the mesh never looked up; the main thread looks
             // it up as the brick is placed, and the brick is built again whole. Never begun on the
             // main thread (which took milliseconds of one frame at 90 m/s). The world after is
@@ -2269,9 +2270,8 @@ GIANT_TEST("voxel scene: far tiles are kept by group, and a voxel as wide as a t
 
 // Stress: a fast flight over a field of thousands of instances of hundreds of meshes, with dozens
 // of those meshes forgotten (with no word: as streaming drops and re-adds them) every frame, at
-// play's budget, so the workers keep meeting meshes never looked up and bricks go back, and
-// back again. The main thread begins none of them itself; bricks built without some of their
-// instances are built again whole; and once the flight stops the world is the one a scene that
+// play's budget, so the workers keep meeting meshes never looked up. The main thread begins
+// none of them itself; bricks built without some of their instances are built again whole; and once the flight stops the world is the one a scene that
 // never forgot a mesh builds.
 GIANT_TEST("voxel scene: stress: meshes forgotten every frame of a fast flight never fall to the main thread") {
     constexpr u32 k_meshes = 400;
@@ -2299,6 +2299,7 @@ GIANT_TEST("voxel scene: stress: meshes forgotten every frame of a fast flight n
         return static_cast<u32>(rng >> 33);
     };
     u32 most_begun = 0;
+    u64 partial = 0;
     // 120 m along x at 0.5 m a frame (90 m/s at 180 frames a second), out and back.
     for (int frame = 0; frame < 480; ++frame) {
         const double t = frame < 240 ? frame * 0.5 : (480 - frame) * 0.5;
@@ -2306,11 +2307,16 @@ GIANT_TEST("voxel scene: stress: meshes forgotten every frame of a fast flight n
         for (int k = 0; k < 40; ++k) a.voxels->forget_mesh(2 + next() % k_meshes);
         a.step(0.5f);
         most_begun = std::max(most_begun, a.voxels->stats().begun_here);
+        partial += a.voxels->stats().partial;
     }
-    for (int i = 0; i < 40000 && (i < 2 || a.voxels->stats().pending > 0); ++i) a.step(0.5f);
+    for (int i = 0; i < 40000 && (i < 2 || a.voxels->stats().pending > 0); ++i) {
+        a.step(0.5f);
+        partial += a.voxels->stats().partial;
+    }
+    GIANT_CHECK(partial == a.voxels->built_without_unknown_meshes()); // (each frame's, for game_gate)
     GIANT_CHECK(a.voxels->stats().pending == 0);
     GIANT_CHECK(most_begun == 0 && a.voxels->begun_on_main_thread() == 0);
-    GIANT_CHECK(a.voxels->sent_back_to_workers() > 0);
+    GIANT_CHECK(a.voxels->sent_back_to_workers() == 0); // (built without them at once: the default)
     GIANT_CHECK(a.voxels->built_without_unknown_meshes() > 0);
     // The same camera, never a mesh forgotten: the same world.
     b.camera = a.camera;
