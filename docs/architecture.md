@@ -6302,8 +6302,11 @@ from its surface as the GPU last finished it, level and flow, so a drag
 carries on), holds its cells that are water after the edit at their new
 level (`edit_pull`, 1 a second) — a lake or river added fills from nothing,
 a changed river's ends are held at its new levels — and those round its
-side at the scene's (`pull`); cells that held water before but lie outside
-every new shore are let go and drain. The rest runs: raised, a lake climbs
+side at the scene's (`pull`); cells whose water before was a body's that
+no longer stands over them (taken away, a shore drawn in, also inside
+another body's outline under that one's level) are let go and drain, and
+go on draining when a later edit wakes the same window (the last body taken
+away stops it: nothing is baked). The rest runs: raised, a lake climbs
 its shore and floods what lies under its new level; lowered, it draws back
 and a hollow keeps what ran into it; a river's new bed fills and runs. A
 body's outline over ground higher than its level holds nothing there.
@@ -6312,7 +6315,8 @@ it again at most every quarter second, in the same window while what
 changed fits it (8 cells to spare), so a long drag does not walk or grow the
 window; a lake's level alone dragged further (`shift_levels`) only moves
 its held cells' levels (a new `hold_version` uploaded), nothing woken,
-unless a held cell would come to stand under its ground. It runs on the
+unless a held cell would come to stand under its ground or the bodies are
+no longer the wake's. It runs on the
 editor's own clock (the game's stands still while not simulating), and
 never moves the editor's ground (no dents, feet, slides or carving).
 Nothing is copied while playing, and the first frames after playing are no

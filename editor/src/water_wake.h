@@ -386,7 +386,8 @@ class WaterWake {
     u32 m_after_play = 0;              // frames since play that are no edit yet
     EditBox m_edit_box;                // what the last edit woke it over
     static constexpr u32 k_held_by_none = ~0u;
-    std::vector<u32> m_hold_of;        // by cell: the body its hold is (k_held_by_none: none, or drained)
+    std::vector<u32> m_hold_of;
+    std::vector<u8> m_drain; // a cell each: let go to drain (its body gone from it), kept on a rewake in the same window        // by cell: the body its hold is (k_held_by_none: none, or drained)
     u64 m_outside = 0;
     // Loose ground sliding (piece 5a): the cells that may slide, how far
     // each cell's ground stands from the terrain's own by it (what the

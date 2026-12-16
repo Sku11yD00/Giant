@@ -1811,7 +1811,7 @@ std::optional<WaterWake::EditBox> WaterWake::edited(std::span<const world::Water
             const bool kept = std::ranges::any_of(after, [&](const world::Water& a) { return a.name == w.name && a.visible; });
             if (kept) continue;
             take(w);
-            if (!body && !after.empty()) body = 0; // (its look: the first body's; the water drains)
+            if (!body) body = 0; // (its look: the first body's; the water drains. None left: it stops)
         }
     }
     if (box && body) box->body = *body;
@@ -1829,7 +1829,8 @@ bool WaterWake::wake_edit(const world::Scene& scene, std::span<const world::Wate
         m_settings.spacing > 0.0f
             ? m_settings.spacing
             : std::clamp(static_cast<float>(want / static_cast<double>(std::max(m_settings.cells, 48u) - 16u)), 0.5f, 4.0f);
-    u32 n = std::max(m_settings.cells, static_cast<u32>(std::ceil(want / static_cast<double>(spacing))) + 16u);
+    // (A hair under: the spacing made from `want` rounds a whole cell over it.)
+    u32 n = std::max(m_settings.cells, static_cast<u32>(std::ceil(want / static_cast<double>(spacing) - 1e-3)) + 16u);
     n += n % 2u;
     if (n > most) return false;
     // Woken already at this spacing, and the box (with its 8 cells) inside: the same window (a drag
@@ -1840,6 +1841,9 @@ bool WaterWake::wake_edit(const world::Scene& scene, std::span<const world::Wate
                              box.x1 + edge <= m_origin.x + static_cast<double>(spacing) * m_grid->width() &&
                              box.z1 + edge <= m_origin.z + static_cast<double>(spacing) * m_grid->height();
     if (same_window) n = m_grid->width();
+    // (Draining already, in this window: it goes on draining.)
+    std::vector<u8> was_draining;
+    if (same_window) was_draining.swap(m_drain);
 
     // What was moving, to start from (the window as the GPU last finished it: level and flow).
     const bool from_surface = surface != nullptr && m_grid && surface->start == m_wakes && surface->across >= 2 &&
@@ -1900,6 +1904,22 @@ bool WaterWake::wake_edit(const world::Scene& scene, std::span<const world::Wate
     std::vector<float> held_x(grid->cells(), 0.0f), held_z(grid->cells(), 0.0f);
     std::vector<float> after_level(grid->cells(), k_dry), after_depth(grid->cells(), 0.0f);
     m_hold_of.assign(grid->cells(), k_held_by_none);
+    m_drain.assign(grid->cells(), 0);
+    // Whether the water here before was a body's that is gone from here now: every body that stood over
+    // the ground here before (by name) is gone, or its new outline leaves it out. (A lake lowered keeps
+    // its outline: what a hollow in it holds stays; a pond taken away inside a lake under its level goes.)
+    const auto gone_from = [&](double x, double z, float bed) {
+        for (const world::Water& was : before) {
+            if (!was.visible || was.kind == world::WaterKind::sea) continue;
+            const std::optional<world::WaterHere> here = world::water_at(std::span(&was, 1), x, z);
+            if (!here || !(static_cast<double>(here->level) - m_origin.y > static_cast<double>(bed))) continue;
+            const auto it = std::ranges::find_if(scene.water, [&](const world::Water& w) { return w.name == was.name; });
+            if (it != scene.water.end() && it->visible && world::water_at(std::span(&*it, 1), x, z).has_value()) {
+                return false;
+            }
+        }
+        return true;
+    };
     const u32 sponge = std::min(m_settings.sponge, n / 4);
     for (u32 j = 0; j < n; ++j) {
         for (u32 i = 0; i < n; ++i) {
@@ -1935,18 +1955,21 @@ bool WaterWake::wake_edit(const world::Scene& scene, std::span<const world::Wate
             }
             const std::optional<world::WaterHere> now = new_water.at(i, j);
             if (!ground) continue;
-            if (!now) {
-                // Water a body had here before, outside every one now (a shore drawn in, a lake moved or
-                // taken away): drained.
-                if (old && deep > 0.0f) {
+            const float level = now ? static_cast<float>(static_cast<double>(now->level) - m_origin.y) : k_dry;
+            if (!now || !(level > bed)) {
+                // Water a body had here before that no body stands over now (a shore drawn in, a lake moved
+                // or taken away, also inside another's outline over its level), or draining already: drained.
+                // (A lake lowered keeps its outline: what a hollow in it holds stays.)
+                const bool gone = old && deep > 0.0f && gone_from(x, z, bed);
+                const bool draining = c < was_draining.size() && was_draining[c] != 0;
+                if (deep > 0.0f && (gone || draining)) {
                     grid->hold()[c] = bed;
                     grid->hold_rate()[c] = m_settings.edit_pull;
+                    m_drain[c] = 1;
                 }
                 continue;
             }
             // After: its new level where it stands over the ground (an outline over higher ground holds none).
-            const float level = static_cast<float>(static_cast<double>(now->level) - m_origin.y);
-            if (!(level > bed)) continue;
             const usize at = static_cast<usize>(now->water - scene.water.data());
             after_level[c] = level;
             after_depth[c] = level - bed;
@@ -2026,6 +2049,11 @@ bool WaterWake::wake_edit(const world::Scene& scene, std::span<const world::Wate
 
 bool WaterWake::shift_levels(std::span<const world::Water> before, std::span<const world::Water> after) {
     if (!editing() || before.size() != after.size() || m_hold_of.size() != m_hold.size()) return false;
+    // (The bodies its held cells name are the wake's: by place, so the same names in the same order.)
+    if (m_water.size() != before.size()) return false;
+    for (usize k = 0; k < before.size(); ++k) {
+        if (m_water[k].name != before[k].name) return false;
+    }
     // Only lakes' levels changed (the same bodies, in the same order, all else the same).
     std::vector<float> lift(after.size(), 0.0f);
     bool any = false;
@@ -2082,7 +2110,7 @@ void WaterWake::follow_edits(const world::Scene& scene, double seconds, bool sim
     if (!m_settings.on || !m_settings.live_edits || scene.identity() != m_seen_scene || m_after_play > 0) {
         // (Off, another scene, or just stopped: nothing moves for an edit, and what is seen is now.)
         if (m_edit && m_grid) clear(false);
-        m_seen = scene.water;
+        if (!std::ranges::equal(scene.water, m_seen)) m_seen = scene.water; // (no copy each frame)
         m_seen_scene = scene.identity();
         m_pending = false;
         m_pending_from.clear();

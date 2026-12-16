@@ -364,3 +364,67 @@ GIANT_TEST("live water: switched by command; no bake while it moves, an edit wai
     run.frames(0.1);
     GIANT_CHECK(wake.editing());
 }
+
+GIANT_TEST("live water: a pond taken away inside a lake's outline drains, and goes on draining when "
+           "another edit wakes it again; the only body taken away stops it") {
+    world::Scene scene = slope_scene();
+    // A hollow 2 m deep at x 150 (ground there 4.7 m): inside the lake's outline, over its level.
+    for (i32 tz = 1; tz < 3; ++tz) {
+        world::Terrain::Heights h = *scene.terrain.find({2, tz});
+        for (u32 j = 0; j < 64; ++j) {
+            for (u32 i = 16; i < 32; ++i) h[j * 64 + i] -= 2.0f;
+        }
+        scene.terrain.set({2, tz}, std::move(h));
+    }
+    JobSystem jobs(2);
+    sim::PhysicsWorld physics(jobs);
+    WaterWake wake;
+    wake.set_settings(small_window());
+    Run run{scene, wake, physics, nullptr, 0};
+    run.frames(0.2);
+    world::Water pond = scene.water[0];
+    pond.name = "pond";
+    pond.level = 4.0f;
+    pond.outline = {{136, 100}, {164, 100}, {164, 156}, {136, 156}};
+    scene.water.push_back(pond);
+    run.frames(30.0);
+    GIANT_CHECK(wake.editing() && run.level_at(150.0, 128.0) > 3.8);
+    // Taken away, then the lake's level nudged a moment later (woken again before it has drained).
+    scene.water.pop_back();
+    run.frames(0.3);
+    scene.water[0].outline[1].x = 204.0;
+    scene.water[0].outline[2].x = 204.0;
+    run.frames(0.3);
+    run.frames(60.0);
+    // Drained to its ground (2.69 m there), a film at most.
+    GIANT_CHECK(wake.editing() && run.level_at(150.0, 128.0) < 2.8);
+    // The pond again, then the only bodies taken away while it moves: it stops, nothing to bake.
+    scene.water.push_back(pond);
+    run.frames(5.0);
+    GIANT_CHECK(wake.editing());
+    scene.water.clear();
+    run.frames(0.5);
+    GIANT_CHECK(!wake.awake());
+}
+
+GIANT_TEST("live water: windows up to the most cells wake at the spacing they are given or made") {
+    world::Scene scene = slope_scene();
+    for (u32 cells : {496u, 504u, 512u}) {
+        WaterWake wake;
+        WaterWake::Settings s;
+        s.cells = cells;
+        s.spacing = 0.0f;
+        wake.set_settings(s);
+        int woke = 0, tried = 0;
+        for (double wide = 250.0; wide <= 1400.0; wide += 50.0) {
+            world::Scene edit = scene;
+            const auto before = edit.water;
+            edit.water[0].outline[1].x = wide;
+            edit.water[0].outline[2].x = wide;
+            const auto box = WaterWake::edited(before, edit.water);
+            ++tried;
+            if (box && wake.wake_edit(edit, before, *box, nullptr)) ++woke;
+        }
+        GIANT_CHECK(woke == tried);
+    }
+}
