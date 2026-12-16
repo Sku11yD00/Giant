@@ -4829,8 +4829,10 @@ GIANT_TEST("render: d3d12 multisampled, a pixel that holds three surfaces shows 
     }
     GIANT_CHECK(RenderSettings{}.multisampling_surfaces == 3 && from_three <= 1);
     // The other surfaces shared out over the wave (the default) against each pixel shading its
-    // own: the same picture.
+    // own: the same picture. (Not shared on WARP, the CI's: its reads across lanes gave wrong
+    // light; on a GPU, the same picture.)
     GIANT_CHECK(RenderSettings{}.shared_edges);
+    GIANT_CHECK(renderer->last_stats().shared_edges == !device->adapter().software);
     frame.settings.shared_edges = false;
     const std::vector<int> own_four = draw(4);
     frame.settings.shared_edges = true;

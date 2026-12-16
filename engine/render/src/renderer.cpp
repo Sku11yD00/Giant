@@ -6554,7 +6554,12 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                           frame.settings.debug_view != DebugView::shadow_search &&
                           frame.settings.debug_view != DebugView::shadow_filter;
     extras.sun = sun_pass ? m_device.read_descriptor(m_sun_shadow) : data.frame.descriptor;
-    extras.pass_flags = (sun_pass ? gpu::k_pass_sun : 0u) | (frame.settings.shared_edges ? gpu::k_pass_shared_edges : 0u);
+    // (Edge pixels' other surfaces shared out over the wave: not on WARP, whose reads across
+    // lanes gave the shared surfaces' light wrong on the CI's machines, 2026-12-15; right on the
+    // owner's RTX 5090.)
+    const bool shared_edges = frame.settings.shared_edges && !m_device.adapter().software;
+    m_stats.shared_edges = shared_edges;
+    extras.pass_flags = (sun_pass ? gpu::k_pass_sun : 0u) | (shared_edges ? gpu::k_pass_shared_edges : 0u);
     m_stats.sun_pass = sun_pass;
     const rhi::TransientMemory extras_memory = cmd.upload(bytes_of_one(extras));
     m_shading_extras = extras_memory; // the water's lighting too (this frame's)

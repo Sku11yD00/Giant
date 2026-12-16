@@ -1080,6 +1080,7 @@ Json render_settings_json(const EditorState& state) {
               {"ambient_occlusion", s.ambient_occlusion},
               {"half_size_bounce", s.half_size_bounce},
               {"sun_pass", s.sun_pass},
+              {"shared_edges", s.shared_edges},
               {"contact_shadows", s.contact_shadows},
               {"subsurface_scattering", s.subsurface_scattering},
               {"skin_relief", {{"triangles", s.relief_triangles}, {"clusters", s.relief_clusters},

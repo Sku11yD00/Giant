@@ -2350,19 +2350,14 @@ Shaded shade_pixel(float4 position, bool spread) {
     const uint lanes = WaveGetLaneCount();
     const uint lane = WaveGetLaneIndex();
     const bool whole = (extras.pass_flags & k_pass_shared_edges) != 0u && WaveActiveCountBits(true) == WaveGetLaneCount();
-    const uint first = whole ? WavePrefixSum(others) : 0u; // this lane's others in the wave's list
     const uint total = whole ? WaveActiveSum(others) : others;
     // (Shared only where it saves turns: a wave whose pixels have one other each, leaves' and
     // grass's mostly, goes round as often either way.)
     const bool shared = whole && total != 0u && WaveActiveMax(others) > (total + lanes - 1u) / lanes;
     const uint turns = shared ? 1u + (total + lanes - 1u) / lanes : surfaces;
-    const uint most = shared ? WaveActiveMax(others) : 0u; // (others a pixel of the wave has, at most)
-    const bool share_seen = f.debug_view == k_view_shadow_search || f.debug_view == k_view_shadow_filter;
-    const bool share_lent = shared && extras.gi_on != 0;
-    const uint packed_pixel = pixel.x | (pixel.y << 16u);
-    // (After the own turn: what it lends the others.)
-    bool share_sun = false;
-    uint bits = 0u;
+    // (What the shared turns need is worked out again in each, from what the pixel keeps anyway,
+    // rather than held across shade_surface: held, it took registers from every pixel shaded,
+    // multisampled or not.)
     [loop] for (uint turn = 0u; turn < turns; ++turn) {
         const bool own = turn == 0u;
         // The surface this lane shades this turn: its own, or one of a pixel's others, that
@@ -2379,6 +2374,7 @@ Shaded shade_pixel(float4 position, bool spread) {
         bool use_lendable = lendable;
         SunLent use_sun = sun_lent;
         if (shared && !own) {
+            const uint first = WavePrefixSum(others); // this lane's others in the wave's list
             const uint k = (turn - 1u) * lanes + lane;
             // The last lane whose others start at or before k (lane 0's start at 0).
             uint at_lane = 0u;
@@ -2392,35 +2388,31 @@ Shaded shade_pixel(float4 position, bool spread) {
             }
             other = k - at_first;
             dealt = k < total;
-            const uint p = WaveReadLaneAt(packed_pixel, at_lane);
+            const uint p = WaveReadLaneAt(pixel.x | (pixel.y << 16u), at_lane);
             o_pixel = uint2(p & 0xFFFFu, p >> 16u);
             o_groups = WaveReadLaneAt(groups, at_lane);
-            if (turn == 1u) { // (uniform: shared)
-                // What the others' shading takes from the own surface's, shared only where some
-                // lane has it.
-                share_sun = WaveActiveAnyTrue(sun_lent.on);
-                bits = (vis.x != 0u ? 1u : 0u) | (lendable ? 2u : 0u) | (sun_lent.on ? 4u : 0u);
-            }
-            const uint b = WaveReadLaneAt(bits, at_lane);
+            // What the others' shading takes from the own surface's (found in the own turn), shared
+            // only where some lane has it.
+            const uint b = WaveReadLaneAt((vis.x != 0u ? 1u : 0u) | (lendable ? 2u : 0u) | (sun_lent.on ? 4u : 0u), at_lane);
             o_drawn = (b & 1u) != 0u;
             o_far = WaveReadLaneAt(own_far, at_lane);
             o_instance = WaveReadLaneAt(s.instance, at_lane);
             o_variance = WaveReadLaneAt(variance, at_lane);
             use_lendable = false;
-            if (share_lent) {
+            if (extras.gi_on != 0) {
                 use_lent = float4(WaveReadLaneAt(lent.x, at_lane), WaveReadLaneAt(lent.y, at_lane), WaveReadLaneAt(lent.z, at_lane),
                                   WaveReadLaneAt(lent.w, at_lane));
                 use_lendable = (b & 2u) != 0u;
             }
             use_sun = no_sun_lent();
-            if (share_sun) {
+            if (WaveActiveAnyTrue(sun_lent.on)) {
                 use_sun.n = float3(WaveReadLaneAt(sun_lent.n.x, at_lane), WaveReadLaneAt(sun_lent.n.y, at_lane),
                                    WaveReadLaneAt(sun_lent.n.z, at_lane));
                 use_sun.world = float3(WaveReadLaneAt(sun_lent.world.x, at_lane), WaveReadLaneAt(sun_lent.world.y, at_lane),
                                        WaveReadLaneAt(sun_lent.world.z, at_lane));
                 use_sun.sun = WaveReadLaneAt(sun_lent.sun, at_lane);
                 use_sun.on = (b & 4u) != 0u;
-                if (share_seen) { // (the shadow views')
+                if (f.debug_view == k_view_shadow_search || f.debug_view == k_view_shadow_filter) { // (the shadow views')
                     use_sun.seen = float3(WaveReadLaneAt(sun_lent.seen.x, at_lane), WaveReadLaneAt(sun_lent.seen.y, at_lane),
                                           WaveReadLaneAt(sun_lent.seen.z, at_lane));
                 }
@@ -2465,6 +2457,8 @@ Shaded shade_pixel(float4 position, bool spread) {
         if (shared) {
             // Each lane's own others back from the lanes they were dealt to, in their order.
             const uint base = (turn - 1u) * lanes;
+            const uint first = WavePrefixSum(others);
+            const uint most = WaveActiveMax(others); // (others a pixel of the wave has, at most)
             [loop] for (uint j = 0u; j < most; ++j) {
                 const uint idx = first + j;
                 const bool take = j < others && idx >= base && idx < base + lanes;

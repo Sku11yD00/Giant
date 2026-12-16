@@ -1046,6 +1046,7 @@ struct RenderSettings {
     // wave shades one of them, any pixel's, so a wave shades as many rounds as its surfaces fill
     // and not as many as its busiest pixel holds. The same picture, cheaper under trees, where
     // nearly every wave holds a pixel of three surfaces. False: each pixel shades its own.
+    // (Never on a software adapter: WARP's reads across lanes gave other lanes' light, 2026-12-15.)
     bool shared_edges = true;
     // Contact shadows (lit views): the small shadows the sun's shadow maps
     // are too coarse for (a cup on a table, grass blades on the ground,
@@ -1690,6 +1691,7 @@ struct RenderStats {
     bool ambient_occlusion = false;  // GTAO on
     bool half_size_bounce = false;   // bounce light worked out at half size (RenderSettings::half_size_bounce)
     bool sun_pass = false;           // sun shadows looked up in their own pass (RenderSettings::sun_pass)
+    bool shared_edges = false;       // edge pixels' other surfaces shared out over the wave (RenderSettings::shared_edges)
     bool contact_shadows = false;    // the sun's contact shadows marched
     bool subsurface_scattering = false; // skin's light spread this frame
     u32 occluders = 0;               // characters' capsules shading the light round them
