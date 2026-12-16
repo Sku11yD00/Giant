@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <thread>
 
@@ -159,6 +160,81 @@ GIANT_TEST("scatter placer: a frame swaps in a budget of instances, a whole cell
     GIANT_CHECK(p.stats().cells == 4 && p.stats().points == 4 * 4096);
     // At most one cell a frame came in (5000 instances a frame is one cell of 4096).
     for (usize k = 1; k < cells_seen.size(); ++k) GIANT_CHECK(cells_seen[k] - cells_seen[k - 1] <= 1);
+}
+
+GIANT_TEST("scatter placer: a cell over its cap is thinned alike over all its layers and all its ground") {
+    world::Scene scene;
+    flat(scene.terrain, -1, -1, 1, 1);
+    // 0.25 m apart: 65536 points in a cell, four times its cap; then a sparse layer after it.
+    world::ScatterLayer grass = stones(0.25f);
+    grass.name = "grass";
+    world::ScatterLayer rocks = stones(4.0f); // 256 points a cell
+    rocks.name = "rocks";
+    scene.scatter = {grass, rocks};
+    ScatterPlacer p;
+    p.camera = {32.0, 0.0, 32.0};
+    p.radius = 1.0; // the cell (0, 0) alone
+    place(p, scene);
+    const ScatterPlacer::Cell* cell = p.find({0, 0});
+    GIANT_CHECK(cell != nullptr);
+    GIANT_CHECK(cell->instances == ScatterPlacer::k_max_instances_per_cell && p.stats().cut_short >= 1);
+    usize rocks_kept = 0, grass_kept = 0;
+    usize quarter[4] = {0, 0, 0, 0}; // the grass in each quarter of the cell
+    for (const world::ScatterPoint& pt : cell->points) {
+        if (pt.layer == 1) {
+            ++rocks_kept;
+            continue;
+        }
+        ++grass_kept;
+        const bool east = pt.transform.position.x >= 32.0, south = pt.transform.position.z >= 32.0;
+        ++quarter[(east ? 1 : 0) + (south ? 2 : 0)];
+    }
+    // The later layer is not left out: thinned about as much as the first (a quarter kept, of 256).
+    GIANT_CHECK(rocks_kept >= 32 && rocks_kept <= 128);
+    // The first is thinned over the whole cell, not kept whole in its first rows: each quarter holds
+    // about a quarter of it.
+    for (const usize q : quarter) GIANT_CHECK(q > grass_kept / 8 && q < grass_kept / 2);
+    // The same every time.
+    ScatterPlacer again;
+    again.camera = p.camera;
+    again.radius = p.radius;
+    place(again, scene);
+    GIANT_CHECK(again.find({0, 0}) != nullptr && again.find({0, 0})->points.size() == cell->points.size());
+    if (again.find({0, 0}) != nullptr && again.find({0, 0})->points.size() == cell->points.size()) {
+        const auto& twice = again.find({0, 0})->points;
+        bool same = true;
+        for (usize n = 0; n < twice.size(); ++n) {
+            same = same && twice[n].layer == cell->points[n].layer && twice[n].transform.position.x == cell->points[n].transform.position.x &&
+                   twice[n].transform.position.z == cell->points[n].transform.position.z;
+        }
+        GIANT_CHECK(same);
+    }
+}
+
+GIANT_TEST("scatter placer: thin_to keeps the points hashing lowest, and those it left out stay out") {
+    std::vector<world::ScatterPoint> points;
+    for (u32 n = 0; n < 1000; ++n) {
+        world::ScatterPoint p;
+        p.layer = n % 2;
+        p.transform.position = {static_cast<double>(n) * 0.37, 0.0, static_cast<double>(n % 31)};
+        points.push_back(p);
+    }
+    const std::vector<u32> weights = {1, 1};
+    const std::vector<u32> first = {0, 1, 2};
+    u64 below = std::numeric_limits<u64>::max();
+    std::vector<world::ScatterPoint> all = points;
+    GIANT_CHECK(ScatterPlacer::thin_to(points, weights, first, 2000, below) == 1000 && points.size() == 1000);
+    GIANT_CHECK(below == std::numeric_limits<u64>::max()); // (under the cap: nothing left out)
+    GIANT_CHECK(ScatterPlacer::thin_to(points, weights, first, 300, below) == 300 && points.size() == 300);
+    for (const world::ScatterPoint& p : points) GIANT_CHECK(ScatterPlacer::spot_hash(p) < below);
+    usize under = 0;
+    for (const world::ScatterPoint& p : all) under += ScatterPlacer::spot_hash(p) < below ? 1u : 0u;
+    GIANT_CHECK(under == 300);
+    // More come (another layer's): those over `below` are left out at once, and it falls to the cap again.
+    const usize kept = points.size();
+    points.insert(points.end(), all.begin(), all.end());
+    GIANT_CHECK(ScatterPlacer::thin_to(points, weights, first, 400, below) <= 400);
+    GIANT_CHECK(points.size() <= kept + 300); // (the old 300 and the copies of them under `below`)
 }
 
 GIANT_TEST("scatter placer: near the camera only, nearest first, within a budget; a new scene drops the old at once") {

@@ -1086,6 +1086,7 @@ Json render_settings_json(const EditorState& state) {
                                {"plain", s.relief_plain}, {"step", s.relief_step}}},
               {"occluders", s.occluders},
               {"foliage", {{"kinds", s.foliage_kinds}, {"grown", s.foliage_grown}, {"wanted", s.foliage_wanted},
+                           {"room", s.foliage_room},
                            {"ground_waiting", s.foliage_ground_waiting}, {"thin", s.foliage_thin}}},
               {"water", {{"triangles", s.water_triangles}, {"dropped", s.water_dropped}, {"overflow", s.water_overflow},
                          {"broken_lakes", state.water_broken_lakes}, {"underwater", s.underwater},

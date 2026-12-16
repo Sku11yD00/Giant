@@ -6,7 +6,7 @@
 //                [--debug-layer] [--require-validation] [--no-vsync] [--mcp]
 //                [--scripts path/to/Scripts.dll] [--allow-mods-scripts-by-command]
 //                [--allow-scripts-by-command] [--chat-asks]
-//                [--game path/to/world [--player-settings file]]
+//                [--game path/to/world [--player-settings file]] [--foliage-instances N]
 //
 // With game.json beside it (a folder made by package_game) the program is
 // that game without being told: see take_packaged_game.
@@ -26,6 +26,9 @@
 // (docs/scripting.md). --chat-asks has Claude's changes from the chat wait
 // for the person's answer even with --hidden, where no one can give it
 // (tests of the waiting; with a window it is the Chat panel's own box).
+// --foliage-instances N: room for N instances of GPU foliage a frame (RendererDesc::
+// foliage_instances; 4096 to 4194304, 64 bytes each; default 524288): dense grass grown past
+// it is thinned alike. Set at start-up, never mid-game (stress tests of denser fields).
 #include "chat_bridge.h"
 #include "editor_commands.h"
 #include "lakes_filling.h"
@@ -158,6 +161,7 @@ struct Options {
     std::string game_name;       // a packaged game's (game.json beside the program): its window's title, its settings' folder
     std::string player_settings; // a game: the file its settings are kept in (empty: in the person's settings folder)
     std::string game; // a world folder to run as a game (its menus lead, no editor panels); empty: the editor
+    u32 foliage_instances = render::RendererDesc{}.foliage_instances; // --foliage-instances
 };
 
 // The command line as UTF-8. On Windows, main's argv is in the ANSI code
@@ -226,6 +230,13 @@ bool parse_options(const std::vector<std::string>& argv, Options& out) {
             out.allow_scripts_by_command = true;
         } else if (arg == "--chat-asks") {
             out.chat_asks = true;
+        } else if (arg == "--foliage-instances" && i + 1 < argc) {
+            const u64 n = std::strtoull(argv[++i].c_str(), nullptr, 10);
+            if (n < 4096 || n > (u64{1} << 22)) {
+                log_error("editor", "--foliage-instances needs 4096 to 4194304");
+                return false;
+            }
+            out.foliage_instances = static_cast<u32>(n);
         } else if (arg == "--scripts" && i + 1 < argc) {
             out.scripts = argv[++i];
         } else if (arg == "--player-settings" && i + 1 < argc) {
@@ -595,7 +606,9 @@ int run(const Options& options) {
     }
     auto display_checked = std::chrono::steady_clock::now();
 
-    auto renderer = render::Renderer::create(*device);
+    render::RendererDesc renderer_desc;
+    renderer_desc.foliage_instances = options.foliage_instances;
+    auto renderer = render::Renderer::create(*device, renderer_desc);
     if (renderer == nullptr) {
         return 1;
     }

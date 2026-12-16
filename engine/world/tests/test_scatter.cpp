@@ -1685,3 +1685,21 @@ GIANT_TEST("scatter graph panel: a node's points in a cell are what the graph ha
     layers.push_back(rocks());
     GIANT_CHECK(scatter_node_points(layers, 1, "s", t, {0, 0}).empty());
 }
+
+GIANT_TEST("scatter graph panel: a node's point on a cell's edge is one cell's, as its placement is") {
+    const Terrain t = flat(-2, -2, 2, 2, 2.0f);
+    // 128 m apart, no jitter: points at 64 + 128 i, on the corners where four cells meet.
+    ScatterNode s = node("s", ScatterOp::sample);
+    s.spacing = 128.0f;
+    s.jitter = 0.0f;
+    const std::vector<ScatterLayer> layers{graphed({s})};
+    usize shown = 0, placed = 0;
+    for (const CellCoord c : {CellCoord{0, 0}, CellCoord{1, 0}, CellCoord{0, 1}, CellCoord{1, 1}}) {
+        const usize here = scatter_node_points(layers, 0, "s", t, c).size();
+        GIANT_CHECK(here == cells_points(layers, 0, t, c.x, c.z, c.x, c.z).size());
+        shown += here;
+        placed += cells_points(layers, 0, t, c.x, c.z, c.x, c.z).size();
+    }
+    GIANT_CHECK(placed == 1 && shown == 1); // (64, 64): the cell (1, 1)'s alone
+    GIANT_CHECK(scatter_node_points(layers, 0, "s", t, {1, 1}).size() == 1);
+}
