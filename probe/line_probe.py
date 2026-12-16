@@ -10,20 +10,19 @@ from gate_common import Editor
 from n2_gate import ALL_ON, set_resolution, settle
 from valley_gate import build_valley, wait_scatter, write_map
 
-# Round line2: the big lake at the basin's inlet (pool 2), where its reflections look blocky.
+# Round line3: does the lake's planar mirror show anything? Red, yellow and magenta posts across
+# the big lake at the basin inlet; "planar_only" turns off the other two reflections (voxel cone, screen ray).
 VIEWS = [
-    ("inlet", [-271.4, 53.0, -101.5], [-222.9, 28.0, -89.5]),
-    ("inlet_low", [-250.0, 31.0, -95.0], [-150.0, 28.0, -60.0]),
-    ("basin_low", [-150.0, 30.0, -40.0], [0.0, 28.0, 60.0]),
+    ("posts", [-250.0, 31.0, -95.0], [-150.0, 28.0, -60.0]),
+    ("posts_high", [-260.0, 45.0, -100.0], [-150.0, 28.0, -60.0]),
 ]
+POSTS = [([-193.4, 0.0, -75.1], [1.0, 0.1, 0.1]), ([-137.0, 0.0, -55.4], [1.0, 0.9, 0.1]), ([-80.0, 0.0, -35.0], [1.0, 0.1, 1.0])]
 OFFS = [
     ("all", {}),
     ("planar_off", {"planar_water": False}),
-    ("far0", {"planar_water_far": 0.0}),
-    ("far600", {"planar_water_far": 600.0}),
-    ("gi_off", {"gi": False}),
-    ("screen_off", {"screen_space_reflections": False}),
-    ("reflections_off", {"reflections": False}),
+    ("planar_only", {"gi": False, "screen_space_reflections": False}),
+    ("planar_only_far0", {"gi": False, "screen_space_reflections": False, "planar_water_far": 0.0}),
+    ("nothing", {"gi": False, "screen_space_reflections": False, "planar_water": False}),
 ]
 
 
@@ -38,6 +37,10 @@ def main():
         set_resolution(editor, 1920, 1080)
         build_valley(tool, map_file)
         tool("set_render_settings", ALL_ON)
+        for at, color in POSTS:
+            made = tool("create_entity", {"shape": "cube", "position": at, "scale": [4.0, 30.0, 4.0],
+                                          "base_color": color, "stand": True})
+            out.write(f"post {made.get('id')} at {made.get('position')}\n")
         for view, pos, look in VIEWS:
             tool("set_camera", {"position": pos, "look_at": look})
             for name, change in OFFS:
