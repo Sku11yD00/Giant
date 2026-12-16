@@ -437,6 +437,49 @@ GIANT_TEST("water meshes: a river running on into a lake or the sea carries its 
     GIANT_CHECK(across(m, 140.0).side == 2.0f);
 }
 
+GIANT_TEST("water meshes: a river's plume stays inside the pool it runs into, never past its shore") {
+    // A pool 20 m across at level 5 (x 55 to 75, z 12 to 28); a river 6 m wide along z = 20 ending
+    // 5 m into it (x 0, 50, 60), flowing 2 m/s: its plume would reach 36 m out and fan to 15 m wide.
+    world::Water pool;
+    pool.name = "pool";
+    pool.kind = world::WaterKind::lake;
+    pool.level = 5.0f;
+    pool.outline = {{55.0, 12.0}, {75.0, 12.0}, {75.0, 28.0}, {55.0, 28.0}};
+    world::Water r;
+    r.name = "river";
+    r.kind = world::WaterKind::river;
+    r.flow = 2.0f;
+    r.path = {{0.0, 20.0, 6.0f, 5.0f}, {50.0, 20.0, 6.0f, 5.0f}, {60.0, 20.0, 6.0f, 5.0f}};
+    WaterMeshes m;
+    m.update(std::vector<world::Water>{pool, r});
+    // Every corner of the plume (past the mouth at x 50) inside the pool's shore.
+    usize plume = 0;
+    double furthest = 0.0;
+    for (const render::WaterVertex& c : m.vertices()) {
+        if (c.position.x <= 50.0 + 1e-6 || std::fabs(c.position.z - 20.0) > 20.0) continue;
+        if (c.position.x > 55.0 + 1e-6 && std::fabs(c.position.y - 5.0) < 1e-6 && (c.flow_x != 0.0f || c.rapids != 0.0f)) {
+            ++plume;
+            GIANT_CHECK(c.position.x <= 75.0 + 1e-6 && c.position.z >= 12.0 - 1e-6 && c.position.z <= 28.0 + 1e-6);
+            furthest = std::max(furthest, static_cast<double>(c.position.x));
+        }
+    }
+    GIANT_CHECK(plume > 0 && furthest > 70.0); // (out to near its far shore)
+    // The pool grown (to x 120): the plume is cut again, now running out to its reach (x 86: 36 m from its mouth).
+    world::Water wide = pool;
+    wide.outline[1].x = 120.0;
+    wide.outline[2].x = 120.0;
+    wide.outline[0].z = -40.0;
+    wide.outline[1].z = -40.0;
+    wide.outline[2].z = 80.0;
+    wide.outline[3].z = 80.0;
+    m.update(std::vector<world::Water>{wide, r});
+    double reach = 0.0;
+    for (const render::WaterVertex& c : m.vertices()) {
+        if (std::fabs(c.position.z - 20.0) < 1e-6 && c.position.x > 50.0) reach = std::max(reach, static_cast<double>(c.position.x));
+    }
+    GIANT_CHECK(std::fabs(reach - 86.0) < 1e-6);
+}
+
 GIANT_TEST("water meshes: a cut leaves a rectangle out of lakes and rivers, the rest of their area kept") {
     WaterMeshes meshes;
     std::vector<world::Water> water{lake({{0, 0}, {40, 0}, {40, 40}, {0, 40}})};
