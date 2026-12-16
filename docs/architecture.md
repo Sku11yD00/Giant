@@ -6336,7 +6336,15 @@ stopped, skipped, replaced by another, edited, or another scene is loaded.
 A frame costs a binary search and a curve per track; once its entities are
 posed, a frame that fires no events allocates nothing (one that does builds
 each event's arguments as JSON). `step_cutscene` moves by an exact step for
-frames exported one by one (timeline piece 3). `take_live_snapshot` shows
+frames exported one by one (timeline piece 3). A loop whose live frames
+(`update`) step half of it or more would put its view and entities at a
+point of the loop the frame's length picks, a different one every frame: the
+camera thrown about its whole path (the voxel world following it) and the
+entities' cells redrawn each frame. So from half a loop a frame they stay
+where they were shown (`shown_time`) until frames step under 0.4 of it (so
+frames wavering about half do not flip it each frame); time and passes go
+on, and its events still fire each pass. `advance` (`step_cutscene`, export)
+always poses exactly the time. `take_live_snapshot` shows
 its poses, queue and lists under `cutscenes`.
 
 A line spoken by a moved entity comes from where its track has it. Known

@@ -1252,13 +1252,14 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
 
     add(registry,
         {"get_cutscene_state",
-         "The cutscene playing (or last played): `playing`, `name`, `time` and `seconds`, `speed`, `end`, "
-         "`held` (at its end, held), `passes` (times a loop went round), `drives_camera` and the `camera` it "
+         "The cutscene playing (or last played): `playing`, `name`, `time` and `seconds`, `shown_time` (where its "
+         "view and entities are posed: `time`, but while frames step half a loop or more they stay where they "
+         "were shown; `step_cutscene` shows exactly the time), `speed`, `end`, `held` (at its end, held), `passes` (times a loop went round), `drives_camera` and the `camera` it "
          "puts the view at, the `entities` its tracks move now and how many tracks are `missing` their entity, "
          "the `clips_fired` and `sounds_fired` since it started, those `queued` to run (32 a frame), `failed` "
          "(their command refused: `last_error` says why) and `dropped` (past the queue's cap, or still queued "
-         "when it was stopped, replaced or edited, or another scene was loaded), `lock_player`, `skippable` and "
-         "`camera_given_up` (held, the person flew the editor camera: its entities still posed, the camera theirs "
+         "when it was stopped, replaced or edited, or another scene was loaded), `lock_player` and `skippable` "
+         "(as played, also once it has ended) and `camera_given_up` (held, the person flew the editor camera: its entities still posed, the camera theirs "
          "until it is played again).",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,

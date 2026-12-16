@@ -436,14 +436,12 @@ GIANT_TEST("cutscene loop shorter than a frame: a frame's work is a normal cutsc
         double travel = 0.0; // metres the camera moved, all frames
         double jump = 0.0;   // the most it moved in one frame
     };
-    const auto run = [&](const char* name, float speed, int frames) {
-        GIANT_CHECK(f.run("play_cutscene", {{"name", name}, {"speed", speed}}).ok);
-        f.frame(0.0);
-        f.cutscenes.clear_moved();
+    // Frames of frame_length(i) seconds on the one playing.
+    const auto drive = [&](auto frame_length, int frames) {
         Work w;
         DVec3 at = f.state.camera.position;
         for (int i = 0; i < frames; ++i) {
-            f.frame(1.0 / 60.0 + static_cast<double>(i % 7) * 1e-4); // (a real frame's length wavers)
+            f.frame(frame_length(i));
             w.notes += f.cutscenes.moved().size() + f.cutscenes.redraw().size() + (f.cutscenes.redraw_all() ? usize{1000} : usize{0});
             f.cutscenes.clear_moved();
             const double moved = length(f.state.camera.position - at);
@@ -452,6 +450,13 @@ GIANT_TEST("cutscene loop shorter than a frame: a frame's work is a normal cutsc
             at = f.state.camera.position;
         }
         return w;
+    };
+    const auto run = [&](const char* name, float speed, int frames) {
+        GIANT_CHECK(f.run("play_cutscene", {{"name", name}, {"speed", speed}}).ok);
+        f.frame(0.0);
+        f.cutscenes.clear_moved();
+        // (A real frame's length wavers.)
+        return drive([](int i) { return 1.0 / 60.0 + static_cast<double>(i % 7) * 1e-4; }, frames);
     };
     const int frames = 240;
     const Work normal = run("slow", 1.0f, frames); // 100 m in 10 s: 0.17 m a frame, its entity noted each frame
@@ -469,10 +474,36 @@ GIANT_TEST("cutscene loop shorter than a frame: a frame's work is a normal cutsc
     // Steps shorter than the loop move it as any cutscene: 0.0017 s of 0.01 a frame.
     const Work slowed = run("blink", 0.1f, frames);
     GIANT_CHECK(slowed.notes > 0 && slowed.travel > 0.0 && f.cutscenes.shown_time() == f.cutscenes.time());
-    // A step round it whole after them keeps where it was shown.
+    // A fixed step (frames exported one by one, step_cutscene) shows exactly its time, also round it whole.
     const double shown = f.cutscenes.shown_time();
     f.cutscenes.advance(f.state.scene, 0.025);
-    GIANT_CHECK(f.cutscenes.shown_time() == shown && near(f.cutscenes.time(), std::fmod(shown + 0.025, 0.01), 1e-9));
+    GIANT_CHECK(f.cutscenes.shown_time() == f.cutscenes.time() && near(f.cutscenes.time(), std::fmod(shown + 0.025, 0.01), 1e-9));
+    for (const float speed : {0.1f, 16.0f}) { // (frames moving it, and frames keeping it still)
+        (void)run("blink", speed, 10);
+        const Json stepped = f.run("step_cutscene", {{"seconds", 0.025}}).value;
+        GIANT_CHECK(stepped["shown_time"] == stepped["time"] && f.cutscenes.shown_time() == f.cutscenes.time());
+        const double cx = f.cutscenes.shown_time() / 0.01 * 100.0; // (the camera where that time puts it)
+        f.cutscenes.apply_camera(f.state.camera);
+        GIANT_CHECK(near(f.state.camera.position.x, cx, 1e-6));
+    }
+
+    // Frames stepping half the loop to just under all of it: still (no strobe a frame between them).
+    for (const float speed : {0.31f, 0.5f, 0.59f}) { // (0.52 to 0.98 of the loop a frame, and more as frames waver)
+        const Work w = run("blink", speed, frames);
+        GIANT_CHECK(w.notes == 0 && w.travel == 0.0 && w.jump == 0.0);
+        GIANT_CHECK(f.cutscenes.shown_time() == 0.0 && f.cutscenes.passes() > 0);
+    }
+    // Frames wavering about half the loop (0.46 and 0.54 of it): once one steps half, still from then on.
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "blink"}}).ok);
+    f.frame(0.0);
+    f.cutscenes.clear_moved();
+    const Work wavering = drive([](int i) { return i % 2 == 0 ? 0.0046 : 0.0054; }, frames);
+    GIANT_CHECK(wavering.jump < 64.0 && wavering.travel < 64.0 && wavering.notes <= 1); // (its first frame only)
+    // Down to 0.42 and 0.48 of it: still (not let go above 0.4); under 0.4 it moves again, showing its time.
+    const Work above = drive([](int i) { return i % 2 == 0 ? 0.0042 : 0.0048; }, frames);
+    GIANT_CHECK(above.notes == 0 && above.travel == 0.0 && f.cutscenes.shown_time() != f.cutscenes.time());
+    const Work below = drive([](int) { return 0.0035; }, frames);
+    GIANT_CHECK(below.notes > 0 && below.travel > 0.0 && f.cutscenes.shown_time() == f.cutscenes.time());
 
     // Timed (printed, not checked: a sanitized debug build): a frame of each, CutsceneState's share.
     const auto time_frames = [&](const char* name, float speed) {

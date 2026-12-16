@@ -65,6 +65,7 @@ std::string CutsceneState::play(const world::Scene& scene, std::string_view name
     m_skippable = skippable;
     m_speed = speed;
     m_passes = 0;
+    m_frozen = false;
     m_clips_fired = m_sounds_fired = m_failed = 0;
     m_dropped = left;
     m_last_error.clear();
@@ -138,17 +139,36 @@ void CutsceneState::follow(const world::Scene& scene) {
 
 void CutsceneState::update(const world::Scene& scene, double frame_seconds) {
     if (!m_playing) return;
-    const double s = frame_seconds * static_cast<double>(m_speed);
-    advance(scene, std::isfinite(s) ? s : 0.0);
+    double s = frame_seconds * static_cast<double>(m_speed);
+    if (!std::isfinite(s)) s = 0.0;
+    // A loop whose frames step over half of it or more: the moment a frame ends at is a point
+    // of the loop picked by the frame's length (to the microsecond, wavering), so its view and
+    // entities would be thrown about their whole path every frame (the voxel world following the
+    // camera, the entities' cells redrawn), a strobe costing a frame many times a cutscene's. They
+    // stay where they were shown (m_shown kept); time, passes and events go on. Entered from half
+    // a loop a frame, left below 0.4 of it, so frames wavering about half do not flip it each frame.
+    const double length = m_cutscene.seconds;
+    if (m_cutscene.end != world::CutsceneEnd::loop || !(length > 0.0) || s <= 0.0) {
+        m_frozen = false;
+    } else {
+        m_frozen = m_frozen ? s >= k_unfreeze_share * length : s >= k_freeze_share * length;
+    }
+    move_on(scene, s, m_frozen);
 }
 
 void CutsceneState::advance(const world::Scene& scene, double seconds) {
+    move_on(scene, seconds, false); // (exactly the time: frames exported one by one, step_cutscene)
+}
+
+void CutsceneState::move_on(const world::Scene& scene, double seconds, bool keep_shown) {
     if (!m_playing) return;
     if (scene.identity() != m_scene) {
         cancel();
         return;
     }
+    const double shown = m_shown;
     if (seconds > 0.0 && std::isfinite(seconds) && !m_held) step(seconds);
+    if (keep_shown) m_shown = shown;
     if (m_playing) pose(scene);
 }
 
@@ -190,13 +210,7 @@ void CutsceneState::step(double seconds) {
         // (What lies from the step's start to its end was fired before: passed.)
         m_next_clip = std::max(m_next_clip, first_at(m_cutscene.clips, rest));
         m_next_sound = std::max(m_next_sound, first_at(m_cutscene.sounds, rest));
-        m_time = rest;
-        // A step round the whole loop or more shows what it showed (m_shown kept): the moment it
-        // ends at is a point of the loop picked by the frame's length to the microsecond, so a
-        // loop shorter than a frame would throw the view and its entities about their whole path
-        // every frame (the voxel world following the camera, the entities' cells redrawn), a strobe
-        // that costs a frame many times a cutscene's. Shorter steps move it as any cutscene.
-        if (seconds < length) m_shown = rest;
+        m_time = m_shown = rest; // (update keeps what was shown for frames over half a loop)
         return;
     }
     }

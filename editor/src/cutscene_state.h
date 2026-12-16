@@ -15,10 +15,11 @@
 // history, at most k_events_per_frame a frame (the rest wait, in order).
 //
 // Time moves by the frame's seconds times the speed (update), or by a fixed
-// step (advance: frames exported one by one). A step that goes round a loop
-// whole (one shorter than the step) leaves the view and entities where they
-// were (shown_time). A frame costs a binary search and a curve per track,
-// however many times a loop goes round in it; once its entities are posed nothing is allocated
+// step (advance: frames exported one by one, always posed at exactly the
+// time). While frames step over half a loop or more (update), the view and
+// entities stay where they were shown (shown_time). A frame costs a binary
+// search and a curve per track, however many times a loop goes round in it;
+// once its entities are posed nothing is allocated
 // on a frame that fires no events (an event runs as a command, with its
 // arguments as JSON).
 #pragma once
@@ -56,6 +57,10 @@ public:
     // Entities noted as moved, or to draw again, between clear_moved calls:
     // two cutscenes' tracks (one let go, another posed). Past it, redraw_all().
     static constexpr usize k_max_noted = 2 * world::k_max_cutscene_tracks;
+    // A loop's view and entities kept where shown (update) from frames stepping this share of it
+    // on, until they step less than k_unfreeze_share (so frames wavering about half do not flip it).
+    static constexpr double k_freeze_share = 0.5;
+    static constexpr double k_unfreeze_share = 0.4;
 
     CutsceneState();
 
@@ -135,8 +140,8 @@ public:
     // What it is doing, for get_cutscene_state.
     const world::Cutscene& cutscene() const { return m_cutscene; }
     double time() const { return m_time; }
-    // The moment the view and its tracks' entities are posed at: time(), but for a loop that a
-    // step went round whole (a loop shorter than the step: what it showed before is kept).
+    // The moment the view and its tracks' entities are posed at: time(), except while frames
+    // (update) step over half a loop or more: what it showed before is kept. advance: always time().
     double shown_time() const { return m_shown; }
     float speed() const { return m_speed; }
     bool held() const { return m_held; }       // at its end, held there (end: hold)
@@ -173,6 +178,8 @@ public:
 private:
     void fire_until(double to, bool inclusive);
     void step(double seconds);
+    // advance and update: stepped (keep_shown: posed where shown before), posed. Another scene: cancelled.
+    void move_on(const world::Scene& scene, double seconds, bool keep_shown);
     void pose(const world::Scene& scene);
     void let_go();
     void drop_fired();
@@ -188,6 +195,7 @@ private:
     u64 m_serial = 0;
     double m_time = 0.0;
     double m_shown = 0.0; // posed at (shown_time)
+    bool m_frozen = false; // update keeps m_shown: frames step over half the loop (k_freeze_share)
     float m_speed = 1.0f;
     u32 m_passes = 0;
     usize m_next_clip = 0;
