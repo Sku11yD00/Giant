@@ -1280,7 +1280,7 @@ float3 skin_detail(Extras e, Hit s, float3 n, bool edge, out float lost) {
             turns[layer] = turn;
             // (A copy as fine as a person's pores or finer is drawn whole on a giant: her
             // pores come back up close.)
-            const float person = min(1.0, scale / scale_of) > 0.0 ? max(min(1.0, scale / scale_of), 1.0 / giant) : 0.0;
+            const float person = max(min(1.0, scale / scale_of), 1.0 / giant); // (and as deep as the map at least)
             weights[layer] = on ? depth * fade * person : 0.0;
             drawn = on ? max(drawn, fade * person) : drawn;
             lods[layer] = max(log2(max(texels / k_detail_copy_aniso, own_shorter * scale)), 0.0);
