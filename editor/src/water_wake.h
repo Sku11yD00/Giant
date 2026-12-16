@@ -426,9 +426,10 @@ class WaterWake {
         std::vector<float> heights; // as last seen (empty past k_ground_copy_bytes: the whole tile counts)
     };
     std::unordered_map<world::CellCoord, GroundSeen, world::CellCoordHash> m_ground;
-    bool m_ground_stale = true;
+    bool m_ground_stale = true;  // to be watched afresh (other bodies, a new window)
+    bool m_ground_valid = false; // the watch is this scene's ground as last seen (else no look: nothing to tell from)
     std::vector<EditBox> m_ground_boxes; // (what changed in a tile each; bodies found when woken)
-    u64 m_ground_since = 0;              // the newest tile version when last looked
+    u64 m_ground_since = 0;              // the newest tile version at the last look or watch
     u64 m_ground_edits = 0, m_ground_terrain = 0;
     usize m_ground_tiles = 0;            // the terrain's tiles when watched (streamed in or out: watched afresh)
     void watch_ground(const world::Scene& scene);

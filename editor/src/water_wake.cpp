@@ -2236,6 +2236,7 @@ std::optional<u32> WaterWake::ground_body(const world::Scene& scene, const EditB
 
 void WaterWake::watch_ground(const world::Scene& scene) {
     m_ground_stale = false;
+    m_ground_valid = true;
     std::unordered_map<world::CellCoord, GroundSeen, world::CellCoordHash> was;
     was.swap(m_ground);
     const world::Terrain& t = scene.terrain;
@@ -2295,7 +2296,8 @@ std::vector<WaterWake::EditBox> WaterWake::ground_edited(const world::Scene& sce
     if (t.edits() == m_ground_edits && t.identity() == m_ground_terrain) return out; // (nothing changed: no look)
     m_ground_edits = t.edits();
     m_ground_terrain = t.identity();
-    if (t.size() != m_ground_tiles) m_ground_stale = true; // (tiles streamed in or out: watched afresh, no edit)
+    const bool streamed = t.size() != m_ground_tiles;
+    if (streamed) m_ground_stale = true; // (tiles streamed in or out: watched afresh, no edit)
     const double ts = t.tile_size();
     const double sp = t.spacing();
     const u32 n = t.samples();
@@ -2351,7 +2353,7 @@ std::vector<WaterWake::EditBox> WaterWake::ground_edited(const world::Scene& sce
         out.push_back(box);
         const world::CellCoord next[4] = {{cell.x - 1, cell.z}, {cell.x + 1, cell.z}, {cell.x, cell.z - 1}, {cell.x, cell.z + 1}};
         for (int k = 0; k < 4; ++k) {
-            if (!sides[k] || past >= 256 || m_ground.contains(next[k]) ||
+            if (!sides[k] || streamed || past >= 256 || m_ground.contains(next[k]) ||
                 std::find(look.begin(), look.end(), next[k]) != look.end()) {
                 continue;
             }
@@ -2362,6 +2364,7 @@ std::vector<WaterWake::EditBox> WaterWake::ground_edited(const world::Scene& sce
         }
     }
     for (const world::CellCoord c : gone) m_ground.erase(c);
+    m_ground_since = world::Terrain::latest_version(); // (tiles past a side count only if changed since this look)
     return out;
 }
 
@@ -2375,6 +2378,7 @@ void WaterWake::follow_edits(const world::Scene& scene, double seconds, bool sim
         m_pending = false;
         m_pending_from.clear();
         m_ground_stale = true; // (the game's ground moves: what it left is no edit)
+        m_ground_valid = false;
         m_ground_boxes.clear();
         return;
     }
@@ -2386,13 +2390,14 @@ void WaterWake::follow_edits(const world::Scene& scene, double seconds, bool sim
         m_pending = false;
         m_pending_from.clear();
         m_ground_stale = true;
+        m_ground_valid = false;
         m_ground_boxes.clear();
         if (m_after_play > 0) --m_after_play;
         return;
     }
     // Ground edited near water, against the ground as last watched (before the watch is made afresh
     // for water changed this frame too, which would take it as seen).
-    std::vector<EditBox> ground = m_ground_stale ? std::vector<EditBox>{} : ground_edited(scene);
+    std::vector<EditBox> ground = m_ground_valid ? ground_edited(scene) : std::vector<EditBox>{};
     if (!std::ranges::equal(scene.water, m_seen)) {
         m_quiet = 0.0;
         if (!m_pending && shift_levels(m_seen, scene.water)) {
