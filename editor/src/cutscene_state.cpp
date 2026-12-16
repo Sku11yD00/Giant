@@ -49,12 +49,16 @@ std::string CutsceneState::play(const world::Scene& scene, std::string_view name
         return "from must be from 0 to its seconds (" + std::to_string(it->seconds) + ")";
     }
     if (!std::isfinite(speed) || speed < 0.0f || speed > k_max_speed) return "speed must be from 0 to 16";
-    let_go();
+    // The same one again (a scrub): its copy is current (refresh follows every edit), its entities stay posed.
+    const bool again = m_playing && m_scene == scene.identity() && m_cutscene.name == name;
+    if (!again) let_go();
     // (The one before's events still waiting name places in its copy: dropped, and counted as this one's.)
     const u64 left = m_fired.size();
     m_fired.clear();
-    m_cutscene = *it;
+    if (!again) m_cutscene = *it;
     m_scene = scene.identity();
+    ++m_serial;
+    m_camera_given_up = false;
     m_playing = true;
     m_held = false;
     m_lock_player = lock_player;
@@ -93,6 +97,14 @@ void CutsceneState::refresh(const world::Cutscene& cutscene) {
             it = m_poses.erase(it);
         }
     }
+}
+
+void CutsceneState::give_up_camera() {
+    if (!camera_yields()) return;
+    m_camera_given_up = true;
+    // (Where the person flies it is theirs: nothing handed back for the position and look.)
+    m_saved_position.reset();
+    m_saved_look.reset();
 }
 
 void CutsceneState::stop() {
@@ -261,7 +273,21 @@ void CutsceneState::apply_camera(EditorCamera& camera) {
         if (saved && now == written) now = *saved;
         saved.reset();
     };
+    // The field of view while it keys one (handed back once its keys have none: an edit took it away).
+    const auto drive_fov = [&](bool keyed) {
+        if (keyed && m_camera.fov_degrees > 0.0f) {
+            take(m_saved_fov, m_written_fov, camera.vertical_fov_degrees);
+            camera.vertical_fov_degrees = m_camera.fov_degrees;
+            m_written_fov = camera.vertical_fov_degrees;
+        } else {
+            give_back(m_saved_fov, m_written_fov, camera.vertical_fov_degrees);
+        }
+    };
     Look look{camera.yaw_degrees, camera.pitch_degrees};
+    if (m_playing && m_camera_given_up) {
+        drive_fov(!m_cutscene.camera.empty()); // (given up: the person flies it; where it is and looks are theirs)
+        return;
+    }
     if (drives_camera()) {
         take(m_saved_position, m_written_position, camera.position);
         take(m_saved_look, m_written_look, look);
@@ -270,13 +296,7 @@ void CutsceneState::apply_camera(EditorCamera& camera) {
         camera.pitch_degrees = m_camera.pitch_degrees;
         m_written_position = camera.position;
         m_written_look = {camera.yaw_degrees, camera.pitch_degrees};
-        if (m_camera.fov_degrees > 0.0f) {
-            take(m_saved_fov, m_written_fov, camera.vertical_fov_degrees);
-            camera.vertical_fov_degrees = m_camera.fov_degrees;
-            m_written_fov = camera.vertical_fov_degrees;
-        } else {
-            give_back(m_saved_fov, m_written_fov, camera.vertical_fov_degrees); // (an edit took its fov away)
-        }
+        drive_fov(true);
         return;
     }
     // Handed back, each part unless someone set it since.

@@ -107,6 +107,7 @@ struct TimelineView {
     std::string cutscene; // the one shown (empty: none; the panel picks the scene's first)
     double playhead = 0.0; // seconds
     bool previewing = false;
+    u64 preview_serial = 0; // the play (CutsceneState::serial) the preview is: only that one is the timeline's to end
     // As the panel last drew (written back by it; 0 to 0 before it has drawn): the seconds across its width.
     double shown_from = 0.0, shown_to = 0.0;
 };

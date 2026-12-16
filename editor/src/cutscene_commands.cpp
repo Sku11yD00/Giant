@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace giant::editor {
 
@@ -228,6 +229,7 @@ Json state_json(const CutsceneState& s) {
     j["queued"] = s.fired().size();
     j["lock_player"] = s.lock_player();
     j["skippable"] = s.skippable();
+    j["camera_given_up"] = s.camera_given_up();
     j["failed"] = s.failed();
     j["dropped"] = s.dropped();
     if (!s.last_error().empty()) j["last_error"] = s.last_error();
@@ -339,16 +341,7 @@ CommandResult commit(EditorState& state, CommandContext& context, Cutscene c, bo
     return CommandResult::success(std::move(out));
 }
 
-constexpr double k_same_time = 1e-6; // seconds: a key this near `t` is the one at `t`
-
-// The key at `t` (within k_same_time), if any.
-template <typename Key>
-std::optional<usize> key_at(const std::vector<Key>& keys, double t) {
-    for (usize i = 0; i < keys.size(); ++i) {
-        if (std::fabs(keys[i].t - t) <= k_same_time) return i;
-    }
-    return std::nullopt;
-}
+using world::cutscene_key_at;
 
 // Where a new key at `t` goes (keys in time order).
 template <typename Key>
@@ -397,7 +390,7 @@ CommandResult set_key(EditorState& state, CommandContext& context, const Json& a
             if (args.contains(no)) return CommandResult::failure(std::string(no) + " is for a track's key (give entity or track)");
         }
         std::vector<world::CameraKey>& keys = c.camera;
-        const std::optional<usize> at = key_at(keys, t);
+        const std::optional<usize> at = cutscene_key_at(keys, t);
         world::CameraKey k;
         if (at) {
             k = keys[*at];
@@ -451,7 +444,7 @@ CommandResult set_key(EditorState& state, CommandContext& context, const Json& a
         world::TrackPose own;
         if (const world::Entity* e = state.scene.find(track->entity)) own = {e->transform.position, e->transform.rotation, e->transform.scale};
         std::vector<world::EntityKey>& keys = track->keys;
-        const std::optional<usize> at = key_at(keys, t);
+        const std::optional<usize> at = cutscene_key_at(keys, t);
         world::EntityKey k;
         if (at) {
             k = keys[*at];
@@ -532,17 +525,17 @@ usize track_named(const Cutscene& c, const Json& args) {
     return c.tracks.size();
 }
 
-// The event list `args` name (`clip` or `sound`, its place from 0), checked; null and `why` when not.
+// The event `args` name (`clip_event` or `sound_event`, its place from 0), checked; null and `why` when not.
 struct EventNamed {
     bool clip = true;
     usize index = 0;
 };
 std::optional<EventNamed> event_named(const Cutscene& c, const Json& args, std::string& why) {
-    if (args.contains("clip") == args.contains("sound")) {
-        why = "give clip or sound (its place in the list, from 0), one of them";
+    if (args.contains("clip_event") == args.contains("sound_event")) {
+        why = "give clip_event or sound_event (its place in that list, from 0), one of them";
         return std::nullopt;
     }
-    EventNamed e{args.contains("clip"), args[args.contains("clip") ? "clip" : "sound"].get<usize>()};
+    EventNamed e{args.contains("clip_event"), args[args.contains("clip_event") ? "clip_event" : "sound_event"].get<usize>()};
     const usize count = e.clip ? c.clips.size() : c.sounds.size();
     if (e.index >= count) {
         why = "it has " + std::to_string(count) + (e.clip ? " clips" : " sounds") + " (counted from 0)";
@@ -563,19 +556,28 @@ usize move_event(std::vector<Event>& events, usize from, double to) {
     return index;
 }
 
-// Moves the key at `t` (within k_same_time) to `to`, back in time order: its new place, or why not.
+// Moves events[from] to place `index`, at `t` (an event move undone or redone: exactly where it was).
+template <typename Event>
+void place_event(std::vector<Event>& events, usize from, usize index, double t) {
+    if (from >= events.size()) return;
+    Event e = std::move(events[from]);
+    e.t = t;
+    events.erase(events.begin() + static_cast<std::ptrdiff_t>(from));
+    events.insert(events.begin() + static_cast<std::ptrdiff_t>(std::min(index, events.size())), std::move(e));
+}
+
+// Moves the key at `t` (within world::k_cutscene_same_time) to `to`, back in time order: its new
+// place, or why not.
 template <typename Key>
 std::optional<usize> move_key(std::vector<Key>& keys, double t, double to, std::string& why) {
-    const std::optional<usize> at = key_at(keys, t);
+    const std::optional<usize> at = cutscene_key_at(keys, t);
     if (!at) {
         why = "no key at that time (get_cutscenes lists them)";
         return std::nullopt;
     }
-    for (usize i = 0; i < keys.size(); ++i) {
-        if (i != *at && std::fabs(keys[i].t - to) <= k_same_time) {
-            why = "a key is already at " + std::to_string(to) + " s (remove it first)";
-            return std::nullopt;
-        }
+    if (cutscene_key_at(keys, to, *at)) {
+        why = "a key is already at " + std::to_string(to) + " s (remove it first)";
+        return std::nullopt;
     }
     Key k = keys[*at];
     k.t = to;
@@ -585,15 +587,124 @@ std::optional<usize> move_key(std::vector<Key>& keys, double t, double to, std::
     return index;
 }
 
-// One cutscene by name, copied to change (an edit command's start), or the failure to return.
-std::optional<Cutscene> copy_named(const EditorState& state, const Json& args, CommandResult& failure) {
+// The scene's cutscene `args` name, or the failure to return.
+Cutscene* named(EditorState& state, const Json& args, CommandResult& failure) {
     const std::string name = args["name"].get<std::string>();
-    const Cutscene* found = find(state.scene.cutscenes, name);
-    if (found == nullptr) {
-        failure = CommandResult::failure("the scene has no cutscene named \"" + name + "\" (get_cutscenes lists them)");
-        return std::nullopt;
+    Cutscene* found = find(state.scene.cutscenes, name);
+    if (found == nullptr) failure = CommandResult::failure("the scene has no cutscene named \"" + name + "\" (get_cutscenes lists them)");
+    return found;
+}
+
+// Records a small edit of the cutscene `name`, made already: `undo` and `redo` (each taking the
+// cutscene, found again by its name) keep only what changed, not the cutscene (a step a few dozen
+// bytes, where two copies of one at the caps are about 1.4 MB). Every step after it is undone
+// first, so what they name (a key's time, an event's place) is where it was. The one playing
+// follows the edit, its undo and its redo (follow_edit: EditorState::cutscene_edits counted).
+template <typename Undo, typename Redo>
+void record_small_edit(EditorState& state, CommandContext& context, const std::string& name, Undo undo, Redo redo) {
+    context.record(scene_change(
+        state,
+        [&state, name, undo = std::move(undo)] {
+            if (Cutscene* c = find(state.scene.cutscenes, name)) undo(*c);
+            follow_edit(state, name);
+        },
+        [&state, name, redo = std::move(redo)] {
+            if (Cutscene* c = find(state.scene.cutscenes, name)) redo(*c);
+            follow_edit(state, name);
+        }));
+    follow_edit(state, name);
+}
+
+// The latest time a key or event of `c` lies at (0: none).
+double latest_time(const Cutscene& c) {
+    double t = 0.0;
+    if (!c.camera.empty()) t = std::max(t, c.camera.back().t);
+    for (const world::EntityTrack& track : c.tracks) {
+        if (!track.keys.empty()) t = std::max(t, track.keys.back().t);
     }
-    return *found;
+    if (!c.clips.empty()) t = std::max(t, c.clips.back().t);
+    if (!c.sounds.empty()) t = std::max(t, c.sounds.back().t);
+    return t;
+}
+
+// add_cutscene_event's work: one clip or sound put in at `t`, after those already there, checked
+// as set_cutscene checks it (and its entity in the scene), within the cutscene's and the scene's caps.
+CommandResult add_event(EditorState& state, CommandContext& context, const Json& args) {
+    CommandResult failure;
+    Cutscene* c = named(state, args, failure);
+    if (c == nullptr) return failure;
+    const bool clip = args.contains("clip");
+    if (clip == args.contains("sound")) return CommandResult::failure("give clip (a clip's name) or sound (a sound's name), one of them");
+    // Checked as one event of a cutscene of its length (the same words set_cutscene's check uses).
+    Cutscene probe;
+    probe.name = c->name;
+    probe.seconds = c->seconds;
+    const double t = args["t"].get<double>();
+    if (clip) {
+        for (const char* no : {"at", "loudness", "rate"}) {
+            if (args.contains(no)) return CommandResult::failure(std::string(no) + " is for a sound");
+        }
+        if (!args.contains("entity")) return CommandResult::failure("a clip needs the entity it plays on");
+        world::ClipEvent e;
+        e.t = t;
+        e.entity = args["entity"].get<world::EntityId>();
+        e.clip = args["clip"].get<std::string>();
+        e.blend_seconds = args.value("blend_seconds", e.blend_seconds);
+        e.loop = args.value("loop", e.loop);
+        e.speed = args.value("speed", e.speed);
+        probe.clips.push_back(std::move(e));
+    } else {
+        for (const char* no : {"blend_seconds", "loop", "speed"}) {
+            if (args.contains(no)) return CommandResult::failure(std::string(no) + " is for a clip");
+        }
+        if (args.contains("entity") == args.contains("at")) return CommandResult::failure("a sound has an entity who says it or at, one of them");
+        world::SoundEvent e;
+        e.t = t;
+        e.sound = args["sound"].get<std::string>();
+        if (args.contains("entity")) e.entity = args["entity"].get<world::EntityId>();
+        if (args.contains("at")) e.at = dvec3_from(args["at"]);
+        e.loudness = args.value("loudness", e.loudness);
+        e.rate = args.value("rate", e.rate);
+        probe.sounds.push_back(std::move(e));
+    }
+    if (const auto bad = world::check_cutscene(probe)) return CommandResult::failure(*bad);
+    if (!may_be_elsewhere(state)) {
+        const Json missing = missing_entities(state, probe);
+        if (!missing.empty()) return CommandResult::failure("entity " + missing[0].dump() + " is not in the scene");
+    }
+    if ((clip ? c->clips.size() : c->sounds.size()) >= world::k_max_cutscene_events) {
+        return CommandResult::failure("a cutscene has at most " + std::to_string(world::k_max_cutscene_events) + (clip ? " clips" : " sounds"));
+    }
+    usize events = 0;
+    for (const Cutscene& o : state.scene.cutscenes) events += world::cutscene_events(o);
+    if (events >= world::k_max_scene_cutscene_events) {
+        return CommandResult::failure("a scene's cutscenes have at most " + std::to_string(world::k_max_scene_cutscene_events) +
+                                      " clips and sounds in all");
+    }
+    const std::string name = c->name;
+    Json out;
+    if (clip) {
+        world::ClipEvent e = std::move(probe.clips[0]);
+        const auto at = std::upper_bound(c->clips.begin(), c->clips.end(), t, [](double v, const world::ClipEvent& o) { return v < o.t; });
+        const usize index = static_cast<usize>(at - c->clips.begin());
+        c->clips.insert(at, e);
+        record_small_edit(
+            state, context, name, [index](Cutscene& o) { if (index < o.clips.size()) o.clips.erase(o.clips.begin() + static_cast<std::ptrdiff_t>(index)); },
+            [index, e](Cutscene& o) { o.clips.insert(o.clips.begin() + static_cast<std::ptrdiff_t>(std::min(index, o.clips.size())), e); });
+        out["clip_event"] = index;
+    } else {
+        world::SoundEvent e = std::move(probe.sounds[0]);
+        const auto at = std::upper_bound(c->sounds.begin(), c->sounds.end(), t, [](double v, const world::SoundEvent& o) { return v < o.t; });
+        const usize index = static_cast<usize>(at - c->sounds.begin());
+        c->sounds.insert(at, e);
+        record_small_edit(
+            state, context, name, [index](Cutscene& o) { if (index < o.sounds.size()) o.sounds.erase(o.sounds.begin() + static_cast<std::ptrdiff_t>(index)); },
+            [index, e](Cutscene& o) { o.sounds.insert(o.sounds.begin() + static_cast<std::ptrdiff_t>(std::min(index, o.sounds.size())), e); });
+        out["sound_event"] = index;
+    }
+    CommandResult r = CommandResult::success(summary_json(state, *find(state.scene.cutscenes, name)));
+    r.value.update(out);
+    return r;
 }
 
 // What show_timeline reports: the cutscene shown, its playhead and preview, the panel's view.
@@ -637,17 +748,19 @@ CommandResult show_timeline(const Json& args, EditorState& state) {
     const bool preview = args.contains("preview") ? args["preview"].get<bool>() : view.previewing && held;
     if (preview && state.cutscenes == nullptr) return no_cutscenes();
     const bool moved = name != view.cutscene || time != view.playhead;
-    view.cutscene = name;
-    view.playhead = time;
     if (preview && (!held || moved || !view.previewing)) {
-        // Held at the playhead (as play_cutscene at speed 0): the view and its entities where it puts them.
-        const std::string error = state.cutscenes->play(state.scene, name, time, 0.0f);
-        if (!error.empty()) return CommandResult::failure(error);
+        // Held at the playhead (as play_cutscene at speed 0): the view and its entities where it puts
+        // them. A preview neither holds the player still nor is anything to skip.
+        const std::string error = state.cutscenes->play(state.scene, name, time, 0.0f, false, true);
+        if (!error.empty()) return CommandResult::failure(error); // (nothing changed: the view is set after)
+        view.preview_serial = state.cutscenes->serial();
         state.cutscenes->apply_camera(state.camera);
     } else if (!preview && view.previewing && held) {
         state.cutscenes->cancel();
         state.cutscenes->apply_camera(state.camera);
     }
+    view.cutscene = name;
+    view.playhead = time;
     view.previewing = preview;
     (void)state.layout.show(k_timeline_panel);
     return CommandResult::success(timeline_view_json(state));
@@ -755,14 +868,14 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
              const double t = args["t"].get<double>();
              bool track_removed = false;
              if (!args.contains("entity") && !args.contains("track")) {
-                 const std::optional<usize> at = key_at(c.camera, t);
+                 const std::optional<usize> at = cutscene_key_at(c.camera, t);
                  if (!at) return CommandResult::failure("it has no camera key at that time (get_cutscenes lists them)");
                  c.camera.erase(c.camera.begin() + static_cast<std::ptrdiff_t>(*at));
              } else {
                  const usize i = track_named(c, args);
                  if (i >= c.tracks.size()) return CommandResult::failure("it has no such track");
                  std::vector<world::EntityKey>& keys = c.tracks[i].keys;
-                 const std::optional<usize> at = key_at(keys, t);
+                 const std::optional<usize> at = cutscene_key_at(keys, t);
                  if (!at) return CommandResult::failure("that track has no key at that time (get_cutscenes lists them)");
                  keys.erase(keys.begin() + static_cast<std::ptrdiff_t>(*at));
                  if (keys.empty()) {
@@ -779,9 +892,9 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
         {"move_cutscene_key",
          "Moves the key at `t` seconds (within a microsecond) to `to` seconds, keeping all it holds: a camera "
          "key, or with `entity` or `track` that track's; put back in time order. Refused onto another key of "
-         "the same camera or track, or past the cutscene's end. One undo step (that cutscene alone kept), so "
-         "a key dragged on the timeline is one. The one playing follows at its time. Returns the counts and "
-         "`camera_key` or `track` and `track_key`: its new place.",
+         "the same camera or track, past the cutscene's end, or onto its own time (nothing to move). One undo "
+         "step keeping only the times (a key dragged on the timeline is one). The one playing follows at its "
+         "time. Returns the counts and `camera_key` or `track` and `track_key`: its new place.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"name", "t", "to"}},
@@ -793,89 +906,179 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
          false,
          [&state](const Json& args, CommandContext& context) {
              CommandResult failure;
-             std::optional<Cutscene> c = copy_named(state, args, failure);
-             if (!c) return failure;
+             Cutscene* c = named(state, args, failure);
+             if (c == nullptr) return failure;
              if (args.contains("entity") && args.contains("track")) return CommandResult::failure("give entity or track, not both");
              const double t = args["t"].get<double>(), to = args["to"].get<double>();
              if (to > c->seconds) return CommandResult::failure("to must be within its seconds (" + std::to_string(c->seconds) + ")");
+             const bool camera = !args.contains("entity") && !args.contains("track");
+             const usize track = camera ? 0 : track_named(*c, args);
+             if (!camera && track >= c->tracks.size()) return CommandResult::failure("it has no such track");
              std::string why;
-             Json out;
-             if (!args.contains("entity") && !args.contains("track")) {
-                 const std::optional<usize> index = move_key(c->camera, t, to, why);
-                 if (!index) return CommandResult::failure("camera: " + why);
-                 out = {{"camera_key", *index}};
+             const auto move_one = [&](auto& keys) -> std::optional<std::pair<usize, double>> {
+                 const std::optional<usize> at = cutscene_key_at(keys, t);
+                 if (at && std::fabs(keys[*at].t - to) <= world::k_cutscene_same_time) {
+                     why = "it is at " + std::to_string(to) + " s already (nothing to move)";
+                     return std::nullopt;
+                 }
+                 const double was = at ? keys[*at].t : t;
+                 const std::optional<usize> index = move_key(keys, t, to, why);
+                 if (!index) return std::nullopt;
+                 return std::pair{*index, was};
+             };
+             const auto moved = camera ? move_one(c->camera) : move_one(c->tracks[track].keys);
+             if (!moved) return CommandResult::failure((camera ? std::string("camera: ") : "track " + std::to_string(track) + ": ") + why);
+             const double from = moved->second;
+             // (Undone: the key at `to` back to exactly where it was; redone: there to `to`.)
+             const auto shift = [camera, track](double a, double b) {
+                 return [camera, track, a, b](Cutscene& o) {
+                     std::string ignored;
+                     if (camera) {
+                         (void)move_key(o.camera, a, b, ignored);
+                     } else if (track < o.tracks.size()) {
+                         (void)move_key(o.tracks[track].keys, a, b, ignored);
+                     }
+                 };
+             };
+             const std::string name = c->name;
+             record_small_edit(state, context, name, shift(to, from), shift(from, to));
+             CommandResult r = CommandResult::success(summary_json(state, *find(state.scene.cutscenes, name)));
+             if (camera) {
+                 r.value["camera_key"] = moved->first;
              } else {
-                 const usize i = track_named(*c, args);
-                 if (i >= c->tracks.size()) return CommandResult::failure("it has no such track");
-                 const std::optional<usize> index = move_key(c->tracks[i].keys, t, to, why);
-                 if (!index) return CommandResult::failure("track " + std::to_string(i) + ": " + why);
-                 out = {{"track", i}, {"track_key", *index}};
+                 r.value["track"] = track;
+                 r.value["track_key"] = moved->first;
              }
-             CommandResult r = commit(state, context, std::move(*c), false);
-             if (r.ok) r.value.update(out);
              return r;
          }});
 
     const Json event_place = {{"type", "integer"}, {"minimum", 0}, {"maximum", world::k_max_cutscene_events - 1}};
     add(registry,
         {"move_cutscene_event",
-         "Moves one of a cutscene's events to `to` seconds: `clip` or `sound`, its place in that list (from 0, "
-         "in time order, as get_cutscenes gives them); it goes after those already at that time. One undo step "
-         "(that cutscene alone kept); the one playing follows at its time. Returns the counts and `clip` or "
-         "`sound`: its new place.",
+         "Moves one of a cutscene's events to `to` seconds: `clip_event` or `sound_event`, its place in the "
+         "clips or the sounds (from 0, in time order, as get_cutscenes gives them); it goes after those already "
+         "at that time. Refused onto its own time (nothing to move). One undo step keeping only its places and "
+         "times; the one playing follows at its time. Returns the counts and `clip_event` or `sound_event`: "
+         "its new place.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"name", "to"}},
               {"properties",
                {{"name", name_schema()},
-                {"clip", event_place},
-                {"sound", event_place},
+                {"clip_event", event_place},
+                {"sound_event", event_place},
                 {"to", number(0, world::k_max_cutscene_seconds, "Where it goes: seconds from the start, within its seconds.")}}}},
          false,
          [&state](const Json& args, CommandContext& context) {
              CommandResult failure;
-             std::optional<Cutscene> c = copy_named(state, args, failure);
-             if (!c) return failure;
+             Cutscene* c = named(state, args, failure);
+             if (c == nullptr) return failure;
              std::string why;
              const std::optional<EventNamed> e = event_named(*c, args, why);
              if (!e) return CommandResult::failure(why);
              const double to = args["to"].get<double>();
              if (to > c->seconds) return CommandResult::failure("to must be within its seconds (" + std::to_string(c->seconds) + ")");
-             const usize index = e->clip ? move_event(c->clips, e->index, to) : move_event(c->sounds, e->index, to);
-             CommandResult r = commit(state, context, std::move(*c), false);
-             if (r.ok) r.value[e->clip ? "clip" : "sound"] = index;
+             const usize from = e->index;
+             const double was = e->clip ? c->clips[from].t : c->sounds[from].t;
+             if (std::fabs(was - to) <= world::k_cutscene_same_time) {
+                 return CommandResult::failure("it is at " + std::to_string(to) + " s already (nothing to move)");
+             }
+             const usize index = e->clip ? move_event(c->clips, from, to) : move_event(c->sounds, from, to);
+             const bool clip = e->clip;
+             const auto place = [clip](usize a, usize b, double t) {
+                 return [clip, a, b, t](Cutscene& o) {
+                     if (clip) {
+                         place_event(o.clips, a, b, t);
+                     } else {
+                         place_event(o.sounds, a, b, t);
+                     }
+                 };
+             };
+             const std::string name = c->name;
+             record_small_edit(state, context, name, place(index, from, was), place(from, index, to));
+             CommandResult r = CommandResult::success(summary_json(state, *find(state.scene.cutscenes, name)));
+             r.value[clip ? "clip_event" : "sound_event"] = index;
              return r;
          }});
 
     add(registry,
         {"remove_cutscene_event",
-         "Takes one of a cutscene's events out: `clip` or `sound`, its place in that list (from 0, as "
-         "get_cutscenes gives them). One undo step (that cutscene alone kept); the one playing follows.",
+         "Takes one of a cutscene's events out: `clip_event` or `sound_event`, its place in the clips or the "
+         "sounds (from 0, as get_cutscenes gives them). One undo step keeping only that event; the one playing "
+         "follows.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"name"}},
-              {"properties", {{"name", name_schema()}, {"clip", event_place}, {"sound", event_place}}}},
+              {"properties", {{"name", name_schema()}, {"clip_event", event_place}, {"sound_event", event_place}}}},
          false,
          [&state](const Json& args, CommandContext& context) {
              CommandResult failure;
-             std::optional<Cutscene> c = copy_named(state, args, failure);
-             if (!c) return failure;
+             Cutscene* c = named(state, args, failure);
+             if (c == nullptr) return failure;
              std::string why;
              const std::optional<EventNamed> e = event_named(*c, args, why);
              if (!e) return CommandResult::failure(why);
+             const usize index = e->index;
+             const std::string name = c->name;
+             // (Undone: put back in its place; redone: taken out again.)
+             const auto take_out = [index](auto& events) {
+                 if (index < events.size()) events.erase(events.begin() + static_cast<std::ptrdiff_t>(index));
+             };
+             const auto put_back = [index](auto& events, const auto& event) {
+                 events.insert(events.begin() + static_cast<std::ptrdiff_t>(std::min(index, events.size())), event);
+             };
              if (e->clip) {
-                 c->clips.erase(c->clips.begin() + static_cast<std::ptrdiff_t>(e->index));
+                 world::ClipEvent event = std::move(c->clips[index]);
+                 take_out(c->clips);
+                 record_small_edit(
+                     state, context, name, [put_back, event](Cutscene& o) { put_back(o.clips, event); },
+                     [take_out](Cutscene& o) { take_out(o.clips); });
              } else {
-                 c->sounds.erase(c->sounds.begin() + static_cast<std::ptrdiff_t>(e->index));
+                 world::SoundEvent event = std::move(c->sounds[index]);
+                 take_out(c->sounds);
+                 record_small_edit(
+                     state, context, name, [put_back, event](Cutscene& o) { put_back(o.sounds, event); },
+                     [take_out](Cutscene& o) { take_out(o.sounds); });
              }
-             return commit(state, context, std::move(*c), false);
+             return CommandResult::success(summary_json(state, *find(state.scene.cutscenes, name)));
          }});
+
+    add(registry,
+        {"add_cutscene_event",
+         "Puts one event into a cutscene at `t` seconds, after those already at that time: a `clip` (its name; "
+         "played on `entity`, a skinned mesh entity, as play_animation: `blend_seconds` default 0.2, `loop` "
+         "default true, `speed` default 1) or a `sound` (its name, get_audio lists them; said by `entity` as "
+         "speak, or made `at` a point as play_sound, one of them; `loudness` default 1, `rate`), as "
+         "set_cutscene's clips and sounds. Its entity must be in the scene. One undo step keeping only that "
+         "event; the one playing follows at its time (an event before its time does not fire). Returns "
+         "the counts and `clip_event` or `sound_event`: its place.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"name", "t"}},
+              {"properties",
+               {{"name", name_schema()},
+                {"t", time_schema()},
+                {"clip", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_cutscene_clip_bytes},
+                          {"description", "A clip's name (on the entity's skinned mesh)."}}},
+                {"sound", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_cutscene_sound_bytes},
+                           {"description", "A sound's name (get_audio lists them)."}}},
+                {"entity", id_schema("A clip's skinned entity, or who says a sound.")},
+                {"at", point_schema("Where a sound is made, when no entity says it.")},
+                {"blend_seconds", number(0, world::k_max_cutscene_blend, "A clip's fade from what showed. Default 0.2.")},
+                {"loop", {{"type", "boolean"}, {"description", "A clip goes round. Default true."}}},
+                {"speed", number(-world::k_max_cutscene_clip_speed, world::k_max_cutscene_clip_speed, "A clip's speed. Default 1.")},
+                {"loudness", number(0, world::k_max_cutscene_loudness, "A sound's level at 1 m. Default 1.")},
+                {"rate", number(world::k_min_cutscene_sound_rate, world::k_max_cutscene_sound_rate,
+                                "How fast a sound is played (default: the command's own).")}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) { return add_event(state, context, args); }});
 
     add(registry,
         {"change_cutscene",
          "Changes a cutscene's length (`seconds`, 0.01 to 600: refused while a key or event lies past it) or "
-         "what happens at its `end` (stop, hold, loop) without sending it whole. Undoable (that cutscene alone "
-         "kept); the one playing follows at its time. Returns the counts.",
+         "what happens at its `end` (stop, hold, loop) without sending it whole; give one or both. One undo step "
+         "keeping only those (none when nothing changes: `changed` false). The one playing follows at its time. "
+         "Returns the counts and `changed`.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"name"}},
@@ -886,11 +1089,33 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
          false,
          [&state](const Json& args, CommandContext& context) {
              CommandResult failure;
-             std::optional<Cutscene> c = copy_named(state, args, failure);
-             if (!c) return failure;
-             if (args.contains("seconds")) c->seconds = args["seconds"].get<double>();
-             if (args.contains("end")) c->end = *world::cutscene_end_from_string(args["end"].get<std::string>());
-             return commit(state, context, std::move(*c), false);
+             Cutscene* c = named(state, args, failure);
+             if (c == nullptr) return failure;
+             if (!args.contains("seconds") && !args.contains("end")) return CommandResult::failure("give seconds or end (nothing to change)");
+             const double seconds = args.value("seconds", c->seconds);
+             const world::CutsceneEnd end = args.contains("end") ? *world::cutscene_end_from_string(args["end"].get<std::string>()) : c->end;
+             if (const double latest = latest_time(*c); latest > seconds) {
+                 return CommandResult::failure("a key or event lies at " + std::to_string(latest) + " s, past " + std::to_string(seconds) +
+                                               " (move or remove it first)");
+             }
+             const bool changed = seconds != c->seconds || end != c->end;
+             const std::string name = c->name;
+             if (changed) {
+                 const double was_seconds = c->seconds;
+                 const world::CutsceneEnd was_end = c->end;
+                 c->seconds = seconds;
+                 c->end = end;
+                 const auto set = [](double s, world::CutsceneEnd e) {
+                     return [s, e](Cutscene& o) {
+                         o.seconds = s;
+                         o.end = e;
+                     };
+                 };
+                 record_small_edit(state, context, name, set(was_seconds, was_end), set(seconds, end));
+             }
+             CommandResult r = CommandResult::success(summary_json(state, *find(state.scene.cutscenes, name)));
+             r.value["changed"] = changed;
+             return r;
          }});
 
     add(registry,
@@ -933,7 +1158,8 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
          "Plays one of the scene's cutscenes in the view, from `from` seconds (default 0; events before it do "
          "not fire) at `speed` (0 to 16, default 1; 0 holds it at `from`). While it plays its camera keys drive "
          "the view (the editor's camera, or play's eyes) and hand it back at its end, each part (position, "
-         "look, field of view) unless something else set it since; its tracks move their "
+         "look, field of view) unless something else set it since (one held at speed 0 gives the editor's "
+         "camera up to the person who flies it, until it is played again); its tracks move their "
          "entities in the view only (not saved, not on the undo history; back where the scene has them when it "
          "ends); its clips and sounds are played once each as time passes them (as play_animation, speak and "
          "play_sound, from the next frame, 32 a frame at most, the rest after), also when a long frame jumps over "
@@ -1030,7 +1256,9 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
          "puts the view at, the `entities` its tracks move now and how many tracks are `missing` their entity, "
          "the `clips_fired` and `sounds_fired` since it started, those `queued` to run (32 a frame), `failed` "
          "(their command refused: `last_error` says why) and `dropped` (past the queue's cap, or still queued "
-         "when it was stopped, replaced or edited, or another scene was loaded), `lock_player` and `skippable`.",
+         "when it was stopped, replaced or edited, or another scene was loaded), `lock_player`, `skippable` and "
+         "`camera_given_up` (held, the person flew the editor camera: its entities still posed, the camera theirs "
+         "until it is played again).",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,
          [&state](const Json&, CommandContext&) {

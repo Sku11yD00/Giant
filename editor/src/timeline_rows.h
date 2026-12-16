@@ -3,8 +3,9 @@
 // track's keys, its clips, its sounds), the ruler that maps seconds to
 // pixels and back (zoom about a point, pan, tick spacing), the markers worth
 // drawing in a row (those within the view, at most one a pixel column) and
-// the one under the pointer, and the commands an edit on the timeline runs
-// (a key or event moved or taken out, the selected entity keyed). The panel
+// the one under the pointer, snapping a drag and stepping by frames, and the
+// commands an edit on the timeline runs (a key or event moved or taken out,
+// a key's position or ease, the selected entity keyed). The panel
 // (ui/timeline_panel.h) builds the rows again only when the cutscene's data
 // changed (EditorState::cutscene_edits, the scene's generation), so a frame
 // that changes nothing costs a binary search a row it shows and allocates
@@ -77,8 +78,9 @@ double timeline_tick_step(double pixels_per_second, float min_pixels);
 
 // The markers of `row` worth drawing: within the ruler's strip (`radius` pixels of slack either
 // side), at most one a pixel column (the first there). Their places in `row.times` go into `out`
-// (cleared first; reserve it once: it never holds more than the strip's width plus the slack).
-// Bounded by the strip's width, whatever the row holds: a binary search for each column drawn.
+// (cleared first; reserve it once: it is never grown, so it holds at most its capacity, those
+// furthest right left out past that). Bounded by the strip's width, whatever the row holds: a
+// binary search for each column drawn.
 void visible_timeline_markers(const TimelineRow& row, const TimeRuler& ruler, float radius, std::vector<u32>& out);
 
 // The marker of `row` nearest `x` within `radius` pixels (none: none there).
@@ -102,7 +104,7 @@ struct TimelineEdit {
 };
 
 // Taking a marker out: a key by remove_cutscene_key (a track left with none goes), a clip or a sound
-// by remove_cutscene_event. None (and `why`): no such marker. Neither sends the cutscene whole.
+// by remove_cutscene_event (clip_event or sound_event: its place). None (and `why`): no such marker. Neither sends the cutscene whole.
 std::optional<TimelineEdit> remove_timeline_marker(const world::Cutscene& cutscene, const TimelineMarker& marker, std::string& why);
 // Moving a marker to `t` (kept within the cutscene's length), one command (one undo step): a key by
 // move_cutscene_key, put back in time order (refused where another key of its row already is,
@@ -110,17 +112,47 @@ std::optional<TimelineEdit> remove_timeline_marker(const world::Cutscene& cutsce
 // `why`): refused. `select` is where it will be.
 std::optional<TimelineEdit> move_timeline_marker(const world::Cutscene& cutscene, const TimelineMarker& marker, double t,
                                                  std::string& why);
+// A key's position or ease changed (the key inspector): set_cutscene_key at its time (a track's by its
+// place), the fields given. None (and `why`): not a key, gone, or nothing to change.
+struct TimelineKeyChange {
+    std::optional<DVec3> position;
+    std::optional<world::CutsceneEase> ease;
+};
+std::optional<TimelineEdit> change_timeline_key(const world::Cutscene& cutscene, const TimelineMarker& marker,
+                                                const TimelineKeyChange& change, std::string& why);
+
+// Snapping a marker dragged to `t` (rows.rows[`row`].times[`self`]): off (Alt held), to the
+// millisecond; on, to the playhead or another marker within `reach_pixels` (the nearest: of any row,
+// its own row's events too, not its own row's keys, where a key cannot go), else to the nearest
+// frame at `fps`. Kept within 0 to `seconds`. A binary search a row.
+struct TimelineSnap {
+    bool on = true;
+    double fps = 30.0;      // frames a second (0: no frames)
+    double playhead = -1.0; // negative: not snapped to
+    double pixels_per_second = 100.0;
+    float reach_pixels = 6.0f;
+};
+double snap_timeline_time(double t, const TimelineRows& rows, usize row, u32 self, const TimelineSnap& snap, double seconds);
+// `t` on the nearest frame at `fps` (`snap` false or no fps: the nearest millisecond), within 0 to
+// `seconds`: where a scrub holds (a move within one frame sends nothing).
+double timeline_frame_time(double t, double fps, bool snap, double seconds);
+// The next frame's time after `t` at `fps` (direction 1) or the one before it (-1), on the frame
+// grid (a time on a frame goes a whole frame), within 0 to `seconds`.
+double timeline_step_frame(double t, double fps, int direction, double seconds);
+
 // set_cutscene_key's arguments keying `entity` where the scene has it now at `t` (its rotation and
 // scale too when its track keys them).
 ai::Json key_entity_args(const world::Cutscene& cutscene, const world::Entity& entity, double t);
 
-// The cutscene shown is held at the playhead for the timeline (TimelineView::previewing) and still
-// plays so: at speed 0.
+// The cutscene shown is held at the playhead for the timeline (TimelineView::previewing): the play
+// it started (TimelineView::preview_serial, CutsceneState::serial: no play since, the AI's own at
+// speed 0 neither) still plays so, at speed 0.
 bool timeline_holds_preview(const EditorState& state);
 // Each frame (the panels', open or not): a preview the timeline holds is ended (stop_cutscene: the
-// view handed back, the entities back) when its panel was closed or another scene came
-// (`seen_generation`, the scene generation it last saw, is moved on); one that is no longer held
-// (played on, stopped, another played) is let go of. True when it stopped one.
-bool settle_timeline_preview(EditorState& state, ai::CommandRegistry& commands, bool panel_open, u64& seen_generation);
+// view handed back, the entities back) when its panel was closed, another scene came
+// (`seen_generation`, the scene generation it last saw, is moved on) or the editor is in Play
+// (`in_play`); one that is no longer held (played on, stopped, another played) is let go of. True
+// when it stopped one.
+bool settle_timeline_preview(EditorState& state, ai::CommandRegistry& commands, bool panel_open, bool in_play, u64& seen_generation);
 
 } // namespace giant::editor

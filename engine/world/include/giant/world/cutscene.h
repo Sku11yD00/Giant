@@ -14,6 +14,7 @@
 #include "giant/core/math.h"
 #include "giant/core/types.h"
 
+#include <algorithm>
 #include <optional>
 #include <span>
 #include <string>
@@ -160,6 +161,21 @@ usize cutscene_segment(std::span<const Key> keys, double t) {
         }
     }
     return lo;
+}
+
+// Two key times this near are the same time (seconds): a key "at t" is the one within it.
+constexpr double k_cutscene_same_time = 1e-6;
+// The key at `t` (within k_cutscene_same_time), not counting keys[`other_than`]; none: no key
+// there. Keys in time order: a binary search.
+template <typename Key>
+std::optional<usize> cutscene_key_at(const std::vector<Key>& keys, double t, usize other_than = static_cast<usize>(-1)) {
+    const auto first = std::lower_bound(keys.begin(), keys.end(), t - k_cutscene_same_time,
+                                        [](const Key& k, double v) { return k.t < v; });
+    for (auto it = first; it != keys.end() && it->t <= t + k_cutscene_same_time; ++it) {
+        const usize i = static_cast<usize>(it - keys.begin());
+        if (i != other_than) return i;
+    }
+    return std::nullopt;
 }
 
 // A point on the centripetal Catmull-Rom curve from p1 to p2 (u from 0 to

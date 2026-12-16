@@ -1,8 +1,9 @@
 // The Timeline panel's logic (cutscene piece 2): a cutscene laid out as rows,
 // the ruler mapping seconds to pixels, the markers drawn (culled to the view,
 // one a pixel column) and hit, the edits it runs as commands (one undo step
-// each), show_timeline, and a preview ended with its panel or another scene.
-// At the caps, how long laying out the rows and a frame's markers take.
+// each), show_timeline, and a preview ended with its panel, another scene or
+// Play. At the caps: markers drawn bounded by the strip, a scrub re-played in
+// place (how long they take is printed, not checked).
 #include "../src/cutscene_state.h"
 #include "../src/editor_commands.h"
 #include "../src/mesh_library.h"
@@ -324,28 +325,28 @@ GIANT_TEST("timeline preview: ended when its panel closes or another scene comes
     GIANT_CHECK(f.run("show_timeline", {{"name", "intro"}, {"time", 4}, {"preview", true}}).ok);
     GIANT_CHECK(timeline_holds_preview(f.state));
     // Open: kept, frame after frame.
-    GIANT_CHECK(!settle_timeline_preview(f.state, f.commands, true, seen) && f.cutscenes.playing() && f.state.timeline_view.previewing);
+    GIANT_CHECK(!settle_timeline_preview(f.state, f.commands, true, false, seen) && f.cutscenes.playing() && f.state.timeline_view.previewing);
     // Closed: stopped, the view handed back.
-    GIANT_CHECK(settle_timeline_preview(f.state, f.commands, false, seen));
+    GIANT_CHECK(settle_timeline_preview(f.state, f.commands, false, false, seen));
     GIANT_CHECK(!f.cutscenes.playing() && !f.state.timeline_view.previewing && f.state.camera.position == DVec3(100, 50, 100));
     GIANT_CHECK(f.cutscenes.poses().empty());
 
     // Another scene: stopped though the panel is open.
     GIANT_CHECK(f.run("show_timeline", {{"preview", true}}).ok && f.cutscenes.playing());
     ++f.state.scene_generation;
-    GIANT_CHECK(settle_timeline_preview(f.state, f.commands, true, seen) && !f.cutscenes.playing() && seen == f.state.scene_generation);
+    GIANT_CHECK(settle_timeline_preview(f.state, f.commands, true, false, seen) && !f.cutscenes.playing() && seen == f.state.scene_generation);
 
     // Played on (speed 1): no longer the timeline's; closing the panel leaves it playing.
     GIANT_CHECK(f.run("show_timeline", {{"preview", true}}).ok);
     GIANT_CHECK(f.run("play_cutscene", {{"name", "intro"}, {"from", 4}}).ok);
-    GIANT_CHECK(!settle_timeline_preview(f.state, f.commands, false, seen) && f.cutscenes.playing() && !f.state.timeline_view.previewing);
+    GIANT_CHECK(!settle_timeline_preview(f.state, f.commands, false, false, seen) && f.cutscenes.playing() && !f.state.timeline_view.previewing);
     // A play at speed 0 the AI made itself is not the timeline's either.
     GIANT_CHECK(f.run("play_cutscene", {{"name", "intro"}, {"from", 4}, {"speed", 0}}).ok);
-    GIANT_CHECK(!settle_timeline_preview(f.state, f.commands, false, seen) && f.cutscenes.playing());
+    GIANT_CHECK(!settle_timeline_preview(f.state, f.commands, false, false, seen) && f.cutscenes.playing());
     GIANT_CHECK(f.run("stop_cutscene").ok);
 }
 
-GIANT_TEST("timeline at the caps: rows laid out and a frame's markers within budget, culled to the view") {
+GIANT_TEST("timeline at the caps: a row draws no more markers than the strip has pixel columns, never grows its list; a scrub re-plays in place") {
     Fixture f;
     // 64 tracks x 128 keys (8192, the cap), 1024 camera keys, 1024 clips, 1024 sounds over 600 s.
     std::vector<world::EntityId> ids;
@@ -414,17 +415,43 @@ GIANT_TEST("timeline at the caps: rows laid out and a frame's markers within bud
     GIANT_CHECK(drawn_out == rows.markers);
     // 10 s in view: about 1/60 of each row (+ the slack): camera 20, clips 20, sounds 20, tracks 64 x 3.
     GIANT_CHECK(drawn_in <= 20 + 20 + 20 + 64 * 4 + 67 * 2);
-    // Narrower than a row has markers: one a pixel column (1024 camera keys over 400 px).
+    // Narrower than a row has markers: one a pixel column at most, every row (1024 camera keys over 400 px).
     r.width = 400.0f;
     r.fit(huge.seconds);
+    for (const TimelineRow& row : rows.rows) {
+        visible_timeline_markers(row, r, 5.0f, shown);
+        GIANT_CHECK(shown.size() <= static_cast<usize>(r.width) + 2 * 5 + 1);
+        for (usize i = 1; i < shown.size(); ++i) GIANT_CHECK(std::floor(r.x_of(row.times[shown[i]])) > std::floor(r.x_of(row.times[shown[i - 1]])));
+    }
     visible_timeline_markers(rows.rows[0], r, 5.0f, shown);
-    GIANT_CHECK(shown.size() <= 411 && shown.size() > 300);
+    GIANT_CHECK(shown.size() > 300);
     GIANT_CHECK(shown.capacity() == 4096); // (nothing grown on a frame)
-    // A scrub frame: the cutscene held at a time (play_cutscene at speed 0 copies it whole).
+    // A list with less room than the strip has columns (an 8K strip over a list made for less): filled
+    // to its room, never grown.
+    std::vector<u32> small;
+    small.reserve(100);
+    const usize room = small.capacity();
+    r.width = 7680.0f;
+    r.fit(huge.seconds);
+    visible_timeline_markers(rows.rows[0], r, 5.0f, small);
+    GIANT_CHECK(small.size() == room && small.capacity() == room && small.front() == 0);
+    // Built again only when asked: the same storage (nothing allocated for the times).
+    const double* camera_times = rows.rows[0].times.data();
+    build_timeline_rows(huge, f.state.scene, rows);
+    GIANT_CHECK(rows.rows[0].times.data() == camera_times && rows.rows.size() == 67);
+    // A scrub: the cutscene held at a time a frame. The first play copies it and poses its 64
+    // entities; each scrub after re-plays the copy in place (no copy, its entities never let go:
+    // none to draw again, only moved).
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "huge"}, {"from", 0}, {"speed", 0}, {"lock_player", false}}).ok);
+    GIANT_CHECK(f.cutscenes.redraw().size() == 64 && f.cutscenes.poses().size() == 64);
+    f.cutscenes.clear_moved();
+    const u64 serial = f.cutscenes.serial();
     constexpr int k_scrubs = 20;
     t0 = Clock::now();
-    for (int i = 0; i < k_scrubs; ++i) GIANT_CHECK(f.run("play_cutscene", {{"name", "huge"}, {"from", i * 10.0}, {"speed", 0}}).ok);
+    for (int i = 1; i <= k_scrubs; ++i) GIANT_CHECK(f.run("play_cutscene", {{"name", "huge"}, {"from", i * 10.0}, {"speed", 0}, {"lock_player", false}}).ok);
     const double scrub_us = micros(Clock::now() - t0) / k_scrubs;
+    GIANT_CHECK(f.cutscenes.redraw().empty() && f.cutscenes.poses().size() == 64);
+    GIANT_CHECK(f.cutscenes.serial() == serial + k_scrubs && near(f.cutscenes.time(), k_scrubs * 10.0) && !f.cutscenes.lock_player());
     // A drag's release: one key moved (move_cutscene_key: the cutscene copied, checked and kept for undo).
     std::string why;
     t0 = Clock::now();
@@ -467,17 +494,17 @@ GIANT_TEST("cutscene small edits: keys and events moved and taken out, length an
     GIANT_CHECK(f.cutscene() == before);
 
     // Events moved (after those at the time they go to) and taken out by their place.
-    r = f.run("move_cutscene_event", {{"name", "intro"}, {"sound", 0}, {"to", 5}});
-    GIANT_CHECK(r.ok && r.value["sound"] == 1 && f.cutscene().sounds[1].sound == "hello" && f.cutscene().sounds[1].t == 5.0);
-    r = f.run("move_cutscene_event", {{"name", "intro"}, {"clip", 1}, {"to", 0}});
-    GIANT_CHECK(r.ok && r.value["clip"] == 0 && f.cutscene().clips[0].clip == "sit");
-    GIANT_CHECK(!f.run("move_cutscene_event", {{"name", "intro"}, {"clip", 2}, {"to", 1}}).ok);
-    GIANT_CHECK(!f.run("move_cutscene_event", {{"name", "intro"}, {"clip", 0}, {"sound", 0}, {"to", 1}}).ok);
+    r = f.run("move_cutscene_event", {{"name", "intro"}, {"sound_event", 0}, {"to", 5}});
+    GIANT_CHECK(r.ok && r.value["sound_event"] == 1 && f.cutscene().sounds[1].sound == "hello" && f.cutscene().sounds[1].t == 5.0);
+    r = f.run("move_cutscene_event", {{"name", "intro"}, {"clip_event", 1}, {"to", 0}});
+    GIANT_CHECK(r.ok && r.value["clip_event"] == 0 && f.cutscene().clips[0].clip == "sit");
+    GIANT_CHECK(!f.run("move_cutscene_event", {{"name", "intro"}, {"clip_event", 2}, {"to", 1}}).ok);
+    GIANT_CHECK(!f.run("move_cutscene_event", {{"name", "intro"}, {"clip_event", 0}, {"sound_event", 0}, {"to", 1}}).ok);
     GIANT_CHECK(!f.run("move_cutscene_event", {{"name", "intro"}, {"to", 1}}).ok);
-    GIANT_CHECK(!f.run("move_cutscene_event", {{"name", "intro"}, {"clip", 0}, {"to", 11}}).ok);
-    GIANT_CHECK(f.run("remove_cutscene_event", {{"name", "intro"}, {"sound", 0}}).ok && f.cutscene().sounds.size() == 1 &&
+    GIANT_CHECK(!f.run("move_cutscene_event", {{"name", "intro"}, {"clip_event", 0}, {"to", 11}}).ok);
+    GIANT_CHECK(f.run("remove_cutscene_event", {{"name", "intro"}, {"sound_event", 0}}).ok && f.cutscene().sounds.size() == 1 &&
                 f.cutscene().sounds[0].sound == "hello");
-    GIANT_CHECK(!f.run("remove_cutscene_event", {{"name", "intro"}, {"sound", 1}}).ok);
+    GIANT_CHECK(!f.run("remove_cutscene_event", {{"name", "intro"}, {"sound_event", 1}}).ok);
 
     // Length and end, without sending it whole; a length cutting keys off refused.
     GIANT_CHECK(f.run("change_cutscene", {{"name", "intro"}, {"end", "loop"}, {"seconds", 12}}).ok);
@@ -494,4 +521,258 @@ GIANT_TEST("cutscene small edits: keys and events moved and taken out, length an
     GIANT_CHECK(f.run("play_cutscene", {{"name", "intro"}, {"from", 2}, {"speed", 0}}).ok);
     GIANT_CHECK(f.run("move_cutscene_key", {{"name", "intro"}, {"t", 4}, {"to", 2}}).ok);
     GIANT_CHECK(f.cutscenes.cutscene().camera[1].t == 2.0 && near(f.cutscenes.time(), 2.0));
+}
+
+GIANT_TEST("cutscene small edits undo by what changed: undo and redo exact, the one playing follows each, cutscene_edits counted") {
+    Fixture f;
+    const world::EntityId a = f.entity({0, 0, 0}, "hero");
+    const world::EntityId b = f.entity({0, 0, 5});
+    GIANT_CHECK(f.run("set_cutscene", scene_cut(a, b)).ok);
+    // Two events at one time, so an event's place among equals matters.
+    GIANT_CHECK(f.run("add_cutscene_event", {{"name", "intro"}, {"t", 3}, {"sound", "later"}, {"at", {0, 0, 0}}}).ok);
+    const world::Cutscene original = f.cutscene();
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "intro"}, {"from", 2}, {"speed", 0}}).ok);
+    const usize history = f.commands.undo_names().size();
+    const auto playing_matches = [&] { return f.cutscenes.playing() && f.cutscenes.cutscene() == f.cutscene(); };
+
+    // Each edit, then undone and redone: the scene's cutscene exactly as before and after, the copy playing with it.
+    struct Step {
+        const char* command;
+        Json args;
+    };
+    const std::vector<Step> steps = {
+        {"move_cutscene_key", {{"name", "intro"}, {"t", 4}, {"to", 8.5}}},
+        {"move_cutscene_key", {{"name", "intro"}, {"track", 0}, {"t", 1}, {"to", 9.5}}},
+        {"move_cutscene_event", {{"name", "intro"}, {"sound_event", 1}, {"to", 0.5}}}, // ("later", after "hello" at 3: back there undone)
+        {"move_cutscene_event", {{"name", "intro"}, {"clip_event", 0}, {"to", 6}}},     // (after "sit" at 6)
+        {"remove_cutscene_event", {{"name", "intro"}, {"sound_event", 1}}},
+        {"remove_cutscene_event", {{"name", "intro"}, {"clip_event", 0}}},
+        {"change_cutscene", {{"name", "intro"}, {"seconds", 12}, {"end", "hold"}}},
+        {"add_cutscene_event", {{"name", "intro"}, {"t", 11}, {"clip", "bow"}, {"entity", a}, {"loop", false}}},
+    };
+    std::vector<world::Cutscene> after;
+    for (const Step& step : steps) {
+        const world::Cutscene before = f.cutscene();
+        const u64 edits = f.state.cutscene_edits;
+        const ai::CommandResult r = f.run(step.command, step.args);
+        GIANT_CHECK(r.ok);
+        if (!r.ok) std::fprintf(stderr, "    %s: %s\n", step.command, r.error.c_str());
+        GIANT_CHECK(!(f.cutscene() == before) && f.state.cutscene_edits == edits + 1 && playing_matches());
+        const world::Cutscene done = f.cutscene();
+        GIANT_CHECK(f.run("undo").ok && f.cutscene() == before && f.state.cutscene_edits == edits + 2 && playing_matches());
+        GIANT_CHECK(f.run("redo").ok && f.cutscene() == done && f.state.cutscene_edits == edits + 3 && playing_matches());
+        after.push_back(done);
+    }
+    GIANT_CHECK(f.commands.undo_names().size() == history + steps.size());
+    GIANT_CHECK(f.cutscene().clips.back().clip == "bow" && !f.cutscene().clips.back().loop && f.cutscene().end == world::CutsceneEnd::hold);
+    // All undone, newest first: back to where it started, step by step; all redone again.
+    for (usize i = steps.size(); i-- > 0;) {
+        GIANT_CHECK(f.cutscene() == after[i]);
+        GIANT_CHECK(f.run("undo").ok);
+    }
+    GIANT_CHECK(f.cutscene() == original && playing_matches());
+    for (usize i = 0; i < steps.size(); ++i) {
+        GIANT_CHECK(f.run("redo").ok && f.cutscene() == after[i]);
+    }
+    // A length undone past the time it plays at: the one playing kept within it.
+    GIANT_CHECK(f.run("show_timeline", {{"name", "intro"}, {"time", 11.5}, {"preview", true}}).ok && near(f.cutscenes.time(), 11.5));
+    for (usize i = 0; i < steps.size(); ++i) GIANT_CHECK(f.run("undo").ok);
+    GIANT_CHECK(f.cutscene() == original && f.cutscenes.time() <= 10.0 && playing_matches());
+}
+
+GIANT_TEST("cutscene small edits refuse doing nothing: no change_cutscene fields, a key or event moved onto its own time") {
+    Fixture f;
+    const world::EntityId a = f.entity({0, 0, 0}, "hero");
+    const world::EntityId b = f.entity({0, 0, 5});
+    GIANT_CHECK(f.run("set_cutscene", scene_cut(a, b)).ok);
+    const usize history = f.commands.undo_names().size();
+    ai::CommandResult r = f.run("change_cutscene", {{"name", "intro"}});
+    GIANT_CHECK(!r.ok && r.error.find("nothing") != std::string::npos);
+    GIANT_CHECK(!f.run("move_cutscene_key", {{"name", "intro"}, {"t", 4}, {"to", 4}}).ok);
+    GIANT_CHECK(!f.run("move_cutscene_key", {{"name", "intro"}, {"t", 4}, {"to", 4.0000005}}).ok);
+    GIANT_CHECK(!f.run("move_cutscene_key", {{"name", "intro"}, {"entity", a}, {"t", 1}, {"to", 1}}).ok);
+    GIANT_CHECK(!f.run("move_cutscene_event", {{"name", "intro"}, {"clip_event", 1}, {"to", 6}}).ok);
+    // The same length and end again: done, nothing changed, no undo step.
+    r = f.run("change_cutscene", {{"name", "intro"}, {"seconds", 10}, {"end", "stop"}});
+    GIANT_CHECK(r.ok && r.value["changed"] == false);
+    GIANT_CHECK(f.commands.undo_names().size() == history);
+}
+
+GIANT_TEST("add_cutscene_event: a clip or a sound at a time, checked as set_cutscene's, one undo step, the one playing follows") {
+    Fixture f;
+    const world::EntityId a = f.entity({0, 0, 0}, "hero");
+    const world::EntityId b = f.entity({0, 0, 5});
+    GIANT_CHECK(f.run("set_cutscene", scene_cut(a, b)).ok);
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "intro"}, {"from", 1}, {"speed", 0}}).ok);
+    // A clip after those at its time; its place returned.
+    ai::CommandResult r = f.run("add_cutscene_event", {{"name", "intro"}, {"t", 2}, {"clip", "jump"}, {"entity", a}, {"speed", 2}});
+    GIANT_CHECK(r.ok && r.value["clip_event"] == 1 && r.value["clips"] == 3);
+    GIANT_CHECK(f.cutscene().clips[1].clip == "jump" && f.cutscene().clips[1].speed == 2.0f && f.cutscene().clips[1].loop &&
+                f.cutscene().clips[0].clip == "wave");
+    GIANT_CHECK(f.cutscenes.cutscene().clips.size() == 3);
+    // A sound said by an entity, or made at a point.
+    r = f.run("add_cutscene_event", {{"name", "intro"}, {"t", 0}, {"sound", "hey"}, {"entity", b}, {"loudness", 2}, {"rate", 1.5}});
+    GIANT_CHECK(r.ok && r.value["sound_event"] == 0 && f.cutscene().sounds[0].entity == b && f.cutscene().sounds[0].rate == 1.5f);
+    r = f.run("add_cutscene_event", {{"name", "intro"}, {"t", 10}, {"sound", "end"}, {"at", {1, 2, 3}}});
+    GIANT_CHECK(r.ok && r.value["sound_event"] == 3 && f.cutscene().sounds[3].at == DVec3(1, 2, 3));
+    const world::Cutscene made = f.cutscene();
+    // Refused, nothing changed: neither or both kinds, a clip with no entity, a missing entity, a sound with
+    // both entity and at or neither, a clip's field on a sound and the other way, past its end, no such cutscene.
+    GIANT_CHECK(!f.run("add_cutscene_event", {{"name", "intro"}, {"t", 1}}).ok);
+    GIANT_CHECK(!f.run("add_cutscene_event", {{"name", "intro"}, {"t", 1}, {"clip", "x"}, {"sound", "y"}, {"entity", a}}).ok);
+    GIANT_CHECK(!f.run("add_cutscene_event", {{"name", "intro"}, {"t", 1}, {"clip", "x"}}).ok);
+    GIANT_CHECK(!f.run("add_cutscene_event", {{"name", "intro"}, {"t", 1}, {"clip", "x"}, {"entity", 999999}}).ok);
+    GIANT_CHECK(!f.run("add_cutscene_event", {{"name", "intro"}, {"t", 1}, {"sound", "x"}}).ok);
+    GIANT_CHECK(!f.run("add_cutscene_event", {{"name", "intro"}, {"t", 1}, {"sound", "x"}, {"entity", a}, {"at", {0, 0, 0}}}).ok);
+    GIANT_CHECK(!f.run("add_cutscene_event", {{"name", "intro"}, {"t", 1}, {"sound", "x"}, {"entity", a}, {"loop", true}}).ok);
+    GIANT_CHECK(!f.run("add_cutscene_event", {{"name", "intro"}, {"t", 1}, {"clip", "x"}, {"entity", a}, {"rate", 1}}).ok);
+    GIANT_CHECK(!f.run("add_cutscene_event", {{"name", "intro"}, {"t", 10.5}, {"clip", "x"}, {"entity", a}}).ok);
+    GIANT_CHECK(!f.run("add_cutscene_event", {{"name", "nope"}, {"t", 1}, {"clip", "x"}, {"entity", a}}).ok);
+    GIANT_CHECK(f.cutscene() == made);
+    // Undone: out again (the copy playing too); redone: back in its place.
+    GIANT_CHECK(f.run("undo").ok && f.cutscene().sounds.size() == 3 && f.cutscenes.cutscene().sounds.size() == 3);
+    GIANT_CHECK(f.run("redo").ok && f.cutscene() == made && f.cutscenes.cutscene() == made);
+    // At the cap: refused.
+    world::Cutscene& full = f.state.scene.cutscenes[0];
+    while (full.clips.size() < world::k_max_cutscene_events) full.clips.push_back({10.0, a, "pad"});
+    ++f.state.cutscene_edits;
+    r = f.run("add_cutscene_event", {{"name", "intro"}, {"t", 10}, {"clip", "x"}, {"entity", a}});
+    GIANT_CHECK(!r.ok && r.error.find("at most") != std::string::npos);
+}
+
+GIANT_TEST("timeline preview: only the play it started is its own (serial); Play ends it; previews do not hold the player") {
+    Fixture f;
+    const world::EntityId a = f.entity({0, 0, 0}, "hero");
+    const world::EntityId b = f.entity({0, 0, 5});
+    GIANT_CHECK(f.run("set_cutscene", scene_cut(a, b)).ok);
+    u64 seen = f.state.scene_generation;
+    // A preview neither locks the player (it would hold them still in Play) nor misses being skippable.
+    const u64 serial = f.cutscenes.serial();
+    GIANT_CHECK(f.run("show_timeline", {{"name", "intro"}, {"time", 2}, {"preview", true}}).ok);
+    GIANT_CHECK(f.cutscenes.serial() == serial + 1 && f.state.timeline_view.preview_serial == f.cutscenes.serial());
+    GIANT_CHECK(!f.cutscenes.lock_player() && !f.cutscenes.locks_player() && f.cutscenes.skippable());
+    GIANT_CHECK(timeline_holds_preview(f.state));
+    // Editor Play starts: the preview ends, though the panel is open.
+    GIANT_CHECK(settle_timeline_preview(f.state, f.commands, true, true, seen) && !f.cutscenes.playing() && !f.state.timeline_view.previewing);
+    // The AI plays the same cutscene at speed 0 after the timeline's preview: a new play, not the timeline's.
+    GIANT_CHECK(f.run("show_timeline", {{"preview", true}}).ok);
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "intro"}, {"from", 3}, {"speed", 0}}).ok);
+    GIANT_CHECK(!timeline_holds_preview(f.state));
+    GIANT_CHECK(!settle_timeline_preview(f.state, f.commands, false, true, seen) && f.cutscenes.playing() && !f.state.timeline_view.previewing);
+    GIANT_CHECK(f.cutscenes.lock_player()); // (the AI's own: play_cutscene's default)
+    GIANT_CHECK(f.run("stop_cutscene").ok);
+}
+
+GIANT_TEST("cutscene held: flying the camera takes it from the preview (its entities still posed) until it is played again") {
+    Fixture f;
+    const world::EntityId a = f.entity({0, 0, 0}, "hero");
+    const world::EntityId b = f.entity({0, 0, 5});
+    Json cut = scene_cut(a, b);
+    for (Json& k : cut["camera"]) k["vertical_fov_degrees"] = 40;
+    GIANT_CHECK(f.run("set_cutscene", cut).ok);
+    f.state.camera = {};
+    f.state.camera.position = {100, 50, 100};
+    f.state.camera.yaw_degrees = 33.0f;
+    const float own_fov = f.state.camera.vertical_fov_degrees;
+    // Playing on (speed 1): the camera is not given up.
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "intro"}, {"from", 1}}).ok);
+    GIANT_CHECK(!f.cutscenes.camera_yields());
+    f.cutscenes.give_up_camera();
+    GIANT_CHECK(!f.cutscenes.camera_given_up() && f.cutscenes.drives_camera());
+    // Held (a scrub): the person flies, the camera is theirs; the entities stay posed; the fov still keyed.
+    GIANT_CHECK(f.run("show_timeline", {{"name", "intro"}, {"time", 2.5}, {"preview", true}}).ok);
+    GIANT_CHECK(f.cutscenes.camera_yields() && near(f.state.camera.position.x, world::sample_camera(f.cutscene().camera, 2.5).position.x));
+    f.cutscenes.give_up_camera();
+    GIANT_CHECK(f.cutscenes.camera_given_up() && !f.cutscenes.drives_camera() && !f.cutscenes.locks_player());
+    f.state.camera.position = {7, 8, 9}; // (flown)
+    f.state.camera.yaw_degrees = 12.0f;
+    f.cutscenes.update(f.state.scene, 0.1);
+    f.cutscenes.apply_camera(f.state.camera);
+    GIANT_CHECK(f.state.camera.position == DVec3(7, 8, 9) && f.state.camera.yaw_degrees == 12.0f && f.state.camera.vertical_fov_degrees == 40.0f);
+    GIANT_CHECK(f.cutscenes.poses().contains(a) && f.cutscenes.playing() && timeline_holds_preview(f.state));
+    ai::CommandResult r = f.run("get_cutscene_state");
+    GIANT_CHECK(r.ok && r.value["camera_given_up"] == true && r.value["drives_camera"] == false);
+    // Key camera here: keyed from where it was flown to (the preview did not move it back).
+    GIANT_CHECK(f.run("key_camera_here", {{"name", "intro"}, {"t", 2.5}}).ok);
+    const world::CameraKey& keyed = f.cutscene().camera[1];
+    GIANT_CHECK(keyed.t == 2.5 && keyed.position == DVec3(7, 8, 9) && keyed.yaw_degrees == 12.0f);
+    f.cutscenes.apply_camera(f.state.camera);
+    GIANT_CHECK(f.state.camera.position == DVec3(7, 8, 9) && f.cutscenes.camera_given_up()); // (an edit does not take it back)
+    // Scrubbed again: the preview has the camera again.
+    GIANT_CHECK(f.run("show_timeline", {{"time", 4}}).ok);
+    GIANT_CHECK(!f.cutscenes.camera_given_up() && f.cutscenes.drives_camera() &&
+                near(f.state.camera.position.x, world::sample_camera(f.cutscene().camera, 4.0).position.x));
+    // Given up and stopped: the camera stays where it was flown (theirs), the fov handed back.
+    f.cutscenes.give_up_camera();
+    f.state.camera.position = {1, 1, 1};
+    GIANT_CHECK(f.run("show_timeline", {{"preview", false}}).ok);
+    GIANT_CHECK(f.state.camera.position == DVec3(1, 1, 1) && f.state.camera.vertical_fov_degrees == own_fov);
+}
+
+GIANT_TEST("timeline snapping: frames, the playhead and other markers within reach; Alt to the millisecond; frame steps") {
+    TimelineRows rows;
+    rows.rows.resize(3);
+    rows.rows[0].kind = TimelineRowKind::camera;
+    rows.rows[0].times = {0.0, 1.0, 2.0};
+    rows.rows[1].kind = TimelineRowKind::clips;
+    rows.rows[1].times = {0.5, 1.51, 3.0};
+    rows.rows[2].kind = TimelineRowKind::sounds;
+    rows.rows[2].times = {2.98};
+    TimelineSnap snap;
+    snap.fps = 30.0;
+    snap.pixels_per_second = 100.0; // 6 px reach: 0.06 s
+    snap.playhead = 4.0;
+    // Nothing near: the nearest frame.
+    GIANT_CHECK(near(snap_timeline_time(4.52, rows, 0, 1, snap, 10.0), 136.0 / 30.0));
+    GIANT_CHECK(near(snap_timeline_time(0.3, rows, 2, 0, snap, 10.0), 0.3) && near(snap_timeline_time(0.31, rows, 2, 0, snap, 10.0), 9.0 / 30.0));
+    // The playhead within reach.
+    GIANT_CHECK(near(snap_timeline_time(4.04, rows, 0, 1, snap, 10.0), 4.0));
+    // Another row's marker within reach (the camera key dragged near a clip): onto it, not a frame.
+    GIANT_CHECK(near(snap_timeline_time(1.53, rows, 0, 1, snap, 10.0), 1.51));
+    // Its own row's keys are not targets (a key cannot go onto another); its own row's events are.
+    GIANT_CHECK(near(snap_timeline_time(1.97, rows, 0, 1, snap, 10.0), 59.0 / 30.0));
+    GIANT_CHECK(near(snap_timeline_time(1.02, rows, 1, 1, snap, 10.0), 1.0)); // (the clip at 1.51 dragged near the camera key at 1)
+    GIANT_CHECK(near(snap_timeline_time(0.53, rows, 1, 1, snap, 10.0), 0.5)); // (onto another clip)
+    // The nearest of several within reach.
+    GIANT_CHECK(near(snap_timeline_time(2.995, rows, 1, 0, snap, 10.0), 3.0) && near(snap_timeline_time(2.985, rows, 1, 0, snap, 10.0), 2.98));
+    // The dragged marker itself is no target.
+    GIANT_CHECK(near(snap_timeline_time(1.52, rows, 1, 1, snap, 10.0), 46.0 / 30.0));
+    // Off (Alt): the millisecond. Kept within the cutscene.
+    snap.on = false;
+    GIANT_CHECK(near(snap_timeline_time(4.0404, rows, 0, 1, snap, 10.0), 4.04, 1e-9));
+    GIANT_CHECK(snap_timeline_time(12.0, rows, 0, 1, snap, 10.0) == 10.0 && snap_timeline_time(-1.0, rows, 0, 1, snap, 10.0) == 0.0);
+    GIANT_CHECK(snap_timeline_time(std::nan(""), rows, 0, 1, snap, 10.0) == 0.0);
+    // Frame times (the scrub's), and steps: a time on a frame goes a whole frame; between frames, to the next one.
+    GIANT_CHECK(near(timeline_frame_time(1.01, 24.0, true, 10.0), 1.0) && near(timeline_frame_time(1.0123, 24.0, false, 10.0), 1.012, 1e-9));
+    GIANT_CHECK(near(timeline_step_frame(1.0, 30.0, 1, 10.0), 31.0 / 30.0) && near(timeline_step_frame(1.0, 30.0, -1, 10.0), 29.0 / 30.0));
+    GIANT_CHECK(near(timeline_step_frame(1.01, 30.0, 1, 10.0), 31.0 / 30.0) && near(timeline_step_frame(1.01, 30.0, -1, 10.0), 1.0));
+    GIANT_CHECK(timeline_step_frame(0.0, 60.0, -1, 10.0) == 0.0 && timeline_step_frame(10.0, 60.0, 1, 10.0) == 10.0);
+    // A time a hair off a frame (as summed steps leave it) is on it.
+    double t = 0.0;
+    for (int i = 0; i < 90; ++i) t = timeline_step_frame(t, 30.0, 1, 10.0);
+    GIANT_CHECK(near(t, 3.0, 1e-9));
+}
+
+GIANT_TEST("timeline key inspector: a key's position and ease set by set_cutscene_key at its time; events and nothing refused") {
+    Fixture f;
+    const world::EntityId a = f.entity({0, 0, 0}, "hero");
+    const world::EntityId b = f.entity({0, 0, 5});
+    GIANT_CHECK(f.run("set_cutscene", scene_cut(a, b)).ok);
+    std::string why;
+    TimelineKeyChange change;
+    change.position = DVec3(1, 2, 3);
+    std::optional<TimelineEdit> edit = change_timeline_key(f.cutscene(), {TimelineRowKind::camera, 0, 1}, change, why);
+    GIANT_CHECK(edit && std::string(edit->command) == "set_cutscene_key" && edit->args["t"] == 4.0 && !edit->args.contains("track"));
+    GIANT_CHECK(f.run(*edit).ok && f.cutscene().camera[1].position == DVec3(1, 2, 3) && f.cutscene().camera.size() == 3);
+    change = {};
+    change.ease = world::CutsceneEase::smooth;
+    edit = change_timeline_key(f.cutscene(), {TimelineRowKind::track, 0, 1}, change, why);
+    GIANT_CHECK(edit && edit->args["track"] == 0 && edit->args["t"] == 9.0 && !edit->args.contains("position"));
+    GIANT_CHECK(f.run(*edit).ok && f.cutscene().tracks[0].keys[1].ease == world::CutsceneEase::smooth &&
+                f.cutscene().tracks[0].keys[1].position == DVec3(9, 0, 0));
+    GIANT_CHECK(!change_timeline_key(f.cutscene(), {TimelineRowKind::clips, 0, 0}, change, why) && !why.empty());
+    GIANT_CHECK(!change_timeline_key(f.cutscene(), {TimelineRowKind::camera, 0, 1}, TimelineKeyChange{}, why));
+    GIANT_CHECK(!change_timeline_key(f.cutscene(), {TimelineRowKind::camera, 0, 9}, change, why));
+    // Undoable, one step each.
+    GIANT_CHECK(f.run("undo").ok && f.cutscene().tracks[0].keys[1].ease == world::CutsceneEase::linear);
 }

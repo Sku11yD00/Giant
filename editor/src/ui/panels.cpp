@@ -136,6 +136,8 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     layout.find(k_chat)->hidden = [this] { m_chat_focus = false; };
     layout.find(ScatterGraphPanel::k_name)->hidden = [this] { m_scatter_graph.hidden(); };
     layout.find(TimelinePanel::k_name)->hidden = [this] { m_timeline.hidden(); };
+    // (No keyboard navigation in it: Space, the arrows, Home and End are the timeline's own keys.)
+    layout.find(TimelinePanel::k_name)->window_flags = ImGuiWindowFlags_NoNavInputs;
 
     layout.add_preset({"Big viewport", "Only the outliner, the details and the assets: the most room for the scene.", {k_outliner, k_details, k_assets}});
     layout.add_preset({"World building",

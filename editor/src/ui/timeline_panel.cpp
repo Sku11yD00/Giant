@@ -1,20 +1,26 @@
 #include "timeline_panel.h"
 
+#include "../audio_state.h"
 #include "../cutscene_state.h"
+#include "../mesh_library.h"
+#include "../play_state.h"
 
 #include <imgui.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 namespace giant::editor {
 
 namespace {
 
-constexpr double k_step_seconds = 1.0 / 30.0; // Step: a frame at 30 a second
-constexpr float k_drag_pixels = 3.0f;          // a marker moves once dragged this far
+constexpr float k_drag_pixels = 3.0f; // a marker moves once dragged this far
 const char* const k_ends[] = {"stop", "hold", "loop"};
+const char* const k_eases[] = {"linear", "smooth"};
+// Room for the markers of a row as wide as an 8K screen, and the slack either side: never grown.
+constexpr usize k_most_visible = 8192;
 
 ImU32 marker_colour(TimelineRowKind kind) {
     switch (kind) {
@@ -45,14 +51,23 @@ void draw_marker(ImDrawList* dl, TimelineRowKind kind, ImVec2 at, float r, ImU32
     }
 }
 
+bool is_key(TimelineRowKind kind) { return kind == TimelineRowKind::camera || kind == TimelineRowKind::track; }
+
+// play_cutscene's arguments holding `name` at `t` for the timeline: a preview neither holds the
+// player still nor is anything to skip past.
+ai::Json preview_args(const std::string& name, double t) {
+    return {{"name", name}, {"from", t}, {"speed", 0}, {"lock_player", false}, {"skippable", true}};
+}
+
 } // namespace
 
 TimelinePanel::TimelinePanel(ai::CommandRegistry& commands, EditorState& state)
     : m_commands(commands), m_state(state), m_seen_generation(state.scene_generation) {
     // (Made here, not on first use: a row never draws more markers than the strip has pixel columns.)
-    m_visible.reserve(4096);
+    m_visible.reserve(k_most_visible);
     m_queued.reserve(8);
     m_rows.rows.reserve(3 + world::k_max_cutscene_tracks);
+    m_event_names.reserve(64);
 }
 
 const world::Cutscene* TimelinePanel::shown() const {
@@ -70,30 +85,42 @@ void TimelinePanel::run(const char* command, ai::Json args, Then then) {
     m_queued.push_back(std::move(q));
 }
 
-void TimelinePanel::run_queued() {
+void TimelinePanel::ran(const ai::CommandResult& r, const Queued& q) {
     TimelineView& view = m_state.timeline_view;
-    for (Queued& q : m_queued) {
-        const ai::CommandResult r = m_commands.execute(q.command, q.args, {});
-        if (!r.ok) {
-            m_error = std::string(q.command) + ": " + r.error;
-            if (q.then == Then::show_new) m_new_pending.clear();
-            continue;
-        }
-        if (!m_error.empty()) m_error.clear();
-        switch (q.then) {
-        case Then::nothing: break;
-        case Then::previewing: view.previewing = true; break;
-        case Then::played: view.previewing = false; break;
-        case Then::select: m_picked = q.select; break;
-        case Then::show_new:
-            view.cutscene = m_new_pending;
-            view.playhead = 0.0;
-            m_fit = true;
-            m_new_name[0] = '\0';
-            m_new_pending.clear();
-            break;
-        }
+    if (!r.ok) {
+        m_error = std::string(q.command) + ": " + r.error;
+        if (q.then == Then::show_new) m_new_pending.clear();
+        return;
     }
+    if (!m_error.empty()) m_error.clear();
+    switch (q.then) {
+    case Then::nothing: break;
+    case Then::previewing:
+        // (This play is the timeline's: only it is ended with the panel, not one the AI makes after.)
+        view.previewing = true;
+        view.preview_serial = m_state.cutscenes != nullptr ? m_state.cutscenes->serial() : 0;
+        break;
+    case Then::played: view.previewing = false; break;
+    case Then::select: m_picked = q.select; break;
+    case Then::show_new:
+        view.cutscene = m_new_pending;
+        view.playhead = 0.0;
+        m_fit = true;
+        m_new_name[0] = '\0';
+        m_new_pending.clear();
+        break;
+    }
+}
+
+void TimelinePanel::run_now(const char* command, const ai::Json& args, Then then) {
+    Queued q;
+    q.command = command;
+    q.then = then;
+    ran(m_commands.execute(command, args, {}), q);
+}
+
+void TimelinePanel::run_queued() {
+    for (const Queued& q : m_queued) ran(m_commands.execute(q.command, q.args, {}), q);
     m_queued.clear();
 }
 
@@ -138,35 +165,47 @@ void TimelinePanel::refresh_rows(const world::Cutscene& c) {
     }
 }
 
+ai::Json TimelinePanel::resume_args() const {
+    return {{"name", m_scrub_name},
+            {"from", m_state.timeline_view.playhead},
+            {"speed", m_resume_speed},
+            {"lock_player", m_resume_lock},
+            {"skippable", m_resume_skippable}};
+}
+
 void TimelinePanel::hidden() {
+    // A play scrubbed over goes on from where the scrub left it (not stopped with the panel's preview).
+    if (m_scrubbing && m_resume_speed > 0.0f && m_state.cutscenes != nullptr) run_now("play_cutscene", resume_args(), Then::played);
     m_scrubbing = false;
+    m_resume_speed = 0.0f;
     m_drag.reset();
     m_panning = false;
 }
 
 void TimelinePanel::follow(bool panel_open) {
+    if (!panel_open) hidden();
     const u64 before = m_seen_generation;
-    (void)settle_timeline_preview(m_state, m_commands, panel_open, m_seen_generation);
+    const bool in_play = m_state.play != nullptr && m_state.play->playing();
+    (void)settle_timeline_preview(m_state, m_commands, panel_open, in_play, m_seen_generation);
     if (before != m_seen_generation) {
         m_picked.reset();
         m_drag.reset();
         m_scrubbing = false;
         m_rows_for.reset();
     }
-    if (!panel_open) hidden();
 }
 
 void TimelinePanel::draw() {
     TimelineView& view = m_state.timeline_view;
-    const world::Cutscene* c = shown();
-    if (c == nullptr && !m_state.scene.cutscenes.empty()) {
+    if (shown() == nullptr && !m_state.scene.cutscenes.empty()) {
         // (None shown, or the one shown is gone: the scene's first.)
         view.cutscene = m_state.scene.cutscenes.front().name;
         view.playhead = 0.0;
         m_fit = true;
-        c = shown();
     }
     draw_picker();
+    // (Taken after the picker: one picked there is drawn from this frame, at its own playhead.)
+    const world::Cutscene* c = shown();
     if (c == nullptr) {
         ImGui::TextDisabled("The scene has no cutscene: name one and press New (or ask Claude).");
         if (!m_error.empty()) ImGui::TextColored({1.0f, 0.45f, 0.4f, 1.0f}, "%s", m_error.c_str());
@@ -180,26 +219,32 @@ void TimelinePanel::draw() {
     if (s != nullptr && s->playing() && s->cutscene().name == c->name && !m_scrubbing) view.playhead = s->time();
     draw_transport(*c);
     draw_edit_buttons(*c);
+    draw_inspector(*c);
     if (!m_error.empty()) {
         ImGui::PushTextWrapPos();
         ImGui::TextColored({1.0f, 0.45f, 0.4f, 1.0f}, "%s", m_error.c_str());
         ImGui::PopTextWrapPos();
     }
     draw_timeline(*c);
-    // Delete takes the picked marker out (not while a text field has the keys).
-    if (m_picked && !m_drag && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput &&
-        ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
-        std::string why;
-        if (std::optional<TimelineEdit> edit = remove_timeline_marker(*c, m_picked->marker, why)) {
-            run(edit->command, std::move(edit->args));
-            m_picked.reset();
-        } else {
-            m_error = why;
-        }
-    }
+    keys(*c);
     view.shown_from = m_ruler.start;
     view.shown_to = m_ruler.end();
     run_queued(); // (after drawing: the cutscene drawn stays as it is while it is drawn)
+}
+
+void TimelinePanel::keys(const world::Cutscene& c) {
+    // The focused route: with the panel (or its rows) focused these keys are its own, ahead of the
+    // viewport's global ones (Delete there deletes the selected entity). Asked every frame, so the
+    // route is held whether or not a marker is picked. Not while a text field has the keys.
+    if (ImGui::GetIO().WantTextInput) return;
+    const ImGuiInputFlags focused = ImGuiInputFlags_RouteFocused;
+    if (ImGui::Shortcut(ImGuiKey_Delete, focused) && m_picked && !m_drag) remove_picked(c);
+    if (ImGui::Shortcut(ImGuiKey_Space, focused)) toggle_play(c);
+    if (ImGui::Shortcut(ImGuiKey_LeftArrow, focused | ImGuiInputFlags_Repeat)) step_frame(c, -1);
+    if (ImGui::Shortcut(ImGuiKey_RightArrow, focused | ImGuiInputFlags_Repeat)) step_frame(c, 1);
+    if (ImGui::Shortcut(ImGuiKey_Home, focused)) hold_at(c, 0.0);
+    if (ImGui::Shortcut(ImGuiKey_End, focused)) hold_at(c, c.seconds);
+    if (ImGui::Shortcut(ImGuiKey_K, focused)) run("key_camera_here", {{"name", c.name}, {"t", m_state.timeline_view.playhead}});
 }
 
 void TimelinePanel::draw_picker() {
@@ -207,14 +252,18 @@ void TimelinePanel::draw_picker() {
     const float font = ImGui::GetFontSize();
     ImGui::SetNextItemWidth(font * 12.0f);
     if (ImGui::BeginCombo("##cutscene", view.cutscene.empty() ? "(none)" : view.cutscene.c_str())) {
+        int index = 0;
         for (const world::Cutscene& c : m_state.scene.cutscenes) {
+            ImGui::PushID(index++); // (names alike but for a "##" would share an id)
             const bool is = c.name == view.cutscene;
             if (ImGui::Selectable(c.name.c_str(), is) && !is) {
-                if (view.previewing && timeline_holds_preview(m_state)) run("stop_cutscene", ai::Json::object(), Then::played);
+                if (timeline_holds_preview(m_state)) run("stop_cutscene", ai::Json::object(), Then::played);
                 view.cutscene = c.name;
                 view.playhead = 0.0;
                 m_fit = true;
+                m_picked.reset();
             }
+            ImGui::PopID();
         }
         ImGui::EndCombo();
     }
@@ -222,17 +271,85 @@ void TimelinePanel::draw_picker() {
     ImGui::SetNextItemWidth(font * 8.0f);
     ImGui::InputTextWithHint("##new_name", "new name", m_new_name.data(), m_new_name.size());
     ImGui::SameLine();
-    ImGui::BeginDisabled(m_new_name[0] == '\0');
+    const bool taken = std::any_of(m_state.scene.cutscenes.begin(), m_state.scene.cutscenes.end(),
+                                   [&](const world::Cutscene& c) { return std::strcmp(c.name.c_str(), m_new_name.data()) == 0; });
+    ImGui::BeginDisabled(m_new_name[0] == '\0' || taken);
     if (ImGui::Button("New")) {
         m_new_pending = m_new_name.data();
         run("set_cutscene", {{"name", m_new_pending}, {"seconds", 10}}, Then::show_new);
     }
     ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("A new cutscene 10 s long (set_cutscene).");
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        // (set_cutscene of a name taken would replace that one whole: New never does.)
+        ImGui::SetTooltip(taken ? "A cutscene of that name is in the scene: pick another name." : "A new cutscene 10 s long (set_cutscene).");
+    }
     ImGui::SameLine();
     ImGui::BeginDisabled(shown() == nullptr);
     if (ImGui::Button("Remove")) run("remove_cutscene", {{"name", view.cutscene}});
     ImGui::EndDisabled();
+}
+
+void TimelinePanel::toggle_play(const world::Cutscene& c) {
+    const TimelineView& view = m_state.timeline_view;
+    const CutsceneState* s = m_state.cutscenes;
+    if (s == nullptr) return;
+    const bool this_one = s->playing() && s->cutscene().name == c.name;
+    const bool moving = this_one && s->speed() > 0.0f && !s->held();
+    if (moving) {
+        // Paused where it is, as it was played (its player lock and skip kept).
+        run("play_cutscene",
+            {{"name", c.name}, {"from", s->time()}, {"speed", 0}, {"lock_player", s->lock_player()}, {"skippable", s->skippable_flag()}},
+            Then::previewing);
+        return;
+    }
+    // On from the playhead: a play paused goes on as it was played; from a preview (or none), as play_cutscene's defaults.
+    ai::Json args = {{"name", c.name}, {"from", view.playhead >= c.seconds ? 0.0 : view.playhead}, {"speed", m_speed}};
+    if (this_one && !timeline_holds_preview(m_state)) {
+        args["lock_player"] = s->lock_player();
+        args["skippable"] = s->skippable_flag();
+    }
+    run("play_cutscene", std::move(args), Then::played);
+}
+
+void TimelinePanel::step_frame(const world::Cutscene& c, int direction) {
+    const CutsceneState* s = m_state.cutscenes;
+    if (s == nullptr) return;
+    const double to = timeline_step_frame(m_state.timeline_view.playhead, fps(), direction, c.seconds);
+    if (direction > 0 && s->playing() && s->cutscene().name == c.name) {
+        // On while it plays (or is held): its events passed fire, as a frame of play would.
+        const double seconds = to - s->time();
+        if (seconds > 0.0) run("step_cutscene", {{"seconds", seconds}});
+        return;
+    }
+    hold_at(c, to); // (back, or with nothing playing: the scrub's way, nothing fired)
+}
+
+void TimelinePanel::hold_at(const world::Cutscene& c, double t) {
+    t = std::clamp(t, 0.0, c.seconds);
+    m_state.timeline_view.playhead = t;
+    if (m_state.cutscenes != nullptr) run("play_cutscene", preview_args(c.name, t), Then::previewing);
+}
+
+void TimelinePanel::move_playhead(const world::Cutscene& c, double t) {
+    const CutsceneState* s = m_state.cutscenes;
+    const bool moving = s != nullptr && s->playing() && s->cutscene().name == c.name && s->speed() > 0.0f && !s->held();
+    if (moving) return; // (a play going on has the playhead)
+    if (timeline_holds_preview(m_state)) {
+        hold_at(c, t);
+    } else {
+        m_state.timeline_view.playhead = std::clamp(t, 0.0, c.seconds);
+    }
+}
+
+void TimelinePanel::remove_picked(const world::Cutscene& c) {
+    if (!m_picked) return;
+    std::string why;
+    if (std::optional<TimelineEdit> edit = remove_timeline_marker(c, m_picked->marker, why)) {
+        run(edit->command, std::move(edit->args));
+        m_picked.reset();
+    } else {
+        m_error = why;
+    }
 }
 
 void TimelinePanel::draw_transport(const world::Cutscene& c) {
@@ -242,41 +359,41 @@ void TimelinePanel::draw_transport(const world::Cutscene& c) {
     const bool moving = this_one && s->speed() > 0.0f && !s->held();
     const float font = ImGui::GetFontSize();
     ImGui::BeginDisabled(s == nullptr);
-    if (ImGui::Button(moving ? "Pause" : "Play")) {
-        if (moving) {
-            run("play_cutscene", {{"name", c.name}, {"from", s->time()}, {"speed", 0}}, Then::previewing);
-        } else {
-            const double from = view.playhead >= c.seconds ? 0.0 : view.playhead;
-            run("play_cutscene", {{"name", c.name}, {"from", from}, {"speed", m_speed}}, Then::played);
-        }
-    }
+    if (ImGui::Button(moving ? "Pause###play" : "Play###play")) toggle_play(c);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Play from the playhead, or pause (Space).");
     ImGui::SameLine();
     ImGui::BeginDisabled(!this_one);
     if (ImGui::Button("Stop")) run("stop_cutscene", ai::Json::object(), Then::played);
-    ImGui::SameLine();
-    if (ImGui::Button("Step")) run("step_cutscene", {{"seconds", k_step_seconds}});
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::SetTooltip("On a frame (1/30 s), its events fired (step_cutscene); while it plays or is held.");
-    }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    bool held = view.previewing && timeline_holds_preview(m_state);
+    if (ImGui::Button("Step")) step_frame(c, 1);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("On to the next frame (Right; Left goes back): while it plays or is held by step_cutscene, its "
+                          "events fired; else held there.");
+    }
+    ImGui::SameLine();
+    bool held = timeline_holds_preview(m_state);
     if (ImGui::Checkbox("Preview", &held)) {
         if (held) {
-            run("play_cutscene", {{"name", c.name}, {"from", view.playhead}, {"speed", 0}}, Then::previewing);
+            run("play_cutscene", preview_args(c.name, view.playhead), Then::previewing);
         } else {
             run("stop_cutscene", ai::Json::object(), Then::played);
         }
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Hold it at the playhead in the view (the camera and its entities there).");
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Hold it at the playhead in the view (the camera and its entities there). Fly the camera "
+                          "(right mouse) and it lets go of the camera until the next scrub, to key it from there.");
+    }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    ImGui::Text("%8.3f / %.3f s", view.playhead, c.seconds);
+    ImGui::Text("%8.3f / %.3f s  f %d", view.playhead, c.seconds, static_cast<int>(std::floor(view.playhead * fps() + 1e-6)));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(font * 5.0f);
     ImGui::DragFloat("Speed", &m_speed, 0.01f, 0.01f, CutsceneState::k_max_speed, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
     if (ImGui::IsItemDeactivatedAfterEdit() && moving) {
-        run("play_cutscene", {{"name", c.name}, {"from", s->time()}, {"speed", m_speed}}, Then::played);
+        run("play_cutscene",
+            {{"name", c.name}, {"from", s->time()}, {"speed", m_speed}, {"lock_player", s->lock_player()}, {"skippable", s->skippable_flag()}},
+            Then::played);
     }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(font * 5.0f);
@@ -300,7 +417,7 @@ void TimelinePanel::draw_transport(const world::Cutscene& c) {
 void TimelinePanel::draw_edit_buttons(const world::Cutscene& c) {
     const double t = m_state.timeline_view.playhead;
     if (ImGui::Button("Key camera here")) run("key_camera_here", {{"name", c.name}, {"t", t}});
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("A camera key at the playhead from where the view is (key_camera_here).");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("A camera key at the playhead from where the view is (key_camera_here; K).");
     ImGui::SameLine();
     const world::Entity* e = m_state.selected != 0 ? m_state.scene.find(m_state.selected) : nullptr;
     ImGui::BeginDisabled(e == nullptr);
@@ -310,21 +427,216 @@ void TimelinePanel::draw_edit_buttons(const world::Cutscene& c) {
         ImGui::SetTooltip(e == nullptr ? "Pick an entity first." : "A key on its track at the playhead, where the scene has it (set_cutscene_key).");
     }
     ImGui::SameLine();
+    draw_add_event(c);
+    ImGui::SameLine();
     ImGui::BeginDisabled(!m_picked);
-    if (ImGui::Button("Delete") && m_picked) {
-        std::string why;
-        if (std::optional<TimelineEdit> edit = remove_timeline_marker(c, m_picked->marker, why)) {
-            run(edit->command, std::move(edit->args));
-            m_picked.reset();
-        } else {
-            m_error = why;
-        }
-    }
+    if (ImGui::Button("Delete")) remove_picked(c);
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button("Fit")) m_fit = true;
     ImGui::SameLine();
+    char rate[8];
+    std::snprintf(rate, sizeof rate, "%d", k_frame_rates[m_fps]);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 3.5f);
+    if (ImGui::BeginCombo("fps", rate)) {
+        for (int i = 0; i < 3; ++i) {
+            std::snprintf(rate, sizeof rate, "%d", k_frame_rates[i]);
+            if (ImGui::Selectable(rate, i == m_fps)) m_fps = i;
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Frames a second: a drag and the scrub snap to them (hold Alt: no snapping), Step goes one.");
+    ImGui::SameLine();
     ImGui::TextDisabled("%zu keys and events", m_rows.markers);
+}
+
+void TimelinePanel::draw_add_event(const world::Cutscene& c) {
+    const world::Entity* e = m_state.selected != 0 ? m_state.scene.find(m_state.selected) : nullptr;
+    // (The names are taken when it opens or the kind changes, not each frame: a clip's from the
+    // selected entity's skinned mesh, a sound's from those loaded.)
+    const auto take_names = [&] {
+        m_event_names.clear();
+        if (m_event_clip) {
+            if (e != nullptr && e->shape == world::Shape::mesh && m_state.meshes != nullptr) {
+                if (const MeshLibrary::Mesh* mesh = m_state.meshes->find_normalized(e->mesh); mesh != nullptr && mesh->skinned) {
+                    for (const anim::Clip& clip : mesh->skinned->clips) m_event_names.push_back(clip.name);
+                }
+            }
+        } else if (m_state.audio != nullptr) {
+            m_event_names = m_state.audio->names();
+            std::sort(m_event_names.begin(), m_event_names.end());
+        }
+        if (!m_event_names.empty() && m_event_name[0] == '\0') {
+            std::snprintf(m_event_name.data(), m_event_name.size(), "%s", m_event_names.front().c_str());
+        }
+    };
+    if (ImGui::Button("Add event")) {
+        take_names();
+        ImGui::OpenPopup("##add_event");
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("A clip or a sound at the playhead (add_cutscene_event).");
+    if (!ImGui::BeginPopup("##add_event")) return;
+    const double t = m_state.timeline_view.playhead;
+    ImGui::Text("At %.3f s", t);
+    if (ImGui::RadioButton("Clip", m_event_clip) && !m_event_clip) {
+        m_event_clip = true;
+        m_event_name[0] = '\0';
+        take_names();
+    }
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Sound", !m_event_clip) && m_event_clip) {
+        m_event_clip = false;
+        m_event_name[0] = '\0';
+        take_names();
+    }
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
+    ImGui::InputText("Name", m_event_name.data(), m_event_name.size());
+    if (!m_event_names.empty()) {
+        ImGui::SameLine();
+        if (ImGui::BeginCombo("##names", nullptr, ImGuiComboFlags_NoPreview)) {
+            int index = 0;
+            for (const std::string& name : m_event_names) {
+                ImGui::PushID(index++);
+                if (ImGui::Selectable(name.c_str(), name == m_event_name.data())) {
+                    std::snprintf(m_event_name.data(), m_event_name.size(), "%s", name.c_str());
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+    }
+    bool ready = m_event_name[0] != '\0';
+    std::optional<DVec3> at; // a sound made where the view is (none: said by the entity)
+    if (m_event_clip) {
+        if (e == nullptr) {
+            ImGui::TextDisabled("Pick the entity it plays on first.");
+            ready = false;
+        } else {
+            ImGui::Text("On %s #%llu", e->name.empty() ? "Entity" : e->name.c_str(), static_cast<unsigned long long>(e->id));
+        }
+        ImGui::Checkbox("Loop", &m_event_loop);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
+        ImGui::DragFloat("Speed##clip", &m_event_speed, 0.01f, -world::k_max_cutscene_clip_speed, world::k_max_cutscene_clip_speed, "%.2f",
+                         ImGuiSliderFlags_AlwaysClamp);
+    } else {
+        ImGui::BeginDisabled(e == nullptr);
+        bool said = m_event_said && e != nullptr;
+        if (ImGui::Checkbox("Said by the selected entity", &said)) m_event_said = said;
+        ImGui::EndDisabled();
+        if (!said) {
+            // (Else made where the view is now.)
+            const double reach = world::k_max_cutscene_reach;
+            const DVec3& p = m_state.camera.position;
+            at = DVec3{std::clamp(p.x, -reach, reach), std::clamp(p.y, -reach, reach), std::clamp(p.z, -reach, reach)};
+            ImGui::TextDisabled("Made where the view is (%.1f, %.1f, %.1f)", at->x, at->y, at->z);
+        }
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
+        ImGui::DragFloat("Loudness", &m_event_loudness, 0.01f, 0.0f, world::k_max_cutscene_loudness, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    }
+    ImGui::BeginDisabled(!ready);
+    if (ImGui::Button("Add")) {
+        ai::Json args = {{"name", c.name}, {"t", t}, {m_event_clip ? "clip" : "sound", m_event_name.data()}};
+        if (m_event_clip) {
+            args["entity"] = e->id;
+            args["loop"] = m_event_loop;
+            args["speed"] = m_event_speed;
+        } else {
+            if (at) {
+                args["at"] = {at->x, at->y, at->z};
+            } else {
+                args["entity"] = e->id;
+            }
+            args["loudness"] = m_event_loudness;
+        }
+        run("add_cutscene_event", std::move(args));
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndDisabled();
+    ImGui::EndPopup();
+}
+
+void TimelinePanel::draw_inspector(const world::Cutscene& c) {
+    if (!m_picked) return;
+    const TimelineMarker& m = m_picked->marker;
+    const std::optional<double> t = timeline_marker_time(c, m);
+    if (!t) return;
+    const float font = ImGui::GetFontSize();
+    ImGui::PushID("##inspector");
+    // What it is.
+    if (m.kind == TimelineRowKind::camera) {
+        ImGui::TextUnformatted("Camera key");
+    } else if (m.kind == TimelineRowKind::track) {
+        ImGui::Text("Key of #%llu", static_cast<unsigned long long>(m_picked->entity));
+    } else if (m.kind == TimelineRowKind::clips) {
+        const world::ClipEvent& e = c.clips[m.index];
+        ImGui::Text("Clip %s on #%llu%s", e.clip.c_str(), static_cast<unsigned long long>(e.entity), e.loop ? " (loops)" : "");
+    } else {
+        const world::SoundEvent& e = c.sounds[m.index];
+        if (e.entity != 0) {
+            ImGui::Text("Sound %s said by #%llu", e.sound.c_str(), static_cast<unsigned long long>(e.entity));
+        } else {
+            ImGui::Text("Sound %s", e.sound.c_str());
+        }
+    }
+    // Its time, exactly: moved there when the field is left (move_cutscene_key or move_cutscene_event).
+    ImGui::SameLine();
+    if (!m_inspect_time_editing) m_inspect_time = *t;
+    ImGui::SetNextItemWidth(font * 6.0f);
+    ImGui::InputDouble("s", &m_inspect_time, 0.0, 0.0, "%.4f");
+    m_inspect_time_editing = ImGui::IsItemActive();
+    if (ImGui::IsItemDeactivatedAfterEdit() && std::fabs(m_inspect_time - *t) > world::k_cutscene_same_time) {
+        std::string why;
+        if (std::optional<TimelineEdit> edit = move_timeline_marker(c, m, m_inspect_time, why)) {
+            Queued q;
+            q.command = edit->command;
+            q.args = std::move(edit->args);
+            q.then = Then::select;
+            q.select = Picked{*edit->select, m_picked->entity, std::clamp(m_inspect_time, 0.0, c.seconds)};
+            m_queued.push_back(std::move(q));
+        } else {
+            m_error = why;
+        }
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("f %.2f", *t * fps());
+    if (is_key(m.kind)) {
+        const bool camera = m.kind == TimelineRowKind::camera;
+        const DVec3 position = camera ? c.camera[m.index].position : c.tracks[m.track].keys[m.index].position;
+        const world::CutsceneEase ease = camera ? c.camera[m.index].ease : c.tracks[m.track].keys[m.index].ease;
+        const auto change = [&](const TimelineKeyChange& what) {
+            std::string why;
+            if (std::optional<TimelineEdit> edit = change_timeline_key(c, m, what, why)) {
+                run(edit->command, std::move(edit->args));
+            } else {
+                m_error = why;
+            }
+        };
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(font * 5.0f);
+        const int eased = static_cast<int>(ease);
+        if (ImGui::BeginCombo("Ease", k_eases[std::clamp(eased, 0, 1)])) {
+            for (int i = 0; i < 2; ++i) {
+                if (ImGui::Selectable(k_eases[i], i == eased) && i != eased) change({std::nullopt, static_cast<world::CutsceneEase>(i)});
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        if (!m_inspect_position_editing) m_inspect_position = position;
+        ImGui::SetNextItemWidth(font * 15.0f);
+        ImGui::InputScalarN("Position", ImGuiDataType_Double, &m_inspect_position.x, 3, nullptr, nullptr, "%.3f");
+        m_inspect_position_editing = ImGui::IsItemActive();
+        if (ImGui::IsItemDeactivatedAfterEdit() && !(m_inspect_position == position)) change({m_inspect_position, std::nullopt});
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Go to")) move_playhead(c, *t);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The playhead to it (held there while previewing).");
+    ImGui::PopID();
+}
+
+void TimelinePanel::pick(const TimelineRow& row, u32 index) {
+    m_picked = Picked{TimelineMarker{row.kind, row.track, index}, row.entity, row.times[index]};
+    m_inspect_time_editing = m_inspect_position_editing = false;
 }
 
 void TimelinePanel::begin_scrub(const world::Cutscene& c) {
@@ -332,15 +644,20 @@ void TimelinePanel::begin_scrub(const world::Cutscene& c) {
     const bool moving = s != nullptr && s->playing() && s->cutscene().name == c.name && s->speed() > 0.0f && !s->held();
     m_scrubbing = true;
     m_scrub_sent = -1.0;
-    m_resume_speed = moving ? s->speed() : 0.0f; // (a play scrubbed over goes on from where it is let go)
+    m_scrub_name = c.name;
+    // (A play scrubbed over goes on from where it is let go, as it was played.)
+    m_resume_speed = moving ? s->speed() : 0.0f;
+    m_resume_lock = moving ? s->lock_player() : true;
+    m_resume_skippable = moving ? s->skippable_flag() : true;
 }
 
 void TimelinePanel::scrub_to(const world::Cutscene& c, double t) {
-    t = std::clamp(t, 0.0, c.seconds);
+    // On a frame (Alt: a millisecond), so a move within one sends nothing.
+    t = timeline_frame_time(t, fps(), !ImGui::GetIO().KeyAlt, c.seconds);
     m_state.timeline_view.playhead = t;
     if (m_state.cutscenes == nullptr || t == m_scrub_sent) return;
     // Held there: the view and the entities show that moment, nothing fires (a command a frame at most).
-    run("play_cutscene", {{"name", c.name}, {"from", t}, {"speed", 0}}, Then::previewing);
+    run("play_cutscene", preview_args(c.name, t), Then::previewing);
     m_scrub_sent = t;
 }
 
@@ -352,27 +669,31 @@ void TimelinePanel::end_gestures(const world::Cutscene& c) {
         } else {
             m_scrubbing = false;
             m_scrub_sent = -1.0;
-            if (m_resume_speed > 0.0f) {
-                run("play_cutscene", {{"name", c.name}, {"from", m_state.timeline_view.playhead}, {"speed", m_resume_speed}}, Then::played);
-            }
+            if (m_resume_speed > 0.0f) run("play_cutscene", resume_args(), Then::played);
             m_resume_speed = 0.0f;
         }
     }
     if (m_drag) {
+        Drag& d = *m_drag;
         if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-            if (std::fabs(io.MousePos.x - m_drag->pressed_x) >= k_drag_pixels) {
-                // (To the millisecond: a key dropped by hand lands on a time that reads back plainly.)
-                m_drag->to = std::clamp(std::round(m_ruler.t_of(io.MousePos.x) * 1000.0) / 1000.0, 0.0, c.seconds);
+            if (std::fabs(io.MousePos.x - d.pressed_x) >= k_drag_pixels) d.moved = true;
+            if (d.moved && d.row < m_rows.rows.size()) {
+                TimelineSnap snap;
+                snap.on = !io.KeyAlt;
+                snap.fps = fps();
+                snap.playhead = m_state.timeline_view.playhead;
+                snap.pixels_per_second = m_ruler.pixels_per_second;
+                d.to = snap_timeline_time(m_ruler.t_of(io.MousePos.x), m_rows, d.row, d.what.marker.index, snap, c.seconds);
             }
         } else {
-            if (std::fabs(m_drag->to - m_drag->what.t) > 1e-9) {
+            if (d.moved && std::fabs(d.to - d.what.t) > world::k_cutscene_same_time) {
                 std::string why;
-                if (std::optional<TimelineEdit> edit = move_timeline_marker(c, m_drag->what.marker, m_drag->to, why)) {
+                if (std::optional<TimelineEdit> edit = move_timeline_marker(c, d.what.marker, d.to, why)) {
                     Queued q;
                     q.command = edit->command;
                     q.args = std::move(edit->args);
                     q.then = Then::select;
-                    q.select = Picked{*edit->select, m_drag->what.entity, m_drag->to};
+                    q.select = Picked{*edit->select, d.what.entity, d.to};
                     m_queued.push_back(std::move(q));
                 } else {
                     m_error = why;
@@ -430,7 +751,8 @@ void TimelinePanel::draw_timeline(const world::Cutscene& c) {
     ImGui::SetCursorScreenPos({origin.x, bottom + 2.0f});
     bool rows_hovered = false;
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {ImGui::GetStyle().ItemSpacing.x, 0.0f});
-    if (ImGui::BeginChild("##rows", {0.0f, 0.0f}, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollWithMouse)) {
+    // (No keyboard navigation in it: the arrow keys and Space are the timeline's own.)
+    if (ImGui::BeginChild("##rows", {0.0f, 0.0f}, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNavInputs)) {
         rows_hovered = ImGui::IsWindowHovered();
         ImGuiListClipper clipper;
         clipper.Begin(static_cast<int>(m_rows.rows.size()), row_height);
@@ -481,15 +803,11 @@ void TimelinePanel::draw_row(const world::Cutscene& c, usize i, float row_height
     ImGui::InvisibleButton("##row", {m_ruler.width, row_height}, ImGuiButtonFlags_MouseButtonLeft);
     ImGui::PopID();
     const float radius = std::max(3.0f, row_height * 0.3f);
-    const auto marker_of = [&](u32 index) {
-        TimelineMarker m{row.kind, row.track, index};
-        return Picked{m, row.entity, row.times[index]};
-    };
     if (ImGui::IsItemActivated() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         if (const std::optional<u32> hit = timeline_marker_at(row, m_ruler, io.MousePos.x, radius + 2.0f)) {
-            const Picked picked = marker_of(*hit);
-            m_picked = picked;
-            m_drag = Drag{picked, picked.t, io.MousePos.x};
+            pick(row, *hit);
+            m_drag = Drag{*m_picked, i, m_picked->t, io.MousePos.x, false};
+            move_playhead(c, m_picked->t); // (picked: the playhead goes to it)
         } else {
             m_picked.reset();
             begin_scrub(c);
@@ -513,19 +831,24 @@ void TimelinePanel::draw_row(const world::Cutscene& c, usize i, float row_height
     dl->PushClipRect({left, p.y}, {right, p.y + row_height}, true);
     visible_timeline_markers(row, m_ruler, radius, m_visible);
     const ImU32 colour = marker_colour(row.kind);
-    const bool dragging_here = m_drag && m_drag->what.marker.kind == row.kind && m_drag->what.marker.track == row.track;
+    const bool dragging_here = m_drag && m_drag->moved && m_drag->row == i;
     for (const u32 index : m_visible) {
-        const TimelineMarker m{row.kind, row.track, index};
-        const bool picked = m_picked && m_picked->marker == m;
         const bool dragged = dragging_here && m_drag->what.marker.index == index;
-        draw_marker(dl, row.kind, {m_ruler.x_of(row.times[index]), mid}, radius, dragged ? (colour & 0x60FFFFFFu) : colour, picked && !dragged);
+        draw_marker(dl, row.kind, {m_ruler.x_of(row.times[index]), mid}, radius, dragged ? (colour & 0x60FFFFFFu) : colour, false);
+    }
+    // The marker picked, on top: also when its column shows another (culled) one.
+    const bool picked_here = m_picked && m_picked->marker.kind == row.kind && m_picked->marker.track == row.track &&
+                             m_picked->marker.index < row.times.size();
+    if (picked_here && !dragging_here) {
+        const float x = m_ruler.x_of(row.times[m_picked->marker.index]);
+        if (x >= left - radius && x <= right + radius) draw_marker(dl, row.kind, {x, mid}, radius, colour, true);
     }
     if (dragging_here) {
-        // Where it goes on release, and when.
+        // Where it goes on release, and when (and its frame).
         const float x = m_ruler.x_of(m_drag->to);
         draw_marker(dl, row.kind, {x, mid}, radius, colour, true);
-        char text[24];
-        std::snprintf(text, sizeof text, "%.3f", m_drag->to);
+        char text[48];
+        std::snprintf(text, sizeof text, "%.3f  f %.2f", m_drag->to, m_drag->to * fps());
         dl->AddText({x + radius + 3.0f, p.y}, IM_COL32_WHITE, text);
     }
     dl->PopClipRect();
