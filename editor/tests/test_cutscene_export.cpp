@@ -26,8 +26,10 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace giant;
@@ -127,12 +129,14 @@ struct Fixture {
         GIANT_CHECK(r.ok);
         return r.value["id"].get<world::EntityId>();
     }
-    // A frame as main has it: the export's step (or the real frame's), the camera, the events, drawn.
-    void frame(double real_seconds = 1.0 / 7.0) {
+    // A frame as main has it: the export's step (or the real frame's), commands run in it (`during`:
+    // chat, a panel's button: after begin_frame, before the update), the camera, the events, drawn.
+    void frame(double real_seconds = 1.0 / 7.0, const std::function<void()>& during = {}) {
         const std::optional<double> step = exporter.begin_frame(cutscenes);
+        if (during) during();
         exporter.hold_for_world(arriving);
-        if (step) {
-            cutscenes.advance(state.scene, *step);
+        if (exporter.taking_frames()) {
+            cutscenes.advance(state.scene, step.value_or(0.0)); // (started in this frame: no step yet)
         } else {
             cutscenes.update(state.scene, real_seconds);
         }
@@ -143,8 +147,16 @@ struct Fixture {
     // Frames until it takes no more (at most `most`), then its workers waited for.
     u64 run_out(u64 most = 100000) {
         u64 n = 0;
+        const auto began = std::chrono::steady_clock::now();
         while (exporter.taking_frames() && n < most) {
+            const u64 taken = exporter.taken();
             frame();
+            // (Held still for the workers: loop frames are not counted, only a minute in all.)
+            if (exporter.taken() == taken && exporter.held() == CutsceneExport::k_frames_in_flight &&
+                std::chrono::steady_clock::now() - began < std::chrono::seconds(60)) {
+                std::this_thread::sleep_for(std::chrono::microseconds(100));
+                continue;
+            }
             ++n;
             GIANT_CHECK(exporter.held() <= CutsceneExport::k_frames_in_flight);
         }
@@ -155,11 +167,16 @@ struct Fixture {
 };
 
 Json simple_cut(world::EntityId id, double seconds = 2.0) {
+    // (Its clips at 0.5 s and 1 s, those within its seconds.)
+    Json clips = Json::array();
+    for (const double t : {0.5, 1.0}) {
+        if (t < seconds) clips.push_back({{"t", t}, {"entity", id}, {"clip", t < 0.75 ? "wave" : "sit"}});
+    }
     return {{"name", "walk"},
             {"seconds", seconds},
             {"camera", {{{"t", 0}, {"position", {0, 2, 10}}}, {{"t", seconds}, {"position", {10, 2, 10}}}}},
             {"tracks", {{{"entity", id}, {"keys", {{{"t", 0}, {"position", {0, 0, 0}}}, {{"t", seconds}, {"position", {10, 0, 0}}}}}}}},
-            {"clips", {{{"t", 0.5}, {"entity", id}, {"clip", "wave"}}, {{"t", 1.0}, {"entity", id}, {"clip", "sit"}}}}};
+            {"clips", std::move(clips)}};
 }
 
 bool near(double a, double b, double eps = 1e-9) { return std::fabs(a - b) <= eps; }
@@ -194,20 +211,62 @@ GIANT_TEST("export pure: frame counts and times, file names, stems, folders and 
     GIANT_CHECK(!check_export_size(1921, 1080).empty()); // (odd: yuv420p)
 }
 
-GIANT_TEST("export pure: ffmpeg's arguments are a vector, each path one argument whatever it holds") {
-    const fs::path folder = fs::path("/work/my exports/a \"quoted\"; rm -rf ~");
-    const fs::path video = folder / "walk.mp4";
-    const std::vector<std::string> a = ffmpeg_arguments(folder, 24, 48, true, video);
-    const std::vector<std::string> expected = {
-        "-hide_banner", "-nostdin", "-y", "-loglevel", "warning", "-framerate", "24", "-start_number", "0", "-i",
-        path_to_utf8(folder / "frame_%06d.png"), "-i", path_to_utf8(folder / "sound.wav"), "-map", "0:v:0", "-map", "1:a:0",
-        "-frames:v", "48", "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-r", "24", "-c:a",
-        "aac", "-b:a", "192k", "-movflags", "+faststart", path_to_utf8(video)};
-    GIANT_CHECK(a == expected);
-    const std::vector<std::string> quiet = ffmpeg_arguments(folder, 30, 10, false, video);
+GIANT_TEST("export pure: ffmpeg's arguments are a vector, each path one argument whatever it holds; BT.709 tagged") {
+    ExportJob job;
+    job.folder = fs::path("/work/my exports/a \"quoted\"; rm -rf ~");
+    job.fps = 24;
+    job.width = 1920;
+    job.height = 1080;
+    job.png = true;
+    const fs::path video = job.folder / "walk.part.mp4";
+    const std::vector<std::string> colour = {"-vf", "scale=out_color_matrix=bt709:out_range=tv", "-c:v", "libx264", "-preset",
+                                             "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-colorspace", "bt709",
+                                             "-color_primaries", "bt709", "-color_trc", "iec61966-2-1", "-color_range", "tv"};
+    std::vector<std::string> expected = {"-hide_banner", "-nostdin", "-y", "-loglevel", "warning", "-framerate", "24",
+                                         "-start_number", "0", "-i", path_to_utf8(job.folder / "frame_%06d.png"), "-i",
+                                         path_to_utf8(job.folder / "sound.wav"), "-map", "0:v:0", "-map", "1:a:0", "-frames:v", "48"};
+    expected.insert(expected.end(), colour.begin(), colour.end());
+    expected.insert(expected.end(), {"-r", "24", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", path_to_utf8(video)});
+    GIANT_CHECK(ffmpeg_arguments(job, 48, true, video) == expected);
+    const std::vector<std::string> quiet = ffmpeg_arguments(job, 10, false, video);
     GIANT_CHECK(std::find(quiet.begin(), quiet.end(), "1:a:0") == quiet.end());
     GIANT_CHECK(std::find(quiet.begin(), quiet.end(), "aac") == quiet.end());
     GIANT_CHECK(quiet.back() == path_to_utf8(video));
+    // Piped: raw RGB frames of its size through ffmpeg's input, the same colour tags.
+    job.png = false;
+    const std::vector<std::string> piped = ffmpeg_arguments(job, 48, true, video);
+    std::vector<std::string> piped_expected = {"-hide_banner", "-nostdin", "-y", "-loglevel", "warning", "-f", "rawvideo", "-pix_fmt",
+                                               "rgb24", "-s", "1920x1080", "-framerate", "24", "-i", "pipe:0", "-i",
+                                               path_to_utf8(job.folder / "sound.wav"), "-map", "0:v:0", "-map", "1:a:0",
+                                               "-frames:v", "48"};
+    piped_expected.insert(piped_expected.end(), colour.begin(), colour.end());
+    piped_expected.insert(piped_expected.end(), {"-r", "24", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", path_to_utf8(video)});
+    GIANT_CHECK(piped == piped_expected);
+}
+
+GIANT_TEST("export pure: frame names known, the disk room needed, the limiter round full scale") {
+    GIANT_CHECK(is_export_frame_name("frame_000000.png") && is_export_frame_name("frame_1234567.png"));
+    for (const char* other : {"frame_00000.png", "frame_00000a.png", "frame_000000.png.bak", "xframe_000000.png", "sound.wav", ".giant_export"}) {
+        GIANT_CHECK(!is_export_frame_name(other));
+    }
+    // PNG frames: half their RGB bytes each; the video a tenth of a byte a pixel a frame; the sound 4 bytes a sample.
+    const u64 sound = 60 * 1600 * 4 + 44;
+    GIANT_CHECK(export_bytes_needed(100, 100, 60, 30, true, false) == 60 * 15000 + sound);
+    GIANT_CHECK(export_bytes_needed(100, 100, 60, 30, false, true) == 60 * 1000 + sound);
+    GIANT_CHECK(export_bytes_needed(7680, 4320, 36000, 60, true, true) > u64{500} << 30); // (8K PNGs for 10 minutes: past half a terabyte)
+    // Up to -1 dBFS as it is; above, bent towards full scale, never past it, always rising.
+    GIANT_CHECK(soft_limit(0.5f) == 0.5f && soft_limit(-0.8f) == -0.8f && soft_limit(k_soft_limit_knee) == k_soft_limit_knee);
+    float last = 0.0f;
+    for (float x = 0.0f; x < 8.0f; x += 0.01f) {
+        const float y = soft_limit(x);
+        GIANT_CHECK(y >= last && y <= 1.0f && y <= x + 1e-6f);
+        GIANT_CHECK(soft_limit(-x) == -y);
+        last = y;
+    }
+    GIANT_CHECK(soft_limit(1.0f) > 0.95f && soft_limit(1.0f) < 1.0f);
+    GIANT_CHECK(soft_limit(std::nanf("")) == 0.0f);
+    // (Continuous at the knee: just past it, barely bent.)
+    GIANT_CHECK(std::fabs(soft_limit(k_soft_limit_knee + 1e-4f) - (k_soft_limit_knee + 1e-4f)) < 1e-6f);
 }
 
 GIANT_TEST("export sound: voices mixed at their frames, read at their rate, panned; the WAV written a second at a time") {
@@ -346,7 +405,7 @@ GIANT_TEST("export: from and to, 24 and 60 fps; the world arriving and busy work
     GIANT_CHECK(f.run("export_cutscene", {{"name", "walk"}, {"fps", 24}, {"from", 1.0}, {"to", 2.5}, {"width", 32}, {"height", 32}, {"video", false}}).ok);
     // The world coming in: the frame waits (time does not move), then goes on once it is in.
     f.arriving = true;
-    for (int i = 0; i < 5; ++i) f.frame();
+    for (int i = 0; i < 1000 && f.exporter.world_waits() < 5; ++i) f.frame(); // (after its folder is readied on a worker)
     GIANT_CHECK(f.exporter.taken() == 0 && f.exporter.world_waits() == 5 && near(f.cutscenes.time(), 1.0));
     f.arriving = false;
     f.run_out();
@@ -581,11 +640,350 @@ GIANT_TEST("timeline panel export: Export's arguments as export_cutscene takes t
     e.height = 32;
     e.folder = "from panel";
     GIANT_CHECK(f.run("export_cutscene", timeline_export_args("walk", e)).ok);
-    for (int i = 0; i < 3; ++i) f.frame();
+    for (int i = 0; i < 1000 && f.exporter.taken() < 2; ++i) f.frame(); // (its folder readied on a worker first)
     const ExportProgress during = export_progress(f.exporter);
     GIANT_CHECK(std::string(during.words.data()).starts_with("frame ") && during.done > 0.0f && during.done < 1.0f);
     f.run_out();
     const ExportProgress done = export_progress(f.exporter);
     GIANT_CHECK(done.done == 1.0f && std::string(done.words.data()).starts_with("done"));
     GIANT_CHECK(fs::exists(f.dir / "from panel" / "frame_000089.png"));
+}
+
+GIANT_TEST("export sound: one made before `from` still sounding is heard from its middle; one over by then is not") {
+    Fixture f("before");
+    Json c = {{"name", "late"},
+              {"seconds", 4},
+              {"camera", {{{"t", 0}, {"position", {0, 0, 0}}}, {{"t", 4}, {"position", {0, 0, 0}}}}},
+              {"sounds", {{{"t", 0.2}, {"sound", "short"}, {"at", {0, 0, 0}}},   // over at 0.21 s
+                          {{"t", 0.3}, {"sound", "long"}, {"at", {0, 0, 0}}},    // sounds until 0.8 s
+                          {{"t", 0.4}, {"sound", "nothing"}, {"at", {0, 0, 0}}}, // (not loaded: before `from`, not counted)
+                          {{"t", 1.0}, {"sound", "short"}, {"at", {0, 0, 0}}}}}};
+    GIANT_CHECK(f.run("set_cutscene", c).ok);
+    const auto short_sound = sound_of(std::vector<float>(480, 0.5f));
+    std::vector<float> ramp(24000);
+    for (usize i = 0; i < ramp.size(); ++i) ramp[i] = static_cast<float>(i) / 24000.0f;
+    const auto long_sound = sound_of(ramp);
+    SoundtrackSource source;
+    source.sound = [&](const std::string& name) -> std::shared_ptr<const audio::Sound> {
+        if (name == "short") return short_sound;
+        if (name == "long") return long_sound;
+        return nullptr;
+    };
+    u32 missing = 7;
+    const std::vector<SoundtrackVoice> v = soundtrack_voices(f.state.scene.cutscenes[0], f.state.scene, 0.5, 4.0, source, &missing);
+    GIANT_CHECK(missing == 0);
+    GIANT_CHECK(v.size() == 2);
+    if (v.size() != 2) return;
+    GIANT_CHECK(v[0].sound == long_sound && near(v[0].start, -0.2, 1e-9));
+    GIANT_CHECK(v[1].sound == short_sound && near(v[1].start, 0.5, 1e-9));
+    // Mixed from its middle: frame 0 of the track is 0.2 s into it.
+    std::vector<float> out(2 * 4, 0.0f);
+    mix_soundtrack(v, 0, 4, out.data());
+    GIANT_CHECK_NEAR(out[0] / v[0].left, 9600.0f / 24000.0f, 1e-4f);
+}
+
+GIANT_TEST("export sound: a loud mix is limited softly below full scale, not clipped") {
+    const fs::path dir = fresh_dir("limit");
+    SoundtrackVoice v{sound_of(std::vector<float>(4800, 0.5f)), 0.0, 1.0f, 2.0f, 0.5f}; // (left 1.0 mixed, right 0.25)
+    GIANT_CHECK(write_soundtrack(dir / "sound.wav", std::span<const SoundtrackVoice>(&v, 1), 4800).empty());
+    std::ifstream in(dir / "sound.wav", std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const auto sample = [&](usize i) { return static_cast<i16>(static_cast<u8>(bytes[44 + 2 * i]) | (static_cast<u8>(bytes[45 + 2 * i]) << 8)); };
+    GIANT_CHECK(std::abs(sample(200) - static_cast<int>(std::lround(soft_limit(1.0f) * 32767.0f))) <= 1);
+    GIANT_CHECK(sample(200) < 32000);                                         // (not at full scale)
+    GIANT_CHECK(std::abs(sample(201) - static_cast<int>(std::lround(0.25 * 32767))) <= 1); // (quiet: untouched)
+    in.close();
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+GIANT_TEST("export started inside a frame (a command after begin_frame): frame 0 at `from`, nothing fired live, no frame repeated") {
+    Fixture f("midframe");
+    const world::EntityId id = f.entity({0, 0, 0});
+    GIANT_CHECK(f.run("set_cutscene", simple_cut(id)).ok);
+    for (int i = 0; i < 3; ++i) f.frame(); // (the editor running before)
+    bool started = false;
+    // A frame of a fifth of a second (long: past the clip at 0.5 s if it were played from 0.4).
+    f.frame(0.2, [&] {
+        started = f.run("export_cutscene", {{"name", "walk"}, {"from", 0.4}, {"width", 32}, {"height", 32}, {"video", false}}).ok;
+    });
+    GIANT_CHECK(started);
+    GIANT_CHECK(near(f.cutscenes.time(), 0.4, 0.0)); // (not moved by the frame's own seconds)
+    GIANT_CHECK(f.ran.empty());
+    f.run_out();
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::done);
+    GIANT_CHECK(f.frames.times.size() == 48);
+    for (usize i = 0; i < f.frames.times.size(); ++i) GIANT_CHECK(f.frames.times[i] == export_frame_time(0.4, 30, i));
+    // Each clip ran on the step that passed it (a step from a to b fires [a, b)), drawn in that frame.
+    const auto passing = [](double t) {
+        u64 i = 0;
+        while (export_frame_time(0.4, 30, i) <= t) ++i;
+        return i;
+    };
+    GIANT_CHECK(f.ran.size() == 2 && f.ran_at.size() == 2);
+    if (f.ran_at.size() == 2) GIANT_CHECK(f.ran_at[0] == passing(0.5) && f.ran_at[1] == passing(1.0));
+}
+
+GIANT_TEST("export: a frame is drawn only at its time; the cutscene moved by anything else fails it, said why") {
+    Fixture f("moved");
+    const world::EntityId id = f.entity({0, 0, 0});
+    GIANT_CHECK(f.run("set_cutscene", simple_cut(id)).ok);
+    GIANT_CHECK(f.run("export_cutscene", {{"name", "walk"}, {"width", 32}, {"height", 32}, {"video", false}}).ok);
+    for (int i = 0; i < 6; ++i) f.frame();
+    const u64 taken = f.exporter.taken();
+    f.cutscenes.advance(f.state.scene, 0.2); // (as a step from outside the export would: past its next frame)
+    f.run_out();
+    if (f.exporter.last_error().find("moved by") == std::string::npos) std::printf("  moved: %s\n", f.exporter.last_error().c_str());
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::failed);
+    GIANT_CHECK(f.exporter.taken() <= taken + 1);
+    GIANT_CHECK(f.exporter.last_error().find("moved by something other than the export") != std::string::npos);
+    GIANT_CHECK(!f.cutscenes.playing());
+}
+
+GIANT_TEST("export: step_cutscene and the cutscene edits are refused while it takes frames, allowed after") {
+    Fixture f("refused");
+    const world::EntityId id = f.entity({0, 0, 0});
+    GIANT_CHECK(f.run("set_cutscene", simple_cut(id, 0.5)).ok);
+    GIANT_CHECK(f.run("export_cutscene", {{"name", "walk"}, {"width", 32}, {"height", 32}, {"video", false}}).ok);
+    f.frame();
+    const std::vector<std::pair<const char*, Json>> edits = {
+        {"step_cutscene", {{"seconds", 0.1}}},
+        {"set_cutscene", simple_cut(id, 0.5)},
+        {"change_cutscene", {{"name", "walk"}, {"seconds", 3.0}}},
+        {"set_cutscene_key", {{"name", "walk"}, {"t", 0.25}, {"position", {1, 2, 3}}}},
+        {"remove_cutscene_key", {{"name", "walk"}, {"t", 0.0}}},
+        {"key_camera_here", {{"name", "walk"}, {"t", 0.1}}},
+        {"remove_cutscene", {{"name", "walk"}}}};
+    for (const auto& [name, args] : edits) {
+        const ai::CommandResult r = f.run(name, args);
+        GIANT_CHECK(!r.ok);
+        GIANT_CHECK(r.error.find("export") != std::string::npos);
+        if (r.error.find("export") == std::string::npos) std::printf("  %s: %s\n", name, r.error.c_str());
+    }
+    GIANT_CHECK(f.state.scene.cutscenes.size() == 1 && f.state.scene.cutscenes[0].seconds == 0.5);
+    f.run_out();
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::done);
+    GIANT_CHECK(f.run("change_cutscene", {{"name", "walk"}, {"seconds", 3.0}}).ok);
+}
+
+GIANT_TEST("export: the events its step passed all run before its frame is drawn (more than a frame's 32)") {
+    Fixture f("queued");
+    const world::EntityId id = f.entity({0, 0, 0});
+    Json c = simple_cut(id);
+    c["clips"] = Json::array();
+    for (int i = 0; i < 70; ++i) c["clips"].push_back({{"t", 0.5}, {"entity", id}, {"clip", "wave"}});
+    GIANT_CHECK(f.run("set_cutscene", c).ok);
+    GIANT_CHECK(f.run("export_cutscene", {{"name", "walk"}, {"width", 32}, {"height", 32}, {"video", false}}).ok);
+    f.run_out();
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::done);
+    GIANT_CHECK(f.ran.size() == 70);
+    // (All on the frame at 0.5 s: frame 15's step passes it... frame 16 drawn after every one ran.)
+    GIANT_CHECK(std::all_of(f.ran_at.begin(), f.ran_at.end(), [](u64 at) { return at == 16; }));
+    GIANT_CHECK(f.frames.times.size() == 60);
+}
+
+GIANT_TEST("export folders: new, empty or an export's (marked); another's refused; old frames cleared; supersampling") {
+    Fixture f("folders");
+    const world::EntityId id = f.entity({0, 0, 0});
+    GIANT_CHECK(f.run("set_cutscene", simple_cut(id, 0.2)).ok);
+    // Someone's files: refused, nothing written there.
+    fs::create_directories(f.dir / "mine");
+    {
+        std::ofstream(f.dir / "mine" / "notes.txt") << "mine";
+    }
+    const ai::CommandResult refused = f.run("export_cutscene", {{"name", "walk"}, {"folder", "mine"}, {"width", 32}, {"height", 32}});
+    GIANT_CHECK(!refused.ok && refused.error.find("other files") != std::string::npos);
+    GIANT_CHECK(!fs::exists(f.dir / "mine" / k_export_marker) && !fs::exists(f.dir / "mine" / "sound.wav"));
+    // An empty one: taken, and marked.
+    fs::create_directories(f.dir / "empty");
+    GIANT_CHECK(f.run("export_cutscene", {{"name", "walk"}, {"folder", "empty"}, {"width", 32}, {"height", 32}, {"video", false}}).ok);
+    f.run_out();
+    GIANT_CHECK(fs::is_regular_file(f.dir / "empty" / k_export_marker));
+    GIANT_CHECK(fs::exists(f.dir / "empty" / "frame_000005.png") && !fs::exists(f.dir / "empty" / "frame_000006.png"));
+    // Marked: an old frame past this export's last is cleared first; other files stay.
+    {
+        std::ofstream(f.dir / "empty" / "frame_000099.png") << "old";
+        std::ofstream(f.dir / "empty" / "notes.txt") << "kept";
+    }
+    const ai::CommandResult again =
+        f.run("export_cutscene", {{"name", "walk"}, {"folder", "empty"}, {"width", 32}, {"height", 32}, {"video", false}, {"supersampling", 1.5}});
+    GIANT_CHECK(again.ok);
+    if (again.ok) GIANT_CHECK(again.value["supersampling"] == 1.5 && again.value["frames_kept"] == "png");
+    f.run_out();
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::done);
+    GIANT_CHECK(!fs::exists(f.dir / "empty" / "frame_000099.png") && fs::exists(f.dir / "empty" / "notes.txt"));
+    GIANT_CHECK(!f.run("export_cutscene", {{"name", "walk"}, {"folder", "x"}, {"supersampling", 3}}).ok);
+    // frames "none" needs ffmpeg and video.
+    GIANT_CHECK(!f.run("export_cutscene", {{"name", "walk"}, {"folder", "y"}, {"frames", "none"}, {"width", 32}, {"height", 32}}).ok);
+    // PNGs are RGB (colour type 2).
+    std::ifstream png(f.dir / "empty" / "frame_000000.png", std::ios::binary);
+    const std::string head((std::istreambuf_iterator<char>(png)), std::istreambuf_iterator<char>());
+    GIANT_CHECK(head.size() > 26 && static_cast<u8>(head[25]) == 2);
+}
+
+#if !defined(_WIN32)
+GIANT_TEST("export: nothing is written through a link at a file's path (sound.wav, a frame, ffmpeg.log)") {
+    Fixture f("links");
+    const world::EntityId id = f.entity({0, 0, 0});
+    GIANT_CHECK(f.run("set_cutscene", simple_cut(id, 0.2)).ok);
+    GIANT_CHECK(f.run("export_cutscene", {{"name", "walk"}, {"folder", "out"}, {"width", 32}, {"height", 32}, {"video", false}}).ok);
+    f.run_out();
+    const fs::path out = f.dir / "out";
+    const fs::path outside = fresh_dir("links_target");
+    {
+        std::ofstream(outside / "precious") << "precious";
+    }
+    const auto untouched = [&] {
+        std::ifstream in(outside / "precious");
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        return text == "precious";
+    };
+    // sound.wav a link out: refused when written.
+    fs::remove(out / "sound.wav");
+    fs::create_symlink(outside / "precious", out / "sound.wav");
+    GIANT_CHECK(f.run("export_cutscene", {{"name", "walk"}, {"folder", "out"}, {"width", 32}, {"height", 32}, {"video", false}}).ok);
+    f.run_out();
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::failed && f.exporter.last_error().find("link") != std::string::npos);
+    GIANT_CHECK(untouched());
+    fs::remove(out / "sound.wav");
+    // A frame's name a link: left by the clearing, refused when written.
+    fs::remove(out / "frame_000002.png");
+    fs::create_symlink(outside / "precious", out / "frame_000002.png");
+    GIANT_CHECK(f.run("export_cutscene", {{"name", "walk"}, {"folder", "out"}, {"width", 32}, {"height", 32}, {"video", false}}).ok);
+    f.run_out();
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::failed && f.exporter.last_error().find("link") != std::string::npos);
+    GIANT_CHECK(untouched());
+    fs::remove(out / "frame_000002.png");
+    // The marker a link: refused at the start.
+    fs::remove(out / k_export_marker);
+    fs::create_symlink(outside / "precious", out / k_export_marker);
+    GIANT_CHECK(!f.run("export_cutscene", {{"name", "walk"}, {"folder", "out"}, {"width", 32}, {"height", 32}, {"video", false}}).ok);
+    fs::remove(out / k_export_marker);
+    {
+        std::ofstream(out / k_export_marker) << "marked";
+    }
+    // ffmpeg.log a link (the video made after the frames): refused.
+    fs::create_symlink(outside / "precious", out / "ffmpeg.log");
+    const fs::path fake = f.dir / "fake_ffmpeg";
+    {
+        std::ofstream(fake) << "#!/bin/sh\nexit 0\n";
+    }
+    fs::permissions(fake, fs::perms::owner_all);
+    f.exporter.find_ffmpeg = [fake] { return fake; };
+    GIANT_CHECK(f.run("export_cutscene", {{"name", "walk"}, {"folder", "out"}, {"width", 32}, {"height", 32}, {"frames", "png"}}).ok);
+    f.run_out();
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::failed && f.exporter.last_error().find("link") != std::string::npos);
+    GIANT_CHECK(untouched());
+    std::error_code ec;
+    fs::remove_all(outside, ec);
+}
+
+GIANT_TEST("export video: ffmpeg writes <name>.part.mp4, renamed once it succeeded, removed when it failed") {
+    Fixture f("part");
+    const world::EntityId id = f.entity({0, 0, 0});
+    GIANT_CHECK(f.run("set_cutscene", simple_cut(id, 0.3)).ok);
+    // A stand-in: reads what it is fed to the end, writes its last argument (the video), exits as told.
+    const auto stand_in = [&](const char* name, int code) {
+        const fs::path script = f.dir / name;
+        std::ofstream(script) << "#!/bin/sh\nfor a; do last=\"$a\"; done\ncat > /dev/null\necho video > \"$last\"\nexit " << code << "\n";
+        fs::permissions(script, fs::perms::owner_all);
+        return script;
+    };
+    const fs::path fails = stand_in("fails", 1), works = stand_in("works", 0);
+    f.exporter.find_ffmpeg = [fails] { return fails; };
+    ai::CommandResult r = f.run("export_cutscene", {{"name", "walk"}, {"width", 32}, {"height", 32}});
+    GIANT_CHECK(r.ok && r.value["frames_kept"] == "none"); // (ffmpeg there: piped by default)
+    f.run_out();
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::failed && f.exporter.video() == CutsceneExport::Video::failed);
+    GIANT_CHECK(f.exporter.last_error().find("exit code 1") != std::string::npos);
+    const fs::path folder = f.dir / "exports" / "walk";
+    GIANT_CHECK(!fs::exists(folder / "walk.part.mp4") && !fs::exists(folder / "walk.mp4"));
+    GIANT_CHECK(!fs::exists(folder / "frame_000000.png")); // (piped: no frame files)
+    GIANT_CHECK(f.exporter.written() == 9 && f.exporter.held() == 0);
+    f.exporter.find_ffmpeg = [works] { return works; };
+    GIANT_CHECK(f.run("export_cutscene", {{"name", "walk"}, {"width", 32}, {"height", 32}}).ok);
+    f.run_out();
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::done && f.exporter.video() == CutsceneExport::Video::made);
+    GIANT_CHECK(fs::exists(folder / "walk.mp4") && !fs::exists(folder / "walk.part.mp4"));
+    // Cancelled while piping: ffmpeg killed, no video left.
+    GIANT_CHECK(fs::remove(folder / "walk.mp4"));
+    GIANT_CHECK(f.run("export_cutscene", {{"name", "walk"}, {"width", 32}, {"height", 32}}).ok);
+    for (int i = 0; i < 4; ++i) f.frame();
+    GIANT_CHECK(f.run("cancel_export").ok);
+    f.exporter.finish();
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::cancelled);
+    GIANT_CHECK(!fs::exists(folder / "walk.part.mp4") && !fs::exists(folder / "walk.mp4"));
+    GIANT_CHECK(f.exporter.held() == 0);
+}
+#endif
+
+namespace {
+
+// What ffprobe says of a video's first video stream and its length (key=value lines), or "".
+std::string probe(const fs::path& video, const fs::path& log) {
+    const fs::path ffprobe = platform::find_on_path("ffprobe");
+    if (ffprobe.empty()) return {};
+    const std::vector<std::string> args = {"-v", "error", "-select_streams", "v:0", "-show_entries",
+                                           "stream=width,height,r_frame_rate,nb_frames,pix_fmt,color_space,color_transfer,"
+                                           "color_primaries,color_range:format=duration",
+                                           "-of", "default=noprint_wrappers=1", path_to_utf8(video)};
+    const platform::ProcessResult r = platform::run_process(ffprobe, args, log);
+    if (!r.started || r.exit_code != 0) return {};
+    std::ifstream in(log);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+} // namespace
+
+GIANT_TEST("export video with the real ffmpeg: frames piped (default) and from PNGs; size, rate, length and colour tags") {
+    const fs::path ffmpeg = platform::find_on_path("ffmpeg");
+    if (ffmpeg.empty()) {
+        std::printf("  (no ffmpeg on PATH: not run here)\n");
+        return;
+    }
+    Fixture f("realpipe");
+    f.exporter.find_ffmpeg = [ffmpeg] { return ffmpeg; };
+    const world::EntityId id = f.entity({0, 0, 0});
+    GIANT_CHECK(f.run("set_cutscene", simple_cut(id, 2.0)).ok);
+    for (const char* frames : {"none", "png"}) {
+        const std::string folder = std::string("real ") + frames;
+        const auto began = std::chrono::steady_clock::now();
+        const ai::CommandResult r =
+            f.run("export_cutscene", {{"name", "walk"}, {"fps", 24}, {"width", 320}, {"height", 180}, {"folder", folder}, {"frames", frames}});
+        GIANT_CHECK(r.ok);
+        if (!r.ok) continue;
+        f.run_out();
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::done && f.exporter.video() == CutsceneExport::Video::made);
+        if (f.exporter.video() != CutsceneExport::Video::made) {
+            std::printf("  phase %s, video %s: %s (taken %llu, waits %llu, held %u, fired %zu, written %llu)\n", CutsceneExport::to_string(f.exporter.phase()), CutsceneExport::to_string(f.exporter.video()),
+                        f.exporter.last_error().c_str(), static_cast<unsigned long long>(f.exporter.taken()), static_cast<unsigned long long>(f.exporter.waits()), f.exporter.held(), f.cutscenes.fired().size(), static_cast<unsigned long long>(f.exporter.written()));
+        }
+        const fs::path mp4 = f.dir / folder / "walk.mp4";
+        GIANT_CHECK(fs::exists(mp4) && !fs::exists(f.dir / folder / "walk.part.mp4"));
+        GIANT_CHECK(fs::exists(f.dir / folder / "frame_000000.png") == (std::string(frames) == "png"));
+        std::printf("  real ffmpeg, frames %s: 48 frames of 320 x 180 in %.2f s\n", frames, seconds);
+        const std::string p = probe(mp4, f.dir / "probe.txt");
+        if (p.empty()) {
+            std::printf("  (no ffprobe: the video is not looked into)\n");
+            continue;
+        }
+        for (const char* want : {"width=320", "height=180", "r_frame_rate=24/1", "nb_frames=48", "pix_fmt=yuv420p", "color_space=bt709",
+                                 "color_transfer=iec61966-2-1", "color_primaries=bt709", "color_range=tv", "duration=2.0"}) {
+            if (p.find(want) == std::string::npos) std::printf("  ffprobe lacks %s in:\n%s\n", want, p.c_str());
+            GIANT_CHECK(p.find(want) != std::string::npos);
+        }
+    }
+}
+
+GIANT_TEST("timeline panel export: sizes typed are made even within bounds; Keep PNG frames sends frames png") {
+    GIANT_CHECK(export_side(1921, k_export_widest) == 1920);
+    GIANT_CHECK(export_side(1080, k_export_tallest) == 1080);
+    GIANT_CHECK(export_side(3, k_export_widest) == k_export_least_side);
+    GIANT_CHECK(export_side(99999, k_export_tallest) == k_export_tallest);
+    GIANT_CHECK(export_side(-5, k_export_tallest) == k_export_least_side);
+    TimelineExport e;
+    GIANT_CHECK(!timeline_export_args("a", e).contains("frames"));
+    e.png = true;
+    GIANT_CHECK(timeline_export_args("a", e)["frames"] == "png");
 }

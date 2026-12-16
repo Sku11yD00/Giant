@@ -619,14 +619,16 @@ void TimelinePanel::draw_export(const world::Cutscene& c) {
     int size[2] = {static_cast<int>(m_export.width), static_cast<int>(m_export.height)};
     ImGui::SetNextItemWidth(font * 8.0f);
     if (ImGui::InputInt2("Size", size)) {
-        m_export.width = static_cast<u32>(std::clamp(size[0], static_cast<int>(k_export_least_side), static_cast<int>(k_export_widest)));
-        m_export.height = static_cast<u32>(std::clamp(size[1], static_cast<int>(k_export_least_side), static_cast<int>(k_export_tallest)));
+        m_export.width = export_side(size[0], k_export_widest);
+        m_export.height = export_side(size[1], k_export_tallest);
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pixels, even, up to 7680 x 4320.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pixels, up to 7680 x 4320 (an odd number is made even, one less).");
     ImGui::SetNextItemWidth(font * 16.0f);
     ImGui::InputText("Folder", m_export_folder.data(), m_export_folder.size());
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Inside the working folder, '/' between parts.");
     ImGui::Checkbox("Video (ffmpeg)", &m_export.video);
+    ImGui::Checkbox("Keep PNG frames", &m_export.png);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Each frame also as a PNG (without it, with ffmpeg, they go straight into the video).");
     m_export.fps = k_export_frame_rates[static_cast<usize>(m_export_fps)];
     ImGui::TextDisabled("%llu frames, %.2f s", static_cast<unsigned long long>(export_frame_count(0.0, c.seconds, m_export.fps)), c.seconds);
     if (ImGui::Button("Export")) {

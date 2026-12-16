@@ -1,6 +1,7 @@
 // Cutscene commands (timeline piece 1): cutscenes made, replaced and
 // removed (scene data, saved with the scene and the world's world.json,
 // undoable), and played in the view (not undoable, as play_sound is).
+#include "cutscene_export.h"
 #include "cutscene_state.h"
 #include "editor_commands.h"
 #include "timeline_rows.h"
@@ -513,6 +514,19 @@ void add(ai::CommandRegistry& registry, ai::CommandDesc desc) {
     GIANT_ASSERT(added, "cutscene command could not be registered");
 }
 
+// A command that edits a cutscene or moves the one playing: refused while an export takes its frames
+// (it plays its cutscene at its own steps: an edit or a step would make them another cutscene's).
+void add(ai::CommandRegistry& registry, EditorState& state, ai::CommandDesc desc) {
+    desc.run = [&state, name = desc.name, run = std::move(desc.run)](const Json& args, CommandContext& context) {
+        if (state.cutscene_export != nullptr && state.cutscene_export->taking_frames()) {
+            return CommandResult::failure(name + " is refused while a cutscene export takes its frames (get_export_state; "
+                                                 "cancel_export stops it)");
+        }
+        return run(args, context);
+    };
+    add(registry, std::move(desc));
+}
+
 CommandResult no_cutscenes() { return CommandResult::failure("cutscenes cannot be played here"); }
 
 // The track `args` name by `track` (its place) or `entity` (none: the count of tracks).
@@ -769,7 +783,7 @@ CommandResult show_timeline(const Json& args, EditorState& state) {
 } // namespace
 
 void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& state) {
-    add(registry,
+    add(registry, state,
         {"set_cutscene",
          "Makes a cutscene, or replaces the one of its name whole: `seconds` long (0.01 to 600), its `camera` keys "
          "(`yaw`, `pitch` and `vertical_fov_degrees` as set_camera's, the field of view on every key or none; the "
@@ -796,7 +810,7 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
              return commit(state, context, std::move(c), true);
          }});
 
-    add(registry,
+    add(registry, state,
         {"remove_cutscene",
          "Removes one of the scene's cutscenes (by name); the one playing stops. Undoable.",
          Json{{"type", "object"},
@@ -837,7 +851,7 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
              return CommandResult::success({{"cutscenes", std::move(list)}});
          }});
 
-    add(registry,
+    add(registry, state,
         {"set_cutscene_key",
          "Puts one key into a cutscene at `t` seconds, replacing the one there (within a microsecond): a camera "
          "key (`position`, `yaw`, `pitch`, `vertical_fov_degrees`, `ease`), or with `entity` (its track, made if "
@@ -852,7 +866,7 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
          false,
          [&state](const Json& args, CommandContext& context) { return set_key(state, context, args); }});
 
-    add(registry,
+    add(registry, state,
         {"remove_cutscene_key",
          "Takes the key at `t` seconds (within a microsecond) out of a cutscene: a camera key, or with `entity` "
          "or `track` that track's (a track left with no keys goes: `track_removed`). Undoable (that cutscene "
@@ -888,7 +902,7 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
              return r;
          }});
 
-    add(registry,
+    add(registry, state,
         {"move_cutscene_key",
          "Moves the key at `t` seconds (within a microsecond) to `to` seconds, keeping all it holds: a camera "
          "key, or with `entity` or `track` that track's; put back in time order. Refused onto another key of "
@@ -953,7 +967,7 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
          }});
 
     const Json event_place = {{"type", "integer"}, {"minimum", 0}, {"maximum", world::k_max_cutscene_events - 1}};
-    add(registry,
+    add(registry, state,
         {"move_cutscene_event",
          "Moves one of a cutscene's events to `to` seconds: `clip_event` or `sound_event`, its place in the "
          "clips or the sounds (from 0, in time order, as get_cutscenes gives them); it goes after those already "
@@ -1001,7 +1015,7 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
              return r;
          }});
 
-    add(registry,
+    add(registry, state,
         {"remove_cutscene_event",
          "Takes one of a cutscene's events out: `clip_event` or `sound_event`, its place in the clips or the "
          "sounds (from 0, as get_cutscenes gives them). One undo step keeping only that event; the one playing "
@@ -1043,7 +1057,7 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
              return CommandResult::success(summary_json(state, *find(state.scene.cutscenes, name)));
          }});
 
-    add(registry,
+    add(registry, state,
         {"add_cutscene_event",
          "Puts one event into a cutscene at `t` seconds, after those already at that time: a `clip` (its name; "
          "played on `entity`, a skinned mesh entity, as play_animation: `blend_seconds` default 0.2, `loop` "
@@ -1073,7 +1087,7 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
          false,
          [&state](const Json& args, CommandContext& context) { return add_event(state, context, args); }});
 
-    add(registry,
+    add(registry, state,
         {"change_cutscene",
          "Changes a cutscene's length (`seconds`, 0.01 to 600: refused while a key or event lies past it) or "
          "what happens at its `end` (stop, hold, loop) without sending it whole; give one or both. One undo step "
@@ -1118,7 +1132,7 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
              return r;
          }});
 
-    add(registry,
+    add(registry, state,
         {"key_camera_here",
          "Puts a camera key into a cutscene at `t` seconds from where the camera is now (its position, yaw and "
          "pitch; its field of view when the cutscene's camera keys have one, or `fov` is true on the first), "
@@ -1211,7 +1225,7 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
              return CommandResult::success({{"stopped", stopped}});
          }});
 
-    add(registry,
+    add(registry, state,
         {"step_cutscene",
          "Moves the cutscene playing on by exactly `seconds` now (0 to 600; not times its speed): the view and "
          "its entities where that time puts them, the events passed fired (played from the next frame, 32 a frame at most). For "

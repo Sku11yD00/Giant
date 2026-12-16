@@ -362,6 +362,7 @@ double timeline_step_frame(double t, double fps, int direction, double seconds) 
 
 ai::Json timeline_export_args(const std::string& cutscene, const TimelineExport& e) {
     ai::Json args = {{"name", cutscene}, {"fps", e.fps}, {"video", e.video}};
+    if (e.png) args["frames"] = "png";
     if (e.width > 0 && e.height > 0) {
         args["width"] = e.width;
         args["height"] = e.height;
@@ -372,6 +373,11 @@ ai::Json timeline_export_args(const std::string& cutscene, const TimelineExport&
         args["folder"] = e.folder.substr(first, last - first + 1);
     }
     return args;
+}
+
+u32 export_side(int typed, u32 most) {
+    const i64 within = std::clamp<i64>(typed, k_export_least_side, most);
+    return static_cast<u32>(within) & ~1u; // (the bounds are even: still within them)
 }
 
 ExportProgress export_progress(const CutsceneExport& e) {

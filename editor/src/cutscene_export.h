@@ -9,38 +9,57 @@
 //                 on one frame exactly the next export frame's step (the
 //                 cutscene by CutsceneState::advance, the game's seconds by
 //                 as much), then 0 on the frames after until it is drawn
-//                 (the workers still have every frame buffer, or the world
-//                 is coming in round a camera cut: hold_for_world).
+//                 (the workers still have every frame buffer, the folder is
+//                 being readied, the events of its step still run, or the
+//                 world is coming in round a camera cut: hold_for_world).
+//                 A frame is only drawn at its time exactly: the cutscene
+//                 moved by anything else fails it.
 //   capturing     the frame is drawn for the export (without the panels).
 //   frame_drawn   after it was drawn: its pixels read (ExportFrames) into a
-//                 free buffer, handed to a worker that writes the PNG.
+//                 free buffer, handed to a worker.
 //
 // At most k_frames_in_flight frames are held (read and not yet written), so
 // memory is bounded: a frame waits (the game held still) until a worker
 // frees a buffer; nothing is dropped. The main thread never encodes. The
 // sound track (soundtrack_voices: the cutscene's sounds and lines, each
-// heard from where the cutscene's camera is when it is made) is mixed on a
-// worker into a 48 kHz stereo WAV, a second at a time. Once every frame and
-// the sound are written, ffmpeg (found on PATH, run on a worker by its
-// argument vector, never a shell) makes an H.264 .mp4 of them; without it the
-// frames and the WAV are left (`ffmpeg` false). cancel() stops it all
-// (ffmpeg killed), leaving what was written.
+// heard from where the cutscene's camera is when it is made, softly limited
+// below full scale) is mixed on a worker into a 48 kHz stereo WAV, a second
+// at a time.
 //
-// The pure parts (frame times, file names, ffmpeg's arguments, folder and
-// size checks, the sound mix) are free functions, tested headless; frames
-// come through ExportFrames, which tests stand in for.
+// Two ways to the video (`png`):
+//   piped (default with ffmpeg)  the sound is mixed first, then ffmpeg (found
+//                 on PATH, run by its argument vector, never a shell) is fed
+//                 each frame's RGB pixels through its input as it is drawn:
+//                 no PNG made or read, little disk.
+//   png           each frame a PNG (RGB) on one of two workers; once every
+//                 frame and the sound are written, ffmpeg (when there is one)
+//                 makes the video of them. Without ffmpeg the frames and the
+//                 WAV are left.
+// ffmpeg writes <name>.part.mp4, renamed <name>.mp4 once it succeeded (gone
+// when it failed or was cancelled). cancel() stops it all (ffmpeg killed),
+// leaving what was written.
+//
+// Files: the folder must be new, empty or one an export made (it holds
+// k_export_marker); old frames in it are cleared first. Nothing is written
+// through a link at a file's path.
+//
+// The pure parts (frame times, file names, ffmpeg's arguments, folder, size
+// and disk checks, the sound mix) are free functions, tested headless;
+// frames come through ExportFrames, which tests stand in for.
 #pragma once
 
 #include "giant/audio/mixer.h"
 #include "giant/core/jobs.h"
 #include "giant/core/math.h"
 #include "giant/core/types.h"
+#include "giant/platform/process.h"
 #include "giant/world/cutscene.h"
 #include "giant/world/scene.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -74,11 +93,32 @@ std::string export_file_stem(std::string_view cutscene);
 std::string check_export_folder(std::string_view folder);
 // What is wrong with a frame size, or "".
 std::string check_export_size(u32 width, u32 height);
-// ffmpeg's arguments (after its own name): the frames in `folder` at `fps` (`frames` of them) and with
-// `sound` its sound.wav, into `video` as H.264 (yuv420p, crf 18) and AAC. Paths are absolute, each one
-// argument (never parsed by a shell). Pure.
-std::vector<std::string> ffmpeg_arguments(const std::filesystem::path& folder, u32 fps, u64 frames, bool sound,
-                                          const std::filesystem::path& video);
+// A frame file's name as export_frame_name makes them ("frame_" six digits or more ".png").
+bool is_export_frame_name(std::string_view name);
+// The file an export writes into its folder first: the folder is one an export made (and may write
+// over), not someone's other files.
+inline constexpr const char* k_export_marker = ".giant_export";
+// Readies `folder` (absolute, made) for an export: new or empty (then marked), or marked already.
+// Empty: ready; else why not (it holds other files, or the marker is a link).
+std::string claim_export_folder(const std::filesystem::path& folder);
+// The old frame files in a marked folder removed (links at their names left: not written through
+// later). How many.
+u64 clear_export_frames(const std::filesystem::path& folder);
+// What is wrong with writing `path`: a link (or reparse point) there, written through, could write
+// elsewhere. Empty: nothing.
+std::string link_at(const std::filesystem::path& path);
+// Bytes an export leaves on the disk, about: PNG frames (half the RGB bytes), the video (a tenth of
+// a byte a pixel a frame: crf 18 is far less) and the sound.
+u64 export_bytes_needed(u32 width, u32 height, u64 frames, u32 fps, bool png, bool video);
+// Kept free on the disk past that.
+inline constexpr u64 k_export_spare_bytes = u64{256} << 20;
+
+struct ExportJob;
+// ffmpeg's arguments (after its own name) for `job`'s `frames` frames, with `sound` its sound.wav,
+// into `video` as H.264 (yuv420p, crf 18, BT.709 tagged: matrix, primaries, sRGB's transfer, limited
+// range) and AAC. The frames: raw RGB through its input (job.png false) or job.folder's PNGs. Paths are
+// absolute, each one argument (never parsed by a shell). Pure.
+std::vector<std::string> ffmpeg_arguments(const ExportJob& job, u64 frames, bool sound, const std::filesystem::path& video);
 
 // One sound of the track: `sound` from `start` seconds (after the export's first frame; may be
 // negative: under way when it starts) at `rate`, `left` and `right` its gains.
@@ -110,8 +150,13 @@ std::vector<SoundtrackVoice> soundtrack_voices(const world::Cutscene& c, const w
 // Stereo frames [first, first + count) of the track into `out` (2 x count, interleaved; added to
 // zeros). Each voice read at its rate between its samples (linear).
 void mix_soundtrack(std::span<const SoundtrackVoice> voices, u64 first, u32 count, float* out);
+// A sample past the limiter: as it is up to -1 dBFS, above it bent smoothly (tanh) towards full
+// scale, never past it: a loud mix rounds off instead of clipping hard.
+float soft_limit(float x);
+inline constexpr float k_soft_limit_knee = 0.891251f; // -1 dBFS
 // The whole track, `frames` long, written as a 16-bit 48 kHz stereo WAV a second at a time (never
-// held whole). `stop` looked at between seconds. Empty: written; else why not.
+// held whole), each sample through soft_limit. `stop` looked at between seconds. Not through a
+// link at `path`. Empty: written; else why not.
 std::string write_soundtrack(const std::filesystem::path& path, std::span<const SoundtrackVoice> voices, u64 frames,
                              const std::atomic<bool>* stop = nullptr);
 inline constexpr const char* k_soundtrack_file = "sound.wav";
@@ -124,7 +169,7 @@ public:
     // The export starts: frames of `width` x `height` from now. False: none can be drawn.
     virtual bool begin(u32 width, u32 height) = 0;
     // The frame just drawn: its RGBA8 sRGB pixels, rows top down (width x height x 4), into
-    // `pixels` (its storage may be kept). False: none.
+    // `pixels` (its storage kept from frame to frame: no allocation once it is large enough). False: none.
     virtual bool read(std::vector<u8>& pixels) = 0;
     // The export's frames are all taken (or it stopped).
     virtual void end() = 0;
@@ -139,6 +184,10 @@ struct ExportJob {
     u32 width = 0, height = 0;
     double from = 0.0, to = 0.0;
     bool video = true;
+    // Each frame kept as a PNG (else piped to ffmpeg, none kept: needs `ffmpeg` and `video`).
+    bool png = true;
+    std::filesystem::path ffmpeg; // found when it started (empty: none, or video off)
+    float supersampling = 1.0f;   // the renderer's while it takes frames (RenderSettings::supersampling)
     std::vector<SoundtrackVoice> voices;
     u32 sounds_missing = 0;
     u64 serial = 0; // the play of the cutscene it drives (CutsceneState::serial)
@@ -196,16 +245,27 @@ public:
     usize held_bytes() const; // their pixels' storage
     const std::string& last_error() const { return m_error_shown; }
     std::filesystem::path video_path() const;
+    std::filesystem::path video_part_path() const; // where ffmpeg writes it until it succeeded
     // The time the renderer eases over on a frame drawn for it (auto exposure): a frame's.
     float frame_seconds() const { return 1.0f / static_cast<float>(std::max<u32>(m_job.fps, 1)); }
 
-    // Where ffmpeg is (none set: looked for on PATH, on a worker). Tests stand another in. Not
-    // changed while one runs.
+    // Where ffmpeg is: find_ffmpeg, or looked for on PATH (a few file checks; export_cutscene asks
+    // once as it starts). Tests stand another in.
     std::function<std::filesystem::path()> find_ffmpeg;
+    std::filesystem::path ffmpeg() const;
 
 private:
     void worker_failed(std::string why); // (any thread) the first failure kept, everything stopped
     void end_frames();
+    // (A worker) `body` run; anything it throws is the export's failure, not the editor's end.
+    void guarded(const char* what, const std::function<void()>& body);
+    // (A worker) the folder readied: old frames cleared, then captures may start.
+    void prepare();
+    // (A worker) the frames piped to ffmpeg as they come, after the sound.
+    void feed_ffmpeg();
+    // (A worker) ffmpeg's end: the .part.mp4 renamed (all well) or removed.
+    Video video_ended(const platform::ProcessResult& r, bool complete);
+    void free_slot(u32 slot);
 
     struct Slot {
         std::vector<u8> pixels;
@@ -232,6 +292,9 @@ private:
     std::string m_error;      // (m_error_mutex) the first failure a worker met
     std::string m_error_shown; // the main thread's copy
     std::atomic<bool> m_failed{false};
+    std::atomic<bool> m_prepared{false}; // the folder readied (old frames cleared)
+    std::mutex m_feed_mutex;             // a frame handed over or freed, stopped: the feeder woken
+    std::condition_variable m_feed;
     WaitGroup m_work;  // frames and the sound
     WaitGroup m_video; // ffmpeg
     std::unique_ptr<JobSystem> m_jobs; // last: destroyed first (what is queued runs, stopped)

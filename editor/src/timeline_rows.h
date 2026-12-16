@@ -155,8 +155,12 @@ struct TimelineExport {
     u32 width = 0, height = 0; // 0: the view's size
     std::string folder;
     bool video = true;
+    bool png = false; // keep each frame as a PNG (else the command's default: piped to ffmpeg when it is there)
 };
 ai::Json timeline_export_args(const std::string& cutscene, const TimelineExport& e);
+// A width or height typed in the Export box: within k_export_least_side and `most`, rounded down to
+// even (H.264's yuv420p halves both).
+u32 export_side(int typed, u32 most);
 // The progress bar's share (0 to 1) and its words: frames taken, then written, then ffmpeg.
 struct ExportProgress {
     float done = 0.0f;

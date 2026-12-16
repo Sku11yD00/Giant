@@ -54,6 +54,8 @@ Json export_json(const CutsceneExport& e) {
     j["waits"] = e.waits();
     j["world_waits"] = e.world_waits();
     j["held"] = e.held();
+    j["frames_kept"] = job.png ? "png" : "none";
+    j["supersampling"] = job.supersampling;
     j["video"] = CutsceneExport::to_string(e.video());
     switch (e.video()) {
     case CutsceneExport::Video::missing: j["ffmpeg"] = false; break;
@@ -107,6 +109,18 @@ CommandResult export_cutscene(EditorState& state, const Json& args) {
     }
     if (const std::string bad = check_export_size(job.width, job.height); !bad.empty()) return CommandResult::failure(bad);
     job.video = args.value("video", true);
+    job.supersampling = args.value("supersampling", state.render_settings.supersampling);
+    if (!std::isfinite(job.supersampling) || job.supersampling < 1.0f || job.supersampling > 2.0f) {
+        return CommandResult::failure("supersampling must be from 1 to 2");
+    }
+    // ffmpeg looked for once, now (a few file checks along PATH): the frames piped to it when it is there.
+    if (job.video) job.ffmpeg = exporter.ffmpeg();
+    const std::string frames = args.value("frames", job.video && !job.ffmpeg.empty() ? "none" : "png");
+    job.png = frames == "png";
+    if (!job.png && !job.video) return CommandResult::failure("frames \"none\" needs video: nothing would be kept (frames \"png\" keeps them)");
+    if (!job.png && job.ffmpeg.empty()) {
+        return CommandResult::failure("frames \"none\" pipes them to ffmpeg, which is not on PATH (frames \"png\" keeps them, for a video made later)");
+    }
 
     // Where: a folder inside the working folder (as given, and as it is on the disk: no link out of it).
     job.folder_shown = args.value("folder", "exports/" + export_file_stem(name));
@@ -129,6 +143,15 @@ CommandResult export_cutscene(EditorState& state, const Json& args) {
     if (path_to_utf8(job.folder).find('%') != std::string::npos) {
         return CommandResult::failure("the folder's whole path must not have % in it (ffmpeg reads it as the frames' pattern)");
     }
+    // Room on the disk for it (about), and a little spare.
+    const u64 needed = export_bytes_needed(job.width, job.height, export_frame_count(job.from, job.to, job.fps), job.fps, job.png, job.video);
+    if (const fs::space_info space = fs::space(job.folder, ec); !ec && space.available < needed + k_export_spare_bytes) {
+        return CommandResult::failure("not enough room on the disk: about " + std::to_string((needed + k_export_spare_bytes) >> 20) +
+                                      " MB needed, " + std::to_string(space.available >> 20) + " MB free (a smaller size, fewer "
+                                      "seconds, or frames \"none\" with ffmpeg take less)");
+    }
+    // Not someone's other files: a new or empty folder (marked as an export's now), or one an export made.
+    if (const std::string bad = claim_export_folder(job.folder); !bad.empty()) return CommandResult::failure(bad);
 
     // The sound track's voices, from the sounds loaded and where the cutscene has everyone.
     SoundtrackSource source;
@@ -170,16 +193,22 @@ void register_export_commands(ai::CommandRegistry& registry, EditorState& state)
          "Renders one of the scene's cutscenes (`name`) to disk at a fixed frame rate, the same whatever the "
          "editor's own: `fps` 24, 30 or 60 (default 30), from `from` to `to` seconds (default all of it), "
          "`width` x `height` pixels (both or neither; even, 16 x 16 to 7680 x 4320; default the view's size), "
-         "into `folder` (a path inside the working folder, '/' between parts; default exports/<name>; made if "
-         "need be): frame_000000.png on (the scene alone: no panels, gizmos or game UI), sound.wav (its sounds "
+         "drawn at `supersampling` (1 to 2; default the render settings'), into `folder` (a path inside the "
+         "working folder, '/' between parts; default exports/<name>; made if need be; it must be new, empty "
+         "or one an export made, which holds .giant_export: its old frames are cleared): sound.wav (its sounds "
          "and lines mixed at their times, 48 kHz stereo: each heard from where its camera is then, late and "
-         "quieter by distance and panned, no echoes) and, with `video` (default true) and ffmpeg on PATH, "
-         "<name>.mp4 (H.264 yuv420p crf 18, AAC). It runs over many frames: each moves the cutscene and the "
-         "game's time on by exactly one frame's step, draws it, and hands its pixels to a worker that writes "
-         "the PNG (at most 3 frames held: the export waits for the workers, nothing is dropped). Meanwhile "
-         "the player and the editor camera are held, the speakers silent; stop_cutscene or another scene "
-         "fails it. Without ffmpeg the frames and sound.wav are left and `ffmpeg` is false. Follow it with "
-         "get_export_state; cancel_export stops it. Returns get_export_state.",
+         "quieter by distance and panned, no echoes; also those made before `from` still sounding; softly "
+         "limited below full scale) and, with `video` (default true) and ffmpeg on PATH, <name>.mp4 (H.264 "
+         "yuv420p crf 18 tagged BT.709, AAC). `frames`: \"none\" (the default with ffmpeg and video) pipes "
+         "each frame's pixels straight into ffmpeg, no image files; \"png\" (the default without ffmpeg) "
+         "writes frame_000000.png on (the scene alone: no panels, gizmos or game UI), then makes the video of "
+         "them. It runs over many frames: each moves the cutscene and the game's time on by exactly one "
+         "frame's step, runs the events it passed, draws it, and hands its pixels to a worker (at most 3 "
+         "frames held: the export waits for the workers, nothing is dropped). Meanwhile the player and the "
+         "editor camera are held, the speakers silent, and step_cutscene and the cutscene edits refused; "
+         "stop_cutscene, play_cutscene or another scene fails it. Refused when the disk lacks room for it. "
+         "Without ffmpeg the frames and sound.wav are left and `ffmpeg` is false. Writes files: not undoable. "
+         "Follow it with get_export_state; cancel_export stops it. Returns get_export_state.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"name"}},
@@ -192,7 +221,11 @@ void register_export_commands(ai::CommandRegistry& registry, EditorState& state)
                 {"height", {{"type", "integer"}, {"minimum", k_export_least_side}, {"maximum", k_export_tallest}}},
                 {"from", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_cutscene_seconds}}},
                 {"to", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_cutscene_seconds}}},
-                {"video", {{"type", "boolean"}, {"description", "Make an .mp4 with ffmpeg when it is on PATH. Default true."}}}}}},
+                {"video", {{"type", "boolean"}, {"description", "Make an .mp4 with ffmpeg when it is on PATH. Default true."}}},
+                {"frames", {{"enum", {"none", "png"}},
+                            {"description", "none: piped to ffmpeg, no image files (default with ffmpeg); png: each kept as a PNG."}}},
+                {"supersampling", {{"type", "number"}, {"minimum", 1}, {"maximum", 2},
+                                   {"description", "Drawn this many times the size each way and averaged down. Default the render settings'."}}}}}},
          false,
          [&state](const Json& args, CommandContext&) { return export_cutscene(state, args); }});
 
@@ -201,11 +234,11 @@ void register_export_commands(ai::CommandRegistry& registry, EditorState& state)
          "The cutscene export under way or last made: `exporting`, `phase` (idle, frames: taking them; "
          "finishing: writing what is left, then ffmpeg; done, failed, cancelled), `name`, `folder` (as given) "
          "and `path`, `fps`, `width`, `height`, `from`, `to`, `frame` of `frames` taken, `written` (PNGs on "
-         "disk), `sound_written`, `sounds` in the track and `sounds_missing` (not loaded, or their entity "
-         "gone), `waits` (frames held still for the workers) and `world_waits` (for the world round a camera "
-         "cut), `held` (frames read, not yet written; 3 at most), `video` (not_yet, no_ffmpeg, running, made, "
-         "failed, off), `ffmpeg` (found: true or false; null before it is looked for), `video_path` once made "
-         "and `last_error`.",
+         "disk, or frames fed to ffmpeg), `frames_kept` (png or none), `supersampling`, `sound_written`, "
+         "`sounds` in the track and `sounds_missing` (not loaded, or their entity gone), `waits` (frames held "
+         "still for the workers) and `world_waits` (for the world round a camera cut), `held` (frames read, "
+         "not yet written; 3 at most), `video` (not_yet, no_ffmpeg, running, made, failed, off), `ffmpeg` "
+         "(found: true or false; null before it is looked for), `video_path` once made and `last_error`.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,
          [&state](const Json&, CommandContext&) {

@@ -211,6 +211,12 @@ GIANT_TEST("rhi: an HDR10 target clears to its 10-bit channels") {
     u32 v = 0;
     std::memcpy(&v, pixels.data(), 4);
     GIANT_CHECK((v & 1023u) == 1023u && ((v >> 10u) & 1023u) == 512u && ((v >> 20u) & 1023u) == 0u && (v >> 30u) == 3u);
+    // Read into storage kept from one read to the next (an export's frames): the same pixels, no new allocation.
+    std::vector<u8> kept;
+    kept.reserve(1024);
+    const u8* storage = kept.data();
+    GIANT_CHECK(device->read_texture(t, kept) && kept == pixels && kept.data() == storage);
+    GIANT_CHECK(device->read_texture(t, kept) && kept == pixels && kept.data() == storage);
     device->destroy(t);
 }
 
