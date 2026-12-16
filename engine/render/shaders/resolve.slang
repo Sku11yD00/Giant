@@ -433,7 +433,8 @@ float4 sample_smooth(Texture2D<float4> t, float2 uv, float2 size) {
 // "improved texture interpolation"): one read in place of sample_smooth's
 // four, with no crease along the texel grid where the texels are wider
 // than a pixel (each texel's middle flat instead). For a map seen too
-// close for sample_smooth's cost: skin detail's own read and its copies.
+// close for sample_smooth's cost: skin detail's copies, and a
+// multisampled edge's other surfaces' reads (eased_slopes).
 float2 eased_uv(float2 uv, float2 size, float amount) {
     const float2 p = uv * size + 0.5;
     const float2 i = floor(p);
@@ -1329,7 +1330,7 @@ float3 skin_detail(Extras e, Hit s, float3 n, bool edge, out float lost) {
         }
     }
     lost = k_detail_lost * whole * whole * saturate(1.0 - drawn * drawn);
-    // Every read at once: the map's own (plainly on an edge's share), its mean, each copy.
+    // Every read at once: the map's own (one eased read on an edge's share), its mean, each copy.
     const float2 xy = edge ? eased_slopes(map, uv, dx, dy, size, own_texels) : sharp_slopes(map, uv, dx, dy, size, own_texels);
     const float2 mean = map.SampleLevel(wrap, uv, float(levels - 1u)).rg * 2.0 - 1.0;
     float2 fine[k_detail_layers];
@@ -2423,8 +2424,8 @@ Shaded shade_pixel(float4 position, bool spread) {
             beside = false;
             if (v.x != 0u) {
                 h = surface_at(f, extras, through, v);
-                // (A share of the pixel: skin's own normal map and its detail map read plainly, but
-                // the detail's finer copies as any pixel's.)
+                // (A share of the pixel: skin's own normal map and its detail map in one eased read
+                // each, the detail's finer copies as any pixel's.)
                 h.shading_n = skin_detail(extras, h, skin_wrinkle_normal(extras, h, bent_normal(h, true)), true, h.detail_variance);
                 beside = vis.x != 0u && abs(length(h.world) - own_far) <= max(0.25, 0.01 * own_far);
             }
