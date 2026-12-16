@@ -2636,8 +2636,8 @@ moved, turned off or given other numbers, and the ground follows.
   next to the pool that stand level with its lake, as the walls reach
   across (the channel's width and six samples, so no dry notch beside it
   where the lake spreads wider than the river's water), its waves 0.5 as the lake's, and its speed
-  from the running stretch alone (the drawn river stills where it lies in
-  the lake, below). Each pool 0.25 m deep
+  from the running stretch alone (the drawn river carries its current out
+  into the lake as a plume, W4c below). Each pool 0.25 m deep
   or more gets a lake at its lowest (last) level, since a pool's level
   still falls a little along it and its banks stand only the 0.4 m
   freeboard over it: the basin that level fills from the pool's deepest
@@ -5650,8 +5650,21 @@ width, at most doubled; square ends, as physics' `water_at` has them: no
 water past a river's first or last point, and past a point inside it the
 stretch beyond has the water at its own width, the stretch before only
 in the wedge outside a bend; where a river's end points lie
-in a lake at its level, within 0.25 m, their flow is 0, so it fades out
-over the stretch that crosses the shore), a sea is handed over as its level and look (the renderer
+in a lake at its level, within 0.25 m (or, at its last end only, at a
+sea's level within as much), the river's mouth (W4c,
+`WaterMeshes::river_plume`): from its last point that runs (below a fall
+into the water, the fall's foot: the fall is drawn as one) its current is
+carried out into the still water as a plume, fastest down its middle and
+slowing to nothing 6 widths out (20 to 300 m), running on straight past
+the river's end to there (the recipe's rivers end a few metres into
+their lakes), widening to 2.5 times from its banks at the mouth, its sides
+slowing over 1.5 widths so they meet the still water with no seam; where
+it flows in (its last end) the water churns white by its speed (0.15 a
+metre a second, at most 0.5), from none at the mouth to the most half a
+width out, gone 2 widths out; where a river leaves a lake its current is
+drawn towards its mouth, with no churn; three corners across (side,
+middle, side) at each end and every eighth of the reach between, at most
+8 to a stretch, none past the reach; a river wholly in a lake lies still), a sea is handed over as its level and look (the renderer
 draws its rings, W5a). The pass draws over itself in order, so bodies go
 lowest first (a
 river by its highest point, so at a river's mouth the river shows over

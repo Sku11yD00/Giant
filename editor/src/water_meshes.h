@@ -52,6 +52,21 @@ public:
     // A river's surface slope given to the renderer (render::WaterVertex::slope_*,
     // a waterfall's too) is at most this (metres a metre).
     static constexpr double k_slope_most = 10.0;
+    // A river's mouth (where it runs on into a lake or the sea): its current
+    // carried out as a plume (river_plume), k_plume_widths of its width long
+    // (k_plume_least to k_plume_most metres), k_plume_fan times as wide at its
+    // end, its sides slowing over k_plume_side widths; churning white where it
+    // comes in (k_churn_per_speed a metre a second, at most k_churn_most) over
+    // k_churn_widths; cut across every k_plume_piece of its length.
+    static constexpr double k_plume_widths = 6.0;
+    static constexpr double k_plume_least = 20.0;
+    static constexpr double k_plume_most = 300.0;
+    static constexpr double k_plume_fan = 2.5;
+    static constexpr double k_plume_side = 1.5;
+    static constexpr float k_churn_per_speed = 0.15f;
+    static constexpr float k_churn_most = 0.5f;
+    static constexpr double k_churn_widths = 2.0;
+    static constexpr double k_plume_piece = 0.125;
 
     // Follows the scene's water (bodies that changed made again).
     void update(std::span<const world::Water> water);
@@ -88,9 +103,27 @@ private:
         std::vector<render::WaterVertex> vertices; // look 0 (set when put together)
         std::vector<u32> indices;                  // into `vertices`
         bool broken = false;
-        std::vector<u8> still; // its points still in a lake at its ends (rivers; empty: none)
+        std::vector<u8> still; // its points out in a lake (or the sea, at its last end) at its ends (rivers; empty: none)
     };
     void assemble();
+    // A river's plume out in a lake or the sea from its mouth (river_plume):
+    // how far it reaches, the width and half-width it starts at, its speed,
+    // how white it churns where it comes in and how white the river is at its
+    // mouth, and its surface's slope (level water: none).
+    struct Plume {
+        double reach = 20.0, width = 1.0, half = 0.5;
+        float speed = 0.0f, churn = 0.0f, rapids = 0.0f, slope_x = 0.0f, slope_z = 0.0f;
+    };
+    // One end of a piece of plume: where, its level and width, which way is
+    // downstream there, and how far out from the mouth.
+    struct PlumeEnd {
+        double x = 0.0, z = 0.0;
+        float level = 0.0f;
+        double width = 0.0, tx = 1.0, tz = 0.0, into = 0.0;
+    };
+    // A piece of plume from `a` to `c`: its corners.
+    static void river_plume(const Plume& plume, const PlumeEnd& a, const PlumeEnd& c,
+                            std::vector<render::WaterVertex>& vertices, std::vector<u32>& indices);
     std::vector<Body> m_bodies; // as the scene has them
     std::vector<world::Water> m_seen;
     bool m_built = false;

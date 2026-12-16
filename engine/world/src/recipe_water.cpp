@@ -301,8 +301,9 @@ std::vector<Water> recipe_waters(const GroundRecipe& recipe, const RecipePrepare
                 // and the shore traced half a sample out, with a sample to spare). Measured straight,
                 // so a bend or a widening channel by the pool is followed. The river's surface is laid
                 // over the lake's edge, so no dry slit between (water is drawn with no depth of its
-                // own: where two bodies overlap one shows, no flicker); the drawn river stills where it
-                // lies in a lake (WaterMeshes), and its flow is the running stretch's alone.
+                // own: where two bodies overlap one shows, no flicker); where the drawn river lies in a lake
+                // its current carries out as a plume that spreads and fades past the river's end
+                // (WaterMeshes river_plume), and its flow is the running stretch's alone.
                 const usize run_from = i > 0 ? i - 1 : i, run_to = j < s.size() ? j : j - 1;
                 const double sp = terrain.spacing();
                 // Whether pool sample `m` lies in (or within two samples of) the wall of the
