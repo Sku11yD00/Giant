@@ -1173,9 +1173,10 @@ float3 skin_glow(Extras e, uint look_at, Hit s, float3 world, float3 n, float3 t
 //
 // A giant's pores keep near a person's size: the map's bumps (and its
 // copies') are drawn scale^-k_giant_detail_fade as deep on a character's
-// skin (k_material_skin_sized) drawn `scale` times a person's (0.63 of the
-// depth at 10x, 0.4 at 100x: at 1/scale her skin read smooth from 3x, at a
-// whole depth a coarse pebbled hide; the owner's PC, 2026-12-16). What is not drawn, because of that or
+// skin (k_material_skin_sized) drawn `scale` times a person's (0.79 of the
+// depth at 10x, 0.63 at 100x: at 1/scale her skin read smooth from 3x, at a
+// whole depth a coarse pebbled hide, at scale^-0.2 faint from 30x; the
+// owner's PC, 2026-12-16). What is not drawn, because of that or
 // because the map's texels are finer than a pixel (its levels average its
 // slopes away: at a person's size and usual distances, nearly all of
 // them), is not lost: it roughens the highlight instead (`lost`, as
@@ -1190,7 +1191,7 @@ float3 skin_glow(Extras e, uint look_at, Hit s, float3 world, float3 n, float3 t
 // is as bumpy as either side), the map itself plainly (one read in place
 // of sample_smooth's four).
 static const uint k_detail_layers = 3;          // finer copies at most (64 times finer than the map)
-static const float k_giant_detail_fade = 0.2;   // a giant's bumps: scale^-this as deep
+static const float k_giant_detail_fade = 0.1;   // a giant's bumps: scale^-this as deep
 static const float k_detail_layer_step = 4.0;   // each copy's uvs: the one above's times this (two mip levels)
 static const float k_detail_layer_depth = 0.6;  // each copy's bumps: this deep of the one above's
 static const float2 k_detail_layer_turn = float2(-0.7374, 0.6755); // cos, sin of the golden angle (2.4 radians)
