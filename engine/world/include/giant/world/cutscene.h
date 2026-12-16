@@ -24,7 +24,8 @@ namespace giant::world {
 
 constexpr usize k_max_cutscenes = 64;              // a scene's
 constexpr usize k_max_cutscene_name_bytes = 128;
-constexpr double k_max_cutscene_seconds = 600.0;   // a cutscene's length
+constexpr double k_min_cutscene_seconds = 0.01;    // a cutscene's length, at least
+constexpr double k_max_cutscene_seconds = 600.0;   // and at most
 constexpr usize k_max_cutscene_keys = 1024;        // a track's (the camera's too)
 constexpr usize k_max_cutscene_tracks = 64;        // entity tracks a cutscene
 constexpr usize k_max_cutscene_track_keys = 8192;  // keys of all its entity tracks together
@@ -32,13 +33,16 @@ constexpr usize k_max_cutscene_events = 1024;      // clip events a cutscene, an
 // All of a scene's cutscenes together (so 64 of the largest cannot make a scene of hundreds of megabytes).
 constexpr usize k_max_scene_cutscene_keys = 65536;  // camera and track keys
 constexpr usize k_max_scene_cutscene_events = 16384; // clips and sounds
-constexpr usize k_max_cutscene_clip_bytes = 256;
+constexpr usize k_max_cutscene_clip_bytes = 128;   // (as play_animation's: world::k_max_name_bytes)
 constexpr usize k_max_cutscene_sound_bytes = 64;   // (as play_sound's)
 constexpr double k_max_cutscene_reach = 1e8;       // metres: positions (as entities')
 constexpr float k_max_cutscene_blend = 60.0f;      // seconds
 constexpr float k_max_cutscene_loudness = 10000.0f;
-constexpr float k_min_cutscene_fov = 1.0f;         // degrees, vertical
-constexpr float k_max_cutscene_fov = 170.0f;
+constexpr float k_min_cutscene_fov = 10.0f;        // degrees, vertical (as set_camera's)
+constexpr float k_max_cutscene_fov = 120.0f;
+constexpr float k_max_cutscene_clip_speed = 100.0f; // (as play_animation's: world::k_max_animation_speed)
+constexpr float k_min_cutscene_sound_rate = 0.125f; // (as play_sound's and speak's)
+constexpr float k_max_cutscene_sound_rate = 4.0f;
 
 enum class CutsceneEase : u8 { linear, smooth };
 const char* to_string(CutsceneEase ease);
@@ -53,9 +57,10 @@ std::optional<CutsceneEnd> cutscene_end_from_string(std::string_view name);
 struct CameraKey {
     double t = 0.0;  // seconds from the start, 0 to the cutscene's length
     DVec3 position{};
-    float yaw_degrees = 0.0f;   // as the editor camera's: 0 looks down -Z, -360 to 360
+    // As set_camera's (in text yaw, pitch and vertical_fov_degrees).
+    float yaw_degrees = 0.0f;   // 0 looks down -Z, -360 to 360
     float pitch_degrees = 0.0f; // -89 to 89
-    float fov_degrees = 0.0f;   // vertical; 0: the view's own (every key or none)
+    float fov_degrees = 0.0f;   // vertical, 10 to 120; 0: the view's own (every key or none)
     CutsceneEase ease = CutsceneEase::linear;
     bool operator==(const CameraKey&) const = default;
 };
@@ -63,7 +68,7 @@ struct CameraKey {
 struct EntityKey {
     double t = 0.0;
     DVec3 position{};
-    Quat rotation{}; // used when the track turns
+    Quat rotation{}; // used when the track turns (in text {pitch, yaw, roll} degrees or [x, y, z, w])
     Vec3 scale{1.0f, 1.0f, 1.0f}; // used when the track scales
     CutsceneEase ease = CutsceneEase::linear;
     bool operator==(const EntityKey&) const = default;
@@ -80,13 +85,14 @@ struct EntityTrack {
     bool operator==(const EntityTrack&) const = default;
 };
 
-// A clip played on a skinned entity at `t` (as play_animation).
+// A clip played on a skinned entity at `t` (as play_animation, whose `id` is `entity` here).
 struct ClipEvent {
     double t = 0.0;
     u64 entity = 0; // EntityId
     std::string clip;
     float blend_seconds = 0.2f; // 0 to k_max_cutscene_blend
-    bool loop = false;
+    bool loop = true;           // (play_animation's default)
+    float speed = 1.0f;         // -k_max_cutscene_clip_speed to k_max_cutscene_clip_speed (negative: backwards)
     bool operator==(const ClipEvent&) const = default;
 };
 
@@ -98,12 +104,13 @@ struct SoundEvent {
     u64 entity = 0; // EntityId; 0: none
     DVec3 at{};
     float loudness = 1.0f; // its level at 1 m, 0 to k_max_cutscene_loudness
+    float rate = 0.0f;     // how fast it is played, 0.125 to 4; 0: the command's own (1, or a speaker's voice by its size)
     bool operator==(const SoundEvent&) const = default;
 };
 
 struct Cutscene {
     std::string name;      // unique among the scene's cutscenes
-    double seconds = 10.0; // its length, over 0 to k_max_cutscene_seconds
+    double seconds = 10.0; // its length, k_min_cutscene_seconds to k_max_cutscene_seconds
     CutsceneEnd end = CutsceneEnd::stop;
     std::vector<CameraKey> camera;    // none: the view is left alone
     std::vector<EntityTrack> tracks;  // each entity once

@@ -4,12 +4,16 @@
 // each as time passes them (a long step, a seek, a loop).
 #include "../src/cutscene_state.h"
 #include "../src/editor_commands.h"
+#include "../src/growth_state.h"
+#include "../src/key_binds.h"
+#include "../src/live_snapshot.h"
 #include "../src/mesh_library.h"
 
 #include "giant_test.h"
 
 #include "giant/world/cutscene.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -68,8 +72,8 @@ struct Fixture {
 Json walk(world::EntityId id) {
     return {{"name", "walk"},
             {"seconds", 10},
-            {"camera", {{{"t", 0}, {"position", {0, 2, 10}}, {"yaw_degrees", 359}, {"pitch_degrees", -5}, {"fov_degrees", 50}},
-                        {{"t", 10}, {"position", {10, 2, 10}}, {"yaw_degrees", 1}, {"pitch_degrees", 5}, {"fov_degrees", 70},
+            {"camera", {{{"t", 0}, {"position", {0, 2, 10}}, {"yaw", 359}, {"pitch", -5}, {"vertical_fov_degrees", 50}},
+                        {{"t", 10}, {"position", {10, 2, 10}}, {"yaw", 1}, {"pitch", 5}, {"vertical_fov_degrees", 70},
                          {"ease", "smooth"}}}},
             {"tracks", {{{"entity", id}, {"keys", {{{"t", 0}, {"position", {0, 0, 0}}}, {{"t", 10}, {"position", {10, 0, 0}}}}}}}},
             {"clips", {{{"t", 2}, {"entity", id}, {"clip", "wave"}, {"blend_seconds", 0.5}},
@@ -103,10 +107,11 @@ GIANT_TEST("cutscene commands: made, replaced, listed, removed; undone and redon
     r = f.run("get_cutscenes");
     GIANT_CHECK(r.ok && r.value["cutscenes"].size() == 1 && r.value["cutscenes"][0]["name"] == "walk");
     r = f.run("get_cutscenes", {{"name", "walk"}});
-    GIANT_CHECK(r.ok && r.value["camera"].size() == 2 && r.value["camera"][1]["ease"] == "smooth");
+    GIANT_CHECK(r.ok && r.value["cutscene"]["camera"].size() == 2 && r.value["cutscene"]["camera"][1]["ease"] == "smooth" &&
+                r.value["cutscene"]["camera"][0]["yaw"] == 359.0 && r.value["missing"] == Json::array());
     GIANT_CHECK(!f.run("get_cutscenes", {{"name", "nope"}}).ok);
     // What get_cutscenes gives back makes the same again.
-    Json again = r.value;
+    Json again = r.value["cutscene"];
     again["name"] = "walk_2";
     GIANT_CHECK(f.run("set_cutscene", again).ok);
     GIANT_CHECK(f.state.scene.cutscenes[1].tracks == f.state.scene.cutscenes[0].tracks &&
@@ -127,8 +132,16 @@ GIANT_TEST("cutscene commands: made, replaced, listed, removed; undone and redon
     bad["sounds"][0].erase("entity");
     GIANT_CHECK(!f.run("set_cutscene", bad).ok);
     bad = walk(id);
-    bad["camera"][0]["yaw_degrees"] = std::nan("");
+    bad["camera"][0]["yaw"] = std::nan("");
     GIANT_CHECK(!f.run("set_cutscene", bad).ok);
+    bad = walk(id);
+    bad["camera"][0]["vertical_fov_degrees"] = 5; // (set_camera's range: 10 to 120)
+    GIANT_CHECK(!f.run("set_cutscene", bad).ok);
+    bad = walk(id);
+    bad["camera"][0]["yaw_degrees"] = 3; // (set_camera's names)
+    GIANT_CHECK(!f.run("set_cutscene", bad).ok);
+    GIANT_CHECK(!f.run("set_cutscene", {{"name", "short"}, {"seconds", 0.005}}).ok); // (0.01 at least)
+    GIANT_CHECK(f.run("set_cutscene", {{"name", "short"}, {"seconds", 0.01}}).ok && f.run("remove_cutscene", {{"name", "short"}}).ok);
     GIANT_CHECK(f.state.scene.cutscenes.size() == 2 && f.state.scene.cutscenes[0].seconds == 10.0);
 
     // Saved with the scene.
@@ -230,7 +243,8 @@ GIANT_TEST("cutscene playing: events fire once each, across a long step, after a
     for (int i = 0; i < 45; ++i) f.frame(0.1);
     GIANT_CHECK(f.heard.names == std::vector<std::string>({"play_animation", "speak"}));
     GIANT_CHECK(f.heard.args[0]["id"] == id && f.heard.args[0]["clip"] == "wave" && f.heard.args[0]["blend_seconds"] == 0.5 &&
-                f.heard.args[0]["loop"] == false);
+                f.heard.args[0]["loop"] == true && f.heard.args[0]["speed"] == 1.0); // (play_animation's defaults)
+    GIANT_CHECK(!f.heard.args[1].contains("rate")); // (none given: the command's own)
     GIANT_CHECK(f.heard.args[1]["id"] == id && f.heard.args[1]["sound"] == "hello");
     // One long step over the rest: each once, in time order; the one at its very end too.
     f.frame(100.0);
@@ -275,13 +289,25 @@ GIANT_TEST("cutscene playing: events fire once each, across a long step, after a
     f.heard = {};
     f.frame(1000.0); // from 5: the rest of this pass, whole passes skipped, then up to 5 again
     GIANT_CHECK(f.cutscenes.passes() == 102 && near(f.cutscenes.time(), 5.0, 1e-6));
-    GIANT_CHECK(f.heard.names.size() == 5); // (sit, end; wave, hello; boom at 5 not yet)
+    GIANT_CHECK(f.heard.names.size() == 5); // (boom, sit, end; wave, hello: each once)
+    // A step ending past where it started fires nothing twice: from 3, 12 seconds on ends at 5
+    // (the new pass only up to 3: hello at 4 fired in the pass before, in this step).
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "walk"}, {"from", 3}}).ok);
+    f.heard = {};
+    f.frame(12.0);
+    GIANT_CHECK(near(f.cutscenes.time(), 5.0, 1e-9) && f.heard.names.size() == 5);
+    int hellos = 0;
+    for (const Json& a : f.heard.args) hellos += a.value("sound", std::string()) == "hello" ? 1 : 0;
+    GIANT_CHECK(hellos == 1);
+    f.heard = {};
+    f.frame(0.5); // (boom at 5: once, now)
+    GIANT_CHECK(f.heard.names == std::vector<std::string>({"play_sound"}));
 
     // step_cutscene moves by exactly its seconds; events wait for the frame to run them.
     f.heard = {};
     GIANT_CHECK(f.run("play_cutscene", {{"name", "walk"}, {"speed", 3}}).ok);
     ai::CommandResult r = f.run("step_cutscene", {{"seconds", 2.5}});
-    GIANT_CHECK(r.ok && r.value["time"] == 2.5 && r.value["waiting"] == 1 && near(f.state.camera.position.x, 2.5, 0.5));
+    GIANT_CHECK(r.ok && r.value["time"] == 2.5 && r.value["queued"] == 1 && near(f.state.camera.position.x, 2.5, 0.5));
     GIANT_CHECK(f.heard.names.empty());
     GIANT_CHECK(f.cutscenes.run_fired(f.commands) == 1 && f.heard.names.size() == 1);
     // A command that fails is counted and said, the rest still run.
@@ -369,13 +395,14 @@ GIANT_TEST("cutscene stress: the largest cutscene played at tiny and huge steps 
     GIANT_CHECK(f.cutscenes.posed() == world::k_max_cutscene_tracks && f.cutscenes.missing() == 0 &&
                 near(f.cutscenes.time(), 2000.0 / 240.0, 1e-6));
     GIANT_CHECK(f.cutscenes.clips_fired() == f.cutscenes.sounds_fired() && f.cutscenes.clips_fired() == 15); // (t < 8.33: 0 to 14)
-    // Huge steps round the loop: two passes' events at most a step, none dropped.
+    // Huge steps round the loop: each event once a step at most (2048), none dropped; run
+    // k_events_per_frame a frame until the queue is empty.
     for (int i = 0; i < 4; ++i) {
         f.cutscenes.update(f.state.scene, 977.0);
-        GIANT_CHECK(f.cutscenes.fired().size() <= CutsceneState::k_max_fired);
+        GIANT_CHECK(f.cutscenes.fired().size() <= 2 * world::k_max_cutscene_events);
         f.cutscenes.apply_camera(f.state.camera);
         f.heard = {};
-        (void)f.cutscenes.run_fired(f.commands);
+        while (!f.cutscenes.fired().empty()) GIANT_CHECK(f.cutscenes.run_fired(f.commands) <= CutsceneState::k_events_per_frame);
         f.cutscenes.clear_moved();
     }
     GIANT_CHECK(f.cutscenes.dropped() == 0 && f.cutscenes.playing() && std::isfinite(f.state.camera.position.x) &&
@@ -384,4 +411,274 @@ GIANT_TEST("cutscene stress: the largest cutscene played at tiny and huge steps 
     for (const auto& [id, t] : f.cutscenes.poses()) {
         GIANT_CHECK(std::isfinite(t.position.x) && std::isfinite(t.rotation.w) && std::isfinite(t.scale.y));
     }
+}
+
+namespace {
+
+// A cutscene of `n` tracks, one for each of `ids`, moving them along x over 10 seconds.
+Json many_tracks(const char* name, const std::vector<world::EntityId>& ids) {
+    Json tracks = Json::array();
+    for (const world::EntityId id : ids) {
+        tracks.push_back({{"entity", id}, {"keys", {{{"t", 0}, {"position", {0, 0, 0}}}, {{"t", 10}, {"position", {10, 0, 0}}}}}});
+    }
+    return {{"name", name}, {"seconds", 10}, {"tracks", std::move(tracks)}};
+}
+
+bool has(std::span<const world::EntityId> list, world::EntityId id) { return std::find(list.begin(), list.end(), id) != list.end(); }
+
+} // namespace
+
+GIANT_TEST("cutscene playing: two of 64 tracks played and stopped in one frame: every entity drawn again, each once") {
+    Fixture f;
+    std::vector<world::EntityId> a, b, c;
+    for (usize i = 0; i < world::k_max_cutscene_tracks; ++i) {
+        a.push_back(f.entity({static_cast<double>(i), 0, 0}));
+        b.push_back(f.entity({static_cast<double>(i), 0, 5}));
+        c.push_back(f.entity({static_cast<double>(i), 0, 9}));
+    }
+    GIANT_CHECK(f.run("set_cutscene", many_tracks("a", a)).ok && f.run("set_cutscene", many_tracks("b", b)).ok &&
+                f.run("set_cutscene", many_tracks("c", c)).ok);
+    f.cutscenes.clear_moved();
+    // One frame: a played, b played (a let go), a played again (b let go, a posed again), then stopped.
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "a"}}).ok);
+    f.cutscenes.update(f.state.scene, 1.0); // (a's entities moved too)
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "b"}}).ok && f.run("play_cutscene", {{"name", "a"}}).ok);
+    GIANT_CHECK(f.run("stop_cutscene").ok && f.cutscenes.poses().empty());
+    GIANT_CHECK(f.cutscenes.redraw().size() == 2 * world::k_max_cutscene_tracks && !f.cutscenes.redraw_all());
+    for (const world::EntityId id : a) GIANT_CHECK(has(f.cutscenes.redraw(), id));
+    for (const world::EntityId id : b) GIANT_CHECK(has(f.cutscenes.redraw(), id));
+    // Each once.
+    std::vector<world::EntityId> sorted(f.cutscenes.redraw().begin(), f.cutscenes.redraw().end());
+    std::sort(sorted.begin(), sorted.end());
+    GIANT_CHECK(std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end());
+    // A third in the same frame: past what is noted, every cell is drawn again (none left where it was).
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "c"}}).ok && f.cutscenes.redraw_all());
+    f.cutscenes.clear_moved();
+    GIANT_CHECK(!f.cutscenes.redraw_all() && f.cutscenes.redraw().empty());
+}
+
+GIANT_TEST("cutscene playing: another scene stops it before it is drawn; stopping or replacing it drops its events, an end keeps them") {
+    Fixture f;
+    const world::EntityId id = f.entity({0, 0, 0});
+    GIANT_CHECK(f.run("set_cutscene", walk(id)).ok);
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "walk"}}).ok);
+    // Events passed by a step wait for the frame; another scene comes first: followed before drawing, dropped.
+    GIANT_CHECK(f.run("step_cutscene", {{"seconds", 4.5}}).ok && f.cutscenes.fired().size() == 2);
+    GIANT_CHECK(f.run("new_scene").ok);
+    f.cutscenes.follow(f.state.scene);
+    GIANT_CHECK(!f.cutscenes.playing() && f.cutscenes.fired().empty() && f.cutscenes.dropped() == 2 && f.cutscenes.poses().empty());
+    GIANT_CHECK(f.cutscenes.run_fired(f.commands) == 0 && f.heard.names.empty());
+
+    // stop_cutscene drops what waits (counted).
+    const world::EntityId id2 = f.entity({0, 0, 0});
+    GIANT_CHECK(f.run("set_cutscene", walk(id2)).ok);
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "walk"}}).ok && f.run("step_cutscene", {{"seconds", 4.5}}).ok);
+    GIANT_CHECK(f.run("stop_cutscene").ok && f.cutscenes.fired().empty() && f.cutscenes.dropped() == 2);
+    // Playing another drops the one before's (counted as the new one's).
+    Json other = walk(id2);
+    other["name"] = "other";
+    GIANT_CHECK(f.run("set_cutscene", other).ok);
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "walk"}}).ok && f.run("step_cutscene", {{"seconds", 4.5}}).ok);
+    ai::CommandResult r = f.run("play_cutscene", {{"name", "other"}});
+    GIANT_CHECK(r.ok && r.value["dropped"] == 2 && r.value["queued"] == 0);
+    // Its end reached: what it passed on the way still runs.
+    GIANT_CHECK(f.run("step_cutscene", {{"seconds", 20}}).ok && !f.cutscenes.playing() && f.cutscenes.fired().size() == 5);
+    f.cutscenes.follow(f.state.scene); // (the same scene: kept)
+    GIANT_CHECK(f.cutscenes.run_fired(f.commands) == 5 && f.heard.names.size() == 5);
+}
+
+GIANT_TEST("cutscene playing: events run 32 a frame, in order, the rest the frames after") {
+    Fixture f;
+    Json sounds = Json::array();
+    for (int i = 0; i < 100; ++i) sounds.push_back({{"t", 0.5}, {"sound", "s" + std::to_string(i)}, {"at", {0, 0, 0}}, {"rate", 2}});
+    GIANT_CHECK(f.run("set_cutscene", {{"name", "chatter"}, {"seconds", 1}, {"sounds", sounds}}).ok);
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "chatter"}}).ok);
+    f.frame(0.6);
+    GIANT_CHECK(f.heard.names.size() == CutsceneState::k_events_per_frame);
+    GIANT_CHECK(f.run("get_cutscene_state").value["queued"] == 100 - CutsceneState::k_events_per_frame);
+    for (int i = 0; i < 3; ++i) f.frame(0.0);
+    GIANT_CHECK(f.heard.names.size() == 100 && f.cutscenes.fired().empty() && f.cutscenes.dropped() == 0);
+    for (int i = 0; i < 100; ++i) GIANT_CHECK(f.heard.args[static_cast<usize>(i)]["sound"] == "s" + std::to_string(i));
+    GIANT_CHECK(f.heard.args[0]["rate"] == 2.0); // (rate given: passed on)
+}
+
+GIANT_TEST("cutscene playing: held at its end, an edit with other end events does not fire them again; undo and redo follow") {
+    Fixture f;
+    const world::EntityId id = f.entity({0, 0, 0});
+    Json held = walk(id);
+    held["end"] = "hold";
+    GIANT_CHECK(f.run("set_cutscene", held).ok);
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "walk"}}).ok);
+    f.frame(20.0);
+    GIANT_CHECK(f.cutscenes.held() && f.heard.names.size() == 5);
+    // Shorter (8 s): it ends at 8 now, held; what lies at or before 8 was passed.
+    held["seconds"] = 8;
+    held["camera"][1]["t"] = 8;
+    held["tracks"][0]["keys"][1]["t"] = 8;
+    held["sounds"][2]["t"] = 8;
+    GIANT_CHECK(f.run("set_cutscene", held).ok);
+    GIANT_CHECK(f.cutscenes.held() && f.cutscenes.time() == 8.0);
+    for (int i = 0; i < 3; ++i) f.frame(1.0);
+    GIANT_CHECK(f.heard.names.size() == 5);
+    // Undone: the copy playing is the one before (10 s), still held at 8.
+    GIANT_CHECK(f.run("undo").ok && f.cutscenes.cutscene().seconds == 10.0 && f.cutscenes.time() == 8.0);
+    GIANT_CHECK(f.run("redo").ok && f.cutscenes.cutscene().seconds == 8.0);
+    // Removed again (redone) while it plays: stopped, the view handed back (each part someone set since kept).
+    f.state.camera.position = {1, 2, 3};
+    f.state.camera.vertical_fov_degrees = 45.0f;
+    GIANT_CHECK(f.run("remove_cutscene", {{"name", "walk"}}).ok && f.run("undo").ok);
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "walk"}}).ok && f.state.camera.vertical_fov_degrees == 50.0f);
+    GIANT_CHECK(f.run("redo").ok && !f.cutscenes.playing());
+    GIANT_CHECK(f.state.camera.position == DVec3(1, 2, 3) && f.state.camera.vertical_fov_degrees == 45.0f);
+}
+
+GIANT_TEST("cutscene playing: the view handed back part by part (play rewrites where it is and looks, not its field of view)") {
+    Fixture f;
+    const world::EntityId id = f.entity({0, 0, 0});
+    GIANT_CHECK(f.run("set_cutscene", walk(id)).ok);
+    f.state.camera.position = {100, 50, 100};
+    f.state.camera.yaw_degrees = 33.0f;
+    f.state.camera.pitch_degrees = 4.0f;
+    f.state.camera.vertical_fov_degrees = 60.0f;
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "walk"}}).ok && f.state.camera.vertical_fov_degrees == 50.0f);
+    // As play does each frame: its eyes written before the cutscene drives over them.
+    for (int i = 0; i < 30 && f.cutscenes.playing(); ++i) {
+        f.state.camera.position = {7, 1.7, static_cast<double>(i)};
+        f.state.camera.yaw_degrees = 90.0f;
+        f.state.camera.pitch_degrees = -3.0f;
+        f.frame(0.5);
+    }
+    GIANT_CHECK(!f.cutscenes.playing());
+    // Its end: the field of view as it was; where it is and looks as play left them.
+    GIANT_CHECK(f.state.camera.vertical_fov_degrees == 60.0f);
+    GIANT_CHECK(f.state.camera.position == DVec3(7, 1.7, 19) && f.state.camera.yaw_degrees == 90.0f && f.state.camera.pitch_degrees == -3.0f);
+    // The editor's camera, left alone meanwhile: every part handed back.
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "walk"}}).ok);
+    f.frame(3.0);
+    GIANT_CHECK(f.run("stop_cutscene").ok);
+    GIANT_CHECK(f.state.camera.position == DVec3(7, 1.7, 19) && f.state.camera.yaw_degrees == 90.0f &&
+                f.state.camera.pitch_degrees == -3.0f && f.state.camera.vertical_fov_degrees == 60.0f);
+}
+
+GIANT_TEST("cutscene playing: a grown entity on a track is grown where the track has it") {
+    Fixture f;
+    const world::EntityId id = f.entity({5, 0, 5});
+    GIANT_CHECK(f.run("set_cutscene", walk(id)).ok && f.run("play_cutscene", {{"name", "walk"}}).ok);
+    f.frame(5.0);
+    GrowthState growth;
+    GIANT_CHECK(growth.grow(f.state.scene, id, 3.0f, 0.0).empty());
+    // (As main: the cutscene's poses first among those under it.)
+    growth.place(f.state.scene, {&f.cutscenes.poses()}, nullptr);
+    const world::Transform& grown = growth.poses().at(id);
+    GIANT_CHECK(near(grown.position.x, 5.0, 1e-6) && near(grown.position.z, 0.0, 1e-6) && near(grown.scale.y, 3.0, 1e-6));
+}
+
+GIANT_TEST("cutscene key commands: one key put, replaced or taken out; the camera keyed where it is; undone one step each") {
+    Fixture f;
+    const world::EntityId id = f.entity({1, 0, 1});
+    const world::EntityId other = f.entity({2, 0, 2});
+    GIANT_CHECK(f.run("set_cutscene", {{"name", "shot"}, {"seconds", 10}}).ok);
+    // The first camera key needs a position; then keys go in time order.
+    GIANT_CHECK(!f.run("set_cutscene_key", {{"name", "shot"}, {"t", 2}}).ok);
+    ai::CommandResult r = f.run("set_cutscene_key", {{"name", "shot"}, {"t", 4}, {"position", {0, 2, 0}}, {"yaw", 90}});
+    GIANT_CHECK(r.ok && r.value["camera_key"] == 0 && r.value["replaced"] == false && r.value["camera_keys"] == 1);
+    r = f.run("set_cutscene_key", {{"name", "shot"}, {"t", 1}, {"position", {0, 2, 10}}});
+    GIANT_CHECK(r.ok && r.value["camera_key"] == 0);
+    const std::vector<world::CameraKey>& camera = f.state.scene.cutscenes[0].camera; // (the list itself stays put)
+    GIANT_CHECK(camera.size() == 2 && camera[0].t == 1.0 && camera[1].t == 4.0 && camera[1].yaw_degrees == 90.0f);
+    // Replaced at its time: fields left out kept.
+    r = f.run("set_cutscene_key", {{"name", "shot"}, {"t", 4.0000001}, {"pitch", -20}, {"ease", "smooth"}});
+    GIANT_CHECK(r.ok && r.value["replaced"] == true && camera.size() == 2 && camera[1].yaw_degrees == 90.0f &&
+                camera[1].pitch_degrees == -20.0f && camera[1].ease == world::CutsceneEase::smooth &&
+                camera[1].position == DVec3(0, 2, 0));
+    // A new key between starts where the camera is then.
+    GIANT_CHECK(f.run("set_cutscene_key", {{"name", "shot"}, {"t", 2.5}, {"yaw", 45}}).ok && camera.size() == 3);
+    GIANT_CHECK(camera[1].position.z > 0.0 && camera[1].position.z < 10.0 && camera[1].yaw_degrees == 45.0f);
+    // The field of view on every key or none.
+    GIANT_CHECK(!f.run("set_cutscene_key", {{"name", "shot"}, {"t", 2.5}, {"vertical_fov_degrees", 40}}).ok);
+    // Wrong fields for the kind of key.
+    GIANT_CHECK(!f.run("set_cutscene_key", {{"name", "shot"}, {"t", 3}, {"scale", {1, 1, 1}}}).ok);
+    GIANT_CHECK(!f.run("set_cutscene_key", {{"name", "shot"}, {"t", 3}, {"entity", id}, {"yaw", 3}}).ok);
+    GIANT_CHECK(!f.run("set_cutscene_key", {{"name", "shot"}, {"t", 11}, {"position", {0, 0, 0}}}).ok); // (past its end)
+    GIANT_CHECK(!f.run("set_cutscene_key", {{"name", "nope"}, {"t", 1}, {"position", {0, 0, 0}}}).ok);
+
+    // A track made for an entity by its first key; a rotation given keys it on every key from then.
+    r = f.run("set_cutscene_key", {{"name", "shot"}, {"t", 0}, {"entity", id}, {"position", {1, 0, 1}}});
+    GIANT_CHECK(r.ok && r.value["track"] == 0 && r.value["track_key"] == 0 && r.value["tracks"] == 1);
+    GIANT_CHECK(f.run("set_cutscene_key", {{"name", "shot"}, {"t", 5}, {"track", 0}, {"position", {6, 0, 1}},
+                                           {"rotation", {{"yaw", 90}}}}).ok);
+    // (Looked up again after each edit: an edit puts a new copy in place.)
+    const auto track = [&]() -> const world::EntityTrack& { return f.state.scene.cutscenes[0].tracks[0]; };
+    GIANT_CHECK(track().turns && track().keys.size() == 2 && track().keys[0].rotation == Quat{} &&
+                near(euler_from_quat(track().keys[1].rotation).yaw, 90.0, 1e-3));
+    GIANT_CHECK(f.run("set_cutscene_key", {{"name", "shot"}, {"t", 6}, {"entity", id}, {"rotation", {0, 0, 0, 2}}}).ok &&
+                track().keys.size() == 3 && track().keys[2].rotation == Quat{});
+    GIANT_CHECK(!f.run("set_cutscene_key", {{"name", "shot"}, {"t", 1}, {"entity", id + 100}, {"position", {0, 0, 0}}}).ok);
+    GIANT_CHECK(!f.run("set_cutscene_key", {{"name", "shot"}, {"t", 1}, {"track", 3}, {"position", {0, 0, 0}}}).ok);
+    GIANT_CHECK(!f.run("set_cutscene_key", {{"name", "shot"}, {"t", 1}, {"track", 0}, {"entity", id}}).ok);
+    // get_cutscenes gives the rotation as set_entity takes it, and that is taken back.
+    r = f.run("get_cutscenes", {{"name", "shot"}});
+    GIANT_CHECK(r.ok && near(r.value["cutscene"]["tracks"][0]["keys"][1]["rotation"]["yaw"].get<double>(), 90.0, 1e-3));
+    Json again = r.value["cutscene"];
+    again["name"] = "shot_2";
+    GIANT_CHECK(f.run("set_cutscene", again).ok);
+    GIANT_CHECK(near(euler_from_quat(f.state.scene.cutscenes[1].tracks[0].keys[1].rotation).yaw, 90.0, 1e-3));
+    GIANT_CHECK(f.run("remove_cutscene", {{"name", "shot_2"}}).ok);
+
+    // Each a step of its own on the history, keeping that cutscene alone.
+    const usize steps = f.commands.undo_names().size();
+    GIANT_CHECK(f.run("set_cutscene_key", {{"name", "shot"}, {"t", 8}, {"entity", other}, {"position", {0, 0, 0}}}).ok);
+    GIANT_CHECK(f.commands.undo_names().size() == steps + 1 && f.state.scene.cutscenes[0].tracks.size() == 2);
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.cutscenes[0].tracks.size() == 1);
+    GIANT_CHECK(f.run("redo").ok && f.state.scene.cutscenes[0].tracks.size() == 2);
+
+    // Taken out: a key; a track left with none goes.
+    GIANT_CHECK(!f.run("remove_cutscene_key", {{"name", "shot"}, {"t", 3}}).ok);
+    GIANT_CHECK(f.run("remove_cutscene_key", {{"name", "shot"}, {"t", 2.5}}).ok && f.state.scene.cutscenes[0].camera.size() == 2);
+    r = f.run("remove_cutscene_key", {{"name", "shot"}, {"t", 8}, {"entity", other}});
+    GIANT_CHECK(r.ok && r.value["track_removed"] == true && f.state.scene.cutscenes[0].tracks.size() == 1);
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.cutscenes[0].tracks.size() == 2);
+
+    // The camera keyed where it is (its yaw wrapped, its pitch kept in range).
+    f.state.camera.position = {3, 4, 5};
+    f.state.camera.yaw_degrees = 400.0f;
+    f.state.camera.pitch_degrees = 10.0f;
+    r = f.run("key_camera_here", {{"name", "shot"}, {"t", 7}, {"ease", "smooth"}});
+    GIANT_CHECK(r.ok && r.value["camera_key"] == 2 && r.value["replaced"] == false);
+    const world::CameraKey& here = f.state.scene.cutscenes[0].camera[2];
+    GIANT_CHECK(here.position == DVec3(3, 4, 5) && near(here.yaw_degrees, 40.0, 1e-3) && here.pitch_degrees == 10.0f &&
+                here.fov_degrees == 0.0f && here.ease == world::CutsceneEase::smooth);
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.cutscenes[0].camera.size() == 2);
+    // With its field of view: on a cutscene of its own (every key or none).
+    GIANT_CHECK(f.run("set_cutscene", {{"name", "wide"}, {"seconds", 2}}).ok);
+    f.state.camera.vertical_fov_degrees = 70.0f;
+    GIANT_CHECK(f.run("key_camera_here", {{"name", "wide"}, {"t", 0}, {"fov", true}}).ok);
+    GIANT_CHECK(f.run("key_camera_here", {{"name", "wide"}, {"t", 1}}).ok); // (as the others: with it)
+    GIANT_CHECK(f.state.scene.cutscenes[1].camera[1].fov_degrees == 70.0f);
+
+    // The one playing follows a key edit at its time.
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "shot"}, {"from", 4}}).ok);
+    GIANT_CHECK(f.run("set_cutscene_key", {{"name", "shot"}, {"t", 4}, {"position", {0, 9, 0}}}).ok);
+    GIANT_CHECK(f.cutscenes.time() == 4.0 && f.cutscenes.cutscene().camera[1].position.y == 9.0);
+}
+
+GIANT_TEST("cutscene playing: the player held still, a skip, key binds and the live snapshot") {
+    Fixture f;
+    const world::EntityId id = f.entity({0, 0, 0});
+    GIANT_CHECK(f.run("set_cutscene", walk(id)).ok);
+    ai::CommandResult r = f.run("play_cutscene", {{"name", "walk"}});
+    GIANT_CHECK(r.value["lock_player"] == true && r.value["skippable"] == true && f.cutscenes.locks_player());
+    GIANT_CHECK(f.run("stop_cutscene", {{"skip", true}}).value["stopped"] == "walk");
+    r = f.run("play_cutscene", {{"name", "walk"}, {"lock_player", false}, {"skippable", false}});
+    GIANT_CHECK(r.value["lock_player"] == false && !f.cutscenes.locks_player() && !f.cutscenes.skippable());
+    // Not skippable: a skip leaves it; a plain stop does not.
+    GIANT_CHECK(f.run("stop_cutscene", {{"skip", true}}).value["stopped"].is_null() && f.cutscenes.playing());
+    GIANT_CHECK(f.run("stop_cutscene").value["stopped"] == "walk");
+    // A game may bind them to keys.
+    GIANT_CHECK(key_may_run("play_cutscene") && key_may_run("stop_cutscene"));
+    // What it holds, in the live snapshot's rows.
+    std::vector<LiveRow> rows;
+    LiveReport report(rows, "cutscenes");
+    f.cutscenes.report_live(report);
+    GIANT_CHECK(std::any_of(rows.begin(), rows.end(), [](const LiveRow& row) { return row.name == "cutscene events waiting"; }));
 }

@@ -46,6 +46,8 @@ GIANT_TEST("cutscenes: checked: names, lengths, key order, fov on every key or n
     c = intro();
     c.seconds = 0.0;
     GIANT_CHECK(check_cutscene(c).has_value());
+    c.seconds = 0.005; // (under the shortest, 0.01)
+    GIANT_CHECK(check_cutscene(c)->find("seconds must be from 0.01") != std::string::npos);
     c.seconds = std::nan("");
     GIANT_CHECK(check_cutscene(c).has_value());
     c = intro();
@@ -190,8 +192,9 @@ GIANT_TEST("cutscenes: hostile text refused with what is wrong and where") {
     };
     GIANT_CHECK(refused(R"({"seconds": 5})", "name is missing"));
     GIANT_CHECK(refused(R"({"name": "a"})", "seconds is missing"));
-    GIANT_CHECK(refused(R"({"name": "a", "seconds": 0})", "over 0"));
-    GIANT_CHECK(refused(R"({"name": "a", "seconds": 601})", "seconds must be from 0 to 600"));
+    GIANT_CHECK(refused(R"({"name": "a", "seconds": 0})", "seconds must be from 0.01 to 600"));
+    GIANT_CHECK(refused(R"({"name": "a", "seconds": 0.001})", "seconds must be from 0.01 to 600"));
+    GIANT_CHECK(refused(R"({"name": "a", "seconds": 601})", "seconds must be from 0.01 to 600"));
     GIANT_CHECK(refused(R"({"name": "a", "seconds": 1e300})", "seconds must be"));
     GIANT_CHECK(refused(R"({"name": "a", "seconds": -1e300})", "seconds must be"));
     GIANT_CHECK(refused(R"({"name": "a", "seconds": null})", "finite number"));
@@ -229,10 +232,22 @@ GIANT_TEST("cutscenes: hostile text refused with what is wrong and where") {
                         "entity must be a whole number"));
     GIANT_CHECK(refused(R"({"name": "a", "seconds": 5, "clips": [{"t": "1", "entity": 3, "clip": "w"}]})", "finite number"));
     GIANT_CHECK(refused((R"({"name": ")" + std::string(200, 'n') + R"(", "seconds": 5})").c_str(), "at most 128 bytes"));
-    GIANT_CHECK(refused(R"({"name": "a", "seconds": 5, "camera": [{"t": 0, "position": [0,0,0], "pitch_degrees": 90}]})",
-                        "pitch_degrees must be from -89 to 89"));
-    GIANT_CHECK(refused(R"({"name": "a", "seconds": 5, "camera": [{"t": 0, "position": [0,0,0], "fov_degrees": 0}]})",
-                        "fov_degrees must be from 1 to 170"));
+    GIANT_CHECK(refused(R"({"name": "a", "seconds": 5, "camera": [{"t": 0, "position": [0,0,0], "pitch": 90}]})",
+                        "camera[0].pitch must be from -89 to 89"));
+    GIANT_CHECK(refused(R"({"name": "a", "seconds": 5, "camera": [{"t": 0, "position": [0,0,0], "vertical_fov_degrees": 0}]})",
+                        "vertical_fov_degrees must be from 10 to 120"));
+    GIANT_CHECK(refused(R"({"name": "a", "seconds": 5, "camera": [{"t": 0, "position": [0,0,0], "yaw_degrees": 9}]})",
+                        "yaw_degrees is not a known key"));
+    GIANT_CHECK(refused(R"({"name": "a", "seconds": 5, "clips": [{"t": 0, "entity": 3, "clip": "w", "speed": 101}]})",
+                        "clips[0].speed"));
+    GIANT_CHECK(refused(R"({"name": "a", "seconds": 5, "sounds": [{"t": 0, "sound": "s", "entity": 2, "rate": 5}]})",
+                        "sounds[0].rate"));
+    GIANT_CHECK(refused(R"({"name": "a", "seconds": 5, "tracks": [{"entity": 3, "keys": [{"t": 0, "position": [0,0,0],
+        "rotation": {"yaw": 400}}]}]})", "tracks[0].keys[0].rotation.yaw must be from -360 to 360"));
+    GIANT_CHECK(refused(R"({"name": "a", "seconds": 5, "tracks": [{"entity": 3, "keys": [{"t": 0, "position": [0,0,0],
+        "rotation": {"turn": 4}}]}]})", "tracks[0].keys[0].rotation.turn is not a known key"));
+    GIANT_CHECK(refused((R"({"name": "a", "seconds": 5, "clips": [{"t": 0, "entity": 3, "clip": ")" + std::string(129, 'c') + R"("}]})").c_str(),
+                        "clip must be at most 128 bytes"));
     GIANT_CHECK(refused(R"([1, 2])", "must be an object"));
     GIANT_CHECK(refused(R"({"name": "a", "seconds": 5, "camera": [)", "")); // not JSON at all
     // Refused text leaves what was there.
@@ -242,6 +257,28 @@ GIANT_TEST("cutscenes: hostile text refused with what is wrong and where") {
         "rotation": [0, 1e300, 0, 1e300]}]}]})", c));
     const Quat q = c.tracks[0].keys[0].rotation;
     GIANT_CHECK(near(q.y, std::sqrt(0.5), 1e-6) && near(q.w, std::sqrt(0.5), 1e-6) && q.x == 0.0f);
+}
+
+GIANT_TEST("cutscenes: written as the commands beside them have it: set_camera's angles, an entity's rotation, play_animation's defaults") {
+    Cutscene c;
+    GIANT_CHECK(!load_cutscene(R"({"name": "a", "seconds": 5,
+        "camera": [{"t": 0, "position": [0, 1, 2], "yaw": 30, "pitch": -10, "vertical_fov_degrees": 50}],
+        "tracks": [{"entity": 3, "keys": [{"t": 0, "position": [0, 0, 0], "rotation": {"yaw": 90}},
+                                          {"t": 1, "position": [0, 0, 0], "rotation": [0, 0, 0, 1]}]}],
+        "clips": [{"t": 0, "entity": 3, "clip": "w"}, {"t": 1, "entity": 3, "clip": "r", "loop": false, "speed": -2}],
+        "sounds": [{"t": 0, "sound": "s", "entity": 3, "rate": 0.5}, {"t": 1, "sound": "b", "at": [0, 0, 0]}]})",
+                                c));
+    GIANT_CHECK(c.camera[0].yaw_degrees == 30.0f && c.camera[0].pitch_degrees == -10.0f && c.camera[0].fov_degrees == 50.0f);
+    GIANT_CHECK(near(euler_from_quat(c.tracks[0].keys[0].rotation).yaw, 90.0, 1e-3) && c.tracks[0].turns);
+    GIANT_CHECK(c.tracks[0].keys[1].rotation == Quat{});
+    GIANT_CHECK(c.clips[0].loop && c.clips[0].speed == 1.0f && !c.clips[1].loop && c.clips[1].speed == -2.0f);
+    GIANT_CHECK(c.sounds[0].rate == 0.5f && c.sounds[1].rate == 0.0f);
+    // Saved with the same names, and read back the same.
+    const std::string text = save_cutscene(c);
+    GIANT_CHECK(text.find("\"vertical_fov_degrees\"") != std::string::npos && text.find("\"yaw\"") != std::string::npos &&
+                text.find("yaw_degrees") == std::string::npos);
+    Cutscene back;
+    GIANT_CHECK(!load_cutscene(text, back) && back == c);
 }
 
 GIANT_TEST("cutscenes: a scene's cutscenes are held within their totals") {

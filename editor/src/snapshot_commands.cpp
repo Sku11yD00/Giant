@@ -7,6 +7,7 @@
 #include "audio_state.h"
 #include "effects_state.h"
 #include "hair_state.h"
+#include "cutscene_state.h"
 #include "live_snapshot.h"
 #include "mesh_library.h"
 #include "nav_state.h"
@@ -139,6 +140,10 @@ LiveSnapshot gather(EditorState& state, const ai::CommandRegistry& registry, std
     if (state.effects != nullptr) {
         LiveReport effects = report.group("effects");
         state.effects->report_live(effects);
+    }
+    if (state.cutscenes != nullptr) {
+        LiveReport cutscenes = report.group("cutscenes");
+        state.cutscenes->report_live(cutscenes);
     }
     if (state.people != nullptr) {
         LiveReport people = report.group("people");

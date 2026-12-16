@@ -978,11 +978,8 @@ Json effects_json(std::span<const Effect> effects) {
 Json cutscene_json(const Cutscene& c) {
     Json camera = Json::array();
     for (const CameraKey& k : c.camera) {
-        Json key = {{"t", k.t},
-                    {"position", dvec3_json(k.position)},
-                    {"yaw_degrees", k.yaw_degrees},
-                    {"pitch_degrees", k.pitch_degrees}};
-        if (k.fov_degrees != 0.0f) key["fov_degrees"] = k.fov_degrees;
+        Json key = {{"t", k.t}, {"position", dvec3_json(k.position)}, {"yaw", k.yaw_degrees}, {"pitch", k.pitch_degrees}};
+        if (k.fov_degrees != 0.0f) key["vertical_fov_degrees"] = k.fov_degrees;
         key["ease"] = to_string(k.ease);
         camera.push_back(std::move(key));
     }
@@ -1000,7 +997,12 @@ Json cutscene_json(const Cutscene& c) {
     }
     Json clips = Json::array();
     for (const ClipEvent& e : c.clips) {
-        clips.push_back({{"t", e.t}, {"entity", e.entity}, {"clip", e.clip}, {"blend_seconds", e.blend_seconds}, {"loop", e.loop}});
+        clips.push_back({{"t", e.t},
+                         {"entity", e.entity},
+                         {"clip", e.clip},
+                         {"blend_seconds", e.blend_seconds},
+                         {"loop", e.loop},
+                         {"speed", e.speed}});
     }
     Json sounds = Json::array();
     for (const SoundEvent& e : c.sounds) {
@@ -1011,6 +1013,7 @@ Json cutscene_json(const Cutscene& c) {
             one["at"] = dvec3_json(e.at);
         }
         one["loudness"] = e.loudness;
+        if (e.rate != 0.0f) one["rate"] = e.rate;
         sounds.push_back(std::move(one));
     }
     return {{"name", c.name},
@@ -1764,6 +1767,14 @@ public:
             fail("", "must be an object");
         }
     }
+    // One inside another's `key` (its `index`th, if not npos): its path
+    // ("parent.key[index]") is made only when it is said (a failure).
+    Reader(const Json& object, const Reader& parent, const char* key, usize index, std::string& error)
+        : m_object(object), m_error(error), m_parent(&parent), m_key(key), m_index(index) {
+        if (!object.is_object()) {
+            fail("", "must be an object");
+        }
+    }
 
     // Call after reading all keys: reports any key nobody asked for.
     void finish() {
@@ -1931,16 +1942,23 @@ public:
         if (!ok()) {
             return;
         }
-        m_error = m_path;
+        m_error = path();
         if (!key.empty()) {
-            m_error += m_path.empty() ? "" : ".";
+            m_error += m_error.empty() ? "" : ".";
             m_error += key;
         }
         m_error += m_error.empty() ? "" : " ";
         m_error += problem;
     }
 
-    const std::string& path() const { return m_path; }
+    std::string path() const {
+        if (m_parent == nullptr) return m_path;
+        std::string p = m_parent->path();
+        if (!p.empty()) p += ".";
+        p += m_key;
+        if (m_index != std::string::npos) p += "[" + std::to_string(m_index) + "]";
+        return p;
+    }
 
     static bool within(double v, double minimum, double maximum) {
         // (Past what a float holds it is compared whole: the cast would be undefined.)
@@ -1960,6 +1978,9 @@ private:
     std::string m_path;
     std::string& m_error;
     std::set<std::string, std::less<>> m_seen;
+    const Reader* m_parent = nullptr; // (a path made when said: see the second constructor)
+    const char* m_key = nullptr;
+    usize m_index = std::string::npos;
 };
 
 void read_lighting(const Json& json, Lighting& l, std::string& error) {
@@ -2268,7 +2289,8 @@ void read_effects(Reader& root, std::vector<Effect>& out, std::string& error) {
     });
 }
 
-// A list in a cutscene: an array of at most `most` objects, each read by `read_one`.
+// A list in a cutscene: an array of at most `most` objects, each read by
+// `read_one(json, index)` (its reader made with Reader(json, r, key, index, error)).
 template <typename Read>
 void read_cutscene_list(Reader& r, const char* key, usize most, const char* what, Read read_one) {
     const Json* list = r.get(key, false);
@@ -2277,9 +2299,7 @@ void read_cutscene_list(Reader& r, const char* key, usize most, const char* what
         r.fail(key, std::string("must be an array of at most ") + std::to_string(most) + " " + what);
         return;
     }
-    for (usize i = 0; r.ok() && i < list->size(); ++i) {
-        read_one((*list)[i], (r.path().empty() ? std::string() : r.path() + ".") + key + "[" + std::to_string(i) + "]");
-    }
+    for (usize i = 0; r.ok() && i < list->size(); ++i) read_one((*list)[i], i);
 }
 
 std::optional<CutsceneEase> read_ease(Reader& r) {
@@ -2291,10 +2311,29 @@ std::optional<CutsceneEase> read_ease(Reader& r) {
     return e;
 }
 
+// A track key's rotation: {pitch, yaw, roll} degrees (as create_entity and
+// set_entity take an entity's), or a quaternion [x, y, z, w] (as the scene
+// file keeps one).
+void read_key_rotation(Reader& r, Quat& out, std::string& error) {
+    const Json* v = r.get("rotation", false);
+    if (v == nullptr || !r.ok()) return;
+    if (!v->is_object()) {
+        r.quat("rotation", out);
+        return;
+    }
+    Reader rr(*v, r, "rotation", std::string::npos, error);
+    EulerDegrees e;
+    rr.number("pitch", e.pitch, -360, 360);
+    rr.number("yaw", e.yaw, -360, 360);
+    rr.number("roll", e.roll, -360, 360);
+    rr.finish();
+    if (rr.ok()) out = normalize(quat_from_euler(e));
+}
+
 void read_one_cutscene(Reader& r, Cutscene& c, std::string& error) {
     r.string("name", c.name, true, k_max_cutscene_name_bytes);
     r.get("seconds", true);
-    r.number("seconds", c.seconds, 0, k_max_cutscene_seconds);
+    r.number("seconds", c.seconds, k_min_cutscene_seconds, k_max_cutscene_seconds);
     std::string end = to_string(c.end);
     r.string("end", end, false, 16);
     if (r.ok()) {
@@ -2305,22 +2344,22 @@ void read_one_cutscene(Reader& r, Cutscene& c, std::string& error) {
         }
     }
     const double reach = k_max_cutscene_reach;
-    read_cutscene_list(r, "camera", k_max_cutscene_keys, "keys", [&](const Json& json, const std::string& path) {
-        Reader kr(json, path, error);
+    read_cutscene_list(r, "camera", k_max_cutscene_keys, "keys", [&](const Json& json, usize i) {
+        Reader kr(json, r, "camera", i, error);
         CameraKey k;
         kr.get("t", true);
         kr.number("t", k.t, 0, k_max_cutscene_seconds);
         kr.get("position", true);
         kr.vec3("position", k.position, -reach, reach);
-        kr.number("yaw_degrees", k.yaw_degrees, -360, 360);
-        kr.number("pitch_degrees", k.pitch_degrees, -89, 89);
-        kr.number("fov_degrees", k.fov_degrees, k_min_cutscene_fov, k_max_cutscene_fov);
+        kr.number("yaw", k.yaw_degrees, -360, 360);
+        kr.number("pitch", k.pitch_degrees, -89, 89);
+        kr.number("vertical_fov_degrees", k.fov_degrees, k_min_cutscene_fov, k_max_cutscene_fov);
         if (const auto e = read_ease(kr)) k.ease = *e;
         kr.finish();
         if (kr.ok()) c.camera.push_back(k);
     });
-    read_cutscene_list(r, "tracks", k_max_cutscene_tracks, "tracks", [&](const Json& json, const std::string& path) {
-        Reader tr(json, path, error);
+    read_cutscene_list(r, "tracks", k_max_cutscene_tracks, "tracks", [&](const Json& json, usize ti) {
+        Reader tr(json, r, "tracks", ti, error);
         EntityTrack t;
         tr.id("entity", t.entity, true);
         const Json* keys = tr.get("keys", true);
@@ -2329,7 +2368,7 @@ void read_one_cutscene(Reader& r, Cutscene& c, std::string& error) {
         }
         for (usize i = 0; keys != nullptr && tr.ok() && i < keys->size(); ++i) {
             const Json& one = (*keys)[i];
-            Reader kr(one, path + ".keys[" + std::to_string(i) + "]", error);
+            Reader kr(one, tr, "keys", i, error);
             EntityKey k;
             const bool turns = one.is_object() && one.contains("rotation");
             const bool scales = one.is_object() && one.contains("scale");
@@ -2345,7 +2384,7 @@ void read_one_cutscene(Reader& r, Cutscene& c, std::string& error) {
             kr.number("t", k.t, 0, k_max_cutscene_seconds);
             kr.get("position", true);
             kr.vec3("position", k.position, -reach, reach);
-            kr.quat("rotation", k.rotation);
+            read_key_rotation(kr, k.rotation, error);
             kr.vec3("scale", k.scale, 0.0001, 1e6);
             if (const auto e = read_ease(kr)) k.ease = *e;
             kr.finish();
@@ -2354,8 +2393,8 @@ void read_one_cutscene(Reader& r, Cutscene& c, std::string& error) {
         tr.finish();
         if (tr.ok()) c.tracks.push_back(std::move(t));
     });
-    read_cutscene_list(r, "clips", k_max_cutscene_events, "clips", [&](const Json& json, const std::string& path) {
-        Reader er(json, path, error);
+    read_cutscene_list(r, "clips", k_max_cutscene_events, "clips", [&](const Json& json, usize i) {
+        Reader er(json, r, "clips", i, error);
         ClipEvent e;
         er.get("t", true);
         er.number("t", e.t, 0, k_max_cutscene_seconds);
@@ -2363,11 +2402,12 @@ void read_one_cutscene(Reader& r, Cutscene& c, std::string& error) {
         er.string("clip", e.clip, true, k_max_cutscene_clip_bytes);
         er.number("blend_seconds", e.blend_seconds, 0, k_max_cutscene_blend);
         er.boolean("loop", e.loop);
+        er.number("speed", e.speed, -k_max_cutscene_clip_speed, k_max_cutscene_clip_speed);
         er.finish();
         if (er.ok()) c.clips.push_back(std::move(e));
     });
-    read_cutscene_list(r, "sounds", k_max_cutscene_events, "sounds", [&](const Json& json, const std::string& path) {
-        Reader er(json, path, error);
+    read_cutscene_list(r, "sounds", k_max_cutscene_events, "sounds", [&](const Json& json, usize i) {
+        Reader er(json, r, "sounds", i, error);
         SoundEvent e;
         er.get("t", true);
         er.number("t", e.t, 0, k_max_cutscene_seconds);
@@ -2375,6 +2415,7 @@ void read_one_cutscene(Reader& r, Cutscene& c, std::string& error) {
         er.id("entity", e.entity, false);
         er.vec3("at", e.at, -reach, reach);
         er.number("loudness", e.loudness, 0, k_max_cutscene_loudness);
+        er.number("rate", e.rate, k_min_cutscene_sound_rate, k_max_cutscene_sound_rate);
         if (er.ok() && json.is_object() && json.contains("entity") == json.contains("at")) {
             er.fail("", "must have an entity (who says it) or at (where it is made), not both");
         }

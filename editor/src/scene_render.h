@@ -161,7 +161,8 @@ struct SceneFrame {
     const std::unordered_map<world::EntityId, world::Transform>* grown = nullptr; // (GrowthState: first of all)
     const std::unordered_set<world::EntityId>* growing = nullptr; // (those of them whose size is changing)
     // Where the cutscene playing moves entities (CutsceneState::poses): drawn there before anything
-    // else. Set by the owner, kept between scene_frame calls (null: none).
+    // else but `grown` (which puts its size on top of these). Set by the owner, kept between
+    // scene_frame calls (null: none).
     const std::unordered_map<world::EntityId, world::Transform>* cutscene = nullptr;
 
     // What an entity drew in its cell (instances from `first`, decals from

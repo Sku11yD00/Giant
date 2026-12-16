@@ -1,10 +1,15 @@
 #include "giant/world/cutscene.h"
+#include "giant/world/scene.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 
 namespace giant::world {
+
+// Clips and speeds as play_animation takes them.
+static_assert(k_max_cutscene_clip_bytes == k_max_name_bytes);
+static_assert(k_max_cutscene_clip_speed == k_max_animation_speed);
 
 namespace {
 
@@ -14,35 +19,37 @@ std::string range_text(double minimum, double maximum) {
     return text;
 }
 
-// Empty when `v` is finite and within [minimum, maximum].
-std::string number(const std::string& what, double v, double minimum, double maximum) {
-    if (!std::isfinite(v) || v < minimum || v > maximum) return what + " must be " + range_text(minimum, maximum);
+// Empty when `v` is finite and within [minimum, maximum]; else `what` and why.
+// (What is wrong is said only when something is: a valid cutscene builds no text.)
+std::string number(const char* what, double v, double minimum, double maximum) {
+    if (!std::isfinite(v) || v < minimum || v > maximum) return std::string(what) + " must be " + range_text(minimum, maximum);
     return {};
 }
 
-std::string point(const std::string& what, const DVec3& v) {
+std::string point(const char* what, const DVec3& v) {
     for (const double c : {v.x, v.y, v.z}) {
         if (!std::isfinite(c) || std::fabs(c) > k_max_cutscene_reach) {
-            return what + " values must be " + range_text(-k_max_cutscene_reach, k_max_cutscene_reach);
+            return std::string(what) + " values must be " + range_text(-k_max_cutscene_reach, k_max_cutscene_reach);
         }
     }
     return {};
 }
 
 // A key's time: within the cutscene, after the one before.
-std::string key_time(const std::string& what, double t, double seconds, const double* before) {
-    if (std::string bad = number(what + ".t", t, 0.0, seconds); !bad.empty()) return bad + " (the cutscene's seconds)";
-    if (before != nullptr && !(t > *before)) {
-        return what + ".t must be later than the key before (keys in time order, no two at once)";
-    }
+std::string key_time(double t, double seconds, const double* before) {
+    if (std::string bad = number(".t", t, 0.0, seconds); !bad.empty()) return bad + " (the cutscene's seconds)";
+    if (before != nullptr && !(t > *before)) return ".t must be later than the key before (keys in time order, no two at once)";
     return {};
 }
 
-std::string event_time(const std::string& what, double t, double seconds, const double* before) {
-    if (std::string bad = number(what + ".t", t, 0.0, seconds); !bad.empty()) return bad + " (the cutscene's seconds)";
-    if (before != nullptr && t < *before) return what + ".t must not be before the one before (events in time order)";
+std::string event_time(double t, double seconds, const double* before) {
+    if (std::string bad = number(".t", t, 0.0, seconds); !bad.empty()) return bad + " (the cutscene's seconds)";
+    if (before != nullptr && t < *before) return ".t must not be before the one before (events in time order)";
     return {};
 }
+
+// "list[i]" (and ".keys[k]"), for a message about one.
+std::string where(const char* list, usize i) { return std::string(list) + "[" + std::to_string(i) + "]"; }
 
 double eased(CutsceneEase ease, double u) {
     u = std::clamp(u, 0.0, 1.0);
@@ -125,38 +132,35 @@ bool cutscene_name_ok(std::string_view name) { return !name.empty() && name.size
 
 std::optional<std::string> check_cutscene(const Cutscene& c) {
     if (!cutscene_name_ok(c.name)) return "name must be 1 to " + std::to_string(k_max_cutscene_name_bytes) + " bytes";
-    if (!std::isfinite(c.seconds) || !(c.seconds > 0.0) || c.seconds > k_max_cutscene_seconds) {
-        char text[64];
-        std::snprintf(text, sizeof(text), "seconds must be over 0 and at most %g", k_max_cutscene_seconds);
-        return text;
+    if (!std::isfinite(c.seconds) || c.seconds < k_min_cutscene_seconds || c.seconds > k_max_cutscene_seconds) {
+        return "seconds must be " + range_text(k_min_cutscene_seconds, k_max_cutscene_seconds);
     }
     if (c.camera.size() > k_max_cutscene_keys) return "camera must have at most " + std::to_string(k_max_cutscene_keys) + " keys";
     for (usize i = 0; i < c.camera.size(); ++i) {
         const CameraKey& k = c.camera[i];
-        const std::string at = "camera[" + std::to_string(i) + "]";
-        if (std::string bad = key_time(at, k.t, c.seconds, i > 0 ? &c.camera[i - 1].t : nullptr); !bad.empty()) return bad;
-        if (std::string bad = point(at + ".position", k.position); !bad.empty()) return bad;
-        if (std::string bad = number(at + ".yaw_degrees", k.yaw_degrees, -360, 360); !bad.empty()) return bad;
-        if (std::string bad = number(at + ".pitch_degrees", k.pitch_degrees, -89, 89); !bad.empty()) return bad;
-        if (!std::isfinite(k.fov_degrees) || (k.fov_degrees != 0.0f && (k.fov_degrees < k_min_cutscene_fov ||
-                                                                         k.fov_degrees > k_max_cutscene_fov))) {
-            return at + ".fov_degrees must be " + range_text(k_min_cutscene_fov, k_max_cutscene_fov);
+        std::string bad = key_time(k.t, c.seconds, i > 0 ? &c.camera[i - 1].t : nullptr);
+        if (bad.empty()) bad = point(".position", k.position);
+        if (bad.empty()) bad = number(".yaw", k.yaw_degrees, -360, 360);
+        if (bad.empty()) bad = number(".pitch", k.pitch_degrees, -89, 89);
+        if (bad.empty() && (!std::isfinite(k.fov_degrees) ||
+                            (k.fov_degrees != 0.0f && (k.fov_degrees < k_min_cutscene_fov || k.fov_degrees > k_max_cutscene_fov)))) {
+            bad = ".vertical_fov_degrees must be " + range_text(k_min_cutscene_fov, k_max_cutscene_fov);
         }
-        if ((k.fov_degrees != 0.0f) != (c.camera[0].fov_degrees != 0.0f)) {
-            return at + ".fov_degrees must be given on every camera key or none";
+        if (bad.empty() && (k.fov_degrees != 0.0f) != (c.camera[0].fov_degrees != 0.0f)) {
+            bad = ".vertical_fov_degrees must be given on every camera key or none";
         }
+        if (!bad.empty()) return where("camera", i) + bad;
     }
     if (c.tracks.size() > k_max_cutscene_tracks) return "tracks must be at most " + std::to_string(k_max_cutscene_tracks);
     usize keys = 0;
     for (usize i = 0; i < c.tracks.size(); ++i) {
         const EntityTrack& tr = c.tracks[i];
-        const std::string at = "tracks[" + std::to_string(i) + "]";
-        if (tr.entity == 0) return at + ".entity must be an entity's id";
+        if (tr.entity == 0) return where("tracks", i) + ".entity must be an entity's id";
         for (usize j = 0; j < i; ++j) {
-            if (c.tracks[j].entity == tr.entity) return at + ".entity " + std::to_string(tr.entity) + " has a track already";
+            if (c.tracks[j].entity == tr.entity) return where("tracks", i) + ".entity " + std::to_string(tr.entity) + " has a track already";
         }
         if (tr.keys.empty() || tr.keys.size() > k_max_cutscene_keys) {
-            return at + ".keys must be 1 to " + std::to_string(k_max_cutscene_keys);
+            return where("tracks", i) + ".keys must be 1 to " + std::to_string(k_max_cutscene_keys);
         }
         keys += tr.keys.size();
         if (keys > k_max_cutscene_track_keys) {
@@ -164,38 +168,40 @@ std::optional<std::string> check_cutscene(const Cutscene& c) {
         }
         for (usize k = 0; k < tr.keys.size(); ++k) {
             const EntityKey& key = tr.keys[k];
-            const std::string kat = at + ".keys[" + std::to_string(k) + "]";
-            if (std::string bad = key_time(kat, key.t, c.seconds, k > 0 ? &tr.keys[k - 1].t : nullptr); !bad.empty()) return bad;
-            if (std::string bad = point(kat + ".position", key.position); !bad.empty()) return bad;
+            std::string bad = key_time(key.t, c.seconds, k > 0 ? &tr.keys[k - 1].t : nullptr);
+            if (bad.empty()) bad = point(".position", key.position);
             const Quat& q = key.rotation;
             const float len = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
-            if (!std::isfinite(len) || std::fabs(len - 1.0f) > 1e-3f) return kat + ".rotation must be a unit quaternion";
+            if (bad.empty() && (!std::isfinite(len) || std::fabs(len - 1.0f) > 1e-3f)) bad = ".rotation must be a unit quaternion";
             for (const float s : {key.scale.x, key.scale.y, key.scale.z}) {
-                if (!std::isfinite(s) || s < 0.0001f || s > 1e6f) return kat + ".scale values must be from 0.0001 to 1e+06";
+                if (bad.empty() && (!std::isfinite(s) || s < 0.0001f || s > 1e6f)) bad = ".scale values must be from 0.0001 to 1e+06";
             }
+            if (!bad.empty()) return where("tracks", i) + where(".keys", k) + bad;
         }
     }
     if (c.clips.size() > k_max_cutscene_events) return "clips must be at most " + std::to_string(k_max_cutscene_events);
     for (usize i = 0; i < c.clips.size(); ++i) {
         const ClipEvent& e = c.clips[i];
-        const std::string at = "clips[" + std::to_string(i) + "]";
-        if (std::string bad = event_time(at, e.t, c.seconds, i > 0 ? &c.clips[i - 1].t : nullptr); !bad.empty()) return bad;
-        if (e.entity == 0) return at + ".entity must be an entity's id";
-        if (e.clip.empty() || e.clip.size() > k_max_cutscene_clip_bytes) {
-            return at + ".clip must be 1 to " + std::to_string(k_max_cutscene_clip_bytes) + " bytes";
+        std::string bad = event_time(e.t, c.seconds, i > 0 ? &c.clips[i - 1].t : nullptr);
+        if (bad.empty() && e.entity == 0) bad = ".entity must be an entity's id";
+        if (bad.empty() && (e.clip.empty() || e.clip.size() > k_max_cutscene_clip_bytes)) {
+            bad = ".clip must be 1 to " + std::to_string(k_max_cutscene_clip_bytes) + " bytes";
         }
-        if (std::string bad = number(at + ".blend_seconds", e.blend_seconds, 0, k_max_cutscene_blend); !bad.empty()) return bad;
+        if (bad.empty()) bad = number(".blend_seconds", e.blend_seconds, 0, k_max_cutscene_blend);
+        if (bad.empty()) bad = number(".speed", e.speed, -k_max_cutscene_clip_speed, k_max_cutscene_clip_speed);
+        if (!bad.empty()) return where("clips", i) + bad;
     }
     if (c.sounds.size() > k_max_cutscene_events) return "sounds must be at most " + std::to_string(k_max_cutscene_events);
     for (usize i = 0; i < c.sounds.size(); ++i) {
         const SoundEvent& e = c.sounds[i];
-        const std::string at = "sounds[" + std::to_string(i) + "]";
-        if (std::string bad = event_time(at, e.t, c.seconds, i > 0 ? &c.sounds[i - 1].t : nullptr); !bad.empty()) return bad;
-        if (e.sound.empty() || e.sound.size() > k_max_cutscene_sound_bytes) {
-            return at + ".sound must be 1 to " + std::to_string(k_max_cutscene_sound_bytes) + " bytes";
+        std::string bad = event_time(e.t, c.seconds, i > 0 ? &c.sounds[i - 1].t : nullptr);
+        if (bad.empty() && (e.sound.empty() || e.sound.size() > k_max_cutscene_sound_bytes)) {
+            bad = ".sound must be 1 to " + std::to_string(k_max_cutscene_sound_bytes) + " bytes";
         }
-        if (std::string bad = point(at + ".at", e.at); !bad.empty()) return bad;
-        if (std::string bad = number(at + ".loudness", e.loudness, 0, k_max_cutscene_loudness); !bad.empty()) return bad;
+        if (bad.empty()) bad = point(".at", e.at);
+        if (bad.empty()) bad = number(".loudness", e.loudness, 0, k_max_cutscene_loudness);
+        if (bad.empty() && e.rate != 0.0f) bad = number(".rate", e.rate, k_min_cutscene_sound_rate, k_max_cutscene_sound_rate);
+        if (!bad.empty()) return where("sounds", i) + bad;
     }
     return std::nullopt;
 }

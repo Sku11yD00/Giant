@@ -1,12 +1,15 @@
 #include "cutscene_state.h"
 
 #include "editor_commands.h"
+#include "live_snapshot.h"
 
 #include "giant/ai/commands.h"
 #include "giant/core/log.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdio>
 
 namespace giant::editor {
 
@@ -20,16 +23,25 @@ usize first_at(const std::vector<Event>& events, double t) {
                               events.begin());
 }
 
+// The first event after `t`.
+template <typename Event>
+usize first_after(const std::vector<Event>& events, double t) {
+    return static_cast<usize>(std::upper_bound(events.begin(), events.end(), t,
+                                               [](double v, const Event& e) { return v < e.t; }) -
+                              events.begin());
+}
+
 } // namespace
 
 CutsceneState::CutsceneState() {
     m_fired.reserve(k_max_fired);
-    m_moved.reserve(2 * world::k_max_cutscene_tracks);
-    m_redraw.reserve(2 * world::k_max_cutscene_tracks);
+    m_moved.reserve(k_max_noted);
+    m_redraw.reserve(k_max_noted);
     m_poses.reserve(world::k_max_cutscene_tracks);
 }
 
-std::string CutsceneState::play(const world::Scene& scene, std::string_view name, double from, float speed) {
+std::string CutsceneState::play(const world::Scene& scene, std::string_view name, double from, float speed,
+                                bool lock_player, bool skippable) {
     const auto it = std::find_if(scene.cutscenes.begin(), scene.cutscenes.end(),
                                  [&](const world::Cutscene& c) { return c.name == name; });
     if (it == scene.cutscenes.end()) return "no cutscene named \"" + std::string(name) + "\" (get_cutscenes lists them)";
@@ -38,14 +50,19 @@ std::string CutsceneState::play(const world::Scene& scene, std::string_view name
     }
     if (!std::isfinite(speed) || speed < 0.0f || speed > k_max_speed) return "speed must be from 0 to 16";
     let_go();
+    // (The one before's events still waiting name places in its copy: dropped, and counted as this one's.)
+    const u64 left = m_fired.size();
+    m_fired.clear();
     m_cutscene = *it;
     m_scene = scene.identity();
     m_playing = true;
     m_held = false;
+    m_lock_player = lock_player;
+    m_skippable = skippable;
     m_speed = speed;
     m_passes = 0;
-    m_fired.clear();
-    m_clips_fired = m_sounds_fired = m_dropped = m_failed = 0;
+    m_clips_fired = m_sounds_fired = m_failed = 0;
+    m_dropped = left;
     m_last_error.clear();
     seek(from);
     pose(scene);
@@ -55,12 +72,16 @@ std::string CutsceneState::play(const world::Scene& scene, std::string_view name
 void CutsceneState::refresh(const world::Cutscene& cutscene) {
     if (!m_playing || cutscene.name != m_cutscene.name) return;
     // (Events put by name places in the old copy: dropped, counted.)
-    m_dropped += m_fired.size();
-    m_fired.clear();
+    drop_fired();
     const double time = std::min(m_time, cutscene.seconds);
     m_cutscene = cutscene;
     seek(time);
-    if (m_cutscene.end == world::CutsceneEnd::hold && m_time >= m_cutscene.seconds) m_held = true;
+    if (m_time >= m_cutscene.seconds) {
+        // At its end: those there were passed (as the end was reached, or held at) and do not fire again.
+        m_next_clip = first_after(m_cutscene.clips, m_time);
+        m_next_sound = first_after(m_cutscene.sounds, m_time);
+        if (m_cutscene.end == world::CutsceneEnd::hold) m_held = true;
+    }
     // Tracks gone from it: their entities let go (those left are posed again on the next update).
     for (auto it = m_poses.begin(); it != m_poses.end();) {
         const bool kept = std::any_of(m_cutscene.tracks.begin(), m_cutscene.tracks.end(),
@@ -80,11 +101,26 @@ void CutsceneState::stop() {
     let_go();
 }
 
+void CutsceneState::cancel() {
+    drop_fired();
+    stop();
+}
+
+void CutsceneState::drop_fired() {
+    m_dropped += m_fired.size();
+    m_fired.clear();
+}
+
 void CutsceneState::seek(double seconds) {
     m_time = std::clamp(seconds, 0.0, m_cutscene.seconds);
     m_held = false;
     m_next_clip = first_at(m_cutscene.clips, m_time);
     m_next_sound = first_at(m_cutscene.sounds, m_time);
+}
+
+void CutsceneState::follow(const world::Scene& scene) {
+    if (scene.identity() == m_scene || (!m_playing && m_fired.empty())) return;
+    cancel();
 }
 
 void CutsceneState::update(const world::Scene& scene, double frame_seconds) {
@@ -96,7 +132,7 @@ void CutsceneState::update(const world::Scene& scene, double frame_seconds) {
 void CutsceneState::advance(const world::Scene& scene, double seconds) {
     if (!m_playing) return;
     if (scene.identity() != m_scene) {
-        stop();
+        cancel();
         return;
     }
     if (seconds > 0.0 && std::isfinite(seconds) && !m_held) step(seconds);
@@ -105,7 +141,8 @@ void CutsceneState::advance(const world::Scene& scene, double seconds) {
 
 void CutsceneState::step(double seconds) {
     const double length = m_cutscene.seconds;
-    const double to = m_time + seconds;
+    const double start = m_time;
+    const double to = start + seconds;
     if (to < length) {
         fire_until(to, false);
         m_time = to;
@@ -122,8 +159,10 @@ void CutsceneState::step(double seconds) {
         m_held = true;
         return;
     case world::CutsceneEnd::loop: {
-        // Round again. Whole passes a step went over fire nothing (each
-        // event fires once a step at most); the pass it ends in, up to its time.
+        // Round again. Whole passes a step went over fire nothing; the pass
+        // it ends in fires up to its time, but not from where the step
+        // started on (fired already in the pass before): so each event
+        // fires once a step at most, whatever its size.
         double rest = to - length;
         ++m_passes;
         if (rest >= length) {
@@ -131,10 +170,13 @@ void CutsceneState::step(double seconds) {
             m_passes += static_cast<u32>(std::min(whole, 1e9));
             rest -= whole * length;
         }
+        rest = std::clamp(rest, 0.0, length);
         m_next_clip = 0;
         m_next_sound = 0;
-        rest = std::clamp(rest, 0.0, length);
-        fire_until(rest, false);
+        fire_until(std::min(rest, start), false);
+        // (What lies from the step's start to its end was fired before: passed.)
+        m_next_clip = std::max(m_next_clip, first_at(m_cutscene.clips, rest));
+        m_next_sound = std::max(m_next_sound, first_at(m_cutscene.sounds, rest));
         m_time = rest;
         return;
     }
@@ -197,33 +239,54 @@ void CutsceneState::let_go() {
 }
 
 void CutsceneState::note(std::vector<world::EntityId>& list, world::EntityId id) {
-    // (Kept within what was made for it: one not cleared, by tests, stops growing.)
-    if (list.size() < list.capacity()) list.push_back(id);
+    // Each once (a short list: a linear search). Past what was made for it
+    // (more cutscenes played between two frames than it holds), every cell
+    // is drawn again rather than one left where it was.
+    if (m_redraw_all || std::find(list.begin(), list.end(), id) != list.end()) return;
+    if (list.size() < k_max_noted) {
+        list.push_back(id);
+    } else {
+        m_redraw_all = true;
+    }
 }
 
 void CutsceneState::apply_camera(EditorCamera& camera) {
-    const View now{camera.position, camera.yaw_degrees, camera.pitch_degrees, camera.vertical_fov_degrees};
+    // Each part taken on its first frame, or again when someone else set it
+    // since (play's eyes rewrite position and look each frame, set_camera):
+    // theirs is the one handed back.
+    const auto take = [](auto& saved, const auto& written, const auto& now) {
+        if (!saved || !(now == written)) saved = now;
+    };
+    const auto give_back = [](auto& saved, const auto& written, auto& now) {
+        if (saved && now == written) now = *saved;
+        saved.reset();
+    };
+    Look look{camera.yaw_degrees, camera.pitch_degrees};
     if (drives_camera()) {
-        // The first frame, or someone else set the camera since (play's eyes,
-        // set_camera): theirs is the one handed back.
-        if (!m_saved || !(now == m_written)) m_saved = now;
+        take(m_saved_position, m_written_position, camera.position);
+        take(m_saved_look, m_written_look, look);
         camera.position = m_camera.position;
         camera.yaw_degrees = m_camera.yaw_degrees;
         camera.pitch_degrees = m_camera.pitch_degrees;
-        if (m_camera.fov_degrees > 0.0f) camera.vertical_fov_degrees = m_camera.fov_degrees;
-        m_written = {camera.position, camera.yaw_degrees, camera.pitch_degrees, camera.vertical_fov_degrees};
+        m_written_position = camera.position;
+        m_written_look = {camera.yaw_degrees, camera.pitch_degrees};
+        if (m_camera.fov_degrees > 0.0f) {
+            take(m_saved_fov, m_written_fov, camera.vertical_fov_degrees);
+            camera.vertical_fov_degrees = m_camera.fov_degrees;
+            m_written_fov = camera.vertical_fov_degrees;
+        } else {
+            give_back(m_saved_fov, m_written_fov, camera.vertical_fov_degrees); // (an edit took its fov away)
+        }
         return;
     }
-    if (m_saved) {
-        // Handed back, unless someone set it since.
-        if (now == m_written) {
-            camera.position = m_saved->position;
-            camera.yaw_degrees = m_saved->yaw;
-            camera.pitch_degrees = m_saved->pitch;
-            camera.vertical_fov_degrees = m_saved->fov;
-        }
-        m_saved.reset();
+    // Handed back, each part unless someone set it since.
+    give_back(m_saved_position, m_written_position, camera.position);
+    if (m_saved_look) {
+        give_back(m_saved_look, m_written_look, look);
+        camera.yaw_degrees = look.yaw;
+        camera.pitch_degrees = look.pitch;
     }
+    give_back(m_saved_fov, m_written_fov, camera.vertical_fov_degrees);
 }
 
 u32 CutsceneState::run_fired(ai::CommandRegistry& commands) {
@@ -231,7 +294,9 @@ u32 CutsceneState::run_fired(ai::CommandRegistry& commands) {
     u32 ran = 0;
     ai::ExecuteOptions options;
     options.record_history = false;
-    for (const Fired& f : m_fired) {
+    const usize count = std::min(m_fired.size(), k_events_per_frame);
+    for (usize i = 0; i < count && i < m_fired.size(); ++i) {
+        const Fired f = m_fired[i];
         const char* command = nullptr;
         ai::Json args;
         double t = 0.0;
@@ -239,7 +304,7 @@ u32 CutsceneState::run_fired(ai::CommandRegistry& commands) {
             if (f.index >= m_cutscene.clips.size()) continue;
             const world::ClipEvent& e = m_cutscene.clips[f.index];
             command = "play_animation";
-            args = {{"id", e.entity}, {"clip", e.clip}, {"blend_seconds", e.blend_seconds}, {"loop", e.loop}};
+            args = {{"id", e.entity}, {"clip", e.clip}, {"blend_seconds", e.blend_seconds}, {"loop", e.loop}, {"speed", e.speed}};
             t = e.t;
         } else {
             if (f.index >= m_cutscene.sounds.size()) continue;
@@ -251,6 +316,7 @@ u32 CutsceneState::run_fired(ai::CommandRegistry& commands) {
                 command = "play_sound";
                 args = {{"at", {e.at.x, e.at.y, e.at.z}}, {"sound", e.sound}, {"loudness", e.loudness}};
             }
+            if (e.rate > 0.0f) args["rate"] = e.rate;
             t = e.t;
         }
         const ai::CommandResult result = commands.execute(command, args, options);
@@ -263,8 +329,17 @@ u32 CutsceneState::run_fired(ai::CommandRegistry& commands) {
             log_warning("editor", "cutscene " + m_cutscene.name + ": " + m_last_error);
         }
     }
-    m_fired.clear();
+    // (The rest wait for the next frame, in order: moved down within what was made.)
+    m_fired.erase(m_fired.begin(), m_fired.begin() + static_cast<std::ptrdiff_t>(std::min(count, m_fired.size())));
     return ran;
+}
+
+void CutsceneState::report_live(LiveReport& report) const {
+    report.container("cutscene poses", m_poses);
+    report.container("cutscene events waiting", m_fired);
+    report.container("cutscene entities moved", m_moved);
+    report.container("cutscene entities redrawn", m_redraw);
+    report.add_by_design("cutscene keys playing", world::cutscene_keys(m_cutscene)); // (the copy playing, or last played)
 }
 
 } // namespace giant::editor

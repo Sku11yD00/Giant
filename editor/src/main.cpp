@@ -997,6 +997,7 @@ int run(const Options& options) {
         hair.follow(state.scene, state.scene.untaken_changes());
         swing.follow(state.scene, state.scene.untaken_changes());
         effects.follow(state.scene, state.scene.untaken_changes());
+        cutscenes.follow(state.scene); // (another scene: stopped before its entities are drawn)
         nav.follow(state.scene, state.scene.untaken_changes());
         // Drawn with other meshes now: their cells rebuilt.
         std::vector<world::EntityId> redraw = animation.take_redraw();
@@ -1019,9 +1020,12 @@ int run(const Options& options) {
         moved.insert(moved.end(), fallen_ids.begin(), fallen_ids.end());
         moved.insert(moved.end(), cutscenes.moved().begin(), cutscenes.moved().end());
         redraw.insert(redraw.end(), cutscenes.redraw().begin(), cutscenes.redraw().end());
+        if (cutscenes.redraw_all()) { // (more cutscenes played between two frames than it notes)
+            for (auto& placed : scene_frame.grid) placed.second.dirty = true;
+        }
         cutscenes.clear_moved();
-        // Those grown: where the others put them, at their size.
-        growth.place(state.scene, {&physics.poses(), &walkers.poses(), &swing.poses()}, &ragdolls.poses());
+        // Those grown: where the others put them (a cutscene's track first), at their size.
+        growth.place(state.scene, {&cutscenes.poses(), &physics.poses(), &walkers.poses(), &swing.poses()}, &ragdolls.poses());
         const std::vector<world::EntityId> grown_ids = growth.take_moved();
         moved.insert(moved.end(), grown_ids.begin(), grown_ids.end());
         const std::vector<world::CellCoord> tree_redraw = physics.take_tree_redraw();
@@ -1358,6 +1362,22 @@ int run(const Options& options) {
                                            ? static_cast<float>(window->pixel_width()) /
                                                  static_cast<float>(window->point_width())
                                            : 1.0f;
+        // A skippable cutscene driving the view in play: Esc skips it (as stop_cutscene), and that Esc
+        // is not the menus' or play's too. (A copy without it made only then.)
+        const auto is_escape = [](const platform::InputEvent& e) {
+            return e.type == platform::InputEvent::Type::key && e.key == platform::Key::escape;
+        };
+        std::vector<platform::InputEvent> unskipped;
+        const std::vector<platform::InputEvent>* play_input = &input;
+        if (play.playing() && !menus.paused() && cutscenes.skippable() && cutscenes.drives_camera() &&
+            std::any_of(input.begin(), input.end(), [&](const platform::InputEvent& e) { return is_escape(e) && e.down && !e.repeat; })) {
+            cutscenes.cancel();
+            cutscenes.apply_camera(state.camera);
+            for (const platform::InputEvent& e : input) {
+                if (!is_escape(e)) unskipped.push_back(e);
+            }
+            play_input = &unskipped;
+        }
         // (Panels free under a pause menu: a click or key a panel takes is not the menu's too, but Esc
         // always resumes.)
         std::vector<platform::InputEvent> menu_input;
@@ -1365,25 +1385,35 @@ int run(const Options& options) {
         if (panels_free) {
             const bool panel_mouse = ui->wants_mouse();
             const bool panel_keys = ui->wants_keyboard();
-            for (const platform::InputEvent& e : input) {
+            for (const platform::InputEvent& e : *play_input) {
                 if (panel_mouse && e.type == platform::InputEvent::Type::mouse_button) continue;
                 if (panel_keys && e.type == platform::InputEvent::Type::key && e.key != platform::Key::escape) continue;
                 menu_input.push_back(e);
             }
         }
-        const bool menu_took = menus.update(panels_free ? menu_input : input, pixels_per_point);
+        const bool menu_took = menus.update(panels_free ? menu_input : *play_input, pixels_per_point);
         // While a menu is open over play, the game stands still.
         float game_delta = static_cast<float>(menus.game_seconds(delta));
         if (!play.playing()) key_binds.drop_waiting();
         if (play.playing()) {
-            // The player's keys and mouse, not the editor camera's.
-            if (!menu_took) play.handle_input(input, ui->wants_keyboard());
+            // The player's keys and mouse, not the editor camera's. A cutscene that locks the player
+            // while it drives the view holds them still (nothing held moves them); Esc still reaches play.
+            if (!menu_took && cutscenes.locks_player()) {
+                play.release_keys();
+                std::vector<platform::InputEvent> escapes; // (made only when Esc is pressed)
+                for (const platform::InputEvent& e : *play_input) {
+                    if (is_escape(e)) escapes.push_back(e);
+                }
+                if (!escapes.empty()) play.handle_input(escapes, ui->wants_keyboard());
+            } else if (!menu_took) {
+                play.handle_input(*play_input, ui->wants_keyboard());
+            }
             // Keys the world binds to commands (bind_key): not under a menu,
             // and none after one whose command stopped play or opened one.
             if (menu_took) {
                 key_binds.drop_waiting();
             } else {
-                (void)key_binds.handle_input(input, state.scene, commands, ui->wants_keyboard(), keys_may_run);
+                (void)key_binds.handle_input(*play_input, state.scene, commands, ui->wants_keyboard(), keys_may_run);
             }
         } else if (!state.game_mode) { // (a game has no editor camera, brush or panels: its menus only)
             // (A cutscene driving the view has the camera: the mouse and keys do not fly it meanwhile.)
