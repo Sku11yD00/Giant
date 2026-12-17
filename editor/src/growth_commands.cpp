@@ -145,7 +145,7 @@ void pulse_world(EditorState& state) {
         if (beat.kind != GrowthPulses::BeatKind::start) continue;
         // A throb through her soft parts: up, and out from her middle (they swing on as she swells).
         if (state.animation != nullptr && look.jiggle > 0.0f) (void)state.animation->kick_jiggle(beat.id, {0.6f * look.jiggle, 0.9f * look.jiggle});
-        // Stones and dust jumping at her feet.
+        // Stones jumping at her feet (no dust: a cloud of it hid her).
         if (state.effects != nullptr && look.debris > 0.0f) {
             render::ParticleBurst stones;
             stones.count = static_cast<u32>(std::lround(28.0f * look.debris));
@@ -159,15 +159,6 @@ void pulse_world(EditorState& state) {
             stones.ground = body->feet.y;
             stones.seed = beat.seed ^ 0x27d4eb2fu;
             if (stones.count > 0) state.effects->add_burst("debris_chips", stones);
-            render::ParticleBurst dust = stones;
-            dust.count = static_cast<u32>(std::lround(14.0f * look.debris));
-            dust.spread = 0.3f * body->height;
-            dust.cone_degrees = 80.0f;
-            dust.speed_min = 0.4f * std::sqrt(scale);
-            dust.speed_max = 1.6f * std::sqrt(scale);
-            dust.size_scale = scale;
-            dust.seed = beat.seed ^ 0x165667b1u;
-            if (dust.count > 0) state.effects->add_burst("dust_kick", dust);
         }
         if (state.audio != nullptr && look.sound > 0.0f) state.audio->growth_pulse(state.scene, state.physics, middle, size, look.sound);
         // Her voice (a laugh, a moan), from her mouth, at her voice's pitch for her size.
@@ -405,7 +396,7 @@ void register_growth_commands(ai::CommandRegistry& registry, EditorState& state)
                 {"glow", number(0, 100, "The skin's glow at its height.")},
                 {"swell", number(0, 1, "The breasts' swell at its height, a share.")},
                 {"sparkles", number(0, 4, "Times as many.")},
-                {"debris", number(0, 4, "Times as many stones and as much dust.")},
+                {"debris", number(0, 4, "Times as many stones at her feet.")},
                 {"light", number(0, 4, "Times as bright.")},
                 {"sound", number(0, 4, "Times as loud.")},
                 {"shake", number(0, 4, "Times the view's shake.")},
