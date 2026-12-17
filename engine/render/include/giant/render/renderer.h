@@ -1436,6 +1436,21 @@ struct SeaSurface {
     u32 look = 0;       // index into FrameInput::water_looks (past it: the default look)
 };
 inline constexpr u32 k_max_seas = 4;
+// Something standing in running water (world::WaterObstacle, the same
+// numbers): the water's flow parts round it, piles at its nose, dips at its
+// sides, runs slow behind it with eddies shed from either side in turn,
+// foam at its nose, round it and trailing off behind (water.slang's
+// obstacle_flow: world::obstacle_flow_at_phase's, to the letter, plus the
+// foam). The nearest first; past k_max_water_obstacles left out.
+struct WaterObstacle {
+    DVec3 position{};    // its middle where it meets the surface (y: the surface)
+    float radius = 0.0f; // metres at the surface
+    float flow_x = 0.0f; // the current coming at it (m/s)
+    float flow_z = 0.0f;
+    float covered = 0.0f; // metres its top is under the surface (0: it stands through)
+    float phase = 0.0f;   // its eddies' (world::obstacle_phase: 0 to 1)
+};
+inline constexpr u32 k_max_water_obstacles = 32;
 // One of the sea's swell's waves (world::SwellWave, which physics floats
 // bodies on): its height at (x, z) at FrameInput::water_seconds `t` is
 //   amplitude * sin(k (dir_x x + dir_z z) - sqrt(9.81 k) t + phase).
@@ -1567,6 +1582,8 @@ struct FrameInput {
     std::span<const u32> water_indices;
     std::span<const WaterLook> water_looks;
     double water_seconds = 0.0;
+    // What stands in the water (see WaterObstacle).
+    std::span<const WaterObstacle> water_obstacles;
     // Skin looks (Material::skin_look; at most k_max_skin_looks count).
     std::span<const SkinLook> skin_looks;
     // Faces' expression wrinkles (SkinLook::wrinkles; at most k_max_skin_wrinkles).

@@ -45,6 +45,7 @@
 #include "effects_state.h"
 #include "event_effects.h"
 #include "water_falls.h"
+#include "water_rocks.h"
 #include "weather_effects.h"
 #include "ui/imgui_layer.h"
 #include "viewport_camera.h"
@@ -734,6 +735,8 @@ int run(const Options& options) {
     state.weather_effects = &weather_effects;
     editor::WaterFalls water_falls; // mist and spray at the foot of every waterfall
     state.water_falls = &water_falls;
+    editor::WaterRocks water_rocks; // what stands in running water, parting it
+    state.water_rocks = &water_rocks;
     editor::NavState nav(renderer.get(), &meshes, &scatter); // after what it reads
     state.nav = &nav;
     editor::WalkerState walkers(physics, nav); // after both: its characters and searches go first
@@ -933,6 +936,7 @@ int run(const Options& options) {
     std::vector<render::Decal> frame_decals; // the scene's and those
     std::vector<render::LocalLight> frame_lights; // the scene's lamps and the effects' lights
     std::vector<render::Reflector> frame_reflectors; // the scene's mirrors and the lakes' surfaces
+    std::vector<render::WaterObstacle> frame_obstacles; // what stands in the water, near the camera
     frame_lights.reserve(render::k_max_lights + editor::EffectsState::k_max_effect_lights + editor::GrowthPulses::k_max_pulsing);
     float render_seconds = 1.0f / 60.0f; // since the last frame (auto exposure eases over it)
     float particle_seconds = 0.0f;       // the game's since the last frame (particles move by it)
@@ -1181,6 +1185,14 @@ int run(const Options& options) {
         input.water_vertices = water_meshes.vertices();
         input.water_indices = water_meshes.indices();
         input.water_looks = water_meshes.looks();
+        // What stands in running water near the camera (its eddies on the water's clock).
+        water_rocks.update(state.scene, water_meshes.version(), &meshes, &scatter, state.camera.position);
+        frame_obstacles.clear();
+        for (const world::WaterObstacle& o : water_rocks.for_render()) {
+            frame_obstacles.push_back({{o.x, static_cast<double>(o.level), o.z}, o.radius, o.flow_x, o.flow_z, o.covered,
+                                       static_cast<float>(world::obstacle_phase(o, water_seconds))});
+        }
+        input.water_obstacles = frame_obstacles;
         if (input.water_sim.on &&
             editor::WaterWake::look_for_frame(water_meshes.looks(), input.water_sim.look, water_wake.mud(), looks_now)) {
             // The water that moves with the ground it stirred up in it: its own look this frame,
@@ -1594,6 +1606,7 @@ int run(const Options& options) {
                                                     physics.world().step_fraction() * sim::PhysicsWorld::k_step_seconds);
         swell_track.update(weather.wind().velocity, water_seconds);
         physics.world().set_swell(swell_track.swell(), water_seconds);
+        physics.world().set_water_obstacles(water_rocks.near_physics());
         water_seconds += game_delta;
         // What floats rides the water that moves, as the GPU last finished it.
         const bool water_surface_read = water_wake.awake() && renderer->water_sim_surface(water_sim_surface);

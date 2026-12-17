@@ -5800,6 +5800,69 @@ deterministic; the falls found again only when the drawn water changes
 `get_water_falls` (the falls found, what they gave), `get_effects`
 `emitting.water_falls` and the Effects panel.
 
+Water parts round what stands in it (W4e: rocks, piers, posts, a boulder
+just covered; `editor/src/water_rocks.h`, `world::obstacle_flow`). Found
+by themselves each frame: the scene's shown fixed mesh, cube and sphere
+entities and the scatter's items that never fall (a tree's box is its
+crown), placed within 400 m of the camera, whose box meets a lake's or a
+river's surface at its middle (as world::water_at has it, from the bodies'
+parts kept apart, each river stretch its own box, found through a 64 m
+grid), at least 0.2 m and at most 60 m wide there (its width the circle of
+its box's shadow from above, turned as it is: an ellipsoid's for a mesh or
+sphere, cut where the surface meets it), or whose top is under the surface
+by no more than its width (covered). Nothing is worked out again but what
+changed: an entity's transform and mesh are compared (kept by its place in
+the list, by its id across a change of the list), a mesh loaded again
+(MeshLibrary::version) redoes those with meshes, a scatter cell's kept until
+it is placed again, all of them worked out within 1,024 things a frame
+(entities first, then the nearest cells' points; the old ones standing
+till then), and when the scene's bodies
+change (compared only when the drawn water's version moves: the moving
+water's window cut out of it is no change) only what lies near a body that
+changed. Ranked again when anything changed or the camera has come 4 m, by
+distance over radius (a big rock far off counts as near as a pebble close
+by); the first 32 go to the renderer
+(FrameInput::water_obstacles, uploaded after the waves: a count then each,
+camera-relative) and the first 128 to physics
+(PhysicsWorld::set_water_obstacles).
+
+The field is one function, CPU and GPU to the letter (water.cpp,
+water.slang's obstacle_one), in the current's own frame (U its speed
+there, R the radius): potential flow round a cylinder (the water never
+through it, 2U at its sides), faded out from 4 to 6 R; Bernoulli's height
+(U^2/2g piled at its nose, dips at its sides; none behind, where the wake
+replaces the ideal flow's tail); from 0.15 m/s a wake (a deficit of 0.45
+of U near it, back up against it, as wide as it and widening, faded over
+three eddy spacings) and a Karman street: an eddy leaves each side in turn
+every D / (St U) seconds (Strouhal 0.2), carried off at 0.8 U (spacing
+8 R whatever the speed), its circulation 2 U D fading over 4 sheddings, a
+Lamb-Oseen core 0.35 R widening as it goes, felt within one spacing along
+of it (faded out there: the two each side of a point are summed, so none
+jumps as it passes), the surface dipped in it as a whirlpool's
+(0.69 (G / 2 pi r_c)^2 / g). The eddies' phase is the clock
+times the shedding rate, worked out in double (world::obstacle_phase; the
+renderer gets it, physics uses its own swell clock, the same seconds). A
+covered rock parts the water less (half, to nothing at a depth of its
+radius) and sheds nothing. The flow change is kept within 3 U, the height
+within R and 1.5 m. Water whose surface is more than 1 m (and 0.15 m a
+metre away) from its own level is other water (a pool under a fall, a
+stretch above it) and is not parted (world::obstacle_water). Physics adds it to the water at a point (not the
+sea's), so what floats or swims is carried round, caught behind, and what
+drifts into a rock with no body of its own is pushed back out to its rim.
+The renderer adds the flow to the vertex's (its waves carried along the
+parted current, roughened at the fast sides), leans the surface by the
+height's slope (finite differences a pixel apart), and froths: a ring
+where it meets the water (still water too, where waves lap), piled at its
+nose, trailing from its sides behind it, gathered in the eddies' cores, a
+boil over a boulder just covered in fast water, broken up by white_lumps.
+Pixels out of the box round it where it does anything (in the current's
+frame) or on other water skip it at once, and its slope (two more
+evaluations) is worked out only where it does something; the white
+water's froth lumps are shared. Stress (Debug + sanitizers, null GPU):
+11,000 rocks near a river cost 0.5 ms a frame on the main thread once
+found. `set_water_rocks` (`on`),
+`get_water_rocks` and the Water panel's "Flow round rocks".
+
 Under the surface (W3): FrameInput::underwater names the water the
 camera is over (the editor's camera_water: world::water_at at the camera,
 off in a room under it, PhysicsWorld::water_reaches as the physics keeps

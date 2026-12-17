@@ -1285,6 +1285,19 @@ struct SwellWave {
     float pad[3];
 };
 static_assert(sizeof(SwellWave) == 32);
+// What stands in the water (render::WaterObstacle), camera-relative: after
+// the waves, a count (16 bytes) then k_max_water_obstacles of these.
+struct WaterObstacle {
+    float x;      // camera-relative, at the surface
+    float z;
+    float radius;
+    float flow_x;
+    float flow_z;
+    float covered;
+    float phase;
+    float level; // its water's surface, camera-relative
+};
+static_assert(sizeof(WaterObstacle) == 32);
 struct WaterPush {
     u32 frame;
     u32 frame_offset;

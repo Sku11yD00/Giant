@@ -140,4 +140,67 @@ float swell_most(const Swell& swell);
 // How much of the swell a sea raises (its `waves`, 0 to 4; a bad number: 0).
 float swell_scale(const Water& water);
 
+// Water running round what stands in it (water plan W4e: rocks, piers, a
+// giant's leg left standing): the current parts round it as potential flow
+// round a cylinder does (ideal flow, the water never through it: faster at
+// its sides, still at its nose and tail), piles up against its nose (the
+// bow wave: Bernoulli's U^2 / 2g at the stagnation point) and dips at its
+// sides; behind it a wake runs slower (near it, back up against it), and
+// eddies leave it in turn from either side (a Karman vortex street: one
+// each side every 1 / f seconds, f = St U / D with Strouhal number
+// k_obstacle_strouhal, carried off at k_obstacle_carry of the current and
+// fading as they go), each spinning the water round its core (a
+// Lamb-Oseen vortex: its core widening as it goes) and dipping the surface
+// there (as a whirlpool does: the spin's pressure). One whose top is under
+// the surface (a boulder just covered) parts the current less, the more
+// so the deeper it is, and sheds no eddies (the water over it rises at its
+// nose and tail and dips at its sides; in fast water a boil of foam is drawn).
+//
+// The renderer draws the same (water.slang's obstacle_flow, from
+// render::WaterObstacle) and physics carries what floats and swims by it.
+inline constexpr double k_obstacle_strouhal = 0.2;  // eddies shed a second (each side): St U / D
+inline constexpr double k_obstacle_carry = 0.8;     // of the current the eddies are carried off at
+inline constexpr double k_obstacle_eddies = 4.0;    // eddies a side behind it before they have faded out
+inline constexpr double k_obstacle_least_speed = 0.15; // m/s: slower water sheds no eddies (and has no wake)
+inline constexpr double k_obstacle_reach = 6.0;     // of its radius round it the parting is felt (faded from 4)
+inline constexpr double k_obstacle_covered = 1.0;   // of its radius its top may be under the surface and still felt
+// Water whose surface is farther from its own level than k_obstacle_rise, and
+// k_obstacle_rise_per a metre away (a river falling past it: rapids up to
+// a fall's slope, WaterFalls::k_fall_slope), is other water (a pool under a
+// fall, a stretch above it): not parted, faded out over k_obstacle_rise_fade.
+inline constexpr double k_obstacle_rise = 1.0;
+inline constexpr double k_obstacle_rise_per = 0.35;
+inline constexpr double k_obstacle_rise_fade = 0.5;
+struct WaterObstacle {
+    double x = 0.0;      // where it meets the surface (its middle there)
+    double z = 0.0;
+    float level = 0.0f;  // the water's surface there
+    float radius = 0.0f; // metres, at the surface (a covered one: its widest)
+    float flow_x = 0.0f; // the current coming at it (m/s), as the water has it there without it
+    float flow_z = 0.0f;
+    float covered = 0.0f; // metres its top is under the surface (0: it stands through)
+    bool operator==(const WaterObstacle&) const = default;
+};
+// What it does to the water at (x, z): the change to the flow there (added
+// to the water's own), and to the surface's height. `seconds`: the clock
+// its eddies are shed by. Inside it (what drifts in where it has no body of
+// its own to keep things out): its rim's, and a push out to the rim.
+struct ObstacleFlow {
+    double flow_x = 0.0;
+    double flow_z = 0.0;
+    double height = 0.0;
+};
+ObstacleFlow obstacle_flow(const WaterObstacle& o, double x, double z, double seconds);
+// The eddies' phase (0 to 1: how far through shedding one; the next on the
+// near side starts at 0, the far side's at 0.5) at `seconds`; worked out in
+// double, so late on it still moves smoothly.
+double obstacle_phase(const WaterObstacle& o, double seconds);
+// The same, from a phase (what the renderer is given).
+ObstacleFlow obstacle_flow_at_phase(const WaterObstacle& o, double x, double z, double phase);
+// How much water at (x, z) whose surface is at `level` is its water (k_obstacle_rise): 1 its own,
+// 0 other water, between where it fades. What it does there is taken this much.
+double obstacle_water(const WaterObstacle& o, double x, double z, double level);
+// The box round it where it does anything (x0, z0, x1, z1).
+void obstacle_bounds(const WaterObstacle& o, double& x0, double& z0, double& x1, double& z1);
+
 } // namespace giant::world

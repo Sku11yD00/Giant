@@ -7038,7 +7038,12 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     const usize indices_at = aligned(vertices_at + batch.vertices.size() * sizeof(gpu::WaterVertex));
     const usize looks_at = aligned(indices_at + batch.indices.size() * sizeof(u32));
     const usize waves_at = aligned(looks_at + batch.looks.size() * sizeof(gpu::WaterLook));
-    const usize swell_at = aligned(waves_at + waves.size() * sizeof(gpu::WaterWave));
+    // What stands in the water: right after the waves (the shader finds it there: no room in the
+    // push), a count then the nearest k_max_water_obstacles, camera-relative.
+    const usize obstacles_at = aligned(waves_at + waves.size() * sizeof(gpu::WaterWave));
+    const u32 obstacle_count =
+        static_cast<u32>(std::min<usize>(frame.water_obstacles.size(), k_max_water_obstacles));
+    const usize swell_at = aligned(obstacles_at + 16 + obstacle_count * sizeof(gpu::WaterObstacle));
     const std::vector<float>& radii = sea_radii();
     const usize radii_at = aligned(swell_at + swell.size() * sizeof(gpu::SwellWave));
     const usize total = radii_at + radii.size() * sizeof(float);
@@ -7054,6 +7059,24 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     if (!batch.indices.empty()) std::memcpy(bytes + indices_at, batch.indices.data(), batch.indices.size() * sizeof(u32));
     std::memcpy(bytes + looks_at, batch.looks.data(), batch.looks.size() * sizeof(gpu::WaterLook));
     std::memcpy(bytes + waves_at, waves.data(), waves.size() * sizeof(gpu::WaterWave));
+    {
+        u32 given = 0;
+        gpu::WaterObstacle* const out = reinterpret_cast<gpu::WaterObstacle*>(bytes + obstacles_at + 16);
+        for (u32 i = 0; i < obstacle_count; ++i) {
+            const WaterObstacle& o = frame.water_obstacles[i];
+            const double x = o.position.x - frame.view.position.x, z = o.position.z - frame.view.position.z;
+            const double level = o.position.y - frame.view.position.y;
+            // (A bad number: left out.)
+            if (!std::isfinite(x) || !std::isfinite(z) || !std::isfinite(level) || !std::isfinite(o.radius) || !(o.radius > 0.0f) ||
+                !std::isfinite(o.flow_x) || !std::isfinite(o.flow_z) || !std::isfinite(o.covered) ||
+                !std::isfinite(o.phase)) {
+                continue;
+            }
+            out[given++] = {static_cast<float>(x), static_cast<float>(z), o.radius, o.flow_x, o.flow_z,
+                            std::max(o.covered, 0.0f), o.phase - std::floor(o.phase), static_cast<float>(level)};
+        }
+        std::memcpy(bytes + obstacles_at, &given, sizeof(u32));
+    }
     std::memcpy(bytes + swell_at, swell.data(), swell.size() * sizeof(gpu::SwellWave));
     std::memcpy(bytes + radii_at, radii.data(), radii.size() * sizeof(float));
     cmd.begin_timing("water");

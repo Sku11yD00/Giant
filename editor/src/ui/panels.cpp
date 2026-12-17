@@ -21,6 +21,7 @@
 #include "giant/world/effects.h"
 #include "../effects_state.h"
 #include "../water_falls.h"
+#include "../water_rocks.h"
 #include "../water_wake.h"
 #include "../hair_state.h"
 #include "giant/world/weather.h"
@@ -956,6 +957,18 @@ void EditorPanels::draw_water() {
                 run("set_live_water", {{"edit_speed", speed}}, 0);
             }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("How many times real time an edit's water runs before it bakes");
+        }
+    }
+    if (m_state.water_rocks != nullptr) {
+        bool on = m_state.water_rocks->settings().on;
+        if (ImGui::Checkbox("Flow round rocks", &on)) run("set_water_rocks", {{"on", on}}, 0);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Water parts round rocks and posts standing in it: bow wave, eddies, foam");
+        }
+        if (on) {
+            const WaterRocks::Stats& r = m_state.water_rocks->stats();
+            ImGui::SameLine();
+            ImGui::TextDisabled("%u near (%u drawn)", r.found, r.given);
         }
     }
     if (m_state.scene.water.empty()) {
