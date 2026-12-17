@@ -603,11 +603,15 @@ std::string AudioState::path_of(const std::string& name) const {
     return it == m_paths.end() ? std::string{} : it->second;
 }
 
+Vec3 AudioState::right_of(float yaw_degrees) {
+    const float yaw = degrees_to_radians(std::isfinite(yaw_degrees) ? yaw_degrees : 0.0f);
+    return {std::cos(yaw), 0.0f, -std::sin(yaw)}; // yaw 0 looks down -Z: right is +X
+}
+
 void AudioState::update(const EditorCamera& camera, double seconds) {
     take_lip_bakes();
     m_listener = camera.position;
-    const float yaw = degrees_to_radians(camera.yaw_degrees);
-    m_right = {std::cos(yaw), 0.0f, -std::sin(yaw)}; // yaw 0 looks down -Z: right is +X
+    m_right = right_of(camera.yaw_degrees);
     m_up = {0.0f, 1.0f, 0.0f};
     m_mixer.set_listener(m_right, m_up);
     if (seconds > 0.0) m_impacts_this_frame = m_shots_this_frame = m_splashes_this_frame = m_footfalls_this_frame = 0; // a frame on (commands pass 0)

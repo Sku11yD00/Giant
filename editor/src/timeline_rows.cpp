@@ -1,5 +1,6 @@
 #include "timeline_rows.h"
 
+#include "cutscene_export.h"
 #include "cutscene_state.h"
 #include "editor_commands.h"
 
@@ -357,6 +358,60 @@ double timeline_step_frame(double t, double fps, int direction, double seconds) 
     // (A time within a millionth of a frame of one is on it.)
     const double frame = direction >= 0 ? std::floor(f + 1e-6) + 1.0 : std::ceil(f - 1e-6) - 1.0;
     return std::clamp(frame / fps, 0.0, seconds);
+}
+
+ai::Json timeline_export_args(const std::string& cutscene, const TimelineExport& e) {
+    ai::Json args = {{"name", cutscene}, {"fps", e.fps}, {"video", e.video}};
+    if (e.png) args["frames"] = "png";
+    if (e.width > 0 && e.height > 0) {
+        args["width"] = e.width;
+        args["height"] = e.height;
+    }
+    const usize first = e.folder.find_first_not_of(" \t");
+    if (first != std::string::npos) {
+        const usize last = e.folder.find_last_not_of(" \t");
+        args["folder"] = e.folder.substr(first, last - first + 1);
+    }
+    return args;
+}
+
+u32 export_side(int typed, u32 most) {
+    const i64 within = std::clamp<i64>(typed, k_export_least_side, most);
+    return static_cast<u32>(within) & ~1u; // (the bounds are even: still within them)
+}
+
+ExportProgress export_progress(const CutsceneExport& e) {
+    ExportProgress p;
+    const double frames = static_cast<double>(std::max<u64>(e.frames(), 1));
+    char* words = p.words.data();
+    const usize size = p.words.size();
+    switch (e.phase()) {
+    case CutsceneExport::Phase::idle: return p;
+    case CutsceneExport::Phase::frames:
+        p.done = static_cast<float>(static_cast<double>(e.taken()) / frames);
+        std::snprintf(words, size, "frame %llu of %llu", static_cast<unsigned long long>(e.taken()),
+                      static_cast<unsigned long long>(e.frames()));
+        break;
+    case CutsceneExport::Phase::finishing:
+        if (e.video() == CutsceneExport::Video::running) {
+            p.done = 1.0f;
+            std::snprintf(words, size, "making the video (ffmpeg)");
+        } else {
+            p.done = static_cast<float>(static_cast<double>(e.written()) / frames);
+            std::snprintf(words, size, "writing: %llu of %llu frames%s", static_cast<unsigned long long>(e.written()),
+                          static_cast<unsigned long long>(e.frames()), e.sound_written() ? "" : ", the sound");
+        }
+        break;
+    case CutsceneExport::Phase::done:
+        p.done = 1.0f;
+        std::snprintf(words, size, "%s", e.video() == CutsceneExport::Video::made      ? "done: the video made"
+                                                 : e.video() == CutsceneExport::Video::missing ? "done: frames and sound.wav (no ffmpeg on PATH)"
+                                                                                                : "done: frames and sound.wav");
+        break;
+    case CutsceneExport::Phase::failed: std::snprintf(words, size, "failed"); break;
+    case CutsceneExport::Phase::cancelled: std::snprintf(words, size, "cancelled"); break;
+    }
+    return p;
 }
 
 ai::Json key_entity_args(const world::Cutscene& c, const world::Entity& e, double t) {

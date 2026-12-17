@@ -218,11 +218,10 @@ u32 row_cost(std::span<const u8> row) {
     return cost;
 }
 
-} // namespace
-
-std::string encode_png_rgba(u32 width, u32 height, std::span<const u8> rgba) {
-    const usize row = static_cast<usize>(width) * 4;
-    if (width == 0 || height == 0 || rgba.size() != row * height) {
+// `pixels`: `channels` (3: RGB, 4: RGBA) bytes a pixel, rows top to bottom.
+std::string encode_png(u32 width, u32 height, u32 channels, std::span<const u8> pixels) {
+    const usize row = static_cast<usize>(width) * channels;
+    if (width == 0 || height == 0 || pixels.size() != row * height) {
         return {};
     }
 
@@ -232,10 +231,10 @@ std::string encode_png_rgba(u32 width, u32 height, std::span<const u8> rgba) {
     raw.reserve((row + 1) * height);
     std::vector<u8> sub(row), up(row);
     for (u32 y = 0; y < height; ++y) {
-        const std::span<const u8> line = rgba.subspan(static_cast<usize>(y) * row, row);
+        const std::span<const u8> line = pixels.subspan(static_cast<usize>(y) * row, row);
         for (usize i = 0; i < row; ++i) {
-            sub[i] = static_cast<u8>(line[i] - (i >= 4 ? line[i - 4] : 0));
-            up[i] = static_cast<u8>(line[i] - (y > 0 ? rgba[static_cast<usize>(y - 1) * row + i] : 0));
+            sub[i] = static_cast<u8>(line[i] - (i >= channels ? line[i - channels] : 0));
+            up[i] = static_cast<u8>(line[i] - (y > 0 ? pixels[static_cast<usize>(y - 1) * row + i] : 0));
         }
         const u32 costs[3] = {row_cost(line), row_cost(sub), row_cost(up)};
         const usize filter = static_cast<usize>(std::min_element(costs, costs + 3) - costs);
@@ -249,15 +248,21 @@ std::string encode_png_rgba(u32 width, u32 height, std::span<const u8> rgba) {
     std::string header;
     put_u32(header, width);
     put_u32(header, height);
-    header += static_cast<char>(8); // bit depth
-    header += static_cast<char>(6); // colour type: RGBA
-    header += '\0';                 // compression
-    header += '\0';                 // filter
-    header += '\0';                 // no interlace
+    header += static_cast<char>(8);                     // bit depth
+    header += static_cast<char>(channels == 4 ? 6 : 2); // colour type: RGBA or RGB
+    header += '\0'; // compression
+    header += '\0'; // filter
+    header += '\0'; // no interlace
     put_chunk(png, "IHDR", header);
     put_chunk(png, "IDAT", z);
     put_chunk(png, "IEND", {});
     return png;
 }
+
+} // namespace
+
+std::string encode_png_rgba(u32 width, u32 height, std::span<const u8> rgba) { return encode_png(width, height, 4, rgba); }
+
+std::string encode_png_rgb(u32 width, u32 height, std::span<const u8> rgb) { return encode_png(width, height, 3, rgb); }
 
 } // namespace giant

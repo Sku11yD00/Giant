@@ -17,11 +17,14 @@
 #include "giant/world/cutscene.h"
 #include "giant/world/scene.h"
 
+#include <array>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace giant::editor {
+
+class CutsceneExport;
 
 struct EditorState;
 
@@ -144,6 +147,26 @@ double timeline_step_frame(double t, double fps, int direction, double seconds);
 // set_cutscene_key's arguments keying `entity` where the scene has it now at `t` (its rotation and
 // scale too when its track keys them).
 ai::Json key_entity_args(const world::Cutscene& cutscene, const world::Entity& entity, double t);
+
+// The Timeline panel's Export: export_cutscene's arguments (whole cutscene; `folder` as typed, its
+// spaces round it dropped; none: the command's default).
+struct TimelineExport {
+    u32 fps = 30;
+    u32 width = 0, height = 0; // 0: the view's size
+    std::string folder;
+    bool video = true;
+    bool png = false; // keep each frame as a PNG (else the command's default: piped to ffmpeg when it is there)
+};
+ai::Json timeline_export_args(const std::string& cutscene, const TimelineExport& e);
+// A width or height typed in the Export box: within k_export_least_side and `most`, rounded down to
+// even (H.264's yuv420p halves both).
+u32 export_side(int typed, u32 most);
+// The progress bar's share (0 to 1) and its words: frames taken, then written, then ffmpeg.
+struct ExportProgress {
+    float done = 0.0f;
+    std::array<char, 96> words{}; // (no allocation: drawn every frame while one runs)
+};
+ExportProgress export_progress(const CutsceneExport& e);
 
 // The cutscene shown is held at the playhead for the timeline (TimelineView::previewing): the play
 // it started (TimelineView::preview_serial, CutsceneState::serial: no play since, the AI's own at

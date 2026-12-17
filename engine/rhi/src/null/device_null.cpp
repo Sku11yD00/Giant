@@ -417,20 +417,22 @@ public:
     std::span<const GpuTiming> gpu_timings() const override { return m_timings; }
     float gpu_frame_ms() const override { return 0.0f; }
 
-    std::vector<u8> read_texture(TextureHandle h) override {
+    bool read_texture_into(TextureHandle h, std::vector<u8>& pixels) override {
         GIANT_ASSERT(!m_recording, "read_texture inside a frame");
+        pixels.clear();
         const NullTexture* t = m_textures.get(h);
         GIANT_ASSERT(t != nullptr, "read_texture: dead texture");
         if (t == nullptr) {
-            return {};
+            return false;
         }
         if (is_block_compressed(t->desc.format) || t->desc.samples != 1) {
             log_error("rhi", "read_texture cannot read block-compressed or multisampled textures");
-            return {};
+            return false;
         }
         // The first layer's largest level.
         const usize first = static_cast<usize>(level_bytes(t->desc.format, t->desc.width, t->desc.height));
-        return std::vector<u8>(t->pixels.begin(), t->pixels.begin() + static_cast<std::ptrdiff_t>(first));
+        pixels.assign(t->pixels.begin(), t->pixels.begin() + static_cast<std::ptrdiff_t>(first));
+        return !pixels.empty();
     }
 
     std::vector<u8> read_buffer(BufferHandle h) override {
