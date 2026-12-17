@@ -665,7 +665,16 @@ public:
     // level (width * height * bytes_per_pixel, rows top to bottom), or empty
     // on failure and for block-compressed and multisampled textures. For tests and
     // screenshots; not inside a frame.
-    virtual std::vector<u8> read_texture(TextureHandle texture) = 0;
+    std::vector<u8> read_texture(TextureHandle texture) {
+        std::vector<u8> pixels;
+        (void)read_texture_into(texture, pixels);
+        return pixels;
+    }
+    // The same into `pixels`, its storage kept (resized: no allocation when it
+    // holds enough already, as for frames read one after another). False (and
+    // `pixels` empty): none.
+    bool read_texture(TextureHandle texture, std::vector<u8>& pixels) { return read_texture_into(texture, pixels); }
+    virtual bool read_texture_into(TextureHandle texture, std::vector<u8>& pixels) = 0;
     virtual std::vector<u8> read_buffer(BufferHandle buffer) = 0;
 
     // Blocks until the GPU has finished all submitted work, and frees

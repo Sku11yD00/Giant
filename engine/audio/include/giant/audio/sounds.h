@@ -60,6 +60,14 @@ std::optional<Sound> decode_wav(std::span<const u8> bytes);
 std::optional<Sound> load_wav(const std::string& path);
 // Interleaved float frames as 16-bit PCM at k_sample_rate (1 to 8 channels; else empty).
 std::vector<u8> encode_wav(std::span<const float> interleaved, u32 channels);
+// Its parts, for a WAV written a piece at a time (a long sound track never
+// held whole): the 44-byte header for `data_bytes` of 16-bit PCM at
+// k_sample_rate (1 to 8 channels; else empty), the most frames one holds
+// (a RIFF size is 32 bits), and samples appended as 16-bit PCM (clamped to
+// -1..1, NaN as 0).
+std::vector<u8> wav_header(u32 data_bytes, u32 channels);
+u32 wav_most_frames(u32 channels);
+void append_pcm16(std::vector<u8>& out, std::span<const float> samples);
 bool save_wav(const std::string& path, std::span<const float> interleaved, u32 channels);
 
 } // namespace giant::audio

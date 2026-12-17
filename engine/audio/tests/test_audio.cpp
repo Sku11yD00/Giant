@@ -815,3 +815,34 @@ GIANT_TEST("audio mixer: an ambience plays round and round, eased in, from its s
     for (usize i = silent.size() / 2; i < silent.size(); ++i) GIANT_CHECK(silent[i] == 0.0f);
     GIANT_CHECK(m.stats().peak == 0.0f);
 }
+
+GIANT_TEST("audio wav in pieces: a header for the whole, then PCM appended, is the same file as encode_wav") {
+    std::vector<float> stereo(2 * 3000);
+    for (usize i = 0; i < stereo.size(); ++i) stereo[i] = std::sin(static_cast<float>(i) * 0.01f) * 1.2f; // (past 1: clamped)
+    std::vector<u8> pieces = wav_header(static_cast<u32>(stereo.size() * 2), 2);
+    GIANT_CHECK(pieces.size() == 44);
+    append_pcm16(pieces, std::span<const float>(stereo).first(1000));
+    append_pcm16(pieces, std::span<const float>(stereo).subspan(1000));
+    GIANT_CHECK(pieces == encode_wav(stereo, 2));
+    GIANT_CHECK(wav_header(100, 0).empty() && wav_header(100, 9).empty());
+    GIANT_CHECK(wav_most_frames(2) == (0xFFFFFFFFu - 64) / 4);
+}
+
+GIANT_TEST("audio pan: equal power left to right by where it is heard from; shared sounds outlive the mixer") {
+    const Vec3 right{1, 0, 0};
+    const Pan centre = pan_of({0, 0, -1}, right);
+    GIANT_CHECK(std::fabs(centre.left - centre.right) < 1e-6f && std::fabs(centre.left * centre.left + centre.right * centre.right - 1.0f) < 1e-5f);
+    const Pan left = pan_of({-1, 0, 0}, right);
+    GIANT_CHECK(left.left > 0.999f && left.right < 1e-6f);
+    const Pan beyond = pan_of({5, 0, 0}, right); // (not unit: held to one side)
+    GIANT_CHECK(beyond.right > 0.999f && beyond.left < 1e-6f);
+    std::shared_ptr<const Sound> kept;
+    {
+        Mixer mixer;
+        const SoundId id = mixer.add_sound(synth_tone(440.0f, 0.1f));
+        kept = mixer.shared_sound(id);
+        GIANT_CHECK(kept != nullptr && kept.get() == mixer.sound(id));
+        GIANT_CHECK(mixer.shared_sound(k_no_sound) == nullptr && mixer.shared_sound(id + 1) == nullptr);
+    }
+    GIANT_CHECK(kept->samples.size() == 4800);
+}

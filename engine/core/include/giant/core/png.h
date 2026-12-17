@@ -16,5 +16,8 @@ namespace giant {
 // `rgba` holds width * height * 4 bytes, rows top to bottom. Returns the PNG
 // file bytes, or an empty string if the sizes do not match.
 std::string encode_png_rgba(u32 width, u32 height, std::span<const u8> rgba);
+// The same of `rgb`: width * height * 3 bytes (colour type 2, no alpha: a
+// quarter less to filter and pack for an opaque image).
+std::string encode_png_rgb(u32 width, u32 height, std::span<const u8> rgb);
 
 } // namespace giant

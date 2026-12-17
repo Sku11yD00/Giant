@@ -131,6 +131,8 @@ class PoseBakes;
 class SwingState;
 class EffectsState;
 class CutsceneState;
+class CutsceneExport;
+class ExportFrames;
 class WeatherEffects;
 class WaterFalls;
 class NavState;
@@ -410,6 +412,10 @@ struct EditorState {
     EffectsState* effects = nullptr;
     // The cutscene playing (play_cutscene); set by main (and tests). Null: none can play.
     CutsceneState* cutscenes = nullptr;
+    // A cutscene rendered to disk (export_cutscene, cutscene_export.h) and where its frames are drawn;
+    // set by main (and tests). Null: none can be exported.
+    CutsceneExport* cutscene_export = nullptr;
+    ExportFrames* export_frames = nullptr;
     // The weather's particles (rain splashes, storm leaves and grit); set by
     // main (and tests). Null: none.
     WeatherEffects* weather_effects = nullptr;
@@ -578,8 +584,10 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
 void register_route_commands(ai::CommandRegistry& registry, EditorState& state);
 // The particle look and effect commands (effects_commands.cpp).
 void register_effects_commands(ai::CommandRegistry& registry, EditorState& state);
-// The cutscene commands, and show_timeline (TimelineView) (cutscene_commands.cpp).
+// The cutscene commands, and show_timeline (TimelineView) (cutscene_commands.cpp); with them the
+// export commands (export_cutscene, get_export_state, cancel_export: cutscene_export_commands.cpp).
 void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& state);
+void register_export_commands(ai::CommandRegistry& registry, EditorState& state);
 // The physics commands (physics_commands.cpp).
 void register_physics_commands(ai::CommandRegistry& registry, EditorState& state);
 // get_physics's `moving_water`: the water that moves where the ground was struck by water

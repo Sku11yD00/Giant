@@ -497,7 +497,7 @@ public:
     }
     std::span<const GpuTiming> gpu_timings() const override { return m_gpu_timings; }
     float gpu_frame_ms() const override { return m_gpu_frame_ms; }
-    std::vector<u8> read_texture(TextureHandle texture) override;
+    bool read_texture_into(TextureHandle texture, std::vector<u8>& pixels) override;
     std::vector<u8> read_buffer(BufferHandle buffer) override;
     void wait_idle() override;
     u64 frames_completed() const override { return m_frames; }
@@ -655,6 +655,10 @@ private:
 
     ComPtr<ID3D12CommandAllocator> m_immediate_allocator;
     ComPtr<ID3D12GraphicsCommandList> m_immediate_list;
+    // read_texture_into's READBACK buffer, kept for the next read (frames read one
+    // after another: none made each time); made again only when a larger one is needed.
+    ComPtr<ID3D12Resource> m_texture_readback;
+    u64 m_texture_readback_bytes = 0;
     // Copies of initial data for resources created inside the frame being
     // recorded (open while m_upload_open), on the slot's upload allocator.
     ComPtr<ID3D12GraphicsCommandList> m_upload_list;
@@ -1054,6 +1058,7 @@ D3D12Device::~D3D12Device() {
     }
     destroy(m_ui_pipeline);
     destroy(m_ui_hdr_pipeline);
+    m_texture_readback.Reset();
     m_retired.clear();
     if (m_fence_event != nullptr) {
         CloseHandle(m_fence_event);
@@ -2593,28 +2598,36 @@ void D3D12Device::end_frame() {
     ++m_frames;
 }
 
-std::vector<u8> D3D12Device::read_texture(TextureHandle handle) {
+bool D3D12Device::read_texture_into(TextureHandle handle, std::vector<u8>& pixels) {
     GIANT_ASSERT(!m_recording, "read_texture inside a frame");
+    pixels.clear();
     DxTexture* t = m_textures.get(handle);
     GIANT_ASSERT(t != nullptr, "read_texture: dead texture");
     if (t == nullptr || m_lost) {
-        return {};
+        return false;
     }
     if (is_block_compressed(t->desc.format) || t->desc.samples != 1) {
         log_error("rhi", "read_texture cannot read block-compressed or multisampled textures");
-        return {};
+        return false;
     }
     wait_idle(); // the texture's last writes must be done
     const D3D12_RESOURCE_DESC rd = t->resource->GetDesc();
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
     UINT64 total = 0;
     m_device->GetCopyableFootprints(&rd, 0, 1, 0, &footprint, nullptr, nullptr, &total);
-    ComPtr<ID3D12Resource> readback = create_committed_buffer(
-        D3D12_HEAP_TYPE_READBACK, total, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_FLAG_NONE,
-        "texture readback");
-    if (readback == nullptr) {
-        return {};
+    // (The GPU idle: the one kept from the read before is free to reuse.)
+    if (m_texture_readback == nullptr || m_texture_readback_bytes < total) {
+        m_texture_readback.Reset();
+        m_texture_readback_bytes = 0;
+        m_texture_readback = create_committed_buffer(D3D12_HEAP_TYPE_READBACK, total,
+                                                     D3D12_RESOURCE_STATE_COPY_DEST,
+                                                     D3D12_RESOURCE_FLAG_NONE, "texture readback");
+        if (m_texture_readback == nullptr) {
+            return false;
+        }
+        m_texture_readback_bytes = total;
     }
+    ID3D12Resource* readback = m_texture_readback.Get();
     ID3D12GraphicsCommandList* list = begin_immediate();
     const D3D12_RESOURCE_STATES before = to_d3d(t->state);
     if (before != D3D12_RESOURCE_STATE_COPY_SOURCE) {
@@ -2622,7 +2635,7 @@ std::vector<u8> D3D12Device::read_texture(TextureHandle handle) {
         list->ResourceBarrier(1, &b);
     }
     D3D12_TEXTURE_COPY_LOCATION dst{};
-    dst.pResource = readback.Get();
+    dst.pResource = readback;
     dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
     dst.PlacedFootprint = footprint;
     D3D12_TEXTURE_COPY_LOCATION src{};
@@ -2634,15 +2647,15 @@ std::vector<u8> D3D12Device::read_texture(TextureHandle handle) {
         list->ResourceBarrier(1, &b);
     }
     if (!submit_immediate()) {
-        return {};
+        return false;
     }
     void* mapped = nullptr;
     const D3D12_RANGE read_range{0, static_cast<SIZE_T>(total)};
     if (!check(readback->Map(0, &read_range, &mapped), "Map(readback)")) {
-        return {};
+        return false;
     }
     const usize row = static_cast<usize>(t->desc.width) * bytes_per_pixel(t->desc.format);
-    std::vector<u8> pixels(row * t->desc.height);
+    pixels.resize(row * t->desc.height); // (its storage kept: no allocation when it holds enough)
     for (u32 y = 0; y < t->desc.height; ++y) {
         std::memcpy(pixels.data() + static_cast<usize>(y) * row,
                     static_cast<const u8*>(mapped) + footprint.Offset +
@@ -2651,7 +2664,7 @@ std::vector<u8> D3D12Device::read_texture(TextureHandle handle) {
     }
     const D3D12_RANGE no_write{0, 0};
     readback->Unmap(0, &no_write);
-    return pixels;
+    return true;
 }
 
 std::vector<u8> D3D12Device::read_buffer(BufferHandle handle) {

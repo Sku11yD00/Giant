@@ -1056,6 +1056,12 @@ struct RenderSettings {
     // as the lookup's reads one after another stall the shading pass's few waves less there.
     // False: shading looks them up itself. (The shadow views always do.)
     bool sun_pass = true;
+    // With multisampling (and the sun pass, and bounce light at half size when on): an edge
+    // pixel's other surfaces listed and shaded in a pass of their own ("edge surfaces" in the
+    // GPU's timings), one to a lane, and mixed in by shading: the same picture (but the normal's
+    // change for a highlight's anti-aliasing, measured within the pixel), cheaper where edges
+    // crowd (under trees). False: shading shades them in turn after the pixel's own.
+    bool edge_pass = true;
     // Contact shadows (lit views): the small shadows the sun's shadow maps
     // are too coarse for (a cup on a table, grass blades on the ground,
     // the crease under a rock), from this frame's depth marched towards
@@ -1715,6 +1721,8 @@ struct RenderStats {
     bool ambient_occlusion = false;  // GTAO on
     bool half_size_bounce = false;   // bounce light worked out at half size (RenderSettings::half_size_bounce)
     bool sun_pass = false;           // sun shadows looked up in their own pass (RenderSettings::sun_pass)
+    bool edge_pass = false;          // edge pixels' other surfaces shaded in their own pass (RenderSettings::edge_pass)
+    u32 edge_room = 0;               // the surfaces it has room to list (more are shaded by shading itself)
     bool contact_shadows = false;    // the sun's contact shadows marched
     bool subsurface_scattering = false; // skin's light spread this frame
     u32 occluders = 0;               // characters' capsules shading the light round them
@@ -2547,6 +2555,18 @@ private:
     // The sun's shadows in a pass of their own (RenderSettings::sun_pass; resolve.slang's cs_sun).
     rhi::PipelineHandle m_sun_pass;
     rhi::TextureHandle m_sun_shadow;
+    // The edge pass (RenderSettings::edge_pass): resolve.slang's cs_edge_* and cs_edges, their
+    // buffer (gpu::ResolveExtras::edges; made when first wanted, by the frame's size) and the
+    // shading pass's dispatch arguments.
+    rhi::PipelineHandle m_edge_reset;
+    rhi::PipelineHandle m_edge_list;
+    rhi::PipelineHandle m_edge_args;
+    rhi::PipelineHandle m_edge_shade;
+    rhi::BufferHandle m_edge_surfaces;
+    rhi::BufferHandle m_edge_dispatch;
+    u32 m_edge_room = 0;
+    bool m_edges_failed = false; // could not be made at this size: shading shades them itself
+    bool m_edges_new = false;    // made since its count was last set to none
     bool m_sun_ready = false;
     rhi::PipelineHandle m_contact_pass; // contact shadows (ao.slang's cs_contact)
     rhi::TextureHandle m_contact;       // the sun let through, full size

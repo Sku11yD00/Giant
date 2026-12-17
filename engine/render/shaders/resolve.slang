@@ -2342,6 +2342,20 @@ static const float k_mix_bright_from = 8.0;  // exposed brightness from which th
 static const float k_mix_bright_span = 24.0; // and over which it takes over
 
 // The weight this call gave the surface among the lit ones (0: not lit).
+// The edge pass's buffer (gpu::ResolveExtras::edges, gpu_layout.h's k_edge_*).
+static const uint k_edge_header = 16u;
+static const uint k_edge_none = 0xFFFFFFFFu;
+uint edge_list_at(Extras e) { return k_edge_header + e.edge_width * e.edge_height * 4u; }
+uint edge_light_at(Extras e) { return edge_list_at(e) + e.edge_room * 4u; }
+// A surface's light as kept: rgb, and radiance's a (0 or 1: mix_in's lit or plain) in r's sign bit.
+uint3 edge_word(float4 radiance) {
+    return uint3((asuint(radiance.r) & 0x7FFFFFFFu) | (radiance.a > 0.5 ? 0x80000000u : 0u), asuint(radiance.g),
+                 asuint(radiance.b));
+}
+float4 edge_light(uint3 word) {
+    return float4(asfloat(word.x & 0x7FFFFFFFu), asfloat(word.y), asfloat(word.z), (word.x >> 31u) != 0u ? 1.0 : 0.0);
+}
+
 float mix_in(inout Mixed m, Frame f, float4 radiance, float share) {
     if (radiance.a > 0.5) {
         const float exposed = luminance(radiance.rgb) * max(f.exposure, 0.0);
@@ -2390,6 +2404,12 @@ Shaded shade_pixel(float4 position, bool spread) {
         listed += samples_of;
     }
     const float own_far = length(s.world);
+    // The others shaded in the edge pass (cs_edges), where it listed them: only mixed in here.
+    uint edge_at = k_edge_none;
+    if (groups != 0u && extras.edge_on != 0u) {
+        edge_at = read_buffer(extras.edges).Load(k_edge_header + (pixel.y * extras.edge_width + pixel.x) * 4u);
+    }
+    const uint turns = edge_at != k_edge_none ? 1u : surfaces;
     // One surface a turn, the own one first. A loop, so that the shading is
     // in the shader once: written out for each it multiplied the pixel
     // shaders, and with them the time a driver takes to make their pipelines.
@@ -2414,7 +2434,7 @@ Shaded shade_pixel(float4 position, bool spread) {
     float4 lent = float4(0.0, 0.0, 0.0, 0.0);
     bool lendable = false;
     SunLent sun_lent = no_sun_lent();
-    [loop] for (uint turn = 0u; turn < surfaces; ++turn) {
+    [loop] for (uint turn = 0u; turn < turns; ++turn) {
         if (turn != 0u) {
             Texture2DMS<uint2> samples = read_texture_ms_uint2(extras.sample_vis);
             const int at = int(group_sample(groups, turn - 1u));
@@ -2448,6 +2468,13 @@ Shaded shade_pixel(float4 position, bool spread) {
     }
     if (groups == 0u) {
         return o;
+    }
+    if (edge_at != k_edge_none) {
+        ByteAddressBuffer edges = read_buffer(extras.edges);
+        const uint light_at = edge_light_at(extras);
+        [loop] for (uint g = 0u; g + 1u < surfaces; ++g) {
+            mix_in(m, f, edge_light(edges.Load3(light_at + (edge_at + g) * 12u)), float(group_samples(groups, g)) / float(listed));
+        }
     }
     const float plainly = saturate((m.brightest - k_mix_bright_from) / k_mix_bright_span);
     float3 light = float3(0.0, 0.0, 0.0);
@@ -2918,4 +2945,155 @@ void cs_sun(uint3 id : SV_DispatchThreadID) {
                            ? sun_visibility(extras.shadows, s.shadow_world, -surface_n, l, pixel_size, true, true, steepest)
                            : 1.0;
     target[pixel] = uint2(asuint(sun), asuint(back));
+}
+
+
+// The edge pass (RenderSettings::edge_pass): an edge pixel's other surfaces, which shading would
+// shade in turn after its own, listed here and shaded by cs_edges one to a lane; shading mixes in
+// what they came to. In the pixel shader a wave went round as often as its busiest pixel had
+// surfaces, most of its lanes idle (under trees nearly every wave held a pixel of three: the
+// owner's PC at 4K, 2026-12-15, multisampling 3.5 to 4.3 ms of the woods' shading); here every
+// lane shades one. (Nothing read across lanes after shading: an earlier try shared them out
+// within shading's waves and read their light back, and lanes not yet met again after the
+// voxel marches gave black specks on the owner's PC, 2026-12-16.)
+
+// The list's count to none, once, when its buffer is new (cs_edge_args does it after).
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void cs_edge_reset(uint3 id : SV_DispatchThreadID) {
+    const Extras extras = load_extras(push.extras, push.extras_offset);
+    RWByteAddressBuffer edges = write_buffer(extras.edges_write);
+    edges.Store4(0, uint4(0u, 0u, 0u, 0u));
+}
+
+// Each edge pixel's others listed (each pixel's all, or none: then shading shades them itself).
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_edge_list(uint3 id : SV_DispatchThreadID) {
+    const Extras extras = load_extras(push.extras, push.extras_offset);
+    const uint2 pixel = id.xy;
+    const bool inside = all(pixel < uint2(extras.edge_width, extras.edge_height));
+    uint groups = 0u;
+    if (inside) {
+        groups = read_texture_uint(extras.sample_groups).Load(int3(int2(pixel), 0));
+    }
+    uint others = 0u;
+    [unroll] for (uint g = 0u; g < 3u; ++g) {
+        others += group_samples(groups, g) != 0u ? 1u : 0u;
+    }
+    // (One count asked for a wave, its lanes' places from it.)
+    RWByteAddressBuffer edges = write_buffer(extras.edges_write);
+    const uint wave_total = WaveActiveSum(others);
+    const uint before = WavePrefixSum(others);
+    uint first = 0u;
+    if (WaveIsFirstLane() && wave_total != 0u) {
+        edges.InterlockedAdd(0, wave_total, first);
+    }
+    first = WaveReadLaneFirst(first) + before;
+    if (others == 0u) {
+        return;
+    }
+    const bool room = first + others <= extras.edge_room;
+    edges.Store(k_edge_header + (pixel.y * extras.edge_width + pixel.x) * 4u, room ? first : k_edge_none);
+    const uint list_at = edge_list_at(extras);
+    if (!room) {
+        // (The slots below the room that a pixel straddling its end was given: none shaded.)
+        for (uint g = first; g < extras.edge_room; ++g) {
+            edges.Store(list_at + g * 4u, k_edge_none);
+        }
+    } else {
+        for (uint g = 0u; g < others; ++g) {
+            edges.Store(list_at + (first + g) * 4u, pixel.x | (pixel.y << 14u) | (g << 28u));
+        }
+    }
+}
+
+// The list's count, and the groups to shade it with (push.behind: the arguments, three words).
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void cs_edge_args(uint3 id : SV_DispatchThreadID) {
+    const Extras extras = load_extras(push.extras, push.extras_offset);
+    RWByteAddressBuffer edges = write_buffer(extras.edges_write);
+    const uint count = min(edges.Load(0), extras.edge_room);
+    edges.Store(4, count);
+    edges.Store(0, 0u); // (the next frame's list starts empty)
+    write_buffer(push.behind).Store3(0, uint3((count + 63u) / 64u, 1u, 1u));
+}
+
+// One listed surface a lane: shaded as shade_pixel shades a pixel's other surfaces, with what it
+// takes from the own surface (the bounce light from cs_bounce, the sun from cs_sun) made again here.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void cs_edges(uint3 id : SV_DispatchThreadID) {
+    g_lean = true;
+    const Extras extras = load_extras(push.extras, push.extras_offset);
+    RWByteAddressBuffer edges = write_buffer(extras.edges_write);
+    if (id.x >= edges.Load(4)) {
+        return;
+    }
+    const Frame f = load_frame(push.frame, push.frame_offset);
+    const uint word = edges.Load(edge_list_at(extras) + id.x * 4u);
+    if (word == k_edge_none) {
+        return; // (a slot of a pixel the list had no room for)
+    }
+    const uint2 pixel = uint2(word & 0x3FFFu, (word >> 14u) & 0x3FFFu);
+    const uint other = word >> 28u;
+    const uint groups = read_texture_uint(extras.sample_groups).Load(int3(int2(pixel), 0));
+    const uint2 vis = read_texture_uint2(push.vis).Load(int3(int2(pixel), 0));
+    const bool drawn = vis.x != 0u;
+    // The own surface: as shade_pixel's, and what its turn would lend (shade_surface's own turn).
+    Hit s = no_hit();
+    float4 lent = float4(0.0, 0.0, 0.0, 0.0);
+    bool lendable = false;
+    SunLent sun_lent = no_sun_lent();
+    float3 own_n = float3(0.0, 1.0, 0.0);
+    if (drawn) {
+        s = surface_at(f, extras, float4(float2(pixel) + 0.5, 0.5, 1.0), vis);
+    }
+    // (Past far_start the own surface may be the far field's voxels, whose turn lends nothing.)
+    if (drawn && !((extras.far_on & 1u) != 0u && length(s.world) > extras.far_start)) {
+        if (extras.gi_on != 0) {
+            lent = read_texture(extras.bounce).Load(int3(int2(pixel), 0));
+            lendable = true;
+        }
+        ByteAddressBuffer materials = read_buffer(push.materials);
+        const uint material_at = push.material_offset + min(s.material, push.material_count) * k_material_bytes;
+        const uint material_flags = materials.Load(material_at + 48);
+        own_n = s.n;
+        if ((material_flags & k_material_two_sided) != 0u && dot(s.face_n, s.world - eye_of(f)) > 0.0) {
+            own_n = -own_n;
+        }
+        const uint look = (s.flags >> k_material_look_shift) & 255u;
+        const bool hair = (s.flags & k_material_hair_cards) != 0u && look >= 1u && look <= extras.hair_card_look_count;
+        const float canopy = asfloat(materials.Load(material_at + 60));
+        const bool blade = (material_flags & k_material_blades) != 0u && !hair;
+        const bool leaf = ((canopy > 0.0 && (material_flags & k_material_two_sided) != 0u) || blade) && !hair;
+        sun_lent.n = own_n;
+        sun_lent.world = s.world;
+        sun_lent.sun = asfloat(read_texture_uint2(extras.sun).Load(int3(int2(pixel), 0)).x);
+        sun_lent.on = !leaf && !hair;
+    }
+    const float own_far = length(s.world);
+    Texture2DMS<uint2> samples = read_texture_ms_uint2(extras.sample_vis);
+    const int at = int(group_sample(groups, other));
+    const uint2 v = samples.Load(int2(pixel), at);
+    const float4 through = float4(float2(pixel) + 0.5 + samples.GetSamplePosition(at), 0.5, 1.0);
+    Hit h = no_hit();
+    bool beside = false;
+    float change = 0.0;
+    if (v.x != 0u) {
+        h = surface_at(f, extras, through, v);
+        h.shading_n = skin_detail(extras, h, skin_wrinkle_normal(extras, h, bent_normal(h, true)), true, h.detail_variance);
+        beside = drawn && abs(length(h.world) - own_far) <= max(0.25, 0.01 * own_far);
+        if (drawn && h.instance == s.instance) {
+            // (The normal's change across the pixel: shading's own surface measures it against
+            // its quad's, which this lane has not; between the pixel's two surfaces of the one
+            // instance here, each turned to the eye.)
+            const float3 a = dot(h.n, h.world) > 0.0 ? -h.n : h.n;
+            const float3 b = dot(own_n, s.world) > 0.0 ? -own_n : own_n;
+            change = dot(a - b, a - b);
+        }
+    }
+    const Shaded shaded = shade_surface(f, extras, through, v, h, change, false, false, beside, lent, lendable, sun_lent);
+    edges.Store3(edge_light_at(extras) + id.x * 12u, edge_word(shaded.radiance));
 }
