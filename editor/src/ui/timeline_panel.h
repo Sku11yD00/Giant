@@ -139,6 +139,7 @@ private:
         double from = 0.0;
         double row_from = 0.0; // (fractional: the pointer's row)
         bool add = false;      // Ctrl held: added to the selection
+        float pressed_x = 0.0f, pressed_y = 0.0f; // (a box smaller than a drag is a click: no box)
     };
     std::optional<Box> m_box;
     float m_rows_top = 0.0f; // the rows' first row's top this frame (screen, scrolled)
@@ -149,6 +150,7 @@ private:
         double to = 0.0;
         float pressed_x = 0.0f;
         bool moved = false; // once past k_drag_pixels it follows the pointer (back near the start too)
+        bool collapse = false; // a plain press on one of many selected: let go unmoved, it alone is selected
     };
     std::optional<Drag> m_drag;
     bool m_scrubbing = false;

@@ -1045,7 +1045,12 @@ void shift_named(std::vector<T>& list, const std::vector<bool>& named, double by
         (void)within_length(to, seconds); // (checked before: only a hair past an edge is put back on it)
         list[i].t = to;
     }
-    std::stable_sort(order.begin(), order.end(), [&](usize a, usize b) { return list[a].t < list[b].t; });
+    // (At equal times the ones moved go after those already there, as move_cutscene_event puts one;
+    // otherwise in the order they were.)
+    std::stable_sort(order.begin(), order.end(), [&](usize a, usize b) {
+        if (list[a].t != list[b].t) return list[a].t < list[b].t;
+        return !named[a] && named[b];
+    });
     std::vector<T> sorted;
     sorted.reserve(list.size());
     std::vector<usize> went(list.size());
@@ -1061,10 +1066,13 @@ void shift_named(std::vector<T>& list, const std::vector<bool>& named, double by
 }
 
 // Two keys of a row at one time (within world::k_cutscene_same_time): the first such time, if any.
+// `moved` (their places after the move; empty: any pair counts).
 template <typename Key>
-std::optional<double> keys_clash(const std::vector<Key>& keys) {
+std::optional<double> keys_clash(const std::vector<Key>& keys, const std::vector<usize>& moved = {}) {
+    std::vector<bool> is_moved(keys.size(), moved.empty());
+    for (const usize i : moved) is_moved[i] = true;
     for (usize i = 1; i < keys.size(); ++i) {
-        if (keys[i].t - keys[i - 1].t <= world::k_cutscene_same_time) return keys[i].t;
+        if ((is_moved[i] || is_moved[i - 1]) && keys[i].t - keys[i - 1].t <= world::k_cutscene_same_time) return keys[i].t;
     }
     return std::nullopt;
 }
@@ -1119,11 +1127,11 @@ CommandResult edit_markers(EditorState& state, CommandContext& context, const Js
         shift_named(c.clips, rows.clips, by, c.seconds, clips);
         shift_named(c.sounds, rows.sounds, by, c.seconds, sounds);
         for (usize i = 0; i < c.tracks.size(); ++i) shift_named(c.tracks[i].keys, rows.tracks[i], by, c.seconds, tracks[i]);
-        if (const std::optional<double> t = keys_clash(c.camera)) {
+        if (const std::optional<double> t = keys_clash(c.camera, camera); t && !camera.empty()) {
             return CommandResult::failure("camera: two keys would be at " + std::to_string(*t) + " s (a key not moved is there)");
         }
         for (usize i = 0; i < c.tracks.size(); ++i) {
-            if (const std::optional<double> t = keys_clash(c.tracks[i].keys)) {
+            if (const std::optional<double> t = keys_clash(c.tracks[i].keys, tracks[i]); t && !tracks[i].empty()) {
                 return CommandResult::failure("track " + std::to_string(i) + ": two keys would be at " + std::to_string(*t) +
                                               " s (a key not moved is there)");
             }
@@ -1165,7 +1173,13 @@ CommandResult copy_markers(const EditorState& state, const Json& args) {
     std::vector<i64> track_of(c->tracks.size(), -1);
     for (const MarkerNamed& m : *markers) {
         switch (m.kind) {
-        case MarkerNamed::Kind::camera: copied.camera.push_back(c->camera[m.index]); break;
+        case MarkerNamed::Kind::camera: {
+            world::CameraKey k = c->camera[m.index];
+            // (A key with no look of its own looks as its cutscene does: copied, it keeps that look.)
+            if (k.look_at.kind == world::CameraLook::Kind::none) k.look_at = c->look_at;
+            copied.camera.push_back(k);
+            break;
+        }
         case MarkerNamed::Kind::track: {
             const world::EntityTrack& t = c->tracks[m.track];
             if (track_of[m.track] < 0) {
@@ -1197,7 +1211,7 @@ CommandResult copy_markers(const EditorState& state, const Json& args) {
     shift(copied.sounds);
     for (world::EntityTrack& t : copied.tracks) shift(t.keys);
     copied.seconds = std::max(to - from, world::k_min_cutscene_seconds);
-    Json out = {{"copied", full_json(copied)}, {"from", from}, {"seconds", to - from}, {"count", markers->size()}};
+    Json out = {{"copied", full_json(copied)}, {"from", from}, {"seconds", copied.seconds}, {"count", markers->size()}};
     return CommandResult::success(std::move(out));
 }
 
@@ -1257,6 +1271,16 @@ CommandResult paste_markers(EditorState& state, CommandContext& context, const J
                                       " s they would end past its seconds (" + std::to_string(c.seconds) + ")");
     }
     const auto when = [&](double t) { return std::min(at + t, c.seconds); };
+    // Two copied keys of a row that would land at one time (within a microsecond) would be one: refused.
+    const auto landing_clash = [&](const auto& keys) {
+        for (usize i = 1; i < keys.size(); ++i) {
+            if (when(keys[i].t) - when(keys[i - 1].t) <= world::k_cutscene_same_time) return true;
+        }
+        return false;
+    };
+    bool clash = landing_clash(copied.camera);
+    for (const world::EntityTrack& t : copied.tracks) clash = clash || landing_clash(t.keys);
+    if (clash) return CommandResult::failure("two copied keys of one row would land at one time (within a microsecond)");
     for (world::CameraKey k : copied.camera) {
         k.t = when(k.t);
         put_key(c.camera, k);
@@ -1274,6 +1298,17 @@ CommandResult paste_markers(EditorState& state, CommandContext& context, const J
         // Rotation and scale are keyed on every key or none: a side that keys none shows the entity's own.
         world::TrackPose own;
         if (const world::Entity* e = state.scene.find(into.entity)) own = {e->transform.position, e->transform.rotation, e->transform.scale};
+        // What the track shows at a time before the paste (a key there, else sampled between its keys):
+        // a pasted key that keys no rotation or scale takes the track's, so the entity does not jump.
+        const world::EntityTrack was = into;
+        const auto shown_at = [&](double t) {
+            if (const std::optional<usize> k = cutscene_key_at(was.keys, t)) {
+                return world::TrackPose{was.keys[*k].position, was.keys[*k].rotation, was.keys[*k].scale};
+            }
+            world::TrackPose p = own;
+            if (!was.keys.empty()) world::sample_track(was, t, p);
+            return p;
+        };
         if (from.turns && !into.turns) {
             for (world::EntityKey& o : into.keys) o.rotation = own.rotation;
             into.turns = true;
@@ -1284,8 +1319,8 @@ CommandResult paste_markers(EditorState& state, CommandContext& context, const J
         }
         for (world::EntityKey k : from.keys) {
             k.t = when(k.t);
-            if (into.turns && !from.turns) k.rotation = own.rotation;
-            if (into.scales && !from.scales) k.scale = own.scale;
+            if (into.turns && !from.turns) k.rotation = was.turns ? shown_at(k.t).rotation : own.rotation;
+            if (into.scales && !from.scales) k.scale = was.scales ? shown_at(k.t).scale : own.scale;
             put_key(into.keys, k);
         }
     }

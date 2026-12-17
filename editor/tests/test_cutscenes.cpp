@@ -1168,8 +1168,12 @@ GIANT_TEST("cutscene markers: many moved or taken out in one undo step; copied a
     GIANT_CHECK(!f.run("edit_cutscene_markers", {{"name", "walk"}, {"markers", {{{"camera_key", 2}}}}, {"shift", 1.0}}).ok);
     GIANT_CHECK(!f.run("edit_cutscene_markers", {{"name", "walk"}, {"markers", {{{"track", 0}}}}, {"shift", 1.0}}).ok);
     GIANT_CHECK(f.state.scene.cutscenes[0] == before);
-    // Both camera keys moved back together: they cannot clash with each other.
+    // Both camera keys moved back together: the first would go before 0.
     GIANT_CHECK(!f.run("edit_cutscene_markers", {{"name", "walk"}, {"markers", {{{"camera_key", 0}}, {{"camera_key", 1}}}}, {"shift", -1.0}}).ok);
+    // A clip moved onto another's time goes after it (as move_cutscene_event puts one): "wave" (2 s) to 6 s, after "sit".
+    r = f.run("edit_cutscene_markers", {{"name", "walk"}, {"markers", {{{"clip_event", 0}}}}, {"shift", 4.0}});
+    GIANT_CHECK(r.ok && f.state.scene.cutscenes[0].clips[1].clip == "wave" && r.value["markers"][0] == Json({{"clip_event", 1}}));
+    GIANT_CHECK(f.run("undo").ok);
 
     // Taken out: both track keys (the track goes), a clip and a sound; one undo step.
     r = f.run("edit_cutscene_markers", {{"name", "walk"},
@@ -1202,10 +1206,23 @@ GIANT_TEST("cutscene markers: many moved or taken out in one undo step; copied a
     GIANT_CHECK(r.ok && o != nullptr && o->tracks[0].keys.size() == 1 && o->clips.size() == 2);
     GIANT_CHECK(r.value["markers"].size() == 2 && r.value["markers"][1] == Json({{"clip_event", 1}}));
     GIANT_CHECK(f.run("undo").ok && o != nullptr && o->clips.size() == 1);
-    // Refused: ending past its seconds, garbage, an entity onto two tracks' keys, an entity not in the scene.
+    // Refused: ending past its seconds, garbage, an entity not in the scene, entity with two tracks copied.
     GIANT_CHECK(!f.run("paste_cutscene_markers", {{"name", "other"}, {"at", 5.0}, {"markers", copied}}).ok);
     GIANT_CHECK(!f.run("paste_cutscene_markers", {{"name", "other"}, {"at", 0.0}, {"markers", {{"camera", 3}}}}).ok);
     GIANT_CHECK(!f.run("paste_cutscene_markers", {{"name", "other"}, {"at", 0.0}, {"markers", copied}, {"entity", 999999}}).ok);
+    {
+        r = f.run("copy_cutscene_markers", {{"name", "walk"}, {"markers", {{{"track", 0}, {"track_key", 0}}}}});
+        GIANT_CHECK(r.ok);
+        Json two = r.value["copied"];
+        two["tracks"].push_back(two["tracks"][0]);
+        two["tracks"][1]["entity"] = other;
+        GIANT_CHECK(!f.run("paste_cutscene_markers", {{"name", "other"}, {"at", 0.0}, {"markers", two}, {"entity", id}}).ok);
+        // Two copied keys that would be one: refused.
+        Json close = r.value["copied"];
+        close["tracks"][0]["keys"].push_back(close["tracks"][0]["keys"][0]);
+        close["tracks"][0]["keys"][1]["t"] = 0.0000005;
+        GIANT_CHECK(!f.run("paste_cutscene_markers", {{"name", "other"}, {"at", 0.0}, {"markers", close}}).ok);
+    }
     // Camera keys pasted keep their look and fov; at the end exactly.
     r = f.run("copy_cutscene_markers", {{"name", "walk"}, {"markers", {{{"camera_key", 0}}, {{"camera_key", 1}}}}});
     GIANT_CHECK(r.ok);
@@ -1240,4 +1257,31 @@ GIANT_TEST("cutscene markers stress: every key of the largest cutscene moved, co
     std::printf("[stress] markers: %zu moved, copied and pasted in %.1f ms (move %.1f, copy %.1f, paste %.1f)\n", markers.size(), ms,
                 part(start, moved), part(moved, copied_at), part(copied_at, std::chrono::steady_clock::now()));
     GIANT_CHECK(ms < 5000.0);
+}
+
+GIANT_TEST("cutscene markers: pasted keys take the track's turn where they key none; copied keys keep the cutscene's look") {
+    Fixture f;
+    const world::EntityId id = f.entity({0, 0, 0});
+    // A track that turns from 0 to 90 degrees of yaw over 10 s.
+    GIANT_CHECK(f.run("set_cutscene", {{"name", "turn"}, {"seconds", 10},
+                                       {"look_at", id},
+                                       {"camera", {{{"t", 0}, {"position", {0, 2, 10}}}, {{"t", 10}, {"position", {5, 2, 10}}}}},
+                                       {"tracks", {{{"entity", id}, {"keys", {{{"t", 0}, {"position", {0, 0, 0}}, {"rotation", {{"pitch", 0}, {"yaw", 0}, {"roll", 0}}}},
+                                                                              {{"t", 10}, {"position", {0, 0, 0}}, {"rotation", {{"pitch", 0}, {"yaw", 90}, {"roll", 0}}}}}}}}}}).ok);
+    // A position-only key from a track that does not turn, pasted at 5 s: it turns as the track does there.
+    GIANT_CHECK(f.run("set_cutscene", {{"name", "plain"}, {"seconds", 10},
+                                       {"tracks", {{{"entity", id}, {"keys", {{{"t", 0}, {"position", {1, 0, 0}}}}}}}}}).ok);
+    ai::CommandResult r = f.run("copy_cutscene_markers", {{"name", "plain"}, {"markers", {{{"track", 0}, {"track_key", 0}}}}});
+    GIANT_CHECK(r.ok);
+    r = f.run("paste_cutscene_markers", {{"name", "turn"}, {"at", 5.0}, {"markers", r.value["copied"]}});
+    GIANT_CHECK(r.ok);
+    const world::Cutscene& c = f.state.scene.cutscenes[0];
+    GIANT_CHECK(c.tracks[0].keys.size() == 3 && c.tracks[0].keys[1].position == DVec3(1, 0, 0));
+    world::TrackPose half;
+    world::sample_track(world::EntityTrack{id, true, false, {c.tracks[0].keys[0], c.tracks[0].keys[2]}}, 5.0, half);
+    const Quat q = c.tracks[0].keys[1].rotation;
+    GIANT_CHECK(std::fabs(q.x - half.rotation.x) + std::fabs(q.y - half.rotation.y) + std::fabs(q.z - half.rotation.z) + std::fabs(q.w - half.rotation.w) < 1e-4f);
+    // Camera keys with no look of their own, copied, take the cutscene's look (it looked at the entity).
+    r = f.run("copy_cutscene_markers", {{"name", "turn"}, {"markers", {{{"camera_key", 0}}}}});
+    GIANT_CHECK(r.ok && r.value["copied"]["camera"][0].contains("look_at"));
 }

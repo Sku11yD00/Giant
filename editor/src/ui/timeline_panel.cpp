@@ -173,6 +173,29 @@ void TimelinePanel::refresh_rows(const world::Cutscene& c) {
     if (m_picked && !refind(*m_picked)) m_picked.reset();
     m_more.erase(std::remove_if(m_more.begin(), m_more.end(), [&](Picked& p) { return !refind(p); }), m_more.end());
     std::sort(m_more.begin(), m_more.end(), [](const Picked& x, const Picked& y) { return marker_before(x.marker, y.marker); });
+    // Events at one time are found again at the first of them: one landing where another (or the
+    // picked one) already is moves on to the next at its time, else is let go.
+    const auto row_of = [&](const TimelineMarker& m) -> const TimelineRow* {
+        for (const TimelineRow& r : m_rows.rows) {
+            if (r.kind == m.kind && r.track == m.track) return &r;
+        }
+        return nullptr;
+    };
+    std::vector<Picked> kept;
+    kept.reserve(m_more.size());
+    for (Picked& p : m_more) {
+        const TimelineRow* row = row_of(p.marker);
+        const auto taken = [&](const TimelineMarker& m) {
+            return (!kept.empty() && kept.back().marker == m) || (m_picked && m_picked->marker == m);
+        };
+        while (row != nullptr && taken(p.marker) && p.marker.index + 1 < row->times.size() &&
+               std::fabs(row->times[p.marker.index + 1] - p.t) <= 1e-6) {
+            ++p.marker.index;
+        }
+        if (!taken(p.marker)) kept.push_back(p);
+    }
+    m_more = std::move(kept);
+    std::sort(m_more.begin(), m_more.end(), [](const Picked& x, const Picked& y) { return marker_before(x.marker, y.marker); });
     if (!m_picked && !m_more.empty()) {
         m_picked = m_more.front();
         m_more.erase(m_more.begin());
@@ -300,9 +323,11 @@ void TimelinePanel::keys(const world::Cutscene* c) {
     const bool copy = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_C, focused);
     const bool put = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_V, focused);
     if (c == nullptr) return;
-    if (all) select_all(*c);
-    if (copy) copy_selection(*c);
-    if (put) paste(*c);
+    if (!m_drag && !m_box) { // (not mid-gesture: what a drag moves is what was selected when it began)
+        if (all) select_all(*c);
+        if (copy) copy_selection(*c);
+        if (put) paste(*c);
+    }
     if (remove && m_picked && !m_drag) remove_picked(*c);
     if (play) toggle_play(*c);
     if (back) step_frame(*c, -1);
@@ -977,7 +1002,11 @@ void TimelinePanel::end_gestures(const world::Cutscene& c) {
                 snap.fps = fps();
                 snap.playhead = m_state.timeline_view.playhead;
                 snap.pixels_per_second = m_ruler.pixels_per_second;
-                d.to = snap_timeline_time(m_ruler.t_of(io.MousePos.x), m_rows, d.row, d.what.marker.index, snap, c.seconds);
+                // (Many: to frames only. Snapping to other markers would look at the held one's row
+                // alone, and its own selected neighbours move with it.)
+                d.to = m_more.empty() ? snap_timeline_time(m_ruler.t_of(io.MousePos.x), m_rows, d.row, d.what.marker.index, snap, c.seconds)
+                                      : d.what.t + (timeline_frame_time(m_ruler.t_of(io.MousePos.x), fps(), snap.on, c.seconds) -
+                                                    timeline_frame_time(d.what.t, fps(), snap.on, c.seconds));
             }
         } else {
             if (d.moved && std::fabs(d.to - d.what.t) > world::k_cutscene_same_time && !m_more.empty()) {
@@ -988,6 +1017,11 @@ void TimelinePanel::end_gestures(const world::Cutscene& c) {
                 } else {
                     m_error = why;
                 }
+            } else if (!d.moved && d.collapse) {
+                // A click on one of many, unmoved: it alone is selected (the inspector shows it).
+                m_picked = d.what;
+                m_more.clear();
+                m_inspect_time_editing = m_inspect_position_editing = false;
             } else if (d.moved && std::fabs(d.to - d.what.t) > world::k_cutscene_same_time) {
                 std::string why;
                 if (std::optional<TimelineEdit> edit = move_timeline_marker(c, d.what.marker, d.to, why)) {
@@ -1008,6 +1042,14 @@ void TimelinePanel::end_gestures(const world::Cutscene& c) {
     if (m_box && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         const Box b = *m_box;
         m_box.reset();
+        if (std::fabs(io.MousePos.x - b.pressed_x) < k_drag_pixels && std::fabs(io.MousePos.y - b.pressed_y) < k_drag_pixels) {
+            // (Too small for a box: a Shift+click on an empty part, as a click there: none picked, the playhead there.)
+            if (!b.add) {
+                m_picked.reset();
+                m_more.clear();
+            }
+            move_playhead(c, timeline_frame_time(b.from, fps(), !io.KeyAlt, c.seconds));
+        } else {
         const float row_height = std::round(ImGui::GetFontSize() * 1.5f);
         const double row_to = static_cast<double>((io.MousePos.y - m_rows_top) / row_height);
         const double lo = std::max(0.0, std::min(b.row_from, row_to)), hi = std::max(b.row_from, row_to);
@@ -1022,6 +1064,7 @@ void TimelinePanel::end_gestures(const world::Cutscene& c) {
             within = std::move(all);
         }
         select(c, within);
+        }
     }
     if (m_panning && !ImGui::IsMouseDown(ImGuiMouseButton_Middle)) m_panning = false;
     if (m_panning) m_ruler.pan(-io.MouseDelta.x, c.seconds);
@@ -1135,6 +1178,7 @@ void TimelinePanel::draw_row(const world::Cutscene& c, usize i, float row_height
     if (ImGui::IsItemActivated() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         if (const std::optional<u32> hit = timeline_marker_at(row, m_ruler, io.MousePos.x, radius + 2.0f)) {
             const TimelineMarker m{row.kind, row.track, *hit};
+            const bool plain_on_many = !io.KeyCtrl && !io.KeyShift && !m_more.empty() && is_selected(m);
             if (io.KeyCtrl || io.KeyShift) {
                 toggle(row, *hit, io.KeyShift); // (Ctrl: in or out; Shift: in)
             } else if (!is_selected(m)) {
@@ -1144,12 +1188,13 @@ void TimelinePanel::draw_row(const world::Cutscene& c, usize i, float row_height
             if (is_selected(m)) {
                 // (Dragged, every one selected moves with it.)
                 const Picked held{m, row.entity, row.times[*hit]};
-                m_drag = Drag{held, i, held.t, io.MousePos.x, false};
+                m_drag = Drag{held, i, held.t, io.MousePos.x, false, plain_on_many};
                 move_playhead(c, held.t); // (picked: the playhead goes to it)
             }
         } else if (io.KeyShift) {
             // A box: the markers it takes in are selected on release (Ctrl too: added).
-            m_box = Box{m_ruler.t_of(io.MousePos.x), static_cast<double>(i) + static_cast<double>((io.MousePos.y - p.y) / row_height), io.KeyCtrl};
+            m_box = Box{m_ruler.t_of(io.MousePos.x), static_cast<double>(i) + static_cast<double>((io.MousePos.y - p.y) / row_height), io.KeyCtrl,
+                        io.MousePos.x, io.MousePos.y};
         } else {
             m_picked.reset();
             m_more.clear();
@@ -1179,33 +1224,44 @@ void TimelinePanel::draw_row(const world::Cutscene& c, usize i, float row_height
         const bool dragged = dragging_here && m_drag->what.marker.index == index;
         draw_marker(dl, row.kind, {m_ruler.x_of(row.times[index]), mid}, radius, dragged ? (colour & 0x60FFFFFFu) : colour, false);
     }
-    // The others selected, on top (those of this row: a binary search), unless being dragged.
-    if (!m_more.empty() && !(m_drag && m_drag->moved)) {
+    // The others selected, on top (those of this row: a binary search; one a pixel column). Dragged
+    // as many, each is dimmed where it was and drawn where it goes (by the held one's move).
+    const bool dragging_many = m_drag && m_drag->moved && !m_more.empty();
+    const double by = dragging_many ? m_drag->to - m_drag->what.t : 0.0;
+    const ImU32 dim = colour & 0x60FFFFFFu;
+    float last_x = -1e30f, last_ghost = -1e30f;
+    const auto selected_one = [&](const Picked& q) {
+        if (q.marker.index >= row.times.size()) return;
+        const float x = m_ruler.x_of(row.times[q.marker.index]);
+        if (x >= left - radius && x <= right + radius && std::floor(x) != std::floor(last_x)) {
+            draw_marker(dl, row.kind, {x, mid}, radius, dragging_many ? dim : colour, !dragging_many);
+            last_x = x;
+        }
+        if (!dragging_many) return;
+        const float g = m_ruler.x_of(row.times[q.marker.index] + by);
+        if (g >= left - radius && g <= right + radius && std::floor(g) != std::floor(last_ghost)) {
+            draw_marker(dl, row.kind, {g, mid}, radius, colour, true);
+            last_ghost = g;
+        }
+    };
+    if (dragging_many && m_picked && m_picked->marker.kind == row.kind && m_picked->marker.track == row.track) selected_one(*m_picked);
+    if (!m_more.empty()) {
         const TimelineMarker first{row.kind, row.track, 0};
         auto it = std::lower_bound(m_more.begin(), m_more.end(), first, [](const Picked& q, const TimelineMarker& v) { return marker_before(q.marker, v); });
-        for (; it != m_more.end() && it->marker.kind == row.kind && it->marker.track == row.track; ++it) {
-            if (it->marker.index >= row.times.size()) continue;
-            const float x = m_ruler.x_of(row.times[it->marker.index]);
-            if (x < left - radius) continue;
-            if (x > right + radius) break;
-            draw_marker(dl, row.kind, {x, mid}, radius, colour, true);
+        // (From the first within the strip: the times are in order along the row.)
+        const double from_t = m_ruler.t_of(left - radius) - std::max(by, 0.0);
+        const double to_t = m_ruler.t_of(right + radius) - std::min(by, 0.0);
+        const auto row_end = std::find_if(it, m_more.end(), [&](const Picked& q) { return q.marker.kind != row.kind || q.marker.track != row.track; });
+        it = std::lower_bound(it, row_end, from_t, [&](const Picked& q, double t) { return q.marker.index < row.times.size() && row.times[q.marker.index] < t; });
+        for (; it != row_end; ++it) {
+            if (it->marker.index < row.times.size() && row.times[it->marker.index] > to_t) break;
+            selected_one(*it);
         }
-    }
-    // Dragging many: each selected one of this row where it goes (by the dragged one's move).
-    if (m_drag && m_drag->moved && !m_more.empty()) {
-        const double by = m_drag->to - m_drag->what.t;
-        const auto ghost = [&](const Picked& q) {
-            if (q.marker.kind != row.kind || q.marker.track != row.track || q.marker.index >= row.times.size()) return;
-            const float x = m_ruler.x_of(row.times[q.marker.index] + by);
-            if (x >= left - radius && x <= right + radius) draw_marker(dl, row.kind, {x, mid}, radius, colour, true);
-        };
-        if (m_picked) ghost(*m_picked);
-        for (const Picked& q : m_more) ghost(q);
     }
     // The marker picked, on top: also when its column shows another (culled) one.
     const bool picked_here = m_picked && m_picked->marker.kind == row.kind && m_picked->marker.track == row.track &&
                              m_picked->marker.index < row.times.size();
-    if (picked_here && !dragging_here) {
+    if (picked_here && !dragging_here && !dragging_many) {
         const float x = m_ruler.x_of(row.times[m_picked->marker.index]);
         if (x >= left - radius && x <= right + radius) draw_marker(dl, row.kind, {x, mid}, radius, colour, true);
     }
