@@ -120,6 +120,7 @@ Json physics_json(const EditorState& state) {
             {"last_step_ms", w.last_step_ms},
             {"entity_bodies", s.entity_bodies},
             {"dynamic_bodies", s.dynamic_bodies},
+            {"driven", p.driven()},
             {"ground_tiles", s.tile_bodies},
             {"not_colliding", s.not_colliding},
             {"refused", s.refused},

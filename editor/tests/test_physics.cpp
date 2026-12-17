@@ -727,3 +727,73 @@ GIANT_TEST("physics: a water command and its undo while simulating never keep a 
     GIANT_CHECK(names() == before && before == "lake pool 2;lake;pond;lake pool 1;");
 }
 
+
+GIANT_TEST("physics: a cutscene's posed entities drive their bodies while simulating (pushing what is in the way), let go after") {
+    Fixture f;
+    f.create({{"shape", "plane"}, {"position", {0, 0, 0}}, {"scale", {100, 1, 100}}});
+    const world::EntityId door = f.create({{"shape", "cube"}, {"position", {0, 1, 0}}, {"scale", {0.5, 2, 4}}});
+    const world::EntityId crate = f.create({{"shape", "cube"}, {"position", {3, 0.5, 0}}, {"body", "dynamic"}});
+    const world::EntityId ghost = f.create({{"shape", "cube"}, {"position", {-5, 1, 0}}, {"body", "none"}});
+    std::unordered_map<world::EntityId, world::Transform> posed;
+    // Not simulating: nothing driven.
+    posed[door] = f.state.scene.find(door)->transform;
+    f.physics.drive_posed(f.state.scene, posed, 1.0 / 60.0);
+    GIANT_CHECK(f.physics.driven() == 0);
+    f.physics.set_simulating(true);
+    f.physics.flush(f.state.scene);
+    GIANT_CHECK(f.run("step_physics", {{"seconds", 0.5}}).ok);
+    const double crate_was = f.at(crate).x;
+    posed[ghost] = f.state.scene.find(ghost)->transform; // (no body: never driven)
+    for (int i = 0; i < 120; ++i) {
+        posed[door].position.x = 6.0 * (i + 1) / 120.0;
+        f.physics.drive_posed(f.state.scene, posed, 1.0 / 60.0);
+        if (i == 0) f.physics.flush(f.state.scene); // (its kinematic body made now, not over frames)
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 1.0 / 60.0}}).ok);
+    }
+    GIANT_CHECK(f.physics.driven() == 1);
+    GIANT_CHECK(f.at(crate).x > crate_was + 2.0);
+    // The cutscene over: let go, back where the scene has it.
+    posed.clear();
+    f.physics.drive_posed(f.state.scene, posed, 1.0 / 60.0);
+    GIANT_CHECK(f.physics.driven() == 0);
+    // Stopped simulating with one still posed: let go too.
+    posed[door] = f.state.scene.find(door)->transform;
+    f.physics.drive_posed(f.state.scene, posed, 1.0 / 60.0);
+    GIANT_CHECK(f.physics.driven() == 1);
+    f.physics.set_simulating(false);
+    f.physics.drive_posed(f.state.scene, posed, 1.0 / 60.0);
+    GIANT_CHECK(f.physics.driven() == 0);
+}
+
+GIANT_TEST("physics stress: a cutscene's most tracks (64) drive their bodies through a pile of crates, a lookup each a frame") {
+    Fixture f;
+    f.create({{"shape", "plane"}, {"position", {0, 0, 0}}, {"scale", {400, 1, 400}}});
+    std::unordered_map<world::EntityId, world::Transform> posed;
+    for (int i = 0; i < 64; ++i) {
+        const world::EntityId id = f.create({{"shape", "cube"}, {"position", {0, 1, i * 3.0}}, {"scale", {0.5, 2, 2}}});
+        posed[id] = f.state.scene.find(id)->transform;
+        for (int k = 0; k < 4; ++k) f.create({{"shape", "cube"}, {"position", {2.0 + k * 1.2, 0.5, i * 3.0}}, {"body", "dynamic"}});
+    }
+    f.physics.set_simulating(true);
+    f.physics.flush(f.state.scene);
+    f.physics.drive_posed(f.state.scene, posed, 1.0 / 60.0);
+    f.physics.flush(f.state.scene);
+    double most = 0.0, all = 0.0;
+    for (int frame = 0; frame < 240; ++frame) {
+        for (auto& [id, pose] : posed) pose.position.x = 10.0 * (frame + 1) / 240.0;
+        const auto start = std::chrono::steady_clock::now();
+        f.physics.drive_posed(f.state.scene, posed, 1.0 / 60.0);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        most = std::max(most, ms);
+        all += ms;
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 1.0 / 60.0}}).ok);
+    }
+    GIANT_CHECK(f.physics.driven() == 64);
+    std::printf("[stress] drive 64 tracks: %.4f ms a frame on average, %.4f at most\n", all / 240.0, most);
+    // Letting all 64 go at once queues them as edits (made again within the sync budget).
+    const auto start = std::chrono::steady_clock::now();
+    f.physics.drive_posed(f.state.scene, {}, 1.0 / 60.0);
+    const double gone = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    std::printf("[stress] let 64 go: %.3f ms\n", gone);
+    GIANT_CHECK(f.physics.driven() == 0 && all / 240.0 < 1.0);
+}
