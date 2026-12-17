@@ -322,7 +322,8 @@ struct StagingChunk {
 struct Frame {
     ComPtr<ID3D12CommandAllocator> allocator;
     ComPtr<ID3D12CommandAllocator> upload_allocator; // the frame's upload list
-    u64 fence = 0; // signalled when the GPU finished this frame's work
+    u64 fence = 0;  // signalled when the GPU finished this frame's work
+    u64 number = 0; // which frame that is (frames_completed once it ended); 0: none yet
     std::vector<TransientChunk> chunks;
     std::vector<StagingChunk> staging;
     // GPU timing (null without timestamp support).
@@ -394,6 +395,7 @@ public:
     void dispatch_mesh_indirect(BufferHandle args, u64 offset) override;
     void copy_buffer(BufferHandle dst, u64 dst_offset, BufferHandle src, u64 src_offset,
                      u64 bytes) override;
+    void copy_to_readback(BufferHandle dst, TextureHandle src) override;
     TransientMemory allocate(u32 bytes) override;
     void draw_ui(TextureHandle target, const UiFrame& ui) override;
     void begin_timing(const char* name) override;
@@ -501,6 +503,8 @@ public:
     std::vector<u8> read_buffer(BufferHandle buffer) override;
     void wait_idle() override;
     u64 frames_completed() const override { return m_frames; }
+    u64 frames_finished() override;
+    bool wait_for_frame(u64 frame) override;
     bool device_lost() const override { return m_lost; }
     u32 validation_errors() const override;
     bool validation_enabled() const override { return m_info_queue != nullptr; }
@@ -2582,6 +2586,7 @@ void D3D12Device::end_frame() {
         check_gpu(m_swap_chain->swap_chain->Present(interval, flags), "Present");
     }
     frame.fence = signal();
+    frame.number = m_frames + 1; // (++m_frames below)
     if (frame.fence != 0 && timing()) {
         frame.timed_frame = m_frame_index; // read once the fence is reached
     }
@@ -2596,6 +2601,38 @@ void D3D12Device::end_frame() {
     m_stats.release_ms = m_release_ms;
     m_last_stats = m_stats;
     ++m_frames;
+}
+
+u64 D3D12Device::frames_finished() {
+    if (m_lost) {
+        return 0;
+    }
+    const u64 done = m_fence->GetCompletedValue();
+    if (done == UINT64_MAX) {
+        return 0; // (the device was removed: nothing it wrote is to be read; the next call finds it lost)
+    }
+    // Frames older than the slots' are done (a slot is reused only once its frame finished, and a
+    // frame is sent only once the frame before it finished); a slot's frame is done once its fence
+    // passed. The same queue runs frames in order.
+    u64 finished = m_frames;
+    for (const Frame& frame : m_frame_slots) {
+        if (frame.number != 0 && (frame.fence == 0 || frame.fence > done)) {
+            finished = std::min(finished, frame.number - 1);
+        }
+    }
+    return finished;
+}
+
+bool D3D12Device::wait_for_frame(u64 number) {
+    if (m_lost || number == 0 || number > m_frames) {
+        return false;
+    }
+    for (const Frame& frame : m_frame_slots) {
+        if (frame.number == number) {
+            wait_for(frame.fence); // (an older frame than the slots' is done already)
+        }
+    }
+    return !m_lost && frames_finished() >= number;
 }
 
 bool D3D12Device::read_texture_into(TextureHandle handle, std::vector<u8>& pixels) {
@@ -3033,6 +3070,45 @@ void D3D12CommandList::copy_buffer(BufferHandle dst, u64 dst_offset, BufferHandl
     GIANT_ASSERT(dst_offset + bytes <= d->desc.size && src_offset + bytes <= s->desc.size,
                  "copy_buffer out of bounds");
     m_list->CopyBufferRegion(d->resource.Get(), dst_offset, s->resource.Get(), src_offset, bytes);
+}
+
+void D3D12CommandList::copy_to_readback(BufferHandle dst, TextureHandle src) {
+    GIANT_ASSERT(!m_in_pass, "copy inside a render pass");
+    DxBuffer* d = m_device.buffer(dst);
+    DxTexture* t = m_device.texture(src);
+    GIANT_ASSERT(d != nullptr && t != nullptr, "copy_to_readback: a dead buffer or texture");
+    if (d == nullptr || t == nullptr) {
+        return;
+    }
+    GIANT_ASSERT(d->desc.memory == Memory::readback, "copy_to_readback: into a readback buffer");
+    const u64 pitch = readback_row_pitch(t->desc.format, t->desc.width);
+    if (d->desc.memory != Memory::readback || is_block_compressed(t->desc.format) || t->desc.samples != 1 ||
+        d->desc.size < readback_bytes(t->desc.format, t->desc.width, t->desc.height)) {
+        log_error("rhi", "copy_to_readback: a readback buffer of readback_bytes, a texture neither "
+                         "block-compressed nor multisampled");
+        return;
+    }
+    // The texture to COPY_SOURCE (tracked: the next render pass moves it back); a readback heap
+    // buffer stays in COPY_DEST, its only state.
+    barrier(src, ResourceState::copy_source);
+    const D3D12_RESOURCE_DESC rd = t->resource->GetDesc();
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
+    m_device.device()->GetCopyableFootprints(&rd, 0, 1, 0, &footprint, nullptr, nullptr, nullptr);
+    // (The texture's own format and size; rows at the pitch the buffer was sized by: a multiple of
+    // D3D12_TEXTURE_DATA_PITCH_ALIGNMENT, at least the footprint's own, from offset 0.)
+    static_assert(k_readback_row_alignment == u64{D3D12_TEXTURE_DATA_PITCH_ALIGNMENT});
+    GIANT_ASSERT(footprint.Footprint.RowPitch <= pitch, "copy_to_readback: the readback pitch is under D3D12's");
+    footprint.Offset = 0;
+    footprint.Footprint.RowPitch = static_cast<UINT>(pitch);
+    D3D12_TEXTURE_COPY_LOCATION to{};
+    to.pResource = d->resource.Get();
+    to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    to.PlacedFootprint = footprint;
+    D3D12_TEXTURE_COPY_LOCATION from{};
+    from.pResource = t->resource.Get();
+    from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    from.SubresourceIndex = 0;
+    m_list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
 }
 
 TransientMemory D3D12CommandList::allocate(u32 bytes) {

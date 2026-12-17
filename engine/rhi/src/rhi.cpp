@@ -108,6 +108,13 @@ u64 level_bytes(Format format, u32 width, u32 height) {
     return level_row_bytes(format, width) * level_rows(format, height);
 }
 
+u64 readback_row_pitch(Format format, u32 width) {
+    const u64 row = u64{width} * bytes_per_pixel(format);
+    return (row + k_readback_row_alignment - 1) / k_readback_row_alignment * k_readback_row_alignment;
+}
+
+u64 readback_bytes(Format format, u32 width, u32 height) { return readback_row_pitch(format, width) * height; }
+
 u32 full_mip_count(u32 width, u32 height) {
     u32 n = 1;
     for (u32 s = std::max(width, height); s > 1; s /= 2) {
@@ -244,6 +251,140 @@ const char* copy_levels_problem(const TextureDesc& dst, u32 dst_mip, const Textu
         }
     }
     return nullptr;
+}
+
+// --- TextureReadbacks ------------------------------------------------------------
+
+bool TextureReadbacks::create(Device& device, Format format, u32 width, u32 height, u32 slots) {
+    release();
+    if (slots == 0 || slots > k_most_slots || width == 0 || height == 0 || is_block_compressed(format) ||
+        bytes_per_pixel(format) == 0) {
+        log_error("rhi", "TextureReadbacks: 1 to 8 slots of a non-empty, uncompressed texture");
+        return false;
+    }
+    m_device = &device;
+    m_format = format;
+    m_width = width;
+    m_height = height;
+    m_slot_bytes = readback_bytes(format, width, height);
+    BufferDesc desc;
+    desc.size = m_slot_bytes;
+    desc.usage = BufferUsage::none;
+    desc.memory = Memory::readback;
+    desc.name = "texture readbacks";
+    for (u32 i = 0; i < slots; ++i) {
+        m_slots[i] = {};
+        m_slots[i].buffer = device.create_buffer(desc);
+        m_slot_count = i + 1; // (released below if one fails)
+        if (!m_slots[i].buffer.valid()) {
+            release();
+            return false;
+        }
+    }
+    return true;
+}
+
+void TextureReadbacks::release() {
+    for (u32 i = 0; i < m_slot_count; ++i) {
+        if (m_device != nullptr) {
+            m_device->destroy(m_slots[i].buffer); // (deferred by the device until the GPU is done with it)
+        }
+        m_slots[i] = {};
+    }
+    m_slot_count = 0;
+    m_slot_bytes = 0;
+}
+
+TextureReadbacks::Slot* TextureReadbacks::find(u64 ticket) {
+    for (u32 i = 0; i < m_slot_count; ++i) {
+        if (ticket != 0 && m_slots[i].ticket == ticket) {
+            return &m_slots[i];
+        }
+    }
+    return nullptr;
+}
+
+u64 TextureReadbacks::begin(CommandList& list, TextureHandle texture) {
+    if (m_device == nullptr || m_slot_count == 0) {
+        return 0;
+    }
+    const TextureDesc* desc = m_device->describe(texture);
+    if (desc == nullptr || desc->format != m_format || desc->width != m_width || desc->height != m_height) {
+        log_error("rhi", "TextureReadbacks: a texture of another shape than the ring's");
+        return 0;
+    }
+    for (u32 i = 0; i < m_slot_count; ++i) {
+        Slot& slot = m_slots[i];
+        if (slot.ticket != 0) {
+            continue;
+        }
+        list.copy_to_readback(slot.buffer, texture);
+        slot.ticket = m_next_ticket++;
+        slot.frame = m_device->frames_completed() + 1; // (the frame being recorded)
+        return slot.ticket;
+    }
+    return 0;
+}
+
+TextureReadbacks::Status TextureReadbacks::take(Slot& slot, std::vector<u8>& out) {
+    const u64 row = u64{m_width} * bytes_per_pixel(m_format);
+    const u64 pitch = readback_row_pitch(m_format, m_width);
+    const u8* mapped = m_device->mapped(slot.buffer);
+    slot.ticket = 0;
+    if (mapped == nullptr) {
+        return Status::failed;
+    }
+    out.resize(static_cast<usize>(row * m_height)); // (its storage kept: no allocation when it holds enough)
+    for (u32 y = 0; y < m_height; ++y) {
+        std::memcpy(out.data() + static_cast<usize>(y * row), mapped + static_cast<usize>(y * pitch), static_cast<usize>(row));
+    }
+    return Status::ready;
+}
+
+TextureReadbacks::Status TextureReadbacks::try_finish(u64 ticket, std::vector<u8>& out) {
+    Slot* slot = find(ticket);
+    if (slot == nullptr) {
+        return Status::failed;
+    }
+    if (m_device->device_lost()) {
+        slot->ticket = 0;
+        return Status::failed;
+    }
+    if (m_device->frames_finished() < slot->frame) {
+        return Status::pending;
+    }
+    return take(*slot, out);
+}
+
+TextureReadbacks::Status TextureReadbacks::finish(u64 ticket, std::vector<u8>& out) {
+    Slot* slot = find(ticket);
+    if (slot == nullptr) {
+        return Status::failed;
+    }
+    if (!m_device->wait_for_frame(slot->frame) || m_device->device_lost()) {
+        slot->ticket = 0;
+        return Status::failed;
+    }
+    return take(*slot, out);
+}
+
+u64 TextureReadbacks::oldest() const {
+    u64 oldest = 0;
+    for (u32 i = 0; i < m_slot_count; ++i) {
+        const u64 t = m_slots[i].ticket;
+        if (t != 0 && (oldest == 0 || t < oldest)) {
+            oldest = t;
+        }
+    }
+    return oldest;
+}
+
+u32 TextureReadbacks::in_flight() const {
+    u32 n = 0;
+    for (u32 i = 0; i < m_slot_count; ++i) {
+        n += m_slots[i].ticket != 0 ? 1u : 0u;
+    }
+    return n;
 }
 
 TransientMemory CommandList::upload(std::span<const u8> bytes) {

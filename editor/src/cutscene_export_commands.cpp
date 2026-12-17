@@ -54,6 +54,7 @@ Json export_json(const CutsceneExport& e) {
     j["waits"] = e.waits();
     j["world_waits"] = e.world_waits();
     j["held"] = e.held();
+    j["readbacks"] = e.readbacks_in_flight(); // (captured on the GPU, not yet read back)
     j["frames_kept"] = job.png ? "png" : "none";
     j["supersampling"] = job.supersampling;
     j["video"] = CutsceneExport::to_string(e.video());

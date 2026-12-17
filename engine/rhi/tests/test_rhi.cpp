@@ -112,6 +112,59 @@ struct CountAsserts {
     int count() const { return g_asserts; }
 };
 
+
+// A 33 x 7 render target (rows of 132 bytes: a 256-byte readback pitch, so the padding shows)
+// cleared to `color` in a frame of its own whose copy goes into `ring`: the ticket.
+u64 clear_into_ring(Device& device, TextureReadbacks& ring, TextureHandle texture, const Color& color) {
+    CommandList* cmd = device.begin_frame(nullptr);
+    GIANT_CHECK(cmd != nullptr);
+    if (cmd == nullptr) {
+        return 0;
+    }
+    RenderPassDesc pass;
+    pass.colors[0] = {texture, LoadOp::clear, color};
+    cmd->begin_render_pass(pass);
+    cmd->end_render_pass();
+    const u64 ticket = ring.begin(*cmd, texture);
+    device.end_frame();
+    return ticket;
+}
+
+TextureHandle ring_source(Device& device) {
+    TextureDesc desc;
+    desc.width = 33;
+    desc.height = 7;
+    desc.format = Format::rgba8_unorm;
+    desc.usage = TextureUsage::render_target;
+    desc.name = "ring source";
+    return device.create_texture(desc);
+}
+
+// Every pixel of a 33 x 7 read-back (packed rows) within a step of `want`.
+bool all_pixels(const std::vector<u8>& image, const std::array<int, 4>& want) {
+    if (image.size() != usize{33} * 7 * 4) {
+        return false;
+    }
+    for (u32 y = 0; y < 7; ++y) {
+        for (u32 x = 0; x < 33; ++x) {
+            if (!near(pixel(image, 33, x, y), want, 1)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+u32 live_named(const Device& device, std::string_view name) {
+    u32 n = 0;
+    for (const LiveResourceGroup& g : device.live_resources()) {
+        if (name == g.name) {
+            n += g.count;
+        }
+    }
+    return n;
+}
+
 } // namespace
 
 // --- Null backend -------------------------------------------------------------
@@ -227,6 +280,95 @@ GIANT_TEST("rhi: the null device reads back what it cleared") {
         check_color_near(clear_and_read_back(*device, {1.0f, 0.5f, 0.0f, 1.0f}),
                          {1.0f, 0.5f, 0.0f, 1.0f});
     }
+}
+
+GIANT_TEST("rhi: texture readbacks: a ring read frames later without a wait, rows de-pitched, in order") {
+    auto device = null_device();
+    GIANT_CHECK(device != nullptr);
+    if (device == nullptr) {
+        return;
+    }
+    GIANT_CHECK(readback_row_pitch(Format::rgba8_unorm, 33) == 256);
+    GIANT_CHECK(readback_row_pitch(Format::rgba8_unorm, 64) == 256);
+    GIANT_CHECK(readback_row_pitch(Format::rgba8_unorm, 65) == 512);
+    GIANT_CHECK(readback_bytes(Format::rgba8_unorm, 33, 7) == 256 * 7);
+    const TextureHandle texture = ring_source(*device);
+    TextureReadbacks ring;
+    GIANT_CHECK(!ring.create(*device, Format::rgba8_unorm, 33, 7, 0)); // (1 to 8 slots)
+    GIANT_CHECK(!ring.create(*device, Format::bc7_unorm, 32, 8, 3));   // (not block-compressed)
+    GIANT_CHECK(ring.create(*device, Format::rgba8_unorm, 33, 7, 3));
+    GIANT_CHECK(ring.slots() == 3 && ring.bytes() == 3 * 256 * 7 && ring.in_flight() == 0 && ring.oldest() == 0);
+    GIANT_CHECK(live_named(*device, "texture readbacks") == 3); // (made now, not on a frame's first use)
+
+    // The GPU behind: the next two looks at it find the copies not done.
+    device->hold_gpu_for_polls(2);
+    const u64 a = clear_into_ring(*device, ring, texture, {0.0f, 0.0f, 1.0f, 1.0f});
+    const u64 b = clear_into_ring(*device, ring, texture, {1.0f / 3.0f, 0.0f, 2.0f / 3.0f, 1.0f});
+    const u64 c = clear_into_ring(*device, ring, texture, {2.0f / 3.0f, 0.0f, 1.0f / 3.0f, 1.0f});
+    GIANT_CHECK(a == 1 && b == 2 && c == 3 && ring.in_flight() == 3 && ring.oldest() == a);
+    // Every slot in flight: a fourth frame's copy is refused, nothing recorded.
+    if (CommandList* cmd = device->begin_frame(nullptr)) {
+        GIANT_CHECK(ring.begin(*cmd, texture) == 0);
+        device->end_frame();
+    }
+    std::vector<u8> out;
+    GIANT_CHECK(ring.try_finish(a, out) == TextureReadbacks::Status::pending);
+    GIANT_CHECK(ring.try_finish(a, out) == TextureReadbacks::Status::pending);
+    GIANT_CHECK(out.empty() && ring.in_flight() == 3);
+    GIANT_CHECK(ring.try_finish(a, out) == TextureReadbacks::Status::ready);
+    GIANT_CHECK(all_pixels(out, {0, 0, 255, 255}));
+    GIANT_CHECK(ring.oldest() == b && ring.in_flight() == 2);
+    GIANT_CHECK(ring.try_finish(b, out) == TextureReadbacks::Status::ready);
+    GIANT_CHECK(all_pixels(out, {85, 0, 170, 255}));
+    // A freed slot takes the next frame's copy; the oldest is still read first.
+    const u64 d = clear_into_ring(*device, ring, texture, {1.0f, 1.0f, 1.0f, 1.0f});
+    GIANT_CHECK(d == 4 && ring.in_flight() == 2 && ring.oldest() == c);
+    // finish (the end of an export): waits, here for nothing.
+    device->hold_gpu_for_polls(100);
+    GIANT_CHECK(ring.finish(c, out) == TextureReadbacks::Status::ready);
+    GIANT_CHECK(all_pixels(out, {170, 0, 85, 255}));
+    GIANT_CHECK(ring.try_finish(a, out) == TextureReadbacks::Status::failed); // (not in flight)
+    // A texture of another shape is refused.
+    TextureDesc other;
+    other.width = 32;
+    other.height = 7;
+    other.usage = TextureUsage::render_target;
+    const TextureHandle wrong = device->create_texture(other);
+    if (CommandList* cmd = device->begin_frame(nullptr)) {
+        GIANT_CHECK(ring.begin(*cmd, wrong) == 0);
+        device->end_frame();
+    }
+    // Released with a copy in flight (d): the buffers go, its ticket fails.
+    GIANT_CHECK(ring.in_flight() == 1);
+    ring.release();
+    GIANT_CHECK(ring.in_flight() == 0 && ring.slots() == 0);
+    GIANT_CHECK(live_named(*device, "texture readbacks") == 0);
+    GIANT_CHECK(ring.try_finish(d, out) == TextureReadbacks::Status::failed);
+    device->destroy(wrong);
+    device->destroy(texture);
+}
+
+GIANT_TEST("rhi: frames_finished follows the GPU; wait_for_frame ends a hold") {
+    auto device = null_device();
+    GIANT_CHECK(device != nullptr);
+    if (device == nullptr) {
+        return;
+    }
+    GIANT_CHECK(device->frames_finished() == 0);
+    for (int i = 0; i < 3; ++i) {
+        if (device->begin_frame(nullptr) != nullptr) {
+            device->end_frame();
+        }
+    }
+    GIANT_CHECK(device->frames_finished() == 3 && device->frames_completed() == 3);
+    device->hold_gpu_for_polls(5);
+    if (device->begin_frame(nullptr) != nullptr) {
+        device->end_frame();
+    }
+    GIANT_CHECK(device->frames_finished() == 3); // (held where it was)
+    GIANT_CHECK(device->wait_for_frame(4));
+    GIANT_CHECK(device->frames_finished() == 4);
+    GIANT_CHECK(!device->wait_for_frame(5)); // (never ended)
 }
 
 GIANT_TEST("rhi: clears store sRGB-encoded colour and reverse-Z depth") {
@@ -1154,6 +1296,44 @@ GIANT_TEST("rhi: d3d12 draws signed distance UI: sharp edge where the distance i
         GIANT_CHECK(near(pixel(image, 64, 60, 4), {255, 0, 0, 255}, 4));
     }
     device->destroy(field);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+}
+
+GIANT_TEST("rhi: d3d12 texture readbacks: copied in a frame, read once its fence passed, rows de-pitched") {
+    auto device = warp_device();
+    if (device == nullptr) {
+        return;
+    }
+    const TextureHandle texture = ring_source(*device);
+    TextureReadbacks ring;
+    GIANT_CHECK(texture.valid() && ring.create(*device, Format::rgba8_unorm, 33, 7, 3));
+    const u64 a = clear_into_ring(*device, ring, texture, {0.0f, 0.0f, 1.0f, 1.0f});
+    const u64 b = clear_into_ring(*device, ring, texture, {1.0f / 3.0f, 0.0f, 2.0f / 3.0f, 1.0f});
+    const u64 c = clear_into_ring(*device, ring, texture, {2.0f / 3.0f, 0.0f, 1.0f / 3.0f, 1.0f});
+    GIANT_CHECK(a != 0 && b != 0 && c != 0 && ring.in_flight() == 3);
+    // Polled as a game frame would: never waiting, ready once the GPU passed the frame's fence.
+    std::vector<u8> out;
+    TextureReadbacks::Status status = ring.try_finish(a, out);
+    for (int i = 0; i < 200 && status == TextureReadbacks::Status::pending; ++i) {
+        if (device->begin_frame(nullptr) != nullptr) {
+            device->end_frame();
+        }
+        status = ring.try_finish(a, out);
+    }
+    GIANT_CHECK(status == TextureReadbacks::Status::ready);
+    GIANT_CHECK(all_pixels(out, {0, 0, 255, 255}));
+    GIANT_CHECK(ring.finish(b, out) == TextureReadbacks::Status::ready);
+    GIANT_CHECK(all_pixels(out, {85, 0, 170, 255}));
+    GIANT_CHECK(ring.finish(c, out) == TextureReadbacks::Status::ready);
+    GIANT_CHECK(all_pixels(out, {170, 0, 85, 255}));
+    GIANT_CHECK(device->frames_finished() <= device->frames_completed());
+    // Released with a copy in flight: the device keeps the buffer until the GPU is done with it.
+    GIANT_CHECK(clear_into_ring(*device, ring, texture, {1.0f, 1.0f, 1.0f, 1.0f}) != 0);
+    ring.release();
+    device->destroy(texture);
+    device->wait_idle();
+    GIANT_CHECK(live_named(*device, "texture readbacks") == 0);
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
 }

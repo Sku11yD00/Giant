@@ -122,6 +122,27 @@ follow without touching the renderer.
   for now; mip streaming (part 3b) adds partial uploads and a min-mip
   clamp at the same descriptor. `read_texture` reads the first layer's
   largest level of uncompressed textures only (empty for compressed ones).
+- **Texture read-backs without a wait (`TextureReadbacks`).** `read_texture`
+  waits for the GPU (tests, screenshots). Frames read one after another
+  (a video export's) go through a ring instead: `create` makes its readback
+  buffers (1 to 8, each `readback_bytes`: rows `readback_row_pitch` apart,
+  D3D12's 256-byte pitch alignment) when the work starts; `begin` records,
+  in the frame's command list, `CommandList::copy_to_readback` into a free
+  slot (the texture moved to copy_source, the readback buffer always in
+  COPY_DEST; D3D12 `CopyTextureRegion` to a placed footprint at offset 0)
+  and gives a ticket; `try_finish` looks at `Device::frames_finished` (the
+  frames whose fence passed: on D3D12 every frame older than the two frame
+  slots is done, a slot's once its fence is reached; never a wait) and,
+  once the ticket's frame is done, copies the rows out of the persistently
+  mapped buffer without the pitch and frees the slot; `finish` waits
+  (`Device::wait_for_frame`) for tools and the end of work, never a game
+  frame. `release` hands the buffers to the device, which keeps them until
+  the GPU is done with them, so a release with copies in flight is safe and
+  does not wait. On D3D12 a frame is sent only once the one before it is
+  done, so a copy is readable when the next frame has ended. The null
+  device copies as recorded, finishes a frame as it ends, and has a test
+  hook (`hold_gpu_for_polls`) that holds `frames_finished` back for a
+  number of looks, as a GPU behind would.
 - **Small buffers share heaps.** A buffer that is its own allocation (a
   committed resource) is new video memory: Windows finds, zeroes and maps
   it, and unmaps it when it goes, on the GPU's timeline, and the queue
@@ -6615,19 +6636,32 @@ when the export starts (`ExportFrames`; nothing made on a frame), the
 panels drawn on the window alone over a cleared image, and on the frames
 that only step or wait the scene is not drawn at all. The crowd's view
 (people placed near the camera) and the animation's level of detail use
-the export's size while it takes frames. After `end_frame` its pixels are
-read back (`Device::read_texture(texture, pixels)`, into the frame buffer's
-own storage: no allocation a frame once it is large enough) into one of
-three frame buffers, made RGB on a worker and handed on. Piped: one job
+the export's size while it takes frames. Before `end_frame` its copy into
+one of three GPU readback buffers is recorded in the frame
+(`GpuExportFrames`: an `rhi::TextureReadbacks` ring made with the image
+when the export starts); nothing waits for the GPU. The game goes on
+drawing and stepping the frames after it while up to three are in flight
+(a frame that would make a fourth waits, the game held still). Each
+frame, `begin_frame` reads the oldest readbacks whose frame the GPU has
+finished (`try_finish`, never waiting) into a free frame buffer (its own
+storage: no allocation a frame once it is large enough), in frame order
+whatever the GPU's pace, made RGB on a worker and handed on; with every
+frame buffer held, a finished readback stays on the GPU side until a
+worker frees one. Piped: one job
 on the exporter's two workers (a `JobSystem` made at start-up) mixes the
 sound, starts ffmpeg (`platform::Process`, its input a pipe) and writes each
 frame into it in order as it comes, a megabyte at a time; PNG: a job a
 frame encodes the PNG and writes it, and once every PNG and the WAV are
-written ffmpeg runs on a worker. At most three frames are held: when the
-workers or ffmpeg are behind, frames wait (the game held still) and nothing
-is dropped. A job that throws fails the export, its frame buffer given back.
-Once every frame is taken the cutscene is stopped (the view handed back),
-the image let go. ffmpeg is run by `platform::Process`: an argument vector,
+written ffmpeg runs on a worker. At most three frames are held (read back,
+not yet written) and three readbacks in flight (captured, not yet read):
+when the GPU, the workers or ffmpeg are behind, frames wait (the game held
+still) and nothing is dropped. A job that throws fails the export, its
+frame buffer given back. Once every frame is captured the cutscene is
+stopped (the view handed back); the readbacks still in flight are read on
+the frames after (one or two on D3D12), then the image and the readback
+buffers let go. Cancelled or failed, they are let go at once, those in
+flight dropped (the device frees the buffers once the GPU has passed
+them: no wait). ffmpeg is run by `platform::Process`: an argument vector,
 never a shell: posix_spawn with every descriptor but its three closed in it
 (`posix_spawn_file_actions_addclosefrom_np` on glibc 2.34 and later,
 `POSIX_SPAWN_CLOEXEC_DEFAULT` on macOS, else each open one closed), a write
@@ -6684,18 +6718,29 @@ cost shows, null frames), the debug ASan build: the exporter's main-thread
 work (begin_frame, the pixels read into a buffer and handed over) 0.011 to
 0.015 ms a frame on average, 0.08 ms at the 99th percentile, 2.9 ms at most;
 three frames held at most (3 x width x height x 4 bytes: 24 MB at 1080p,
-400 MB at 8K, let go at the end); 600 s of track with 1024 three-second
-voices mixed and written in 4.3 s (0.5 to 0.7 s built -O2), on a worker.
+400 MB at 8K, let go at the end), and as much again in the three readback
+buffers while it takes frames (rows padded to 256 bytes: none at 1080p
+or 8K); 600 s of track with 1024 three-second voices mixed and
+written in 4.3 s (0.5 to 0.7 s built -O2), on a worker. The same run
+through the readback ring on the null device with the GPU held a frame
+behind (a debug build without ASan): the exporter 0.0006 to 0.0015 ms a
+frame on average, 0.012 ms at the 99th percentile, three readbacks in
+flight at most, the last read two or three frames after it was drawn, and
+2.7 to 3.1 loop frames an export frame against 3.7 to 4.1 with the
+waited read-back (the PNG workers are what holds it here: the readbacks
+in flight are three more frames of slack before the game waits). On a
+GPU the read-back also no longer waits for the GPU on the main thread
+each export frame.
 
 Piped against PNG frames, the real ffmpeg on this machine (debug ASan
 build, 48 frames of 320 x 180 with sound): 0.16 s piped, 0.4 to 0.8 s by
 PNGs; the PNG way also leaves about half the frames' RGB bytes on disk.
 
-Known limits. The read-back waits for the GPU on the main thread once an
-export frame (`read_texture`: the RHI has no asynchronous texture read-back
-yet; a ring of read-backs is a follow-up), and the renderer makes its
-targets again at the export's size when it starts and at the window's when
-it ends (a resize). The window shows no preview of the frames while it
+Known limits. The read-back no longer waits for the GPU (above); an export
+frame still takes two loop frames at least (its step, then its drawing),
+and the renderer makes its targets again at the export's size when it
+starts and at the window's when it ends (a resize). Only `finish` (tests,
+tools) waits for a readback. The window shows no preview of the frames while it
 takes them (the export image is sRGB, and the UI draws only rgba8_unorm
 textures). There is no settle or pre-roll before `from` (physics, cloth
 and hair start from where they are). The sound track has no echoes, walls,

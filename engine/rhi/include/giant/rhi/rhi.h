@@ -128,6 +128,12 @@ u32 block_bytes(Format format); // bytes per 4x4 block (0 for other formats)
 u64 level_bytes(Format format, u32 width, u32 height);
 u64 level_row_bytes(Format format, u32 width);
 u32 level_rows(Format format, u32 height); // texel rows, or rows of blocks
+// A texture copied into a readback buffer (CommandList::copy_to_readback):
+// its rows lie readback_row_pitch apart (D3D12's 256-byte pitch alignment),
+// readback_bytes in all. Not for block-compressed formats.
+constexpr u64 k_readback_row_alignment = 256;
+u64 readback_row_pitch(Format format, u32 width);
+u64 readback_bytes(Format format, u32 width, u32 height);
 
 enum class Memory {
     gpu,      // fastest for the GPU; filled through uploads or by shaders
@@ -495,6 +501,14 @@ public:
 
     virtual void copy_buffer(BufferHandle dst, u64 dst_offset, BufferHandle src, u64 src_offset,
                              u64 bytes) = 0;
+    // The first layer's largest level of `src` (not block-compressed, one
+    // sample a pixel) copied into `dst`, a readback buffer of at least
+    // readback_bytes, from its start, rows readback_row_pitch apart. Moves
+    // `src` to copy_source (a render pass moves it back). Outside a render
+    // pass. `dst` holds it once Device::frames_finished() reaches this frame
+    // (frames_completed() + 1 while it records): nothing waits for it.
+    // TextureReadbacks keeps a ring of such buffers.
+    virtual void copy_to_readback(BufferHandle dst, TextureHandle src) = 0;
 
     // Scratch memory for this frame; see TransientMemory. 1 byte to
     // k_max_transient_allocation. Fails (data null, logged) only when GPU
@@ -664,7 +678,8 @@ public:
     // Waits for the GPU, then returns the pixels of the first layer's largest
     // level (width * height * bytes_per_pixel, rows top to bottom), or empty
     // on failure and for block-compressed and multisampled textures. For tests and
-    // screenshots; not inside a frame.
+    // screenshots; not inside a frame. Frames read one after another without
+    // the wait: TextureReadbacks.
     std::vector<u8> read_texture(TextureHandle texture) {
         std::vector<u8> pixels;
         (void)read_texture_into(texture, pixels);
@@ -683,6 +698,18 @@ public:
 
     // Frames ended since the device was created (presented or not).
     virtual u64 frames_completed() const = 0;
+    // Frames the GPU has finished (each frame's fence passed), at most
+    // frames_completed(); frames are numbered as frames_completed counts
+    // them (the first ended is 1). Never waits: a look at the fence.
+    virtual u64 frames_finished() = 0;
+    // Waits until the GPU has finished frame `frame` (one ended already).
+    // False: it was never ended, or the device is lost. For the end or the
+    // cancel of work read back frames later; a game frame never waits.
+    virtual bool wait_for_frame(u64 frame) = 0;
+    // Test hook, the null backend only (elsewhere nothing): the next `polls`
+    // calls of frames_finished see the GPU stuck where it is now, as a GPU
+    // frames behind would be (wait_for_frame ends it).
+    virtual void hold_gpu_for_polls(u32 polls) { (void)polls; }
 
     // True once the GPU was removed or reset (driver crash, update, TDR).
     // The device cannot recover; the caller must recreate it.
@@ -694,6 +721,69 @@ public:
     virtual u32 validation_errors() const = 0;
     // Whether the validation layer is really running.
     virtual bool validation_enabled() const = 0;
+};
+
+// A texture read back without the CPU waiting for the GPU (a video
+// export's frames): a ring of readback buffers, each copied into in one
+// frame (begin, recorded in the frame's command list) and read on a later
+// one once the GPU finished that frame (try_finish, which never waits).
+// The buffers are made by create, when the work starts (never on a frame's
+// first use), and given back by release; the device defers that until the
+// GPU is done with them, so release is safe with copies still in flight.
+// One thread (the one recording frames).
+class TextureReadbacks {
+public:
+    static constexpr u32 k_most_slots = 8;
+    enum class Status : u8 { ready, pending, failed };
+
+    TextureReadbacks() = default;
+    ~TextureReadbacks() { release(); }
+    TextureReadbacks(const TextureReadbacks&) = delete;
+    TextureReadbacks& operator=(const TextureReadbacks&) = delete;
+
+    // `slots` (1 to k_most_slots) buffers for textures of `width` x
+    // `height` `format` (not block-compressed). Any made before are
+    // released first. False (none kept): they could not be made.
+    bool create(Device& device, Format format, u32 width, u32 height, u32 slots);
+    // The buffers given back; the copies in flight are dropped.
+    void release();
+
+    // Inside a frame: `texture` (as create was told) copied into a free
+    // slot. Its ticket (1, 2, ... in the order begun), or 0: every slot is
+    // in flight (or none made, or the texture is not that shape).
+    u64 begin(CommandList& list, TextureHandle texture);
+    // Ticket `ticket`'s pixels (width x height x bytes a pixel, rows top
+    // down, packed) into `out` (its storage kept), its slot freed, once
+    // the GPU finished its frame: ready. pending: not yet (`out` left).
+    // failed: no such ticket in flight, or the device lost (its slot freed).
+    // Never waits.
+    Status try_finish(u64 ticket, std::vector<u8>& out);
+    // The same, waiting for the GPU first (the end of the work, never in a
+    // game frame). Not inside a frame.
+    Status finish(u64 ticket, std::vector<u8>& out);
+
+    u64 oldest() const; // the oldest ticket in flight, 0: none
+    u32 in_flight() const;
+    u32 slots() const { return m_slot_count; }
+    // The buffers' bytes (each slot readback_bytes).
+    u64 bytes() const { return u64{m_slot_count} * m_slot_bytes; }
+
+private:
+    struct Slot {
+        BufferHandle buffer;
+        u64 ticket = 0; // 0: free
+        u64 frame = 0;  // the frame its copy was recorded in
+    };
+    Status take(Slot& slot, std::vector<u8>& out);
+    Slot* find(u64 ticket);
+
+    Device* m_device = nullptr;
+    std::array<Slot, k_most_slots> m_slots{};
+    u32 m_slot_count = 0;
+    Format m_format = Format::unknown;
+    u32 m_width = 0, m_height = 0;
+    u64 m_slot_bytes = 0;
+    u64 m_next_ticket = 1;
 };
 
 // Returns null (and logs why) if the backend is unavailable or fails.
