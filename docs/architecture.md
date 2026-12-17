@@ -2741,6 +2741,22 @@ moved, turned off or given other numbers, and the ground follows.
   river or path reads all its length, a change anywhere under its area
   makes its whole area change (`recipe_changed_area`, and the editor for
   maps that changed).
+- **Trails and roads (roads piece 1).** A path step's `surface` is plain,
+  trail or road (`engine/world/include/giant/world/roads.h`). A trail is
+  worn `dip` metres down in its middle (a parabola to its sides) in place of
+  the crown. A trail or road with a `layer` paints that terrain layer over
+  itself, fading over `edge` metres past its sides (a trail's side wanders
+  by a third of the edge, from recipe_noise): the editor's TerrainPaintSync
+  raises that layer's weight in the tiles it hands the renderer, never in
+  the terrain's stored paint, so moving a path moves its paint and keeps the
+  hand painting. Each path's spline segments are listed by the tiles they
+  reach when the paths change, so a tile's path paint costs the segments
+  over it. Dense scatter layers keep off trails and roads (`keep_off_paths`,
+  default on) through the grass mask, where the cover is over a half; the
+  mask holds the paths as it holds water, and a moved path makes only its
+  old and new boxes' tiles again. The editor's path pen (Terrain panel,
+  "Draw trail" / "Draw road"; `editor/src/path_draw_tool.h`) lays points
+  with clicks on the ground and adds the step with set_ground_recipe.
 - **The water a river carries (piece 11b).** `recipe_waters`
   (`engine/world/include/giant/world/recipe_water.h`) makes, from each
   river step's channel and the ground as the recipe has just left it, a
