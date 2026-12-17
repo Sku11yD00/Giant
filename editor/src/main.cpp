@@ -40,6 +40,7 @@
 #include "texture_library.h"
 #include "foliage_mask_sync.h"
 #include "scene_render.h"
+#include "cutscene_export.h"
 #include "cutscene_state.h"
 #include "effects_state.h"
 #include "event_effects.h"
@@ -696,6 +697,40 @@ int run(const Options& options) {
     state.effects = &effects;
     editor::CutsceneState cutscenes; // the cutscene playing: the view, its entities, its events
     state.cutscenes = &cutscenes;
+    // A cutscene rendered to disk (export_cutscene): its frames drawn into an image of the export's
+    // size, made when it starts and let go when its frames are all taken, read back after each.
+    struct ExportImage final : editor::ExportFrames {
+        rhi::Device& device;
+        rhi::TextureHandle target;
+        explicit ExportImage(rhi::Device& d) : device(d) {}
+        ~ExportImage() override { end(); }
+        ExportImage(const ExportImage&) = delete;
+        ExportImage& operator=(const ExportImage&) = delete;
+        bool begin(u32 width, u32 height) override {
+            end();
+            rhi::TextureDesc desc;
+            desc.width = width;
+            desc.height = height;
+            desc.format = rhi::Format::rgba8_srgb;
+            desc.usage = rhi::TextureUsage::render_target;
+            desc.name = "cutscene export";
+            target = device.create_texture(desc);
+            return target.valid();
+        }
+        bool read(std::vector<u8>& pixels) override {
+            if (!target.valid()) return false;
+            // (Waits for the GPU: an export frame is no game frame. Into the buffer's storage, kept.)
+            return device.read_texture(target, pixels);
+        }
+        void end() override {
+            if (target.valid()) device.destroy(target);
+            target = {};
+        }
+    };
+    ExportImage export_image(*device);
+    editor::CutsceneExport cutscene_export; // (after the image: one under way is stopped first)
+    state.cutscene_export = &cutscene_export;
+    state.export_frames = &export_image;
     editor::WeatherEffects weather_effects; // rain splashing, a storm's leaves and grit, near the camera
     state.weather_effects = &weather_effects;
     editor::WaterFalls water_falls; // mist and spray at the foot of every waterfall
@@ -910,7 +945,10 @@ int run(const Options& options) {
     double water_seconds = 0.0;          // the waves' clock (the game's time)
     world::SwellTrack swell_track;       // the sea's swell following the wind
     static_assert(render::k_swell_waves == world::k_swell_waves);
-    const auto record_frame = [&](rhi::CommandList& cmd, rhi::TextureHandle target) {
+    // `scene_target`: where the scene is drawn (none: not drawn this frame, an export's frame that
+    // waits); `ui_target`: where the panels are (the window). Another than the scene's (an export's
+    // frame) is cleared first: the panels over nothing, the scene in the export's image alone.
+    const auto record_frame = [&](rhi::CommandList& cmd, rhi::TextureHandle scene_target, rhi::TextureHandle ui_target) {
         mark(editor::FramePhase::other);
         // The people's trips moved on by the time simulated (stopped: everyone back where the scene has them).
         const editor::PeopleTravel::Clock travel_clock = editor::PeopleTravel::clock_of(physics);
@@ -932,10 +970,13 @@ int run(const Options& options) {
         routines.update(state.scene, travel, time_of_day.shown().hours, &senses);
         mark(editor::FramePhase::routines);
         // The people near the camera get their entities (a few a frame) before the scene is drawn.
+        // (Seen through the export's image while it takes frames: its shape, not the window's.)
+        const bool export_view = cutscene_export.taking_frames();
+        const u32 view_width = export_view ? cutscene_export.job().width : window->pixel_width();
+        const u32 view_height = export_view ? cutscene_export.job().height : window->pixel_height();
         people.view = editor::PeopleState::view_of(
             state.camera.yaw_degrees, state.camera.pitch_degrees, state.camera.vertical_fov_degrees,
-            window->pixel_height() > 0 ? static_cast<float>(window->pixel_width()) / static_cast<float>(window->pixel_height())
-                                       : 1.0f);
+            view_height > 0 ? static_cast<float>(view_width) / static_cast<float>(view_height) : 1.0f);
         people.update(state.scene, state.camera.position,
                       world_streaming.active(state.scene_generation) ? &world_streaming : nullptr);
         // Those farther off are figures (a share of the people a frame), drawn with the poses baked
@@ -1068,6 +1109,7 @@ int run(const Options& options) {
             input.sky.ground_color = state.scene.terrain.material.base_color;
         }
         input.settings = state.render_settings;
+        if (cutscene_export.taking_frames()) input.settings.supersampling = cutscene_export.job().supersampling; // (export_cutscene's)
         input.display_peak_nits = state.display.peak_nits;
         // (The far field begins where the far scatter's tiles do, if nearer: they have no mesh to show before it.)
         input.settings.far_field_distance =
@@ -1196,15 +1238,24 @@ int run(const Options& options) {
         input.particle_styles = effects.styles();
         hair.place(&animation, &physics.poses(), &walkers.poses(), &swing.poses(), &ragdolls.poses(), &growth.poses()); // where each is drawn this frame
         input.hair = hair.draws();
-        if (!in_screenshot) { // (a screenshot's frame gives no births again, and stands still)
+        const bool drawn = scene_target.valid();
+        if (!in_screenshot && drawn) { // (a screenshot's frame gives no births again, and stands still)
             input.particle_bursts = effects.take();
             input.particle_seconds = particle_seconds; // the game's clock: paused, they stand still
             particle_seconds = 0.0f;
         } else {
-            input.particle_seconds = 0.0f;
+            input.particle_seconds = 0.0f; // (a frame not drawn: carried to the next that is)
         }
         input.delta_seconds = in_screenshot ? 0.0f : render_seconds; // (a screenshot's frame does not ease it again)
-        renderer->render(cmd, target, input);
+        // (An export's frame eases the exposure over one frame of its own: the same whatever the real frames.)
+        if (cutscene_export.capturing() && !in_screenshot) input.delta_seconds = cutscene_export.frame_seconds();
+        if (drawn) renderer->render(cmd, scene_target, input);
+        if (scene_target != ui_target) {
+            rhi::RenderPassDesc clear;
+            clear.colors[0] = {ui_target, rhi::LoadOp::clear, rhi::Color{0.02f, 0.02f, 0.025f, 1.0f}};
+            cmd.begin_render_pass(clear);
+            cmd.end_render_pass();
+        }
         mark(editor::FramePhase::render);
         if (!in_screenshot) {
             for (usize i = 0; i < render::k_cpu_section_names.size(); ++i) {
@@ -1218,7 +1269,7 @@ int run(const Options& options) {
         ui_lists.clear();
         if (game_ui.shown()) ui_lists.push_back(game_ui.list()); // under the panels
         for (const rhi::UiDrawList& l : ui->frame().lists) ui_lists.push_back(l);
-        cmd.draw_ui(target, rhi::UiFrame{ui_lists, state.render_settings.hdr_paper_white_nits});
+        cmd.draw_ui(ui_target, rhi::UiFrame{ui_lists, state.render_settings.hdr_paper_white_nits});
         ui->after_draw(cmd);
         thumbnails.after_draw(cmd);
         cmd.end_timing();
@@ -1242,7 +1293,7 @@ int run(const Options& options) {
             return {};
         }
         in_screenshot = true;
-        record_frame(*cmd, target);
+        record_frame(*cmd, target, target);
         in_screenshot = false;
         device->end_frame();
         std::vector<u8> pixels = device->read_texture(target);
@@ -1250,6 +1301,8 @@ int run(const Options& options) {
         return pixels;
     };
     editor::ViewportCamera viewport_camera;
+    bool exporting = false;            // a cutscene export taking its frames (the speakers silent)
+    float volume_before_export = 1.0f; // the speakers' volume, given back when it ends
     bool was_playing = false;
     bool ui_captured = false; // the panels' mouse and keys are play's (not while a menu pauses play in the editor)
     editor::FrameInfo frame_info;
@@ -1334,10 +1387,14 @@ int run(const Options& options) {
             continue;
         }
         const auto frame_start = std::chrono::steady_clock::now();
-        const float delta = std::chrono::duration<float>(frame_start - last_frame).count();
+        float delta = std::chrono::duration<float>(frame_start - last_frame).count();
         last_frame = frame_start;
-        render_seconds = delta;
         frame_info.frame_ms = 1000.0f * delta;
+        // A cutscene being exported: this frame's time is the export's (exactly a frame's step, or 0
+        // while a frame waits), whatever the real frame took: the game's, the scripts', the panels'.
+        const std::optional<double> export_step = cutscene_export.begin_frame(cutscenes);
+        if (export_step) delta = static_cast<float>(*export_step);
+        render_seconds = delta;
         // The phases since the last frame began: the same span as delta.
         mark(editor::FramePhase::other);
         const double cpu_now = thread_cpu_ms();
@@ -1421,7 +1478,10 @@ int run(const Options& options) {
         // While a menu is open over play, the game stands still.
         float game_delta = static_cast<float>(menus.game_seconds(delta));
         if (!play.playing()) key_binds.drop_waiting();
-        if (play.playing()) {
+        if (play.playing() && export_step) {
+            play.release_keys(); // (an export under way: the player held still, no key binds run)
+            key_binds.drop_waiting();
+        } else if (play.playing()) {
             // The player's keys and mouse, not the editor camera's. A cutscene that locks the player
             // while it drives the view holds them still (nothing held moves them); Esc still reaches play.
             if (!menu_took && cutscenes.locks_player()) {
@@ -1444,16 +1504,18 @@ int run(const Options& options) {
         } else if (!state.game_mode) { // (a game has no editor camera, brush or panels: its menus only)
             // (A cutscene driving the view has the camera: the mouse and keys do not fly it meanwhile.
             // One held (a preview) gives it up to the person who flies it: its entities stay posed.)
-            if (cutscenes.drives_camera() && !cutscenes.camera_yields()) {
-                viewport_camera.reset();
+            if ((cutscenes.drives_camera() && !cutscenes.camera_yields()) || export_step) {
+                viewport_camera.reset(); // (nor while an export takes its frames)
             } else {
                 viewport_camera.handle_input(input, ui->wants_mouse());
                 if (viewport_camera.flying()) cutscenes.give_up_camera();
             }
-            terrain_brush.update(input, ui->wants_mouse(), static_cast<float>(window->point_width()),
-                                 static_cast<float>(window->point_height()), delta, state, commands);
-            scatter_brush.update(input, ui->wants_mouse(), static_cast<float>(window->point_width()),
-                                 static_cast<float>(window->point_height()), delta, state, commands);
+            if (!export_step) {
+                terrain_brush.update(input, ui->wants_mouse(), static_cast<float>(window->point_width()),
+                                     static_cast<float>(window->point_height()), delta, state, commands);
+                scatter_brush.update(input, ui->wants_mouse(), static_cast<float>(window->point_width()),
+                                     static_cast<float>(window->point_height()), delta, state, commands);
+            }
             if (!cutscenes.drives_camera()) viewport_camera.update(state.camera, delta);
         }
         if (!state.game_mode) panels.draw(frame_info);
@@ -1463,6 +1525,20 @@ int run(const Options& options) {
         // (A game loaded behind the loading screen that was saved in play plays from here: held still
         // from this, its first frame, as it is by a menu over play.)
         if (menus.paused()) game_delta = 0.0f;
+        // An export taking its frames, also one a command or the panels started in this frame (after
+        // begin_frame: its step none, so 0): the game's time is the export's, under a pause menu too.
+        const bool export_frames = cutscene_export.taking_frames();
+        if (export_frames) game_delta = static_cast<float>(export_step.value_or(0.0));
+        if (export_frames != exporting) {
+            // (The speakers silent while it takes frames: its sounds go into its own track, at its own time.)
+            exporting = export_frames;
+            if (exporting) {
+                volume_before_export = audio.mixer().volume.load();
+                audio.mixer().volume.store(0.0f);
+            } else {
+                audio.mixer().volume.store(volume_before_export);
+            }
+        }
         // A view that jumped (view_jump.h): the world round it comes in with a loading screen's
         // shares until it is in. Not in a game being played, where heavier frames are hitches (its
         // fast travel raises the loading screen itself). What is counted as coming is what the
@@ -1470,7 +1546,12 @@ int run(const Options& options) {
         // room in the geometry pool, the voxel world's count when it is turned off).
         {
             const bool screen = menus.loading().on;
-            view_jump.see(play.playing() ? play.eyes() : state.camera.position, static_cast<double>(delta), screen || (state.game_mode && play.playing()));
+            // (A cutscene's camera, or an export's, cuts where play's eyes are not: the view is the
+            // camera then, and its jump waited for, in a game being played too: an export's frame
+            // waits for the world round a cut.)
+            const bool cut_view = export_frames || cutscenes.drives_camera();
+            const bool held_view = cut_view ? screen && !export_frames : screen || (state.game_mode && play.playing());
+            view_jump.see(play.playing() && !cut_view ? play.eyes() : state.camera.position, static_cast<double>(delta), held_view);
             if (view_jump.on()) {
                 const editor::TerrainMeshStats ground = terrain_meshes.stats();
                 u64 coming = u64{ground.building - ground.waiting} + scatter.stats().building + far_scatter.stats().building;
@@ -1482,6 +1563,7 @@ int run(const Options& options) {
                 view_jump.wait(coming);
             }
             state.arriving = view_jump.on();
+            cutscene_export.hold_for_world(state.arriving); // (an export's frame waits for the world round a cut)
             // (A player that travelled is held where it was put until the world there is in.)
             play.world_coming = screen || view_jump.on();
         }
@@ -1535,17 +1617,24 @@ int run(const Options& options) {
         if (playing) play.after_step(state.camera, game_delta); // the camera at its eyes
         // The cutscene playing: its time on, the view where it puts it (over play's eyes and the
         // editor's camera), its entities posed, and its events passed run as their commands.
-        cutscenes.update(state.scene, game_delta);
+        // (One being exported moves by the export's exact step, not the frame's seconds.)
+        // (Started this frame by a command or the panels: no step yet, so it stays at `from`.)
+        if (export_frames) {
+            cutscenes.advance(state.scene, export_step.value_or(0.0));
+        } else {
+            cutscenes.update(state.scene, game_delta);
+        }
         cutscenes.apply_camera(state.camera);
         cutscenes.follow(state.scene); // (a key or menu swapped the scene this frame: old events dropped)
-        if (!menus.paused()) (void)cutscenes.run_fired(commands); // (a menu over play: events wait)
+        if (!menus.paused() || export_frames) (void)cutscenes.run_fired(commands); // (a menu over play: events wait)
         play.place_figure(state.scene, walkers); // the player's body, where it stands (third person)
         // (And walking as the player does, if its clips are matched.)
         if (const auto body = play.figure_pose(); body && (body->velocity.x != 0.0f || body->velocity.z != 0.0f)) {
             animation.set_goal(body->entity, editor::AnimationState::goal_of(body->velocity, body->yaw));
         }
         mark(editor::FramePhase::physics);
-        animation.set_view(editor::to_view(state.camera), window->pixel_height()); // animation LOD by screen size
+        // Animation LOD by screen size: the export's image's while it takes frames.
+        animation.set_view(editor::to_view(state.camera), export_frames ? cutscene_export.job().height : window->pixel_height());
         // (Those posed for skin relief alone only while it runs: it needs GPU culling.)
         animation.skin_relief = state.render_settings.skin_relief && state.render_settings.gpu_culling;
         // Matched characters walk as their walkers are steered (the rest stand).
@@ -1688,8 +1777,13 @@ int run(const Options& options) {
             mark(editor::FramePhase::tail);
             continue;
         }
-        record_frame(*cmd, swap_chain->current_texture());
+        // An export's frame: the scene into its image (the panels on the window alone); while it takes
+        // frames but this one is not drawn for it, the scene is not drawn at all.
+        const bool export_frame = cutscene_export.capturing();
+        const rhi::TextureHandle window_image = swap_chain->current_texture();
+        record_frame(*cmd, export_frame ? export_image.target : export_step ? rhi::TextureHandle{} : window_image, window_image);
         device->end_frame();
+        if (export_frame) cutscene_export.frame_drawn(); // (read back, handed to a worker to write)
         if (device->frames_completed() == 1) log_info("editor", "first frame drawn");
         mark(editor::FramePhase::end_frame);
         // After the frame's cells were built from the scene: loads and

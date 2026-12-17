@@ -6524,6 +6524,174 @@ Known limits: "Key selected entity" keys where the scene has the entity,
 not where a preview draws it; one marker is picked at a time (no
 multi-select, copy or paste yet).
 
+### Video export (timeline piece 3)
+
+`export_cutscene` renders a cutscene to disk at 24, 30 or 60 frames a
+second, the same whatever the editor's own frame rate is
+(`editor/src/cutscene_export.h`; the commands in
+`cutscene_export_commands.cpp`; `get_export_state`, `cancel_export`; the
+Timeline panel's "Export..." popup with the frame rate, size (typed sizes
+rounded down to even), folder, video and "Keep PNG frames", and a progress
+bar with Cancel while it runs). Into its folder go `sound.wav` (48 kHz
+stereo 16-bit) and, with ffmpeg on PATH, `<name>.mp4` (H.264 yuv420p crf 18
+tagged BT.709: matrix and primaries, sRGB's transfer, limited range; and
+AAC) with `ffmpeg.log` beside it. The frames (the scene alone: no panels,
+gizmos, debug text or game UI, which are all ImGui and drawn only on the
+window) go one of two ways (`frames`): `none`, the default with ffmpeg,
+pipes each frame's RGB pixels into ffmpeg's input as it is drawn (no image
+encoded or read back from disk, and only the video and the WAV on disk);
+`png`, the default without ffmpeg, writes `frame_000000.png` on (RGB, colour
+type 2) and runs ffmpeg on them afterwards. Without ffmpeg the frames and
+the WAV are left and `get_export_state` says `ffmpeg` false. ffmpeg is
+looked for once, as the command runs (a few file checks along PATH: only
+absolute folders; on Windows `ffmpeg.exe` or `ffmpeg.com`, never a bare
+name). It writes `<name>.part.mp4`, renamed `<name>.mp4` once it succeeded
+and removed when it failed or was cancelled.
+
+**Where it may write.** The folder is a path inside the working folder (the
+project), checked as a package's paths are (`path_inside`: '/' between
+parts, no "." or "..", no drive or backslash, no part ending in a dot or a
+space), not `giant_cache`, no '%' (ffmpeg's frame pattern); it is made, and
+both before and after it is made `path_under` follows links, so a link in
+the working folder cannot lead the writing out of it. It must be new,
+empty, or one an export made: the command writes `.giant_export` into it
+first, and refuses a folder holding other files without one (someone's
+files are never written over); the old `frame_*.png` of a marked folder are
+cleared on a worker before the first frame is taken. No file is written
+through a link at its path: `sound.wav` and each PNG are refused if a link
+is there just before they are opened, `ffmpeg.log` is opened `O_NOFOLLOW`
+(`FILE_FLAG_OPEN_REPARSE_POINT` on Windows), and the video is written to
+the `.part.mp4` (refused if a link) and renamed. The command refuses an
+export the disk has no room for (`export_bytes_needed`: half the RGB bytes
+a PNG frame, a tenth of a byte a pixel a frame of video, the WAV; and
+256 MB spare). The size defaults to the view's (made even); 16 x 16 to
+7680 x 4320 (set_window_size's largest), even (yuv420p halves both).
+`supersampling` (1 to 2, default the render settings') is the renderer's
+while it takes frames.
+
+**A state machine on the main loop, never a blocking loop.** The command
+plays the cutscene from `from` (speed 1, not skippable, the player held)
+and hands it to `CutsceneExport`. Each frame `begin_frame` (at the frame's
+start, before anything reads the frame's seconds) says how far time moves
+(an export started later in a frame, by chat, MCP's turn or a panel's
+button, has no step that frame: main moves the cutscene and the game by
+0 whenever it is `taking_frames`, so frame 0 is at `from`):
+on one frame exactly the next export frame's step, then 0 on the frames
+after until that frame is drawn. The editor's `delta` becomes that step for
+the whole frame, so the game's seconds (physics' fixed steps, animation and
+lip sync, cloth, hair, particles, weather, water, the clock, scripts) and
+the renderer's easing move by exactly one frame; the cutscene moves by
+`CutsceneState::advance` (the same path as `step_cutscene`), not `update`.
+The step is the frame's time less the cutscene's time, which is the frame
+before's exactly, so the sum lands on `from + i / fps` exactly (two doubles
+within a factor of two subtract exactly): no error gathers over 36000
+frames, and an event at a frame's own time fires on the step after it, as
+in play ([a, b)). A frame is drawn (`capturing`) once its folder is readied,
+a frame buffer is free, every event its step passed has run (more than the
+32 a frame run on the frames after, before it is drawn) and the world round
+the view is in (`hold_for_world`, after `ViewJump` saw the camera, which is
+the cutscene's while it drives the view or an export takes frames, in play
+and in a game too: a cut far away waits up to 600 frames for the streaming,
+as a loading screen does). It is drawn only when the cutscene's time is the
+frame's exactly: anything else having moved it fails the export, said why
+(`step_cutscene` and the cutscene edit commands are refused meanwhile). It
+is drawn into an image of the export's size made
+when the export starts (`ExportFrames`; nothing made on a frame), the
+panels drawn on the window alone over a cleared image, and on the frames
+that only step or wait the scene is not drawn at all. The crowd's view
+(people placed near the camera) and the animation's level of detail use
+the export's size while it takes frames. After `end_frame` its pixels are
+read back (`Device::read_texture(texture, pixels)`, into the frame buffer's
+own storage: no allocation a frame once it is large enough) into one of
+three frame buffers, made RGB on a worker and handed on. Piped: one job
+on the exporter's two workers (a `JobSystem` made at start-up) mixes the
+sound, starts ffmpeg (`platform::Process`, its input a pipe) and writes each
+frame into it in order as it comes, a megabyte at a time; PNG: a job a
+frame encodes the PNG and writes it, and once every PNG and the WAV are
+written ffmpeg runs on a worker. At most three frames are held: when the
+workers or ffmpeg are behind, frames wait (the game held still) and nothing
+is dropped. A job that throws fails the export, its frame buffer given back.
+Once every frame is taken the cutscene is stopped (the view handed back),
+the image let go. ffmpeg is run by `platform::Process`: an argument vector,
+never a shell: posix_spawn with every descriptor but its three closed in it
+(`posix_spawn_file_actions_addclosefrom_np` on glibc 2.34 and later,
+`POSIX_SPAWN_CLOEXEC_DEFAULT` on macOS, else each open one closed), a write
+to it never raising SIGPIPE, and a waitpid that fails killing it and
+waiting; or CreateProcessW with each argument quoted as CommandLineToArgvW
+reads it back (an argument that is not UTF-8 refuses to run it) and only
+its two handles inherited; its output to ffmpeg.log; killed by cancel.
+When the workers are done the frame buffers are let go. `cancel_export` stops it all (what was written
+stays); `stop_cutscene`, another play of it, or another scene fails it.
+While it takes frames the editor camera and brushes take no input, play's
+keys are let go and its key binds do not run, the speakers are silent
+(the mixer's volume given back as its frames are all taken, not when
+ffmpeg ends), and the Timeline panel's transport and rows are disabled.
+
+**The sound track** (`soundtrack_voices`, `write_soundtrack`) is worked out
+on the main thread when it starts (1024 sounds: under 10 ms in the debug
+ASan build) and mixed on a worker a second at a time, never held whole
+(600 s of stereo would be 230 MB of floats): each sound event within
+[from, to), and each made before `from` that still sounds then (heard from
+its middle), from its `at` or, said by an entity, from its mouth where the
+cutscene's track has it then (as `speak`: 1.55 m over its feet times its
+height and growth, louder by its size, at its voice rate unless the event
+sets one), heard where the cutscene's camera is at that moment (none: the
+view as the export started): late by the distance over the speed of sound,
+quieter by `audio::distance_gain`, panned left and right by
+`audio::pan_of` (the mixer's own equal-power pan) from the camera's yaw,
+read at its rate between samples. The decoded sounds are the mixer's own,
+shared (`Mixer::shared_sound`), so the worker keeps them alive. Each mixed
+sample goes through a soft limiter (`soft_limit`: as it is up to -1 dBFS,
+above it bent by tanh towards full scale, never past it), so a loud mix
+rounds off instead of clipping hard. The WAV is written by
+`audio::wav_header` and `append_pcm16` (encode_wav's parts).
+
+**What follows the fixed step and what does not.** Follows it: the
+cutscene (camera, tracks, events), everything stepped by the game's
+seconds (physics' fixed 1/60 s steps with their remainder, walkers,
+ragdolls, animation and its blends, lip sync, cloth, hair, swings, growth,
+particles and the effects, weather and the clock when they run, the
+water's sim and swell, scripts' delta) and the renderer's auto exposure
+(eased over one export frame). Does not: what is made on workers or within
+a per-frame time budget in milliseconds: world streaming and terrain,
+scatter and far-ground meshes, texture uploads, animation copies and pose
+bakes, the voxel world's and GI's updates (`voxel_ms_per_frame`), lip sync
+bakes and motion matching's database; what is shared out "a few a frame"
+(people's senses and routines) counts loop frames, of which an export frame
+is two or more. A camera cut far away is waited for (above); nearer
+streaming is not, so a frame may show the world still coming in. The
+null-backend run shows the frames and their timing are the same on every
+run; the pixels need a real GPU.
+
+At the caps (600 s at 60 fps: 36000 frames, 1024 camera keys, 64 tracks of
+128 keys, 1024 clips, 1024 sounds; 16 x 16 frames so the exporter's own
+cost shows, null frames), the debug ASan build: the exporter's main-thread
+work (begin_frame, the pixels read into a buffer and handed over) 0.011 to
+0.015 ms a frame on average, 0.08 ms at the 99th percentile, 2.9 ms at most;
+three frames held at most (3 x width x height x 4 bytes: 24 MB at 1080p,
+400 MB at 8K, let go at the end); 600 s of track with 1024 three-second
+voices mixed and written in 4.3 s (0.5 to 0.7 s built -O2), on a worker.
+
+Piped against PNG frames, the real ffmpeg on this machine (debug ASan
+build, 48 frames of 320 x 180 with sound): 0.16 s piped, 0.4 to 0.8 s by
+PNGs; the PNG way also leaves about half the frames' RGB bytes on disk.
+
+Known limits. The read-back waits for the GPU on the main thread once an
+export frame (`read_texture`: the RHI has no asynchronous texture read-back
+yet; a ring of read-backs is a follow-up), and the renderer makes its
+targets again at the export's size when it starts and at the window's when
+it ends (a resize). The window shows no preview of the frames while it
+takes them (the export image is sRGB, and the UI draws only rgba8_unorm
+textures). There is no settle or pre-roll before `from` (physics, cloth
+and hair start from where they are). The sound track has no echoes, walls,
+reverb or air filtering (what the live mixer traces), no water or weather
+ambience, footfalls, shots or other sounds the world makes while it plays
+(only the cutscene's own sound events). The PNGs are 8-bit sRGB (an HDR
+view is tone mapped as an sRGB screenshot is). `undo` and `redo` of a
+cutscene edit are not refused while it takes frames (the time check does
+not catch an edit that leaves the time alone). A loop or hold cutscene is
+exported once through, up to `to`.
+
 ## Where water goes (living-ground plan, piece 1)
 
 The living-ground plan (design: https://claude.ai/artifact/HC6jLZSP1N7uTPdMHeGueV)

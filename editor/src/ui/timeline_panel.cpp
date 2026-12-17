@@ -1,6 +1,7 @@
 #include "timeline_panel.h"
 
 #include "../audio_state.h"
+#include "../cutscene_export.h"
 #include "../cutscene_state.h"
 #include "../mesh_library.h"
 #include "../play_state.h"
@@ -221,8 +222,19 @@ void TimelinePanel::draw() {
     view.playhead = std::clamp(view.playhead, 0.0, c->seconds);
     const CutsceneState* s = m_state.cutscenes;
     if (s != nullptr && s->playing() && s->cutscene().name == c->name && !m_scrubbing) view.playhead = s->time();
+    // (An export under way plays its cutscene itself: a play, scrub or edit here would stop it.)
+    const bool exporting = m_state.cutscene_export != nullptr && m_state.cutscene_export->taking_frames();
+    if (exporting) { // (a scrub or drag in hand dropped: nothing sent)
+        m_scrubbing = false;
+        m_drag.reset();
+        m_resume_speed = 0.0f;
+    }
+    ImGui::BeginDisabled(exporting);
     draw_transport(*c);
     draw_edit_buttons(*c);
+    ImGui::EndDisabled();
+    draw_export_progress();
+    ImGui::BeginDisabled(exporting);
     draw_inspector(*c);
     if (!m_error.empty()) {
         ImGui::PushTextWrapPos();
@@ -230,7 +242,8 @@ void TimelinePanel::draw() {
         ImGui::PopTextWrapPos();
     }
     draw_timeline(*c);
-    keys(c);
+    ImGui::EndDisabled();
+    keys(exporting ? nullptr : c);
     view.shown_from = m_ruler.start;
     view.shown_to = m_ruler.end();
     run_queued(); // (after drawing: the cutscene drawn stays as it is while it is drawn)
@@ -442,6 +455,8 @@ void TimelinePanel::draw_edit_buttons(const world::Cutscene& c) {
     ImGui::SameLine();
     draw_add_event(c);
     ImGui::SameLine();
+    draw_export(c);
+    ImGui::SameLine();
     ImGui::BeginDisabled(!m_picked);
     if (ImGui::Button("Delete")) remove_picked(c);
     ImGui::EndDisabled();
@@ -567,6 +582,83 @@ void TimelinePanel::draw_add_event(const world::Cutscene& c) {
     }
     ImGui::EndDisabled();
     ImGui::EndPopup();
+}
+
+void TimelinePanel::draw_export(const world::Cutscene& c) {
+    const CutsceneExport* e = m_state.cutscene_export;
+    ImGui::BeginDisabled(e == nullptr || e->running());
+    if (ImGui::Button("Export...")) {
+        if (m_export.width == 0 && m_state.window != nullptr) {
+            m_export.width = std::clamp(m_state.window->pixel_width() & ~1u, k_export_least_side, k_export_widest);
+            m_export.height = std::clamp(m_state.window->pixel_height() & ~1u, k_export_least_side, k_export_tallest);
+        }
+        if (m_export_folder_for != c.name) {
+            // (Named for the cutscene again when another is shown; one typed for this one is kept.)
+            std::snprintf(m_export_folder.data(), m_export_folder.size(), "exports/%s", export_file_stem(c.name).c_str());
+            m_export_folder_for = c.name;
+        }
+        ImGui::OpenPopup("##export");
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip(e != nullptr && e->running() ? "An export is under way (below: Cancel)."
+                                                       : "Render it to disk: PNG frames, sound.wav and, with ffmpeg on PATH, an .mp4 (export_cutscene).");
+    }
+    if (!ImGui::BeginPopup("##export")) return;
+    const float font = ImGui::GetFontSize();
+    char rate[8];
+    std::snprintf(rate, sizeof rate, "%u", k_export_frame_rates[static_cast<usize>(m_export_fps)]);
+    ImGui::SetNextItemWidth(font * 4.0f);
+    if (ImGui::BeginCombo("fps##export", rate)) {
+        for (int i = 0; i < static_cast<int>(k_export_frame_rates.size()); ++i) {
+            std::snprintf(rate, sizeof rate, "%u", k_export_frame_rates[static_cast<usize>(i)]);
+            if (ImGui::Selectable(rate, i == m_export_fps)) m_export_fps = i;
+        }
+        ImGui::EndCombo();
+    }
+    int size[2] = {static_cast<int>(m_export.width), static_cast<int>(m_export.height)};
+    ImGui::SetNextItemWidth(font * 8.0f);
+    if (ImGui::InputInt2("Size", size)) {
+        m_export.width = export_side(size[0], k_export_widest);
+        m_export.height = export_side(size[1], k_export_tallest);
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pixels, up to 7680 x 4320 (an odd number is made even, one less).");
+    ImGui::SetNextItemWidth(font * 16.0f);
+    ImGui::InputText("Folder", m_export_folder.data(), m_export_folder.size());
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Inside the working folder, '/' between parts.");
+    ImGui::Checkbox("Video (ffmpeg)", &m_export.video);
+    ImGui::Checkbox("Keep PNG frames", &m_export.png);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Each frame also as a PNG (without it, with ffmpeg, they go straight into the video).");
+    m_export.fps = k_export_frame_rates[static_cast<usize>(m_export_fps)];
+    ImGui::TextDisabled("%llu frames, %.2f s", static_cast<unsigned long long>(export_frame_count(0.0, c.seconds, m_export.fps)), c.seconds);
+    if (ImGui::Button("Export")) {
+        m_export.folder = m_export_folder.data();
+        run("export_cutscene", timeline_export_args(c.name, m_export));
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
+void TimelinePanel::draw_export_progress() {
+    const CutsceneExport* e = m_state.cutscene_export;
+    if (e == nullptr || e->phase() == CutsceneExport::Phase::idle) return;
+    const ExportProgress p = export_progress(*e);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 16.0f);
+    ImGui::ProgressBar(p.done, {ImGui::GetFontSize() * 16.0f, 0.0f}, p.words.data());
+    ImGui::SameLine();
+    if (e->running()) {
+        if (ImGui::Button("Cancel##export")) run("cancel_export", ai::Json::object());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Stop the export (cancel_export); what it wrote stays.");
+        ImGui::SameLine();
+    }
+    ImGui::TextDisabled("%s", e->job().folder_shown.c_str());
+    if (!e->last_error().empty()) {
+        ImGui::PushTextWrapPos();
+        ImGui::TextColored({1.0f, 0.45f, 0.4f, 1.0f}, "Export: %s", e->last_error().c_str());
+        ImGui::PopTextWrapPos();
+    }
 }
 
 void TimelinePanel::draw_inspector(const world::Cutscene& c) {

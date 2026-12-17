@@ -61,6 +61,10 @@ private:
     void draw_transport(const world::Cutscene& c);
     void draw_edit_buttons(const world::Cutscene& c);
     void draw_add_event(const world::Cutscene& c);
+    // Export...: a popup with the frame rate, size, folder and video, running export_cutscene; and
+    // while one runs (or after), its progress and Cancel (cancel_export).
+    void draw_export(const world::Cutscene& c);
+    void draw_export_progress();
     void draw_inspector(const world::Cutscene& c);
     void draw_timeline(const world::Cutscene& c);
     void draw_row(const world::Cutscene& c, usize i, float row_height);
@@ -144,6 +148,12 @@ private:
     float m_event_speed = 1.0f;
     bool m_event_said = true; // a sound said by the selected entity (else made where the view is)
     float m_event_loudness = 1.0f;
+
+    // The Export popup's choices (the size taken from the view when it first opens).
+    TimelineExport m_export;
+    int m_export_fps = 1; // in k_export_frame_rates
+    std::array<char, 1025> m_export_folder{};
+    std::string m_export_folder_for; // the cutscene the folder was named for
 
     std::array<char, 129> m_new_name{};
     std::string m_new_pending; // the name of the cutscene New made (shown once it is)

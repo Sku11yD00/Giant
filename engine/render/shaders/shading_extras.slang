@@ -98,6 +98,13 @@ struct Extras {
     float grass_strength;
     uint grass_side;
     float grass_reach; // metres from the camera past which it shades nothing
+    // The edge pass (gpu::ResolveExtras::edges, resolve.slang's cs_edge_list and cs_edges).
+    uint edges;
+    uint edges_write;
+    uint edge_on;
+    uint edge_room;
+    uint edge_width;
+    uint edge_height;
 };
 
 Extras load_extras(uint descriptor, uint offset) {
@@ -239,6 +246,14 @@ Extras load_extras(uint descriptor, uint offset) {
     o.grass_strength = asfloat(gs.y);
     o.grass_side = gs.z;
     o.grass_reach = asfloat(gs.w);
+    const uint4 ed = b.Load4(at + 544);
+    const uint2 es = b.Load2(at + 560);
+    o.edges = ed.x;
+    o.edges_write = ed.y;
+    o.edge_on = ed.z;
+    o.edge_room = ed.w;
+    o.edge_width = es.x;
+    o.edge_height = es.y;
     return o;
 }
 

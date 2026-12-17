@@ -20,47 +20,12 @@ import tempfile
 import threading
 import time
 
+from gate_common import decode_png
 from gate_person import write_person
 from n1_gate import ENTITIES, STREET_X, build_gate_scene, flight_path
 
 TIMEOUT = 4500  # seconds for the whole run (the gates are heavy on the software renderer with GPU validation: 1400 s on the faster Windows CI runners and 2900 s on the slower by 2026-11-28, edge multisampling in; each gate prints its time)
 LATE_READ_SECONDS = 2.0  # how late late_reader_gate reads a reply
-
-
-def decode_png(data):
-    """Decodes the editor's PNGs (8-bit RGBA; row filters none, sub and up) to (width, height, bytes)."""
-    import zlib
-    if data[:8] != b"\x89PNG\r\n\x1a\n":
-        raise RuntimeError("not a PNG")
-    at, idat, width, height = 8, b"", 0, 0
-    while at < len(data):
-        length, kind = struct.unpack(">I4s", data[at:at + 8])
-        body = data[at + 8:at + 8 + length]
-        if zlib.crc32(kind + body) != struct.unpack(">I", data[at + 8 + length:at + 12 + length])[0]:
-            raise RuntimeError(f"bad CRC in {kind}")
-        if kind == b"IHDR":
-            width, height = struct.unpack(">II", body[:8])
-        elif kind == b"IDAT":
-            idat += body
-        at += 12 + length
-    raw = zlib.decompress(idat)
-    row = width * 4
-    if len(raw) != (row + 1) * height:
-        raise RuntimeError("PNG data has the wrong size")
-    pixels = bytearray()
-    for y in range(height):
-        kind = raw[y * (row + 1)]
-        line = bytearray(raw[y * (row + 1) + 1:(y + 1) * (row + 1)])
-        if kind == 1:  # sub: each byte is less the pixel to its left
-            for i in range(4, row):
-                line[i] = (line[i] + line[i - 4]) & 0xFF
-        elif kind == 2 and y > 0:  # up: less the pixel above
-            above = pixels[(y - 1) * row:y * row]
-            line = bytearray((a + b) & 0xFF for a, b in zip(line, above))
-        elif kind not in (0, 2):
-            raise RuntimeError(f"PNG row filter {kind} is not one the editor writes")
-        pixels += line
-    return width, height, bytes(pixels)
 
 
 def build_scene(tool, call, check):
