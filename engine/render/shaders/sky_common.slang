@@ -383,16 +383,22 @@ float cloud_air_shade(Sky s, float h) {
     return lerp(1.0 - shut, 1.0, saturate((h - s.cloud_base) / max(s.cloud_top - s.cloud_base, 1.0)));
 }
 
-// How much of the air's light at height `h` reaches a camera `alt` metres up past a cloud deck
-// between them: from under the deck the air over it (lit by a low sun, orange or bright) is
-// seen only through it, so little of it under an overcast and none under a storm's. Broken
-// cloud (cover 0.6 and less): all of it, its gaps letting it through.
-float cloud_view_through(Sky s, float alt, float h) {
-    if ((s.flags & 1u) == 0u || s.cloud_cover <= 0.6 || alt >= s.cloud_base) {
+// How much of the air's light at height `h`, `t` metres along the view, reaches a camera `alt`
+// metres up past a cloud deck between them: from under the deck the air over it (lit by a low
+// sun, orange or bright) is seen only through it, so little of it under an overcast and none
+// under a storm's. Only past the distance the layer fades out over (sky.slang's cs_clouds: 25
+// to 55 km): nearer, the clouds drawn over the sky hide it already, and the sky's light from
+// overhead (the ambient table, the deck's own light) keeps the air above it. Broken cloud
+// (cover 0.6 and less): all of it, its gaps letting it through. Eased out as the camera rises
+// through the layer (no step at its base).
+float cloud_view_through(Sky s, float alt, float h, float t) {
+    if ((s.flags & 1u) == 0u || s.cloud_cover <= 0.6 || alt >= s.cloud_top) {
         return 1.0;
     }
-    const float shut = smoothstep(0.6, 0.95, s.cloud_cover) * (0.5 + 0.5 * saturate(s.cloud_density));
-    return lerp(1.0, 1.0 - shut, saturate((h - s.cloud_base) / max(s.cloud_top - s.cloud_base, 1.0)));
+    const float thick = max(s.cloud_top - s.cloud_base, 1.0);
+    const float shut = smoothstep(0.6, 0.95, s.cloud_cover) * (0.5 + 0.5 * saturate(s.cloud_density)) *
+                       saturate((s.cloud_top - alt) / thick) * smoothstep(25000.0, 55000.0, t);
+    return 1.0 - shut * saturate((h - s.cloud_base) / thick);
 }
 
 // What a metre of air `h` metres up sends towards the eye (per unit of the
@@ -445,7 +451,7 @@ float3 sky_radiance(Sky s, float3 dir, float alt, bool multi, bool sky_table) {
         view_depth += air_extinction(h, s.haze) * ds;
         // (Past a deck the camera is under, only what comes through it: the low sun lit the air
         // over the deck out at the horizon, an orange band under a blizzard's sky at sunset.)
-        sum += exp(-view_depth) * air_scattering(s, h, pr, pm, multi) * (cloud_view_through(s, alt, h) * ds);
+        sum += exp(-view_depth) * air_scattering(s, h, pr, pm, multi) * (cloud_view_through(s, alt, h, t) * ds);
     }
     float3 land = float3(0.0, 0.0, 0.0);
     if (ground.x > 0.0) {
