@@ -194,7 +194,12 @@ ClusterMesh build(const TriangleMesh& source, std::span<const u8> locked, const 
     if (!locked.empty()) {
         locks.assign(unique, 0);
         for (usize i = 0; i < locked.size(); ++i) {
-            if (locked[i] != 0 && remap[i] != ~0u) locks[remap[i]] = meshopt_SimplifyVertex_Lock;
+            if (remap[i] == ~0u) continue;
+            if (locked[i] == k_vertex_seam) {
+                locks[remap[i]] |= meshopt_SimplifyVertex_Protect;
+            } else if (locked[i] != 0) {
+                locks[remap[i]] = meshopt_SimplifyVertex_Lock;
+            }
         }
     }
 

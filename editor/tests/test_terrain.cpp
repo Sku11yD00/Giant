@@ -14,8 +14,10 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <chrono>
+#include <map>
 #include <set>
 #include <thread>
 
@@ -169,11 +171,24 @@ GIANT_TEST("terrain meshes: with skirts a far tile thins to under two hundred tr
     }
     for (usize v = 0; v < usize{row} * row; ++v) top += sa.edge[v] == 1;
     GIANT_CHECK(top == 4u * 8u);
-    usize bottom = 0;
-    for (usize v = usize{row} * row; v < sa.edge.size(); ++v) bottom += sa.edge[v] == 1;
-    // (Two bottoms under each span, each at its own height.)
-    GIANT_CHECK(sa.mesh.vertices.size() == usize{row} * row + 4u * 8u * 2u);
-    GIANT_CHECK(bottom == 4u * 8u * 2u);
+    // (Two bottoms under each span, each at its own height, all locked; and the wall's twin of each
+    // edge top, a corner's one for each of its edges, locked as its top is.)
+    usize bottom = 0, twin = 0, twin_locked = 0;
+    for (usize v = usize{row} * row; v < sa.edge.size(); ++v) {
+        const Vec3 p = sa.mesh.vertices[v].position;
+        const usize under = usize{static_cast<u32>(p.z)} * row + static_cast<u32>(p.x);
+        if (p.y == sa.mesh.vertices[under].position.y) {
+            ++twin;
+            twin_locked += sa.edge[v] == 1;
+            // (The top's normal, its own uv: a seam the ground's shading never sees.)
+            GIANT_CHECK(sa.edge[v] == sa.edge[under] && sa.mesh.vertices[v].normal == sa.mesh.vertices[under].normal &&
+                        sa.mesh.vertices[v].uv.u != sa.mesh.vertices[under].uv.u);
+        } else {
+            bottom += sa.edge[v] == 1;
+        }
+    }
+    GIANT_CHECK(sa.mesh.vertices.size() == usize{row} * row + 4u * 8u * 2u + 4u * 65u);
+    GIANT_CHECK(bottom == 4u * 8u * 2u && twin == 4u * 65u && twin_locked == 4u * 9u);
     // The locked points survive every level, and the farthest is small.
     const geometry::ClusterMesh m = geometry::build_clusters(sa.mesh, sa.edge, geometry::Growing{false, {}});
     usize farthest = 0;
@@ -196,8 +211,8 @@ GIANT_TEST("terrain meshes: with skirts a far tile thins to under two hundred tr
         }
         GIANT_CHECK(seen == tops); // each of the far edge's 9 locked points
     }
-    // At every level the far edge's wall is whole from both sides (back faces are culled), and
-    // the top covers the whole tile.
+    // At every level the far edge's wall is whole, facing out of the tile (from inside it is
+    // under the ground), and the top covers the whole tile.
     const auto measure = [&](u32 depth, double& outward, double& inward, double& ground) {
         outward = inward = ground = 0.0;
         for (const geometry::Cluster& cl : m.clusters) {
@@ -217,11 +232,11 @@ GIANT_TEST("terrain meshes: with skirts a far tile thins to under two hundred tr
     };
     double wall_out = 0.0, wall_in = 0.0, ground0 = 0.0;
     measure(0, wall_out, wall_in, ground0);
-    GIANT_CHECK(wall_out > 8.0 * 64.0 && std::fabs(wall_in - wall_out) < 1e-3 && std::fabs(ground0 - 64.0 * 64.0) < 1e-2);
+    GIANT_CHECK(wall_out > 8.0 * 64.0 && wall_in == 0.0 && std::fabs(ground0 - 64.0 * 64.0) < 1e-2);
     for (u32 depth = 1; depth < m.levels; ++depth) {
         double out = 0.0, in = 0.0, ground = 0.0;
         measure(depth, out, in, ground);
-        GIANT_CHECK(out > 0.9 * wall_out && in > 0.9 * wall_in); // (the tops thin; the bottom stays)
+        GIANT_CHECK(out > 0.9 * wall_out && in == 0.0); // (the tops thin; the bottom stays)
         GIANT_CHECK(std::fabs(ground - 64.0 * 64.0) < 1.0);
     }
     // On rough ground (2 m noise sample to sample) no level mixes ground and wall in one
@@ -236,10 +251,12 @@ GIANT_TEST("terrain meshes: with skirts a far tile thins to under two hundred tr
         }
         const TileSurface sr = tile_surface(rough);
         const geometry::ClusterMesh mr = geometry::build_clusters(sr.mesh, sr.edge, geometry::Growing{false, {}});
-        std::set<std::tuple<float, float, float>> bottoms;
+        std::set<std::tuple<float, float, float>> bottoms; // (not the tops' twins)
         for (usize v = usize{row} * row; v < sr.mesh.vertices.size(); ++v) {
             const Vec3 p = sr.mesh.vertices[v].position;
-            bottoms.insert({p.x, p.y, p.z});
+            if (p.y != sr.mesh.vertices[usize{static_cast<u32>(p.z)} * row + static_cast<u32>(p.x)].position.y) {
+                bottoms.insert({p.x, p.y, p.z});
+            }
         }
         bool mixed = false;
         for (const geometry::Cluster& cl : mr.clusters) {
@@ -253,6 +270,73 @@ GIANT_TEST("terrain meshes: with skirts a far tile thins to under two hundred tr
         }
         GIANT_CHECK(!mixed);
     }
+    // A hollow across the edge (a river bed's), a cliff step in one sample, a notch: no wall stands
+    // above the edge at any level (a fin there drew a dark sun-shadow line along the tile's edge).
+    const auto hollow_at = [](float z) { return 0.02f * (z - 20.0f) * (z - 20.0f); };
+    const auto cliff_at = [](float z) { return z < 3.5f || (z > 12.5f && z < 19.5f) ? 0.0f : 30.0f; };
+    // (A one-sample notch in flat ground that lies on a diagonal between the span's corners.)
+    const auto notch_at = [](float z) { return z == 11.0f ? 0.0f : 5.0f; };
+    for (const auto& ground_at : {std::function<float(float)>(hollow_at), std::function<float(float)>(cliff_at),
+                                  std::function<float(float)>(notch_at)}) {
+        TileHeights hollow = tile_heights(t, a);
+        hollow.skirt = 5.0f;
+        const u32 side = 64 + 3;
+        for (u32 j = 0; j < side; ++j) {
+            for (u32 i = 0; i < side; ++i) hollow.heights[j * side + i] = ground_at(static_cast<float>(j) - 1.0f);
+        }
+        const TileSurface sw = tile_surface(hollow);
+        const geometry::ClusterMesh mw = geometry::build_clusters(sw.mesh, sw.edge, geometry::Growing{false, {}});
+        // How far the wall at x 64 rises over the edge: the line through the level's own tops there.
+        const auto above = [&](const std::vector<geometry::Vertex>& vertices, std::span<const u32> indices) {
+            std::map<float, float> edge; // z -> top
+            for (const u32 v : indices) {
+                const Vec3 p = vertices[v].position;
+                if (p.x == 64.0f && std::fabs(p.y - ground_at(p.z)) < 1e-3f) edge[p.z] = p.y;
+            }
+            const auto edge_at = [&](float z) {
+                auto hi = edge.lower_bound(z);
+                if (hi == edge.end()) return std::prev(hi)->second;
+                if (hi == edge.begin() || hi->first == z) return hi->second;
+                const auto lo = std::prev(hi);
+                return lo->second + (hi->second - lo->second) * (z - lo->first) / (hi->first - lo->first);
+            };
+            float worst = 0.0f;
+            for (usize k = 0; k + 2 < indices.size(); k += 3) {
+                const Vec3 p0 = vertices[indices[k]].position;
+                const Vec3 p1 = vertices[indices[k + 1]].position;
+                const Vec3 p2 = vertices[indices[k + 2]].position;
+                if (p0.x != 64.0f || p1.x != 64.0f || p2.x != 64.0f) continue;
+                // The triangle's top at every top's z it spans (the edge bends only there) and at its corners.
+                const float lo = std::min({p0.z, p1.z, p2.z}), hi = std::max({p0.z, p1.z, p2.z});
+                std::vector<float> zs{p0.z, p1.z, p2.z};
+                for (const auto& [z, y] : edge) {
+                    if (z > lo && z < hi) zs.push_back(z);
+                }
+                for (const float z : zs) {
+                    float wall_top = -1e30f;
+                    for (const auto& [a0, a1] : {std::pair{p0, p1}, std::pair{p1, p2}, std::pair{p2, p0}}) {
+                        if (a0.z == a1.z) {
+                            if (a0.z == z) wall_top = std::max({wall_top, a0.y, a1.y});
+                        } else if ((z - a0.z) * (z - a1.z) <= 0.0f) {
+                            wall_top = std::max(wall_top, a0.y + (a1.y - a0.y) * (z - a0.z) / (a1.z - a0.z));
+                        }
+                    }
+                    worst = std::max(worst, wall_top - edge_at(z));
+                }
+            }
+            return worst;
+        };
+        GIANT_CHECK(above(sw.mesh.vertices, sw.mesh.indices) < 1e-3f);
+        for (u32 depth = 0; depth < mw.levels; ++depth) {
+            std::vector<u32> level;
+            for (const geometry::Cluster& cl : mw.clusters) {
+                if (mw.groups[cl.group].depth != depth) continue;
+                level.insert(level.end(), mw.indices.begin() + cl.first_index,
+                             mw.indices.begin() + cl.first_index + cl.triangle_count * 3);
+            }
+            GIANT_CHECK(above(mw.vertices, level) < 1e-3f);
+        }
+    }
     // A hole on the edge: the span it is in keeps a wall under each step that has ground, its
     // tops locked, so the hole's outline is the same from both tiles.
     {
@@ -262,7 +346,7 @@ GIANT_TEST("terrain meshes: with skirts a far tile thins to under two hundred tr
         holed.heights[(1 + 10) * side + (1 + 64)] = std::numeric_limits<float>::quiet_NaN(); // edge vertex (64, 10)
         const TileSurface sh = tile_surface(holed);
         for (u32 j = 8; j <= 16; ++j) GIANT_CHECK((sh.edge[j * row + 64] == 1) == (j != 10));
-        GIANT_CHECK(sh.edge[20 * row + 64] == 0 && sh.edge[24 * row + 64] == 1); // (other spans as before)
+        GIANT_CHECK(sh.edge[20 * row + 64] == geometry::k_vertex_seam && sh.edge[24 * row + 64] == 1); // (other spans as before)
     }
     // Without skirts every edge vertex stays locked (tiles meet exactly).
     ha.skirt = 0.0f;

@@ -1391,11 +1391,18 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   their errors on smooth ground, more on very rough ground) falls on the
   skirts. A skirt's bottom has
   corners only under the locked tops (at the span's lowest top less the
-  skirt depth), all locked; the span's tops fan from its first top and a
-  quad joins the first and last tops to the bottoms, so no edge joins an
-  unlocked top to a bottom: the simplifier only slides tops along the
-  edge, and the wall follows its edge but never folds away (nor does the
-  ground dip into it on rough terrain); a span with a hole at
+  skirt depth), all locked. The wall hangs from twins of the edge tops (the
+  top's place and normal, another uv) and faces out of the tile (a crack
+  shows the higher tile's wall from the lower one's side); each span's
+  outline (its tops, then the two bottoms) is cut into triangles by ear
+  clipping, so no wall triangle stands above the edge where it dips or
+  climbs (a fan from the first top stood up out of a river bed's hollow,
+  and its sun shadow drew a dark line along the tile edge). The ground's
+  edge and the wall fold along one seam, its tops marked
+  `geometry::k_vertex_seam` (meshopt's Protect: clusterlod simplifies in
+  permissive mode): the simplifier only slides tops along the edge, and
+  the wall follows its edge, upright under it, but never folds away (nor
+  does the ground dip into it on rough terrain); a span with a hole at
   an edge sample keeps a quad under each step with ground, its tops
   locked. Sloppy simplification is off for any mesh with locked vertices
   (it dropped triangles between locked corners). Locking every edge

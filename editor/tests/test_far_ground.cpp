@@ -137,10 +137,15 @@ GIANT_TEST("far ground: a tile's surface leaves out triangles with no ground, an
     for (const geometry::Vertex& v : plain.mesh.vertices) GIANT_CHECK(std::isfinite(v.position.y));
     heights.skirt = 10.0f;
     const TileSurface walled = tile_surface(heights);
-    // 4 edges of 9 vertices: 8 quads each, both sides (4 triangles).
-    GIANT_CHECK(walled.mesh.indices.size() == plain.mesh.indices.size() + 4u * 8u * 4u * 3u);
-    GIANT_CHECK(walled.mesh.vertices.size() == plain.mesh.vertices.size() + 4u * 8u * 2u); // (a bottom at each end of each span)
-    GIANT_CHECK(walled.mesh.vertices.back().position.y == 2.0f - 10.0f && walled.edge.back() == 1);
+    // 4 edges of 9 vertices: 8 spans of one step each, two triangles facing out of the tile.
+    GIANT_CHECK(walled.mesh.indices.size() == plain.mesh.indices.size() + 4u * 8u * 2u * 3u);
+    // (A bottom at each end of each span, and the wall's twin of each edge top.)
+    GIANT_CHECK(walled.mesh.vertices.size() == plain.mesh.vertices.size() + 4u * 8u * 2u + 4u * 9u);
+    usize bottoms = 0;
+    for (usize v = plain.mesh.vertices.size(); v < walled.mesh.vertices.size(); ++v) {
+        bottoms += walled.mesh.vertices[v].position.y == 2.0f - 10.0f && walled.edge[v] == 1;
+    }
+    GIANT_CHECK(bottoms == 4u * 8u * 2u);
 }
 
 GIANT_TEST("far ground: the save writes each level's chunks over the tiles it wrote") {

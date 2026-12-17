@@ -1,6 +1,7 @@
 #include "terrain_meshes.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -49,6 +50,49 @@ float slope(float before, float at, float after, float spacing) {
     if (a) return (after - at) / spacing;
     if (b) return (at - before) / spacing;
     return 0.0f;
+}
+
+} // namespace
+
+namespace {
+
+// Cuts a simple polygon in a vertical wall (its corners in order, counter-clockwise seen with
+// `along` to the right and up up) into triangles inside it, by clipping ears; corners in a
+// straight line with their neighbours stay corners of bigger triangles.
+template <class Emit>
+void cut_wall(const std::vector<geometry::Vertex>& vertices, std::vector<u32> left, Vec3 along, Emit emit) {
+    const auto at = [&](u32 v) {
+        const Vec3 p = vertices[v].position;
+        return std::array<float, 2>{dot(p, along), p.y};
+    };
+    const auto turn = [](std::array<float, 2> a, std::array<float, 2> b, std::array<float, 2> c) {
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    };
+    while (left.size() > 3) {
+        const usize count = left.size();
+        bool clipped = false;
+        for (usize i = 0; i < count && !clipped; ++i) {
+            const u32 a = left[(i + count - 1) % count], b = left[i], c = left[(i + 1) % count];
+            const auto pa = at(a), pb = at(b), pc = at(c);
+            if (turn(pa, pb, pc) <= 1e-6f) continue; // (a dent, or in line)
+            bool inside = false;
+            // (A dent or an in-line corner on the ear's edge counts as in it: clipped over, a dent
+            // on the new side would leave the triangle standing over it, an in-line top unused.)
+            for (usize j = 0; j < count; ++j) {
+                const u32 v = left[j];
+                if (v == a || v == b || v == c) continue;
+                const auto p = at(v);
+                if (turn(at(left[(j + count - 1) % count]), p, at(left[(j + 1) % count])) > 1e-6f) continue;
+                inside = inside || (turn(pa, pb, p) >= 0.0f && turn(pb, pc, p) >= 0.0f && turn(pc, pa, p) >= 0.0f);
+            }
+            if (inside) continue;
+            emit(a, b, c);
+            left.erase(left.begin() + static_cast<std::ptrdiff_t>(i));
+            clipped = true;
+        }
+        if (!clipped) break; // (only corners in line are left: nothing to fill)
+    }
+    if (left.size() == 3 && turn(at(left[0]), at(left[1]), at(left[2])) > 1e-6f) emit(left[0], left[1], left[2]);
 }
 
 } // namespace
@@ -110,19 +154,50 @@ TileSurface tile_surface(const TileHeights& in) {
         // at no cost to the simplifier, and the walls vanished.) A span
         // with no ground at some top keeps a bottom under each top it has,
         // its tops locked too, so a hole's outline is the same either side.
-        const auto bottom_at = [&](u32 v, float y) {
-            geometry::Vertex bottom = out.mesh.vertices[v];
-            bottom.position.y = y;
-            out.mesh.vertices.push_back(bottom);
-            out.edge.push_back(1);
+        // The wall's own corners: a bottom, or a top's twin (the top's place and normal, another
+        // uv, which the ground's shading never reads: a seam). The simplifier keeps the seam
+        // between the ground's edge and its wall whole: a top only slides along the edge with
+        // its twin, never into the tile, so the wall stays upright under the edge.
+        const auto corner_at = [&](u32 v, float y, u8 lock) {
+            geometry::Vertex corner = out.mesh.vertices[v];
+            corner.position.y = y;
+            corner.uv.u += 1.0f;
+            out.mesh.vertices.push_back(corner);
+            out.edge.push_back(lock);
             return static_cast<u32>(out.mesh.vertices.size() - 1);
         };
+        const auto bottom_at = [&](u32 v, float y, Vec3) { return corner_at(v, y, 1); };
         const auto both_ways = [&](u32 a, u32 b, u32 c) {
             out.mesh.indices.insert(out.mesh.indices.end(), {a, b, c, a, c, b});
         };
-        const auto edge = [&](u32 i0, u32 j0, u32 di, u32 dj) {
+        const auto edge = [&](u32 i0, u32 j0, u32 di, u32 dj, Vec3 out_of_tile) {
+            // One side, facing out of the tile: the ground's edge and the wall then fold along
+            // one seam, which the simplifier keeps whole (a gap shows only the higher tile's
+            // wall, from the lower's side: its outer face).
+            const auto outward = [&](u32 a, u32 b, u32 c) {
+                const Vec3 pa = out.mesh.vertices[a].position;
+                const Vec3 facing = cross(out.mesh.vertices[b].position - pa, out.mesh.vertices[c].position - pa);
+                if (dot(facing, out_of_tile) >= 0.0f) {
+                    out.mesh.indices.insert(out.mesh.indices.end(), {a, b, c});
+                } else {
+                    out.mesh.indices.insert(out.mesh.indices.end(), {a, c, b});
+                }
+            };
+            const Vec3 along{static_cast<float>(di), 0.0f, static_cast<float>(dj)};
+            const auto cut_into_triangles = [&](const std::vector<u32>& outline, auto emit) {
+                cut_wall(out.mesh.vertices, outline, along, emit);
+            };
             const auto top_of = [&](u32 k) { return (j0 + k * dj) * row + (i0 + k * di); };
             const auto has = [&](u32 k) { return ground(i0 + k * di, j0 + k * dj); };
+            std::vector<u32> twins(n + 1, ~0u);
+            const auto twin_of = [&](u32 k) {
+                if (twins[k] == ~0u) {
+                    const u32 top = top_of(k);
+                    if (out.edge[top] == 0) out.edge[top] = geometry::k_vertex_seam;
+                    twins[k] = corner_at(top, out.mesh.vertices[top].position.y, out.edge[top]);
+                }
+                return twins[k];
+            };
             for (u32 first = 0; first < n; first += stride) {
                 const u32 last = std::min(first + stride, n);
                 bool whole = true;
@@ -133,16 +208,16 @@ TileSurface tile_surface(const TileHeights& in) {
                 }
                 if (whole) {
                     // (Straight below the span's lowest top, so every top stays above the bottom.)
-                    // The tops between fan from the first, so no edge joins one to a bottom: the
-                    // simplifier can only slide it along the edge, never down into the wall (on
-                    // rough ground it did, and the ground dipped into the skirt). The fan covers
-                    // where the edge rises over the line from first to last top, the quad under
-                    // that line the rest.
-                    const u32 b0 = bottom_at(top_of(first), lowest - in.skirt);
-                    const u32 b1 = bottom_at(top_of(last), lowest - in.skirt);
-                    both_ways(top_of(first), b0, b1);
-                    both_ways(top_of(first), b1, top_of(last));
-                    for (u32 k = first + 1; k < last; ++k) both_ways(top_of(first), top_of(k), top_of(k + 1));
+                    // The wall is the span's outline (its tops, then the two bottoms) cut into
+                    // triangles, so no triangle stands above the edge, however it dips or climbs
+                    // (a fan from the first top stood up out of a river bed's hollow, a fin its
+                    // sun shadow drew as a dark line along the tile's edge). As a level drops
+                    // tops between, the triangles next to them grow along the edge.
+                    const u32 b0 = bottom_at(top_of(first), lowest - in.skirt, out_of_tile);
+                    const u32 b1 = bottom_at(top_of(last), lowest - in.skirt, out_of_tile);
+                    std::vector<u32> outline{b0, b1};
+                    for (u32 k = last + 1; k-- > first;) outline.push_back(twin_of(k));
+                    cut_into_triangles(outline, [&](u32 a, u32 b, u32 c) { outward(a, b, c); });
                     continue;
                 }
                 // A hole in the span: a quad under each grounded step, every corner locked.
@@ -150,17 +225,17 @@ TileSurface tile_surface(const TileHeights& in) {
                     if (!has(k) || !has(k + 1)) continue;
                     const u32 t0 = top_of(k), t1 = top_of(k + 1);
                     out.edge[t0] = out.edge[t1] = 1;
-                    const u32 b0 = bottom_at(t0, out.mesh.vertices[t0].position.y - in.skirt);
-                    const u32 b1 = bottom_at(t1, out.mesh.vertices[t1].position.y - in.skirt);
+                    const u32 b0 = bottom_at(t0, out.mesh.vertices[t0].position.y - in.skirt, out_of_tile);
+                    const u32 b1 = bottom_at(t1, out.mesh.vertices[t1].position.y - in.skirt, out_of_tile);
                     both_ways(t0, b0, b1);
                     both_ways(t0, b1, t1);
                 }
             }
         };
-        edge(0, 0, 1, 0); // z = 0
-        edge(0, n, 1, 0); // z = far
-        edge(0, 0, 0, 1); // x = 0
-        edge(n, 0, 0, 1); // x = far
+        edge(0, 0, 1, 0, Vec3{0.0f, 0.0f, -1.0f}); // z = 0
+        edge(0, n, 1, 0, Vec3{0.0f, 0.0f, 1.0f});  // z = far
+        edge(0, 0, 0, 1, Vec3{-1.0f, 0.0f, 0.0f}); // x = 0
+        edge(n, 0, 0, 1, Vec3{1.0f, 0.0f, 0.0f});  // x = far
     }
     return out;
 }
