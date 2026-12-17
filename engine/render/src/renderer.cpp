@@ -424,7 +424,7 @@ Renderer::~Renderer() {
           m_shadow_clear_pages, m_shadow_clear_words, m_light_clear, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_sky_ambient_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_bloom_up, m_post,
-          m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_edge_reset, m_edge_list, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_particle_prepare, m_particle_draw, m_particle_composite,
+          m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_particle_prepare, m_particle_draw, m_particle_composite,
           m_resolve_spread, m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
@@ -654,7 +654,6 @@ bool Renderer::init() {
     m_bounce_pass = compute(shaders::resolve_bounce_cs(), "bounce light at half size");
     m_sun_pass = compute(shaders::resolve_sun_cs(), "sun shadows in a pass of their own");
     m_edge_reset = compute(shaders::resolve_edge_reset_cs(), "edge surfaces: list emptied");
-    m_edge_list = compute(shaders::resolve_edge_list_cs(), "edge surfaces: listed");
     m_edge_args = compute(shaders::resolve_edge_args_cs(), "edge surfaces: counted");
     m_edge_shade = compute(shaders::resolve_edges_cs(), "edge surfaces: shaded");
     m_ao_denoise = compute(shaders::ao_denoise_cs(), "ambient occlusion: denoise");
@@ -6686,7 +6685,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // (Its list keeps a pixel's x and y in 14 bits each.)
     bool edge_pass = frame.settings.edge_pass && sun_pass && m_multisampled && (half_bounce || !gi) &&
                      m_width <= 16384 && m_height <= 16384 &&
-                     m_edge_reset.valid() && m_edge_list.valid() && m_edge_args.valid() && m_edge_shade.valid();
+                     m_edge_reset.valid() && m_edge_args.valid() && m_edge_shade.valid();
     if (edge_pass && !m_edge_surfaces.valid() && !m_edges_failed) {
         // Room for a surface in two pixels (a wood at 4K lists about one in three, ...), the rest
         // shaded by shading itself.
@@ -6740,8 +6739,22 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         cmd.barrier(m_bounce_light, rhi::ResourceState::shader_read);
         cmd.end_timing();
     }
+    if (edge_pass) {
+        // (cs_sun lists the edge pass's surfaces as it goes: its list's count empty before, once
+        // when its buffer is new; after, cs_edge_args empties it for the next frame.)
+        cmd.barrier(m_edge_surfaces, rhi::ResourceState::shader_write);
+        if (m_edges_new) {
+            gpu::ResolvePush reset = push;
+            cmd.set_pipeline(m_edge_reset);
+            cmd.push(reset);
+            cmd.dispatch(1);
+            cmd.barrier(m_edge_surfaces, rhi::ResourceState::shader_write);
+            m_edges_new = false;
+        }
+    }
     if (sun_pass) {
-        // (resolve.slang's cs_sun, the same way.)
+        // (resolve.slang's cs_sun, the same way; with the edge pass on, it lists the edge
+        // pixels' other surfaces too.)
         cmd.begin_timing("sun shadows");
         cmd.barrier(m_sun_shadow, rhi::ResourceState::shader_write);
         gpu::ResolvePush sun = push;
@@ -6750,6 +6763,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         cmd.push(sun);
         cmd.dispatch((m_width + 7) / 8, (m_height + 7) / 8);
         cmd.barrier(m_sun_shadow, rhi::ResourceState::shader_read);
+        if (edge_pass) cmd.barrier(m_edge_surfaces, rhi::ResourceState::shader_write); // (its list done)
         cmd.end_timing();
     }
     // The light in the air (fog_light.slang), which shading's fog reads: from the sun's
@@ -6777,24 +6791,13 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     // (After the air light: the others' fog and light shafts are this frame's, as the own surface's.)
     if (edge_pass) {
-        // (resolve.slang's cs_edge_reset, cs_edge_list, cs_edge_args and cs_edges: shading's own
+        // (resolve.slang's cs_edge_args and cs_edges, on the list cs_sun made: shading's own
         // push; the dispatch's arguments in ps_glass's `behind`.)
         cmd.begin_timing("edge surfaces");
         cmd.barrier(m_edge_surfaces, rhi::ResourceState::shader_write);
         cmd.barrier(m_edge_dispatch, rhi::ResourceState::shader_write);
         gpu::ResolvePush edges = push;
         edges.behind = m_device.write_descriptor(m_edge_dispatch);
-        if (m_edges_new) {
-            cmd.set_pipeline(m_edge_reset); // (after, cs_edge_args empties it for the next frame)
-            cmd.push(edges);
-            cmd.dispatch(1);
-            cmd.barrier(m_edge_surfaces, rhi::ResourceState::shader_write);
-            m_edges_new = false;
-        }
-        cmd.set_pipeline(m_edge_list);
-        cmd.push(edges);
-        cmd.dispatch((m_width + 7) / 8, (m_height + 7) / 8);
-        cmd.barrier(m_edge_surfaces, rhi::ResourceState::shader_write);
         cmd.set_pipeline(m_edge_args);
         cmd.push(edges);
         cmd.dispatch(1);
