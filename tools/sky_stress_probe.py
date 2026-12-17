@@ -8,9 +8,9 @@ clouds, storms, fog, rain and snow. Sections (each can be run alone: python sky_
   E  extremes: wind 200, haze 0 / 10, fog 1 @ 1 m / 10000 m, scale 0.25 / 4, base 100 + 10 km thick, steps 8 / 256
   F  thunderstorm costs: 15 km off, under the base, inside the tower, above the anvil, from 20 km over a deck
   G  polar summer midnight, moonless night storm, rain from 20 km up
-  N  night: every preset at 23:00 and 02:00 on two days half a moon apart (street, 300 m, a lamp close up,
+  N  night: every preset at 23:00 and 02:00 on a full moon and a new one (street, 300 m, a lamp close up,
      looking up), plus lightning in rain and a blizzard by the lamps; the moon's light and phase per shot
-  T  dawn and dusk: seven weathers through twilight, sunrise, early morning, late afternoon, sunset and dusk
+  T  dawn and dusk: eight weathers through twilight, sunrise, early morning, late afternoon, sunset and dusk
      (45 N at midsummer: the sun rises about 4:15 and sets about 19:45), street + 300 m views
 Shots to screenshots/ (sky_*), per-shot weather + GPU passes to sky_stress_out/frames.jsonl.
 
@@ -249,9 +249,10 @@ def main() -> int:
                     safe(f"T_{preset}_{hours}", t)
 
         if "N" in sections:
-            lamp = ([6, h + 1.7, 6], [14, h + 3.0, -10])
+            lx, lz = sandbox.lanterns()[3]
+            lamp = ([0, h + 1.7, lz + 6], [lx, h + 3.0, lz])
             up = ([0, h + 1.7, 0], [0, h + 2000, -300])
-            for day in (172, 187):
+            for day in (168, 183):  # (a full moon, a new one)
                 for preset in PRESETS:
                     for hours in (23.0, 2.0):
                         def n(preset=preset, hours=hours, day=day):

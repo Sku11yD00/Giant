@@ -10,18 +10,20 @@ keyboard):
 
     1 to 0       the weather, blended in over 6 s: clear, fair, cloudy, overcast, rain, storm, thunderheads,
                  snow, blizzard, fog
-    O / P        the weather changes on its own (spells of a few minutes here: the clock runs fast) / it stays
-    - / =        the wind: calm / a gale
-    [ / ]        ground fog: none / thick (on top of the weather chosen)
-    F1 to F8     the time: dawn twilight (4:00), sunrise (4:45), morning (8:00), noon, afternoon (17:00),
+    O / P        the weather changes on its own (its spells, two hours each, passed in two minutes) / it stays
+    - / =        the wind: calm / a gale (kept as the weather changes, until set again)
+    [ / ]        ground fog: none / thick (kept as the weather changes, until set again)
+    F1 to F8     the time: dawn twilight (3:40), sunrise (4:20), morning (8:00), noon, afternoon (17:00),
                  sunset (19:45), dusk (20:30), night (23:30)
     T / Y        the clock runs (a day in about two and a half minutes) / stops
-    M            the moon: full / new (the night's light)
+    M            the moon: full / new (the night's light; the sun's place moves a little with the day)
     Z / X        the view: lifted to the previous / next place to look from (over the square at 30 m, 300 m
                  up, at the clouds, over them, over the forest); you stand on a small platform there
     H            back down to the street
     K / L        the list of keys shown / hidden
     Esc          the pause menu (its Quit to editor ends play)
+
+Keys are read five times a second: two pressed within that, only the second counts.
 
 The script stays connected while you play (it does what the keys ask and keeps the weather, time and
 view on screen): close the editor's window to end it. Nothing is saved.
@@ -39,10 +41,11 @@ import sandbox  # noqa: E402
 
 PRESETS = ("clear", "fair", "cloudy", "overcast", "rain", "storm", "thunderheads", "snow", "blizzard", "fog")
 BLEND_SECONDS = 6.0
-TIMES = (("f1", 4.0, "dawn twilight"), ("f2", 4.75, "sunrise"), ("f3", 8.0, "morning"), ("f4", 12.0, "noon"),
+TIMES = (("f1", 3.67, "dawn twilight"), ("f2", 4.33, "sunrise"), ("f3", 8.0, "morning"), ("f4", 12.0, "noon"),
          ("f5", 17.0, "afternoon"), ("f6", 19.75, "sunset"), ("f7", 20.5, "dusk"), ("f8", 23.5, "night"))
 CLOCK_FAST = 600.0         # game seconds a real second while the clock runs: a day in 144 s
-MOON_DAYS = (172, 186)     # two days half a lunar month apart (which is full is read back from get_time)
+MOON_DAYS = (168, 183)     # a full moon and a new one (engine/world clock: new on day 1, a month 365/12 days)
+WEATHER_PACE = 60.0        # the weather's clock while it changes on its own: a 2-hour spell in 2 minutes
 WIND = {"minus": 1.0, "equals": 25.0}
 FOG = {"left_bracket": 0.0, "right_bracket": 0.6}
 # Where the lift takes you: (name, feet x, metres over the town, z). The first is the street, where play starts.
@@ -113,6 +116,9 @@ class Sandbox:
         self.tool, self.town_h, self.lift = tool, town_h, lift
         self.preset, self.changes, self.view, self.day = "fair", 0.0, 0, MOON_DAYS[0]
         self.note, self.note_since = "", 0.0
+        self.wind, self.fog = None, None   # set by keys: kept over presets
+        self.blend_end = 0.0               # when the preset's blend ends (a later change must not cut it)
+        self.weather_clock, self.ticked = None, time.monotonic()
 
     def weather_line(self):
         extra = ", changing on its own" if self.changes > 0.0 else ""
@@ -124,16 +130,27 @@ class Sandbox:
     def act(self, action):
         kind, value = action
         tool = self.tool
+        # (A change made mid-blend blends on to the end of the preset's: set_weather starts a new blend
+        # from what shows, and one over less time cut the preset's short.)
+        over = lambda own: max(own, self.blend_end - time.monotonic())  # noqa: E731
         if kind == "weather":
             self.preset = value
-            tool("set_weather", {"preset": value, "changes": self.changes, "over_seconds": BLEND_SECONDS})
+            args = {"preset": value, "changes": self.changes, "over_seconds": BLEND_SECONDS}
+            if self.wind is not None:
+                args["wind_speed"] = self.wind
+            if self.fog is not None:
+                args["fog_density"] = self.fog
+            tool("set_weather", args)
+            self.blend_end = time.monotonic() + BLEND_SECONDS
         elif kind == "changes":
             self.changes = value
-            tool("set_weather", {"changes": value})
+            tool("set_weather", {"changes": value, "over_seconds": over(1.0)})
         elif kind == "wind":
-            tool("set_weather", {"wind_speed": value, "over_seconds": 2.0})
+            self.wind = value
+            tool("set_weather", {"wind_speed": value, "over_seconds": over(2.0)})
         elif kind == "fog":
-            tool("set_weather", {"fog_density": value, "over_seconds": 3.0})
+            self.fog = value
+            tool("set_weather", {"fog_density": value, "over_seconds": over(3.0)})
         elif kind == "time":
             tool("set_time", {"hours": value})
         elif kind == "clock":
@@ -151,20 +168,48 @@ class Sandbox:
         """The player carried by the lift to view `index` (0: set down on the street, the lift parked)."""
         tool = self.tool
         player = tool("get_player")
-        feet = player["position"]
+        feet = player.get("position")
+        if not player.get("playing") or feet is None:
+            return
         if player.get("carried_by") is None:
             # The lift slid under the player's feet where they stand, then carries them.
             tool("set_entity", {"id": self.lift, "position": [feet[0], feet[1] - 0.16, feet[2]]})
             tool("carry_player", {"entity": self.lift})
         _, x, up, z = VIEWS[index]
-        tool("set_entity", {"id": self.lift, "position": [x, self.town_h + up - 0.16 + (0.5 if index == 0 else 0.0), z]})
+        to_y = self.town_h + up + (0.5 if index == 0 else 0.0)
+        tool("set_entity", {"id": self.lift, "position": [x, to_y - 0.16, z]})
         if index == 0:
-            # Back on the street: let go just over it, and park the lift under the town.
-            time.sleep(0.3)
+            # Back on the street: let go just over it once there (the body follows the entity within a
+            # frame or a few: let go before, the player fell from where the lift was), and park the lift.
+            self.wait(lambda: abs((tool("get_player").get("position") or [0, 1e9, 0])[1] - to_y) < 1.0)
             tool("carry_player", {"release": True})
-            time.sleep(0.2)
+            self.wait(lambda: tool("get_player").get("carried_by") is None)
             tool("set_entity", {"id": self.lift, "position": [0.0, self.town_h + LIFT_PARK, 0.0]})
         self.view = index
+
+    wait_frames = None  # (--check: frames go by on request; playing: they go by on their own)
+
+    def wait(self, done, tries=40):
+        for _ in range(tries):
+            if done():
+                return True
+            if self.wait_frames is not None:
+                self.wait_frames(3)
+            else:
+                time.sleep(0.05)
+        return done()
+
+    def tick(self):
+        """While the weather changes on its own, its clock runs WEATHER_PACE times as fast (view state)."""
+        now = time.monotonic()
+        dt, self.ticked = min(now - self.ticked, 1.0), now
+        if self.changes <= 0.0:
+            self.weather_clock = None
+            return
+        if self.weather_clock is None:
+            self.weather_clock = float((self.tool("get_weather").get("changing") or {}).get("seconds", 0.0))
+        self.weather_clock += dt * WEATHER_PACE
+        self.tool("set_weather", {"weather_seconds": self.weather_clock})
 
     def show(self):
         t = self.tool("get_time")
@@ -224,10 +269,13 @@ def stay(editor, box, plan):
             keys = editor.tool("get_key_binds")
             if keys["presses"] != seen:
                 seen = follow_keys(box, plan, keys["presses"], keys.get("last"))
+            box.tick()
             box.show()
         except RuntimeError as problem:
             if "closed the connection" in str(problem):
                 raise
+        except (KeyError, TypeError):
+            continue  # (play stopped between a read and its use)
 
 
 def check(editor, box, plan):
@@ -252,10 +300,19 @@ def check(editor, box, plan):
     binds = tool("get_key_binds")
     expect(len(binds["binds"]) == len(plan) and not any(b.get("refused") for b in binds["binds"]),
            f"every key is bound and none refused: {binds['binds']}")
+    box.wait_frames = editor.hover
     for i, name in enumerate(PRESETS):
         press(str((i + 1) % 10))
         w = tool("get_weather")["weather"]
         expect(w is not None and box.preset == name, f"key {(i + 1) % 10} chose {name}: {box.preset}")
+        if name == "clear":
+            expect(w["cloud_cover"] == 0.0, f"1 clears the sky: {w['cloud_cover']}")
+        if name == "overcast":
+            expect(w["cloud_cover"] >= 0.9, f"4 covers it: {w['cloud_cover']}")
+        if name == "snow":
+            expect(w["temperature"] < 0.0, f"8 is cold: {w['temperature']}")
+        if name == "fog":
+            expect(w["fog_density"] > 0.0, f"0 is foggy: {w['fog_density']}")
     press("6")  # storm, then the extras on it
     press("equals")
     expect(abs(tool("get_weather")["weather"]["wind_speed"] - WIND["equals"]) < 1e-3, "= blows a gale")
@@ -267,8 +324,16 @@ def check(editor, box, plan):
     expect(tool("get_weather")["weather"]["fog_density"] == 0.0, "[ clears the fog")
     press("o")
     expect(tool("get_weather")["weather"]["changes"] > 0.0, "O lets the weather change")
+    seconds = float((tool("get_weather").get("changing") or {}).get("seconds", 0.0))
+    box.ticked -= 1.0
+    box.tick()
+    expect(float((tool("get_weather").get("changing") or {}).get("seconds", 0.0)) > seconds + 30.0,
+           "while it changes, its clock runs fast")
     press("p")
     expect(tool("get_weather")["weather"]["changes"] == 0.0, "P holds it")
+    press("equals")
+    press("3")  # a preset keeps the wind set by a key
+    expect(abs(tool("get_weather")["weather"]["wind_speed"] - WIND["equals"]) < 1e-3, "a preset keeps the gale")
     for key, hours, name in TIMES:
         press(key)
         clock = tool("get_time")
@@ -278,9 +343,14 @@ def check(editor, box, plan):
     expect(abs((tool("get_time").get("clock") or {}).get("speed", 0.0) - CLOCK_FAST) < 1e-3, "T runs the clock")
     press("y")
     expect((tool("get_time").get("clock") or {}).get("speed", 1.0) == 0.0, "Y stops it")
-    day = box.day
-    press("m")
-    expect(box.day != day and (tool("get_time").get("clock") or {}).get("day") == box.day, "M changes the moon's day")
+    press("f8")
+    lits = []
+    for _ in range(2):
+        press("m")
+        clock = tool("get_time")
+        expect((clock.get("clock") or {}).get("day") == box.day, f"M sets the moon's day {box.day}")
+        lits.append((clock.get("moon") or {}).get("lit", -1.0))
+    expect(max(lits) > 0.95 and min(lits) < 0.05, f"M gives a full moon and a new one: {lits}")
     # The lift: up through every view, then home.
     for i in range(1, len(VIEWS)):
         press("x")
@@ -291,7 +361,10 @@ def check(editor, box, plan):
         expect(player.get("carried_by") == box.lift and abs(feet[1] - (box.town_h + up)) < 3.0,
                f"X lifts to {VIEWS[i][0]}: {feet}, carried by {player.get('carried_by')}")
     press("z")
-    expect(box.view == len(VIEWS) - 2, f"Z goes back a view: {box.view}")
+    editor.hover(20)
+    feet = tool("get_player")["position"]
+    expect(box.view == len(VIEWS) - 2 and abs(feet[1] - (box.town_h + VIEWS[-2][2])) < 3.0,
+           f"Z goes back a view: {box.view}, {feet}")
     press("h")
     editor.hover(60)
     player = tool("get_player")
@@ -299,6 +372,7 @@ def check(editor, box, plan):
            f"H sets the player down on the street: {player['position']}, carried by {player.get('carried_by')}")
     press("l")
     press("k")
+    expect(tool("get_key_binds")["last"].get("ok") is True, "K and L show the list")
     return failures
 
 
