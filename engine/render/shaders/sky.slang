@@ -555,7 +555,10 @@ float storm_reach(Storm c, float hn, out float spread) {
 // its core, bulged by its billows, the top domed (overshooting) over the
 // middle; the anvil: a wedge spread from the tower's upper part, thick at
 // the tower and thinning to its edge, its underside rising outwards.
-float storm_cloud(Sky s, Storm c, float3 p, float y, float2 lean, out float rain, out float lumps) {
+// `spacing`: the metres between the march's samples there. Billows finer than that are taken
+// at their mean: each pixel's jittered samples caught a different few of them (the march has no
+// history to average them over), a grain over the towers and anvils.
+float storm_cloud(Sky s, Storm c, float3 p, float y, float2 lean, float spacing, out float rain, out float lumps) {
     rain = 0.0;
     lumps = 0.5;
     const float hn = (y - c.base) / (c.top - c.base);
@@ -585,8 +588,17 @@ float storm_cloud(Sky s, Storm c, float3 p, float y, float2 lean, out float rain
         return 0.0;
     }
     const float4 n = cloud_noise(s, billow_at(s, p, k_storm_billow_metres));
-    const float4 m = cloud_noise(s, billow_at(s, p, k_storm_billow_metres * 0.4) + float3(0.31, 0.57, 0.19));
-    lumps = (n.r * 0.55 + n.g * 0.3 + n.b * 0.15) * 0.7 + (m.r * 0.6 + m.g * 0.4) * 0.3; // (about 0.2 to 0.8)
+    // (The fine octave's cells are 45 to 180 m, the coarse one's smallest 225 m: each faded to
+    // its mean as the samples spread past about a third of them. Kept whole where a sample is
+    // about every 50 m: the fine steps near the camera and at a storm's skin close up.)
+    const float fine = saturate((150.0 - spacing) / 100.0);
+    const float coarse = saturate((700.0 - spacing) / 400.0);
+    float m_lumps = 0.5;
+    if (fine > 0.0) {
+        const float4 m = cloud_noise(s, billow_at(s, p, k_storm_billow_metres * 0.4) + float3(0.31, 0.57, 0.19));
+        m_lumps = lerp(0.5, m.r * 0.6 + m.g * 0.4, fine);
+    }
+    lumps = (n.r * 0.55 + n.g * 0.3 + lerp(0.5, n.b, coarse) * 0.15) * 0.7 + m_lumps * 0.3; // (about 0.2 to 0.8)
     const float d_tower = length(p.xz - c.xz);
     // The tower, its edge pushed well out and in by the billows (turrets, cauliflower).
     const float core = storm_core(c, hn) * (0.6 + 0.8 * lumps);
@@ -761,7 +773,8 @@ float4 march_storm(Sky s, Storm c, float3 dir, float scene, float jitter, float3
         const float y = height_at(s.cam_alt, p);
         float rain;
         float lumps;
-        const float shape = storm_cloud(s, c, p, y, lean, rain, lumps);
+        const float spacing = fine_left > 0u ? max(max(ds / 16.0, 40.0), t * pixel) : ds;
+        const float shape = storm_cloud(s, c, p, y, lean, spacing, rain, lumps);
         if (shape > 0.0 && !met) {
             met = true;
             fine_left = k_storm_fine_steps;

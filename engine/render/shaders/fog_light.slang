@@ -124,6 +124,9 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID) {
             const float t = from + 0.5 * ds;
             const float3 p = eye + dir * t;
             const float fog = fog_density_at(s, p.y);
+            // The dust thins out upwards as the haze does, from the weather's ground level: from
+            // high up (tens of km) the same dust as on the ground lit the black of space a tan haze.
+            const float dust = push.dust * exp(-clamp((s.cam_alt - s.fog_floor + p.y) / k_mie_height, 0.0, 80.0));
             const float through = exp(-(depth + fog * (0.5 * ds)));
             float sun = 1.0;
             if (sun_on) {
@@ -137,10 +140,10 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID) {
             share = lit / weight;
             float3 in_light = float3(0.0, 0.0, 0.0);
             if (lamps_on) {
-                in_light = lamps_in_air(e, f, position, eye, dir, from, to, t * forward) * (fog + push.dust);
+                in_light = lamps_in_air(e, f, position, eye, dir, from, to, t * forward) * (fog + dust);
             }
-            if (sun_on && push.dust > 0.0) {
-                in_light += s.sun_light * (sun * cloud_shadow(s, p) * sun_phase * push.dust * ds);
+            if (sun_on && dust > 0.0) {
+                in_light += s.sun_light * (sun * cloud_shadow(s, p) * sun_phase * dust * ds);
             }
             light += in_light * through;
             depth += fog * ds;
