@@ -277,14 +277,30 @@ std::optional<TimelineEdit> move_timeline_marker(const world::Cutscene& c, const
     return edit;
 }
 
+ai::Json camera_look_args(const world::CameraLook& l) {
+    switch (l.kind) {
+    case world::CameraLook::Kind::entity:
+        if (l.offset) return {{"entity", l.entity}, {"offset", {l.offset->x, l.offset->y, l.offset->z}}};
+        return l.entity;
+    case world::CameraLook::Kind::point: return {l.point.x, l.point.y, l.point.z};
+    case world::CameraLook::Kind::own: return "own";
+    case world::CameraLook::Kind::none: break;
+    }
+    return nullptr;
+}
+
 std::optional<TimelineEdit> change_timeline_key(const world::Cutscene& c, const TimelineMarker& m, const TimelineKeyChange& change,
                                                 std::string& why) {
     if (m.kind != TimelineRowKind::camera && m.kind != TimelineRowKind::track) {
         why = "only a key has a position and an ease";
         return std::nullopt;
     }
-    if (!change.position && !change.ease) {
+    if (!change.position && !change.ease && !change.look_at) {
         why = "nothing to change";
+        return std::nullopt;
+    }
+    if (change.look_at && m.kind != TimelineRowKind::camera) {
+        why = "only a camera key looks at something";
         return std::nullopt;
     }
     const std::optional<double> t = timeline_marker_time(c, m);
@@ -298,6 +314,7 @@ std::optional<TimelineEdit> change_timeline_key(const world::Cutscene& c, const 
     if (m.kind == TimelineRowKind::track) edit.args["track"] = m.track;
     if (change.position) edit.args["position"] = {change.position->x, change.position->y, change.position->z};
     if (change.ease) edit.args["ease"] = world::to_string(*change.ease);
+    if (change.look_at) edit.args["look_at"] = camera_look_args(*change.look_at);
     edit.select = m; // (a key changed in place stays where it is)
     return edit;
 }
@@ -363,6 +380,8 @@ double timeline_step_frame(double t, double fps, int direction, double seconds) 
 ai::Json timeline_export_args(const std::string& cutscene, const TimelineExport& e) {
     ai::Json args = {{"name", cutscene}, {"fps", e.fps}, {"video", e.video}};
     if (e.png) args["frames"] = "png";
+    if (e.preroll > 0.0f) args["preroll"] = std::min(static_cast<double>(e.preroll), k_export_most_preroll);
+    if (!e.settle) args["settle"] = false;
     if (e.width > 0 && e.height > 0) {
         args["width"] = e.width;
         args["height"] = e.height;
@@ -388,6 +407,13 @@ ExportProgress export_progress(const CutsceneExport& e) {
     switch (e.phase()) {
     case CutsceneExport::Phase::idle: return p;
     case CutsceneExport::Phase::frames:
+        if (e.prerolled() < e.preroll_frames()) {
+            // (Before frame 0: the pre-roll's steps, or the world at `from` waited for before them.)
+            p.done = static_cast<float>(static_cast<double>(e.prerolled()) / static_cast<double>(e.preroll_frames()));
+            std::snprintf(words, size, "pre-roll: %llu of %llu steps", static_cast<unsigned long long>(e.prerolled()),
+                          static_cast<unsigned long long>(e.preroll_frames()));
+            break;
+        }
         p.done = static_cast<float>(static_cast<double>(e.taken()) / frames);
         std::snprintf(words, size, "frame %llu of %llu", static_cast<unsigned long long>(e.taken()),
                       static_cast<unsigned long long>(e.frames()));

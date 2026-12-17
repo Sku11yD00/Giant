@@ -35,6 +35,14 @@ std::string point(const char* what, const DVec3& v) {
     return {};
 }
 
+// What is wrong with a look_at: an entity's id, or a point within reach.
+std::string look(const CameraLook& l) {
+    if (l.kind == CameraLook::Kind::entity && l.entity == 0) return ".look_at must be an entity's id";
+    if (l.kind == CameraLook::Kind::entity && l.offset) return point(".look_at.offset", *l.offset);
+    if (l.kind == CameraLook::Kind::point) return point(".look_at", l.point);
+    return {};
+}
+
 // A key's time: within the cutscene, after the one before.
 std::string key_time(double t, double seconds, const double* before) {
     if (std::string bad = number(".t", t, 0.0, seconds); !bad.empty()) return bad + " (the cutscene's seconds)";
@@ -135,6 +143,8 @@ std::optional<std::string> check_cutscene(const Cutscene& c) {
     if (!std::isfinite(c.seconds) || c.seconds < k_min_cutscene_seconds || c.seconds > k_max_cutscene_seconds) {
         return "seconds must be " + range_text(k_min_cutscene_seconds, k_max_cutscene_seconds);
     }
+    if (std::string bad = look(c.look_at); !bad.empty()) return bad.substr(1);
+    if (c.look_at.kind == CameraLook::Kind::own) return "look_at \"own\" is a camera key's (the cutscene's is an entity, a point or none)";
     if (c.camera.size() > k_max_cutscene_keys) return "camera must have at most " + std::to_string(k_max_cutscene_keys) + " keys";
     for (usize i = 0; i < c.camera.size(); ++i) {
         const CameraKey& k = c.camera[i];
@@ -149,6 +159,7 @@ std::optional<std::string> check_cutscene(const Cutscene& c) {
         if (bad.empty() && (k.fov_degrees != 0.0f) != (c.camera[0].fov_degrees != 0.0f)) {
             bad = ".vertical_fov_degrees must be given on every camera key or none";
         }
+        if (bad.empty()) bad = look(k.look_at);
         if (!bad.empty()) return where("camera", i) + bad;
     }
     if (c.tracks.size() > k_max_cutscene_tracks) return "tracks must be at most " + std::to_string(k_max_cutscene_tracks);
@@ -257,20 +268,67 @@ DVec3 centripetal_catmull_rom(const DVec3& p0, const DVec3& p1, const DVec3& p2,
     return p1 + r;
 }
 
-CameraPose sample_camera(std::span<const CameraKey> keys, double t) {
+std::optional<std::pair<float, float>> camera_facing(const DVec3& from, const DVec3& target, float yaw) {
+    const DVec3 d = target - from;
+    const double flat = std::sqrt(d.x * d.x + d.z * d.z);
+    const double height = std::fabs(d.y);
+    if (!std::isfinite(flat) || !std::isfinite(d.y) || (flat < 1e-9 && height < 1e-9)) return std::nullopt;
+    // (As set_camera's look_at: yaw 0 looks down -Z, 90 to -X. Straight up or down, by how far
+    // across against how far up, at any distance: the yaw it had.)
+    const bool vertical = flat <= 1e-6 * height;
+    const float facing_yaw = vertical ? yaw : radians_to_degrees(static_cast<float>(std::atan2(-d.x, -d.z)));
+    const float pitch = radians_to_degrees(static_cast<float>(std::atan2(d.y, flat)));
+    return std::pair{facing_yaw, std::clamp(pitch, -89.0f, 89.0f)};
+}
+
+std::pair<float, float> camera_key_facing(const CameraKey& k, const CameraLook& fallback, const DVec3& from, double t,
+                                          const CameraLookTargets* targets, bool* missing) {
+    const CameraLook& l = k.look_at.on() ? k.look_at : fallback;
+    const std::pair<float, float> own{k.yaw_degrees, k.pitch_degrees};
+    if (!l.aims()) return own; // (none, or the key's own)
+    std::optional<DVec3> at;
+    if (l.kind == CameraLook::Kind::point) {
+        at = l.point;
+    } else if (targets != nullptr) {
+        at = targets->look_target(l.entity, t, !l.offset.has_value());
+        if (at && l.offset) *at += *l.offset;
+    }
+    std::optional<std::pair<float, float>> facing;
+    if (at) facing = camera_facing(from, *at, k.yaw_degrees);
+    if (!facing) {
+        if (missing != nullptr) *missing = true;
+        return own;
+    }
+    return *facing;
+}
+
+CameraPose sample_camera(std::span<const CameraKey> keys, double t) { return sample_camera(keys, t, CameraLook{}, nullptr); }
+
+CameraPose sample_camera(std::span<const CameraKey> keys, double t, const CameraLook& fallback,
+                         const CameraLookTargets* targets, bool* missing) {
     double u = 0.0;
     const usize i = locate(keys, t, u);
     const CameraKey& k = keys[i];
-    CameraPose pose{k.position, static_cast<float>(std::remainder(static_cast<double>(k.yaw_degrees), 360.0)),
-                    k.pitch_degrees, k.fov_degrees};
+    bool lost = false;
+    CameraPose pose{k.position, 0.0f, 0.0f, k.fov_degrees};
+    if (u > 0.0) pose.position = curve(keys, i, u);
+    // Each key's look from where the camera is now (a target the camera follows stays faced).
+    const auto [yaw, pitch] = camera_key_facing(k, fallback, pose.position, t, targets, &lost);
+    pose.yaw_degrees = static_cast<float>(std::remainder(static_cast<double>(yaw), 360.0));
+    pose.pitch_degrees = pitch;
     if (u > 0.0) {
         const CameraKey& n = keys[i + 1];
-        pose.position = curve(keys, i, u);
-        pose.yaw_degrees = turn_between(k.yaw_degrees, n.yaw_degrees, u);
-        pose.pitch_degrees = static_cast<float>(k.pitch_degrees + (n.pitch_degrees - k.pitch_degrees) * u);
+        const auto [next_yaw, next_pitch] = camera_key_facing(n, fallback, pose.position, t, targets, &lost);
+        pose.yaw_degrees = turn_between(yaw, next_yaw, u);
+        pose.pitch_degrees = static_cast<float>(pitch + (next_pitch - pitch) * u);
         pose.fov_degrees = static_cast<float>(k.fov_degrees + (n.fov_degrees - k.fov_degrees) * u);
     }
+    if (missing != nullptr) *missing = lost;
     return pose;
+}
+
+CameraPose sample_camera(const Cutscene& cutscene, double t, const CameraLookTargets* targets, bool* missing) {
+    return sample_camera(cutscene.camera, t, cutscene.look_at, targets, missing);
 }
 
 void sample_track(const EntityTrack& track, double t, TrackPose& out) {

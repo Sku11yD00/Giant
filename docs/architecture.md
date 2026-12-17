@@ -6370,6 +6370,55 @@ blow the curve up), the camera's yaw goes the short way round (359 to 1
 passes 0), rotations are slerped the short way, scales lerped. A track keys
 rotation and scale on every key or none; none leaves the entity's own.
 
+A camera key may `look_at` an entity (its id) or a point (`CameraLook`; in
+text a whole number or [x, y, z]); the cutscene's own `look_at` is that of
+every key without one. Such a key's yaw and pitch are not used: at time `t`
+each of the two keys round it faces its target from where the camera is at
+`t` (on its curve), and the two are turned between as plain keys are (yaw
+the short way, pitch lerped), so keys looking at one target keep it in the
+middle of the view the whole way, and a key looking elsewhere turns away
+from it over the stretch. Straight above or below the target the key's own
+yaw is kept (pitch within -89 to 89). An entity is found through
+`world::CameraLookTargets` (`sample_camera(cutscene, t, targets,
+&missing)`): the editor's `CutsceneState` poses the camera after its tracks
+and gives where each entity is drawn now, in the renderer's order (below),
+so the camera follows an
+entity that is tracked, grown or thrown; the export's sound track uses its
+tracks and the scene at each sound's time. A target not found (deleted, a
+cell not loaded) or under the camera leaves the key's own yaw and pitch and
+is reported (`look_missing` in `get_cutscene_state`; `get_cutscenes` lists
+look_at entities under `missing` with the tracks' and events'). An entity is
+aimed at `{entity, offset}`'s offset from its position (world metres) when
+given, else at the middle of a skinned character's box (its mesh's, placed
+by where it is drawn: `MeshLibrary::find_normalized`, a hash lookup), else
+its origin. A key's `look_at` `"own"` keeps its yaw and pitch under the
+cutscene's look_at (the cutscene's own may not be `own`). Straight up or
+down is told by the level distance against the height (under a millionth),
+not a fixed length; pitch stays within -89 to 89.
+
+Where an entity is drawn is one order for the renderer and the camera
+(`editor/src/drawn_pose.h`, `drawn_pose`; `scene_render.cpp`'s `drawn_at`
+uses it): grown, then the cutscene's track pose, then the physics', its
+ragdoll's, its walker's, its swing's, else the scene's.
+`CutsceneLookTargets` looks there (with a cutscene's tracks sampled at the
+time asked, for commands and the sound track). `CutsceneState::aim` samples
+the camera again at the time shown; main calls it, then `apply_camera`, as
+the frame is drawn (after `GrowthState::place`, and after the walkers,
+ragdolls and swing have moved), so the camera faces an entity where that
+very frame draws it, the exported one too. Main clears `drawn_poses` (a
+scope guard) before the states it points at go.
+
+Editing look_at: a new camera key (`set_cutscene_key` with no key at `t`)
+starts where the camera is there facing as it does (its targets found where
+they are drawn) and looks at what the key before it does. A key whose
+look_at is set or taken off gets the way it then faces (set) or faced
+(taken off) as its yaw and pitch (those not given), so taking a look off
+keeps the view. `key_camera_here` keys the view as seen: the key's look_at
+is taken off (`own` while the cutscene's would still turn it) unless
+`keep_look`. Both return `looks_at`: what the key faces (its own or the
+cutscene's; null: its yaw and pitch). `change_cutscene` sets or clears the
+cutscene's `look_at` as one small undo step.
+
 Editing: `set_cutscene` replaces one whole; `set_cutscene_key`,
 `remove_cutscene_key`, `move_cutscene_key` and `key_camera_here` change one
 key (a camera key, or a track's, by its entity or its place),
@@ -6516,8 +6565,12 @@ timeline's and is left alone.
 Click a marker to pick it (the playhead goes to it, held there while
 previewing). The key inspector shows the picked marker: its exact time
 (moved there by `move_cutscene_key` or `move_cutscene_event`), its frame,
-and for a key its ease and position (`set_cutscene_key` at its time), and
-Go to. Delete (or the button) takes it out: a key by
+and for a key its ease and position (`set_cutscene_key` at its time), for a
+camera key what it looks at (an entity, "(missing)" when gone, a point, its
+own view, or its yaw and pitch; the cutscene's when the key has none), with
+"Look at selected" (`look_at` the selected entity), "Own view" (`look_at`
+`"own"`: its yaw and pitch under the cutscene's look_at) and "Clear look"
+(`look_at` null; facing kept), and Go to. Delete (or the button) takes it out: a key by
 `remove_cutscene_key`, a clip or sound by `remove_cutscene_event`. Dragging
 a marker (once past 3 pixels it follows the pointer, back near its start
 too) shows where it goes and sends one command on release (one undo step):
@@ -6594,7 +6647,7 @@ second, the same whatever the editor's own frame rate is
 (`editor/src/cutscene_export.h`; the commands in
 `cutscene_export_commands.cpp`; `get_export_state`, `cancel_export`; the
 Timeline panel's "Export..." popup with the frame rate, size (typed sizes
-rounded down to even), folder, video and "Keep PNG frames", and a progress
+rounded down to even), folder, video, "Keep PNG frames", Preroll and Settle, and a progress
 bar with Cancel while it runs). Into its folder go `sound.wav` (48 kHz
 stereo 16-bit) and, with ffmpeg on PATH, `<name>.mp4` (H.264 yuv420p crf 18
 tagged BT.709: matrix and primaries, sRGB's transfer, limited range; and
@@ -6734,10 +6787,54 @@ scatter and far-ground meshes, texture uploads, animation copies and pose
 bakes, the voxel world's and GI's updates (`voxel_ms_per_frame`), lip sync
 bakes and motion matching's database; what is shared out "a few a frame"
 (people's senses and routines) counts loop frames, of which an export frame
-is two or more. A camera cut far away is waited for (above); nearer
-streaming is not, so a frame may show the world still coming in. The
+is two or more. A camera cut far away is waited for (above), and
+with `settle` the streaming near the camera too (below). The
 null-backend run shows the frames and their timing are the same on every
 run; the pixels need a real GPU.
+
+**Pre-roll and settle** (export determinism). `preroll` (0 to 10 s,
+default 0) runs the game before frame 0 for that many seconds at the
+export's own fixed 1/fps steps (`round(preroll x fps)` frames): `begin_frame`
+returns the step as the frame's seconds, so the game, physics, cloth, hair,
+particles, water and the renderer's easing move as they will in the frames
+taken, while `preroll_frame()` tells main to advance the cutscene by 0: it
+stays at `from` (its camera and tracks posed there, nothing fired: the
+events at `from` fire on the step after frame 0, as without). The pre-roll
+starts once the world at `from` is in: `hold_for_world` records ViewJump's
+word every frame, and while the frame before said the world is arriving
+`begin_frame` holds (time 0, no pre-roll step counted, `world_waits`
+counted) up to 600 frames; the export's first frame is held to hear it (the
+camera cut to `from` is seen only after its first begin_frame). Nothing is
+captured; each pre-roll frame is drawn into the export's image
+(`drawn_not_captured`), since what the GPU steps (particles, the water's
+sim) and streams moves only on a drawn frame. The Timeline panel's bar
+shows the pre-roll's steps (`prerolled` of `preroll_frames`) until frame 0.
+
+`settle` (default true) holds each frame still (time 0) while the streaming
+near the camera is busy: after `hold_for_world`, on a frame that would be
+captured (`settling()`), main adds up what comes in near the camera (the
+terrain tiles and plants placed round it, cells being read, the voxel
+world's pending bricks; not the far ground's levels or the far canopy,
+which fill in at the horizon over many frames) and the renderer's last
+drawn frame's GI bricks not yet lit and textures waiting for a level
+change, worked out once a frame with what ViewJump counts. `settle(busy)`
+always holds the first look after a step (drawn, not captured: the
+renderer's counts were of the frame drawn before, another view, as the
+step frame is not drawn), then holds while busy is over what is stuck and
+still drops; a frame where it has not dropped for 8 loop frames, or at 120
+loop frames, is taken as it is (`settle_gave_up`). After 3 such frames in a
+row what is left is taken as never coming (`settle_stuck`, a pool too small
+for what is wanted): the frames after settle only on what is more than it,
+and it is lowered when less is busy. While a frame settles, and while the
+pre-roll waits for the world, the world streams at loading rates
+(`settled_last_frame()`, sticky over one frame, ORed into main's `loading`
+for the terrain, scatter and far budgets and the cell readers): no one
+watches those frames. The count is asked only on those frames (it walks the
+tiles: about 0.23 ms for 4096 terrain tiles in the debug ASan build; the
+exporter's own part under 0.001 ms). Settled frames have had more loop
+frames of world-space gathering (the voxel light, probes) than a live frame
+at that moment would: steadier, but their noise may differ from one frame
+to the next where one settled longer than another.
 
 At the caps (600 s at 60 fps: 36000 frames, 1024 camera keys, 64 tracks of
 128 keys, 1024 clips, 1024 sounds; 16 x 16 frames so the exporter's own
@@ -6769,8 +6866,8 @@ and the renderer makes its targets again at the export's size when it
 starts and at the window's when it ends (a resize). Only `finish` (tests,
 tools) waits for a readback. The window shows no preview of the frames while it
 takes them (the export image is sRGB, and the UI draws only rgba8_unorm
-textures). There is no settle or pre-roll before `from` (physics, cloth
-and hair start from where they are). The sound track has no echoes, walls,
+textures). Without `preroll` physics, cloth and hair start from where
+they are. The sound track has no echoes, walls,
 reverb or air filtering (what the live mixer traces), no water or weather
 ambience, footfalls, shots or other sounds the world makes while it plays
 (only the cutscene's own sound events). The PNGs are 8-bit sRGB (an HDR

@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <limits>
 #include <thread>
 #include <utility>
 
@@ -151,6 +152,8 @@ std::vector<std::string> ffmpeg_arguments(const ExportJob& job, u64 frames, bool
 
 std::vector<SoundtrackVoice> soundtrack_voices(const world::Cutscene& c, const world::Scene& scene, double from, double to,
                                                const SoundtrackSource& source, u32* missing) {
+    // (Where an entity a camera key looks at is at `t`: on its track, else where the scene has it.)
+    const CutsceneLookTargets looks(scene, DrawnPoseMaps{}, nullptr, &c);
     std::vector<SoundtrackVoice> out;
     out.reserve(c.sounds.size());
     u32 not_here = 0;
@@ -189,7 +192,7 @@ std::vector<SoundtrackVoice> soundtrack_voices(const world::Cutscene& c, const w
         DVec3 listener = source.listener;
         float yaw = source.listener_yaw;
         if (!c.camera.empty()) {
-            const world::CameraPose p = world::sample_camera(c.camera, e.t);
+            const world::CameraPose p = world::sample_camera(c, e.t, &looks);
             listener = p.position;
             yaw = p.yaw_degrees;
         }
@@ -379,12 +382,25 @@ std::string CutsceneExport::start(ExportJob next, ExportFrames& source) {
     if (!next.png && (!next.video || next.ffmpeg.empty())) {
         return "frames \"none\" pipes them to ffmpeg: it needs video and ffmpeg on PATH (frames \"png\" keeps them)";
     }
+    if (!std::isfinite(next.preroll) || next.preroll < 0.0 || next.preroll > k_export_most_preroll) {
+        return "preroll must be from 0 to 10 seconds";
+    }
     if (!source.begin(next.width, next.height)) return "the frames cannot be drawn (the image to draw them into could not be made)";
     m_job = std::move(next);
     m_source = &source;
     m_frames = export_frame_count(m_job.from, m_job.to, m_job.fps);
     m_captured = m_taken = m_waits = m_world_waits = 0;
+    m_settle_waits = m_settle_gave_up = m_prerolled = 0;
+    m_preroll_frames = static_cast<u64>(std::llround(m_job.preroll * static_cast<double>(m_job.fps)));
     m_world_waited = 0;
+    m_settled = 0;
+    m_settle_least = 0;
+    m_settle_flat = m_settle_stalls = 0;
+    m_settle_stuck = 0;
+    m_world_arriving = true; // (the first frame waits to hear whether the world at `from` is in)
+    m_held_now = m_held_last = false;
+    m_preroll_frame = false;
+    m_drawn_not_captured = false;
     m_stepped = true; // (the first frame is where the cutscene was played from)
     m_capturing = false;
     m_frames_ended = false;
@@ -634,6 +650,10 @@ void CutsceneExport::hand_over(u32 slot) {
 std::optional<double> CutsceneExport::begin_frame(CutsceneState& cutscenes) {
     poll();
     m_capturing = false;
+    m_preroll_frame = false;
+    m_drawn_not_captured = false;
+    m_held_last = m_held_now;
+    m_held_now = false;
     if (m_phase != Phase::frames) return std::nullopt;
     const bool ours = cutscenes.playing() && cutscenes.serial() == m_job.serial;
     if (m_stop.load(std::memory_order_acquire) || m_captured >= m_frames || !ours) {
@@ -645,11 +665,30 @@ std::optional<double> CutsceneExport::begin_frame(CutsceneState& cutscenes) {
         poll();
         return std::nullopt;
     }
+    if (m_prerolled < m_preroll_frames) {
+        if (m_world_arriving && m_world_waited < k_export_most_world_waits) {
+            // The world at `from` still coming in (the camera cut there): nothing steps until it is,
+            // drawn (what the renderer streams goes on), not captured.
+            ++m_world_waited;
+            ++m_world_waits;
+            m_drawn_not_captured = true;
+            m_held_now = true;
+            return 0.0;
+        }
+        // Before frame 0: the game a frame on, the cutscene held at `from` (preroll_frame: nothing
+        // fired, its camera and tracks where `from` has them), drawn but not captured.
+        if (++m_prerolled == m_preroll_frames) m_world_waited = 0; // (frame 0 waits by its own count)
+        m_preroll_frame = true;
+        m_drawn_not_captured = true;
+        return 1.0 / static_cast<double>(m_job.fps);
+    }
     if (!m_stepped) {
         // Time moves on to this frame's (exactly: from the frame before's), the game's with it. It is
         // drawn on a frame after, once the world round a camera cut is in.
         m_stepped = true;
         m_world_waited = 0;
+        m_settled = 0;
+        m_settle_flat = 0;
         // (Its time less the cutscene's, which is the frame before's exactly: the difference of two
         // doubles within a factor of two is exact, so the sum lands on this frame's time exactly, with
         // nothing gathered over thousands of frames.)
@@ -681,10 +720,57 @@ std::optional<double> CutsceneExport::begin_frame(CutsceneState& cutscenes) {
 }
 
 void CutsceneExport::hold_for_world(bool world_arriving) {
+    m_world_arriving = world_arriving; // (every frame: the pre-roll waits on it at the next begin_frame)
+    if (world_arriving) { // (a cut: what was stuck before says nothing here)
+        m_settle_stuck = 0;
+        m_settle_stalls = 0;
+    }
     if (!m_capturing || !world_arriving || m_world_waited >= k_export_most_world_waits) return;
     m_capturing = false;
     ++m_world_waited;
     ++m_world_waits;
+}
+
+void CutsceneExport::settle(u64 busy) {
+    if (!settling()) return;
+    const auto hold = [&] {
+        m_capturing = false;
+        m_drawn_not_captured = true; // (drawn: what the renderer streams goes on)
+        m_held_now = true;
+        ++m_settled;
+        ++m_settle_waits;
+    };
+    m_settle_stuck = std::min(m_settle_stuck, busy); // (some of what was stuck came in after all)
+    const u64 above = busy - m_settle_stuck;
+    if (m_settled == 0) {
+        // Its first look since its step: drawn once first, as the renderer's counts (voxel light,
+        // textures changing) are of the frame drawn before, another view.
+        m_settle_least = std::numeric_limits<u64>::max(); // (the counts after it are this view's)
+        m_settle_flat = 0;
+        hold();
+        return;
+    }
+    if (above == 0) {
+        m_settle_stalls = 0; // (settled: taken)
+        return;
+    }
+    if (above < m_settle_least) {
+        m_settle_least = above;
+        m_settle_flat = 0;
+    } else {
+        ++m_settle_flat;
+    }
+    if (m_settled >= k_export_most_settle_waits || m_settle_flat >= k_export_settle_stall_frames) {
+        // Not coming in (stalled, or too long): taken as it is. A few frames in a row so, and what is
+        // left counts as stuck: the frames after settle only on what is more than it.
+        ++m_settle_gave_up;
+        if (++m_settle_stalls >= k_export_settle_stuck_frames) {
+            m_settle_stuck = busy;
+            m_settle_stalls = 0;
+        }
+        return;
+    }
+    hold();
 }
 
 void CutsceneExport::frame_drawn() {

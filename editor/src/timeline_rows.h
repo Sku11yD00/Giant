@@ -117,9 +117,14 @@ std::optional<TimelineEdit> move_timeline_marker(const world::Cutscene& cutscene
                                                  std::string& why);
 // A key's position or ease changed (the key inspector): set_cutscene_key at its time (a track's by its
 // place), the fields given. None (and `why`): not a key, gone, or nothing to change.
+// A look_at as the commands take it: an entity's id ({entity, offset} with an offset), a point
+// [x, y, z], "own", or (none) null.
+ai::Json camera_look_args(const world::CameraLook& look);
+
 struct TimelineKeyChange {
     std::optional<DVec3> position;
     std::optional<world::CutsceneEase> ease;
+    std::optional<world::CameraLook> look_at; // a camera key's (kind none: taken off; own: its own yaw and pitch)
 };
 std::optional<TimelineEdit> change_timeline_key(const world::Cutscene& cutscene, const TimelineMarker& marker,
                                                 const TimelineKeyChange& change, std::string& why);
@@ -156,6 +161,8 @@ struct TimelineExport {
     std::string folder;
     bool video = true;
     bool png = false; // keep each frame as a PNG (else the command's default: piped to ffmpeg when it is there)
+    float preroll = 0.0f; // seconds of the game before frame 0 (sent when over 0)
+    bool settle = true;   // frames wait for streaming near the camera (sent when off)
 };
 ai::Json timeline_export_args(const std::string& cutscene, const TimelineExport& e);
 // A width or height typed in the Export box: within k_export_least_side and `most`, rounded down to

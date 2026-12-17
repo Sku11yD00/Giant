@@ -15,6 +15,7 @@
 #include "../src/cutscene_state.h"
 #include "../src/editor_commands.h"
 #include "../src/mesh_library.h"
+#include "../src/terrain_meshes.h"
 #include "../src/timeline_rows.h"
 
 #include "giant_test.h"
@@ -112,6 +113,10 @@ struct Fixture {
     std::vector<std::string> ran; // the events' commands, in order, with the frame each ran in
     std::vector<u64> ran_at;
     bool arriving = false;
+    u64 busy = 0;              // streaming near the camera still busy (settle's), as main works it out
+    u64 settle_asks = 0;       // frames main would have worked it out on
+    u64 drawn_not_captured = 0; // frames drawn into the export's image, not captured (pre-roll, settle)
+    double game_seconds = 0.0; // the game's time moved by the export's steps
     // use_gpu: the frames drawn on the null device and read back through GpuExportFrames, as main
     // does (each frame a render pass clearing the export's image to its number's colour, its copy
     // recorded before the frame ends).
@@ -220,8 +225,15 @@ struct Fixture {
         const std::optional<double> step = exporter.begin_frame(cutscenes);
         if (during) during();
         exporter.hold_for_world(arriving);
+        if (exporter.settling()) {
+            ++settle_asks;
+            exporter.settle(busy);
+        }
+        if (exporter.drawn_not_captured()) ++drawn_not_captured;
         if (exporter.taking_frames()) {
-            cutscenes.advance(state.scene, step.value_or(0.0)); // (started in this frame: no step yet)
+            game_seconds += step.value_or(0.0);
+            // (Started in this frame: no step yet. A pre-roll frame: the game steps, the cutscene not.)
+            cutscenes.advance(state.scene, exporter.preroll_frame() ? 0.0 : step.value_or(0.0));
         } else {
             cutscenes.update(state.scene, real_seconds);
         }
@@ -1311,4 +1323,259 @@ GIANT_TEST("timeline panel export: sizes typed are made even within bounds; Keep
     GIANT_CHECK(!timeline_export_args("a", e).contains("frames"));
     e.png = true;
     GIANT_CHECK(timeline_export_args("a", e)["frames"] == "png");
+}
+
+GIANT_TEST("export preroll: the game steps 1/fps for its seconds with the cutscene held at from (nothing fired or captured), then as without") {
+    Fixture f("preroll");
+    const world::EntityId id = f.entity({0, 0, 0});
+    GIANT_CHECK(f.run("set_cutscene", simple_cut(id)).ok);
+    const Json plain = {{"name", "walk"}, {"fps", 30}, {"from", 0.5}, {"to", 1.5}, {"width", 32}, {"height", 32}, {"video", false}};
+    GIANT_CHECK(f.run("export_cutscene", plain).ok);
+    f.run_out();
+    const std::vector<double> without = f.frames.times;
+    const std::vector<std::string> ran_without = f.ran;
+    GIANT_CHECK(without.size() == 30 && f.exporter.prerolled() == 0 && f.exporter.preroll_frames() == 0);
+    f.ran.clear();
+    f.ran_at.clear();
+
+    Json args = plain;
+    args["preroll"] = 1.5;
+    const ai::CommandResult r = f.run("export_cutscene", args);
+    GIANT_CHECK(r.ok);
+    if (!r.ok) return;
+    GIANT_CHECK(r.value["preroll"] == 1.5 && r.value["preroll_frames"] == 45 && r.value["prerolled"] == 0);
+    const world::CameraPose at_from = world::sample_camera(f.state.scene.cutscenes[0].camera, 0.5);
+    f.game_seconds = 0.0;
+    // (Its first frame held, nothing stepped: whether the world at `from` is in is heard on it.)
+    f.frame();
+    GIANT_CHECK(f.exporter.prerolled() == 0 && f.exporter.world_waits() == 1 && f.game_seconds == 0.0);
+    f.drawn_not_captured = 0;
+    for (u64 i = 1; i <= 45; ++i) {
+        f.frame();
+        GIANT_CHECK(f.exporter.prerolled() == i && f.exporter.captured() == 0 && f.frames.times.empty());
+        GIANT_CHECK(f.cutscenes.time() == 0.5 && f.ran.empty());                     // (held at from, nothing fired)
+        GIANT_CHECK(near(f.state.camera.position.x, at_from.position.x, 1e-9));       // (its camera at from's pose)
+        GIANT_CHECK(near(f.game_seconds, static_cast<double>(i) / 30.0, 1e-12));      // (the game a 1/30 s step a frame)
+        if (i == 15) {
+            const ExportProgress p = export_progress(f.exporter);
+            GIANT_CHECK(std::string(p.words.data()) == "pre-roll: 15 of 45 steps" && near(p.done, 1.0 / 3.0, 1e-6));
+        }
+    }
+    GIANT_CHECK(f.drawn_not_captured == 45); // (each drawn, none captured)
+    {
+        // (The panel's bar shows the pre-roll's steps until it is over.)
+        const ExportProgress done_steps = export_progress(f.exporter);
+        GIANT_CHECK(std::string(done_steps.words.data()).starts_with("frame "));
+    }
+    f.run_out();
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::done);
+    GIANT_CHECK(f.exporter.prerolled() == 45 && f.frames.times == without && f.ran == ran_without);
+    const Json s = f.run("get_export_state").value;
+    GIANT_CHECK(s["prerolled"] == 45 && s["preroll_frames"] == 45 && s["preroll"] == 1.5);
+
+    // Out of range: refused (the command, and the exporter itself).
+    for (const double bad : {-0.5, 10.5}) {
+        Json a = plain;
+        a["preroll"] = bad;
+        GIANT_CHECK(!f.run("export_cutscene", a).ok);
+    }
+    ExportJob job;
+    job.fps = 30;
+    job.width = job.height = 32;
+    job.preroll = std::nan("");
+    GIANT_CHECK(f.exporter.start(job, f.frames).find("preroll") != std::string::npos);
+}
+
+GIANT_TEST("export preroll waits for the world at from: held (time 0, drawn, not captured, loading rates) while it is arriving, capped") {
+    Fixture f("preroll_world");
+    const world::EntityId id = f.entity({0, 0, 0});
+    GIANT_CHECK(f.run("set_cutscene", simple_cut(id)).ok);
+    const Json args = {{"name", "walk"}, {"fps", 30}, {"from", 0.5}, {"to", 0.6}, {"width", 32}, {"height", 32},
+                       {"video", false}, {"preroll", 0.5}};
+    f.arriving = true; // (the camera cut to `from`: the world there coming in)
+    GIANT_CHECK(f.run("export_cutscene", args).ok);
+    f.game_seconds = 0.0;
+    for (u64 i = 1; i <= 20; ++i) {
+        f.frame();
+        GIANT_CHECK(f.exporter.prerolled() == 0 && f.exporter.world_waits() == i && f.game_seconds == 0.0);
+        GIANT_CHECK(f.exporter.drawn_not_captured() && f.exporter.settled_last_frame() && f.cutscenes.time() == 0.5);
+    }
+    // In: the frame after hears it (hold_for_world's word is the frame before's), then the pre-roll steps.
+    f.arriving = false;
+    f.frame();
+    GIANT_CHECK(f.exporter.prerolled() == 0 && f.exporter.world_waits() == 21);
+    f.frame();
+    GIANT_CHECK(f.exporter.prerolled() == 1 && near(f.game_seconds, 1.0 / 30.0, 1e-12) && f.exporter.world_waits() == 21);
+    GIANT_CHECK(f.exporter.settled_last_frame()); // (sticky: the frame before was held)
+    f.frame();
+    GIANT_CHECK(f.exporter.prerolled() == 2 && !f.exporter.settled_last_frame()); // (pre-roll steps stream as ever)
+    f.run_out();
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::done && f.exporter.prerolled() == 15 && f.frames.times.size() == 3);
+
+    // Arriving for good: the pre-roll goes on after k_export_most_world_waits frames.
+    f.arriving = true;
+    GIANT_CHECK(f.run("export_cutscene", args).ok);
+    for (u32 i = 0; i < k_export_most_world_waits; ++i) f.frame();
+    GIANT_CHECK(f.exporter.prerolled() == 0 && f.exporter.world_waits() == k_export_most_world_waits);
+    f.frame();
+    GIANT_CHECK(f.exporter.prerolled() == 1);
+    f.arriving = false;
+    f.run_out();
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::done && f.exporter.prerolled() == 15);
+}
+
+GIANT_TEST("export settle: each frame drawn once after its step, then held while what is busy drops; stalls taken, stuck counted; settle false never waits") {
+    Fixture f("settle");
+    const world::EntityId id = f.entity({0, 0, 0});
+    GIANT_CHECK(f.run("set_cutscene", simple_cut(id)).ok);
+    const Json args = {{"name", "walk"}, {"fps", 30}, {"from", 0.0}, {"to", 0.2}, {"width", 32}, {"height", 32}, {"video", false}};
+    GIANT_CHECK(f.run("export_cutscene", args).ok);
+    // All in from the start: still drawn once, not captured, after each step (the renderer's counts
+    // are then this view's), then taken.
+    f.busy = 0;
+    f.frames_until([&] { return f.exporter.settle_waits() >= 1; }); // (after its folder is readied on a worker)
+    GIANT_CHECK(f.exporter.settle_waits() == 1 && f.exporter.captured() == 0 && f.exporter.drawn_not_captured());
+    GIANT_CHECK(f.exporter.settled_last_frame());
+    f.frame();
+    GIANT_CHECK(f.exporter.captured() == 1 && f.exporter.settle_waits() == 1);
+    f.frame(); // (stepped to frame 1)
+    f.frame(); // (its first look: held)
+    GIANT_CHECK(f.exporter.captured() == 1 && f.exporter.settle_waits() == 2);
+    // Busy and dropping a little each loop frame: held until it is all in, never given up.
+    f.busy = 30;
+    u64 looks = 0;
+    while (f.exporter.captured() == 1 && looks < 100) {
+        f.frame();
+        if (f.busy > 0) --f.busy;
+        ++looks;
+    }
+    GIANT_CHECK(f.exporter.captured() == 2 && f.exporter.settle_gave_up() == 0 && f.exporter.settle_waits() == 2 + 30);
+    // Busy and not dropping: taken once it has not dropped for k_export_settle_stall_frames (the
+    // first look, then the one setting its least, then the stall).
+    f.busy = 9;
+    const u64 waits = f.exporter.settle_waits();
+    f.frames_until([&] { return f.exporter.captured() >= 3; });
+    GIANT_CHECK(f.exporter.settle_gave_up() == 1 && f.exporter.settle_stuck() == 0);
+    GIANT_CHECK(f.exporter.settle_waits() == waits + 1 + k_export_settle_stall_frames);
+    const Json s = f.run("get_export_state").value;
+    GIANT_CHECK(s["settle"] == true && s["settle_gave_up"] == 1 && s["settle_stuck"] == 0);
+    for (usize i = 0; i < f.frames.times.size(); ++i) GIANT_CHECK(f.frames.times[i] == static_cast<double>(i) / 30.0); // (exactly)
+
+    // Over k_export_settle_stuck_frames frames in a row so: what is left is stuck, and frames after
+    // settle only on what is more (one look, then taken).
+    f.busy = 0;
+    f.run_out();
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::done && f.frames.times.size() == 6);
+    const std::string folder = "stuck";
+    Json longer = args;
+    longer["to"] = 0.5;
+    longer["folder"] = folder;
+    GIANT_CHECK(f.run("export_cutscene", longer).ok);
+    f.busy = 9;
+    f.frames_until([&] { return f.exporter.captured() >= k_export_settle_stuck_frames; });
+    GIANT_CHECK(f.exporter.settle_gave_up() == k_export_settle_stuck_frames && f.exporter.settle_stuck() == 9);
+    const u64 stuck_waits = f.exporter.settle_waits();
+    f.frames_until([&] { return f.exporter.captured() >= k_export_settle_stuck_frames + 1; });
+    GIANT_CHECK(f.exporter.settle_waits() == stuck_waits + 1 && f.exporter.settle_gave_up() == k_export_settle_stuck_frames);
+    // More than what is stuck: held for the rest while it drops; less: what is stuck lowered.
+    f.busy = 14;
+    const u64 before_more = f.exporter.settle_waits();
+    const u64 captured = f.exporter.captured();
+    looks = 0;
+    while (f.exporter.captured() == captured && looks < 100) {
+        f.frame();
+        if (f.busy > 9) --f.busy;
+        ++looks;
+    }
+    GIANT_CHECK(f.exporter.settle_waits() > before_more + 1 && f.exporter.settle_gave_up() == k_export_settle_stuck_frames);
+    f.busy = 4;
+    f.frames_until([&] { return f.exporter.captured() >= captured + 2; });
+    GIANT_CHECK(f.exporter.settle_stuck() == 4);
+    GIANT_CHECK(f.run("get_export_state").value["settle_stuck"] == 4);
+    f.busy = 0;
+    f.run_out();
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::done);
+
+    // Busy and dropping too slowly: taken at k_export_most_settle_waits.
+    GIANT_CHECK(f.run("export_cutscene", args).ok);
+    f.busy = 100000;
+    const auto began = std::chrono::steady_clock::now();
+    while (f.exporter.captured() == 0 && std::chrono::steady_clock::now() - began < std::chrono::seconds(10)) {
+        f.frame(); // (its folder readied on a worker first)
+        --f.busy;
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+    }
+    GIANT_CHECK(f.exporter.captured() == 1 && f.exporter.settle_gave_up() == 1 && f.exporter.settle_waits() == k_export_most_settle_waits);
+    f.busy = 0;
+    f.run_out();
+
+    // settle false: never asked, never waits.
+    Json off = args;
+    off["settle"] = false;
+    f.settle_asks = 0;
+    GIANT_CHECK(f.run("export_cutscene", off).ok);
+    f.run_out();
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::done && f.exporter.settle_waits() == 0 && f.settle_asks == 0);
+    GIANT_CHECK(f.frames.times.size() == 6 && !f.exporter.settled_last_frame());
+    // The panel sends both as asked (preroll when over 0, settle when off).
+    TimelineExport e;
+    GIANT_CHECK(!timeline_export_args("a", e).contains("preroll") && !timeline_export_args("a", e).contains("settle"));
+    e.preroll = 2.5f;
+    e.settle = false;
+    const Json panel = timeline_export_args("a", e);
+    GIANT_CHECK(panel["preroll"] == 2.5 && panel["settle"] == false);
+}
+
+GIANT_TEST("export settle stress: the check's main-thread cost a frame (the exporter's part, and a ground walk of 4096 tiles)") {
+    Fixture f("settle_stress");
+    const world::EntityId id = f.entity({0, 0, 0});
+    GIANT_CHECK(f.run("set_cutscene", simple_cut(id, 20.0)).ok);
+    // 600 frames, each after the first made to wait one loop frame (busy on the first look of a frame, then not).
+    GIANT_CHECK(f.run("export_cutscene", {{"name", "walk"}, {"fps", 30}, {"width", 16}, {"height", 16}, {"video", false}}).ok);
+    f.frames_until([&] { return f.exporter.captured() >= 1; }); // (its folder readied; frame 0 taken)
+    using clock = std::chrono::steady_clock;
+    double exporter_ms = 0.0;
+    u64 looks = 0;
+    u64 last_captured = f.exporter.captured();
+    bool waited = false;
+    while (f.exporter.taking_frames()) {
+        const auto step = f.exporter.begin_frame(f.cutscenes);
+        f.exporter.hold_for_world(false);
+        if (f.exporter.captured() != last_captured) {
+            last_captured = f.exporter.captured();
+            waited = false;
+        }
+        const auto t0 = clock::now();
+        if (f.exporter.settling()) {
+            f.exporter.settle(waited ? 0 : 3);
+            waited = true;
+            ++looks;
+        }
+        exporter_ms += std::chrono::duration<double, std::milli>(clock::now() - t0).count();
+        if (f.exporter.taking_frames()) f.cutscenes.advance(f.state.scene, f.exporter.preroll_frame() ? 0.0 : step.value_or(0.0));
+        (void)f.cutscenes.run_fired(f.commands);
+        f.draw();
+        if (f.exporter.held() == CutsceneExport::k_frames_in_flight) std::this_thread::sleep_for(std::chrono::microseconds(50));
+    }
+    f.frame();
+    f.exporter.finish();
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::done && f.exporter.written() == 600);
+    // (Each frame drawn once after its step, frame 0 too, then taken: the second look finds it all in.)
+    GIANT_CHECK(f.exporter.settle_waits() == 600 && f.exporter.settle_gave_up() == 0);
+    // The ground's part of what main asks (terrain tiles walked, as ViewJump's count): 64 x 64 tiles.
+    world::Terrain t;
+    t.set_samples(8);
+    for (i32 z = 0; z < 64; ++z) {
+        for (i32 x = 0; x < 64; ++x) t.set({x, z}, world::Terrain::Heights(64, 1.0f));
+    }
+    TerrainMeshes ground(nullptr);
+    ground.finish(t);
+    GIANT_CHECK(ground.stats().tiles == 4096);
+    const auto w0 = clock::now();
+    u64 sum = 0;
+    for (int i = 0; i < 200; ++i) sum += ground.stats().building;
+    const double walk_ms = std::chrono::duration<double, std::milli>(clock::now() - w0).count() / 200.0;
+    GIANT_CHECK(sum == 0);
+    std::printf("[stress] export settle: exporter %.5f ms a look (%llu looks), terrain stats over 4096 tiles %.4f ms a frame\n",
+                exporter_ms / static_cast<double>(std::max<u64>(looks, 1)), static_cast<unsigned long long>(looks), walk_ms);
 }

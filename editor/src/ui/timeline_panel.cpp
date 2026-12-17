@@ -629,6 +629,15 @@ void TimelinePanel::draw_export(const world::Cutscene& c) {
     ImGui::Checkbox("Video (ffmpeg)", &m_export.video);
     ImGui::Checkbox("Keep PNG frames", &m_export.png);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Each frame also as a PNG (without it, with ffmpeg, they go straight into the video).");
+    ImGui::SetNextItemWidth(font * 6.0f);
+    if (ImGui::InputFloat("Preroll (s)", &m_export.preroll, 0.5f, 1.0f, "%.1f")) {
+        m_export.preroll = std::isfinite(m_export.preroll) ? std::clamp(m_export.preroll, 0.0f, static_cast<float>(k_export_most_preroll)) : 0.0f;
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Seconds the game runs before the first frame, the cutscene held at its start: cloth, hair, particles, physics and water come to rest (0 to 10).");
+    }
+    ImGui::Checkbox("Settle", &m_export.settle);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Each frame waits for the world near the camera to finish streaming in (120 frames at most).");
     m_export.fps = k_export_frame_rates[static_cast<usize>(m_export_fps)];
     ImGui::TextDisabled("%llu frames, %.2f s", static_cast<unsigned long long>(export_frame_count(0.0, c.seconds, m_export.fps)), c.seconds);
     if (ImGui::Button("Export")) {
@@ -722,7 +731,9 @@ void TimelinePanel::draw_inspector(const world::Cutscene& c) {
         const int eased = static_cast<int>(ease);
         if (ImGui::BeginCombo("Ease", k_eases[std::clamp(eased, 0, 1)])) {
             for (int i = 0; i < 2; ++i) {
-                if (ImGui::Selectable(k_eases[i], i == eased) && i != eased) change({std::nullopt, static_cast<world::CutsceneEase>(i)});
+                if (ImGui::Selectable(k_eases[i], i == eased) && i != eased) {
+                    change({std::nullopt, static_cast<world::CutsceneEase>(i), std::nullopt});
+                }
             }
             ImGui::EndCombo();
         }
@@ -731,12 +742,62 @@ void TimelinePanel::draw_inspector(const world::Cutscene& c) {
         ImGui::SetNextItemWidth(font * 15.0f);
         ImGui::InputScalarN("Position", ImGuiDataType_Double, &m_inspect_position.x, 3, nullptr, nullptr, "%.3f");
         m_inspect_position_editing = ImGui::IsItemActive();
-        if (ImGui::IsItemDeactivatedAfterEdit() && !(m_inspect_position == position)) change({m_inspect_position, std::nullopt});
+        if (ImGui::IsItemDeactivatedAfterEdit() && !(m_inspect_position == position)) change({m_inspect_position, std::nullopt, std::nullopt});
+        if (camera) {
+            if (const std::optional<TimelineKeyChange> look = draw_look_at(c, c.camera[m.index])) change(*look);
+        }
     }
     ImGui::SameLine();
     if (ImGui::Button("Go to")) move_playhead(c, *t);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("The playhead to it (held there while previewing).");
     ImGui::PopID();
+}
+
+std::optional<TimelineKeyChange> TimelinePanel::draw_look_at(const world::Cutscene& c, const world::CameraKey& key) {
+    std::optional<TimelineKeyChange> change;
+    const auto ask = [&](const world::CameraLook& wanted) { change = TimelineKeyChange{std::nullopt, std::nullopt, wanted}; };
+    // What it looks at (its own, or the cutscene's for keys without), from the selection, its own
+    // view, or cleared.
+    const world::CameraLook& look = key.look_at.on() ? key.look_at : c.look_at;
+    const char* whose = key.look_at.on() ? "" : " (the cutscene's)";
+    switch (look.kind) {
+    case world::CameraLook::Kind::entity: {
+        const bool here = m_state.scene.find(look.entity) != nullptr;
+        ImGui::Text("Looks at #%llu%s%s", static_cast<unsigned long long>(look.entity), here ? "" : " (missing)", whose);
+        break;
+    }
+    case world::CameraLook::Kind::point:
+        ImGui::Text("Looks at %.2f, %.2f, %.2f%s", look.point.x, look.point.y, look.point.z, whose);
+        break;
+    case world::CameraLook::Kind::own:
+        ImGui::TextDisabled("Own view: yaw %.1f, pitch %.1f (not the cutscene's look)", key.yaw_degrees, key.pitch_degrees);
+        break;
+    case world::CameraLook::Kind::none: ImGui::TextDisabled("Looks by its yaw %.1f, pitch %.1f", key.yaw_degrees, key.pitch_degrees); break;
+    }
+    ImGui::SameLine();
+    const world::EntityId selected = m_state.selected;
+    ImGui::BeginDisabled(selected == 0 || m_state.scene.find(selected) == nullptr ||
+                         (key.look_at.kind == world::CameraLook::Kind::entity && key.look_at.entity == selected));
+    if (ImGui::Button("Look at selected")) ask(world::CameraLook{world::CameraLook::Kind::entity, selected, {}, std::nullopt});
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("This key faces the selected entity, wherever it is drawn (set_cutscene_key look_at).");
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(key.look_at.kind == world::CameraLook::Kind::own);
+    if (ImGui::Button("Own view")) ask(world::CameraLook{world::CameraLook::Kind::own, 0, {}, std::nullopt});
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("This key keeps its own yaw and pitch, not the cutscene's look_at (set_cutscene_key look_at \"own\").");
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!key.look_at.on());
+    if (ImGui::Button("Clear look")) ask(world::CameraLook{});
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("Back to its own yaw and pitch (or the cutscene's look_at), facing as it did.");
+    }
+    return change;
 }
 
 void TimelinePanel::pick(const TimelineRow& row, u32 index) {
