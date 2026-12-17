@@ -1225,6 +1225,10 @@ void EditorPanels::draw_ground_recipe() {
         m_recipe_step = -1;
         m_recipe_key.clear();
     }
+    if (m_road_color_step >= 0 && (ImGui::GetFrameCount() - m_road_color_frame > 1 ||
+                                   m_road_color_step >= static_cast<int>(m_state.scene.recipe.steps.size()))) {
+        m_road_color_step = -1; // (as a number let go of unseen)
+    }
     // A copy: an edit replaces the scene's recipe at once, mid-draw.
     const world::GroundRecipe recipe = m_state.scene.recipe;
     // All steps as set_ground_recipe takes them (it takes the whole list).
@@ -1445,6 +1449,7 @@ void EditorPanels::draw_ground_recipe() {
                             m_road_color = {color[0], color[1], color[2]};
                             m_road_color_step = static_cast<int>(i);
                         }
+                        if (m_road_color_step == static_cast<int>(i)) m_road_color_frame = ImGui::GetFrameCount();
                         if (ImGui::IsItemDeactivatedAfterEdit() && m_road_color_step == static_cast<int>(i)) {
                             ai::Json list = all();
                             list[i]["road"]["color"] = {m_road_color.x, m_road_color.y, m_road_color.z};
@@ -1452,7 +1457,7 @@ void EditorPanels::draw_ground_recipe() {
                             set(std::move(list));
                         }
                         number("Road roughness", "road.roughness", s.road_roughness, 0.01f, 0.0f, 1.0f, "%.2f");
-                        number("Texture size (m)", "road.tiling", s.road_tiling, 0.05f, world::k_min_road_tiling, 100.0f, "%.2f");
+                        number("Texture size (m)", "road.tiling", s.road_tiling, 0.05f, world::k_min_road_tiling, world::k_max_road_tiling, "%.2f");
                     }
                 }
                 break;

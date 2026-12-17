@@ -1393,6 +1393,14 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  if (!water_left_out.empty()) out["water_left_out"] = water_left_out;
              };
              if (same_steps && changed.empty() && !waters_change) {
+                 if (!(old == recipe)) {
+                     // The same ground, another look (a road's colour, a trail's paint): undoable all
+                     // the same.
+                     auto was = std::make_shared<const world::GroundRecipe>(old);
+                     auto is = std::make_shared<const world::GroundRecipe>(recipe);
+                     context.record(scene_change(
+                         state, [&state, was] { state.scene.recipe = *was; }, [&state, is] { state.scene.recipe = *is; }));
+                 }
                  state.scene.recipe = recipe;
                  for (auto& [file, map] : now) files->scenes[generation][file] = map;
                  Json out = {{"tiles_changed", 0},

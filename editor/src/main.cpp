@@ -670,6 +670,7 @@ int run(const Options& options) {
     state.ground_relief = &ground_relief;
     editor::FarGround far_ground(renderer.get()); // after the renderer: released first
     state.far_ground = &far_ground;
+    road_meshes.wanted = [&far_ground](world::CellCoord c) { return far_ground.draws_tile(c); }; // (drawn with its ground)
     editor::ScatterPlacer scatter;
     state.scatter = &scatter;
     editor::FarScatter far_scatter(renderer.get()); // after the renderer: released first
@@ -994,9 +995,10 @@ int run(const Options& options) {
             }
             terrain_meshes.more_workers = loading ? editor::MoreWorkers::for_loading() : 0u;
             ground_relief.builds = loading ? 4u : 1u; // (its four workers: a build is most of a second of one)
+            road_meshes.set_budgets(loading);
         }
         terrain_meshes.update(state.scene.terrain);
-        road_meshes.update(state.scene.terrain, state.scene.recipe, terrain_meshes.last_changes());
+        road_meshes.update(state.scene.terrain, state.scene.recipe, terrain_meshes.last_changes(), state.camera.position);
         ground_relief.update(state.scene.terrain, state.camera.position);
         {
             // The terrain's parts, within its phase (a screenshot's frame is the command's).

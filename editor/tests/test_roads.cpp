@@ -13,6 +13,8 @@
 #include "giant/world/roads.h"
 
 #include <algorithm>
+#include <chrono>
+#include <thread>
 
 using namespace giant;
 using namespace giant::editor;
@@ -195,4 +197,120 @@ GIANT_TEST("road meshes: a road's tiles made, moved, recoloured without a rebuil
     pieces.clear();
     roads.pieces({0, 0}, pieces);
     GIANT_CHECK(pieces.empty());
+}
+
+GIANT_TEST("road mesh: a repeated row turns no wall inward; a strip's first and last rows are locked") {
+    RoadStrip s;
+    s.across = 3;
+    for (const float z : {0.0f, 0.0f, 2.0f, 4.0f}) {
+        for (const float x : {-3.0f, 0.0f, 3.0f}) s.points.push_back({x, 1.0f, z});
+        s.along.push_back(z);
+        s.half.push_back(3.0f);
+        s.side.push_back({1.0f, 0.0f, 0.0f});
+    }
+    std::vector<u8> locked;
+    const geometry::TriangleMesh m = road_mesh({s}, 2.0f, 0.5f, &locked);
+    GIANT_CHECK(locked.size() == m.vertices.size());
+    for (usize k = 0; k < m.indices.size(); k += 3) {
+        const Vec3 a = m.vertices[m.indices[k]].position, b = m.vertices[m.indices[k + 1]].position,
+                   c = m.vertices[m.indices[k + 2]].position;
+        const Vec3 n = cross(b - a, c - a);
+        if (std::abs(n.y) > 1e-6f) continue;          // (the top)
+        GIANT_CHECK(n.x * a.x >= 0.0f);               // a wall: facing out, or no area at all
+    }
+    for (usize k = 0; k < m.vertices.size(); ++k) {
+        const float z = m.vertices[k].position.z;
+        if (z == 4.0f) GIANT_CHECK(locked[k] == geometry::k_vertex_locked); // (the last row)
+        if (z == 2.0f) GIANT_CHECK(locked[k] == 0);
+    }
+    GIANT_CHECK(std::count(locked.begin(), locked.end(), geometry::k_vertex_locked) == 2 * (3 + 2 * 2));
+}
+
+GIANT_TEST("road meshes: nearest tiles first, a few a frame; none where there is no ground or it is not wanted; one road changed leaves the others") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {255, 63}}, {"samples", 64}, {"height", 5}}).ok);
+    const world::Terrain& terrain = f.state.scene.terrain;
+    world::GroundRecipe recipe;
+    world::RecipeStep road;
+    road.kind = world::RecipeStepKind::path;
+    road.surface = world::PathSurface::road;
+    road.path = {{4.0, 20.0, 6.0f}, {300.0, 20.0, 6.0f}}; // over 4 tiles with ground and one without
+    recipe.steps.push_back(road);
+    world::RecipeStep other = road;
+    other.path = {{4.0, 50.0, 6.0f}, {60.0, 50.0, 6.0f}};
+    recipe.steps.push_back(other);
+    RoadMeshes roads(nullptr);
+    roads.starts_per_frame = 1;
+    roads.wanted = [](CellCoord c) { return c.x != 2; };
+    // One a frame, nearest the camera first: the first made is the one under it.
+    for (int frame = 0; frame < 2000 && roads.stats().meshes == 0; ++frame) {
+        roads.update(terrain, recipe, {}, DVec3{250.0, 0.0, 20.0});
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    std::vector<RoadMeshes::Piece> pieces;
+    roads.pieces({3, 0}, pieces);
+    GIANT_CHECK(roads.stats().meshes == 1 && pieces.size() == 1);
+    pieces.clear();
+    roads.finish(terrain, recipe);
+    roads.pieces({3, 0}, pieces);
+    GIANT_CHECK(pieces.size() == 1);
+    pieces.clear();
+    roads.pieces({2, 0}, pieces);
+    GIANT_CHECK(pieces.empty()); // (not wanted: waits)
+    pieces.clear();
+    roads.pieces({4, 0}, pieces);
+    GIANT_CHECK(pieces.empty()); // (no ground)
+    pieces.clear();
+    roads.pieces({0, 0}, pieces);
+    GIANT_CHECK(pieces.size() == 2);
+    RoadMeshStats s = roads.stats();
+    GIANT_CHECK(s.tiles == 5 && s.meshes == 4 && s.waiting == 1); // (two roads on the first tile)
+    // Wanted now: made.
+    roads.wanted = nullptr;
+    roads.finish(terrain, recipe);
+    GIANT_CHECK(roads.stats().meshes == 5);
+    // The second road moved: only its tile made again; the first road's other tiles kept.
+    const u64 built = roads.stats().built;
+    recipe.steps[1].path[1].z = 55.0;
+    roads.finish(terrain, recipe);
+    GIANT_CHECK(roads.stats().built == built + 1);
+    // A tile whose rows read no changed ground is not made again (the change is past its box).
+    world::TerrainChanges far_off;
+    far_off.tiles = {{2, 1}}; // (no road reads z over 64 at x 128 to 192? its box ends at z 23)
+    roads.update(terrain, recipe, far_off);
+    roads.finish(terrain, recipe);
+    GIANT_CHECK(roads.stats().built == built + 1);
+}
+
+GIANT_TEST("road meshes: a sample just past a tile moved remakes the tile whose last row reads it") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {127, 63}}, {"samples", 64}, {"height", 5}}).ok);
+    world::GroundRecipe recipe;
+    world::RecipeStep road;
+    road.kind = world::RecipeStepKind::path;
+    road.surface = world::PathSurface::road;
+    road.path = {{10.0, 20.0, 6.0f}, {40.0, 20.0, 6.0f}, {64.3, 20.0, 6.0f}, {90.0, 20.0, 6.0f}, {120.0, 20.0, 6.0f}};
+    recipe.steps.push_back(road);
+    RoadMeshes roads(nullptr);
+    roads.finish(f.state.scene.terrain, recipe);
+    const u64 built = roads.stats().built;
+    recipe.steps[0].path[4].z = 45.0;
+    roads.finish(f.state.scene.terrain, recipe);
+    GIANT_CHECK(roads.stats().built == built + 2);
+}
+
+GIANT_TEST("ground recipe: a road's colour changed alone is one undo step") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {127, 63}}, {"samples", 64}, {"height", 5}}).ok);
+    const Json step = {{"kind", "path"}, {"surface", "road"},
+                       {"path", Json::array({Json{{"x", 10}, {"z", 20}, {"width", 6}}, Json{{"x", 100}, {"z", 20}, {"width", 6}}})}};
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", Json::array({step})}}).ok);
+    Json grey = step;
+    grey["road"] = {{"color", {0.5, 0.5, 0.5}}};
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", Json::array({grey})}}).ok);
+    GIANT_CHECK(f.state.scene.recipe.steps.size() == 1 && f.state.scene.recipe.steps[0].road_color.x == 0.5f);
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.state.scene.recipe.steps.size() == 1 && f.state.scene.recipe.steps[0].road_color.x != 0.5f);
+    GIANT_CHECK(f.commands.redo());
+    GIANT_CHECK(f.state.scene.recipe.steps[0].road_color.x == 0.5f);
 }

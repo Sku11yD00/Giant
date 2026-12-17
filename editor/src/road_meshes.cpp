@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 namespace giant::editor {
 
@@ -35,8 +36,10 @@ world::CellCoord cell_of(double x, double z) {
 
 } // namespace
 
-geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float tiling, float skirt) {
+geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float tiling, float skirt,
+                                 std::vector<u8>* locked) {
     geometry::TriangleMesh mesh;
+    std::vector<u8> ends; // per vertex: on a strip's first or last row
     const float per = 1.0f / std::max(tiling, world::k_min_road_tiling);
     for (const RoadStrip& s : strips) {
         const u32 n = s.across;
@@ -53,13 +56,13 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
                 v.uv = {t * s.half[r] * per, s.along[r] * per};
                 v.normal = {0.0f, 0.0f, 0.0f};
                 mesh.vertices.push_back(v);
+                ends.push_back(r == 0 || r + 1 == rows ? 1 : 0);
             }
         }
         for (u32 r = 0; r + 1 < rows; ++r) {
             for (u32 c = 0; c + 1 < n; ++c) {
                 const u32 a = top + r * n + c, b = a + 1, d = a + n, e = d + 1;
-                // Facing up whichever way the road runs: the side direction and the way along make
-                // the winding (side x along points down when the road runs one way, up the other).
+                // (Wound face up below, whichever way the strip runs.)
                 mesh.indices.insert(mesh.indices.end(), {a, d, b, b, d, e});
             }
         }
@@ -102,32 +105,46 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
                 lo.uv.u += out * skirt * per;
                 mesh.vertices.push_back(hi);
                 mesh.vertices.push_back(lo);
+                const u8 end = r == 0 || r + 1 == rows ? 1 : 0;
+                ends.insert(ends.end(), {end, end});
             }
             const usize first_wall = mesh.indices.size();
             for (u32 r = 0; r + 1 < rows; ++r) {
                 const u32 a = wall + r * 2, b = a + 1, d = a + 2, e = a + 3;
                 mesh.indices.insert(mesh.indices.end(), {a, b, d, d, b, e});
             }
-            // Wound to face out (as above: one test for the whole wall).
-            const u32 i0 = mesh.indices[first_wall], i1 = mesh.indices[first_wall + 1], i2 = mesh.indices[first_wall + 2];
-            const Vec3 f = cross(mesh.vertices[i1].position - mesh.vertices[i0].position,
-                                 mesh.vertices[i2].position - mesh.vertices[i0].position);
-            if (dot(f, mesh.vertices[i0].normal) < 0.0f) {
+            // Wound to face out (as above: the whole wall's faces summed, so a row repeated, a
+            // triangle with no area, cannot turn it).
+            float outward = 0.0f;
+            for (usize k = first_wall; k < mesh.indices.size(); k += 3) {
+                const geometry::Vertex& a = mesh.vertices[mesh.indices[k]];
+                const Vec3 f = cross(mesh.vertices[mesh.indices[k + 1]].position - a.position,
+                                     mesh.vertices[mesh.indices[k + 2]].position - a.position);
+                outward += dot(f, a.normal);
+            }
+            if (outward < 0.0f) {
                 for (usize k = first_wall; k < mesh.indices.size(); k += 3) {
                     std::swap(mesh.indices[k + 1], mesh.indices[k + 2]);
                 }
             }
         }
     }
-    if (!mesh.indices.empty()) geometry::generate_tangents(mesh);
+    if (mesh.indices.empty()) return mesh;
+    std::vector<u32> split_from;
+    geometry::generate_tangents(mesh, nullptr, {}, &split_from);
+    if (locked != nullptr) {
+        // (Copies split off a vertex at a mirrored uv seam keep its lock.)
+        for (const u32 from : split_from) ends.push_back(ends[from]);
+        locked->assign(ends.size(), 0);
+        for (usize k = 0; k < ends.size(); ++k) (*locked)[k] = ends[k] != 0 ? geometry::k_vertex_locked : u8{0};
+    }
     return mesh;
 }
 
 RoadMeshes::RoadMeshes(render::Renderer* renderer) : m_renderer(renderer) {}
 
 RoadMeshes::~RoadMeshes() {
-    m_jobs.wait(m_done);
-    if (m_renderer == nullptr) return;
+    for (Slot& slot : m_slots) m_jobs.wait(slot.done);
     for (auto& [c, t] : m_tiles) drop(t);
 }
 
@@ -145,81 +162,133 @@ void RoadMeshes::drop(Tile& tile) {
     tile.has_pending = false;
 }
 
-bool RoadMeshes::same_roads(const world::GroundRecipe& recipe) const {
-    usize k = 0;
-    for (const world::RecipeStep& s : recipe.steps) {
-        if (!is_road(s)) continue;
-        if (k >= m_roads.size()) return false;
-        const Road& r = m_roads[k++];
-        if (r.points != s.path || r.tiling != s.road_tiling || !(r.look == look_of(s))) return false;
-    }
-    return k == m_roads.size();
-}
-
 void RoadMeshes::mark(world::CellCoord cell) {
     const auto t = m_tiles.find(cell);
-    if (t != m_tiles.end()) t->second.marked = ++m_marks;
+    if (t == m_tiles.end() || t->second.marked != 0) return; // (waiting already: keeps its place)
+    t->second.marked = ++m_marks;
+    m_marked.insert(cell);
 }
 
 void RoadMeshes::follow(const world::GroundRecipe& recipe) {
+    // Each road step: the old road with the same line kept (its spline and stretches), else
+    // worked out again.
     std::vector<Road> roads;
+    std::vector<u8> taken(m_roads.size(), 0);
+    bool same_lines = true;
     for (const world::RecipeStep& s : recipe.steps) {
         if (!is_road(s)) continue;
+        const usize at = roads.size();
+        usize found = m_roads.size();
+        if (at < m_roads.size() && taken[at] == 0 && m_roads[at].points == s.path && m_roads[at].tiling == s.road_tiling) {
+            found = at;
+        } else {
+            for (usize k = 0; k < m_roads.size(); ++k) {
+                if (taken[k] == 0 && m_roads[k].points == s.path && m_roads[k].tiling == s.road_tiling) {
+                    found = k;
+                    break;
+                }
+            }
+        }
+        same_lines = same_lines && found == at;
+        if (found < m_roads.size()) {
+            taken[found] = 1;
+            roads.push_back(std::move(m_roads[found]));
+            roads.back().look = look_of(s);
+            continue;
+        }
         Road r;
         r.points = s.path;
         r.tiling = s.road_tiling;
         r.look = look_of(s);
         r.spline = world::recipe_path_spline(s.path);
-        if (r.spline.size() >= 2) roads.push_back(std::move(r));
-    }
-    // Each piece of each spline goes to the tile its middle is over; consecutive pieces of one
-    // road over one tile make a run.
-    std::unordered_map<world::CellCoord, std::vector<Run>, world::CellCoordHash> runs;
-    for (u32 r = 0; r < roads.size(); ++r) {
-        const std::vector<world::RecipePathSample>& sp = roads[r].spline;
-        for (u32 i = 0; i + 1 < sp.size(); ++i) {
+        if (r.spline.size() < 2) continue; // (as surfaced_paths: nothing to lay)
+        // Each piece goes to the tile its middle is over; consecutive pieces over one tile make a run.
+        std::unordered_map<world::CellCoord, usize, world::CellCoordHash> index;
+        const std::vector<world::RecipePathSample>& sp = r.spline;
+        const u32 n = static_cast<u32>(sp.size());
+        for (u32 i = 0; i + 1 < n; ++i) {
             const world::CellCoord c = cell_of(0.5 * (sp[i].x + sp[i + 1].x), 0.5 * (sp[i].z + sp[i + 1].z));
-            std::vector<Run>& list = runs[c];
-            if (!list.empty() && list.back().road == r && list.back().last + 1 == i) {
-                list.back().last = i;
+            const auto [it, added] = index.try_emplace(c, r.stretches.size());
+            if (added) r.stretches.push_back({c, {}, 0, 0.0, 0.0, 0.0, 0.0});
+            std::vector<std::pair<u32, u32>>& runs = r.stretches[it->second].runs;
+            if (!runs.empty() && runs.back().second + 1 == i) {
+                runs.back().second = i;
             } else {
-                list.push_back({r, i, i});
+                runs.emplace_back(i, i);
             }
         }
+        for (Stretch& st : r.stretches) {
+            u64 key = mix(0x7a11u, bits_of(r.tiling));
+            st.x0 = st.z0 = std::numeric_limits<double>::max();
+            st.x1 = st.z1 = std::numeric_limits<double>::lowest();
+            for (const auto& [first, last] : st.runs) {
+                // The rows read their direction from the samples either side.
+                for (u32 i = first > 0 ? first - 1 : 0; i <= std::min(last + 2, n - 1); ++i) {
+                    const world::RecipePathSample& q = sp[i];
+                    key = mix(mix(mix(mix(key, bits_of(q.x)), bits_of(q.z)), bits_of(q.width)), bits_of(q.along));
+                }
+                for (u32 i = first; i <= last + 1; ++i) {
+                    const double half = 0.5 * static_cast<double>(sp[i].width);
+                    st.x0 = std::min(st.x0, sp[i].x - half);
+                    st.z0 = std::min(st.z0, sp[i].z - half);
+                    st.x1 = std::max(st.x1, sp[i].x + half);
+                    st.z1 = std::max(st.z1, sp[i].z + half);
+                }
+            }
+            st.key = key;
+        }
+        roads.push_back(std::move(r));
     }
+    const bool same = same_lines && roads.size() == m_roads.size();
     m_roads = std::move(roads);
-    // Tiles no longer under a road: their meshes go at once.
-    for (auto it = m_tiles.begin(); it != m_tiles.end();) {
-        if (runs.count(it->first) == 0) {
-            if (!it->second.drawn.empty() || it->second.has_pending) m_changed.push_back(it->first);
-            drop(it->second);
-            it = m_tiles.erase(it);
-        } else {
-            ++it;
-        }
-    }
-    for (auto& [c, list] : runs) {
-        u64 key = 0x7a11u;
-        for (const Run& run : list) {
-            const Road& road = m_roads[run.road];
-            key = mix(key, run.road);
-            key = mix(key, bits_of(road.tiling));
-            for (u32 i = run.first; i <= run.last + 1; ++i) {
-                const world::RecipePathSample& q = road.spline[i];
-                key = mix(mix(mix(mix(key, bits_of(q.x)), bits_of(q.z)), bits_of(q.width)), bits_of(q.along));
+    if (!same) {
+        // The tiles: every road's stretches, gathered (the work is the tiles, not the samples).
+        std::unordered_map<world::CellCoord, Tile, world::CellCoordHash> now;
+        for (u32 r = 0; r < m_roads.size(); ++r) {
+            for (const Stretch& st : m_roads[r].stretches) {
+                Tile& t = now[st.cell];
+                if (t.runs.empty()) {
+                    t.key = 0x5eedu;
+                    t.x0 = t.z0 = std::numeric_limits<double>::max();
+                    t.x1 = t.z1 = std::numeric_limits<double>::lowest();
+                }
+                for (const auto& [first, last] : st.runs) t.runs.push_back({r, first, last});
+                t.key = mix(mix(t.key, r), st.key);
+                t.x0 = std::min(t.x0, st.x0);
+                t.z0 = std::min(t.z0, st.z0);
+                t.x1 = std::max(t.x1, st.x1);
+                t.z1 = std::max(t.z1, st.z1);
             }
         }
-        Tile& tile = m_tiles[c];
-        tile.runs = std::move(list);
-        if (tile.key != key || (tile.drawn.empty() && !tile.has_pending && tile.marked == 0 && tile.started == 0)) {
-            tile.key = key;
-            tile.marked = ++m_marks;
-            continue;
+        // Tiles no longer under a road: their meshes go at once.
+        for (auto it = m_tiles.begin(); it != m_tiles.end();) {
+            if (now.count(it->first) == 0) {
+                if (!it->second.drawn.empty() || it->second.has_pending) m_changed.push_back(it->first);
+                drop(it->second);
+                m_marked.erase(it->first);
+                m_pending.erase(it->first);
+                it = m_tiles.erase(it);
+            } else {
+                ++it;
+            }
         }
-        // The same stretches: only their looks may have changed (taken as drawn, no new mesh).
+        for (auto& [c, fresh] : now) {
+            Tile& tile = m_tiles[c];
+            const bool remake = tile.key != fresh.key;
+            tile.runs = std::move(fresh.runs);
+            tile.key = fresh.key;
+            tile.x0 = fresh.x0;
+            tile.z0 = fresh.z0;
+            tile.x1 = fresh.x1;
+            tile.z1 = fresh.z1;
+            if (remake) mark(c);
+        }
+    }
+    // Looks: taken as drawn (no new mesh) where a tile's meshes are its roads' as they are now.
+    for (auto& [c, tile] : m_tiles) {
         bool looks = false;
-        for (std::vector<Drawn>* list_of : {&tile.drawn, &tile.pending}) {
-            for (Drawn& d : *list_of) {
+        for (std::vector<Drawn>* list : {&tile.drawn, &tile.pending}) {
+            for (Drawn& d : *list) {
                 if (d.road < m_roads.size() && !(d.look == m_roads[d.road].look)) {
                     d.look = m_roads[d.road].look;
                     looks = true;
@@ -250,7 +319,7 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
     };
     std::vector<Vec3> row(across);
     for (u32 i = run.first; i <= run.last + 1; ++i) {
-        // The way along at the sample (from its neighbours), and across it to the right.
+        // The way along at the sample (from its neighbours), and across it.
         const u32 a = i > 0 ? i - 1 : i, b = i + 1 < sp.size() ? i + 1 : i;
         double dx = sp[b].x - sp[a].x, dz = sp[b].z - sp[a].z;
         const double len = std::sqrt(dx * dx + dz * dz);
@@ -260,7 +329,7 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
         }
         dx /= len;
         dz /= len;
-        const double sx = -dz, sz = dx; // across: the right of the way along (looking down +y)
+        const double sx = -dz, sz = dx;
         const double half = 0.5 * static_cast<double>(sp[i].width);
         bool whole = true;
         for (u32 c = 0; c < across; ++c) {
@@ -287,65 +356,89 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
 }
 
 void RoadMeshes::take_made() {
-    if (m_job == nullptr || !m_done.done()) return;
-    const std::shared_ptr<Job> job = std::move(m_job);
-    m_job = nullptr;
-    for (Job::Item& item : job->items) {
-        const auto t = m_tiles.find(item.cell);
-        if (t == m_tiles.end() || t->second.started != item.mark) {
-            continue; // (gone, or marked again since: made again)
-        }
-        Tile& tile = t->second;
-        for (const Drawn& d : tile.pending) {
-            if (m_renderer != nullptr && d.mesh != render::k_no_mesh) m_renderer->remove_mesh(d.mesh);
-        }
-        tile.pending.clear();
-        for (usize k = 0; k < item.roads.size(); ++k) {
-            Drawn d;
-            d.road = item.roads[k];
-            d.look = item.roads[k] < m_roads.size() ? m_roads[item.roads[k]].look : RoadLook{};
-            d.triangles = item.triangles[k];
-            if (item.prepared[k] == nullptr || d.triangles == 0) continue;
-            if (m_renderer != nullptr) {
-                d.mesh = m_renderer->add_mesh(std::move(item.prepared[k]));
-                if (d.mesh == render::k_no_mesh) continue;
+    for (Slot& slot : m_slots) {
+        if (slot.job == nullptr || !slot.done.done()) continue;
+        const std::shared_ptr<Job> job = std::move(slot.job);
+        slot.job = nullptr;
+        for (Job::Item& item : job->items) {
+            const auto t = m_tiles.find(item.cell);
+            if (t == m_tiles.end() || t->second.started != item.mark) continue; // (gone since)
+            Tile& tile = t->second;
+            for (const Drawn& d : tile.pending) {
+                if (m_renderer != nullptr && d.mesh != render::k_no_mesh) m_renderer->remove_mesh(d.mesh);
             }
-            tile.pending.push_back(std::move(d));
+            tile.pending.clear();
+            for (usize k = 0; k < item.roads.size(); ++k) {
+                Drawn d;
+                d.road = item.roads[k];
+                d.look = item.roads[k] < m_roads.size() ? m_roads[item.roads[k]].look : RoadLook{};
+                d.triangles = item.triangles[k];
+                if (item.prepared[k] == nullptr || d.triangles == 0) continue;
+                if (m_renderer != nullptr) {
+                    d.mesh = m_renderer->add_mesh(std::move(item.prepared[k]));
+                    if (d.mesh == render::k_no_mesh) continue;
+                }
+                tile.pending.push_back(std::move(d));
+            }
+            tile.has_pending = true;
+            tile.started = 0;
+            m_pending.insert(item.cell);
+            ++m_built;
         }
-        tile.has_pending = true;
-        tile.started = 0;
-        ++m_built;
     }
 }
 
 void RoadMeshes::swap_ready() {
-    for (auto& [c, tile] : m_tiles) {
-        if (!tile.has_pending) continue;
+    for (auto it = m_pending.begin(); it != m_pending.end();) {
+        Tile& tile = m_tiles.at(*it);
         bool ready = true;
         for (const Drawn& d : tile.pending) {
             if (m_renderer != nullptr && !m_renderer->mesh_ready(d.mesh)) ready = false;
         }
-        if (!ready) continue;
+        if (!ready) {
+            ++it;
+            continue;
+        }
         for (const Drawn& d : tile.drawn) {
             if (m_renderer != nullptr && d.mesh != render::k_no_mesh) m_renderer->remove_mesh(d.mesh);
         }
         tile.drawn = std::move(tile.pending);
         tile.pending.clear();
         tile.has_pending = false;
-        m_changed.push_back(c);
+        m_changed.push_back(*it);
+        it = m_pending.erase(it);
     }
 }
 
-void RoadMeshes::start(const world::Terrain& terrain) {
-    if (m_job != nullptr) return;
-    // The oldest marks first (a road dragged across many tiles fills in from where it began).
-    std::vector<std::pair<u64, world::CellCoord>> marked;
-    for (const auto& [c, tile] : m_tiles) {
-        if (tile.marked != 0) marked.emplace_back(tile.marked, c);
+void RoadMeshes::start(const world::Terrain& terrain, const DVec3& camera) {
+    if (m_marked.empty()) return;
+    Slot* free = nullptr;
+    for (Slot& slot : m_slots) {
+        if (slot.job == nullptr) free = &slot;
     }
-    if (marked.empty()) return;
-    const usize most = std::min<usize>({marked.size(), starts_per_frame, k_batch});
-    std::partial_sort(marked.begin(), marked.begin() + static_cast<std::ptrdiff_t>(most), marked.end(),
+    if (free == nullptr) return;
+    // The nearest marked tiles that can be made now: those with no ground are let go (their
+    // ground arriving marks them again; what they drew goes), those not wanted wait.
+    std::vector<std::pair<double, world::CellCoord>> near;
+    for (auto it = m_marked.begin(); it != m_marked.end();) {
+        const world::CellCoord c = *it;
+        Tile& tile = m_tiles.at(c);
+        if (terrain.find(c) == nullptr) {
+            if (!tile.drawn.empty() || tile.has_pending) m_changed.push_back(c);
+            drop(tile);
+            m_pending.erase(c);
+            tile.marked = 0;
+            it = m_marked.erase(it);
+            continue;
+        }
+        ++it;
+        if (wanted && !wanted(c)) continue;
+        const double dx = (c.x + 0.5) * world::k_cell_size - camera.x, dz = (c.z + 0.5) * world::k_cell_size - camera.z;
+        near.emplace_back(dx * dx + dz * dz, c);
+    }
+    if (near.empty()) return;
+    const usize most = std::min<usize>({near.size(), starts_per_frame, k_batch});
+    std::partial_sort(near.begin(), near.begin() + static_cast<std::ptrdiff_t>(most), near.end(),
                       [](const auto& a, const auto& b) { return a.first < b.first; });
     auto job = std::make_shared<Job>();
     const auto began = std::chrono::steady_clock::now();
@@ -354,38 +447,39 @@ void RoadMeshes::start(const world::Terrain& terrain) {
                          start_ms_per_frame) {
             break;
         }
-        const world::CellCoord c = marked[k].second;
-        Tile& tile = m_tiles[c];
+        const world::CellCoord c = near[k].second;
+        Tile& tile = m_tiles.at(c);
         Job::Item item;
         item.cell = c;
         item.mark = tile.marked;
         for (const Run& run : tile.runs) {
             // Runs of one road go into one mesh.
             const auto at = std::find(item.roads.begin(), item.roads.end(), run.road);
-            usize slot = static_cast<usize>(at - item.roads.begin());
+            const usize slot = static_cast<usize>(at - item.roads.begin());
             if (at == item.roads.end()) {
                 item.roads.push_back(run.road);
                 item.strips.emplace_back();
                 item.tiling.push_back(m_roads[run.road].tiling);
             }
-            std::vector<RoadStrip> s = strips_of(terrain, c, run);
-            for (RoadStrip& one : s) item.strips[slot].push_back(std::move(one));
+            for (RoadStrip& one : strips_of(terrain, c, run)) item.strips[slot].push_back(std::move(one));
         }
         tile.started = tile.marked;
         tile.marked = 0;
+        m_marked.erase(c);
         job->items.push_back(std::move(item));
     }
-    m_job = job;
-    m_jobs.submit(m_done, [job] {
+    free->job = job;
+    m_jobs.submit(free->done, [job] {
         for (Job::Item& item : job->items) {
             item.prepared.resize(item.roads.size());
             item.triangles.assign(item.roads.size(), 0);
+            std::vector<u8> locked;
             for (usize k = 0; k < item.roads.size(); ++k) {
-                const geometry::TriangleMesh mesh = road_mesh(item.strips[k], item.tiling[k], k_skirt);
+                const geometry::TriangleMesh mesh = road_mesh(item.strips[k], item.tiling[k], k_skirt, &locked);
                 if (mesh.indices.empty()) continue;
                 item.triangles[k] = static_cast<u32>(mesh.indices.size() / 3);
                 item.prepared[k] =
-                    render::Renderer::prepare_mesh(geometry::build_clusters(mesh, {}, geometry::Growing{false, {}}));
+                    render::Renderer::prepare_mesh(geometry::build_clusters(mesh, locked, geometry::Growing{false, {}}));
             }
             item.strips.clear();
         }
@@ -393,43 +487,71 @@ void RoadMeshes::start(const world::Terrain& terrain) {
 }
 
 void RoadMeshes::update(const world::Terrain& terrain, const world::GroundRecipe& recipe,
-                        const world::TerrainChanges& changed) {
-    if (!same_roads(recipe)) follow(recipe);
+                        const world::TerrainChanges& changed, const DVec3& camera) {
+    // (Cheap each frame: the steps compared with the roads held, no allocation.)
+    usize k = 0;
+    bool same = true;
+    for (const world::RecipeStep& s : recipe.steps) {
+        if (!is_road(s)) continue;
+        if (k >= m_roads.size()) {
+            same = false;
+            break;
+        }
+        const Road& r = m_roads[k++];
+        if (r.points != s.path || r.tiling != s.road_tiling || !(r.look == look_of(s))) {
+            same = false;
+            break;
+        }
+    }
+    if (!same || k != m_roads.size()) follow(recipe);
     if (!m_tiles.empty()) {
         if (changed.all) {
-            for (auto& [c, tile] : m_tiles) tile.marked = ++m_marks;
+            for (const auto& [c, tile] : m_tiles) mark(c);
         } else {
-            // A road reads the ground up to half its width (at most 32 m) past its tile: the
-            // neighbours' changes count too.
+            // A tile's rows read the ground within its box (up to half the road's width past
+            // the tile): a change marks the tiles whose box reaches the changed tile.
             for (const world::CellCoord c : changed.tiles) {
+                const double x0 = c.x * world::k_cell_size, z0 = c.z * world::k_cell_size;
+                const double x1 = x0 + world::k_cell_size, z1 = z0 + world::k_cell_size;
                 for (i32 dz = -1; dz <= 1; ++dz) {
-                    for (i32 dx = -1; dx <= 1; ++dx) mark({c.x + dx, c.z + dz});
+                    for (i32 dx = -1; dx <= 1; ++dx) {
+                        const world::CellCoord n{c.x + dx, c.z + dz};
+                        const auto t = m_tiles.find(n);
+                        if (t == m_tiles.end()) continue;
+                        const Tile& tile = t->second;
+                        // (A ground sample of slack: a row's points read the squares round them.)
+                        const double slack = terrain.spacing();
+                        if (tile.x0 - slack <= x1 && tile.x1 + slack >= x0 && tile.z0 - slack <= z1 && tile.z1 + slack >= z0) {
+                            mark(n);
+                        }
+                    }
                 }
             }
         }
     }
     take_made();
     swap_ready();
-    start(terrain);
+    start(terrain, camera);
+}
+
+bool RoadMeshes::busy() const {
+    for (const Slot& slot : m_slots) {
+        if (slot.job != nullptr) return true;
+    }
+    return false;
 }
 
 void RoadMeshes::finish(const world::Terrain& terrain, const world::GroundRecipe& recipe) {
     update(terrain, recipe, {});
     for (;;) {
-        m_jobs.wait(m_done);
+        for (Slot& slot : m_slots) m_jobs.wait(slot.done);
         take_made();
         swap_ready();
-        start(terrain);
-        bool busy = m_job != nullptr;
-        for (const auto& [c, tile] : m_tiles) busy = busy || tile.marked != 0 || tile.has_pending;
-        if (!busy) return;
-        if (m_job == nullptr) {
-            // Only uploads waiting to be able to draw: nothing more a wait here can do (the
-            // renderer loads them over frames).
-            bool marked = false;
-            for (const auto& [c, tile] : m_tiles) marked = marked || tile.marked != 0;
-            if (!marked) return;
-        }
+        for (usize k = 0; k < k_jobs; ++k) start(terrain, {});
+        if (busy()) continue;
+        // Done when nothing more can start (tiles not wanted wait; uploads still loading are
+        // the renderer's, over frames).
+        return;
     }
 }
 
