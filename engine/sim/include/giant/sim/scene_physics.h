@@ -279,7 +279,11 @@ private:
     std::vector<world::EntityId> m_driven_scratch; // (set_driven's: those let go, grown once)
     // Dynamic entities let go: where they were last driven, made there (and drawn there) when made
     // again, not back where the scene put them.
-    std::unordered_map<world::EntityId, world::Transform> m_released;
+    struct Released {
+        world::Transform at;     // where it was last driven
+        world::Transform placed; // where the scene had it then (an edit since wins)
+    };
+    std::unordered_map<world::EntityId, Released> m_released;
     std::unordered_map<BodyId, world::EntityId> m_by_body;
     std::unordered_map<world::EntityId, world::Transform> m_poses;
     std::unordered_set<world::EntityId> m_moving;           // of m_poses (moving())

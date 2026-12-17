@@ -392,6 +392,7 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
             m_entities.erase(it);
         }
         m_worn.erase(id);
+        m_released.erase(id);
         m_poses.erase(id); // gone from the scene: nothing to draw
         m_moving.erase(id);
         m_still.erase(id);
@@ -432,11 +433,13 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
     if (kinematic) desc.motion = Motion::kinematic;
     // A dynamic one let go: made where it was last driven, at rest, and drawn there.
     if (const auto released = m_released.find(id); released != m_released.end()) {
-        if (!kinematic && desc.motion == Motion::dynamic && !desc.parts.empty()) {
-            desc.position = released->second.position;
-            desc.rotation = released->second.rotation;
+        const world::Transform& placed = released->second.placed;
+        const bool edited = !(placed.position == e->transform.position) || !(placed.rotation == e->transform.rotation);
+        if (!kinematic && !edited && desc.motion == Motion::dynamic && !desc.parts.empty()) {
+            desc.position = released->second.at.position;
+            desc.rotation = released->second.at.rotation;
             world::Transform& pose = m_poses[id];
-            pose = released->second;
+            pose = released->second.at;
             pose.scale = e->transform.scale;
             m_redraw.push_back(id);
             m_moving.insert(id);
@@ -964,7 +967,7 @@ void ScenePhysics::set_driven(const world::Scene& scene, std::span<const world::
         const auto tracked = m_entities.find(id);
         if (e != nullptr && e->body == world::BodyKind::dynamic && tracked != m_entities.end() && tracked->second.kinematic) {
             if (const std::optional<BodyState> s = m_physics.state(tracked->second.body)) {
-                m_released[id] = {s->position, s->rotation, e->transform.scale};
+                m_released[id] = {{s->position, s->rotation, e->transform.scale}, e->transform};
             }
         }
         remake(id);
