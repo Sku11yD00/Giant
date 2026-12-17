@@ -721,6 +721,10 @@ std::optional<double> CutsceneExport::begin_frame(CutsceneState& cutscenes) {
 
 void CutsceneExport::hold_for_world(bool world_arriving) {
     m_world_arriving = world_arriving; // (every frame: the pre-roll waits on it at the next begin_frame)
+    if (world_arriving) { // (a cut: what was stuck before says nothing here)
+        m_settle_stuck = 0;
+        m_settle_stalls = 0;
+    }
     if (!m_capturing || !world_arriving || m_world_waited >= k_export_most_world_waits) return;
     m_capturing = false;
     ++m_world_waited;
