@@ -348,6 +348,89 @@ GIANT_TEST("rhi: texture readbacks: a ring read frames later without a wait, row
     device->destroy(texture);
 }
 
+GIANT_TEST("rhi: texture readbacks: no ticket for a copy not recorded (a multisampled texture)") {
+    auto device = null_device();
+    GIANT_CHECK(device != nullptr);
+    if (device == nullptr) {
+        return;
+    }
+    TextureDesc desc;
+    desc.width = 33;
+    desc.height = 7;
+    desc.format = Format::rgba8_unorm;
+    desc.usage = TextureUsage::render_target;
+    desc.samples = 4;
+    desc.name = "multisampled";
+    const TextureHandle msaa = device->create_texture(desc);
+    GIANT_CHECK(msaa.valid());
+    TextureReadbacks ring;
+    GIANT_CHECK(ring.create(*device, Format::rgba8_unorm, 33, 7, 2));
+    if (CommandList* cmd = device->begin_frame(nullptr)) {
+        // The ring's shape but four samples a pixel: refused before a copy, the slot still free.
+        GIANT_CHECK(ring.begin(*cmd, msaa) == 0);
+        GIANT_CHECK(ring.in_flight() == 0 && ring.oldest() == 0);
+        // The list itself records nothing and says so.
+        BufferDesc small;
+        small.size = 256;
+        small.memory = Memory::readback;
+        const BufferHandle buffer = device->create_buffer(small);
+        {
+            CountAsserts asserts;
+            GIANT_CHECK(!cmd->copy_to_readback(buffer, msaa));
+            GIANT_CHECK(asserts.count() > 0);
+        }
+        device->end_frame();
+        device->destroy(buffer);
+    }
+    // A texture it can copy takes the first ticket: none was spent on the refused one.
+    const TextureHandle texture = ring_source(*device);
+    const u64 ticket = clear_into_ring(*device, ring, texture, {1.0f, 0.0f, 0.0f, 1.0f});
+    GIANT_CHECK(ticket == 1 && ring.in_flight() == 1);
+    std::vector<u8> out;
+    GIANT_CHECK(ring.try_finish(ticket, out) == TextureReadbacks::Status::ready);
+    GIANT_CHECK(all_pixels(out, {255, 0, 0, 255}));
+    ring.release();
+    device->destroy(texture);
+    device->destroy(msaa);
+}
+
+GIANT_TEST("rhi: texture readbacks: the texture is back in its state after the copy (written the next frame)") {
+    auto device = null_device();
+    GIANT_CHECK(device != nullptr);
+    if (device == nullptr) {
+        return;
+    }
+    TextureDesc desc;
+    desc.width = 33;
+    desc.height = 7;
+    desc.format = Format::rgba8_unorm;
+    desc.usage = TextureUsage::sampled; // (no render pass ever moves it)
+    desc.name = "sampled";
+    const std::vector<u8> grey(usize{33} * 7 * 4, 128);
+    const TextureHandle texture = device->create_texture(desc, grey);
+    TextureReadbacks ring;
+    GIANT_CHECK(texture.valid() && ring.create(*device, Format::rgba8_unorm, 33, 7, 1));
+    u64 ticket = 0;
+    if (CommandList* cmd = device->begin_frame(nullptr)) {
+        ticket = ring.begin(*cmd, texture);
+        device->end_frame();
+    }
+    GIANT_CHECK(ticket != 0);
+    // Its common state again: write_texture (which wants it) takes it on a later frame.
+    const std::vector<u8> white(usize{33} * 7 * 4, 255);
+    if (device->begin_frame(nullptr) != nullptr) {
+        GIANT_CHECK(device->write_texture(texture, 0, 0, white));
+        device->end_frame();
+    }
+    std::vector<u8> out;
+    GIANT_CHECK(ring.try_finish(ticket, out) == TextureReadbacks::Status::ready);
+    GIANT_CHECK(out == grey);
+    GIANT_CHECK(device->read_texture(texture) == white);
+    GIANT_CHECK(!device->wait_for_frame(0)); // (no frame 0, as in D3D12)
+    ring.release();
+    device->destroy(texture);
+}
+
 GIANT_TEST("rhi: frames_finished follows the GPU; wait_for_frame ends a hold") {
     auto device = null_device();
     GIANT_CHECK(device != nullptr);
@@ -1328,11 +1411,49 @@ GIANT_TEST("rhi: d3d12 texture readbacks: copied in a frame, read once its fence
     GIANT_CHECK(ring.finish(c, out) == TextureReadbacks::Status::ready);
     GIANT_CHECK(all_pixels(out, {170, 0, 85, 255}));
     GIANT_CHECK(device->frames_finished() <= device->frames_completed());
-    // Released with a copy in flight: the device keeps the buffer until the GPU is done with it.
+    GIANT_CHECK(!device->wait_for_frame(0));
+
+    // A texture no render pass moves (sampled, in COMMON): back in its state after the copy, so
+    // it is written the next frame and sampled after with nothing for the validation layer.
+    TextureDesc sampled_desc;
+    sampled_desc.width = 33;
+    sampled_desc.height = 7;
+    sampled_desc.format = Format::rgba8_unorm;
+    sampled_desc.usage = TextureUsage::sampled;
+    sampled_desc.name = "ring sampled";
+    const std::vector<u8> black(usize{33} * 7 * 4, 0);
+    const TextureHandle sampled = device->create_texture(sampled_desc, black);
+    GIANT_CHECK(sampled.valid());
+    u64 copied = 0;
+    if (CommandList* cmd = device->begin_frame(nullptr)) {
+        copied = ring.begin(*cmd, sampled);
+        device->end_frame();
+    }
+    GIANT_CHECK(copied != 0);
+    const std::vector<u8> white(usize{33} * 7 * 4, 255);
+    if (device->begin_frame(nullptr) != nullptr) {
+        GIANT_CHECK(device->write_texture(sampled, 0, 0, white));
+        device->end_frame();
+    }
+    GIANT_CHECK(ring.finish(copied, out) == TextureReadbacks::Status::ready);
+    GIANT_CHECK(out == black);
+    const UiQuad quad(0, 0, 16, 16, rgba(255, 255, 255, 255), ui_texture_id(sampled));
+    const auto image = render_ui_offscreen(*device, quad.frame(), 16, 16, {1.0f, 0.0f, 0.0f, 1.0f});
+    GIANT_CHECK(image.size() == 16 * 16 * 4);
+    if (image.size() == 16 * 16 * 4) {
+        GIANT_CHECK(near(pixel(image, 16, 8, 8), {255, 255, 255, 255}, 2));
+    }
+    device->destroy(sampled);
+    GIANT_CHECK(device->validation_errors() == 0);
+
+    // Released with a copy in flight: the device keeps the buffer until the GPU is done with it,
+    // then lets it go (its released count moves on the wait).
     GIANT_CHECK(clear_into_ring(*device, ring, texture, {1.0f, 1.0f, 1.0f, 1.0f}) != 0);
     ring.release();
     device->destroy(texture);
+    const u64 released = device->counts().released;
     device->wait_idle();
+    GIANT_CHECK(device->counts().released > released);
     GIANT_CHECK(live_named(*device, "texture readbacks") == 0);
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);

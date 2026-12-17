@@ -503,12 +503,15 @@ public:
                              u64 bytes) = 0;
     // The first layer's largest level of `src` (not block-compressed, one
     // sample a pixel) copied into `dst`, a readback buffer of at least
-    // readback_bytes, from its start, rows readback_row_pitch apart. Moves
-    // `src` to copy_source (a render pass moves it back). Outside a render
-    // pass. `dst` holds it once Device::frames_finished() reaches this frame
-    // (frames_completed() + 1 while it records): nothing waits for it.
-    // TextureReadbacks keeps a ring of such buffers.
-    virtual void copy_to_readback(BufferHandle dst, TextureHandle src) = 0;
+    // readback_bytes, from its start, rows readback_row_pitch apart. `src`
+    // is back in the state it was in after the copy (moved to copy_source
+    // and back by the list). Outside a render pass. `dst` holds it once
+    // Device::frames_finished() reaches this frame (frames_completed() + 1
+    // while it records): nothing waits for it; read it after
+    // Device::invalidate_readback. False (logged, nothing recorded): a dead
+    // handle, a buffer too small or not a readback one, a block-compressed
+    // or multisampled texture. TextureReadbacks keeps a ring of such buffers.
+    virtual bool copy_to_readback(BufferHandle dst, TextureHandle src) = 0;
 
     // Scratch memory for this frame; see TransientMemory. 1 byte to
     // k_max_transient_allocation. Fails (data null, logged) only when GPU
@@ -650,6 +653,11 @@ public:
     virtual const TextureDesc* describe(TextureHandle texture) const = 0; // null if dead
     // CPU pointer of an upload or readback buffer (always mapped).
     virtual u8* mapped(BufferHandle buffer) = 0;
+    // Before the CPU reads the first `bytes` of a readback buffer the GPU
+    // wrote (its frame finished): makes those writes visible to the CPU
+    // (d3d12: a Map with that read range, then Unmap; the buffer stays
+    // mapped). False: it could not be (the device lost). Null: nothing.
+    virtual bool invalidate_readback(BufferHandle buffer, u64 bytes) = 0;
 
     // --- Frames. begin_frame returns null when the frame must be skipped
     // (device lost, or the swap chain could not be resized); do not call
@@ -703,8 +711,9 @@ public:
     // them (the first ended is 1). Never waits: a look at the fence.
     virtual u64 frames_finished() = 0;
     // Waits until the GPU has finished frame `frame` (one ended already).
-    // False: it was never ended, or the device is lost. For the end or the
-    // cancel of work read back frames later; a game frame never waits.
+    // False: it was never ended (0 included), or the device is lost. For
+    // the end or the cancel of work read back frames later; a game frame
+    // never waits. Not inside a frame.
     virtual bool wait_for_frame(u64 frame) = 0;
     // Test hook, the null backend only (elsewhere nothing): the next `polls`
     // calls of frames_finished see the GPU stuck where it is now, as a GPU
@@ -749,8 +758,9 @@ public:
     void release();
 
     // Inside a frame: `texture` (as create was told) copied into a free
-    // slot. Its ticket (1, 2, ... in the order begun), or 0: every slot is
-    // in flight (or none made, or the texture is not that shape).
+    // slot. Its ticket (1, 2, ... in the order begun), or 0, nothing
+    // recorded: every slot is in flight (or none made, the texture is not
+    // that shape or multisampled, or the copy could not be recorded).
     u64 begin(CommandList& list, TextureHandle texture);
     // Ticket `ticket`'s pixels (width x height x bytes a pixel, rows top
     // down, packed) into `out` (its storage kept), its slot freed, once

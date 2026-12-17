@@ -128,13 +128,16 @@ follow without touching the renderer.
   buffers (1 to 8, each `readback_bytes`: rows `readback_row_pitch` apart,
   D3D12's 256-byte pitch alignment) when the work starts; `begin` records,
   in the frame's command list, `CommandList::copy_to_readback` into a free
-  slot (the texture moved to copy_source, the readback buffer always in
-  COPY_DEST; D3D12 `CopyTextureRegion` to a placed footprint at offset 0)
-  and gives a ticket; `try_finish` looks at `Device::frames_finished` (the
+  slot (the texture moved to copy_source and back to its state after the
+  copy, the readback buffer always in COPY_DEST; D3D12 `CopyTextureRegion`
+  to a placed footprint at offset 0) and gives a ticket only when the copy
+  was recorded (never for a multisampled texture); `try_finish` looks at `Device::frames_finished` (the
   frames whose fence passed: on D3D12 every frame older than the two frame
   slots is done, a slot's once its fence is reached; never a wait) and,
   once the ticket's frame is done, copies the rows out of the persistently
-  mapped buffer without the pitch and frees the slot; `finish` waits
+  mapped buffer (after `Device::invalidate_readback`: on D3D12 a counted
+  Map of the range read and an Unmap, so the CPU sees the GPU's writes)
+  without the pitch and frees the slot; `finish` waits
   (`Device::wait_for_frame`) for tools and the end of work, never a game
   frame. `release` hands the buffers to the device, which keeps them until
   the GPU is done with them, so a release with copies in flight is safe and

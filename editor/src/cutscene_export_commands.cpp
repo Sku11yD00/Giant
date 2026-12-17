@@ -237,8 +237,9 @@ void register_export_commands(ai::CommandRegistry& registry, EditorState& state)
          "and `path`, `fps`, `width`, `height`, `from`, `to`, `frame` of `frames` taken, `written` (PNGs on "
          "disk, or frames fed to ffmpeg), `frames_kept` (png or none), `supersampling`, `sound_written`, "
          "`sounds` in the track and `sounds_missing` (not loaded, or their entity gone), `waits` (frames held "
-         "still for the workers) and `world_waits` (for the world round a camera cut), `held` (frames read, "
-         "not yet written; 3 at most), `video` (not_yet, no_ffmpeg, running, made, failed, off), `ffmpeg` "
+         "still for a free readback or worker, or while the folder is readied) and `world_waits` (for the world "
+         "round a camera cut), `held` (frames read, not yet written; 3 at most), `readbacks` (frames drawn whose "
+         "pixels are still on their way back from the GPU; 3 at most, 0 once it ended or stopped), `video` (not_yet, no_ffmpeg, running, made, failed, off), `ffmpeg` "
          "(found: true or false; null before it is looked for), `video_path` once made and `last_error`.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,

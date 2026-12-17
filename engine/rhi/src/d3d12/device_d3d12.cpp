@@ -395,7 +395,7 @@ public:
     void dispatch_mesh_indirect(BufferHandle args, u64 offset) override;
     void copy_buffer(BufferHandle dst, u64 dst_offset, BufferHandle src, u64 src_offset,
                      u64 bytes) override;
-    void copy_to_readback(BufferHandle dst, TextureHandle src) override;
+    bool copy_to_readback(BufferHandle dst, TextureHandle src) override;
     TransientMemory allocate(u32 bytes) override;
     void draw_ui(TextureHandle target, const UiFrame& ui) override;
     void begin_timing(const char* name) override;
@@ -478,6 +478,7 @@ public:
                      "mapped: needs a live upload or readback buffer");
         return b != nullptr ? b->mapped : nullptr;
     }
+    bool invalidate_readback(BufferHandle h, u64 bytes) override;
 
     CommandList* begin_frame(SwapChain* swap_chain) override;
     void end_frame() override;
@@ -2578,6 +2579,10 @@ void D3D12Device::end_frame() {
     if (check_gpu(m_list->Close(), "Close") && !m_lost) {
         ID3D12CommandList* lists[] = {m_list.Get()};
         m_queue->ExecuteCommandLists(1, lists);
+    } else if (!m_lost) {
+        // The frame's work never ran: nothing it copied or drew may be taken as done.
+        log_error("rhi", "d3d12: the frame's command list failed; treating the device as lost");
+        m_lost = true;
     }
     decay_buffer_states();
     if (m_swap_chain != nullptr) {
@@ -2585,7 +2590,10 @@ void D3D12Device::end_frame() {
         const UINT flags = m_swap_chain->allow_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0;
         check_gpu(m_swap_chain->swap_chain->Present(interval, flags), "Present");
     }
-    frame.fence = signal();
+    // (Signalled also once lost, so destruction waits for what was sent; but a lost frame keeps no
+    // fence: frames_finished and wait_for_frame never report it done.)
+    const u64 fence = signal();
+    frame.fence = m_lost ? 0 : fence;
     frame.number = m_frames + 1; // (++m_frames below)
     if (frame.fence != 0 && timing()) {
         frame.timed_frame = m_frame_index; // read once the fence is reached
@@ -2608,8 +2616,13 @@ u64 D3D12Device::frames_finished() {
         return 0;
     }
     const u64 done = m_fence->GetCompletedValue();
-    if (done == UINT64_MAX) {
-        return 0; // (the device was removed: nothing it wrote is to be read; the next call finds it lost)
+    if (done == ~u64{0}) {
+        // The device was removed (its fence reads all ones): nothing it wrote is to be read.
+        m_lost = true;
+        char reason[16];
+        std::snprintf(reason, sizeof(reason), "0x%08lX", static_cast<unsigned long>(m_device->GetDeviceRemovedReason()));
+        log_error("rhi", std::string("d3d12: GPU device lost (fence; reason ") + reason + ")");
+        return 0;
     }
     // Frames older than the slots' are done (a slot is reused only once its frame finished, and a
     // frame is sent only once the frame before it finished); a slot's frame is done once its fence
@@ -2624,6 +2637,7 @@ u64 D3D12Device::frames_finished() {
 }
 
 bool D3D12Device::wait_for_frame(u64 number) {
+    GIANT_ASSERT(!m_recording, "wait_for_frame inside a frame");
     if (m_lost || number == 0 || number > m_frames) {
         return false;
     }
@@ -2633,6 +2647,27 @@ bool D3D12Device::wait_for_frame(u64 number) {
         }
     }
     return !m_lost && frames_finished() >= number;
+}
+
+bool D3D12Device::invalidate_readback(BufferHandle handle, u64 bytes) {
+    DxBuffer* b = m_buffers.get(handle);
+    GIANT_ASSERT(b != nullptr && b->desc.memory == Memory::readback && bytes <= b->desc.size,
+                 "invalidate_readback: a live readback buffer, at most its size");
+    if (b == nullptr || m_lost || b->desc.memory != Memory::readback || bytes > b->desc.size) {
+        return false;
+    }
+    // The buffer is mapped for its life; a second Map (counted) with the range read makes the GPU's
+    // writes visible to the CPU, and Unmap with nothing written takes the count back. The pointer
+    // stays the one kept.
+    void* again = nullptr;
+    const D3D12_RANGE range{0, static_cast<SIZE_T>(bytes)};
+    if (!check_gpu(b->resource->Map(0, &range, &again), "Map(readback ring)")) {
+        return false;
+    }
+    GIANT_ASSERT(again == b->mapped, "invalidate_readback: a readback heap maps at one address");
+    const D3D12_RANGE none{0, 0};
+    b->resource->Unmap(0, &none);
+    return true;
 }
 
 bool D3D12Device::read_texture_into(TextureHandle handle, std::vector<u8>& pixels) {
@@ -3072,13 +3107,13 @@ void D3D12CommandList::copy_buffer(BufferHandle dst, u64 dst_offset, BufferHandl
     m_list->CopyBufferRegion(d->resource.Get(), dst_offset, s->resource.Get(), src_offset, bytes);
 }
 
-void D3D12CommandList::copy_to_readback(BufferHandle dst, TextureHandle src) {
+bool D3D12CommandList::copy_to_readback(BufferHandle dst, TextureHandle src) {
     GIANT_ASSERT(!m_in_pass, "copy inside a render pass");
     DxBuffer* d = m_device.buffer(dst);
     DxTexture* t = m_device.texture(src);
     GIANT_ASSERT(d != nullptr && t != nullptr, "copy_to_readback: a dead buffer or texture");
     if (d == nullptr || t == nullptr) {
-        return;
+        return false;
     }
     GIANT_ASSERT(d->desc.memory == Memory::readback, "copy_to_readback: into a readback buffer");
     const u64 pitch = readback_row_pitch(t->desc.format, t->desc.width);
@@ -3086,10 +3121,12 @@ void D3D12CommandList::copy_to_readback(BufferHandle dst, TextureHandle src) {
         d->desc.size < readback_bytes(t->desc.format, t->desc.width, t->desc.height)) {
         log_error("rhi", "copy_to_readback: a readback buffer of readback_bytes, a texture neither "
                          "block-compressed nor multisampled");
-        return;
+        return false;
     }
-    // The texture to COPY_SOURCE (tracked: the next render pass moves it back); a readback heap
-    // buffer stays in COPY_DEST, its only state.
+    // The texture to COPY_SOURCE and, after the copy, back to the state it was in (as
+    // read_texture_into does: a texture used without a barrier, sampled ones in COMMON, stays
+    // usable); a readback heap buffer stays in COPY_DEST, its only state.
+    const ResourceState before = t->state;
     barrier(src, ResourceState::copy_source);
     const D3D12_RESOURCE_DESC rd = t->resource->GetDesc();
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
@@ -3109,6 +3146,13 @@ void D3D12CommandList::copy_to_readback(BufferHandle dst, TextureHandle src) {
     from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     from.SubresourceIndex = 0;
     m_list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+    if (before != ResourceState::copy_source) {
+        const auto back = transition(t->resource.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, to_d3d(before));
+        m_list->ResourceBarrier(1, &back);
+        t->state = before;
+        ++m_device.stats().barriers;
+    }
+    return true;
 }
 
 TransientMemory D3D12CommandList::allocate(u32 bytes) {

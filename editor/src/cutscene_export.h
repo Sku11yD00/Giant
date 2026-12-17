@@ -296,11 +296,15 @@ public:
     u64 frames() const { return m_frames; }     // in all
     u64 captured() const { return m_captured; } // drawn and their readback started
     u64 taken() const { return m_taken; }       // read back and handed over
-    // Captured and not yet read (k_readbacks_in_flight at most).
-    u32 readbacks_in_flight() const { return static_cast<u32>(m_captured - m_taken); }
+    // Captured and not yet read (k_readbacks_in_flight at most); 0 once the frames ended or it
+    // stopped (those still in flight are dropped).
+    u32 readbacks_in_flight() const {
+        if (m_frames_ended || m_stop.load(std::memory_order_acquire)) return 0;
+        return static_cast<u32>(m_captured - m_taken);
+    }
     u64 written() const { return m_written.load(std::memory_order_acquire); }
     bool sound_written() const { return m_sound_done.load(std::memory_order_acquire); }
-    u64 waits() const { return m_waits; }             // frames held still for a free readback (or the folder)
+    u64 waits() const { return m_waits; }             // frames held still for a free readback or worker (or while the folder is readied)
     u64 world_waits() const { return m_world_waits; } // and for the world coming in
     u32 held() const; // buffers holding frames not yet written (k_frames_in_flight at most)
     usize held_bytes() const; // their pixels' storage

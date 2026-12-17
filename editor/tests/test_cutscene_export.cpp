@@ -640,6 +640,9 @@ GIANT_TEST("export on the GPU (null device): cancelled with readbacks in flight,
     GIANT_CHECK(!f.cutscenes.playing());
     // At once: no wait for the GPU; the device frees the buffers once it is done with them.
     GIANT_CHECK(f.gpu_live() == 0 && f.gpu->in_flight() == 0 && !f.gpu->target().valid());
+    // The state says none are on their way back: they were dropped.
+    GIANT_CHECK(f.exporter.readbacks_in_flight() == 0);
+    GIANT_CHECK(f.run("get_export_state").value["readbacks"] == 0);
     f.exporter.finish();
     GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::cancelled);
     GIANT_CHECK(f.exporter.taken() == taken && f.exporter.written() <= taken);

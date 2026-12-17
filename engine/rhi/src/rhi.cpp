@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <string>
 
 namespace giant::rhi {
 
@@ -259,7 +260,8 @@ bool TextureReadbacks::create(Device& device, Format format, u32 width, u32 heig
     release();
     if (slots == 0 || slots > k_most_slots || width == 0 || height == 0 || is_block_compressed(format) ||
         bytes_per_pixel(format) == 0) {
-        log_error("rhi", "TextureReadbacks: 1 to 8 slots of a non-empty, uncompressed texture");
+        log_error("rhi", "TextureReadbacks: 1 to " + std::to_string(k_most_slots) +
+                             " slots of a non-empty, uncompressed texture");
         return false;
     }
     m_device = &device;
@@ -309,8 +311,9 @@ u64 TextureReadbacks::begin(CommandList& list, TextureHandle texture) {
         return 0;
     }
     const TextureDesc* desc = m_device->describe(texture);
-    if (desc == nullptr || desc->format != m_format || desc->width != m_width || desc->height != m_height) {
-        log_error("rhi", "TextureReadbacks: a texture of another shape than the ring's");
+    if (desc == nullptr || desc->format != m_format || desc->width != m_width || desc->height != m_height ||
+        desc->samples != 1) {
+        log_error("rhi", "TextureReadbacks: a texture of another shape than the ring's (or multisampled)");
         return 0;
     }
     for (u32 i = 0; i < m_slot_count; ++i) {
@@ -318,7 +321,9 @@ u64 TextureReadbacks::begin(CommandList& list, TextureHandle texture) {
         if (slot.ticket != 0) {
             continue;
         }
-        list.copy_to_readback(slot.buffer, texture);
+        if (!list.copy_to_readback(slot.buffer, texture)) {
+            return 0; // (nothing recorded: no ticket, the slot stays free)
+        }
         slot.ticket = m_next_ticket++;
         slot.frame = m_device->frames_completed() + 1; // (the frame being recorded)
         return slot.ticket;
@@ -329,8 +334,13 @@ u64 TextureReadbacks::begin(CommandList& list, TextureHandle texture) {
 TextureReadbacks::Status TextureReadbacks::take(Slot& slot, std::vector<u8>& out) {
     const u64 row = u64{m_width} * bytes_per_pixel(m_format);
     const u64 pitch = readback_row_pitch(m_format, m_width);
-    const u8* mapped = m_device->mapped(slot.buffer);
     slot.ticket = 0;
+    // (The GPU's writes made visible to the CPU first: the buffer stays mapped, but a read of a
+    // readback heap is to be bracketed by a Map of the range read.)
+    if (!m_device->invalidate_readback(slot.buffer, m_slot_bytes)) {
+        return Status::failed;
+    }
+    const u8* mapped = m_device->mapped(slot.buffer);
     if (mapped == nullptr) {
         return Status::failed;
     }
@@ -369,14 +379,14 @@ TextureReadbacks::Status TextureReadbacks::finish(u64 ticket, std::vector<u8>& o
 }
 
 u64 TextureReadbacks::oldest() const {
-    u64 oldest = 0;
+    u64 best = 0;
     for (u32 i = 0; i < m_slot_count; ++i) {
         const u64 t = m_slots[i].ticket;
-        if (t != 0 && (oldest == 0 || t < oldest)) {
-            oldest = t;
+        if (t != 0 && (best == 0 || t < best)) {
+            best = t;
         }
     }
-    return oldest;
+    return best;
 }
 
 u32 TextureReadbacks::in_flight() const {
