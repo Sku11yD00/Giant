@@ -3,6 +3,7 @@
 #include "cells.h"
 #include "giant/core/log.h"
 #include "gpu_layout.h"
+#include "render_shaders.h"
 
 #include <algorithm>
 #include <cmath>
@@ -12,7 +13,13 @@ namespace giant::render {
 
 namespace {
 
-constexpr u32 k_upload_chunk = 16u << 20; // bytes per upload
+// Bytes per upload: well inside the device's 4 MiB transient chunks (a bigger one makes a chunk of its
+// own, mid-frame, kept for good).
+constexpr u32 k_upload_chunk = 1u << 20;
+// Holes (instances with no mesh: a cell's room to grow, a place a cell left) are never drawn (not in
+// `drawn`, so their not-drawn bit stays set, and nothing reads an instance past that), so they are not
+// uploaded; runs of them shorter than this are, not to split a copy for little.
+constexpr u32 k_least_skipped = 64;
 
 // `in` as the GPU keeps it: translation from `anchor`, the anchor's
 // camera-relative position at byte `anchor_at` of the same buffer.
@@ -42,23 +49,40 @@ gpu::Instance to_gpu(const Instance& in, const DVec3& anchor, u32 anchor_at, u32
 
 } // namespace
 
+InstanceStore::InstanceStore(rhi::Device& device) : m_device(device) {
+    rhi::ComputePipelineDesc desc;
+    desc.compute = shaders::instance_store_rebase_cs();
+    desc.name = "instances: carried into a grown store";
+    m_rebase = m_device.create_pipeline(desc);
+}
+
 InstanceStore::~InstanceStore() {
     if (m_buffer.valid()) {
         m_device.destroy(m_buffer);
     }
+    if (m_rebase.valid()) {
+        m_device.destroy(m_rebase);
+    }
 }
 
-bool InstanceStore::ensure(u32 instances, u32 cells, bool& fresh) {
+bool InstanceStore::ensure(rhi::CommandList* cmd, u32 instances, u32 cells, u32 carry, bool& fresh) {
     fresh = false;
     if (m_buffer.valid() && instances <= m_instance_capacity && cells <= m_cell_capacity) {
         return true;
     }
     fresh = true;
-    // Room to grow by half, so a world filling up does not reupload every frame.
-    const u32 icap = std::max<u32>(1024, instances + instances / 2);
+    const bool carrying = cmd != nullptr && carry > 0 && m_buffer.valid() && m_rebase.valid() &&
+                          carry <= m_instance_capacity;
+    // Room to grow by half, so a world filling up does not make a new buffer every frame. (Carried
+    // over, never smaller than before: the anchors only move up.)
+    u32 icap = std::max<u32>(1024, instances + instances / 2);
     // Anchors are 16 bytes: plenty of room, so cells and holes coming and
-    // going rarely make a new buffer (which uploads everything again).
-    const u32 ccap = std::max<u32>(4096, cells * 2 + 1);
+    // going rarely make a new buffer.
+    u32 ccap = std::max<u32>(4096, cells * 2 + 1);
+    if (carrying) {
+        icap = std::max(icap, m_instance_capacity);
+        ccap = std::max(ccap, m_cell_capacity);
+    }
     const u64 anchors = u64{icap} * sizeof(gpu::Instance);
     const u64 skip = anchors + u64{ccap} * 16;
     const u64 size = skip + u64{(icap + 31) / 32} * 4;
@@ -73,8 +97,26 @@ bool InstanceStore::ensure(u32 instances, u32 cells, bool& fresh) {
     if (!grown.valid()) {
         return false;
     }
+    if (carrying) {
+        // What the old buffer held comes over on the GPU (a frame that outgrew it, flying over a
+        // forest, uploaded some 900,000 instances again: an 18 ms hitch on the owner's PC,
+        // 2026-12-16); each one's anchor offset moves with the anchors.
+        cmd->barrier(m_buffer, rhi::ResourceState::copy_source);
+        cmd->barrier(grown, rhi::ResourceState::copy_dest);
+        cmd->copy_buffer(grown, 0, m_buffer, 0, u64{carry} * sizeof(gpu::Instance));
+        cmd->barrier(grown, rhi::ResourceState::shader_write);
+        gpu::InstanceRebasePush push{};
+        push.target = m_device.write_descriptor(grown);
+        push.count = carry;
+        push.delta = static_cast<u32>(anchors) - m_anchor_offset;
+        cmd->set_pipeline(m_rebase);
+        cmd->push(push);
+        cmd->dispatch((carry + 63) / 64);
+        m_carried = carry;
+        fresh = false;
+    }
     if (m_buffer.valid()) {
-        m_device.destroy(m_buffer); // destruction waits for frames in flight
+        m_device.destroy(m_buffer); // destruction waits for frames in flight (this one's copy too)
     }
     m_buffer = grown;
     m_instance_capacity = icap;
@@ -89,20 +131,41 @@ bool InstanceStore::upload(rhi::CommandList& cmd, std::span<const Instance> inst
     const DVec3 anchor = m_anchors[slot];
     const u32 anchor_at = m_anchor_offset + slot * 16;
     const u32 per_chunk = k_upload_chunk / sizeof(gpu::Instance);
-    for (u32 done = 0; done < cell.count;) {
-        const u32 n = std::min(per_chunk, cell.count - done);
-        rhi::TransientMemory up = cmd.allocate(n * static_cast<u32>(sizeof(gpu::Instance)));
-        if (up.data == nullptr) {
-            return false;
+    const auto hole = [&](u32 r) { return instances[cell.first + r].mesh == k_no_mesh; };
+    u32 r = 0;
+    while (r < cell.count) {
+        // The next run to upload: from the next instance with a mesh, up to a run of holes long enough to skip.
+        while (r < cell.count && hole(r)) ++r;
+        if (r == cell.count) break;
+        const u32 first = r;
+        u32 end = r; // past its last instance with a mesh
+        while (r < cell.count) {
+            if (!hole(r)) {
+                end = ++r;
+                continue;
+            }
+            u32 gap = r;
+            while (gap < cell.count && hole(gap)) ++gap;
+            if (gap == cell.count || gap - r >= k_least_skipped) break;
+            r = gap;
         }
-        for (u32 i = 0; i < n; ++i) {
-            const gpu::Instance g = to_gpu(instances[cell.first + done + i], anchor, anchor_at, material_count);
-            std::memcpy(up.data + i * sizeof(g), &g, sizeof(g));
+        for (u32 done = first; done < end;) {
+            const u32 n = std::min(per_chunk, end - done);
+            rhi::TransientMemory up = cmd.allocate(n * static_cast<u32>(sizeof(gpu::Instance)));
+            if (up.data == nullptr) {
+                return false;
+            }
+            for (u32 i = 0; i < n; ++i) {
+                const Instance& in = instances[cell.first + done + i];
+                m_clamped = m_clamped || in.material >= material_count;
+                const gpu::Instance g = to_gpu(in, anchor, anchor_at, material_count);
+                std::memcpy(up.data + i * sizeof(g), &g, sizeof(g));
+            }
+            cmd.copy_buffer(m_buffer, u64{cell.first + done} * sizeof(gpu::Instance), up.buffer, up.offset,
+                            u64{n} * sizeof(gpu::Instance));
+            done += n;
+            m_uploaded += n;
         }
-        cmd.copy_buffer(m_buffer, u64{cell.first + done} * sizeof(gpu::Instance), up.buffer, up.offset,
-                        u64{n} * sizeof(gpu::Instance));
-        done += n;
-        m_uploaded += n;
     }
     return true;
 }
@@ -111,6 +174,7 @@ bool InstanceStore::update(rhi::CommandList& cmd, std::span<const Instance> inst
                            std::span<const CellRange> cells, u32 material_count, const DVec3& camera,
                            std::span<const u32> drawn, u32 generated) {
     m_uploaded = 0;
+    m_carried = 0;
     const u32 n = static_cast<u32>(instances.size());
     const u32 room = n + generated; // (the GPU's own after the scene's)
     // Without (usable) cells: one cell of everything, anchored at the
@@ -130,8 +194,12 @@ bool InstanceStore::update(rhi::CommandList& cmd, std::span<const Instance> inst
     m_previous = m_seen;
     m_previous_slots = m_slots;
     const bool listed = usable && changed_cells(layout, n, m_seen, m_changed); // updates m_seen
-    bool all = !listed || !m_buffer.valid() || material_count != m_material_count;
+    // More materials change no instance uploaded (unless one was past the table: it drew the default);
+    // fewer may leave some past it.
+    const bool materials = material_count < m_material_count || (material_count > m_material_count && m_clamped);
+    bool all = !listed || !m_buffer.valid() || m_material_count == ~0u || materials;
     m_material_count = material_count;
+    if (all) m_clamped = false; // (all uploaded again: found again)
     // Each cell's anchor slot: a cell exactly as before keeps its own (and
     // its instances, which point at it); the others take free ones.
     m_slots.assign(count, ~0u);
@@ -172,8 +240,11 @@ bool InstanceStore::update(rhi::CommandList& cmd, std::span<const Instance> inst
                 m_free_slots.pop_back();
             }
         }
+        // The instances as last uploaded, end to end (all kept by index when the buffer grows).
+        u32 carry = 0;
+        for (const CellRange& c : m_previous) carry = std::max(carry, c.first + c.count);
         bool fresh = false;
-        if (!ensure(room, m_slot_count + 1, fresh)) {
+        if (!ensure(&cmd, room, m_slot_count + 1, carry, fresh)) {
             log_error("render", "out of GPU memory for " + std::to_string(n) + " instances");
             m_seen.clear();
             return false;
@@ -185,7 +256,7 @@ bool InstanceStore::update(rhi::CommandList& cmd, std::span<const Instance> inst
         m_slot_count = count;
         m_free_slots.clear();
         bool fresh = false;
-        if (!ensure(room, count + 1, fresh)) {
+        if (!ensure(nullptr, room, count + 1, 0, fresh)) {
             log_error("render", "out of GPU memory for " + std::to_string(n) + " instances");
             m_seen.clear();
             return false;

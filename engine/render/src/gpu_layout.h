@@ -515,6 +515,16 @@ struct ShadowClearPush {
 };
 static_assert(sizeof(ShadowClearPush) == 16);
 
+// instance_store.slang's RebasePush: the instances a grown store copied over
+// on the GPU, their anchor offsets moved up by `delta` bytes.
+struct InstanceRebasePush {
+    u32 target; // write descriptor
+    u32 count;
+    u32 delta;
+    u32 pad = 0;
+};
+static_assert(sizeof(InstanceRebasePush) == 16);
+
 struct ResolvePush {
     float background[4];
     u32 frame;

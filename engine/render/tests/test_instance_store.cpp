@@ -20,11 +20,13 @@ namespace {
 struct Store {
     std::unique_ptr<rhi::Device> device;
     std::unique_ptr<InstanceStore> store;
-    Store() {
+    explicit Store(rhi::Backend backend = rhi::Backend::null) {
         rhi::DeviceDesc desc;
-        desc.backend = rhi::Backend::null;
+        desc.backend = backend;
+        desc.software_adapter = backend == rhi::Backend::d3d12;
+        desc.debug_layer = backend == rhi::Backend::d3d12;
         device = rhi::create_device(desc);
-        store = std::make_unique<InstanceStore>(*device);
+        if (device != nullptr) store = std::make_unique<InstanceStore>(*device);
     }
     bool update(const std::vector<Instance>& in, const std::vector<CellRange>& cells, const DVec3& camera,
                 const std::vector<u32>& drawn, u32 materials = 4) {
@@ -76,14 +78,96 @@ GIANT_TEST("instance store: only cells that changed are uploaded; anchors follow
     GIANT_CHECK(s.store->uploaded() == 1);
     GIANT_CHECK(std::fabs(s.translation(2).z - 7.0f) < 1e-4f);
     GIANT_CHECK(s.drawn(0) && !s.drawn(1) && s.drawn(2));
-    // Another layout, or another material table size: everything.
+    // Another layout, or a smaller material table: everything.
     cells = {{0, 3, 4}};
     GIANT_CHECK(s.update(in, cells, {0.0, 0.0, 0.0}, {0, 1, 2}));
     GIANT_CHECK(s.store->uploaded() == 3);
-    GIANT_CHECK(s.update(in, cells, {0.0, 0.0, 0.0}, {0, 1, 2}, 5));
+    GIANT_CHECK(s.update(in, cells, {0.0, 0.0, 0.0}, {0, 1, 2}, 3));
     GIANT_CHECK(s.store->uploaded() == 3);
-    GIANT_CHECK(s.update(in, cells, {0.0, 0.0, 0.0}, {0, 1, 2}, 5));
+    GIANT_CHECK(s.update(in, cells, {0.0, 0.0, 0.0}, {0, 1, 2}, 3));
     GIANT_CHECK(s.store->uploaded() == 0);
+    // A bigger one changes nothing uploaded (every material was in the table)...
+    GIANT_CHECK(s.update(in, cells, {0.0, 0.0, 0.0}, {0, 1, 2}, 6));
+    GIANT_CHECK(s.store->uploaded() == 0);
+    // ...unless one was past it (drawn with the default until then).
+    in[1].material = 7;
+    cells[0].version = 5;
+    GIANT_CHECK(s.update(in, cells, {0.0, 0.0, 0.0}, {0, 1, 2}, 6));
+    GIANT_CHECK(s.store->uploaded() == 3);
+    GIANT_CHECK(s.update(in, cells, {0.0, 0.0, 0.0}, {0, 1, 2}, 8));
+    GIANT_CHECK(s.store->uploaded() == 3);
+    GIANT_CHECK(s.update(in, cells, {0.0, 0.0, 0.0}, {0, 1, 2}, 9));
+    GIANT_CHECK(s.store->uploaded() == 0);
+}
+
+namespace {
+// Cells of `per` instances each, `count` of them, the instances spread along x from `x`.
+void grid(std::vector<Instance>& in, std::vector<CellRange>& cells, u32 count, u32 per, double x, u64 version) {
+    for (u32 c = 0; c < count; ++c) {
+        cells.push_back({static_cast<u32>(in.size()), per, version + c});
+        for (u32 i = 0; i < per; ++i) in.push_back(at(x + c * 100.0 + i, double(c)));
+    }
+}
+
+// A store outgrowing its buffer (instances or cells) keeps what it held: copied on the GPU, not
+// uploaded again; the new cells alone go up. `anchors`: the GPU ran the copy's anchor move (not the
+// null device), so positions are checked too.
+void grows_without_uploading(Store& s, bool anchors) {
+    std::vector<Instance> in;
+    std::vector<CellRange> cells;
+    grid(in, cells, 4, 200, 1000.0, 1); // 800: the buffer has room for 1,200
+    std::vector<u32> drawn;
+    const auto all_drawn = [&] {
+        drawn.resize(in.size());
+        for (u32 i = 0; i < in.size(); ++i) drawn[i] = i;
+    };
+    all_drawn();
+    const DVec3 camera{1000.0, 0.0, 0.0};
+    GIANT_CHECK(s.update(in, cells, camera, drawn));
+    GIANT_CHECK(s.store->uploaded() == 800 && s.store->carried() == 0);
+    const rhi::BufferHandle first = s.store->buffer();
+    // 600 more: past its room.
+    grid(in, cells, 3, 200, 5000.0, 100);
+    all_drawn();
+    GIANT_CHECK(s.update(in, cells, camera, drawn));
+    GIANT_CHECK(s.store->buffer() != first);
+    GIANT_CHECK(s.store->uploaded() == 600);
+    GIANT_CHECK(s.store->carried() == 800);
+    GIANT_CHECK(s.drawn(0) && s.drawn(799) && s.drawn(1399));
+    if (anchors) {
+        GIANT_CHECK(std::fabs(s.translation(0).x) < 1e-3f);
+        GIANT_CHECK(std::fabs(s.translation(799).x - 499.0f) < 1e-3f && std::fabs(s.translation(799).z - 3.0f) < 1e-4f);
+        GIANT_CHECK(std::fabs(s.translation(1399).x - 4399.0f) < 1e-2f);
+    }
+    // Then 5,000 cells (past the anchors' room): one instance each.
+    const u32 before = static_cast<u32>(in.size());
+    grid(in, cells, 5000, 1, -3000.0, 1000);
+    all_drawn();
+    GIANT_CHECK(s.update(in, cells, {0.0, 0.0, 0.0}, drawn));
+    GIANT_CHECK(s.store->uploaded() == 5000 && s.store->carried() == before);
+    if (anchors) {
+        GIANT_CHECK(std::fabs(s.translation(5).x - 1005.0f) < 1e-2f);
+        GIANT_CHECK(std::fabs(s.translation(before + 7).x - (-3000.0f + 700.0f)) < 1e-2f);
+    }
+    // And on: nothing changed, nothing uploaded, the camera moved.
+    GIANT_CHECK(s.update(in, cells, {1000.0, 0.0, 0.0}, drawn));
+    GIANT_CHECK(s.store->uploaded() == 0 && s.store->carried() == 0);
+    if (anchors) {
+        GIANT_CHECK(std::fabs(s.translation(5).x - 5.0f) < 1e-3f);
+    }
+}
+} // namespace
+
+GIANT_TEST("instance store: a store outgrowing its buffer copies what it held over, uploading the new cells alone") {
+    Store s;
+    grows_without_uploading(s, false);
+}
+
+GIANT_TEST("render: d3d12 a store outgrowing its buffer keeps its instances where they were, anchors moved with it") {
+    Store s(rhi::Backend::d3d12);
+    if (s.device == nullptr) return; // not on Windows
+    grows_without_uploading(s, true);
+    GIANT_CHECK(!s.device->device_lost());
 }
 
 GIANT_TEST("instance store: a cell changed in part uploads that part alone, from the anchor it has") {
@@ -161,7 +245,7 @@ GIANT_TEST("instance store: cells coming, going and moving upload only themselve
     in.push_back(at(301.0, 0.0));
     cells = {{0, 2, 1}, {2, 1, 7}, {3, 1, 3}, {4, 2, 8}};
     GIANT_CHECK(s.update(in, cells, {0.0, 0.0, 0.0}, {0, 1, 3, 4, 5}));
-    GIANT_CHECK(s.store->uploaded() == 3);
+    GIANT_CHECK(s.store->uploaded() == 2); // (the hole is never drawn: not sent)
     for (u32 i : {0u, 1u, 3u, 4u, 5u}) {
         GIANT_CHECK(std::fabs(s.translation(i).x - static_cast<float>(in[i].position.x)) < 1e-3f);
     }
@@ -303,4 +387,26 @@ GIANT_TEST("ground tile store: GPU foliage's mask, 2 bytes a texel") {
     GIANT_CHECK(store.update(*cmd, texels * 4, true, out));
     device->end_frame();
     GIANT_CHECK(out.sent == texels * 4 && store.waiting() == 0);
+}
+
+GIANT_TEST("instance store: holes (no mesh) are not uploaded, short runs of them inside a cell are") {
+    Store s;
+    std::vector<Instance> in(1000, at(1.0, 0.0));
+    for (Instance& i : in) i.mesh = 0;
+    // Cell 0: 100 instances, then 300 holes (its room to grow). Cell 1: 10 holes inside 200
+    // instances. Cell 2: holes only (a place a cell left).
+    for (u32 i = 100; i < 400; ++i) in[i].mesh = k_no_mesh;
+    for (u32 i = 500; i < 510; ++i) in[i].mesh = k_no_mesh;
+    for (u32 i = 600; i < 1000; ++i) in[i].mesh = k_no_mesh;
+    in[50].position.x = 3.0;
+    in[599].position.x = 4.0;
+    const std::vector<CellRange> cells{{0, 400, 1}, {400, 200, 2}, {600, 400, 3}};
+    std::vector<u32> drawn;
+    for (u32 i = 0; i < 1000; ++i) {
+        if (in[i].mesh != k_no_mesh) drawn.push_back(i);
+    }
+    GIANT_CHECK(s.update(in, cells, {0.0, 0.0, 0.0}, drawn));
+    GIANT_CHECK(s.store->uploaded() == 300);
+    GIANT_CHECK(std::fabs(s.translation(50).x - 3.0f) < 1e-5f && std::fabs(s.translation(599).x - 4.0f) < 1e-5f);
+    GIANT_CHECK(s.drawn(50) && !s.drawn(100) && !s.drawn(505) && s.drawn(599) && !s.drawn(700));
 }

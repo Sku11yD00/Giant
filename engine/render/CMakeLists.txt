@@ -56,6 +56,7 @@ giant_shaders(render
     shaders/raster.slang:ps_shadow_cut:pixel:raster_shadow_cut_ps
     shaders/shadow_clear.slang:cs_pages:compute:shadow_clear_pages_cs
     shaders/shadow_clear.slang:cs_words:compute:shadow_clear_words_cs
+    shaders/instance_store.slang:cs_rebase:compute:instance_store_rebase_cs
     shaders/resolve.slang:vs_main:vertex:resolve_vs
     shaders/resolve.slang:ps_main:pixel:resolve_ps
     shaders/resolve.slang:ps_direct:pixel:resolve_direct_ps

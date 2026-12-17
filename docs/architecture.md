@@ -1256,7 +1256,17 @@ cell's work, not the world's:
 - **Instances stay on the GPU (N3 part 2, `src/instance_store.h`).** One
   buffer keeps every instance, in frame order, from frame to frame; a frame
   uploads only the cells not as before (all of them for a fresh layout,
-  a new material table size, or without cells). Translations are kept from each
+  a smaller material table, or without cells; a bigger table only when an
+  instance was past the old one), and of those only the instances with a
+  mesh (holes, a cell's room to grow or a place a cell left, are never
+  drawn, so never read: runs of 64 or more are not sent). A store that
+  outgrows its buffer (instances past half again its room, or anchor slots
+  past its cells' room) copies what it held into the bigger one on the GPU
+  and moves each copied instance's anchor offset with the anchors
+  (`instance_store.slang` cs_rebase): filling a 15 km2 forest in flight
+  used to upload some 900,000 instances in one frame, an 18 ms hitch on
+  an RTX 5090 PC. Uploads go up in 1 MiB pieces, inside the device's
+  4 MiB transient chunks. Translations are kept from each
   cell's anchor (its first instance when uploaded; each cell keeps its
   anchor slot while it stays as it is, and new ones take free slots),
   which keeps them precise in float however big the world; each frame writes the anchors

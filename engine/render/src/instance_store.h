@@ -25,7 +25,7 @@ namespace giant::render {
 
 class InstanceStore {
 public:
-    explicit InstanceStore(rhi::Device& device) : m_device(device) {}
+    explicit InstanceStore(rhi::Device& device);
     ~InstanceStore();
     InstanceStore(const InstanceStore&) = delete;
     InstanceStore& operator=(const InstanceStore&) = delete;
@@ -43,14 +43,19 @@ public:
     u32 generated_anchor() const { return m_generated_anchor; }
     u32 skip_offset() const { return m_skip_offset; }
     u32 uploaded() const { return m_uploaded; } // instances uploaded by the last update
+    // Instances the last update copied over on the GPU into a grown buffer (not uploaded again).
+    u32 carried() const { return m_carried; }
 
 private:
-    bool ensure(u32 instances, u32 cells, bool& fresh); // fresh: a new buffer (holding nothing)
+    // fresh: a new buffer holding nothing. With `cmd`, a grown buffer keeps the first `carry`
+    // instances of the one before (copied on the GPU, their anchors moved): not fresh.
+    bool ensure(rhi::CommandList* cmd, u32 instances, u32 cells, u32 carry, bool& fresh);
     bool upload(rhi::CommandList& cmd, std::span<const Instance> instances, const CellRange& cell, u32 slot,
                 u32 material_count);
 
     rhi::Device& m_device;
     rhi::BufferHandle m_buffer;
+    rhi::PipelineHandle m_rebase; // instance_store.slang cs_rebase
     u32 m_instance_capacity = 0;
     u32 m_cell_capacity = 0;
     u32 m_anchor_offset = 0; // bytes
@@ -66,7 +71,9 @@ private:
     u32 m_slot_count = 0;              // anchor slots in use or free
     std::vector<DVec3> m_anchors;      // per anchor slot, as uploaded
     u32 m_material_count = ~0u;
+    bool m_clamped = false; // some instance uploaded had a material past the table (drawn with the default)
     u32 m_uploaded = 0;
+    u32 m_carried = 0;
     u32 m_generated_first = 0;
     u32 m_generated_anchor = 0;
     std::vector<u8> m_scratch;
