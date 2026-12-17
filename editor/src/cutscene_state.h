@@ -15,8 +15,11 @@
 // history, at most k_events_per_frame a frame (the rest wait, in order).
 //
 // Time moves by the frame's seconds times the speed (update), or by a fixed
-// step (advance: frames exported one by one). A frame costs a binary search
-// and a curve per track; once its entities are posed nothing is allocated
+// step (advance: frames exported one by one, always posed at exactly the
+// time). While frames step over half a loop or more (update), the view and
+// entities stay where they were shown (shown_time). A frame costs a binary
+// search and a curve per track, however many times a loop goes round in it;
+// once its entities are posed nothing is allocated
 // on a frame that fires no events (an event runs as a command, with its
 // arguments as JSON).
 #pragma once
@@ -54,6 +57,10 @@ public:
     // Entities noted as moved, or to draw again, between clear_moved calls:
     // two cutscenes' tracks (one let go, another posed). Past it, redraw_all().
     static constexpr usize k_max_noted = 2 * world::k_max_cutscene_tracks;
+    // A loop's view and entities kept where shown (update) from frames stepping this share of it
+    // on, until they step less than k_unfreeze_share (so frames wavering about half do not flip it).
+    static constexpr double k_freeze_share = 0.5;
+    static constexpr double k_unfreeze_share = 0.4;
 
     CutsceneState();
 
@@ -133,14 +140,18 @@ public:
     // What it is doing, for get_cutscene_state.
     const world::Cutscene& cutscene() const { return m_cutscene; }
     double time() const { return m_time; }
+    // The moment the view and its tracks' entities are posed at: time(), except while frames
+    // (update) step over half a loop or more: what it showed before is kept. advance: always time().
+    double shown_time() const { return m_shown; }
     float speed() const { return m_speed; }
     bool held() const { return m_held; }       // at its end, held there (end: hold)
     bool drives_camera() const { return m_playing && !m_cutscene.camera.empty() && !m_camera_given_up; }
     // The player's keys and mouse kept from moving them (in play): it drives the view and was played with lock_player.
     bool locks_player() const { return drives_camera() && m_lock_player && !m_held; } // (held at its end: the player is free again)
     bool skippable() const { return m_playing && m_skippable; }
+    // The flags it was played with (playing or not: those of the last played once it has ended).
     bool lock_player() const { return m_lock_player; }
-    bool skippable_flag() const { return m_skippable; } // as played (playing or not)
+    bool skippable_flag() const { return m_skippable; }
     // Counts play() calls: which play this is (the Timeline panel's preview is the one it started).
     u64 serial() const { return m_serial; }
 
@@ -167,6 +178,8 @@ public:
 private:
     void fire_until(double to, bool inclusive);
     void step(double seconds);
+    // advance and update: stepped (keep_shown: posed where shown before), posed. Another scene: cancelled.
+    void move_on(const world::Scene& scene, double seconds, bool keep_shown);
     void pose(const world::Scene& scene);
     void let_go();
     void drop_fired();
@@ -181,6 +194,8 @@ private:
     bool m_camera_given_up = false;
     u64 m_serial = 0;
     double m_time = 0.0;
+    double m_shown = 0.0; // posed at (shown_time)
+    bool m_frozen = false; // update keeps m_shown: frames step over half the loop (k_freeze_share)
     float m_speed = 1.0f;
     u32 m_passes = 0;
     usize m_next_clip = 0;
