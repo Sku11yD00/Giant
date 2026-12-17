@@ -2546,7 +2546,6 @@ private:
     // buffer (gpu::ResolveExtras::edges; made when first wanted, by the frame's size) and the
     // shading pass's dispatch arguments.
     rhi::PipelineHandle m_edge_reset;
-    rhi::PipelineHandle m_edge_list;
     rhi::PipelineHandle m_edge_args;
     rhi::PipelineHandle m_edge_shade;
     rhi::BufferHandle m_edge_surfaces;
