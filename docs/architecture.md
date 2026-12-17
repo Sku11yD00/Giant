@@ -6942,6 +6942,36 @@ cutscene edit are not refused while it takes frames (the time check does
 not catch an edit that leaves the time alone). A loop or hold cutscene is
 exported once through, up to `to`.
 
+### Tracks that push (kinematic tracks)
+
+A track moves its entity in the view only, but while physics is simulating
+the entity's body follows it: each frame, once the cutscene has posed its
+entities, `PhysicsState::drive_posed` hands their poses to
+`sim::ScenePhysics`. An entity driven so has its body made again kinematic
+whatever its own `body` says (fixed or dynamic), so it pushes dynamic bodies
+out of its way and is not pushed, and `move_kinematic` sends it to its pose
+by the end of the next step (a frame behind the drawing, as physics steps
+before the cutscene moves on). Until its kinematic body is made (queued like
+an edit, within the sync budget) nothing is moved. The first time a driven
+body is seen, and on a move faster than 120 m/s over the frame (a cut, a
+loop going round), it is put there at once (`set_transform`), so it never
+sweeps through what lies between. Kits are never driven (they stay fixed:
+their breaking goes by a fixed body, and making one again would mend it);
+neither are entities with body `none` (walkers, ragdolls). The track's scale
+is drawn but the body keeps the entity's.
+
+When the cutscene ends, an entity leaves its tracks, or simulating stops,
+the body is let go and made again as the scene has it: a fixed one where the
+scene put it, a dynamic one where it was last driven (at rest, drawn there,
+falling from there; stopping simulating puts everything back where the
+scene has it, as always). Another scene forgets what was driven. The set is
+compared each frame (a hash lookup an entity; nothing queued or allocated
+when it is the same); `get_physics` reports `driven`. Limits: a driven body
+is a new body, so a player riding it (a lift) is dropped when driving starts
+and ends. Stress: a cutscene's 64 tracks each sweeping a wall through four
+crates cost 0.9 ms a frame on average in a debug ASan build (letting all 64
+go: 0.45 ms).
+
 ## Where water goes (living-ground plan, piece 1)
 
 The living-ground plan (design: https://claude.ai/artifact/HC6jLZSP1N7uTPdMHeGueV)

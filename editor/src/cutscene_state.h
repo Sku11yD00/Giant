@@ -7,7 +7,8 @@
 // play's eyes), handed back when it ends, each part by itself (where it is,
 // where it looks, its field of view: one someone else set since is theirs);
 // its tracks move their entities in the view only (poses(): drawn there,
-// never written into the scene or the undo history; gone when it ends); and
+// never written into the scene or the undo history; gone when it ends; while physics simulates
+// their bodies follow, kinematic: PhysicsState::drive_posed); and
 // its clip and sound events fire once each as time passes them, also when a
 // long frame or a seek jumps over them. Events are put by in a queue made
 // once, at its cap, and run by run_fired as the commands they stand for
