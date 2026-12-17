@@ -545,6 +545,13 @@ Open-world systems:
   (grow, follow, come, the hand, pick up, ride, speak, first and third
   person; houses, stalls and trees that break under her), played in the editor's window: `python sandbox.py
   giant_editor.exe` (`--character FILE` for a character of your own).
+- The water sandbox (`tools/water_sandbox.py`): a valley built by
+  commands that shows every water system on keys: two waterfalls with
+  mist and spray, a river fanning into a lake and into the sea, the
+  lake's mirror, boulders the current parts round (crates to float past
+  them), a pond raised over its rim by live water, a crater the river
+  floods, the time of day and the weather (snow freezes the lake):
+  `python water_sandbox.py giant_editor.exe`.
 - First and third person: `set_player_view` stands the camera behind
   the player (kept out of the ground and walls) and draws an entity as
   the player's body, to see how small one is beside her; a key toggles it.
@@ -610,7 +617,7 @@ performance gates come with it: in that folder, run
 (ten million trees on fifteen square kilometres: those nearest, to about 350 m, as meshes, the rest as far tiles in the voxel far field, flown over low and looked across from 600 m, where the trees within about 250 m stay meshes and the rest is voxels; with the budget full the main thread's time is the open question: the gate prints it by phase, and its speed check may fail on that alone until those passes work by cell; it saves two pictures in `screenshots`; some minutes) and `python stomp_gate.py giant_editor.exe`
 (rivers struck: a crater in a river's bed, a second beside it, its bank, a giant's blow, then a river full to the brim and a fast one, the simulated water timed from each blow until it sleeps again; some ten minutes, twenty at most) and `python valley_gate.py giant_editor.exe`
 (a valley two kilometres square made by the ground recipe alone, from a height map the gate writes: hills, ridges, terraces, rain-worn slopes, a river with its lakes and rapids, a road, and stones, trees and bushes placed by scatter rules; the recipe timed, then flown low down the river and looked back over from 400 m; it saves three pictures in `screenshots`; a few minutes) and `python game_gate.py giant_editor.exe`
-(the valley packaged as a game, and that game run on its own: a new game begun behind its loading screen, the player running down the valley, the game saved and taken up again, and before that the editor's camera flown down the valley at 30 and 90 m/s to measure how the voxel world keeps up; about four minutes) (Python 3; keep the folder's `.py` files together: the gates use one another). `python sandbox.py giant_editor.exe` is not a gate but something to play: a small town with a giantess in its square, her growth, following, hand, carrying, riding and voice on keys listed on screen (`--character FILE` puts a character of your own in her place; close the window to end). A gate with hitches prints which part of the frame each one spent its time on; set `GIANT_GATE_FRAMES` to a file name to keep the details. C# scripts need the .NET 10 runtime
+(the valley packaged as a game, and that game run on its own: a new game begun behind its loading screen, the player running down the valley, the game saved and taken up again, and before that the editor's camera flown down the valley at 30 and 90 m/s to measure how the voxel world keeps up; about four minutes) (Python 3; keep the folder's `.py` files together: the gates use one another). `python sandbox.py giant_editor.exe` and `python water_sandbox.py giant_editor.exe` are not gates but things to play (the second: every water system in a valley, on keys listed on screen); a small town with a giantess in its square, her growth, following, hand, carrying, riding and voice on keys listed on screen (`--character FILE` puts a character of your own in her place; close the window to end). A gate with hitches prints which part of the frame each one spent its time on; set `GIANT_GATE_FRAMES` to a file name to keep the details. C# scripts need the .NET 10 runtime
 (https://dotnet.microsoft.com/download/dotnet/10.0); the rest works without it.
 
 The earlier Godot-based work is archived on the branches

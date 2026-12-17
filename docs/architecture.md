@@ -10383,6 +10383,21 @@ and load, settings), which also route the real mouse and keys to screens.
   `editor/tests/test_game_package.cpp` and end to end by
   `tools/game_smoke.py`, which runs the packaged folder, moved, from
   another working folder.
+- **The water sandbox.** `tools/water_sandbox.py` builds the valley
+  gate's recipe on its own floor (a 16 m fall, an 11 m fall, the basin's
+  lake, the river cut at the sea's level where it meets it, the land
+  falling under a sea), six boulders in a gentle stretch, and a pond dug
+  by `sculpt_terrain` (live water leaves the recipe's own water alone).
+  Its keys are bound to `show_toast` only; the script sees each press in
+  `get_key_binds` (`presses`, `last`) and runs what the key means
+  itself (places by stopping and starting play under a camera put
+  there, crates, `set_water_rocks`, `set_water_falls`, `dent_ground`,
+  the pond's level raised and lowered with play stopped, `set_time`,
+  `set_weather` with `ice`), so keys can do what `bind_key` would not
+  let a world file do. Two presses within a poll (0.2 s) run once.
+  ctest `editor_water_sandbox` presses every key on the null device;
+  there nothing settles, so the pond's bakes are checked on a real GPU
+  only.
 
 Known limits: one font, no scripts beyond Latin (no CJK, Arabic or
 Cyrillic yet: the atlas would grow, or glyphs be made on demand on a
