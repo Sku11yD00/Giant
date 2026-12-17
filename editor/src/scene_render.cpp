@@ -414,11 +414,27 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
 // The ground's layers for the renderer, their textures requested (and
 // their ids as ready now). Made again each frame: at most a few.
 // Returns whether their textures changed (so the textures in use are told again).
+// Whether the ground is shaded in the terrain pass: with layers, or with dense grass grown on it (the
+// pass gives the ground past the grass its colour from afar: RenderSettings::far_grass), as one layer
+// of the plain look then.
+bool ground_layered(const world::Scene& scene) {
+    if (!scene.terrain.material.layers.empty()) return true;
+    return std::any_of(scene.scatter.begin(), scene.scatter.end(),
+                       [](const world::ScatterLayer& l) { return l.dense && l.visible && !l.items.empty(); });
+}
+
 bool terrain_layers(const world::Scene& scene, SceneFrame& out) {
     const std::vector<std::array<u32, 4>> before = std::move(out.terrain_layer_textures);
     out.terrain_layers.clear();
     out.terrain_layer_textures.clear();
-    const std::vector<world::TerrainLayer>& layers = scene.terrain.material.layers;
+    std::vector<world::TerrainLayer> plain;
+    if (scene.terrain.material.layers.empty() && ground_layered(scene)) {
+        world::TerrainLayer l;
+        l.base_color = scene.terrain.material.base_color;
+        l.roughness = scene.terrain.material.roughness;
+        plain.push_back(l);
+    }
+    const std::vector<world::TerrainLayer>& layers = plain.empty() ? scene.terrain.material.layers : plain;
     for (usize i = 0; i < std::min(layers.size(), world::k_max_terrain_layers); ++i) {
         const world::TerrainLayer& l = layers[i];
         render::TerrainLayer r;
@@ -755,7 +771,7 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
         render::Instance i;
         i.position = {x, 0.0, z};
         i.mesh = mesh;
-        i.material = material_index(m, out, false, !scene.terrain.material.layers.empty());
+        i.material = material_index(m, out, false, ground_layered(scene));
         i.always_mesh = true;
         i.ground = true;
         cell.instances.push_back(i);
@@ -1179,6 +1195,7 @@ void start_over(const world::Scene& scene, const TerrainMeshes* terrain, const F
         out.where[e.id] = c;
     }
     out.terrain_material = scene.terrain.material;
+    out.ground_layered = ground_layered(scene);
     if (terrain != nullptr) {
         for (const auto& [c, heights] : scene.terrain.tiles()) {
             if (terrain->mesh(c) != render::k_no_mesh) out.grid[c];
@@ -1654,11 +1671,13 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
         // to the renderer each frame, so dragging a layer's slider
         // rebuilds no cells.)
         const world::TerrainMaterial& look = scene.terrain.material;
+        const bool layered = ground_layered(scene);
         if (!(look.base_color == out.terrain_material.base_color) || look.roughness != out.terrain_material.roughness ||
-            look.layers.empty() != out.terrain_material.layers.empty()) {
+            layered != out.ground_layered) {
             for (auto& [coord, cell] : out.grid) cell.ground_dirty = cell.ground_dirty || cell.ground;
         }
         out.terrain_material = look;
+        out.ground_layered = layered;
         // Entities added, removed, changed or moved to another cell.
         for (const world::EntityId id : changes.ids) {
             const world::Entity* e = scene.find(id);
