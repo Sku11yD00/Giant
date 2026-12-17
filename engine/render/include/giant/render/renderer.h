@@ -984,8 +984,17 @@ struct RenderSettings {
     float planar_water_scale = 0.5f;
     float planar_water_distance = 150.0f;
     // How far water's mirrored view draws (planar_reflection_far is a
-    // mirror's): metres from the mirrored eye, 0: no limit.
-    float planar_water_far = 200.0f;
+    // mirror's): metres from the mirrored eye, 0: no limit. Past it (a
+    // mirror's too) only what is big still is (32 m in radius or more by its
+    // mesh's own bounds: the ground's tiles, never a tree; while 12 pixels
+    // across in the image): a lake mirrors its far hills sharp, not as the
+    // voxel cone's blocks. Within it a mirror with a far limit leaves out what
+    // its image shows under 3 pixels across.
+    float planar_water_far = 500.0f;
+    // How far from the mirrored eye water's image shows the GPU foliage
+    // grown for the frame (grass, bushes; metres, 0 to 1000; 0: none): its
+    // blades are many small triangles, and nothing hides them in the image.
+    float planar_water_foliage = 60.0f;
     // Sun shadows (lit view, GPU culling only). Pages are drawn when shading
     // first asks for them and again when what casts onto them changes; at
     // most shadow_pages_per_frame a frame (at least one when any wait),
@@ -1350,6 +1359,10 @@ struct WaterLook {
     Vec3 absorption{0.45f, 0.09f, 0.065f}; // light lost a metre, per channel (0 to 10)
     float turbidity = 0.1f;                // 0 clear to 1 muddy
     float waves = 1.0f;                    // 0 still to 4
+    // The share of the surf that runs in to its shores (0 to 1): waves only
+    // grow high enough to break where the wind has room (world::surf_share:
+    // a narrow lake's none).
+    float surf = 1.0f;
 };
 struct WaterVertex {
     DVec3 position{}; // world, on the surface

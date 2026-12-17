@@ -94,7 +94,8 @@ ConstantBuffer<WaterPush> push : register(b0);
 static const float k_water_f0 = 0.02;        // reflectance seen straight down (n 1.33)
 static const float k_scatter_per_turbidity = 1.5; // metres^-1 of scattering at turbidity 1
 static const float k_refraction_reach = 4.0; // metres through the water the bend is worked out over, at most
-static const float k_foam_depth = 0.6;       // metres of water at which shore foam fades out entirely (it shows from about 0.5 m, on the highest crests)
+static const uint k_look_bytes = 48u;          // gpu::WaterLook's size
+static const float k_foam_depth = 0.6;       // metres of water at which shore foam fades out entirely (faint past about 0.4 m, in its biggest lumps)
 static const float k_foam_albedo = 0.8;
 // Ice (the sky's Sky::ice): still water freezes over out from the shallows.
 static const float k_ice_reach = 1.5;          // metres deep the ice has reached at half frozen (Sky::ice 0.5)
@@ -168,7 +169,7 @@ float under_level_at(float2 xz) {
     float level = push.under_level;
     if (push.under_swell != 0u) {
         ByteAddressBuffer b = read_buffer(push.data);
-        const uint at = push.looks_offset + min(push.under_look, push.look_count - 1u) * 32u;
+        const uint at = push.looks_offset + min(push.under_look, push.look_count - 1u) * k_look_bytes;
         level += swell_at(xz, asfloat(b.Load(at + 28u))).height;
     }
     return level;
@@ -238,7 +239,7 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
     }
     if ((look & k_swell_bit) != 0u) {
         // Risen or fallen with the swell, by its look's waves.
-        const uint look_at = push.looks_offset + min(look & ~k_swell_bit, push.look_count - 1u) * 32u;
+        const uint look_at = push.looks_offset + min(look & ~k_swell_bit, push.look_count - 1u) * k_look_bytes;
         p.y += swell_at(p.xz, asfloat(b.Load(look_at + 28u))).height;
     }
     const Frame f = load_frame(push.frame, push.frame_offset);
@@ -257,11 +258,12 @@ struct Look {
     float turbidity;
     float3 absorption;
     float waves;
+    float surf; // the share of the surf running in to its shores (a narrow lake's none)
 };
 
 Look load_look(uint index) {
     ByteAddressBuffer b = read_buffer(push.data);
-    const uint at = push.looks_offset + min(index, push.look_count - 1u) * 32u;
+    const uint at = push.looks_offset + min(index, push.look_count - 1u) * k_look_bytes;
     const float4 a = asfloat(b.Load4(at));
     const float4 c = asfloat(b.Load4(at + 16u));
     Look l;
@@ -269,6 +271,7 @@ Look load_look(uint index) {
     l.turbidity = a.w;
     l.absorption = c.xyz;
     l.waves = c.w;
+    l.surf = asfloat(b.Load(at + 32u));
     return l;
 }
 
@@ -1127,12 +1130,20 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // the waves' crests.
     const float bed_depth = straight_full * max(-v.y, 0.0);
     const float shore = saturate(1.0 - bed_depth / k_foam_depth);
-    const float shore_foam = look.waves > 0.0 ? saturate(shore * 1.6 - 1.0 + (crest - 0.5) * 1.5) * saturate(look.waves) : 0.0;
     // White water: in rapids, and where it runs fast, on the crests carried down,
     // broken up by lumps of froth carried with the flow (white_lumps: the waves'
     // few crests alone lie in a regular lattice of dots).
     // (None on still or slow water: its crests stay clear.)
-    const float lumps = rapids > 0.0 || speed > 2.0 ? white_lumps(crest, at, flow, footprint, weather) : crest;
+    // (Under whole ice no foam shows.)
+    const bool lumpy = rapids > 0.0 || speed > 2.0 || (shore > 0.0 && look.waves > 0.0 && frozen < 1.0);
+    const float lumps = lumpy ? white_lumps(crest, at, flow, footprint, weather) : crest;
+    // The shore's foam: soft, thinning out over the shallows as it deepens
+    // and broken into lumps (carried down a river), never a solid band: its
+    // inner edge followed the depth's contour, which on a bank steeper than
+    // the ground's triangles are wide zig-zags with them, in white teeth.
+    const float shore_foam = look.waves > 0.0
+                                 ? saturate(shore * 1.25 - 0.45 + (lumps - 0.5) * 1.2) * shore * saturate(look.waves)
+                                 : 0.0;
     const float white = rapids > 0.0 || speed > 2.0
                             ? saturate(rapids * 1.7 + saturate((speed - 2.0) / 6.0) * 0.6 - 0.7 + (lumps - 0.5) * 1.5) *
                                   saturate(rapids * 20.0 + (speed - 2.0))
@@ -1148,11 +1159,13 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float bed_slope = bed_change / max(footprint, 1e-6);
     const float shelving = saturate(bed_slope / k_surf_shelving) * saturate(2.0 - bed_slope / k_surf_edge) *
                            saturate(1.0 - speed / k_surf_still);
-    if (look.waves > 0.0 && bed_depth < k_surf_depth && shelving > 0.0) {
+    // (Only where the wind has room to raise waves that break: a narrow lake,
+    // a pond, has none; its depth's contours drew lines down its bed.)
+    if (look.waves > 0.0 && look.surf > 0.0 && bed_depth < k_surf_depth && shelving > 0.0) {
         const float theta = 6.2831853 * (bed_depth / k_surf_spacing + push.surf_clock / k_surf_period);
         const float band = pow(saturate(0.5 + 0.5 * sin(theta)), 6.0);
         const float breaking = saturate(1.2 - bed_depth / k_break_depth);
-        surf_foam = saturate(band * breaking * push.surf * saturate(look.waves) * (0.6 + crest)) * shelving;
+        surf_foam = saturate(band * breaking * push.surf * look.surf * saturate(look.waves) * (0.6 + crest)) * shelving;
     }
     const float caps = whitecap_foam(push.whitecaps, push.whitecap_z, crest, look.waves, footprint, at, sky_on, sky.wind,
                                      push.rain_clock);
@@ -1160,7 +1173,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     float parted_foam = 0.0;
     if (obstacle_foam > 0.02) {
         // (The white water's lumps where it has them: the same.)
-        const float broken = rapids > 0.0 || speed > 2.0 ? lumps : white_lumps(crest, at, flow, footprint, weather);
+        const float broken = lumpy ? lumps : white_lumps(crest, at, flow, footprint, weather);
         parted_foam = saturate(obstacle_foam * 1.5 - 0.45 + (broken - 0.5) * 1.2) * saturate(obstacle_foam * 4.0);
     }
     const float foam = max(max(max(max(shore_foam, white), surf_foam), caps), parted_foam) * (1.0 - frozen);

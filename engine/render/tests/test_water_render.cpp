@@ -490,6 +490,13 @@ GIANT_TEST("water render: under water where the near plane dips under the camera
     l.absorption = {-1.0f, 50.0f, std::nanf("")};
     const gpu::WaterLook g = pack_water_look(l);
     GIANT_CHECK(g.absorption[0] == 0.0f && g.absorption[1] == 10.0f && g.absorption[2] == WaterLook{}.absorption.z);
+    GIANT_CHECK(g.surf == 1.0f); // (the default: all of it)
+    l.surf = 2.0f;
+    GIANT_CHECK(pack_water_look(l).surf == 1.0f);
+    l.surf = -1.0f;
+    GIANT_CHECK(pack_water_look(l).surf == 0.0f);
+    l.surf = std::nanf("");
+    GIANT_CHECK(pack_water_look(l).surf == 1.0f);
 }
 
 GIANT_TEST("water render: the camera's water dims the view with no surfaces drawn, only where the near plane is under (null device)") {
@@ -1498,6 +1505,41 @@ GIANT_TEST("water render: d3d12 still water mirrors a glowing post by the mirror
     std::printf("    past its reach, by the voxel cone: %u red water pixels with water's mirror, %u without\n",
                 reds(cone_mirror, 32, 64), reds(cone_only, 32, 64));
     GIANT_CHECK(reds(cone_mirror, 34, 47) + 4 >= reds(cone_only, 34, 47));
+    // Past its reach what is big still draws (a hill, the ground's tiles: 32 m in radius or
+    // more, 12 pixels across in the image): a green block 60 m wide, 150 m off to the left,
+    // mirrors in the water with a reach of 20 m; one the size of the post there does not.
+    // (Only the mirror: the screen's and the voxels' reflections off.)
+    const auto greens = [](const std::vector<u8>& image, u32 x0, u32 x1) {
+        u32 n = 0;
+        for (u32 y = 30; y < k_h; ++y) {
+            for (u32 x = x0; x < x1; ++x) {
+                const usize i = (static_cast<usize>(y) * k_w + x) * 4;
+                n += i + 3 < image.size() && int{image[i + 1]} - std::max(int{image[i]}, int{image[i + 2]}) > 50 ? 1u : 0u;
+            }
+        }
+        return n;
+    };
+    materials[1].base_color = {0.0f, 0.0f, 0.0f};
+    materials[1].emissive = {0.0f, 2.0f, 0.0f};
+    frame.materials = materials;
+    frame.settings.gi = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.planar_water = true;
+    frame.settings.planar_water_scale = 0.5f;
+    frame.settings.planar_water_far = 20.0f;
+    instances[1].position = origin + DVec3{-60.0, 20.0, -150.0};
+    instances[1].scale = {60.0f, 40.0f, 60.0f};
+    frame.instances = instances;
+    const std::vector<u8> big = draw();
+    GIANT_CHECK(renderer->last_stats().planar_water);
+    instances[1].scale = {4.0f, 6.0f, 4.0f};
+    instances[1].position = origin + DVec3{-60.0, 3.0, -150.0};
+    frame.instances = instances;
+    const std::vector<u8> small = draw();
+    std::printf("    past its reach: %u green water pixels left of the middle for the big block, %u for a small one\n",
+                greens(big, 0, 32), greens(small, 0, 32));
+    GIANT_CHECK(greens(big, 0, 32) >= 12 && greens(small, 0, 64) == 0);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }

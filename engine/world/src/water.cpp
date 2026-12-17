@@ -412,6 +412,40 @@ float swell_scale(const Water& water) {
     return std::isfinite(water.waves) ? std::clamp(water.waves, 0.0f, 4.0f) : 0.0f;
 }
 
+double water_fetch(const Water& water) {
+    if (water.kind == WaterKind::sea) return std::numeric_limits<double>::infinity();
+    if (water.kind == WaterKind::river) {
+        double sum = 0.0;
+        usize n = 0;
+        for (const RiverPoint& p : water.path) {
+            if (!std::isfinite(p.width)) continue;
+            sum += std::max(static_cast<double>(p.width), 0.0);
+            ++n;
+        }
+        return n == 0 ? 0.0 : 2.0 * sum / static_cast<double>(n);
+    }
+    const usize n = water.outline.size();
+    if (n < 3) return 0.0;
+    double twice_area = 0.0;
+    double length = 0.0;
+    for (usize i = 0; i < n; ++i) {
+        const WaterPoint& a = water.outline[i];
+        const WaterPoint& b = water.outline[(i + 1) % n];
+        twice_area += a.x * b.z - b.x * a.z;
+        length += std::hypot(b.x - a.x, b.z - a.z);
+    }
+    const double fetch = length > 0.0 ? 2.0 * std::abs(twice_area) / length : 0.0;
+    return std::isfinite(fetch) ? fetch : 0.0;
+}
+
+float surf_share(const Water& water) {
+    const double fetch = water_fetch(water);
+    if (!(fetch > k_surf_fetch_least)) return 0.0f; // (NaN too)
+    const double least = std::sqrt(k_surf_fetch_least);
+    const double share = (std::sqrt(fetch) - least) / (std::sqrt(k_surf_fetch_full) - least);
+    return static_cast<float>(std::clamp(share, 0.0, 1.0));
+}
+
 } // namespace giant::world
 
 namespace giant::world {

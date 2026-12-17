@@ -346,8 +346,11 @@ struct CullPush {
     u32 relief_reach;
     u32 relief_reach_offset;
     u32 relief_reach_count;
-    u32 pad0;
-    u32 pad1;
+    // Instances from this one on are the GPU's foliage: past foliage_reach metres from the
+    // view's eye they are left out (a mirror's view: RenderSettings::planar_water_foliage).
+    // ~0u: none counted so.
+    u32 foliage_from;
+    float foliage_reach;
 };
 static_assert(sizeof(CullPush) == 128);
 
@@ -1262,8 +1265,10 @@ struct WaterLook {
     float turbidity;
     float absorption[3];
     float waves;
+    float surf; // 0 to 1
+    float pad[3];
 };
-static_assert(sizeof(WaterLook) == 32);
+static_assert(sizeof(WaterLook) == 48);
 // One travelling wave: height steepness / k * sin(k * dot(dir, xz) + phase),
 // xz camera-relative (the camera's own place folded into phase).
 struct WaterWave {

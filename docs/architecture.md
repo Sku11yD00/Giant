@@ -1861,6 +1861,10 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   `InstanceStore` keeps after the scene's instances (anchored at the
   camera, their not-drawn bits set until the shader clears them), so
   culling, raster, shading and wind take them like any other instance.
+  A mirror's view (a lake's planar reflection) culls them too: grown for
+  the main view's frustum, which holds most of what water mirrors (the far
+  bank's grass and bushes stand over their reflection on screen); shadow
+  views do not (their cache keeps pages it could not keep up to date).
   `render/src/foliage.h` is its CPU twin, tested. The ground reaches the
   GPU through two `GroundTileStore`s (the terrain paint store,
   generalised: 4-byte samples, hash table of tiles): heights on the
@@ -5709,9 +5713,13 @@ where the screen's is sure; both skipped under thick foam), else the sky's air a
 hemisphere without the sky). The sun's glint, the moon's at night (it is
 the light then), is shadowed by the sun's pages and the clouds; the lamps
 in the pixel's cluster add highlights widened by their size, shadowed as
-shading's are. On wavy water foam shows where the bed comes near (from
-about 0.5 m straight down on the highest crests, nearly everywhere at
-the very edge), lit by sun, sky and lamps (unshadowed). Then the air,
+shading's are. On wavy water foam shows where the bed comes near, soft
+and broken into lumps of froth (`white_lumps`, carried down a river):
+thinning out as it deepens (faint past about 0.4 m, in its biggest
+lumps, none from 0.6 m), most at the very
+edge. (A solid band's inner edge followed the depth's contour, which on
+a bank steeper than the ground's triangles are wide zig-zagged with them
+in white teeth.) It is lit by sun, sky and lamps (unshadowed). Then the air,
 as shading puts it over the scene (aerial perspective, fog, clouds, what
 falls, dust), over the water's own light; what is seen through it already
 holds its own air, which is taken off before the water dims it, and the
@@ -5952,7 +5960,13 @@ side, not a beach). None on running water (fading out with its speed,
 gone from 0.3 m/s: a river carries its waves down it, and the bands lit
 the foot of each bank and a crater's sides every wave). The depth is the screen's: a floating body's or a
 sunken rock's gently sloping top within 1.8 m of the surface gets surf
-of its own.
+of its own. Only as much as the body's fetch lets waves grow
+(`world::surf_share`, the look's `surf`): its open water's run, 4 x area
+/ shore length for a lake (a round lake's width, twice a strip's), twice
+a river's mean width, the sea's unlimited; none under 40 m, all of it
+from 400 m, between as its square root (wave height grows so, JONSWAP).
+A narrow lake (a river's basin filled, 13 m across) has none: its
+depth's contours drew white lines down its bed.
 
 The sea's swell (W5a). `world::sea_swell(wind)` gives four long sines:
 three running with the wind, the longest about as long as the sea that
@@ -11449,7 +11463,13 @@ reflections are as sharp moving as standing still.
   reflector's edges and the reflector's plane, and no further than
   `planar_reflection_far` from its eye (250 m; 0: no limit; `far_cut` in
   `common.slang`: nothing hides anything from this culling, so without it
-  a mirror would draw all the world in its cone). The cluster groups and
+  a mirror would draw all the world in its cone). With a far limit, what
+  its image shows under 3 pixels across is left out anywhere, and past
+  the limit all but what is big: 32 m in radius or more by its mesh's own
+  bounds (no sway's or growth's reach: the ground's tiles, never a tree),
+  while 12 pixels across (`cull.slang`'s `k_far_kept_*`): a lake mirrors
+  its far hills sharp, where the voxel cone gave coarse square blocks
+  (seen on the owner's PC, December 2026). The cluster groups and
   textures it needs are asked of the streamer with the frame's own (one
   request list, `CullPush::request_counters`), so what only the mirror
   shows loads as fine as what the camera sees. It is drawn into a
@@ -11476,9 +11496,11 @@ reflections are as sharp moving as standing still.
   roughness 0.1, none from 0.2) takes the image as its reflection in the
   voxel cone's place, and the screen's reflections leave it alone; every
   surface of a multisampled pixel does, so things in front of a mirror
-  keep clean edges. In the image: meshes with their materials, the sun and
+  keep clean edges. In the image: meshes with their materials (the GPU
+foliage too, as grown for the frame's own frustum), the sun and
   its shadows (the pages the mirrored pixels ask for come a frame later,
-  as any do), lamps, global illumination, the sky and fog. Not in it: hair
+  as any do), lamps, global illumination, the sky and fog. Not in it: the
+  grass's shade (its blades there a little lighter than the frame's), hair
   strands, particles, dust, rain and snow, water, decals, the ground's
   layers (terrain shows its flat colour), the far field's voxels,
   volumetric clouds and the air over the view (their targets are the
@@ -11488,7 +11510,9 @@ reflections are as sharp moving as standing still.
   light). Timed as "mirror";
   `RenderStats::planar_reflection` (`last_frame.planar_reflection`) says
   one was drawn, `planar_reflector` which. Known limits: one reflector a frame (a second mirror in
-  view falls back on the two above); nothing hides the reflector or
+  view falls back on the two above); its culling lists do not grow when
+  they overflow, as the frame's do (1M clusters: what overflows is not
+  in the image); nothing hides the reflector or
   anything in its view from the culling (a mirror behind a wall is still
   drawn; the far limit alone bounds it); the image's depth is as fine as
   an ordinary view's with a near plane at about 0.6 of the camera's
@@ -11515,7 +11539,11 @@ reflections are as sharp moving as standing still.
   not by the planes through its far edges (which, for a sea, would keep
   everything over the water all round). Water has its own distance
   (`planar_water_distance`, 150 m; for a sea, the camera's height over
-  it), its own reach (`planar_water_far`, 200 m from the mirrored eye)
+  it), its own reach (`planar_water_far`, 500 m from the mirrored eye;
+  past it, as past a mirror's, only what is big: see below) and its
+  own reach for the GPU foliage grown for the frame
+  (`planar_water_foliage`, 60 m; a mirror's image shows none: what it
+  sees behind the camera was never grown)
   and its own, smaller targets (`planar_water_scale`, a half: waves blur
   the image; 5 bytes a frame's pixel more, 10 MB at 1080p, 18 MB at
   1440p, 41 MB at 4K, made with the setting and dropped with it; half

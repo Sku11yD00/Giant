@@ -140,6 +140,19 @@ float swell_most(const Swell& swell);
 // How much of the swell a sea raises (its `waves`, 0 to 4; a bad number: 0).
 float swell_scale(const Water& water);
 
+// How far the wind runs over a body's open water (its fetch, metres): what
+// lets waves grow high enough to break on a shore (wave height grows about
+// as the fetch's square root, JONSWAP). A lake's: 4 x area / shore length
+// (a round lake's width; twice a long strip's width); a river's: twice its
+// mean width; the sea's: unlimited (infinity).
+double water_fetch(const Water& water);
+// The share of the shore's surf a body has (0 to 1): none under
+// k_surf_fetch_least metres of fetch (ripples break on no shore), all of it
+// from k_surf_fetch_full (growing with the fetch's square root, as the waves' height).
+inline constexpr double k_surf_fetch_least = 40.0;
+inline constexpr double k_surf_fetch_full = 400.0;
+float surf_share(const Water& water);
+
 // Water running round what stands in it (water plan W4e: rocks, piers, a
 // giant's leg left standing): the current parts round it as potential flow
 // round a cylinder does (ideal flow, the water never through it: faster at
