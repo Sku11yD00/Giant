@@ -7749,7 +7749,10 @@ float Renderer::update_exposure(const FrameInput& frame, bool lit_view) {
             std::array<u32, k_exposure_bins> bins{};
             std::memcpy(bins.data(), bytes, sizeof(bins));
             float stops = 0.0f;
-            if (histogram_stops(bins, 0.1f, 0.9f, stops)) {
+            // By day, what is 9 stops and more under the bright part of the view (the 85th of a hundred
+            // pixels) is not metered: the black of space from high up. By night the dark is the view.
+            const bool day = !frame.sky.moon && frame.lighting.sun_direction.y > 0.05f;
+            if (histogram_stops(bins, 0.1f, 0.9f, stops, day ? 9.0f : 0.0f)) {
                 m_scene_stops = stops;
                 m_scene_measured = true;
             }

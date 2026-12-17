@@ -1,6 +1,7 @@
 #include "exposure.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace giant::render {
@@ -13,11 +14,36 @@ float exposure_bin_stops(u32 bin) {
     return k_exposure_low + (static_cast<float>(std::min(bin, k_exposure_bins - 1)) - 0.5f) * width;
 }
 
-bool histogram_stops(std::span<const u32> bins, float low, float high, float& stops) {
+bool histogram_stops(std::span<const u32> bins, float low, float high, float& stops, float drop_below, float reference) {
     // Bin 0 (black: the unlit, shadows without ambient light, black
     // materials) is left out: it says nothing of how bright the rest is.
     if (bins.size() > 0) {
         bins = bins.subspan(1);
+    }
+    std::array<u32, k_exposure_bins> kept{};
+    if (std::isfinite(drop_below) && drop_below > 0.0f && bins.size() <= kept.size()) {
+        // The bins far under the reference's left out too (see exposure.h).
+        double all = 0.0;
+        for (const u32 b : bins) {
+            all += b;
+        }
+        const double at = all * (std::isfinite(reference) ? std::clamp(reference, 0.0f, 1.0f) : 0.85f);
+        double seen = 0.0;
+        usize ref = bins.size();
+        for (usize i = 0; i < bins.size(); ++i) {
+            seen += bins[i];
+            if (bins[i] != 0 && seen >= at) {
+                ref = i;
+                break;
+            }
+        }
+        if (ref < bins.size()) {
+            const float floor_stops = exposure_bin_stops(static_cast<u32>(ref + 1)) - drop_below;
+            for (usize i = 0; i < bins.size(); ++i) {
+                kept[i] = exposure_bin_stops(static_cast<u32>(i + 1)) < floor_stops ? 0u : bins[i];
+            }
+            bins = std::span<const u32>(kept.data(), bins.size());
+        }
     }
     double total = 0.0;
     for (const u32 b : bins) {
