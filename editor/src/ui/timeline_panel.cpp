@@ -629,6 +629,15 @@ void TimelinePanel::draw_export(const world::Cutscene& c) {
     ImGui::Checkbox("Video (ffmpeg)", &m_export.video);
     ImGui::Checkbox("Keep PNG frames", &m_export.png);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Each frame also as a PNG (without it, with ffmpeg, they go straight into the video).");
+    ImGui::SetNextItemWidth(font * 6.0f);
+    if (ImGui::InputFloat("Preroll (s)", &m_export.preroll, 0.5f, 1.0f, "%.1f")) {
+        m_export.preroll = std::isfinite(m_export.preroll) ? std::clamp(m_export.preroll, 0.0f, static_cast<float>(k_export_most_preroll)) : 0.0f;
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Seconds the game runs before the first frame, the cutscene held at its start: cloth, hair, particles, physics and water come to rest (0 to 10).");
+    }
+    ImGui::Checkbox("Settle", &m_export.settle);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Each frame waits for the world near the camera to finish streaming in (120 frames at most).");
     m_export.fps = k_export_frame_rates[static_cast<usize>(m_export_fps)];
     ImGui::TextDisabled("%llu frames, %.2f s", static_cast<unsigned long long>(export_frame_count(0.0, c.seconds, m_export.fps)), c.seconds);
     if (ImGui::Button("Export")) {

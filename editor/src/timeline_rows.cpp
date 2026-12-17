@@ -363,6 +363,8 @@ double timeline_step_frame(double t, double fps, int direction, double seconds) 
 ai::Json timeline_export_args(const std::string& cutscene, const TimelineExport& e) {
     ai::Json args = {{"name", cutscene}, {"fps", e.fps}, {"video", e.video}};
     if (e.png) args["frames"] = "png";
+    if (e.preroll > 0.0f) args["preroll"] = std::min(static_cast<double>(e.preroll), k_export_most_preroll);
+    if (!e.settle) args["settle"] = false;
     if (e.width > 0 && e.height > 0) {
         args["width"] = e.width;
         args["height"] = e.height;

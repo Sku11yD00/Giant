@@ -11,9 +11,15 @@
 //                 as much), then 0 on the frames after until it is drawn
 //                 (the workers still have every frame buffer, the folder is
 //                 being readied, the events of its step still run, or the
-//                 world is coming in round a camera cut: hold_for_world).
-//                 A frame is only drawn at its time exactly: the cutscene
-//                 moved by anything else fails it.
+//                 world is coming in round a camera cut: hold_for_world;
+//                 or, with `settle`, streaming near the camera is still
+//                 busy: settle). A frame is only drawn at its time exactly:
+//                 the cutscene moved by anything else fails it.
+//                 With `preroll`, before frame 0: that many seconds of
+//                 fixed 1/fps steps of the game alone (preroll_frame: the
+//                 cutscene held at `from`, nothing fired, nothing captured;
+//                 drawn into the export's image so what the renderer steps
+//                 settles too).
 //   capturing     the frame is drawn for the export (without the panels).
 //   frame_drawn   after it was drawn, before the frame ends: its pixels'
 //                 copy into a GPU readback buffer recorded in the frame
@@ -92,6 +98,10 @@ inline constexpr std::array<u32, 3> k_export_frame_rates = {24, 30, 60};
 inline constexpr u32 k_export_least_side = 16, k_export_widest = 7680, k_export_tallest = 4320;
 // Frames a waiting export holds still for the world round a camera cut before it goes on anyway.
 inline constexpr u32 k_export_most_world_waits = 600;
+// Seconds of pre-roll before frame 0 at most (ExportJob::preroll).
+inline constexpr double k_export_most_preroll = 10.0;
+// Loop frames an export frame is held still at most while streaming near the camera is busy (settle).
+inline constexpr u32 k_export_most_settle_waits = 120;
 
 // The frames an export covers [from, to) at `fps`: one at from + i / fps for each i under it (at least one).
 u64 export_frame_count(double from, double to, u32 fps);
@@ -240,6 +250,12 @@ struct ExportJob {
     bool png = true;
     std::filesystem::path ffmpeg; // found when it started (empty: none, or video off)
     float supersampling = 1.0f;   // the renderer's while it takes frames (RenderSettings::supersampling)
+    // Seconds the game runs at fixed 1/fps steps before frame 0, the cutscene held at `from` (0 to
+    // k_export_most_preroll): cloth, hair, particles, physics and water come to rest. Nothing captured.
+    double preroll = 0.0;
+    // Each frame held (time 0) while streaming near the camera is still busy (settle), at most
+    // k_export_most_settle_waits loop frames a frame.
+    bool settle = true;
     std::vector<SoundtrackVoice> voices;
     u32 sounds_missing = 0;
     u64 serial = 0; // the play of the cutscene it drives (CutsceneState::serial)
@@ -273,7 +289,20 @@ public:
     // camera cut: ViewJump): then this frame is not drawn for it (held still, up to
     // k_export_most_world_waits frames a frame).
     void hold_for_world(bool world_arriving);
+    // Settling: this frame would be drawn for it and the job settles: the caller works out how busy
+    // the streaming near the camera is (settle's `busy`). Asked only then (a walk over the tiles).
+    bool settling() const { return m_capturing && m_job.settle; }
+    // After hold_for_world: `busy` (what is still coming in near the camera: tiles, plants, voxel
+    // bricks and their light, textures changing; 0 when all is in) holds the frame still, drawn but
+    // not captured, up to k_export_most_settle_waits loop frames a frame; past that it is taken as it
+    // is (counted: settle_gave_up).
+    void settle(u64 busy);
     bool capturing() const { return m_capturing; }
+    // This frame is a pre-roll's: the game steps by begin_frame's seconds, the cutscene by none.
+    bool preroll_frame() const { return m_preroll_frame; }
+    // The scene is drawn into the export's image this frame though it is not captured (a pre-roll or
+    // settle frame: what the renderer streams and steps goes on as it will in the frames taken).
+    bool drawn_not_captured() const { return m_drawn_not_captured; }
     // After a capturing frame was drawn, before the frame ends: its readback started (read and
     // handed over on a later frame).
     void frame_drawn();
@@ -306,6 +335,10 @@ public:
     bool sound_written() const { return m_sound_done.load(std::memory_order_acquire); }
     u64 waits() const { return m_waits; }             // frames held still for a free readback or worker (or while the folder is readied)
     u64 world_waits() const { return m_world_waits; } // and for the world coming in
+    u64 settle_waits() const { return m_settle_waits; }     // and for streaming near the camera (settle)
+    u64 settle_gave_up() const { return m_settle_gave_up; } // frames taken still busy, past k_export_most_settle_waits
+    u64 preroll_frames() const { return m_preroll_frames; } // the pre-roll's steps in all
+    u64 prerolled() const { return m_prerolled; }           // and those taken
     u32 held() const; // buffers holding frames not yet written (k_frames_in_flight at most)
     usize held_bytes() const; // their pixels' storage
     const std::string& last_error() const { return m_error_shown; }
@@ -354,7 +387,11 @@ private:
     Phase m_phase = Phase::idle;
     Video m_video_state = Video::not_yet;
     u64 m_frames = 0, m_captured = 0, m_taken = 0, m_waits = 0, m_world_waits = 0;
+    u64 m_settle_waits = 0, m_settle_gave_up = 0, m_preroll_frames = 0, m_prerolled = 0;
     u32 m_world_waited = 0; // this frame's
+    u32 m_settled = 0;      // this frame's settle waits
+    bool m_preroll_frame = false;
+    bool m_drawn_not_captured = false;
     bool m_stepped = true;   // time is at frame m_captured's (it is drawn next)
     bool m_capturing = false;
     bool m_frames_ended = false; // the source ended (every readback read, or stopped)

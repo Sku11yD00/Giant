@@ -53,6 +53,12 @@ Json export_json(const CutsceneExport& e) {
     j["sounds_missing"] = job.sounds_missing;
     j["waits"] = e.waits();
     j["world_waits"] = e.world_waits();
+    j["preroll"] = job.preroll;
+    j["prerolled"] = e.prerolled(); // (of preroll_frames: steps before frame 0)
+    j["preroll_frames"] = e.preroll_frames();
+    j["settle"] = job.settle;
+    j["settle_waits"] = e.settle_waits();
+    j["settle_gave_up"] = e.settle_gave_up();
     j["held"] = e.held();
     j["readbacks"] = e.readbacks_in_flight(); // (captured on the GPU, not yet read back)
     j["frames_kept"] = job.png ? "png" : "none";
@@ -110,6 +116,11 @@ CommandResult export_cutscene(EditorState& state, const Json& args) {
     }
     if (const std::string bad = check_export_size(job.width, job.height); !bad.empty()) return CommandResult::failure(bad);
     job.video = args.value("video", true);
+    job.preroll = args.value("preroll", 0.0);
+    if (!std::isfinite(job.preroll) || job.preroll < 0.0 || job.preroll > k_export_most_preroll) {
+        return CommandResult::failure("preroll must be from 0 to 10 seconds");
+    }
+    job.settle = args.value("settle", true);
     job.supersampling = args.value("supersampling", state.render_settings.supersampling);
     if (!std::isfinite(job.supersampling) || job.supersampling < 1.0f || job.supersampling > 2.0f) {
         return CommandResult::failure("supersampling must be from 1 to 2");
@@ -205,7 +216,12 @@ void register_export_commands(ai::CommandRegistry& registry, EditorState& state)
          "writes frame_000000.png on (the scene alone: no panels, gizmos or game UI), then makes the video of "
          "them. It runs over many frames: each moves the cutscene and the game's time on by exactly one "
          "frame's step, runs the events it passed, draws it, and hands its pixels to a worker (at most 3 "
-         "frames held: the export waits for the workers, nothing is dropped). Meanwhile the player and the "
+         "frames held: the export waits for the workers, nothing is dropped). `preroll` (0 to 10 s, default 0) "
+         "runs the game that long at fixed 1/fps steps before the first frame, the cutscene held at `from` "
+         "(its camera there, no events fired, nothing written), so cloth, hair, particles, physics and water "
+         "come to rest. `settle` (default true) holds each frame still (time 0) while streaming near the "
+         "camera is still busy (tiles, plants, voxel bricks and their light, textures changing), at most 120 "
+         "loop frames a frame (then it is taken as it is: settle_gave_up). Meanwhile the player and the "
          "editor camera are held, the speakers silent, and step_cutscene and the cutscene edits refused; "
          "stop_cutscene, play_cutscene or another scene fails it. Refused when the disk lacks room for it. "
          "Without ffmpeg the frames and sound.wav are left and `ffmpeg` is false. Writes files: not undoable. "
@@ -223,6 +239,10 @@ void register_export_commands(ai::CommandRegistry& registry, EditorState& state)
                 {"from", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_cutscene_seconds}}},
                 {"to", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_cutscene_seconds}}},
                 {"video", {{"type", "boolean"}, {"description", "Make an .mp4 with ffmpeg when it is on PATH. Default true."}}},
+                {"preroll", {{"type", "number"}, {"minimum", 0}, {"maximum", k_export_most_preroll},
+                             {"description", "Seconds the game runs at 1/fps steps before the first frame, the cutscene held at `from`. Default 0."}}},
+                {"settle", {{"type", "boolean"},
+                            {"description", "Hold each frame until streaming near the camera is done (120 loop frames at most). Default true."}}},
                 {"frames", {{"enum", {"none", "png"}},
                             {"description", "none: piped to ffmpeg, no image files (default with ffmpeg); png: each kept as a PNG."}}},
                 {"supersampling", {{"type", "number"}, {"minimum", 1}, {"maximum", 2},
@@ -238,7 +258,9 @@ void register_export_commands(ai::CommandRegistry& registry, EditorState& state)
          "disk, or frames fed to ffmpeg), `frames_kept` (png or none), `supersampling`, `sound_written`, "
          "`sounds` in the track and `sounds_missing` (not loaded, or their entity gone), `waits` (frames held "
          "still for a free readback or worker, or while the folder is readied) and `world_waits` (for the world "
-         "round a camera cut), `held` (frames read, not yet written; 3 at most), `readbacks` (frames drawn whose "
+         "round a camera cut), `preroll` (seconds asked), `prerolled` of `preroll_frames` (its steps), `settle`, "
+         "`settle_waits` (loop frames held for streaming near the camera) and `settle_gave_up` (frames taken "
+         "still busy, after 120), `held` (frames read, not yet written; 3 at most), `readbacks` (frames drawn whose "
          "pixels are still on their way back from the GPU; 3 at most, 0 once it ended or stopped), `video` (not_yet, no_ffmpeg, running, made, failed, off), `ffmpeg` "
          "(found: true or false; null before it is looked for), `video_path` once made and `last_error`.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},

@@ -1525,7 +1525,8 @@ int run(const Options& options) {
             const bool cut_view = export_frames || cutscenes.drives_camera();
             const bool held_view = cut_view ? screen && !export_frames : screen || (state.game_mode && play.playing());
             view_jump.see(play.playing() && !cut_view ? play.eyes() : state.camera.position, static_cast<double>(delta), held_view);
-            if (view_jump.on()) {
+            // (Asked only when wanted: a walk over the tiles.)
+            const auto world_coming = [&] {
                 const editor::TerrainMeshStats ground = terrain_meshes.stats();
                 u64 coming = u64{ground.building - ground.waiting} + scatter.stats().building + far_scatter.stats().building;
                 const editor::FarGroundStats chunks = far_ground.stats();
@@ -1533,10 +1534,18 @@ int run(const Options& options) {
                 for (usize l = 0; l < chunks.building.size(); ++l) coming += chunks.building[l] - chunks.waiting[l];
                 if (state.render_settings.voxel_world) coming += state.scene_stats.voxel_pending;
                 if (world_streaming.active(state.scene_generation)) coming += world_streaming.coming();
-                view_jump.wait(coming);
-            }
+                return coming;
+            };
+            if (view_jump.on()) view_jump.wait(world_coming());
             state.arriving = view_jump.on();
             cutscene_export.hold_for_world(state.arriving); // (an export's frame waits for the world round a cut)
+            if (cutscene_export.settling()) {
+                // (And, settling, for the streaming near the camera: what is coming in, and the renderer's
+                // last drawn frame's voxel light and textures changing.)
+                u64 busy = world_coming() + state.scene_stats.textures_changing;
+                if (state.scene_stats.gi) busy += state.scene_stats.gi_waiting;
+                cutscene_export.settle(busy);
+            }
             // (A player that travelled is held where it was put until the world there is in.)
             play.world_coming = screen || view_jump.on();
         }
@@ -1593,7 +1602,8 @@ int run(const Options& options) {
         // (One being exported moves by the export's exact step, not the frame's seconds.)
         // (Started this frame by a command or the panels: no step yet, so it stays at `from`.)
         if (export_frames) {
-            cutscenes.advance(state.scene, export_step.value_or(0.0));
+            // (A pre-roll frame: the game steps, the cutscene stays at `from`.)
+            cutscenes.advance(state.scene, cutscene_export.preroll_frame() ? 0.0 : export_step.value_or(0.0));
         } else {
             cutscenes.update(state.scene, game_delta);
         }
@@ -1752,9 +1762,12 @@ int run(const Options& options) {
         }
         // An export's frame: the scene into its image (the panels on the window alone); while it takes
         // frames but this one is not drawn for it, the scene is not drawn at all.
+        // A pre-roll or settle frame is drawn there too, not captured (what the renderer streams and
+        // steps goes on).
         const bool export_frame = cutscene_export.capturing();
+        const bool export_drawn = export_frame || cutscene_export.drawn_not_captured();
         const rhi::TextureHandle window_image = swap_chain->current_texture();
-        record_frame(*cmd, export_frame ? export_image.target() : export_step ? rhi::TextureHandle{} : window_image, window_image);
+        record_frame(*cmd, export_drawn ? export_image.target() : export_step ? rhi::TextureHandle{} : window_image, window_image);
         if (export_frame) {
             // (Its copy into a readback buffer recorded in this frame; read on a later one, handed to a worker.)
             export_image.list = cmd;

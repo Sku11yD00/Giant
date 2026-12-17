@@ -156,6 +156,8 @@ struct TimelineExport {
     std::string folder;
     bool video = true;
     bool png = false; // keep each frame as a PNG (else the command's default: piped to ffmpeg when it is there)
+    float preroll = 0.0f; // seconds of the game before frame 0 (sent when over 0)
+    bool settle = true;   // frames wait for streaming near the camera (sent when off)
 };
 ai::Json timeline_export_args(const std::string& cutscene, const TimelineExport& e);
 // A width or height typed in the Export box: within k_export_least_side and `most`, rounded down to

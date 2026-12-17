@@ -6584,7 +6584,7 @@ second, the same whatever the editor's own frame rate is
 (`editor/src/cutscene_export.h`; the commands in
 `cutscene_export_commands.cpp`; `get_export_state`, `cancel_export`; the
 Timeline panel's "Export..." popup with the frame rate, size (typed sizes
-rounded down to even), folder, video and "Keep PNG frames", and a progress
+rounded down to even), folder, video, "Keep PNG frames", Preroll and Settle, and a progress
 bar with Cancel while it runs). Into its folder go `sound.wav` (48 kHz
 stereo 16-bit) and, with ffmpeg on PATH, `<name>.mp4` (H.264 yuv420p crf 18
 tagged BT.709: matrix and primaries, sRGB's transfer, limited range; and
@@ -6724,10 +6724,38 @@ scatter and far-ground meshes, texture uploads, animation copies and pose
 bakes, the voxel world's and GI's updates (`voxel_ms_per_frame`), lip sync
 bakes and motion matching's database; what is shared out "a few a frame"
 (people's senses and routines) counts loop frames, of which an export frame
-is two or more. A camera cut far away is waited for (above); nearer
-streaming is not, so a frame may show the world still coming in. The
+is two or more. A camera cut far away is waited for (above), and
+with `settle` the streaming near the camera too (below). The
 null-backend run shows the frames and their timing are the same on every
 run; the pixels need a real GPU.
+
+**Pre-roll and settle** (export determinism). `preroll` (0 to 10 s,
+default 0) runs the game before frame 0 for that many seconds at the
+export's own fixed 1/fps steps (`round(preroll x fps)` frames): `begin_frame`
+returns the step as the frame's seconds, so the game, physics, cloth, hair,
+particles, water and the renderer's easing move as they will in the frames
+taken, while `preroll_frame()` tells main to advance the cutscene by 0: it
+stays at `from` (its camera and tracks posed there, nothing fired: the
+events at `from` fire on the step after frame 0, as without). Nothing is
+captured; each pre-roll frame is drawn into the export's image
+(`drawn_not_captured`), since what the GPU steps (particles, the water's
+sim) and streams moves only on a drawn frame. `settle` (default true) holds
+each frame still (time 0) while the streaming near the camera is busy: after
+`hold_for_world`, on a frame that would be captured (`settling()`), main
+adds up what ViewJump waits for (terrain, plant and far-ground tiles coming,
+cells being read, the voxel world's pending bricks) and the renderer's last
+drawn frame's GI bricks not yet lit and textures waiting for a level
+change, and `settle(busy)` holds the frame (drawn, not captured, so the
+renderer's streaming goes on) while that is over 0, at most 120 loop frames
+an export frame; past them it is taken as it is (`settle_gave_up` counted;
+`settle_waits` counts the loop frames held). The count is asked only on
+those frames (it walks the tiles: about 0.26 ms for 4096 terrain tiles in
+the debug ASan build; the exporter's own part 0.0007 ms). The renderer's
+counts are its last drawn frame's, which on the first look at a frame is
+the frame before's view (the step frame is not drawn): a few bricks or
+texture levels new at this frame's view may be taken still coming when
+nothing else is busy. A source that never empties (a pool too small for
+what is wanted) makes every frame wait the 120.
 
 At the caps (600 s at 60 fps: 36000 frames, 1024 camera keys, 64 tracks of
 128 keys, 1024 clips, 1024 sounds; 16 x 16 frames so the exporter's own
@@ -6759,8 +6787,8 @@ and the renderer makes its targets again at the export's size when it
 starts and at the window's when it ends (a resize). Only `finish` (tests,
 tools) waits for a readback. The window shows no preview of the frames while it
 takes them (the export image is sRGB, and the UI draws only rgba8_unorm
-textures). There is no settle or pre-roll before `from` (physics, cloth
-and hair start from where they are). The sound track has no echoes, walls,
+textures). Without `preroll` physics, cloth and hair start from where
+they are. The sound track has no echoes, walls,
 reverb or air filtering (what the live mixer traces), no water or weather
 ambience, footfalls, shots or other sounds the world makes while it plays
 (only the cutscene's own sound events). The PNGs are 8-bit sRGB (an HDR

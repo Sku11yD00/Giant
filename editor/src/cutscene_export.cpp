@@ -379,12 +379,20 @@ std::string CutsceneExport::start(ExportJob next, ExportFrames& source) {
     if (!next.png && (!next.video || next.ffmpeg.empty())) {
         return "frames \"none\" pipes them to ffmpeg: it needs video and ffmpeg on PATH (frames \"png\" keeps them)";
     }
+    if (!std::isfinite(next.preroll) || next.preroll < 0.0 || next.preroll > k_export_most_preroll) {
+        return "preroll must be from 0 to 10 seconds";
+    }
     if (!source.begin(next.width, next.height)) return "the frames cannot be drawn (the image to draw them into could not be made)";
     m_job = std::move(next);
     m_source = &source;
     m_frames = export_frame_count(m_job.from, m_job.to, m_job.fps);
     m_captured = m_taken = m_waits = m_world_waits = 0;
+    m_settle_waits = m_settle_gave_up = m_prerolled = 0;
+    m_preroll_frames = static_cast<u64>(std::llround(m_job.preroll * static_cast<double>(m_job.fps)));
     m_world_waited = 0;
+    m_settled = 0;
+    m_preroll_frame = false;
+    m_drawn_not_captured = false;
     m_stepped = true; // (the first frame is where the cutscene was played from)
     m_capturing = false;
     m_frames_ended = false;
@@ -634,6 +642,8 @@ void CutsceneExport::hand_over(u32 slot) {
 std::optional<double> CutsceneExport::begin_frame(CutsceneState& cutscenes) {
     poll();
     m_capturing = false;
+    m_preroll_frame = false;
+    m_drawn_not_captured = false;
     if (m_phase != Phase::frames) return std::nullopt;
     const bool ours = cutscenes.playing() && cutscenes.serial() == m_job.serial;
     if (m_stop.load(std::memory_order_acquire) || m_captured >= m_frames || !ours) {
@@ -645,11 +655,20 @@ std::optional<double> CutsceneExport::begin_frame(CutsceneState& cutscenes) {
         poll();
         return std::nullopt;
     }
+    if (m_prerolled < m_preroll_frames) {
+        // Before frame 0: the game a frame on, the cutscene held at `from` (preroll_frame: nothing
+        // fired, its camera and tracks where `from` has them), drawn but not captured.
+        ++m_prerolled;
+        m_preroll_frame = true;
+        m_drawn_not_captured = true;
+        return 1.0 / static_cast<double>(m_job.fps);
+    }
     if (!m_stepped) {
         // Time moves on to this frame's (exactly: from the frame before's), the game's with it. It is
         // drawn on a frame after, once the world round a camera cut is in.
         m_stepped = true;
         m_world_waited = 0;
+        m_settled = 0;
         // (Its time less the cutscene's, which is the frame before's exactly: the difference of two
         // doubles within a factor of two is exact, so the sum lands on this frame's time exactly, with
         // nothing gathered over thousands of frames.)
@@ -685,6 +704,18 @@ void CutsceneExport::hold_for_world(bool world_arriving) {
     m_capturing = false;
     ++m_world_waited;
     ++m_world_waits;
+}
+
+void CutsceneExport::settle(u64 busy) {
+    if (!settling() || busy == 0) return;
+    if (m_settled >= k_export_most_settle_waits) {
+        ++m_settle_gave_up; // (taken as it is: the frame after begins its own count)
+        return;
+    }
+    m_capturing = false;
+    m_drawn_not_captured = true; // (drawn: what the renderer streams goes on)
+    ++m_settled;
+    ++m_settle_waits;
 }
 
 void CutsceneExport::frame_drawn() {
