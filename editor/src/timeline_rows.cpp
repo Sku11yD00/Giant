@@ -283,8 +283,12 @@ std::optional<TimelineEdit> change_timeline_key(const world::Cutscene& c, const 
         why = "only a key has a position and an ease";
         return std::nullopt;
     }
-    if (!change.position && !change.ease) {
+    if (!change.position && !change.ease && !change.look_at) {
         why = "nothing to change";
+        return std::nullopt;
+    }
+    if (change.look_at && m.kind != TimelineRowKind::camera) {
+        why = "only a camera key looks at something";
         return std::nullopt;
     }
     const std::optional<double> t = timeline_marker_time(c, m);
@@ -298,6 +302,14 @@ std::optional<TimelineEdit> change_timeline_key(const world::Cutscene& c, const 
     if (m.kind == TimelineRowKind::track) edit.args["track"] = m.track;
     if (change.position) edit.args["position"] = {change.position->x, change.position->y, change.position->z};
     if (change.ease) edit.args["ease"] = world::to_string(*change.ease);
+    if (change.look_at) {
+        const world::CameraLook& l = *change.look_at;
+        switch (l.kind) {
+        case world::CameraLook::Kind::entity: edit.args["look_at"] = l.entity; break;
+        case world::CameraLook::Kind::point: edit.args["look_at"] = {l.point.x, l.point.y, l.point.z}; break;
+        case world::CameraLook::Kind::none: edit.args["look_at"] = nullptr; break;
+        }
+    }
     edit.select = m; // (a key changed in place stays where it is)
     return edit;
 }

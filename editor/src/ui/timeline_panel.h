@@ -66,6 +66,8 @@ private:
     void draw_export(const world::Cutscene& c);
     void draw_export_progress();
     void draw_inspector(const world::Cutscene& c);
+    // A camera key's look_at shown, set from the selection or cleared: the change asked for, if any.
+    std::optional<TimelineKeyChange> draw_look_at(const world::Cutscene& c, const world::CameraKey& key);
     void draw_timeline(const world::Cutscene& c);
     void draw_row(const world::Cutscene& c, usize i, float row_height);
     void keys(const world::Cutscene* c); // the panel's keys (the focused route), claimed with none shown too

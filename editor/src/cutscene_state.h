@@ -14,6 +14,13 @@
 // (play_animation, speak, play_sound), from the main loop, off the undo
 // history, at most k_events_per_frame a frame (the rest wait, in order).
 //
+// Camera keys that look at an entity face where it is drawn at that moment:
+// its track's pose when the cutscene moves it, else the first of
+// `drawn_poses` that has it (growth, physics, walkers, ragdolls: set by
+// main), else where the scene has it; posed after the tracks, so the camera
+// follows the entity in the same frame. One not there leaves the key's own
+// yaw and pitch (look_missing()).
+//
 // Time moves by the frame's seconds times the speed (update), or by a fixed
 // step (advance: frames exported one by one, always posed at exactly the
 // time). While frames step over half a loop or more (update), the view and
@@ -165,6 +172,13 @@ public:
     u32 passes() const { return m_passes; }    // times a looping one went round
     u32 posed() const { return m_posed; }      // entities its tracks posed last update
     u32 missing() const { return m_missing; }  // tracks whose entity is not in the scene (deleted, or a cell not loaded)
+    // A camera key in use (the one at or before the time shown, or the next) looks at an entity not
+    // there: its own yaw and pitch were used.
+    bool look_missing() const { return m_look_missing; }
+    // Where entities are drawn other than by the scene (set once by main; looked through in order
+    // for an entity a camera key looks at, after the cutscene's own tracks).
+    using DrawnPoses = std::unordered_map<world::EntityId, world::Transform>;
+    std::vector<const DrawnPoses*> drawn_poses;
     u64 clips_fired() const { return m_clips_fired; }   // since play
     u64 sounds_fired() const { return m_sounds_fired; } // since play
     u64 dropped() const { return m_dropped; }  // events not run: past the queue's cap, or waiting when it was cancelled or replaced
@@ -222,6 +236,7 @@ private:
     std::vector<Fired> m_fired;
     u32 m_posed = 0;
     u32 m_missing = 0;
+    bool m_look_missing = false;
     u64 m_clips_fired = 0;
     u64 m_sounds_fired = 0;
     u64 m_dropped = 0;

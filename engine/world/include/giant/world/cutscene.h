@@ -9,6 +9,14 @@
 // round. A key's `ease` shapes the stretch from it to the next: linear, or
 // smooth (slow out of the key and into the next). Before the first key and
 // after the last a track holds still.
+//
+// A camera key may look at something (`look_at`: an entity, or a point),
+// its own yaw and pitch then unused: at any moment each of the two keys
+// round it faces its target from where the camera is then (an entity
+// where it is drawn at that moment: its track's pose, as it grows), and
+// the two are turned between the short way round as yaw and pitch are. So
+// keys looking at one target keep it in the middle of the view the whole
+// way. A cutscene's own `look_at` is that of every key without one.
 #pragma once
 
 #include "giant/core/math.h"
@@ -19,6 +27,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace giant::world {
@@ -46,6 +55,16 @@ constexpr float k_min_cutscene_sound_rate = 0.125f; // (as play_sound's and spea
 constexpr float k_max_cutscene_sound_rate = 4.0f;
 
 enum class CutsceneEase : u8 { linear, smooth };
+
+// What a camera key looks at: nothing (its own yaw and pitch), an entity or a point.
+struct CameraLook {
+    enum class Kind : u8 { none, entity, point };
+    Kind kind = Kind::none;
+    u64 entity = 0; // EntityId (kind entity)
+    DVec3 point{};  // world metres (kind point)
+    bool on() const { return kind != Kind::none; }
+    bool operator==(const CameraLook&) const = default;
+};
 const char* to_string(CutsceneEase ease);
 std::optional<CutsceneEase> cutscene_ease_from_string(std::string_view name);
 
@@ -63,6 +82,7 @@ struct CameraKey {
     float pitch_degrees = 0.0f; // -89 to 89
     float fov_degrees = 0.0f;   // vertical, 10 to 120; 0: the view's own (every key or none)
     CutsceneEase ease = CutsceneEase::linear;
+    CameraLook look_at{}; // none: the cutscene's look_at, or (none there either) yaw and pitch
     bool operator==(const CameraKey&) const = default;
 };
 
@@ -117,6 +137,7 @@ struct Cutscene {
     std::vector<EntityTrack> tracks;  // each entity once
     std::vector<ClipEvent> clips;     // by time (equal times in the order given)
     std::vector<SoundEvent> sounds;   // the same
+    CameraLook look_at{};             // what camera keys without their own look at (none: their yaw and pitch)
     bool operator==(const Cutscene&) const = default;
 };
 
@@ -137,7 +158,29 @@ struct CameraPose {
     float pitch_degrees = 0.0f;
     float fov_degrees = 0.0f;
 };
+// Keys looking at a point face it; those looking at an entity keep their yaw and pitch (and count as
+// missing): the overloads below find entities.
 CameraPose sample_camera(std::span<const CameraKey> keys, double t);
+
+// Where an entity a camera key looks at is at `t` (the editor: where it is drawn then). None: not
+// there.
+class CameraLookTargets {
+public:
+    virtual std::optional<DVec3> look_target(u64 entity, double t) const = 0;
+
+protected:
+    ~CameraLookTargets() = default;
+};
+// What the camera's keys look at (each key's look_at, or `fallback` for keys without one), at `t`:
+// a key whose target is not found (no such entity, `targets` null, or the camera on it) keeps its
+// own yaw and pitch, and `missing` (when given) is set.
+CameraPose sample_camera(std::span<const CameraKey> keys, double t, const CameraLook& fallback,
+                         const CameraLookTargets* targets, bool* missing = nullptr);
+// A cutscene's camera at `t` (keys must not be empty): its look_at the fallback.
+CameraPose sample_camera(const Cutscene& cutscene, double t, const CameraLookTargets* targets, bool* missing = nullptr);
+// The yaw and pitch (degrees, as set_camera's) facing `target` from `from`; none: they are one place.
+// Straight up or down keeps `yaw`.
+std::optional<std::pair<float, float>> camera_facing(const DVec3& from, const DVec3& target, float yaw);
 // Where a track puts its entity at `t` (keys must not be empty). A track
 // without rotation or scale keys leaves those as they are in `out`.
 struct TrackPose {

@@ -975,12 +975,19 @@ Json effects_json(std::span<const Effect> effects) {
     return list;
 }
 
+// A look_at: an entity's id, or a point [x, y, z].
+Json camera_look_json(const CameraLook& l) {
+    if (l.kind == CameraLook::Kind::entity) return l.entity;
+    return dvec3_json(l.point);
+}
+
 Json cutscene_json(const Cutscene& c) {
     Json camera = Json::array();
     for (const CameraKey& k : c.camera) {
         Json key = {{"t", k.t}, {"position", dvec3_json(k.position)}, {"yaw", k.yaw_degrees}, {"pitch", k.pitch_degrees}};
         if (k.fov_degrees != 0.0f) key["vertical_fov_degrees"] = k.fov_degrees;
         key["ease"] = to_string(k.ease);
+        if (k.look_at.on()) key["look_at"] = camera_look_json(k.look_at);
         camera.push_back(std::move(key));
     }
     Json tracks = Json::array();
@@ -1016,13 +1023,15 @@ Json cutscene_json(const Cutscene& c) {
         if (e.rate != 0.0f) one["rate"] = e.rate;
         sounds.push_back(std::move(one));
     }
-    return {{"name", c.name},
-            {"seconds", c.seconds},
-            {"end", to_string(c.end)},
-            {"camera", std::move(camera)},
-            {"tracks", std::move(tracks)},
-            {"clips", std::move(clips)},
-            {"sounds", std::move(sounds)}};
+    Json out = {{"name", c.name},
+                {"seconds", c.seconds},
+                {"end", to_string(c.end)},
+                {"camera", std::move(camera)},
+                {"tracks", std::move(tracks)},
+                {"clips", std::move(clips)},
+                {"sounds", std::move(sounds)}};
+    if (c.look_at.on()) out["look_at"] = camera_look_json(c.look_at);
+    return out;
 }
 
 Json cutscenes_json(std::span<const Cutscene> cutscenes) {
@@ -2331,6 +2340,21 @@ void read_key_rotation(Reader& r, Quat& out, std::string& error) {
     if (rr.ok()) out = normalize(quat_from_euler(e));
 }
 
+// A look_at: an entity's id (a whole number) or a point [x, y, z] within reach.
+void read_camera_look(Reader& r, CameraLook& out) {
+    const Json* v = r.get("look_at", false);
+    if (v == nullptr || !r.ok()) return;
+    if (v->is_number()) {
+        r.id("look_at", out.entity, true);
+        if (r.ok()) out.kind = CameraLook::Kind::entity;
+    } else if (v->is_array()) {
+        r.vec3("look_at", out.point, -k_max_cutscene_reach, k_max_cutscene_reach);
+        if (r.ok()) out.kind = CameraLook::Kind::point;
+    } else {
+        r.fail("look_at", "must be an entity's id or a point [x, y, z]");
+    }
+}
+
 void read_one_cutscene(Reader& r, Cutscene& c, std::string& error) {
     r.string("name", c.name, true, k_max_cutscene_name_bytes);
     r.get("seconds", true);
@@ -2344,6 +2368,7 @@ void read_one_cutscene(Reader& r, Cutscene& c, std::string& error) {
             r.fail("end", "must be stop, hold or loop");
         }
     }
+    read_camera_look(r, c.look_at);
     const double reach = k_max_cutscene_reach;
     read_cutscene_list(r, "camera", k_max_cutscene_keys, "keys", [&](const Json& json, usize i) {
         Reader kr(json, r, "camera", i, error);
@@ -2356,6 +2381,7 @@ void read_one_cutscene(Reader& r, Cutscene& c, std::string& error) {
         kr.number("pitch", k.pitch_degrees, -89, 89);
         kr.number("vertical_fov_degrees", k.fov_degrees, k_min_cutscene_fov, k_max_cutscene_fov);
         if (const auto e = read_ease(kr)) k.ease = *e;
+        read_camera_look(kr, k.look_at);
         kr.finish();
         if (kr.ok()) c.camera.push_back(k);
     });

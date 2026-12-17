@@ -6360,6 +6360,27 @@ blow the curve up), the camera's yaw goes the short way round (359 to 1
 passes 0), rotations are slerped the short way, scales lerped. A track keys
 rotation and scale on every key or none; none leaves the entity's own.
 
+A camera key may `look_at` an entity (its id) or a point (`CameraLook`; in
+text a whole number or [x, y, z]); the cutscene's own `look_at` is that of
+every key without one. Such a key's yaw and pitch are not used: at time `t`
+each of the two keys round it faces its target from where the camera is at
+`t` (on its curve), and the two are turned between as plain keys are (yaw
+the short way, pitch lerped), so keys looking at one target keep it in the
+middle of the view the whole way, and a key looking elsewhere turns away
+from it over the stretch. Straight above or below the target the key's own
+yaw is kept (pitch 89). An entity is found through
+`world::CameraLookTargets` (`sample_camera(cutscene, t, targets,
+&missing)`): the editor's `CutsceneState` poses the camera after its tracks
+and gives where each entity is drawn now: its track's pose, else the first
+of its `drawn_poses` (growth, ragdolls, walkers, physics, swings, set by
+main) that has it, else where the scene has it, so the camera follows an
+entity that is tracked, grown or thrown; the export's sound track uses its
+tracks and the scene at each sound's time. A target not found (deleted, a
+cell not loaded) or under the camera leaves the key's own yaw and pitch and
+is reported (`look_missing` in `get_cutscene_state`; `get_cutscenes` lists
+look_at entities under `missing` with the tracks' and events'). The entity
+is aimed at by its origin (its feet for a character), not its middle.
+
 Editing: `set_cutscene` replaces one whole; `set_cutscene_key`,
 `remove_cutscene_key`, `move_cutscene_key` and `key_camera_here` change one
 key (a camera key, or a track's, by its entity or its place),
@@ -6506,8 +6527,11 @@ timeline's and is left alone.
 Click a marker to pick it (the playhead goes to it, held there while
 previewing). The key inspector shows the picked marker: its exact time
 (moved there by `move_cutscene_key` or `move_cutscene_event`), its frame,
-and for a key its ease and position (`set_cutscene_key` at its time), and
-Go to. Delete (or the button) takes it out: a key by
+and for a key its ease and position (`set_cutscene_key` at its time), for a
+camera key what it looks at (an entity, "(missing)" when gone, a point, or
+its yaw and pitch; the cutscene's when the key has none), with "Look at
+selected" (`look_at` the selected entity) and "Clear look" (`look_at`
+null), and Go to. Delete (or the button) takes it out: a key by
 `remove_cutscene_key`, a clip or sound by `remove_cutscene_event`. Dragging
 a marker (once past 3 pixels it follows the pointer, back near its start
 too) shows where it goes and sends one command on release (one undo step):

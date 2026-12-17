@@ -777,6 +777,8 @@ int run(const Options& options) {
     editor::connect_ragdolls(state);
     editor::connect_growth(state);
     editor::connect_followers(state); // after the walkers', the ragdolls' and the growth's
+    // Where a camera key's look_at entity is drawn (after the cutscene's own tracks; then the scene).
+    cutscenes.drawn_poses = {&growth.poses(), &ragdolls.poses(), &walkers.poses(), &physics.poses(), &swing.poses()};
     editor::AudioState audio("giant_cache/lipsync"); // the speakers when shown (hidden runs: tests, gates, stay silent)
     editor::WaterHearing water_hearing; // the water heard round the camera, a few ways a frame
     if (!options.hidden) audio.open_device();

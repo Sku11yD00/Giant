@@ -15,6 +15,31 @@ namespace giant::editor {
 
 namespace {
 
+// Where an entity a camera key looks at is drawn now: the cutscene's own pose (its track), what
+// else draws it elsewhere (growth, physics...), or where the scene has it.
+class LookTargets final : public world::CameraLookTargets {
+public:
+    LookTargets(const world::Scene& scene, const std::unordered_map<world::EntityId, world::Transform>& poses,
+                const std::vector<const CutsceneState::DrawnPoses*>& drawn)
+        : m_scene(scene), m_poses(poses), m_drawn(drawn) {}
+    std::optional<DVec3> look_target(u64 entity, double) const override {
+        if (const auto it = m_poses.find(entity); it != m_poses.end()) return it->second.position;
+        // (A tracked entity not in the scene has no pose: missing, as its track.)
+        const world::Entity* e = m_scene.find(entity);
+        if (e == nullptr) return std::nullopt;
+        for (const CutsceneState::DrawnPoses* d : m_drawn) {
+            if (d == nullptr) continue;
+            if (const auto it = d->find(entity); it != d->end()) return it->second.position;
+        }
+        return e->transform.position;
+    }
+
+private:
+    const world::Scene& m_scene;
+    const std::unordered_map<world::EntityId, world::Transform>& m_poses;
+    const std::vector<const CutsceneState::DrawnPoses*>& m_drawn;
+};
+
 // The first event at or after `t`.
 template <typename Event>
 usize first_at(const std::vector<Event>& events, double t) {
@@ -242,7 +267,6 @@ void CutsceneState::fire_until(double to, bool inclusive) {
 }
 
 void CutsceneState::pose(const world::Scene& scene) {
-    if (!m_cutscene.camera.empty()) m_camera = world::sample_camera(m_cutscene.camera, m_shown);
     m_posed = 0;
     m_missing = 0;
     for (const world::EntityTrack& track : m_cutscene.tracks) {
@@ -263,6 +287,12 @@ void CutsceneState::pose(const world::Scene& scene) {
             note(m_moved, track.entity);
         }
         ++m_posed;
+    }
+    // The camera after its tracks: a key looking at a tracked entity faces where it is drawn now.
+    m_look_missing = false;
+    if (!m_cutscene.camera.empty()) {
+        const LookTargets targets(scene, m_poses, drawn_poses);
+        m_camera = world::sample_camera(m_cutscene, m_shown, &targets, &m_look_missing);
     }
 }
 

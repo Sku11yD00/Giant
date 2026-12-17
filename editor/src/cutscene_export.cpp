@@ -149,8 +149,32 @@ std::vector<std::string> ffmpeg_arguments(const ExportJob& job, u64 frames, bool
     return a;
 }
 
+namespace {
+
+// Where an entity a camera key looks at is at `t`: on its track, else where the scene has it.
+class TrackLookTargets final : public world::CameraLookTargets {
+public:
+    TrackLookTargets(const world::Cutscene& c, const world::Scene& scene) : m_cutscene(c), m_scene(scene) {}
+    std::optional<DVec3> look_target(u64 entity, double t) const override {
+        const world::Entity* e = m_scene.find(entity);
+        if (e == nullptr) return std::nullopt;
+        world::TrackPose pose{e->transform.position, e->transform.rotation, e->transform.scale};
+        for (const world::EntityTrack& track : m_cutscene.tracks) {
+            if (track.entity == entity && !track.keys.empty()) world::sample_track(track, t, pose);
+        }
+        return pose.position;
+    }
+
+private:
+    const world::Cutscene& m_cutscene;
+    const world::Scene& m_scene;
+};
+
+} // namespace
+
 std::vector<SoundtrackVoice> soundtrack_voices(const world::Cutscene& c, const world::Scene& scene, double from, double to,
                                                const SoundtrackSource& source, u32* missing) {
+    const TrackLookTargets looks(c, scene);
     std::vector<SoundtrackVoice> out;
     out.reserve(c.sounds.size());
     u32 not_here = 0;
@@ -189,7 +213,7 @@ std::vector<SoundtrackVoice> soundtrack_voices(const world::Cutscene& c, const w
         DVec3 listener = source.listener;
         float yaw = source.listener_yaw;
         if (!c.camera.empty()) {
-            const world::CameraPose p = world::sample_camera(c.camera, e.t);
+            const world::CameraPose p = world::sample_camera(c, e.t, &looks);
             listener = p.position;
             yaw = p.yaw_degrees;
         }

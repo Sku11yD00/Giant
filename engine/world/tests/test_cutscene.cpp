@@ -326,3 +326,170 @@ GIANT_TEST("cutscenes: the key at a time, within a microsecond, one left out on 
     GIANT_CHECK(!world::cutscene_key_at(keys, 1.0, 1) && world::cutscene_key_at(keys, 1.0, 0) == 1u);
     GIANT_CHECK(!world::cutscene_key_at(std::vector<world::CameraKey>{}, 0.0));
 }
+
+namespace {
+
+// The yaw and pitch from `from` towards `to` (as set_camera's look_at works them out).
+void facing(const DVec3& from, const DVec3& to, float& yaw, float& pitch) {
+    const DVec3 d = to - from;
+    yaw = radians_to_degrees(static_cast<float>(std::atan2(-d.x, -d.z)));
+    pitch = radians_to_degrees(static_cast<float>(std::atan2(d.y, std::sqrt(d.x * d.x + d.z * d.z))));
+}
+
+// Angles the same, whatever turn of 360 apart.
+bool same_angle(float a, float b, double eps = 1e-3) { return std::fabs(std::remainder(static_cast<double>(a) - b, 360.0)) <= eps; }
+
+// An entity along a track (its keys), and another standing still; anything else is not there.
+struct Targets final : CameraLookTargets {
+    EntityTrack walker;
+    DVec3 statue{0, 5, -30};
+    std::optional<DVec3> look_target(u64 entity, double t) const override {
+        if (entity == walker.entity) {
+            TrackPose p;
+            sample_track(walker, t, p);
+            return p.position;
+        }
+        if (entity == 2) return statue;
+        return std::nullopt;
+    }
+};
+
+} // namespace
+
+GIANT_TEST("cutscene look_at: keys facing a point face it the whole way; their own yaw and pitch unused") {
+    Cutscene c;
+    c.name = "orbit";
+    c.seconds = 4.0;
+    const DVec3 tower{3, 20, -5};
+    // Round the tower, each key's own angles nonsense: they are not used.
+    for (int k = 0; k <= 4; ++k) {
+        const double a = k * 0.5 * 3.14159265358979;
+        CameraKey key{static_cast<double>(k), {tower.x + 40 * std::cos(a), 6, tower.z + 40 * std::sin(a)}, 123.0f, 45.0f, 0.0f,
+                      k % 2 == 0 ? CutsceneEase::smooth : CutsceneEase::linear};
+        key.look_at = {CameraLook::Kind::point, 0, tower};
+        c.camera.push_back(key);
+    }
+    GIANT_CHECK(!check_cutscene(c));
+    for (double t = 0.0; t <= 4.0; t += 0.05) {
+        bool missing = true;
+        const CameraPose p = sample_camera(c, t, nullptr, &missing);
+        float yaw = 0.0f, pitch = 0.0f;
+        facing(p.position, tower, yaw, pitch);
+        GIANT_CHECK(!missing && same_angle(p.yaw_degrees, yaw) && near(p.pitch_degrees, pitch, 1e-3));
+    }
+    // The cutscene's own look_at for keys without one; a key's own wins; a key half way turns between.
+    for (CameraKey& k : c.camera) k.look_at = {};
+    c.look_at = {CameraLook::Kind::point, 0, tower};
+    const CameraPose p = sample_camera(c, 1.3, nullptr);
+    float yaw = 0.0f, pitch = 0.0f;
+    facing(p.position, tower, yaw, pitch);
+    GIANT_CHECK(same_angle(p.yaw_degrees, yaw) && near(p.pitch_degrees, pitch, 1e-3));
+    // Keys 0 and 1 look with their own angles (a far point straight down -Z): from 0 to 1 the view
+    // turns from facing the tower to that, the short way.
+    c.look_at = {};
+    c.camera[1].look_at = {CameraLook::Kind::point, 0, c.camera[1].position + DVec3{0, 0, -100}};
+    c.camera[0].look_at = {CameraLook::Kind::point, 0, tower};
+    const CameraPose start = sample_camera(c, 0.0, nullptr), end = sample_camera(c, 1.0, nullptr), mid = sample_camera(c, 0.5, nullptr);
+    float y0 = 0.0f, p0 = 0.0f;
+    facing(c.camera[0].position, tower, y0, p0);
+    GIANT_CHECK(same_angle(start.yaw_degrees, y0) && same_angle(end.yaw_degrees, 0.0f) && near(end.pitch_degrees, 0.0, 1e-3));
+    const double turned = std::remainder(static_cast<double>(mid.yaw_degrees) - y0, 360.0);
+    const double whole = std::remainder(0.0 - y0, 360.0);
+    GIANT_CHECK(std::fabs(turned) < std::fabs(whole) && turned * whole > 0.0); // (part way, the short way)
+    // The old sampling (no targets) honours points too.
+    GIANT_CHECK(same_angle(sample_camera(c.camera, 0.0).yaw_degrees, y0));
+    // Straight down onto it: its own yaw kept, pitch -89.
+    const std::optional<std::pair<float, float>> down = camera_facing({0, 10, 0}, {0, 0, 0}, 33.0f);
+    GIANT_CHECK(down && down->first == 33.0f && down->second == -89.0f);
+    GIANT_CHECK(!camera_facing({1, 2, 3}, {1, 2, 3}, 0.0f));
+}
+
+GIANT_TEST("cutscene look_at: keys facing an entity follow it as it moves; one not there keeps the key's own and is missing") {
+    Cutscene c;
+    c.name = "follow";
+    c.seconds = 6.0;
+    c.camera = {{0.0, {0, 3, 20}, 0.0f, 0.0f, 0.0f, CutsceneEase::linear}, {6.0, {30, 3, 20}, 0.0f, 0.0f, 0.0f, CutsceneEase::smooth}};
+    for (CameraKey& k : c.camera) k.look_at = {CameraLook::Kind::entity, 9, {}};
+    Targets targets;
+    targets.walker.entity = 9;
+    targets.walker.keys = {{0.0, {-10, 0, 0}, {}, {1, 1, 1}, CutsceneEase::linear},
+                           {3.0, {10, 1, -5}, {}, {1, 1, 1}, CutsceneEase::smooth},
+                           {6.0, {40, 0, 0}, {}, {1, 1, 1}, CutsceneEase::linear}};
+    for (double t = 0.0; t <= 6.0; t += 0.1) {
+        bool missing = true;
+        const CameraPose p = sample_camera(c, t, &targets, &missing);
+        TrackPose where;
+        sample_track(targets.walker, t, where);
+        float yaw = 0.0f, pitch = 0.0f;
+        facing(p.position, where.position, yaw, pitch);
+        GIANT_CHECK(!missing && same_angle(p.yaw_degrees, yaw) && near(p.pitch_degrees, pitch, 1e-3));
+    }
+    // A second entity on the last key: the view turns from the walker to it.
+    c.camera[1].look_at = {CameraLook::Kind::entity, 2, {}};
+    float yaw = 0.0f, pitch = 0.0f;
+    facing(c.camera[1].position, targets.statue, yaw, pitch);
+    const CameraPose last = sample_camera(c, 6.0, &targets);
+    GIANT_CHECK(same_angle(last.yaw_degrees, yaw) && near(last.pitch_degrees, pitch, 1e-3));
+
+    // Not there (deleted, or a cell not loaded): the key's own yaw and pitch, said missing.
+    c.camera[0].look_at = {CameraLook::Kind::entity, 404, {}};
+    c.camera[0].yaw_degrees = 30.0f;
+    c.camera[0].pitch_degrees = -12.0f;
+    bool missing = false;
+    const CameraPose lost = sample_camera(c, 0.0, &targets, &missing);
+    GIANT_CHECK(missing && same_angle(lost.yaw_degrees, 30.0f) && lost.pitch_degrees == -12.0f);
+    missing = false;
+    (void)sample_camera(c, 3.0, nullptr, &missing); // (no targets at all: entities are not found)
+    GIANT_CHECK(missing);
+    missing = true;
+    (void)sample_camera(c, 6.0, &targets, &missing); // (at the last key only it counts)
+    GIANT_CHECK(!missing);
+}
+
+GIANT_TEST("cutscene look_at: saved and loaded (an entity's id or a point, on keys and the cutscene); bad ones refused") {
+    Cutscene c = intro();
+    c.camera[0].look_at = {CameraLook::Kind::entity, 7, {}};
+    c.camera[2].look_at = {CameraLook::Kind::point, 0, {1.5, -2.25, 1e7}};
+    c.look_at = {CameraLook::Kind::point, 0, {0, 1, 2}};
+    GIANT_CHECK(!check_cutscene(c));
+    Cutscene back;
+    const std::string text = save_cutscene(c);
+    GIANT_CHECK(!load_cutscene(text, back) && back == c && save_cutscene(back) == text);
+    GIANT_CHECK(text.find("\"look_at\":7") != std::string::npos || text.find("\"look_at\": 7") != std::string::npos);
+    Scene scene;
+    scene.cutscenes.push_back(c);
+    Scene scene_back;
+    GIANT_CHECK(!load_scene(save_scene(scene), scene_back) && scene_back.cutscenes == scene.cutscenes);
+    // An entity as the cutscene's own.
+    c.look_at = {CameraLook::Kind::entity, 7, {}};
+    GIANT_CHECK(!load_cutscene(save_cutscene(c), back) && back == c);
+
+    const auto refused = [&](const char* text_in, const char* says) {
+        Cutscene out;
+        const auto bad = load_cutscene(text_in, out);
+        if (!bad) return false;
+        if (bad->message.find(says) == std::string::npos) {
+            std::printf("    said: %s\n", bad->message.c_str());
+            return false;
+        }
+        return true;
+    };
+    GIANT_CHECK(refused(R"({"name": "a", "seconds": 1, "camera": [{"t": 0, "position": [0, 0, 0], "look_at": "her"}]})",
+                        "camera[0].look_at must be an entity's id or a point"));
+    GIANT_CHECK(refused(R"({"name": "a", "seconds": 1, "camera": [{"t": 0, "position": [0, 0, 0], "look_at": 0}]})",
+                        "camera[0].look_at must be a whole number"));
+    GIANT_CHECK(refused(R"({"name": "a", "seconds": 1, "camera": [{"t": 0, "position": [0, 0, 0], "look_at": [1, 2]}]})",
+                        "camera[0].look_at must be an array of 3"));
+    GIANT_CHECK(refused(R"({"name": "a", "seconds": 1, "camera": [{"t": 0, "position": [0, 0, 0], "look_at": [1, 2, 1e9]}]})",
+                        "camera[0].look_at values must be"));
+    GIANT_CHECK(refused(R"({"name": "a", "seconds": 1, "look_at": {"entity": 3}})", "look_at must be an entity's id or a point"));
+    // check_cutscene: a point that is no number, an entity 0.
+    Cutscene odd = intro();
+    odd.camera[1].look_at = {CameraLook::Kind::point, 0, {std::nan(""), 0, 0}};
+    GIANT_CHECK(check_cutscene(odd).value_or("").find("camera[1].look_at values must be") != std::string::npos);
+    odd.camera[1].look_at = {CameraLook::Kind::entity, 0, {}};
+    GIANT_CHECK(check_cutscene(odd).value_or("").find("camera[1].look_at must be an entity's id") != std::string::npos);
+    odd.camera[1].look_at = {};
+    odd.look_at = {CameraLook::Kind::point, 0, {0, 1e300, 0}};
+    GIANT_CHECK(check_cutscene(odd).value_or("").starts_with("look_at values must be"));
+}

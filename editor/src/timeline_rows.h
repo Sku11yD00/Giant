@@ -120,6 +120,7 @@ std::optional<TimelineEdit> move_timeline_marker(const world::Cutscene& cutscene
 struct TimelineKeyChange {
     std::optional<DVec3> position;
     std::optional<world::CutsceneEase> ease;
+    std::optional<world::CameraLook> look_at; // a camera key's (kind none: taken off)
 };
 std::optional<TimelineEdit> change_timeline_key(const world::Cutscene& cutscene, const TimelineMarker& marker,
                                                 const TimelineKeyChange& change, std::string& why);
