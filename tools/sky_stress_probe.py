@@ -47,7 +47,9 @@ def main() -> int:
         log.write(json.dumps(row) + "\n")
         log.flush()
         if picture:
-            tool("capture_screenshot", {"max_width": 1600, "file_name": "sky_" + name})
+            # (File names take letters, digits, - and _ only.)
+            safe_name = name.replace(".", "p").replace("+", "plus").replace("-", "minus")
+            tool("capture_screenshot", {"max_width": 1600, "file_name": "sky_" + safe_name})
         print("sky_stress:", name, g.get("frame_ms"), flush=True)
 
     def cam(pos, look):

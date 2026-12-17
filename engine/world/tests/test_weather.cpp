@@ -344,3 +344,49 @@ GIANT_TEST("weather: snow in the air hides the distance, a blizzard most, and a 
     gale.temperature = 3.0f; // thawing snow sticks
     GIANT_CHECK(snow_haze(gale, 1.0f).density == 0.0f);
 }
+
+GIANT_TEST("weather: a ground level lifts its storms, is checked, blends and is saved") {
+    Weather w = *weather_preset("thunderheads");
+    std::array<StormCell, 12> low{};
+    std::array<StormCell, 12> high{};
+    const std::size_t n = storm_cells(w, 0.0, 0.0, {}, 1000.0, low);
+    w.ground_level = 2000.0f;
+    GIANT_CHECK(!check_weather(w).has_value());
+    GIANT_CHECK(storm_cells(w, 0.0, 0.0, {}, 1000.0, high) == n && n > 0);
+    for (std::size_t i = 0; i < n; ++i) {
+        // The same storms, stood 2 km higher; their lightning with them.
+        GIANT_CHECK(high[i].x == low[i].x && high[i].z == low[i].z && high[i].radius == low[i].radius);
+        GIANT_CHECK(std::fabs(high[i].base - low[i].base - 2000.0f) < 0.01f);
+        GIANT_CHECK(std::fabs(high[i].top - low[i].top - 2000.0f) < 0.01f);
+        GIANT_CHECK(high[i].flash == low[i].flash);
+        if (low[i].flash > 0.0f) GIANT_CHECK(std::fabs(high[i].flash_at.y - low[i].flash_at.y - 2000.0f) < 0.05f);
+    }
+    Weather bad = w;
+    bad.ground_level = 20000.0f;
+    GIANT_CHECK(check_weather(bad).has_value());
+    bad.ground_level = std::nanf("");
+    GIANT_CHECK(check_weather(bad).has_value());
+    Weather from = w;
+    from.ground_level = 0.0f;
+    GIANT_CHECK(std::fabs(blend(from, w, 0.5f).ground_level - 1000.0f) < 0.01f);
+    // Kept by a changing weather (the ladder moves the weather, not the ground it stands on).
+    w.changes = 1.0f;
+    GIANT_CHECK(changing_weather(w, 12345.0).ground_level == 2000.0f);
+    Scene scene;
+    scene.weather = w;
+    Scene loaded;
+    GIANT_CHECK(!load_scene(save_scene(scene), loaded).has_value());
+    GIANT_CHECK(loaded.weather && loaded.weather->ground_level == 2000.0f);
+    // An older scene without it: 0.
+    std::string text = save_scene(scene);
+    const std::size_t at = text.find("\"ground_level\"");
+    GIANT_CHECK(at != std::string::npos);
+    Scene older;
+    if (at != std::string::npos) {
+        const std::size_t comma = text.rfind(',', at);
+        const std::size_t end = text.find_first_of(",}", at);
+        text.erase(comma, end - comma);
+        GIANT_CHECK(!load_scene(text, older).has_value());
+        GIANT_CHECK(older.weather && older.weather->ground_level == 0.0f);
+    }
+}

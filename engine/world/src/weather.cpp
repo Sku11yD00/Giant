@@ -146,6 +146,7 @@ Weather blend(const Weather& a, const Weather& b, float t) {
     w.temperature = lerp(a.temperature, b.temperature, t);
     w.storms = lerp(a.storms, b.storms, t);
     w.changes = lerp(a.changes, b.changes, t);
+    w.ground_level = lerp(a.ground_level, b.ground_level, t);
     // The ground's starting state is the target's: the editor carries the
     // ground on from what it is, not from a blend of starts.
     w.wetness = b.wetness;
@@ -173,6 +174,7 @@ std::optional<std::string> check_weather(const Weather& w) {
     }
     if (!in(w.storms, 0, 1)) return "storms is 0 to 1";
     if (!in(w.changes, 0, 1)) return "changes is 0 to 1";
+    if (!in(w.ground_level, -10000, 10000)) return "ground_level is -10000 to 10000 metres";
     return std::nullopt;
 }
 
@@ -381,6 +383,10 @@ std::size_t storm_cells(const Weather& w, double x, double z, const DVec3& cloud
             c.base = base;
             const float tallest = 9000.0f + 4000.0f * static_cast<float>(storm_unit(i, j, life, 6));
             c.top = base + (tallest - base) * (0.35f + 0.65f * smooth01(0.0f, 0.35f, u));
+            // (Stood on the weather's ground level.)
+            const float level = std::isfinite(w.ground_level) ? std::clamp(w.ground_level, -10000.0f, 10000.0f) : 0.0f;
+            c.base += level;
+            c.top += level;
             c.anvil = c.radius * (1.0f + (1.5f + 1.5f * size) * smooth01(0.2f, 0.55f, u));
             // Lightning: strikes begin in some quarter seconds, more often the stronger it is.
             const double rate = 0.5 * static_cast<double>(c.strength * c.strength); // a second

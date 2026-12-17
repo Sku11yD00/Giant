@@ -3426,6 +3426,108 @@ GIANT_TEST("render: d3d12 draws a blue sky, grey under overcast clouds that shad
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 ground above a cloud deck is not in its shadow; fog stands on its floor") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 64, k_h = 48;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A plateau 3 km up (a mountain top, a giant's shoulders), the camera on it looking down at it.
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = {0.0, 3000.0, 0.0};
+    instances[0].scale = {4000.0f, 1.0f, 4000.0f};
+    instances[0].always_mesh = true;
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.view.position = {0.0, 3010.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(-50.0f));
+    frame.view.vertical_fov_degrees = 50.0f;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.2f, 0.7f, -0.6f});
+    frame.lighting.sun_light = {2.6f, 2.5f, 2.3f};
+    frame.lighting.sky_light = {0.15f, 0.25f, 0.45f};
+    frame.lighting.ground_light = {0.08f, 0.07f, 0.06f};
+    frame.sky.on = true;
+    frame.sky.sun_top = {3.0f, 3.0f, 3.0f};
+    frame.settings.physical_sky = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.cloud_steps = 24;
+    const auto draw = [&] {
+        for (int i = 0; i < 6; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto clear = draw();
+    // An overcast deck from 600 m to 2500 m, all below the plateau.
+    frame.sky.cloud_cover = 1.0f;
+    frame.sky.cloud_density = 1.0f;
+    frame.sky.cloud_base = 600.0f;
+    frame.sky.cloud_top = 2500.0f;
+    const auto under = draw();
+    GIANT_CHECK(renderer->last_stats().clouds && renderer->last_stats().cloud_shadows);
+    // The same deck over it (3.2 to 5 km): its shadow falls on it.
+    frame.sky.cloud_base = 3200.0f;
+    frame.sky.cloud_top = 5000.0f;
+    const auto over = draw();
+    // Fog 60 m deep on the plateau (its floor there) hides it; on a floor at 0 it is 2^-50 as thick there.
+    frame.sky.cloud_cover = 0.0f;
+    frame.sky.fog_density = 0.3f;
+    frame.sky.fog_falloff = std::log(2.0f) / 60.0f;
+    const auto fog_low = draw();
+    frame.sky.fog_floor = 3000.0f;
+    const auto fog_here = draw();
+    const usize size = usize{k_w} * k_h * 4;
+    GIANT_CHECK(clear.size() == size && under.size() == size && over.size() == size && fog_low.size() == size &&
+                fog_here.size() == size);
+    if (clear.size() == size && under.size() == size && over.size() == size && fog_low.size() == size &&
+        fog_here.size() == size) {
+        const auto green = [](const std::vector<u8>& p) {
+            const usize i = (static_cast<usize>(k_h - 6) * k_w + k_w / 2) * 4; // (the plateau near the camera)
+            return static_cast<int>(p[i + 1]);
+        };
+        std::printf("plateau: clear %d, deck under %d, deck over %d, fog floor 0 %d, fog floor 3000 %d\n", green(clear),
+                    green(under), green(over), green(fog_low), green(fog_here));
+        GIANT_CHECK(std::abs(green(under) - green(clear)) < 12); // (the sky's light greys a little; no shadow)
+        GIANT_CHECK(green(over) < green(clear) - 20);
+        GIANT_CHECK(std::abs(green(fog_low) - green(clear)) < 4);
+        GIANT_CHECK(std::abs(green(fog_here) - green(clear)) > 12);
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 fair-weather clouds have shaded sides and gaps of blue, and do not jump where their pattern wraps") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
@@ -3451,7 +3553,7 @@ GIANT_TEST("render: d3d12 fair-weather clouds have shaded sides and gaps of blue
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
     // Looking up: the whole view above the horizon (its lower edge 5 degrees up).
-    frame.view.position = {31999.0, 2.0, 0.0};
+    frame.view.position = {26207999.0, 2.0, 0.0}; // (just short of a whole number of both wraps below)
     frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(50.0f));
     frame.view.vertical_fov_degrees = 90.0f;
     frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.6f, 0.5f});
@@ -3483,10 +3585,11 @@ GIANT_TEST("render: d3d12 fair-weather clouds have shaded sides and gaps of blue
     };
     const std::vector<u8> image = draw();
     GIANT_CHECK(renderer->last_stats().clouds);
-    // Two metres on, the camera's place in the clouds' pattern (32 km a
-    // tile) wraps round: the clouds must stay where they were (the
-    // billows once repeated a fraction of a time a tile and jumped).
-    frame.view.position = {32001.0, 2.0, 0.0};
+    // Two metres on, both the camera's place in the clouds' pattern (32 km a
+    // tile) and its place in their billows (327.6 km, renderer.cpp
+    // k_billow_period) wrap round at once: the clouds must stay where they were (the billows
+    // once repeated a fraction of a time a tile and jumped).
+    frame.view.position = {26208001.0, 2.0, 0.0};
     const std::vector<u8> wrapped = draw();
     GIANT_CHECK(image.size() == usize{k_w} * k_h * 4 && wrapped.size() == image.size());
     if (image.size() == usize{k_w} * k_h * 4 && wrapped.size() == image.size()) {

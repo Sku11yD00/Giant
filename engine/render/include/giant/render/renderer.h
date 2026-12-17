@@ -633,6 +633,9 @@ struct Sky {
     float blown = 0.0f; // 0 to 1: dry snow lifted off the ground by a gale (drifting streaks over it)
     float ice = 0.0f;   // 0 to 1: still water frozen over (out from the shallows first)
     double time = 0.0; // seconds: what falls moves with it
+    float fog_floor = 0.0f;  // metres above 0 the fog and snow in the air are measured up from (Weather::ground_level)
+    DVec3 billow_offset{};   // metres the wind has carried the clouds' billows (x and z; as cloud_offset, never rescaled
+                             // when the clouds' size changes, so the billows neither jump nor race as a weather blends)
     // The night sky (world/clock.h): stars fixed to the sky's own frame,
     // `celestial`'s rows taking a world direction into it, so they turn
     // as the hours pass; `stars` their brightness (0: none; seen where the

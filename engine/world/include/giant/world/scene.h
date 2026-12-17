@@ -870,6 +870,11 @@ struct Weather {
     float wetness = 0.0f;
     float snow_cover = 0.0f;
     float ice = 0.0f; // still water frozen over (0 open, 1 all of it)
+    // Metres above 0 the weather stands on, -10000 to 10000: its clouds,
+    // thunderstorms, fog and snow in the air are measured up from here, not
+    // from 0 (a mountain pass at 2000 m: 2000, or its fog, drifts and
+    // blizzard thin out to nothing below the pass and its clouds sit under it).
+    float ground_level = 0.0f;
     bool operator==(const Weather&) const = default;
 };
 
