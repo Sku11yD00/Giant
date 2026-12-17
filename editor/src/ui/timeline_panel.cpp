@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 
 namespace giant::editor {
 
@@ -1220,24 +1221,26 @@ void TimelinePanel::draw_row(const world::Cutscene& c, usize i, float row_height
     visible_timeline_markers(row, m_ruler, radius, m_visible);
     const ImU32 colour = marker_colour(row.kind);
     const bool dragging_here = m_drag && m_drag->moved && m_drag->row == i;
+    const bool dragging_many = m_drag && m_drag->moved && !m_more.empty();
     for (const u32 index : m_visible) {
-        const bool dragged = dragging_here && m_drag->what.marker.index == index;
+        const bool dragged = (dragging_here && m_drag->what.marker.index == index) ||
+                             (dragging_many && is_selected(TimelineMarker{row.kind, row.track, index}));
         draw_marker(dl, row.kind, {m_ruler.x_of(row.times[index]), mid}, radius, dragged ? (colour & 0x60FFFFFFu) : colour, false);
     }
     // The others selected, on top (those of this row: a binary search; one a pixel column). Dragged
     // as many, each is dimmed where it was and drawn where it goes (by the held one's move).
-    const bool dragging_many = m_drag && m_drag->moved && !m_more.empty();
     const double by = dragging_many ? m_drag->to - m_drag->what.t : 0.0;
-    const ImU32 dim = colour & 0x60FFFFFFu;
     float last_x = -1e30f, last_ghost = -1e30f;
     const auto selected_one = [&](const Picked& q) {
         if (q.marker.index >= row.times.size()) return;
         const float x = m_ruler.x_of(row.times[q.marker.index]);
-        if (x >= left - radius && x <= right + radius && std::floor(x) != std::floor(last_x)) {
-            draw_marker(dl, row.kind, {x, mid}, radius, dragging_many ? dim : colour, !dragging_many);
-            last_x = x;
+        if (!dragging_many) { // (dragged: the main loop dimmed it where it was)
+            if (x >= left - radius && x <= right + radius && std::floor(x) != std::floor(last_x)) {
+                draw_marker(dl, row.kind, {x, mid}, radius, colour, true);
+                last_x = x;
+            }
+            return;
         }
-        if (!dragging_many) return;
         const float g = m_ruler.x_of(row.times[q.marker.index] + by);
         if (g >= left - radius && g <= right + radius && std::floor(g) != std::floor(last_ghost)) {
             draw_marker(dl, row.kind, {g, mid}, radius, colour, true);
@@ -1251,7 +1254,8 @@ void TimelinePanel::draw_row(const world::Cutscene& c, usize i, float row_height
         // (From the first within the strip: the times are in order along the row.)
         const double from_t = m_ruler.t_of(left - radius) - std::max(by, 0.0);
         const double to_t = m_ruler.t_of(right + radius) - std::min(by, 0.0);
-        const auto row_end = std::find_if(it, m_more.end(), [&](const Picked& q) { return q.marker.kind != row.kind || q.marker.track != row.track; });
+        const TimelineMarker past{row.kind, row.track, std::numeric_limits<u32>::max()};
+        const auto row_end = std::upper_bound(it, m_more.end(), past, [](const TimelineMarker& v, const Picked& q) { return marker_before(v, q.marker); });
         it = std::lower_bound(it, row_end, from_t, [&](const Picked& q, double t) { return q.marker.index < row.times.size() && row.times[q.marker.index] < t; });
         for (; it != row_end; ++it) {
             if (it->marker.index < row.times.size() && row.times[it->marker.index] > to_t) break;

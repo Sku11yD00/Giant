@@ -1046,7 +1046,7 @@ void shift_named(std::vector<T>& list, const std::vector<bool>& named, double by
         list[i].t = to;
     }
     // (At equal times the ones moved go after those already there, as move_cutscene_event puts one;
-    // otherwise in the order they were.)
+    // among either, in the order they were.)
     std::stable_sort(order.begin(), order.end(), [&](usize a, usize b) {
         if (list[a].t != list[b].t) return list[a].t < list[b].t;
         return !named[a] && named[b];
