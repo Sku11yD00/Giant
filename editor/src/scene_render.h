@@ -4,6 +4,7 @@
 
 #include "mesh_library.h"
 #include "road_meshes.h"
+#include "road_scars.h"
 #include "terrain_meshes.h"
 
 #include "giant/core/jobs.h"
@@ -188,6 +189,8 @@ struct SceneFrame {
     // The ground recipe's road meshes (road_meshes.h; set by the owner, null: none), drawn with
     // their tiles' ground.
     RoadMeshes* roads = nullptr;
+    // What stomps left on roads and trails (road_scars.h; null: none), drawn with their cells' ground.
+    RoadScars* road_scars = nullptr;
     std::vector<std::array<u32, 4>> material_textures; // per material
     // Each material's own two_sided and alpha_cutoff (materials[i] has them
     // only while the material is used: each kind is a raster pass).

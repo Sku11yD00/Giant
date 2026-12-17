@@ -799,6 +799,30 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
             cell.instances.push_back(i);
         }
     }
+    if (out.road_scars != nullptr && cell.ground) {
+        // Stomps' cracks, mud and thrown chunks on the tile's roads and trails.
+        std::vector<const RoadScar*> scars;
+        out.road_scars->on(coord, scars);
+        for (const RoadScar* s : scars) {
+            cell.decals.insert(cell.decals.end(), s->decals.begin(), s->decals.end());
+            if (out.road_scars->chunk_mesh == render::k_no_mesh || s->chunks.empty()) continue;
+            world::Material look;
+            look.base_color = s->look;
+            look.roughness = s->roughness;
+            const u32 material = material_index(look, out);
+            for (const RoadChunk& c : s->chunks) {
+                render::Instance i;
+                i.position = c.position;
+                i.rotation = c.rotation;
+                i.scale = c.size;
+                i.mesh = out.road_scars->chunk_mesh;
+                i.material = material;
+                cell.instances.push_back(i);
+                if (i.material < out.users.size()) ++out.users[i.material];
+            }
+            if (material < out.users.size()) --out.users[material]; // (counted once a use above)
+        }
+    }
     if (far == nullptr) return;
     std::vector<FarGround::Piece> pieces;
     far->pieces(coord, pieces);
@@ -1675,8 +1699,12 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     const std::vector<world::CellCoord> ground = far != nullptr       ? far->take_changed()
                                                  : terrain != nullptr ? terrain->take_changed()
                                                                       : std::vector<world::CellCoord>{};
-    const std::vector<world::CellCoord> roads =
+    std::vector<world::CellCoord> roads =
         out.roads != nullptr ? out.roads->take_changed() : std::vector<world::CellCoord>{};
+    if (out.road_scars != nullptr) {
+        const std::vector<world::CellCoord> scarred = out.road_scars->take_changed();
+        roads.insert(roads.end(), scarred.begin(), scarred.end());
+    }
     if (changes.all || scene.identity() != out.scene_identity || meshes.version() != out.meshes_version) {
         out.scene_identity = scene.identity();
         out.meshes_version = meshes.version();

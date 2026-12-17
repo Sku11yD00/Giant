@@ -4,6 +4,7 @@
 #include "../src/mesh_library.h"
 #include "../src/path_draw_tool.h"
 #include "../src/road_meshes.h"
+#include "../src/road_scars.h"
 #include "../src/scene_render.h"
 #include "../src/terrain_meshes.h"
 #include "../src/world_streaming.h"
@@ -314,4 +315,89 @@ GIANT_TEST("ground recipe: a road's colour changed alone is one undo step") {
     GIANT_CHECK(f.state.scene.recipe.steps.size() == 1 && f.state.scene.recipe.steps[0].road_color.x != 0.5f);
     GIANT_CHECK(f.commands.redo());
     GIANT_CHECK(f.state.scene.recipe.steps[0].road_color.x == 0.5f);
+}
+
+namespace {
+
+PhysicsState::DentMark press(world::Terrain& terrain, double x, double z, double radius, float depth, float stretch = 1.0f) {
+    PhysicsState::DentMark d;
+    d.dent.radius = radius;
+    d.dent.depth = depth;
+    d.dent.stretch = stretch;
+    d.x = x;
+    d.z = z;
+    std::vector<CellCoord> changed;
+    world::apply_dent(terrain, d.dent, x, z, changed);
+    return d;
+}
+
+bool on_ground(const world::Terrain& terrain, const RoadChunk& c) {
+    const double h = terrain.height_at(c.position.x, c.position.z).value();
+    return std::abs(c.position.y - 0.5 * static_cast<double>(c.size.y) - h) < 1e-6;
+}
+
+} // namespace
+
+GIANT_TEST("road scars: a stomp cracks a road and throws chunks on the ground, churns a trail to mud; later stomps clear and lay them; stopping clears all") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {255, 127}}, {"samples", 64}, {"height", 5}}).ok);
+    world::Terrain& terrain = f.state.scene.terrain;
+    world::GroundRecipe recipe;
+    world::RecipeStep road;
+    road.kind = world::RecipeStepKind::path;
+    road.surface = world::PathSurface::road;
+    road.road_color = {0.2f, 0.2f, 0.2f};
+    road.path = {{0.0, 40.0, 10.0f}, {250.0, 40.0, 10.0f}};
+    world::RecipeStep trail = road;
+    trail.surface = world::PathSurface::trail;
+    trail.path = {{0.0, 100.0, 3.0f}, {250.0, 100.0, 3.0f}};
+    recipe.steps = {road, trail};
+    RoadScars scars;
+    // Not simulating: nothing.
+    std::vector<PhysicsState::DentMark> dents = {press(terrain, 60.0, 40.0, 4.0, 1.0f)};
+    scars.update(dents, recipe, terrain, false);
+    GIANT_CHECK(scars.scars().empty());
+    scars.update(dents, recipe, terrain, true);
+    GIANT_CHECK(scars.scars().size() == 1);
+    const RoadScar& cracked = scars.scars()[0];
+    GIANT_CHECK(cracked.road && cracked.decals.size() == 2 && cracked.chunks.size() >= 2);
+    GIANT_CHECK(cracked.decals[0].shape == render::DecalShape::cracks && cracked.look.x == 0.2f);
+    for (const RoadChunk& c : cracked.chunks) GIANT_CHECK(on_ground(terrain, c));
+    // The decal's box reaches the bowl's floor and the rim.
+    const render::Decal& d = cracked.decals[0];
+    GIANT_CHECK(d.position.y - 0.5 * d.size.y < 5.0 - 1.0 && d.position.y + 0.5 * d.size.y > 5.0 + 0.25);
+    std::vector<CellCoord> changed = scars.take_changed();
+    GIANT_CHECK(changed.size() == 1 && changed[0] == (CellCoord{0, 0}));
+    std::vector<const RoadScar*> on;
+    scars.on({0, 0}, on);
+    GIANT_CHECK(on.size() == 1);
+    // A trail: mud; off any path: nothing.
+    scars.update(std::vector{press(terrain, 150.0, 100.0, 2.0, 0.3f, 2.0f)}, recipe, terrain, true);
+    GIANT_CHECK(scars.scars().size() == 2 && !scars.scars()[1].road && scars.scars()[1].decals.size() == 1 &&
+                scars.scars()[1].decals[0].shape == render::DecalShape::splat && scars.scars()[1].chunks.empty());
+    scars.update(std::vector{press(terrain, 150.0, 70.0, 2.0, 0.3f)}, recipe, terrain, true);
+    GIANT_CHECK(scars.scars().size() == 2);
+    // A bigger stomp beside the first: its chunks in the new bowl crushed, the rest laid on the
+    // ground as it now is (none floating, none buried).
+    const usize before = scars.scars()[0].chunks.size();
+    scars.update(std::vector{press(terrain, 66.0, 40.0, 4.0, 2.0f)}, recipe, terrain, true);
+    GIANT_CHECK(scars.scars().size() == 3);
+    GIANT_CHECK(scars.scars()[0].chunks.size() <= before);
+    for (const RoadScar& s : scars.scars()) {
+        for (const RoadChunk& c : s.chunks) GIANT_CHECK(on_ground(terrain, c));
+    }
+    // One over all of it: the first two gone, its own in their place.
+    scars.take_changed();
+    scars.update(std::vector{press(terrain, 63.0, 40.0, 20.0, 3.0f)}, recipe, terrain, true);
+    GIANT_CHECK(scars.scars().size() == 2 && scars.scars()[1].radius == 20.0);
+    GIANT_CHECK(!scars.take_changed().empty());
+    // Many: the oldest dropped.
+    for (u32 k = 0; k < RoadScars::k_max_scars + 10; ++k) {
+        scars.update(std::vector{PhysicsState::DentMark{{1.0, 0.01f}, 10.0 + 0.9 * k, 40.0}}, recipe, terrain, true);
+    }
+    GIANT_CHECK(scars.scars().size() == RoadScars::k_max_scars);
+    // Stopping: all gone, their cells told.
+    scars.take_changed();
+    scars.update({}, recipe, terrain, false);
+    GIANT_CHECK(scars.scars().empty() && !scars.take_changed().empty());
 }

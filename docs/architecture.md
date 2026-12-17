@@ -2869,6 +2869,21 @@ moved, turned off or given other numbers, and the ground follows.
   (`always_mesh`, not `ground`: its colour wins a voxel they share), so it
   shows where the near ground's tile does. Its blended edge is the step's
   painted `layer` (a shoulder fading over `edge`).
+- **Stomped roads and trails (roads piece 3).** While simulating, each
+  dent pressed (PhysicsState::take_dents: a crater, a footprint) is looked
+  at by `editor/src/road_scars.h`: where a road's cover under it (its
+  middle and eight points round its bowl) is 0.3 or more it cracks (a
+  cracks decal 2.6 radii across, stretched along a footprint, and a
+  darker broken middle) and throws chunks over the rim (2 to 12 slabs of
+  the road's look, 0.15 to 3 m, tilted, laid on the ground: no bodies, as
+  rubble); on a trail it churns a wet dark mud splat. The road's mesh
+  bends into the dent by itself (road meshes follow the ground). Nothing
+  is left floating: a later dent clears the scars wholly inside its bowl
+  and crushes the chunks in it, lays the chunks within its reach on the
+  ground as it now is, and deepens the decals' boxes over it. At most 256
+  scars (the oldest dropped); stopping the simulation clears them (the
+  ground goes back too). Drawn with their cell's ground; a cell is rebuilt
+  when its scars change. `get_terrain`'s `roads` counts them.
 - **The water a river carries (piece 11b).** `recipe_waters`
   (`engine/world/include/giant/world/recipe_water.h`) makes, from each
   river step's channel and the ground as the recipe has just left it, a
