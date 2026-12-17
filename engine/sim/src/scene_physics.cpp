@@ -424,6 +424,9 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
     // Kept damage: the pieces it says came down lie where it says (no
     // bodies), the rest stand as one body.
     BodyDesc desc = kept != nullptr && kit != nullptr ? make_kept(id, t, *kit, kept->pieces) : entity_body(kit, *e);
+    // Driven (a cutscene's track): kinematic while it is, so it pushes and is not pushed. (Kits stay
+    // fixed: their breaking goes by a fixed body.)
+    if (kit == nullptr && m_driven.count(id) != 0) desc.motion = Motion::kinematic;
     const u32 cost = std::max<u32>(1, static_cast<u32>(desc.parts.size())); // a kit's pieces count each
     if (!desc.parts.empty()) {
         const bool dynamic = desc.motion == Motion::dynamic;
@@ -915,6 +918,45 @@ std::vector<usize> ScenePhysics::strike(std::span<const Strike> strikes) {
         if (it != m_entities.end()) out[th.by] = loosen(th.entity, it->second, th.pushes);
     }
     return out;
+}
+
+void ScenePhysics::set_driven(const world::Scene& scene, std::span<const world::EntityId> ids) {
+    // (Cheap when the set is the same: one lookup each, nothing queued.)
+    if (ids.size() == m_driven.size() &&
+        std::all_of(ids.begin(), ids.end(), [&](world::EntityId id) { return m_driven.count(id) != 0; })) {
+        return;
+    }
+    const auto remake = [&](world::EntityId id) {
+        if (const auto it = m_entities.find(id); it != m_entities.end()) it->second.remake = true;
+        enqueue(scene, id);
+    };
+    m_driven_scratch.clear();
+    for (const auto& [id, body] : m_driven) {
+        if (std::find(ids.begin(), ids.end(), id) == ids.end()) m_driven_scratch.push_back(id);
+    }
+    for (const world::EntityId id : m_driven_scratch) {
+        m_driven.erase(id);
+        remake(id); // (let go: made again as the scene has it, where the scene put it)
+    }
+    for (const world::EntityId id : ids) {
+        if (m_driven.emplace(id, k_no_body).second) remake(id);
+    }
+}
+
+bool ScenePhysics::drive(world::EntityId id, const world::Transform& to, bool jump) {
+    const auto it = m_driven.find(id);
+    if (it == m_driven.end()) return false;
+    const BodyId body = body_of(id);
+    if (body == k_no_body || m_edited.count(id) != 0) return false;
+    const auto tracked = m_entities.find(id);
+    if (tracked == m_entities.end() || tracked->second.dynamic || tracked->second.look.shape == world::Shape::kit) return false;
+    if (jump || it->second != body) {
+        m_physics.set_transform(body, to.position, to.rotation); // (first seen, or a cut: there at once)
+        it->second = body;
+    } else {
+        m_physics.move_kinematic(body, to.position, to.rotation);
+    }
+    return true;
 }
 
 BodyId ScenePhysics::body_of(world::EntityId entity) const {

@@ -276,6 +276,28 @@ void PhysicsState::set_simulating(bool on) {
     }
 }
 
+void PhysicsState::drive_posed(const world::Scene& scene, const std::unordered_map<world::EntityId, world::Transform>& posed) {
+    m_drive_ids.clear();
+    if (m_on) {
+        for (const auto& [id, pose] : posed) {
+            const world::Entity* e = scene.find(id);
+            if (e != nullptr && e->body != world::BodyKind::none) m_drive_ids.push_back(id);
+        }
+    }
+    if (m_drive_ids.empty() && m_bodies.driven_count() == 0) {
+        m_drive_last.clear();
+        return;
+    }
+    m_bodies.set_driven(scene, m_drive_ids);
+    std::erase_if(m_drive_last, [&](const auto& kept) { return !m_bodies.driven(kept.first); });
+    for (const world::EntityId id : m_drive_ids) {
+        const world::Transform& pose = posed.at(id);
+        const auto last = m_drive_last.find(id);
+        const bool jump = last != m_drive_last.end() && length(pose.position - last->second) > k_drive_jump;
+        if (m_bodies.drive(id, pose, jump)) m_drive_last[id] = pose.position;
+    }
+}
+
 void PhysicsState::feed_forest(const world::Scene& scene, const ScatterPlacer& scatter, const DVec3& camera) {
     notice_scene(scene);
     m_camera = camera;

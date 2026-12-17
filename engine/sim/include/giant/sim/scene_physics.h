@@ -184,6 +184,20 @@ public:
     const world::Transform* placed(world::EntityId entity) const;
     world::EntityId entity_of(BodyId body) const;
     BodyId body_of(world::EntityId entity) const;
+
+    // Entities moved by something else (a cutscene's tracks): while driven their bodies are
+    // kinematic, whatever their own body says (kits aside: a house stays fixed), so they push
+    // dynamic bodies and stand where they are drawn; let go, they are made again as the scene has
+    // them. `ids` replaces the set; those that came or went are queued to be made again, as an
+    // edit is. Cheap when nothing changed (a lookup each).
+    void set_driven(const world::Scene& scene, std::span<const world::EntityId> ids);
+    // A driven entity's body sent to `to`, reached by the end of the next step that runs (pushing
+    // what is in the way); put there at once (a teleport, pushing nothing) the first time its
+    // kinematic body is seen, or with `jump` (a cut, a loop going round). False: not driven, or its
+    // body not kinematic yet (still queued).
+    bool drive(world::EntityId id, const world::Transform& to, bool jump);
+    bool driven(world::EntityId id) const { return m_driven.count(id) != 0; }
+    usize driven_count() const { return m_driven.size(); }
     ScenePhysicsStats stats() const;
     // True while ground near `at` (its tile and those round it) is still on
     // its way: what walks or falls there would go through.
@@ -255,6 +269,10 @@ private:
     u64 m_scene = 0;
     std::vector<world::Kit> m_kits;
     std::unordered_map<world::EntityId, Tracked> m_entities;
+    // Driven entities (set_driven), each with the kinematic body last put where it was sent
+    // (k_no_body: none yet: the next drive puts it there at once).
+    std::unordered_map<world::EntityId, BodyId> m_driven;
+    std::vector<world::EntityId> m_driven_scratch; // (set_driven's: those let go, grown once)
     std::unordered_map<BodyId, world::EntityId> m_by_body;
     std::unordered_map<world::EntityId, world::Transform> m_poses;
     std::unordered_set<world::EntityId> m_moving;           // of m_poses (moving())
