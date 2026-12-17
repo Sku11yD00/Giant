@@ -199,6 +199,48 @@ GIANT_TEST("water: a river carries a floating body down its stretches; a sunk ro
     GIANT_CHECK(std::fabs(d.position.x - 150.0) < 0.01 && std::fabs(d.position.y - -1.5) < 0.05);
 }
 
+GIANT_TEST("water: a river parts round what stands in it; a floating log is carried round a rock, not through it") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(box({0.0, -3.5, 0.0}, {300.0f, 0.5f, 300.0f}));
+    world::Water river;
+    river.name = "river";
+    river.kind = world::WaterKind::river;
+    river.flow = 2.0f;
+    river.path = {{-200.0, 0.0, 40.0f, 0.0f}, {200.0, 0.0, 40.0f, 0.0f}};
+    const std::vector<world::Water> water{river};
+    physics.set_water(water);
+    world::WaterObstacle rock;
+    rock.x = 0.0;
+    rock.z = 0.0;
+    rock.radius = 2.0f;
+    rock.flow_x = 2.0f;
+    physics.set_water_obstacles(std::span<const world::WaterObstacle>(&rock, 1));
+    GIANT_CHECK(physics.water_obstacles().size() == 1);
+    // At its nose the water stands and piles up; at its sides it runs about twice as fast and dips.
+    const std::optional<world::WaterHere> nose = physics.water_at(-2.05, 0.0);
+    const std::optional<world::WaterHere> beside = physics.water_at(0.0, 2.05);
+    const std::optional<world::WaterHere> far = physics.water_at(-100.0, 0.0);
+    GIANT_CHECK(nose && beside && far);
+    GIANT_CHECK(std::fabs(nose->flow_x) < 0.3f && nose->level > 0.1f);
+    GIANT_CHECK(beside->flow_x > 3.5f && beside->level < -0.1f);
+    GIANT_CHECK(std::fabs(far->flow_x - 2.0f) < 1e-4f && far->level == 0.0f);
+    // A log let go upstream on its line is carried round it (no collider: the water alone does it).
+    const BodyId log = physics.add(box({-20.0, 0.0, 0.3}, {0.4f, 0.2f, 0.4f}, Motion::dynamic, 30.0f));
+    double nearest = 1.0e9;
+    for (int i = 0; i < 60 * 25; ++i) {
+        physics.step(1.0 / 60.0);
+        const DVec3 at = physics.state(log)->position;
+        nearest = std::min(nearest, std::hypot(at.x, at.z));
+    }
+    GIANT_CHECK(nearest > 1.8);                           // never through it
+    GIANT_CHECK(physics.state(log)->position.x > 10.0);   // and on past it
+    // Taken away: none.
+    physics.set_water_obstacles({});
+    GIANT_CHECK(physics.water_obstacles().empty());
+    GIANT_CHECK(std::fabs(physics.water_at(0.0, 2.05)->flow_x - 2.0f) < 1e-4f);
+}
+
 GIANT_TEST("water: a character wades slower, swims at the surface, dives, floats up and walks out") {
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);

@@ -346,8 +346,11 @@ struct CullPush {
     u32 relief_reach;
     u32 relief_reach_offset;
     u32 relief_reach_count;
-    u32 pad0;
-    u32 pad1;
+    // Instances from this one on are the GPU's foliage: past foliage_reach metres from the
+    // view's eye they are left out (a mirror's view: RenderSettings::planar_water_foliage).
+    // ~0u: none counted so.
+    u32 foliage_from;
+    float foliage_reach;
 };
 static_assert(sizeof(CullPush) == 128);
 
@@ -707,11 +710,11 @@ struct ResolveExtras {
     u32 grass_side;
     float grass_reach; // metres from the camera past which it shades nothing
     // Edge pixels' other surfaces shaded in a pass of their own (RenderSettings::edge_pass):
-    // resolve.slang's cs_edge_list lists them, cs_edges shades them with every lane busy, and
+    // resolve.slang's cs_sun lists them (list_edges), cs_edges shades them with every lane busy, and
     // shading mixes in what they came to. One buffer (k_edge_*): its header, each pixel's first
     // in the list (k_edge_none: none listed, shaded in shading itself), the list, their light.
     u32 edges;       // read descriptor
-    u32 edges_write; // write descriptor (cs_edge_list, cs_edges)
+    u32 edges_write; // write descriptor (cs_sun's list_edges, cs_edges)
     u32 edge_on;     // 1: listed and shaded this frame
     u32 edge_room;   // the list's room (more are shaded in shading itself)
     u32 edge_width;  // the frame's pixels across and down, as the list keeps them
@@ -721,11 +724,11 @@ struct ResolveExtras {
 static_assert(sizeof(ResolveExtras) == 576);
 // The edge pass's buffer (ResolveExtras::edges): a header (the count asked for, the count listed),
 // then a word a pixel, then the list (a word a surface: pixel x, y and which other), then each
-// surface's light (three words: rgb, the high bit of r for radiance's a).
+// surface's light (two words: rgb as halves, then radiance's a as 0 or 1).
 inline constexpr u32 k_edge_header = 16;
 inline constexpr u32 k_edge_none = 0xFFFFFFFFu;
 inline constexpr u64 edge_buffer_bytes(u32 width, u32 height, u32 room) {
-    return k_edge_header + u64{width} * height * 4 + u64{room} * 4 + u64{room} * 12;
+    return k_edge_header + u64{width} * height * 4 + u64{room} * 4 + u64{room} * 8; // (a light: 4 halves)
 }
 
 // A hair card look (render::HairCardLook, cleaned): resolve.slang's
@@ -1263,8 +1266,10 @@ struct WaterLook {
     float turbidity;
     float absorption[3];
     float waves;
+    float surf; // 0 to 1
+    float pad[3];
 };
-static_assert(sizeof(WaterLook) == 32);
+static_assert(sizeof(WaterLook) == 48);
 // One travelling wave: height steepness / k * sin(k * dot(dir, xz) + phase),
 // xz camera-relative (the camera's own place folded into phase).
 struct WaterWave {
@@ -1286,6 +1291,19 @@ struct SwellWave {
     float pad[3];
 };
 static_assert(sizeof(SwellWave) == 32);
+// What stands in the water (render::WaterObstacle), camera-relative: after
+// the waves, a count (16 bytes) then k_max_water_obstacles of these.
+struct WaterObstacle {
+    float x;      // camera-relative, at the surface
+    float z;
+    float radius;
+    float flow_x;
+    float flow_z;
+    float covered;
+    float phase;
+    float level; // its water's surface, camera-relative
+};
+static_assert(sizeof(WaterObstacle) == 32);
 struct WaterPush {
     u32 frame;
     u32 frame_offset;

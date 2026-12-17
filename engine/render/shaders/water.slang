@@ -94,7 +94,8 @@ ConstantBuffer<WaterPush> push : register(b0);
 static const float k_water_f0 = 0.02;        // reflectance seen straight down (n 1.33)
 static const float k_scatter_per_turbidity = 1.5; // metres^-1 of scattering at turbidity 1
 static const float k_refraction_reach = 4.0; // metres through the water the bend is worked out over, at most
-static const float k_foam_depth = 0.6;       // metres of water at which shore foam fades out entirely (it shows from about 0.5 m, on the highest crests)
+static const uint k_look_bytes = 48u;          // gpu::WaterLook's size
+static const float k_foam_depth = 0.6;       // metres of water at which shore foam fades out entirely (faint past about 0.4 m, in its biggest lumps)
 static const float k_foam_albedo = 0.8;
 // Ice (the sky's Sky::ice): still water freezes over out from the shallows.
 static const float k_ice_reach = 1.5;          // metres deep the ice has reached at half frozen (Sky::ice 0.5)
@@ -168,7 +169,7 @@ float under_level_at(float2 xz) {
     float level = push.under_level;
     if (push.under_swell != 0u) {
         ByteAddressBuffer b = read_buffer(push.data);
-        const uint at = push.looks_offset + min(push.under_look, push.look_count - 1u) * 32u;
+        const uint at = push.looks_offset + min(push.under_look, push.look_count - 1u) * k_look_bytes;
         level += swell_at(xz, asfloat(b.Load(at + 28u))).height;
     }
     return level;
@@ -238,7 +239,7 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
     }
     if ((look & k_swell_bit) != 0u) {
         // Risen or fallen with the swell, by its look's waves.
-        const uint look_at = push.looks_offset + min(look & ~k_swell_bit, push.look_count - 1u) * 32u;
+        const uint look_at = push.looks_offset + min(look & ~k_swell_bit, push.look_count - 1u) * k_look_bytes;
         p.y += swell_at(p.xz, asfloat(b.Load(look_at + 28u))).height;
     }
     const Frame f = load_frame(push.frame, push.frame_offset);
@@ -257,11 +258,12 @@ struct Look {
     float turbidity;
     float3 absorption;
     float waves;
+    float surf; // the share of the surf running in to its shores (a narrow lake's none)
 };
 
 Look load_look(uint index) {
     ByteAddressBuffer b = read_buffer(push.data);
-    const uint at = push.looks_offset + min(index, push.look_count - 1u) * 32u;
+    const uint at = push.looks_offset + min(index, push.look_count - 1u) * k_look_bytes;
     const float4 a = asfloat(b.Load4(at));
     const float4 c = asfloat(b.Load4(at + 16u));
     Look l;
@@ -269,6 +271,7 @@ Look load_look(uint index) {
     l.turbidity = a.w;
     l.absorption = c.xyz;
     l.waves = c.w;
+    l.surf = asfloat(b.Load(at + 32u));
     return l;
 }
 
@@ -492,6 +495,234 @@ float whitecap_foam(float share, float z, float crest, float waves, float footpr
         foam *= 0.2 + 1.6 * lerp(n0, n1, f); // (mean 1: thin foam keeps its share, solid foam loses about a tenth)
     }
     return saturate(foam) * saturate(waves);
+}
+
+// What stands in the water (render::WaterObstacle; water plan W4e): right
+// after the waves, a count then each (gpu::WaterObstacle). The current
+// parted round each as world::obstacle_flow_at_phase has it, to the letter
+// (src/world water.cpp: potential flow round a cylinder, Bernoulli's bow
+// wave and side dips, the wake, a Karman street of Lamb-Oseen eddies each
+// dipping the surface), plus foam: piled at its nose, ringing it where it
+// meets the water, trailing off behind it from its sides, gathered in its
+// eddies' cores (and a boil over a boulder just covered in fast water).
+static const float k_obstacle_strouhal = 0.2;
+static const float k_obstacle_carry = 0.8;
+static const float k_obstacle_eddies = 4.0;
+static const float k_obstacle_least_speed = 0.15;
+static const float k_obstacle_reach = 6.0;
+static const float k_obstacle_covered = 1.0;
+static const float k_obstacle_gravity = 9.81;
+static const float k_obstacle_rise = 1.0;
+static const float k_obstacle_rise_per = 0.35;
+static const float k_obstacle_rise_fade = 0.5;
+
+struct ObstacleField {
+    float2 flow;  // added to the water's own (m/s)
+    float height; // the surface raised (metres)
+    float foam;   // 0 to 1 (before it is broken up)
+};
+
+uint obstacles_at() {
+    return push.waves_offset + push.wave_count * 32u;
+}
+
+// One obstacle's field at `xz` (camera-relative): `o0` x, z, radius, flow_x;
+// `o1` flow_z, covered, phase, level. `foamed`: work out the foam too.
+ObstacleField obstacle_one(float4 o0, float4 o1, float2 xz, bool foamed) {
+    ObstacleField out;
+    out.flow = float2(0.0, 0.0);
+    out.height = 0.0;
+    out.foam = 0.0;
+    const float r = o0.z;
+    const float2 current = float2(o0.w, o1.x);
+    const float u0 = length(current);
+    const bool stands = !(o1.y > 0.0);
+    const float side = k_obstacle_reach * r;
+    const float2 d = xz - o0.xy;
+    if (u0 <= 1e-6) {
+        // Still water: no parting; a ring of froth where waves lap at it.
+        if (foamed && stands) {
+            out.foam = 0.35 * exp(-max(length(d) - r, 0.0) / 0.08);
+        }
+        return out;
+    }
+    const float2 e = current / u0;
+    const float2 n = float2(-e.y, e.x);
+    const float px = dot(d, e);
+    const float py = dot(d, n);
+    const bool sheds = stands && u0 >= k_obstacle_least_speed;
+    const float spacing = k_obstacle_carry * 2.0 * r / k_obstacle_strouhal;
+    const float back = sheds ? r + spacing * k_obstacle_eddies + 3.0 * r : side;
+    if (px < -side || px > back || abs(py) > side) {
+        return out;
+    }
+    const float r2 = px * px + py * py;
+    if (stands && r2 < r * r) {
+        // (In it: hidden by it. Physics pushes what drifts in back out; drawn, stopped.)
+        out.flow = -current;
+        return out;
+    }
+    const float part = stands ? 1.0 : 0.5 * saturate(1.0 - o1.y / (k_obstacle_covered * r));
+    float u = 0.0;
+    float v = 0.0;
+    float h = 0.0;
+    const float dist = sqrt(r2);
+    {
+        const float rr2 = max(r2, r * r);
+        const float k = r * r / (rr2 * rr2);
+        const float far = saturate((side - dist) / (2.0 * r));
+        const float pu = -u0 * k * (px * px - py * py) * part * far;
+        const float pv = -u0 * k * 2.0 * px * py * part * far;
+        u += pu;
+        v += pv;
+        float ph = (u0 * u0 - ((u0 + pu) * (u0 + pu) + pv * pv)) / (2.0 * k_obstacle_gravity);
+        if (px > 0.0 && stands) {
+            ph = min(ph, 0.0);
+        }
+        h += ph;
+    }
+    float foam = 0.0;
+    const float fast = saturate((u0 - 0.3) / 1.2);
+    if (stands && foamed) {
+        const float gap = max(dist - r, 0.0);
+        // Ringing it where it meets the water, piled at its nose.
+        foam = max(foam, 0.6 * exp(-gap / (0.06 + 0.04 * u0)) * saturate(0.3 + u0));
+        foam = max(foam, saturate(-px / r + 0.3) * exp(-gap / (0.3 * r + 0.1 * u0)) * fast);
+    }
+    if (sheds) {
+        const float travel = max(px - r, 0.0);
+        const float sigma = 0.6 * r + 0.08 * travel;
+        const float depth = 0.45 * (0.6 * r / sigma) * exp(-travel / (3.0 * spacing)) * saturate((back - px) / (2.0 * r)) *
+                            smoothstep(-0.5 * r, 0.5 * r, px);
+        u -= u0 * depth * exp(-py * py / (2.0 * sigma * sigma));
+        if (foamed && px > 0.0) {
+            // Trailing off behind from its sides, spreading and thinning.
+            const float edge = r * (1.0 + 0.1 * travel / r);
+            const float spread = 0.15 * r + 0.05 * travel;
+            const float off = abs(py) - edge;
+            foam = max(foam, exp(-off * off / (2.0 * spread * spread)) * exp(-travel / (2.5 * spacing)) * fast);
+        }
+        const float fade_across = saturate((side - abs(py)) / (1.5 * r));
+        const float strength = 2.0 * u0 * 2.0 * r;
+        [unroll] for (int s = 0; s < 2; ++s) {
+            const float sign = s == 0 ? 1.0 : -1.0;
+            const float ph = frac(s == 0 ? o1.z : o1.z + 0.5);
+            const float k0 = floor((px - r) / spacing - ph);
+            [unroll] for (int j = 0; j < 2; ++j) {
+                const float kk = k0 + float(j);
+                if (kk < 0.0 || kk >= k_obstacle_eddies) {
+                    continue;
+                }
+                const float age = kk + ph;
+                const float gone = 1.0 - age / k_obstacle_eddies;
+                const float weight = smoothstep(0.0, 0.3, age) * gone * gone;
+                if (weight <= 0.0) {
+                    continue;
+                }
+                const float vx = r + spacing * age;
+                const float moved = vx - r;
+                const float vy = sign * r * (1.0 + 0.12 * moved / spacing);
+                const float core = 0.35 * r * sqrt(1.0 + moved / r);
+                const float along = 1.0 - smoothstep(0.5 * spacing, spacing, abs(px - vx));
+                const float gamma = -sign * strength * weight * fade_across * along;
+                const float ex = px - vx;
+                const float ey = py - vy;
+                const float d2 = ex * ex + ey * ey;
+                const float c2 = core * core;
+                const float q = d2 > 1e-12 * c2 ? gamma / (2.0 * 3.14159265) * (1.0 - exp(-d2 / c2)) / d2
+                                                : gamma / (2.0 * 3.14159265 * c2);
+                u += -q * ey;
+                v += q * ex;
+                const float spin = gamma / (2.0 * 3.14159265 * core);
+                const float there = exp(-d2 / c2);
+                h -= 0.69 * spin * spin / k_obstacle_gravity * there;
+                if (foamed) {
+                    // Froth gathers in an eddy's core as it turns.
+                    foam = max(foam, 0.8 * weight * exp(-d2 / (2.25 * c2)) * fast);
+                }
+            }
+        }
+    }
+    if (!stands && foamed) {
+        // A boil over a boulder just covered in fast water.
+        const float near_top = saturate(1.0 - o1.y / (0.3 * r));
+        const float bx = px - 0.5 * r;
+        foam = max(foam, exp(-(bx * bx + py * py) / (r * r)) * saturate((u0 - 1.0) / 2.0) * near_top);
+    }
+    const float change = length(float2(u, v));
+    const float most = 3.0 * u0;
+    if (change > most) {
+        u *= most / change;
+        v *= most / change;
+    }
+    const float tall = min(r, 1.5);
+    out.flow = e * u + n * v;
+    out.height = clamp(h, -tall, tall);
+    out.foam = saturate(foam);
+    return out;
+}
+
+// All of them at `xz` (camera-relative): the flow added, the surface's
+// slope (rise a metre along x and z: its height worked out a step `step`
+// along each), and the foam.
+struct ObstaclesHere {
+    float2 flow;
+    float2 slope;
+    float foam;
+    bool any;
+};
+ObstaclesHere obstacles_here(float3 p, float step) {
+    const float2 xz = p.xz;
+    ObstaclesHere out;
+    out.flow = float2(0.0, 0.0);
+    out.slope = float2(0.0, 0.0);
+    out.foam = 0.0;
+    out.any = false;
+    ByteAddressBuffer b = read_buffer(push.data);
+    const uint at = obstacles_at();
+    const uint count = min(b.Load(at), 32u);
+    [loop] for (uint i = 0; i < count; ++i) {
+        const uint o = at + 16u + i * 32u;
+        const float4 o0 = asfloat(b.Load4(o));
+        const float4 o1 = asfloat(b.Load4(o + 16u));
+        // (Out of the box round it where it does anything, or other water (world::obstacle_water):
+        // nothing, quickly.)
+        const float r = o0.z;
+        const float2 d = xz - o0.xy;
+        const float side = k_obstacle_reach * r;
+        const float u0 = length(float2(o0.w, o1.x));
+        if (u0 > 1e-6) {
+            const float2 e = float2(o0.w, o1.x) / u0;
+            const float px = dot(d, e);
+            const float py = dot(d, float2(-e.y, e.x));
+            const float back = !(o1.y > 0.0) && u0 >= k_obstacle_least_speed
+                                   ? r + k_obstacle_carry * 2.0 * r / k_obstacle_strouhal * k_obstacle_eddies + 3.0 * r
+                                   : side;
+            if (px < -side || px > back || abs(py) > side) {
+                continue;
+            }
+        } else if (dot(d, d) > side * side) {
+            continue;
+        }
+        const float share = saturate(1.0 - (abs(p.y - o1.w) - (k_obstacle_rise + k_obstacle_rise_per * length(d))) /
+                                             k_obstacle_rise_fade);
+        if (share <= 0.0) {
+            continue;
+        }
+        const ObstacleField here = obstacle_one(o0, o1, xz, true);
+        // (Next to nothing here: its slope not worked out.)
+        if (here.foam < 0.01 && dot(here.flow, here.flow) < 1e-6 * max(u0 * u0, 1e-2) && abs(here.height) < 1e-3) {
+            continue;
+        }
+        const float s = max(step, 0.002 * r);
+        const ObstacleField along_x = obstacle_one(o0, o1, xz + float2(s, 0.0), false);
+        const ObstacleField along_z = obstacle_one(o0, o1, xz + float2(0.0, s), false);
+        out.flow += here.flow * share;
+        out.slope += float2(along_x.height - here.height, along_z.height - here.height) / s * share;
+        out.foam = max(out.foam, here.foam * share);
+        out.any = true;
+    }
+    return out;
 }
 
 // Where white water lies: the crests (0 to 1) mixed with value noise over
@@ -763,13 +994,26 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const Sky sky = load_sky(have ? e.sky_params : push.frame, have ? e.sky_params_offset : 0u);
     // A pixel's width on the surface there (metres).
     const float footprint = distance * 2.0 / max(f.p11 * f.height, 1e-6) / max(abs(v.y), 0.05);
+    // What stands in the water parts its current, raises and dips its
+    // surface, and froths round it (obstacles_here). (Its height's slope
+    // worked out over a pixel or so: finer than the pixel, aliasing.)
+    float2 flow = i.flow;
+    float obstacle_foam = 0.0;
+    {
+        const ObstaclesHere parted = obstacles_here(p, max(footprint, 0.01));
+        if (parted.any) {
+            flow += parted.flow;
+            lean += clamp(parted.slope, -2.0, 2.0);
+            obstacle_foam = parted.foam;
+        }
+    }
     // Running water: rougher the faster it runs, and in rapids.
-    const float speed = length(i.flow);
+    const float speed = length(flow);
     const float rapids = saturate(i.rapids);
     const float rough = saturate(0.5 * saturate(speed / k_run_rough) + rapids);
     const float scale = look.waves * (1.0 + 1.5 * rough) + rough;
     float crest;
-    float3 n = flowing_normal(p.xz, i.flow, footprint, scale, crest);
+    float3 n = flowing_normal(p.xz, flow, footprint, scale, crest);
     // Rain's rings where the sky is open over the water (the cover map's
     // shelter, where it is made; push.rain is 0 with the sky's weather off
     // or rain not drawn falling).
@@ -886,12 +1130,20 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // the waves' crests.
     const float bed_depth = straight_full * max(-v.y, 0.0);
     const float shore = saturate(1.0 - bed_depth / k_foam_depth);
-    const float shore_foam = look.waves > 0.0 ? saturate(shore * 1.6 - 1.0 + (crest - 0.5) * 1.5) * saturate(look.waves) : 0.0;
     // White water: in rapids, and where it runs fast, on the crests carried down,
     // broken up by lumps of froth carried with the flow (white_lumps: the waves'
     // few crests alone lie in a regular lattice of dots).
     // (None on still or slow water: its crests stay clear.)
-    const float lumps = rapids > 0.0 || speed > 2.0 ? white_lumps(crest, at, i.flow, footprint, weather) : crest;
+    // (Under whole ice no foam shows.)
+    const bool lumpy = rapids > 0.0 || speed > 2.0 || (shore > 0.0 && look.waves > 0.0 && frozen < 1.0);
+    const float lumps = lumpy ? white_lumps(crest, at, flow, footprint, weather) : crest;
+    // The shore's foam: soft, thinning out over the shallows as it deepens
+    // and broken into lumps (carried down a river), never a solid band: its
+    // inner edge followed the depth's contour, which on a bank steeper than
+    // the ground's triangles are wide zig-zags with them, in white teeth.
+    const float shore_foam = look.waves > 0.0
+                                 ? saturate(shore * 1.25 - 0.45 + (lumps - 0.5) * 1.2) * shore * saturate(look.waves)
+                                 : 0.0;
     const float white = rapids > 0.0 || speed > 2.0
                             ? saturate(rapids * 1.7 + saturate((speed - 2.0) / 6.0) * 0.6 - 0.7 + (lumps - 0.5) * 1.5) *
                                   saturate(rapids * 20.0 + (speed - 2.0))
@@ -907,15 +1159,24 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float bed_slope = bed_change / max(footprint, 1e-6);
     const float shelving = saturate(bed_slope / k_surf_shelving) * saturate(2.0 - bed_slope / k_surf_edge) *
                            saturate(1.0 - speed / k_surf_still);
-    if (look.waves > 0.0 && bed_depth < k_surf_depth && shelving > 0.0) {
+    // (Only where the wind has room to raise waves that break: a narrow lake,
+    // a pond, has none; its depth's contours drew lines down its bed.)
+    if (look.waves > 0.0 && look.surf > 0.0 && bed_depth < k_surf_depth && shelving > 0.0) {
         const float theta = 6.2831853 * (bed_depth / k_surf_spacing + push.surf_clock / k_surf_period);
         const float band = pow(saturate(0.5 + 0.5 * sin(theta)), 6.0);
         const float breaking = saturate(1.2 - bed_depth / k_break_depth);
-        surf_foam = saturate(band * breaking * push.surf * saturate(look.waves) * (0.6 + crest)) * shelving;
+        surf_foam = saturate(band * breaking * push.surf * look.surf * saturate(look.waves) * (0.6 + crest)) * shelving;
     }
     const float caps = whitecap_foam(push.whitecaps, push.whitecap_z, crest, look.waves, footprint, at, sky_on, sky.wind,
                                      push.rain_clock);
-    const float foam = max(max(max(shore_foam, white), surf_foam), caps) * (1.0 - frozen);
+    // Round what stands in it: broken up by lumps of froth carried off with the flow.
+    float parted_foam = 0.0;
+    if (obstacle_foam > 0.02) {
+        // (The white water's lumps where it has them: the same.)
+        const float broken = lumpy ? lumps : white_lumps(crest, at, flow, footprint, weather);
+        parted_foam = saturate(obstacle_foam * 1.5 - 0.45 + (broken - 0.5) * 1.2) * saturate(obstacle_foam * 4.0);
+    }
+    const float foam = max(max(max(max(shore_foam, white), surf_foam), caps), parted_foam) * (1.0 - frozen);
     // The screen's ray and the voxel cone, unless foam hides the mirror
     // (water reflects at least a fiftieth even seen straight down: no cut-off by angle).
     const bool mirror_shows = foam < 0.95;

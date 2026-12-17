@@ -24,6 +24,7 @@ gpu::WaterLook look_for_gpu(const WaterLook& l) {
     g.absorption[2] = clamp_or(l.absorption.z, 0.0f, 10.0f, d.absorption.z);
     g.turbidity = clamp_or(l.turbidity, 0.0f, 1.0f, d.turbidity);
     g.waves = clamp_or(l.waves, 0.0f, 4.0f, d.waves);
+    g.surf = clamp_or(l.surf, 0.0f, 1.0f, d.surf);
     return g;
 }
 

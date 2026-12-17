@@ -12,6 +12,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <thread>
@@ -2338,4 +2339,86 @@ GIANT_TEST("voxel scene: stress: meshes forgotten every frame of a fast flight n
     }
     GIANT_CHECK(same);
     GIANT_CHECK(solid > 1000);
+}
+
+// Stress: a camera moving tens to hundreds of metres every frame (a fast cutscene, a script setting
+// the camera each frame, cut after cut) over 60,000 instances, at play's budget, one of them moving
+// every frame and a run of them removed now and then (the scene written while the windows' finds
+// are taken up over frames): the
+// slabs coming into view, the whole windows of the levels it jumps past, and the instances over
+// them found a share a frame. Once it stops, the world is the one a scene that never moved builds
+// (nothing lost to the windows moving under bricks being found or built).
+GIANT_TEST("voxel scene: stress: a camera moving tens of metres a frame, then the same world") {
+    const auto field = [](std::vector<Instance>& instances) {
+        for (u32 i = 0; i < 60000; ++i) {
+            Instance c;
+            c.mesh = 0;
+            c.scale = {1.0f, 3.0f, 1.0f};
+            c.position = {static_cast<double>(i % 300) * 4.0 - 600.0, static_cast<double>(i % 3),
+                          static_cast<double>(i / 300) * 4.0 - 400.0};
+            instances.push_back(c);
+        }
+    };
+    voxel::ClipmapDesc clip;
+    clip.levels = 6;
+    clip.bricks_per_axis = 16;
+    const auto bench = [&](Bench& b) {
+        b.voxels = std::make_unique<VoxelScene>(*b.device, clip, 16384);
+        GIANT_CHECK(b.voxels->init());
+        field(b.instances);
+        b.cells = {cell_of(0, static_cast<u32>(b.instances.size()), 1)};
+    };
+    Bench a;
+    Bench b;
+    bench(a);
+    bench(b);
+    a.camera = {-500.0, 2.0, -300.0};
+    for (int i = 0; i < 400 && (i < 2 || a.voxels->stats().pending > 0); ++i) a.step(8.0f);
+    float worst = 0.0f;
+    for (const double speed : {20.0, 60.0, 250.0}) {
+        for (int f = 0; f < 40; ++f) {
+            a.camera.x += speed;
+            a.camera.z += speed * 0.4;
+            if (a.camera.x > 600.0) a.camera.x -= 1100.0;
+            if (a.camera.z > 400.0) a.camera.z -= 700.0;
+            // (b's the same: it ends with what a has.)
+            for (Bench* x : {&a, &b}) {
+                x->instances[7].position.y = 2.0 + 0.1 * f;
+                x->cells[0].version = static_cast<u64>(2 + f) + static_cast<u64>(speed) * 100;
+                if (f % 13 == 5) {
+                    x->instances.erase(x->instances.begin() + 1000, x->instances.begin() + 1300);
+                    x->cells[0].count = static_cast<u32>(x->instances.size());
+                }
+            }
+            a.step(1.0f);
+            // (Not the scene's changes: a run removed from the middle is taken in at once, every
+            // index shifting, as before. The editor's cells keep their places.)
+            const VoxelStats& v = a.voxels->stats();
+            worst = std::max(worst, v.shift_ms + v.find_ms + v.bricks_ms);
+        }
+    }
+    a.camera = {37.0, 2.0, 11.0};
+    for (int i = 0; i < 40000 && (i < 2 || a.voxels->stats().pending > 0); ++i) a.step(1.0f);
+    GIANT_CHECK(a.voxels->stats().pending == 0);
+    b.camera = a.camera;
+    for (int i = 0; i < 40000 && (i < 2 || b.voxels->stats().pending > 0); ++i) b.step();
+    GIANT_CHECK(b.voxels->stats().pending == 0);
+    u32 solid = 0;
+    bool same = true;
+    for (u32 level = 0; level < clip.levels; ++level) {
+        const double step = 0.37 * std::ldexp(1.0, static_cast<int>(level));
+        for (double z = -20.0; z < 20.0; z += step) {
+            for (double y = -1.0; y < 4.0; y += step * 0.5) {
+                for (double x = -20.0; x < 20.0; x += step) {
+                    const DVec3 p{37.0 + x * (1 + level), y, 11.0 + z * (1 + level)};
+                    const VoxelProbe pa = a.voxels->probe(level, p);
+                    same = same && pa == b.voxels->probe(level, p);
+                    solid += pa == VoxelProbe::solid ? 1u : 0u;
+                }
+            }
+        }
+    }
+    GIANT_CHECK(same);
+    GIANT_CHECK(solid > 500);
+    std::printf("    (the worst frame's voxel work in the flight, the windows following, finding and bricks: %.2f ms of a 1 ms budget)\n", static_cast<double>(worst));
 }

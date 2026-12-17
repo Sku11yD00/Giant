@@ -989,8 +989,17 @@ struct RenderSettings {
     float planar_water_scale = 0.5f;
     float planar_water_distance = 150.0f;
     // How far water's mirrored view draws (planar_reflection_far is a
-    // mirror's): metres from the mirrored eye, 0: no limit.
-    float planar_water_far = 200.0f;
+    // mirror's): metres from the mirrored eye, 0: no limit. Past it (a
+    // mirror's too) only what is big still is (32 m in radius or more by its
+    // mesh's own bounds: the ground's tiles, never a tree; while 12 pixels
+    // across in the image): a lake mirrors its far hills sharp, not as the
+    // voxel cone's blocks. Within it a mirror with a far limit leaves out what
+    // its image shows under 3 pixels across.
+    float planar_water_far = 500.0f;
+    // How far from the mirrored eye water's image shows the GPU foliage
+    // grown for the frame (grass, bushes; metres, 0 to 1000; 0: none): its
+    // blades are many small triangles, and nothing hides them in the image.
+    float planar_water_foliage = 60.0f;
     // Sun shadows (lit view, GPU culling only). Pages are drawn when shading
     // first asks for them and again when what casts onto them changes; at
     // most shadow_pages_per_frame a frame (at least one when any wait),
@@ -1361,6 +1370,10 @@ struct WaterLook {
     Vec3 absorption{0.45f, 0.09f, 0.065f}; // light lost a metre, per channel (0 to 10)
     float turbidity = 0.1f;                // 0 clear to 1 muddy
     float waves = 1.0f;                    // 0 still to 4
+    // The share of the surf that runs in to its shores (0 to 1): waves only
+    // grow high enough to break where the wind has room (world::surf_share:
+    // a narrow lake's none).
+    float surf = 1.0f;
 };
 struct WaterVertex {
     DVec3 position{}; // world, on the surface
@@ -1447,6 +1460,21 @@ struct SeaSurface {
     u32 look = 0;       // index into FrameInput::water_looks (past it: the default look)
 };
 inline constexpr u32 k_max_seas = 4;
+// Something standing in running water (world::WaterObstacle, the same
+// numbers): the water's flow parts round it, piles at its nose, dips at its
+// sides, runs slow behind it with eddies shed from either side in turn,
+// foam at its nose, round it and trailing off behind (water.slang's
+// obstacle_flow: world::obstacle_flow_at_phase's, to the letter, plus the
+// foam). The nearest first; past k_max_water_obstacles left out.
+struct WaterObstacle {
+    DVec3 position{};    // its middle where it meets the surface (y: the surface)
+    float radius = 0.0f; // metres at the surface
+    float flow_x = 0.0f; // the current coming at it (m/s)
+    float flow_z = 0.0f;
+    float covered = 0.0f; // metres its top is under the surface (0: it stands through)
+    float phase = 0.0f;   // its eddies' (world::obstacle_phase: 0 to 1)
+};
+inline constexpr u32 k_max_water_obstacles = 32;
 // One of the sea's swell's waves (world::SwellWave, which physics floats
 // bodies on): its height at (x, z) at FrameInput::water_seconds `t` is
 //   amplitude * sin(k (dir_x x + dir_z z) - sqrt(9.81 k) t + phase).
@@ -1578,6 +1606,8 @@ struct FrameInput {
     std::span<const u32> water_indices;
     std::span<const WaterLook> water_looks;
     double water_seconds = 0.0;
+    // What stands in the water (see WaterObstacle).
+    std::span<const WaterObstacle> water_obstacles;
     // Skin looks (Material::skin_look; at most k_max_skin_looks count).
     std::span<const SkinLook> skin_looks;
     // Faces' expression wrinkles (SkinLook::wrinkles; at most k_max_skin_wrinkles).
@@ -2559,7 +2589,6 @@ private:
     // buffer (gpu::ResolveExtras::edges; made when first wanted, by the frame's size) and the
     // shading pass's dispatch arguments.
     rhi::PipelineHandle m_edge_reset;
-    rhi::PipelineHandle m_edge_list;
     rhi::PipelineHandle m_edge_args;
     rhi::PipelineHandle m_edge_shade;
     rhi::BufferHandle m_edge_surfaces;

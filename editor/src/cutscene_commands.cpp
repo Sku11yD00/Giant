@@ -208,6 +208,7 @@ Json state_json(const CutsceneState& s) {
     if (c.name.empty()) return j;
     j["name"] = c.name;
     j["time"] = s.time();
+    j["shown_time"] = s.shown_time();
     j["seconds"] = c.seconds;
     j["speed"] = s.speed();
     j["end"] = world::to_string(c.end);
@@ -228,8 +229,8 @@ Json state_json(const CutsceneState& s) {
     j["clips_fired"] = s.clips_fired();
     j["sounds_fired"] = s.sounds_fired();
     j["queued"] = s.fired().size();
-    j["lock_player"] = s.lock_player();
-    j["skippable"] = s.skippable();
+    j["lock_player"] = s.lock_player(); // (both as played: also once it has ended)
+    j["skippable"] = s.skippable_flag();
     j["camera_given_up"] = s.camera_given_up();
     j["failed"] = s.failed();
     j["dropped"] = s.dropped();
@@ -1272,13 +1273,14 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
 
     add(registry,
         {"get_cutscene_state",
-         "The cutscene playing (or last played): `playing`, `name`, `time` and `seconds`, `speed`, `end`, "
-         "`held` (at its end, held), `passes` (times a loop went round), `drives_camera` and the `camera` it "
+         "The cutscene playing (or last played): `playing`, `name`, `time` and `seconds`, `shown_time` (where its "
+         "view and entities are posed: `time`, but while frames step half a loop or more they stay where they "
+         "were shown; `step_cutscene` shows exactly the time), `speed`, `end`, `held` (at its end, held), `passes` (times a loop went round), `drives_camera` and the `camera` it "
          "puts the view at, the `entities` its tracks move now and how many tracks are `missing` their entity, "
          "the `clips_fired` and `sounds_fired` since it started, those `queued` to run (32 a frame), `failed` "
          "(their command refused: `last_error` says why) and `dropped` (past the queue's cap, or still queued "
-         "when it was stopped, replaced or edited, or another scene was loaded), `lock_player`, `skippable` and "
-         "`camera_given_up` (held, the person flew the editor camera: its entities still posed, the camera theirs "
+         "when it was stopped, replaced or edited, or another scene was loaded), `lock_player` and `skippable` "
+         "(as played, also once it has ended) and `camera_given_up` (held, the person flew the editor camera: its entities still posed, the camera theirs "
          "until it is played again).",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,

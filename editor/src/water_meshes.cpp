@@ -215,6 +215,7 @@ render::WaterLook water_look(const world::Water& w) {
     l.absorption = w.absorption;
     l.turbidity = w.turbidity;
     l.waves = world::swell_scale(w); // (0 to 4; a bad number: still, as physics has it)
+    l.surf = world::surf_share(w);
     return l;
 }
 

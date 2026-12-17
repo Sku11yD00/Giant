@@ -91,11 +91,16 @@ struct ClusterMesh {
 // Builds the hierarchy. Indices must be in range (asserted); degenerate
 // triangles and duplicate vertices are fine. An empty mesh gives an empty
 // result. Single-threaded: a few seconds per million triangles in release.
-// Vertices marked non-zero in `locked` (one per mesh vertex, or empty) keep
-// their place at every level: the edges of terrain tiles, which must meet
-// their neighbours' at any detail.
+// Vertices marked k_vertex_locked in `locked` (one per mesh vertex, or empty)
+// keep their place at every level: the edges of terrain tiles, which must
+// meet their neighbours' at any detail. Vertices marked k_vertex_seam may go,
+// but keep the seam they are on (two vertices at one place with other
+// normals or uvs) whole: they only slide along it, with their twins (a
+// terrain tile's edge and its wall, which fold along it).
 // `growing`: whether ClusterMesh::grow is made, and the vertices that count
 // with the mesh's own (grow_directions' `with`).
+inline constexpr u8 k_vertex_locked = 1;
+inline constexpr u8 k_vertex_seam = 2;
 struct Growing {
     bool on = true;
     std::span<const Vertex> with{};

@@ -241,6 +241,44 @@ GIANT_TEST("water: the swell rises and falls as its sines say, exact far out and
     GIANT_CHECK(swell_scale(sea) == 0.0f);
 }
 
+GIANT_TEST("water: surf only runs in where the wind has room (a narrow lake's shores have none)") {
+    // A 13 m wide strip 600 m long (a river's basin filled): fetch about twice its width, no surf.
+    Water strip;
+    strip.outline = {{0.0, 0.0}, {600.0, 0.0}, {600.0, 13.0}, {0.0, 13.0}};
+    GIANT_CHECK(std::fabs(water_fetch(strip) - 4.0 * 600.0 * 13.0 / 1226.0) < 1e-9);
+    GIANT_CHECK(surf_share(strip) == 0.0f);
+    // A round lake: its width (either winding).
+    Water round;
+    for (int i = 0; i < 256; ++i) {
+        const double a = 6.283185307179586 * i / 256.0;
+        round.outline.push_back({100.0 * std::cos(a), 100.0 * std::sin(a)});
+    }
+    GIANT_CHECK(std::fabs(water_fetch(round) - 200.0) < 0.1);
+    std::reverse(round.outline.begin(), round.outline.end());
+    GIANT_CHECK(std::fabs(water_fetch(round) - 200.0) < 0.1);
+    const float some = surf_share(round);
+    GIANT_CHECK(some > 0.4f && some < 0.7f); // (sqrt 200 between sqrt 40 and sqrt 400)
+    // Wider: more, all of it from k_surf_fetch_full; the sea all of it.
+    for (WaterPoint& p : round.outline) {
+        p.x *= 3.0;
+        p.z *= 3.0;
+    }
+    GIANT_CHECK(surf_share(round) == 1.0f);
+    Water sea;
+    sea.kind = WaterKind::sea;
+    GIANT_CHECK(surf_share(sea) == 1.0f);
+    // A river: twice its mean width (its running water keeps surf off anyway).
+    Water river;
+    river.kind = WaterKind::river;
+    river.path = {{0.0, 0.0, 10.0f, 1.0f}, {50.0, 0.0, 30.0f, 1.0f}, {90.0, 0.0, std::nanf(""), 1.0f}};
+    GIANT_CHECK(water_fetch(river) == 40.0 && surf_share(river) == 0.0f);
+    // Nothing or a bad outline: none.
+    Water bad;
+    GIANT_CHECK(surf_share(bad) == 0.0f);
+    bad.outline = {{0.0, 0.0}, {std::nan(""), 1.0}, {1.0, 1.0}};
+    GIANT_CHECK(surf_share(bad) == 0.0f);
+}
+
 GIANT_TEST("water: the swell follows a changing wind without its waves jumping") {
     SwellTrack track;
     const double dt = 1.0 / 60.0;

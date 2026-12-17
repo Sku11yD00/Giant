@@ -14,6 +14,7 @@
 #include "giant/world/cutscene.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -413,6 +414,114 @@ GIANT_TEST("cutscene stress: the largest cutscene played at tiny and huge steps 
     }
 }
 
+// (The real-GPU stress test: a 0.01 s loop at speed 16 cost ~15 ms of CPU a frame against 1.4 ms,
+// growing with the passes a frame. Each frame put the view and the entity at the point of the loop
+// the frame's length picked: a camera thrown about its whole path every frame, the voxel world
+// shifting after it, the entity's cell redrawn.)
+GIANT_TEST("cutscene loop shorter than a frame: a frame's work is a normal cutscene's, however many passes") {
+    Fixture f;
+    const world::EntityId id = f.entity({0, 0, 0});
+    const auto loop_of = [&](const char* name, double seconds) {
+        return Json{{"name", name},
+                    {"seconds", seconds},
+                    {"end", "loop"},
+                    {"camera", {{{"t", 0}, {"position", {0, 2, 10}}}, {{"t", seconds}, {"position", {100, 2, 10}}}}},
+                    {"tracks", {{{"entity", id}, {"keys", {{{"t", 0}, {"position", {0, 0, 0}}}, {{"t", seconds}, {"position", {5, 0, 0}}}}}}}}};
+    };
+    GIANT_CHECK(f.run("set_cutscene", loop_of("blink", 0.01)).ok);
+    GIANT_CHECK(f.run("set_cutscene", loop_of("slow", 10.0)).ok);
+    // The work a frame leaves for the rest of it: entities noted to draw elsewhere, and how far the view moved.
+    struct Work {
+        usize notes = 0;     // moved() and redraw() entries, all frames
+        double travel = 0.0; // metres the camera moved, all frames
+        double jump = 0.0;   // the most it moved in one frame
+    };
+    // Frames of frame_length(i) seconds on the one playing.
+    const auto drive = [&](auto frame_length, int frames) {
+        Work w;
+        DVec3 at = f.state.camera.position;
+        for (int i = 0; i < frames; ++i) {
+            f.frame(frame_length(i));
+            w.notes += f.cutscenes.moved().size() + f.cutscenes.redraw().size() + (f.cutscenes.redraw_all() ? usize{1000} : usize{0});
+            f.cutscenes.clear_moved();
+            const double moved = length(f.state.camera.position - at);
+            w.travel += moved;
+            w.jump = std::max(w.jump, moved);
+            at = f.state.camera.position;
+        }
+        return w;
+    };
+    const auto run = [&](const char* name, float speed, int frames) {
+        GIANT_CHECK(f.run("play_cutscene", {{"name", name}, {"speed", speed}}).ok);
+        f.frame(0.0);
+        f.cutscenes.clear_moved();
+        // (A real frame's length wavers.)
+        return drive([](int i) { return 1.0 / 60.0 + static_cast<double>(i % 7) * 1e-4; }, frames);
+    };
+    const int frames = 240;
+    const Work normal = run("slow", 1.0f, frames); // 100 m in 10 s: 0.17 m a frame, its entity noted each frame
+    GIANT_CHECK(normal.notes == static_cast<usize>(frames) && normal.jump < 0.2 && normal.travel > 30.0);
+    for (const float speed : {1.0f, 4.0f, 16.0f}) {
+        const Work w = run("blink", speed, frames);
+        // Round the loop 1.7 to 27 times a frame: time and passes go on, the view and the entity stay.
+        GIANT_CHECK(f.cutscenes.passes() >= static_cast<u32>(static_cast<float>(frames) * speed));
+        GIANT_CHECK(f.cutscenes.time() >= 0.0 && f.cutscenes.time() < 0.01 && f.cutscenes.shown_time() == 0.0);
+        GIANT_CHECK(w.notes <= normal.notes && w.jump <= normal.jump && w.travel <= normal.travel);
+        GIANT_CHECK(w.notes == 0 && w.travel == 0.0);
+    }
+    const Json state = f.run("get_cutscene_state").value;
+    GIANT_CHECK(state["shown_time"] == 0.0 && state["passes"].get<u32>() > 0);
+    // Steps shorter than the loop move it as any cutscene: 0.0017 s of 0.01 a frame.
+    const Work slowed = run("blink", 0.1f, frames);
+    GIANT_CHECK(slowed.notes > 0 && slowed.travel > 0.0 && f.cutscenes.shown_time() == f.cutscenes.time());
+    // A fixed step (frames exported one by one, step_cutscene) shows exactly its time, also round it whole.
+    const double shown = f.cutscenes.shown_time();
+    f.cutscenes.advance(f.state.scene, 0.025);
+    GIANT_CHECK(f.cutscenes.shown_time() == f.cutscenes.time() && near(f.cutscenes.time(), std::fmod(shown + 0.025, 0.01), 1e-9));
+    for (const float speed : {0.1f, 16.0f}) { // (frames moving it, and frames keeping it still)
+        (void)run("blink", speed, 10);
+        const Json stepped = f.run("step_cutscene", {{"seconds", 0.025}}).value;
+        GIANT_CHECK(stepped["shown_time"] == stepped["time"] && f.cutscenes.shown_time() == f.cutscenes.time());
+        const double cx = f.cutscenes.shown_time() / 0.01 * 100.0; // (the camera where that time puts it)
+        f.cutscenes.apply_camera(f.state.camera);
+        GIANT_CHECK(near(f.state.camera.position.x, cx, 1e-6));
+    }
+
+    // Frames stepping half the loop to just under all of it: still (no strobe a frame between them).
+    for (const float speed : {0.31f, 0.5f, 0.59f}) { // (0.52 to 0.98 of the loop a frame, and more as frames waver)
+        const Work w = run("blink", speed, frames);
+        GIANT_CHECK(w.notes == 0 && w.travel == 0.0 && w.jump == 0.0);
+        GIANT_CHECK(f.cutscenes.shown_time() == 0.0 && f.cutscenes.passes() > 0);
+    }
+    // Frames wavering about half the loop (0.46 and 0.54 of it): once one steps half, still from then on.
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "blink"}}).ok);
+    f.frame(0.0);
+    f.cutscenes.clear_moved();
+    const Work wavering = drive([](int i) { return i % 2 == 0 ? 0.0046 : 0.0054; }, frames);
+    GIANT_CHECK(wavering.jump < 64.0 && wavering.travel < 64.0 && wavering.notes <= 1); // (its first frame only)
+    // Down to 0.42 and 0.48 of it: still (not let go above 0.4); under 0.4 it moves again, showing its time.
+    const Work above = drive([](int i) { return i % 2 == 0 ? 0.0042 : 0.0048; }, frames);
+    GIANT_CHECK(above.notes == 0 && above.travel == 0.0 && f.cutscenes.shown_time() != f.cutscenes.time());
+    const Work below = drive([](int) { return 0.0035; }, frames);
+    GIANT_CHECK(below.notes > 0 && below.travel > 0.0 && f.cutscenes.shown_time() == f.cutscenes.time());
+
+    // Timed (printed, not checked: a sanitized debug build): a frame of each, CutsceneState's share.
+    const auto time_frames = [&](const char* name, float speed) {
+        GIANT_CHECK(f.run("play_cutscene", {{"name", name}, {"speed", speed}}).ok);
+        const auto start = std::chrono::steady_clock::now();
+        const int n = 20000;
+        for (int i = 0; i < n; ++i) {
+            f.frame(1.0 / 60.0);
+            f.cutscenes.clear_moved();
+        }
+        return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / n;
+    };
+    const double us_normal = time_frames("slow", 1.0f);
+    const double us_blink = time_frames("blink", 16.0f);
+    std::printf("cutscene frame: 10 s at speed 1 %.2f us, 0.01 s loop at speed 16 %.2f us (%u passes)\n", us_normal,
+                us_blink, f.cutscenes.passes());
+}
+
 namespace {
 
 // A cutscene of `n` tracks, one for each of `ids`, moving them along x over 10 seconds.
@@ -675,6 +784,14 @@ GIANT_TEST("cutscene playing: the player held still, a skip, key binds and the l
     // Not skippable: a skip leaves it; a plain stop does not.
     GIANT_CHECK(f.run("stop_cutscene", {{"skip", true}}).value["stopped"].is_null() && f.cutscenes.playing());
     GIANT_CHECK(f.run("stop_cutscene").value["stopped"] == "walk");
+    // Its state says how it was played, also once it has ended (not playing: no skip, but played skippable).
+    r = f.run("get_cutscene_state");
+    GIANT_CHECK(r.value["playing"] == false && r.value["lock_player"] == false && r.value["skippable"] == false);
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "walk"}}).ok);
+    f.frame(11.0); // (past its end: stopped)
+    r = f.run("get_cutscene_state");
+    GIANT_CHECK(r.value["playing"] == false && !f.cutscenes.skippable());
+    GIANT_CHECK(r.value["lock_player"] == true && r.value["skippable"] == true);
     // A game may bind them to keys.
     GIANT_CHECK(key_may_run("play_cutscene") && key_may_run("stop_cutscene"));
     // What it holds, in the live snapshot's rows.

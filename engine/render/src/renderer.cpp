@@ -345,9 +345,10 @@ struct Renderer::FrameData {
     rhi::TransientMemory instances;
     rhi::TransientMemory meshes;
     u32 instance_count = 0;
-    // The scene's alone, without the GPU foliage after them: shadow and mirror views cull
-    // these (foliage is grown for the main view's frustum only, and the shadow cache keeps
-    // pages it could not keep up to date).
+    // The scene's alone, without the GPU foliage after them: shadow views cull these (the
+    // shadow cache keeps pages it could not keep up to date). A mirror's view culls the
+    // foliage too: grown for the main view's frustum, which holds what a lake mirrors of
+    // its banks seen across it (their reflection lies under them on screen).
     u32 scene_instance_count = 0;
     u32 tree_levels = 0; // deepest LOD tree of any mesh drawn
     bool occlusion = false;
@@ -424,7 +425,7 @@ Renderer::~Renderer() {
           m_shadow_clear_pages, m_shadow_clear_words, m_light_clear, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_sky_ambient_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_bloom_up, m_post,
-          m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_edge_reset, m_edge_list, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_particle_prepare, m_particle_draw, m_particle_composite,
+          m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_particle_prepare, m_particle_draw, m_particle_composite,
           m_resolve_spread, m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
@@ -661,7 +662,6 @@ bool Renderer::init() {
     m_bounce_pass = compute(shaders::resolve_bounce_cs(), "bounce light at half size");
     m_sun_pass = compute(shaders::resolve_sun_cs(), "sun shadows in a pass of their own");
     m_edge_reset = compute(shaders::resolve_edge_reset_cs(), "edge surfaces: list emptied");
-    m_edge_list = compute(shaders::resolve_edge_list_cs(), "edge surfaces: listed");
     m_edge_args = compute(shaders::resolve_edge_args_cs(), "edge surfaces: counted");
     m_edge_shade = compute(shaders::resolve_edges_cs(), "edge surfaces: shaded");
     m_ao_denoise = compute(shaders::ao_denoise_cs(), "ambient occlusion: denoise");
@@ -3348,6 +3348,8 @@ gpu::CullPush Renderer::cull_push(const CullBuffers& c, const FrameData& data, c
     base.request_capacity = streaming_requests ? GeometryStreamer::k_request_capacity : 0u;
     base.usage = m_device.write_descriptor(m_streamer->usage());
     base.request_counters = base.counters;
+    base.foliage_from = ~0u; // (the frame's view: its foliage as grown)
+    base.foliage_reach = 0.0f;
     return base;
 }
 
@@ -4646,7 +4648,8 @@ float mirror_reach(const RenderSettings& settings, bool water) {
 bool Renderer::raster_mirror(rhi::CommandList& cmd, const FrameData& all, const FrameInput& frame,
                              const gpu::FrameConstants& base) {
     FrameData data = all;
-    data.instance_count = all.scene_instance_count; // (no foliage: grown for the main view)
+    // (The foliage too: grown for the main view, which sees most of what water mirrors,
+    // the far bank's grass and bushes over their reflection.)
     const MirrorView& m = *m_mirror;
     mirror_scissor(m, m_mirror_targets[m_mirror_set].width, m_mirror_targets[m_mirror_set].height, m_mirror_box);
     if (!m.on || data.instance_count == 0 || m_mirror_box[2] == 0 || m_mirror_box[3] == 0) {
@@ -4695,6 +4698,13 @@ bool Renderer::raster_mirror(rhi::CommandList& cmd, const FrameData& all, const 
     CullBuffers& c = m_mirror_cull;
     gpu::CullPush cull = cull_push(c, data, m_mirror_frame, true);
     cull.request_counters = m_device.write_descriptor(m_cull.counters);
+    // (Water's mirror shows the GPU foliage within its reach; a mirror's, none: a wall
+    // mirror sees what is behind the camera, which the foliage was not grown for.)
+    const float foliage = std::isfinite(frame.settings.planar_water_foliage)
+                              ? std::clamp(frame.settings.planar_water_foliage, 0.0f, 1000.0f)
+                              : 0.0f;
+    cull.foliage_from = all.scene_instance_count;
+    cull.foliage_reach = m.water ? foliage : -1.0f;
     cmd.barrier(m_cull.counters, rhi::ResourceState::shader_write);
     cull_first_pass(cmd, c, data, cull);
     cmd.barrier(c.args, rhi::ResourceState::indirect_argument);
@@ -5870,7 +5880,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         const bool mirrors = ensure_mirror_targets(0, settings.planar_reflection_scale);
         const bool waters = water_mirrors &&
                             ensure_mirror_targets(1, std::isfinite(settings.planar_water_scale) ? settings.planar_water_scale : 0.5f);
-        const bool lists = !m_valid.empty() && ensure_cull_buffers(m_mirror_cull, static_cast<u32>(m_valid.size()));
+        const bool lists = (!m_valid.empty() || m_foliage_grown > 0) &&
+                           ensure_cull_buffers(m_mirror_cull, static_cast<u32>(m_valid.size()) + m_foliage_grown);
         if (lists && (mirrors || waters)) {
             // What the water pass saw of the seas and of the other water a frame or two
             // ago: a water's rectangle says little of what shows of it (a sea's is
@@ -6748,7 +6759,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // (Its list keeps a pixel's x and y in 14 bits each.)
     bool edge_pass = frame.settings.edge_pass && sun_pass && m_multisampled && (half_bounce || !gi) &&
                      m_width <= 16384 && m_height <= 16384 &&
-                     m_edge_reset.valid() && m_edge_list.valid() && m_edge_args.valid() && m_edge_shade.valid();
+                     m_edge_reset.valid() && m_edge_args.valid() && m_edge_shade.valid();
     if (edge_pass && !m_edge_surfaces.valid() && !m_edges_failed) {
         // Room for a surface in two pixels (a wood at 4K lists about one in three, ...), the rest
         // shaded by shading itself.
@@ -6802,8 +6813,22 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         cmd.barrier(m_bounce_light, rhi::ResourceState::shader_read);
         cmd.end_timing();
     }
+    if (edge_pass) {
+        // (cs_sun lists the edge pass's surfaces as it goes: its list's count empty before, once
+        // when its buffer is new; after, cs_edge_args empties it for the next frame.)
+        cmd.barrier(m_edge_surfaces, rhi::ResourceState::shader_write);
+        if (m_edges_new) {
+            gpu::ResolvePush reset = push;
+            cmd.set_pipeline(m_edge_reset);
+            cmd.push(reset);
+            cmd.dispatch(1);
+            cmd.barrier(m_edge_surfaces, rhi::ResourceState::shader_write);
+            m_edges_new = false;
+        }
+    }
     if (sun_pass) {
-        // (resolve.slang's cs_sun, the same way.)
+        // (resolve.slang's cs_sun, the same way; with the edge pass on, it lists the edge
+        // pixels' other surfaces too.)
         cmd.begin_timing("sun shadows");
         cmd.barrier(m_sun_shadow, rhi::ResourceState::shader_write);
         gpu::ResolvePush sun = push;
@@ -6812,6 +6837,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         cmd.push(sun);
         cmd.dispatch((m_width + 7) / 8, (m_height + 7) / 8);
         cmd.barrier(m_sun_shadow, rhi::ResourceState::shader_read);
+        if (edge_pass) cmd.barrier(m_edge_surfaces, rhi::ResourceState::shader_write); // (its list done)
         cmd.end_timing();
     }
     // The light in the air (fog_light.slang), which shading's fog reads: from the sun's
@@ -6839,24 +6865,13 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     // (After the air light: the others' fog and light shafts are this frame's, as the own surface's.)
     if (edge_pass) {
-        // (resolve.slang's cs_edge_reset, cs_edge_list, cs_edge_args and cs_edges: shading's own
+        // (resolve.slang's cs_edge_args and cs_edges, on the list cs_sun made: shading's own
         // push; the dispatch's arguments in ps_glass's `behind`.)
         cmd.begin_timing("edge surfaces");
         cmd.barrier(m_edge_surfaces, rhi::ResourceState::shader_write);
         cmd.barrier(m_edge_dispatch, rhi::ResourceState::shader_write);
         gpu::ResolvePush edges = push;
         edges.behind = m_device.write_descriptor(m_edge_dispatch);
-        if (m_edges_new) {
-            cmd.set_pipeline(m_edge_reset); // (after, cs_edge_args empties it for the next frame)
-            cmd.push(edges);
-            cmd.dispatch(1);
-            cmd.barrier(m_edge_surfaces, rhi::ResourceState::shader_write);
-            m_edges_new = false;
-        }
-        cmd.set_pipeline(m_edge_list);
-        cmd.push(edges);
-        cmd.dispatch((m_width + 7) / 8, (m_height + 7) / 8);
-        cmd.barrier(m_edge_surfaces, rhi::ResourceState::shader_write);
         cmd.set_pipeline(m_edge_args);
         cmd.push(edges);
         cmd.dispatch(1);
@@ -7100,7 +7115,12 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     const usize indices_at = aligned(vertices_at + batch.vertices.size() * sizeof(gpu::WaterVertex));
     const usize looks_at = aligned(indices_at + batch.indices.size() * sizeof(u32));
     const usize waves_at = aligned(looks_at + batch.looks.size() * sizeof(gpu::WaterLook));
-    const usize swell_at = aligned(waves_at + waves.size() * sizeof(gpu::WaterWave));
+    // What stands in the water: right after the waves (the shader finds it there: no room in the
+    // push), a count then the nearest k_max_water_obstacles, camera-relative.
+    const usize obstacles_at = aligned(waves_at + waves.size() * sizeof(gpu::WaterWave));
+    const u32 obstacle_count =
+        static_cast<u32>(std::min<usize>(frame.water_obstacles.size(), k_max_water_obstacles));
+    const usize swell_at = aligned(obstacles_at + 16 + obstacle_count * sizeof(gpu::WaterObstacle));
     const std::vector<float>& radii = sea_radii();
     const usize radii_at = aligned(swell_at + swell.size() * sizeof(gpu::SwellWave));
     const usize total = radii_at + radii.size() * sizeof(float);
@@ -7116,6 +7136,24 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     if (!batch.indices.empty()) std::memcpy(bytes + indices_at, batch.indices.data(), batch.indices.size() * sizeof(u32));
     std::memcpy(bytes + looks_at, batch.looks.data(), batch.looks.size() * sizeof(gpu::WaterLook));
     std::memcpy(bytes + waves_at, waves.data(), waves.size() * sizeof(gpu::WaterWave));
+    {
+        u32 given = 0;
+        gpu::WaterObstacle* const out = reinterpret_cast<gpu::WaterObstacle*>(bytes + obstacles_at + 16);
+        for (u32 i = 0; i < obstacle_count; ++i) {
+            const WaterObstacle& o = frame.water_obstacles[i];
+            const double x = o.position.x - frame.view.position.x, z = o.position.z - frame.view.position.z;
+            const double level = o.position.y - frame.view.position.y;
+            // (A bad number: left out.)
+            if (!std::isfinite(x) || !std::isfinite(z) || !std::isfinite(level) || !std::isfinite(o.radius) || !(o.radius > 0.0f) ||
+                !std::isfinite(o.flow_x) || !std::isfinite(o.flow_z) || !std::isfinite(o.covered) ||
+                !std::isfinite(o.phase)) {
+                continue;
+            }
+            out[given++] = {static_cast<float>(x), static_cast<float>(z), o.radius, o.flow_x, o.flow_z,
+                            std::max(o.covered, 0.0f), o.phase - std::floor(o.phase), static_cast<float>(level)};
+        }
+        std::memcpy(bytes + obstacles_at, &given, sizeof(u32));
+    }
     std::memcpy(bytes + swell_at, swell.data(), swell.size() * sizeof(gpu::SwellWave));
     std::memcpy(bytes + radii_at, radii.data(), radii.size() * sizeof(float));
     cmd.begin_timing("water");

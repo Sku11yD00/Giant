@@ -2347,13 +2347,16 @@ static const uint k_edge_header = 16u;
 static const uint k_edge_none = 0xFFFFFFFFu;
 uint edge_list_at(Extras e) { return k_edge_header + e.edge_width * e.edge_height * 4u; }
 uint edge_light_at(Extras e) { return edge_list_at(e) + e.edge_room * 4u; }
-// A surface's light as kept: rgb, and radiance's a (0 or 1: mix_in's lit or plain) in r's sign bit.
-uint3 edge_word(float4 radiance) {
-    return uint3((asuint(radiance.r) & 0x7FFFFFFFu) | (radiance.a > 0.5 ? 0x80000000u : 0u), asuint(radiance.g),
-                 asuint(radiance.b));
+// A surface's light as kept, in 8 bytes: rgb as halves (clamped to a half's largest), and
+// radiance's a (0 or 1: mix_in's lit or plain) in the last half's place.
+static const uint k_edge_light_bytes = 8u;
+uint2 edge_word(float4 radiance) {
+    const float3 c = min(max(radiance.rgb, 0.0), 65504.0);
+    return uint2(f32tof16(c.r) | (f32tof16(c.g) << 16u), f32tof16(c.b) | (radiance.a > 0.5 ? 0x10000u : 0u));
 }
-float4 edge_light(uint3 word) {
-    return float4(asfloat(word.x & 0x7FFFFFFFu), asfloat(word.y), asfloat(word.z), (word.x >> 31u) != 0u ? 1.0 : 0.0);
+float4 edge_light(uint2 word) {
+    return float4(f16tof32(word.x & 0xFFFFu), f16tof32(word.x >> 16u), f16tof32(word.y & 0xFFFFu),
+                  (word.y >> 16u) != 0u ? 1.0 : 0.0);
 }
 
 float mix_in(inout Mixed m, Frame f, float4 radiance, float share) {
@@ -2473,7 +2476,7 @@ Shaded shade_pixel(float4 position, bool spread) {
         ByteAddressBuffer edges = read_buffer(extras.edges);
         const uint light_at = edge_light_at(extras);
         [loop] for (uint g = 0u; g + 1u < surfaces; ++g) {
-            mix_in(m, f, edge_light(edges.Load3(light_at + (edge_at + g) * 12u)), float(group_samples(groups, g)) / float(listed));
+            mix_in(m, f, edge_light(edges.Load2(light_at + (edge_at + g) * k_edge_light_bytes)), float(group_samples(groups, g)) / float(listed));
         }
     }
     const float plainly = saturate((m.brightest - k_mix_bright_from) / k_mix_bright_span);
@@ -2889,6 +2892,46 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
 }
 
 
+// The edge pass's list (RenderSettings::edge_pass, cs_edges below): each edge pixel's others
+// listed, each pixel's all or none (then shading shades them itself). In cs_sun, which reads every
+// pixel anyway: a pass over the screen less. Every lane of the wave comes here (`inside` false
+// past the frame's edge).
+void list_edges(Extras extras, uint2 pixel, bool inside) {
+    uint groups = 0u;
+    if (inside) {
+        groups = read_texture_uint(extras.sample_groups).Load(int3(int2(pixel), 0));
+    }
+    uint others = 0u;
+    [unroll] for (uint g = 0u; g < 3u; ++g) {
+        others += group_samples(groups, g) != 0u ? 1u : 0u;
+    }
+    // (One count asked for a wave, its lanes' places from it.)
+    RWByteAddressBuffer edges = write_buffer(extras.edges_write);
+    const uint wave_total = WaveActiveSum(others);
+    const uint before = WavePrefixSum(others);
+    uint first = 0u;
+    if (WaveIsFirstLane() && wave_total != 0u) {
+        edges.InterlockedAdd(0, wave_total, first);
+    }
+    first = WaveReadLaneFirst(first) + before;
+    if (others == 0u) {
+        return;
+    }
+    const bool room = first + others <= extras.edge_room;
+    edges.Store(k_edge_header + (pixel.y * extras.edge_width + pixel.x) * 4u, room ? first : k_edge_none);
+    const uint list_at = edge_list_at(extras);
+    if (!room) {
+        // (The slots below the room that a pixel straddling its end was given: none shaded.)
+        for (uint g = first; g < extras.edge_room; ++g) {
+            edges.Store(list_at + g * 4u, k_edge_none);
+        }
+    } else {
+        for (uint g = 0u; g < others; ++g) {
+            edges.Store(list_at + (first + g) * 4u, pixel.x | (pixel.y << 14u) | (g << 28u));
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // The sun's shadows in a pass of their own (RenderSettings::sun_pass), as the bounce light: the
 // own surface of each pixel, its lookups as shade_surface makes them, out of the shading pass, whose
@@ -2902,6 +2945,10 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
 void cs_sun(uint3 id : SV_DispatchThreadID) {
     const Frame f = load_frame(push.frame, push.frame_offset);
     const uint2 pixel = id.xy;
+    const Extras extras = load_extras(push.extras, push.extras_offset);
+    if (extras.edge_on != 0u) {
+        list_edges(extras, pixel, all(pixel < uint2(extras.edge_width, extras.edge_height)));
+    }
     if (any(pixel >= uint2(uint(f.width), uint(f.height)))) {
         return;
     }
@@ -2910,7 +2957,6 @@ void cs_sun(uint3 id : SV_DispatchThreadID) {
         return; // (nothing drawn: shading reads none)
     }
     RWTexture2D<uint2> target = write_texture_uint2(push.behind);
-    const Extras extras = load_extras(push.extras, push.extras_offset);
     const Hit s = surface_at(f, extras, float4(float2(pixel) + 0.5, 0.5, 1.0), vis);
     ByteAddressBuffer materials = read_buffer(push.materials);
     const uint material_at = push.material_offset + min(s.material, push.material_count) * k_material_bytes;
@@ -2949,7 +2995,7 @@ void cs_sun(uint3 id : SV_DispatchThreadID) {
 
 
 // The edge pass (RenderSettings::edge_pass): an edge pixel's other surfaces, which shading would
-// shade in turn after its own, listed here and shaded by cs_edges one to a lane; shading mixes in
+// shade in turn after its own, listed by cs_sun (list_edges) and shaded by cs_edges one to a lane; shading mixes in
 // what they came to. In the pixel shader a wave went round as often as its busiest pixel had
 // surfaces, most of its lanes idle (under trees nearly every wave held a pixel of three: the
 // owner's PC at 4K, 2026-12-15, multisampling 3.5 to 4.3 ms of the woods' shading); here every
@@ -2964,48 +3010,6 @@ void cs_edge_reset(uint3 id : SV_DispatchThreadID) {
     const Extras extras = load_extras(push.extras, push.extras_offset);
     RWByteAddressBuffer edges = write_buffer(extras.edges_write);
     edges.Store4(0, uint4(0u, 0u, 0u, 0u));
-}
-
-// Each edge pixel's others listed (each pixel's all, or none: then shading shades them itself).
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_edge_list(uint3 id : SV_DispatchThreadID) {
-    const Extras extras = load_extras(push.extras, push.extras_offset);
-    const uint2 pixel = id.xy;
-    const bool inside = all(pixel < uint2(extras.edge_width, extras.edge_height));
-    uint groups = 0u;
-    if (inside) {
-        groups = read_texture_uint(extras.sample_groups).Load(int3(int2(pixel), 0));
-    }
-    uint others = 0u;
-    [unroll] for (uint g = 0u; g < 3u; ++g) {
-        others += group_samples(groups, g) != 0u ? 1u : 0u;
-    }
-    // (One count asked for a wave, its lanes' places from it.)
-    RWByteAddressBuffer edges = write_buffer(extras.edges_write);
-    const uint wave_total = WaveActiveSum(others);
-    const uint before = WavePrefixSum(others);
-    uint first = 0u;
-    if (WaveIsFirstLane() && wave_total != 0u) {
-        edges.InterlockedAdd(0, wave_total, first);
-    }
-    first = WaveReadLaneFirst(first) + before;
-    if (others == 0u) {
-        return;
-    }
-    const bool room = first + others <= extras.edge_room;
-    edges.Store(k_edge_header + (pixel.y * extras.edge_width + pixel.x) * 4u, room ? first : k_edge_none);
-    const uint list_at = edge_list_at(extras);
-    if (!room) {
-        // (The slots below the room that a pixel straddling its end was given: none shaded.)
-        for (uint g = first; g < extras.edge_room; ++g) {
-            edges.Store(list_at + g * 4u, k_edge_none);
-        }
-    } else {
-        for (uint g = 0u; g < others; ++g) {
-            edges.Store(list_at + (first + g) * 4u, pixel.x | (pixel.y << 14u) | (g << 28u));
-        }
-    }
 }
 
 // The list's count, and the groups to shade it with (push.behind: the arguments, three words).
@@ -3095,5 +3099,5 @@ void cs_edges(uint3 id : SV_DispatchThreadID) {
         }
     }
     const Shaded shaded = shade_surface(f, extras, through, v, h, change, false, false, beside, lent, lendable, sun_lent);
-    edges.Store3(edge_light_at(extras) + id.x * 12u, edge_word(shaded.radiance));
+    edges.Store2(edge_light_at(extras) + id.x * k_edge_light_bytes, edge_word(shaded.radiance));
 }

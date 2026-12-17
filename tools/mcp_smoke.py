@@ -564,10 +564,10 @@ def terrain_gate(tool, call, check):
         if info["meshes"]["building"] == 0:
             break
     meshes = {k: v for k, v in info["meshes"].items() if k != "built"}  # built: ever, other gates too
-    # Two triangles a square, and the edge walls, seen from both sides: each edge's 16 quads
-    # in spans of 2 (every 16 / 8th edge vertex locked), a span's tops fanned (1 triangle)
-    # and a quad from its first and last tops down to the bottoms (2).
-    check(meshes == {"tiles": 5, "building": 0, "triangles": 5 * (16 * 16 * 2 + 4 * (16 // 2) * 3 * 2)},
+    # Two triangles a square, and the edge walls, facing out of the tile: each edge's 16 steps
+    # in spans of 2 (every 16 / 8th edge vertex locked), a span's outline (its 3 tops and 2
+    # bottoms) cut into 3 triangles.
+    check(meshes == {"tiles": 5, "building": 0, "triangles": 5 * (16 * 16 * 2 + 4 * (16 // 2) * 3)},
           f"every tile's mesh is built, got {info['meshes']}")
     height = tool("get_terrain", {"points": [[0, 0], [500, 500]]})["heights"]
     check(height[1] is None and abs(height[0]) <= 6, f"the ground's height is sampled, got {height}")
@@ -1383,7 +1383,7 @@ def main() -> int:
                          "set_autosave", "travel_player", "set_player_view", "set_player_start", "get_player_start", "get_game_ui", "set_game_ui", "show_toast", "ui_load_screen",
                          "ui_remove_screen", "ui_set_values", "ui_click", "ui_key", "get_ui_events",
                          "get_ui_screen", "ui_set_marker", "ui_remove_marker", "get_ui_markers", "ui_fade", "get_menu", "open_menu",
-                         "set_game_settings", "set_water_falls", "get_water_falls", "set_live_water", "get_live_water", "settle_water", "bake_pose", "get_baked_poses", "clear_baked_poses", "set_figure_settings"):
+                         "set_game_settings", "set_water_falls", "get_water_falls", "set_water_rocks", "get_water_rocks", "set_live_water", "get_live_water", "settle_water", "bake_pose", "get_baked_poses", "clear_baked_poses", "set_figure_settings"):
             check(expected in names, f"tool {expected} is listed")
 
         info = tool("get_engine_info")

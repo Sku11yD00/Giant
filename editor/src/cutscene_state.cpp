@@ -65,6 +65,7 @@ std::string CutsceneState::play(const world::Scene& scene, std::string_view name
     m_skippable = skippable;
     m_speed = speed;
     m_passes = 0;
+    m_frozen = false;
     m_clips_fired = m_sounds_fired = m_failed = 0;
     m_dropped = left;
     m_last_error.clear();
@@ -125,6 +126,7 @@ void CutsceneState::drop_fired() {
 
 void CutsceneState::seek(double seconds) {
     m_time = std::clamp(seconds, 0.0, m_cutscene.seconds);
+    m_shown = m_time;
     m_held = false;
     m_next_clip = first_at(m_cutscene.clips, m_time);
     m_next_sound = first_at(m_cutscene.sounds, m_time);
@@ -137,17 +139,36 @@ void CutsceneState::follow(const world::Scene& scene) {
 
 void CutsceneState::update(const world::Scene& scene, double frame_seconds) {
     if (!m_playing) return;
-    const double s = frame_seconds * static_cast<double>(m_speed);
-    advance(scene, std::isfinite(s) ? s : 0.0);
+    double s = frame_seconds * static_cast<double>(m_speed);
+    if (!std::isfinite(s)) s = 0.0;
+    // A loop whose frames step over half of it or more: the moment a frame ends at is a point
+    // of the loop picked by the frame's length (to the microsecond, wavering), so its view and
+    // entities would be thrown about their whole path every frame (the voxel world following the
+    // camera, the entities' cells redrawn), a strobe costing a frame many times a cutscene's. They
+    // stay where they were shown (m_shown kept); time, passes and events go on. Entered from half
+    // a loop a frame, left below 0.4 of it, so frames wavering about half do not flip it each frame.
+    const double length = m_cutscene.seconds;
+    if (m_cutscene.end != world::CutsceneEnd::loop || !(length > 0.0) || s <= 0.0) {
+        m_frozen = false;
+    } else {
+        m_frozen = m_frozen ? s >= k_unfreeze_share * length : s >= k_freeze_share * length;
+    }
+    move_on(scene, s, m_frozen);
 }
 
 void CutsceneState::advance(const world::Scene& scene, double seconds) {
+    move_on(scene, seconds, false); // (exactly the time: frames exported one by one, step_cutscene)
+}
+
+void CutsceneState::move_on(const world::Scene& scene, double seconds, bool keep_shown) {
     if (!m_playing) return;
     if (scene.identity() != m_scene) {
         cancel();
         return;
     }
+    const double shown = m_shown;
     if (seconds > 0.0 && std::isfinite(seconds) && !m_held) step(seconds);
+    if (keep_shown) m_shown = shown;
     if (m_playing) pose(scene);
 }
 
@@ -157,17 +178,17 @@ void CutsceneState::step(double seconds) {
     const double to = start + seconds;
     if (to < length) {
         fire_until(to, false);
-        m_time = to;
+        m_time = m_shown = to;
         return;
     }
     fire_until(length, true); // (an event at its very end too)
     switch (m_cutscene.end) {
     case world::CutsceneEnd::stop:
-        m_time = length;
+        m_time = m_shown = length;
         stop();
         return;
     case world::CutsceneEnd::hold:
-        m_time = length;
+        m_time = m_shown = length;
         m_held = true;
         return;
     case world::CutsceneEnd::loop: {
@@ -189,7 +210,7 @@ void CutsceneState::step(double seconds) {
         // (What lies from the step's start to its end was fired before: passed.)
         m_next_clip = std::max(m_next_clip, first_at(m_cutscene.clips, rest));
         m_next_sound = std::max(m_next_sound, first_at(m_cutscene.sounds, rest));
-        m_time = rest;
+        m_time = m_shown = rest; // (update keeps what was shown for frames over half a loop)
         return;
     }
     }
@@ -221,7 +242,7 @@ void CutsceneState::fire_until(double to, bool inclusive) {
 }
 
 void CutsceneState::pose(const world::Scene& scene) {
-    if (!m_cutscene.camera.empty()) m_camera = world::sample_camera(m_cutscene.camera, m_time);
+    if (!m_cutscene.camera.empty()) m_camera = world::sample_camera(m_cutscene.camera, m_shown);
     m_posed = 0;
     m_missing = 0;
     for (const world::EntityTrack& track : m_cutscene.tracks) {
@@ -232,7 +253,7 @@ void CutsceneState::pose(const world::Scene& scene) {
             continue;
         }
         world::TrackPose p{e->transform.position, e->transform.rotation, e->transform.scale};
-        world::sample_track(track, m_time, p);
+        world::sample_track(track, m_shown, p);
         const world::Transform t{p.position, p.rotation, p.scale};
         auto [at, made] = m_poses.try_emplace(track.entity, t);
         if (made) {

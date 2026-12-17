@@ -1391,11 +1391,18 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   their errors on smooth ground, more on very rough ground) falls on the
   skirts. A skirt's bottom has
   corners only under the locked tops (at the span's lowest top less the
-  skirt depth), all locked; the span's tops fan from its first top and a
-  quad joins the first and last tops to the bottoms, so no edge joins an
-  unlocked top to a bottom: the simplifier only slides tops along the
-  edge, and the wall follows its edge but never folds away (nor does the
-  ground dip into it on rough terrain); a span with a hole at
+  skirt depth), all locked. The wall hangs from twins of the edge tops (the
+  top's place and normal, another uv) and faces out of the tile (a crack
+  shows the higher tile's wall from the lower one's side); each span's
+  outline (its tops, then the two bottoms) is cut into triangles by ear
+  clipping, so no wall triangle stands above the edge where it dips or
+  climbs (a fan from the first top stood up out of a river bed's hollow,
+  and its sun shadow drew a dark line along the tile edge). The ground's
+  edge and the wall fold along one seam, its tops marked
+  `geometry::k_vertex_seam` (meshopt's Protect: clusterlod simplifies in
+  permissive mode): the simplifier only slides tops along the edge, and
+  the wall follows its edge, upright under it, but never folds away (nor
+  does the ground dip into it on rough terrain); a span with a hole at
   an edge sample keeps a quad under each step with ground, its tops
   locked. Sloppy simplification is off for any mesh with locked vertices
   (it dropped triangles between locked corners). Locking every edge
@@ -1854,6 +1861,10 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   `InstanceStore` keeps after the scene's instances (anchored at the
   camera, their not-drawn bits set until the shader clears them), so
   culling, raster, shading and wind take them like any other instance.
+  A mirror's view (a lake's planar reflection) culls them too: grown for
+  the main view's frustum, which holds most of what water mirrors (the far
+  bank's grass and bushes stand over their reflection on screen); shadow
+  views do not (their cache keeps pages it could not keep up to date).
   `render/src/foliage.h` is its CPU twin, tested. The ground reaches the
   GPU through two `GroundTileStore`s (the terrain paint store,
   generalised: 4-byte samples, hash table of tiles): heights on the
@@ -5725,9 +5736,13 @@ where the screen's is sure; both skipped under thick foam), else the sky's air a
 hemisphere without the sky). The sun's glint, the moon's at night (it is
 the light then), is shadowed by the sun's pages and the clouds; the lamps
 in the pixel's cluster add highlights widened by their size, shadowed as
-shading's are. On wavy water foam shows where the bed comes near (from
-about 0.5 m straight down on the highest crests, nearly everywhere at
-the very edge), lit by sun, sky and lamps (unshadowed). Then the air,
+shading's are. On wavy water foam shows where the bed comes near, soft
+and broken into lumps of froth (`white_lumps`, carried down a river):
+thinning out as it deepens (faint past about 0.4 m, in its biggest
+lumps, none from 0.6 m), most at the very
+edge. (A solid band's inner edge followed the depth's contour, which on
+a bank steeper than the ground's triangles are wide zig-zagged with them
+in white teeth.) It is lit by sun, sky and lamps (unshadowed). Then the air,
 as shading puts it over the scene (aerial perspective, fog, clouds, what
 falls, dust), over the water's own light; what is seen through it already
 holds its own air, which is taken off before the water dims it, and the
@@ -5815,6 +5830,69 @@ deterministic; the falls found again only when the drawn water changes
 (`WaterMeshes::version`). `set_water_falls` (`on`, `amount`),
 `get_water_falls` (the falls found, what they gave), `get_effects`
 `emitting.water_falls` and the Effects panel.
+
+Water parts round what stands in it (W4e: rocks, piers, posts, a boulder
+just covered; `editor/src/water_rocks.h`, `world::obstacle_flow`). Found
+by themselves each frame: the scene's shown fixed mesh, cube and sphere
+entities and the scatter's items that never fall (a tree's box is its
+crown), placed within 400 m of the camera, whose box meets a lake's or a
+river's surface at its middle (as world::water_at has it, from the bodies'
+parts kept apart, each river stretch its own box, found through a 64 m
+grid), at least 0.2 m and at most 60 m wide there (its width the circle of
+its box's shadow from above, turned as it is: an ellipsoid's for a mesh or
+sphere, cut where the surface meets it), or whose top is under the surface
+by no more than its width (covered). Nothing is worked out again but what
+changed: an entity's transform and mesh are compared (kept by its place in
+the list, by its id across a change of the list), a mesh loaded again
+(MeshLibrary::version) redoes those with meshes, a scatter cell's kept until
+it is placed again, all of them worked out within 1,024 things a frame
+(entities first, then the nearest cells' points; the old ones standing
+till then), and when the scene's bodies
+change (compared only when the drawn water's version moves: the moving
+water's window cut out of it is no change) only what lies near a body that
+changed. Ranked again when anything changed or the camera has come 4 m, by
+distance over radius (a big rock far off counts as near as a pebble close
+by); the first 32 go to the renderer
+(FrameInput::water_obstacles, uploaded after the waves: a count then each,
+camera-relative) and the first 128 to physics
+(PhysicsWorld::set_water_obstacles).
+
+The field is one function, CPU and GPU to the letter (water.cpp,
+water.slang's obstacle_one), in the current's own frame (U its speed
+there, R the radius): potential flow round a cylinder (the water never
+through it, 2U at its sides), faded out from 4 to 6 R; Bernoulli's height
+(U^2/2g piled at its nose, dips at its sides; none behind, where the wake
+replaces the ideal flow's tail); from 0.15 m/s a wake (a deficit of 0.45
+of U near it, back up against it, as wide as it and widening, faded over
+three eddy spacings) and a Karman street: an eddy leaves each side in turn
+every D / (St U) seconds (Strouhal 0.2), carried off at 0.8 U (spacing
+8 R whatever the speed), its circulation 2 U D fading over 4 sheddings, a
+Lamb-Oseen core 0.35 R widening as it goes, felt within one spacing along
+of it (faded out there: the two each side of a point are summed, so none
+jumps as it passes), the surface dipped in it as a whirlpool's
+(0.69 (G / 2 pi r_c)^2 / g). The eddies' phase is the clock
+times the shedding rate, worked out in double (world::obstacle_phase; the
+renderer gets it, physics uses its own swell clock, the same seconds). A
+covered rock parts the water less (half, to nothing at a depth of its
+radius) and sheds nothing. The flow change is kept within 3 U, the height
+within R and 1.5 m. Water whose surface is more than 1 m (and 0.15 m a
+metre away) from its own level is other water (a pool under a fall, a
+stretch above it) and is not parted (world::obstacle_water). Physics adds it to the water at a point (not the
+sea's), so what floats or swims is carried round, caught behind, and what
+drifts into a rock with no body of its own is pushed back out to its rim.
+The renderer adds the flow to the vertex's (its waves carried along the
+parted current, roughened at the fast sides), leans the surface by the
+height's slope (finite differences a pixel apart), and froths: a ring
+where it meets the water (still water too, where waves lap), piled at its
+nose, trailing from its sides behind it, gathered in the eddies' cores, a
+boil over a boulder just covered in fast water, broken up by white_lumps.
+Pixels out of the box round it where it does anything (in the current's
+frame) or on other water skip it at once, and its slope (two more
+evaluations) is worked out only where it does something; the white
+water's froth lumps are shared. Stress (Debug + sanitizers, null GPU):
+11,000 rocks near a river cost 0.5 ms a frame on the main thread once
+found. `set_water_rocks` (`on`),
+`get_water_rocks` and the Water panel's "Flow round rocks".
 
 Under the surface (W3): FrameInput::underwater names the water the
 camera is over (the editor's camera_water: world::water_at at the camera,
@@ -5905,7 +5983,13 @@ side, not a beach). None on running water (fading out with its speed,
 gone from 0.3 m/s: a river carries its waves down it, and the bands lit
 the foot of each bank and a crater's sides every wave). The depth is the screen's: a floating body's or a
 sunken rock's gently sloping top within 1.8 m of the surface gets surf
-of its own.
+of its own. Only as much as the body's fetch lets waves grow
+(`world::surf_share`, the look's `surf`): its open water's run, 4 x area
+/ shore length for a lake (a round lake's width, twice a strip's), twice
+a river's mean width, the sea's unlimited; none under 40 m, all of it
+from 400 m, between as its square root (wave height grows so, JONSWAP).
+A narrow lake (a river's basin filled, 13 m across) has none: its
+depth's contours drew white lines down its bed.
 
 The sea's swell (W5a). `world::sea_swell(wind)` gives four long sines:
 three running with the wind, the longest about as long as the sea that
@@ -6359,7 +6443,15 @@ stopped, skipped, replaced by another, edited, or another scene is loaded.
 A frame costs a binary search and a curve per track; once its entities are
 posed, a frame that fires no events allocates nothing (one that does builds
 each event's arguments as JSON). `step_cutscene` moves by an exact step for
-frames exported one by one (timeline piece 3). `take_live_snapshot` shows
+frames exported one by one (timeline piece 3). A loop whose live frames
+(`update`) step half of it or more would put its view and entities at a
+point of the loop the frame's length picks, a different one every frame: the
+camera thrown about its whole path (the voxel world following it) and the
+entities' cells redrawn each frame. So from half a loop a frame they stay
+where they were shown (`shown_time`) until frames step under 0.4 of it (so
+frames wavering about half do not flip it each frame); time and passes go
+on, and its events still fire each pass. `advance` (`step_cutscene`, export)
+always poses exactly the time. `take_live_snapshot` shows
 its poses, queue and lists under `cutscenes`.
 
 A line spoken by a moved entity comes from where its track has it. Known
@@ -11394,7 +11486,13 @@ reflections are as sharp moving as standing still.
   reflector's edges and the reflector's plane, and no further than
   `planar_reflection_far` from its eye (250 m; 0: no limit; `far_cut` in
   `common.slang`: nothing hides anything from this culling, so without it
-  a mirror would draw all the world in its cone). The cluster groups and
+  a mirror would draw all the world in its cone). With a far limit, what
+  its image shows under 3 pixels across is left out anywhere, and past
+  the limit all but what is big: 32 m in radius or more by its mesh's own
+  bounds (no sway's or growth's reach: the ground's tiles, never a tree),
+  while 12 pixels across (`cull.slang`'s `k_far_kept_*`): a lake mirrors
+  its far hills sharp, where the voxel cone gave coarse square blocks
+  (seen on the owner's PC, December 2026). The cluster groups and
   textures it needs are asked of the streamer with the frame's own (one
   request list, `CullPush::request_counters`), so what only the mirror
   shows loads as fine as what the camera sees. It is drawn into a
@@ -11421,9 +11519,11 @@ reflections are as sharp moving as standing still.
   roughness 0.1, none from 0.2) takes the image as its reflection in the
   voxel cone's place, and the screen's reflections leave it alone; every
   surface of a multisampled pixel does, so things in front of a mirror
-  keep clean edges. In the image: meshes with their materials, the sun and
+  keep clean edges. In the image: meshes with their materials (the GPU
+foliage too, as grown for the frame's own frustum), the sun and
   its shadows (the pages the mirrored pixels ask for come a frame later,
-  as any do), lamps, global illumination, the sky and fog. Not in it: hair
+  as any do), lamps, global illumination, the sky and fog. Not in it: the
+  grass's shade (its blades there a little lighter than the frame's), hair
   strands, particles, dust, rain and snow, water, decals, the ground's
   layers (terrain shows its flat colour), the far field's voxels,
   volumetric clouds and the air over the view (their targets are the
@@ -11433,7 +11533,9 @@ reflections are as sharp moving as standing still.
   light). Timed as "mirror";
   `RenderStats::planar_reflection` (`last_frame.planar_reflection`) says
   one was drawn, `planar_reflector` which. Known limits: one reflector a frame (a second mirror in
-  view falls back on the two above); nothing hides the reflector or
+  view falls back on the two above); its culling lists do not grow when
+  they overflow, as the frame's do (1M clusters: what overflows is not
+  in the image); nothing hides the reflector or
   anything in its view from the culling (a mirror behind a wall is still
   drawn; the far limit alone bounds it); the image's depth is as fine as
   an ordinary view's with a near plane at about 0.6 of the camera's
@@ -11460,7 +11562,11 @@ reflections are as sharp moving as standing still.
   not by the planes through its far edges (which, for a sea, would keep
   everything over the water all round). Water has its own distance
   (`planar_water_distance`, 150 m; for a sea, the camera's height over
-  it), its own reach (`planar_water_far`, 200 m from the mirrored eye)
+  it), its own reach (`planar_water_far`, 500 m from the mirrored eye;
+  past it, as past a mirror's, only what is big: see below) and its
+  own reach for the GPU foliage grown for the frame
+  (`planar_water_foliage`, 60 m; a mirror's image shows none: what it
+  sees behind the camera was never grown)
   and its own, smaller targets (`planar_water_scale`, a half: waves blur
   the image; 5 bytes a frame's pixel more, 10 MB at 1080p, 18 MB at
   1440p, 41 MB at 4K, made with the setting and dropped with it; half

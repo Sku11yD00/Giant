@@ -462,6 +462,15 @@ private:
         usize far_next = 0;     // find: the groups of m_far_list still to mark under (from its end down)
         bool water_done = false; // find: the bricks under the water over the box are marked
         bool far_done = false;   // find: and those under the far tiles
+        // find: the instances over the box still being found, a few of the grid's cells between
+        // looks at the clock (a whole window over a coarse level holds every instance near:
+        // milliseconds at once). The occupied cells over the box are listed as the job starts
+        // (a few thousand at most) and each is looked in as it is when its turn comes: one moved
+        // or added meanwhile is marked by its own change too, one moved out was found or is
+        // marked where it went. Then the instances spanning too many cells (m_large).
+        bool finding = false;
+        std::vector<Cell> cells;
+        usize cell_next = 0;
     };
 
     MeshCache* mesh_cache(MeshId id, const MeshLookup& meshes);
@@ -538,7 +547,7 @@ private:
     void request_rebuild();
     void push_rebuild();
     void add_jobs(const Box& box, JobKind kind);
-    void enter(const voxel::BrickBox& box);
+    void enter(const voxel::BrickBox& box, bool forget_left);
 
     void mark(u32 level, const voxel::BrickCoord& brick);
     bool pending(u32 level, const voxel::BrickCoord& brick) const;
@@ -772,6 +781,15 @@ private:
     std::vector<u32> m_large; // instances spanning too many cells
     std::vector<u32> m_seen;  // per copy: the find() that last saw it
     u32 m_find_stamp = 0;
+    // The same for the find job finding (only the front job runs: one at a time), kept with the
+    // copies as they shift (remove_range).
+    std::vector<u32> m_job_seen;
+    u32 m_job_stamp = 0;
+    // A find job's cells over `box` (Job::cells), and one share of its walk: false while cells
+    // are left once the clock says so.
+    void list_cells(const Box& box, std::vector<Cell>& out) const;
+    template <typename OutOfTime>
+    bool find_share(Job& job, const Box& box, const OutOfTime& out_of_time);
     std::vector<u32> m_found;
     u64 m_meshes_version = ~u64{0};
     // (Shared: a worker looking at an entry keeps it though the mesh is forgotten meanwhile.)

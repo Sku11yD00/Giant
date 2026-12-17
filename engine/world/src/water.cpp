@@ -412,4 +412,240 @@ float swell_scale(const Water& water) {
     return std::isfinite(water.waves) ? std::clamp(water.waves, 0.0f, 4.0f) : 0.0f;
 }
 
+double water_fetch(const Water& water) {
+    if (water.kind == WaterKind::sea) return std::numeric_limits<double>::infinity();
+    if (water.kind == WaterKind::river) {
+        double sum = 0.0;
+        usize n = 0;
+        for (const RiverPoint& p : water.path) {
+            if (!std::isfinite(p.width)) continue;
+            sum += std::max(static_cast<double>(p.width), 0.0);
+            ++n;
+        }
+        return n == 0 ? 0.0 : 2.0 * sum / static_cast<double>(n);
+    }
+    const usize n = water.outline.size();
+    if (n < 3) return 0.0;
+    double twice_area = 0.0;
+    double length = 0.0;
+    for (usize i = 0; i < n; ++i) {
+        const WaterPoint& a = water.outline[i];
+        const WaterPoint& b = water.outline[(i + 1) % n];
+        twice_area += a.x * b.z - b.x * a.z;
+        length += std::hypot(b.x - a.x, b.z - a.z);
+    }
+    const double fetch = length > 0.0 ? 2.0 * std::abs(twice_area) / length : 0.0;
+    return std::isfinite(fetch) ? fetch : 0.0;
+}
+
+float surf_share(const Water& water) {
+    const double fetch = water_fetch(water);
+    if (!(fetch > k_surf_fetch_least)) return 0.0f; // (NaN too)
+    const double least = std::sqrt(k_surf_fetch_least);
+    const double share = (std::sqrt(fetch) - least) / (std::sqrt(k_surf_fetch_full) - least);
+    return static_cast<float>(std::clamp(share, 0.0, 1.0));
+}
+
+} // namespace giant::world
+
+namespace giant::world {
+
+namespace {
+
+constexpr double k_gravity = 9.81;
+
+double smooth(double a, double b, double x) {
+    const double t = std::clamp((x - a) / (b - a), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// The current's frame round it: along the current (unit) and across it
+// (to the left), its speed, and whether it is there at all.
+struct CurrentFrame {
+    double ex = 1.0, ez = 0.0; // along
+    double speed = 0.0;
+    double radius = 0.0;
+    bool good = false;
+};
+CurrentFrame frame_of(const WaterObstacle& o) {
+    CurrentFrame f;
+    const double fx = o.flow_x, fz = o.flow_z;
+    if (!std::isfinite(o.x) || !std::isfinite(o.z) || !std::isfinite(fx) || !std::isfinite(fz) ||
+        !std::isfinite(o.radius) || !(o.radius > 0.0f) || !std::isfinite(o.covered)) {
+        return f;
+    }
+    f.radius = o.radius;
+    f.speed = std::hypot(fx, fz);
+    if (f.speed > 1e-6) {
+        f.ex = fx / f.speed;
+        f.ez = fz / f.speed;
+    }
+    f.good = true;
+    return f;
+}
+
+// Its eddies' spacing along the current (metres): carried k_obstacle_carry
+// of U, shed St U / D a second: carry D / St (whatever the speed).
+double eddy_spacing(double radius) { return k_obstacle_carry * 2.0 * radius / k_obstacle_strouhal; }
+
+// How far behind it (from its middle, along the current) it does anything.
+double behind(double radius) { return radius + eddy_spacing(radius) * k_obstacle_eddies + 3.0 * radius; }
+
+} // namespace
+
+double obstacle_phase(const WaterObstacle& o, double seconds) {
+    const CurrentFrame f = frame_of(o);
+    if (!f.good || !std::isfinite(seconds)) return 0.0;
+    const double shed = k_obstacle_strouhal * f.speed / (2.0 * f.radius); // a second, each side
+    const double t = seconds * shed;
+    if (!std::isfinite(t)) return 0.0;
+    return std::clamp(t - std::floor(t), 0.0, 1.0);
+}
+
+double obstacle_water(const WaterObstacle& o, double x, double z, double level) {
+    const double d = std::hypot(x - o.x, z - o.z);
+    const double off = std::fabs(level - static_cast<double>(o.level)) - (k_obstacle_rise + k_obstacle_rise_per * d);
+    if (!std::isfinite(off)) return 0.0;
+    return std::clamp(1.0 - off / k_obstacle_rise_fade, 0.0, 1.0);
+}
+
+void obstacle_bounds(const WaterObstacle& o, double& x0, double& z0, double& x1, double& z1) {
+    const CurrentFrame f = frame_of(o);
+    x0 = x1 = o.x;
+    z0 = z1 = o.z;
+    if (!f.good) return;
+    const double r = f.radius;
+    const double side = k_obstacle_reach * r;
+    const double back = f.speed >= k_obstacle_least_speed && o.covered <= 0.0f ? behind(r) : side;
+    // The rectangle (-side..back along, -side..side across), turned to the current.
+    const double ax = f.ex, az = f.ez, nx = -f.ez, nz = f.ex;
+    const double along[2] = {-side, back};
+    const double across[2] = {-side, side};
+    bool first = true;
+    for (double a : along) {
+        for (double c : across) {
+            const double x = o.x + ax * a + nx * c;
+            const double z = o.z + az * a + nz * c;
+            x0 = first ? x : std::min(x0, x);
+            x1 = first ? x : std::max(x1, x);
+            z0 = first ? z : std::min(z0, z);
+            z1 = first ? z : std::max(z1, z);
+            first = false;
+        }
+    }
+}
+
+ObstacleFlow obstacle_flow(const WaterObstacle& o, double x, double z, double seconds) {
+    return obstacle_flow_at_phase(o, x, z, obstacle_phase(o, seconds));
+}
+
+ObstacleFlow obstacle_flow_at_phase(const WaterObstacle& o, double x, double z, double phase) {
+    ObstacleFlow out;
+    const CurrentFrame f = frame_of(o);
+    if (!f.good || !std::isfinite(x) || !std::isfinite(z) || !std::isfinite(phase)) return out;
+    const double r = f.radius;
+    const double u0 = f.speed;
+    if (!(u0 > 1e-6)) return out; // still water: nothing parts
+    const double nx = -f.ez, nz = f.ex;
+    const double dx = x - o.x, dz = z - o.z;
+    const double px = dx * f.ex + dz * f.ez; // along the current (downstream +)
+    const double py = dx * nx + dz * nz;     // across it
+    const bool stands = !(o.covered > 0.0f);
+    const bool sheds = stands && u0 >= k_obstacle_least_speed;
+    const double side = k_obstacle_reach * r;
+    const double back = sheds ? behind(r) : side;
+    if (px < -side || px > back || std::fabs(py) > side) return out;
+    const double r2 = px * px + py * py;
+    if (stands && r2 < r * r) {
+        // In it (what has no body of its own to keep things out: a scatter
+        // rock): pushed out to its rim, and carried on round it as the water there is.
+        const double d = std::sqrt(r2);
+        const double ox = d > 1e-9 * r ? px / d : -1.0, oy = d > 1e-9 * r ? py / d : 0.0;
+        const double rim = 1.001 * r;
+        out = obstacle_flow_at_phase(o, o.x + (f.ex * ox + nx * oy) * rim, o.z + (f.ez * ox + nz * oy) * rim, phase);
+        const double push = std::max(u0, 0.5) * (1.0 - d / r) + 0.25 * u0;
+        out.flow_x += (f.ex * ox + nx * oy) * push;
+        out.flow_z += (f.ez * ox + nz * oy) * push;
+        return out;
+    }
+    // A covered one parts it less the deeper its top (none at k_obstacle_covered of its radius).
+    const double part = stands ? 1.0 : 0.5 * std::clamp(1.0 - o.covered / (k_obstacle_covered * r), 0.0, 1.0);
+    double u = 0.0, v = 0.0, h = 0.0;
+    {
+        // Potential flow round a cylinder (over a covered one: as if at its rim).
+        const double rr2 = std::max(r2, r * r);
+        const double k = r * r / (rr2 * rr2);
+        const double far = std::clamp((side - std::sqrt(r2)) / (2.0 * r), 0.0, 1.0);
+        const double pu = -u0 * k * (px * px - py * py) * part * far;
+        const double pv = -u0 * k * 2.0 * px * py * part * far;
+        u += pu;
+        v += pv;
+        // Bernoulli: piled against its nose, dipping at its sides (behind it the wake
+        // takes the place of the ideal flow's pile at its tail: no rise there).
+        double ph = (u0 * u0 - ((u0 + pu) * (u0 + pu) + pv * pv)) / (2.0 * k_gravity);
+        if (px > 0.0 && stands) ph = std::min(ph, 0.0);
+        h += ph;
+    }
+    if (sheds) {
+        // The wake: slower behind it (back up against it near), as wide as it, widening.
+        const double travel = std::max(px - r, 0.0);
+        const double sigma = 0.6 * r + 0.08 * travel;
+        const double spacing = eddy_spacing(r);
+        const double depth = 0.45 * (0.6 * r / sigma) * std::exp(-travel / (3.0 * spacing)) *
+                             std::clamp((back - px) / (2.0 * r), 0.0, 1.0) * smooth(-0.5 * r, 0.5 * r, px);
+        u -= u0 * depth * std::exp(-py * py / (2.0 * sigma * sigma));
+        // The eddies: shed in turn from each side, carried down, spinning
+        // (the near side's clockwise, as the current over it runs faster
+        // than the wake under it; the far side's the other way).
+        const double fade_across = std::clamp((side - std::fabs(py)) / (1.5 * r), 0.0, 1.0);
+        const double strength = 2.0 * u0 * 2.0 * r; // circulation (m^2/s) as it leaves
+        for (int s = 0; s < 2; ++s) {
+            const double sign = s == 0 ? 1.0 : -1.0;
+            double ph = s == 0 ? phase : phase + 0.5;
+            ph -= std::floor(ph);
+            const double at = (px - r) / spacing - ph;
+            const double k0 = std::floor(at);
+            for (int j = 0; j < 2; ++j) {
+                const double kk = k0 + j;
+                if (kk < 0.0 || kk >= k_obstacle_eddies) continue;
+                const double age = kk + ph; // in sheddings, since it left
+                const double gone = 1.0 - age / k_obstacle_eddies;
+                const double weight = smooth(0.0, 0.3, age) * gone * gone;
+                if (weight <= 0.0) continue;
+                const double vx = r + spacing * age;
+                const double moved = vx - r;
+                const double vy = sign * r * (1.0 + 0.12 * moved / spacing);
+                const double core = 0.35 * r * std::sqrt(1.0 + moved / r);
+                // (Felt within a spacing along of it, faded out there: only the two each side of a
+                // point are summed, so one dropped as the point passes is none by then.)
+                const double along = 1.0 - smooth(0.5 * spacing, spacing, std::fabs(px - vx));
+                const double gamma = -sign * strength * weight * fade_across * along;
+                const double ex = px - vx, ey = py - vy;
+                const double d2 = ex * ex + ey * ey;
+                const double c2 = core * core;
+                const double q = d2 > 1e-12 * c2 ? gamma / (2.0 * 3.14159265358979) * (1.0 - std::exp(-d2 / c2)) / d2
+                                                 : gamma / (2.0 * 3.14159265358979 * c2);
+                u += -q * ey;
+                v += q * ex;
+                // Its dip (the spin's low pressure: as a whirlpool's).
+                const double spin = gamma / (2.0 * 3.14159265358979 * core);
+                h -= 0.69 * spin * spin / k_gravity * std::exp(-d2 / c2);
+            }
+        }
+    }
+    // (Kept within reason: at most three times the current, and its own radius high.)
+    const double most = 3.0 * u0;
+    const double change = std::hypot(u, v);
+    if (change > most) {
+        u *= most / change;
+        v *= most / change;
+    }
+    const double tall = std::min(r, 1.5);
+    h = std::clamp(h, -tall, tall);
+    out.flow_x = u * f.ex + v * nx;
+    out.flow_z = u * f.ez + v * nz;
+    out.height = h;
+    return out;
+}
+
 } // namespace giant::world

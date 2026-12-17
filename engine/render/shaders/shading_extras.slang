@@ -98,7 +98,7 @@ struct Extras {
     float grass_strength;
     uint grass_side;
     float grass_reach; // metres from the camera past which it shades nothing
-    // The edge pass (gpu::ResolveExtras::edges, resolve.slang's cs_edge_list and cs_edges).
+    // The edge pass (gpu::ResolveExtras::edges, resolve.slang's list_edges and cs_edges).
     uint edges;
     uint edges_write;
     uint edge_on;

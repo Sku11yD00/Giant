@@ -11,6 +11,14 @@
 // Counter slots and layouts match engine/render/src/gpu_layout.h.
 #include "common.slang"
 
+// A mirror's view (its far cut over 0) leaves out what its image would show under
+// k_mirror_least_pixels across (far grass, pebbles: its image is half the frame's and
+// nothing hides anything from it), and past its far cut all but what is big, at least
+// k_far_kept_radius metres round (its mesh's own bounds, not its sway's or growth's reach:
+// the ground's tiles, never a tree), while k_far_kept_pixels across.
+static const float k_mirror_least_pixels = 3.0;
+static const float k_far_kept_radius = 32.0;
+static const float k_far_kept_pixels = 12.0;
 static const uint k_slot_zero = 0;
 static const uint k_slot_visible = 1;
 static const uint k_slot_visible_pass0 = 2;
@@ -61,8 +69,8 @@ struct CullPush {
     uint relief_reach;       // read descriptor: skin relief's reach per material (relief_reach)
     uint relief_reach_offset;
     uint relief_reach_count; // materials before the default (0: no table, no relief in this view)
-    uint pad0;
-    uint pad1;
+    uint foliage_from;       // instances from this one on are the GPU's foliage (~0u: none counted so)
+    float foliage_reach;     // and are left out past this many metres from the view's eye
 };
 ConstantBuffer<CullPush> push : register(b0);
 
@@ -198,9 +206,23 @@ void cs_instances(uint3 id : SV_DispatchThreadID) {
     if (push.pass == 0 && !sphere_in_frustum(f, c, r)) {
         return;
     }
-    // (A view that stops short, a mirror's: nothing wholly past its distance.)
-    if (far_cut(f) > 0.0 && length(c - eye_of(f)) - r > far_cut(f)) {
+    // (A view that stops short, a mirror's: nothing too small in its image, and nothing wholly
+    // past its distance but what is big there: a lake mirrors its far hills sharp, not as the
+    // voxel cone's blocks.)
+    // (A mirror's view leaves the grass and bushes grown for the frame out past their reach.)
+    if (index >= push.foliage_from && length(c - eye_of(f)) - r > push.foliage_reach) {
         return;
+    }
+    if (far_cut(f) > 0.0) {
+        const float d = length(c - eye_of(f));
+        const float own = mesh.bounds.w * inst.max_scale;
+        const float pixels = 2.0 * own * f.pixels_per_unit; // (times d: across in the image)
+        if (pixels < k_mirror_least_pixels * d) {
+            return;
+        }
+        if (d - r > far_cut(f) && (own < k_far_kept_radius || pixels < k_far_kept_pixels * d)) {
+            return;
+        }
     }
     if (occluded(f, read_buffer(push.hzb), c, r, push.pass == 0)) {
         if (push.pass == 1) {

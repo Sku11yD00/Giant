@@ -221,7 +221,7 @@ void TimelinePanel::draw() {
     refresh_rows(*c);
     view.playhead = std::clamp(view.playhead, 0.0, c->seconds);
     const CutsceneState* s = m_state.cutscenes;
-    if (s != nullptr && s->playing() && s->cutscene().name == c->name && !m_scrubbing) view.playhead = s->time();
+    if (s != nullptr && s->playing() && s->cutscene().name == c->name && !m_scrubbing) view.playhead = s->shown_time(); // (where its view is posed)
     // (An export under way plays its cutscene itself: a play, scrub or edit here would stop it.)
     const bool exporting = m_state.cutscene_export != nullptr && m_state.cutscene_export->taking_frames();
     if (exporting) { // (a scrub or drag in hand dropped: nothing sent)
@@ -324,7 +324,7 @@ void TimelinePanel::toggle_play(const world::Cutscene& c) {
     if (moving) {
         // Paused where it is, as it was played (its player lock and skip kept).
         run("play_cutscene",
-            {{"name", c.name}, {"from", s->time()}, {"speed", 0}, {"lock_player", s->lock_player()}, {"skippable", s->skippable_flag()}},
+            {{"name", c.name}, {"from", s->shown_time()}, {"speed", 0}, {"lock_player", s->lock_player()}, {"skippable", s->skippable_flag()}},
             Then::previewing);
         return;
     }
@@ -418,7 +418,7 @@ void TimelinePanel::draw_transport(const world::Cutscene& c) {
     ImGui::DragFloat("Speed", &m_speed, 0.01f, 0.01f, CutsceneState::k_max_speed, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
     if (ImGui::IsItemDeactivatedAfterEdit() && moving) {
         run("play_cutscene",
-            {{"name", c.name}, {"from", s->time()}, {"speed", m_speed}, {"lock_player", s->lock_player()}, {"skippable", s->skippable_flag()}},
+            {{"name", c.name}, {"from", s->shown_time()}, {"speed", m_speed}, {"lock_player", s->lock_player()}, {"skippable", s->skippable_flag()}},
             Then::played);
     }
     ImGui::SameLine();
