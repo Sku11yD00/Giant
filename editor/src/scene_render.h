@@ -3,6 +3,7 @@
 #pragma once
 
 #include "mesh_library.h"
+#include "road_meshes.h"
 #include "terrain_meshes.h"
 
 #include "giant/core/jobs.h"
@@ -184,6 +185,9 @@ struct SceneFrame {
     // beside it (TextureLibrary refs: base colour, normal, roughness-metal,
     // occlusion) and their renderer ids filled in as they become ready.
     TextureLibrary* textures = nullptr;
+    // The ground recipe's road meshes (road_meshes.h; set by the owner, null: none), drawn with
+    // their tiles' ground.
+    RoadMeshes* roads = nullptr;
     std::vector<std::array<u32, 4>> material_textures; // per material
     // Each material's own two_sided and alpha_cutoff (materials[i] has them
     // only while the material is used: each kind is a raster pass).

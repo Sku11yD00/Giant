@@ -245,6 +245,13 @@ std::optional<std::string> check_recipe_step(const RecipeStep& step) {
             if (!(step.dip >= 0.0f && step.dip <= k_max_path_dip)) {
                 return "a path's dip must be 0 to " + std::to_string(static_cast<int>(k_max_path_dip)) + " metres";
             }
+            for (const float c : {step.road_color.x, step.road_color.y, step.road_color.z}) {
+                if (!(c >= 0.0f && c <= 1.0f)) return "a road's colour must be 0 to 1";
+            }
+            if (!(step.road_roughness >= 0.0f && step.road_roughness <= 1.0f)) return "a road's roughness must be 0 to 1";
+            if (!(step.road_tiling >= k_min_road_tiling && step.road_tiling <= k_max_road_tiling)) {
+                return "a road's tiling must be 0.1 to 1000 metres";
+            }
             if (step.surface != PathSurface::plain) {
                 for (const RecipePathPoint& p : step.path) {
                     if (p.width > k_max_surfaced_path_width) {
@@ -377,7 +384,9 @@ bool recipe_steps_alike(const RecipeStep& a, const RecipeStep& b) {
 bool RecipeStep::operator==(const RecipeStep& other) const {
     return name == other.name && (!takes_map(kind) || made_with == other.made_with) && water == other.water &&
            (kind != RecipeStepKind::path ||
-            (surface == other.surface && layer == other.layer && edge == other.edge && dip == other.dip)) &&
+            (surface == other.surface && layer == other.layer && edge == other.edge && dip == other.dip &&
+             road_color == other.road_color && road_roughness == other.road_roughness && road_maps == other.road_maps &&
+             road_tiling == other.road_tiling)) &&
            recipe_steps_alike(*this, other);
 }
 

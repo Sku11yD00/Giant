@@ -2758,6 +2758,23 @@ moved, turned off or given other numbers, and the ground follows.
   old and new boxes' tiles again. The editor's path pen (Terrain panel,
   "Draw trail" / "Draw road"; `editor/src/path_draw_tool.h`) lays points
   with clicks on the ground and adds the step with set_ground_recipe.
+- **Road meshes (roads piece 2).** A road step also lays a mesh along its
+  spline (`editor/src/road_meshes.h`): one a road a terrain tile, made of
+  the spline pieces whose middle lies over the tile, each sample a row of
+  points across (about a ground sample apart, 3 to 33) on the ground the
+  recipe flattened and crowned (`Terrain::height_at`, lifted 4 cm), a
+  0.35 m wall down each side so the edge meets ground falling away, uvs in
+  metres over `road.tiling`. The heights are read on the main thread (at
+  most 4 tiles a frame, a few hundred points each), the meshes made, cluster
+  built and packed (`Renderer::prepare_mesh`) on a worker; a tile's old mesh
+  draws until the new one can. A tile is made again when its stretch's
+  samples change (keyed) or the ground in it or a neighbour changes
+  (TerrainMeshes::last_changes: sculpting, stomps), and the road follows
+  the new ground. Its look (`road`: colour, roughness, maps) is read at draw
+  time: changing it remakes no mesh. Drawn with the tile's ground
+  (`always_mesh`, not `ground`: its colour wins a voxel they share), so it
+  shows where the near ground's tile does. Its blended edge is the step's
+  painted `layer` (a shoulder fading over `edge`).
 - **The water a river carries (piece 11b).** `recipe_waters`
   (`engine/world/include/giant/world/recipe_water.h`) makes, from each
   river step's channel and the ground as the recipe has just left it, a

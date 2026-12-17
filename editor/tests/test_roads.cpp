@@ -3,6 +3,7 @@
 #include "../src/editor_commands.h"
 #include "../src/mesh_library.h"
 #include "../src/path_draw_tool.h"
+#include "../src/road_meshes.h"
 #include "../src/scene_render.h"
 #include "../src/terrain_meshes.h"
 #include "../src/world_streaming.h"
@@ -104,4 +105,94 @@ GIANT_TEST("trail paint: drawn over the terrain's own paint, raising the path's 
     // No segments: the terrain's alone; neither: none.
     GIANT_CHECK(TerrainPaintSync::tile_paint(t.paint({0, 0}), 16, 0.0, 0.0, t.spacing(), paths, {}) == own);
     GIANT_CHECK(TerrainPaintSync::tile_paint(t.paint({1, 0}), 16, 64.0, 0.0, t.spacing(), paths, {}).empty());
+}
+
+GIANT_TEST("road mesh: a strip lies face up with walls facing out, uvs in metres over the tiling") {
+    RoadStrip s;
+    s.across = 3;
+    for (u32 r = 0; r < 4; ++r) {
+        const float z = static_cast<float>(r) * 2.0f; // running along +z
+        for (const float x : {-3.0f, 0.0f, 3.0f}) s.points.push_back({x, 1.0f, z});
+        s.along.push_back(z);
+        s.half.push_back(3.0f);
+        s.side.push_back({1.0f, 0.0f, 0.0f}); // (from the first point across to the last)
+    }
+    const geometry::TriangleMesh flat = road_mesh({s}, 2.0f, 0.0f);
+    GIANT_CHECK(flat.indices.size() == 3 * 2 * 3 * 2);
+    for (usize k = 0; k < flat.indices.size(); k += 3) {
+        const Vec3 a = flat.vertices[flat.indices[k]].position, b = flat.vertices[flat.indices[k + 1]].position,
+                   c = flat.vertices[flat.indices[k + 2]].position;
+        GIANT_CHECK(cross(b - a, c - a).y > 0.0f); // wound face up
+    }
+    for (const geometry::Vertex& v : flat.vertices) GIANT_CHECK(v.normal.y > 0.999f);
+    GIANT_CHECK(std::abs(flat.vertices[11].uv.v - 3.0f) < 1e-6f); // 6 m along over 2 m tiling
+    GIANT_CHECK(std::abs(std::abs(flat.vertices[0].uv.u) - 1.5f) < 1e-6f);
+    // The same strip running the other way still faces up.
+    RoadStrip back = s;
+    std::reverse(back.along.begin(), back.along.end());
+    for (u32 r = 0; r < 4; ++r) {
+        for (u32 c = 0; c < 3; ++c) back.points[r * 3 + c] = s.points[(3 - r) * 3 + c];
+    }
+    const geometry::TriangleMesh rev = road_mesh({back}, 2.0f, 0.0f);
+    for (const geometry::Vertex& v : rev.vertices) GIANT_CHECK(v.normal.y > 0.999f);
+    // Walls: down from each side, facing away from the middle.
+    const geometry::TriangleMesh walled = road_mesh({s}, 2.0f, 0.5f);
+    GIANT_CHECK(walled.indices.size() == flat.indices.size() + 2 * 3 * 2 * 3);
+    float lowest = 1.0f;
+    for (usize k = flat.indices.size(); k < walled.indices.size(); k += 3) {
+        const Vec3 a = walled.vertices[walled.indices[k]].position, b = walled.vertices[walled.indices[k + 1]].position,
+                   c = walled.vertices[walled.indices[k + 2]].position;
+        const Vec3 n = cross(b - a, c - a);
+        GIANT_CHECK(std::abs(n.y) < 1e-4f && n.x * a.x > 0.0f); // facing out
+        lowest = std::min({lowest, a.y, b.y, c.y});
+    }
+    GIANT_CHECK(std::abs(lowest - 0.5f) < 1e-6f);
+}
+
+GIANT_TEST("road meshes: a road's tiles made, moved, recoloured without a rebuild, following the ground, gone") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {127, 127}}, {"samples", 64}, {"height", 5}}).ok);
+    world::GroundRecipe recipe;
+    world::RecipeStep road;
+    road.kind = world::RecipeStepKind::path;
+    road.surface = world::PathSurface::road;
+    road.path = {{10.0, 20.0, 7.0f}, {60.0, 20.0, 7.0f}, {110.0, 30.0, 7.0f}};
+    recipe.steps.push_back(road);
+    RoadMeshes roads(nullptr);
+    const world::Terrain& terrain = f.state.scene.terrain;
+    roads.finish(terrain, recipe);
+    RoadMeshStats s = roads.stats();
+    GIANT_CHECK(s.tiles == 2 && s.meshes == 2 && s.waiting == 0 && s.triangles > 100);
+    std::vector<CellCoord> changed = roads.take_changed();
+    GIANT_CHECK(changed.size() == 2);
+    std::vector<RoadMeshes::Piece> pieces;
+    roads.pieces({0, 0}, pieces);
+    GIANT_CHECK(pieces.size() == 1 && pieces[0].look->roughness == road.road_roughness);
+    // Recoloured: no mesh made again, the tiles told.
+    const u64 built = s.built;
+    recipe.steps[0].road_color = {0.3f, 0.3f, 0.3f};
+    roads.finish(terrain, recipe);
+    GIANT_CHECK(roads.stats().built == built && roads.take_changed().size() == 2);
+    pieces.clear();
+    roads.pieces({1, 0}, pieces);
+    GIANT_CHECK(pieces.size() == 1 && pieces[0].look->color.x == 0.3f);
+    // The far end moved: the tiles it lies over made again.
+    recipe.steps[0].path[2].z = 40.0;
+    roads.finish(terrain, recipe);
+    const u64 moved = roads.stats().built;
+    GIANT_CHECK(moved > built && moved <= built + 2);
+    // The ground under it changed (a stomp, sculpting): made again, as is its neighbour.
+    world::TerrainChanges dented;
+    dented.tiles = {{0, 0}};
+    roads.update(terrain, recipe, dented);
+    roads.finish(terrain, recipe);
+    GIANT_CHECK(roads.stats().built == moved + 2);
+    // Turned into a trail: no road left.
+    recipe.steps[0].surface = world::PathSurface::trail;
+    roads.finish(terrain, recipe);
+    s = roads.stats();
+    GIANT_CHECK(s.tiles == 0 && s.meshes == 0);
+    pieces.clear();
+    roads.pieces({0, 0}, pieces);
+    GIANT_CHECK(pieces.empty());
 }

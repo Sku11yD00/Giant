@@ -126,6 +126,8 @@ private:
     int m_recipe_step = -1;
     std::string m_recipe_key;
     float m_recipe_value = 0.0f;
+    int m_road_color_step = -1; // the path step whose road colour is being picked (-1: none)
+    Vec3 m_road_color{};
     float m_recipe_from = 0.0f; // what the number was when taken hold of (another since: not this step's)
     int m_recipe_frame = 0; // the last frame its widget was held
     std::array<char, 512> m_recipe_file{};

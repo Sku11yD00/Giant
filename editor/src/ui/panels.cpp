@@ -1334,7 +1334,14 @@ void EditorPanels::draw_ground_recipe() {
                 }
                 if (ImGui::IsItemDeactivated() && m_recipe_step == static_cast<int>(i) && m_recipe_key == key) {
                     ai::Json list = all();
-                    list[i][key] = std::clamp(m_recipe_value, low, high);
+                    // ("road.tiling": a field of the step's road look, made whole if it had none.)
+                    const std::string k = key;
+                    const usize dot = k.find('.');
+                    if (dot == std::string::npos) {
+                        list[i][key] = std::clamp(m_recipe_value, low, high);
+                    } else {
+                        list[i][k.substr(0, dot)][k.substr(dot + 1)] = std::clamp(m_recipe_value, low, high);
+                    }
                     m_recipe_step = -1;
                     m_recipe_key.clear();
                     if (m_recipe_value != value) set(std::move(list));
@@ -1429,6 +1436,23 @@ void EditorPanels::draw_ground_recipe() {
                     number("Edge (m)", "edge", s.edge, 0.05f, 0.0f, world::k_max_path_edge, "%.2f");
                     if (s.surface == world::PathSurface::trail) {
                         number("Worn dip (m)", "dip", s.dip, 0.01f, 0.0f, world::k_max_path_dip, "%.2f");
+                    }
+                    if (s.surface == world::PathSurface::road) {
+                        // The road mesh's look (its maps: the set_ground_recipe command's road.maps).
+                        const Vec3 shown = m_road_color_step == static_cast<int>(i) ? m_road_color : s.road_color;
+                        float color[3] = {shown.x, shown.y, shown.z};
+                        if (ImGui::ColorEdit3("Road colour", color, ImGuiColorEditFlags_Float)) {
+                            m_road_color = {color[0], color[1], color[2]};
+                            m_road_color_step = static_cast<int>(i);
+                        }
+                        if (ImGui::IsItemDeactivatedAfterEdit() && m_road_color_step == static_cast<int>(i)) {
+                            ai::Json list = all();
+                            list[i]["road"]["color"] = {m_road_color.x, m_road_color.y, m_road_color.z};
+                            m_road_color_step = -1;
+                            set(std::move(list));
+                        }
+                        number("Road roughness", "road.roughness", s.road_roughness, 0.01f, 0.0f, 1.0f, "%.2f");
+                        number("Texture size (m)", "road.tiling", s.road_tiling, 0.05f, world::k_min_road_tiling, 100.0f, "%.2f");
                     }
                 }
                 break;
