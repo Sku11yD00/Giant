@@ -406,18 +406,32 @@ world::Transform place(const world::Transform& parent, const world::Transform& c
 render::Lighting scene_lighting(const world::Lighting& lighting, std::optional<float> daylight = std::nullopt);
 
 // Keeps the renderer's painted terrain tiles (Renderer::set_terrain_paint)
-// the terrain's: once a frame, only the tiles whose paint changed (all of
-// them for a new terrain or another spacing).
+// the terrain's, with the ground recipe's trails and roads painted over
+// them (world/roads.h: drawn, never stored in the terrain): once a frame,
+// only the tiles whose paint changed, and those under a trail or road that
+// changed (its old and new tiles), or all of them for a new terrain or
+// another spacing. Each path's spline segments are listed by the tiles
+// they reach when the paths change, so a tile's path paint is the work of
+// the segments over it.
 class TerrainPaintSync {
 public:
-    void update(world::Terrain& terrain, render::Renderer& renderer);
-    usize sent() const { return m_sent; } // tiles handed over by the last update
+    void update(world::Terrain& terrain, const world::GroundRecipe& recipe, render::Renderer& renderer);
+    usize sent() const { return m_sent; }             // tiles handed over by the last update
+    usize path_tiles() const { return m_by_tile.size(); } // tiles some trail or road paints
+
+    // A tile's paint as handed over: the terrain's, each path's layer raised to its cover
+    // (`segments`: those over the tile; none: the terrain's alone). Empty when neither paints it.
+    static world::Terrain::Paint tile_paint(const world::Terrain& terrain, world::CellCoord cell,
+                                            std::span<const world::SurfacedPath> paths,
+                                            std::span<const world::PathSegment> segments);
 
 private:
     u64 m_identity = 0;
     double m_tile_size = 0.0;
     u32 m_samples = 0;
     usize m_sent = 0;
+    std::vector<world::SurfacedPath> m_paths; // the painted ones
+    std::unordered_map<world::CellCoord, std::vector<world::PathSegment>, world::CellCoordHash> m_by_tile;
 };
 
 // Keeps the renderer's GPU foliage ground (Renderer::set_foliage_heights,

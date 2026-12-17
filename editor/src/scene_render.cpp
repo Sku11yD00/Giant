@@ -1540,10 +1540,11 @@ bool dense_foliage(const world::Scene& scene, const render::Renderer& renderer, 
     // The masked layers' bits, as the mask's tiles have them (only kept out of water, with none:
     // not masked).
     const bool wet = world::has_water(scene.water);
+    const bool pathed = world::has_surfaced_paths(scene.recipe);
     world::DenseMaskBits in_order;
     const world::DenseMaskBits* bits = out.mask_bits;
     if (bits == nullptr) {
-        in_order.update(scene.scatter, wet);
+        in_order.update(scene.scatter, wet, pathed);
         bits = &in_order;
     }
     for (usize index = 0; index < scene.scatter.size(); ++index) {
@@ -1551,7 +1552,7 @@ bool dense_foliage(const world::Scene& scene, const render::Renderer& renderer, 
         if (!l.dense || !l.visible || l.items.empty()) continue;
         out.foliage_coming = true;
         u32 mask = render::k_no_foliage_mask;
-        if (world::dense_layer_masked(l, wet)) {
+        if (world::dense_layer_masked(l, wet, pathed)) {
             const i32 bit = bits->bit_of(l.name);
             if (bit < 0) continue; // (no bit yet: not drawn, never unmasked)
             mask = static_cast<u32>(bit);
@@ -2047,29 +2048,103 @@ render::Lighting scene_lighting(const world::Lighting& l, std::optional<float> d
 
 static_assert(world::k_paint_channels == render::k_terrain_paint_channels);
 
-void TerrainPaintSync::update(world::Terrain& terrain, render::Renderer& renderer) {
+world::Terrain::Paint TerrainPaintSync::tile_paint(const world::Terrain& terrain, world::CellCoord cell,
+                                                  std::span<const world::SurfacedPath> paths,
+                                                  std::span<const world::PathSegment> segments) {
+    const world::Terrain::Paint* own = terrain.paint(cell);
+    world::Terrain::Paint out = own != nullptr ? *own : world::Terrain::Paint{};
+    if (segments.empty()) return out;
+    const u32 n = terrain.samples();
+    const usize count = usize{n} * n;
+    const double x0 = cell.x * terrain.tile_size(), z0 = cell.z * terrain.tile_size();
+    std::vector<float> cover;
+    std::vector<world::PathSegment> of_layer;
+    // Layer by layer (most paths share one), each layer's paths' cover raising its weight.
+    for (u32 layer = 1; layer <= world::k_paintable_layers; ++layer) {
+        of_layer.clear();
+        for (const world::PathSegment& g : segments) {
+            if (paths[g.path].layer == layer) of_layer.push_back(g);
+        }
+        if (of_layer.empty()) continue;
+        cover.assign(count, 0.0f);
+        world::path_cover_segments(paths, of_layer, x0, z0, terrain.spacing(), n, cover);
+        for (usize k = 0; k < count; ++k) {
+            if (!(cover[k] > 0.0f)) continue;
+            if (out.empty()) out.assign(count * world::k_paint_channels, 0);
+            u8& w = out[k * world::k_paint_channels + layer - 1];
+            w = std::max(w, static_cast<u8>(std::lround(cover[k] * 255.0f)));
+        }
+    }
+    return out;
+}
+
+void TerrainPaintSync::update(world::Terrain& terrain, const world::GroundRecipe& recipe, render::Renderer& renderer) {
     m_sent = 0;
     world::TerrainChanges changes = terrain.take_paint_changes();
-    if (terrain.identity() != m_identity || terrain.tile_size() != m_tile_size || terrain.samples() != m_samples) {
+    const bool grid = terrain.tile_size() != m_tile_size || terrain.samples() != m_samples;
+    if (terrain.identity() != m_identity || grid) {
         m_identity = terrain.identity();
         changes.all = true;
     }
-    if (terrain.tile_size() != m_tile_size || terrain.samples() != m_samples) {
+    if (grid) {
         m_tile_size = terrain.tile_size();
         m_samples = terrain.samples();
         renderer.set_terrain_paint_grid(m_tile_size, m_samples); // drops what it had
     }
+    // The painted trails and roads: when they change, the tiles under them before and after.
+    std::vector<world::CellCoord> moved;
+    const auto painted_paths = [&] {
+        std::vector<world::SurfacedPath> all = world::surfaced_paths(recipe);
+        std::erase_if(all, [](const world::SurfacedPath& p) { return p.layer == 0; });
+        return all;
+    };
+    bool paths_changed = grid;
+    if (!paths_changed) {
+        // (Cheap each frame: only paths with a layer are kept, so compare against those.)
+        usize k = 0;
+        bool same = true;
+        for (const world::RecipeStep& s : recipe.steps) {
+            if (!s.enabled || s.kind != world::RecipeStepKind::path || s.surface == world::PathSurface::plain ||
+                s.path.size() < 2 || s.layer == 0) {
+                continue;
+            }
+            if (k >= m_paths.size() || m_paths[k].surface != s.surface || m_paths[k].layer != s.layer ||
+                m_paths[k].edge != s.edge || m_paths[k].points != s.path) {
+                same = false;
+                break;
+            }
+            ++k;
+        }
+        paths_changed = !same || k != m_paths.size();
+    }
+    if (paths_changed) {
+        for (const auto& [cell, segments] : m_by_tile) moved.push_back(cell);
+        m_paths = painted_paths();
+        m_by_tile.clear();
+        if (m_tile_size > 0.0) {
+            for (const auto& [cell, segment] : world::path_segment_tiles(m_paths, m_tile_size)) {
+                if (terrain.find(cell) != nullptr) m_by_tile[cell].push_back(segment);
+            }
+        }
+        for (const auto& [cell, segments] : m_by_tile) moved.push_back(cell);
+    }
+    std::unordered_set<world::CellCoord, world::CellCoordHash> sent;
     const auto send = [&](world::CellCoord c) {
-        const world::Terrain::Paint* p = terrain.paint(c);
-        renderer.set_terrain_paint(c.x, c.z, p != nullptr ? *p : world::Terrain::Paint{});
+        if (!sent.insert(c).second) return;
+        const auto it = m_by_tile.find(c);
+        const std::span<const world::PathSegment> segments =
+            it != m_by_tile.end() ? std::span<const world::PathSegment>(it->second) : std::span<const world::PathSegment>();
+        renderer.set_terrain_paint(c.x, c.z, tile_paint(terrain, c, m_paths, segments));
         ++m_sent;
     };
     if (changes.all) {
         renderer.clear_terrain_paint();
         for (const auto& [cell, paint] : terrain.paints()) send(cell);
-    } else {
-        for (const world::CellCoord c : changes.tiles) send(c);
+        for (const auto& [cell, segments] : m_by_tile) send(cell);
+        return;
     }
+    for (const world::CellCoord c : changes.tiles) send(c);
+    for (const world::CellCoord c : moved) send(c);
 }
 
 // (The crush texels as world::CrushMap keeps them are what the GPU reads.)

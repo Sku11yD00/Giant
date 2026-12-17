@@ -1507,27 +1507,46 @@ GIANT_TEST("terrain paint sync: hands the renderer only the tiles whose paint ch
     p[1] = 200;
     GIANT_CHECK(t.set_paint({0, 0}, p) && t.set_paint({1, 0}, p));
     TerrainPaintSync sync;
-    sync.update(t, *renderer);
+    sync.update(t, {}, *renderer);
     GIANT_CHECK(sync.sent() == 2 && renderer->terrain_paint_tiles() == 2);
-    sync.update(t, *renderer);
+    sync.update(t, {}, *renderer);
     GIANT_CHECK(sync.sent() == 0); // nothing changed
     (*t.modify_paint({2, 0}))[0] = 5;
-    sync.update(t, *renderer);
+    sync.update(t, {}, *renderer);
     GIANT_CHECK(sync.sent() == 1 && renderer->terrain_paint_tiles() == 3);
     // Erased and removed tiles leave the renderer.
     GIANT_CHECK(t.set_paint({0, 0}, {}));
     GIANT_CHECK(t.remove({1, 0}).has_value());
-    sync.update(t, *renderer);
+    sync.update(t, {}, *renderer);
     GIANT_CHECK(sync.sent() == 2 && renderer->terrain_paint_tiles() == 1);
     // A new terrain (a copy, as undo puts back): all of it again.
     world::Terrain other = t;
-    sync.update(other, *renderer);
+    sync.update(other, {}, *renderer);
     GIANT_CHECK(sync.sent() == 1 && renderer->terrain_paint_tiles() == 1);
     // Another spacing: the renderer's grid follows, tiles sent at the new size.
     world::Terrain finer;
     finer.set_samples(16);
     finer.set({4, 4}, Terrain::Heights(256, 0.0f));
     GIANT_CHECK(finer.set_paint({4, 4}, Terrain::Paint(256 * world::k_paint_channels, 7)));
-    sync.update(finer, *renderer);
+    sync.update(finer, {}, *renderer);
     GIANT_CHECK(sync.sent() == 1 && renderer->terrain_paint_tiles() == 1);
+    // A painted trail: the tiles under it, its paint over theirs; moved, its old and new tiles; the
+    // same recipe again, nothing.
+    for (i32 x = 4; x < 8; ++x) finer.set({x, 5}, Terrain::Heights(256, 0.0f));
+    world::GroundRecipe recipe;
+    world::RecipeStep trail;
+    trail.kind = world::RecipeStepKind::path;
+    trail.surface = world::PathSurface::trail;
+    trail.layer = 2;
+    trail.path = {{260.0, 340.0, 3.0f}, {500.0, 340.0, 3.0f}};
+    recipe.steps = {trail};
+    sync.update(finer, recipe, *renderer);
+    GIANT_CHECK(sync.sent() == 4 && sync.path_tiles() == 4 && renderer->terrain_paint_tiles() == 5);
+    sync.update(finer, recipe, *renderer);
+    GIANT_CHECK(sync.sent() == 0);
+    recipe.steps[0].path = {{260.0, 340.0, 3.0f}, {380.0, 340.0, 3.0f}};
+    sync.update(finer, recipe, *renderer);
+    GIANT_CHECK(sync.sent() == 4 && sync.path_tiles() == 2 && renderer->terrain_paint_tiles() == 3);
+    sync.update(finer, {}, *renderer);
+    GIANT_CHECK(sync.sent() == 2 && sync.path_tiles() == 0 && renderer->terrain_paint_tiles() == 1);
 }

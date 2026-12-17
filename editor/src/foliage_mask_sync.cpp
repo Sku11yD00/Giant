@@ -116,7 +116,9 @@ void FoliageMaskSync::update(const world::Scene& scene, const DVec3& around, dou
     reach = std::min(reach, static_cast<double>(render::k_max_foliage_reach));
     // The drawn masked layers' bits (a layer only kept out of water counts only with water).
     const u32 held = m_bits.held();
-    m_bits.update(scene.scatter, world::has_water(scene.water));
+    // The recipe's trails and roads, worked out again only when they change.
+    if (!world::same_surfaced_paths(m_paths, scene.recipe)) m_paths = world::surfaced_paths(scene.recipe);
+    m_bits.update(scene.scatter, world::has_water(scene.water), !m_paths.empty());
     if (m_bits.held() != held) m_held_from = m_count + 1; // (tiles marked from now on are made without them)
     const bool any = m_bits.size() > 0;
     if (!any || !(reach > 0.0) || terrain.empty() || !std::isfinite(around.x) || !std::isfinite(around.z)) {
@@ -137,12 +139,12 @@ void FoliageMaskSync::update(const world::Scene& scene, const DVec3& around, dou
     take_made(renderer);
     // The rules: what changed marks the tiles near it (or all).
     const auto mark = [&](Tile& t) { t.wanted = ++m_count; };
-    if (!world::same_dense_mask(*m_mask, scene.scatter, scene.water, m_bits)) {
+    if (!world::same_dense_mask(*m_mask, scene.scatter, scene.water, m_bits, m_paths)) {
         // A stroke going on: its new dabs' tiles (the mask changed in place when no making reads it).
         m_added.clear();
         std::shared_ptr<world::DenseMask> grown =
             m_mask.use_count() == 1 ? m_mask : std::make_shared<world::DenseMask>(*m_mask); // (the water shared)
-        if (world::extend_dense_mask(*grown, scene.scatter, scene.water, m_bits, m_added)) {
+        if (world::extend_dense_mask(*grown, scene.scatter, scene.water, m_bits, m_added, m_paths)) {
             for (auto& [c, tile] : m_tiles) {
                 for (const world::ScatterArea& a : m_added) {
                     if (overlaps(a, c, m_tile_size)) {
@@ -153,7 +155,7 @@ void FoliageMaskSync::update(const world::Scene& scene, const DVec3& around, dou
             }
             m_mask = std::move(grown);
         } else {
-            auto next = std::make_shared<world::DenseMask>(world::dense_mask(scene.scatter, scene.water, m_bits));
+            auto next = std::make_shared<world::DenseMask>(world::dense_mask(scene.scatter, scene.water, m_bits, m_paths));
             const std::optional<std::vector<world::DenseMaskChange>> changes = world::dense_mask_changes(*m_mask, *next);
             for (auto& [c, tile] : m_tiles) {
                 if (!changes) {

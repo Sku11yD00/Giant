@@ -1,0 +1,214 @@
+// Roads and trails (roads.h): the recipe's surfaced paths, their cover, and
+// the grass they keep bare.
+#include "giant/world/dense_mask.h"
+#include "giant/world/roads.h"
+#include "giant/world/scene.h"
+
+#include "giant_test.h"
+
+#include <cmath>
+#include <string>
+#include <vector>
+
+using namespace giant;
+using namespace giant::world;
+
+namespace {
+
+RecipeStep trail_step(double z = 32.0, float width = 2.0f) {
+    RecipeStep s;
+    s.kind = RecipeStepKind::path;
+    s.surface = PathSurface::trail;
+    s.layer = 2;
+    s.edge = 0.5f;
+    s.path = {{-20.0, z, width}, {84.0, z, width}};
+    return s;
+}
+
+Terrain flat(u32 samples = 16) {
+    Terrain t;
+    t.set_samples(samples);
+    for (i32 z = -1; z <= 1; ++z) {
+        for (i32 x = -1; x <= 1; ++x) t.set({x, z}, Terrain::Heights(usize{samples} * samples, 0.0f));
+    }
+    return t;
+}
+
+ScatterLayer grass() {
+    ScatterLayer l;
+    l.name = "grass";
+    l.dense = true;
+    l.spacing = 0.5f;
+    ScatterItem i;
+    i.shape = Shape::plane;
+    l.items = {i};
+    return l;
+}
+
+bool bare_at(const std::vector<u16>& texels, CellCoord tile, double x, double z) {
+    const auto i = static_cast<u32>(std::floor((x / 64.0 - tile.x) * k_dense_mask_side));
+    const auto j = static_cast<u32>(std::floor((z / 64.0 - tile.z) * k_dense_mask_side));
+    return (texels[usize{j} * k_dense_mask_side + i] & 1u) == 0;
+}
+
+} // namespace
+
+GIANT_TEST("roads: a path's surface, layer, edge and dip are checked, saved as text, and only a trail's dip is ground") {
+    RecipeStep s = trail_step();
+    GIANT_CHECK(!check_recipe_step(s).has_value());
+    RecipeStep bad = s;
+    bad.layer = 8;
+    GIANT_CHECK(check_recipe_step(bad).has_value());
+    bad = s;
+    bad.edge = k_max_path_edge + 1.0f;
+    GIANT_CHECK(check_recipe_step(bad).has_value());
+    bad = s;
+    bad.dip = -0.1f;
+    GIANT_CHECK(check_recipe_step(bad).has_value());
+    GIANT_CHECK(path_surface_of("road") == PathSurface::road && !path_surface_of("lane").has_value());
+    // Text: back as they were; a plain path writes none of them.
+    GroundRecipe recipe;
+    recipe.steps = {s};
+    GroundRecipe back;
+    GIANT_CHECK(!load_ground_recipe(save_ground_recipe(recipe), back).has_value());
+    GIANT_CHECK(back == recipe);
+    RecipeStep plain = s;
+    plain.surface = PathSurface::plain;
+    plain.layer = 0;
+    plain.edge = RecipeStep{}.edge;
+    plain.dip = RecipeStep{}.dip;
+    GIANT_CHECK(save_ground_recipe({{plain}}).find("surface") == std::string::npos);
+    GIANT_CHECK(load_ground_recipe(R"([{"kind": "path", "surface": "lane", "path": [{"x": 0, "z": 0}, {"x": 9, "z": 0}]}])", back)
+                    .has_value());
+    GIANT_CHECK(load_ground_recipe(R"([{"kind": "river", "surface": "road", "path": [{"x": 0, "z": 0}, {"x": 9, "z": 0}]}])", back)
+                    .has_value());
+    // Alike (the same ground): paint is not ground; a trail's dip and the surface are.
+    RecipeStep painted = s;
+    painted.layer = 5;
+    painted.edge = 2.0f;
+    GIANT_CHECK(recipe_steps_alike(s, painted) && !(s == painted));
+    RecipeStep deeper = s;
+    deeper.dip = 0.4f;
+    GIANT_CHECK(!recipe_steps_alike(s, deeper));
+    RecipeStep road = s;
+    road.surface = PathSurface::road;
+    GIANT_CHECK(!recipe_steps_alike(s, road));
+    RecipeStep road_dip = road;
+    road_dip.dip = 0.5f;
+    GIANT_CHECK(recipe_steps_alike(road, road_dip) && !(road == road_dip));
+}
+
+GIANT_TEST("roads: a trail is worn down in its middle; a road keeps its crown") {
+    GroundRecipe recipe;
+    RecipeStep flat_ground;
+    flat_ground.kind = RecipeStepKind::flatten;
+    flat_ground.height = 10.0f;
+    recipe.steps = {flat_ground, trail_step(32.0, 4.0f)};
+    recipe.steps[1].dip = 0.3f;
+    const float middle = recipe_height(recipe, {}, 30.0, 32.0);
+    const float side = recipe_height(recipe, {}, 30.0, 33.9);
+    GIANT_CHECK(std::fabs(middle - 9.7f) < 0.02f);
+    GIANT_CHECK(side > middle + 0.2f && side < 10.01f);
+    recipe.steps[1].surface = PathSurface::road;
+    GIANT_CHECK(recipe_height(recipe, {}, 30.0, 32.0) > recipe_height(recipe, {}, 30.0, 33.9)); // (crowned)
+}
+
+GIANT_TEST("roads: surfaced paths and their cover, on grids as at a point") {
+    GroundRecipe recipe;
+    RecipeStep plain = trail_step(10.0);
+    plain.surface = PathSurface::plain;
+    RecipeStep off = trail_step(20.0);
+    off.enabled = false;
+    recipe.steps = {plain, off, trail_step(32.0, 4.0f)};
+    GIANT_CHECK(has_surfaced_paths(recipe));
+    const std::vector<SurfacedPath> paths = surfaced_paths(recipe);
+    GIANT_CHECK(paths.size() == 1 && paths[0].layer == 2 && paths[0].spline.size() > 50);
+    GIANT_CHECK(same_surfaced_paths(paths, recipe));
+    GroundRecipe moved = recipe;
+    moved.steps[2].path[1].z += 1.0;
+    GIANT_CHECK(!same_surfaced_paths(paths, moved));
+    GroundRecipe repainted = recipe;
+    repainted.steps[2].layer = 3;
+    GIANT_CHECK(!same_surfaced_paths(paths, repainted));
+    GIANT_CHECK(!has_surfaced_paths({{plain, off}}) && surfaced_paths({{plain, off}}).empty());
+    // Full inside, none well past its edge, part way across the edge.
+    const SurfacedPath& p = paths[0];
+    GIANT_CHECK(path_cover(p, 30.0, 32.0) == 1.0f && path_cover(p, 30.0, 33.4) == 1.0f);
+    GIANT_CHECK(path_cover(p, 30.0, 36.0) == 0.0f && path_cover(p, 30.0, 32.0 - 4.0) == 0.0f);
+    // A grid gives the same cover as a point, everywhere (segments over only what they reach).
+    const u32 n = 64;
+    std::vector<float> grid(usize{n} * n, 0.0f);
+    path_cover_grid(paths, 0.0, 16.0, 0.5, n, grid);
+    float most_off = 0.0f;
+    for (u32 j = 0; j < n; ++j) {
+        for (u32 i = 0; i < n; ++i) most_off = std::max(most_off, std::fabs(grid[usize{j} * n + i] - path_cover(p, i * 0.5, 16.0 + j * 0.5)));
+    }
+    GIANT_CHECK(most_off < 1e-5f);
+    // By segments and tiles: the tiles listed for a segment hold all it covers.
+    std::vector<PathSegment> in_tile;
+    for (const auto& [cell, segment] : path_segment_tiles(paths, 64.0)) {
+        if (cell == CellCoord{0, 0}) in_tile.push_back(segment);
+    }
+    std::vector<float> by_segment(usize{n} * n, 0.0f);
+    path_cover_segments(paths, in_tile, 0.0, 16.0, 0.5, n, by_segment);
+    GIANT_CHECK(by_segment == grid);
+    // Painted only: a path with no layer gives none.
+    GroundRecipe unpainted = recipe;
+    unpainted.steps[2].layer = 0;
+    std::vector<float> none(usize{n} * n, 0.0f);
+    path_cover_grid(surfaced_paths(unpainted), 0.0, 16.0, 0.5, n, none, true);
+    GIANT_CHECK(*std::max_element(none.begin(), none.end()) == 0.0f);
+}
+
+GIANT_TEST("roads: dense grass is kept off trails and roads through its mask; only with some, as the reference") {
+    const Terrain t = flat();
+    GroundRecipe recipe;
+    recipe.steps = {trail_step(32.0, 3.0f)};
+    const std::vector<SurfacedPath> paths = surfaced_paths(recipe);
+    std::vector<ScatterLayer> layers{grass()};
+    // No paths: an unmasked layer (it grows everywhere, no tiles).
+    GIANT_CHECK(!dense_layer_masked(layers[0], false, false) && dense_layer_masked(layers[0], false, true));
+    GIANT_CHECK(dense_mask(layers, {}).empty());
+    const DenseMask m = dense_mask(layers, {}, paths);
+    GIANT_CHECK(m.rules.size() == 1 && m.rules[0].keep_off_paths && m.paths().size() == 1);
+    const std::vector<u16> tile = dense_mask_tile(m, t, {0, 0});
+    GIANT_CHECK(bare_at(tile, {0, 0}, 30.0, 32.0) && !bare_at(tile, {0, 0}, 30.0, 40.0) && !bare_at(tile, {0, 0}, 30.0, 20.0));
+    // The tile as the reference has it, texel by texel.
+    usize differ = 0;
+    for (u32 j = 0; j < k_dense_mask_side; ++j) {
+        for (u32 i = 0; i < k_dense_mask_side; ++i) {
+            const double x = dense_mask_texel(0, i, 64.0), z = dense_mask_texel(0, j, 64.0);
+            const bool allows = dense_mask_allows(m.rules[0], {}, x, z, 0.0, m.paths());
+            differ += allows != ((tile[usize{j} * k_dense_mask_side + i] & 1u) != 0) ? usize{1} : usize{0};
+        }
+    }
+    GIANT_CHECK(differ == 0);
+    // A layer let onto paths: none held off.
+    layers[0].keep_off_paths = false;
+    GIANT_CHECK(!dense_layer_masked(layers[0], false, true) && dense_mask(layers, {}, paths).empty());
+    layers[0].keep_off_paths = true;
+    // Asked again each frame: the same; a moved path is not, and changes its old and new boxes only.
+    DenseMaskBits bits;
+    bits.update(layers, false, true);
+    GIANT_CHECK(same_dense_mask(m, layers, {}, bits, paths));
+    GroundRecipe moved = recipe;
+    moved.steps[0].path = {{-20.0, 40.0, 3.0f}, {84.0, 40.0, 3.0f}};
+    const std::vector<SurfacedPath> moved_paths = surfaced_paths(moved);
+    GIANT_CHECK(!same_dense_mask(m, layers, {}, bits, moved_paths));
+    std::vector<ScatterArea> added;
+    DenseMask copy = m;
+    GIANT_CHECK(!extend_dense_mask(copy, layers, {}, bits, added, moved_paths));
+    const DenseMask next = dense_mask(layers, {}, bits, moved_paths);
+    const auto changes = dense_mask_changes(m, next);
+    GIANT_CHECK(changes.has_value() && changes->size() == 2);
+    GIANT_CHECK((*changes)[0].area.from_z < 32.0 && (*changes)[0].area.to_z < 40.0 && (*changes)[1].area.to_z > 40.0);
+    // Paths gone: the rule stands, unheld (the layer is no longer masked, so it has no bit).
+    GIANT_CHECK(!same_dense_mask(m, layers, {}, bits, {}));
+    // keep_off_paths is saved as text only when off.
+    Scene scene;
+    scene.scatter = layers;
+    GIANT_CHECK(save_scene(scene).find("keep_off_paths") == std::string::npos);
+    scene.scatter[0].keep_off_paths = false;
+    Scene back;
+    GIANT_CHECK(!load_scene(save_scene(scene), back).has_value() && !back.scatter[0].keep_off_paths);
+}

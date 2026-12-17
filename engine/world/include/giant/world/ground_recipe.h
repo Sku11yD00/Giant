@@ -24,6 +24,9 @@
 // a smoothed level along it, flat across, cut into slopes and built up
 // over dips. Both fade into the ground over `falloff` metres past their
 // edge, and only lower the ground beside them (a path also raises it).
+// A path may carry a surface (roads.h): a trail, worn into the ground
+// (sunk `dip` metres in its middle in place of the crown, painted with a
+// ground layer, kept clear of grass), or a road.
 #pragma once
 
 #include "giant/core/types.h"
@@ -43,6 +46,11 @@ enum class RecipeStepKind : u8 { import, stamp, noise, terrace, raise, flatten, 
 const char* recipe_step_kind_name(RecipeStepKind kind);
 std::optional<RecipeStepKind> recipe_step_kind_of(std::string_view name);
 
+// What lies on a path: the ground shaped alone (plain), a trail worn into it, or a road.
+enum class PathSurface : u8 { plain, trail, road };
+const char* path_surface_name(PathSurface surface);
+std::optional<PathSurface> path_surface_of(std::string_view name);
+
 constexpr usize k_max_recipe_steps = 64;
 constexpr usize k_max_recipe_outline = 256;       // points
 constexpr float k_max_recipe_falloff = 4096.0f;   // metres
@@ -54,6 +62,8 @@ constexpr usize k_max_recipe_path = 1024;        // spline points of a river or 
 constexpr double k_max_recipe_path_length = 65536.0; // metres along it
 constexpr float k_max_recipe_path_width = 512.0f; // metres
 constexpr double k_max_recipe_erode_side = 512.0; // metres: the most an erode step's outline spans each way
+constexpr float k_max_path_edge = 16.0f;  // metres a trail's or road's paint fades over past its side
+constexpr float k_max_path_dip = 2.0f;    // metres a trail sinks in its middle
 
 // A point of a river's or path's spline, and its width there (metres, across).
 struct RecipePathPoint {
@@ -108,6 +118,14 @@ struct RecipeStep {
     std::vector<RecipePathPoint> path;
     // river: whether it carries water (recipe_water.h makes it); not part of the ground it makes.
     bool water = true;
+    // path: what lies on it. A trail or road keeps dense foliage (grass) off it and paints ground
+    // layer `layer` (1 to 7; 0: none) over it, fading over `edge` metres past its sides (the paint
+    // is drawn, never stored: the terrain's own paint is untouched). A trail sinks `dip` metres
+    // (0 to k_max_path_dip) in its middle, rising to its sides, in place of a road's crown.
+    PathSurface surface = PathSurface::plain;
+    u32 layer = 0;
+    float edge = 0.75f;
+    float dip = 0.12f;
 
     // The same name, the same ground (recipe_steps_alike) and, with a map, the same mark.
     bool operator==(const RecipeStep& other) const;
