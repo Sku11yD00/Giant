@@ -44,3 +44,20 @@ GIANT_TEST("png: the image is packed: what repeats takes little, and anything st
     // The same pixels give the same file.
     GIANT_CHECK(encode_png_rgba(w, h, noise) == encode_png_rgba(w, h, noise));
 }
+
+GIANT_TEST("png: RGB images (colour type 2): three bytes a pixel, filtered by the pixel to the left") {
+    const u32 w = 64, h = 16;
+    std::vector<u8> rgb(static_cast<usize>(w) * h * 3), rgba(static_cast<usize>(w) * h * 4);
+    for (usize p = 0; p < static_cast<usize>(w) * h; ++p) {
+        for (usize c = 0; c < 3; ++c) rgb[p * 3 + c] = rgba[p * 4 + c] = static_cast<u8>(p * (c + 1));
+        rgba[p * 4 + 3] = 255;
+    }
+    const std::string png = encode_png_rgb(w, h, rgb);
+    GIANT_CHECK(png.compare(12, 4, "IHDR") == 0);
+    GIANT_CHECK(static_cast<u8>(png[24]) == 8 && static_cast<u8>(png[25]) == 2); // (8 bits, colour type RGB)
+    GIANT_CHECK(static_cast<u8>(encode_png_rgba(w, h, rgba)[25]) == 6);
+    // A slope in each channel: the sub filter by three bytes makes it repeat (by four it would not).
+    GIANT_CHECK(png.size() < rgb.size() / 8);
+    GIANT_CHECK(encode_png_rgb(w, h, std::vector<u8>(rgb.size() - 1)).empty());
+    GIANT_CHECK(encode_png_rgb(w, h, rgba).empty());
+}

@@ -5,6 +5,7 @@
 
 #include "animation_state.h"
 #include "audio_state.h"
+#include "cutscene_export.h"
 #include "cutscene_state.h"
 #include "effects_state.h"
 #include "hair_state.h"
@@ -144,6 +145,10 @@ LiveSnapshot gather(EditorState& state, const ai::CommandRegistry& registry, std
     if (state.cutscenes != nullptr) {
         LiveReport cutscenes = report.group("cutscenes");
         state.cutscenes->report_live(cutscenes);
+        if (state.cutscene_export != nullptr) {
+            // (3 at most while one runs, let go when it ends.)
+            cutscenes.add_by_design("export frames held", state.cutscene_export->held(), state.cutscene_export->held_bytes());
+        }
     }
     if (state.people != nullptr) {
         LiveReport people = report.group("people");
