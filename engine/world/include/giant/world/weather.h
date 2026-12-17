@@ -105,7 +105,7 @@ struct StormCell {
     double x = 0.0; // world metres: the middle of its foot
     double z = 0.0;
     float radius = 3000.0f; // metres: the tower's core
-    float base = 1200.0f;   // metres above 0
+    float base = 1200.0f;   // metres above 0 (Weather::ground_level's ground, and so on)
     float top = 11000.0f;   // metres above 0: the anvil's top
     float anvil = 9000.0f;  // metres: the anvil's reach from the middle
     float strength = 1.0f;  // 0 to 1 over its life: how dense it is, how hard it rains and flashes

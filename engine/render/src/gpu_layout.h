@@ -991,10 +991,18 @@ struct SkyParams {
     u32 cloud_bodies;
     u32 storm_count; // of `storms` (sky.slang load_storm)
     float night; // night vision's amount (FrameConstants sky_light.w's): the clouds and the land past the ground
+    // The camera's place in the billows (metres, wrapped at k_billow_period: a whole number of
+    // every billow repeat, sky_common.slang billow_at), and the fog's floor (metres above 0).
+    float billow_xz[2];
+    float fog_floor;
+    // The camera's place along and across the wind (metres, wrapped at k_drift_period: blown
+    // snow's streaks, sky_common.slang weather_surface).
+    float drift_place[2];
+    float pad_sky[3];
     GpuStormCell storms[12]; // render::k_max_storms
 };
-static_assert(sizeof(SkyParams) == 400 + 12 * sizeof(GpuStormCell));
-static_assert(offsetof(SkyParams, storms) == 400); // sky_common.slang k_storms_at
+static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell));
+static_assert(offsetof(SkyParams, storms) == 432); // sky_common.slang k_storms_at
 
 // A big body's capsule over the cover map (sky.slang's cover pass): camera-relative.
 struct GpuCoverBody {

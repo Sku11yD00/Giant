@@ -49,7 +49,8 @@ Json weather_json(const Weather& w) {
             {"changes", w.changes},
             {"wetness", w.wetness},
             {"snow_cover", w.snow_cover},
-            {"ice", w.ice}};
+            {"ice", w.ice},
+            {"ground_level", w.ground_level}};
 }
 
 void record(EditorState& state, CommandContext& context, std::optional<Weather> before, std::optional<Weather> after) {
@@ -106,6 +107,9 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                                             "melts with the weather).")},
                 {"ice", number(0, 1, "How much still water is frozen over, now and as the scene starts (then it "
                                      "freezes below 0 degrees and thaws above).")},
+                {"ground_level", number(-10000, 10000, "Metres above 0 the weather stands on: its clouds, storms, fog and "
+                                                       "snow in the air are measured up from here (a map on a "
+                                                       "mountain pass at 2000 m: 2000). Default 0.")},
                 {"over_seconds", number(0, 3600, "Blend the view into it over this long. Default 0.")}}}},
          false,
          [&state](const Json& args, CommandContext& context) {
@@ -118,7 +122,9 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
              if (args.contains("preset")) {
                  const std::optional<Weather> p = world::weather_preset(args["preset"].get<std::string>());
                  if (!p) return CommandResult::failure("no such preset");
+                 const float ground_level = w.ground_level; // (the map's, not the preset's)
                  w = *p;
+                 w.ground_level = ground_level;
              }
              const auto field = [&args](const char* key, float& out) { out = args.value(key, out); };
              field("cloud_cover", w.cloud_cover);
@@ -138,6 +144,7 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
              field("wetness", w.wetness);
              field("snow_cover", w.snow_cover);
              field("ice", w.ice);
+             field("ground_level", w.ground_level);
              if (const auto bad = world::check_weather(w)) return CommandResult::failure(*bad);
              const std::optional<Weather> before = state.scene.weather;
              state.scene.weather = w;

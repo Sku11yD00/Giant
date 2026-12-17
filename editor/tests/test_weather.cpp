@@ -361,3 +361,23 @@ GIANT_TEST("weather state: a changing weather wanders by its clock, and a storm 
     GIANT_CHECK(f.weather.shown()->precipitation >= f.weather.storm_rain());
     GIANT_CHECK(f.state.scene.weather->precipitation == 0.0f);
 }
+
+GIANT_TEST("weather: a ground level lifts the sky's clouds and fog floor; a preset keeps the map's") {
+    world::Lighting l;
+    world::Weather w = *world::weather_preset("snow");
+    w.ground_level = 2000.0f;
+    const render::Sky sky = weather_sky(l, w, {});
+    GIANT_CHECK(sky.cloud_base == 2000.0f + w.cloud_base);
+    GIANT_CHECK(sky.cloud_top == 2000.0f + w.cloud_base + w.cloud_thickness);
+    GIANT_CHECK(sky.fog_floor == 2000.0f);
+    // The billows ride the storms' carry (never rescaled with the clouds' size).
+    render::Sky storms = sky;
+    weather_storms(storms, w, {123.0, 0.0, -45.0}, {}, 10.0);
+    GIANT_CHECK(storms.billow_offset.x == 123.0 && storms.billow_offset.z == -45.0);
+    Fixture f;
+    GIANT_CHECK(f.run("set_weather", {{"preset", "fair"}, {"ground_level", 1500.0}}).ok);
+    GIANT_CHECK(f.state.scene.weather && f.state.scene.weather->ground_level == 1500.0f);
+    GIANT_CHECK(f.run("set_weather", {{"preset", "blizzard"}}).ok); // (the map's level stays)
+    GIANT_CHECK(f.state.scene.weather && f.state.scene.weather->ground_level == 1500.0f);
+    GIANT_CHECK(!f.run("set_weather", {{"ground_level", 20000.0}}).ok);
+}

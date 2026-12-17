@@ -638,6 +638,9 @@ struct Sky {
     float blown = 0.0f; // 0 to 1: dry snow lifted off the ground by a gale (drifting streaks over it)
     float ice = 0.0f;   // 0 to 1: still water frozen over (out from the shallows first)
     double time = 0.0; // seconds: what falls moves with it
+    float fog_floor = 0.0f;  // metres above 0 the fog and snow in the air are measured up from (Weather::ground_level)
+    DVec3 billow_offset{};   // metres the wind has carried the clouds' billows (x and z; as cloud_offset, never rescaled
+                             // when the clouds' size changes, so the billows neither jump nor race as a weather blends)
     // The night sky (world/clock.h): stars fixed to the sky's own frame,
     // `celestial`'s rows taking a world direction into it, so they turn
     // as the hours pass; `stars` their brightness (0: none; seen where the
@@ -2857,6 +2860,12 @@ private:
     double m_stir_corner[2] = {0.0, 0.0};
     double m_stir_made = 0.0;
     double m_stir_time = 0.0;
+    // Blown snow's place along and across the wind (SkyParams::drift_place), carried by the
+    // camera's moves turned into the wind's frame: a turning wind pivots the streaks about
+    // the camera, not about the world's origin kilometres off.
+    double m_drift_place[2] = {0.0, 0.0};
+    DVec3 m_drift_camera{};
+    bool m_drift_on = false;
     double m_stir_heal_pending = 0.0;
     bool m_stir_kept = false;
     double m_stir_until = -1.0;

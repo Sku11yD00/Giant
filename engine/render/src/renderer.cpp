@@ -299,6 +299,12 @@ constexpr u32 k_cloud_noise_atlas = (k_cloud_noise_size + 2) * k_cloud_noise_sli
 static_assert(k_cloud_noise_slices_across * k_cloud_noise_slices_across == k_cloud_noise_size);
 constexpr u32 k_cloud_shadow_size = 256;
 constexpr double k_cloud_shadow_metres = 32000.0; // the square the cloud shadow map covers
+// Metres the clouds' billows wrap at: a whole number of each of their repeats (sky_common.slang
+// k_billow_metres 2600, k_billow_detail_metres 420; sky.slang's storms 1800, 900, 720).
+constexpr double k_billow_period = 327600.0;
+// Metres blown snow's streaks wrap at along and across the wind: their noises (sky_common.slang
+// weather_surface, cells 1/0.2, 1/0.5 along, 1/2.5, 1/6 across) repeat a whole number of times.
+constexpr double k_drift_period = 40960.0;
 constexpr u32 k_cover_size = 256;        // the cover map (sky_common.slang has the same)
 constexpr double k_cover_metres = 256.0; // the square it covers: a metre a texel
 constexpr double k_weather_wrap = 4096.0; // ground patterns repeat this far (sky_common.slang)
@@ -8380,6 +8386,43 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     p.cam_z = static_cast<float>(wrap(cam.z - sky.cloud_offset.z));
     p.cam_alt = static_cast<float>(cam.y);
     p.cloud_tile = static_cast<float>(tile);
+    // The billows' place: their own carry (never rescaled), wrapped in doubles.
+    const auto billow_wrap = [](double v) {
+        const double m = std::fmod(v, k_billow_period);
+        return std::isfinite(m) ? static_cast<float>(m < 0.0 ? m + k_billow_period : m) : 0.0f;
+    };
+    p.billow_xz[0] = billow_wrap(cam.x - sky.billow_offset.x);
+    p.billow_xz[1] = billow_wrap(cam.z - sky.billow_offset.z);
+    p.fog_floor = std::clamp(finite(sky.fog_floor, 0.0f), -10000.0f, 10000.0f);
+    {
+        // Along and across the wind, in doubles (a wrapped place turned into the wind's
+        // frame in the shader jumped where it wrapped: 4096 m is no whole number of
+        // the streaks' cells along a slanting wind).
+        const double wx = std::clamp(finite(sky.wind.x, 0.0f), -200.0f, 200.0f);
+        const double wz = std::clamp(finite(sky.wind.z, 0.0f), -200.0f, 200.0f);
+        const double w = std::hypot(wx, wz);
+        const double ax = w > 0.1 ? wx / w : 1.0;
+        const double az = w > 0.1 ? wz / w : 0.0;
+        const auto drift_wrap = [](double v) {
+            const double m = std::fmod(v, k_drift_period);
+            return std::isfinite(m) ? (m < 0.0 ? m + k_drift_period : m) : 0.0;
+        };
+        // Carried by the camera's move since last frame, turned into the wind's frame now
+        // (a jump of kilometres, a new view: placed afresh).
+        const double mx = cam.x - m_drift_camera.x;
+        const double mz = cam.z - m_drift_camera.z;
+        if (!m_drift_on || !std::isfinite(mx) || !std::isfinite(mz) || std::abs(mx) > 2000.0 || std::abs(mz) > 2000.0) {
+            m_drift_place[0] = drift_wrap(cam.x * ax + cam.z * az);
+            m_drift_place[1] = drift_wrap(-cam.x * az + cam.z * ax);
+        } else {
+            m_drift_place[0] = drift_wrap(m_drift_place[0] + mx * ax + mz * az);
+            m_drift_place[1] = drift_wrap(m_drift_place[1] - mx * az + mz * ax);
+        }
+        m_drift_camera = cam;
+        m_drift_on = true;
+        p.drift_place[0] = static_cast<float>(m_drift_place[0]);
+        p.drift_place[1] = static_cast<float>(m_drift_place[1]);
+    }
     p.fog_density = std::clamp(finite(sky.fog_density, 0.0f), 0.0f, 1.0f);
     p.fog_falloff = std::clamp(finite(sky.fog_falloff, 0.005f), 1e-5f, 10.0f);
     p.haze = std::clamp(finite(sky.haze, 1.0f), 0.0f, 10.0f);
@@ -8393,14 +8436,14 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         gpu::GpuStormCell& g = p.storms[p.storm_count++];
         g.x = static_cast<float>(x);
         g.z = static_cast<float>(z);
-        g.base = std::clamp(finite(c.base, 1200.0f), 0.0f, 20000.0f);
+        g.base = std::clamp(finite(c.base, 1200.0f), -20000.0f, 20000.0f); // (a weather's ground level may be under 0)
         g.top = std::clamp(finite(c.top, 11000.0f), g.base + 100.0f, 25000.0f);
         g.radius = std::clamp(finite(c.radius, 3000.0f), 100.0f, 50000.0f);
         g.anvil = std::clamp(finite(c.anvil, g.radius), g.radius, 100000.0f);
         g.strength = std::clamp(finite(c.strength, 1.0f), 0.0f, 1.0f);
         g.flash = std::clamp(finite(c.flash, 0.0f), 0.0f, 1.0f);
         g.flash_at[0] = std::clamp(finite(c.flash_at.x, 0.0f), -g.anvil, g.anvil);
-        g.flash_at[1] = std::clamp(finite(c.flash_at.y, g.base), 0.0f, g.top);
+        g.flash_at[1] = std::clamp(finite(c.flash_at.y, g.base), -20000.0f, g.top);
         g.flash_at[2] = std::clamp(finite(c.flash_at.z, 0.0f), -g.anvil, g.anvil);
     }
     // (Night vision for the sky's own: the clouds' light and the land past the scene's ground.)

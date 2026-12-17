@@ -47,7 +47,7 @@ static const float k_no_cloud_km = 60000.0;
 // Thunderstorms (gpu: renderer.h k_max_storms, gpu_layout.h GpuStormCell):
 // at most this many, their cells this many bytes after the SkyParams.
 static const uint k_max_storms = 12u;
-static const uint k_storms_at = 400u; // (each 48 bytes)
+static const uint k_storms_at = 432u; // (each 48 bytes)
 // The physical sky's tables (sizes the CPU makes them): light scattered
 // many times by height and the sun's height; the air over the view
 // (k_aerial_size froxels across, up and deep, the slices side by side).
@@ -71,7 +71,7 @@ struct Sky {
     float2 cam_xz;        // the camera's place in the cloud pattern (metres, within one tile)
     float cam_alt;        // the camera's height above y = 0
     float cloud_tile;     // metres a tile of the pattern repeats
-    float fog_density;    // per metre at y = 0
+    float fog_density;    // per metre at the fog's floor (fog_floor)
     float fog_falloff;    // per metre up
     float haze;
     float cloud_steps;
@@ -136,8 +136,11 @@ struct Sky {
     uint cloud_bodies;    // bodies at the push's list
     uint storm_count;     // thunderstorms after the params (load_storm)
     float night;          // night vision's amount (common.slang night_seen), for the sky's own
+    float2 billow_xz;     // the camera's place in the billows (metres, wrapped at a whole number of each repeat)
+    float fog_floor;      // metres above 0 the fog (and snow in the air) is measured up from
+    float2 drift_place;   // the camera's place along and across the wind (metres, wrapped: blown snow)
 };
-static const uint k_sky_params_bytes = 400;
+static const uint k_sky_params_bytes = 432;
 // Light in the air (fog_light.slang): froxels across, up and deep, the
 // slices side by side (gpu: renderer.cpp's of the same names).
 static const uint k_fog_light_width = 160;
@@ -255,6 +258,11 @@ Sky load_sky(uint descriptor, uint offset) {
     s.cloud_bodies = r24.y;
     s.storm_count = min(r24.z, k_max_storms);
     s.night = asfloat(r24.w);
+    const float4 r25 = load4(b, offset + 400);
+    s.billow_xz = r25.xy;
+    s.fog_floor = r25.z;
+    const float4 r26 = load4(b, offset + 416);
+    s.drift_place = float2(r25.w, r26.x);
     return s;
 }
 
@@ -362,6 +370,19 @@ float3 multi_scattering(Sky s, float h, float mu_s) {
     return read_texture(s.multi_scatter).SampleLevel(get_sampler(k_sampler_linear_clamp), multi_uv(h, mu_s), 0.0).rgb;
 }
 
+// How much of the sun's direct light reaches the air at height `h` past a
+// cloud deck: under it, what the deck leaves (little under an overcast, none
+// under a storm's); through it, more and more of it; over it, all. Broken
+// cloud (cover 0.6 and less) leaves the air as it is: its shadows fall in
+// patches, the clear sky between them as bright as ever.
+float cloud_air_shade(Sky s, float h) {
+    if ((s.flags & 1u) == 0u || s.cloud_cover <= 0.6) {
+        return 1.0;
+    }
+    const float shut = smoothstep(0.6, 0.95, s.cloud_cover) * (0.5 + 0.5 * saturate(s.cloud_density));
+    return lerp(1.0 - shut, 1.0, saturate((h - s.cloud_base) / max(s.cloud_top - s.cloud_base, 1.0)));
+}
+
 // What a metre of air `h` metres up sends towards the eye (per unit of the
 // sun above the air), with the view's phases `pr` (air) and `pm` (haze):
 // sunlight scattered once, and with `multi` the light scattered many times.
@@ -370,9 +391,14 @@ float3 air_scattering(Sky s, float h, float pr, float pm, bool multi) {
     const float rho_m = exp(-max(h, 0.0) / k_mie_height);
     const float3 sr = k_rayleigh * rho_r;
     const float sm = k_mie * s.haze * rho_m;
-    float3 c = sun_transmittance(h, s.sun_direction, s.haze) * (sr * pr + sm * pm);
+    // (Under the cloud layer the sun's own light on the air is shaded as the ground is: a low
+    // sun lit the haze over the land under an overcast or a storm bright orange, and lit the
+    // horizon under a shut deck as on a clear day.)
+    float3 c = sun_transmittance(h, s.sun_direction, s.haze) * (sr * pr + sm * pm) * cloud_air_shade(s, h);
     if (multi) {
-        c += multi_scattering(s, h, s.sun_direction.y) * (sr + sm);
+        // (Half of it shaded as well: all of the sun's light under a deck gone but the light
+        // scattered many times left the horizon under an overcast a dark blue band.)
+        c += multi_scattering(s, h, s.sun_direction.y) * (sr + sm) * lerp(1.0, cloud_air_shade(s, h), 0.5);
     }
     return c;
 }
@@ -388,17 +414,19 @@ float3 sky_radiance(Sky s, float3 dir, float alt, bool multi, bool sky_table) {
     if (ground.x > 0.0) {
         far_end = min(far_end, ground.x);
     }
+    // (From above the air the steps start where the ray enters it: none wasted in empty space.)
+    const float start = alt > k_atmosphere_top ? clamp(top.x, 0.0, far_end) : 0.0;
     const float mu = dot(dir, s.sun_direction);
     const float pr = rayleigh_phase(mu);
     const float pm = hg_phase(mu, k_mie_g);
     float3 sum = float3(0.0, 0.0, 0.0);
     float3 view_depth = float3(0.0, 0.0, 0.0);
     const uint steps = 24;
-    float prev = 0.0;
+    float prev = start;
     for (uint i = 0; i < steps; ++i) {
         // Steps bunch up near the camera, where the air is densest.
         const float f = (float(i) + 0.5) / float(steps);
-        const float t = far_end * f * f;
+        const float t = start + (far_end - start) * f * f;
         const float ds = t - prev;
         prev = t;
         const float h = height_at(alt, dir * t);
@@ -633,9 +661,8 @@ float cloud_outline_stirred(Sky s, float3 p, float h, out float torn) {
     // a sky asked for 0.95 or more is shut.)
     const float cover = saturate(s.cloud_cover * 1.2 + 0.03);
     float coverage = saturate((base - (1.0 - cover)) / max(cover, 0.05));
-    if (cover >= 0.999) {
-        coverage = max(coverage, 0.6); // overcast: no gaps
-    }
+    // Overcast: no gaps (eased in: a weather blend passing through no longer fills them in one frame).
+    coverage = max(coverage, 0.6 * smoothstep(0.9, 0.999, cover));
     // Rounded bases, rounded tops that reach higher where the pattern says.
     const float tall = lerp(0.45, 1.0, m.a);
     const float profile = smoothstep(0.0, 0.12, h) * (1.0 - smoothstep(tall * 0.45, tall, h));
@@ -662,13 +689,13 @@ float cloud_outline(Sky s, float3 p, out float h, out float torn) {
 
 
 // The billows' noise coordinates at a camera-relative point for a repeat
-// of about `metres`: rounded so a whole number of repeats fits the
-// pattern's tile, or the billows would jump each time the camera's place
-// in the pattern wraps (crossing a tile, or the wind carrying it over).
+// of `metres` (one of the repeats renderer.cpp's k_billow_period holds a
+// whole number of: the place wraps there without a jump). Their own place,
+// carried by the wind but never rescaled with the pattern's tile: as a
+// weather blend changes the clouds' size the billows neither jumped (a
+// repeat rounded to the tile stepped) nor raced across the sky.
 float3 billow_at(Sky s, float3 p, float metres) {
-    const float reps = max(round(s.cloud_tile / metres), 1.0);
-    const float repeat = s.cloud_tile / reps;
-    return float3((s.cam_xz.x + p.x) / repeat, (s.cam_xz.y + p.z) / repeat, height_at(s.cam_alt, p) / repeat);
+    return float3((s.billow_xz.x + p.x) / metres, (s.billow_xz.y + p.z) / metres, height_at(s.cam_alt, p) / metres);
 }
 
 // How dense the clouds are (0 to 1) where the outline (cloud_outline, > 0)
@@ -720,7 +747,8 @@ float2 cloud_span(Sky s, float3 dir) {
         leave = high.y;
     } else if (alt <= s.cloud_top) {
         enter = 0.0;
-        leave = low.x > 0.0 ? low.x : high.y;
+        // (On the base itself looking down: nothing of the layer ahead, not a march out to its far side.)
+        leave = low.x > 0.0 ? low.x : (dir.y < -1e-3 && alt - s.cloud_base < 1.0 ? 0.0 : high.y);
     } else {
         if (high.y <= 0.0) {
             return float2(0.0, 0.0);
@@ -740,9 +768,16 @@ float cloud_shadow(Sky s, float3 p) {
     if ((s.flags & 2u) == 0u) {
         return 1.0;
     }
+    // Only the cloud above a point shades it: none over the layer's top (a
+    // giant's head out of a deck, a peak above it), part of it inside.
+    const float y = height_at(s.cam_alt, p);
+    const float overhead = saturate((s.cloud_top - y) / max(s.cloud_top - s.cloud_base, 1.0));
+    if (overhead <= 0.0) {
+        return 1.0;
+    }
     const float3 sun = s.sun_direction;
     const float up = max(sun.y, 0.05);
-    const float rise = s.cloud_base - (s.cam_alt + p.y);
+    const float rise = s.cloud_base - y;
     const float2 q = p.xz + sun.xz / up * max(rise, 0.0);
     const float2 uv = (q - s.shadow_origin) / s.shadow_size;
     // Past the map (far off, or a low sun's long shadows), the clouds' mean
@@ -751,10 +786,10 @@ float cloud_shadow(Sky s, float3 p) {
     const float2 edge = min(uv, 1.0 - uv);
     const float inside = saturate(min(edge.x, edge.y) * 10.0);
     if (inside <= 0.0) {
-        return mean;
+        return lerp(1.0, mean, overhead);
     }
     const float map = read_texture(s.cloud_shadow).SampleLevel(get_sampler(k_sampler_linear_clamp), uv, 0.0).r;
-    return lerp(mean, map, inside);
+    return lerp(1.0, lerp(mean, map, inside), overhead);
 }
 
 // Height fog along a ray from the camera to `distance`: what is left of
@@ -767,7 +802,7 @@ float fog_transmittance(Sky s, float3 dir, float distance) {
     // in one difference of exponents each clamped (a high camera looking
     // down must neither underflow the camera's term nor overflow the far one).
     const float b = s.fog_falloff;
-    const float h0 = max(s.cam_alt, -1000.0);
+    const float h0 = max(s.cam_alt - s.fog_floor, -1000.0);
     const float h1 = max(h0 + dir.y * distance, -1000.0);
     if (min(-b * h0, -b * h1) > 80.0) {
         return 0.0; // the whole ray deep in fog thicker than floats hold: opaque
@@ -789,7 +824,7 @@ float fog_density_at(Sky s, float y) {
     if (s.fog_density <= 0.0) {
         return 0.0;
     }
-    return s.fog_density * exp(clamp(-s.fog_falloff * max(s.cam_alt + y, -1000.0), -80.0, 80.0));
+    return s.fog_density * exp(clamp(-s.fog_falloff * max(s.cam_alt - s.fog_floor + y, -1000.0), -80.0, 80.0));
 }
 
 // One slice of the light in the air at `uv` on the screen (kept half a
@@ -1087,12 +1122,15 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
         const float wind = length(s.wind);
         if (wind > 0.1) {
             const float2 along = s.wind / wind;
-            const float2 q = float2(dot(at, along), dot(at, float2(-along.y, along.x)));
+            // (The camera's place along and across the wind from the CPU, in doubles, wrapped where
+            // the streaks' cells repeat whole: turning the 4096 m wrapped place made them jump.)
+            const float2 q = s.drift_place + float2(dot(p.xz, along), dot(p.xz, float2(-along.y, along.x)));
             float drift = 0.0;
             [unroll] for (int layer = 0; layer < 2; ++layer) {
                 const float phase = frac(s.time / k_drift_cycle + 0.5 * float(layer));
                 const float weight = 1.0 - abs(2.0 * phase - 1.0);
-                const float2 moved = float2(q.x - wind * 0.7 * phase * k_drift_cycle, q.y);
+                // (Their slide capped: at gale speeds past it they strobed, half a cell a frame.)
+                const float2 moved = float2(q.x - min(wind, 30.0) * 0.7 * phase * k_drift_cycle, q.y);
                 const float n = weather_noise(float2(moved.x * 0.2, moved.y * 2.5), 1.0, 31u + uint(layer)) * 0.7 +
                                 weather_noise(float2(moved.x * 0.5, moved.y * 6.0), 1.0, 41u + uint(layer)) * 0.3;
                 drift += weight * smoothstep(0.5, 0.8, n);
@@ -1115,20 +1153,14 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
 // with the hash repeating to match: the time wraps without a jump, and the
 // numbers stay small. The wind leans the drops.
 static const float k_fall_cycle = 64.0; // seconds
-float3 apply_falling(Sky s, float3 color, float3 dir, float distance) {
-    if ((s.weather_flags & 1u) == 0u) {
-        return color;
-    }
-    const float amount = s.rain + s.snow;
-    if (amount <= 0.0) {
-        return color;
-    }
-    const float snowy = s.snow / amount;
+// One kind of what falls (`flakes`: snow, else rain) at `amount` (0 to 1)
+// over `color` (see apply_falling).
+float3 falling_kind(Sky s, float3 color, float3 dir, float distance, bool flakes, float amount) {
     const float flat = length(dir.xz);
     const float2 dh = flat > 1e-4 ? dir.xz / flat : float2(0.0, -1.0);
     const float turn = atan2(dh.x, -dh.y) * (0.5 / k_pi_sky) + 0.5; // 0 to 1 round the camera
     const float2 tangent = float2(-dh.y, dh.x);
-    const bool flakes = snowy > 0.5; // one look or the other, so a blend never steps the cells
+    const float snowy = flakes ? 1.0 : 0.0;
     const float wind = length(s.wind);
     // In a gale each flake smears into a short streak along its path (a
     // blizzard's look). Only the flake's shape changes with the wind: the
@@ -1179,6 +1211,8 @@ float3 apply_falling(Sky s, float3 color, float3 dir, float distance) {
         const float2 gi = floor(g);
         const int2 cell = int2(gi);
         const int2 periods = int2(int(around), int(fall_cells));
+        // (Rain and snow hash apart: in sleet both fall, neither on the other's cells.)
+        const uint salt = flakes ? 0x5EEDu : 0x4A1Du;
         float alpha = 0.0;
         if (flakes) {
             const float r = max(px * 0.9, 0.006);
@@ -1191,7 +1225,7 @@ float3 apply_falling(Sky s, float3 color, float3 dir, float distance) {
             for (int j = 0; j < rows; ++j) {
                 const int2 at_cell = cell + int2(0, j == 0 ? 0 : (g.y - gi.y < 0.5 ? -1 : 1));
                 const uint2 wrapped = uint2(((at_cell % periods) + periods) % periods);
-                const uint3 key = uint3(wrapped.x | (uint(k) << 20), wrapped.y, 0x5EEDu);
+                const uint3 key = uint3(wrapped.x | (uint(k) << 20), wrapped.y, salt);
                 if (weather_unit(key) > amount * 0.9) {
                     continue; // no flake in this cell
                 }
@@ -1203,18 +1237,56 @@ float3 apply_falling(Sky s, float3 color, float3 dir, float distance) {
                 alpha = max(alpha, (0.85 - 0.3 * gale) * saturate(1.0 - length(float2(d.x, d.y / stretch)) / r));
             }
         } else {
-            const uint2 wrapped = uint2(((cell % periods) + periods) % periods);
-            const uint3 key = uint3(wrapped.x | (uint(k) << 20), wrapped.y, 0x5EEDu);
-            if (weather_unit(key) > amount * 0.9) {
-                continue; // no drop in this cell
-            }
-            const float2 centre = float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u)));
-            const float2 d = (g - gi - centre) * float2(cell_u, cell_v); // metres from the drop's centre
             // A streak along its motion, about 0.3 m long: straight down in the
-            // sheared cells, so it follows the drops' lean.
-            alpha = 0.3 * saturate(1.0 - abs(d.x) / max(px * 0.7, 0.0015)) * saturate(1.0 - abs(d.y) / 0.15);
+            // sheared cells, so it follows the drops' lean. A streak reaches
+            // past its own cell (near the camera a cell is far shorter than it):
+            // the rows it can reach from are looked at too (one row alone cut
+            // the near streaks off flat, all one length).
+            // (Where a cell is twice the streak's half length or more, only the nearer neighbour.)
+            const int reach = min(int(ceil(0.15 / cell_v)), 3);
+            const bool one_side = cell_v >= 0.3;
+            const int nearer = g.y - gi.y < 0.5 ? -1 : 1;
+            for (int j = -reach; j <= reach; ++j) {
+                if (one_side && j != 0 && j != nearer) {
+                    continue;
+                }
+                const int2 at_cell = cell + int2(0, j);
+                const uint2 wrapped = uint2(((at_cell % periods) + periods) % periods);
+                const uint3 key = uint3(wrapped.x | (uint(k) << 20), wrapped.y, salt);
+                if (weather_unit(key) > amount * 0.9) {
+                    continue; // no drop in this cell
+                }
+                const float2 centre = float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u)));
+                const float2 d = (g - float2(at_cell) - centre) * float2(cell_u, cell_v); // metres from the drop's centre
+                alpha = max(alpha, 0.3 * saturate(1.0 - abs(d.x) / max(px * 0.7, 0.0015)) * saturate(1.0 - abs(d.y) / 0.15));
+            }
         }
         c = lerp(c, lit, alpha);
+    }
+    return c;
+}
+
+// Rain and snow falling between the camera and what it sees `distance`
+// away along `dir`: drops on cylinders round the camera (falling_kind).
+// In sleet both fall, each as much as there is of it (one look switched
+// to the other in a frame as the temperature passed half way). None above
+// the clouds' base (a camera up a mountain over a deck, or kilometres up).
+float3 apply_falling(Sky s, float3 color, float3 dir, float distance) {
+    if ((s.weather_flags & 1u) == 0u) {
+        return color;
+    }
+    // (Gone only near the layer's top: it falls inside a low deck too, on a village up in it.)
+    const float thick = max(s.cloud_top - s.cloud_base, 1.0);
+    const float below_clouds = s.cloud_cover > 0.0 ? 1.0 - smoothstep(s.cloud_top - 0.3 * thick, s.cloud_top, s.cam_alt) : 1.0;
+    if (s.rain + s.snow <= 0.0 || below_clouds <= 0.0) {
+        return color;
+    }
+    float3 c = color;
+    if (s.rain > 0.0) {
+        c = falling_kind(s, c, dir, distance, false, s.rain * below_clouds);
+    }
+    if (s.snow > 0.0) {
+        c = falling_kind(s, c, dir, distance, true, s.snow * below_clouds);
     }
     return c;
 }

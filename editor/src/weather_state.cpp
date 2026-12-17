@@ -139,8 +139,11 @@ render::Sky weather_sky(const world::Lighting& lighting, const std::optional<wor
     sky.haze = w.haze;
     sky.cloud_cover = w.cloud_cover;
     sky.cloud_density = w.cloud_density;
-    sky.cloud_base = w.cloud_base;
-    sky.cloud_top = w.cloud_base + w.cloud_thickness;
+    // (Heights from the weather's ground level: a mountain map's clouds over its passes.)
+    const float level = std::isfinite(w.ground_level) ? std::clamp(w.ground_level, -10000.0f, 10000.0f) : 0.0f;
+    sky.cloud_base = level + w.cloud_base;
+    sky.cloud_top = level + w.cloud_base + w.cloud_thickness;
+    sky.fog_floor = level;
     sky.cloud_tile = static_cast<float>(cloud_tile_metres(w));
     sky.cloud_offset = cloud_offset;
     // fog_density 1: things 150 m away mostly hidden (a few optical depths).
@@ -171,6 +174,7 @@ render::Sky weather_sky(const world::Lighting& lighting, const std::optional<wor
 void weather_storms(render::Sky& sky, const std::optional<world::Weather>& weather, const DVec3& storm_offset,
                     const DVec3& camera, double time) {
     sky.storm_count = 0;
+    sky.billow_offset = storm_offset; // (the wind's carry, never rescaled: billows keep their size and place)
     if (!weather || !sky.on) return;
     std::array<world::StormCell, render::k_max_storms> cells{};
     const std::size_t n = world::storm_cells(*weather, camera.x, camera.z, storm_offset, time, cells);
