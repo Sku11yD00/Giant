@@ -10,6 +10,8 @@ clouds, storms, fog, rain and snow. Sections (each can be run alone: python sky_
   G  polar summer midnight, moonless night storm, rain from 20 km up
   N  night: every preset at 23:00 and 02:00 on two days half a moon apart (street, 300 m, a lamp close up,
      looking up), plus lightning in rain and a blizzard by the lamps; the moon's light and phase per shot
+  T  dawn and dusk: seven weathers through twilight, sunrise, early morning, late afternoon, sunset and dusk
+     (45 N at midsummer: the sun rises about 4:15 and sets about 19:45), street + 300 m views
 Shots to screenshots/ (sky_*), per-shot weather + GPU passes to sky_stress_out/frames.jsonl.
 
     python sky_stress_probe.py giant_editor.exe [sections] [--background]"""
@@ -28,7 +30,7 @@ PRESETS = ["clear", "fair", "cloudy", "overcast", "rain", "storm", "thunderheads
 def main() -> int:
     exe = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "giant_editor.exe")
     options = [a for a in sys.argv[2:] if a.startswith("--")]  # editor options (--background)
-    sections = set("".join(a for a in sys.argv[2:] if not a.startswith("--")).upper()) or set("ABCDEFGN")
+    sections = set("".join(a for a in sys.argv[2:] if not a.startswith("--")).upper()) or set("ABCDEFGNT")
     here = os.path.dirname(os.path.abspath(__file__))
     out = os.path.join(here, "sky_stress_out")
     os.makedirs(out, exist_ok=True)
@@ -235,6 +237,17 @@ def main() -> int:
                     cam([4090.0 + k * 2.0, h + 1.7, 0], [4090.0 + k * 2.0, h + 1.0, -60])
                     shot(f"G_wrap_{k}", settle=0.6, picture=(k in (2, 3, 4)))
             safe("G", g)
+        if "T" in sections:
+            for preset in ("clear", "fair", "cloudy", "overcast", "rain", "fog", "snow", "storm"):
+                for hours in (3.6, 4.25, 5.0, 6.0, 18.5, 19.4, 19.8, 20.4):
+                    def t(preset=preset, hours=hours):
+                        tool("set_weather", {"preset": preset, "weather_seconds": 1000})
+                        time_at(hours)
+                        for vname, (pos, look) in (("street", street), ("air300", air)):
+                            cam(pos, look)
+                            shot(f"T_{preset}_{hours:05.2f}_{vname}", settle=1.5)
+                    safe(f"T_{preset}_{hours}", t)
+
         if "N" in sections:
             lamp = ([6, h + 1.7, 6], [14, h + 3.0, -10])
             up = ([0, h + 1.7, 0], [0, h + 2000, -300])
