@@ -1997,7 +1997,8 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   last third of the reach. Kinds together hide 1 - (1 - w1)(1 - w2)...,
   coloured by their shares; the hidden ground's bumps flatten and a
   clump-sized brightness noise keeps it from one flat sheet. The colour is
-  darkened a quarter (a meadow from afar shades itself), but only as the
+  darkened to 0.3 (a meadow from afar shades itself: the blades with
+  their shade read about that on the PC), but only as the
   blades' own ground shade (`grass_shade`, over the reach's last twelfth
   and the shade grid's edge) fades out, so the two never stack. Masks are
   read once a pixel (all masked kinds share the texel). A kind held by an
