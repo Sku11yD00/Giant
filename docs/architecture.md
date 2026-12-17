@@ -6605,13 +6605,37 @@ its own row's keys, where a key cannot go), else to the nearest frame; Alt
 held, to the millisecond. The picked marker is drawn on top, also when its
 pixel column shows another.
 
+Many markers can be selected at once: Ctrl+click adds one or takes it out,
+Shift+click adds, Shift+drag on an empty part of the rows boxes the markers
+in it (with Ctrl too: added to those selected), Ctrl+A selects them all.
+The first picked is the one the inspector shows; the others are kept sorted
+in row order, so a row drawn finds its selected markers by a binary search
+and draws those within the strip, one a pixel column (no allocation a
+frame). A plain click on one of many, let go unmoved, selects it alone.
+Dragging any selected marker moves them all by its move (each dimmed where
+it was and shown where it goes; snapped to frames only, Alt for none) and
+sends one `edit_cutscene_markers` with `shift` on release (moved events go
+after those already at their new times); Delete sends one with `remove`.
+Ctrl+A, Ctrl+C and Ctrl+V wait while a drag or box is in hand. Ctrl+C runs
+`copy_cutscene_markers` and puts its `copied` text on the clipboard; Ctrl+V
+parses the clipboard and runs `paste_cutscene_markers` at the playhead, so
+keys go between cutscenes, scenes and editor sessions as plain text (rule
+8). Each is one undo step (the cutscene kept whole, as `set_cutscene`). The
+selection is found again after any edit by each marker's row and time, as
+the picked one is (events sharing a time each keep their own place among
+them); the commands return the moved or pasted markers' places and the
+timeline selects those. Copied camera keys with no look of their own take
+their cutscene's look; pasted track keys that key no rotation or scale take
+what the track shows at their time.
+
 Keys, on the focused route (`ImGui::Shortcut` with `RouteFocused`, asked
 every frame while the panel or its rows have focus, so they come before the
 viewport's global keys; the panel takes no keyboard navigation, so the
 arrows and Space are its own): Space plays or pauses, Left and Right a frame
 back and on (back is the scrub's way, nothing fired; on is `step_cutscene`
 while it plays or is held, its events fired), Home and End the ends, K keys
-the camera at the playhead, Delete takes the picked marker out (with the
+the camera at the playhead, Ctrl+A, Ctrl+C and Ctrl+V select all, copy
+and paste (above), Delete takes the picked markers out (with the
 panel focused and nothing picked, Delete does nothing: it never deletes the
 selected entity from there). None of these clash with the viewport's W, E,
 R, F, Delete and Ctrl+D or Ctrl+P and Ctrl+Space: the focused route wins

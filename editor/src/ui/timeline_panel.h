@@ -82,13 +82,25 @@ private:
     void move_playhead(const world::Cutscene& c, double t);
     void pick(const TimelineRow& row, u32 index);
     void remove_picked(const world::Cutscene& c);
+    // Multi-select: Ctrl+click adds or takes one out, Shift+click adds, Shift+drag on an empty part
+    // boxes them, Ctrl+A all; Delete takes them all out and a drag moves them all
+    // (edit_cutscene_markers: one undo step); Ctrl+C copies them (copy_cutscene_markers, its text on
+    // the clipboard), Ctrl+V puts them in at the playhead (paste_cutscene_markers, from the clipboard).
+    std::vector<TimelineMarker> selection() const; // the picked one and the others
+    usize selected_count() const { return m_picked ? 1 + m_more.size() : 0; }
+    bool is_selected(const TimelineMarker& m) const;
+    void toggle(const TimelineRow& row, u32 index, bool only_add);
+    void select(const world::Cutscene& c, const std::vector<TimelineMarker>& markers); // (the first picked)
+    void select_all(const world::Cutscene& c);
+    void copy_selection(const world::Cutscene& c);
+    void paste(const world::Cutscene& c);
     void begin_scrub(const world::Cutscene& c);
     void scrub_to(const world::Cutscene& c, double t);
     // play_cutscene's arguments going on with the play a scrub went over, from the playhead.
     ai::Json resume_args() const;
     void end_gestures(const world::Cutscene& c);
 
-    enum class Then : u8 { nothing, previewing, played, select, show_new };
+    enum class Then : u8 { nothing, previewing, played, select, select_many, copied, show_new };
     void run(const char* command, ai::Json args, Then then = Then::nothing);
     void run_queued();
 
@@ -119,6 +131,18 @@ private:
         double t = 0.0;
     };
     std::optional<Picked> m_picked;
+    std::vector<Picked> m_more; // the others selected, in marker order (a binary search a row drawn)
+    // A marker picked found again after an edit (by its row's kind and entity, and its time): false when gone.
+    bool refind(Picked& p) const;
+    // A box being dragged (Shift on an empty part of the rows): where it started, in seconds and rows.
+    struct Box {
+        double from = 0.0;
+        double row_from = 0.0; // (fractional: the pointer's row)
+        bool add = false;      // Ctrl held: added to the selection
+        float pressed_x = 0.0f, pressed_y = 0.0f; // (a box smaller than a drag is a click: no box)
+    };
+    std::optional<Box> m_box;
+    float m_rows_top = 0.0f; // the rows' first row's top this frame (screen, scrolled)
     // A marker being dragged, from where and to.
     struct Drag {
         Picked what;
@@ -126,6 +150,7 @@ private:
         double to = 0.0;
         float pressed_x = 0.0f;
         bool moved = false; // once past k_drag_pixels it follows the pointer (back near the start too)
+        bool collapse = false; // a plain press on one of many selected: let go unmoved, it alone is selected
     };
     std::optional<Drag> m_drag;
     bool m_scrubbing = false;

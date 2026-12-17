@@ -837,3 +837,59 @@ GIANT_TEST("timeline key inspector: a camera key looks at the selected entity, o
     GIANT_CHECK(edit && edit->args["look_at"] == Json({{"entity", b}, {"offset", {0.0, 1.5, 0.0}}}) && f.run(*edit).ok);
     GIANT_CHECK(f.cutscene().camera[1].look_at == *change.look_at);
 }
+
+GIANT_TEST("timeline multi-select: markers named as the commands take them; many moved, taken out, boxed, copied and pasted") {
+    Fixture f;
+    const world::EntityId a = f.entity({0, 0, 0}, "hero");
+    const world::EntityId b = f.entity({0, 0, 5});
+    GIANT_CHECK(f.run("set_cutscene", scene_cut(a, b)).ok);
+    std::string why;
+    // Named and read back, each of the four forms.
+    for (const TimelineMarker m : {TimelineMarker{TimelineRowKind::camera, 0, 2}, TimelineMarker{TimelineRowKind::track, 1, 0},
+                                   TimelineMarker{TimelineRowKind::clips, 0, 1}, TimelineMarker{TimelineRowKind::sounds, 0, 0}}) {
+        GIANT_CHECK(timeline_marker_from(timeline_marker_json(m)) == m);
+    }
+    GIANT_CHECK(!timeline_marker_from(Json{{"track", 1}}) && !timeline_marker_from(Json::array()) && !timeline_marker_from(Json{{"camera_key", -1}}));
+
+    TimelineRows rows;
+    build_timeline_rows(f.cutscene(), f.state.scene, rows);
+    GIANT_CHECK(all_timeline_markers(rows).size() == rows.markers && rows.markers == 3 + 2 + 1 + 2 + 2);
+    // A box over the camera and the first track's rows from 0.5 to 4 s: camera keys at 0 left out, at 4 in; the track's key at 1.
+    const std::vector<TimelineMarker> boxed = timeline_markers_within(rows, 0, 1, 4.0, 0.5);
+    GIANT_CHECK(boxed.size() == 2 && boxed[0] == TimelineMarker({TimelineRowKind::camera, 0, 1}) &&
+                boxed[1] == TimelineMarker({TimelineRowKind::track, 0, 0}));
+    GIANT_CHECK(timeline_markers_within(rows, 2, 99, 0.0, 10.0).size() == 1 + 2 + 2); // (past the last row: kept within)
+
+    // The boxed ones moved 2 s on, one undo step.
+    std::optional<TimelineEdit> edit = shift_timeline_markers(f.cutscene(), boxed, 2.0, why);
+    GIANT_CHECK(edit && std::string(edit->command) == "edit_cutscene_markers");
+    ai::CommandResult r = f.run(*edit);
+    GIANT_CHECK(r.ok && times(f.cutscene(), TimelineRowKind::camera) == std::vector<double>({0, 6, 10}) &&
+                times(f.cutscene(), TimelineRowKind::track, 0) == std::vector<double>({3, 9}));
+    GIANT_CHECK(r.value["markers"].size() == 2 && timeline_marker_from(r.value["markers"][1]) == TimelineMarker({TimelineRowKind::track, 0, 0}));
+    GIANT_CHECK(f.run("undo").ok && times(f.cutscene(), TimelineRowKind::camera) == std::vector<double>({0, 4, 10}));
+    // Gone, or none: refused before any command.
+    GIANT_CHECK(!shift_timeline_markers(f.cutscene(), {}, 1.0, why) && !why.empty());
+    GIANT_CHECK(!shift_timeline_markers(f.cutscene(), {{TimelineRowKind::camera, 0, 9}}, 1.0, why));
+    GIANT_CHECK(!shift_timeline_markers(f.cutscene(), boxed, std::nan(""), why));
+    // Taken out together: the second track's only key (its track goes) and both sounds.
+    edit = remove_timeline_markers(f.cutscene(),
+                                   {{TimelineRowKind::track, 1, 0}, {TimelineRowKind::sounds, 0, 0}, {TimelineRowKind::sounds, 0, 1}}, why);
+    GIANT_CHECK(edit && f.run(*edit).ok && f.cutscene().tracks.size() == 1 && f.cutscene().sounds.empty());
+    GIANT_CHECK(f.run("undo").ok && f.cutscene().tracks.size() == 2 && f.cutscene().sounds.size() == 2);
+
+    // Copied as text (as the clipboard holds it) and pasted at 6 s: the keys and clip put in after.
+    Json list = Json::array();
+    for (const TimelineMarker& m : boxed) list.push_back(timeline_marker_json(m));
+    list.push_back(timeline_marker_json({TimelineRowKind::clips, 0, 0}));
+    r = f.run("copy_cutscene_markers", {{"name", "intro"}, {"markers", list}});
+    GIANT_CHECK(r.ok);
+    const Json text = Json::parse(r.value["copied"].dump()); // (through the clipboard)
+    r = f.run("paste_cutscene_markers", {{"name", "intro"}, {"at", 6.0}, {"markers", text}});
+    GIANT_CHECK(r.ok && r.value["markers"].size() == 3);
+    // Camera key copied at 4 lands at 6 + 3 = 9; the track's at 1 lands at 6 (+0); the clip at 2 at 7.
+    GIANT_CHECK(times(f.cutscene(), TimelineRowKind::camera) == std::vector<double>({0, 4, 9, 10}));
+    GIANT_CHECK(times(f.cutscene(), TimelineRowKind::track, 0) == std::vector<double>({1, 6, 9}));
+    GIANT_CHECK(times(f.cutscene(), TimelineRowKind::clips) == std::vector<double>({2, 6, 7}));
+    for (const Json& j : r.value["markers"]) GIANT_CHECK(timeline_marker_from(j) && timeline_marker_time(f.cutscene(), *timeline_marker_from(j)));
+}
