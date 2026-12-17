@@ -245,6 +245,14 @@ std::optional<std::string> check_recipe_step(const RecipeStep& step) {
             if (!(step.dip >= 0.0f && step.dip <= k_max_path_dip)) {
                 return "a path's dip must be 0 to " + std::to_string(static_cast<int>(k_max_path_dip)) + " metres";
             }
+            if (step.surface != PathSurface::plain) {
+                for (const RecipePathPoint& p : step.path) {
+                    if (p.width > k_max_surfaced_path_width) {
+                        return "a trail's or road's width must be at most " +
+                               std::to_string(static_cast<int>(k_max_surfaced_path_width)) + " metres";
+                    }
+                }
+            }
         }
     } else if (!step.path.empty()) {
         return "only a river or a path takes a path";
@@ -356,8 +364,9 @@ bool recipe_steps_alike(const RecipeStep& a, const RecipeStep& b) {
     case RecipeStepKind::river:
         return a.amount == b.amount && a.path == b.path && a.seed == b.seed;
     case RecipeStepKind::path:
-        // (A trail's dip is its ground; layer and edge are paint, not ground.)
-        return a.amount == b.amount && a.path == b.path && a.surface == b.surface &&
+        // (A trail's dip is its ground; a road's ground is a plain path's; layer and edge are paint.)
+        return a.amount == b.amount && a.path == b.path &&
+               (a.surface == PathSurface::trail) == (b.surface == PathSurface::trail) &&
                (a.surface != PathSurface::trail || a.dip == b.dip);
     case RecipeStepKind::erode:
         return a.amount == b.amount && a.seed == b.seed;
@@ -367,7 +376,8 @@ bool recipe_steps_alike(const RecipeStep& a, const RecipeStep& b) {
 
 bool RecipeStep::operator==(const RecipeStep& other) const {
     return name == other.name && (!takes_map(kind) || made_with == other.made_with) && water == other.water &&
-           (kind != RecipeStepKind::path || (layer == other.layer && edge == other.edge && dip == other.dip)) &&
+           (kind != RecipeStepKind::path ||
+            (surface == other.surface && layer == other.layer && edge == other.edge && dip == other.dip)) &&
            recipe_steps_alike(*this, other);
 }
 

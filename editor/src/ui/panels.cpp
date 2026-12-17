@@ -1492,7 +1492,7 @@ void EditorPanels::draw_ground_recipe() {
         if (ImGui::Combo("Paint layer", &layer, "none\0layer 1\0layer 2\0layer 3\0layer 4\0layer 5\0layer 6\0layer 7\0")) {
             pen.layer = static_cast<u32>(layer);
         }
-        ImGui::TextDisabled("%zu points: click the ground; Backspace takes one back, Enter finishes, Escape drops it",
+        ImGui::TextDisabled("%zu points: click the ground; Backspace takes one back, Enter finishes, Escape drops it and puts the pen away",
                             pen.points.size());
         ImGui::BeginDisabled(pen.points.size() < 2);
         if (ImGui::SmallButton("Finish")) finish_path_draw(m_state, m_commands);

@@ -117,7 +117,15 @@ void FoliageMaskSync::update(const world::Scene& scene, const DVec3& around, dou
     // The drawn masked layers' bits (a layer only kept out of water counts only with water).
     const u32 held = m_bits.held();
     // The recipe's trails and roads, worked out again only when they change.
-    if (!world::same_surfaced_paths(m_paths, scene.recipe)) m_paths = world::surfaced_paths(scene.recipe);
+    // (None looked at while no drawn dense layer keeps off them.)
+    const bool kept_off = std::any_of(scene.scatter.begin(), scene.scatter.end(), [](const world::ScatterLayer& l) {
+        return l.dense && l.keep_off_paths && l.visible && !l.items.empty();
+    });
+    if (!kept_off) {
+        m_paths.clear();
+    } else if (!world::same_surfaced_paths(m_paths, scene.recipe)) {
+        m_paths = world::surfaced_paths(scene.recipe);
+    }
     m_bits.update(scene.scatter, world::has_water(scene.water), !m_paths.empty());
     if (m_bits.held() != held) m_held_from = m_count + 1; // (tiles marked from now on are made without them)
     const bool any = m_bits.size() > 0;

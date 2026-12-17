@@ -164,7 +164,10 @@ CommandResult show_scatter_graph(const Json& args, EditorState& state) {
         if (brush.enabled) brush.error.clear();
     }
     // Taken: the panel opened, and asked to show the target (from its next draw).
-    if (brush.enabled && !state.scatter_brush.enabled) state.brush.enabled = false; // (one brush has the mouse)
+    if (brush.enabled && !state.scatter_brush.enabled) {
+        state.brush.enabled = false; // (one tool has the mouse)
+        state.path_draw.enabled = false;
+    }
     state.scatter_brush = std::move(brush);
     view.asked = std::move(target);
     ++view.serial;

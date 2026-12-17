@@ -64,6 +64,7 @@ constexpr float k_max_recipe_path_width = 512.0f; // metres
 constexpr double k_max_recipe_erode_side = 512.0; // metres: the most an erode step's outline spans each way
 constexpr float k_max_path_edge = 16.0f;  // metres a trail's or road's paint fades over past its side
 constexpr float k_max_path_dip = 2.0f;    // metres a trail sinks in its middle
+constexpr float k_max_surfaced_path_width = 64.0f; // metres: a trail's or road's widest (a plain path: k_max_recipe_path_width)
 
 // A point of a river's or path's spline, and its width there (metres, across).
 struct RecipePathPoint {

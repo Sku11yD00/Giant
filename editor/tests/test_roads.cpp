@@ -81,13 +81,11 @@ GIANT_TEST("trail paint: drawn over the terrain's own paint, raising the path's 
     s.path = {{0.0, 32.0, 6.0f}, {128.0, 32.0, 6.0f}};
     recipe.steps = {s};
     const std::vector<world::SurfacedPath> paths = world::surfaced_paths(recipe);
-    std::vector<world::PathSegment> in_tile;
-    for (const auto& [cell, segment] : world::path_segment_tiles(paths, t.tile_size())) {
-        if (cell == CellCoord{0, 0}) in_tile.push_back(segment);
-    }
-    GIANT_CHECK(!in_tile.empty());
+    const world::PathTiles tiles = world::path_tiles(paths, t.tile_size());
+    GIANT_CHECK(tiles.contains({0, 0}));
+    const std::vector<world::PathRun>& in_tile = tiles.at({0, 0}).runs;
     // No paint of its own: the path's alone, layer 3 on the path, nothing off it.
-    world::Terrain::Paint p = TerrainPaintSync::tile_paint(t, {0, 0}, paths, in_tile);
+    world::Terrain::Paint p = TerrainPaintSync::tile_paint(t.paint({0, 0}), 16, 0.0, 0.0, t.spacing(), paths, in_tile);
     const auto weight = [&](const world::Terrain::Paint& paint, u32 i, u32 j, u32 layer) {
         return paint[(usize{j} * 16 + i) * world::k_paint_channels + layer - 1];
     };
@@ -97,11 +95,13 @@ GIANT_TEST("trail paint: drawn over the terrain's own paint, raising the path's 
     world::Terrain::Paint own(16 * 16 * world::k_paint_channels, 0);
     own[(8 * 16 + 4) * world::k_paint_channels + 0] = 200; // layer 1 on the path
     own[(0 * 16 + 4) * world::k_paint_channels + 2] = 90;  // layer 3 off it
+    own[(8 * 16 + 4) * world::k_paint_channels + 5] = 250; // layer 6 on it: lowered under the trail
     t.set_paint({0, 0}, own);
-    p = TerrainPaintSync::tile_paint(t, {0, 0}, paths, in_tile);
+    p = TerrainPaintSync::tile_paint(t.paint({0, 0}), 16, 0.0, 0.0, t.spacing(), paths, in_tile);
     GIANT_CHECK(weight(p, 4, 8, 1) == 200 && weight(p, 4, 8, 3) == 255 && weight(p, 4, 0, 3) == 90);
+    GIANT_CHECK(weight(p, 4, 8, 6) == 0);
     GIANT_CHECK(*t.paint({0, 0}) == own);
     // No segments: the terrain's alone; neither: none.
-    GIANT_CHECK(TerrainPaintSync::tile_paint(t, {0, 0}, paths, {}) == own);
-    GIANT_CHECK(TerrainPaintSync::tile_paint(t, {1, 0}, paths, {}).empty());
+    GIANT_CHECK(TerrainPaintSync::tile_paint(t.paint({0, 0}), 16, 0.0, 0.0, t.spacing(), paths, {}) == own);
+    GIANT_CHECK(TerrainPaintSync::tile_paint(t.paint({1, 0}), 16, 64.0, 0.0, t.spacing(), paths, {}).empty());
 }

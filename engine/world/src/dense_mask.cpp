@@ -237,15 +237,13 @@ std::optional<std::vector<DenseMaskChange>> dense_mask_changes(const DenseMask& 
         std::set_symmetric_difference(x.begin(), x.end(), y.begin(), y.end(), std::back_inserter(changed), dab_before);
         for (const ScatterDab& d : changed) out.push_back({dab_area(d), std::nullopt, 0.0f});
     }
-    // Paths: each changed, added or gone, its old and new boxes (one taken from the middle moves
-    // the rest: they count as changed).
-    const std::span<const SurfacedPath> paths_was = before.paths(), paths_now = after.paths();
-    for (usize k = 0; k < std::max(paths_was.size(), paths_now.size()); ++k) {
-        const SurfacedPath* a = k < paths_was.size() ? &paths_was[k] : nullptr;
-        const SurfacedPath* b = k < paths_now.size() ? &paths_now[k] : nullptr;
-        if (a != nullptr && b != nullptr && *a == *b) continue;
-        for (const SurfacedPath* p : {a, b}) {
-            if (p != nullptr) out.push_back({{p->x0, p->z0, p->x1, p->z1}, std::nullopt, 0.0f});
+    // Paths: the cells (k_cell_size squares) where what covers them changed, so a path moved in
+    // one place makes the masks near there alone again.
+    if (!std::ranges::equal(before.paths(), after.paths())) {
+        const PathTiles was = path_tiles(before.paths(), k_cell_size), now = path_tiles(after.paths(), k_cell_size);
+        for (const CellCoord c : changed_path_tiles(was, now)) {
+            out.push_back({{c.x * k_cell_size, c.z * k_cell_size, (c.x + 1) * k_cell_size, (c.z + 1) * k_cell_size},
+                           std::nullopt, 0.0f});
         }
     }
     // Water: each body changed, added or gone, its old and new bounds (one taken from the middle

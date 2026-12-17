@@ -1,7 +1,8 @@
 // The editor's path pen: with it on (EditorState::path_draw, set in the
 // Terrain panel's ground recipe), each left click on the ground lays the
 // next point of a new trail or road; Backspace takes the last one back,
-// Enter finishes it and Escape drops it. Finishing adds a path step to the
+// Enter finishes it and Escape drops it and puts the pen away (keys only
+// while no panel has the keyboard: click the viewport after a panel). Finishing adds a path step to the
 // ground recipe through set_ground_recipe (the command people and the AI
 // share), so it is one undo step and the ground, the paint and the grass
 // follow it as they follow any recipe edit.
