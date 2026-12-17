@@ -48,6 +48,8 @@ constexpr usize k_owed_changes = 64;
 constexpr double k_region = 64.0;
 // Marks (cheap set inserts) between looks at the clock.
 constexpr u64 k_marks_per_check = 256;
+// Instances a find job looks at between looks at the clock (whole cells of the grid at a time).
+constexpr usize k_job_looks = 2048;
 // Bricks being built at once (on the workers or waiting for one): enough to keep them busy.
 constexpr usize k_most_builds = 32;
 // A brick over at most this many instances and water triangles is built on the main thread as it is gathered (as the
@@ -1583,6 +1585,10 @@ void VoxelScene::remove_range(u32 first, u32 count) {
     ++m_copies_stamp; // (the copies after them move down)
     m_copy_mesh.erase(m_copy_mesh.begin() + first, m_copy_mesh.begin() + first + count);
     m_copy_material.erase(m_copy_material.begin() + first, m_copy_material.begin() + first + count);
+    if (m_job_seen.size() > first) { // (what the find job finding has seen moves down with them)
+        const usize end = std::min<usize>(usize{first} + count, m_job_seen.size());
+        m_job_seen.erase(m_job_seen.begin() + first, m_job_seen.begin() + static_cast<std::ptrdiff_t>(end));
+    }
     grid_rebuild();
     // Indices past the run shift down.
     m_changed.assign(m_copies.size(), 0);
@@ -1987,41 +1993,54 @@ void VoxelScene::add_jobs(const Box& box, JobKind kind) {
     }
 }
 
-void VoxelScene::enter(const voxel::BrickBox& box) {
-    // The slots of a slab coming into view held bricks that just left it.
+void VoxelScene::enter(const voxel::BrickBox& box, bool forget_left) {
+    // The slots of a slab coming into view held bricks that just left it. (A tight walk: at tens of
+    // metres a frame, or a cut or jump, the slabs of every level that moved are hundreds of
+    // thousands of slots, all in one frame.)
     const u32 level = box.level;
     const i32 n = m_clipmap.desc().bricks_per_axis;
+    const u32 mask = static_cast<u32>(n - 1); // (a power of two)
     const u32 base = level * m_clipmap.slots_per_level();
-    const auto wrap = [n](i32 v) { return static_cast<u32>(((v % n) + n) % n); };
+    u32* const slots = m_slots.data() + base;
+    voxel::BrickCoord* const bricks = m_slot_bricks.data() + base;
+    u32 lo = m_dirty_lo[level];
+    u32 hi = m_dirty_hi[level];
+    u32 unbuilt = m_unbuilt[level];
     for (i32 z = box.min.z; z < box.max.z; ++z) {
+        const u32 plane = static_cast<u32>(n) * static_cast<u32>(n) * (static_cast<u32>(z) & mask);
         for (i32 y = box.min.y; y < box.max.y; ++y) {
-            const u32 row = static_cast<u32>(n) * (wrap(y) + static_cast<u32>(n) * wrap(z));
+            const u32 row = plane + static_cast<u32>(n) * (static_cast<u32>(y) & mask);
             for (i32 x = box.min.x; x < box.max.x; ++x) {
-                const u32 slot = row + wrap(x);
-                u32& value = m_slots[base + slot];
-                if (value < gpu::k_unbuilt) {
-                    forget_stand_in(level, value);
-                    m_free.push_back(value);
-                    --m_used;
-                    m_loose[level] = true;
-                }
+                const u32 slot = row + (static_cast<u32>(x) & mask);
+                u32& value = slots[slot];
                 if (value != gpu::k_unbuilt) {
-                    ++m_unbuilt[level];
+                    if (value < gpu::k_unbuilt) {
+                        forget_stand_in(level, value);
+                        m_free.push_back(value);
+                        --m_used;
+                        m_loose[level] = true;
+                    }
+                    ++unbuilt;
                     value = gpu::k_unbuilt;
-                    m_dirty_lo[level] = std::min(m_dirty_lo[level], slot);
-                    m_dirty_hi[level] = std::max(m_dirty_hi[level], slot + 1);
+                    lo = std::min(lo, slot);
+                    hi = std::max(hi, slot + 1);
                 }
+                voxel::BrickCoord& held = bricks[slot];
                 // The brick that had this slot is out of the window now (its slot is another's):
                 // forgotten here, so that nothing walks the queues of bricks waiting to be built,
                 // which hold tens of thousands at speed. They keep the key until it is popped.
-                const voxel::BrickCoord left = m_slot_bricks[base + slot];
-                if (!m_pending.empty() && left != voxel::BrickCoord{x, y, z} && !m_clipmap.contains(level, left)) {
-                    m_pending.erase(Key{level, left});
+                // (Or all at once after, when fewer wait than slots came in: forget_left false.)
+                if (forget_left && !m_pending.empty() && held != voxel::BrickCoord{x, y, z} &&
+                    !m_clipmap.contains(level, held)) {
+                    m_pending.erase(Key{level, held});
                 }
-                m_slot_bricks[base + slot] = {x, y, z};
+                held = {x, y, z};
             }
         }
     }
+    m_dirty_lo[level] = lo;
+    m_dirty_hi[level] = hi;
+    m_unbuilt[level] = unbuilt;
     Job job;
     job.box = box;
     job.kind = JobKind::find;
@@ -2042,6 +2061,94 @@ void VoxelScene::mark(u32 level, const voxel::BrickCoord& brick) {
 
 bool VoxelScene::pending(u32 level, const voxel::BrickCoord& brick) const {
     return m_pending.count(Key{level, brick}) != 0;
+}
+
+void VoxelScene::list_cells(const Box& q, std::vector<Cell>& out) const {
+    // The same cells find_into walks, as a list.
+    if (q.empty()) {
+        return;
+    }
+    const Cell lo{cell_of(q.min.x), cell_of(q.min.y), cell_of(q.min.z)};
+    const Cell hi{cell_of(q.max.x), cell_of(q.max.y), cell_of(q.max.z)};
+    const auto in = [&](const Cell& c) {
+        return c.x >= lo.x && c.x <= hi.x && c.y >= lo.y && c.y <= hi.y && c.z >= lo.z && c.z <= hi.z;
+    };
+    const u64 cells = u64(hi.x - lo.x + 1) * u64(hi.y - lo.y + 1) * u64(hi.z - lo.z + 1);
+    if (cells > 64) {
+        // (As find_into: the occupied cells of the coarse cells it covers, or of every one.)
+        const Cell clo = coarse_of(lo);
+        const Cell chi = coarse_of(hi);
+        const auto fine = [&](const std::vector<Fine>& cells_in) {
+            for (const Fine& f : cells_in) {
+                if (in(f.cell) && !f.list->empty()) {
+                    out.push_back(f.cell);
+                }
+            }
+        };
+        const u64 coarse = u64(chi.x - clo.x + 1) * u64(chi.y - clo.y + 1) * u64(chi.z - clo.z + 1);
+        if (coarse > m_coarse.size()) {
+            for (const auto& [c, cells_in] : m_coarse) {
+                if (c.x >= clo.x && c.x <= chi.x && c.y >= clo.y && c.y <= chi.y && c.z >= clo.z && c.z <= chi.z) {
+                    fine(cells_in);
+                }
+            }
+            return;
+        }
+        for (i32 z = clo.z; z <= chi.z; ++z) {
+            for (i32 y = clo.y; y <= chi.y; ++y) {
+                for (i32 x = clo.x; x <= chi.x; ++x) {
+                    if (const auto it = m_coarse.find(Cell{x, y, z}); it != m_coarse.end()) {
+                        fine(it->second);
+                    }
+                }
+            }
+        }
+        return;
+    }
+    for (i32 z = lo.z; z <= hi.z; ++z) {
+        for (i32 y = lo.y; y <= hi.y; ++y) {
+            for (i32 x = lo.x; x <= hi.x; ++x) {
+                if (const auto it = m_grid.find(Cell{x, y, z}); it != m_grid.end() && !it->second.empty()) {
+                    out.push_back(it->first);
+                }
+            }
+        }
+    }
+}
+
+template <typename OutOfTime>
+bool VoxelScene::find_share(Job& job, const Box& q, const OutOfTime& out_of_time) {
+    m_job_seen.resize(m_copies.size(), 0u);
+    usize looks = 0;
+    const auto walk = [&](const std::vector<u32>& list) {
+        for (const u32 i : list) {
+            if (i < m_job_seen.size() && m_job_seen[i] != m_job_stamp) {
+                m_job_seen[i] = m_job_stamp;
+                const Box& b = m_copies[i].box;
+                if (overlaps(b.min, b.max, q.min, q.max)) {
+                    job.found.push_back(i);
+                }
+            }
+        }
+        looks += list.size();
+    };
+    while (job.cell_next < job.cells.size()) {
+        if (const auto it = m_grid.find(job.cells[job.cell_next]); it != m_grid.end()) {
+            walk(it->second);
+        }
+        ++job.cell_next;
+        if (looks >= k_job_looks) {
+            looks = 0;
+            if (out_of_time()) {
+                return false;
+            }
+        }
+    }
+    walk(m_large);
+    job.finding = false;
+    job.cells.clear();
+    job.cells.shrink_to_fit();
+    return true;
 }
 
 template <typename OutOfTime>
@@ -2065,9 +2172,19 @@ bool VoxelScene::run_job(Job& job, const OutOfTime& out_of_time) {
         job.water_done = false;
         job.far_done = false;
         if (job.kind == JobKind::find) {
-            find({m_clipmap.brick_min(level, box.min), m_clipmap.brick_min(level, box.max)});
-            job.found = m_found;
+            job.finding = true;
+            job.cells.clear();
+            job.cell_next = 0;
+            list_cells({m_clipmap.brick_min(level, box.min), m_clipmap.brick_min(level, box.max)}, job.cells);
+            if (++m_job_stamp == 0) {
+                std::fill(m_job_seen.begin(), m_job_seen.end(), 0u);
+                m_job_stamp = 1;
+            }
         }
+    }
+    if (job.finding && !find_share(job, {m_clipmap.brick_min(level, box.min), m_clipmap.brick_min(level, box.max)},
+                                   out_of_time)) {
+        return false;
     }
     const u32 slots = m_clipmap.slots_per_level();
     const u64 count = box.count();
@@ -3214,12 +3331,25 @@ void VoxelScene::update(rhi::CommandList& cmd, const DVec3& camera, std::span<co
     if (!entered.empty()) {
         cancel_builds(false); // (after a teleport, the new window's bricks start at once)
     }
-    for (usize i = entered.size(); i-- > 0;) {
-        enter(entered[i]);
+    u64 came = 0;
+    for (const voxel::BrickBox& box : entered) {
+        came += box.count();
     }
+    // Bricks waiting that left the window: forgotten slot by slot as their slots come in, or, when
+    // fewer wait than twice the slots that came in (most frames that move far; a step through the
+    // set costs about a third of a look-up in it), in one pass over those waiting.
+    const bool sweep = m_pending.size() < 2 * came;
+    for (usize i = entered.size(); i-- > 0;) {
+        enter(entered[i], !sweep);
+    }
+    if (sweep && !m_pending.empty()) {
+        std::erase_if(m_pending, [this](const Key& key) { return !m_clipmap.contains(key.level, key.brick); });
+    }
+
     // The keys of bricks left behind are dropped as they are popped (start_build), and `enter`
-    // has forgotten them already. A queue grown past twice the bricks waiting (and a level's
-    // worth: 32,768 by default) is mostly keys of bricks gone, or of ones that left, came back
+    // or the pass over those waiting has forgotten them already (none left waiting: the queues
+    // are emptied, the cheapest way after a cut or a jump). A queue grown past twice the bricks
+    // waiting (and a level's worth: 32,768 by default) is mostly keys of bricks gone, or of ones that left, came back
     // and were queued again: those are taken out, so that a long flight cannot grow a queue
     // without end. What is kept is at most the bricks waiting, so the walk is paid for by the
     // keys it removes (never every frame).
@@ -3234,6 +3364,12 @@ void VoxelScene::update(rhi::CommandList& cmd, const DVec3& camera, std::span<co
         }
         queue = std::move(kept);
     };
+    if (m_pending.empty()) {
+        for (std::deque<Key>& queue : m_order) {
+            queue.clear();
+        }
+        m_again.clear();
+    }
     for (std::deque<Key>& queue : m_order) {
         if (queue.size() > most_queued) {
             without_stale(queue);
