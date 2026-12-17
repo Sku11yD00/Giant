@@ -812,7 +812,7 @@ GIANT_TEST("timeline key inspector: a camera key looks at the selected entity, o
     GIANT_CHECK(f.run("set_cutscene", scene_cut(a, b)).ok);
     std::string why;
     TimelineKeyChange change;
-    change.look_at = world::CameraLook{world::CameraLook::Kind::entity, b, {}};
+    change.look_at = world::CameraLook{world::CameraLook::Kind::entity, b, {}, std::nullopt};
     std::optional<TimelineEdit> edit = change_timeline_key(f.cutscene(), {TimelineRowKind::camera, 0, 1}, change, why);
     GIANT_CHECK(edit && edit->args["look_at"] == b && !edit->args.contains("position") && !edit->args.contains("ease"));
     GIANT_CHECK(f.run(*edit).ok && f.cutscene().camera[1].look_at.entity == b);
@@ -820,11 +820,20 @@ GIANT_TEST("timeline key inspector: a camera key looks at the selected entity, o
     edit = change_timeline_key(f.cutscene(), {TimelineRowKind::camera, 0, 1}, change, why);
     GIANT_CHECK(edit && edit->args["look_at"].is_null());
     GIANT_CHECK(f.run(*edit).ok && !f.cutscene().camera[1].look_at.on());
-    change.look_at = world::CameraLook{world::CameraLook::Kind::point, 0, {1, 2, 3}};
+    change.look_at = world::CameraLook{world::CameraLook::Kind::point, 0, {1, 2, 3}, std::nullopt};
     edit = change_timeline_key(f.cutscene(), {TimelineRowKind::camera, 0, 1}, change, why);
     GIANT_CHECK(edit && edit->args["look_at"] == Json::array({1.0, 2.0, 3.0}) && f.run(*edit).ok);
     GIANT_CHECK(f.cutscene().camera[1].look_at.point == DVec3(1, 2, 3));
     // Only a camera key looks at something.
     GIANT_CHECK(!change_timeline_key(f.cutscene(), {TimelineRowKind::track, 0, 1}, change, why) && why.find("camera") != std::string::npos);
     GIANT_CHECK(f.run("undo").ok && !f.cutscene().camera[1].look_at.on());
+    // Own view (the cutscene's look_at not turning it), and an entity with an offset, sent as the command takes them.
+    change.look_at = world::CameraLook{world::CameraLook::Kind::own, 0, {}, std::nullopt};
+    edit = change_timeline_key(f.cutscene(), {TimelineRowKind::camera, 0, 1}, change, why);
+    GIANT_CHECK(edit && edit->args["look_at"] == "own" && f.run(*edit).ok);
+    GIANT_CHECK(f.cutscene().camera[1].look_at.kind == world::CameraLook::Kind::own);
+    change.look_at = world::CameraLook{world::CameraLook::Kind::entity, b, {}, DVec3{0, 1.5, 0}};
+    edit = change_timeline_key(f.cutscene(), {TimelineRowKind::camera, 0, 1}, change, why);
+    GIANT_CHECK(edit && edit->args["look_at"] == Json({{"entity", b}, {"offset", {0.0, 1.5, 0.0}}}) && f.run(*edit).ok);
+    GIANT_CHECK(f.cutscene().camera[1].look_at == *change.look_at);
 }

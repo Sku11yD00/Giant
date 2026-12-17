@@ -59,6 +59,7 @@ Json export_json(const CutsceneExport& e) {
     j["settle"] = job.settle;
     j["settle_waits"] = e.settle_waits();
     j["settle_gave_up"] = e.settle_gave_up();
+    j["settle_stuck"] = e.settle_stuck(); // (busy taken as never coming: frames settle on what is more)
     j["held"] = e.held();
     j["readbacks"] = e.readbacks_in_flight(); // (captured on the GPU, not yet read back)
     j["frames_kept"] = job.png ? "png" : "none";
@@ -219,9 +220,12 @@ void register_export_commands(ai::CommandRegistry& registry, EditorState& state)
          "frames held: the export waits for the workers, nothing is dropped). `preroll` (0 to 10 s, default 0) "
          "runs the game that long at fixed 1/fps steps before the first frame, the cutscene held at `from` "
          "(its camera there, no events fired, nothing written), so cloth, hair, particles, physics and water "
-         "come to rest. `settle` (default true) holds each frame still (time 0) while streaming near the "
-         "camera is still busy (tiles, plants, voxel bricks and their light, textures changing), at most 120 "
-         "loop frames a frame (then it is taken as it is: settle_gave_up). Meanwhile the player and the "
+         "come to rest; it begins once the world at `from` is in. `settle` (default true) holds each frame still "
+         "(time 0) while streaming near the camera is still busy (tiles, plants, voxel bricks and their light, "
+         "textures changing; not the far ground), at most 120 loop frames a frame, the world streaming at "
+         "loading rates meanwhile (taken as it is once it stops dropping: settle_gave_up, settle_stuck). "
+         "Settled frames have had more frames of the voxel light gathering over them than live ones (their "
+         "noise may differ frame to frame). Meanwhile the player and the "
          "editor camera are held, the speakers silent, and step_cutscene and the cutscene edits refused; "
          "stop_cutscene, play_cutscene or another scene fails it. Refused when the disk lacks room for it. "
          "Without ffmpeg the frames and sound.wav are left and `ffmpeg` is false. Writes files: not undoable. "
@@ -259,8 +263,10 @@ void register_export_commands(ai::CommandRegistry& registry, EditorState& state)
          "`sounds` in the track and `sounds_missing` (not loaded, or their entity gone), `waits` (frames held "
          "still for a free readback or worker, or while the folder is readied) and `world_waits` (for the world "
          "round a camera cut), `preroll` (seconds asked), `prerolled` of `preroll_frames` (its steps), `settle`, "
-         "`settle_waits` (loop frames held for streaming near the camera) and `settle_gave_up` (frames taken "
-         "still busy, after 120), `held` (frames read, not yet written; 3 at most), `readbacks` (frames drawn whose "
+         "`settle_waits` (loop frames held for streaming near the camera: each frame is drawn once first, then "
+         "held while it still comes in), `settle_gave_up` (frames taken still busy: it stopped dropping for 8 "
+         "loop frames, or 120 passed) and `settle_stuck` (what was left busy over 3 such frames in a row, taken "
+         "as never coming: frames after settle on what is more; 0: none), `held` (frames read, not yet written; 3 at most), `readbacks` (frames drawn whose "
          "pixels are still on their way back from the GPU; 3 at most, 0 once it ended or stopped), `video` (not_yet, no_ffmpeg, running, made, failed, off), `ffmpeg` "
          "(found: true or false; null before it is looked for), `video_path` once made and `last_error`.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},

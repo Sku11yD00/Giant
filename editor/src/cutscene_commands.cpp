@@ -61,18 +61,31 @@ Json fov_schema() {
     return number(world::k_min_cutscene_fov, world::k_max_cutscene_fov,
                   "Vertical field of view, degrees, as set_camera's; on every key or none (none: the view's own).");
 }
-// A camera key's (or the cutscene's) look_at: an entity's id or a point; `clearable`: null takes it off.
-Json look_at_schema(bool clearable, const char* description) {
+// A camera key's (or the cutscene's) look_at: an entity's id, {entity, offset} or a point; `key`
+// (a camera key's): "own" too; `clearable`: null takes it off.
+Json look_at_schema(bool key, bool clearable, const char* description) {
     const double reach = world::k_max_cutscene_reach;
-    Json types = Json::array({"integer", "array"});
+    Json types = Json::array({"integer", "array", "object"});
+    if (key) types.push_back("string");
     if (clearable) types.push_back("null");
-    return {{"type", std::move(types)},
-            {"minimum", 1},
-            {"maximum", 9007199254740991.0},
-            {"items", {{"type", "number"}, {"minimum", -reach}, {"maximum", reach}}},
-            {"minItems", 3},
-            {"maxItems", 3},
-            {"description", description}};
+    Json schema = {{"type", std::move(types)},
+                   {"minimum", 1},
+                   {"maximum", 9007199254740991.0},
+                   {"items", {{"type", "number"}, {"minimum", -reach}, {"maximum", reach}}},
+                   {"minItems", 3},
+                   {"maxItems", 3},
+                   {"additionalProperties", false},
+                   {"required", {"entity"}},
+                   {"properties",
+                    {{"entity", id_schema("The entity looked at.")},
+                     {"offset", point_schema("Aimed this far from its position, world metres [x, y, z] (default: the "
+                                             "middle of a skinned character's body, else its position).")}}},
+                   {"description", description}};
+    if (key) {
+        schema["minLength"] = 3;
+        schema["maxLength"] = 3;
+    }
+    return schema;
 }
 
 Json rotation_schema() {
@@ -108,9 +121,11 @@ Json cutscene_properties() {
                                {"pitch", pitch_schema()},
                                {"vertical_fov_degrees", fov_schema()},
                                {"ease", ease_schema()},
-                               {"look_at", look_at_schema(false, "What it looks at: an entity's id (where it is drawn at that "
-                                                                 "moment) or a point [x, y, z]; its yaw and pitch then unused. "
-                                                                 "Default: the cutscene's look_at, or none.")}}}};
+                               {"look_at", look_at_schema(true, false, "What it looks at: an entity's id (where it is drawn at "
+                                                                       "that moment), {entity, offset}, or a point [x, y, z]; its "
+                                                                       "yaw and pitch then unused; or \"own\": its yaw and pitch "
+                                                                       "under the cutscene's look_at. Default: the cutscene's "
+                                                                       "look_at, or none.")}}}};
     const Json entity_key = {{"type", "object"},
                              {"additionalProperties", false},
                              {"required", {"t", "position"}},
@@ -126,8 +141,8 @@ Json cutscene_properties() {
         {"end", {{"enum", {"stop", "hold", "loop"}},
                  {"description", "At its end: stop (the default: the view handed back, its entities back where the "
                                  "scene has them), hold (its last moment until stop_cutscene) or loop."}}},
-        {"look_at", look_at_schema(false, "What camera keys without their own look_at look at: an entity's id or a "
-                                          "point [x, y, z]. Default none (their yaw and pitch).")},
+        {"look_at", look_at_schema(false, false, "What camera keys without their own look_at look at: an entity's id, "
+                                                 "{entity, offset} or a point [x, y, z]. Default none (their yaw and pitch).")},
         {"camera", {{"type", "array"},
                     {"maxItems", world::k_max_cutscene_keys},
                     {"items", camera_key},
@@ -406,6 +421,45 @@ std::optional<Quat> rotation_from(const Json& j) {
                 static_cast<float>(q[3] / length)};
 }
 
+// A look_at as given (`key`: a camera key's, \"own\" too); none and `why` when it is not one.
+std::optional<world::CameraLook> camera_look_from(const Json& l, bool key, std::string& why) {
+    world::CameraLook look;
+    if (l.is_null()) return look;
+    if (l.is_array()) {
+        look.kind = world::CameraLook::Kind::point;
+        look.point = dvec3_from(l);
+    } else if (l.is_object()) {
+        look.kind = world::CameraLook::Kind::entity;
+        look.entity = l["entity"].get<world::EntityId>();
+        if (l.contains("offset")) look.offset = dvec3_from(l["offset"]);
+    } else if (l.is_string()) {
+        if (!key || l.get<std::string>() != "own") {
+            why = key ? "the one word it takes is \"own\"" : "must be an entity's id, {entity, offset} or a point";
+            return std::nullopt;
+        }
+        look.kind = world::CameraLook::Kind::own;
+    } else {
+        look.kind = world::CameraLook::Kind::entity;
+        look.entity = l.get<world::EntityId>();
+    }
+    return look;
+}
+
+// What a camera key faces: its own look_at, or the cutscene's for a key without one (null: its yaw
+// and pitch).
+Json looks_at_json(const world::CameraKey& k, const world::CameraLook& cutscene_look) {
+    if (k.look_at.aims()) return camera_look_args(k.look_at);
+    if (k.look_at.kind == world::CameraLook::Kind::none && cutscene_look.aims()) return camera_look_args(cutscene_look);
+    return nullptr;
+}
+
+// Where entities a camera key of `c` looks at are drawn now (the scene's, as the cutscene playing
+// has them), its tracks at the time asked.
+CutsceneLookTargets look_targets_for(const EditorState& state, const Cutscene& c) {
+    const DrawnPoseMaps drawn = state.cutscenes != nullptr ? state.cutscenes->drawn_poses : DrawnPoseMaps{};
+    return CutsceneLookTargets(state.scene, drawn, state.meshes, &c);
+}
+
 // set_cutscene_key's work (key_camera_here's too): one camera key, or one
 // track key, put at `t` (the one there replaced, the fields given changed).
 CommandResult set_key(EditorState& state, CommandContext& context, const Json& args) {
@@ -423,32 +477,30 @@ CommandResult set_key(EditorState& state, CommandContext& context, const Json& a
         for (const char* no : {"rotation", "scale"}) {
             if (args.contains(no)) return CommandResult::failure(std::string(no) + " is for a track's key (give entity or track)");
         }
-        // What it looks at: an entity (here, or maybe in a cell not loaded), a point, or (null) none.
+        // What it looks at: an entity (here, or maybe in a cell not loaded), a point, its own view, or
+        // (null) none set.
         std::optional<world::CameraLook> look;
         if (args.contains("look_at")) {
-            const Json& l = args["look_at"];
-            look.emplace();
-            if (l.is_array()) {
-                look->kind = world::CameraLook::Kind::point;
-                look->point = dvec3_from(l);
-            } else if (!l.is_null()) {
-                look->kind = world::CameraLook::Kind::entity;
-                look->entity = l.get<world::EntityId>();
-                if (state.scene.find(look->entity) == nullptr && !may_be_elsewhere(state)) {
-                    return CommandResult::failure("look_at: entity " + std::to_string(look->entity) + " is not in the scene");
-                }
+            std::string why;
+            look = camera_look_from(args["look_at"], true, why);
+            if (!look) return CommandResult::failure("look_at: " + why);
+            if (look->kind == world::CameraLook::Kind::entity && state.scene.find(look->entity) == nullptr && !may_be_elsewhere(state)) {
+                return CommandResult::failure("look_at: entity " + std::to_string(look->entity) + " is not in the scene");
             }
         }
         std::vector<world::CameraKey>& keys = c.camera;
         const std::optional<usize> at = cutscene_key_at(keys, t);
+        const CutsceneLookTargets targets = look_targets_for(state, c);
         world::CameraKey k;
         if (at) {
             k = keys[*at];
         } else if (!keys.empty()) {
-            // A new key starts where the camera is at `t` (fields not given).
-            // (Its look as there, of its own: what the keys round it look at is theirs.)
-            const world::CameraPose p = world::sample_camera(keys, t);
-            k = {t, p.position, p.yaw_degrees, p.pitch_degrees, p.fov_degrees, world::CutsceneEase::linear, {}};
+            // A new key starts where the camera is at `t`, facing as it does there (what the keys round
+            // it look at, where it is drawn), and looks at what the key before it does (fields not given).
+            const world::CameraPose p = world::sample_camera(c, t, &targets);
+            const usize before = insert_at(keys, t);
+            k = {t, p.position, p.yaw_degrees, p.pitch_degrees, p.fov_degrees, world::CutsceneEase::linear,
+                 before > 0 ? keys[before - 1].look_at : world::CameraLook{}};
         } else {
             if (!args.contains("position")) return CommandResult::failure("position is needed for the first camera key");
             k.t = t;
@@ -457,7 +509,16 @@ CommandResult set_key(EditorState& state, CommandContext& context, const Json& a
         k.yaw_degrees = args.value("yaw", k.yaw_degrees);
         k.pitch_degrees = args.value("pitch", k.pitch_degrees);
         k.fov_degrees = args.value("vertical_fov_degrees", k.fov_degrees);
-        if (look) k.look_at = *look;
+        if (look && !(*look == k.look_at)) {
+            // Its look set or taken off: the facing it gets (set) or had (taken off) kept as its own yaw
+            // and pitch (those not given), so taking the look off later keeps the view.
+            world::CameraKey facing = k;
+            if (look->aims()) facing.look_at = *look;
+            const auto [yaw, pitch] = world::camera_key_facing(facing, c.look_at, k.position, t, &targets);
+            if (!args.contains("yaw")) k.yaw_degrees = static_cast<float>(std::remainder(static_cast<double>(yaw), 360.0));
+            if (!args.contains("pitch")) k.pitch_degrees = std::clamp(pitch, -89.0f, 89.0f);
+            k.look_at = *look;
+        }
         if (ease) k.ease = *ease;
         const usize index = at ? *at : insert_at(keys, t);
         if (at) {
@@ -465,7 +526,7 @@ CommandResult set_key(EditorState& state, CommandContext& context, const Json& a
         } else {
             keys.insert(keys.begin() + static_cast<std::ptrdiff_t>(index), k);
         }
-        out = {{"camera_key", index}, {"replaced", at.has_value()}};
+        out = {{"camera_key", index}, {"replaced", at.has_value()}, {"looks_at", looks_at_json(k, c.look_at)}};
     } else {
         for (const char* no : {"yaw", "pitch", "vertical_fov_degrees", "look_at"}) {
             if (args.contains(no)) return CommandResult::failure(std::string(no) + " is for a camera key (leave out entity and track)");
@@ -554,9 +615,14 @@ Json key_properties(bool removing) {
     p["yaw"] = yaw_schema();
     p["pitch"] = pitch_schema();
     p["vertical_fov_degrees"] = fov_schema();
-    p["look_at"] = look_at_schema(true, "A camera key's: what it looks at, an entity's id (where it is drawn at that moment; it "
-                                        "must be in the scene) or a point [x, y, z]; its yaw and pitch then unused. null takes "
-                                        "it off (its yaw and pitch, or the cutscene's look_at). Left out: kept.");
+    p["look_at"] = look_at_schema(true, true,
+                                  "A camera key's: what it looks at, an entity's id (where it is drawn at that moment; it must "
+                                  "be in the scene; aimed at the middle of a skinned character's body) or {entity, offset} "
+                                  "(aimed that far from its position, world metres), or a point [x, y, z]; its yaw and pitch "
+                                  "then unused. \"own\": its own yaw and pitch, not the cutscene's look_at. null takes it off "
+                                  "(its yaw and pitch, or the cutscene's look_at). Set or taken off, the way it faces is kept as "
+                                  "its yaw and pitch (unless given), so taking it off keeps the view. Left out: kept (a new key: "
+                                  "the key before it's).");
     p["rotation"] = rotation_schema();
     p["scale"] = scale_schema();
     p["ease"] = ease_schema();
@@ -843,8 +909,9 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
          "(`yaw`, `pitch` and `vertical_fov_degrees` as set_camera's, the field of view on every key or none; the "
          "view runs through their positions on a centripetal Catmull-Rom curve, turning the short way round; a "
          "key's `look_at`, an entity's id or a point [x, y, z], faces it from wherever the camera is instead of "
-         "its yaw and pitch, following an entity as it is drawn (tracked or grown); the cutscene's own `look_at` "
-         "is that of keys without one), "
+         "its yaw and pitch, following an entity as it is drawn (tracked or grown; {entity, offset} aims that far "
+         "from it, else a skinned character's middle); the cutscene's own `look_at` is that of keys without one "
+         "(\"own\" on a key keeps its yaw and pitch)), "
          "`tracks` moving placed entities (position, and rotation, {pitch, yaw, roll} as set_entity's, and scale "
          "on every key or none), `clips` played on skinned entities (as play_animation: `loop` default true, "
          "`speed`) and `sounds` spoken by an entity or made at a point (as speak and play_sound: `loudness`, "
@@ -911,15 +978,17 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
     add(registry, state,
         {"set_cutscene_key",
          "Puts one key into a cutscene at `t` seconds, replacing the one there (within a microsecond): a camera "
-         "key (`position`, `yaw`, `pitch`, `vertical_fov_degrees`, `ease`, `look_at`: an entity's id, a point, or "
-         "null to take it off), or with `entity` (its track, made if "
+         "key (`position`, `yaw`, `pitch`, `vertical_fov_degrees`, `ease`, `look_at`: an entity's id, {entity, "
+         "offset}, a point, \"own\", or null to take it off; set or taken off, the way it faces is kept as its yaw "
+         "and pitch), or with `entity` (its track, made if "
          "it has none) or `track` (its place in `tracks`) a track's key (`position`, `rotation` {pitch, yaw, "
          "roll} or [x, y, z, w], `scale`, `ease`). Fields left out keep the replaced key's; a new key's start "
          "where the cutscene has the camera or entity at `t` (a first key needs `position`). Giving `rotation` "
          "or `scale` to a track without them keys them on all its keys (the others keep the entity's own). The "
          "field of view is on every camera key or none. Undoable (that cutscene alone kept). The one playing "
-         "follows at its time. Returns the cutscene's counts and `camera_key`, or `track` and `track_key`: the "
-         "key's place, and `replaced`.",
+         "follows at its time. Returns the cutscene's counts and `camera_key` (and `looks_at`: what it faces, its "
+         "own or the cutscene's; null: its yaw and pitch), or `track` and `track_key`: the key's place, and "
+         "`replaced`.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"required", {"name", "t"}}, {"properties", key_properties(false)}},
          false,
          [&state](const Json& args, CommandContext& context) { return set_key(state, context, args); }});
@@ -1147,43 +1216,66 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
 
     add(registry, state,
         {"change_cutscene",
-         "Changes a cutscene's length (`seconds`, 0.01 to 600: refused while a key or event lies past it) or "
-         "what happens at its `end` (stop, hold, loop) without sending it whole; give one or both. One undo step "
-         "keeping only those (none when nothing changes: `changed` false). The one playing follows at its time. "
-         "Returns the counts and `changed`.",
+         "Changes a cutscene's length (`seconds`, 0.01 to 600: refused while a key or event lies past it), what "
+         "happens at its `end` (stop, hold, loop) or what camera keys without their own look at (`look_at`: an "
+         "entity's id, {entity, offset}, a point [x, y, z], or null for none) without sending it whole; give any. "
+         "One undo step keeping only those (none when nothing changes: `changed` false). The one playing follows "
+         "at its time. Returns the counts and `changed`.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"name"}},
               {"properties",
                {{"name", name_schema()},
                 {"seconds", number(world::k_min_cutscene_seconds, world::k_max_cutscene_seconds, "Its length.")},
-                {"end", {{"enum", {"stop", "hold", "loop"}}}}}}},
+                {"end", {{"enum", {"stop", "hold", "loop"}}}},
+                {"look_at", look_at_schema(false, true, "What camera keys without their own look_at look at (null: none, "
+                                                        "their yaw and pitch).")}}}},
          false,
          [&state](const Json& args, CommandContext& context) {
              CommandResult failure;
              Cutscene* c = named(state, args, failure);
              if (c == nullptr) return failure;
-             if (!args.contains("seconds") && !args.contains("end")) return CommandResult::failure("give seconds or end (nothing to change)");
+             if (!args.contains("seconds") && !args.contains("end") && !args.contains("look_at")) {
+                 return CommandResult::failure("give seconds, end or look_at (nothing to change)");
+             }
              const double seconds = args.value("seconds", c->seconds);
              const world::CutsceneEnd end = args.contains("end") ? *world::cutscene_end_from_string(args["end"].get<std::string>()) : c->end;
+             world::CameraLook look = c->look_at;
+             if (args.contains("look_at")) {
+                 std::string why;
+                 const std::optional<world::CameraLook> given = camera_look_from(args["look_at"], false, why);
+                 if (!given) return CommandResult::failure("look_at: " + why);
+                 look = *given;
+                 if (look.kind == world::CameraLook::Kind::entity && state.scene.find(look.entity) == nullptr && !may_be_elsewhere(state)) {
+                     return CommandResult::failure("look_at: entity " + std::to_string(look.entity) + " is not in the scene");
+                 }
+                 Cutscene probe;
+                 probe.name = c->name;
+                 probe.seconds = c->seconds;
+                 probe.look_at = look;
+                 if (const auto bad = world::check_cutscene(probe)) return CommandResult::failure(*bad);
+             }
              if (const double latest = latest_time(*c); latest > seconds) {
                  return CommandResult::failure("a key or event lies at " + std::to_string(latest) + " s, past " + std::to_string(seconds) +
                                                " (move or remove it first)");
              }
-             const bool changed = seconds != c->seconds || end != c->end;
+             const bool changed = seconds != c->seconds || end != c->end || !(look == c->look_at);
              const std::string name = c->name;
              if (changed) {
                  const double was_seconds = c->seconds;
                  const world::CutsceneEnd was_end = c->end;
+                 const world::CameraLook was_look = c->look_at;
                  c->seconds = seconds;
                  c->end = end;
-                 const auto set = [](double s, world::CutsceneEnd e) {
-                     return [s, e](Cutscene& o) {
+                 c->look_at = look;
+                 const auto set = [](double s, world::CutsceneEnd e, const world::CameraLook& l) {
+                     return [s, e, l](Cutscene& o) {
                          o.seconds = s;
                          o.end = e;
+                         o.look_at = l;
                      };
                  };
-                 record_small_edit(state, context, name, set(was_seconds, was_end), set(seconds, end));
+                 record_small_edit(state, context, name, set(was_seconds, was_end, was_look), set(seconds, end, look));
              }
              CommandResult r = CommandResult::success(summary_json(state, *find(state.scene.cutscenes, name)));
              r.value["changed"] = changed;
@@ -1194,7 +1286,10 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
         {"key_camera_here",
          "Puts a camera key into a cutscene at `t` seconds from where the camera is now (its position, yaw and "
          "pitch; its field of view when the cutscene's camera keys have one, or `fov` is true on the first), "
-         "replacing the one there, as set_cutscene_key. Undoable (that cutscene alone kept).",
+         "replacing the one there, as set_cutscene_key: the view as seen is what the key keeps, so its look_at is "
+         "taken off (\"own\" when the cutscene's look_at would still turn it) unless `keep_look`. Undoable (that "
+         "cutscene alone kept). Returns `camera_key`, `replaced` and `looks_at` (what the key faces; null: its "
+         "yaw and pitch).",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"name", "t"}},
@@ -1203,7 +1298,10 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
                 {"t", time_schema()},
                 {"ease", ease_schema()},
                 {"fov", {{"type", "boolean"},
-                         {"description", "Key the field of view too (default: as the cutscene's other camera keys)."}}}}}},
+                         {"description", "Key the field of view too (default: as the cutscene's other camera keys)."}}},
+                {"keep_look", {{"type", "boolean"},
+                               {"description", "Keep the key's look_at (or, a new key, the one before it's). Default "
+                                               "false: the key looks the way the camera does."}}}}}},
          false,
          [&state](const Json& args, CommandContext& context) {
              const std::string name = args["name"].get<std::string>();
@@ -1213,6 +1311,9 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
              const double reach = world::k_max_cutscene_reach;
              Json key = args;
              key.erase("fov");
+             key.erase("keep_look");
+             // (The view as seen: no look_at turning it, the cutscene's neither, unless asked to keep it.)
+             if (!args.value("keep_look", false)) key["look_at"] = found->look_at.aims() ? Json("own") : Json(nullptr);
              key["position"] = {std::clamp(cam.position.x, -reach, reach), std::clamp(cam.position.y, -reach, reach),
                                 std::clamp(cam.position.z, -reach, reach)};
              key["yaw"] = std::isfinite(cam.yaw_degrees) ? std::remainder(cam.yaw_degrees, 360.0f) : 0.0f;

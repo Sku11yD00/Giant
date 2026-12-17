@@ -755,7 +755,9 @@ void TimelinePanel::draw_inspector(const world::Cutscene& c) {
 
 std::optional<TimelineKeyChange> TimelinePanel::draw_look_at(const world::Cutscene& c, const world::CameraKey& key) {
     std::optional<TimelineKeyChange> change;
-    // What it looks at (its own, or the cutscene's for keys without), from the selection, or cleared.
+    const auto ask = [&](const world::CameraLook& wanted) { change = TimelineKeyChange{std::nullopt, std::nullopt, wanted}; };
+    // What it looks at (its own, or the cutscene's for keys without), from the selection, its own
+    // view, or cleared.
     const world::CameraLook& look = key.look_at.on() ? key.look_at : c.look_at;
     const char* whose = key.look_at.on() ? "" : " (the cutscene's)";
     switch (look.kind) {
@@ -767,25 +769,33 @@ std::optional<TimelineKeyChange> TimelinePanel::draw_look_at(const world::Cutsce
     case world::CameraLook::Kind::point:
         ImGui::Text("Looks at %.2f, %.2f, %.2f%s", look.point.x, look.point.y, look.point.z, whose);
         break;
+    case world::CameraLook::Kind::own:
+        ImGui::TextDisabled("Own view: yaw %.1f, pitch %.1f (not the cutscene's look)", key.yaw_degrees, key.pitch_degrees);
+        break;
     case world::CameraLook::Kind::none: ImGui::TextDisabled("Looks by its yaw %.1f, pitch %.1f", key.yaw_degrees, key.pitch_degrees); break;
     }
     ImGui::SameLine();
     const world::EntityId selected = m_state.selected;
     ImGui::BeginDisabled(selected == 0 || m_state.scene.find(selected) == nullptr ||
                          (key.look_at.kind == world::CameraLook::Kind::entity && key.look_at.entity == selected));
-    if (ImGui::Button("Look at selected")) {
-        change = TimelineKeyChange{std::nullopt, std::nullopt, world::CameraLook{world::CameraLook::Kind::entity, selected, {}}};
-    }
+    if (ImGui::Button("Look at selected")) ask(world::CameraLook{world::CameraLook::Kind::entity, selected, {}, std::nullopt});
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         ImGui::SetTooltip("This key faces the selected entity, wherever it is drawn (set_cutscene_key look_at).");
     }
     ImGui::SameLine();
-    ImGui::BeginDisabled(!key.look_at.on());
-    if (ImGui::Button("Clear look")) change = TimelineKeyChange{std::nullopt, std::nullopt, world::CameraLook{}};
+    ImGui::BeginDisabled(key.look_at.kind == world::CameraLook::Kind::own);
+    if (ImGui::Button("Own view")) ask(world::CameraLook{world::CameraLook::Kind::own, 0, {}, std::nullopt});
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::SetTooltip("Back to its own yaw and pitch (or the cutscene's look_at).");
+        ImGui::SetTooltip("This key keeps its own yaw and pitch, not the cutscene's look_at (set_cutscene_key look_at \"own\").");
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!key.look_at.on());
+    if (ImGui::Button("Clear look")) ask(world::CameraLook{});
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("Back to its own yaw and pitch (or the cutscene's look_at), facing as it did.");
     }
     return change;
 }

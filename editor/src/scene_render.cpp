@@ -1,5 +1,6 @@
 #include "scene_render.h"
 
+#include "drawn_pose.h"
 #include "far_ground.h"
 #include "scatter_placer.h"
 #include "texture_library.h"
@@ -784,35 +785,13 @@ bool entity_moves(const SceneFrame& out, const world::Entity& e) {
            (out.cutscene != nullptr && out.cutscene->contains(e.id));
 }
 
-// Where an entity is drawn: grown, where GrowthState has it (one of those below with its size
-// on top, the cutscene's first); else where the cutscene playing moves it; else the physics' pose,
-// else its ragdoll's, else its walker's, else its swing's, else where the scene has it.
+// Where an entity is drawn (drawn_pose.h's order): grown, where GrowthState has it (one of those
+// below with its size on top, the cutscene's first); else where the cutscene playing moves it; else
+// the physics' pose, else its ragdoll's, else its walker's, else its swing's, else where the scene has it.
 const world::Transform& drawn_at(const SceneFrame& out, const world::Entity& e) {
-    if (out.grown != nullptr) {
-        const auto p = out.grown->find(e.id);
-        if (p != out.grown->end()) return p->second;
-    }
-    if (out.cutscene != nullptr && !out.cutscene->empty()) {
-        const auto p = out.cutscene->find(e.id);
-        if (p != out.cutscene->end()) return p->second;
-    }
-    if (out.poses != nullptr) {
-        const auto p = out.poses->find(e.id);
-        if (p != out.poses->end()) return p->second;
-    }
-    if (out.ragdolls != nullptr) {
-        const auto p = out.ragdolls->find(e.id);
-        if (p != out.ragdolls->end()) return p->second;
-    }
-    if (out.walkers != nullptr) {
-        const auto p = out.walkers->find(e.id);
-        if (p != out.walkers->end()) return p->second;
-    }
-    if (out.swings != nullptr) {
-        const auto p = out.swings->find(e.id);
-        if (p != out.swings->end()) return p->second;
-    }
-    return e.transform;
+    const DrawnPoseMaps maps{out.grown, out.cutscene, out.poses, out.ragdolls, out.walkers, out.swings};
+    const world::Transform* p = drawn_pose(maps, e.id);
+    return p != nullptr ? *p : e.transform;
 }
 
 // Rebuilds a cell's instances and decals from its entities (and its

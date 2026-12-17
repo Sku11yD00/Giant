@@ -19,7 +19,20 @@
 //                 fixed 1/fps steps of the game alone (preroll_frame: the
 //                 cutscene held at `from`, nothing fired, nothing captured;
 //                 drawn into the export's image so what the renderer steps
-//                 settles too).
+//                 settles too), once the world at `from` is in (held, time
+//                 0, while hold_for_world last said it is arriving; the
+//                 first frame is held to find out).
+//                 Settling, each frame is first drawn once not captured
+//                 after its step (the renderer's counts are then this
+//                 view's), and held while what comes in near the camera
+//                 still drops; a frame where it stops dropping for
+//                 k_export_settle_stall_frames is taken as it is, and after
+//                 k_export_settle_stuck_frames such frames in a row what is
+//                 left is taken as never coming (settle_stuck): frames after
+//                 settle only on what is more. Settled frames have had more
+//                 frames of the world-space light gathering over them than a
+//                 game frame would (the voxel light, the probes): steadier,
+//                 and their noise may differ from one frame to the next.
 //   capturing     the frame is drawn for the export (without the panels).
 //   frame_drawn   after it was drawn, before the frame ends: its pixels'
 //                 copy into a GPU readback buffer recorded in the frame
@@ -102,6 +115,10 @@ inline constexpr u32 k_export_most_world_waits = 600;
 inline constexpr double k_export_most_preroll = 10.0;
 // Loop frames an export frame is held still at most while streaming near the camera is busy (settle).
 inline constexpr u32 k_export_most_settle_waits = 120;
+// Loop frames without what is busy dropping after which a frame settles no longer (taken as it is).
+inline constexpr u32 k_export_settle_stall_frames = 8;
+// Frames in a row taken still busy after which what is left counts as stuck (never settled on).
+inline constexpr u32 k_export_settle_stuck_frames = 3;
 
 // The frames an export covers [from, to) at `fps`: one at from + i / fps for each i under it (at least one).
 u64 export_frame_count(double from, double to, u32 fps);
@@ -287,16 +304,23 @@ public:
     std::optional<double> begin_frame(CutsceneState& cutscenes);
     // Later in the frame, once it is known whether the world round the view is still coming in (a
     // camera cut: ViewJump): then this frame is not drawn for it (held still, up to
-    // k_export_most_world_waits frames a frame).
+    // k_export_most_world_waits frames a frame). Call every frame: its word is kept for the next
+    // begin_frame, which holds the pre-roll while the world at `from` is arriving.
     void hold_for_world(bool world_arriving);
     // Settling: this frame would be drawn for it and the job settles: the caller works out how busy
     // the streaming near the camera is (settle's `busy`). Asked only then (a walk over the tiles).
     bool settling() const { return m_capturing && m_job.settle; }
     // After hold_for_world: `busy` (what is still coming in near the camera: tiles, plants, voxel
     // bricks and their light, textures changing; 0 when all is in) holds the frame still, drawn but
-    // not captured, up to k_export_most_settle_waits loop frames a frame; past that it is taken as it
-    // is (counted: settle_gave_up).
+    // not captured: always once after its step (the renderer's counts were the view before's), then
+    // while busy is above what is stuck (settle_stuck) and still drops, up to
+    // k_export_most_settle_waits loop frames a frame; a frame where it has not dropped for
+    // k_export_settle_stall_frames, or past the cap, is taken as it is (counted: settle_gave_up).
+    // After k_export_settle_stuck_frames such frames in a row, what is left is stuck.
     void settle(u64 busy);
+    // The frame before (or this one, so far) was held settling or for the world before the
+    // pre-roll: the world streams at loading rates (no one sees these frames).
+    bool settled_last_frame() const { return m_held_now || m_held_last; }
     bool capturing() const { return m_capturing; }
     // This frame is a pre-roll's: the game steps by begin_frame's seconds, the cutscene by none.
     bool preroll_frame() const { return m_preroll_frame; }
@@ -336,7 +360,8 @@ public:
     u64 waits() const { return m_waits; }             // frames held still for a free readback or worker (or while the folder is readied)
     u64 world_waits() const { return m_world_waits; } // and for the world coming in
     u64 settle_waits() const { return m_settle_waits; }     // and for streaming near the camera (settle)
-    u64 settle_gave_up() const { return m_settle_gave_up; } // frames taken still busy, past k_export_most_settle_waits
+    u64 settle_gave_up() const { return m_settle_gave_up; } // frames taken still busy (stalled, or past the cap)
+    u64 settle_stuck() const { return m_settle_stuck; }     // busy taken as never coming (0: none); frames settle on more
     u64 preroll_frames() const { return m_preroll_frames; } // the pre-roll's steps in all
     u64 prerolled() const { return m_prerolled; }           // and those taken
     u32 held() const; // buffers holding frames not yet written (k_frames_in_flight at most)
@@ -390,6 +415,12 @@ private:
     u64 m_settle_waits = 0, m_settle_gave_up = 0, m_preroll_frames = 0, m_prerolled = 0;
     u32 m_world_waited = 0; // this frame's
     u32 m_settled = 0;      // this frame's settle waits
+    u64 m_settle_least = 0; // this frame's least busy (above settle_stuck) seen
+    u32 m_settle_flat = 0;  // loop frames since it last dropped
+    u32 m_settle_stalls = 0; // frames in a row taken still busy
+    u64 m_settle_stuck = 0;
+    bool m_world_arriving = true; // hold_for_world's last word (true until it is said)
+    bool m_held_now = false, m_held_last = false; // settled_last_frame
     bool m_preroll_frame = false;
     bool m_drawn_not_captured = false;
     bool m_stepped = true;   // time is at frame m_captured's (it is drawn next)

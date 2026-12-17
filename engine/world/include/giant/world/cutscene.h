@@ -16,7 +16,11 @@
 // where it is drawn at that moment: its track's pose, as it grows), and
 // the two are turned between the short way round as yaw and pitch are. So
 // keys looking at one target keep it in the middle of the view the whole
-// way. A cutscene's own `look_at` is that of every key without one.
+// way. A cutscene's own `look_at` is that of every key without one; a key
+// whose look_at is `own` keeps its own yaw and pitch under it. An entity is
+// aimed at with an `offset` (world metres from its position) when given,
+// else at the middle of what it draws when the editor knows it (a skinned
+// character's body), else at its origin.
 #pragma once
 
 #include "giant/core/math.h"
@@ -56,13 +60,18 @@ constexpr float k_max_cutscene_sound_rate = 4.0f;
 
 enum class CutsceneEase : u8 { linear, smooth };
 
-// What a camera key looks at: nothing (its own yaw and pitch), an entity or a point.
+// What a camera key looks at: nothing set (the cutscene's look_at, else its own yaw and pitch), an
+// entity, a point, or (`own`, a key's alone) its own yaw and pitch whatever the cutscene's look_at.
 struct CameraLook {
-    enum class Kind : u8 { none, entity, point };
+    enum class Kind : u8 { none, entity, point, own };
     Kind kind = Kind::none;
     u64 entity = 0; // EntityId (kind entity)
     DVec3 point{};  // world metres (kind point)
-    bool on() const { return kind != Kind::none; }
+    // Kind entity: aimed this far from its position (world metres); none: the middle of what it
+    // draws where that is known (CameraLookTargets), else its position.
+    std::optional<DVec3> offset;
+    bool on() const { return kind != Kind::none; }                               // set (a key's: over the cutscene's)
+    bool aims() const { return kind == Kind::entity || kind == Kind::point; } // faces something
     bool operator==(const CameraLook&) const = default;
 };
 const char* to_string(CutsceneEase ease);
@@ -163,10 +172,11 @@ struct CameraPose {
 CameraPose sample_camera(std::span<const CameraKey> keys, double t);
 
 // Where an entity a camera key looks at is at `t` (the editor: where it is drawn then). None: not
-// there.
+// there. `centre`: no offset was given, so the middle of what it draws where that is known (a
+// skinned character's body), else its position; without it, its position (the offset is added).
 class CameraLookTargets {
 public:
-    virtual std::optional<DVec3> look_target(u64 entity, double t) const = 0;
+    virtual std::optional<DVec3> look_target(u64 entity, double t, bool centre) const = 0;
 
 protected:
     ~CameraLookTargets() = default;
@@ -178,8 +188,13 @@ CameraPose sample_camera(std::span<const CameraKey> keys, double t, const Camera
                          const CameraLookTargets* targets, bool* missing = nullptr);
 // A cutscene's camera at `t` (keys must not be empty): its look_at the fallback.
 CameraPose sample_camera(const Cutscene& cutscene, double t, const CameraLookTargets* targets, bool* missing = nullptr);
-// The yaw and pitch (degrees, as set_camera's) facing `target` from `from`; none: they are one place.
-// Straight up or down keeps `yaw`.
+// The yaw and pitch key `key` faces from `from` at `t` (its look_at, or `fallback` without one): its
+// target faced, or its own yaw and pitch (no target; one not found sets `missing` when given).
+std::pair<float, float> camera_key_facing(const CameraKey& key, const CameraLook& fallback, const DVec3& from, double t,
+                                          const CameraLookTargets* targets, bool* missing = nullptr);
+// The yaw and pitch (degrees, as set_camera's; pitch within -89 to 89) facing `target` from `from`;
+// none: they are one place. Straight up or down (level distance under a millionth of the height)
+// keeps `yaw`.
 std::optional<std::pair<float, float>> camera_facing(const DVec3& from, const DVec3& target, float yaw);
 // Where a track puts its entity at `t` (keys must not be empty). A track
 // without rotation or scale keys leaves those as they are in `out`.

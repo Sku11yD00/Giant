@@ -975,9 +975,13 @@ Json effects_json(std::span<const Effect> effects) {
     return list;
 }
 
-// A look_at: an entity's id, or a point [x, y, z].
+// A look_at: an entity's id (with an offset: {entity, offset}), a point [x, y, z], or "own".
 Json camera_look_json(const CameraLook& l) {
-    if (l.kind == CameraLook::Kind::entity) return l.entity;
+    if (l.kind == CameraLook::Kind::own) return "own";
+    if (l.kind == CameraLook::Kind::entity) {
+        if (l.offset) return Json{{"entity", l.entity}, {"offset", dvec3_json(*l.offset)}};
+        return l.entity;
+    }
     return dvec3_json(l.point);
 }
 
@@ -2340,8 +2344,9 @@ void read_key_rotation(Reader& r, Quat& out, std::string& error) {
     if (rr.ok()) out = normalize(quat_from_euler(e));
 }
 
-// A look_at: an entity's id (a whole number) or a point [x, y, z] within reach.
-void read_camera_look(Reader& r, CameraLook& out) {
+// A look_at: an entity's id (a whole number, or {entity, offset}), a point [x, y, z] within reach, or
+// (`own_too`: a camera key's) "own".
+void read_camera_look(Reader& r, CameraLook& out, bool own_too, std::string& error) {
     const Json* v = r.get("look_at", false);
     if (v == nullptr || !r.ok()) return;
     if (v->is_number()) {
@@ -2350,8 +2355,21 @@ void read_camera_look(Reader& r, CameraLook& out) {
     } else if (v->is_array()) {
         r.vec3("look_at", out.point, -k_max_cutscene_reach, k_max_cutscene_reach);
         if (r.ok()) out.kind = CameraLook::Kind::point;
+    } else if (v->is_object()) {
+        Reader lr(*v, r, "look_at", std::string::npos, error);
+        lr.id("entity", out.entity, true);
+        if (lr.get("offset", false) != nullptr) {
+            DVec3 offset{};
+            lr.vec3("offset", offset, -k_max_cutscene_reach, k_max_cutscene_reach);
+            out.offset = offset;
+        }
+        lr.finish();
+        if (lr.ok()) out.kind = CameraLook::Kind::entity;
+    } else if (own_too && v->is_string() && v->get<std::string>() == "own") {
+        out.kind = CameraLook::Kind::own;
     } else {
-        r.fail("look_at", "must be an entity's id or a point [x, y, z]");
+        r.fail("look_at", own_too ? "must be an entity's id, {entity, offset}, a point [x, y, z] or \"own\""
+                                  : "must be an entity's id, {entity, offset} or a point [x, y, z]");
     }
 }
 
@@ -2368,7 +2386,7 @@ void read_one_cutscene(Reader& r, Cutscene& c, std::string& error) {
             r.fail("end", "must be stop, hold or loop");
         }
     }
-    read_camera_look(r, c.look_at);
+    read_camera_look(r, c.look_at, false, error);
     const double reach = k_max_cutscene_reach;
     read_cutscene_list(r, "camera", k_max_cutscene_keys, "keys", [&](const Json& json, usize i) {
         Reader kr(json, r, "camera", i, error);
@@ -2381,7 +2399,7 @@ void read_one_cutscene(Reader& r, Cutscene& c, std::string& error) {
         kr.number("pitch", k.pitch_degrees, -89, 89);
         kr.number("vertical_fov_degrees", k.fov_degrees, k_min_cutscene_fov, k_max_cutscene_fov);
         if (const auto e = read_ease(kr)) k.ease = *e;
-        read_camera_look(kr, k.look_at);
+        read_camera_look(kr, k.look_at, true, error);
         kr.finish();
         if (kr.ok()) c.camera.push_back(k);
     });

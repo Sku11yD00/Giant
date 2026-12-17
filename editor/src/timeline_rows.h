@@ -117,10 +117,14 @@ std::optional<TimelineEdit> move_timeline_marker(const world::Cutscene& cutscene
                                                  std::string& why);
 // A key's position or ease changed (the key inspector): set_cutscene_key at its time (a track's by its
 // place), the fields given. None (and `why`): not a key, gone, or nothing to change.
+// A look_at as the commands take it: an entity's id ({entity, offset} with an offset), a point
+// [x, y, z], "own", or (none) null.
+ai::Json camera_look_args(const world::CameraLook& look);
+
 struct TimelineKeyChange {
     std::optional<DVec3> position;
     std::optional<world::CutsceneEase> ease;
-    std::optional<world::CameraLook> look_at; // a camera key's (kind none: taken off)
+    std::optional<world::CameraLook> look_at; // a camera key's (kind none: taken off; own: its own yaw and pitch)
 };
 std::optional<TimelineEdit> change_timeline_key(const world::Cutscene& cutscene, const TimelineMarker& marker,
                                                 const TimelineKeyChange& change, std::string& why);

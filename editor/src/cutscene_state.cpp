@@ -2,6 +2,7 @@
 
 #include "editor_commands.h"
 #include "live_snapshot.h"
+#include "mesh_library.h"
 
 #include "giant/ai/commands.h"
 #include "giant/core/log.h"
@@ -15,30 +16,15 @@ namespace giant::editor {
 
 namespace {
 
-// Where an entity a camera key looks at is drawn now: the cutscene's own pose (its track), what
-// else draws it elsewhere (growth, physics...), or where the scene has it.
-class LookTargets final : public world::CameraLookTargets {
-public:
-    LookTargets(const world::Scene& scene, const std::unordered_map<world::EntityId, world::Transform>& poses,
-                const std::vector<const CutsceneState::DrawnPoses*>& drawn)
-        : m_scene(scene), m_poses(poses), m_drawn(drawn) {}
-    std::optional<DVec3> look_target(u64 entity, double) const override {
-        if (const auto it = m_poses.find(entity); it != m_poses.end()) return it->second.position;
-        // (A tracked entity not in the scene has no pose: missing, as its track.)
-        const world::Entity* e = m_scene.find(entity);
-        if (e == nullptr) return std::nullopt;
-        for (const CutsceneState::DrawnPoses* d : m_drawn) {
-            if (d == nullptr) continue;
-            if (const auto it = d->find(entity); it != d->end()) return it->second.position;
-        }
-        return e->transform.position;
-    }
-
-private:
-    const world::Scene& m_scene;
-    const std::unordered_map<world::EntityId, world::Transform>& m_poses;
-    const std::vector<const CutsceneState::DrawnPoses*>& m_drawn;
-};
+// The middle of a skinned character's box (its mesh's own space), placed by `at`; none: not one.
+std::optional<DVec3> body_middle(const world::Entity& e, const world::Transform& at, const MeshLibrary* meshes) {
+    if (meshes == nullptr || e.shape != world::Shape::mesh || e.mesh.empty()) return std::nullopt;
+    const MeshLibrary::Mesh* m = meshes->find_normalized(e.mesh);
+    if (m == nullptr || m->skinned == nullptr || !(m->box_min.x <= m->box_max.x)) return std::nullopt;
+    const Vec3 middle = (m->box_min + m->box_max) * 0.5f;
+    const Vec3 scaled{middle.x * at.scale.x, middle.y * at.scale.y, middle.z * at.scale.z};
+    return to_world(rotate(at.rotation, scaled), at.position);
+}
 
 // The first event at or after `t`.
 template <typename Event>
@@ -57,6 +43,38 @@ usize first_after(const std::vector<Event>& events, double t) {
 }
 
 } // namespace
+
+std::optional<DVec3> CutsceneLookTargets::look_target(u64 entity, double t, bool centre) const {
+    const world::Entity* e = m_scene.find(entity);
+    if (e == nullptr) return std::nullopt; // (a tracked entity not in the scene has no pose: missing, as its track)
+    world::Transform at = e->transform;
+    DrawnPoseMaps drawn = m_drawn;
+    const world::EntityTrack* track = nullptr;
+    if (m_tracks != nullptr) {
+        drawn.cutscene = nullptr;
+        for (const world::EntityTrack& o : m_tracks->tracks) {
+            if (o.entity == entity && !o.keys.empty()) track = &o;
+        }
+    }
+    if (track != nullptr) {
+        // (Grown first, as the renderer has it; else its track at `t`.)
+        DrawnPoseMaps grown_only;
+        grown_only.grown = m_drawn.grown;
+        if (const world::Transform* grown = drawn_pose(grown_only, entity)) {
+            at = *grown;
+        } else {
+            world::TrackPose p{at.position, at.rotation, at.scale};
+            world::sample_track(*track, t, p);
+            at = {p.position, p.rotation, p.scale};
+        }
+    } else if (const world::Transform* p = drawn_pose(drawn, entity)) {
+        at = *p;
+    }
+    if (centre) {
+        if (const std::optional<DVec3> middle = body_middle(*e, at, m_meshes)) return middle;
+    }
+    return at.position;
+}
 
 CutsceneState::CutsceneState() {
     m_fired.reserve(k_max_fired);
@@ -289,11 +307,20 @@ void CutsceneState::pose(const world::Scene& scene) {
         ++m_posed;
     }
     // The camera after its tracks: a key looking at a tracked entity faces where it is drawn now.
+    aim(scene);
+}
+
+CutsceneLookTargets CutsceneState::look_targets(const world::Scene& scene) const {
+    DrawnPoseMaps drawn = drawn_poses;
+    drawn.cutscene = &m_poses;
+    return CutsceneLookTargets(scene, drawn, meshes);
+}
+
+void CutsceneState::aim(const world::Scene& scene) {
     m_look_missing = false;
-    if (!m_cutscene.camera.empty()) {
-        const LookTargets targets(scene, m_poses, drawn_poses);
-        m_camera = world::sample_camera(m_cutscene, m_shown, &targets, &m_look_missing);
-    }
+    if (!m_playing || m_cutscene.camera.empty()) return;
+    const CutsceneLookTargets targets = look_targets(scene);
+    m_camera = world::sample_camera(m_cutscene, m_shown, &targets, &m_look_missing);
 }
 
 void CutsceneState::let_go() {

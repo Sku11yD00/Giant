@@ -777,8 +777,18 @@ int run(const Options& options) {
     editor::connect_ragdolls(state);
     editor::connect_growth(state);
     editor::connect_followers(state); // after the walkers', the ragdolls' and the growth's
-    // Where a camera key's look_at entity is drawn (after the cutscene's own tracks; then the scene).
-    cutscenes.drawn_poses = {&growth.poses(), &ragdolls.poses(), &walkers.poses(), &physics.poses(), &swing.poses()};
+    // Where a camera key's look_at entity is drawn: the renderer's order (drawn_pose.h; the cutscene's
+    // own tracks stand in its place), skinned characters aimed at their middle. Taken away before
+    // these go (scripts' OnStop, which runs after, may play a cutscene).
+    cutscenes.drawn_poses = {&growth.poses(), nullptr, &physics.poses(), &ragdolls.poses(), &walkers.poses(), &swing.poses()};
+    cutscenes.meshes = &meshes;
+    struct LooksGone {
+        editor::CutsceneState& cutscenes;
+        ~LooksGone() {
+            cutscenes.drawn_poses = {};
+            cutscenes.meshes = nullptr;
+        }
+    } looks_gone{cutscenes};
     editor::AudioState audio("giant_cache/lipsync"); // the speakers when shown (hidden runs: tests, gates, stay silent)
     editor::WaterHearing water_hearing; // the water heard round the camera, a few ways a frame
     if (!options.hidden) audio.open_device();
@@ -961,8 +971,10 @@ int run(const Options& options) {
         figures.update(state.scene, state.camera.position);
         mark(editor::FramePhase::people);
         // The world coming in as fast as the machine can, not a few of each a frame: behind a
-        // game's loading screen (nothing is played), and round a view that jumped (view_jump.h).
-        const bool loading = (state.menus != nullptr && state.menus->loading().on) || view_jump.on();
+        // game's loading screen (nothing is played), round a view that jumped (view_jump.h), and
+        // while an export's frame waits for the world or settles (no one watches those frames).
+        const bool loading =
+            (state.menus != nullptr && state.menus->loading().on) || view_jump.on() || cutscene_export.settled_last_frame();
         {
             const u32 most = loading ? editor::TerrainMeshes::k_loading_per_frame : editor::TerrainMeshes::k_per_frame;
             terrain_meshes.set_budgets(loading, most);
@@ -1059,6 +1071,13 @@ int run(const Options& options) {
         cutscenes.clear_moved();
         // Those grown: where the others put them (a cutscene's track first), at their size.
         growth.place(state.scene, {&cutscenes.poses(), &physics.poses(), &walkers.poses(), &swing.poses()}, &ragdolls.poses());
+        // The cutscene's camera aimed again now that everything that poses an entity has (growth just
+        // now; walkers, ragdolls and swing since it was posed): a key looking at one faces it in this
+        // very frame, the exported one too.
+        if (cutscenes.drives_camera()) {
+            cutscenes.aim(state.scene);
+            cutscenes.apply_camera(state.camera);
+        }
         const std::vector<world::EntityId> grown_ids = growth.take_moved();
         moved.insert(moved.end(), grown_ids.begin(), grown_ids.end());
         const std::vector<world::CellCoord> tree_redraw = physics.take_tree_redraw();
@@ -1527,24 +1546,29 @@ int run(const Options& options) {
             const bool cut_view = export_frames || cutscenes.drives_camera();
             const bool held_view = cut_view ? screen && !export_frames : screen || (state.game_mode && play.playing());
             view_jump.see(play.playing() && !cut_view ? play.eyes() : state.camera.position, static_cast<double>(delta), held_view);
-            // (Asked only when wanted: a walk over the tiles.)
-            const auto world_coming = [&] {
+            // What is coming in near the camera (the ground's tiles, the plants placed round it, the
+            // voxel world's bricks, cells read), and farther (the far ground's levels, the far
+            // canopy): worked out once a frame, only when wanted (a walk over the tiles).
+            const bool jumped = view_jump.on();
+            const bool settling = cutscene_export.settling();
+            u64 near_coming = 0, far_coming = 0;
+            if (jumped || settling) {
                 const editor::TerrainMeshStats ground = terrain_meshes.stats();
-                u64 coming = u64{ground.building - ground.waiting} + scatter.stats().building + far_scatter.stats().building;
+                near_coming = u64{ground.building - ground.waiting} + scatter.stats().building;
+                if (state.render_settings.voxel_world) near_coming += state.scene_stats.voxel_pending;
+                if (world_streaming.active(state.scene_generation)) near_coming += world_streaming.coming();
                 const editor::FarGroundStats chunks = far_ground.stats();
-                coming += chunks.reading + chunks.wanted;
-                for (usize l = 0; l < chunks.building.size(); ++l) coming += chunks.building[l] - chunks.waiting[l];
-                if (state.render_settings.voxel_world) coming += state.scene_stats.voxel_pending;
-                if (world_streaming.active(state.scene_generation)) coming += world_streaming.coming();
-                return coming;
-            };
-            if (view_jump.on()) view_jump.wait(world_coming());
+                far_coming = far_scatter.stats().building + chunks.reading + chunks.wanted;
+                for (usize l = 0; l < chunks.building.size(); ++l) far_coming += chunks.building[l] - chunks.waiting[l];
+            }
+            if (jumped) view_jump.wait(near_coming + far_coming);
             state.arriving = view_jump.on();
             cutscene_export.hold_for_world(state.arriving); // (an export's frame waits for the world round a cut)
-            if (cutscene_export.settling()) {
-                // (And, settling, for the streaming near the camera: what is coming in, and the renderer's
-                // last drawn frame's voxel light and textures changing.)
-                u64 busy = world_coming() + state.scene_stats.textures_changing;
+            if (settling) {
+                // (And, settling, for the streaming near the camera alone: what is coming in there, and the
+                // renderer's last drawn frame's voxel light and textures changing. The far ground and canopy
+                // fill in at the horizon over many frames; waiting for them would hold every frame.)
+                u64 busy = near_coming + state.scene_stats.textures_changing;
                 if (state.scene_stats.gi) busy += state.scene_stats.gi_waiting;
                 cutscene_export.settle(busy);
             }
@@ -1787,7 +1811,7 @@ int run(const Options& options) {
             const u32 a_frame = world_streaming.settings.entities_per_frame;
             const u32 at_once = world_streaming.settings.reads_in_flight;
             const u32 readers = world_streaming.settings.more_readers;
-            if ((state.menus != nullptr && state.menus->loading().on) || view_jump.on()) {
+            if ((state.menus != nullptr && state.menus->loading().on) || view_jump.on() || cutscene_export.settled_last_frame()) {
                 world_streaming.settings.entities_per_frame = std::max(a_frame, editor::k_loading_entities_per_frame);
                 world_streaming.settings.reads_in_flight = std::max(at_once, editor::k_loading_reads_in_flight);
                 world_streaming.settings.more_readers = std::max(readers, editor::MoreWorkers::for_loading());

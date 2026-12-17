@@ -14,12 +14,15 @@
 // (play_animation, speak, play_sound), from the main loop, off the undo
 // history, at most k_events_per_frame a frame (the rest wait, in order).
 //
-// Camera keys that look at an entity face where it is drawn at that moment:
-// its track's pose when the cutscene moves it, else the first of
-// `drawn_poses` that has it (growth, physics, walkers, ragdolls: set by
-// main), else where the scene has it; posed after the tracks, so the camera
-// follows the entity in the same frame. One not there leaves the key's own
-// yaw and pitch (look_missing()).
+// Camera keys that look at an entity face where it is drawn at that moment,
+// in the renderer's order (drawn_pose.h): grown, its track's pose when the
+// cutscene moves it, the physics', its ragdoll's, its walker's, its
+// swing's (`drawn_poses`: set by main), else where the scene has it; aimed
+// at the middle of a skinned character's body (`meshes`) unless the key
+// gives an offset. Posed after the tracks, and aimed again (aim) once the
+// others have posed their entities for the frame drawn, so the camera
+// follows the entity in that frame. One not there leaves the key's own yaw
+// and pitch (look_missing()).
 //
 // Time moves by the frame's seconds times the speed (update), or by a fixed
 // step (advance: frames exported one by one, always posed at exactly the
@@ -30,6 +33,8 @@
 // on a frame that fires no events (an event runs as a command, with its
 // arguments as JSON).
 #pragma once
+
+#include "drawn_pose.h"
 
 #include "giant/core/math.h"
 #include "giant/core/types.h"
@@ -51,6 +56,26 @@ namespace giant::editor {
 
 struct EditorCamera;
 class LiveReport;
+class MeshLibrary;
+
+// Where an entity a camera key looks at is drawn (world::CameraLookTargets): the first of `drawn`
+// that poses it (drawn_pose.h: the renderer's order), else where the scene has it; not in the scene:
+// not there. With `tracks` (a cutscene not playing, or a time other than the one shown), that
+// cutscene's track pose at the time asked stands in for drawn.cutscene. `centre` (no offset given):
+// a skinned character (its mesh in `meshes`) is aimed at the middle of its box, not its feet.
+class CutsceneLookTargets final : public world::CameraLookTargets {
+public:
+    CutsceneLookTargets(const world::Scene& scene, const DrawnPoseMaps& drawn, const MeshLibrary* meshes,
+                        const world::Cutscene* tracks = nullptr)
+        : m_scene(scene), m_drawn(drawn), m_meshes(meshes), m_tracks(tracks) {}
+    std::optional<DVec3> look_target(u64 entity, double t, bool centre) const override;
+
+private:
+    const world::Scene& m_scene;
+    DrawnPoseMaps m_drawn;
+    const MeshLibrary* m_meshes;
+    const world::Cutscene* m_tracks;
+};
 
 class CutsceneState {
 public:
@@ -117,6 +142,10 @@ public:
     // rewrite position and look every frame, set_camera). Call after the
     // camera's own update each frame.
     void apply_camera(EditorCamera& camera);
+    // The camera sampled again at the time shown (nothing else moves): keys looking at entities face
+    // where the others posed them since (growth, walkers, ragdolls, swing: the frame about to be drawn,
+    // the exported one too). Then apply_camera. Nothing when it is not playing or has no camera keys.
+    void aim(const world::Scene& scene);
     // Runs the events put by, in order, as commands (off the undo history),
     // at most k_events_per_frame. Returns how many ran (failed ones counted,
     // their last error kept).
@@ -175,10 +204,13 @@ public:
     // A camera key in use (the one at or before the time shown, or the next) looks at an entity not
     // there: its own yaw and pitch were used.
     bool look_missing() const { return m_look_missing; }
-    // Where entities are drawn other than by the scene (set once by main; looked through in order
-    // for an entity a camera key looks at, after the cutscene's own tracks).
-    using DrawnPoses = std::unordered_map<world::EntityId, world::Transform>;
-    std::vector<const DrawnPoses*> drawn_poses;
+    // Where entities are drawn other than by the scene (set by main, its `cutscene` left null: this
+    // one's poses() stand there; cleared by main before those it points at go): for an entity a
+    // camera key looks at.
+    DrawnPoseMaps drawn_poses;
+    const MeshLibrary* meshes = nullptr; // (set by main: skinned characters aimed at their middle)
+    // What a camera key looks at, where it is drawn now (drawn_poses, with this one's track poses).
+    CutsceneLookTargets look_targets(const world::Scene& scene) const;
     u64 clips_fired() const { return m_clips_fired; }   // since play
     u64 sounds_fired() const { return m_sounds_fired; } // since play
     u64 dropped() const { return m_dropped; }  // events not run: past the queue's cap, or waiting when it was cancelled or replaced

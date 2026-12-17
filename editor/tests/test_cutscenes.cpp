@@ -9,6 +9,7 @@
 #include "../src/live_snapshot.h"
 #include "../src/mesh_library.h"
 
+#include "gltf_test_files.h"
 #include "giant_test.h"
 
 #include "giant/world/cutscene.h"
@@ -17,6 +18,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -857,18 +860,18 @@ GIANT_TEST("cutscene look_at: the camera faces a tracked entity where it is draw
     // An entity not on a track, drawn elsewhere (grown, a body thrown): faced where it is drawn.
     c["look_at"] = statue;
     GIANT_CHECK(f.run("set_cutscene", c).ok);
-    CutsceneState::DrawnPoses grown;
+    DrawnPoseMaps::Map grown;
     grown[statue] = world::Transform{{60, 30, -25}, {}, {5, 5, 5}};
-    f.cutscenes.drawn_poses = {&grown};
+    f.cutscenes.drawn_poses.grown = &grown;
     GIANT_CHECK(f.run("play_cutscene", {{"name", "walk"}, {"from", 3.0}, {"speed", 0}}).ok);
     f.frame(0.0);
     facing(f.state.camera.position, {60, 30, -25}, yaw, pitch);
     GIANT_CHECK(same_angle(f.state.camera.yaw_degrees, yaw) && near(f.state.camera.pitch_degrees, pitch, 1e-3));
-    f.cutscenes.drawn_poses.clear();
+    f.cutscenes.drawn_poses = {};
     GIANT_CHECK(f.run("stop_cutscene").ok);
     f.frame(0.0);
     // Saved with the scene, as given.
-    GIANT_CHECK(f.state.scene.cutscenes[0].look_at == (world::CameraLook{world::CameraLook::Kind::entity, statue, {}}));
+    GIANT_CHECK(f.state.scene.cutscenes[0].look_at == (world::CameraLook{world::CameraLook::Kind::entity, statue, {}, std::nullopt}));
 }
 
 GIANT_TEST("cutscene look_at: set_cutscene_key sets, changes and clears it; one not in the scene refused, or missing when it goes") {
@@ -881,7 +884,14 @@ GIANT_TEST("cutscene look_at: set_cutscene_key sets, changes and clears it; one 
     // An entity, a point, null (off); undoable each.
     GIANT_CHECK(f.run("set_cutscene_key", {{"name", "walk"}, {"t", 0}, {"look_at", a}}).ok);
     const auto key0 = [&] { return f.state.scene.cutscenes[0].camera[0]; };
-    GIANT_CHECK(key0().look_at == (world::CameraLook{world::CameraLook::Kind::entity, a, {}}) && key0().yaw_degrees == 359.0f);
+    GIANT_CHECK(key0().look_at == (world::CameraLook{world::CameraLook::Kind::entity, a, {}, std::nullopt}));
+    {
+        // (Its yaw and pitch now the way it faces a: taking the look off later keeps the view.)
+        const CutsceneLookTargets targets(f.state.scene, DrawnPoseMaps{}, nullptr, &f.state.scene.cutscenes[0]);
+        const world::CameraPose p = world::sample_camera(f.state.scene.cutscenes[0], 0.0, &targets);
+        GIANT_CHECK(same_angle(key0().yaw_degrees, p.yaw_degrees) && near(key0().pitch_degrees, p.pitch_degrees, 1e-4));
+        GIANT_CHECK(!same_angle(key0().yaw_degrees, 359.0f));
+    }
     GIANT_CHECK(f.run("set_cutscene_key", {{"name", "walk"}, {"t", 0}, {"look_at", {1, 2, 3}}}).ok);
     GIANT_CHECK(key0().look_at.kind == world::CameraLook::Kind::point && key0().look_at.point == DVec3(1, 2, 3));
     GIANT_CHECK(f.run("set_cutscene_key", {{"name", "walk"}, {"t", 0}, {"position", {0, 3, 10}}}).ok); // (left out: kept)
@@ -908,11 +918,219 @@ GIANT_TEST("cutscene look_at: set_cutscene_key sets, changes and clears it; one 
     GIANT_CHECK(f.run("play_cutscene", {{"name", "walk"}, {"speed", 0}}).ok);
     f.frame(0.0);
     GIANT_CHECK(!f.cutscenes.look_missing() && !same_angle(f.state.camera.yaw_degrees, 359.0f));
+    const float faced_yaw = f.state.camera.yaw_degrees, faced_pitch = f.state.camera.pitch_degrees;
     GIANT_CHECK(f.run("delete_entities", {{"ids", {b}}}).ok);
     f.frame(0.0);
-    GIANT_CHECK(f.cutscenes.look_missing() && same_angle(f.state.camera.yaw_degrees, 359.0f) && near(f.state.camera.pitch_degrees, -5.0, 1e-4));
+    // (Its own yaw and pitch: those baked when b was set, so the view stays.)
+    GIANT_CHECK(f.cutscenes.look_missing() && same_angle(f.state.camera.yaw_degrees, faced_yaw) &&
+                near(f.state.camera.pitch_degrees, faced_pitch, 1e-3));
     r = f.run("get_cutscene_state");
     GIANT_CHECK(r.ok && r.value["look_missing"] == true);
     r = f.run("get_cutscenes");
     GIANT_CHECK(r.ok && r.value["cutscenes"][0]["missing"] == Json::array({b}));
+}
+
+GIANT_TEST("cutscene look_at: entities faced where the renderer draws them (grown, the track, physics, ragdolls, walkers, swing), aimed again before drawing") {
+    // The one order, for the renderer and the camera alike.
+    const world::EntityId id = 7;
+    DrawnPoseMaps::Map grown, track, physics, ragdolls, walkers, swings;
+    const auto at = [](double x) { return world::Transform{{x, 0, 0}, {}, {1, 1, 1}}; };
+    DrawnPoseMaps maps{&grown, &track, &physics, &ragdolls, &walkers, &swings};
+    GIANT_CHECK(drawn_pose(maps, id) == nullptr);
+    swings[id] = at(6);
+    GIANT_CHECK(drawn_pose(maps, id)->position.x == 6.0);
+    walkers[id] = at(5);
+    GIANT_CHECK(drawn_pose(maps, id)->position.x == 5.0);
+    ragdolls[id] = at(4);
+    GIANT_CHECK(drawn_pose(maps, id)->position.x == 4.0);
+    physics[id] = at(3);
+    GIANT_CHECK(drawn_pose(maps, id)->position.x == 3.0);
+    track[id] = at(2);
+    GIANT_CHECK(drawn_pose(maps, id)->position.x == 2.0);
+    grown[id] = at(1);
+    GIANT_CHECK(drawn_pose(maps, id)->position.x == 1.0);
+
+    // Played: a tracked entity faced on its track over a physics pose; grown, where it is grown.
+    Fixture f;
+    const world::EntityId walker = f.entity({0, 0, 0});
+    Json c = walk(walker);
+    c.erase("clips");
+    c.erase("sounds");
+    c["look_at"] = walker;
+    GIANT_CHECK(f.run("set_cutscene", c).ok);
+    DrawnPoseMaps::Map body, big;
+    body[walker] = world::Transform{{-30, 0, -30}, {}, {1, 1, 1}};
+    f.cutscenes.drawn_poses.physics = &body;
+    f.cutscenes.drawn_poses.grown = &big;
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "walk"}, {"from", 5.0}, {"speed", 0}}).ok);
+    f.frame(0.0);
+    float yaw = 0.0f, pitch = 0.0f;
+    facing(f.state.camera.position, f.cutscenes.poses().at(walker).position, yaw, pitch);
+    GIANT_CHECK(same_angle(f.state.camera.yaw_degrees, yaw) && near(f.state.camera.pitch_degrees, pitch, 1e-3));
+    // Grown after the cutscene posed it (GrowthState::place runs as the frame is drawn): aim faces it there
+    // in that same frame, nothing else moved.
+    big[walker] = world::Transform{{5, 12, -20}, {}, {6, 6, 6}};
+    const double time = f.cutscenes.time();
+    f.cutscenes.aim(f.state.scene);
+    f.cutscenes.apply_camera(f.state.camera);
+    facing(f.state.camera.position, {5, 12, -20}, yaw, pitch);
+    GIANT_CHECK(same_angle(f.state.camera.yaw_degrees, yaw) && near(f.state.camera.pitch_degrees, pitch, 1e-3));
+    GIANT_CHECK(f.cutscenes.time() == time && f.cutscenes.poses().at(walker).position.x == 5.0);
+    // Not playing: aim does nothing.
+    GIANT_CHECK(f.run("stop_cutscene").ok);
+    f.frame(0.0);
+    const float handed_back = f.state.camera.yaw_degrees;
+    f.cutscenes.aim(f.state.scene);
+    GIANT_CHECK(!f.cutscenes.look_missing() && f.state.camera.yaw_degrees == handed_back);
+    f.cutscenes.drawn_poses = {};
+}
+
+GIANT_TEST("cutscene look_at: a new key faces as the camera does there and looks at what the key before it does; set or cleared, its facing kept") {
+    Fixture f;
+    const world::EntityId a = f.entity({0, 0, 0});
+    const world::EntityId statue = f.entity({4, 3, -30});
+    Json c = walk(a);
+    c.erase("clips");
+    c.erase("sounds");
+    c["camera"][0]["look_at"] = statue;
+    c["camera"][1]["look_at"] = a;
+    GIANT_CHECK(f.run("set_cutscene", c).ok);
+    const auto cut = [&] { return f.state.scene.cutscenes[0]; };
+    const auto pose_at = [&](double t) {
+        const world::Cutscene now = cut();
+        const CutsceneLookTargets targets(f.state.scene, DrawnPoseMaps{}, nullptr, &now);
+        return world::sample_camera(now, t, &targets);
+    };
+    const world::CameraPose before = pose_at(4.0);
+    ai::CommandResult r = f.run("set_cutscene_key", {{"name", "walk"}, {"t", 4.0}});
+    GIANT_CHECK(r.ok && r.value["camera_key"] == 1 && r.value["looks_at"] == statue);
+    const world::CameraKey made = cut().camera[1];
+    GIANT_CHECK(made.look_at.kind == world::CameraLook::Kind::entity && made.look_at.entity == statue);
+    GIANT_CHECK(same_angle(made.yaw_degrees, before.yaw_degrees) && near(made.pitch_degrees, before.pitch_degrees, 1e-3));
+    GIANT_CHECK(made.position == before.position);
+    // Cleared: it keeps facing the statue (its yaw and pitch, baked), so the view there is unchanged.
+    const world::CameraPose looking = pose_at(4.0);
+    r = f.run("set_cutscene_key", {{"name", "walk"}, {"t", 4.0}, {"look_at", nullptr}});
+    GIANT_CHECK(r.ok && r.value["looks_at"].is_null() && !cut().camera[1].look_at.on());
+    const world::CameraPose cleared = pose_at(4.0);
+    GIANT_CHECK(same_angle(cleared.yaw_degrees, looking.yaw_degrees) && near(cleared.pitch_degrees, looking.pitch_degrees, 1e-3));
+    // Set on a key: baked too (its yaw and pitch face it), unless given.
+    r = f.run("set_cutscene_key", {{"name", "walk"}, {"t", 4.0}, {"look_at", a}});
+    float yaw = 0.0f, pitch = 0.0f;
+    facing(cut().camera[1].position, {4, 0, 0}, yaw, pitch); // (a on its track at 4 s)
+    GIANT_CHECK(r.ok && same_angle(cut().camera[1].yaw_degrees, yaw) && near(cut().camera[1].pitch_degrees, pitch, 1e-3));
+    r = f.run("set_cutscene_key", {{"name", "walk"}, {"t", 4.0}, {"look_at", statue}, {"yaw", 12.0}});
+    GIANT_CHECK(r.ok && cut().camera[1].yaw_degrees == 12.0f);
+    // A first key before every other: nothing before it to look at.
+    GIANT_CHECK(f.run("remove_cutscene_key", {{"name", "walk"}, {"t", 0.0}}).ok);
+    r = f.run("set_cutscene_key", {{"name", "walk"}, {"t", 1.0}});
+    GIANT_CHECK(r.ok && r.value["camera_key"] == 0 && !cut().camera[0].look_at.on());
+}
+
+GIANT_TEST("cutscene look_at: key_camera_here keys the view as seen (look off, own under the cutscene's), keep_look keeps it; offsets and own by command") {
+    Fixture f;
+    const world::EntityId a = f.entity({0, 0, 0});
+    Json c = walk(a);
+    c.erase("clips");
+    c.erase("sounds");
+    c["camera"][0]["look_at"] = a;
+    GIANT_CHECK(f.run("set_cutscene", c).ok);
+    const auto key0 = [&] { return f.state.scene.cutscenes[0].camera[0]; };
+    f.state.camera.position = {1, 2, 3};
+    f.state.camera.yaw_degrees = 30.0f;
+    f.state.camera.pitch_degrees = -10.0f;
+    ai::CommandResult r = f.run("key_camera_here", {{"name", "walk"}, {"t", 0.0}});
+    GIANT_CHECK(r.ok && r.value["replaced"] == true && r.value["looks_at"].is_null());
+    GIANT_CHECK(!key0().look_at.on() && key0().yaw_degrees == 30.0f && key0().pitch_degrees == -10.0f);
+    // keep_look: kept.
+    GIANT_CHECK(f.run("undo").ok && key0().look_at.entity == a);
+    r = f.run("key_camera_here", {{"name", "walk"}, {"t", 0.0}, {"keep_look", true}});
+    GIANT_CHECK(r.ok && r.value["looks_at"] == a && key0().look_at.entity == a);
+    // Under a cutscene-wide look_at: own, so the key keeps the view seen.
+    GIANT_CHECK(f.run("change_cutscene", {{"name", "walk"}, {"look_at", a}}).ok);
+    r = f.run("key_camera_here", {{"name", "walk"}, {"t", 0.0}});
+    GIANT_CHECK(r.ok && r.value["looks_at"].is_null() && key0().look_at.kind == world::CameraLook::Kind::own);
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "walk"}, {"speed", 0}}).ok);
+    f.state.camera.yaw_degrees = 0.0f;
+    f.frame(0.0);
+    GIANT_CHECK(same_angle(f.state.camera.yaw_degrees, 30.0f) && near(f.state.camera.pitch_degrees, -10.0, 1e-4));
+    GIANT_CHECK(f.run("stop_cutscene").ok);
+    // The key at 10 has none of its own: it faces the cutscene's (set_cutscene_key says so).
+    r = f.run("set_cutscene_key", {{"name", "walk"}, {"t", 10.0}, {"ease", "linear"}});
+    GIANT_CHECK(r.ok && r.value["looks_at"] == a);
+
+    // {entity, offset}: aimed that far from it; saved and listed as given.
+    r = f.run("set_cutscene_key", {{"name", "walk"}, {"t", 10.0}, {"look_at", {{"entity", a}, {"offset", {0, 1.7, 0}}}}});
+    GIANT_CHECK(r.ok && r.value["looks_at"] == Json({{"entity", a}, {"offset", {0.0, 1.7, 0.0}}}));
+    GIANT_CHECK(f.state.scene.cutscenes[0].camera[1].look_at.offset == DVec3(0, 1.7, 0));
+    r = f.run("get_cutscenes", {{"name", "walk"}});
+    GIANT_CHECK(r.ok && r.value["cutscene"]["camera"][1]["look_at"]["offset"] == Json::array({0.0, 1.7, 0.0}));
+    Json again = r.value["cutscene"];
+    again["name"] = "walk_2";
+    GIANT_CHECK(f.run("set_cutscene", again).ok && f.state.scene.cutscenes[1].camera == f.state.scene.cutscenes[0].camera);
+    GIANT_CHECK(f.run("play_cutscene", {{"name", "walk"}, {"from", 10.0}, {"speed", 0}}).ok);
+    f.frame(0.0);
+    float yaw = 0.0f, pitch = 0.0f;
+    facing(f.state.camera.position, DVec3{10, 1.7, 0}, yaw, pitch); // (a at the track's end)
+    GIANT_CHECK(same_angle(f.state.camera.yaw_degrees, yaw) && near(f.state.camera.pitch_degrees, pitch, 1e-3));
+    GIANT_CHECK(f.run("stop_cutscene").ok);
+    // Refused: a word other than own, own on the cutscene, an offset without an entity.
+    GIANT_CHECK(!f.run("set_cutscene_key", {{"name", "walk"}, {"t", 0.0}, {"look_at", "him"}}).ok);
+    GIANT_CHECK(!f.run("change_cutscene", {{"name", "walk"}, {"look_at", "own"}}).ok);
+    GIANT_CHECK(!f.run("set_cutscene_key", {{"name", "walk"}, {"t", 0.0}, {"look_at", {{"offset", {0, 1, 0}}}}}).ok);
+    GIANT_CHECK(!f.run("set_cutscene_key", {{"name", "walk"}, {"t", 0.0}, {"look_at", {{"entity", 999}}}}).ok);
+}
+
+GIANT_TEST("cutscene look_at: change_cutscene sets and clears the cutscene's own, one small undo step") {
+    Fixture f;
+    const world::EntityId a = f.entity({0, 0, 0});
+    GIANT_CHECK(f.run("set_cutscene", walk(a)).ok);
+    const auto look = [&] { return f.state.scene.cutscenes[0].look_at; };
+    ai::CommandResult r = f.run("change_cutscene", {{"name", "walk"}, {"look_at", a}});
+    GIANT_CHECK(r.ok && r.value["changed"] == true && look().kind == world::CameraLook::Kind::entity && look().entity == a);
+    GIANT_CHECK(f.state.scene.cutscenes[0].seconds == 10.0); // (the rest as it was)
+    r = f.run("change_cutscene", {{"name", "walk"}, {"look_at", a}});
+    GIANT_CHECK(r.ok && r.value["changed"] == false);
+    r = f.run("change_cutscene", {{"name", "walk"}, {"look_at", {1, 2, 3}}, {"end", "loop"}});
+    GIANT_CHECK(r.ok && look().kind == world::CameraLook::Kind::point && f.state.scene.cutscenes[0].end == world::CutsceneEnd::loop);
+    GIANT_CHECK(f.run("change_cutscene", {{"name", "walk"}, {"look_at", nullptr}}).ok && !look().on());
+    GIANT_CHECK(f.run("undo").ok && look().kind == world::CameraLook::Kind::point);
+    GIANT_CHECK(f.run("undo").ok && look().entity == a && f.state.scene.cutscenes[0].end == world::CutsceneEnd::stop);
+    GIANT_CHECK(f.run("redo").ok && look().kind == world::CameraLook::Kind::point);
+    // An entity not in the scene, a point out of reach: refused, nothing changed.
+    GIANT_CHECK(!f.run("change_cutscene", {{"name", "walk"}, {"look_at", 999}}).ok);
+    GIANT_CHECK(!f.run("change_cutscene", {{"name", "walk"}, {"look_at", {0, 0, 1e9}}}).ok);
+    GIANT_CHECK(look().kind == world::CameraLook::Kind::point);
+}
+
+GIANT_TEST("cutscene look_at: a skinned character is aimed at the middle of its body, unless an offset is given") {
+    Fixture f;
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_cutscene_look_tests";
+    std::filesystem::create_directories(dir);
+    const std::filesystem::path path = dir / "person.glb";
+    const std::vector<u8> bytes = geometry::testing::skinned_person();
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    const ai::CommandResult made = f.run("create_entity", {{"shape", "mesh"}, {"mesh", path.generic_string()}, {"position", {3, 0, -4}},
+                                                           {"scale", {2, 2, 2}}});
+    GIANT_CHECK(made.ok);
+    if (!made.ok) return;
+    const world::EntityId id = made.value["id"].get<world::EntityId>();
+    const world::Entity* e = f.state.scene.find(id);
+    GIANT_CHECK(e != nullptr);
+    if (e == nullptr) return;
+    (void)f.meshes.load(e->mesh);
+    const MeshLibrary::Mesh* mesh = f.meshes.find_normalized(e->mesh);
+    GIANT_CHECK(mesh != nullptr && mesh->skinned != nullptr && mesh->box_min.y < mesh->box_max.y);
+    if (mesh == nullptr) return;
+    const double middle = 0.5 * static_cast<double>(mesh->box_min.y + mesh->box_max.y) * 2.0;
+    const CutsceneLookTargets targets(f.state.scene, DrawnPoseMaps{}, &f.meshes);
+    const std::optional<DVec3> centre = targets.look_target(id, 0.0, true);
+    GIANT_CHECK(centre && near(centre->y, middle, 1e-4) && middle > 0.1);
+    const std::optional<DVec3> origin = targets.look_target(id, 0.0, false);
+    GIANT_CHECK(origin && *origin == DVec3(3, 0, -4));
+    // Not skinned (a cube), or no meshes known: its origin.
+    const world::EntityId cube = f.entity({1, 1, 1});
+    GIANT_CHECK(targets.look_target(cube, 0.0, true) == DVec3(1, 1, 1));
+    const CutsceneLookTargets blind(f.state.scene, DrawnPoseMaps{}, nullptr);
+    GIANT_CHECK(blind.look_target(id, 0.0, true) == DVec3(3, 0, -4));
 }
