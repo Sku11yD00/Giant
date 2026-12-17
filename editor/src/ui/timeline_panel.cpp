@@ -33,6 +33,13 @@ ImU32 marker_colour(TimelineRowKind kind) {
     return IM_COL32_WHITE;
 }
 
+// Markers in row order: a row's kind, its track, its place.
+bool marker_before(const TimelineMarker& a, const TimelineMarker& b) {
+    if (a.kind != b.kind) return a.kind < b.kind;
+    if (a.track != b.track) return a.track < b.track;
+    return a.index < b.index;
+}
+
 // A key is a diamond, a clip a square, a sound a circle.
 void draw_marker(ImDrawList* dl, TimelineRowKind kind, ImVec2 at, float r, ImU32 colour, bool picked) {
     switch (kind) {
@@ -102,7 +109,22 @@ void TimelinePanel::ran(const ai::CommandResult& r, const Queued& q) {
         (void)adopt_timeline_preview(m_state, m_state.play != nullptr && m_state.play->playing());
         break;
     case Then::played: view.previewing = false; break;
-    case Then::select: m_picked = q.select; break;
+    case Then::select:
+        m_picked = q.select;
+        m_more.clear();
+        break;
+    case Then::select_many:
+        if (const world::Cutscene* c = shown(); c != nullptr && r.value.contains("markers") && r.value["markers"].is_array()) {
+            std::vector<TimelineMarker> markers;
+            for (const ai::Json& j : r.value["markers"]) {
+                if (const std::optional<TimelineMarker> m = timeline_marker_from(j)) markers.push_back(*m);
+            }
+            select(*c, markers);
+        }
+        break;
+    case Then::copied:
+        if (r.value.contains("copied")) ImGui::SetClipboardText(r.value["copied"].dump().c_str());
+        break;
     case Then::show_new:
         view.cutscene = m_new_pending;
         view.playhead = 0.0;
@@ -140,30 +162,37 @@ void TimelinePanel::refresh_rows(const world::Cutscene& c) {
     if (m_rows_name != c.name) m_rows_name = c.name;
     m_labels_for = m_commands.changes();
     m_drag.reset(); // (a drag's marker may have moved under it: let go)
+    m_box.reset();
     if (other) {
         m_fit = true;
         m_picked.reset();
+        m_more.clear();
         return;
     }
-    // The marker picked found again (by its row and time): edited since, its place may have moved.
-    if (m_picked) {
-        Picked& p = *m_picked;
-        const TimelineRow* row = nullptr;
-        for (const TimelineRow& r : m_rows.rows) {
-            if (r.kind == p.marker.kind && (r.kind != TimelineRowKind::track || r.entity == p.entity)) row = &r;
-        }
-        const auto near = [&](usize i) { return i < (row ? row->times.size() : 0) && std::fabs(row->times[i] - p.t) <= 1e-6; };
-        if (row == nullptr) {
-            m_picked.reset();
-        } else {
-            p.marker.track = row->track;
-            if (!near(p.marker.index)) {
-                const auto it = std::lower_bound(row->times.begin(), row->times.end(), p.t - 1e-6);
-                p.marker.index = static_cast<u32>(it - row->times.begin());
-                if (!near(p.marker.index)) m_picked.reset();
-            }
-        }
+    // The markers picked found again (by their rows and times): edited since, their places may have moved.
+    if (m_picked && !refind(*m_picked)) m_picked.reset();
+    m_more.erase(std::remove_if(m_more.begin(), m_more.end(), [&](Picked& p) { return !refind(p); }), m_more.end());
+    std::sort(m_more.begin(), m_more.end(), [](const Picked& x, const Picked& y) { return marker_before(x.marker, y.marker); });
+    if (!m_picked && !m_more.empty()) {
+        m_picked = m_more.front();
+        m_more.erase(m_more.begin());
     }
+}
+
+bool TimelinePanel::refind(Picked& p) const {
+    const TimelineRow* row = nullptr;
+    for (const TimelineRow& r : m_rows.rows) {
+        if (r.kind == p.marker.kind && (r.kind != TimelineRowKind::track || r.entity == p.entity)) row = &r;
+    }
+    if (row == nullptr) return false;
+    const auto near = [&](usize i) { return i < row->times.size() && std::fabs(row->times[i] - p.t) <= 1e-6; };
+    p.marker.track = row->track;
+    if (!near(p.marker.index)) {
+        const auto it = std::lower_bound(row->times.begin(), row->times.end(), p.t - 1e-6);
+        p.marker.index = static_cast<u32>(it - row->times.begin());
+        if (!near(p.marker.index)) return false;
+    }
+    return true;
 }
 
 ai::Json TimelinePanel::resume_args() const {
@@ -180,6 +209,7 @@ void TimelinePanel::hidden() {
     m_scrubbing = false;
     m_resume_speed = 0.0f;
     m_drag.reset();
+    m_box.reset();
     m_panning = false;
 }
 
@@ -190,7 +220,9 @@ void TimelinePanel::follow(bool panel_open) {
     (void)settle_timeline_preview(m_state, m_commands, panel_open, in_play, m_seen_generation);
     if (before != m_seen_generation) {
         m_picked.reset();
+        m_more.clear();
         m_drag.reset();
+        m_box.reset();
         m_scrubbing = false;
         m_rows_for.reset();
     }
@@ -227,6 +259,7 @@ void TimelinePanel::draw() {
     if (exporting) { // (a scrub or drag in hand dropped: nothing sent)
         m_scrubbing = false;
         m_drag.reset();
+        m_box.reset();
         m_resume_speed = 0.0f;
     }
     ImGui::BeginDisabled(exporting);
@@ -263,7 +296,13 @@ void TimelinePanel::keys(const world::Cutscene* c) {
     const bool home = ImGui::Shortcut(ImGuiKey_Home, focused);
     const bool end = ImGui::Shortcut(ImGuiKey_End, focused);
     const bool key = ImGui::Shortcut(ImGuiKey_K, focused);
+    const bool all = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_A, focused);
+    const bool copy = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_C, focused);
+    const bool put = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_V, focused);
     if (c == nullptr) return;
+    if (all) select_all(*c);
+    if (copy) copy_selection(*c);
+    if (put) paste(*c);
     if (remove && m_picked && !m_drag) remove_picked(*c);
     if (play) toggle_play(*c);
     if (back) step_frame(*c, -1);
@@ -288,6 +327,7 @@ void TimelinePanel::draw_picker() {
                 view.playhead = 0.0;
                 m_fit = true;
                 m_picked.reset();
+                m_more.clear();
             }
             ImGui::PopID();
         }
@@ -370,12 +410,100 @@ void TimelinePanel::move_playhead(const world::Cutscene& c, double t) {
 void TimelinePanel::remove_picked(const world::Cutscene& c) {
     if (!m_picked) return;
     std::string why;
-    if (std::optional<TimelineEdit> edit = remove_timeline_marker(c, m_picked->marker, why)) {
+    std::optional<TimelineEdit> edit = m_more.empty() ? remove_timeline_marker(c, m_picked->marker, why)
+                                                      : remove_timeline_markers(c, selection(), why);
+    if (edit) {
         run(edit->command, std::move(edit->args));
         m_picked.reset();
+        m_more.clear();
     } else {
         m_error = why;
     }
+}
+
+std::vector<TimelineMarker> TimelinePanel::selection() const {
+    std::vector<TimelineMarker> out;
+    if (!m_picked) return out;
+    out.reserve(1 + m_more.size());
+    out.push_back(m_picked->marker);
+    for (const Picked& p : m_more) out.push_back(p.marker);
+    return out;
+}
+
+bool TimelinePanel::is_selected(const TimelineMarker& m) const {
+    if (m_picked && m_picked->marker == m) return true;
+    const auto it = std::lower_bound(m_more.begin(), m_more.end(), m, [](const Picked& p, const TimelineMarker& v) { return marker_before(p.marker, v); });
+    return it != m_more.end() && it->marker == m;
+}
+
+void TimelinePanel::toggle(const TimelineRow& row, u32 index, bool only_add) {
+    const TimelineMarker m{row.kind, row.track, index};
+    const Picked p{m, row.entity, row.times[index]};
+    if (!m_picked) {
+        pick(row, index);
+        return;
+    }
+    if (m_picked->marker == m) {
+        if (only_add) return;
+        // (The picked one taken out: the next becomes the one the inspector shows.)
+        if (m_more.empty()) {
+            m_picked.reset();
+        } else {
+            m_picked = m_more.front();
+            m_more.erase(m_more.begin());
+        }
+        return;
+    }
+    const auto it = std::lower_bound(m_more.begin(), m_more.end(), m, [](const Picked& q, const TimelineMarker& v) { return marker_before(q.marker, v); });
+    if (it != m_more.end() && it->marker == m) {
+        if (!only_add) m_more.erase(it);
+        return;
+    }
+    m_more.insert(it, p);
+}
+
+void TimelinePanel::select(const world::Cutscene& c, const std::vector<TimelineMarker>& markers) {
+    m_picked.reset();
+    m_more.clear();
+    m_more.reserve(markers.size());
+    for (const TimelineMarker& m : markers) {
+        const std::optional<double> t = timeline_marker_time(c, m);
+        if (!t) continue;
+        const world::EntityId entity = m.kind == TimelineRowKind::track && m.track < c.tracks.size() ? c.tracks[m.track].entity : 0;
+        if (!m_picked) {
+            m_picked = Picked{m, entity, *t};
+        } else {
+            m_more.push_back(Picked{m, entity, *t});
+        }
+    }
+    std::sort(m_more.begin(), m_more.end(), [](const Picked& x, const Picked& y) { return marker_before(x.marker, y.marker); });
+    m_more.erase(std::unique(m_more.begin(), m_more.end(), [](const Picked& x, const Picked& y) { return x.marker == y.marker; }), m_more.end());
+    if (m_picked) {
+        const auto same = std::lower_bound(m_more.begin(), m_more.end(), m_picked->marker,
+                                           [](const Picked& q, const TimelineMarker& v) { return marker_before(q.marker, v); });
+        if (same != m_more.end() && same->marker == m_picked->marker) m_more.erase(same);
+    }
+    m_inspect_time_editing = m_inspect_position_editing = false;
+}
+
+void TimelinePanel::select_all(const world::Cutscene& c) { select(c, all_timeline_markers(m_rows)); }
+
+void TimelinePanel::copy_selection(const world::Cutscene& c) {
+    if (!m_picked) return;
+    ai::Json list = ai::Json::array();
+    for (const TimelineMarker& m : selection()) list.push_back(timeline_marker_json(m));
+    run("copy_cutscene_markers", {{"name", c.name}, {"markers", std::move(list)}}, Then::copied);
+}
+
+void TimelinePanel::paste(const world::Cutscene& c) {
+    const char* text = ImGui::GetClipboardText();
+    if (text == nullptr || *text == '\0') return;
+    ai::Json copied = ai::Json::parse(text, nullptr, false);
+    if (copied.is_discarded() || !copied.is_object()) {
+        m_error = "the clipboard holds no copied keys (Ctrl+C on the timeline copies them)";
+        return;
+    }
+    run("paste_cutscene_markers", {{"name", c.name}, {"at", m_state.timeline_view.playhead}, {"markers", std::move(copied)}}, Then::select_many);
 }
 
 void TimelinePanel::draw_transport(const world::Cutscene& c) {
@@ -852,7 +980,15 @@ void TimelinePanel::end_gestures(const world::Cutscene& c) {
                 d.to = snap_timeline_time(m_ruler.t_of(io.MousePos.x), m_rows, d.row, d.what.marker.index, snap, c.seconds);
             }
         } else {
-            if (d.moved && std::fabs(d.to - d.what.t) > world::k_cutscene_same_time) {
+            if (d.moved && std::fabs(d.to - d.what.t) > world::k_cutscene_same_time && !m_more.empty()) {
+                // Many selected: all moved by the dragged one's move, one undo step.
+                std::string why;
+                if (std::optional<TimelineEdit> edit = shift_timeline_markers(c, selection(), d.to - d.what.t, why)) {
+                    run(edit->command, std::move(edit->args), Then::select_many);
+                } else {
+                    m_error = why;
+                }
+            } else if (d.moved && std::fabs(d.to - d.what.t) > world::k_cutscene_same_time) {
                 std::string why;
                 if (std::optional<TimelineEdit> edit = move_timeline_marker(c, d.what.marker, d.to, why)) {
                     Queued q;
@@ -866,7 +1002,26 @@ void TimelinePanel::end_gestures(const world::Cutscene& c) {
                 }
             }
             m_drag.reset();
+            m_box.reset();
         }
+    }
+    if (m_box && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        const Box b = *m_box;
+        m_box.reset();
+        const float row_height = std::round(ImGui::GetFontSize() * 1.5f);
+        const double row_to = static_cast<double>((io.MousePos.y - m_rows_top) / row_height);
+        const double lo = std::max(0.0, std::min(b.row_from, row_to)), hi = std::max(b.row_from, row_to);
+        std::vector<TimelineMarker> within =
+            m_rows.rows.empty() || hi < 0.0
+                ? std::vector<TimelineMarker>{}
+                : timeline_markers_within(m_rows, static_cast<usize>(lo), static_cast<usize>(std::min(hi, static_cast<double>(m_rows.rows.size() - 1))),
+                                          b.from, m_ruler.t_of(io.MousePos.x));
+        if (b.add) {
+            std::vector<TimelineMarker> all = selection();
+            all.insert(all.end(), within.begin(), within.end());
+            within = std::move(all);
+        }
+        select(c, within);
     }
     if (m_panning && !ImGui::IsMouseDown(ImGuiMouseButton_Middle)) m_panning = false;
     if (m_panning) m_ruler.pan(-io.MouseDelta.x, c.seconds);
@@ -920,6 +1075,7 @@ void TimelinePanel::draw_timeline(const world::Cutscene& c) {
     // (No keyboard navigation in it: the arrow keys and Space are the timeline's own.)
     if (ImGui::BeginChild("##rows", {0.0f, 0.0f}, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNavInputs)) {
         rows_hovered = ImGui::IsWindowHovered();
+        m_rows_top = ImGui::GetWindowPos().y - ImGui::GetScrollY();
         ImGuiListClipper clipper;
         clipper.Begin(static_cast<int>(m_rows.rows.size()), row_height);
         while (clipper.Step()) {
@@ -931,6 +1087,13 @@ void TimelinePanel::draw_timeline(const world::Cutscene& c) {
         const ImVec2 top = ImGui::GetWindowPos();
         const float x = m_ruler.x_of(view.playhead);
         if (x >= left && x <= right) rows->AddLine({x, top.y}, {x, top.y + ImGui::GetWindowSize().y}, IM_COL32(255, 80, 80, 200), 1.5f);
+        if (m_box) {
+            // The box being dragged: from where it started to the pointer.
+            const ImVec2 a{m_ruler.x_of(m_box->from), m_rows_top + static_cast<float>(m_box->row_from) * row_height};
+            const ImVec2 lo{std::min(a.x, io.MousePos.x), std::min(a.y, io.MousePos.y)}, hi{std::max(a.x, io.MousePos.x), std::max(a.y, io.MousePos.y)};
+            rows->AddRectFilled(lo, hi, IM_COL32(120, 160, 255, 40));
+            rows->AddRect(lo, hi, IM_COL32(120, 160, 255, 200));
+        }
         if (rows_hovered && io.KeyShift && io.MouseWheel != 0.0f) {
             ImGui::SetScrollY(ImGui::GetScrollY() - io.MouseWheel * row_height * 3.0f);
         }
@@ -971,11 +1134,25 @@ void TimelinePanel::draw_row(const world::Cutscene& c, usize i, float row_height
     const float radius = std::max(3.0f, row_height * 0.3f);
     if (ImGui::IsItemActivated() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         if (const std::optional<u32> hit = timeline_marker_at(row, m_ruler, io.MousePos.x, radius + 2.0f)) {
-            pick(row, *hit);
-            m_drag = Drag{*m_picked, i, m_picked->t, io.MousePos.x, false};
-            move_playhead(c, m_picked->t); // (picked: the playhead goes to it)
+            const TimelineMarker m{row.kind, row.track, *hit};
+            if (io.KeyCtrl || io.KeyShift) {
+                toggle(row, *hit, io.KeyShift); // (Ctrl: in or out; Shift: in)
+            } else if (!is_selected(m)) {
+                pick(row, *hit);
+                m_more.clear();
+            }
+            if (is_selected(m)) {
+                // (Dragged, every one selected moves with it.)
+                const Picked held{m, row.entity, row.times[*hit]};
+                m_drag = Drag{held, i, held.t, io.MousePos.x, false};
+                move_playhead(c, held.t); // (picked: the playhead goes to it)
+            }
+        } else if (io.KeyShift) {
+            // A box: the markers it takes in are selected on release (Ctrl too: added).
+            m_box = Box{m_ruler.t_of(io.MousePos.x), static_cast<double>(i) + static_cast<double>((io.MousePos.y - p.y) / row_height), io.KeyCtrl};
         } else {
             m_picked.reset();
+            m_more.clear();
             begin_scrub(c);
         }
     }
@@ -1001,6 +1178,29 @@ void TimelinePanel::draw_row(const world::Cutscene& c, usize i, float row_height
     for (const u32 index : m_visible) {
         const bool dragged = dragging_here && m_drag->what.marker.index == index;
         draw_marker(dl, row.kind, {m_ruler.x_of(row.times[index]), mid}, radius, dragged ? (colour & 0x60FFFFFFu) : colour, false);
+    }
+    // The others selected, on top (those of this row: a binary search), unless being dragged.
+    if (!m_more.empty() && !(m_drag && m_drag->moved)) {
+        const TimelineMarker first{row.kind, row.track, 0};
+        auto it = std::lower_bound(m_more.begin(), m_more.end(), first, [](const Picked& q, const TimelineMarker& v) { return marker_before(q.marker, v); });
+        for (; it != m_more.end() && it->marker.kind == row.kind && it->marker.track == row.track; ++it) {
+            if (it->marker.index >= row.times.size()) continue;
+            const float x = m_ruler.x_of(row.times[it->marker.index]);
+            if (x < left - radius) continue;
+            if (x > right + radius) break;
+            draw_marker(dl, row.kind, {x, mid}, radius, colour, true);
+        }
+    }
+    // Dragging many: each selected one of this row where it goes (by the dragged one's move).
+    if (m_drag && m_drag->moved && !m_more.empty()) {
+        const double by = m_drag->to - m_drag->what.t;
+        const auto ghost = [&](const Picked& q) {
+            if (q.marker.kind != row.kind || q.marker.track != row.track || q.marker.index >= row.times.size()) return;
+            const float x = m_ruler.x_of(row.times[q.marker.index] + by);
+            if (x >= left - radius && x <= right + radius) draw_marker(dl, row.kind, {x, mid}, radius, colour, true);
+        };
+        if (m_picked) ghost(*m_picked);
+        for (const Picked& q : m_more) ghost(q);
     }
     // The marker picked, on top: also when its column shows another (culled) one.
     const bool picked_here = m_picked && m_picked->marker.kind == row.kind && m_picked->marker.track == row.track &&

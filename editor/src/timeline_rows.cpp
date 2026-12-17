@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <initializer_list>
+#include <limits>
 
 namespace giant::editor {
 
@@ -227,6 +228,94 @@ std::optional<TimelineEdit> remove_timeline_marker(const world::Cutscene& c, con
         break;
     }
     return edit;
+}
+
+ai::Json timeline_marker_json(const TimelineMarker& m) {
+    switch (m.kind) {
+    case TimelineRowKind::camera: return {{"camera_key", m.index}};
+    case TimelineRowKind::track: return {{"track", m.track}, {"track_key", m.index}};
+    case TimelineRowKind::clips: return {{"clip_event", m.index}};
+    case TimelineRowKind::sounds: return {{"sound_event", m.index}};
+    }
+    return ai::Json::object();
+}
+
+std::optional<TimelineMarker> timeline_marker_from(const ai::Json& j) {
+    if (!j.is_object()) return std::nullopt;
+    const auto place = [&](const char* key) -> std::optional<u32> {
+        if (!j.contains(key) || !j[key].is_number_unsigned()) return std::nullopt;
+        return static_cast<u32>(std::min<u64>(j[key].get<u64>(), std::numeric_limits<u32>::max()));
+    };
+    if (const auto i = place("camera_key")) return TimelineMarker{TimelineRowKind::camera, 0, *i};
+    if (const auto i = place("clip_event")) return TimelineMarker{TimelineRowKind::clips, 0, *i};
+    if (const auto i = place("sound_event")) return TimelineMarker{TimelineRowKind::sounds, 0, *i};
+    const auto track = place("track"), key = place("track_key");
+    if (track && key) return TimelineMarker{TimelineRowKind::track, *track, *key};
+    return std::nullopt;
+}
+
+namespace {
+
+std::optional<ai::Json> markers_json(const world::Cutscene& c, const std::vector<TimelineMarker>& markers, std::string& why) {
+    if (markers.empty()) {
+        why = "no markers picked";
+        return std::nullopt;
+    }
+    ai::Json list = ai::Json::array();
+    for (const TimelineMarker& m : markers) {
+        if (!timeline_marker_time(c, m)) {
+            why = "a picked key or event is gone (changed since)";
+            return std::nullopt;
+        }
+        list.push_back(timeline_marker_json(m));
+    }
+    return list;
+}
+
+} // namespace
+
+std::optional<TimelineEdit> shift_timeline_markers(const world::Cutscene& c, const std::vector<TimelineMarker>& markers, double by,
+                                                   std::string& why) {
+    if (!std::isfinite(by)) {
+        why = "not a time";
+        return std::nullopt;
+    }
+    std::optional<ai::Json> list = markers_json(c, markers, why);
+    if (!list) return std::nullopt;
+    TimelineEdit edit;
+    edit.command = "edit_cutscene_markers";
+    edit.args = {{"name", c.name}, {"markers", std::move(*list)}, {"shift", by}};
+    return edit;
+}
+
+std::optional<TimelineEdit> remove_timeline_markers(const world::Cutscene& c, const std::vector<TimelineMarker>& markers, std::string& why) {
+    std::optional<ai::Json> list = markers_json(c, markers, why);
+    if (!list) return std::nullopt;
+    TimelineEdit edit;
+    edit.command = "edit_cutscene_markers";
+    edit.args = {{"name", c.name}, {"markers", std::move(*list)}, {"remove", true}};
+    return edit;
+}
+
+std::vector<TimelineMarker> all_timeline_markers(const TimelineRows& rows) {
+    std::vector<TimelineMarker> out;
+    out.reserve(rows.markers);
+    for (const TimelineRow& row : rows.rows) {
+        for (usize i = 0; i < row.times.size(); ++i) out.push_back({row.kind, row.track, static_cast<u32>(i)});
+    }
+    return out;
+}
+
+std::vector<TimelineMarker> timeline_markers_within(const TimelineRows& rows, usize first, usize last, double from, double to) {
+    std::vector<TimelineMarker> out;
+    if (from > to) std::swap(from, to);
+    for (usize r = first; r <= last && r < rows.rows.size(); ++r) {
+        const TimelineRow& row = rows.rows[r];
+        const auto begin = std::lower_bound(row.times.begin(), row.times.end(), from);
+        const auto end = std::upper_bound(begin, row.times.end(), to);
+        for (auto it = begin; it != end; ++it) out.push_back({row.kind, row.track, static_cast<u32>(it - row.times.begin())});
+    }
+    return out;
 }
 
 std::optional<TimelineEdit> move_timeline_marker(const world::Cutscene& c, const TimelineMarker& m, double t, std::string& why) {

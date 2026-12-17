@@ -900,6 +900,436 @@ CommandResult show_timeline(const Json& args, EditorState& state) {
     return CommandResult::success(timeline_view_json(state));
 }
 
+// Many markers at once (the timeline's multi-select): a camera key, a track's key, a clip or a sound,
+// each by its place as get_cutscenes gives them.
+struct MarkerNamed {
+    enum class Kind : u8 { camera, track, clip, sound };
+    Kind kind = Kind::camera;
+    usize track = 0; // a track's key: the track's place
+    usize index = 0; // its place among the camera's keys, the track's keys, the clips or the sounds
+    auto operator<=>(const MarkerNamed&) const = default;
+};
+
+// The most markers one call names: every key and event a cutscene may hold.
+constexpr usize k_max_markers_named =
+    world::k_max_cutscene_keys + world::k_max_cutscene_track_keys + 2 * world::k_max_cutscene_events;
+
+Json markers_schema(const char* description) {
+    const auto place = [](usize most) { return Json{{"type", "integer"}, {"minimum", 0}, {"maximum", most - 1}}; };
+    return {{"type", "array"},
+            {"minItems", 1},
+            {"maxItems", k_max_markers_named},
+            {"items",
+             {{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"camera_key", place(world::k_max_cutscene_keys)},
+                {"track", place(world::k_max_cutscene_tracks)},
+                {"track_key", place(world::k_max_cutscene_keys)},
+                {"clip_event", place(world::k_max_cutscene_events)},
+                {"sound_event", place(world::k_max_cutscene_events)}}}}},
+            {"description", description}};
+}
+
+// The markers `list` names, checked, in order and each once; none and `why` when one is not there.
+std::optional<std::vector<MarkerNamed>> markers_named(const Cutscene& c, const Json& list, std::string& why) {
+    std::vector<MarkerNamed> out;
+    out.reserve(list.size());
+    for (usize i = 0; i < list.size(); ++i) {
+        const Json& m = list[i];
+        const std::string at = "markers[" + std::to_string(i) + "]: ";
+        const int given = int{m.contains("camera_key")} + int{m.contains("track")} + int{m.contains("clip_event")} +
+                          int{m.contains("sound_event")};
+        if (given != 1 || m.contains("track") != m.contains("track_key")) {
+            why = at + "give camera_key, track with track_key, clip_event or sound_event (one of them)";
+            return std::nullopt;
+        }
+        MarkerNamed n;
+        usize count = 0;
+        if (m.contains("camera_key")) {
+            n = {MarkerNamed::Kind::camera, 0, m["camera_key"].get<usize>()};
+            count = c.camera.size();
+        } else if (m.contains("track")) {
+            n = {MarkerNamed::Kind::track, m["track"].get<usize>(), m["track_key"].get<usize>()};
+            if (n.track >= c.tracks.size()) {
+                why = at + "it has " + std::to_string(c.tracks.size()) + " tracks (counted from 0)";
+                return std::nullopt;
+            }
+            count = c.tracks[n.track].keys.size();
+        } else if (m.contains("clip_event")) {
+            n = {MarkerNamed::Kind::clip, 0, m["clip_event"].get<usize>()};
+            count = c.clips.size();
+        } else {
+            n = {MarkerNamed::Kind::sound, 0, m["sound_event"].get<usize>()};
+            count = c.sounds.size();
+        }
+        if (n.index >= count) {
+            why = at + "that row has " + std::to_string(count) + " (counted from 0; get_cutscenes lists them)";
+            return std::nullopt;
+        }
+        out.push_back(n);
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
+Json marker_json(const MarkerNamed& m) {
+    switch (m.kind) {
+    case MarkerNamed::Kind::camera: return {{"camera_key", m.index}};
+    case MarkerNamed::Kind::track: return {{"track", m.track}, {"track_key", m.index}};
+    case MarkerNamed::Kind::clip: return {{"clip_event", m.index}};
+    case MarkerNamed::Kind::sound: return {{"sound_event", m.index}};
+    }
+    return Json::object();
+}
+
+// The rows of `c` the markers lie on, each with which of its places are named.
+struct MarkerRows {
+    std::vector<bool> camera, clips, sounds;
+    std::vector<std::vector<bool>> tracks;
+};
+MarkerRows marker_rows(const Cutscene& c, const std::vector<MarkerNamed>& markers) {
+    MarkerRows r;
+    r.camera.assign(c.camera.size(), false);
+    r.clips.assign(c.clips.size(), false);
+    r.sounds.assign(c.sounds.size(), false);
+    r.tracks.resize(c.tracks.size());
+    for (usize i = 0; i < c.tracks.size(); ++i) r.tracks[i].assign(c.tracks[i].keys.size(), false);
+    for (const MarkerNamed& m : markers) {
+        switch (m.kind) {
+        case MarkerNamed::Kind::camera: r.camera[m.index] = true; break;
+        case MarkerNamed::Kind::track: r.tracks[m.track][m.index] = true; break;
+        case MarkerNamed::Kind::clip: r.clips[m.index] = true; break;
+        case MarkerNamed::Kind::sound: r.sounds[m.index] = true; break;
+        }
+    }
+    return r;
+}
+
+// Those of `list` named in `named` taken out.
+template <typename T>
+void take_named(std::vector<T>& list, const std::vector<bool>& named) {
+    usize kept = 0;
+    for (usize i = 0; i < list.size(); ++i) {
+        if (named[i]) continue;
+        if (kept != i) list[kept] = std::move(list[i]); // (never onto itself: a self-move empties it)
+        ++kept;
+    }
+    list.resize(kept);
+}
+
+// A time shifted that went a hair outside 0 to `seconds` (sums of doubles) put back on the edge;
+// false when it is truly outside.
+bool within_length(double& t, double seconds) {
+    if (t < 0.0) {
+        if (t < -world::k_cutscene_same_time) return false;
+        t = 0.0;
+    }
+    if (t > seconds) {
+        if (t > seconds + world::k_cutscene_same_time) return false;
+        t = seconds;
+    }
+    return true;
+}
+
+// Those of `list` named in `named` moved `by` seconds and put back in time order (equal times: in
+// the order they were); where each named one went, in order of its old place, into `places`.
+template <typename T>
+void shift_named(std::vector<T>& list, const std::vector<bool>& named, double by, double seconds, std::vector<usize>& places) {
+    std::vector<usize> order(list.size());
+    for (usize i = 0; i < list.size(); ++i) {
+        order[i] = i;
+        if (!named[i]) continue;
+        double to = list[i].t + by;
+        (void)within_length(to, seconds); // (checked before: only a hair past an edge is put back on it)
+        list[i].t = to;
+    }
+    std::stable_sort(order.begin(), order.end(), [&](usize a, usize b) { return list[a].t < list[b].t; });
+    std::vector<T> sorted;
+    sorted.reserve(list.size());
+    std::vector<usize> went(list.size());
+    for (usize i = 0; i < order.size(); ++i) {
+        went[order[i]] = i;
+        sorted.push_back(std::move(list[order[i]]));
+    }
+    list = std::move(sorted);
+    places.clear();
+    for (usize i = 0; i < named.size(); ++i) {
+        if (named[i]) places.push_back(went[i]);
+    }
+}
+
+// Two keys of a row at one time (within world::k_cutscene_same_time): the first such time, if any.
+template <typename Key>
+std::optional<double> keys_clash(const std::vector<Key>& keys) {
+    for (usize i = 1; i < keys.size(); ++i) {
+        if (keys[i].t - keys[i - 1].t <= world::k_cutscene_same_time) return keys[i].t;
+    }
+    return std::nullopt;
+}
+
+// edit_cutscene_markers' work: the markers named moved by `shift` seconds or taken out, one undo step.
+CommandResult edit_markers(EditorState& state, CommandContext& context, const Json& args) {
+    CommandResult failure;
+    const Cutscene* found = named(state, args, failure);
+    if (found == nullptr) return failure;
+    const bool remove = args.value("remove", false);
+    if (remove == args.contains("shift")) return CommandResult::failure("give shift (seconds) or remove: true, one of them");
+    std::string why;
+    const std::optional<std::vector<MarkerNamed>> markers = markers_named(*found, args["markers"], why);
+    if (!markers) return CommandResult::failure(why);
+    Cutscene c = *found;
+    const MarkerRows rows = marker_rows(c, *markers);
+    Json out = Json::object();
+    if (remove) {
+        take_named(c.camera, rows.camera);
+        take_named(c.clips, rows.clips);
+        take_named(c.sounds, rows.sounds);
+        Json gone = Json::array();
+        for (usize i = c.tracks.size(); i-- > 0;) {
+            take_named(c.tracks[i].keys, rows.tracks[i]);
+            if (c.tracks[i].keys.empty()) {
+                gone.push_back(c.tracks[i].entity);
+                c.tracks.erase(c.tracks.begin() + static_cast<std::ptrdiff_t>(i));
+            }
+        }
+        out["removed"] = markers->size();
+        out["tracks_removed"] = std::move(gone); // (their entities: a track left with no keys goes)
+    } else {
+        const double by = args["shift"].get<double>();
+        if (std::fabs(by) <= world::k_cutscene_same_time) return CommandResult::failure("shift is 0 (nothing to move)");
+        for (const MarkerNamed& m : *markers) {
+            double t = 0.0;
+            switch (m.kind) {
+            case MarkerNamed::Kind::camera: t = c.camera[m.index].t; break;
+            case MarkerNamed::Kind::track: t = c.tracks[m.track].keys[m.index].t; break;
+            case MarkerNamed::Kind::clip: t = c.clips[m.index].t; break;
+            case MarkerNamed::Kind::sound: t = c.sounds[m.index].t; break;
+            }
+            double to = t + by;
+            if (!within_length(to, c.seconds)) {
+                return CommandResult::failure("the marker at " + std::to_string(t) + " s would go to " + std::to_string(t + by) +
+                                              " s, outside 0 to its seconds (" + std::to_string(c.seconds) + ")");
+            }
+        }
+        std::vector<usize> camera, clips, sounds;
+        std::vector<std::vector<usize>> tracks(c.tracks.size());
+        shift_named(c.camera, rows.camera, by, c.seconds, camera);
+        shift_named(c.clips, rows.clips, by, c.seconds, clips);
+        shift_named(c.sounds, rows.sounds, by, c.seconds, sounds);
+        for (usize i = 0; i < c.tracks.size(); ++i) shift_named(c.tracks[i].keys, rows.tracks[i], by, c.seconds, tracks[i]);
+        if (const std::optional<double> t = keys_clash(c.camera)) {
+            return CommandResult::failure("camera: two keys would be at " + std::to_string(*t) + " s (a key not moved is there)");
+        }
+        for (usize i = 0; i < c.tracks.size(); ++i) {
+            if (const std::optional<double> t = keys_clash(c.tracks[i].keys)) {
+                return CommandResult::failure("track " + std::to_string(i) + ": two keys would be at " + std::to_string(*t) +
+                                              " s (a key not moved is there)");
+            }
+        }
+        // Where they went, in the order named (sorted, each once), as markers name them.
+        Json places = Json::array();
+        usize ci = 0, cl = 0, so = 0;
+        std::vector<usize> ti(c.tracks.size(), 0);
+        for (const MarkerNamed& m : *markers) {
+            MarkerNamed to = m;
+            switch (m.kind) {
+            case MarkerNamed::Kind::camera: to.index = camera[ci++]; break;
+            case MarkerNamed::Kind::track: to.index = tracks[m.track][ti[m.track]++]; break;
+            case MarkerNamed::Kind::clip: to.index = clips[cl++]; break;
+            case MarkerNamed::Kind::sound: to.index = sounds[so++]; break;
+            }
+            places.push_back(marker_json(to));
+        }
+        out["markers"] = std::move(places);
+    }
+    CommandResult r = commit(state, context, std::move(c), false);
+    if (r.ok) r.value.update(out);
+    return r;
+}
+
+// copy_cutscene_markers' work: the markers named as a cutscene of their own (set_cutscene's text),
+// their times from the earliest of them.
+CommandResult copy_markers(const EditorState& state, const Json& args) {
+    const std::string name = args["name"].get<std::string>();
+    const Cutscene* c = find(state.scene.cutscenes, name);
+    if (c == nullptr) return CommandResult::failure("the scene has no cutscene named \"" + name + "\" (get_cutscenes lists them)");
+    std::string why;
+    const std::optional<std::vector<MarkerNamed>> markers = markers_named(*c, args["markers"], why);
+    if (!markers) return CommandResult::failure(why);
+    Cutscene copied;
+    copied.name = "copied";
+    copied.look_at = {};
+    double from = c->seconds, to = 0.0;
+    std::vector<i64> track_of(c->tracks.size(), -1);
+    for (const MarkerNamed& m : *markers) {
+        switch (m.kind) {
+        case MarkerNamed::Kind::camera: copied.camera.push_back(c->camera[m.index]); break;
+        case MarkerNamed::Kind::track: {
+            const world::EntityTrack& t = c->tracks[m.track];
+            if (track_of[m.track] < 0) {
+                track_of[m.track] = static_cast<i64>(copied.tracks.size());
+                copied.tracks.push_back({t.entity, t.turns, t.scales, {}});
+            }
+            copied.tracks[static_cast<usize>(track_of[m.track])].keys.push_back(t.keys[m.index]);
+            break;
+        }
+        case MarkerNamed::Kind::clip: copied.clips.push_back(c->clips[m.index]); break;
+        case MarkerNamed::Kind::sound: copied.sounds.push_back(c->sounds[m.index]); break;
+        }
+    }
+    const auto span = [&](const auto& list) {
+        for (const auto& o : list) {
+            from = std::min(from, o.t);
+            to = std::max(to, o.t);
+        }
+    };
+    span(copied.camera);
+    span(copied.clips);
+    span(copied.sounds);
+    for (const world::EntityTrack& t : copied.tracks) span(t.keys);
+    const auto shift = [&](auto& list) {
+        for (auto& o : list) o.t = std::max(0.0, o.t - from);
+    };
+    shift(copied.camera);
+    shift(copied.clips);
+    shift(copied.sounds);
+    for (world::EntityTrack& t : copied.tracks) shift(t.keys);
+    copied.seconds = std::max(to - from, world::k_min_cutscene_seconds);
+    Json out = {{"copied", full_json(copied)}, {"from", from}, {"seconds", to - from}, {"count", markers->size()}};
+    return CommandResult::success(std::move(out));
+}
+
+// Puts `k` into `keys` (in time order), in place of one at its time.
+template <typename Key>
+void put_key(std::vector<Key>& keys, const Key& k) {
+    if (const std::optional<usize> at = cutscene_key_at(keys, k.t)) {
+        keys[*at] = k;
+    } else {
+        keys.insert(keys.begin() + static_cast<std::ptrdiff_t>(insert_at(keys, k.t)), k);
+    }
+}
+
+// Puts `e` after the events already at its time; its place.
+template <typename Event>
+usize put_event(std::vector<Event>& events, Event e) {
+    const auto at = std::upper_bound(events.begin(), events.end(), e.t, [](double v, const Event& o) { return v < o.t; });
+    const usize index = static_cast<usize>(at - events.begin());
+    events.insert(at, std::move(e));
+    return index;
+}
+
+// paste_cutscene_markers' work: what copy_cutscene_markers gave put in at `at` seconds, one undo step.
+CommandResult paste_markers(EditorState& state, CommandContext& context, const Json& args) {
+    CommandResult failure;
+    const Cutscene* found = named(state, args, failure);
+    if (found == nullptr) return failure;
+    Cutscene copied;
+    if (const auto bad = world::load_cutscene(args["markers"].dump(), copied)) {
+        return CommandResult::failure("markers: " + bad->message + " (give what copy_cutscene_markers returned as `copied`)");
+    }
+    if (args.contains("entity")) {
+        if (copied.tracks.size() > 1) {
+            return CommandResult::failure("entity puts one track's keys onto another entity; these hold " +
+                                          std::to_string(copied.tracks.size()) + " tracks");
+        }
+        const world::EntityId id = args["entity"].get<world::EntityId>();
+        for (world::EntityTrack& t : copied.tracks) t.entity = id;
+        for (world::ClipEvent& e : copied.clips) e.entity = id;
+        for (world::SoundEvent& e : copied.sounds) {
+            if (e.entity != 0) e.entity = id;
+        }
+    }
+    Cutscene c = *found;
+    const double at = args["at"].get<double>();
+    double last = 0.0;
+    const auto latest = [&](const auto& list) {
+        for (const auto& o : list) last = std::max(last, o.t);
+    };
+    latest(copied.camera);
+    latest(copied.clips);
+    latest(copied.sounds);
+    for (const world::EntityTrack& t : copied.tracks) latest(t.keys);
+    double end = at + last;
+    if (!within_length(end, c.seconds)) {
+        return CommandResult::failure("they span " + std::to_string(last) + " s: put in at " + std::to_string(at) +
+                                      " s they would end past its seconds (" + std::to_string(c.seconds) + ")");
+    }
+    const auto when = [&](double t) { return std::min(at + t, c.seconds); };
+    for (world::CameraKey k : copied.camera) {
+        k.t = when(k.t);
+        put_key(c.camera, k);
+    }
+    for (const world::EntityTrack& from : copied.tracks) {
+        auto it = std::find_if(c.tracks.begin(), c.tracks.end(), [&](const world::EntityTrack& o) { return o.entity == from.entity; });
+        if (it == c.tracks.end()) {
+            if (c.tracks.size() >= world::k_max_cutscene_tracks) {
+                return CommandResult::failure("a cutscene has at most " + std::to_string(world::k_max_cutscene_tracks) + " tracks");
+            }
+            c.tracks.push_back({from.entity, from.turns, from.scales, {}});
+            it = c.tracks.end() - 1;
+        }
+        world::EntityTrack& into = *it;
+        // Rotation and scale are keyed on every key or none: a side that keys none shows the entity's own.
+        world::TrackPose own;
+        if (const world::Entity* e = state.scene.find(into.entity)) own = {e->transform.position, e->transform.rotation, e->transform.scale};
+        if (from.turns && !into.turns) {
+            for (world::EntityKey& o : into.keys) o.rotation = own.rotation;
+            into.turns = true;
+        }
+        if (from.scales && !into.scales) {
+            for (world::EntityKey& o : into.keys) o.scale = own.scale;
+            into.scales = true;
+        }
+        for (world::EntityKey k : from.keys) {
+            k.t = when(k.t);
+            if (into.turns && !from.turns) k.rotation = own.rotation;
+            if (into.scales && !from.scales) k.scale = own.scale;
+            put_key(into.keys, k);
+        }
+    }
+    for (world::ClipEvent e : copied.clips) {
+        e.t = when(e.t);
+        (void)put_event(c.clips, std::move(e));
+    }
+    for (world::SoundEvent e : copied.sounds) {
+        e.t = when(e.t);
+        (void)put_event(c.sounds, std::move(e));
+    }
+    // Where they went (each found again by its time; events: the last at their time, after those
+    // already there).
+    Json places = Json::array();
+    for (const world::CameraKey& k : copied.camera) {
+        if (const auto i = cutscene_key_at(c.camera, when(k.t))) places.push_back({{"camera_key", *i}});
+    }
+    for (const world::EntityTrack& from : copied.tracks) {
+        const auto it = std::find_if(c.tracks.begin(), c.tracks.end(), [&](const world::EntityTrack& o) { return o.entity == from.entity; });
+        const usize track = static_cast<usize>(it - c.tracks.begin());
+        for (const world::EntityKey& k : from.keys) {
+            if (const auto i = cutscene_key_at(it->keys, when(k.t))) places.push_back({{"track", track}, {"track_key", *i}});
+        }
+    }
+    const auto event_places = [&](const auto& pasted, const auto& events, const char* key) {
+        // The pasted ones are the last at each of their times, in the order pasted.
+        for (usize p = 0; p < pasted.size(); ++p) {
+            const double t = when(pasted[p].t);
+            const auto end_at = std::upper_bound(events.begin(), events.end(), t, [](double v, const auto& o) { return v < o.t; });
+            usize same_after = 0; // pasted ones at this time after this one
+            for (usize q = p + 1; q < pasted.size(); ++q) {
+                if (when(pasted[q].t) != t) break; // (copied in time order)
+                ++same_after;
+            }
+            places.push_back({{key, static_cast<usize>(end_at - events.begin()) - 1 - same_after}});
+        }
+    };
+    event_places(copied.clips, c.clips, "clip_event");
+    event_places(copied.sounds, c.sounds, "sound_event");
+    CommandResult r = commit(state, context, std::move(c), true);
+    if (r.ok) r.value["markers"] = std::move(places);
+    return r;
+}
+
 } // namespace
 
 void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& state) {
@@ -1440,6 +1870,60 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
              if (state.cutscenes == nullptr) return no_cutscenes();
              return CommandResult::success(state_json(*state.cutscenes));
          }});
+
+    add(registry, state,
+        {"edit_cutscene_markers",
+         "Moves many of a cutscene's markers by `shift` seconds together, or takes them out (`remove`: true): "
+         "camera keys, tracks' keys, clips and sounds, each named in `markers` by its place as get_cutscenes "
+         "gives them ({camera_key}, {track, track_key}, {clip_event} or {sound_event}). Moved, they stay in time "
+         "order (refused where one would leave 0 to its seconds, or a key would land on a key of its row not "
+         "moved); taken out, a track left with no keys goes (`tracks_removed`: their entities). One undo step "
+         "(the cutscene kept whole); the one playing follows. Returns the counts and, moved, `markers`: their "
+         "new places in the order named (sorted, each once).",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"name", "markers"}},
+              {"properties",
+               {{"name", name_schema()},
+                {"markers", markers_schema("The markers, each by its place (as get_cutscenes gives them); one named twice counts once.")},
+                {"shift", number(-world::k_max_cutscene_seconds, world::k_max_cutscene_seconds,
+                                 "Seconds to move them all by (negative: earlier).")},
+                {"remove", {{"type", "boolean"}, {"description", "True: take them out (instead of shift)."}}}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) { return edit_markers(state, context, args); }});
+
+    add(registry,
+        {"copy_cutscene_markers",
+         "Copies some of a cutscene's markers (camera keys, tracks' keys, clips, sounds; named as "
+         "edit_cutscene_markers names them) as text: `copied`, a cutscene of their own as set_cutscene takes it, "
+         "its times from the earliest of them (`from` in the cutscene it came from, `seconds` from first to "
+         "last). Give `copied` to paste_cutscene_markers to put them in again, in this cutscene or another. "
+         "Changes nothing.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"name", "markers"}},
+              {"properties", {{"name", name_schema()}, {"markers", markers_schema("The markers to copy, each by its place.")}}}},
+         true,
+         [&state](const Json& args, CommandContext&) { return copy_markers(state, args); }});
+
+    add(registry, state,
+        {"paste_cutscene_markers",
+         "Puts copied markers (copy_cutscene_markers' `copied`) into a cutscene at `at` seconds: each at `at` "
+         "plus its copied time. A key lands in place of one at its time; a track's keys go to the track of its "
+         "entity (made if it has none) or, with `entity`, all onto that entity (one track copied); clips and "
+         "sounds go after those at their time. Refused when the last would land past its seconds, or past the "
+         "caps; their entities must be in the scene. One undo step (the cutscene kept whole); the one playing "
+         "follows. Returns the counts and `markers`: their places, as edit_cutscene_markers names them.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"name", "at", "markers"}},
+              {"properties",
+               {{"name", name_schema()},
+                {"at", time_schema()},
+                {"markers", {{"type", "object"}, {"description", "What copy_cutscene_markers returned as `copied`."}}},
+                {"entity", id_schema("All the keys and events copied go onto this entity (one track copied at most).")}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) { return paste_markers(state, context, args); }});
 
     register_export_commands(registry, state);
 }

@@ -115,6 +115,22 @@ std::optional<TimelineEdit> remove_timeline_marker(const world::Cutscene& cutsce
 // `why`): refused. `select` is where it will be.
 std::optional<TimelineEdit> move_timeline_marker(const world::Cutscene& cutscene, const TimelineMarker& marker, double t,
                                                  std::string& why);
+// Many markers (the timeline's multi-select): each as edit_cutscene_markers, copy_cutscene_markers and
+// paste_cutscene_markers name one ({camera_key}, {track, track_key}, {clip_event}, {sound_event}).
+ai::Json timeline_marker_json(const TimelineMarker& marker);
+// One named so (none: not a marker of those four forms).
+std::optional<TimelineMarker> timeline_marker_from(const ai::Json& j);
+// All moved by `by` seconds (edit_cutscene_markers: one undo step; refused there where one would leave
+// the cutscene or land on a key not moved), or taken out. None (and `why`): none given, one gone.
+std::optional<TimelineEdit> shift_timeline_markers(const world::Cutscene& cutscene, const std::vector<TimelineMarker>& markers,
+                                                   double by, std::string& why);
+std::optional<TimelineEdit> remove_timeline_markers(const world::Cutscene& cutscene, const std::vector<TimelineMarker>& markers,
+                                                    std::string& why);
+// Every marker of `rows`, in row order.
+std::vector<TimelineMarker> all_timeline_markers(const TimelineRows& rows);
+// The markers of `rows` within seconds `from` to `to` on rows `first` to `last` (a box dragged).
+std::vector<TimelineMarker> timeline_markers_within(const TimelineRows& rows, usize first, usize last, double from, double to);
+
 // A key's position or ease changed (the key inspector): set_cutscene_key at its time (a track's by its
 // place), the fields given. None (and `why`): not a key, gone, or nothing to change.
 // A look_at as the commands take it: an entity's id ({entity, offset} with an offset), a point
