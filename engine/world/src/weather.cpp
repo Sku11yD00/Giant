@@ -557,7 +557,8 @@ SnowHaze snow_haze(const Weather& w, float snow_cover) {
     const float fall_falloff = std::log(2.0f) / (0.5f * base);
     // Blown off the ground: a drift tens of metres deep in a gale, of dry
     // snow only (a thawing cover sticks). (The fog thins with height above
-    // 0, not above the ground: a drift kept this deep still shows on hills.)
+    // the weather's ground level, not above the ground under it: a drift kept
+    // this deep still shows on hills.)
     const float t = std::isfinite(w.temperature) ? w.temperature : 10.0f;
     const float lifted = cover * smooth01(7.0f, 20.0f, wind) * std::clamp(-t / 3.0f, 0.0f, 1.0f);
     const float blown = lifted * 0.012f;

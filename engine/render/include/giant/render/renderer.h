@@ -2845,6 +2845,12 @@ private:
     double m_stir_corner[2] = {0.0, 0.0};
     double m_stir_made = 0.0;
     double m_stir_time = 0.0;
+    // Blown snow's place along and across the wind (SkyParams::drift_place), carried by the
+    // camera's moves turned into the wind's frame: a turning wind pivots the streaks about
+    // the camera, not about the world's origin kilometres off.
+    double m_drift_place[2] = {0.0, 0.0};
+    DVec3 m_drift_camera{};
+    bool m_drift_on = false;
     double m_stir_heal_pending = 0.0;
     bool m_stir_kept = false;
     double m_stir_until = -1.0;

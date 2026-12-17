@@ -396,7 +396,9 @@ float3 air_scattering(Sky s, float h, float pr, float pm, bool multi) {
     // horizon under a shut deck as on a clear day.)
     float3 c = sun_transmittance(h, s.sun_direction, s.haze) * (sr * pr + sm * pm) * cloud_air_shade(s, h);
     if (multi) {
-        c += multi_scattering(s, h, s.sun_direction.y) * (sr + sm);
+        // (Half of it shaded as well: all of the sun's light under a deck gone but the light
+        // scattered many times left the horizon under an overcast a dark blue band.)
+        c += multi_scattering(s, h, s.sun_direction.y) * (sr + sm) * lerp(1.0, cloud_air_shade(s, h), 0.5);
     }
     return c;
 }
@@ -746,7 +748,7 @@ float2 cloud_span(Sky s, float3 dir) {
     } else if (alt <= s.cloud_top) {
         enter = 0.0;
         // (On the base itself looking down: nothing of the layer ahead, not a march out to its far side.)
-        leave = low.x > 0.0 ? low.x : (dir.y < 0.0 && alt - s.cloud_base < 1.0 ? 0.0 : high.y);
+        leave = low.x > 0.0 ? low.x : (dir.y < -1e-3 && alt - s.cloud_base < 1.0 ? 0.0 : high.y);
     } else {
         if (high.y <= 0.0) {
             return float2(0.0, 0.0);
@@ -1240,8 +1242,14 @@ float3 falling_kind(Sky s, float3 color, float3 dir, float distance, bool flakes
             // past its own cell (near the camera a cell is far shorter than it):
             // the rows it can reach from are looked at too (one row alone cut
             // the near streaks off flat, all one length).
+            // (Where a cell is twice the streak's half length or more, only the nearer neighbour.)
             const int reach = min(int(ceil(0.15 / cell_v)), 3);
+            const bool one_side = cell_v >= 0.3;
+            const int nearer = g.y - gi.y < 0.5 ? -1 : 1;
             for (int j = -reach; j <= reach; ++j) {
+                if (one_side && j != 0 && j != nearer) {
+                    continue;
+                }
                 const int2 at_cell = cell + int2(0, j);
                 const uint2 wrapped = uint2(((at_cell % periods) + periods) % periods);
                 const uint3 key = uint3(wrapped.x | (uint(k) << 20), wrapped.y, salt);
@@ -1267,7 +1275,9 @@ float3 apply_falling(Sky s, float3 color, float3 dir, float distance) {
     if ((s.weather_flags & 1u) == 0u) {
         return color;
     }
-    const float below_clouds = 1.0 - smoothstep(s.cloud_base, s.cloud_base + 0.3 * max(s.cloud_top - s.cloud_base, 1.0), s.cam_alt);
+    // (Gone only near the layer's top: it falls inside a low deck too, on a village up in it.)
+    const float thick = max(s.cloud_top - s.cloud_base, 1.0);
+    const float below_clouds = s.cloud_cover > 0.0 ? 1.0 - smoothstep(s.cloud_top - 0.3 * thick, s.cloud_top, s.cam_alt) : 1.0;
     if (s.rain + s.snow <= 0.0 || below_clouds <= 0.0) {
         return color;
     }
