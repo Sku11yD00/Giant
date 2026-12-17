@@ -259,8 +259,9 @@ def main() -> int:
                             tool("set_weather", {"preset": preset, "weather_seconds": 1000})
                             time_at(hours, day=day)
                             try:
-                                l = tool("get_lighting")
-                                log.write(json.dumps({"shot": f"N_{preset}_{hours}_d{day}_light", "lighting": l}) + "\n")
+                                # (get_time has the moon; get_lighting is the scene's authored lighting)
+                                l = tool("get_time")
+                                log.write(json.dumps({"shot": f"N_{preset}_{hours}_d{day}_time", "time": l}) + "\n")
                             except Exception:  # noqa: BLE001
                                 pass
                             views = (("street", street), ("air300", air), ("lamp", lamp), ("up", up))
