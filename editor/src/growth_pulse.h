@@ -50,7 +50,7 @@ public:
         float glow = 3.0f;          // the skin's glow at its height (0 to 100)
         float swell = 0.22f;        // the breasts' swell at its height, a share (0 to 1); the rest less
         float sparkles = 1.0f;      // times as many (0 to 4)
-        float debris = 1.0f;        // stones and dust at her feet, times as many (0 to 4)
+        float debris = 1.0f;        // stones at her feet, times as many (0 to 4)
         float light = 1.0f;         // times as bright (0 to 4)
         float sound = 1.0f;         // times as loud (0 to 4)
         float shake = 1.0f;         // times the view's shake (0 to 4)
