@@ -2004,7 +2004,10 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   area, outline or erased dabs fades out over 48 m past its reach (its
   mask tiles end a tile past it); one kept out of water alone counts on to
   the horizon where no tile is (so far riverbeds take its colour). Only
-  with terrain layers (the terrain pass), and only while GPU foliage grows.
+  on terrain ground and while GPU foliage grows; ground with no layers is
+  shaded in the terrain pass as one layer of its plain look whenever a
+  visible dense layer has items (the editor's `ground_layered`), so far
+  grass shows there too.
   **Grass shade (`RenderSettings::grass_shade`).** Grown foliage casts no
   shadow of its own (the shadow cache plans from CPU instances, and a page
   a blade would cost what a field cannot pay), so the light a field of

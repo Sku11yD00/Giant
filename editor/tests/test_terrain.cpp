@@ -779,6 +779,24 @@ GIANT_TEST("terrain: tiles draw in their cells, as meshes at every distance") {
     build();
     GIANT_CHECK(frame.cells_rebuilt == 2 && frame.terrain_layers.empty());
     for (const render::Instance& i : live()) GIANT_CHECK(!frame.materials[i.material].terrain);
+    // Dense grass on plain ground: the ground goes through the terrain pass as one layer of its plain
+    // look (for the far grass past the blades); the grass gone, plain again.
+    world::ScatterLayer meadow;
+    meadow.name = "meadow";
+    meadow.dense = true;
+    meadow.items = {world::ScatterItem{}};
+    scene.scatter.push_back(meadow);
+    build();
+    GIANT_CHECK(frame.cells_rebuilt == 2 && frame.terrain_layers.size() == 1);
+    GIANT_CHECK(frame.terrain_layers[0].base_color == scene.terrain.material.base_color &&
+                frame.terrain_layers[0].roughness == scene.terrain.material.roughness);
+    for (const render::Instance& i : live()) GIANT_CHECK(frame.materials[i.material].terrain == i.always_mesh);
+    scene.scatter[0].visible = false;
+    build();
+    GIANT_CHECK(frame.cells_rebuilt == 2 && frame.terrain_layers.empty());
+    for (const render::Instance& i : live()) GIANT_CHECK(!frame.materials[i.material].terrain);
+    scene.scatter.clear();
+    build();
     // A tile goes: its cell (with no entities) goes once the mesh is dropped.
     scene.terrain.remove({1, 0});
     terrain.finish(scene.terrain);
