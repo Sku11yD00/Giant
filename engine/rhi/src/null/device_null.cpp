@@ -162,6 +162,7 @@ public:
     void dispatch_mesh_indirect(BufferHandle args, u64 offset) override;
     void copy_buffer(BufferHandle dst, u64 dst_offset, BufferHandle src, u64 src_offset,
                      u64 bytes) override;
+    bool copy_to_readback(BufferHandle dst, TextureHandle src) override;
     TransientMemory allocate(u32 bytes) override;
     void draw_ui(TextureHandle target, const UiFrame& ui) override;
     void begin_timing(const char* name) override;
@@ -374,6 +375,13 @@ public:
         GIANT_ASSERT(b->desc.memory != Memory::gpu, "only upload and readback buffers are mapped");
         return b->memory.data();
     }
+    // (No GPU, no caches: the bytes are there as copied.)
+    bool invalidate_readback(BufferHandle h, u64 bytes) override {
+        const NullBuffer* b = m_buffers.get(h);
+        GIANT_ASSERT(b != nullptr && b->desc.memory == Memory::readback && bytes <= b->desc.size,
+                     "invalidate_readback: a live readback buffer, at most its size");
+        return b != nullptr;
+    }
 
     CommandList* begin_frame(SwapChain* swap_chain) override {
         GIANT_ASSERT(!m_recording, "begin_frame while another frame is recording");
@@ -442,8 +450,28 @@ public:
         return b != nullptr ? b->memory : std::vector<u8>{};
     }
 
-    void wait_idle() override { GIANT_ASSERT(!m_recording, "wait_idle inside a frame"); }
+    void wait_idle() override {
+        GIANT_ASSERT(!m_recording, "wait_idle inside a frame");
+        m_held_polls = 0; // (the GPU caught up)
+    }
     u64 frames_completed() const override { return m_frames; }
+    // No GPU: a frame is finished once ended, unless a test holds it back.
+    u64 frames_finished() override {
+        if (m_held_polls > 0) {
+            --m_held_polls;
+            return m_held_at;
+        }
+        return m_frames;
+    }
+    bool wait_for_frame(u64 frame) override {
+        GIANT_ASSERT(!m_recording, "wait_for_frame inside a frame");
+        m_held_polls = 0;
+        return frame != 0 && frame <= m_frames; // (0: no frame, as in D3D12)
+    }
+    void hold_gpu_for_polls(u32 polls) override {
+        m_held_polls = polls;
+        m_held_at = m_frames;
+    }
     bool device_lost() const override { return false; }
     u32 validation_errors() const override { return 0; }
     bool validation_enabled() const override { return false; }
@@ -493,6 +521,8 @@ private:
     FrameStats m_last_stats;
     std::vector<GpuTiming> m_timings; // of the last frame ended
     u64 m_frames = 0;
+    u32 m_held_polls = 0; // hold_gpu_for_polls: frames_finished stays at m_held_at this many more times
+    u64 m_held_at = 0;
 };
 
 // --- Swap chain --------------------------------------------------------------
@@ -801,6 +831,39 @@ void NullCommandList::copy_buffer(BufferHandle dst, u64 dst_offset, BufferHandle
                      "barrier the source to copy_source");
     }
     std::memmove(d->memory.data() + dst_offset, s->memory.data() + src_offset, bytes);
+}
+
+bool NullCommandList::copy_to_readback(BufferHandle dst, TextureHandle src) {
+    GIANT_ASSERT(!m_in_pass, "copy inside a render pass");
+    NullBuffer* d = m_device.buffer(dst);
+    NullTexture* t = m_device.texture(src);
+    GIANT_ASSERT(d != nullptr && t != nullptr, "copy_to_readback: a dead buffer or texture");
+    if (d == nullptr || t == nullptr) {
+        return false;
+    }
+    GIANT_ASSERT(d->desc.memory == Memory::readback, "copy_to_readback: into a readback buffer");
+    GIANT_ASSERT(!is_block_compressed(t->desc.format) && t->desc.samples == 1,
+                 "copy_to_readback: not block-compressed or multisampled textures");
+    const u64 row = u64{t->desc.width} * bytes_per_pixel(t->desc.format);
+    const u64 pitch = readback_row_pitch(t->desc.format, t->desc.width);
+    GIANT_ASSERT(d->desc.size >= readback_bytes(t->desc.format, t->desc.width, t->desc.height),
+                 "copy_to_readback: the buffer is smaller than readback_bytes");
+    if (d->desc.memory != Memory::readback || is_block_compressed(t->desc.format) || t->desc.samples != 1 ||
+        d->desc.size < readback_bytes(t->desc.format, t->desc.width, t->desc.height)) {
+        return false;
+    }
+    // To copy_source and back to the state it was in, as D3D12 does.
+    const ResourceState before = t->state;
+    barrier(src, ResourceState::copy_source);
+    // (No GPU: copied as recorded. Draws make no pixels, so the texture holds what its passes cleared.)
+    for (u32 y = 0; y < t->desc.height; ++y) {
+        std::memcpy(d->memory.data() + y * pitch, t->pixels.data() + y * row, static_cast<usize>(row));
+    }
+    if (before != ResourceState::copy_source) {
+        ++m_device.stats().barriers;
+        t->state = before; // (set as is: a swap chain's texture may be in present)
+    }
+    return true;
 }
 
 TransientMemory NullCommandList::allocate(u32 bytes) {

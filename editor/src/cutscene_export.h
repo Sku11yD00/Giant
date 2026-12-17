@@ -15,12 +15,24 @@
 //                 A frame is only drawn at its time exactly: the cutscene
 //                 moved by anything else fails it.
 //   capturing     the frame is drawn for the export (without the panels).
-//   frame_drawn   after it was drawn: its pixels read (ExportFrames) into a
-//                 free buffer, handed to a worker.
+//   frame_drawn   after it was drawn, before the frame ends: its pixels'
+//                 copy into a GPU readback buffer recorded in the frame
+//                 (ExportFrames::capture). Nothing waits for the GPU.
+//   (each frame)  begin_frame's poll reads the frames whose GPU work is
+//                 done (ExportFrames::read, never waiting), oldest first,
+//                 each into a free buffer, handed to a worker: in frame
+//                 order whatever the GPU's pace.
 //
-// At most k_frames_in_flight frames are held (read and not yet written), so
-// memory is bounded: a frame waits (the game held still) until a worker
-// frees a buffer; nothing is dropped. The main thread never encodes. The
+// So the game draws and steps the frames after one while its readback is
+// in flight: at most k_readbacks_in_flight captured and not yet read (a
+// frame waits, the game held still, while that many are), and at most
+// k_frames_in_flight held (read and not yet written): a readback waits on
+// the GPU side until a worker frees a buffer. Memory is bounded; nothing is
+// dropped. Once every frame is captured the cutscene stops (the view handed
+// back) and the readbacks still in flight are read on the frames after,
+// then the image and the readback buffers given back (ExportFrames::end;
+// cancelled or failed, at once: the device frees them once the GPU is done
+// with them). The main thread never encodes. The
 // sound track (soundtrack_voices: the cutscene's sounds and lines, each
 // heard from where the cutscene's camera is when it is made, softly limited
 // below full scale) is mixed on a worker into a 48 kHz stereo WAV, a second
@@ -53,6 +65,7 @@
 #include "giant/core/math.h"
 #include "giant/core/types.h"
 #include "giant/platform/process.h"
+#include "giant/rhi/rhi.h"
 #include "giant/world/cutscene.h"
 #include "giant/world/scene.h"
 
@@ -161,18 +174,57 @@ std::string write_soundtrack(const std::filesystem::path& path, std::span<const 
                              const std::atomic<bool>* stop = nullptr);
 inline constexpr const char* k_soundtrack_file = "sound.wav";
 
-// Where an export's frames are drawn and read from (main: an image the size of the export drawn
-// into instead of the window; tests: made up).
+// Frames an export holds captured on the GPU and not yet read back (CutsceneExport waits for one
+// to be read before it captures past them).
+inline constexpr u32 k_export_readbacks = 3;
+
+// Where an export's frames are drawn and read from (main: GpuExportFrames; tests: that on the null
+// device, or made up).
 class ExportFrames {
 public:
+    enum class Read : u8 { ready, pending, failed };
     virtual ~ExportFrames() = default;
     // The export starts: frames of `width` x `height` from now. False: none can be drawn.
     virtual bool begin(u32 width, u32 height) = 0;
-    // The frame just drawn: its RGBA8 sRGB pixels, rows top down (width x height x 4), into
-    // `pixels` (its storage kept from frame to frame: no allocation once it is large enough). False: none.
-    virtual bool read(std::vector<u8>& pixels) = 0;
-    // The export's frames are all taken (or it stopped).
+    // The frame being drawn (its scene recorded, the frame not yet ended): its pixels' copy started,
+    // read later (k_export_readbacks at most in flight). False: it could not be.
+    virtual bool capture() = 0;
+    // The oldest frame captured and not yet read: its RGBA8 sRGB pixels, rows top down (width x
+    // height x 4), into `pixels` (its storage kept from frame to frame: no allocation once it is
+    // large enough) once the GPU is done with it: ready. pending: not yet (`pixels` left); never
+    // waits, unless `wait` (the export's end in tests and tools, never a game frame). failed: none.
+    virtual Read read(std::vector<u8>& pixels, bool wait) = 0;
+    // The export's frames are all read (or it stopped: those in flight dropped).
     virtual void end() = 0;
+};
+
+// The editor's frames: an image of the export's size the scene is drawn into (instead of the
+// window), and k_export_readbacks GPU readback buffers its frames are copied into in the frame that
+// drew them (rhi::TextureReadbacks), read on a later frame once the GPU finished it: no wait for
+// the GPU. Both made when the export starts, given back when it ends (the device frees the buffers
+// once the GPU is done with them, so a cancel with copies in flight is safe).
+class GpuExportFrames final : public ExportFrames {
+public:
+    explicit GpuExportFrames(rhi::Device& device) : m_device(device) {}
+    ~GpuExportFrames() override { end(); }
+    GpuExportFrames(const GpuExportFrames&) = delete;
+    GpuExportFrames& operator=(const GpuExportFrames&) = delete;
+
+    bool begin(u32 width, u32 height) override;
+    bool capture() override;
+    Read read(std::vector<u8>& pixels, bool wait) override;
+    void end() override;
+
+    rhi::TextureHandle target() const { return m_target; } // (invalid: no export)
+    u32 in_flight() const { return m_readbacks.in_flight(); }
+    u64 readback_bytes() const { return m_readbacks.bytes(); }
+    // The frame being recorded, set round CutsceneExport::frame_drawn (capture records into it).
+    rhi::CommandList* list = nullptr;
+
+private:
+    rhi::Device& m_device;
+    rhi::TextureHandle m_target;
+    rhi::TextureReadbacks m_readbacks;
 };
 
 // What export_cutscene starts.
@@ -195,7 +247,8 @@ struct ExportJob {
 
 class CutsceneExport {
 public:
-    static constexpr u32 k_frames_in_flight = 3;
+    static constexpr u32 k_frames_in_flight = 3; // read back, not yet written (CPU buffers)
+    static constexpr u32 k_readbacks_in_flight = k_export_readbacks; // captured, not yet read (GPU buffers)
     static constexpr u32 k_workers = 2;
 
     enum class Phase : u8 { idle, frames, finishing, done, failed, cancelled };
@@ -221,16 +274,18 @@ public:
     // k_export_most_world_waits frames a frame).
     void hold_for_world(bool world_arriving);
     bool capturing() const { return m_capturing; }
-    // After a capturing frame was drawn: read and handed over.
+    // After a capturing frame was drawn, before the frame ends: its readback started (read and
+    // handed over on a later frame).
     void frame_drawn();
     // Stops it (ffmpeg killed; what was written stays) and the cutscene with it when it is still its own.
     void cancel(CutsceneState* cutscenes);
     // (While taking frames) fails it for `why` (something changed its cutscene: an undo or redo of
     // it), stopped as cancel stops it.
     void fail(std::string why, CutsceneState* cutscenes);
-    // The workers' news taken: a failure, the frames and sound all written (ffmpeg started), the end.
+    // The frames the GPU is done with read and handed over (in order, as buffers are free); the
+    // workers' news taken: a failure, the frames and sound all written (ffmpeg started), the end.
     void poll();
-    // Waits until the workers are done (tests, tools; a frame never waits).
+    // Waits until the readbacks are read and the workers are done (tests, tools; a frame never waits).
     void finish();
 
     bool running() const { return m_phase == Phase::frames || m_phase == Phase::finishing; }
@@ -238,11 +293,18 @@ public:
     Phase phase() const { return m_phase; }
     Video video() const { return m_video_state; }
     const ExportJob& job() const { return m_job; }
-    u64 frames() const { return m_frames; }  // in all
-    u64 taken() const { return m_taken; }    // read and handed over
+    u64 frames() const { return m_frames; }     // in all
+    u64 captured() const { return m_captured; } // drawn and their readback started
+    u64 taken() const { return m_taken; }       // read back and handed over
+    // Captured and not yet read (k_readbacks_in_flight at most); 0 once the frames ended or it
+    // stopped (those still in flight are dropped).
+    u32 readbacks_in_flight() const {
+        if (m_frames_ended || m_stop.load(std::memory_order_acquire)) return 0;
+        return static_cast<u32>(m_captured - m_taken);
+    }
     u64 written() const { return m_written.load(std::memory_order_acquire); }
     bool sound_written() const { return m_sound_done.load(std::memory_order_acquire); }
-    u64 waits() const { return m_waits; }             // frames held still for a free buffer
+    u64 waits() const { return m_waits; }             // frames held still for a free readback or worker (or while the folder is readied)
     u64 world_waits() const { return m_world_waits; } // and for the world coming in
     u32 held() const; // buffers holding frames not yet written (k_frames_in_flight at most)
     usize held_bytes() const; // their pixels' storage
@@ -265,6 +327,13 @@ private:
     // (Main) the frames ended: the cutscene stopped when still its own.
     void stop_frames(CutsceneState* cutscenes);
     void end_frames();
+    // (Main) the frames whose readback is done read into free buffers, oldest first, and handed over
+    // (`wait`: waiting for the GPU: finish only).
+    void collect(bool wait);
+    // (Main) frame m_taken's pixels in `slot` handed to the workers.
+    void hand_over(u32 slot);
+    // (Main) once the frames are ended and every readback read (or it stopped): the source's end.
+    void release_source();
     // (A worker) `body` run; anything it throws is the export's failure, not the editor's end.
     void guarded(const char* what, const std::function<void()>& body);
     // (A worker) the folder readied: old frames cleared, then captures may start.
@@ -284,11 +353,11 @@ private:
     ExportFrames* m_source = nullptr;
     Phase m_phase = Phase::idle;
     Video m_video_state = Video::not_yet;
-    u64 m_frames = 0, m_taken = 0, m_waits = 0, m_world_waits = 0;
+    u64 m_frames = 0, m_captured = 0, m_taken = 0, m_waits = 0, m_world_waits = 0;
     u32 m_world_waited = 0; // this frame's
-    bool m_stepped = true;   // time is at frame m_taken's (it is drawn next)
+    bool m_stepped = true;   // time is at frame m_captured's (it is drawn next)
     bool m_capturing = false;
-    bool m_frames_ended = false;
+    bool m_frames_ended = false; // the source ended (every readback read, or stopped)
     bool m_cancelled = false;
     bool m_video_submitted = false;
     std::atomic<u64> m_written{0};

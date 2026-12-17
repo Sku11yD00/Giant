@@ -698,36 +698,9 @@ int run(const Options& options) {
     editor::CutsceneState cutscenes; // the cutscene playing: the view, its entities, its events
     state.cutscenes = &cutscenes;
     // A cutscene rendered to disk (export_cutscene): its frames drawn into an image of the export's
-    // size, made when it starts and let go when its frames are all taken, read back after each.
-    struct ExportImage final : editor::ExportFrames {
-        rhi::Device& device;
-        rhi::TextureHandle target;
-        explicit ExportImage(rhi::Device& d) : device(d) {}
-        ~ExportImage() override { end(); }
-        ExportImage(const ExportImage&) = delete;
-        ExportImage& operator=(const ExportImage&) = delete;
-        bool begin(u32 width, u32 height) override {
-            end();
-            rhi::TextureDesc desc;
-            desc.width = width;
-            desc.height = height;
-            desc.format = rhi::Format::rgba8_srgb;
-            desc.usage = rhi::TextureUsage::render_target;
-            desc.name = "cutscene export";
-            target = device.create_texture(desc);
-            return target.valid();
-        }
-        bool read(std::vector<u8>& pixels) override {
-            if (!target.valid()) return false;
-            // (Waits for the GPU: an export frame is no game frame. Into the buffer's storage, kept.)
-            return device.read_texture(target, pixels);
-        }
-        void end() override {
-            if (target.valid()) device.destroy(target);
-            target = {};
-        }
-    };
-    ExportImage export_image(*device);
+    // size, copied into GPU readback buffers in the frame that drew them and read frames later (no
+    // wait for the GPU); the image and buffers made when it starts, let go when its frames are read.
+    editor::GpuExportFrames export_image(*device);
     editor::CutsceneExport cutscene_export; // (after the image: one under way is stopped first)
     state.cutscene_export = &cutscene_export;
     state.export_frames = &export_image;
@@ -1781,9 +1754,14 @@ int run(const Options& options) {
         // frames but this one is not drawn for it, the scene is not drawn at all.
         const bool export_frame = cutscene_export.capturing();
         const rhi::TextureHandle window_image = swap_chain->current_texture();
-        record_frame(*cmd, export_frame ? export_image.target : export_step ? rhi::TextureHandle{} : window_image, window_image);
+        record_frame(*cmd, export_frame ? export_image.target() : export_step ? rhi::TextureHandle{} : window_image, window_image);
+        if (export_frame) {
+            // (Its copy into a readback buffer recorded in this frame; read on a later one, handed to a worker.)
+            export_image.list = cmd;
+            cutscene_export.frame_drawn();
+            export_image.list = nullptr;
+        }
         device->end_frame();
-        if (export_frame) cutscene_export.frame_drawn(); // (read back, handed to a worker to write)
         if (device->frames_completed() == 1) log_info("editor", "first frame drawn");
         mark(editor::FramePhase::end_frame);
         // After the frame's cells were built from the scene: loads and

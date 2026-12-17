@@ -3,7 +3,11 @@
 // export driven a frame at a time as main does it, with the frames made up
 // (the null backend draws nothing): each frame at exactly its time, events
 // fired on the frames that pass them, at most three frames held, cancel and
-// a cutscene stopped by something else. With ffmpeg on PATH, a real .mp4. At
+// a cutscene stopped by something else. Through the GPU readback ring on the
+// null device too (each frame cleared to its number's colour): read a frame
+// or more later in order, at most three in flight, the GPU held back for a
+// number of looks, cancelled mid-flight, drained at the end. With ffmpeg on
+// PATH, a real .mp4 (its frames through the ring). At
 // the caps, the exporter's own main-thread cost, its memory bound and the
 // sound mix's time are printed.
 #include "../src/audio_state.h"
@@ -17,7 +21,9 @@
 
 #include "giant/audio/sounds.h"
 #include "giant/core/text.h"
+#include "giant/core/png.h"
 #include "giant/platform/process.h"
+#include "giant/rhi/rhi.h"
 #include "giant/world/cutscene.h"
 
 #include <algorithm>
@@ -54,13 +60,15 @@ std::shared_ptr<const audio::Sound> sound_of(std::vector<float> samples) {
 }
 
 // The frames as the null backend cannot draw them: each made up, filled with its number, and the
-// cutscene's time when it was read kept.
+// cutscene's time when it was captured kept. Read back as soon as asked (the GPU never behind).
 struct MadeUpFrames final : ExportFrames {
     const CutsceneState* cutscenes = nullptr;
     u32 width = 0, height = 0;
     bool began = false, ended = false, fail_begin = false;
     std::vector<double> times;
     std::vector<DVec3> cameras;
+    u64 read_count = 0;
+    u32 most_in_flight = 0;
     const EditorCamera* camera = nullptr;
     bool begin(u32 w, u32 h) override {
         if (fail_begin) return false;
@@ -70,14 +78,23 @@ struct MadeUpFrames final : ExportFrames {
         ended = false;
         times.clear();
         cameras.clear();
+        read_count = 0;
+        most_in_flight = 0;
         return true;
     }
-    bool read(std::vector<u8>& pixels) override {
-        pixels.resize(static_cast<usize>(width) * height * 4);
-        std::fill(pixels.begin(), pixels.end(), static_cast<u8>(times.size() * 7));
+    bool capture() override {
+        if (times.size() - read_count >= k_export_readbacks) return false; // (as the GPU's ring)
         times.push_back(cutscenes != nullptr ? cutscenes->time() : -1.0);
         if (camera != nullptr) cameras.push_back(camera->position);
+        most_in_flight = std::max(most_in_flight, static_cast<u32>(times.size() - read_count));
         return true;
+    }
+    Read read(std::vector<u8>& pixels, bool) override {
+        if (read_count >= times.size()) return Read::failed;
+        pixels.resize(static_cast<usize>(width) * height * 4);
+        std::fill(pixels.begin(), pixels.end(), static_cast<u8>(read_count * 7));
+        ++read_count;
+        return Read::ready;
     }
     void end() override { ended = true; }
 };
@@ -95,6 +112,13 @@ struct Fixture {
     std::vector<std::string> ran; // the events' commands, in order, with the frame each ran in
     std::vector<u64> ran_at;
     bool arriving = false;
+    // use_gpu: the frames drawn on the null device and read back through GpuExportFrames, as main
+    // does (each frame a render pass clearing the export's image to its number's colour, its copy
+    // recorded before the frame ends).
+    std::unique_ptr<rhi::Device> device;
+    std::unique_ptr<GpuExportFrames> gpu;
+    bool gpu_behind = false; // the GPU a frame behind: a frame's copy done once the next is ended
+    u32 most_readbacks = 0;  // the exporter's readbacks in flight, at most, seen after a frame
     explicit Fixture(const char* what) : dir(fresh_dir(what)) {
         fs::current_path(dir);
         state.meshes = &meshes;
@@ -110,7 +134,7 @@ struct Fixture {
             const bool added = commands.add({name, "stand-in", Json{{"type", "object"}}, false,
                                              [this, name](const Json&, ai::CommandContext&) {
                                                  ran.emplace_back(name);
-                                                 ran_at.push_back(exporter.taken());
+                                                 ran_at.push_back(exporter.captured());
                                                  return ai::CommandResult::success(Json::object());
                                              }});
             GIANT_CHECK(added);
@@ -119,6 +143,8 @@ struct Fixture {
     ~Fixture() {
         exporter.cancel(&cutscenes);
         exporter.finish();
+        state.export_frames = &frames;
+        gpu.reset();
         fs::current_path(was);
         std::error_code ec;
         fs::remove_all(dir, ec);
@@ -128,6 +154,65 @@ struct Fixture {
         const ai::CommandResult r = run("create_entity", {{"position", {at.x, at.y, at.z}}});
         GIANT_CHECK(r.ok);
         return r.value["id"].get<world::EntityId>();
+    }
+    void use_gpu() {
+        rhi::DeviceDesc desc;
+        desc.backend = rhi::Backend::null;
+        device = rhi::create_device(desc);
+        gpu = std::make_unique<GpuExportFrames>(*device);
+        state.export_frames = gpu.get();
+    }
+    // The colour frame `n` is drawn in on the GPU: its number's three low bits as red, green and blue
+    // (0 or 1: exact through sRGB), and its RGB pixels as read back.
+    static rhi::Color color_of(u64 n) {
+        return {static_cast<float>(n & 1), static_cast<float>((n >> 1) & 1), static_cast<float>((n >> 2) & 1), 1.0f};
+    }
+    static std::vector<u8> rgb_of(u64 n, u32 width, u32 height) {
+        std::vector<u8> rgb(static_cast<usize>(width) * height * 3);
+        for (usize i = 0; i < rgb.size(); i += 3) {
+            rgb[i] = (n & 1) != 0 ? 255 : 0;
+            rgb[i + 1] = ((n >> 1) & 1) != 0 ? 255 : 0;
+            rgb[i + 2] = ((n >> 2) & 1) != 0 ? 255 : 0;
+        }
+        return rgb;
+    }
+    // The frame's drawing as main does it after the update: the export's image (when it captures),
+    // its readback started before the frame ends.
+    void draw() {
+        rhi::CommandList* cmd = device != nullptr ? device->begin_frame(nullptr) : nullptr;
+        if (exporter.capturing()) {
+            if (cmd != nullptr && gpu->target().valid()) {
+                rhi::RenderPassDesc pass;
+                pass.colors[0] = {gpu->target(), rhi::LoadOp::clear, color_of(exporter.captured())};
+                cmd->begin_render_pass(pass);
+                cmd->end_render_pass();
+                gpu->list = cmd;
+            }
+            exporter.frame_drawn();
+            if (gpu != nullptr) gpu->list = nullptr;
+        }
+        if (cmd != nullptr) {
+            if (gpu_behind) device->hold_gpu_for_polls(1000); // (this frame not done until the next ends)
+            device->end_frame();
+            GIANT_CHECK(gpu->in_flight() <= k_export_readbacks);
+        }
+        most_readbacks = std::max(most_readbacks, exporter.readbacks_in_flight());
+        GIANT_CHECK(exporter.readbacks_in_flight() <= CutsceneExport::k_readbacks_in_flight);
+    }
+    // Live GPU resources of the export (its image and readback buffers).
+    u32 gpu_live() const {
+        u32 n = 0;
+        if (device == nullptr) return 0;
+        for (const rhi::LiveResourceGroup& g : device->live_resources()) {
+            if (std::string_view(g.name) == "cutscene export" || std::string_view(g.name) == "texture readbacks") n += g.count;
+        }
+        return n;
+    }
+    // Frame `i`'s PNG in `folder` is the picture drawn for frame i.
+    bool png_is_frame(const fs::path& folder, u64 i, u32 width, u32 height) const {
+        std::ifstream file(folder / export_frame_name(i), std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        return !bytes.empty() && bytes == encode_png_rgb(width, height, rgb_of(i, width, height));
     }
     // A frame as main has it: the export's step (or the real frame's), commands run in it (`during`:
     // chat, a panel's button: after begin_frame, before the update), the camera, the events, drawn.
@@ -142,7 +227,7 @@ struct Fixture {
         }
         cutscenes.apply_camera(state.camera);
         (void)cutscenes.run_fired(commands);
-        if (exporter.capturing()) exporter.frame_drawn();
+        draw();
     }
     // Frames until it takes no more (at most `most`), then its workers waited for.
     u64 run_out(u64 most = 100000) {
@@ -468,6 +553,130 @@ GIANT_TEST("export: cancel stops it (the cutscene with it), what was written sta
     GIANT_CHECK(f.run("get_export_state").value["last_error"].is_string());
 }
 
+GIANT_TEST("export on the GPU (null device): each frame read back a frame later, in order, drained after the last; its buffers let go") {
+    Fixture f("gpu_order");
+    f.use_gpu();
+    f.gpu_behind = true; // (as D3D12: a frame's copy is done once the next frame is sent)
+    const world::EntityId id = f.entity({0, 0, 0});
+    GIANT_CHECK(f.run("set_cutscene", simple_cut(id)).ok);
+    GIANT_CHECK(f.gpu_live() == 0);
+    GIANT_CHECK(f.run("export_cutscene", {{"name", "walk"}, {"fps", 30}, {"width", 34}, {"height", 18}, {"video", false}}).ok);
+    // The image and three readback buffers made as it starts (none on a frame).
+    GIANT_CHECK(f.gpu_live() == 1 + k_export_readbacks);
+    GIANT_CHECK(f.gpu->readback_bytes() == k_export_readbacks * rhi::readback_bytes(rhi::Format::rgba8_srgb, 34, 18));
+    bool behind = false;
+    u64 loop_frames = 0;
+    while (f.exporter.taking_frames() && loop_frames < 100000) {
+        f.frame();
+        ++loop_frames;
+        behind = behind || f.exporter.taken() < f.exporter.captured();
+        GIANT_CHECK(f.exporter.held() <= CutsceneExport::k_frames_in_flight);
+        if (f.exporter.taking_frames() && f.exporter.held() == CutsceneExport::k_frames_in_flight) {
+            std::this_thread::sleep_for(std::chrono::microseconds(100)); // (the workers behind)
+        }
+    }
+    GIANT_CHECK(behind); // (frames were drawn while one was still on its way back)
+    // Every frame captured: the cutscene stopped and the view handed back, while the last readback
+    // is still in flight; it is read on a frame after, then the image and buffers let go.
+    GIANT_CHECK(!f.cutscenes.playing());
+    GIANT_CHECK(f.exporter.captured() == 60);
+    const u64 taken_at_stop = f.exporter.taken();
+    GIANT_CHECK(taken_at_stop < 60 && f.exporter.phase() == CutsceneExport::Phase::finishing);
+    GIANT_CHECK(f.gpu_live() == 1 + k_export_readbacks);
+    for (int i = 0; i < 200 && f.exporter.running(); ++i) {
+        f.frame();
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+    }
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::done);
+    GIANT_CHECK(f.exporter.taken() == 60 && f.exporter.written() == 60 && f.exporter.readbacks_in_flight() == 0);
+    GIANT_CHECK(f.gpu_live() == 0 && !f.gpu->target().valid());
+    // Each PNG is its own frame's picture: handed on in frame order.
+    const fs::path folder = f.dir / "exports" / "walk";
+    for (u64 i = 0; i < 60; ++i) GIANT_CHECK(f.png_is_frame(folder, i, 34, 18));
+    GIANT_CHECK(f.run("get_export_state").value["readbacks"] == 0);
+}
+
+GIANT_TEST("export on the GPU (null device): a readback not done for K looks waits; at most three in flight; nothing dropped") {
+    Fixture f("gpu_held");
+    f.use_gpu();
+    const world::EntityId id = f.entity({0, 0, 0});
+    GIANT_CHECK(f.run("set_cutscene", simple_cut(id, 1.0)).ok);
+    GIANT_CHECK(f.run("export_cutscene", {{"name", "walk"}, {"fps", 30}, {"width", 16}, {"height", 16}, {"video", false}}).ok);
+    f.frames_until([&] { return f.exporter.captured() >= 1; }); // (its folder readied on a worker first)
+    f.frame(); // (frame 0 read; time stepped to frame 1's)
+    GIANT_CHECK(f.exporter.readbacks_in_flight() == 0);
+    // The GPU stuck for the next 40 looks: frames go on being drawn and stepped while three are in
+    // flight, then the game is held still (no fourth captured), none read.
+    f.device->hold_gpu_for_polls(40);
+    const u64 taken = f.exporter.taken();
+    const u64 waits = f.exporter.waits();
+    for (int i = 0; i < 12; ++i) f.frame();
+    GIANT_CHECK(f.exporter.taken() == taken);
+    GIANT_CHECK(f.exporter.readbacks_in_flight() == CutsceneExport::k_readbacks_in_flight);
+    GIANT_CHECK(f.gpu->in_flight() == k_export_readbacks);
+    GIANT_CHECK(f.exporter.waits() > waits);
+    const double held_at = f.cutscenes.time();
+    f.frame();
+    GIANT_CHECK(f.cutscenes.time() == held_at); // (held still: no step past three in flight)
+    // Once the GPU passed them they are read, oldest first, and it goes on to the end.
+    f.run_out();
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::done);
+    GIANT_CHECK(f.exporter.written() == 30 && f.most_readbacks == CutsceneExport::k_readbacks_in_flight);
+    for (u64 i = 0; i < 30; ++i) GIANT_CHECK(f.png_is_frame(f.dir / "exports" / "walk", i, 16, 16));
+}
+
+GIANT_TEST("export on the GPU (null device): cancelled with readbacks in flight, they are dropped and their buffers let go") {
+    Fixture f("gpu_cancel");
+    f.use_gpu();
+    const world::EntityId id = f.entity({0, 0, 0});
+    GIANT_CHECK(f.run("set_cutscene", simple_cut(id)).ok);
+    GIANT_CHECK(f.run("export_cutscene", {{"name", "walk"}, {"width", 32}, {"height", 32}, {"video", false}}).ok);
+    f.frames_until([&] { return f.exporter.captured() >= 2; });
+    f.device->hold_gpu_for_polls(1000000); // (the GPU stuck: what is in flight stays so)
+    f.frames_until([&] { return f.exporter.readbacks_in_flight() == CutsceneExport::k_readbacks_in_flight; });
+    GIANT_CHECK(f.exporter.readbacks_in_flight() == CutsceneExport::k_readbacks_in_flight);
+    const u64 taken = f.exporter.taken();
+    GIANT_CHECK(f.run("cancel_export").value["cancelled"] == true);
+    GIANT_CHECK(!f.cutscenes.playing());
+    // At once: no wait for the GPU; the device frees the buffers once it is done with them.
+    GIANT_CHECK(f.gpu_live() == 0 && f.gpu->in_flight() == 0 && !f.gpu->target().valid());
+    // The state says none are on their way back: they were dropped.
+    GIANT_CHECK(f.exporter.readbacks_in_flight() == 0);
+    GIANT_CHECK(f.run("get_export_state").value["readbacks"] == 0);
+    f.exporter.finish();
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::cancelled);
+    GIANT_CHECK(f.exporter.taken() == taken && f.exporter.written() <= taken);
+    for (int i = 0; i < 5; ++i) f.frame(); // (frames go on; nothing of it read or written later)
+    GIANT_CHECK(f.exporter.taken() == taken && f.exporter.written() <= taken);
+    // Another export after it starts clean.
+    f.device->wait_idle();
+    GIANT_CHECK(f.run("export_cutscene", {{"name", "walk"}, {"to", 0.5}, {"width", 32}, {"height", 32}, {"folder", "again"}, {"video", false}}).ok);
+    f.run_out();
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::done && f.exporter.written() == 15);
+    for (u64 i = 0; i < 15; ++i) GIANT_CHECK(f.png_is_frame(f.dir / "again", i, 32, 32));
+    GIANT_CHECK(f.gpu_live() == 0);
+}
+
+GIANT_TEST("export on the GPU (null device): the readbacks still in flight at the end are waited for only by finish") {
+    Fixture f("gpu_drain");
+    f.use_gpu();
+    const world::EntityId id = f.entity({0, 0, 0});
+    GIANT_CHECK(f.run("set_cutscene", simple_cut(id)).ok);
+    // Three frames: all in flight at once with the GPU stuck.
+    GIANT_CHECK(f.run("export_cutscene", {{"name", "walk"}, {"fps", 30}, {"to", 0.1}, {"width", 16}, {"height", 16}, {"video", false}}).ok);
+    GIANT_CHECK(f.exporter.frames() == 3);
+    f.device->hold_gpu_for_polls(1000000);
+    f.frames_until([&] { return !f.exporter.taking_frames(); });
+    GIANT_CHECK(f.exporter.captured() == 3 && f.exporter.taken() == 0 && !f.cutscenes.playing());
+    for (int i = 0; i < 10; ++i) f.frame(); // (game frames never wait: it stays finishing)
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::finishing && f.exporter.taken() == 0);
+    GIANT_CHECK(f.gpu_live() == 1 + k_export_readbacks);
+    f.exporter.finish(); // (tools and tests: waits for the GPU, then the workers)
+    GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::done);
+    GIANT_CHECK(f.exporter.taken() == 3 && f.exporter.written() == 3 && f.gpu_live() == 0);
+    for (u64 i = 0; i < 3; ++i) GIANT_CHECK(f.png_is_frame(f.dir / "exports" / "walk", i, 16, 16));
+}
+
 GIANT_TEST("export_cutscene refuses: no such cutscene, fps, sizes, from and to, folders out of the working folder") {
     Fixture f("refuse");
     const world::EntityId id = f.entity({0, 0, 0});
@@ -577,8 +786,12 @@ GIANT_TEST("export at the caps: the largest cutscene at 60 fps headless (main-th
     GIANT_CHECK(fs::file_size(f.dir / "caps.wav") == 44 + u64{600} * 48000 * 4);
 
     // The whole 600 s at 60 fps (36000 frames, small: the exporter's own cost, not the PNG's), driven as
-    // main drives it: the exporter's work on the main thread timed (begin_frame and frame_drawn: the
-    // pixels read into a buffer and handed over), the frames held counted.
+    // main drives it, the frames drawn on the null device with the GPU a frame behind (as D3D12): the
+    // exporter's work on the main thread timed (begin_frame: the frames the GPU is done with read
+    // into buffers and handed over; frame_drawn: the readback recorded), the frames held and the
+    // readbacks in flight counted.
+    f.use_gpu();
+    f.gpu_behind = true;
     const ai::CommandResult r = f.run("export_cutscene", {{"name", "huge"}, {"fps", 60}, {"width", 16}, {"height", 16}, {"video", false}});
     GIANT_CHECK(r.ok);
     if (!r.ok) return;
@@ -587,7 +800,7 @@ GIANT_TEST("export at the caps: the largest cutscene at 60 fps headless (main-th
     u64 timed = 0;
     std::vector<double> each;
     each.reserve(80000);
-    u32 most_held = 0;
+    u32 most_held = 0, most_readbacks = 0;
     usize most_bytes = 0;
     const auto all_began = std::chrono::steady_clock::now();
     while (f.exporter.taking_frames()) {
@@ -597,9 +810,24 @@ GIANT_TEST("export at the caps: the largest cutscene at 60 fps headless (main-th
         if (step) f.cutscenes.advance(f.state.scene, *step);
         f.cutscenes.apply_camera(f.state.camera);
         (void)f.cutscenes.run_fired(f.commands);
+        rhi::CommandList* cmd = f.device->begin_frame(nullptr);
+        const bool capturing = f.exporter.capturing() && cmd != nullptr;
+        if (capturing) {
+            rhi::RenderPassDesc pass;
+            pass.colors[0] = {f.gpu->target(), rhi::LoadOp::clear, Fixture::color_of(f.exporter.captured())};
+            cmd->begin_render_pass(pass);
+            cmd->end_render_pass();
+            f.gpu->list = cmd;
+        }
         const auto t2 = std::chrono::steady_clock::now();
-        if (f.exporter.capturing()) f.exporter.frame_drawn();
+        if (capturing) f.exporter.frame_drawn();
         const auto t3 = std::chrono::steady_clock::now();
+        f.gpu->list = nullptr;
+        if (cmd != nullptr) {
+            f.device->hold_gpu_for_polls(1000); // (a frame behind)
+            f.device->end_frame();
+        }
+        most_readbacks = std::max(most_readbacks, f.exporter.readbacks_in_flight());
         const double ms = std::chrono::duration<double, std::milli>((t1 - t0) + (t3 - t2)).count();
         each.push_back(ms);
         most_ms = std::max(most_ms, ms);
@@ -608,19 +836,33 @@ GIANT_TEST("export at the caps: the largest cutscene at 60 fps headless (main-th
         most_held = std::max(most_held, f.exporter.held());
         most_bytes = std::max(most_bytes, f.exporter.held_bytes());
     }
-    f.frame();
+    const u64 drain_began = timed;
+    // (The last readbacks read on the frames after the cutscene stopped, as the workers free buffers.)
+    const auto drain_start = std::chrono::steady_clock::now();
+    while (f.exporter.taken() < f.exporter.frames() && f.exporter.running() &&
+           std::chrono::steady_clock::now() - drain_start < std::chrono::seconds(60)) {
+        f.frame();
+        ++timed;
+        if (f.exporter.held() == CutsceneExport::k_frames_in_flight) std::this_thread::sleep_for(std::chrono::microseconds(100));
+    }
+    const u64 drain_frames = timed - drain_began;
+    GIANT_CHECK(f.exporter.taken() == 36000);
     f.exporter.finish();
     const double all_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - all_began).count();
     std::sort(each.begin(), each.end());
     const double p99 = each.empty() ? 0.0 : each[each.size() * 99 / 100];
-    std::printf("  export at the caps: 36000 frames over %llu loop frames in %.1f s; the exporter on the main thread "
-                "%.4f ms a frame on average, %.4f ms at the 99th percentile, %.3f ms at most; %u frames held at most "
-                "(%zu bytes of pixels kept); %llu waits for a buffer; %zu events run\n",
-                static_cast<unsigned long long>(timed), all_s, total_ms / static_cast<double>(std::max<u64>(timed, 1)), p99,
-                most_ms, most_held, most_bytes, static_cast<unsigned long long>(f.exporter.waits()), f.ran.size());
+    std::printf("  export at the caps: 36000 frames over %llu loop frames (%.2f a frame; %llu after the last was drawn) in "
+                "%.1f s; the exporter on the main thread %.4f ms a frame on average, %.4f ms at the 99th percentile, %.3f ms "
+                "at most; %u frames held at most (%zu bytes of pixels kept), %u readbacks in flight at most; %llu waits for "
+                "a readback; %zu events run\n",
+                static_cast<unsigned long long>(timed), static_cast<double>(timed) / 36000.0,
+                static_cast<unsigned long long>(drain_frames), all_s, total_ms / static_cast<double>(std::max<usize>(each.size(), 1)), p99,
+                most_ms, most_held, most_bytes, most_readbacks, static_cast<unsigned long long>(f.exporter.waits()), f.ran.size());
     GIANT_CHECK(f.exporter.phase() == CutsceneExport::Phase::done);
     GIANT_CHECK(f.exporter.written() == 36000);
     GIANT_CHECK(most_held <= CutsceneExport::k_frames_in_flight);
+    GIANT_CHECK(most_readbacks >= 1 && most_readbacks <= CutsceneExport::k_readbacks_in_flight);
+    GIANT_CHECK(f.gpu_live() == 0); // (the image and readbacks let go once drained)
     GIANT_CHECK(most_bytes <= CutsceneExport::k_frames_in_flight * usize{16} * 16 * 4);
     GIANT_CHECK(f.exporter.held_bytes() == 0); // (let go when it ended)
     GIANT_CHECK(f.ran.size() == 2048); // (every clip and sound ran once, as its frame passed it)
@@ -1023,6 +1265,8 @@ GIANT_TEST("export video with the real ffmpeg: frames piped (default) and from P
         return;
     }
     Fixture f("realpipe");
+    f.use_gpu(); // (the frames through the GPU readbacks, a frame behind)
+    f.gpu_behind = true;
     f.exporter.find_ffmpeg = [ffmpeg] { return ffmpeg; };
     const world::EntityId id = f.entity({0, 0, 0});
     GIANT_CHECK(f.run("set_cutscene", simple_cut(id, 2.0)).ok);

@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <thread>
 #include <utility>
 
 namespace giant::editor {
@@ -382,7 +383,7 @@ std::string CutsceneExport::start(ExportJob next, ExportFrames& source) {
     m_job = std::move(next);
     m_source = &source;
     m_frames = export_frame_count(m_job.from, m_job.to, m_job.fps);
-    m_taken = m_waits = m_world_waits = 0;
+    m_captured = m_taken = m_waits = m_world_waits = 0;
     m_world_waited = 0;
     m_stepped = true; // (the first frame is where the cutscene was played from)
     m_capturing = false;
@@ -564,82 +565,43 @@ CutsceneExport::Video CutsceneExport::video_ended(const platform::ProcessResult&
 
 void CutsceneExport::end_frames() {
     m_capturing = false;
-    if (!m_frames_ended && m_source != nullptr) m_source->end();
-    m_frames_ended = true;
     if (m_phase == Phase::frames) m_phase = Phase::finishing;
+    release_source(); // (now when stopped or nothing is in flight; else once the readbacks are read)
 }
 
-std::optional<double> CutsceneExport::begin_frame(CutsceneState& cutscenes) {
-    poll();
-    m_capturing = false;
-    if (m_phase != Phase::frames) return std::nullopt;
-    const bool ours = cutscenes.playing() && cutscenes.serial() == m_job.serial;
-    if (m_stop.load(std::memory_order_acquire) || m_taken >= m_frames || !ours) {
-        if (!ours && m_taken < m_frames && !m_stop.load(std::memory_order_acquire)) {
-            worker_failed("the cutscene stopped before every frame was taken (stop_cutscene, play_cutscene or another scene)");
+void CutsceneExport::release_source() {
+    if (m_frames_ended || m_phase == Phase::frames) return;
+    if (!m_stop.load(std::memory_order_acquire) && m_source != nullptr && m_taken < m_captured) return;
+    // (Stopped with readbacks in flight: dropped; the device frees their buffers once the GPU is done.)
+    if (m_source != nullptr) m_source->end();
+    m_frames_ended = true;
+}
+
+void CutsceneExport::collect(bool wait) {
+    if (m_source == nullptr || m_frames_ended) return;
+    while (m_taken < m_captured && !m_stop.load(std::memory_order_acquire)) {
+        const u32 slot = static_cast<u32>(m_taken % k_frames_in_flight);
+        Slot& s = m_slots[slot];
+        if (s.busy.load(std::memory_order_acquire)) return; // (the workers behind: it waits on the GPU side)
+        const ExportFrames::Read read = m_source->read(s.pixels, wait);
+        if (read == ExportFrames::Read::pending) return; // (the GPU not done with it: a later frame)
+        const usize bytes = static_cast<usize>(m_job.width) * m_job.height * 4;
+        if (read != ExportFrames::Read::ready || s.pixels.size() != bytes) {
+            worker_failed("frame " + std::to_string(m_taken) + " could not be read back from the GPU");
+            return;
         }
-        if (ours) cutscenes.cancel(); // (its frames all taken: the view handed back by the caller's apply_camera)
-        end_frames();
-        poll();
-        return std::nullopt;
+        hand_over(slot);
     }
-    if (!m_stepped) {
-        // Time moves on to this frame's (exactly: from the frame before's), the game's with it. It is
-        // drawn on a frame after, once the world round a camera cut is in.
-        m_stepped = true;
-        m_world_waited = 0;
-        // (Its time less the cutscene's, which is the frame before's exactly: the difference of two
-        // doubles within a factor of two is exact, so the sum lands on this frame's time exactly, with
-        // nothing gathered over thousands of frames.)
-        return std::max(0.0, export_frame_time(m_job.from, m_job.fps, m_taken) - cutscenes.time());
-    }
-    if (!m_prepared.load(std::memory_order_acquire) || m_slots[m_taken % k_frames_in_flight].busy.load(std::memory_order_acquire)) {
-        ++m_waits; // (the folder being readied, or the workers behind: held still until a buffer is free)
-        return 0.0;
-    }
-    // The events its step passed all run first (32 a frame): what they start shows in it.
-    if (!cutscenes.fired().empty()) return 0.0;
-    // Drawn only at its time exactly: moved by anything but the export (a frame's real seconds, a
-    // command), it would be another frame than the one named, its events fired live.
-    const double due = export_frame_time(m_job.from, m_job.fps, m_taken);
-    if (cutscenes.time() != due) {
-        char why[200];
-        std::snprintf(why, sizeof(why), "the cutscene's time was moved by something other than the export (frame %llu is at %.6f s; it was at %.6f s)",
-                      static_cast<unsigned long long>(m_taken), due, cutscenes.time());
-        worker_failed(why);
-        cutscenes.cancel();
-        end_frames();
-        poll();
-        return std::nullopt;
-    }
-    m_capturing = true;
-    return 0.0;
 }
 
-void CutsceneExport::hold_for_world(bool world_arriving) {
-    if (!m_capturing || !world_arriving || m_world_waited >= k_export_most_world_waits) return;
-    m_capturing = false;
-    ++m_world_waited;
-    ++m_world_waits;
-}
-
-void CutsceneExport::frame_drawn() {
-    if (!m_capturing || m_phase != Phase::frames || m_source == nullptr) return;
-    m_capturing = false;
-    const u32 slot = static_cast<u32>(m_taken % k_frames_in_flight);
+void CutsceneExport::hand_over(u32 slot) {
     Slot& s = m_slots[slot];
-    const usize bytes = static_cast<usize>(m_job.width) * m_job.height * 4;
-    if (!m_source->read(s.pixels) || s.pixels.size() != bytes) {
-        worker_failed("frame " + std::to_string(m_taken) + " could not be read back from the GPU");
-        return;
-    }
     {
         std::lock_guard<std::mutex> lock(m_feed_mutex);
         s.busy.store(true, std::memory_order_release);
     }
     m_feed.notify_one(); // (piped: the feeder takes it)
     const u64 frame = m_taken++;
-    m_stepped = false;
     if (!m_job.png) return;
     m_jobs->submit(m_work, [this, slot, frame] {
         Slot& buffer = m_slots[slot];
@@ -669,6 +631,73 @@ void CutsceneExport::frame_drawn() {
     });
 }
 
+std::optional<double> CutsceneExport::begin_frame(CutsceneState& cutscenes) {
+    poll();
+    m_capturing = false;
+    if (m_phase != Phase::frames) return std::nullopt;
+    const bool ours = cutscenes.playing() && cutscenes.serial() == m_job.serial;
+    if (m_stop.load(std::memory_order_acquire) || m_captured >= m_frames || !ours) {
+        if (!ours && m_captured < m_frames && !m_stop.load(std::memory_order_acquire)) {
+            worker_failed("the cutscene stopped before every frame was taken (stop_cutscene, play_cutscene or another scene)");
+        }
+        if (ours) cutscenes.cancel(); // (its frames all captured: the view handed back by the caller's apply_camera)
+        end_frames();
+        poll();
+        return std::nullopt;
+    }
+    if (!m_stepped) {
+        // Time moves on to this frame's (exactly: from the frame before's), the game's with it. It is
+        // drawn on a frame after, once the world round a camera cut is in.
+        m_stepped = true;
+        m_world_waited = 0;
+        // (Its time less the cutscene's, which is the frame before's exactly: the difference of two
+        // doubles within a factor of two is exact, so the sum lands on this frame's time exactly, with
+        // nothing gathered over thousands of frames.)
+        return std::max(0.0, export_frame_time(m_job.from, m_job.fps, m_captured) - cutscenes.time());
+    }
+    if (!m_prepared.load(std::memory_order_acquire) || m_captured - m_taken >= k_readbacks_in_flight) {
+        // (The folder being readied, or every readback in flight (the GPU or the workers behind): held
+        // still until one is read.)
+        ++m_waits;
+        return 0.0;
+    }
+    // The events its step passed all run first (32 a frame): what they start shows in it.
+    if (!cutscenes.fired().empty()) return 0.0;
+    // Drawn only at its time exactly: moved by anything but the export (a frame's real seconds, a
+    // command), it would be another frame than the one named, its events fired live.
+    const double due = export_frame_time(m_job.from, m_job.fps, m_captured);
+    if (cutscenes.time() != due) {
+        char why[200];
+        std::snprintf(why, sizeof(why), "the cutscene's time was moved by something other than the export (frame %llu is at %.6f s; it was at %.6f s)",
+                      static_cast<unsigned long long>(m_captured), due, cutscenes.time());
+        worker_failed(why);
+        cutscenes.cancel();
+        end_frames();
+        poll();
+        return std::nullopt;
+    }
+    m_capturing = true;
+    return 0.0;
+}
+
+void CutsceneExport::hold_for_world(bool world_arriving) {
+    if (!m_capturing || !world_arriving || m_world_waited >= k_export_most_world_waits) return;
+    m_capturing = false;
+    ++m_world_waited;
+    ++m_world_waits;
+}
+
+void CutsceneExport::frame_drawn() {
+    if (!m_capturing || m_phase != Phase::frames || m_source == nullptr) return;
+    m_capturing = false;
+    if (!m_source->capture()) {
+        worker_failed("frame " + std::to_string(m_captured) + " could not be copied to be read back from the GPU");
+        return;
+    }
+    ++m_captured;
+    m_stepped = false;
+}
+
 void CutsceneExport::cancel(CutsceneState* cutscenes) {
     if (!running()) return;
     m_cancelled = true;
@@ -691,11 +720,14 @@ void CutsceneExport::stop_frames(CutsceneState* cutscenes) {
 }
 
 void CutsceneExport::poll() {
+    collect(false);
+    release_source();
     if (m_failed.load(std::memory_order_acquire) && m_error_shown.empty()) {
         std::lock_guard<std::mutex> lock(m_error_mutex);
         m_error_shown = m_error;
     }
-    if (m_phase != Phase::finishing || !m_work.done()) return;
+    // (The frames still read back after the last was captured are handed over first.)
+    if (m_phase != Phase::finishing || !m_frames_ended || !m_work.done()) return;
     const bool stopped = m_stop.load(std::memory_order_acquire);
     if (!m_video_submitted) {
         m_video_submitted = true;
@@ -742,6 +774,12 @@ void CutsceneExport::poll() {
 }
 
 void CutsceneExport::finish() {
+    // The readbacks in flight waited for and read as the workers free buffers.
+    while (m_phase == Phase::finishing && !m_frames_ended && !m_stop.load(std::memory_order_acquire)) {
+        collect(true);
+        release_source();
+        if (!m_frames_ended) std::this_thread::sleep_for(std::chrono::microseconds(200));
+    }
     m_jobs->wait(m_work);
     poll();
     m_jobs->wait(m_video);
@@ -758,6 +796,41 @@ usize CutsceneExport::held_bytes() const {
     usize n = 0;
     for (const Slot& s : m_slots) n += s.pixels.capacity();
     return n;
+}
+
+bool GpuExportFrames::begin(u32 width, u32 height) {
+    end();
+    rhi::TextureDesc desc;
+    desc.width = width;
+    desc.height = height;
+    desc.format = rhi::Format::rgba8_srgb;
+    desc.usage = rhi::TextureUsage::render_target;
+    desc.name = "cutscene export";
+    m_target = m_device.create_texture(desc);
+    if (!m_target.valid() || !m_readbacks.create(m_device, desc.format, width, height, k_export_readbacks)) {
+        end();
+        return false;
+    }
+    return true;
+}
+
+bool GpuExportFrames::capture() {
+    if (list == nullptr || !m_target.valid()) return false;
+    return m_readbacks.begin(*list, m_target) != 0;
+}
+
+ExportFrames::Read GpuExportFrames::read(std::vector<u8>& pixels, bool wait) {
+    const u64 oldest = m_readbacks.oldest();
+    if (oldest == 0) return Read::failed;
+    using Status = rhi::TextureReadbacks::Status;
+    const Status status = wait ? m_readbacks.finish(oldest, pixels) : m_readbacks.try_finish(oldest, pixels);
+    return status == Status::ready ? Read::ready : status == Status::pending ? Read::pending : Read::failed;
+}
+
+void GpuExportFrames::end() {
+    m_readbacks.release(); // (the device frees them once the GPU is done: safe with copies in flight)
+    if (m_target.valid()) m_device.destroy(m_target);
+    m_target = {};
 }
 
 fs::path CutsceneExport::video_path() const { return m_job.folder / (export_file_stem(m_job.cutscene) + ".mp4"); }
