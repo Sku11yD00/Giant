@@ -8,6 +8,7 @@
 #include <cmath>
 #include <iterator>
 #include <tuple>
+#include <unordered_map>
 
 namespace giant::world {
 
@@ -375,20 +376,68 @@ std::vector<ScatterDab> stroke_dabs(std::span<const GroundPoint> path, float rad
 }
 
 usize add_dabs(std::vector<ScatterDab>& dabs, std::span<const ScatterDab> stroke) {
+    if (stroke.empty()) return 0;
+    // Covered: inside one there, but for a thousandth of its radius (a stroke gone over again, either
+    // way, adds nothing; one a little aside adds its dabs, which reach past the old). A dab covering
+    // another holds its middle, so only the dabs binned where it stands are looked at: the old ones
+    // reaching the stroke, and the stroke's own as they are added (by a grid of their radius).
+    Box box{stroke[0].x, stroke[0].z, stroke[0].x, stroke[0].z};
+    double most = 0.0;
+    for (const ScatterDab& d : stroke) {
+        box = {std::min(box.x0, d.x), std::min(box.z0, d.z), std::max(box.x1, d.x), std::max(box.z1, d.z)};
+        most = std::max(most, static_cast<double>(d.radius));
+    }
+    const DabsNear old(dabs, box);
+    const double cell = std::max(most, 1e-3);
+    std::unordered_map<u64, std::vector<u32>> fresh; // the stroke's added dabs, by their cell
+    const auto key = [&](double x, double z) {
+        const i64 cx = static_cast<i64>(std::floor(x / cell)), cz = static_cast<i64>(std::floor(z / cell));
+        return (static_cast<u64>(cx) << 32) ^ (static_cast<u64>(cz) & 0xFFFFFFFFu);
+    };
+    const usize was = dabs.size();
     usize added = 0;
     for (const ScatterDab& d : stroke) {
-        // Covered: inside one there, but for a thousandth of its radius (a stroke gone over again,
-        // either way, adds nothing; one a little aside adds its dabs, which reach past the old).
-        const bool covered = std::any_of(dabs.begin(), dabs.end(), [&](const ScatterDab& e) {
+        const auto covers = [&](const ScatterDab& e) {
             const double reach = static_cast<double>(e.radius) - 0.999 * static_cast<double>(d.radius);
             const double dx = d.x - e.x, dz = d.z - e.z;
             return reach >= 0.0 && dx * dx + dz * dz <= reach * reach;
-        });
+        };
+        if (old.any_holding(d.x, d.z, covers)) continue;
+        // (A stroke's dab covering another is within its radius, so in a cell next to it.)
+        const i64 cx = static_cast<i64>(std::floor(d.x / cell)), cz = static_cast<i64>(std::floor(d.z / cell));
+        bool covered = false;
+        for (i64 z = cz - 1; z <= cz + 1 && !covered; ++z) {
+            for (i64 x = cx - 1; x <= cx + 1 && !covered; ++x) {
+                const auto it = fresh.find((static_cast<u64>(x) << 32) ^ (static_cast<u64>(z) & 0xFFFFFFFFu));
+                if (it == fresh.end()) continue;
+                for (const u32 i : it->second) {
+                    if (covers(dabs[i])) {
+                        covered = true;
+                        break;
+                    }
+                }
+            }
+        }
         if (covered) continue;
+        fresh[key(d.x, d.z)].push_back(static_cast<u32>(was + added));
         dabs.push_back(d);
         ++added;
     }
     return added;
+}
+
+std::vector<usize> dabs_under(std::span<const ScatterDab> dabs, std::span<const ScatterDab> stroke) {
+    std::vector<usize> out;
+    if (stroke.empty() || dabs.empty()) return out;
+    Box box{stroke[0].x, stroke[0].z, stroke[0].x, stroke[0].z};
+    for (const ScatterDab& d : dabs) {
+        box = {std::min(box.x0, d.x), std::min(box.z0, d.z), std::max(box.x1, d.x), std::max(box.z1, d.z)};
+    }
+    const DabsNear near(std::vector<ScatterDab>(stroke.begin(), stroke.end()), box);
+    for (usize i = 0; i < dabs.size(); ++i) {
+        if (near.holds(dabs[i].x, dabs[i].z)) out.push_back(i);
+    }
+    return out;
 }
 
 std::optional<std::string> check_scatter_dabs(std::span<const ScatterDab> dabs) {
@@ -697,10 +746,18 @@ std::optional<std::vector<ScatterArea>> brushed_areas(std::span<const ScatterLay
             std::vector<ScatterDab>& a = now[k];
             std::vector<ScatterDab>& b = was[k];
             if (a == b) continue;
-            std::sort(a.begin(), a.end(), dab_before);
-            std::sort(b.begin(), b.end(), dab_before);
             std::vector<ScatterDab> changed;
-            std::set_symmetric_difference(a.begin(), a.end(), b.begin(), b.end(), std::back_inserter(changed), dab_before);
+            // (A stroke adds to the end, and its undo takes the end off: the tail alone, no sorting of
+            // tens of thousands of dabs every frame of a drag.)
+            const std::vector<ScatterDab>& longer = a.size() >= b.size() ? a : b;
+            const std::vector<ScatterDab>& shorter = a.size() >= b.size() ? b : a;
+            if (std::equal(shorter.begin(), shorter.end(), longer.begin())) {
+                changed.assign(longer.begin() + static_cast<std::ptrdiff_t>(shorter.size()), longer.end());
+            } else {
+                std::sort(a.begin(), a.end(), dab_before);
+                std::sort(b.begin(), b.end(), dab_before);
+                std::set_symmetric_difference(a.begin(), a.end(), b.begin(), b.end(), std::back_inserter(changed), dab_before);
+            }
             for (const ScatterDab& d : changed) {
                 const double r = d.radius;
                 all = {std::min(all.from_x, d.x - r), std::min(all.from_z, d.z - r), std::max(all.to_x, d.x + r),

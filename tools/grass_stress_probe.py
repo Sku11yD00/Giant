@@ -4,18 +4,21 @@
     python grass_stress_probe.py giant_editor.exe [width height] [editor options...]
 
 A meadow as thick as realistic open-world games draw it (short grass every 25 cm, the closest a layer may be, tall grass,
-flowers, shrubs, out to 60 to 120 m) on the sandbox town's ground, run with room for more and
+flowers, shrubs, out to 120 to 256 m: GRASS_REACH times that) on the sandbox town's ground, run with room for more and
 more GPU foliage a frame (--foliage-instances: GRASS_ROOMS, default 65536,524288,2097152; the
 editor is started again for each). At each room and at three views (in the grass, across the
 field, from 25 m up): instances wanted and grown (and `thin`, the share of density grown when
 they want more than the room), blades drawn (grown x blades a clump), triangles and clusters
 drawn, the GPU's passes, and the frame times of a slow walk through the grass (average, 99th
-percentile, worst, hitches); a picture of each view (screenshots/grass_stress_<room>_<view>.png).
+percentile, worst, hitches); a picture of each view (screenshots/grass_stress_<room>_<view>.png),
+and from up high again with far_grass off (..._high_bare.png: bare ground past the grass).
 GRASS_SHORT_SPACING (default 0.25 m, the least allowed) sets the short grass's spacing.
 """
 import os
 import sys
 import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # (its neighbours, also under python -I)
 
 from gate_common import Editor, frame_stats
 from n2_gate import set_resolution
@@ -38,12 +41,14 @@ def meadow(tool, folder):
     triangles = grass_clump(clump, blades=BLADES)
     tool("import_mesh", {"path": clump})
     short = max(0.25, float(os.environ.get("GRASS_SHORT_SPACING", "0.25")))
+    far = max(0.1, float(os.environ.get("GRASS_REACH", "1")))  # times each layer's reach (at most 256 m)
     layers = [
-        ("short_grass", short, 0.9, 60, [0.5, 0.9], [0.18, 0.32, 0.08], 0.0, 0),
-        ("tall_grass", 0.3, 0.7, 80, [1.2, 1.9], [0.22, 0.3, 0.1], 0.5, 8),
-        ("flowers", 0.7, 0.5, 60, [0.8, 1.2], [0.6, 0.55, 0.2], 0.7, 5),
-        ("shrubs", 2.0, 0.6, 120, [2.5, 4.0], [0.12, 0.22, 0.06], 0.6, 12),
+        ("short_grass", short, 0.9, 160, [0.5, 0.9], [0.18, 0.32, 0.08], 0.0, 0),
+        ("tall_grass", 0.3, 0.7, 200, [1.2, 1.9], [0.22, 0.3, 0.1], 0.5, 8),
+        ("flowers", 0.7, 0.5, 120, [0.8, 1.2], [0.6, 0.55, 0.2], 0.7, 5),
+        ("shrubs", 2.0, 0.6, 256, [2.5, 4.0], [0.12, 0.22, 0.06], 0.6, 12),
     ]
+    layers = [(n, sp, d, min(256, max(1, round(r * far))), sc, c, cl, cs) for n, sp, d, r, sc, c, cl, cs in layers]
     for k, (name, spacing, density, reach, scale, color, clumping, clump_size) in enumerate(layers):
         tool("add_scatter_layer", {"name": name, "dense": True, "reach": reach, "spacing": spacing,
                                    "density": density, "jitter": 1.0, "clumping": clumping,
@@ -94,6 +99,13 @@ def run(exe, size, args, room, triangles):
                       f"({grown * triangles:,} triangles of foliage) drawn; scene triangles {lf.get('triangles'):,} "
                       f"clusters {lf.get('clusters'):,} instances {lf.get('instances'):,} overflow {lf.get('overflow')}")
                 tool("capture_screenshot", {"max_width": 3840, "file_name": f"grass_stress_{room}_{name}"})
+                if name == "high":
+                    # Far grass off: where the grass ends, bare ground (to compare).
+                    tool("set_render_settings", {"far_grass": 0})
+                    editor.hover(30)
+                    tool("capture_screenshot", {"max_width": 3840, "file_name": f"grass_stress_{room}_{name}_bare"})
+                    tool("set_render_settings", {"far_grass": 1})
+                    editor.hover(10)
             times = editor.fly(walk(tool, 60.0, 40.0), lambda stop, frame: None)
             s = frame_stats(times)
             print(f"grass_stress_probe: room {room} walk: {s['frames']} frames, average {s['average_ms']:.2f} ms, "

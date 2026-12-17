@@ -5,6 +5,8 @@
 #include "giant_test.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <cmath>
 #include <string>
 
@@ -1702,4 +1704,65 @@ GIANT_TEST("scatter graph panel: a node's point on a cell's edge is one cell's, 
     }
     GIANT_CHECK(placed == 1 && shown == 1); // (64, 64): the cell (1, 1)'s alone
     GIANT_CHECK(scatter_node_points(layers, 0, "s", t, {1, 1}).size() == 1);
+}
+
+GIANT_TEST("scatter: brush dabs added and restored binned agree with one by one; tens of thousands stay quick") {
+    // The one-by-one rules (add_dabs's covered test, restore's middles under the stroke).
+    const auto add_slow = [](std::vector<ScatterDab>& dabs, const std::vector<ScatterDab>& stroke) {
+        usize added = 0;
+        for (const ScatterDab& d : stroke) {
+            const bool covered = std::any_of(dabs.begin(), dabs.end(), [&](const ScatterDab& e) {
+                const double reach = static_cast<double>(e.radius) - 0.999 * static_cast<double>(d.radius);
+                const double dx = d.x - e.x, dz = d.z - e.z;
+                return reach >= 0.0 && dx * dx + dz * dz <= reach * reach;
+            });
+            if (covered) continue;
+            dabs.push_back(d);
+            ++added;
+        }
+        return added;
+    };
+    u32 seed = 12345u;
+    const auto unit = [&seed] {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<double>(seed >> 8) / 16777216.0;
+    };
+    std::vector<ScatterDab> fast, slow;
+    for (int s = 0; s < 60; ++s) {
+        std::vector<GroundPoint> path;
+        const int n = 1 + static_cast<int>(unit() * 6.0);
+        for (int k = 0; k < n; ++k) path.push_back({unit() * 80.0 - 40.0, unit() * 80.0 - 40.0});
+        // (Some strokes again over an earlier one's path, some backwards.)
+        const float radius = static_cast<float>(0.5 + unit() * (s % 7 == 0 ? 12.0 : 3.0));
+        std::vector<ScatterDab> stroke = stroke_dabs(path, radius);
+        if (s % 5 == 4) std::reverse(stroke.begin(), stroke.end());
+        GIANT_CHECK(add_dabs(fast, stroke) == add_slow(slow, stroke));
+        if (s % 9 == 8) GIANT_CHECK(add_dabs(fast, stroke) == 0 && add_slow(slow, stroke) == 0);
+    }
+    GIANT_CHECK(fast.size() == slow.size() && fast.size() > 500);
+    bool same = fast.size() == slow.size();
+    for (usize i = 0; same && i < fast.size(); ++i) same = fast[i] == slow[i];
+    GIANT_CHECK(same);
+    const std::vector<ScatterDab> wipe = stroke_dabs(std::vector<GroundPoint>{{-30.0, -5.0}, {30.0, 5.0}}, 4.0f);
+    std::vector<usize> under;
+    for (usize i = 0; i < fast.size(); ++i) {
+        const bool in = std::any_of(wipe.begin(), wipe.end(), [&](const ScatterDab& w) {
+            const double dx = fast[i].x - w.x, dz = fast[i].z - w.z;
+            return dx * dx + dz * dz <= double{w.radius} * w.radius;
+        });
+        if (in) under.push_back(i);
+    }
+    GIANT_CHECK(!under.empty() && dabs_under(fast, wipe) == under);
+    // Tens of thousands of dabs (long strokes over a big map): each added stroke looks only near it.
+    std::vector<ScatterDab> big;
+    const auto start = std::chrono::steady_clock::now();
+    for (int row = 0; row < 64; ++row) {
+        const double z = row * 3.0;
+        add_dabs(big, stroke_dabs(std::vector<GroundPoint>{{0.0, z}, {1000.0, z + 1.0}}, 2.0f));
+    }
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    std::printf("    %zu dabs added in %.3f s\n", big.size(), seconds);
+    GIANT_CHECK(big.size() > 60000 && big.size() <= k_max_scatter_dabs);
+    GIANT_CHECK(seconds < 5.0); // (one by one: about 2 billion tests)
+    GIANT_CHECK(!check_scatter_dabs(big).has_value());
 }

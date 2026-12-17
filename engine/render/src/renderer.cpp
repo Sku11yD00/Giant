@@ -460,6 +460,7 @@ Renderer::~Renderer() {
     m_device.destroy(m_terrain_normal);
     m_device.destroy(m_foliage_counter);
     m_device.destroy(m_grass_shade);
+    m_device.destroy(m_far_grass);
     for (const rhi::TextureHandle t : m_bloom_downs) {
         m_device.destroy(t);
     }
@@ -594,6 +595,12 @@ bool Renderer::init() {
         desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
         desc.name = "foliage: the grass's shade";
         m_grass_shade = m_device.create_buffer(desc);
+        // The ground's far grass: the kinds, copied each frame (made at load).
+        rhi::BufferDesc far;
+        far.size = 16 + u64{k_max_foliage_kinds} * sizeof(gpu::FoliageGrow);
+        far.usage = rhi::BufferUsage::shader_read;
+        far.name = "foliage: far grass";
+        m_far_grass = m_device.create_buffer(far);
     }
     m_particles = std::make_unique<ParticleRing>();
     m_water_sim = std::make_unique<WaterSim>(m_device); // its pipelines and window at load, never mid-game
@@ -3454,6 +3461,10 @@ void Renderer::grow_foliage(rhi::CommandList& cmd, const FrameData& data, const 
     const u32 material_count = data.material_count;
     std::vector<gpu::FoliageGrow> table;
     table.reserve(m_foliage_kinds.size());
+    // Far grass (terrain.slang's far_grass): off at 0; how strongly blades shade the ground near
+    // (the far look's darkening takes over as that fades).
+    const float far_setting = std::isfinite(frame.settings.far_grass) ? std::clamp(frame.settings.far_grass, 0.0f, 1.0f) : 1.0f;
+    const float near_shade = std::isfinite(frame.settings.grass_shade) ? std::clamp(frame.settings.grass_shade, 0.0f, 1.0f) : 1.0f;
     for (const FoliageKind& f : m_foliage_kinds) {
         gpu::FoliageGrow g;
         const double s = std::max(f.spacing, k_min_foliage_spacing);
@@ -3528,6 +3539,21 @@ void Renderer::grow_foliage(rhi::CommandList& cmd, const FrameData& data, const 
         g.mask_texel = static_cast<float>(tile / k_foliage_mask_side);
         // Blades (its material's flag, set as the materials went up) shade the ground and each other.
         g.shade = f.material < m_gpu_materials.size() && (m_gpu_materials[f.material].flags & gpu::k_material_blades) != 0u ? 1u : 0u;
+        g.tint = far_grass_leaf(f, s) * far_setting;
+        g.far_bits = (f.far_without_mask ? 1u : 0u) |
+                     (g.shade != 0u ? static_cast<u32>(std::lround(near_shade * 255.0f)) << 8 : 0u);
+        // Its colour from afar: the material's, by its texture's average where alpha keeps it.
+        Vec3 c;
+        const Material fallback{}; // (the default, last in the GPU's table, as g.material falls back to)
+        {
+            const Material& m = f.material < frame.materials.size() ? frame.materials[f.material] : fallback;
+            const Vec3 a = m.base_color_texture != k_no_texture ? m.base_color_average : Vec3{1.0f, 1.0f, 1.0f};
+            c = {m.base_color.x * a.x, m.base_color.y * a.y, m.base_color.z * a.z};
+        }
+        const auto unit = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f; };
+        g.far_color[0] = unit(c.x);
+        g.far_color[1] = unit(c.y);
+        g.far_color[2] = unit(c.z);
         g.crush_now = frame.crush_now;
         g.tile_x = static_cast<i32>(tx);
         g.tile_z = static_cast<i32>(tz);
@@ -3552,6 +3578,7 @@ void Renderer::grow_foliage(rhi::CommandList& cmd, const FrameData& data, const 
         cmd.dispatch(groups_of(table[k].side * table[k].side, 64)); // (kinds take slots by an atomic: no waits between)
     }
     cmd.barrier(data.instances.buffer, rhi::ResourceState::shader_read);
+    far_grass(cmd, table);
     // (Not when it is off.)
     const float shade = frame.settings.grass_shade;
     if (!std::isfinite(shade) || shade > 0.0f) { // (a bad number shades at 1, as shading takes it)
@@ -3559,6 +3586,40 @@ void Renderer::grow_foliage(rhi::CommandList& cmd, const FrameData& data, const 
     }
     cmd.end_timing();
     m_stats.foliage_kinds = static_cast<u32>(table.size());
+}
+
+// The leaf a square metre of ground a kind stands for, unthinned (the ground past it stands for all
+// of it): density x its mesh's radius x top x mean squared scale / spacing squared, as cs_shade
+// weighs it; its density alone while the mesh is not here.
+float Renderer::far_grass_leaf(const FoliageKind& f, double spacing) const {
+    const float density = std::isfinite(f.density) ? std::clamp(f.density, 0.0f, 1.0f) : 0.0f;
+    if (f.mesh >= m_meshes.size() || !m_meshes[f.mesh].live || m_meshes[f.mesh].data == nullptr) return density;
+    const Mesh& m = m_meshes[f.mesh];
+    const float r = m.data->bounds.radius, top = m.top;
+    if (!(r > 0.0f) || !(top > 0.0f) || !std::isfinite(r) || !std::isfinite(top)) return density;
+    const float lo = std::max(0.0f, std::min(f.scale_min, f.scale_max)), hi = std::max(0.0f, std::max(f.scale_min, f.scale_max));
+    const double leaf = static_cast<double>(density) * r * top * ((lo * lo + lo * hi + hi * hi) / 3.0) / (spacing * spacing);
+    return std::isfinite(leaf) ? static_cast<float>(std::min(leaf, 64.0)) : density;
+}
+
+// The ground's far grass (terrain.slang's far_grass): this frame's kinds, with their count first, for
+// the terrain pass (its push constants hold no more than a buffer's descriptor).
+void Renderer::far_grass(rhi::CommandList& cmd, std::span<const gpu::FoliageGrow> table) {
+    if (!m_far_grass.valid()) return;
+    bool any = false;
+    for (const gpu::FoliageGrow& g : table) any = any || g.tint > 0.0f;
+    if (!any) return;
+    const usize kinds = std::min<usize>(table.size(), k_max_foliage_kinds);
+    std::vector<u8> bytes(16 + kinds * sizeof(gpu::FoliageGrow), 0);
+    const u32 count = static_cast<u32>(kinds);
+    std::memcpy(bytes.data(), &count, sizeof(count));
+    std::memcpy(bytes.data() + 16, table.data(), kinds * sizeof(gpu::FoliageGrow));
+    const rhi::TransientMemory up = cmd.upload(bytes);
+    if (up.data == nullptr) return;
+    cmd.barrier(m_far_grass, rhi::ResourceState::copy_dest);
+    cmd.copy_buffer(m_far_grass, 0, up.buffer, up.offset, bytes.size());
+    cmd.barrier(m_far_grass, rhi::ResourceState::shader_read);
+    m_far_grass_ready = true;
 }
 
 // The grass's shade (foliage.slang's cs_shade, foliage.h): the blade kinds' leaf over the ground on a
@@ -4864,6 +4925,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     m_shadow_draws = 0;
     m_shading_extras = {}; // until shading uploads this frame's
     m_grass_shaded = false; // until the grass's shade is made this frame
+    m_far_grass_ready = false;
     // Particles are born whatever is drawn (their clock runs on).
     update_particles(cmd, frame);
     // Water that moves runs on whatever is drawn (its clock is the game's).
@@ -6350,10 +6412,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         tp.mesh_offset = data.meshes.offset;
         tp.materials = data.materials.descriptor;
         tp.material_offset = data.materials.offset;
-        tp.material_count = data.material_count;
+        tp.material_count = std::min<u32>(data.material_count, 0xFFFFFFu) | (std::min<u32>(data.terrain_count, 15u) << 24);
         tp.layers = data.terrain_layers.descriptor;
         tp.layers_offset = data.terrain_layers.offset;
-        tp.layer_count = data.terrain_count;
+        tp.foliage = m_far_grass_ready ? m_device.read_descriptor(m_far_grass) : rhi::k_no_descriptor;
         tp.surface = m_device.write_descriptor(m_terrain_surface);
         tp.normal = m_device.write_descriptor(m_terrain_normal);
         tp.sample_groups = m_multisampled ? m_device.read_descriptor(m_sample_groups) : rhi::k_no_descriptor;

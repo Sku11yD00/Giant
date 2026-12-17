@@ -1117,10 +1117,11 @@ struct TerrainPush {
     u32 mesh_offset;
     u32 materials;
     u32 material_offset;
-    u32 material_count;
+    u32 material_count; // bits 0 to 23; bits 24 to 27: the layers' count
     u32 layers; // TerrainLayer each
     u32 layers_offset;
-    u32 layer_count;
+    // Far grass: the kinds (a word, 12 spare bytes, then their FoliageGrow); k_no_descriptor: none.
+    u32 foliage;
     u32 surface; // write descriptors
     u32 normal;
     u32 sample_groups; // multisampling: each pixel's other surfaces (k_no_descriptor: off)
@@ -1613,9 +1614,17 @@ struct FoliageGrow {
     float mask_texel = 0.0f;
     u32 mask_bit = ~0u; // ~0: not masked
     u32 shade = 0;      // 1: blades, which shade the ground and each other (cs_shade)
-    u32 pad[5] = {};
+    // Far grass (terrain.slang's far_grass): its leaf a square metre of ground seen from afar (0:
+    // none); bit 0: ground with no mask tile counts as grown (a kind kept out of water alone), bits 8
+    // to 15: how strongly its blades shade the ground near (0 to 255); its colour from afar (linear).
+    float tint = 0.0f;
+    u32 far_bits = 0;
+    float far_color[3] = {};
 };
 static_assert(sizeof(FoliageGrow) == 256);
+static_assert(offsetof(FoliageGrow, shade) == 232 && offsetof(FoliageGrow, tint) == 236 &&
+              offsetof(FoliageGrow, far_bits) == 240 &&
+              offsetof(FoliageGrow, far_color) == 244); // (terrain.slang reads them there)
 // cs_grow: the kind's parameters at params_offset. cs_shade: `kinds` of them from there, and the
 // grass shade's grid (side texels a side of `texel` metres, texel (0, 0)'s corner at camera-relative
 // (base_x, base_z)) written to `target` (float4 a texel: leaf, top, ground from the eye, known).

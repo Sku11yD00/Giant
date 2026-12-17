@@ -109,6 +109,8 @@ std::vector<ScatterDab> stroke_dabs(std::span<const GroundPoint> path, float rad
 // another's, to a thousandth of its radius): how many were added. (A stroke gone over again, either
 // way, adds nothing.)
 usize add_dabs(std::vector<ScatterDab>& dabs, std::span<const ScatterDab> stroke);
+// The indices (in order) of `dabs` whose middles a stroke's dabs hold (brush_scatter's restore).
+std::vector<usize> dabs_under(std::span<const ScatterDab> dabs, std::span<const ScatterDab> stroke);
 // Why a layer cannot be used (names, spacing, items, ranges), or none. Its graph's subgraph nodes
 // run graphs of `graphs` (the scene's scatter_graphs): the graph is checked expanded.
 std::optional<std::string> check_scatter_layer(const ScatterLayer& layer, std::span<const ScatterSubgraph> graphs = {});
