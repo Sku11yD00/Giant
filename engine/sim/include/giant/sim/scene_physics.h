@@ -189,12 +189,14 @@ public:
     // kinematic, whatever their own body says (kits aside: a house stays fixed), so they push
     // dynamic bodies and stand where they are drawn; let go, they are made again as the scene has
     // them. `ids` replaces the set; those that came or went are queued to be made again, as an
-    // edit is. Cheap when nothing changed (a lookup each).
+    // edit is (kits never are: they stay fixed). A dynamic entity let go is made again where it was
+    // last driven, at rest, and drawn there (not where the scene put it). Cheap when nothing
+    // changed (a lookup each).
     void set_driven(const world::Scene& scene, std::span<const world::EntityId> ids);
     // A driven entity's body sent to `to`, reached by the end of the next step that runs (pushing
     // what is in the way); put there at once (a teleport, pushing nothing) the first time its
     // kinematic body is seen, or with `jump` (a cut, a loop going round). False: not driven, or its
-    // body not kinematic yet (still queued).
+    // body not made kinematic yet (still queued: nothing is moved).
     bool drive(world::EntityId id, const world::Transform& to, bool jump);
     bool driven(world::EntityId id) const { return m_driven.count(id) != 0; }
     usize driven_count() const { return m_driven.size(); }
@@ -216,6 +218,7 @@ private:
         BodyId body = k_no_body; // a broken kit's: the pieces still standing (k_no_body: none)
         world::Entity look; // what the body was made from, where the scene put it
         bool dynamic = false;
+        bool kinematic = false; // made kinematic: driven (set_driven)
         bool remake = false; // its kit changed: made again whatever else
         std::shared_ptr<Broken> broken;
         std::vector<world::KeptPiece> kept; // the scene's kept damage it was made with (none: none)
@@ -232,6 +235,7 @@ private:
         world::EntityId id = 0;
         BodyDesc desc;
         bool dynamic = false;
+        bool kinematic = false;
     };
 
     void enqueue(const world::Scene& scene, world::EntityId id);
@@ -273,6 +277,9 @@ private:
     // (k_no_body: none yet: the next drive puts it there at once).
     std::unordered_map<world::EntityId, BodyId> m_driven;
     std::vector<world::EntityId> m_driven_scratch; // (set_driven's: those let go, grown once)
+    // Dynamic entities let go: where they were last driven, made there (and drawn there) when made
+    // again, not back where the scene put them.
+    std::unordered_map<world::EntityId, world::Transform> m_released;
     std::unordered_map<BodyId, world::EntityId> m_by_body;
     std::unordered_map<world::EntityId, world::Transform> m_poses;
     std::unordered_set<world::EntityId> m_moving;           // of m_poses (moving())

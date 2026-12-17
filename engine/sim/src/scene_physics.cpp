@@ -282,6 +282,8 @@ bool ScenePhysics::clear(usize others) {
     m_dynamic_queue.clear();
     m_dynamic_queued.clear();
     m_edited.clear();
+    m_driven.clear(); // (another scene's ids)
+    m_released.clear();
     m_queued = {};
     m_scan.clear();
     m_scan_at = 0;
@@ -426,11 +428,26 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
     BodyDesc desc = kept != nullptr && kit != nullptr ? make_kept(id, t, *kit, kept->pieces) : entity_body(kit, *e);
     // Driven (a cutscene's track): kinematic while it is, so it pushes and is not pushed. (Kits stay
     // fixed: their breaking goes by a fixed body.)
-    if (kit == nullptr && m_driven.count(id) != 0) desc.motion = Motion::kinematic;
+    const bool kinematic = kit == nullptr && m_driven.count(id) != 0;
+    if (kinematic) desc.motion = Motion::kinematic;
+    // A dynamic one let go: made where it was last driven, at rest, and drawn there.
+    if (const auto released = m_released.find(id); released != m_released.end()) {
+        if (!kinematic && desc.motion == Motion::dynamic && !desc.parts.empty()) {
+            desc.position = released->second.position;
+            desc.rotation = released->second.rotation;
+            world::Transform& pose = m_poses[id];
+            pose = released->second;
+            pose.scale = e->transform.scale;
+            m_redraw.push_back(id);
+            m_moving.insert(id);
+            m_still[id] = 0;
+        }
+        m_released.erase(released);
+    }
     const u32 cost = std::max<u32>(1, static_cast<u32>(desc.parts.size())); // a kit's pieces count each
     if (!desc.parts.empty()) {
         const bool dynamic = desc.motion == Motion::dynamic;
-        made.push_back({id, std::move(desc), dynamic});
+        made.push_back({id, std::move(desc), dynamic, kinematic});
     }
     return cost;
 }
@@ -522,6 +539,7 @@ void ScenePhysics::sync_entities(const world::Scene& scene, u32 budget) {
             Tracked& t = m_entities[made[k].id];
             t.body = ids[k];
             t.dynamic = made[k].dynamic && ids[k] != k_no_body;
+            t.kinematic = made[k].kinematic && ids[k] != k_no_body;
             if (ids[k] != k_no_body) m_by_body[ids[k]] = made[k].id;
         }
     }
@@ -773,6 +791,7 @@ bool ScenePhysics::place(world::EntityId entity, const DVec3& position, const Qu
 }
 
 void ScenePhysics::reset_poses() {
+    m_released.clear(); // (all back where the scene has them)
     for (const world::EntityId id : m_worn) {
         if (const auto it = m_entities.find(id); it != m_entities.end()) it->second.wear.clear();
     }
@@ -924,11 +943,15 @@ void ScenePhysics::set_driven(const world::Scene& scene, std::span<const world::
     // (Cheap when the set is the same: one lookup each, nothing queued.)
     if (ids.size() == m_driven.size() &&
         std::all_of(ids.begin(), ids.end(), [&](world::EntityId id) { return m_driven.count(id) != 0; })) {
-        return;
+        return; // (kits never join, so a set with one is looked at again: rare, and cheap)
     }
     const auto remake = [&](world::EntityId id) {
         if (const auto it = m_entities.find(id); it != m_entities.end()) it->second.remake = true;
         enqueue(scene, id);
+    };
+    const auto is_kit = [&](world::EntityId id) {
+        const world::Entity* e = scene.find(id);
+        return e != nullptr && e->shape == world::Shape::kit;
     };
     m_driven_scratch.clear();
     for (const auto& [id, body] : m_driven) {
@@ -936,9 +959,18 @@ void ScenePhysics::set_driven(const world::Scene& scene, std::span<const world::
     }
     for (const world::EntityId id : m_driven_scratch) {
         m_driven.erase(id);
-        remake(id); // (let go: made again as the scene has it, where the scene put it)
+        // Let go: made again as the scene has it; a dynamic one where it was last driven.
+        const world::Entity* e = scene.find(id);
+        const auto tracked = m_entities.find(id);
+        if (e != nullptr && e->body == world::BodyKind::dynamic && tracked != m_entities.end() && tracked->second.kinematic) {
+            if (const std::optional<BodyState> s = m_physics.state(tracked->second.body)) {
+                m_released[id] = {s->position, s->rotation, e->transform.scale};
+            }
+        }
+        remake(id);
     }
     for (const world::EntityId id : ids) {
+        if (is_kit(id)) continue; // (kits stay fixed: nothing to make again)
         if (m_driven.emplace(id, k_no_body).second) remake(id);
     }
 }
@@ -949,7 +981,8 @@ bool ScenePhysics::drive(world::EntityId id, const world::Transform& to, bool ju
     const BodyId body = body_of(id);
     if (body == k_no_body || m_edited.count(id) != 0) return false;
     const auto tracked = m_entities.find(id);
-    if (tracked == m_entities.end() || tracked->second.dynamic || tracked->second.look.shape == world::Shape::kit) return false;
+    // (Its kinematic body not made yet, the old one waiting to be made again: nothing moved.)
+    if (tracked == m_entities.end() || !tracked->second.kinematic || tracked->second.remake) return false;
     if (jump || it->second != body) {
         m_physics.set_transform(body, to.position, to.rotation); // (first seen, or a cut: there at once)
         it->second = body;

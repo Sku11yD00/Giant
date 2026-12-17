@@ -80,12 +80,15 @@ public:
     u32 run_steps(u32 steps);
     // Each frame once a cutscene has posed its entities (`posed`: its tracks', in the view): while
     // simulating, each one with a body drives it (kinematic while it does, whatever its own body:
-    // it pushes what is in the way, reaching its pose in the next step; a move of over
-    // k_drive_jump metres in a frame, a cut or a loop going round, puts it there at once). Those
-    // no longer posed, or all when not simulating, are let go: made again as the scene has them.
-    // A lookup each when the set is the same; nothing allocated once grown.
-    void drive_posed(const world::Scene& scene, const std::unordered_map<world::EntityId, world::Transform>& posed);
-    static constexpr double k_drive_jump = 25.0;
+    // it pushes what is in the way, reaching its pose in the next step; a move faster than
+    // k_drive_jump_speed over the frame's `seconds` (and over k_drive_jump_least metres), a cut
+    // or a loop going round, puts it there at once). Kits stay fixed. Those no longer posed, or
+    // all when not simulating, are let go: made again as the scene has them (a dynamic one where
+    // it was last driven). A lookup each when the set is the same; nothing allocated once grown.
+    void drive_posed(const world::Scene& scene, const std::unordered_map<world::EntityId, world::Transform>& posed,
+                     double seconds);
+    static constexpr double k_drive_jump_speed = 120.0; // m/s
+    static constexpr double k_drive_jump_least = 0.5;   // m
     usize driven() const { return m_bodies.driven_count(); }
     std::function<void(double seconds)> before_fixed_step;
     std::function<void()> after_fixed_step;

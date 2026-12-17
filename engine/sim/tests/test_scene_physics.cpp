@@ -407,3 +407,47 @@ GIANT_TEST("scene physics: a driven entity's body is kinematic, pushes a dynamic
     const std::optional<BodyState> jumped = physics.state(follow.body_of(wall));
     GIANT_CHECK(jumped && std::fabs(jumped->position.x + 20.0) < 1e-6);
 }
+
+GIANT_TEST("scene physics: driving waits for the kinematic body; kits are never driven; a dynamic one let go stays where it was driven") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ScenePhysics follow(physics);
+    Scene scene;
+    scene.add(make(world::Shape::plane, {0.0, 0.0, 0.0}, {100.0f, 1.0f, 100.0f}));
+    const EntityId crate = scene.add(make(world::Shape::cube, {0.0, 0.5, 0.0}, {1.0f, 1.0f, 1.0f}, world::BodyKind::dynamic));
+    world::Kit hut{"hut", {}};
+    world::KitPiece block;
+    block.shape = world::Shape::cube;
+    block.transform.scale = {2.0f, 2.0f, 2.0f};
+    hut.pieces.push_back(block);
+    scene.kits.push_back(hut);
+    Entity e = make(world::Shape::kit, {10.0, 1.0, 0.0}, {1.0f, 1.0f, 1.0f});
+    e.kit = "hut";
+    const EntityId kit = scene.add(e);
+    follow.flush(scene);
+    run(physics, follow, scene, 30);
+    const BodyId kit_body = follow.body_of(kit);
+    const EntityId both[] = {crate, kit};
+    follow.set_driven(scene, both);
+    GIANT_CHECK(follow.driven(crate) && !follow.driven(kit) && follow.driven_count() == 1);
+    // Queued, not yet made kinematic: nothing moved.
+    world::Transform to = scene.find(crate)->transform;
+    to.position = {5.0, 2.0, 0.0};
+    GIANT_CHECK(!follow.drive(crate, to, false));
+    follow.flush(scene);
+    GIANT_CHECK(follow.body_of(kit) == kit_body); // (the kit not made again)
+    GIANT_CHECK(follow.drive(crate, to, false));
+    run(physics, follow, scene, 2);
+    // Let go: made again where it was driven (2 m up) and falls from there, drawn there.
+    follow.set_driven(scene, {});
+    follow.flush(scene);
+    GIANT_CHECK(follow.poses().count(crate) != 0 && std::fabs(at(follow, scene, crate).x - 5.0) < 0.05);
+    run(physics, follow, scene, 90);
+    const DVec3 landed = at(follow, scene, crate);
+    GIANT_CHECK(std::fabs(landed.x - 5.0) < 0.5 && landed.y < 1.0);
+    // Another scene: what was driven is forgotten.
+    follow.set_driven(scene, both);
+    GIANT_CHECK(follow.driven_count() == 1);
+    (void)follow.clear();
+    GIANT_CHECK(follow.driven_count() == 0 && !follow.driven(crate));
+}
