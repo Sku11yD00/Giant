@@ -436,6 +436,7 @@ float tau_to_sun(Sky s, float3 p) {
     float ds = thickness * 0.05;
     float t = ds * 0.5;
     float depth = 0.0;
+    float reach = 0.0; // (the length marched)
     [unroll] for (uint i = 0; i < 5; ++i) {
         const float3 q = p + s.sun_direction * t;
         float h;
@@ -444,19 +445,28 @@ float tau_to_sun(Sky s, float3 p) {
         if (outline > 0.0) {
             depth += (i < 3u ? cloud_shape_of(s, q, outline, h, torn, 0.0) : outline * 0.6) * ds;
         }
+        reach += ds;
         ds *= 1.8;
         t += ds;
     }
     // The march reaches about the layer's thickness towards the sun. Through a broad deck a low
     // sun's path runs on inside it for many kilometres more (a sun on the horizon lit an overcast
     // or snowy dawn's underside brown-orange through what was left of the march): the rest of the
-    // way out of the layer, at the shut deck's mean outline (about a third), where it is broad.
+    // way out of the deck, at the shut deck's mean outline (about a third), where it is broad.
+    // Up, the way out is the column's own top (cloud_outline_stirred's `tall`, fading from
+    // under half of it): the layer's top lies well above the billows, and counting the clear
+    // air up to it put a low sun out on the deck's tops too.
     const float broad = smoothstep(0.6, 0.95, s.cloud_cover);
     if (broad > 0.0) {
         const float hp = saturate((height_at(s.cam_alt, p) - s.cloud_base) / thickness);
         const float sy = s.sun_direction.y;
-        const float out_of = (sy >= 0.0 ? (1.0 - hp) : hp) * thickness / max(abs(sy), 0.005);
-        depth += broad * 0.35 * clamp(out_of - t, 0.0, 200000.0);
+        float left = hp;
+        if (sy >= 0.0) {
+            const float tall = lerp(0.45, 1.0, cloud_pattern(s, p.xz, 1.0).a);
+            left = max(tall * 0.75 - hp, 0.0);
+        }
+        const float out_of = left * thickness / max(abs(sy), 0.005);
+        depth += broad * 0.35 * clamp(out_of - reach, 0.0, 200000.0);
     }
     return depth * s.cloud_density * k_cloud_extinction;
 }
