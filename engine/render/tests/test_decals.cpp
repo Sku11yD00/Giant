@@ -97,6 +97,23 @@ GIANT_TEST("decals: a wet decal keeps its shape; unknown shapes are cracks") {
     GIANT_CHECK(to_gpu(d, {}).shape == static_cast<u32>(DecalShape::cracks));
 }
 
+GIANT_TEST("decals: a hole's depth rides in the shape's high bits, in centimetres, for the shapes that show one") {
+    Decal d;
+    d.shape = DecalShape::splat;
+    d.depth = 0.35f;
+    const u32 packed = to_gpu(d, {}).shape;
+    GIANT_CHECK((packed & 0xffffu) == static_cast<u32>(DecalShape::splat) && (packed >> 16) == 35);
+    d.depth = 1000.0f; // (held to the most)
+    GIANT_CHECK((to_gpu(d, {}).shape >> 16) == static_cast<u32>(k_max_decal_depth * 100.0f));
+    for (const DecalShape flat : {DecalShape::cracks, DecalShape::ring, DecalShape::wet}) {
+        d.shape = flat;
+        GIANT_CHECK(to_gpu(d, {}).shape == static_cast<u32>(flat));
+    }
+    d.shape = DecalShape::disc;
+    d.depth = 0.0f;
+    GIANT_CHECK(to_gpu(d, {}).shape == 0);
+}
+
 GIANT_TEST("decals: limits drop decals, not the frame") {
     const Camera cam(4096, 2048);
     std::vector<Decal> decals(k_max_decal_entries / (256 * 128) + 4);

@@ -1814,6 +1814,12 @@ void EditorPanels::draw_properties() {
         if (ImGui::InputScalar("Seed", ImGuiDataType_U32, &seed, &step)) {
             set("decal", {{"seed", seed}});
         }
+        float hole = e->decal.depth;
+        if (ImGui::DragFloat("Hole depth (m)", &hole, 0.01f, 0.0f, world::k_max_decal_depth, "%.2f",
+                             ImGuiSliderFlags_AlwaysClamp)) {
+            set("decal", {{"depth", std::clamp(hole, 0.0f, world::k_max_decal_depth)}});
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("A pothole or crater seen in the stamp (disc, rectangle, splat); 0: flat");
     }
     if (e->shape == world::Shape::cloth) {
         float width = e->cloth.width;

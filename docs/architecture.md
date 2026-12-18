@@ -767,7 +767,19 @@ an offline cooker can use it without a device.
   take none of it, and the box's top and bottom fade out. A `wet` decal
   (water plan W5f) wets every surface inside its box whichever way it
   faces, as rain does: darker where it is porous, glossier, its top edge
-  (the waterline) soft.
+  (the waterline) soft. A disc, rectangle or splat with a `depth` (roads
+  piece 4; metres, carried in the shape word's high 16 bits as whole
+  centimetres) is a hole seen into by parallax: from the pixel's point on
+  the surface, the view ray is stepped (12 steps, then 4 halvings) through
+  the hole's height profile, its shape's distance inside over `softness`
+  (small: a pothole's steep walls; large: a crater's bowl), eased; where
+  it meets the walls or floor the decal's colour shows, darker deeper
+  (down to 35%, as a hole's floor sees little sky), and the shading
+  normal is bent to the profile's slope there, so the sun lights its far
+  wall and leaves its near one dark. Only the pixel's shading changes:
+  the surface's outline, its shadows, what stands on it and the voxel
+  world do not (nothing falls in). Its cost is the steps' shape lookups,
+  only on pixels inside a hole decal.
 - **Local lights (lights part L2a, `src/lights.h`, `shaders/lights.slang`).**
   `FrameInput::lights` takes lamps: points, and spots shining down a cone
   (inner and outer half angles, a smooth edge between). Light at distance

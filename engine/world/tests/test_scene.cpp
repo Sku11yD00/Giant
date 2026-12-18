@@ -806,6 +806,19 @@ GIANT_TEST("world: decal settings are kept when the shape changes, and empty kit
     Scene loaded;
     GIANT_CHECK(!load_scene(text, loaded).has_value());
     GIANT_CHECK(loaded.entities()[0].decal.shape == DecalShape::ring && loaded.entities()[0].decal.seed == 7);
+    // A hole's depth: saved when set, back as it was; past the most, refused.
+    Scene holed;
+    Entity pothole = named("pothole", Shape::decal);
+    pothole.decal.shape = DecalShape::splat;
+    pothole.decal.depth = 0.5f;
+    holed.add(pothole);
+    const std::string hole_text = save_scene(holed);
+    GIANT_CHECK(contains(hole_text, "\"depth\": 0.5"));
+    GIANT_CHECK(!load_scene(hole_text, loaded).has_value() && loaded.entities()[0].decal.depth == 0.5f);
+    std::string too_deep = hole_text;
+    too_deep.replace(too_deep.find("\"depth\": 0.5"), 12, "\"depth\": 500");
+    GIANT_CHECK(load_scene(too_deep, loaded).has_value());
+    GIANT_CHECK(!contains(text, "depth")); // (none: no depth written)
     const char* empty_kit = R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": []}]})";
     GIANT_CHECK(load_scene(empty_kit, loaded).has_value());
     const char* empty_name = R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "kit": ""}]})";
