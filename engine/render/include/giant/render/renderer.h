@@ -588,7 +588,9 @@ struct Decal {
     // with the bent normal and darker deeper; the surface itself stays where it is (its
     // outline, shadows and what stands on it do not change). The walls slope over `softness`
     // of the stamp (small: a pothole's steep sides; large: a crater's bowl). Up to
-    // k_max_decal_depth; the box's height should hold it.
+    // k_max_decal_depth. The hole is only seen, so the box need not be as tall as it is deep:
+    // keep it just tall enough to cover the surface (a taller one stamps the hole onto anything
+    // facing up inside it).
     float depth = 0.0f;
 };
 inline constexpr float k_max_decal_depth = 100.0f;

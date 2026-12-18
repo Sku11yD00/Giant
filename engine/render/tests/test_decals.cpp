@@ -112,6 +112,8 @@ GIANT_TEST("decals: a hole's depth rides in the shape's high bits, in centimetre
     d.shape = DecalShape::disc;
     d.depth = 0.0f;
     GIANT_CHECK(to_gpu(d, {}).shape == 0);
+    d.depth = 0.004f; // (under half a centimetre: flat)
+    GIANT_CHECK(to_gpu(d, {}).shape == 0);
 }
 
 GIANT_TEST("decals: limits drop decals, not the frame") {

@@ -819,6 +819,17 @@ GIANT_TEST("world: decal settings are kept when the shape changes, and empty kit
     too_deep.replace(too_deep.find("\"depth\": 0.5"), 12, "\"depth\": 500");
     GIANT_CHECK(load_scene(too_deep, loaded).has_value());
     GIANT_CHECK(!contains(text, "depth")); // (none: no depth written)
+    // A kit piece's hole depth too.
+    Scene with_kit;
+    Kit pit;
+    pit.name = "pit";
+    KitPiece piece;
+    piece.shape = Shape::decal;
+    piece.decal.depth = 2.5f;
+    pit.pieces = {piece};
+    with_kit.kits.push_back(pit);
+    GIANT_CHECK(!load_scene(save_scene(with_kit), loaded).has_value());
+    GIANT_CHECK(loaded.kits.size() == 1 && loaded.kits[0].pieces[0].decal.depth == 2.5f);
     const char* empty_kit = R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": []}]})";
     GIANT_CHECK(load_scene(empty_kit, loaded).has_value());
     const char* empty_name = R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "kit": ""}]})";

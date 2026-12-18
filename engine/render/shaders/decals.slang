@@ -46,8 +46,9 @@ float2 cell_point(int2 cell, uint seed) {
     return float2(cell) + float2(hash01(h), hash01(h ^ 0x9e3779b9u)) * 0.8 + 0.1;
 }
 
-// Positive inside, in units of the stamp's half width (q spans [-1, 1]).
-float decal_distance(uint shape, float2 q, uint seed) {
+// Positive inside, in units of the stamp's half width (q spans [-1, 1]). `phase` is the
+// splat's rim phase, hash01(seed) * 2 pi (splat_phase): taken once per decal, not per lookup.
+float decal_distance_at(uint shape, float2 q, uint seed, float phase) {
     const float r = length(q);
     if (shape == 1) { // rectangle
         return 1.0 - max(abs(q.x), abs(q.y));
@@ -57,9 +58,8 @@ float decal_distance(uint shape, float2 q, uint seed) {
     }
     if (shape == 3) { // splat: a disc with a seeded, wobbly rim
         const float a = atan2(q.y, q.x);
-        const float p = hash01(seed) * 6.2831853;
-        const float rim = 0.68 + 0.12 * sin(3.0 * a + p) + 0.07 * sin(5.0 * a + 2.0 * p) +
-                          0.04 * sin(11.0 * a + 3.0 * p);
+        const float rim = 0.68 + 0.12 * sin(3.0 * a + phase) + 0.07 * sin(5.0 * a + 2.0 * phase) +
+                          0.04 * sin(11.0 * a + 3.0 * phase);
         return rim - r;
     }
     if (shape == 4) { // cracks: Voronoi cell borders, thinning towards the rim
@@ -87,49 +87,60 @@ float decal_distance(uint shape, float2 q, uint seed) {
     return 1.0 - r; // disc
 }
 
+float splat_phase(uint seed) { return hash01(seed) * 6.2831853; }
+
+float decal_distance(uint shape, float2 q, uint seed) {
+    return decal_distance_at(shape, q, seed, shape == 3 ? splat_phase(seed) : 0.0);
+}
+
 // How far (0 to 1 of its depth) a hole decal sinks at q: its shape's distance inside, over the
-// walls' width (softness), eased so the floor is flat and the walls round off at the lip.
-float hole_profile(uint shape, float2 q, uint seed, float walls) {
-    const float t = saturate(decal_distance(shape, q, seed) / max(walls, 0.02));
+// walls' width (softness, at least a pixel `aa` so the lip never aliases), eased so the floor
+// is flat and the walls round off at the lip.
+float hole_ease(float distance, float walls) {
+    const float t = saturate(distance / walls);
     return t * t * (3.0 - 2.0 * t);
 }
 
+// (Holes are disc, rectangle and splat only, which need no seed: cracks would need theirs.)
+float hole_profile(uint shape, float2 q, float phase, float walls) {
+    return hole_ease(decal_distance_at(shape, q, 0u, phase), walls);
+}
+
 // A hole decal's parallax: from the surface at q0, along the view ray (dq per metre along it,
-// sinking `sink` metres a metre), the first point under the hole's surface, found by steps and
-// then halving. Returns the q there and (z) how deep it is, 0 to 1 of `depth`.
-float3 hole_march(uint shape, uint seed, float walls, float depth, float2 q0, float2 dq, float sink) {
-    const uint k_steps = 12;
-    // (As far along as reaches the floor; a ray grazing the surface reads no further than 4 depths.)
-    const float reach = depth / max(sink, 0.25);
+// sinking `sink` metres a metre), the first point under the hole's surface, found by `steps`
+// even steps then halving. The ray is followed to the floor's depth or to where it leaves the
+// stamp, whichever is first (the profile is 0 outside the stamp, so the ray has met the hole
+// by then, even grazing). Returns the q there and (z) the ray's depth there, 0 to 1 of `depth`.
+float3 hole_march(uint shape, float phase, float walls, float depth, float2 q0, float2 dq, float sink,
+                  float reach, uint steps) {
     float before = 0.0;
-    float s = 0.0;
-    for (uint i = 1; i <= k_steps; ++i) {
-        s = reach * float(i) / float(k_steps);
-        const float below = s * sink;
-        if (below >= depth * hole_profile(shape, q0 + dq * s, seed, walls)) {
+    float s = reach;
+    for (uint i = 1; i <= steps; ++i) {
+        const float at = reach * float(i) / float(steps);
+        if (at * sink >= depth * hole_profile(shape, q0 + dq * at, phase, walls)) {
+            s = at;
             break;
         }
-        before = s;
+        before = at;
     }
     float lo = before;
     float hi = s;
     [unroll] for (uint k = 0; k < 4; ++k) {
         const float mid = 0.5 * (lo + hi);
-        if (mid * sink >= depth * hole_profile(shape, q0 + dq * mid, seed, walls)) {
+        if (mid * sink >= depth * hole_profile(shape, q0 + dq * mid, phase, walls)) {
             hi = mid;
         } else {
             lo = mid;
         }
     }
-    const float2 q = q0 + dq * hi;
-    return float3(q, saturate(hi * sink / max(depth, 1e-4)));
+    return float3(q0 + dq * hi, saturate(hi * sink / max(depth, 1e-4)));
 }
 
 // Blends every decal over `pixel` into the surface's material; `wet`
 // (0 to 1) takes the most of the wet decals there. A hole decal (Decal::depth) also bends
 // `n` to its walls and floor where it is seen.
 void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_offset, uint columns,
-                  uint rows, uint2 pixel, float3 world, inout float3 n, float pixel_size, inout float3 base,
+                  uint rows, uint2 pixel, float3 world, float3 from_eye, inout float3 n, float pixel_size, inout float3 base,
                   inout float roughness, inout float metallic, inout float3 emissive, out float wet) {
     wet = 0.0;
     if (columns == 0) {
@@ -166,30 +177,59 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
         const float softness = shape == 4 ? d.softness * 0.1 : d.softness;
         const float w = max(softness, aa);
         const float2 q0 = p.xz * 2.0;
-        if (hole > 0.0 && facing > 0.0) {
+        const float phase = shape == 3 ? splat_phase(d.seed) : 0.0;
+        const float distance0 = decal_distance_at(shape, q0, d.seed, phase);
+        const float mask = saturate(distance0 / w + 0.5 * aa / w);
+        if (hole > 0.0 && facing > 0.0 && mask > 0.0) {
             // A hole seen into: where the view ray, from this pixel of the surface, first meets
             // the hole's walls or floor. Its colour there (darker deeper, as the sky sees less
-            // of it), its normal from the profile's slope; past the lip, the surface as it is.
-            const float3 v = safe_normalize(world, float3(0.0, 0.0, -1.0)); // from the eye
-            const float sink = max(-dot(v, up), 0.0);
-            const float2 per_metre = 2.0 * float2(length(d.rows[0].xyz), length(d.rows[2].xyz));
-            const float2 dq = 2.0 * float2(dot(d.rows[0].xyz, v), dot(d.rows[2].xyz, v));
-            const float lip = hole_profile(shape, q0, d.seed, d.softness);
-            if (lip > 0.0 || sink > 0.0) {
-                const float3 hit = hole_march(shape, d.seed, d.softness, hole, q0, dq, sink);
-                const float deep = lip > 0.0 ? hit.z : 0.0;
+            // of it), its normal the surface's bent by the profile's slope; past the lip, the
+            // surface as it is. `from_eye` is the view's own ray (a mirror's in a mirror's view).
+            const float3 v = safe_normalize(from_eye, float3(0.0, 0.0, -1.0));
+            const float sink = -dot(v, up);
+            const float walls = max(d.softness, max(aa, 0.02));
+            const float lip = hole_ease(distance0, walls);
+            if (lip > 0.0 && sink > 0.0) {
+                const float2 dq = 2.0 * float2(dot(d.rows[0].xyz, v), dot(d.rows[2].xyz, v));
+                const float run = length(dq); // q a metre along the ray
+                // To the floor's depth or out of the stamp (where |q| reaches sqrt 2), whichever
+                // is nearer.
+                const float run2 = max(run * run, 1e-12);
+                const float b = dot(q0, dq);
+                const float leave = (-b + sqrt(max(b * b - run2 * (dot(q0, q0) - 2.0), 0.0))) / run2;
+                const float reach = min(hole / max(sink, 1e-4), leave);
+                // How far the ray crosses the stamp, in pixels: under one, the parallax can't show
+                // (a far or shallow hole); else a step a pixel or more, at most 12.
+                const float across = reach * run / aa;
+                float2 at = q0;
+                float deep = lip;
+                float lookup = lip; // the profile at `at`
+                if (across > 1.0) {
+                    const uint steps = uint(clamp(ceil(across), 2.0, 12.0));
+                    const float3 hit = hole_march(shape, phase, walls, hole, q0, dq, sink, reach, steps);
+                    at = hit.xy;
+                    // The profile where it lands, or the ray's own depth (the landing can fall
+                    // just past a far lip, where the profile is already 0).
+                    const float landed = hole_profile(shape, at, phase, walls);
+                    deep = max(landed, hit.z);
+                    lookup = landed;
+                }
                 if (deep > 0.0) {
-                    const float e = 0.01;
-                    const float gx = (hole_profile(shape, hit.xy + float2(e, 0.0), d.seed, d.softness) -
-                                      hole_profile(shape, hit.xy - float2(e, 0.0), d.seed, d.softness)) / (2.0 * e);
-                    const float gz = (hole_profile(shape, hit.xy + float2(0.0, e), d.seed, d.softness) -
-                                      hole_profile(shape, hit.xy - float2(0.0, e), d.seed, d.softness)) / (2.0 * e);
-                    // The surface sinks by depth * profile: its slope per metre, each way.
+                    // The slope where the ray lands (forward differences against `lookup`).
+                    const float e = 0.005;
+                    const float gx = (hole_profile(shape, at + float2(e, 0.0), phase, walls) - lookup) / e;
+                    const float gz = (hole_profile(shape, at + float2(0.0, e), phase, walls) - lookup) / e;
+                    // The surface sinks by hole * profile: its slope per metre, each way, along
+                    // the stamp's axes laid onto the surface (so a sloped road's floor keeps its
+                    // slope and normal map, and there is no seam at the lip).
+                    const float2 per_metre = 2.0 * float2(length(d.rows[0].xyz), length(d.rows[2].xyz));
                     const float3 ax = safe_normalize(d.rows[0].xyz, float3(1.0, 0.0, 0.0));
                     const float3 az = safe_normalize(d.rows[2].xyz, float3(0.0, 0.0, 1.0));
+                    const float3 tx = ax - n * dot(ax, n);
+                    const float3 tz = az - n * dot(az, n);
                     const float sx = hole * gx * per_metre.x, sz = hole * gz * per_metre.y;
-                    const float3 hn = safe_normalize(up + ax * sx + az * sz, up);
-                    const float a = d.color_opacity.a * facing * depth;
+                    const float3 hn = safe_normalize(n + tx * sx + tz * sz, n);
+                    const float a = d.color_opacity.a * mask * facing * depth;
                     n = safe_normalize(lerp(n, hn, a), n);
                     const float shade = lerp(1.0, 0.35, deep); // (a hole's floor sees little sky)
                     base = lerp(base, d.color_opacity.rgb * shade, a);
@@ -200,7 +240,6 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
                 }
             }
         }
-        const float mask = saturate(decal_distance(shape, q0, d.seed) / w + 0.5 * aa / w);
         const float a = d.color_opacity.a * mask * facing * depth;
         base = lerp(base, d.color_opacity.rgb, a);
         roughness = lerp(roughness, d.emissive_roughness.a, a);
