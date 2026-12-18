@@ -65,7 +65,7 @@ void register_profiler_commands(ai::CommandRegistry& registry, EditorState& stat
          "`hitch_ms`), each kept with the 2 frames before it and the 2 after (the GPU's numbers of a hitch come a frame or two late; the 16 newest). Returns `paused`, `kept`, `most`, "
          "`recorded`, `hitches` (caught, ever), `captures`, `median_ms`, `hitch_ms` (0: from the median), `line_ms`; "
          "with `frames` n (1 to 600), the newest n frames {index, ms, cpu_ms, gpu_ms, hitch, window: the window itself "
-         "was handled, phases and gpu over `over_ms` (default 0.05) longest first, device}; with `hitches` true, the "
+         "was handled, phases and gpu over `over_ms` (default 0.05) longest first, device}; with `hitches` true, `captures_kept`: the "
          "captures {index, line_ms, hitch_at: the hitch's place in frames, frames}; with `frame` an index, that frame (fails when it is not kept).",
          Json{{"type", "object"},
               {"additionalProperties", false},

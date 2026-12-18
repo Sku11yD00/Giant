@@ -11856,7 +11856,7 @@ The profiler (`editor/src/profiler.h`, Debug > Profiler, `get_profiler`,
 (the same `FramePhaseMs` the frame times keep: the loop's phases, the
 renderer's CPU sections, the terrain's parts), its GPU passes (the device's
 timestamps, which are of the newest finished frame, a frame or two before;
-pass names interned once, at most 256, the rest "other"), the main thread's
+pass names interned once, at most 255, the rest counted as "other"), the main thread's
 CPU time and the device's waits. A frame over the hitch line (1.5 times the
 median and 2 ms over it, the median found again every 60 frames; or a line
 set) is a hitch: it is kept apart with the 2 frames before it and the 2
