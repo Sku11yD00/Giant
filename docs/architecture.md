@@ -5874,7 +5874,7 @@ to 0.4 of its half width plus a tenth of the drop, at up to a quarter of
 the falling water's speed, the look's size 0.6 plus 0.08 times the root
 of drop times width, at most 3: the drops alone left a big fall's foot a
 thin flat strip; 3 a second a metre of its width times the root of its
-drop, less on a trickle under 1 m/s, never more than keeps 6 billows over
+drop, less on a trickle under 1 m/s, never more than keeps 10 billows over
 each spot of its foot) are born; spray by the fall's power, drop times
 flow times width: 0.6 a second for each, at most 600;
 mist 0.12, at most 160, and never more than keeps 10 puffs over each spot
@@ -6031,8 +6031,9 @@ the crests mixed with lumps of froth carried with the flow, drawn out
 along it in streaks on fast water (up to 4 times as long as wide by 8 m/s:
 a fall is mostly white with clear water running down between, not one
 solid sheet; on a fall's face, past a 0.35 lean, the place runs on by the
-height fallen, two phases 24 m apart faded across each one's wrap, the
-froth falling down it as fast as the water: by the ground place alone a
+height fallen downhill, two phases 32 m apart faded across each one's
+wrap, the ground's pattern faded into it by how steep, its noise faded by
+the face's own pixel width, the froth falling at 4 to 12 m/s, streaked: by the ground place alone a
 face's whole height lay over a metre or two of it, its lumps grey smudges
 as tall as the fall; between the froth whole rapids and steep faces are
 aerated, pale and lit through, the bed hidden) (value noise

@@ -63,7 +63,7 @@ public:
     static constexpr double k_spray_per_power = 0.6;
     static constexpr double k_spray_most = 600.0;
     static constexpr double k_splash_per_width = 3.0; // white billows a second at its foot, a metre of its width, by the root of its drop
-    static constexpr double k_splash_layers = 6.0;    // billows over each spot of its foot's water, at most
+    static constexpr double k_splash_layers = 10.0;    // billows over each spot of its foot's water, at most
     static constexpr double k_splash_life = 2.25;     // seconds, the splash look's (1.5 to 3)
     // Mist puffs' size (times the mist look's): from, plus this times the
     // root of drop x width, at most.

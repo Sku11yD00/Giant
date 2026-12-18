@@ -143,7 +143,7 @@ std::vector<ParticleLook> make_looks() {
         l.opacity_start = 0.25f;
         l.opacity_end = 0.0f;
         l.gravity = 0.0f;
-        l.buoyancy = 0.6f; // (rising off the pool in billows; at 0.1, and 0.25, it lay in a low band: PC sandbox3)
+        l.buoyancy = 0.45f; // (rising off the pool in billows; at 0.1, and 0.25, it lay in a low band: PC sandbox3)
         l.drag = 1.0f;
         l.wobble = 0.8f;
         l.soft = 1.5f;
@@ -153,8 +153,8 @@ std::vector<ParticleLook> make_looks() {
         ParticleLook l = look("splash"); // white water churned up at a fall's foot: thick billows rolling off it
         l.life_min = 1.5f;
         l.life_max = 3.0f;
-        l.size_start = 0.8f;
-        l.size_end = 4.0f;
+        l.size_start = 0.6f;
+        l.size_end = 3.0f;
         l.color_start = {0.92f, 0.94f, 0.96f};
         l.color_end = {0.9f, 0.92f, 0.95f};
         l.opacity_start = 0.75f;
