@@ -1,0 +1,43 @@
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on wasapi
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] editor: first frame drawn
+(the window is a background one: never focused, so Windows may give it less time than a window in front; the budgets were set in front)
+fog4k: (3840, 2160)
+[info] editor: imported @tree/broadleaf/1/wood: 23427 triangles, 489 clusters in 9 levels (0.11 s)
+[info] editor: imported @tree/broadleaf/1/leaves: 175896 triangles, 4641 clusters in 10 levels (0.20 s)
+[info] editor: imported @tree/broadleaf/2/wood: 25686 triangles, 526 clusters in 9 levels (0.12 s)
+[info] editor: imported @tree/broadleaf/2/leaves: 176208 triangles, 4684 clusters in 10 levels (0.20 s)
+[info] editor: imported @tree/broadleaf/3/wood: 24030 triangles, 481 clusters in 9 levels (0.13 s)
+[info] editor: imported @tree/broadleaf/3/leaves: 176064 triangles, 4688 clusters in 10 levels (0.20 s)
+[info] editor: imported @tree/conifer/1/wood: 28328 triangles, 679 clusters in 9 levels (0.18 s)
+[info] editor: imported @tree/conifer/1/leaves: 197584 triangles, 8322 clusters in 11 levels (0.34 s)
+[info] editor: imported @tree/conifer/2/wood: 35502 triangles, 862 clusters in 10 levels (0.18 s)
+[info] editor: imported @tree/conifer/2/leaves: 197000 triangles, 8305 clusters in 11 levels (0.35 s)
+[info] editor: frame time 17.923276 ms
+fog4k: noon_0.0 [3840, 2160] 10.866 0.142
+[info] editor: frame time 11.494393 ms
+fog4k: noon_0.35 [3840, 2160] 10.632 0.144
+[info] editor: frame time 11.244695 ms
+[info] editor: frame time 10.721197 ms
+fog4k: noon_1.0 [3840, 2160] 10.565 0.087
+[info] editor: frame time 12.459116 ms
+fog4k: sunset_0.0 [3840, 2160] 11.972 0.142
+[info] editor: frame time 12.724748 ms
+fog4k: sunset_0.35 [3840, 2160] 12.025 0.143
+[info] editor: frame time 12.554895 ms
+fog4k: sunset_1.0 [3840, 2160] 11.85 0.083
+[info] editor: frame time 12.409414 ms
+fog4k: night_lamp_0.0 [3840, 2160] 11.783 0.15
+[info] editor: frame time 12.445536 ms
+[info] editor: frame time 11.876100 ms
+fog4k: night_lamp_0.35 [3840, 2160] 12.034 0.15
+[info] editor: frame time 12.202885 ms
+fog4k: night_lamp_1.0 [3840, 2160] 11.639 0.085
+hide_run4: focus handed back 0 times
+hide_run: editor/game window had the foreground in 0 checks
