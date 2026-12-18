@@ -62,6 +62,8 @@ public:
     static constexpr double k_mist_climb = 0.45;   // of the drop: as high as mist is born
     static constexpr double k_spray_per_power = 0.6;
     static constexpr double k_spray_most = 600.0;
+    static constexpr double k_splash_per_power = 0.15; // bursts of white billows a second at its foot, for each
+    static constexpr double k_splash_most = 120.0;
     // Mist puffs' size (times the mist look's): from, plus this times the
     // root of drop x width, at most.
     static constexpr float k_mist_size_from = 0.6f;
@@ -106,6 +108,7 @@ public:
         u32 near = 0;    // giving this frame (within k_reach)
         u32 mist = 0;    // particles given this frame
         u32 spray = 0;
+        u32 splash = 0;  // white billows churned up at its foot
         u32 cut = 0;     // left out by the budgets
     };
 
@@ -131,6 +134,7 @@ private:
     std::vector<std::pair<double, u32>> m_order; // this frame's near ones: (distance, fall), nearest first
     std::vector<double> m_mist_carry;  // by fall
     std::vector<double> m_spray_carry;
+    std::vector<double> m_splash_carry;
     u64 m_version = 0;
     bool m_found = false;
     u64 m_count = 0; // bursts given, all told (each one's seed)

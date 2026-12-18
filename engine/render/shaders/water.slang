@@ -96,7 +96,11 @@ static const float k_scatter_per_turbidity = 1.5; // metres^-1 of scattering at 
 static const float k_refraction_reach = 4.0; // metres through the water the bend is worked out over, at most
 static const uint k_look_bytes = 48u;          // gpu::WaterLook's size
 static const float k_foam_depth = 0.6;       // metres of water at which shore foam fades out entirely (faint past about 0.4 m, in its biggest lumps)
-static const float k_foam_still_depth = 0.2; // the same on a lake or river (no sea's surf to churn it): a thin line, not a band
+static const float k_foam_still_depth = 0.2;
+// Aerated water: running white water and a fall's face are full of air: what is not froth there is pale and lit
+// through, never the deep's dark colour (the gaps between the froth read as dark green blotches on a fall).
+static const float k_aerated = 0.85;        // how much of the deep's colour gives way to it, at most
+static const float k_aerated_light = 0.55;  // of the froth's light it gives back // the same on a lake or river (no sea's surf to churn it): a thin line, not a band
 static const float k_foam_albedo = 0.8;
 // The water's edge: its surface (mirror, glint, foam) fades into the bed over the last few centimetres, the
 // line lapping in and out, so it is no hard line along the ground's triangles (PC 12-17: "stylized" edges).
@@ -1213,6 +1217,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         parted_foam = saturate(obstacle_foam * 1.5 - 0.45 + (broken - 0.5) * 1.2) * saturate(obstacle_foam * 4.0);
     }
     const float foam = max(max(max(max(shore_foam, surf_foam), caps) * edge, white), parted_foam) * (1.0 - frozen);
+    // (Over a third of white water or a face leaning past 0.2, wholly by 0.7.)
+    const float aerated = saturate(max(rapids * 3.0, (length(lean) - 0.2) / 0.5)) * (1.0 - frozen);
     // The screen's ray and the voxel cone, unless foam hides the mirror
     // (water reflects at least a fiftieth even seen straight down: no cut-off by angle).
     const bool mirror_shows = foam < 0.95;
@@ -1267,20 +1273,35 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                 if (here_clip.w > 1e-4) {
                     const float2 here_uv = clamp(float2(0.5 - 0.5 * here_clip.x / here_clip.w, 0.5 - 0.5 * here_clip.y / here_clip.w),
                                                  e.planar_box.xy, e.planar_box.zw);
-                    const int2 texel = int2(clamp(here_uv * float2(image_w, image_h), float2(0.0, 0.0), float2(image_w, image_h) - 1.0));
-                    const float d = image_depth.Load(int3(texel, 0));
-                    if (d > 0.0) {
-                        // The mirrored view's depth (mirror.cpp): 1 - s * (in front of the plane, less a margin)
-                        // / its view depth w. Along the ray from the mirrored eye through here both grow
-                        // linearly from the eye, so the hit's w, then how much further it is than here.
-                        const float s_depth = 0.95 * rsqrt(1.0 + 1.0 / (f.p00 * f.p00) + 1.0 / (f.p11 * f.p11));
-                        const float c = e.planar_plane.w - k_mirror_margin; // (the camera's height over it)
-                        const float below = (c + off - k_mirror_margin) / here_clip.w - (1.0 - d) / s_depth;
-                        if (below > 1e-6) {
-                            const float w_hit = c / below;
-                            ray = clamp(length(p - mirrored_eye) * (w_hit / here_clip.w - 1.0), k_planar_ray_least, k_planar_ray_sky);
+                    // (The four texels round it weighed: one texel's alone stepped the length from texel to texel,
+                    // and a wave's lean turned each step into a jump of the image: rings and stair steps on the
+                    // water, PC shore1 12-18. A texel with nothing drawn (the sky's) counts as the sky's length.)
+                    const float2 at_texel = here_uv * float2(image_w, image_h) - 0.5;
+                    const int2 corner = int2(floor(at_texel));
+                    const float2 part = at_texel - float2(corner);
+                    // The mirrored view's depth (mirror.cpp): 1 - s * (in front of the plane, less a margin)
+                    // / its view depth w. Along the ray from the mirrored eye through here both grow
+                    // linearly from the eye, so the hit's w, then how much further it is than here.
+                    const float s_depth = 0.95 * rsqrt(1.0 + 1.0 / (f.p00 * f.p00) + 1.0 / (f.p11 * f.p11));
+                    const float c = e.planar_plane.w - k_mirror_margin; // (the camera's height over it)
+                    const float here_below = (c + off - k_mirror_margin) / here_clip.w;
+                    const float to_here = length(p - mirrored_eye);
+                    float rays = 0.0;
+                    for (int tap = 0; tap < 4; ++tap) {
+                        const int2 step = int2(tap & 1, tap >> 1);
+                        const int2 texel = clamp(corner + step, int2(0, 0), int2(image_w, image_h) - 1);
+                        const float weight = (step.x != 0 ? part.x : 1.0 - part.x) * (step.y != 0 ? part.y : 1.0 - part.y);
+                        const float d = image_depth.Load(int3(texel, 0));
+                        float one = k_planar_ray_sky;
+                        if (d > 0.0) {
+                            const float below = here_below - (1.0 - d) / s_depth;
+                            if (below > 1e-6) {
+                                one = clamp(to_here * (c / below / here_clip.w - 1.0), k_planar_ray_least, k_planar_ray_sky);
+                            }
                         }
+                        rays += one * weight;
                     }
+                    ray = rays;
                 }
             }
             const float3 along = p + r_up * ray;
@@ -1392,7 +1413,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float3 glint = f.sun_light.rgb * (water_highlight(n, -v, l, n_dot_v, alpha) * fresnel * sun);
     const float3 lamps = have ? lamp_highlights(e, f, i.position.xy, p, own_view_z, n, -v, n_dot_v, alpha) : float3(0.0, 0.0, 0.0);
     float3 foam_light = float3(0.0, 0.0, 0.0);
-    if (foam > 0.0) {
+    if (foam > 0.0 || aerated > 0.0) {
         foam_light = k_foam_albedo * (sky_up + f.sun_light.rgb * (saturate(dot(n, l)) * sun * 0.31830989));
         if (have) {
             foam_light += k_foam_albedo * lamp_diffuse(e, f, i.position.xy, p, own_view_z, n);
@@ -1401,7 +1422,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // The water's own light (all but what comes from under it).
     // (At the edge the surface fades into the bed seen through it: mirror, glint and lamps with it.)
     const float fresnel_e = fresnel * edge;
-    float3 own = lerp(deep * (1.0 - fresnel_e) + (mirrored * fresnel + glint + lamps) * edge, foam_light, foam);
+    const float3 body = lerp(deep, foam_light * k_aerated_light, aerated * k_aerated);
+    float3 own = lerp(body * (1.0 - fresnel_e) + (mirrored * fresnel + glint + lamps) * edge, foam_light, foam);
     // Ice over it: lit as a rough surface (clear ice darker: the light goes
     // on into the water), a mirror where no snow lies, the sun's glint a
     // little spread; `hidden`: how much it hides what lies under it.
@@ -1450,7 +1472,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // What lies under it already holds the air in front of it (and the
     // little more to the bed): that air's light taken off, the rest dimmed
     // by the water.
-    color += max(seen - air, float3(0.0, 0.0, 0.0)) * transmitted * ((1.0 - mirror_share) * (1.0 - foam) * gather * (1.0 - hidden));
+    color += max(seen - air, float3(0.0, 0.0, 0.0)) * transmitted * ((1.0 - mirror_share) * (1.0 - foam) * (1.0 - aerated * k_aerated) * gather * (1.0 - hidden));
     // The screen's reflection over the mirror's (it holds its own air, as reflect.slang's).
     if (trust > 0.0) {
         color += (light.Load(int3(hit_px, 0)).rgb - traced) * (mirror_share * (1.0 - foam) * through * trust);

@@ -5837,7 +5837,7 @@ waves' clock is the game's time (not a screenshot's; paused, it stands
 still; it keeps up with physics stepped by a command). `set_render_settings` `water` turns it
 off; `last_frame.water` counts triangles drawn, dropped and overflow.
 
-Waterfalls throw up mist and spray (W4d, `editor/src/water_falls.h`),
+Waterfalls throw up mist, spray and splash (W4d, `editor/src/water_falls.h`),
 made by themselves from the scene's rivers: a fall is a run of a visible,
 flowing river's stretches whose surface drops at least 0.35 m a metre,
 1.5 m or more in all (a sheer fall, two points a hair apart, too), cut
@@ -5851,13 +5851,18 @@ downstream (a quarter of the drop out over its pool), the built-in `mist`
 slowly, drifting on the current and the wind, puffs 0.6 plus 0.2 times
 the root of drop times width the look's size, at most 10) and `spray`
 (thrown up and out downstream at up to 0.3 of the falling water's speed,
-ending on the lowest water two widths on) are born by the fall's power,
-drop times flow times width: spray 0.6 a second for each, at most 600;
+ending on the lowest water two widths on) and `splash` (white water
+churned up in thick billows all along its foot, out to 0.4 of its half
+width plus a tenth of the drop, at up to a quarter of the falling water's
+speed, the look's size 0.6 plus 0.08 times the root of drop times width,
+at most 3: the drops alone left a big fall's foot a thin flat strip) are
+born by the fall's power, drop times flow times width: spray 0.6 a second
+for each, at most 600; splash 0.15 bursts of two, at most 120;
 mist 0.12, at most 160, and never more than keeps 10 puffs over each spot
 of its cloud's ground (so its puffs, and the overdraw of standing in
 them, stay bounded however much power falls). Within 250 m of the camera
 all of it; farther, fewer mist puffs and bigger (down to a tenth), no
-spray past 500 m, nothing past 2.5 km; the nearest first. A river
+spray or splash past 500 m, nothing past 2.5 km; the nearest first. A river
 RiverBelow runs falls with the share of its flow coming down to the
 fall's foot (`RiverBelow::flow_at`: above the window all of it), and its
 centimetre step at the window's side is no fall.
@@ -6253,7 +6258,7 @@ editor turns one into the other). An `Effect` is a named list of up to 16
 cone round a direction, at a speed, stopping on the ground or not. A spawned
 effect runs its rates for its `duration` after its bursts; an entity's
 `EntityEffect` (on, effect name, rate scale) runs it while on, turned with
-the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, mist,
+the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, mist, splash,
 embers, debris_chips, splinters, leaves, rain_splash, grit: a look and an effect of each name, made once per
 process) is always there; the scene's own of a name stands in for the
 built-in one (`find_particle_look`, `find_effect`), so a world can retune
