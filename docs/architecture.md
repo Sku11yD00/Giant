@@ -6262,11 +6262,12 @@ path is leaving (born on or in a surface, moving off it) is not a hit. Lift
 and drag are kept as two half floats in one word (`lift_drag`), and the CPU
 traces with those same halves, so the GPU draws exactly the traced path. A
 burst's flat `ground` stands only where the path met nothing (beyond what
-physics holds). Costs: a cast is about a microsecond against physics; a frame
+physics holds). Costs: a short cast is about 0.4 microseconds against physics (release,
+rolling ground among 400 boxes: the sim physics stress test); a frame
 traces at most `k_max_particles_colliding` (2,048) particles (past them left
 out) and casts at most `k_max_particle_casts` (2,048) segments (past them the
 rest are born meeting nothing, `untraced`, though a burst's ground still
-stops them), so a huge burst cannot hold the frame (about 2 ms). The `born`
+stops them), so a huge burst cannot hold the frame (about 1 ms with the tracing). The `born`
 stat counts records: each bounce is one more. Built in: sparks, debris_chips and splinters bounce, leaves stick,
 embers die. Limits: what moves after a particle is born is not seen (a door
 swung shut, a body falling); water surfaces are not met; nothing is met

@@ -516,6 +516,64 @@ GIANT_TEST("particles: once the frame's casts are spent, bounces still stop on t
     }
 }
 
+GIANT_TEST("particles: off a wall the world has no floor for, a bounce stops on the burst's ground") {
+    ParticleStyle spark;
+    spark.life_min = 3.0f;
+    spark.life_max = 3.0f;
+    spark.collide = ParticleCollide::bounce;
+    spark.bounces = 2;
+    std::vector<ParticleStyle> styles{spark};
+    ParticleBurst b = burst_at({0.0, 101.0, 0.0}, 20, 5);
+    b.direction = {1.0f, 0.0f, 0.0f};
+    b.cone_degrees = 5.0f;
+    b.speed_min = 8.0f;
+    b.speed_max = 9.0f;
+    b.ground = 100.0;
+    Room room;
+    room.floor = -1.0e9; // (the world holds the wall alone)
+    room.wall = 2.0;
+    ParticleRing ring;
+    ring.update({&b, 1}, styles, 0.0, {0.0, 101.0, 5.0}, {}, &room);
+    const auto all = ring.born_records();
+    GIANT_CHECK(all.size() == 40 && ring.frame().hits == 20);
+    for (usize i = 0; i < all.size(); i += 2) {
+        const gpu::Particle& back = all[i + 1];
+        GIANT_CHECK(all[i].stop < 0.0f && back.start == -all[i].stop);
+        GIANT_CHECK(back.stop > back.start && back.stop < back.life); // on the ground, not falling forever
+        const std::optional<DVec3> rest = drawn_at(all.subspan(i, 2), ring.frame().anchor, 2.9f);
+        GIANT_CHECK(rest.has_value() && std::abs(rest->y - 100.0) < 2e-3 && rest->x < 2.0);
+    }
+}
+
+GIANT_TEST("particles: a bounce that would rest on a wall slides off it, then rests on the floor") {
+    ParticleStyle spark;
+    spark.life_min = 4.0f;
+    spark.life_max = 4.0f;
+    spark.collide = ParticleCollide::bounce;
+    spark.bounces = 1;
+    spark.bounce = 0.0f; // (straight into the wall: nothing comes off it, so it would rest there)
+    spark.friction = 0.0f;
+    std::vector<ParticleStyle> styles{spark};
+    ParticleBurst b = burst_at({0.9, 101.5, 0.0}, 20, 9); // (meets the wall at once, hardly falling yet)
+    b.direction = {1.0f, 0.0f, 0.0f};
+    b.cone_degrees = 1.0f;
+    b.speed_min = 6.0f;
+    b.speed_max = 7.0f;
+    Room room;
+    room.wall = 1.0;
+    ParticleRing ring;
+    ring.update({&b, 1}, styles, 0.0, {0.0, 101.0, 5.0}, {}, &room);
+    const auto all = ring.born_records();
+    GIANT_CHECK(all.size() == 60 && ring.frame().hits == 40);
+    for (usize i = 0; i < all.size(); i += 3) {
+        const gpu::Particle& slide = all[i + 1];
+        const gpu::Particle& rest = all[i + 2];
+        // Off the wall: moving (down it), not held there.
+        GIANT_CHECK(slide.stop < 0.0f && -slide.stop > slide.start && slide.position[0] + ring.frame().anchor.x < 1.0);
+        GIANT_CHECK(rest.stop == rest.start && std::abs(ring.frame().anchor.y + rest.position[1] - 100.01) < 1e-3);
+    }
+}
+
 GIANT_TEST("particles stress: colliding births are capped a frame; the legs fit the births' cap") {
     ParticleStyle spark;
     spark.life_min = 2.0f;
