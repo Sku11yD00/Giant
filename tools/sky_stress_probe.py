@@ -84,6 +84,7 @@ def main() -> int:
     try:
         print("sky_stress:", tool("get_engine_info").get("adapter"), flush=True)
         h = sandbox.build_town(tool)
+        tool("set_weather", {"preset": "fair", "ground_level": round(float(h), 2)})  # (fog and clouds from the town's ground)
         street = ([0, h + 1.7, 0], [0, h + 120, -2000])
         air = ([0, h + 300, 0], [0, h + 250, -10000])
 

@@ -365,7 +365,9 @@ class Sandbox:
 def build(tool):
     """The town, the lift, the keys and the screen; play started on the street. Returns (Sandbox, plan)."""
     town_h = sandbox.build_town(tool, clock=0.0)
-    tool("set_weather", {"preset": "fair"})
+    # (The weather stands on the town's ground, not on 0: its fog, a thin layer above all,
+    # lay under the town, which is some 20 m up; presets keep it.)
+    tool("set_weather", {"preset": "fair", "ground_level": round(float(town_h), 2)})
     lift = tool("create_entity", {"name": "Viewpoint lift", "shape": "cube", "position": [0.0, town_h + LIFT_PARK, 0.0],
                                   "scale": [3.0, 0.3, 3.0], "base_color": [0.15, 0.16, 0.18], "roughness": 0.6})["id"]
     plan = key_plan()

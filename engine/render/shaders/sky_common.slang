@@ -1490,7 +1490,9 @@ void falling_kind(Sky s, inout Falling f, float3 dir, float distance, bool flake
                 }
             }
         }
-        alpha *= open;
+        // Looking steeply up or down the cylinders close up round the view's middle (their
+        // cells crowd into a starburst there): eased out from 17 to 6 degrees off the vertical.
+        alpha *= open * smoothstep(0.1, 0.3, flat);
         if (alpha <= 1.0 / 512.0) {
             continue;
         }
