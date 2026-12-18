@@ -711,8 +711,47 @@ GIANT_TEST("audio sounds: a splash is long and low with bubbles after, a plop sh
     GIANT_CHECK(thump > 0.3f * rms(splash, 0.06, 0.25) && bubbles > hiss && step < 6.0f * late);
 }
 
-GIANT_TEST("audio sounds: water loops play round with no seam and are as loud as each other") {
-    for (const Sound& s : {synth_lapping(), synth_river(), synth_underwater()}) {
+GIANT_TEST("audio sounds: rain is bright, rain on a roof duller, the wind low and gusting") {
+    // Brightness: the mean step between samples over the level (white noise about 1.4, a low rumble near 0).
+    const auto bright = [](const Sound& s) {
+        double steps = 0.0, sum = 0.0;
+        for (usize i = 1; i < s.samples.size(); ++i) {
+            steps += std::fabs(static_cast<double>(s.samples[i]) - s.samples[i - 1]);
+            sum += std::fabs(static_cast<double>(s.samples[i]));
+        }
+        return sum > 0.0 ? steps / sum : 0.0;
+    };
+    const Sound rain = synth_rain(), roof = synth_rain_roof(), wind = synth_wind();
+    const double b_rain = bright(rain), b_roof = bright(roof), b_wind = bright(wind);
+    // The wind's level over each second: gusts and lulls (the loudest well over the quietest).
+    float least = 1e9f, most = 0.0f;
+    for (usize from = 0; from + k_sample_rate <= wind.samples.size(); from += k_sample_rate) {
+        double sum = 0.0;
+        for (usize i = from; i < from + k_sample_rate; ++i) sum += static_cast<double>(wind.samples[i]) * wind.samples[i];
+        const float level = static_cast<float>(std::sqrt(sum / k_sample_rate));
+        least = std::min(least, level);
+        most = std::max(most, level);
+    }
+    // The rain steady: its seconds within a third of each other.
+    float r_least = 1e9f, r_most = 0.0f;
+    for (usize from = 0; from + k_sample_rate <= rain.samples.size(); from += k_sample_rate) {
+        double sum = 0.0;
+        for (usize i = from; i < from + k_sample_rate; ++i) sum += static_cast<double>(rain.samples[i]) * rain.samples[i];
+        const float level = static_cast<float>(std::sqrt(sum / k_sample_rate));
+        r_least = std::min(r_least, level);
+        r_most = std::max(r_most, level);
+    }
+    std::printf("    brightness: rain %.3f, roof %.3f, wind %.3f; wind's seconds %.3f to %.3f, rain's %.3f to %.3f\n", b_rain,
+                b_roof, b_wind, least, most, r_least, r_most);
+    GIANT_CHECK(b_rain > b_roof * 1.5 && b_roof > b_wind * 1.5 && b_wind < 0.15);
+    GIANT_CHECK(most > least * 1.5f && least > 0.0f);
+    GIANT_CHECK(r_most < r_least * 1.33f);
+    // The same seed, the same sound; another seed, another.
+    GIANT_CHECK(synth_rain().samples == rain.samples && synth_rain(99).samples != rain.samples);
+}
+
+GIANT_TEST("audio sounds: water and weather loops play round with no seam and are as loud as each other") {
+    for (const Sound& s : {synth_lapping(), synth_river(), synth_underwater(), synth_rain(), synth_rain_roof(), synth_wind()}) {
         GIANT_CHECK(s.samples.size() >= k_sample_rate * 6);
         double sum = 0.0;
         float peak = 0.0f;

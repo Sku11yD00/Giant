@@ -792,6 +792,7 @@ int run(const Options& options) {
     } looks_gone{cutscenes};
     editor::AudioState audio("giant_cache/lipsync"); // the speakers when shown (hidden runs: tests, gates, stay silent)
     editor::WaterHearing water_hearing; // the water heard round the camera, a few ways a frame
+    float weather_cover = 0.0f;         // how much cover the listener is under (the rain and wind heard by it)
     if (!options.hidden) audio.open_device();
     state.audio = &audio;
     editor::GameSaves saves; // beside the open world; its job waited for before what it reads goes
@@ -1738,7 +1739,21 @@ int run(const Options& options) {
         mark(editor::FramePhase::effects);
         nav.update(state.scene); // tiles taken and started, searches moved on (bounded)
         mark(editor::FramePhase::nav);
-        audio.set_weather(weather.shown() ? &*weather.shown() : nullptr, weather.ground());
+        {
+            // How much cover the listener is under: straight up and from four places 2 m round
+            // (a doorway or an eave: half under), eased over about half a second.
+            const sim::PhysicsWorld& pw = physics.world();
+            const DVec3 ear = state.camera.position;
+            float cover = 0.0f;
+            if (weather.shown()) {
+                cover = editor::WeatherEffects::sheltered_in(pw, ear) ? 0.5f : 0.0f;
+                for (const auto& [dx, dz] : {std::pair{2.0, 0.0}, {-2.0, 0.0}, {0.0, 2.0}, {0.0, -2.0}})
+                    cover += editor::WeatherEffects::sheltered_in(pw, {ear.x + dx, ear.y, ear.z + dz}) ? 0.125f : 0.0f;
+            }
+            weather_cover += (cover - weather_cover) * static_cast<float>(1.0 - std::exp(-std::max(static_cast<double>(delta), 0.0) / 0.5));
+            audio.set_weather(weather.shown() ? &*weather.shown() : nullptr, weather.ground(), weather.wind().velocity,
+                              weather_cover);
+        }
         {
             // The water heard round the camera (as the physics has it: the sea with its swell).
             const sim::PhysicsWorld& pw = physics.world();

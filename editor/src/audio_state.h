@@ -164,9 +164,23 @@ public:
     // Each frame: the weather shown (null: none) and the ground under it. Rain, snow and fog take the
     // highs sooner (air: 1 dry, about 4 at most: a blizzard in fog); snow lying on the ground deadens
     // its echoes (up to 80% less given back).
-    void set_weather(const world::Weather* shown, const world::Ground& ground);
+    // The weather is heard too, played round and round (audio::Ambience slots 4 to 6): the rain
+    // falling in the open, by how hard it rains (snow falls silent); the rain on the roof where the
+    // listener is `sheltered` (0 open sky to 1 all under cover: the open rain then duller and
+    // fainter, as through walls); the wind from `wind` (the ground wind's velocity, m/s: none
+    // under k_wind_heard, all of it from k_wind_gale), from where it blows, fainter and duller
+    // under cover. Under water all three nearly gone.
+    void set_weather(const world::Weather* shown, const world::Ground& ground, const Vec3& wind = {},
+                     float sheltered = 0.0f);
     float air() const { return m_air; }
     float snow_cover() const { return m_snow; }
+    // What of it is heard now (the gains given the mixer): open rain, rain on the roof, wind.
+    struct WeatherHeard {
+        float rain = 0.0f, roof = 0.0f, wind = 0.0f;
+    };
+    const WeatherHeard& weather_heard() const { return m_weather_heard; }
+    static constexpr float k_wind_heard = 2.0f, k_wind_gale = 25.0f;
+    static constexpr u32 k_weather_slot = 4; // (0 to 3 are the water's)
 
     // The water heard round the listener (WaterHearing::update) as sounds played round
     // and round (audio::Ambience slots 0 to 3: shore, sea, river, under
@@ -331,6 +345,7 @@ public:
     bool sounds_connected = false; // connect_sounds done (once only)
 private:
     float m_air = 1.0f, m_snow = 0.0f;
+    WeatherHeard m_weather_heard;
     WaterHeard m_water_heard;
     std::optional<audio::Heard> m_last;
     std::vector<float> m_scratch; // headless renders

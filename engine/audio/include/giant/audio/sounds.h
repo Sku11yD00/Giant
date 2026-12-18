@@ -51,6 +51,15 @@ Sound make_loop(std::vector<float> made, usize n, usize fade, float rms);
 Sound synth_lapping(u32 seed = 3);
 Sound synth_river(u32 seed = 5);
 Sound synth_underwater(u32 seed = 9);
+// The weather, played round and round the same way (RMS about 0.12):
+// rain falling in the open (8 s: a hiss of many small drops, 1.5 to 9 kHz,
+// and nearer drops heard one by one, some hundreds a second), rain on a
+// roof overhead (8 s: duller, 200 Hz to 2.5 kHz, each drop a short knock),
+// and the wind (12 s: low noise whose pitch and loudness rise and fall as
+// it gusts, a faint whistle on the stronger gusts).
+Sound synth_rain(u32 seed = 21);
+Sound synth_rain_roof(u32 seed = 23);
+Sound synth_wind(u32 seed = 27);
 // A sine of `hz` for `seconds`, faded in and out over 5 ms.
 Sound synth_tone(float hz, float seconds, float level = 0.5f);
 

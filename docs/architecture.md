@@ -9581,7 +9581,17 @@ room under it) the whole mix is muffled to 400 Hz with the deep's
 rumble. Under is the camera 5 cm below the physics' surface there (the
 swell's crest counted where it is now); the picture's under-water view
 switches on the renderer's own test, so near the surface in a swell the
-two can part by a few centimetres. `stop_sounds` stops what is playing;
+two can part by a few centimetres. The weather is heard the same way
+(`AudioState::set_weather`, slots 4 to 6, made loops `rain`, `rain_roof`
+and `wind` from `synth_rain`, `synth_rain_roof` and `synth_wind`): rain
+falling in the open by the square root of how hard it rains (snow falls
+silent), rain drumming on the roof by how much cover the listener is
+under (main: a physics ray up at the camera and at four places 2 m round
+it, eased over half a second; under cover the open rain is a quarter and
+dulled to 1.5 kHz), and the ground wind from 2 m/s up to a gale's 25,
+from where it blows, fainter and duller under cover; under water all
+three nearly gone. `get_audio` reports `rain_heard`, `roof_heard` and
+`wind_heard`. `stop_sounds` stops what is playing;
 the water carries on (perhaps after a brief dip), set again each frame
 from the water still there.
 `get_audio` reports `ambience`, `muffle` and the `water` heard. Rain on

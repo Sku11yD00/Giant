@@ -464,6 +464,10 @@ AudioState::AudioState(std::filesystem::path lip_cache)
     m_names["sea"] = m_mixer.add_sound(audio::synth_lapping(11));
     m_names["river"] = m_mixer.add_sound(audio::synth_river());
     m_names["underwater"] = m_mixer.add_sound(audio::synth_underwater());
+    // The weather's, the same way (set_weather).
+    m_names["rain"] = m_mixer.add_sound(audio::synth_rain());
+    m_names["rain_roof"] = m_mixer.add_sound(audio::synth_rain_roof());
+    m_names["wind"] = m_mixer.add_sound(audio::synth_wind());
     // Things going into it (splash).
     m_names["splash"] = m_mixer.add_sound(audio::synth_splash());
     m_names["plop"] = m_mixer.add_sound(audio::synth_plop());
@@ -781,16 +785,50 @@ audio::Heard AudioState::speak(const world::Scene& scene, const PhysicsState* ph
     return play(scene, physics, sound, at, loudness * voice_gain(size), settings, rate > 0.0f ? rate : voice_rate(size, voice_pitch));
 }
 
-void AudioState::set_weather(const world::Weather* shown, const world::Ground& ground) {
+void AudioState::set_weather(const world::Weather* shown, const world::Ground& ground, const Vec3& wind,
+                             float sheltered) {
     float air = 1.0f;
+    const auto unit = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f; };
+    float rain = 0.0f;
     if (shown != nullptr) {
         const world::Falling f = world::falling(*shown);
-        const auto unit = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f; };
         // Wet air and what falls through it take the highs: rain a little, snow more, thick fog too.
         air += 1.0f * unit(f.rain) + 2.0f * unit(f.snow) + 1.0f * unit(shown->fog_density);
+        rain = unit(f.rain);
     }
     m_air = air;
     m_snow = std::isfinite(ground.snow_cover) ? std::clamp(ground.snow_cover, 0.0f, 1.0f) : 0.0f;
+    // The weather's own sounds. Loudness by the square root of how hard it rains (a drizzle is
+    // already heard; a downpour is not ten times it); under cover the open rain comes through
+    // the walls and the doorway (a quarter of it, its highs gone) and the roof drums.
+    const float cover = unit(sheltered);
+    const float speed = std::sqrt(wind.x * wind.x + wind.z * wind.z);
+    float blowing = shown != nullptr && std::isfinite(speed) ? unit((speed - k_wind_heard) / (k_wind_gale - k_wind_heard)) : 0.0f;
+    blowing = std::pow(blowing, 0.7f);
+    const float under = m_water_heard.under ? 0.1f : 1.0f;
+    const float clear = 12000.0f / std::max(m_air, 1.0f);
+    WeatherHeard heard;
+    heard.rain = 0.7f * std::sqrt(rain) * (1.0f - 0.75f * cover) * under;
+    heard.roof = 0.55f * std::sqrt(rain) * cover * under;
+    heard.wind = 0.65f * blowing * (1.0f - 0.6f * cover) * under;
+    m_weather_heard = heard;
+    std::array<audio::Ambience, 3> slots{};
+    const auto slot = [this, &slots](u32 index, const char* name, float gain, float lowpass) {
+        audio::Ambience& a = slots[index];
+        const std::optional<audio::SoundId> id = find(name);
+        a.sound = id ? *id : audio::k_no_sound;
+        a.gain = gain;
+        a.lowpass = lowpass;
+    };
+    slot(0, "rain", heard.rain, std::lerp(clear, 1500.0f, cover));
+    slot(1, "rain_roof", heard.roof, clear);
+    slot(2, "wind", heard.wind, std::lerp(clear, 700.0f, cover));
+    if (speed > 1e-3f && std::isfinite(speed)) {
+        // Heard from where it blows (mostly all round: the air moves past both ears).
+        slots[2].direction = Vec3{-wind.x / speed, 0.0f, -wind.z / speed};
+        slots[2].spread = 0.8f;
+    }
+    for (u32 i = 0; i < slots.size(); ++i) m_mixer.set_ambience(k_weather_slot + i, slots[i]);
 }
 
 float AudioState::shot_loudness(float mass, float speed) {

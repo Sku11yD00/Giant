@@ -469,6 +469,47 @@ GIANT_TEST("editor audio: snow and fog take the highs sooner; snow on the ground
     GIANT_CHECK(f.run("get_audio").value["air"] == 1.0);
 }
 
+GIANT_TEST("editor audio: rain and wind are heard with the weather; under cover the roof drums and the wind is fainter") {
+    Fixture f;
+    world::Weather w;
+    w.precipitation = 0.0f;
+    f.audio.set_weather(&w, world::Ground{}, Vec3{1.0f, 0.0f, 0.0f});
+    AudioState::WeatherHeard h = f.audio.weather_heard();
+    GIANT_CHECK(h.rain == 0.0f && h.roof == 0.0f && h.wind == 0.0f); // dry, a breath of wind: silent
+    w.precipitation = 0.25f;
+    w.temperature = 12.0f;
+    f.audio.set_weather(&w, world::Ground{}, Vec3{0.0f, 0.0f, 10.0f});
+    const AudioState::WeatherHeard light = f.audio.weather_heard();
+    w.precipitation = 1.0f;
+    f.audio.set_weather(&w, world::Ground{}, Vec3{0.0f, 0.0f, 25.0f});
+    const AudioState::WeatherHeard heavy = f.audio.weather_heard();
+    GIANT_CHECK(light.rain > 0.2f && heavy.rain > light.rain * 1.5f && heavy.rain <= 0.7f);
+    GIANT_CHECK(light.roof == 0.0f && heavy.roof == 0.0f); // open sky: no roof
+    GIANT_CHECK(light.wind > 0.1f && heavy.wind > light.wind * 1.5f && heavy.wind <= 0.65f);
+    // Under a roof: the open rain a quarter, the roof heard, the wind less.
+    f.audio.set_weather(&w, world::Ground{}, Vec3{0.0f, 0.0f, 25.0f}, 1.0f);
+    const AudioState::WeatherHeard indoors = f.audio.weather_heard();
+    GIANT_CHECK(indoors.rain < heavy.rain * 0.3f && indoors.roof > 0.4f && indoors.wind < heavy.wind * 0.5f);
+    // Snow falls silent (the wind still blows); bad numbers are no sound.
+    w.temperature = -10.0f;
+    f.audio.set_weather(&w, world::Ground{}, Vec3{0.0f, 0.0f, 25.0f});
+    GIANT_CHECK(f.audio.weather_heard().rain == 0.0f && f.audio.weather_heard().wind > 0.5f);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    w.precipitation = nan;
+    f.audio.set_weather(&w, world::Ground{}, Vec3{nan, 0.0f, nan}, nan);
+    h = f.audio.weather_heard();
+    GIANT_CHECK(h.rain == 0.0f && h.roof == 0.0f && h.wind == 0.0f);
+    // No weather: nothing, and get_audio says so.
+    w = {};
+    w.precipitation = 1.0f;
+    w.temperature = 12.0f;
+    f.audio.set_weather(&w, world::Ground{}, Vec3{0.0f, 0.0f, 25.0f});
+    GIANT_CHECK(f.run("get_audio").value["rain_heard"].get<double>() > 0.5);
+    f.audio.set_weather(nullptr, world::Ground{}, Vec3{0.0f, 0.0f, 25.0f});
+    const ai::CommandResult r = f.run("get_audio");
+    GIANT_CHECK(r.value["rain_heard"] == 0.0 && r.value["wind_heard"] == 0.0 && r.value["roof_heard"] == 0.0);
+}
+
 GIANT_TEST("editor audio: the water is heard where it is: a lake's shore, a river by its speed, under the surface muffled") {
     // A lake from x 10 to 60 (z -40 to 40) at 0 m; a river along z = 30 from x -60 to -10, 8 m wide, at 0.5 m.
     std::vector<world::Water> water(2);
