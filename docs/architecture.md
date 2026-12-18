@@ -196,7 +196,11 @@ follow without touching the renderer.
   fails on any validation error.
 - **Shaders** are Slang, compiled at build time by `giant_shaders()`
   (cmake/GiantShaders.cmake) to DXIL and embedded in the module; one Linux
-  CI job compiles them too, to catch errors there.
+  CI job compiles them too, to catch errors there. For tuning a look on a
+  PC with no build tools, the environment variable `GIANT_SHADER_DIR` names
+  a folder whose `<name>.bin` (compiled by hand with the same slangc line)
+  stands in for the built-in shader of that name, read once as pipelines
+  are made at start-up (cmake/embed_file.cmake; a line on stderr says so).
 
 The renderer (`render`) sits on top: plain per-frame data in (camera,
 lighting, instances), an image out. Since N1 part 3 it draws clusters
@@ -2702,7 +2706,22 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   (darker by porosity, rougher surfaces most; glossier; puddles from a
   noise that repeats every 4096 m in the hollows of flat ground) and lays
   snow on what faces up, before shading, on meshes and far-field voxels
-  alike (walls judged from the air beside them). Voxel-cone reflections
+  alike (walls judged from the air beside them). The film of water is
+  whole by a quarter of the ground's wetness (`wet_film`: under a minute
+  of hard rain, `world::weather_ground` wetting in 2.5 minutes) at
+  roughness `k_wet_rough` 0.14, walls half; the rest of the way the
+  puddles' level rises from `k_puddle_low` to `k_puddle_high` (a hundredth
+  of flat ground under water to a sixth: separate pools, not one sheet).
+  An overcast's fill of its gaps follows the cloud pattern (`k_deck_fill`,
+  `k_deck_swell`) and its base hangs lower where it is thick
+  (`k_deck_base`), so a deck is mottled from below. The scene's
+  `sun_color` is the sun's on the ground on a clear day:
+  `world::sun_above_air` puts back what the air takes at 60 degrees for
+  the sky's `sun_top` and `weather_light`, so noon is not reddened twice.
+  `WeatherLight::gloom` (stops, up to 1 under a storm by day) lowers
+  `Lighting::exposure` so auto exposure does not lift a storm to a sunny
+  day's brightness, and rain adds a grey haze to the fog
+  (`world::snow_haze`, a downpour about 1.2 km of sight). Voxel-cone reflections
   follow the dry roughness, so rain does not put a cone on every open
   pixel (the wet gloss shows in screen and sky reflections). `apply_falling`
   draws rain streaks or snowflakes on five cylinders round the camera (1.5

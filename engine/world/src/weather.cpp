@@ -202,9 +202,12 @@ Ground ground_step(Ground ground, const Weather& w, double seconds) {
     const double cloud = std::isfinite(w.cloud_cover) ? std::clamp(static_cast<double>(w.cloud_cover), 0.0, 1.0) : 0.0;
     // Rates a second, each applied as a steady approach to its end
     // (exponential within the step).
-    const double wet_rate = f.rain / 300.0; // wetting: 5 minutes at full rain
+    // (Wetting took 5 minutes: a road stayed dry-looking well into a downpour. The surface's
+    // film is whole at a quarter of this (the renderer's wet_film: under a minute of hard
+    // rain); the rest is water gathering into puddles.)
+    const double wet_rate = f.rain / 150.0; // wetting: 2.5 minutes at full rain
     const double dry_rate = (0.3 + 0.7 * warm) * (1.0 + wind / 10.0) * (1.0 - 0.5 * cloud) / 2400.0;
-    const double snow_rate = f.snow / 1200.0;                // 20 minutes to cover
+    const double snow_rate = f.snow / 480.0;                 // 8 minutes to cover
     const double melt_rate = t > 0.0 ? t / 6000.0 : 0.0;     // 10 minutes at 10 degrees
     double wet = std::clamp(static_cast<double>(ground.wetness), 0.0, 1.0);
     double snow = std::clamp(static_cast<double>(ground.snow_cover), 0.0, 1.0);
@@ -266,12 +269,18 @@ float twilight_share(float elevation_degrees) {
     return std::isfinite(elevation_degrees) ? std::clamp((elevation_degrees - k_twilight_ends) * 0.5f, 0.0f, 1.0f) : 0.0f;
 }
 
+Vec3 sun_above_air(const Lighting& l) {
+    const Vec3 through = air_transmittance(60.0f, 1.0f);
+    return {l.sun_color.x / through.x, l.sun_color.y / through.y, l.sun_color.z / through.z};
+}
+
 WeatherLight weather_light(const Lighting& l, const Weather& w, std::optional<float> daylight) {
     WeatherLight out;
     // Below the horizon the sun stops lighting (night); the sky dims with it.
     const float sun = l.sun_intensity * sun_share(l.sun_elevation_degrees);
     const Vec3 through = air_transmittance(std::max(l.sun_elevation_degrees, 0.0f), w.haze);
-    out.sun_light = Vec3{l.sun_color.x * through.x, l.sun_color.y * through.y, l.sun_color.z * through.z} * sun;
+    const Vec3 top = sun_above_air(l);
+    out.sun_light = Vec3{top.x * through.x, top.y * through.y, top.z * through.z} * sun;
     // Day: the sky's light follows the sun up from dusk.
     const float day = daylight && std::isfinite(*daylight) ? std::clamp(*daylight, 0.0f, 1.0f)
                                                            : std::clamp((l.sun_elevation_degrees + 6.0f) / 16.0f, 0.05f, 1.0f);
@@ -285,6 +294,11 @@ WeatherLight weather_light(const Lighting& l, const Weather& w, std::optional<fl
     const float sky_grey = luminance(out.sky_light);
     out.sky_light = out.sky_light * (1.0f - hazed) + Vec3{sky_grey, sky_grey, sky_grey} * hazed;
     out.ground_light = l.ground_color * (l.ambient_intensity * day) * (1.0f - 0.5f * covered);
+    // Gloom: by how deep the deck is (thin overcast a little, a storm's 7 km a stop), where it
+    // is shut (a sky of gaps is a bright day); none at night (dark already).
+    const float shut = std::clamp(w.cloud_cover, 0.0f, 1.0f);
+    const float deep = std::clamp(w.cloud_density, 0.0f, 1.0f) * std::clamp(w.cloud_thickness, 0.0f, 10000.0f) / 7000.0f;
+    out.gloom = std::isfinite(deep) ? shut * shut * shut * (0.3f + 0.7f * std::min(deep, 1.0f)) * day : 0.0f;
     return out;
 }
 
@@ -560,7 +574,7 @@ SnowHaze snow_haze(const Weather& w, float snow_cover) {
     const float base = std::isfinite(w.cloud_base) ? std::clamp(w.cloud_base, 100.0f, 10000.0f) : 1500.0f;
     // Falling: flakes in the air, more of them seen the harder the wind
     // drives them (sight about 3 / density).
-    const float falling_snow = snow * (0.0015f + 0.0008f * std::min(wind, 25.0f));
+    const float falling_snow = snow * (0.0015f + 0.0008f * std::min(wind, 25.0f)) + falling(w).rain * 0.0025f;
     const float fall_falloff = std::log(2.0f) / (0.5f * base);
     // Blown off the ground: a drift tens of metres deep in a gale, of dry
     // snow only (a thawing cover sticks). (The fog thins with height above

@@ -78,9 +78,33 @@ GIANT_TEST("weather: the sun reddens low and in haze; clouds grey the sky") {
     GIANT_CHECK(a.sky_light.z > a.sky_light.x * 2.0f);
     GIANT_CHECK(b.sky_light.z < b.sky_light.x * 1.4f);
     GIANT_CHECK(b.ground_light.y < a.ground_light.y);
+    // The scene's sun colour is the sun's on the ground on a clear day, not reddened a
+    // second time on the way down (noon came out cream): through clean air at 60 degrees
+    // it is the scene's own, above the air bluer, lower down redder.
+    Weather clean = clear;
+    clean.haze = 1.0f;
+    l.sun_elevation_degrees = 60.0f;
+    const Vec3 noon = weather_light(l, clean).sun_light;
+    GIANT_CHECK(std::fabs(noon.x - l.sun_color.x * l.sun_intensity) < 1e-3f);
+    GIANT_CHECK(std::fabs(noon.z - l.sun_color.z * l.sun_intensity) < 1e-3f);
+    const Vec3 top = sun_above_air(l);
+    GIANT_CHECK(top.z / top.x > l.sun_color.z / l.sun_color.x && top.x > l.sun_color.x);
+    l.sun_elevation_degrees = 10.0f;
+    const Vec3 evening = weather_light(l, clean).sun_light;
+    GIANT_CHECK(evening.z / evening.x < noon.z / noon.x * 0.6f);
+    // Gloom: none under a clear or a fair sky, some under an overcast, a storm most
+    // (about a stop), and none at night.
+    l.sun_elevation_degrees = 50.0f;
+    GIANT_CHECK(weather_light(l, clear).gloom == 0.0f);
+    GIANT_CHECK(weather_light(l, *weather_preset("fair")).gloom < 0.03f);
+    const float dull = weather_light(l, overcast).gloom;
+    const float stormy = weather_light(l, *weather_preset("storm")).gloom;
+    GIANT_CHECK(dull > 0.25f && dull < 0.6f);
+    GIANT_CHECK(stormy > 0.9f && stormy <= 1.0f);
     // Night: no sun.
     l.sun_elevation_degrees = -20.0f;
     GIANT_CHECK(weather_light(l, clear).sun_light.y == 0.0f);
+    GIANT_CHECK(weather_light(l, *weather_preset("storm")).gloom < 0.06f);
 }
 
 GIANT_TEST("weather: saved with scenes and worlds, strictly") {
@@ -126,6 +150,8 @@ GIANT_TEST("weather: rain or snow by temperature; the ground wets, dries, is cov
     Ground g;
     g = weather_ground(g, rain, 600.0);
     GIANT_CHECK(g.wetness > 0.8f && g.snow_cover == 0.0f);
+    // (Under a minute of hard rain lays most of the surface's film: wetness a quarter.)
+    GIANT_CHECK(weather_ground({}, rain, 45.0).wetness > 0.25f);
     const Weather sun = *weather_preset("clear");
     const Ground dried = weather_ground(g, sun, 3600.0);
     GIANT_CHECK(dried.wetness < 0.4f * g.wetness);
@@ -358,8 +384,13 @@ GIANT_TEST("weather: snow in the air hides the distance, a blizzard most, and a 
     GIANT_CHECK(blizzard.density > 0.015f);                             // under 200 m
     GIANT_CHECK(blizzard.falloff > 0.0f && snowing.falloff > 0.0f);
     GIANT_CHECK(std::log(2.0f) / blizzard.falloff > 100.0f); // the low drift does not squash the falling snow down
-    // Rain is not snow.
-    GIANT_CHECK(snow_haze(*weather_preset("rain"), 0.0f).density == 0.0f);
+    // Rain greys the distance too, thinner than snow: a storm's downpour a kilometre or so
+    // of sight, steady rain several, and none of it counted as blown snow.
+    const SnowHaze pouring = snow_haze(*weather_preset("storm"), 0.0f);
+    const SnowHaze raining = snow_haze(*weather_preset("rain"), 0.0f);
+    GIANT_CHECK(pouring.density > 0.002f && pouring.density < 0.003f);
+    GIANT_CHECK(raining.density > 0.0005f && raining.density < pouring.density);
+    GIANT_CHECK(raining.blown == 0.0f && raining.falloff > 0.0f);
     // A gale over lying snow, nothing falling: a low drift.
     Weather gale = *weather_preset("clear");
     gale.wind_speed = 22.0f;
