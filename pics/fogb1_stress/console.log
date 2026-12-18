@@ -1,0 +1,775 @@
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on wasapi
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] editor: first frame drawn
+sky_stress: NVIDIA GeForce RTX 5090
+[info] editor: imported @tree/broadleaf/1/wood: 23427 triangles, 489 clusters in 9 levels (0.12 s)
+[info] editor: imported @tree/broadleaf/1/leaves: 175896 triangles, 4641 clusters in 10 levels (0.21 s)
+[info] editor: imported @tree/broadleaf/2/wood: 25686 triangles, 526 clusters in 9 levels (0.12 s)
+[info] editor: imported @tree/broadleaf/2/leaves: 176208 triangles, 4684 clusters in 10 levels (0.22 s)
+[info] editor: imported @tree/broadleaf/3/wood: 24030 triangles, 481 clusters in 9 levels (0.13 s)
+[info] editor: imported @tree/broadleaf/3/leaves: 176064 triangles, 4688 clusters in 10 levels (0.21 s)
+[info] editor: imported @tree/conifer/1/wood: 28328 triangles, 679 clusters in 9 levels (0.19 s)
+[info] editor: imported @tree/conifer/1/leaves: 197584 triangles, 8322 clusters in 11 levels (0.37 s)
+[info] editor: imported @tree/conifer/2/wood: 35502 triangles, 862 clusters in 10 levels (0.19 s)
+[info] editor: imported @tree/conifer/2/leaves: 197000 triangles, 8305 clusters in 11 levels (0.37 s)
+sky_stress: A_clear_05.0_street 7.693151950836182
+[info] editor: frame time 21.452889 ms
+sky_stress: A_clear_05.0_air300 2.7143359184265137
+sky_stress: A_clear_12.0_street 3.1837120056152344
+sky_stress: A_clear_12.0_air300 2.6334080696105957
+[info] editor: frame time 9.667323 ms
+sky_stress: A_clear_19.8_street 3.664896011352539
+sky_stress: A_clear_19.8_air300 2.5437119007110596
+sky_stress: A_clear_21.2_street 3.4092800617218018
+[info] editor: frame time 8.631857 ms
+sky_stress: A_clear_21.2_air300 2.171488046646118
+sky_stress: A_clear_01.0_street 3.814336061477661
+sky_stress: A_clear_01.0_air300 2.3945279121398926
+sky_stress: A_fair_05.0_street 4.056735992431641
+[info] editor: frame time 8.788266 ms
+sky_stress: A_fair_05.0_air300 2.569920063018799
+sky_stress: A_fair_12.0_street 3.1510720252990723
+sky_stress: A_fair_12.0_air300 2.837984085083008
+[info] editor: frame time 8.729147 ms
+sky_stress: A_fair_19.8_street 4.57747220993042
+sky_stress: A_fair_19.8_air300 2.7721920013427734
+sky_stress: A_fair_21.2_street 3.890048027038574
+[info] editor: frame time 8.631109 ms
+sky_stress: A_fair_21.2_air300 2.6213440895080566
+sky_stress: A_fair_01.0_street 3.531167984008789
+sky_stress: A_fair_01.0_air300 2.811039924621582
+[info] editor: frame time 8.744277 ms
+sky_stress: A_cloudy_05.0_street 4.6162238121032715
+sky_stress: A_cloudy_05.0_air300 2.911616086959839
+sky_stress: A_cloudy_12.0_street 3.367583990097046
+[info] editor: frame time 8.677431 ms
+sky_stress: A_cloudy_12.0_air300 2.754271984100342
+sky_stress: A_cloudy_19.8_street 4.297088146209717
+sky_stress: A_cloudy_19.8_air300 2.6227519512176514
+[info] editor: frame time 8.804660 ms
+sky_stress: A_cloudy_21.2_street 3.966464042663574
+sky_stress: A_cloudy_21.2_air300 2.5347518920898438
+sky_stress: A_cloudy_01.0_street 3.811392068862915
+sky_stress: A_cloudy_01.0_air300 2.6624960899353027
+[info] editor: frame time 8.841104 ms
+sky_stress: A_overcast_05.0_street 4.33135986328125
+sky_stress: A_overcast_05.0_air300 2.5929598808288574
+sky_stress: A_overcast_12.0_street 3.732800006866455
+[info] editor: frame time 8.581393 ms
+sky_stress: A_overcast_12.0_air300 2.7453761100769043
+sky_stress: A_overcast_19.8_street 5.023871898651123
+sky_stress: A_overcast_19.8_air300 2.78438401222229
+[info] editor: frame time 8.697965 ms
+sky_stress: A_overcast_21.2_street 3.3152639865875244
+sky_stress: A_overcast_21.2_air300 2.468991994857788
+sky_stress: A_overcast_01.0_street 3.5960960388183594
+[info] editor: frame time 8.588676 ms
+sky_stress: A_overcast_01.0_air300 2.663327932357788
+sky_stress: A_rain_05.0_street 4.590303897857666
+sky_stress: A_rain_05.0_air300 3.9785280227661133
+[info] editor: frame time 8.728212 ms
+sky_stress: A_rain_12.0_street 4.349792003631592
+sky_stress: A_rain_12.0_air300 3.573888063430786
+sky_stress: A_rain_19.8_street 4.807616233825684
+sky_stress: A_rain_19.8_air300 3.5944321155548096
+[info] editor: frame time 8.700516 ms
+sky_stress: A_rain_21.2_street 4.222047805786133
+sky_stress: A_rain_21.2_air300 3.456415891647339
+sky_stress: A_rain_01.0_street 4.544064044952393
+[info] editor: frame time 8.765456 ms
+sky_stress: A_rain_01.0_air300 3.8022398948669434
+sky_stress: A_storm_05.0_street 5.09065580368042
+sky_stress: A_storm_05.0_air300 3.9181759357452393
+[info] editor: frame time 8.773164 ms
+sky_stress: A_storm_12.0_street 3.9376959800720215
+sky_stress: A_storm_12.0_air300 3.8828799724578857
+sky_stress: A_storm_19.8_street 5.3703999519348145
+[info] editor: frame time 8.648711 ms
+sky_stress: A_storm_19.8_air300 3.823967933654785
+sky_stress: A_storm_21.2_street 4.119904041290283
+sky_stress: A_storm_21.2_air300 3.5992000102996826
+[info] editor: frame time 8.757385 ms
+sky_stress: A_storm_01.0_street 4.126368045806885
+sky_stress: A_storm_01.0_air300 3.8426880836486816
+sky_stress: A_thunderheads_05.0_street 4.447872161865234
+[info] editor: frame time 8.648355 ms
+sky_stress: A_thunderheads_05.0_air300 3.3441600799560547
+sky_stress: A_thunderheads_12.0_street 3.867295980453491
+sky_stress: A_thunderheads_12.0_air300 3.153856039047241
+sky_stress: A_thunderheads_19.8_street 4.71011209487915
+[info] editor: frame time 8.854640 ms
+sky_stress: A_thunderheads_19.8_air300 3.082240104675293
+sky_stress: A_thunderheads_21.2_street 4.218143939971924
+sky_stress: A_thunderheads_21.2_air300 2.8574399948120117
+[info] editor: frame time 8.702410 ms
+sky_stress: A_thunderheads_01.0_street 4.404319763183594
+sky_stress: A_thunderheads_01.0_air300 3.2228479385375977
+sky_stress: A_snow_05.0_street 4.7038397789001465
+[info] editor: frame time 8.648563 ms
+sky_stress: A_snow_05.0_air300 3.2056000232696533
+sky_stress: A_snow_12.0_street 3.964927911758423
+sky_stress: A_snow_12.0_air300 3.4853439331054688
+[info] editor: frame time 8.712545 ms
+sky_stress: A_snow_19.8_street 4.653728008270264
+sky_stress: A_snow_19.8_air300 3.467072010040283
+sky_stress: A_snow_21.2_street 4.233407974243164
+[info] editor: frame time 8.618017 ms
+sky_stress: A_snow_21.2_air300 3.1618239879608154
+sky_stress: A_snow_01.0_street 4.228511810302734
+sky_stress: A_snow_01.0_air300 3.4323840141296387
+[info] editor: frame time 8.697683 ms
+sky_stress: A_blizzard_05.0_street 4.511839866638184
+sky_stress: A_blizzard_05.0_air300 3.9659199714660645
+sky_stress: A_blizzard_12.0_street 4.53875207901001
+sky_stress: A_blizzard_12.0_air300 3.803999900817871
+[info] editor: frame time 8.774115 ms
+sky_stress: A_blizzard_19.8_street 4.9139838218688965
+sky_stress: A_blizzard_19.8_air300 3.702752113342285
+sky_stress: A_blizzard_21.2_street 4.302591800689697
+[info] editor: frame time 8.798019 ms
+sky_stress: A_blizzard_21.2_air300 3.3057920932769775
+sky_stress: A_blizzard_01.0_street 4.839392185211182
+sky_stress: A_blizzard_01.0_air300 3.881920099258423
+[info] editor: frame time 8.772181 ms
+sky_stress: A_fog_05.0_street 4.697055816650391
+sky_stress: A_fog_05.0_air300 3.068160057067871
+sky_stress: A_fog_12.0_street 3.519040107727051
+[info] editor: frame time 8.603732 ms
+sky_stress: A_fog_12.0_air300 2.9720640182495117
+sky_stress: A_fog_19.8_street 5.063615798950195
+sky_stress: A_fog_19.8_air300 2.8816959857940674
+[info] editor: frame time 8.743224 ms
+sky_stress: A_fog_21.2_street 3.8140480518341064
+sky_stress: A_fog_21.2_air300 2.738784074783325
+sky_stress: A_fog_01.0_street 3.9382400512695312
+[info] editor: frame time 8.618770 ms
+sky_stress: A_fog_01.0_air300 2.727583885192871
+sky_stress: B_cloudy_2_horizon 4.044032096862793
+sky_stress: B_cloudy_300_horizon 3.2268478870391846
+sky_stress: B_cloudy_1700_horizon 1.4278080463409424
+[info] editor: frame time 8.681519 ms
+sky_stress: B_cloudy_1700_down 3.8954880237579346
+sky_stress: B_cloudy_3800_horizon 1.3011200428009033
+sky_stress: B_cloudy_3800_down 2.3440001010894775
+[info] editor: frame time 8.513330 ms
+sky_stress: B_cloudy_10000_horizon 1.2540479898452759
+sky_stress: B_cloudy_10000_down 1.6735999584197998
+sky_stress: B_cloudy_20000_horizon 1.5446720123291016
+[info] editor: frame time 8.461854 ms
+sky_stress: B_cloudy_20000_down 1.392896056175232
+sky_stress: B_cloudy_45000_horizon 1.29203200340271
+sky_stress: B_cloudy_45000_down 1.3336000442504883
+[info] editor: frame time 8.501506 ms
+sky_stress: B_cloudy_70000_horizon 1.262112021446228
+sky_stress: B_cloudy_70000_down 1.5360640287399292
+sky_stress: B_cloudy_150000_horizon 1.1119999885559082
+[info] editor: frame time 8.432621 ms
+sky_stress: B_cloudy_150000_down 1.7715519666671753
+sky_stress: B_overcast_2_horizon 4.077631950378418
+sky_stress: B_overcast_300_horizon 3.2971200942993164
+[info] editor: frame time 8.895265 ms
+sky_stress: B_overcast_1700_horizon 1.4215680360794067
+sky_stress: B_overcast_1700_down 3.911776065826416
+sky_stress: B_overcast_3800_horizon 1.3116799592971802
+sky_stress: B_overcast_3800_down 2.4163200855255127
+[info] editor: frame time 8.473636 ms
+sky_stress: B_overcast_10000_horizon 1.189344048500061
+sky_stress: B_overcast_10000_down 1.6429120302200317
+sky_stress: B_overcast_20000_horizon 1.484544038772583
+[info] editor: frame time 8.460500 ms
+sky_stress: B_overcast_20000_down 1.3420480489730835
+sky_stress: B_overcast_45000_horizon 1.2586239576339722
+sky_stress: B_overcast_45000_down 1.9828159809112549
+[info] editor: frame time 8.459819 ms
+sky_stress: B_overcast_70000_horizon 1.248128056526184
+sky_stress: B_overcast_70000_down 1.3905600309371948
+sky_stress: B_overcast_150000_horizon 1.090432047843933
+[info] editor: frame time 8.403846 ms
+sky_stress: B_overcast_150000_down 2.250943899154663
+sky_stress: B_thunderheads_2_horizon 3.793344020843506
+sky_stress: B_thunderheads_300_horizon 3.2318079471588135
+[info] editor: frame time 8.896950 ms
+sky_stress: B_thunderheads_1700_horizon 1.7195839881896973
+sky_stress: B_thunderheads_1700_down 3.7104640007019043
+sky_stress: B_thunderheads_3800_horizon 1.5472960472106934
+sky_stress: B_thunderheads_3800_down 2.2780160903930664
+[info] editor: frame time 8.532465 ms
+sky_stress: B_thunderheads_10000_horizon 1.701632022857666
+sky_stress: B_thunderheads_10000_down 1.5751359462738037
+sky_stress: B_thunderheads_20000_horizon 1.757599949836731
+[info] editor: frame time 8.417205 ms
+sky_stress: B_thunderheads_20000_down 1.6240639686584473
+sky_stress: B_thunderheads_45000_horizon 1.3201600313186646
+sky_stress: B_thunderheads_45000_down 1.5374079942703247
+[info] editor: frame time 8.431012 ms
+sky_stress: B_thunderheads_70000_horizon 1.2855360507965088
+sky_stress: B_thunderheads_70000_down 2.1157119274139404
+sky_stress: B_thunderheads_150000_horizon 1.099776029586792
+[info] editor: frame time 8.417636 ms
+sky_stress: B_thunderheads_150000_down 1.3227519989013672
+[info] editor: imported C:/Users/gagem/Downloads/giant-editor-windows/fogb1_stress/sky_stress_out/person.glb: 43760 triangles, 720 clusters in 10 levels (0.30 s), 3 parts, skinned: 19 joints, 3 clips
+[info] editor: frame time 8.881190 ms
+sky_stress: C_giant_above_deck 2.210495948791504
+[info] editor: frame time 8.504084 ms
+sky_stress: C_giant_side_upper 1.918015956878662
+sky_stress: C_giant_side_upper_nocloud 1.8125760555267334
+[info] editor: frame time 9.076403 ms
+sky_stress: C_giant_street_up 3.6197121143341064
+sky_stress: D_blend_00s 2.8088319301605225
+[info] editor: frame time 8.697307 ms
+sky_stress: D_blend_02s 4.044127941131592
+sky_stress: D_blend_04s 4.116864204406738
+[info] editor: frame time 8.417711 ms
+sky_stress: D_blend_06s 4.100607872009277
+sky_stress: D_blend_08s 4.22105598449707
+sky_stress: D_blend_10s 4.356639862060547
+[info] editor: frame time 8.488586 ms
+sky_stress: D_blend_12s 4.3061442375183105
+sky_stress: D_blend_14s 4.122079849243164
+[info] editor: frame time 8.446161 ms
+sky_stress: D_blend_16s 4.173664093017578
+sky_stress: D_blend_18s 4.113728046417236
+[info] editor: frame time 8.416756 ms
+sky_stress: D_blend_20s 4.06112003326416
+sky_stress: D_sleet_-2.0 4.112415790557861
+sky_stress: D_sleet_+0.4 4.280064105987549
+[info] editor: frame time 8.651167 ms
+sky_stress: D_sleet_+0.6 4.471072196960449
+sky_stress: D_sleet_+3.0 4.157472133636475
+[info] editor: frame time 8.446628 ms
+sky_stress: E_wind200_rain_12.0_street 4.587935924530029
+sky_stress: E_wind200_rain_12.0_air300 4.001215934753418
+sky_stress: E_wind200_storm_12.0_street 4.534783840179443
+[info] editor: frame time 8.679112 ms
+sky_stress: E_wind200_storm_12.0_air300 4.131584167480469
+sky_stress: E_wind200_blizzard_12.0_street 4.428639888763428
+sky_stress: E_wind200_blizzard_12.0_air300 3.9161601066589355
+sky_stress: E_haze0_12.0_street 3.6849920749664307
+[info] editor: frame time 8.924956 ms
+sky_stress: E_haze0_12.0_air300 2.9707839488983154
+sky_stress: E_haze10_12.0_street 4.152927875518799
+sky_stress: E_haze10_12.0_air300 3.118175983428955
+[info] editor: frame time 8.805299 ms
+sky_stress: E_fog1_h1_12.0_street 4.2881598472595215
+sky_stress: E_fog1_h1_12.0_air300 3.0192320346832275
+sky_stress: E_fog1_h10000_12.0_street 4.228288173675537
+[info] editor: frame time 8.617601 ms
+sky_stress: E_fog1_h10000_12.0_air300 2.9969921112060547
+sky_stress: E_fog1_h1_snow_12.0_street 4.305503845214844
+sky_stress: E_fog1_h1_snow_12.0_air300 3.374527931213379
+[info] editor: frame time 8.804894 ms
+sky_stress: E_scale025_12.0_street 4.473311901092529
+sky_stress: E_scale025_12.0_air300 3.0577280521392822
+sky_stress: E_scale4_12.0_street 4.155519962310791
+[info] editor: frame time 8.723306 ms
+sky_stress: E_scale4_12.0_air300 2.9975359439849854
+sky_stress: E_base100_thick10k_12.0_street 4.0786237716674805
+sky_stress: E_base100_thick10k_12.0_air300 3.228640079498291
+[info] editor: frame time 8.820643 ms
+sky_stress: E_base10k_thick10k_12.0_street 4.421823978424072
+sky_stress: E_base10k_thick10k_12.0_air300 3.1184000968933105
+sky_stress: E_cover081_12.0_street 4.291711807250977
+sky_stress: E_cover081_12.0_air300 3.032543897628784
+[info] editor: frame time 8.900240 ms
+sky_stress: E_cover082_12.0_street 4.280032157897949
+sky_stress: E_cover082_12.0_air300 2.8289599418640137
+sky_stress: E_wind200_rain_19.8_street 5.58076810836792
+[info] editor: frame time 8.705042 ms
+sky_stress: E_wind200_rain_19.8_air300 4.089695930480957
+sky_stress: E_wind200_storm_19.8_street 5.596767902374268
+sky_stress: E_wind200_storm_19.8_air300 3.925823926925659
+[info] editor: frame time 8.852593 ms
+sky_stress: E_wind200_blizzard_19.8_street 5.731935977935791
+sky_stress: E_wind200_blizzard_19.8_air300 3.955519914627075
+sky_stress: E_haze0_19.8_street 5.183199882507324
+[info] editor: frame time 8.720712 ms
+sky_stress: E_haze0_19.8_air300 2.795423984527588
+sky_stress: E_haze10_19.8_street 5.052127838134766
+sky_stress: E_haze10_19.8_air300 2.9095358848571777
+[info] editor: frame time 8.837795 ms
+sky_stress: E_fog1_h1_19.8_street 5.065792083740234
+sky_stress: E_fog1_h1_19.8_air300 3.152992010116577
+sky_stress: E_fog1_h10000_19.8_street 4.8440961837768555
+[info] editor: frame time 8.645693 ms
+sky_stress: E_fog1_h10000_19.8_air300 2.713279962539673
+sky_stress: E_fog1_h1_snow_19.8_street 5.05679988861084
+sky_stress: E_fog1_h1_snow_19.8_air300 3.317631959915161
+sky_stress: E_scale025_19.8_street 5.255680084228516
+[info] editor: frame time 8.913207 ms
+sky_stress: E_scale025_19.8_air300 3.103327989578247
+sky_stress: E_scale4_19.8_street 5.188896179199219
+sky_stress: E_scale4_19.8_air300 2.9954240322113037
+[info] editor: frame time 8.885067 ms
+sky_stress: E_base100_thick10k_19.8_street 5.17190408706665
+sky_stress: E_base100_thick10k_19.8_air300 3.002687931060791
+sky_stress: E_base10k_thick10k_19.8_street 5.254047870635986
+[info] editor: frame time 8.675425 ms
+sky_stress: E_base10k_thick10k_19.8_air300 2.76582407951355
+sky_stress: E_cover081_19.8_street 5.162240028381348
+sky_stress: E_cover081_19.8_air300 2.89520001411438
+[info] editor: frame time 8.822135 ms
+sky_stress: E_cover082_19.8_street 5.125279903411865
+sky_stress: E_cover082_19.8_air300 2.7674241065979004
+sky_stress: E_steps8_air300 2.848128080368042
+[info] editor: frame time 8.468297 ms
+sky_stress: E_steps8_inside 1.3536319732666016
+sky_stress: E_steps48_air300 3.031167984008789
+[info] editor: frame time 8.620766 ms
+sky_stress: E_steps48_inside 1.447808027267456
+sky_stress: E_steps128_air300 3.031775951385498
+sky_stress: E_steps128_inside 1.5842880010604858
+[info] editor: frame time 8.821264 ms
+sky_stress: E_steps256_air300 3.1761600971221924
+sky_stress: E_steps256_inside 1.783903956413269
+[info] editor: frame time 8.414753 ms
+sky_stress: storms [{"anvil": 9637.12890625, "base": 1520.3299560546875, "distance": 17963.224325566334, "radius": 3688.232666015625, "strength": 0.44845759868621826, "top": 9592.2294921875, "x": 2185.894635830059, "z": 17829.73058718688}, {"anvil": 17734.244140625, "base": 1520.3299560546875, "distance": 22182.795677432834, "radius": 5910.951171875, "strength": 1.0, "top": 11275.1337890625, "x": 16692.007186403025, "z": -14610.041757496881}, {"anvil": 9464.263671875, "base": 1520.3299560546875, "distance": 45074.24355991897, "radius": 3652.251220703125, "strength": 1.0, "top": 10550.8232421875, "x": 42765.96598429207, "z": 14239.367469423305}]
+sky_stress: F_15km 1.5387200117111206
+sky_stress: F_under_base 1.728063941001892
+[info] editor: frame time 8.459942 ms
+sky_stress: F_inside_tower 1.5327999591827393
+sky_stress: F_above_anvil 1.5543999671936035
+[info] editor: frame time 8.375723 ms
+sky_stress: F_20km_over_deck_storms 1.7764159440994263
+sky_stress: F_night_storm_0 5.127744197845459
+sky_stress: F_night_storm_1 5.421216011047363
+sky_stress: F_night_storm_2 5.217184066772461
+[info] editor: frame time 9.283667 ms
+sky_stress: F_night_storm_3 5.549248218536377
+sky_stress: F_night_storm_4 5.474912166595459
+sky_stress: F_night_storm_5 5.2636799812316895
+[info] editor: frame time 8.573821 ms
+sky_stress: G_polar_midnight_street 4.461120128631592
+sky_stress: G_polar_midnight_south 4.336927890777588
+sky_stress: G_rain_20km 1.1194239854812622
+[info] editor: frame time 8.497066 ms
+sky_stress: G_snow_20km 1.0780479907989502
+sky_stress: G_rain_close 4.59552001953125
+[info] editor: frame time 8.918678 ms
+sky_stress: G_blizzard_close 4.635072231292725
+sky_stress: G_wrap_0 1.5792959928512573
+sky_stress: G_wrap_1 1.5628479719161987
+sky_stress: G_wrap_2 1.5588480234146118
+sky_stress: G_wrap_3 1.5855040550231934
+sky_stress: G_wrap_4 1.5536960363388062
+sky_stress: G_wrap_5 1.5537919998168945
+[info] editor: frame time 8.600424 ms
+sky_stress: G_wrap_6 1.5513919591903687
+sky_stress: G_wrap_7 1.5894399881362915
+sky_stress: T_clear_03.60_street 4.327648162841797
+sky_stress: T_clear_03.60_air300 2.566688060760498
+[info] editor: frame time 9.164362 ms
+sky_stress: T_clear_04.25_street 5.786431789398193
+sky_stress: T_clear_04.25_air300 2.913952112197876
+sky_stress: T_clear_05.00_street 4.695648193359375
+[info] editor: frame time 8.660474 ms
+sky_stress: T_clear_05.00_air300 2.8902080059051514
+sky_stress: T_clear_06.00_street 4.191487789154053
+sky_stress: T_clear_06.00_air300 2.6802239418029785
+sky_stress: T_clear_18.50_street 4.528800010681152
+[info] editor: frame time 8.895841 ms
+sky_stress: T_clear_18.50_air300 2.786303997039795
+sky_stress: T_clear_19.40_street 5.114975929260254
+sky_stress: T_clear_19.40_air300 2.9857280254364014
+[info] editor: frame time 8.791008 ms
+sky_stress: T_clear_19.80_street 5.243552207946777
+sky_stress: T_clear_19.80_air300 2.6523520946502686
+sky_stress: T_clear_20.40_street 3.8996479511260986
+[info] editor: frame time 8.660642 ms
+sky_stress: T_clear_20.40_air300 2.458656072616577
+sky_stress: T_fair_03.60_street 4.330944061279297
+sky_stress: T_fair_03.60_air300 2.6300480365753174
+[info] editor: frame time 8.793277 ms
+sky_stress: T_fair_04.25_street 5.783840179443359
+sky_stress: T_fair_04.25_air300 2.7894721031188965
+sky_stress: T_fair_05.00_street 4.5030717849731445
+[info] editor: frame time 8.674831 ms
+sky_stress: T_fair_05.00_air300 3.010240077972412
+sky_stress: T_fair_06.00_street 4.5346879959106445
+sky_stress: T_fair_06.00_air300 2.898400068283081
+[info] editor: frame time 8.837023 ms
+sky_stress: T_fair_18.50_street 4.449728012084961
+sky_stress: T_fair_18.50_air300 3.054879903793335
+sky_stress: T_fair_19.40_street 5.172224044799805
+sky_stress: T_fair_19.40_air300 3.146143913269043
+[info] editor: frame time 8.812186 ms
+sky_stress: T_fair_19.80_street 5.477183818817139
+sky_stress: T_fair_19.80_air300 2.9342401027679443
+sky_stress: T_fair_20.40_street 4.396992206573486
+[info] editor: frame time 8.742671 ms
+sky_stress: T_fair_20.40_air300 2.639552116394043
+sky_stress: T_cloudy_03.60_street 4.385536193847656
+sky_stress: T_cloudy_03.60_air300 2.7711360454559326
+[info] editor: frame time 8.792557 ms
+sky_stress: T_cloudy_04.25_street 5.4009599685668945
+sky_stress: T_cloudy_04.25_air300 2.8452160358428955
+sky_stress: T_cloudy_05.00_street 5.14134407043457
+[info] editor: frame time 8.720656 ms
+sky_stress: T_cloudy_05.00_air300 3.021120071411133
+sky_stress: T_cloudy_06.00_street 4.389440059661865
+sky_stress: T_cloudy_06.00_air300 3.0219199657440186
+[info] editor: frame time 8.868018 ms
+sky_stress: T_cloudy_18.50_street 4.1841278076171875
+sky_stress: T_cloudy_18.50_air300 2.8986880779266357
+sky_stress: T_cloudy_19.40_street 5.1454081535339355
+[info] editor: frame time 8.722798 ms
+sky_stress: T_cloudy_19.40_air300 3.122879981994629
+sky_stress: T_cloudy_19.80_street 5.414048194885254
+sky_stress: T_cloudy_19.80_air300 2.933664083480835
+sky_stress: T_cloudy_20.40_street 4.575647830963135
+[info] editor: frame time 8.944689 ms
+sky_stress: T_cloudy_20.40_air300 2.7496960163116455
+sky_stress: T_overcast_03.60_street 4.48038387298584
+sky_stress: T_overcast_03.60_air300 2.7225279808044434
+[info] editor: frame time 8.776583 ms
+sky_stress: T_overcast_04.25_street 5.855711936950684
+sky_stress: T_overcast_04.25_air300 2.9414079189300537
+sky_stress: T_overcast_05.00_street 4.925759792327881
+[info] editor: frame time 8.645132 ms
+sky_stress: T_overcast_05.00_air300 3.1373438835144043
+sky_stress: T_overcast_06.00_street 4.474559783935547
+sky_stress: T_overcast_06.00_air300 2.8385279178619385
+[info] editor: frame time 8.805481 ms
+sky_stress: T_overcast_18.50_street 4.594016075134277
+sky_stress: T_overcast_18.50_air300 3.1567039489746094
+sky_stress: T_overcast_19.40_street 5.372447967529297
+[info] editor: frame time 8.677339 ms
+sky_stress: T_overcast_19.40_air300 3.047391891479492
+sky_stress: T_overcast_19.80_street 5.554272174835205
+sky_stress: T_overcast_19.80_air300 2.9440319538116455
+[info] editor: frame time 8.789749 ms
+sky_stress: T_overcast_20.40_street 4.4403839111328125
+sky_stress: T_overcast_20.40_air300 2.7681920528411865
+sky_stress: T_rain_03.60_street 4.663904190063477
+sky_stress: T_rain_03.60_air300 3.7935359477996826
+[info] editor: frame time 8.784008 ms
+sky_stress: T_rain_04.25_street 5.8488640785217285
+sky_stress: T_rain_04.25_air300 3.900831937789917
+sky_stress: T_rain_05.00_street 5.059967994689941
+[info] editor: frame time 8.804333 ms
+sky_stress: T_rain_05.00_air300 3.958847999572754
+sky_stress: T_rain_06.00_street 4.853504180908203
+sky_stress: T_rain_06.00_air300 4.0932159423828125
+[info] editor: frame time 8.850846 ms
+sky_stress: T_rain_18.50_street 5.018335819244385
+sky_stress: T_rain_18.50_air300 3.8601601123809814
+sky_stress: T_rain_19.40_street 5.597568035125732
+[info] editor: frame time 8.709050 ms
+sky_stress: T_rain_19.40_air300 4.307424068450928
+sky_stress: T_rain_19.80_street 5.9213762283325195
+sky_stress: T_rain_19.80_air300 3.642751932144165
+[info] editor: frame time 8.866451 ms
+sky_stress: T_rain_20.40_street 4.662367820739746
+sky_stress: T_rain_20.40_air300 3.718400001525879
+sky_stress: T_fog_03.60_street 4.548960208892822
+[info] editor: frame time 8.676473 ms
+sky_stress: T_fog_03.60_air300 2.761215925216675
+sky_stress: T_fog_04.25_street 6.024928092956543
+sky_stress: T_fog_04.25_air300 2.943039894104004
+sky_stress: T_fog_05.00_street 4.919424057006836
+[info] editor: frame time 8.865750 ms
+sky_stress: T_fog_05.00_air300 3.0213119983673096
+sky_stress: T_fog_06.00_street 4.481344223022461
+sky_stress: T_fog_06.00_air300 3.1221439838409424
+[info] editor: frame time 8.836411 ms
+sky_stress: T_fog_18.50_street 4.672863960266113
+sky_stress: T_fog_18.50_air300 2.9028799533843994
+sky_stress: T_fog_19.40_street 5.182496070861816
+[info] editor: frame time 8.677423 ms
+sky_stress: T_fog_19.40_air300 3.250175952911377
+sky_stress: T_fog_19.80_street 5.351871967315674
+sky_stress: T_fog_19.80_air300 2.9335999488830566
+[info] editor: frame time 8.820642 ms
+sky_stress: T_fog_20.40_street 4.512479782104492
+sky_stress: T_fog_20.40_air300 2.836735963821411
+sky_stress: T_snow_03.60_street 4.733471870422363
+[info] editor: frame time 8.662842 ms
+sky_stress: T_snow_03.60_air300 3.1543679237365723
+sky_stress: T_snow_04.25_street 6.362175941467285
+sky_stress: T_snow_04.25_air300 3.544703960418701
+[info] editor: frame time 8.805883 ms
+sky_stress: T_snow_05.00_street 4.815743923187256
+sky_stress: T_snow_05.00_air300 3.6573760509490967
+sky_stress: T_snow_06.00_street 4.663167953491211
+sky_stress: T_snow_06.00_air300 3.6997759342193604
+[info] editor: frame time 8.817391 ms
+sky_stress: T_snow_18.50_street 4.6178879737854
+sky_stress: T_snow_18.50_air300 3.4998719692230225
+sky_stress: T_snow_19.40_street 5.177792072296143
+[info] editor: frame time 8.784252 ms
+sky_stress: T_snow_19.40_air300 3.82259202003479
+sky_stress: T_snow_19.80_street 5.501791954040527
+sky_stress: T_snow_19.80_air300 3.579360008239746
+[info] editor: frame time 8.804166 ms
+sky_stress: T_snow_20.40_street 4.608287811279297
+sky_stress: T_snow_20.40_air300 2.9693760871887207
+sky_stress: T_storm_03.60_street 4.944863796234131
+[info] editor: frame time 8.678460 ms
+sky_stress: T_storm_03.60_air300 3.7741119861602783
+sky_stress: T_storm_04.25_street 6.453983783721924
+sky_stress: T_storm_04.25_air300 4.02291202545166
+[info] editor: frame time 8.852471 ms
+sky_stress: T_storm_05.00_street 5.424543857574463
+sky_stress: T_storm_05.00_air300 4.198368072509766
+sky_stress: T_storm_06.00_street 4.962143898010254
+[info] editor: frame time 8.738251 ms
+sky_stress: T_storm_06.00_air300 4.0643839836120605
+sky_stress: T_storm_18.50_street 4.9325761795043945
+sky_stress: T_storm_18.50_air300 3.9939520359039307
+sky_stress: T_storm_19.40_street 5.761055946350098
+[info] editor: frame time 8.961527 ms
+sky_stress: T_storm_19.40_air300 4.140895843505859
+sky_stress: T_storm_19.80_street 5.699295997619629
+sky_stress: T_storm_19.80_air300 3.963871955871582
+[info] editor: frame time 8.881917 ms
+sky_stress: T_storm_20.40_street 4.928383827209473
+sky_stress: T_storm_20.40_air300 3.6878719329833984
+sky_stress: N_clear_23.0_d168_street 3.8880960941314697
+[info] editor: frame time 8.645941 ms
+sky_stress: N_clear_23.0_d168_air300 2.828864097595215
+sky_stress: N_clear_23.0_d168_lamp 3.9744319915771484
+sky_stress: N_clear_23.0_d168_up 2.5569279193878174
+[info] editor: frame time 8.653155 ms
+sky_stress: N_clear_02.0_d168_street 3.8845438957214355
+sky_stress: N_clear_02.0_d168_air300 2.806720018386841
+sky_stress: N_fair_23.0_d168_street 4.151616096496582
+[info] editor: frame time 8.632801 ms
+sky_stress: N_fair_23.0_d168_air300 2.9622080326080322
+sky_stress: N_fair_23.0_d168_lamp 4.061823844909668
+sky_stress: N_fair_23.0_d168_up 2.574944019317627
+[info] editor: frame time 8.668069 ms
+sky_stress: N_fair_02.0_d168_street 4.800415992736816
+sky_stress: N_fair_02.0_d168_air300 3.0711679458618164
+sky_stress: N_cloudy_23.0_d168_street 4.303999900817871
+sky_stress: N_cloudy_23.0_d168_air300 2.938080072402954
+[info] editor: frame time 8.803143 ms
+sky_stress: N_cloudy_23.0_d168_lamp 4.25705623626709
+sky_stress: N_cloudy_23.0_d168_up 2.700511932373047
+sky_stress: N_cloudy_02.0_d168_street 4.405055999755859
+[info] editor: frame time 8.631256 ms
+sky_stress: N_cloudy_02.0_d168_air300 3.1621758937835693
+sky_stress: N_overcast_23.0_d168_street 4.356639862060547
+sky_stress: N_overcast_23.0_d168_air300 3.2758400440216064
+[info] editor: frame time 8.789749 ms
+sky_stress: N_overcast_23.0_d168_lamp 4.035679817199707
+sky_stress: N_overcast_23.0_d168_up 2.6267199516296387
+sky_stress: N_overcast_02.0_d168_street 4.803328037261963
+[info] editor: frame time 8.471999 ms
+sky_stress: N_overcast_02.0_d168_air300 2.978463888168335
+sky_stress: N_rain_23.0_d168_street 4.8012800216674805
+sky_stress: N_rain_23.0_d168_air300 3.910655975341797
+[info] editor: frame time 8.837648 ms
+sky_stress: N_rain_23.0_d168_lamp 4.4516801834106445
+sky_stress: N_rain_23.0_d168_up 2.9582080841064453
+sky_stress: N_rain_02.0_d168_street 4.675136089324951
+[info] editor: frame time 8.500878 ms
+sky_stress: N_rain_02.0_d168_air300 3.95961594581604
+sky_stress: N_storm_23.0_d168_street 4.645472049713135
+sky_stress: N_storm_23.0_d168_air300 4.323616027832031
+sky_stress: N_storm_23.0_d168_lamp 4.632512092590332
+[info] editor: frame time 8.926180 ms
+sky_stress: N_storm_23.0_d168_up 2.930432081222534
+sky_stress: N_storm_02.0_d168_street 4.927999973297119
+sky_stress: N_storm_02.0_d168_air300 4.072415828704834
+[info] editor: frame time 8.668233 ms
+sky_stress: N_thunderheads_23.0_d168_street 4.774208068847656
+sky_stress: N_thunderheads_23.0_d168_air300 3.536639928817749
+sky_stress: N_thunderheads_23.0_d168_lamp 4.336383819580078
+[info] editor: frame time 8.677000 ms
+sky_stress: N_thunderheads_23.0_d168_up 2.770047903060913
+sky_stress: N_thunderheads_02.0_d168_street 4.807807922363281
+sky_stress: N_thunderheads_02.0_d168_air300 3.716032028198242
+[info] editor: frame time 8.638224 ms
+sky_stress: N_snow_23.0_d168_street 4.51526403427124
+sky_stress: N_snow_23.0_d168_air300 3.743648052215576
+sky_stress: N_snow_23.0_d168_lamp 4.663487911224365
+[info] editor: frame time 8.662299 ms
+sky_stress: N_snow_23.0_d168_up 2.894752025604248
+sky_stress: N_snow_02.0_d168_street 4.7579522132873535
+sky_stress: N_snow_02.0_d168_air300 3.8778879642486572
+[info] editor: frame time 8.653497 ms
+sky_stress: N_blizzard_23.0_d168_street 4.786496162414551
+sky_stress: N_blizzard_23.0_d168_air300 3.9884800910949707
+sky_stress: N_blizzard_23.0_d168_lamp 4.623904228210449
+sky_stress: N_blizzard_23.0_d168_up 3.172384023666382
+[info] editor: frame time 8.803795 ms
+sky_stress: N_blizzard_02.0_d168_street 4.989408016204834
+sky_stress: N_blizzard_02.0_d168_air300 4.251840114593506
+sky_stress: N_fog_23.0_d168_street 4.6433281898498535
+[info] editor: frame time 8.690962 ms
+sky_stress: N_fog_23.0_d168_air300 3.066335916519165
+sky_stress: N_fog_23.0_d168_lamp 4.104896068572998
+sky_stress: N_fog_23.0_d168_up 2.6842880249023438
+[info] editor: frame time 8.622824 ms
+sky_stress: N_fog_02.0_d168_street 4.534656047821045
+sky_stress: N_fog_02.0_d168_air300 3.2014400959014893
+sky_stress: N_clear_23.0_d183_street 3.668800115585327
+[info] editor: frame time 8.631879 ms
+sky_stress: N_clear_23.0_d183_air300 2.4709439277648926
+sky_stress: N_clear_23.0_d183_lamp 3.703200101852417
+sky_stress: N_clear_23.0_d183_up 1.8752319812774658
+[info] editor: frame time 8.653629 ms
+sky_stress: N_clear_02.0_d183_street 4.073887825012207
+sky_stress: N_clear_02.0_d183_air300 2.6293439865112305
+sky_stress: N_fair_23.0_d183_street 4.161503791809082
+[info] editor: frame time 8.632288 ms
+sky_stress: N_fair_23.0_d183_air300 2.7567999362945557
+sky_stress: N_fair_23.0_d183_lamp 3.8885440826416016
+sky_stress: N_fair_23.0_d183_up 1.7332160472869873
+sky_stress: N_fair_02.0_d183_street 4.127679824829102
+[info] editor: frame time 8.709941 ms
+sky_stress: N_fair_02.0_d183_air300 2.798975944519043
+sky_stress: N_cloudy_23.0_d183_street 4.131519794464111
+sky_stress: N_cloudy_23.0_d183_air300 2.636159896850586
+[info] editor: frame time 8.789846 ms
+sky_stress: N_cloudy_23.0_d183_lamp 3.863840103149414
+sky_stress: N_cloudy_23.0_d183_up 2.2523200511932373
+sky_stress: N_cloudy_02.0_d183_street 4.1090240478515625
+[info] editor: frame time 8.500649 ms
+sky_stress: N_cloudy_02.0_d183_air300 2.9177920818328857
+sky_stress: N_overcast_23.0_d183_street 3.8480958938598633
+sky_stress: N_overcast_23.0_d183_air300 2.544703960418701
+[info] editor: frame time 8.805360 ms
+sky_stress: N_overcast_23.0_d183_lamp 3.814784049987793
+sky_stress: N_overcast_23.0_d183_up 2.050112009048462
+sky_stress: N_overcast_02.0_d183_street 4.193183898925781
+[info] editor: frame time 8.471773 ms
+sky_stress: N_overcast_02.0_d183_air300 2.6269121170043945
+sky_stress: N_rain_23.0_d183_street 4.211520195007324
+sky_stress: N_rain_23.0_d183_air300 3.440256118774414
+sky_stress: N_rain_23.0_d183_lamp 4.3014397621154785
+[info] editor: frame time 8.896998 ms
+sky_stress: N_rain_23.0_d183_up 2.434175968170166
+sky_stress: N_rain_02.0_d183_street 4.567872047424316
+sky_stress: N_rain_02.0_d183_air300 3.4351999759674072
+[info] editor: frame time 8.684091 ms
+sky_stress: N_storm_23.0_d183_street 4.521056175231934
+sky_stress: N_storm_23.0_d183_air300 3.6295039653778076
+sky_stress: N_storm_23.0_d183_lamp 4.516448020935059
+[info] editor: frame time 8.721318 ms
+sky_stress: N_storm_23.0_d183_up 2.3648319244384766
+sky_stress: N_storm_02.0_d183_street 4.625247955322266
+sky_stress: N_storm_02.0_d183_air300 3.746079921722412
+[info] editor: frame time 8.653853 ms
+sky_stress: N_thunderheads_23.0_d183_street 4.3021440505981445
+sky_stress: N_thunderheads_23.0_d183_air300 2.8754560947418213
+sky_stress: N_thunderheads_23.0_d183_lamp 3.9187519550323486
+[info] editor: frame time 8.676399 ms
+sky_stress: N_thunderheads_23.0_d183_up 2.5273919105529785
+sky_stress: N_thunderheads_02.0_d183_street 4.2020158767700195
+sky_stress: N_thunderheads_02.0_d183_air300 3.032480001449585
+[info] editor: frame time 8.623682 ms
+sky_stress: N_snow_23.0_d183_street 4.23635196685791
+sky_stress: N_snow_23.0_d183_air300 3.3477120399475098
+sky_stress: N_snow_23.0_d183_lamp 4.077631950378418
+sky_stress: N_snow_23.0_d183_up 2.5201919078826904
+[info] editor: frame time 8.726309 ms
+sky_stress: N_snow_02.0_d183_street 4.396639823913574
+sky_stress: N_snow_02.0_d183_air300 3.40447998046875
+sky_stress: N_blizzard_23.0_d183_street 4.523327827453613
+[info] editor: frame time 8.693480 ms
+sky_stress: N_blizzard_23.0_d183_air300 3.780735969543457
+sky_stress: N_blizzard_23.0_d183_lamp 4.1636481285095215
+sky_stress: N_blizzard_23.0_d183_up 2.506272077560425
+[info] editor: frame time 8.697219 ms
+sky_stress: N_blizzard_02.0_d183_street 4.768095970153809
+sky_stress: N_blizzard_02.0_d183_air300 3.585632085800171
+sky_stress: N_fog_23.0_d183_street 4.085440158843994
+[info] editor: frame time 8.662115 ms
+sky_stress: N_fog_23.0_d183_air300 2.883455991744995
+sky_stress: N_fog_23.0_d183_lamp 3.988800048828125
+sky_stress: N_fog_23.0_d183_up 1.828768014907837
+[info] editor: frame time 8.608270 ms
+sky_stress: N_fog_02.0_d183_street 4.174015998840332
+sky_stress: N_fog_02.0_d183_air300 2.663968086242676
+sky_stress: N_lightning_lamp_0 5.894559860229492
+sky_stress: N_lightning_lamp_1 5.5932159423828125
+sky_stress: N_lightning_lamp_2 5.643904209136963
+[info] editor: frame time 8.837282 ms
+sky_stress: N_lightning_lamp_3 5.682784080505371
+sky_stress: M_jump_blizzard_0 4.9128642082214355
+sky_stress: M_jump_blizzard_1 4.747231960296631
+sky_stress: M_jump_blizzard_2 4.64415979385376
+sky_stress: M_jump_blizzard_3 4.584991931915283
+sky_stress: M_jump_blizzard_4 4.679391860961914
+sky_stress: M_jump_rain_0 4.358208179473877
+sky_stress: M_jump_rain_1 4.620287895202637
+sky_stress: M_jump_rain_2 4.189824104309082
+sky_stress: M_jump_rain_3 4.543776035308838
+sky_stress: M_jump_rain_4 4.252064228057861
+sky_stress: M_climb_00 4.521215915679932
+sky_stress: M_climb_01 5.436416149139404
+sky_stress: M_climb_02 3.358975887298584
+sky_stress: M_climb_03 2.5918080806732178
+sky_stress: M_climb_04 1.632416009902954
+sky_stress: M_climb_05 1.6540800333023071
+sky_stress: M_climb_06 1.7390400171279907
+sky_stress: M_climb_07 1.6788159608840942
+sky_stress: M_climb_08 1.6283199787139893
+[info] editor: frame time 9.423502 ms
+sky_stress: M_climb_09 1.64518404006958
+sky_stress: M_climb_10 1.7190719842910767
+sky_stress: M_climb_11 1.7342400550842285
+sky_stress: M_climb_12 1.6431360244750977
+sky_stress: M_climb_13 1.621343970298767
+sky_stress: M_climb_14 1.549631953239441
+sky_stress: M_climb_15 1.2599999904632568
+sky_stress: M_fly_0 3.974400043487549
+sky_stress: M_fly_1 4.836128234863281
+sky_stress: M_fly_2 4.7387518882751465
+sky_stress: M_fly_3 4.6714558601379395
+sky_stress: M_fly_4 4.99564790725708
+sky_stress: M_fly_5 5.154848098754883
+sky_stress: M_fly_6 4.651040077209473
+sky_stress: M_fly_7 4.536159992218018
+sky_stress: M_fly_8 4.600895881652832
+sky_stress: M_fly_9 4.6433281898498535
+sky_stress: M_teleport_0 1.460576057434082
+sky_stress: M_teleport_1 1.6889599561691284
+sky_stress: M_teleport_2 1.4536000490188599
+sky_stress: M_teleport_3 4.067008018493652
+sky_stress: M_spin_0 3.955967903137207
+sky_stress: M_spin_1 4.676608085632324
+sky_stress: M_spin_2 4.648255825042725
+sky_stress: M_spin_3 5.387199878692627
+sky_stress: M_spin_4 5.09276819229126
+sky_stress: M_spin_5 5.136320114135742
+sky_stress: M_spin_6 4.496992111206055
+sky_stress: M_spin_7 4.848063945770264
+[info] editor: frame time 11.113724 ms
+sky_stress: M_straight_up_blizzard 2.7176640033721924
+sky_stress: M_straight_down_blizzard 4.01478385925293
+sky_stress: M_under_ground 4.456543922424316
+sky_stress: M_at_cloud_base 2.9653759002685547
+sky_stress: M_at_cloud_top 1.384544014930725
+[info] editor: frame time 8.673036 ms
+sky_stress: M_far_out_10000km 1.1556799411773682
+sky_stress: M_flip_00_clear 4.168288230895996
+sky_stress: M_flip_01_fair 4.070784091949463
+sky_stress: M_flip_02_cloudy 4.156479835510254
+sky_stress: M_flip_03_overcast 4.259456157684326
+sky_stress: M_flip_04_rain 4.098336219787598
+sky_stress: M_flip_05_storm 4.99945592880249
+sky_stress: M_flip_06_thunderheads 5.2325758934021
+sky_stress: M_flip_07_snow 5.320479869842529
+sky_stress: M_flip_08_blizzard 4.745535850524902
+sky_stress: M_flip_09_fog 4.236159801483154
+sky_stress: M_flip_10_clear 3.5279040336608887
+sky_stress: M_flip_11_fair 3.8459839820861816
+sky_stress: M_flip_12_cloudy 4.051072120666504
+sky_stress: M_flip_13_overcast 4.630591869354248
+sky_stress: M_flip_14_rain 4.532735824584961
+sky_stress: M_flip_15_storm 4.61846399307251
+sky_stress: M_flip_16_thunderheads 4.368896007537842
+sky_stress: M_flip_17_snow 3.991647958755493
+sky_stress: M_flip_18_blizzard 4.536479949951172
+sky_stress: M_flip_19_fog 4.436192035675049
+sky_stress: M_flip_end 4.846591949462891
+sky_stress: done
+hide_run4: focus handed back 0 times
+hide_run: editor/game window had the foreground in 0 checks
