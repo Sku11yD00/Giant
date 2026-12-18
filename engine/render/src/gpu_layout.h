@@ -1002,7 +1002,8 @@ struct SkyParams {
     // slowly, so a jump moves the eye through the rain's slant and never bends it (sky_common.slang
     // falling_kind).
     float fall_lift;
-    float pad_sky[2];
+    float place_y; // the camera's height wrapped at k_weather_wrap metres (a fall's face patterned down it: water.slang)
+    float pad_sky;
     GpuStormCell storms[12]; // render::k_max_storms
 };
 static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell));
