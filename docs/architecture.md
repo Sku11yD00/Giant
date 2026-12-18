@@ -2004,7 +2004,10 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   area, outline or erased dabs fades out over 48 m past its reach (its
   mask tiles end a tile past it); one kept out of water alone counts on to
   the horizon where no tile is (so far riverbeds take its colour). Only
-  with terrain layers (the terrain pass), and only while GPU foliage grows.
+  on terrain ground and while GPU foliage grows; ground with no layers is
+  shaded in the terrain pass as one layer of its plain look whenever a
+  visible dense layer has items (the editor's `ground_layered`), so far
+  grass shows there too.
   **Grass shade (`RenderSettings::grass_shade`).** Grown foliage casts no
   shadow of its own (the shadow cache plans from CPU instances, and a page
   a blade would cost what a field cannot pay), so the light a field of
@@ -6923,6 +6926,36 @@ cutscene edit are not refused while it takes frames (the time check does
 not catch an edit that leaves the time alone). A loop or hold cutscene is
 exported once through, up to `to`.
 
+### Tracks that push (kinematic tracks)
+
+A track moves its entity in the view only, but while physics is simulating
+the entity's body follows it: each frame, once the cutscene has posed its
+entities, `PhysicsState::drive_posed` hands their poses to
+`sim::ScenePhysics`. An entity driven so has its body made again kinematic
+whatever its own `body` says (fixed or dynamic), so it pushes dynamic bodies
+out of its way and is not pushed, and `move_kinematic` sends it to its pose
+by the end of the next step (a frame behind the drawing, as physics steps
+before the cutscene moves on). Until its kinematic body is made (queued like
+an edit, within the sync budget) nothing is moved. The first time a driven
+body is seen, and on a move faster than 120 m/s over the frame (a cut, a
+loop going round), it is put there at once (`set_transform`), so it never
+sweeps through what lies between. Kits are never driven (they stay fixed:
+their breaking goes by a fixed body, and making one again would mend it);
+neither are entities with body `none` (walkers, ragdolls). The track's scale
+is drawn but the body keeps the entity's.
+
+When the cutscene ends, an entity leaves its tracks, or simulating stops,
+the body is let go and made again as the scene has it: a fixed one where the
+scene put it, a dynamic one where it was last driven (at rest, drawn there,
+falling from there; stopping simulating puts everything back where the
+scene has it, as always). Another scene forgets what was driven. The set is
+compared each frame (a hash lookup an entity; nothing queued or allocated
+when it is the same); `get_physics` reports `driven`. Limits: a driven body
+is a new body, so a player riding it (a lift) is dropped when driving starts
+and ends. Stress: a cutscene's 64 tracks each sweeping a wall through four
+crates cost 0.9 ms a frame on average in a debug ASan build (letting all 64
+go: 0.45 ms).
+
 ## Where water goes (living-ground plan, piece 1)
 
 The living-ground plan (design: https://claude.ai/artifact/HC6jLZSP1N7uTPdMHeGueV)
@@ -10380,6 +10413,21 @@ and load, settings), which also route the real mouse and keys to screens.
   `editor/tests/test_game_package.cpp` and end to end by
   `tools/game_smoke.py`, which runs the packaged folder, moved, from
   another working folder.
+- **The water sandbox.** `tools/water_sandbox.py` builds the valley
+  gate's recipe on its own floor (a 16 m fall, an 11 m fall, the basin's
+  lake, the river cut at the sea's level where it meets it, the land
+  falling under a sea), six boulders in a gentle stretch, and a pond dug
+  by `sculpt_terrain` (live water leaves the recipe's own water alone).
+  Its keys are bound to `show_toast` only; the script sees each press in
+  `get_key_binds` (`presses`, `last`) and runs what the key means
+  itself (places by stopping and starting play under a camera put
+  there, crates, `set_water_rocks`, `set_water_falls`, `dent_ground`,
+  the pond's level raised and lowered with play stopped, `set_time`,
+  `set_weather` with `ice`), so keys can do what `bind_key` would not
+  let a world file do. Two presses within a poll (0.2 s) run once.
+  ctest `editor_water_sandbox` presses every key on the null device;
+  there nothing settles, so the pond's bakes are checked on a real GPU
+  only.
 
 Known limits: one font, no scripts beyond Latin (no CJK, Arabic or
 Cyrillic yet: the atlas would grow, or glyphs be made on demand on a

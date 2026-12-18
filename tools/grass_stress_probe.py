@@ -11,7 +11,9 @@ field, from 25 m up): instances wanted and grown (and `thin`, the share of densi
 they want more than the room), blades drawn (grown x blades a clump), triangles and clusters
 drawn, the GPU's passes, and the frame times of a slow walk through the grass (average, 99th
 percentile, worst, hitches); a picture of each view (screenshots/grass_stress_<room>_<view>.png),
-and from up high again with far_grass off (..._high_bare.png: bare ground past the grass).
+and from up high again with far_grass off (..._high_bare.png: bare ground past the grass); then from up high with
+the grass cut to a quarter of its reach, so it ends inside the clearing (..._high_near_end.png, and with far_grass
+off ..._high_near_end_bare.png): the far grass's own look, where it takes over from the blades.
 GRASS_SHORT_SPACING (default 0.25 m, the least allowed) sets the short grass's spacing.
 """
 import os
@@ -106,6 +108,17 @@ def run(exe, size, args, room, triangles):
                     tool("capture_screenshot", {"max_width": 3840, "file_name": f"grass_stress_{room}_{name}_bare"})
                     tool("set_render_settings", {"far_grass": 1})
                     editor.hover(10)
+                    # The grass ending inside the clearing (a quarter of its reach, 30 to 64 m): where far
+                    # grass takes over shows in this view, with it and without.
+                    tool("set_render_settings", {"foliage_distance": 0.25})
+                    editor.hover(60)
+                    tool("capture_screenshot", {"max_width": 3840, "file_name": f"grass_stress_{room}_{name}_near_end"})
+                    tool("set_render_settings", {"far_grass": 0})
+                    editor.hover(30)
+                    tool("capture_screenshot", {"max_width": 3840,
+                                                "file_name": f"grass_stress_{room}_{name}_near_end_bare"})
+                    tool("set_render_settings", {"far_grass": 1, "foliage_distance": 1})
+                    editor.hover(60)
             times = editor.fly(walk(tool, 60.0, 40.0), lambda stop, frame: None)
             s = frame_stats(times)
             print(f"grass_stress_probe: room {room} walk: {s['frames']} frames, average {s['average_ms']:.2f} ms, "

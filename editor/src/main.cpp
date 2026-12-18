@@ -1635,6 +1635,9 @@ int run(const Options& options) {
         }
         cutscenes.apply_camera(state.camera);
         cutscenes.follow(state.scene); // (a key or menu swapped the scene this frame: old events dropped)
+        // Its tracks' entities drive their bodies while simulating (kinematic: they push what is in
+        // the way, there by the next step); let go when it ends.
+        physics.drive_posed(state.scene, cutscenes.poses(), game_delta);
         if (!menus.paused() || export_frames) (void)cutscenes.run_fired(commands); // (a menu over play: events wait)
         play.place_figure(state.scene, walkers); // the player's body, where it stands (third person)
         // (And walking as the player does, if its clips are matched.)

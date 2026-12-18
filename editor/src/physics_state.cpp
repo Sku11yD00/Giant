@@ -244,6 +244,7 @@ void PhysicsState::notice_scene(const world::Scene& scene) {
     m_ground.forget(); // another scene's ground
     m_crush.clear(m_crushed);
     m_water_left.clear(); // (and the water left on it)
+    m_drive_last.clear(); // (ScenePhysics::clear forgets what it drove)
     m_rivers_run.clear();
     m_water_lifted = false;
     m_game_ground.forget();
@@ -267,12 +268,41 @@ void PhysicsState::set_simulating(bool on) {
         m_physics.wake_in_water(); // (the water kept while editing woke nothing: what it reaches floats now)
     }
     if (!on) {
+        // (Driven bodies let go first: made again where the scene has them, as everything is now.)
+        if (m_scene_at != nullptr && m_bodies.driven_count() != 0) m_bodies.set_driven(*m_scene_at, {});
+        m_drive_last.clear();
         m_bodies.reset_poses();
         m_forest.reset();
         m_dust.clear();
         m_ballistics.clear();
         m_wet.clear(); // (the bodies back where they were: dry)
         m_restore_ground = true; // with the scene, at the next update
+    }
+}
+
+void PhysicsState::drive_posed(const world::Scene& scene, const std::unordered_map<world::EntityId, world::Transform>& posed,
+                               double seconds) {
+    m_drive_ids.clear();
+    if (m_on) {
+        for (const auto& [id, pose] : posed) {
+            const world::Entity* e = scene.find(id);
+            // (Kits stay fixed; a body none has nothing to drive.)
+            if (e != nullptr && e->body != world::BodyKind::none && e->shape != world::Shape::kit) m_drive_ids.push_back(id);
+        }
+    }
+    if (m_drive_ids.empty() && m_bodies.driven_count() == 0) {
+        m_drive_last.clear();
+        return;
+    }
+    m_bodies.set_driven(scene, m_drive_ids);
+    std::erase_if(m_drive_last, [&](const auto& kept) { return !m_bodies.driven(kept.first); });
+    for (const world::EntityId id : m_drive_ids) {
+        const world::Transform& pose = posed.at(id);
+        const auto last = m_drive_last.find(id);
+        // Faster than k_drive_jump_speed over the frame (a cut, a loop going round): there at once.
+        const bool jump = last != m_drive_last.end() &&
+                          length(pose.position - last->second) > std::max(k_drive_jump_least, k_drive_jump_speed * std::max(seconds, 0.0));
+        if (m_bodies.drive(id, pose, jump)) m_drive_last[id] = pose.position;
     }
 }
 

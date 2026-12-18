@@ -1113,7 +1113,8 @@ struct RenderSettings {
     // lower blades go by how much leaf it holds there, times this (0 to 4;
     // 0: none).
     float grass_shade = 1.0f;
-    // Far grass (lit views, with terrain layers): past where GPU foliage grows (the last third of a
+    // Far grass (lit views, terrain ground: the editor gives plain ground one layer while dense
+    // grass grows): past where GPU foliage grows (the last third of a
     // kind's reach, and on to the horizon) the ground takes each kind's colour from afar (its
     // material's, with its texture's cut-out average), by how much of the ground its leaf hides
     // there by its rules (more where the view grazes); this scales the leaf (0 to 1; 0: bare ground
