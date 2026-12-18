@@ -518,6 +518,7 @@ void GameMenus::open(Menu menu, bool saving) {
     if (menu != Menu::none && m_menu == Menu::none && m_state.play != nullptr) m_state.play->release_keys();
     m_menu = menu;
     m_saving = saving;
+    m_message_key.clear();
     m_message.clear();
     m_notice.clear();
     m_reading = false;
@@ -533,18 +534,18 @@ void GameMenus::read_slots() {
     m_names.clear();
     m_newest.clear();
     if (m_state.saves == nullptr || m_state.world == nullptr) {
-        m_message = said(ui_values(), "saves.no_world");
+        say("saves.no_world");
         return;
     }
     const std::filesystem::path root = GameSaves::root(m_state);
     if (root.empty()) {
-        m_message = said(ui_values(), "saves.no_world");
+        say("saves.no_world");
         return;
     }
     const u64 hash = GameSaves::world_identity(*m_state.world);
     const std::string world_name = m_state.world->folder().filename().string(); // (as a save names its world)
     m_reading = true;
-    m_message = said(ui_values(), "saves.reading");
+    say("saves.reading");
     // On a job: every slot's manifest opened (no wait on the disk on the frame).
     m_jobs.submit(m_group, [this, root, hash, world_name, saving = m_saving, id = m_read_id] {
         struct Row {
@@ -591,8 +592,14 @@ void GameMenus::take_read() {
     m_slots = std::move(read->slots);
     m_names = std::move(read->names);
     m_newest = std::move(read->newest);
+    m_message_key.clear();
     m_message = std::move(read->message);
     show_values();
+}
+
+void GameMenus::say(std::string key) {
+    m_message = said(ui_values(), key);
+    m_message_key = std::move(key);
 }
 
 ui::Values* GameMenus::ui_values() const { return m_state.game_ui != nullptr ? &m_state.game_ui->values : nullptr; }
@@ -618,6 +625,9 @@ std::string GameMenus::next_language() const {
 void GameMenus::show_values() {
     if (m_state.game_ui == nullptr) return;
     ui::Values& v = m_state.game_ui->values;
+    m_strings_shown = v.strings();
+    m_languages_shown = {m_state.scene_generation, m_state.scene.languages_revision};
+    if (!m_message_key.empty()) m_message = said(&v, m_message_key); // (in the language as it is now)
     v.set("menu.pause", m_menu == Menu::pause);
     v.set("menu.saves", m_menu == Menu::saves);
     v.set("menu.settings", m_menu == Menu::settings);
@@ -675,6 +685,7 @@ GameMenus::Menu GameMenus::before() const {
 bool GameMenus::load(const std::string& slot) {
     const std::string error = m_state.saves->begin_load(m_state, slot, false);
     if (!error.empty()) {
+        m_message_key.clear();
         m_message = error;
         show_values();
         return false;
@@ -949,7 +960,7 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
             if (i >= m_slots.size()) return;
             const Slot& row = m_slots[i];
             if (!m_saving && (!row.readable || !row.of_this_world)) {
-                m_message = said(ui_values(), !row.readable ? "saves.unreadable" : "saves.older");
+                say(!row.readable ? "saves.unreadable" : "saves.older");
                 show_values();
                 return;
             }
@@ -963,6 +974,7 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
         }
         const std::string error = m_state.saves->begin_save(m_state, slot);
         if (!error.empty()) {
+            m_message_key.clear();
             m_message = error;
             show_values();
             return;
@@ -995,6 +1007,10 @@ bool GameMenus::update(const std::vector<platform::InputEvent>& events, float pi
     GameUi* ui = m_state.game_ui;
     const bool playing = play != nullptr && play->playing();
     take_read();
+    // The game's language changed (picked, or the world's languages): what the menus show in words again.
+    if (ui != nullptr && (ui->values.strings() != m_strings_shown ||
+                          m_languages_shown != std::pair{m_state.scene_generation, m_state.scene.languages_revision}))
+        show_values();
     // Play stopped (Quit, a load, a new scene, MCP) or started: a menu open goes.
     // (Not the loading screen over a game being loaded: the load itself stops the play there was and
     // may begin the loaded game's.)

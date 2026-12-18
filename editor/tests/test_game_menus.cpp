@@ -420,6 +420,7 @@ GIANT_TEST("game menus: the menus in the game's language; Language in the settin
         frame();
         frame();
         GIANT_CHECK(menus.settings().language == "fr" && game_ui.values.text("settings.language") == "Français");
+        GIANT_CHECK(game_ui.values.text("settings.vsync") == "Oui"); // (the words shown follow the language)
         GIANT_CHECK(stage.run("get_menu").value["settings"]["language"] == "fr");
         GIANT_CHECK(stage.run("open_menu", {{"menu", "pause"}}).ok);
         frame();

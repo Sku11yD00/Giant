@@ -55,8 +55,13 @@ Json languages_json(const EditorState& state) {
     for (const world::Language& l : state.scene.languages)
         list.push_back({{"code", l.code}, {"name", l.name}, {"strings", l.strings.size()}});
     Json out{{"languages", std::move(list)}, {"most", world::k_max_languages}, {"most_strings", world::k_max_language_strings}};
-    if (state.menus != nullptr) out["picked"] = state.menus->settings().language;
-    if (state.translations != nullptr) out["in_use"] = state.translations->language();
+    // (In use as it will be shown, worked out now: the strings are made in the frame, after the commands.)
+    const std::string picked = state.menus != nullptr ? state.menus->settings().language : std::string();
+    std::string in_use = state.scene.languages.empty() ? std::string() : state.scene.languages.front().code;
+    for (const world::Language& l : state.scene.languages)
+        if (l.code == picked) in_use = l.code;
+    out["picked"] = picked;
+    out["in_use"] = in_use;
     return out;
 }
 
@@ -178,6 +183,10 @@ void register_language_commands(ai::CommandRegistry& registry, EditorState& stat
              if (args.contains("text")) {
                  const std::string text = args["text"].get<std::string>();
                  if (state.game_ui != nullptr) {
+                     if (state.translations != nullptr) // (as it will be: made now if a change waits for the frame)
+                         state.translations->update(state.scene, state.scene_generation,
+                                                    state.menus != nullptr ? state.menus->settings().language : std::string(),
+                                                    state.game_ui->values);
                      out["shown"] = ui::fill_text(text, state.game_ui->values);
                  } else {
                      ui::Values values;

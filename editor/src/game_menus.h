@@ -48,6 +48,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace giant::ui {
@@ -208,6 +209,10 @@ private:
     ui::Values* ui_values() const;
     std::string language_shown() const; // the language in use, by name
     std::string next_language() const;  // the one after it among the world's
+    void say(std::string key); // m_message, in the game's language (again when it changes)
+    std::string m_message_key;
+    const void* m_strings_shown = nullptr; // the strings the values were shown with
+    std::pair<u64, u64> m_languages_shown{}; // and the scene's generation, languages_revision
     // Play begun from the menus (a new game, or the loaded one). A game: the loading screen stands
     // first (true). Else at once; false: the main menu, saying why not.
     bool begin_play();

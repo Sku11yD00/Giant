@@ -137,7 +137,7 @@ GIANT_TEST("translations: set_language, remove_language and get_languages, undoa
     ui::Values values;
     t.update(state.scene, state.scene_generation, "fr", values);
     r = run("get_languages", {{"text", "{#line.hello}, {#line.bye}!"}, {"engine_keys", true}}).value;
-    GIANT_CHECK(r["shown"] == "Bonjour, Bye!" && r["engine_keys"]["menu.resume"] == "Resume" && r["in_use"] == "fr");
+    GIANT_CHECK(r["shown"] == "Bonjour, Bye!" && r["engine_keys"]["menu.resume"] == "Resume" && r["in_use"] == "en"); // (no menus: none picked)
     // At most 32.
     for (int i = 0; i < 40; ++i) (void)run("set_language", {{"code", "l" + std::to_string(i)}});
     GIANT_CHECK(state.scene.languages.size() == world::k_max_languages);
