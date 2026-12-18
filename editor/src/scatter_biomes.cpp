@@ -134,6 +134,27 @@ const std::vector<BiomeSpec>& biomes() {
               {"id": "few", "op": "keep", "inputs": ["points"], "share": 0.25},
               {"id": "size", "op": "transform", "inputs": ["few"], "scale": [0.4, 1.2], "align": 0.8, "sink": 0.1}])"),
           dense("grass", 0.35f, 0.85f, 20.0f, 0.3f, 35.0f, 40.0f), dense("flowers", 1.4f, 0.4f, 16.0f, 0.7f, 25.0f, 30.0f)}},
+        // Along trails and roads (the recipe's paths, any surface): stones and roots at their edges,
+        // fallen sticks just off them, pebbles strewn on them. Followed live as a path is drawn or
+        // moved (the scatter world's paths are made again on a worker, its cells placed again).
+        {"trailside",
+         {graphed("rocks", R"([
+              {"id": "points", "op": "along", "feature": "paths", "spacing": 5, "jitter": 1, "offset": 0.5},
+              {"id": "few", "op": "keep", "inputs": ["points"], "share": 0.45},
+              {"id": "size", "op": "transform", "inputs": ["few"], "scale": [0.35, 1.1], "align": 0.8, "sink": 0.08}])"),
+          graphed("roots", R"([
+              {"id": "points", "op": "along", "feature": "paths", "spacing": 4, "jitter": 1, "offset": -0.15, "seed": 2},
+              {"id": "few", "op": "keep", "inputs": ["points"], "share": 0.35},
+              {"id": "size", "op": "transform", "inputs": ["few"], "scale": [0.6, 1.3], "align": 1, "sink": 0.05}])"),
+          graphed("sticks", R"([
+              {"id": "points", "op": "along", "feature": "paths", "spacing": 3, "jitter": 1, "offset": 1.2, "seed": 3},
+              {"id": "few", "op": "keep", "inputs": ["points"], "share": 0.3},
+              {"id": "clear", "op": "avoid_layer", "inputs": ["few"], "layer": "@rocks", "distance": 0.6},
+              {"id": "size", "op": "transform", "inputs": ["clear"], "scale": [0.6, 1.4], "align": 1}])"),
+          graphed("pebbles", R"([
+              {"id": "points", "op": "along", "feature": "paths", "spacing": 2.5, "jitter": 1, "offset": -0.9, "seed": 4},
+              {"id": "few", "op": "keep", "inputs": ["points"], "share": 0.3},
+              {"id": "size", "op": "transform", "inputs": ["few"], "scale": [0.12, 0.35], "align": 1, "sink": 0.02}])")}},
         {"rocky_slope",
          {graphed("rocks", R"([
               {"id": "points", "op": "sample", "spacing": 5, "jitter": 1},
@@ -238,7 +259,7 @@ std::optional<std::string> layer_graph(std::string_view nodes_text, std::string_
 } // namespace
 
 std::span<const std::string_view> scatter_biome_names() {
-    static constexpr std::array<std::string_view, 4> names{"forest", "meadow", "riverbank", "rocky_slope"};
+    static constexpr std::array<std::string_view, 5> names{"forest", "meadow", "riverbank", "rocky_slope", "trailside"};
     return names;
 }
 
@@ -254,7 +275,7 @@ std::optional<std::string> make_scatter_biome(std::string_view biome, std::strin
                                               const std::map<std::string, std::vector<world::ScatterItem>>& items, u32 seed,
                                               const ScatterBiomeBounds& bounds, ScatterBiome& out) {
     const BiomeSpec* spec = find_biome(biome);
-    if (spec == nullptr) return "no biome preset \"" + std::string(biome) + "\": forest, meadow, riverbank or rocky_slope";
+    if (spec == nullptr) return "no biome preset \"" + std::string(biome) + "\": forest, meadow, riverbank, rocky_slope or trailside";
     std::string roles;
     for (const LayerSpec& l : spec->layers) roles += (roles.empty() ? "" : ", ") + std::string(l.role);
     for (const auto& [role, list] : items) {

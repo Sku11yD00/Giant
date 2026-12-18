@@ -2507,3 +2507,91 @@ GIANT_TEST("scatter placer: a layer's draw distance keeps it to the cells near t
     GIANT_CHECK(pebbles_in(p, {3, 0}) > 0 && pebbles_in(p, {2, 0}) > 0 && pebbles_in(p, {0, 0}) == 0);
     GIANT_CHECK(p.take_changed().size() < 16);
 }
+
+GIANT_TEST("add_scatter_biome: trailside lays stones and roots at a path's edges, sticks off it, pebbles on it; they follow the path") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {255, 127}}, {"samples", 16}, {"height", 1}}).ok);
+    const Json trail = {{"kind", "path"}, {"surface", "trail"},
+                        {"path", Json::array({Json{{"x", 10}, {"z", 60}, {"width", 4}}, Json{{"x", 240}, {"z", 60}, {"width", 4}}})}};
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", Json::array({trail})}}).ok);
+    const Json items = {{"rocks", k_shape}, {"roots", k_shape}, {"sticks", k_shape}, {"pebbles", k_shape}};
+    const ai::CommandResult r = f.run("add_scatter_biome", {{"preset", "trailside"}, {"items", items}});
+    GIANT_CHECK(r.ok && r.value["layers"].size() == 4);
+    GIANT_CHECK(!f.run("add_scatter_biome", {{"preset", "trailside"}, {"items", {{"trees", k_tree}}}}).ok); // (no such role)
+    f.scatter.camera = {128.0, 0.0, 60.0};
+    place(f.scatter, f.state.scene);
+    const auto off_line = [](const world::ScatterPoint& q) { return std::abs(q.transform.position.z - 60.0); };
+    const std::vector<world::ScatterPoint> rocks = placed_of(f.scatter, f.state.scene, "trailside_rocks");
+    const std::vector<world::ScatterPoint> roots = placed_of(f.scatter, f.state.scene, "trailside_roots");
+    const std::vector<world::ScatterPoint> sticks = placed_of(f.scatter, f.state.scene, "trailside_sticks");
+    const std::vector<world::ScatterPoint> pebbles = placed_of(f.scatter, f.state.scene, "trailside_pebbles");
+    GIANT_CHECK(rocks.size() > 20 && roots.size() > 20 && sticks.size() > 20 && pebbles.size() > 40);
+    // The trail's edge is 2 m out: stones just past it, roots on it, sticks further, pebbles inside.
+    for (const auto& q : rocks) GIANT_CHECK(off_line(q) > 2.0 && off_line(q) < 3.5);
+    for (const auto& q : roots) GIANT_CHECK(off_line(q) > 1.0 && off_line(q) < 2.5);
+    for (const auto& q : sticks) GIANT_CHECK(off_line(q) > 2.5 && off_line(q) < 4.5);
+    for (const auto& q : pebbles) GIANT_CHECK(off_line(q) < 2.0);
+    // The trail moved: they move with it.
+    Json moved = trail;
+    moved["path"][0]["z"] = 90;
+    moved["path"][1]["z"] = 90;
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", Json::array({moved})}}).ok);
+    place(f.scatter, f.state.scene);
+    const std::vector<world::ScatterPoint> after = placed_of(f.scatter, f.state.scene, "trailside_pebbles");
+    GIANT_CHECK(after.size() > 40);
+    for (const auto& q : after) GIANT_CHECK(std::abs(q.transform.position.z - 90.0) < 2.0);
+}
+
+GIANT_TEST("scatter crush: a deep dent crushes what lies in it (trees stand), a shallow one sinks it; clearing brings it back") {
+    world::Scene scene;
+    flat(scene.terrain, 0, 0, 3, 3, 0.0f);
+    world::ScatterLayer rocks = stones(2.0f);
+    rocks.items[0].scale_min = rocks.items[0].scale_max = 1.0f;
+    world::ScatterLayer trees = stones(6.0f);
+    trees.name = "trees";
+    trees.items[0].tree = world::ScatterTree{};
+    scene.scatter = {rocks, trees};
+    ScatterPlacer p;
+    p.camera = {128.0, 0.0, 128.0};
+    place(p, scene);
+    const auto within = [&](const std::string& name, double r) {
+        usize n = 0;
+        for (const auto& q : placed_of(p, scene, name)) {
+            n += std::hypot(q.transform.position.x - 128.0, q.transform.position.z - 128.0) < r ? 1u : 0u;
+        }
+        return n;
+    };
+    const usize rocks_near = within("stones", 5.0), trees_near = within("trees", 5.0);
+    GIANT_CHECK(rocks_near > 5 && trees_near > 0);
+    // A deep crater (2 m): what is in its bowl, crushed, but the trees.
+    ScatterPlacer::Crusher crater;
+    crater.dent.radius = 8.0;
+    crater.dent.depth = 2.0f;
+    crater.x = crater.z = 128.0;
+    std::vector<CellCoord> changed;
+    world::apply_dent(scene.terrain, crater.dent, crater.x, crater.z, changed);
+    p.crush(std::span(&crater, 1));
+    GIANT_CHECK(p.crushers() == 1);
+    place(p, scene);
+    GIANT_CHECK(within("stones", 5.0) == 0 && within("trees", 5.0) == trees_near);
+    // Cleared (the ground put back): all there again.
+    p.clear_crush();
+    std::vector<CellCoord> back;
+    crater.dent.depth = -2.0f; // (pressed out again)
+    world::apply_dent(scene.terrain, crater.dent, crater.x, crater.z, back);
+    place(p, scene);
+    GIANT_CHECK(within("stones", 5.0) == rocks_near);
+    // A shallow dent (10 cm): nothing crushed, each sits on the dented ground.
+    ScatterPlacer::Crusher scuff;
+    scuff.dent.radius = 8.0;
+    scuff.dent.depth = 0.1f;
+    scuff.x = scuff.z = 128.0;
+    world::apply_dent(scene.terrain, scuff.dent, scuff.x, scuff.z, changed);
+    p.crush(std::span(&scuff, 1));
+    place(p, scene);
+    GIANT_CHECK(within("stones", 5.0) == rocks_near);
+    for (const auto& q : placed_of(p, scene, "stones")) {
+        const double ground = scene.terrain.height_at(q.transform.position.x, q.transform.position.z).value_or(-9.0);
+        GIANT_CHECK(std::abs(q.transform.position.y - ground) < 0.05);
+    }
+}
