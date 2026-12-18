@@ -3017,6 +3017,28 @@ moved, turned off or given other numbers, and the ground follows.
   is rebuilt whole (once a footprint on a road; a crater's frame, the few
   cells it scars). Ground changed by other than a dent (water wearing it)
   does not lay chunks again. `get_terrain`'s `roads` counts them.
+- **Worn roads and trails (roads piece 5).** A trail's or road's `wear`
+  (0, new, to 1) scatters decals along it (`editor/src/road_wear.h`): a
+  slot a metre of the path, rolled for each kind from a hash of where the
+  path starts and the metre, so the same path wears the same each time
+  and an edit moves only what lies past it. At wear 1, a road has a crack
+  every 12 m (a cracks decal 1.5 to 4 m), a patch every 25 m (a
+  rectangle of newer, darker asphalt or an older, paler fill, turned
+  along it) and a pothole every 30 m (a splat hole decal 0.5 to 1.6 m,
+  6 to 18 cm deep); a trail has a pair of wheel ruts every 15 m (soft
+  disc holes 3 to 8 m long, 4 to 9 cm deep, a cart's track apart) and a
+  wet mud hole every 30 m. Each lies wholly on the surface, its box fitted
+  to the ground under it from 0.5 m below to 0.3 m above (so it stamps
+  the road's mesh and the ground, not what stands on it). Made a 64 m
+  tile at a time, only within 320 m of the camera, nearest first, 0.25 ms
+  a frame (all at once behind a loading screen), and dropped past that;
+  a tile is made again when its paths, their wear or look, or its ground
+  or a neighbour's changes. While simulating, a dent clears the wear
+  wholly inside its bowl (its scar takes the place) and the tiles it
+  reaches are made again on the dented ground (the cleared ones left
+  out); a stop, a new run or another scene brings it all back. Drawn with
+  the cell's ground as its decals, as the scars are. `get_terrain`'s
+  `roads.wear` counts the tiles, decals and those cleared.
 - **The water a river carries (piece 11b).** `recipe_waters`
   (`engine/world/include/giant/world/recipe_water.h`) makes, from each
   river step's channel and the ground as the recipe has just left it, a
@@ -12631,6 +12653,13 @@ window is such a one, as Windows may give it less time than one in front). Where
   settling on the main thread (release, before the fits were limited to
   the decals a dent reaches); a per-cell index is the next step if it
   shows.
+- Known cost (worn roads, roads piece 5): a tile's wear is made on the
+  main thread, within 0.25 ms a frame (a tile of road or trail at full
+  wear is a few dozen decals, each its box fitted from 25 height reads).
+  A worn cell gaining or losing wear is rebuilt whole, as a scarred one
+  is; flying fast along a worn road rebuilds a cell or two a frame as
+  tiles come within 320 m. A crater on a worn road makes the tiles it
+  reaches again (its own frame).
 - Known wait (voxel bricks prepared on workers): once a frame
   `VoxelScene::update` takes the scene's lock whole to apply the frame's
   changes, and waits for the workers holding a share of it. Each share is

@@ -137,6 +137,9 @@ struct RecipeStep {
     float road_roughness = 0.75f;
     MaterialMaps road_maps;
     float road_tiling = 4.0f;
+    // How worn a trail or road looks, 0 (new) to 1 (RoadWear: a road's cracks, patches and
+    // potholes, a trail's ruts and mud holes, scattered along it, the same each time).
+    float wear = 0.0f;
 
     // The same name, the same ground (recipe_steps_alike) and, with a map, the same mark.
     bool operator==(const RecipeStep& other) const;

@@ -5,6 +5,7 @@
 #include "../src/path_draw_tool.h"
 #include "../src/road_meshes.h"
 #include "../src/road_scars.h"
+#include "../src/road_wear.h"
 #include "../src/scene_render.h"
 #include "../src/terrain_meshes.h"
 #include "../src/world_streaming.h"
@@ -459,4 +460,137 @@ GIANT_TEST("road scars: a deep crater's cracks reach its rim, a footprint clears
     GIANT_CHECK(scars.scars().size() == 1);
     scars.update({}, recipe, terrain, true, 2, 7);
     GIANT_CHECK(scars.scars().empty());
+}
+
+GIANT_TEST("road wear: none new; worn roads crack, patch and hole, trails rut and muddy, the same each time; only near the camera, nearest first") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {1023, 127}}, {"samples", 64}, {"height", 5}}).ok);
+    const world::Terrain& terrain = f.state.scene.terrain;
+    world::GroundRecipe recipe;
+    world::RecipeStep road;
+    road.kind = world::RecipeStepKind::path;
+    road.surface = world::PathSurface::road;
+    road.path = {{0.0, 40.0, 10.0f}, {1020.0, 40.0, 10.0f}};
+    world::RecipeStep trail = road;
+    trail.surface = world::PathSurface::trail;
+    trail.path = {{0.0, 100.0, 4.0f}, {1020.0, 100.0, 4.0f}};
+    recipe.steps = {road, trail};
+    const DVec3 camera{30.0, 0.0, 60.0};
+    RoadWear wear;
+    wear.set_budgets(true);
+    wear.update(recipe, terrain, {}, {}, false, 0, 0, camera);
+    GIANT_CHECK(wear.stats().decals == 0); // (wear 0: new)
+    GIANT_CHECK(wear.take_changed().size() == wear.stats().tiles); // (made, empty)
+    recipe.steps[0].wear = recipe.steps[1].wear = 1.0f;
+    wear.update(recipe, terrain, {}, {}, false, 0, 0, camera);
+    RoadWearStats s = wear.stats();
+    // Only within reach of the camera (320 m of the 1 km roads).
+    GIANT_CHECK(s.tiles >= 6 && s.tiles <= 12);
+    GIANT_CHECK(wear.on({10, 0}) == nullptr && wear.on({0, 0}) != nullptr);
+    usize cracks = 0, patches = 0, potholes = 0, ruts = 0, mud = 0;
+    for (const i32 z : {0, 1}) for (i32 x = 0; x < 6; ++x) {
+        if (const auto* decals = wear.on({x, z})) {
+            for (const render::Decal& d : *decals) {
+                GIANT_CHECK(world::cell_of(d.position) == (CellCoord{x, z}));
+                const bool on_road = std::abs(d.position.z - 40.0) < 6.0;
+                if (on_road) {
+                    GIANT_CHECK(world::path_cover(world::surfaced_paths(world::GroundRecipe{{recipe.steps[0]}})[0],
+                                                  d.position.x, d.position.z) >= 0.99f);
+                } else {
+                    GIANT_CHECK(world::path_cover(world::surfaced_paths(world::GroundRecipe{{recipe.steps[1]}})[0],
+                                                  d.position.x, d.position.z) >= 0.99f);
+                }
+                if (d.shape == render::DecalShape::cracks) ++cracks;
+                if (d.shape == render::DecalShape::rectangle) ++patches;
+                if (on_road && d.shape == render::DecalShape::splat && d.depth > 0.0f) ++potholes;
+                if (!on_road && d.shape == render::DecalShape::disc && d.depth > 0.0f) ++ruts;
+                if (!on_road && d.shape == render::DecalShape::splat && d.depth > 0.0f) ++mud;
+                const double ground = terrain.height_at(d.position.x, d.position.z).value_or(-1e9);
+                GIANT_CHECK(d.position.y - 0.5 * d.size.y < ground && d.position.y + 0.5 * d.size.y > ground &&
+                            d.size.y < 2.0f);
+            }
+        }
+    }
+    // About 384 m of each: cracks every 12 m, patches 25, potholes 30; rut pairs 15, mud 30.
+    GIANT_CHECK(cracks > 15 && cracks < 50 && patches > 6 && patches < 30 && potholes > 5 && potholes < 25);
+    GIANT_CHECK(ruts > 25 && ruts < 80 && ruts % 2 == 0 && mud > 5 && mud < 25);
+    // The same each time: another RoadWear makes the same decals.
+    RoadWear again;
+    again.set_budgets(true);
+    again.update(recipe, terrain, {}, {}, false, 0, 0, camera);
+    GIANT_CHECK(again.on({2, 0}) != nullptr && wear.on({2, 0}) != nullptr && again.on({2, 0})->size() == wear.on({2, 0})->size());
+    GIANT_CHECK(again.on({2, 0})->front().position.x == wear.on({2, 0})->front().position.x);
+    // Half the wear, fewer.
+    recipe.steps[0].wear = recipe.steps[1].wear = 0.5f;
+    again.update(recipe, terrain, {}, {}, false, 0, 0, camera);
+    GIANT_CHECK(again.stats().decals < wear.stats().decals);
+    // Within a frame's budget, the nearest tile first; moving away drops the far ones.
+    RoadWear slow;
+    slow.update(recipe, terrain, {}, {}, false, 0, 0, DVec3{700.0, 0.0, 60.0});
+    GIANT_CHECK(slow.stats().tiles >= 1 && slow.on(world::cell_of(DVec3{700.0, 0.0, 40.0})) != nullptr);
+    slow.set_budgets(true);
+    slow.update(recipe, terrain, {}, {}, false, 0, 0, DVec3{700.0, 0.0, 60.0});
+    slow.update(recipe, terrain, {}, {}, false, 0, 0, DVec3{0.0, 0.0, 60.0});
+    GIANT_CHECK(slow.on({15, 0}) == nullptr && slow.on({0, 0}) != nullptr);
+    // A recipe with no paths: all gone.
+    slow.update(world::GroundRecipe{}, terrain, {}, {}, false, 0, 0, DVec3{0.0, 0.0, 60.0});
+    GIANT_CHECK(slow.stats().decals == 0 && slow.stats().tiles == 0);
+}
+
+GIANT_TEST("road wear: a stomp clears the wear in its bowl and fits the rest to the ground; a stop brings it back") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {255, 127}}, {"samples", 64}, {"height", 5}}).ok);
+    world::Terrain& terrain = f.state.scene.terrain;
+    world::GroundRecipe recipe;
+    world::RecipeStep road;
+    road.kind = world::RecipeStepKind::path;
+    road.surface = world::PathSurface::road;
+    road.wear = 1.0f;
+    road.path = {{0.0, 40.0, 10.0f}, {250.0, 40.0, 10.0f}};
+    recipe.steps = {road};
+    const DVec3 camera{100.0, 0.0, 40.0};
+    RoadWear wear;
+    wear.set_budgets(true);
+    wear.update(recipe, terrain, {}, {}, true, 1, 0, camera);
+    const usize whole = wear.stats().decals;
+    GIANT_CHECK(whole > 20);
+    (void)wear.take_changed();
+    // A crater over the road at x 100: what lies wholly in its bowl is cleared; the rest within
+    // its reach fitted to the dented ground (the terrain changes made the tiles again).
+    std::vector<CellCoord> dented;
+    PhysicsState::DentMark d;
+    d.dent.radius = 12.0;
+    d.dent.depth = 3.0f;
+    d.x = 100.0;
+    d.z = 40.0;
+    world::apply_dent(terrain, d.dent, d.x, d.z, dented);
+    world::TerrainChanges changes;
+    changes.tiles = dented;
+    wear.update(recipe, terrain, changes, std::vector{d}, true, 1, 0, camera);
+    const RoadWearStats after = wear.stats();
+    GIANT_CHECK(after.cleared > 0 && after.decals == whole - after.cleared);
+    GIANT_CHECK(!wear.take_changed().empty());
+    for (i32 x = 0; x < 4; ++x) {
+        if (const auto* decals = wear.on({x, 0})) {
+            for (const render::Decal& w : *decals) {
+                const double dx = w.position.x - d.x, dz = w.position.z - d.z;
+                const double size = 0.5 * std::max(w.size.x, w.size.z);
+                GIANT_CHECK(std::sqrt(dx * dx + dz * dz) > 12.0 - size - 1e-6); // (none wholly in the bowl)
+                const double ground = terrain.height_at(w.position.x, w.position.z).value_or(-1e9);
+                GIANT_CHECK(w.position.y - 0.5 * w.size.y < ground && w.position.y + 0.5 * w.size.y > ground);
+            }
+        }
+    }
+    // The ground made again later (another dent elsewhere, a frame on): the cleared stay cleared.
+    changes.all = true;
+    wear.update(recipe, terrain, changes, {}, true, 1, 0, camera);
+    GIANT_CHECK(wear.stats().decals == after.decals);
+    // A stop: whole again.
+    wear.update(recipe, terrain, {}, {}, false, 1, 0, camera);
+    GIANT_CHECK(wear.stats().cleared == 0 && wear.stats().decals == whole);
+    // A new run clears the marks too.
+    wear.update(recipe, terrain, {}, std::vector{d}, true, 2, 0, camera);
+    GIANT_CHECK(wear.stats().cleared > 0);
+    wear.update(recipe, terrain, {}, {}, true, 3, 0, camera);
+    GIANT_CHECK(wear.stats().cleared == 0);
 }

@@ -29,6 +29,12 @@
 
 namespace giant::editor {
 
+// Fits a decal's box to the ground under its stamp (its middle and three rings out to its edge):
+// from `under` metres below the lowest (or `floor`, if lower) to `over` above the highest. Whether
+// it changed; false where there is no ground at its middle.
+bool fit_decal_box(const world::Terrain& terrain, render::Decal& decal, double floor, double under = 1.0,
+                   double over = 1.0);
+
 struct RoadChunk {
     DVec3 position{};
     Quat rotation{};

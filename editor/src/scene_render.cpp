@@ -924,6 +924,12 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
             cell.instances.push_back(i);
         }
     }
+    if (out.road_wear != nullptr && cell.ground) {
+        // Cracks, patches, potholes, ruts and mud holes along its roads and trails.
+        if (const std::vector<render::Decal>* wear = out.road_wear->on(coord)) {
+            cell.decals.insert(cell.decals.end(), wear->begin(), wear->end());
+        }
+    }
     if (out.road_scars != nullptr && cell.ground) {
         // Stomps' cracks, mud and thrown chunks on the tile's roads and trails.
         std::vector<const RoadScar*>& scars = out.scar_scratch;
@@ -1844,6 +1850,11 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     if (out.road_scars != nullptr) {
         // (Only cells there are: a scar dropped from a cell gone needs none made.)
         for (const world::CellCoord c : out.road_scars->take_changed()) {
+            if (out.grid.count(c) != 0) roads.push_back(c);
+        }
+    }
+    if (out.road_wear != nullptr) {
+        for (const world::CellCoord c : out.road_wear->take_changed()) {
             if (out.grid.count(c) != 0) roads.push_back(c);
         }
     }

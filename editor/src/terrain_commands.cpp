@@ -8,6 +8,7 @@
 #include "ground_relief.h"
 #include "road_meshes.h"
 #include "road_scars.h"
+#include "road_wear.h"
 #include "world_streaming.h"
 
 #include "giant/core/assert.h"
@@ -985,7 +986,8 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
          "a path also takes `surface` plain (default), trail or road (a trail or road at most 64 m wide), `layer` 0 to 7 (the "
          "terrain layer painted over a trail or road, fading over `edge` metres past its sides, 0 to 16, default 0.75; "
          "drawn, not stored in the terrain's paint) and `dip` (a trail: metres worn down in its middle, 0 to 2, "
-         "default 0.12); a road also lays a mesh along it (4 cm over the ground, walls down its sides), its look "
+         "default 0.12) and `wear` (0 new, default, to 1: a road's cracks, patches and potholes, a trail's ruts and "
+         "mud holes, scattered along it as decals, the same each time; stomps clear those in their bowl); a road also lays a mesh along it (4 cm over the ground, walls down its sides), its look "
          "in `road`: {color (linear 0 to 1, default dark asphalt), roughness (default 0.75), tiling (metres a "
          "texture repeat, default 4), maps (as a material's)}; dense scatter layers keep off trails and roads (keep_off_paths); "
          "both fade out over `falloff` past their edge, and a change under any of a river's or path's length "
@@ -1780,7 +1782,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
     add(registry, state,
         {"get_terrain",
          "Describes the terrain: tiles, samples per tile side and their spacing, the cells it "
-         "covers, the material, painted tiles, its meshes (tiles drawn, building: still being made), its roads (road meshes: tiles, meshes, waiting, built, triangles; stomp scars and thrown chunks while simulating). With "
+         "covers, the material, painted tiles, its meshes (tiles drawn, building: still being made), its roads (road meshes: tiles, meshes, waiting, built, triangles; stomp scars and thrown chunks while simulating; wear: tiles near the camera, their decals, those cleared by stomps this run). With "
          "points ([x, z] metres), the ground's height at each (null where there is no tile) and "
          "the painted weights (0 to 1) of layers 1 to 7 at the sample nearest it: "
          "use it to stand things on the ground. With cell, that tile's heights.",
@@ -1830,6 +1832,10 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                      for (const RoadScar& r : state.road_scars->scars()) chunks += r.chunks.size();
                      out["roads"]["scars"] = state.road_scars->scars().size();
                      out["roads"]["chunks"] = chunks;
+                 }
+                 if (state.road_wear != nullptr) {
+                     const RoadWearStats w = state.road_wear->stats();
+                     out["roads"]["wear"] = {{"tiles", w.tiles}, {"decals", w.decals}, {"cleared", w.cleared}};
                  }
              }
              if (state.ground_relief != nullptr) {
