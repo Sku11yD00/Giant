@@ -14,6 +14,7 @@
 #include "giant/world/damage.h"
 #include "giant/world/effects.h"
 #include "giant/world/material_maps.h"
+#include "giant/world/soundscape.h"
 #include "giant/world/ground_recipe.h"
 #include "giant/world/terrain.h"
 
@@ -1221,6 +1222,10 @@ public:
     std::vector<Effect> effects;
     // Cutscenes (cutscene.h), by name, in order, at most k_max_cutscenes (not tracked: compare).
     std::vector<Cutscene> cutscenes;
+    // Sounds played round and round from places, and places' reverb (soundscape.h), by name in
+    // creation order, at most k_max_sound_emitters and k_max_reverb_zones (not tracked: compare).
+    std::vector<SoundEmitter> sound_emitters;
+    std::vector<ReverbZone> reverb_zones;
 
     // Damage kept (damage.h), by cell: copied, saved and loaded with the
     // scene, not undone by itself (commands record it). Setting a cell's
@@ -1360,6 +1365,8 @@ struct WorldIndex {
     std::vector<ParticleLook> particle_looks;
     std::vector<Effect> effects;
     std::vector<Cutscene> cutscenes;
+    std::vector<SoundEmitter> sound_emitters;
+    std::vector<ReverbZone> reverb_zones;
     std::vector<std::string> meshes; // imported when the world opens
     std::vector<CellCoord> cells;    // cells that have a file
     // The ground: one sample spacing and material for every tile, and the

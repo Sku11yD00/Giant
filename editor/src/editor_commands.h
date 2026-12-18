@@ -670,6 +670,9 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state);
 void register_asset_file_commands(ai::CommandRegistry& registry, EditorState& state);
 // find_anything, show_find_anything, show_asset_drawer (find_commands.cpp); adds the default find sources.
 void register_find_commands(ai::CommandRegistry& registry, EditorState& state);
+// set_sound_emitter, remove_sound_emitter, get_sound_emitters, play_sound_emitter, set_reverb_zone,
+// remove_reverb_zone, get_reverb_zones (sound_commands.cpp).
+void register_sound_commands(ai::CommandRegistry& registry, EditorState& state);
 // Once a frame (main): finished copies said in the log, looked at again and picked in the Assets panel.
 void take_imports(EditorState& state);
 // The person's answer to EditorState::mods_scripts_request, given in the editor's window (the panels'

@@ -77,7 +77,7 @@ constexpr std::string_view k_key_commands[] = {
     "blend_animations", "set_morphs", "set_footfalls", "set_limbs", "ragdoll_entity", "get_up", "stop_ragdoll",
     "impact", "fire", "dent_ground", "spawn_effect", "push_cloth", "push_swing", "make_noise", "carry_player",
     "show_toast", "ui_set_values", "ui_fade", "save_game", "load_game", "open_menu", "set_player_view",
-    "play_cutscene", "stop_cutscene",
+    "play_cutscene", "stop_cutscene", "play_sound_emitter",
 };
 
 // (With the args read already.)

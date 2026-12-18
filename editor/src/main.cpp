@@ -1750,6 +1750,13 @@ int run(const Options& options) {
             }
             audio.set_water(heard);
         }
+        // The scene's sound emitters (heard through walls) and the reverb zone the camera is in.
+        if (!play.playing()) audio.clear_emitter_overrides(); // (a game's play_sound_emitter lasts its play)
+        audio.set_soundscape(state.scene, &physics, state.camera.position, [&](u64 id) -> std::optional<DVec3> {
+            if (const world::Transform* t = editor::drawn_pose(cutscenes.drawn_poses, id)) return t->position;
+            if (const world::Entity* e = state.scene.find(id)) return e->transform.position;
+            return std::nullopt;
+        });
         audio.update(state.camera, delta); // heard from the camera (where the player's eyes are in play)
         mark(editor::FramePhase::audio);
         // The game's UI from this frame's camera (the player's eyes, in play): markers meet the scene drawn.

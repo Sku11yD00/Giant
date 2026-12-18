@@ -249,6 +249,8 @@ std::optional<std::string> WorldStreaming::open(const std::filesystem::path& fol
     base.particle_looks = index.particle_looks;
     base.effects = index.effects;
     base.cutscenes = index.cutscenes;
+    base.sound_emitters = index.sound_emitters;
+    base.reverb_zones = index.reverb_zones;
     base.reserve_ids_below(index.next_id);
     base.terrain.set_samples(index.terrain_samples);
     base.terrain.material = index.terrain_material;
@@ -815,6 +817,8 @@ WorldStreaming::Saved WorldStreaming::create(const std::filesystem::path& folder
     m_index.particle_looks = scene.particle_looks;
     m_index.effects = scene.effects;
     m_index.cutscenes = scene.cutscenes;
+    m_index.sound_emitters = scene.sound_emitters;
+    m_index.reverb_zones = scene.reverb_zones;
     m_index.terrain_samples = scene.terrain.samples();
     m_index.terrain_material = scene.terrain.material;
     Saved saved = write(scene, std::move(meshes));
@@ -1182,6 +1186,8 @@ WorldStreaming::Saved WorldStreaming::write(const world::Scene& scene, std::vect
     m_index.particle_looks = scene.particle_looks;
     m_index.effects = scene.effects;
     m_index.cutscenes = scene.cutscenes;
+    m_index.sound_emitters = scene.sound_emitters;
+    m_index.reverb_zones = scene.reverb_zones;
     m_index.terrain_cells.assign(m_ground.begin(), m_ground.end());
     m_index.terrain_samples = samples;
     m_index.far_owed.assign(m_far_owed.begin(), m_far_owed.end()); // empty, unless chunks failed
@@ -1396,7 +1402,8 @@ bool WorldStreaming::unsaved_settings(const world::Scene& scene) const {
            scene.next_person_id != m_index.next_person_id ||
            !(scene.routes == m_index.routes) ||
            !(scene.particle_looks == m_index.particle_looks) || !(scene.effects == m_index.effects) ||
-           !(scene.cutscenes == m_index.cutscenes);
+           !(scene.cutscenes == m_index.cutscenes) || !(scene.sound_emitters == m_index.sound_emitters) ||
+           !(scene.reverb_zones == m_index.reverb_zones);
 }
 
 StreamingStats WorldStreaming::stats() const {

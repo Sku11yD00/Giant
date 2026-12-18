@@ -21,6 +21,7 @@ giant_module(world
   src/routes.cpp
   src/effects.cpp
   src/cutscene.cpp
+  src/soundscape.cpp
   src/mods.cpp
   DEPENDS core
 )

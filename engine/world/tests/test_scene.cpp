@@ -1848,3 +1848,82 @@ GIANT_TEST("scene: list_edits goes up when the entity list changes, not when an 
     scene.clear();
     GIANT_CHECK(scene.list_edits() == start + 6);
 }
+
+GIANT_TEST("world: sound emitters and reverb zones are saved and read back; bad ones refused; a zone's weight by depth") {
+    using namespace giant::world;
+    Scene scene;
+    SoundEmitter radio;
+    radio.name = "radio";
+    radio.sound = "tone";
+    radio.position = {1.0, 2.0, 3.0};
+    radio.entity = 7;
+    radio.loudness = 2.5f;
+    radio.reach = 60.0f;
+    radio.size = 1.0f;
+    radio.occlude = false;
+    radio.through = 0.3f;
+    radio.playing = false;
+    SoundEmitter plain;
+    plain.name = "stream";
+    plain.sound = "river";
+    scene.sound_emitters = {radio, plain};
+    ReverbZone cave;
+    cave.name = "cave";
+    cave.shape = ReverbShape::sphere;
+    cave.position = {10.0, 0.0, -5.0};
+    cave.size = {30.0f, 30.0f, 30.0f};
+    cave.seconds = 6.0f;
+    cave.wet = 0.8f;
+    cave.blend = 3.0f;
+    cave.enabled = false;
+    ReverbZone room;
+    room.name = "room";
+    room.yaw_degrees = 30.0f;
+    scene.reverb_zones = {cave, room};
+    Scene back;
+    GIANT_CHECK(!load_scene(save_scene(scene), back));
+    GIANT_CHECK(back.sound_emitters == scene.sound_emitters && back.reverb_zones == scene.reverb_zones);
+    WorldIndex index;
+    index.sound_emitters = scene.sound_emitters;
+    index.reverb_zones = scene.reverb_zones;
+    WorldIndex index_back;
+    GIANT_CHECK(!load_world_index(save_world_index(index), index_back));
+    GIANT_CHECK(index_back.sound_emitters == index.sound_emitters && index_back.reverb_zones == index.reverb_zones);
+    // Refused: no sound, a reach under 1, a second of the same name, a zone of no size, a tail past 12 s.
+    const auto refused = [](const std::string& text) {
+        Scene s;
+        return load_scene(text, s).has_value();
+    };
+    SoundEmitter bad = plain;
+    bad.sound.clear();
+    GIANT_CHECK(!sound_emitter_problem(bad).empty());
+    bad = plain;
+    bad.reach = 0.5f;
+    GIANT_CHECK(!sound_emitter_problem(bad).empty());
+    bad = plain;
+    bad.name = "two\nlines";
+    GIANT_CHECK(!sound_emitter_problem(bad).empty());
+    ReverbZone bad_zone = room;
+    bad_zone.size = {0.0f, 1.0f, 1.0f};
+    GIANT_CHECK(!reverb_zone_problem(bad_zone).empty());
+    bad_zone = room;
+    bad_zone.seconds = 13.0f;
+    GIANT_CHECK(!reverb_zone_problem(bad_zone).empty());
+    Scene twice = scene;
+    twice.sound_emitters.push_back(plain);
+    GIANT_CHECK(refused(save_scene(twice)));
+    // Weight: 0 outside, rising over the blend, 1 deeper; a box turned by its yaw.
+    ReverbZone box;
+    box.size = {10.0f, 4.0f, 2.0f};
+    box.blend = 1.0f;
+    GIANT_CHECK(reverb_zone_weight(box, {6.0, 0.0, 0.0}) == 0.0f);
+    GIANT_CHECK(std::fabs(reverb_zone_weight(box, {4.5, 0.0, 0.0}) - 0.5f) < 1e-5f);
+    GIANT_CHECK(reverb_zone_weight(box, {0.0, 0.0, 0.0}) == 1.0f);
+    box.yaw_degrees = 90.0f; // its long side now along z
+    GIANT_CHECK(reverb_zone_weight(box, {0.0, 0.0, 4.5}) > 0.4f && reverb_zone_weight(box, {4.5, 0.0, 0.0}) == 0.0f);
+    ReverbZone ball;
+    ball.shape = ReverbShape::sphere;
+    ball.size = {10.0f, 10.0f, 10.0f};
+    ball.blend = 0.0f;
+    GIANT_CHECK(reverb_zone_weight(ball, {0.0, 4.9, 0.0}) == 1.0f && reverb_zone_weight(ball, {0.0, 5.1, 0.0}) == 0.0f);
+}

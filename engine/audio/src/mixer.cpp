@@ -57,6 +57,7 @@ struct Mixer::Shared {
     bool stop = false;
     std::array<Ambience, k_max_ambience> ambience{};
     float muffle = 20000.0f;
+    float room = 0.0f;
 };
 
 struct Mixer::Bed {
@@ -70,6 +71,8 @@ struct Mixer::Bed {
     float a = 1.0f, a_target = 1.0f; // lowpass coefficient, eased
     float z = 0.0f;
     float left = 0.0f, right = 0.0f; // the pan gains now (gain in them)
+    float send_target = 0.0f;        // into the tail: gain times its reverb_send
+    float send = 0.0f;               // now
 };
 
 struct Mixer::Voice {
@@ -299,6 +302,7 @@ Ambience cleaned(const Ambience& ambience, bool known) {
     a.gain = std::isfinite(a.gain) ? std::clamp(a.gain, 0.0f, 4.0f) : 0.0f;
     a.lowpass = std::isfinite(a.lowpass) ? a.lowpass : 20000.0f;
     a.spread = std::isfinite(a.spread) ? std::clamp(a.spread, 0.0f, 1.0f) : 1.0f;
+    a.reverb_send = std::isfinite(a.reverb_send) ? std::clamp(a.reverb_send, 0.0f, 4.0f) : 0.0f;
     const float len = finite(a.direction) ? length(a.direction) : 0.0f;
     if (len > 1e-6f) {
         a.direction = a.direction / len;
@@ -326,6 +330,12 @@ void Mixer::set_ambience(u32 first, std::span<const Ambience> slots, float muffl
     std::lock_guard<std::mutex> lock(m_shared->mutex);
     for (usize k = 0; k < count; ++k) m_shared->ambience[first + k] = a[k];
     m_shared->muffle = m;
+}
+
+void Mixer::set_room(float seconds) {
+    const float r = std::isfinite(seconds) && seconds > 0.0f ? std::clamp(seconds, k_min_reverb, k_max_reverb) : 0.0f;
+    std::lock_guard<std::mutex> lock(m_shared->mutex);
+    m_shared->room = r;
 }
 
 void Mixer::set_muffle(float hz) {
@@ -359,7 +369,10 @@ void Mixer::take_work() {
         b.direction = a.direction;
         b.spread = a.spread;
         b.a_target = lowpass_coefficient(a.lowpass);
+        b.send_target = b.target * a.reverb_send;
     }
+    m_room = s.room;
+    if (m_room > 0.0f) m_reverb->target = m_room;
     m_muffle_target = s.muffle;
     m_stat_dropped.fetch_add(s.refused, std::memory_order_relaxed);
     s.refused = 0;
@@ -432,7 +445,8 @@ void Mixer::start(const Pending& p) {
     }
     v.reverb_start = m_clock + static_cast<u64>(std::llround(first * k_sample_rate));
     v.end = std::max(v.end, v.reverb_start + length_frames);
-    if (p.reverb_send > 0.0f) m_reverb->target = p.reverb_seconds; // only what feeds the tail sets its length
+    // Only what feeds the tail sets its length (but where the listener is in a room: the room's).
+    if (p.reverb_send > 0.0f && m_room <= 0.0f) m_reverb->target = p.reverb_seconds;
 }
 
 void Mixer::mix(Voice& v, u64 from, u64 to, u64 render_from, u32 render_frames, float* chunk) {
@@ -481,6 +495,7 @@ void Mixer::mix_beds(u32 n, float* chunk) {
             b.at = 0;
             b.z = 0.0f;
             b.left = b.right = 0.0f;
+            b.send = 0.0f;
         }
         if (b.sound == nullptr) continue;
         // Equal power left to right, towards both alike as it spreads.
@@ -490,11 +505,16 @@ void Mixer::mix_beds(u32 n, float* chunk) {
         const float l0 = b.left, r0 = b.right;
         const float e = b.next != b.id ? ease_out : ease;
         const float l1 = l0 + (l_want - l0) * e, r1 = r0 + (r_want - r0) * e;
+        const float s0 = b.send;
+        float s1 = s0 + ((b.next != b.id ? 0.0f : b.send_target) - s0) * e;
+        if (s1 < 1e-6f) s1 = 0.0f;
         b.a += (b.a_target - b.a) * ease;
-        if (std::max({l0, r0, l1, r1}) > 0.0f) {
+        b.send = s1;
+        if (std::max({l0, r0, l1, r1, s0, s1}) > 0.0f) {
             const std::vector<float>& samples = b.sound->samples;
             const u64 len = samples.size();
             const float span = static_cast<float>(std::max<u32>(n, 1));
+            const bool sends = std::max(s0, s1) > 0.0f;
             for (u32 c = 0; c < n; ++c) {
                 b.z += b.a * (samples[b.at] - b.z);
                 if (std::fabs(b.z) < k_tiny) b.z = 0.0f;
@@ -502,6 +522,7 @@ void Mixer::mix_beds(u32 n, float* chunk) {
                 const float f = static_cast<float>(c + 1) / span;
                 chunk[c * 2] += b.z * (l0 + (l1 - l0) * f);
                 chunk[c * 2 + 1] += b.z * (r0 + (r1 - r0) * f);
+                if (sends) m_send[c] += b.z * (s0 + (s1 - s0) * f); // (into the tail, eased as its gains are)
             }
         }
         b.left = l1 < 1e-6f ? 0.0f : l1;

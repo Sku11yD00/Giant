@@ -375,6 +375,185 @@ void AudioState::set_water(const WaterHeard& heard) {
     m_mixer.set_ambience(0, slots, heard.under ? k_under_muffle : 20000.0f); // (one lock for all of it)
 }
 
+void AudioState::send(audio::Play play) {
+    if (m_room && m_room->weight > 0.0f) {
+        float loudest = 0.0f;
+        for (const audio::Tap& t : play.taps) loudest = std::max(loudest, t.gain);
+        const float w = m_room->weight;
+        play.reverb_send = play.reverb_send * (1.0f - w) + loudest * m_room->wet * w;
+        play.reverb_seconds = m_room->seconds;
+    }
+    m_last_sent = {play.reverb_send, play.reverb_seconds};
+    m_mixer.play(std::move(play));
+}
+
+void AudioState::set_emitter_playing(const std::string& name, bool playing) { m_emitter_overrides[name] = playing; }
+
+void AudioState::clear_emitter_overrides() { m_emitter_overrides.clear(); }
+
+std::optional<bool> AudioState::emitter_playing_override(const std::string& name) const {
+    const auto it = m_emitter_overrides.find(name);
+    return it == m_emitter_overrides.end() ? std::nullopt : std::optional<bool>(it->second);
+}
+
+void AudioState::set_soundscape(const world::Scene& scene, const PhysicsState* physics, const DVec3& listener,
+                                const EntityPlace& where) {
+    // The room: the zone the listener is most in (ties: the smaller).
+    m_room.reset();
+    double room_volume = 0.0;
+    for (const world::ReverbZone& z : scene.reverb_zones) {
+        if (!z.enabled) continue;
+        const float w = world::reverb_zone_weight(z, listener);
+        if (w <= 0.0f) continue;
+        const double volume = z.shape == world::ReverbShape::sphere
+                                  ? static_cast<double>(z.size.x) * z.size.x * z.size.x
+                                  : static_cast<double>(z.size.x) * z.size.y * z.size.z;
+        if (!m_room || w > m_room->weight || (w == m_room->weight && volume < room_volume)) {
+            m_room = Room{z.name, w, z.seconds, z.wet};
+            room_volume = volume;
+        }
+    }
+    m_mixer.set_room(m_room ? m_room->seconds : 0.0f);
+
+    // The emitters: what each is heard as (occlusion as last found).
+    const std::vector<world::SoundEmitter>& emitters = scene.sound_emitters;
+    if (m_emitters.size() != emitters.size()) m_emitters.resize(emitters.size());
+    m_candidates.clear();
+    m_emitters_heard.clear();
+    for (u32 i = 0; i < emitters.size(); ++i) {
+        const world::SoundEmitter& e = emitters[i];
+        EmitterKept& kept = m_emitters[i];
+        if (kept.name != e.name) kept = EmitterKept{e.name};
+        bool playing = e.playing;
+        if (!m_emitter_overrides.empty()) {
+            if (const auto o = emitter_playing_override(e.name)) playing = *o;
+        }
+        if (!playing || !(e.loudness > 0.0f)) continue;
+        DVec3 at = e.position;
+        if (e.entity != 0) {
+            const std::optional<DVec3> base = where ? where(e.entity) : std::nullopt;
+            if (!base) continue;
+            at = *base + e.position;
+        }
+        const DVec3 to = at - listener;
+        const double d = std::sqrt(dot(to, to));
+        if (!std::isfinite(d) || d > static_cast<double>(e.reach)) continue;
+        // Faded out over the last fifth of its reach.
+        const double edge = 0.2 * static_cast<double>(e.reach);
+        const float fade = static_cast<float>(std::clamp((static_cast<double>(e.reach) - d) / edge, 0.0, 1.0));
+        float level = e.loudness * audio::distance_gain(std::max(d, 1.0), 1.0, m_air) * fade;
+        if (kept.occluded && e.occlude) level *= e.through;
+        if (!(level > k_unheard)) continue;
+        m_candidates.push_back({i, level, d, at});
+    }
+    // The loudest k_emitter_slots (m_top; m_candidates stays in the scene's order), each keeping the slot it had.
+    const auto louder = [](const Candidate& a, const Candidate& b) { return a.level != b.level ? a.level > b.level : a.index < b.index; };
+    m_top.clear();
+    for (const Candidate& c : m_candidates) {
+        if (m_top.size() == k_emitter_slots && !louder(c, m_top.back())) continue;
+        if (m_top.size() == k_emitter_slots) m_top.pop_back();
+        m_top.insert(std::upper_bound(m_top.begin(), m_top.end(), c, louder), c);
+    }
+    const usize heard = m_top.size();
+    for (const Candidate& c : m_top) m_emitters[c.index].top = true;
+    // Rays: those heard first (what they are muffled by is heard now), then the others: those never looked at
+    // first (one come into reach is known soon), then in turn from where the last frame stopped.
+    const audio::RayCast cast = ray_cast(scene, physics);
+    const auto look = [&](const Candidate& c) {
+        const world::SoundEmitter& e = emitters[c.index];
+        EmitterKept& kept = m_emitters[c.index];
+        kept.looked = true;
+        kept.occluded = false;
+        if (!e.occlude) return;
+        const double short_of = std::max(static_cast<double>(e.size), 0.5);
+        if (c.distance <= short_of) return;
+        const DVec3 to = c.at - listener;
+        const Vec3 dir{static_cast<float>(to.x / c.distance), static_cast<float>(to.y / c.distance),
+                       static_cast<float>(to.z / c.distance)};
+        ++m_emitter_casts;
+        kept.occluded = cast(listener, dir, c.distance - short_of).hit;
+    };
+    u32 casts = 0;
+    for (const Candidate& c : m_top) {
+        look(c);
+        ++casts;
+    }
+    if (m_candidates.size() > heard && casts < k_emitter_casts) {
+        for (const Candidate& c : m_candidates) {
+            if (casts == k_emitter_casts) break;
+            if (!m_emitters[c.index].top && !m_emitters[c.index].looked) {
+                look(c);
+                ++casts;
+            }
+        }
+        const auto from = std::lower_bound(m_candidates.begin(), m_candidates.end(), m_cast_cursor,
+                                           [](const Candidate& c, u32 index) { return c.index < index; });
+        const usize start = static_cast<usize>(from - m_candidates.begin());
+        for (usize n = 0; n < m_candidates.size() && casts < k_emitter_casts; ++n) {
+            const Candidate& c = m_candidates[(start + n) % m_candidates.size()];
+            if (m_emitters[c.index].top) continue;
+            look(c);
+            ++casts;
+            m_cast_cursor = c.index + 1;
+        }
+    }
+    // Slots: kept by those still heard, then the free ones given to the rest.
+    std::array<bool, k_emitter_slots> taken{};
+    for (EmitterKept& kept : m_emitters) {
+        if (kept.slot == 0) continue;
+        if (kept.top) taken[kept.slot - 1] = true;
+        else kept.slot = 0;
+    }
+    for (const Candidate& c : m_top) {
+        EmitterKept& kept = m_emitters[c.index];
+        if (kept.slot != 0) continue;
+        for (u32 slot = 0; slot < k_emitter_slots; ++slot) {
+            if (!taken[slot]) {
+                taken[slot] = true;
+                kept.slot = slot + 1;
+                break;
+            }
+        }
+    }
+    for (const Candidate& c : m_top) m_emitters[c.index].top = false;
+    if (heard == 0 && !m_emitters_sounding) return; // (nothing heard now or last frame: the slots are silent already)
+    std::array<audio::Ambience, k_emitter_slots> slots{};
+    const float send = m_room ? m_room->wet * m_room->weight : 0.0f;
+    for (const Candidate& c : m_top) {
+        const world::SoundEmitter& e = emitters[c.index];
+        const EmitterKept& kept = m_emitters[c.index];
+        const std::optional<audio::SoundId> id = find(e.sound);
+        if (!id) continue;
+        // (Its level again, occlusion as just found.)
+        const double edge = 0.2 * static_cast<double>(e.reach);
+        const float fade = static_cast<float>(std::clamp((static_cast<double>(e.reach) - c.distance) / edge, 0.0, 1.0));
+        float gain = e.loudness * audio::distance_gain(std::max(c.distance, 1.0), 1.0, m_air) * fade;
+        float lowpass = audio::air_lowpass(c.distance, m_air);
+        const bool occluded = kept.occluded && e.occlude;
+        if (occluded) {
+            gain *= e.through;
+            lowpass = std::min(lowpass, k_occluded_lowpass);
+        }
+        audio::Ambience& a = slots[kept.slot - 1];
+        a.sound = *id;
+        a.gain = std::min(gain, 4.0f);
+        a.lowpass = lowpass;
+        const DVec3 to = c.at - listener;
+        if (c.distance > 1e-3) {
+            a.direction = Vec3{static_cast<float>(to.x / c.distance), static_cast<float>(to.y / c.distance),
+                               static_cast<float>(to.z / c.distance)};
+        }
+        // All round within its size, and near it (from 1 m to 2 m off: no swinging side to side as one passes through).
+        const double d = std::max(c.distance, 1e-3);
+        const double wide = e.size > 0.0f ? std::min(static_cast<double>(e.size) / d, 1.0) : 0.0;
+        a.spread = static_cast<float>(std::max(wide, std::clamp(2.0 - d, 0.0, 1.0)));
+        a.reverb_send = send;
+        m_emitters_heard.push_back({e.name, kept.slot - 1 + k_first_emitter_slot, a.gain, a.lowpass, c.distance, occluded});
+    }
+    m_mixer.set_ambience(k_first_emitter_slot, slots, m_water_heard.under ? k_under_muffle : 20000.0f);
+    m_emitters_sounding = heard > 0;
+}
+
 float hardness_of(world::Surface surface) {
     switch (surface) {
     case world::Surface::flesh: return 0.1f;
@@ -659,7 +838,7 @@ audio::Heard AudioState::play(const world::Scene& scene, const PhysicsState* phy
     const audio::Heard heard = trace_only(scene, physics, at, settings);
     audio::Play p = audio::to_play(sound, heard, loudness);
     p.rate = rate;
-    m_mixer.play(std::move(p));
+    send(std::move(p));
     ++m_played;
     m_last = heard;
     return heard;
@@ -732,7 +911,7 @@ bool AudioState::footfall(const world::Scene& scene, const PhysicsState* physics
     m_last_footfall = loudness;
     m_last_footfall_rate = p.rate;
     m_last_footfall_heard = std::min(loudest, most);
-    m_mixer.play(std::move(p));
+    send(std::move(p));
     return true;
 }
 
@@ -772,7 +951,7 @@ bool AudioState::growth_pulse(const world::Scene& scene, const PhysicsState* phy
     }
     p.rate = pulse_rate(size);
     ++m_pulses;
-    m_mixer.play(std::move(p));
+    send(std::move(p));
     return true;
 }
 
@@ -857,7 +1036,7 @@ AudioState::ShotHeard AudioState::shot(const world::Scene& scene, const PhysicsS
         p.taps = {tap};
         p.reverb_send = out.report.reverb_send * out.crack_loudness * 0.3f;
         p.reverb_seconds = out.report.reverb_seconds;
-        m_mixer.play(std::move(p));
+        send(std::move(p));
     }
     return out;
 }
@@ -875,7 +1054,7 @@ void AudioState::impact(const world::Scene& scene, const PhysicsState* physics, 
     s.max_distance = 300.0;
     s.diffract = false;
     const audio::Heard heard = trace_only(scene, physics, point, s);
-    m_mixer.play(audio::to_play(*knock, heard, impact_loudness(energy)));
+    send(audio::to_play(*knock, heard, impact_loudness(energy)));
 }
 
 namespace {
@@ -913,7 +1092,7 @@ bool AudioState::splash(const world::Scene& scene, const PhysicsState* physics, 
     s.diffract = false;
     // (Heard from just over the surface: a ray from on it would start in the water's own plane.)
     const audio::Heard heard = trace_only(scene, physics, entry.point + DVec3{0.0, 0.05, 0.0}, s);
-    m_mixer.play(audio::to_play(*sound, heard, loudness));
+    send(audio::to_play(*sound, heard, loudness));
     return true;
 }
 

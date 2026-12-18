@@ -1379,7 +1379,8 @@ def main() -> int:
         names = {t["name"] for t in call("tools/list")["tools"]}
         for expected in ("get_engine_info", "set_clear_color", "undo", "get_log", "quit_editor", "get_animation",
                          "get_swing", "find_path", "get_nav", "walk_to", "get_walker", "grow", "stop_growth", "get_growth", "growth_pulse", "set_growth_pulse", "get_growth_pulses", "set_footfalls", "follow", "stop_following", "get_followers", "offer_hand", "pick_up", "put_down", "withdraw_hand", "get_hands", "set_limbs", "get_limbs", "ride", "dismount", "get_ride", "order", "get_orders", "bind_key", "unbind_key", "press_key", "get_key_binds", "get_footfalls", "play_sound", "speak",
-                         "record_audio", "get_audio", "save_game", "load_game", "list_saves", "get_save",
+                         "record_audio", "get_audio", "set_sound_emitter", "remove_sound_emitter", "get_sound_emitters", "play_sound_emitter",
+                         "set_reverb_zone", "remove_reverb_zone", "get_reverb_zones", "save_game", "load_game", "list_saves", "get_save",
                          "set_autosave", "travel_player", "set_player_view", "set_player_start", "get_player_start", "get_game_ui", "set_game_ui", "show_toast", "ui_load_screen",
                          "ui_remove_screen", "ui_set_values", "ui_click", "ui_key", "get_ui_events",
                          "get_ui_screen", "ui_set_marker", "ui_remove_marker", "get_ui_markers", "ui_fade", "get_menu", "open_menu",
@@ -1398,6 +1399,20 @@ def main() -> int:
         check(len(heard["taps"]) >= 1 and abs(heard["taps"][0]["delay"] - heard["distance"] / 343.0) < 1e-6,
               "play_sound is heard late by its distance")
         check(tool("get_audio")["played"] == 1, "get_audio answers")
+        # A sound emitter and a reverb zone where the camera is: heard, and the camera in the room, a frame later.
+        here = tool("get_camera")["position"]
+        tool("set_sound_emitter", {"name": "smoke", "sound": "tone", "position": [here[0] + 5, here[1], here[2]]})
+        tool("set_reverb_zone", {"name": "smoke", "position": here, "size": 50, "seconds": 4})
+        started = time.monotonic()
+        while time.monotonic() - started < 30:
+            call("ping")
+            emitters, zones = tool("get_sound_emitters"), tool("get_reverb_zones")
+            if emitters["heard"] >= 1 and zones["room"] is not None:
+                break
+        check(emitters["emitters"][0]["heard"]["distance"] < 5.5 and zones["room"]["zone"] == "smoke",
+              f"a sound emitter is heard and the camera is in its reverb zone, got {emitters} {zones}")
+        tool("remove_sound_emitter", {"all": True})
+        tool("remove_reverb_zone", {"all": True})
         shot = tool("fire", {"origin": [0, 2, -200], "direction": [0, 0, 1], "resolve": True})
         check("heard" in shot and len(shot["heard"]["report"]["taps"]) >= 1, "a shot is heard")
 
