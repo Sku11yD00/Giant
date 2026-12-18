@@ -12,6 +12,13 @@ clouds, storms, fog, rain and snow. Sections (each can be run alone: python sky_
      looking up), plus lightning in rain and a blizzard by the lamps; the moon's light and phase per shot
   T  dawn and dusk: eight weathers through twilight, sunrise, early morning, late afternoon, sunset and dusk
      (45 N at midsummer: the sun rises about 4:15 and sets about 19:45), street + 300 m views
+  R  realism (the owner's 12-18 video): rain, snow, blizzard close by day, at dusk and by a lamp at night;
+     the sun seen through overcast; thin fair-weather cloud edges; puddles after rain at noon and sunset
+  M  odd movement: jumps (frames at 0, 0.4, 0.9, 0.4, 0 m) in a blizzard and rain, a climb at 40 m/s
+     through a deck, a 300 m/s flight, 5 km teleports, spins, straight up / down, under the ground,
+     at the cloud base and top, 10,000 km out, and the weather changed every frame
+  O  fog: six densities (0 to 1) at noon, sunset and night by the lamps, thin (5 m) to tall (500 m)
+     layers, from above it, looking up through it, with snow, walking into a bank
 Shots to screenshots/ (sky_*), per-shot weather + GPU passes to sky_stress_out/frames.jsonl.
 
     python sky_stress_probe.py giant_editor.exe [sections] [--background]"""
@@ -29,8 +36,16 @@ PRESETS = ["clear", "fair", "cloudy", "overcast", "rain", "storm", "thunderheads
 
 def main() -> int:
     exe = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "giant_editor.exe")
-    options = [a for a in sys.argv[2:] if a.startswith("--")]  # editor options (--background)
-    sections = set("".join(a for a in sys.argv[2:] if not a.startswith("--")).upper()) or set("ABCDEFGNT")
+    # Editor options (--background; --backend null and the like take the word after them).
+    options, letters, args = [], [], sys.argv[2:]
+    for i, a in enumerate(args):
+        if a.startswith("--"):
+            options.append(a)
+        elif i > 0 and args[i - 1] in ("--backend", "--frames"):
+            options.append(a)
+        else:
+            letters.append(a)
+    sections = set("".join(letters).upper()) or set("ABCDEFGNTRMO")
     here = os.path.dirname(os.path.abspath(__file__))
     out = os.path.join(here, "sky_stress_out")
     os.makedirs(out, exist_ok=True)
@@ -69,6 +84,7 @@ def main() -> int:
     try:
         print("sky_stress:", tool("get_engine_info").get("adapter"), flush=True)
         h = sandbox.build_town(tool)
+        tool("set_weather", {"preset": "fair", "ground_level": round(float(h), 2)})  # (fog and clouds from the town's ground)
         street = ([0, h + 1.7, 0], [0, h + 120, -2000])
         air = ([0, h + 300, 0], [0, h + 250, -10000])
 
@@ -278,6 +294,148 @@ def main() -> int:
                 for k in range(4):
                     shot(f"N_lightning_lamp_{k}", settle=0.7)
             safe("N lightning", n2)
+        if "R" in sections:
+            lx, lz = sandbox.lanterns()[3]
+            lamp = ([lx + 3, h + 1.7, lz + 5], [lx, h + 2.5, lz])
+            close = ([0, h + 1.7, 0], [0, h + 2.2, -30])
+            for preset in ("rain", "storm", "snow", "blizzard"):
+                for hours, vname, view in ((12.0, "noon", close), (20.4, "dusk", close), (23.0, "lamp", lamp)):
+                    def r(preset=preset, hours=hours, vname=vname, view=view):
+                        tool("set_weather", {"preset": preset, "weather_seconds": 1000})
+                        time_at(hours)
+                        cam(*view)
+                        shot(f"R_{preset}_{vname}", settle=2.0)
+                    safe(f"R_{preset}_{vname}", r)
+
+            def r_sun():
+                time_at(9.0)
+                sun = (tool("get_time").get("sun") or {}).get("direction") or [0.3, 0.5, -0.8]
+                for preset in ("overcast", "rain", "snow", "cloudy", "fog"):
+                    tool("set_weather", {"preset": preset, "weather_seconds": 1000})
+                    cam([0, h + 1.7, 0], [sun[0] * 1000, h + 1.7 + sun[1] * 1000, sun[2] * 1000])
+                    shot(f"R_sun_through_{preset}", settle=2.0)
+            safe("R_sun", r_sun)
+
+            def r_thin():
+                time_at(15.0)
+                tool("set_weather", {"preset": "fair", "weather_seconds": 1000})
+                for k, yaw in enumerate((0, 60, 120, 180)):
+                    import math
+                    dx, dz = math.sin(math.radians(yaw)), -math.cos(math.radians(yaw))
+                    cam([0, h + 1.7, 0], [dx * 3000, h + 900, dz * 3000])
+                    shot(f"R_thin_cloud_{k}", settle=1.5)
+                    shot(f"R_thin_cloud_{k}_later", settle=0.5)  # (half a second on: do the edges crawl?)
+            safe("R_thin", r_thin)
+
+            def r_puddles():
+                for hours, name in ((12.0, "noon"), (19.7, "sunset"), (23.0, "night")):
+                    time_at(hours)
+                    tool("set_weather", {"preset": "rain", "wetness": 1.0, "weather_seconds": 1000})
+                    cam([0, h + 1.7, 0], [0, h + 0.2, -40])
+                    shot(f"R_puddles_raining_{name}", settle=2.0)
+                    tool("set_weather", {"preset": "fair", "wetness": 0.8, "weather_seconds": 1000})
+                    shot(f"R_puddles_after_{name}", settle=2.0)
+                    cam([0, h + 1.7, 0], [0, h + 1.0, -400])
+                    shot(f"R_puddles_far_{name}", settle=1.0)
+            safe("R_puddles", r_puddles)
+
+        if "M" in sections:
+            def m_jump():
+                time_at(12.0)
+                for preset in ("blizzard", "rain"):
+                    tool("set_weather", {"preset": preset, "wind_speed": 14, "weather_seconds": 1000})
+                    for k, lift in enumerate((0.0, 0.4, 0.9, 0.4, 0.0)):
+                        cam([0, h + 1.7 + lift, 0], [0, h + 1.7 + lift + 0.3, -30])
+                        shot(f"M_jump_{preset}_{k}", settle=0.12)
+            safe("M_jump", m_jump)
+
+            def m_climb():
+                tool("set_weather", {"preset": "overcast", "precipitation": 0.6, "weather_seconds": 1000})
+                for k in range(16):
+                    y = h + 2 + k * 160.0
+                    cam([0, y, 0], [0, y + 20, -400])
+                    shot(f"M_climb_{k:02d}", settle=0.25, picture=(k % 3 == 0))
+            safe("M_climb", m_climb)
+
+            def m_fly():
+                tool("set_weather", {"preset": "snow", "weather_seconds": 1000})
+                for k in range(10):
+                    x = k * 5.0  # (300 m/s at 60 frames a second: shots are a few frames apart)
+                    cam([x, h + 30, 0], [x + 500, h + 25, 0])
+                    shot(f"M_fly_{k}", settle=0.05, picture=(k in (0, 5, 9)))
+                for k, (x, z) in enumerate(((5000, 0), (-5000, 5000), (0, -5000), (0, 0))):
+                    cam([x, h + 1.7, z], [x, h + 2, z - 30])
+                    shot(f"M_teleport_{k}", settle=0.1)
+            safe("M_fly", m_fly)
+
+            def m_spin():
+                import math
+                tool("set_weather", {"preset": "blizzard", "weather_seconds": 1000})
+                for k in range(8):
+                    a = math.radians(k * 45.0)
+                    cam([0, h + 1.7, 0], [math.sin(a) * 30, h + 1.7, -math.cos(a) * 30])
+                    shot(f"M_spin_{k}", settle=0.05, picture=(k % 2 == 0))
+                cam([0, h + 1.7, 0], [0.01, h + 100, 0])
+                shot("M_straight_up_blizzard", settle=1.0)
+                cam([0, h + 1.7, 0], [0.01, h - 100, 0])
+                shot("M_straight_down_blizzard", settle=1.0)
+                cam([0, h - 5, 0], [0, h - 4, -30])
+                shot("M_under_ground", settle=1.0)
+                w = tool("get_weather").get("shown") or tool("get_weather").get("weather") or {}
+                base = float(w.get("cloud_base", 1500.0))
+                thick = float(w.get("cloud_thickness", 1500.0))
+                for name, y in (("cloud_base", base), ("cloud_top", base + thick)):
+                    cam([0, h + y, 0], [0, h + y, -1000])
+                    shot(f"M_at_{name}", settle=1.0)
+                cam([1.0e7, h + 50, -1.0e7], [1.0e7, h + 50, -1.0e7 - 100])
+                shot("M_far_out_10000km", settle=1.5)
+                cam(*street)
+            safe("M_spin", m_spin)
+
+            def m_flip():
+                cam([0, h + 1.7, 0], [0, h + 4, -30])
+                for k, preset in enumerate(PRESETS * 2):
+                    tool("set_weather", {"preset": preset, "over_seconds": 0.0})
+                    shot(f"M_flip_{k:02d}_{preset}", settle=0.03, picture=False)
+                tool("set_weather", {"preset": "rain", "over_seconds": 0.5})
+                shot("M_flip_end", settle=1.0)
+            safe("M_flip", m_flip)
+
+        if "O" in sections:
+            lx, lz = sandbox.lanterns()[3]
+            lamp = ([lx + 6, h + 1.7, lz + 10], [lx, h + 2.5, lz])
+            for density in (0.0, 0.15, 0.35, 0.6, 0.8, 1.0):
+                for hours, name in ((12.0, "noon"), (19.7, "sunset"), (23.0, "night")):
+                    def o(density=density, hours=hours, name=name):
+                        time_at(hours)
+                        tool("set_weather", {"preset": "fog", "fog_density": density, "weather_seconds": 1000})
+                        views = (("street", street), ("lamp", lamp)) if name == "night" else (("street", street), ("air300", air))
+                        for vname, (pos, look) in views:
+                            cam(pos, look)
+                            shot(f"O_{density:.2f}_{name}_{vname}", settle=1.5)
+                    safe(f"O_{density}_{name}", o)
+            time_at(12.0)
+            for height in (5, 50, 500):
+                def oh(height=height):
+                    tool("set_weather", {"preset": "fog", "fog_density": 0.8, "fog_height": height, "weather_seconds": 1000})
+                    cam(*street)
+                    shot(f"O_height{height}_street", settle=1.5)
+                    cam([0, h + 120, 0], [0, h + 60, -800])
+                    shot(f"O_height{height}_above", settle=1.5)
+                    cam([0, h + 1.7, 0], [0.01, h + 500, 0])
+                    shot(f"O_height{height}_up", settle=1.5)
+                safe(f"O_height{height}", oh)
+
+            def o_snow():
+                tool("set_weather", {"preset": "snow", "fog_density": 0.8, "weather_seconds": 1000})
+                cam(*street)
+                shot("O_snow_fog_street", settle=1.5)
+                tool("set_weather", {"preset": "fog", "fog_density": 1.0, "fog_height": 30, "weather_seconds": 1000})
+                for k, y in enumerate((150, 80, 40, 20, 5)):
+                    cam([0, h + y, 200], [0, h + y * 0.8, -400])
+                    shot(f"O_into_bank_{k}", settle=0.8)
+            safe("O_snow", o_snow)
+
         print("sky_stress: done", flush=True)
         return 0
     finally:
