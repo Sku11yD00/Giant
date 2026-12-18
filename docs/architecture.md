@@ -2126,7 +2126,9 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   filled too and keeps its share of the far field's crowns
   (`voxel::cut_keep`, quarters in a cut voxel's lowest red and blue
   bits, its red and blue then 4 bits each, rounded alike whatever is
-  kept): the march carves crowns only in that share of their squares,
+  kept): the march carves crowns only in that share of their squares, each
+  narrower by 0.85 times the root of that share (at full width they met
+  as a carpet),
   and under its crowns' band and between them it is no wood at all, so
   a thin wood is tree tops with the ground between them, not a field of
   4 m squares (pale green blocks on the owner's PC, 2026-12-17, where a

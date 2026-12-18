@@ -142,7 +142,10 @@ float crown_shape(float2 xz, float size, float keep, out float2 slope) {
                 continue; // (a thin wood: no crown in this square)
             }
             const float2 centre = c + 0.5 + (float2(float(k & 255u), float((k >> 8) & 255u)) / 255.0 - 0.5) * 0.25; // (an eighth of a square off at most: so no crown reaches past the squares looked at)
-            const float r = 0.65 + 0.2 * float((k >> 16) & 255u) / 255.0; // (rows overlap at the foot: no lane between them)
+            // (A thin wood's crowns narrower too, by the root of its share kept: with half the squares
+            // kept at full width its crowns still met as a carpet, PC 2026-12-18; so the ground
+            // shows about as much as its cover leaves.)
+            const float r = (0.65 + 0.2 * float((k >> 16) & 255u) / 255.0) * (keep < 1.0 ? 0.85 * sqrt(keep) : 1.0); // (rows overlap at the foot: no lane between them)
             const float2 d = (q - centre) / r;
             const float tall = 0.7 + 0.3 * float(k >> 24) / 255.0; // (trees of their own heights: a wood's top is not level)
             const float high2 = tall * tall * (1.0 - dot(d, d));
