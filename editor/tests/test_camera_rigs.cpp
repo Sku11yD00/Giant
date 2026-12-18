@@ -330,6 +330,19 @@ GIANT_TEST("camera rigs: what it looks at inside its target's own body does not 
     GIANT_CHECK(f.rigs.use(f.state.scene, "", 0.0f) && f.rigs.use(f.state.scene, "ghost", 0.0f));
     f.frame();
     GIANT_CHECK(!f.rigs.drives() && near(f.state.camera.position, {0.0, 1.7, 0.0}) && f.state.camera.pitch_degrees == 0.0f);
+    // (Nor while blending into it.)
+    GIANT_CHECK(f.rigs.use(f.state.scene, "", 0.0f));
+    f.frame();
+    GIANT_CHECK(f.rigs.use(f.state.scene, "ghost", 1.0f));
+    f.frame();
+    GIANT_CHECK(!f.rigs.drives());
+    // A short knock after a long shake nearly over lasts its own seconds.
+    f.rigs.stop();
+    f.rigs.shake(1.0f, 10.0f, 10.0f);
+    for (int i = 0; i < 36; ++i) f.frame(0.25); // (9 s: 0.1 left, a second more)
+    f.rigs.shake(1.0f, 0.2f, 10.0f);            // (over when that would be: a second, not ten)
+    for (int i = 0; i < 66; ++i) f.frame(1.0 / 60.0);
+    GIANT_CHECK(f.rigs.trauma() == 0.0f);
 }
 
 GIANT_TEST("camera rigs stress: 256 rigs switched every frame over 256 entities, blended, colliding, shaken, stay cheap") {

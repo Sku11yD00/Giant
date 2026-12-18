@@ -70,7 +70,7 @@ public:
     const std::string& active() const { return m_active; }
     float blended() const;
     // A rig sets the view now (in use, or blending out of one).
-    bool drives() const { return m_shown || (m_from && blended() < 1.0f); }
+    bool drives() const { return m_shown || (m_from && m_from_driven && blended() < 1.0f); }
     float trauma() const { return m_trauma; }
     // Where the view was put by the last apply (none before one).
     const std::optional<Pose>& last() const { return m_last; }
@@ -83,6 +83,7 @@ private:
     std::string m_active;
     std::optional<Pose> m_from;   // where the blend started (none: no blend)
     bool m_from_pending = false;  // (used before any apply: the blend starts from the next frame's view)
+    bool m_from_driven = false;   // a rig had the view where the blend started
     std::optional<float> m_to_yaw; // the blend's goal yaw, unwrapped (its way round chosen once)
     float m_from_sway = 0.0f;     // the sway blended out of
     float m_sway_now = 0.0f;      // the sway the view has now

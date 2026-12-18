@@ -72,6 +72,7 @@ const world::CameraRig* find(const world::Scene& scene, const std::string& name)
 } // namespace
 
 float CameraRigs::blended() const {
+    if (m_from_pending) return 0.0f;
     if (!m_from || m_blend <= 0.0f) return 1.0f;
     return std::clamp(m_blend_t / m_blend, 0.0f, 1.0f);
 }
@@ -79,6 +80,7 @@ float CameraRigs::blended() const {
 bool CameraRigs::use(const world::Scene& scene, const std::string& name, float blend) {
     if (!name.empty() && find(scene, name) == nullptr) return false;
     if (name == m_active) return true; // (already: its blend goes on)
+    m_from_driven = drives();
     m_active.assign(name);
     m_from = m_last; // (from where the view is: before the first apply, from the next frame's)
     m_from_pending = !m_last.has_value();
@@ -94,10 +96,12 @@ bool CameraRigs::use(const world::Scene& scene, const std::string& name, float b
 
 void CameraRigs::shake(float strength, float seconds, float hz) {
     if (!std::isfinite(strength) || !std::isfinite(seconds) || !std::isfinite(hz)) return;
-    const float fade = 1.0f / std::clamp(seconds, 0.05f, 10.0f);
-    // (A knock while a longer shake goes on does not cut that one short.)
-    m_trauma_fade = m_trauma > 0.0f ? std::min(m_trauma_fade, fade) : fade;
-    m_trauma = std::min(1.0f, m_trauma + std::clamp(strength, 0.0f, 1.0f));
+    // (Over whichever ends later: a knock while a longer shake goes on does not cut that one short, nor is it
+    // stretched by one nearly over.)
+    const float left = m_trauma > 0.0f ? m_trauma / m_trauma_fade : 0.0f;
+    const float now = std::min(1.0f, m_trauma + std::clamp(strength, 0.0f, 1.0f));
+    m_trauma_fade = now > 0.0f ? now / std::max(left, std::clamp(seconds, 0.05f, 10.0f)) : m_trauma_fade;
+    m_trauma = now;
     m_shake_hz = std::clamp(hz, 1.0f, 60.0f);
 }
 
@@ -139,6 +143,7 @@ std::optional<CameraRigs::Pose> CameraRigs::rig_pose(const world::Scene& scene, 
         }
     }
     if (!rig.scale_with_target) size = 1.0;
+    if (!std::isfinite(facing)) facing = m_rig_facing;
     if (rig.kind == world::CameraRigKind::fixed && !rig.look_at) {
         at = at.value_or(rig.position); // (looking its own way: what it follows is not needed)
     }
@@ -200,6 +205,8 @@ std::optional<CameraRigs::Pose> CameraRigs::rig_pose(const world::Scene& scene, 
                           ? clear
                           : m_rig_clear + (clear - m_rig_clear) * static_cast<float>(ease(std::max(rig.damping, 0.25f), dt));
         stand = pivot + along * static_cast<double>(m_rig_clear);
+    } else {
+        m_rig_clear = 1.0f; // (turned back on: from no hit, not from what it last had)
     }
     // Where it would look.
     float yaw = rig.yaw_degrees;
@@ -232,6 +239,7 @@ void CameraRigs::apply(const world::Scene& scene, const RigTargets& targets, Edi
     if (m_from_pending) {
         m_from = player;
         m_from_pending = false;
+        m_from_driven = false;
     }
     // (Taken away while in use: back to the player's eyes, quickly.)
     if (!m_active.empty() && find(scene, m_active) == nullptr) (void)use(scene, {}, 0.5f);
