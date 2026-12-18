@@ -501,7 +501,7 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
         {"get_audio",
          "The sound: `device` (the speakers' driver; empty: none, the mix runs silent), the sounds by name, "
          "the listener (the camera), the mixer (`voices` playing, `taps` in them, `frames` rendered, "
-         "`dropped` plays, voices `stolen` (cut short for a play no quieter than what they had left), `peak` of the last render before the limiter, `reverb_seconds`), sounds `played`, `shots` heard (fire), bullet `impacts` heard, `footfalls` heard (a grown foot put down: set_footfalls) and the last one's `footfall_loudness` (at 1 m), `footfall_rate` (how slowed for its size) and `footfall_heard` (its loudest tap as played, 1 at most), `splashes` heard (things gone into water) and the last one's `splash_loudness` and `splash_plop` (a small thing's plop, not a splash), the weather's `air` (1 dry; rain, snow and fog take the highs sooner) and `snow_cover` (deadening echoes off the ground), the weather heard: `rain_heard` (falling in the open), `roof_heard` (rain on the roof under cover) and `wind_heard` (their loudness, 0 none), "
+         "`dropped` plays, voices `stolen` (cut short for a play no quieter than what they had left), `peak` of the last render before the limiter, `reverb_seconds`), sounds `played`, `shots` heard (fire), bullet `impacts` heard, `footfalls` heard (a grown foot put down: set_footfalls) and the last one's `footfall_loudness` (at 1 m), `footfall_rate` (how slowed for its size) and `footfall_heard` (its loudest tap as played, 1 at most), `splashes` heard (things gone into water) and the last one's `splash_loudness` and `splash_plop` (a small thing's plop, not a splash), the weather's `air` (1 dry; rain, snow and fog take the highs sooner) and `snow_cover` (deadening echoes off the ground), the weather heard: `rain_heard` (falling in the open), `roof_heard` (rain on the roof under cover) and `wind_heard` (their loudness, 0 none), `thunders` heard (one for each lightning strike within 20 km, late by its distance) and the last one's `thunder` (`distance` metres, `delay` seconds, `gain`, `lowpass` Hz), "
          "`ambience` (sounds played round and round heard now), `muffle` (Hz: the whole mix's lowpass; under water a few hundred), "
          "the `water` heard round the listener (`shore`, `sea` and `river` loudness about 0 to 1.5, `under` the surface, `depth` metres), "
          "the last one's `heard` (as play_sound returns), and the loaded sounds' lip sync (`lip_sync` {name: \"ready\", "
@@ -536,6 +536,11 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
                          {"rain_heard", a.weather_heard().rain},
                          {"roof_heard", a.weather_heard().roof},
                          {"wind_heard", a.weather_heard().wind},
+                         {"thunders", a.thunders()},
+                         {"thunder", {{"distance", a.last_thunder().distance},
+                                      {"delay", a.last_thunder().delay},
+                                      {"gain", a.last_thunder().gain},
+                                      {"lowpass", a.last_thunder().lowpass}}},
                          {"ambience", s.ambience},
                          {"muffle", s.muffle},
                          {"water", {{"shore", a.water_heard().shore},

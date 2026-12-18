@@ -792,8 +792,7 @@ int run(const Options& options) {
     } looks_gone{cutscenes};
     editor::AudioState audio("giant_cache/lipsync"); // the speakers when shown (hidden runs: tests, gates, stay silent)
     editor::WaterHearing water_hearing; // the water heard round the camera, a few ways a frame
-    float weather_cover = 0.0f;         // how much cover the listener is under (the rain and wind heard by it)
-    float weather_roof = 0.0f;          // and how much of it is near overhead (the rain drums on it)
+    editor::WeatherShelter weather_shelter; // how much cover the listener is under (the rain, wind and thunder heard by it)
     if (!options.hidden) audio.open_device();
     state.audio = &audio;
     editor::GameSaves saves; // beside the open world; its job waited for before what it reads goes
@@ -1741,34 +1740,33 @@ int run(const Options& options) {
         nav.update(state.scene); // tiles taken and started, searches moved on (bounded)
         mark(editor::FramePhase::nav);
         {
-            // How much cover the listener is under: straight up and from four places 2 m round
-            // (a doorway or an eave: half under), eased over about half a second. Only what
-            // stands still counts (not the player's own body, a walker or a giant overhead), and
-            // the rain drums only on what is near overhead (all of it within 6 m, none past 15:
-            // a cliff or a high bridge shelters without a sound).
+            // How sheltered the listener is (editor::WeatherShelter: cover overhead, how near it
+            // is, how open the sides are), by the physics' rays against what stands still; the
+            // weather heard by it, and the thunder of each new strike.
             const sim::PhysicsWorld& pw = physics.world();
-            const DVec3 ear = state.camera.position;
-            float cover = 0.0f, near = 0.0f;
             if (weather.shown()) {
                 sim::PhysicsWorld::RayFilter still;
                 still.fixed_only = true;
-                const auto over = [&](double dx, double dz, float share) {
-                    const auto hit = pw.raycast({ear.x + dx, ear.y + 0.05, ear.z + dz}, {0.0f, 1.0f, 0.0f}, 100.0, still);
-                    if (!hit) return;
-                    cover += share;
-                    near += share * static_cast<float>(std::clamp((15.0 - hit->distance) / 9.0, 0.0, 1.0));
-                };
-                over(0.0, 0.0, 0.5f);
-                over(2.0, 0.0, 0.125f);
-                over(-2.0, 0.0, 0.125f);
-                over(0.0, 2.0, 0.125f);
-                over(0.0, -2.0, 0.125f);
+                const editor::WeatherShelter::Found found = weather_shelter.update(
+                    [&pw, &still](const DVec3& from, const Vec3& direction, double reach) -> std::optional<double> {
+                        const auto hit = pw.raycast(from, direction, reach, still);
+                        if (!hit) return std::nullopt;
+                        return hit->distance;
+                    },
+                    state.camera.position, static_cast<double>(delta));
+                audio.set_weather(&*weather.shown(), weather.ground(), weather.wind().velocity, found.cover,
+                                  found.roof_near, found.open);
+                if (weather.shown()->storms > 0.0f) {
+                    std::array<world::StormCell, world::k_storm_cells> cells{};
+                    const std::size_t n = world::storm_cells(*weather.shown(), state.camera.position.x,
+                                                             state.camera.position.z, weather.storm_offset(),
+                                                             weather.time(), cells);
+                    audio.thunder(std::span<const world::StormCell>(cells.data(), n), found.cover, found.open);
+                }
+            } else {
+                weather_shelter.reset();
+                audio.set_weather(nullptr, weather.ground());
             }
-            const float ease = static_cast<float>(1.0 - std::exp(-std::max(static_cast<double>(delta), 0.0) / 0.5));
-            weather_cover += (cover - weather_cover) * ease;
-            weather_roof += (near - weather_roof) * ease;
-            audio.set_weather(weather.shown() ? &*weather.shown() : nullptr, weather.ground(), weather.wind().velocity,
-                              weather_cover, weather_cover > 1e-3f ? weather_roof / weather_cover : 0.0f);
         }
         {
             // The water heard round the camera (as the physics has it: the sea with its swell).

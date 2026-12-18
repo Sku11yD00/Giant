@@ -9592,8 +9592,17 @@ drums only where the cover is within 6 to 15 m overhead; under cover the
 open rain is a quarter and dulled to 1.5 kHz), and the ground wind from
 2 m/s up to a gale's 20,
 from where it blows, fainter and duller under cover; under water all
-three nearly gone. `get_audio` reports `rain_heard`, `roof_heard` and
-`wind_heard`. `stop_sounds` stops what is playing;
+three nearly gone. The shelter is `editor::WeatherShelter` (5 rays up, and
+16 level ways of which 2 are looked along a frame: a way is open when
+nothing stands within 20 m and the sky is over its far end); by the
+square root of its open share the rain and wind come in as outside (an
+open door: a quarter; a porch: all). Thunder (`AudioState::thunder`, the
+made `thunder` from `synth_thunder`) follows each new lightning strike
+(`StormCell::strike`), from where it flashed, late by its distance (3 s
+a kilometre, none past 20 km), as one voice of four taps (the roll), the
+air taking its crack with distance, at most 2 a frame. `get_audio`
+reports `rain_heard`, `roof_heard`, `wind_heard`, `thunders` and the
+last `thunder`. `stop_sounds` stops what is playing;
 the water carries on (perhaps after a brief dip), set again each frame
 from the water still there.
 `get_audio` reports `ambience`, `muffle` and the `water` heard. Rain on

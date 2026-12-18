@@ -234,9 +234,32 @@ GIANT_TEST("weather: thunderstorms stand round the horizon, carried by the wind,
     for (int k = 0; k < 2000; ++k) {
         std::array<StormCell, 12> now{};
         const std::size_t m = storm_cells(many_w, 0.0, 0.0, {}, 2000.0 + k * 0.05, now);
-        for (std::size_t i = 0; i < m; ++i) flashes += now[i].flash > 0.3f ? 1 : 0;
+        for (std::size_t i = 0; i < m; ++i) {
+            flashes += now[i].flash > 0.3f ? 1 : 0;
+            // A strike has a number of its own while it is lit, none when dark.
+            GIANT_CHECK((now[i].strike != 0) == (now[i].flash > 0.0f));
+        }
     }
     GIANT_CHECK(flashes > 0);
+    {
+        // The number stays the same all through a strike and the next strike's is another.
+        std::uint64_t last_strike = 0;
+        int strikes = 0, changed_lit = 0;
+        float before = 0.0f;
+        for (int k = 0; k < 20000; ++k) {
+            std::array<StormCell, 1> now{};
+            if (storm_cells(many_w, 0.0, 0.0, {}, 2000.0 + k * 0.01, now) == 0) break;
+            if (now[0].strike != 0 && now[0].strike != last_strike) {
+                ++strikes;
+                // (A new one while the last_strike still glows takes over only when brighter.)
+                if (last_strike != 0 && before > 0.0f && now[0].flash < before) ++changed_lit;
+            }
+            last_strike = now[0].strike;
+            before = now[0].flash;
+        }
+        GIANT_CHECK(strikes > 3);
+        GIANT_CHECK(changed_lit == 0);
+    }
     // No storm repeats another (a weak hash once gave squares two apart the same storm).
     std::array<StormCell, 12> spread{};
     const std::size_t k = storm_cells(many_w, 0.0, 0.0, {}, 3000.0, spread);

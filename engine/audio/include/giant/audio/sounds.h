@@ -58,6 +58,11 @@ Sound synth_underwater(u32 seed = 9);
 // and the wind (12 s: low noise whose pitch and loudness rise and fall as
 // it gusts, a faint whistle on the stronger gusts).
 Sound synth_rain(u32 seed = 21);
+// Thunder, played once (9 s): the crack of the strike (a burst of noise, its highs gone in a
+// tenth of a second), claps after it as the rest of the channel is heard, and the long roll
+// dying away under 150 Hz. Heard far off the air has taken the crack (the mixer's lowpass):
+// only the roll is left. Peak 1.
+Sound synth_thunder(u32 seed = 31);
 Sound synth_rain_roof(u32 seed = 23);
 Sound synth_wind(u32 seed = 27);
 // A sine of `hz` for `seconds`, faded in and out over 5 ms.

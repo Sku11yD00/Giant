@@ -401,6 +401,7 @@ std::size_t storm_cells(const Weather& w, double x, double z, const DVec3& cloud
                 if (lit > c.flash) {
                     // Each strike somewhere of its own in the core's lower two thirds.
                     c.flash = lit;
+                    c.strike = h | 1u;
                     const float angle = static_cast<float>((h >> 20) & 1023u) / 1023.0f * 6.2831853f;
                     const float away = c.radius * 0.6f * static_cast<float>((h >> 30) & 1023u) / 1023.0f;
                     const float up = 0.15f + 0.55f * static_cast<float>((h >> 50) & 1023u) / 1023.0f;

@@ -750,6 +750,37 @@ GIANT_TEST("audio sounds: rain is bright, rain on a roof duller, the wind low an
     GIANT_CHECK(synth_rain().samples == rain.samples && synth_rain(99).samples != rain.samples);
 }
 
+GIANT_TEST("audio sounds: thunder cracks, then rolls low and dies away") {
+    const Sound t = synth_thunder();
+    GIANT_CHECK(t.samples.size() == static_cast<usize>(k_sample_rate) * 9);
+    const auto part = [&t](double from, double to, double& level, double& bright) {
+        double steps = 0.0, sum = 0.0, sq = 0.0;
+        const usize a = static_cast<usize>(from * k_sample_rate), b = static_cast<usize>(to * k_sample_rate);
+        for (usize i = a + 1; i < b; ++i) {
+            steps += std::fabs(static_cast<double>(t.samples[i]) - t.samples[i - 1]);
+            sum += std::fabs(static_cast<double>(t.samples[i]));
+            sq += static_cast<double>(t.samples[i]) * t.samples[i];
+        }
+        level = std::sqrt(sq / static_cast<double>(b - a));
+        bright = sum > 0.0 ? steps / sum : 0.0;
+    };
+    double l_crack, b_crack, l_roll, b_roll, l_late, b_late, l_end, b_end;
+    part(0.0, 0.1, l_crack, b_crack);
+    part(3.0, 5.0, l_roll, b_roll);
+    part(6.0, 8.0, l_late, b_late);
+    part(8.9, 9.0, l_end, b_end);
+    float peak = 0.0f;
+    for (const float v : t.samples) peak = std::max(peak, std::fabs(v));
+    std::printf("    thunder: crack level %.3f bright %.3f; roll %.3f bright %.3f; late %.3f; end %.4f; peak %.2f\n", l_crack,
+                b_crack, l_roll, b_roll, l_late, l_end, peak);
+    GIANT_CHECK(peak > 0.95f && peak <= 1.0f);
+    GIANT_CHECK(b_crack > b_roll * 3.0);          // the crack bright, the roll a rumble
+    GIANT_CHECK(b_roll < 0.12);
+    GIANT_CHECK(l_roll > 0.02 && l_roll < l_crack); // the roll heard, under the crack
+    GIANT_CHECK(l_late < l_roll * 0.7 && l_end < 0.01); // dying away to nothing (no click at its end)
+    GIANT_CHECK(synth_thunder().samples == t.samples && synth_thunder(5).samples != t.samples);
+}
+
 GIANT_TEST("audio sounds: water and weather loops play round with no seam and are as loud as each other") {
     for (const Sound& s : {synth_lapping(), synth_river(), synth_underwater(), synth_rain(), synth_rain_roof(), synth_wind()}) {
         GIANT_CHECK(s.samples.size() >= k_sample_rate * 6);

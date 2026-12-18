@@ -513,6 +513,150 @@ GIANT_TEST("editor audio: rain and wind are heard with the weather; under cover 
     GIANT_CHECK(r.value["rain_heard"] == 0.0 && r.value["wind_heard"] == 0.0 && r.value["roof_heard"] == 0.0);
 }
 
+GIANT_TEST("editor audio: an open door lets the rain in; a porch hears it as outside, with its roof") {
+    Fixture f;
+    world::Weather w;
+    w.precipitation = 1.0f;
+    w.temperature = 12.0f;
+    const Vec3 wind{0.0f, 0.0f, 12.0f};
+    f.audio.set_weather(&w, world::Ground{}, wind);
+    const AudioState::WeatherHeard open = f.audio.weather_heard();
+    f.audio.set_weather(&w, world::Ground{}, wind, 1.0f, 1.0f, 0.0f);
+    const AudioState::WeatherHeard shut = f.audio.weather_heard();
+    f.audio.set_weather(&w, world::Ground{}, wind, 1.0f, 1.0f, 1.0f / 16.0f); // one way of sixteen: a door
+    const AudioState::WeatherHeard door = f.audio.weather_heard();
+    f.audio.set_weather(&w, world::Ground{}, wind, 1.0f, 1.0f, 1.0f); // a roof on posts
+    const AudioState::WeatherHeard porch = f.audio.weather_heard();
+    GIANT_CHECK(door.rain > shut.rain * 1.5f && door.rain < open.rain * 0.7f);
+    GIANT_CHECK(door.wind > shut.wind && door.wind < open.wind);
+    GIANT_CHECK(porch.rain == open.rain && porch.wind == open.wind);
+    GIANT_CHECK(porch.roof == shut.roof && door.roof == shut.roof && shut.roof > 0.4f);
+
+    // The shelter found by rays: a room 8 m square with a 3 m ceiling and a door in its east wall.
+    const auto room = [](bool door_open) {
+        return [door_open](const DVec3& from, const Vec3& d, double reach) -> std::optional<double> {
+            const bool inside = std::fabs(from.x) < 4.0 && std::fabs(from.z) < 4.0;
+            if (d.y > 0.5f) { // up: the ceiling over the room only
+                if (!inside || from.y > 3.0) return std::nullopt;
+                return 3.0 - from.y;
+            }
+            if (!inside) return std::nullopt;
+            // Level: the nearest wall, but for the doorway (east wall, z within 0.6 m of the middle).
+            double best = reach + 1.0;
+            if (d.x > 1e-6f) {
+                const double t = (4.0 - from.x) / d.x;
+                const double z = from.z + d.z * t;
+                if (!(door_open && std::fabs(z) < 0.6)) best = std::min(best, t);
+            }
+            if (d.x < -1e-6f) best = std::min(best, (-4.0 - from.x) / d.x);
+            if (d.z > 1e-6f) best = std::min(best, (4.0 - from.z) / d.z);
+            if (d.z < -1e-6f) best = std::min(best, (-4.0 - from.z) / d.z);
+            if (best > reach) return std::nullopt;
+            return best;
+        };
+    };
+    u32 casts = 0;
+    const auto counted = [&](bool door_open) {
+        return [&casts, r = room(door_open)](const DVec3& from, const Vec3& d, double reach) {
+            ++casts;
+            return r(from, d, reach);
+        };
+    };
+    WeatherShelter shelter;
+    // Stood 2.5 m inside the door: all under the roof, near overhead, one or two ways out.
+    const DVec3 by_door{1.5, 1.7, 0.0};
+    WeatherShelter::Found found = shelter.update(counted(true), by_door, 100.0);
+    std::printf("    by an open door: cover %.2f roof %.2f open %.3f (%u casts)\n", found.cover, found.roof_near, found.open, casts);
+    GIANT_CHECK(found.cover > 0.99f && found.roof_near > 0.99f);
+    GIANT_CHECK(found.open >= 1.0f / 16.0f - 1e-4f && found.open <= 4.0f / 16.0f + 1e-4f);
+    GIANT_CHECK(casts <= 5 + 2 * WeatherShelter::k_ways); // every way on the first call
+    // A frame after: a few ways only.
+    casts = 0;
+    shelter.update(counted(true), by_door, 0.016);
+    GIANT_CHECK(casts <= 5 + 4);
+    // The door shut: after every way has been looked along again, none is open.
+    for (int i = 0; i < 16; ++i) found = shelter.update(counted(false), by_door, 1.0);
+    GIANT_CHECK(found.open < 0.01f && found.cover > 0.99f);
+    // Outside: no cover, all open, and only the casts up.
+    casts = 0;
+    for (int i = 0; i < 16; ++i) found = shelter.update(counted(true), {30.0, 1.7, 0.0}, 1.0);
+    GIANT_CHECK(found.cover < 0.01f && found.open > 0.99f && casts == 16 * 5);
+    // A long tunnel (walls far along, roof over its far end too) is not open.
+    WeatherShelter in_tunnel;
+    const auto tunnel = [](const DVec3&, const Vec3& d, double) -> std::optional<double> {
+        if (d.y > 0.5f) return 4.0; // roofed everywhere
+        return std::nullopt;        // nothing level within reach
+    };
+    GIANT_CHECK(in_tunnel.update(tunnel, {0.0, 1.7, 0.0}, 100.0).open < 0.01f);
+}
+
+GIANT_TEST("editor audio: thunder follows each strike, late by its distance, a roll from afar, none past 20 km") {
+    Fixture f;
+    world::Weather w;
+    f.audio.set_weather(&w, world::Ground{}); // dry air
+    const std::optional<audio::SoundId> thunder = f.audio.find("thunder");
+    GIANT_CHECK(thunder.has_value());
+    world::StormCell cell;
+    cell.x = 3430.0;
+    cell.z = 0.0;
+    cell.flash = 1.0f;
+    cell.flash_at = {0.0f, 0.0f, 0.0f};
+    cell.strike = 1001;
+    const std::span<const world::StormCell> one(&cell, 1);
+    GIANT_CHECK(f.audio.thunder(one) == 1);
+    const AudioState::ThunderHeard near_one = f.audio.last_thunder();
+    std::printf("    3.4 km: late %.2f s, gain %.3f, lowpass %.0f Hz\n", near_one.delay, near_one.gain, near_one.lowpass);
+    GIANT_CHECK(std::fabs(near_one.delay - 10.0) < 0.05 && std::fabs(near_one.distance - 3430.0) < 1.0);
+    GIANT_CHECK(near_one.gain > 0.1f && near_one.gain < 0.4f);
+    GIANT_CHECK(f.audio.thunders() == 1);
+    // The same strike while it still glows: not heard again.
+    cell.flash = 0.4f;
+    GIANT_CHECK(f.audio.thunder(one) == 0 && f.audio.thunders() == 1);
+    // The next one, close by: a blow, its crack kept; under a roof fainter and duller.
+    cell.strike = 1003;
+    cell.x = 400.0;
+    GIANT_CHECK(f.audio.thunder(one) == 1);
+    const AudioState::ThunderHeard close = f.audio.last_thunder();
+    GIANT_CHECK(close.gain > 0.8f && close.gain <= 0.9f && close.delay < 1.3 && close.lowpass > near_one.lowpass);
+    cell.strike = 1005;
+    GIANT_CHECK(f.audio.thunder(one, 1.0f, 0.0f) == 1);
+    GIANT_CHECK(f.audio.last_thunder().gain < close.gain * 0.6f && f.audio.last_thunder().lowpass <= 900.0f);
+    // Far: fainter and duller; in rain duller still; past 20 km silent (and not asked for again).
+    cell.strike = 1007;
+    cell.x = 15000.0;
+    GIANT_CHECK(f.audio.thunder(one) == 1);
+    const AudioState::ThunderHeard far = f.audio.last_thunder();
+    GIANT_CHECK(far.gain < near_one.gain && far.gain > 0.02f && far.lowpass < near_one.lowpass && far.delay > 43.0);
+    w.precipitation = 1.0f;
+    w.temperature = 12.0f;
+    f.audio.set_weather(&w, world::Ground{});
+    cell.strike = 1009;
+    GIANT_CHECK(f.audio.thunder(one) == 1 && f.audio.last_thunder().lowpass < far.lowpass);
+    cell.strike = 1011;
+    cell.x = 25000.0;
+    const u64 heard = f.audio.thunders();
+    GIANT_CHECK(f.audio.thunder(one) == 0 && f.audio.thunder(one) == 0 && f.audio.thunders() == heard);
+    // A dozen at once (the clock set forward): two a call at most, the nearest first, the rest dropped.
+    std::array<world::StormCell, 12> many{};
+    for (usize i = 0; i < many.size(); ++i) {
+        many[i].x = 1000.0 * static_cast<double>(many.size() - i);
+        many[i].strike = 2001 + 2 * i;
+        many[i].flash = 1.0f;
+    }
+    GIANT_CHECK(f.audio.thunder(many) == 2);
+    GIANT_CHECK(std::fabs(f.audio.last_thunder().distance - 2000.0) < 1.0);
+    GIANT_CHECK(f.audio.thunder(many) == 0);
+    // No strike, bad numbers: nothing. get_audio counts them.
+    world::StormCell none;
+    GIANT_CHECK(f.audio.thunder(std::span<const world::StormCell>(&none, 1)) == 0);
+    none.strike = 77;
+    none.x = std::numeric_limits<double>::quiet_NaN();
+    GIANT_CHECK(f.audio.thunder(std::span<const world::StormCell>(&none, 1)) == 0);
+    const ai::CommandResult r = f.run("get_audio");
+    GIANT_CHECK(r.value["thunders"].get<u64>() == f.audio.thunders());
+    GIANT_CHECK(std::fabs(r.value["thunder"]["distance"].get<double>() - 2000.0) < 1.0);
+}
+
 GIANT_TEST("editor audio: the water is heard where it is: a lake's shore, a river by its speed, under the surface muffled") {
     // A lake from x 10 to 60 (z -40 to 40) at 0 m; a river along z = 30 from x -60 to -10, 8 m wide, at 0.5 m.
     std::vector<world::Water> water(2);

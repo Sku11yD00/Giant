@@ -9,6 +9,7 @@
 #include "giant/world/scene.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
@@ -111,6 +112,9 @@ struct StormCell {
     float strength = 1.0f;  // 0 to 1 over its life: how dense it is, how hard it rains and flashes
     float flash = 0.0f;     // 0 to 1: lightning in it at this moment
     Vec3 flash_at{};        // metres from its foot's middle: where that strike is (x, height above 0, z)
+    // That strike's own number (0: none now), the same all through it and no other's: what hears
+    // it (the thunder, late by its distance) or answers it knows a new one by this.
+    std::uint64_t strike = 0;
 };
 inline constexpr double k_storm_square = 24000.0; // metres
 inline constexpr double k_storm_reach = 120000.0; // metres: none farther than this is listed

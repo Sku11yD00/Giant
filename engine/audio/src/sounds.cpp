@@ -439,6 +439,53 @@ Sound synth_wind(u32 seed) {
     return looped(std::move(out), n, fade, 0.12f);
 }
 
+Sound synth_thunder(u32 seed) {
+    Sound s;
+    const usize n = k_sample_rate * 9;
+    s.samples.resize(n);
+    Noise noise(seed);
+    Noise when(seed * 97u + 5u);
+    // The claps: the strike itself, then a few more over the first two and a half seconds
+    // (other lengths of the channel, heard later), each weaker than the first.
+    struct Clap {
+        float at, loud, length;
+    };
+    std::array<Clap, 6> claps{};
+    claps[0] = {0.0f, 1.0f, 0.12f};
+    for (usize c = 1; c < claps.size(); ++c) {
+        const float u = when.next() * 0.5f + 0.5f, v = when.next() * 0.5f + 0.5f;
+        claps[c] = {0.15f + 2.3f * (static_cast<float>(c) - 1.0f + u) / static_cast<float>(claps.size() - 1),
+                    0.25f + 0.45f * v, 0.18f + 0.25f * u};
+    }
+    float crack = 0.0f, body = 0.0f, body2 = 0.0f, roll = 0.0f, roll2 = 0.0f, swell = 0.0f, swell2 = 0.0f;
+    const float a_crack = pole(5000.0f), a_body = pole(600.0f), a_roll = pole(110.0f), a_swell = pole(1.2f);
+    for (usize i = 0; i < n; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(k_sample_rate);
+        const float x = noise.next();
+        float sharp = 0.0f, low = 0.0f;
+        for (const Clap& c : claps) {
+            const float d = t - c.at;
+            if (d < 0.0f) continue;
+            const float in = std::min(d / 0.002f, 1.0f);
+            sharp += c.loud * in * std::exp(-d / (c.length * 0.35f));
+            low += c.loud * in * std::exp(-d / (c.length * 2.5f));
+        }
+        crack += a_crack * (x - crack);
+        body += a_body * (x - body);
+        body2 += a_body * (body - body2);
+        roll += a_roll * (x - roll);
+        roll2 += a_roll * (roll - roll2);
+        // The roll swells and sinks (slow noise) as it dies over the nine seconds.
+        swell += a_swell * (when.next() - swell);
+        swell2 += a_swell * (swell - swell2);
+        const float rolling = std::clamp(0.6f + swell2 * 14.0f, 0.15f, 1.3f) * std::min(t / 0.25f, 1.0f) *
+                              std::exp(-t / 2.6f) * std::min((9.0f - t) / 1.0f, 1.0f);
+        s.samples[i] = crack * 0.9f * sharp + body2 * 3.0f * low + roll2 * 9.0f * rolling;
+    }
+    normalize(s, 1.0f);
+    return s;
+}
+
 Sound synth_underwater(u32 seed) {
     // 6 s: the deep's low rumble (noise under 250 Hz, slowly swelling) and
     // now and then a bubble rising (a falling knock, low).
