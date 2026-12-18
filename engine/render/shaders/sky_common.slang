@@ -140,6 +140,7 @@ struct Sky {
     float fog_floor;      // metres above 0 the fog (and snow in the air) is measured up from
     float2 drift_place;   // the camera's place along and across the wind (metres, wrapped: blown snow)
     float fall_lift;      // the camera's height over the one what falls is leant from (metres, falling_kind)
+    float place_y;        // the camera's height wrapped at k_weather_wrap metres (place's y)
 };
 static const uint k_sky_params_bytes = 432;
 // Light in the air (fog_light.slang): froxels across, up and deep, the
@@ -266,6 +267,7 @@ Sky load_sky(uint descriptor, uint offset) {
     const float4 r26 = load4(b, offset + 416);
     s.drift_place = float2(r25.w, r26.x);
     s.fall_lift = r26.y;
+    s.place_y = r26.z;
     return s;
 }
 
