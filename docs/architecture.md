@@ -2122,8 +2122,10 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   changes wait as one region. Its voxel world builds the bricks under
   a tile again on its workers, each column a block of stand-in voxels
   (`voxel::BrickBuilder::add_block`: a voxel is whole from a cover of
-  `k_wood_whole` (0.35) up; a thin wood's (from a quarter of that) is
-  filled too and keeps its share of the far field's crowns
+  `k_wood_closed` (0.6) up, a closed canopy; a thin wood's (from a
+  quarter of `k_wood_whole`, 0.35) is
+  filled too and keeps its share of the far field's crowns, three
+  quarters at most
   (`voxel::cut_keep`, quarters in a cut voxel's lowest red and blue
   bits, its red and blue then 4 bits each, rounded alike whatever is
   kept): the march carves crowns only in that share of their squares, each

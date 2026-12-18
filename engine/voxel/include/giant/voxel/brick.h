@@ -28,6 +28,9 @@ inline constexpr float k_water_share = 0.5f;
 // its voxels filled with the share of crowns kept (cut_keep) the march carves, the ground showing
 // between them (under a quarter kept, filled or not by squares as well).
 inline constexpr float k_wood_whole = 0.35f;
+// A far wood's cover from which its canopy is closed: its voxels whole (walls of leaves, no gaps).
+// Under it a thin wood, three quarters of its crowns kept at most (cut_keep).
+inline constexpr float k_wood_closed = 0.6f;
 // A thin wood's voxel this wide (metres) and wider keeps no gaps (the march's crowns there a few
 // pixels wide: gaps would sparkle): a lower slab, coloured towards its ground. Matches
 // voxel_march.slang's k_thin_voxel.
