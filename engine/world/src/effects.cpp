@@ -146,10 +146,28 @@ std::vector<ParticleLook> make_looks() {
         l.opacity_start = 0.25f;
         l.opacity_end = 0.0f;
         l.gravity = 0.0f;
-        l.buoyancy = 0.1f;
+        l.buoyancy = 0.25f; // (rising off the pool in billows; at 0.1 it lay in a low band)
         l.drag = 1.0f;
         l.wobble = 0.8f;
         l.soft = 1.5f;
+        out.push_back(l);
+    }
+    {
+        ParticleLook l = look("splash"); // white water churned up at a fall's foot: thick billows, short-lived
+        l.life_min = 0.8f;
+        l.life_max = 1.6f;
+        l.size_start = 0.5f;
+        l.size_end = 2.5f;
+        l.color_start = {0.92f, 0.94f, 0.96f};
+        l.color_end = {0.9f, 0.92f, 0.95f};
+        l.opacity_start = 0.75f;
+        l.opacity_end = 0.0f;
+        l.gravity = 0.15f; // (hanging and rolling over the pool: at 0.5 they landed in half a second and sat still)
+        l.buoyancy = 0.1f;
+        l.drag = 1.5f;
+        l.wind = 0.3f;
+        l.wobble = 0.3f;
+        l.soft = 0.6f;
         out.push_back(l);
     }
     {
@@ -353,6 +371,12 @@ std::vector<Effect> make_effects() {
         e.shape = EmitterShape::box;
         e.size = {2.0f, 0.5f, 2.0f};
         out.push_back({"mist", {e}, 10.0f, {}});
+    }
+    {
+        Emitter e = emitter("splash", 0.0f, 12, 60.0f, 2.0f, 5.0f, true);
+        e.shape = EmitterShape::disc;
+        e.size = {1.0f, 0.0f, 0.0f};
+        out.push_back({"splash", {e}, 0.0f, {}});
     }
     {
         Emitter e = emitter("embers", 4.0f, 0, 25.0f, 0.5f, 1.5f, false);

@@ -164,6 +164,14 @@ GIANT_TEST("ui screen: laid out by anchors and pivots at any size and scale") {
     s->lay_out(default_font(), v, {std::nanf(""), 1.0f}, 1.0f);
     s->lay_out(default_font(), v, {100.0f, 100.0f}, 0.0f);
     GIANT_CHECK(s->find("br")->rect.x == 2560.0f - 110.0f);
+    // Laid out in an area of the window (the editor's viewport between its panels): moved there, sized to it,
+    // and laid out again when only the area moves.
+    s->lay_out(default_font(), v, {1260.0f, 760.0f}, 1.0f, nullptr, {320.0f, 57.0f});
+    GIANT_CHECK(s->root().rect.x == 320.0f && s->root().rect.y == 57.0f && s->root().rect.w == 1260.0f);
+    GIANT_CHECK(s->find("tl")->rect.x == 330.0f && s->find("tl")->rect.y == 77.0f);
+    GIANT_CHECK(s->find("br")->rect.x == 320.0f + 1260.0f - 110.0f && s->find("br")->rect.y == 57.0f + 760.0f - 60.0f);
+    s->lay_out(default_font(), v, {1260.0f, 760.0f}, 1.0f, nullptr, {0.0f, 0.0f});
+    GIANT_CHECK(s->find("tl")->rect.x == 10.0f && s->find("tl")->rect.y == 20.0f);
 }
 
 GIANT_TEST("ui screen: rows and columns stack their children with gaps, fit them, and stretch across") {

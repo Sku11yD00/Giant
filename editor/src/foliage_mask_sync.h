@@ -22,6 +22,7 @@
 #include "giant/core/math.h"
 #include "giant/world/cell.h"
 #include "giant/world/dense_mask.h"
+#include "giant/world/roads.h"
 #include "giant/world/scene.h"
 
 #include <array>
@@ -79,6 +80,7 @@ private:
     double m_tile_size = 0.0;
     u32 m_samples = 0;
     world::DenseMaskBits m_bits;
+    std::vector<world::SurfacedPath> m_paths; // the recipe's trails and roads
     u64 m_held_from = 0; // the first change count made without the bits held (m_bits.held())
     std::shared_ptr<world::DenseMask> m_mask = std::make_shared<world::DenseMask>(); // (changed in place when no making reads it)
     std::vector<world::ScatterArea> m_wet; // the mask's water's bounds
