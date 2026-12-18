@@ -317,14 +317,14 @@ Sound synth_river(u32 seed) {
 Sound synth_rain(u32 seed) {
     // 8 s: the hiss of the many drops landing all round (noise from 1.5 to
     // 9 kHz, steady: rain has no rhythm) and the nearer ones one by one (a
-    // tick of bright noise a few milliseconds long, several hundred a second,
-    // each its own loudness).
+    // tick of bright noise a few milliseconds long, 30 to 80 a second, each
+    // its own loudness, well over the hiss: without them it is static).
     const usize n = k_sample_rate * 8, fade = k_sample_rate / 2;
     std::vector<float> out(n + fade, 0.0f);
     Noise noise(seed);
     Noise when(seed * 29u + 11u);
-    float lo = 0.0f, hi = 0.0f, tick_lo = 0.0f, drift = 0.0f;
-    const float a_lo = pole(1500.0f), a_hi = pole(9000.0f), a_tick = pole(3000.0f), a_drift = pole(0.7f);
+    float lo = 0.0f, hi = 0.0f, tick_lo = 0.0f;
+    const float a_lo = pole(1500.0f), a_hi = pole(9000.0f), a_tick = pole(3000.0f);
     double next = 0.0, start = -1.0;
     float loud = 0.0f;
     for (usize i = 0; i < out.size(); ++i) {
@@ -332,18 +332,17 @@ Sound synth_rain(u32 seed) {
         const float x = noise.next();
         hi += a_hi * (x - hi);
         lo += a_lo * (hi - lo);
-        drift += a_drift * (noise.next() - drift);
         if (t >= next) {
             start = next;
             const float u = when.next() * 0.5f + 0.5f;
-            loud = u * u * u; // (most faint, a few near)
-            next += 0.0008 + 0.005 * (when.next() * 0.5 + 0.5);
+            loud = 0.3f + 0.4f * u * u; // (most faint, a few near; none so loud it sets the whole loop's level)
+            next += 0.012 + 0.021 * (when.next() * 0.5 + 0.5);
         }
         const float age = static_cast<float>(t - start);
         const float y = noise.next();
         tick_lo += a_tick * (y - tick_lo);
         const float tick = age < 0.004f ? (y - tick_lo) * std::exp(-age / 0.0012f) * loud : 0.0f;
-        out[i] = (hi - lo) * (1.0f + drift * 1.5f) + tick * 0.9f;
+        out[i] = (hi - lo) * 0.6f + tick * 2.2f;
     }
     return looped(std::move(out), n, fade, 0.12f);
 }
@@ -388,7 +387,7 @@ Sound synth_rain_roof(u32 seed) {
                 knock += std::sin(k.phase) * std::exp(-age / 0.006f) * k.loud;
             }
         }
-        out[i] = (hi - lo) + knock * 0.35f;
+        out[i] = (hi - lo) * 0.7f + knock;
     }
     return looped(std::move(out), n, fade, 0.12f);
 }
@@ -435,7 +434,7 @@ Sound synth_wind(u32 seed) {
         // (The band's skirts fall slowly: its highs taken off twice more, or the rush hisses.)
         dull += a_dull * (band - dull);
         dull2 += a_dull * (dull - dull2);
-        out[i] = dull2 * (0.35f + 0.65f * g) + w_band * 0.004f * whistle;
+        out[i] = dull2 * (0.35f + 0.65f * g) + w_band * 0.04f * whistle;
     }
     return looped(std::move(out), n, fade, 0.12f);
 }

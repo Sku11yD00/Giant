@@ -121,6 +121,8 @@ public:
     // (as set_muffle) at once: one lock, not one each (the audio thread
     // taking its work is kept waiting less).
     void set_ambience(u32 first, std::span<const Ambience> slots, float muffle_hz);
+    // (The same, the muffle left as it is.)
+    void set_ambience(u32 first, std::span<const Ambience> slots);
     // The whole mix heard through a lowpass at `hz` (under water: a few
     // hundred; 20000: none), eased over about a tenth of a second.
     void set_muffle(float hz);

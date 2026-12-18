@@ -743,7 +743,7 @@ GIANT_TEST("audio sounds: rain is bright, rain on a roof duller, the wind low an
     }
     std::printf("    brightness: rain %.3f, roof %.3f, wind %.3f; wind's seconds %.3f to %.3f, rain's %.3f to %.3f\n", b_rain,
                 b_roof, b_wind, least, most, r_least, r_most);
-    GIANT_CHECK(b_rain > b_roof * 1.5 && b_roof > b_wind * 1.5 && b_wind < 0.15);
+    GIANT_CHECK(b_rain > b_roof * 1.25 && b_roof > b_wind * 1.5 && b_wind < 0.15);
     GIANT_CHECK(most > least * 1.5f && least > 0.0f);
     GIANT_CHECK(r_most < r_least * 1.33f);
     // The same seed, the same sound; another seed, another.

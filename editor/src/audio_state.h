@@ -93,7 +93,7 @@ private:
 class AudioState {
 public:
     // The made sounds added: gunshot, crack, impact, click, tone, footfall, growth_pulse; lapping,
-    // sea, river, underwater. `lip_cache`: the folder lip sync baked for loaded sounds is kept in
+    // sea, river, underwater; rain, rain_roof, wind; splash, plop. `lip_cache`: the folder lip sync baked for loaded sounds is kept in
     // (main: giant_cache/lipsync in the working folder; empty: none kept, baked each time).
     explicit AudioState(std::filesystem::path lip_cache = {});
     ~AudioState(); // a lip sync bake under way finishes first; those not begun are dropped
@@ -169,9 +169,11 @@ public:
     // listener is `sheltered` (0 open sky to 1 all under cover: the open rain then duller and
     // fainter, as through walls); the wind from `wind` (the ground wind's velocity, m/s: none
     // under k_wind_heard, all of it from k_wind_gale), from where it blows, fainter and duller
-    // under cover. Under water all three nearly gone.
+    // under cover. `roof_near` (0 to 1): how much of that cover is near enough overhead to hear
+    // the rain drum on it (a roof: 1; a cliff or a bridge high over: 0). Under water all three
+    // nearly gone.
     void set_weather(const world::Weather* shown, const world::Ground& ground, const Vec3& wind = {},
-                     float sheltered = 0.0f);
+                     float sheltered = 0.0f, float roof_near = 1.0f);
     float air() const { return m_air; }
     float snow_cover() const { return m_snow; }
     // What of it is heard now (the gains given the mixer): open rain, rain on the roof, wind.
@@ -179,7 +181,7 @@ public:
         float rain = 0.0f, roof = 0.0f, wind = 0.0f;
     };
     const WeatherHeard& weather_heard() const { return m_weather_heard; }
-    static constexpr float k_wind_heard = 2.0f, k_wind_gale = 25.0f;
+    static constexpr float k_wind_heard = 2.0f, k_wind_gale = 20.0f; // (the ground wind: WeatherEffects::k_gale_wind)
     static constexpr u32 k_weather_slot = 4; // (0 to 3 are the water's)
 
     // The water heard round the listener (WaterHearing::update) as sounds played round

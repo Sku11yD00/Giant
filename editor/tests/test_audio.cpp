@@ -490,6 +490,9 @@ GIANT_TEST("editor audio: rain and wind are heard with the weather; under cover 
     f.audio.set_weather(&w, world::Ground{}, Vec3{0.0f, 0.0f, 25.0f}, 1.0f);
     const AudioState::WeatherHeard indoors = f.audio.weather_heard();
     GIANT_CHECK(indoors.rain < heavy.rain * 0.3f && indoors.roof > 0.4f && indoors.wind < heavy.wind * 0.5f);
+    // Under a cliff high overhead: sheltered the same, no drumming.
+    f.audio.set_weather(&w, world::Ground{}, Vec3{0.0f, 0.0f, 25.0f}, 1.0f, 0.0f);
+    GIANT_CHECK(f.audio.weather_heard().roof == 0.0f && f.audio.weather_heard().rain == indoors.rain);
     // Snow falls silent (the wind still blows); bad numbers are no sound.
     w.temperature = -10.0f;
     f.audio.set_weather(&w, world::Ground{}, Vec3{0.0f, 0.0f, 25.0f});

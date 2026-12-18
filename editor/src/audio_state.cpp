@@ -786,7 +786,7 @@ audio::Heard AudioState::speak(const world::Scene& scene, const PhysicsState* ph
 }
 
 void AudioState::set_weather(const world::Weather* shown, const world::Ground& ground, const Vec3& wind,
-                             float sheltered) {
+                             float sheltered, float roof_near) {
     float air = 1.0f;
     const auto unit = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f; };
     float rain = 0.0f;
@@ -806,10 +806,11 @@ void AudioState::set_weather(const world::Weather* shown, const world::Ground& g
     float blowing = shown != nullptr && std::isfinite(speed) ? unit((speed - k_wind_heard) / (k_wind_gale - k_wind_heard)) : 0.0f;
     blowing = std::pow(blowing, 0.7f);
     const float under = m_water_heard.under ? 0.1f : 1.0f;
-    const float clear = 12000.0f / std::max(m_air, 1.0f);
+    // (The rain's own hiss is not dulled by the wet air it makes: it is all round and near.)
+    const float clear = 12000.0f;
     WeatherHeard heard;
     heard.rain = 0.7f * std::sqrt(rain) * (1.0f - 0.75f * cover) * under;
-    heard.roof = 0.55f * std::sqrt(rain) * cover * under;
+    heard.roof = 0.55f * std::sqrt(rain) * cover * unit(roof_near) * under;
     heard.wind = 0.65f * blowing * (1.0f - 0.6f * cover) * under;
     m_weather_heard = heard;
     std::array<audio::Ambience, 3> slots{};
@@ -822,13 +823,13 @@ void AudioState::set_weather(const world::Weather* shown, const world::Ground& g
     };
     slot(0, "rain", heard.rain, std::lerp(clear, 1500.0f, cover));
     slot(1, "rain_roof", heard.roof, clear);
-    slot(2, "wind", heard.wind, std::lerp(clear, 700.0f, cover));
+    slot(2, "wind", heard.wind, std::lerp(clear / std::max(m_air, 1.0f), 700.0f, cover));
     if (speed > 1e-3f && std::isfinite(speed)) {
         // Heard from where it blows (mostly all round: the air moves past both ears).
         slots[2].direction = Vec3{-wind.x / speed, 0.0f, -wind.z / speed};
         slots[2].spread = 0.8f;
     }
-    for (u32 i = 0; i < slots.size(); ++i) m_mixer.set_ambience(k_weather_slot + i, slots[i]);
+    m_mixer.set_ambience(k_weather_slot, slots); // (one lock for the three)
 }
 
 float AudioState::shot_loudness(float mass, float speed) {

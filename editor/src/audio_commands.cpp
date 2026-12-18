@@ -487,7 +487,7 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
          }});
 
     add(registry,
-        {"stop_sounds", "Stops every sound playing (and the reverb tail, and the lines being said: their lips and subtitles). The water heard round the camera carries on (set again each frame from the water still there).",
+        {"stop_sounds", "Stops every sound playing (and the reverb tail, and the lines being said: their lips and subtitles). The water heard round the camera, and the rain and wind of the weather, carry on (set again each frame from what is still there).",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}}, false,
          [&state](const Json&, CommandContext&) {
              if (state.audio == nullptr) return CommandResult::failure("audio is not available");

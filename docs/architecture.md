@@ -9587,8 +9587,10 @@ and `wind` from `synth_rain`, `synth_rain_roof` and `synth_wind`): rain
 falling in the open by the square root of how hard it rains (snow falls
 silent), rain drumming on the roof by how much cover the listener is
 under (main: a physics ray up at the camera and at four places 2 m round
-it, eased over half a second; under cover the open rain is a quarter and
-dulled to 1.5 kHz), and the ground wind from 2 m/s up to a gale's 25,
+it, against what stands still only, eased over half a second; the roof
+drums only where the cover is within 6 to 15 m overhead; under cover the
+open rain is a quarter and dulled to 1.5 kHz), and the ground wind from
+2 m/s up to a gale's 20,
 from where it blows, fainter and duller under cover; under water all
 three nearly gone. `get_audio` reports `rain_heard`, `roof_heard` and
 `wind_heard`. `stop_sounds` stops what is playing;
