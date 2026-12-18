@@ -388,9 +388,9 @@ void GameUi::update(const EditorState& state, double seconds, float width, float
             grow(grow, loaded->screen->root());
             if (any && box.w > 0.0f && box.h > 0.0f) {
                 const float room = 0.96f;
-                const float want = std::min({1.0f, loaded->shrink * room * width / box.w, loaded->shrink * room * height / box.h});
-                if (std::isfinite(want) && want > 0.0f && std::fabs(want - loaded->shrink) > 0.01f * loaded->shrink) {
-                    loaded->shrink = std::max(want, 0.1f);
+                const float want = std::max(std::min({1.0f, loaded->shrink * room * width / box.w, loaded->shrink * room * height / box.h}), 0.1f);
+                if (std::isfinite(want) && std::fabs(want - loaded->shrink) > 0.01f * loaded->shrink) {
+                    loaded->shrink = want;
                     text = text_before;
                     loaded->screen->lay_out(*m_font, values, {width, height}, s * loaded->shrink, &text);
                 }

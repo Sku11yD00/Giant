@@ -167,7 +167,8 @@ std::string PlayerKeys::set_bind(std::string_view authored, Key key, std::span<c
     if (!kept && moved.size() >= k_most_moved && key_from_name(authored) != key) return "too many binds moved";
     if (key != Key::unknown) {
         if (action_of(key)) {
-            // A move's: it takes the key the bind had.
+            // A move's: it takes the key the bind had (and a bind of another world moved there lets it go).
+            if (old != Key::unknown) std::erase_if(moved, [&](const Moved& m) { return m.to == old && m.from != authored; });
             for (auto& slots : actions)
                 for (Key& k : slots)
                     if (k == key) k = old;

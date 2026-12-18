@@ -84,6 +84,11 @@ GIANT_TEST("player keys: moves and binds swap keys, what cannot take a key is re
                 worlds.bind_key("g") == Key::g);
     GIANT_CHECK(worlds.set_action(PlayerAction::jump, 1, Key::h, world_a).empty() && worlds.cleaned() == worlds &&
                 worlds.bind_key("k") == Key::k);
+    // A bind onto a move's key: the move takes the bind's old key, and another world's bind moved there lets it go.
+    PlayerKeys three = PlayerKeys::defaults();
+    const std::vector<world::KeyBind> only_h = {{"h", "speak", "{}", ""}}, g_and_h = {{"g", "grow", "{}", ""}, {"h", "speak", "{}", ""}};
+    GIANT_CHECK(three.set_bind("h", Key::g, only_h).empty() && three.set_bind("g", Key::w, g_and_h).empty());
+    GIANT_CHECK(three.action_of(Key::g) == PlayerAction::forward && three.cleaned() == three);
     // A bind whose key a move took meanwhile (in another world) has none to give: the move keeps its own.
     PlayerKeys shadowed = PlayerKeys::defaults();
     GIANT_CHECK(shadowed.set_action(PlayerAction::jump, 0, Key::f, {}).empty());
