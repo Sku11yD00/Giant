@@ -1339,7 +1339,7 @@ Json kits_json(std::span<const Kit> kits) {
 }
 
 // The ground recipe's steps: each with only what its kind takes.
-Json recipe_json(const GroundRecipe& recipe) {
+Json recipe_json(const GroundRecipe& recipe, bool with_baked = true) {
     Json out = Json::array();
     const RecipeStep none;
     for (const RecipeStep& s : recipe.steps) {
@@ -1406,7 +1406,7 @@ Json recipe_json(const GroundRecipe& recipe) {
                     step["road"] = std::move(road);
                 }
             }
-            if (s.kind == RecipeStepKind::path && !s.baked.empty()) {
+            if (s.kind == RecipeStepKind::path && !s.baked.empty() && with_baked) {
                 // (Compact: a decal or item a short array, a whole path baked is thousands.)
                 Json baked = Json::array();
                 for (const BakedStretch& b : s.baked) {
@@ -5353,7 +5353,7 @@ void read_entities(Reader& root, std::string& error, Take take) {
 
 } // namespace
 
-std::string save_ground_recipe(const GroundRecipe& recipe) { return recipe_json(recipe).dump(2) + "\n"; }
+std::string save_ground_recipe(const GroundRecipe& recipe, bool baked) { return recipe_json(recipe, baked).dump(2) + "\n"; }
 
 std::optional<LoadError> load_ground_recipe(std::string_view text, GroundRecipe& out) {
     Json json;

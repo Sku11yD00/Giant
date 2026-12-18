@@ -1001,7 +1001,8 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
          "drawn, not stored in the terrain's paint) and `dip` (a trail: metres worn down in its middle, 0 to 2, "
          "default 0.12) and `wear` (0 new, default, to 1: a road's cracks, patches and potholes, a trail's ruts and "
          "mud holes, scattered along it as decals, the same each time; stomps clear those in their bowl) and `baked` (bake_path's "
-         "frozen stretches: give them back as get_ground_recipe reads them); a road also lays a mesh along it (4 cm over the ground, walls down its sides), its look "
+         "frozen stretches: give them back as get_ground_recipe reads them, or `baked_from`, the index of the step "
+         "now whose stretches it keeps); a road also lays a mesh along it (4 cm over the ground, walls down its sides), its look "
          "in `road`: {color (linear 0 to 1, default dark asphalt), roughness (default 0.75), tiling (metres a "
          "texture repeat, default 4), maps (as a material's)}; dense scatter layers keep off trails and roads (keep_off_paths); "
          "both fade out over `falloff` past their edge, and a change under any of a river's or path's length "
@@ -1039,8 +1040,33 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              } let_go{state, asking};
              Terrain& t = state.scene.terrain;
              world::GroundRecipe recipe;
-             if (const auto bad = world::load_ground_recipe(args["steps"].dump(), recipe)) {
+             // A step may name the step whose baked stretches it keeps (`baked_from`: its index in
+             // the recipe as it is) instead of giving them as text: the panel's edits, so a long
+             // baked road is not written and read again each tick.
+             Json steps = args["steps"];
+             std::vector<std::pair<usize, usize>> baked_from; // (new step, old step)
+             if (steps.is_array()) {
+                 for (usize i = 0; i < steps.size(); ++i) {
+                     Json& step = steps[i];
+                     if (!step.is_object() || !step.contains("baked_from")) continue;
+                     const Json& from = step["baked_from"];
+                     if (!from.is_number_unsigned() || from.get<u64>() >= state.scene.recipe.steps.size() || step.contains("baked")) {
+                         return CommandResult::failure("steps[" + std::to_string(i) +
+                                                       "].baked_from must be the index of a step of the recipe now, given with no baked");
+                     }
+                     baked_from.emplace_back(i, static_cast<usize>(from.get<u64>()));
+                     step.erase("baked_from");
+                 }
+             }
+             if (const auto bad = world::load_ground_recipe(steps.dump(), recipe)) {
                  return CommandResult::failure(bad->message);
+             }
+             for (const auto& [i, k] : baked_from) {
+                 const world::RecipeStep& was = state.scene.recipe.steps[k];
+                 if (recipe.steps[i].kind != world::RecipeStepKind::path || was.kind != world::RecipeStepKind::path) {
+                     return CommandResult::failure("steps[" + std::to_string(i) + "].baked_from: both must be path steps");
+                 }
+                 recipe.steps[i].baked = was.baked; // (shared, not copied)
              }
              const u64 generation = state.scene_generation;
              // (Looked up, not made: a command refused remembers nothing.)

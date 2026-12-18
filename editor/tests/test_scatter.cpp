@@ -2901,3 +2901,117 @@ GIANT_TEST("crush_baked: a run's deep dents take away the baked things and wear 
     GIANT_CHECK(std::count_if(left.items.begin(), left.items.end(), [](const world::BakedItem& i) { return i.layer == 1; }) == 1);
     GIANT_CHECK(!world::check_recipe_step(recipe.steps[0]).has_value());
 }
+
+GIANT_TEST("roads stress: 2 km of roads crossing, baked whole and stomped hundreds of times; steady frames cost nothing") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {2047, 511}}, {"samples", 16}, {"height", 1}}).ok);
+    // Eight roads and trails, long and crossing (two kilometres along x, four diagonals).
+    Json steps = Json::array();
+    for (int k = 0; k < 8; ++k) {
+        Json p = {{"kind", "path"}, {"name", "road " + std::to_string(k)}, {"surface", k % 2 == 0 ? "road" : "trail"}, {"wear", 1.0}};
+        if (k < 4) {
+            p["path"] = Json::array({Json{{"x", 20}, {"z", 60 + 110 * k}, {"width", 6}}, Json{{"x", 1000}, {"z", 80 + 100 * k}, {"width", 6}},
+                                     Json{{"x", 2020}, {"z", 60 + 110 * k}, {"width", 6}}});
+        } else {
+            p["path"] = Json::array({Json{{"x", 100 + 400 * (k - 4)}, {"z", 20}, {"width", 4}},
+                                     Json{{"x", 400 + 400 * (k - 4)}, {"z", 490}, {"width", 4}}});
+        }
+        steps.push_back(p);
+    }
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok);
+    const Json items = {{"rocks", k_shape}, {"roots", k_shape}, {"sticks", k_shape}, {"pebbles", k_shape}};
+    GIANT_CHECK(f.run("add_scatter_biome", {{"preset", "trailside"}, {"items", items}}).ok);
+    using Clock = std::chrono::steady_clock;
+    const auto ms = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
+    // Baked whole, every one.
+    usize decals = 0, things = 0;
+    auto t = Clock::now();
+    for (int k = 0; k < 8; ++k) {
+        const ai::CommandResult r = f.run("bake_path", {{"step", k}, {"mode", "whole"}});
+        GIANT_CHECK(r.ok);
+        if (!r.ok) std::fprintf(stderr, "bake %d: %s\n", k, r.error.c_str());
+        decals += r.value.value("decals", usize{0});
+        things += r.value.value("items", usize{0});
+    }
+    const double bake_ms = ms(t);
+    GIANT_CHECK(decals > 300 && things > 2000);
+    const std::string text = world::save_ground_recipe(f.state.scene.recipe);
+    // A slider tick on the panel: the whole list sent back as JSON, bakes and all.
+    t = Clock::now();
+    {
+        Json list = Json::parse(world::save_ground_recipe(f.state.scene.recipe));
+        list[0]["wear"] = 0.9;
+        GIANT_CHECK(f.run("set_ground_recipe", {{"steps", list}}).ok);
+    }
+    const double tick_ms = ms(t);
+    // The same tick as the panel sends it: the stretches named by their step (baked_from).
+    t = Clock::now();
+    {
+        Json list = Json::parse(world::save_ground_recipe(f.state.scene.recipe, false));
+        for (usize k = 0; k < list.size(); ++k) list[k]["baked_from"] = k;
+        list[0]["wear"] = 0.8;
+        const world::BakedStretches before = f.state.scene.recipe.steps[3].baked;
+        GIANT_CHECK(f.run("set_ground_recipe", {{"steps", list}}).ok);
+        GIANT_CHECK(f.state.scene.recipe.steps[3].baked.shares(before) && f.state.scene.recipe.steps[0].wear == 0.8f);
+        // Refused: a step that is not there, or both ways at once.
+        list[0]["baked_from"] = 99;
+        GIANT_CHECK(!f.run("set_ground_recipe", {{"steps", list}}).ok);
+    }
+    const double panel_ms = ms(t);
+    std::fprintf(stderr, "roads stress: a panel edit with the bakes as text %.1f ms, named %.1f ms\n", tick_ms, panel_ms);
+    GIANT_CHECK(panel_ms < tick_ms);
+    // The wear and scatter in steady frames: nothing compared but pointers, nothing made.
+    RoadWear wear;
+    wear.set_budgets(true);
+    const DVec3 camera{1000.0, 0.0, 250.0};
+    wear.update(f.state.scene.recipe, f.state.scene.terrain, {}, {}, false, 0, 0, camera);
+    f.scatter.camera = camera;
+    place(f.scatter, f.state.scene);
+    wear.set_budgets(false);
+    // A copy of the recipe as the panel would send back (alike, not shared): taken over once.
+    f.state.scene.recipe = world::GroundRecipe(f.state.scene.recipe);
+    for (world::RecipeStep& s : f.state.scene.recipe.steps) s.baked = std::vector<world::BakedStretch>(s.baked.list());
+    wear.update(f.state.scene.recipe, f.state.scene.terrain, {}, {}, false, 0, 0, camera);
+    f.scatter.update(f.state.scene, {});
+    t = Clock::now();
+    for (int k = 0; k < 200; ++k) wear.update(f.state.scene.recipe, f.state.scene.terrain, {}, {}, false, 0, 0, camera);
+    const double wear_frame = ms(t) / 200.0;
+    t = Clock::now();
+    for (int k = 0; k < 200; ++k) GIANT_CHECK(!world::scatter_world_changed(f.scatter.world().seen(), f.state.scene, f.scatter.layers()));
+    const double scatter_frame = ms(t) / 200.0;
+    // Hundreds of stomps along the roads while simulating: the wear in their bowls cleared, the
+    // scatter crushed; kept, the baked things crushed go from the stretches.
+    std::vector<PhysicsState::DentMark> dents;
+    std::vector<ScatterPlacer::Crusher> crushers;
+    for (int k = 0; k < 600; ++k) {
+        PhysicsState::DentMark d;
+        d.dent.radius = 3.0 + (k % 5);
+        d.dent.depth = k % 3 == 0 ? 0.1f : 1.5f;
+        d.dent.stretch = 1.0f + static_cast<float>(k % 3);
+        d.dent.yaw = 0.1f * static_cast<float>(k);
+        d.x = 30.0 + 3.3 * k;
+        d.z = 60.0 + 110.0 * (k % 4) + (d.x < 1000.0 ? d.x / 1000.0 * 20.0 : (2020.0 - d.x) / 1020.0 * 20.0);
+        std::vector<CellCoord> changed;
+        world::apply_dent(f.state.scene.terrain, d.dent, d.x, d.z, changed);
+        dents.push_back(d);
+        crushers.push_back({d.dent, d.x, d.z});
+    }
+    t = Clock::now();
+    world::TerrainChanges all;
+    all.all = true;
+    wear.update(f.state.scene.recipe, f.state.scene.terrain, all, dents, true, 1, 0, camera);
+    const double stomp_ms = ms(t);
+    GIANT_CHECK(wear.stats().cleared > 0);
+    t = Clock::now();
+    world::GroundRecipe kept = f.state.scene.recipe;
+    const Crushed crushed = crush_baked(kept, crushers, dents, f.scatter.layers(), f.scatter.crush_depth);
+    const double keep_ms = ms(t);
+    GIANT_CHECK(crushed.items > 0 && crushed.decals > 0);
+    for (const world::RecipeStep& s : kept.steps) GIANT_CHECK(!world::check_recipe_step(s).has_value());
+    std::fprintf(stderr,
+                 "roads stress: baked %zu decals %zu things in %.0f ms; text %zu KB; steady frame wear %.3f ms, scatter check %.3f ms; "
+                 "600 stomps wear %.1f ms; keep %.1f ms (%zu things, %zu decals crushed)\n",
+                 decals, things, bake_ms, text.size() / 1024, wear_frame, scatter_frame, stomp_ms, keep_ms, crushed.items, crushed.decals);
+    // Steady frames: well under a tenth of a millisecond even in this sanitized debug build.
+    GIANT_CHECK(wear_frame < 0.5 && scatter_frame < 0.5);
+}

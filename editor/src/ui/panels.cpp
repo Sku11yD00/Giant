@@ -1271,7 +1271,14 @@ void EditorPanels::draw_ground_recipe() {
     // A copy: an edit replaces the scene's recipe at once, mid-draw.
     const world::GroundRecipe recipe = m_state.scene.recipe;
     // All steps as set_ground_recipe takes them (it takes the whole list).
-    const auto all = [&recipe] { return ai::Json::parse(world::save_ground_recipe(recipe)); };
+    // (A path's baked stretches named by their step, not sent as text: set_ground_recipe's baked_from.)
+    const auto all = [&recipe] {
+        ai::Json list = ai::Json::parse(world::save_ground_recipe(recipe, false));
+        for (usize k = 0; k < recipe.steps.size() && k < list.size(); ++k) {
+            if (!recipe.steps[k].baked.empty()) list[k]["baked_from"] = k;
+        }
+        return list;
+    };
     // In an open world the ground the steps reach may have to be loaded first: the command says
     // so ("loading ground") and the same steps are given again, a few times a second, until taken.
     const auto give = [this](const ai::Json& list) {

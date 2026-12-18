@@ -3281,9 +3281,15 @@ moved, turned off or given other numbers, and the ground follows.
   before a baked stretch shifts where its rules skip while its frozen
   things stay (unbake and bake it again); a layer that avoids a baked layer does not see its
   frozen things; the far scatter's canopies do not hold them (trailside
-  things are lower than canopies keep anyway); a panel edit of a step
-  sends its stretches through the recipe's JSON (a whole long road baked
-  is a few megabytes a slider tick).
+  things are lower than canopies keep anyway). The panel sends its edits
+  with each path's stretches named by their step (`set_ground_recipe`'s
+  `baked_from`), not as text: a slider tick over 16 km of baked roads
+  (7,000 things) went from 830 ms to 34 ms in the sanitized debug build.
+  Stress test (`roads stress` in the editor tests, debug build): eight
+  crossing 2 km roads and trails baked whole (1,700 decals, 7,100 things,
+  790 KB of text) in 2 s; a steady frame's wear 0.09 ms and the scatter's
+  world check 0.005 ms; 600 stomps in one frame 1.7 ms of wear; keeping
+  them 18 ms.
 - **The water a river carries (piece 11b).** `recipe_waters`
   (`engine/world/include/giant/world/recipe_water.h`) makes, from each
   river step's channel and the ground as the recipe has just left it, a
