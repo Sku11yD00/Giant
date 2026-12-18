@@ -2140,7 +2140,13 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   voxel is not known yet (a brick streaming in: whole meanwhile, not a
   gap); a thin wood passed through leaves a thick wood behind it its
   walls of leaves; cones take a thin wood as fog by its share kept
-  (`voxel_opacity`); thinner still,
+  (`voxel_opacity`); its crowns, standing apart with their sides seen,
+  are shaded as a drawn tree's are: darker down their sides
+  (`k_thin_foot`), the sun less there (`k_thin_shade`), less sheen
+  (`k_thin_sheen`; with a thick wood's shading they were 1.6 times as
+  light as the trees drawn beside them, the owner's PC 2026-12-18); a
+  ray coming into a thin wood's voxel under its band, going down,
+  passes with none of the lookups over and under it; thinner still,
   a voxel is filled when the cover reaches a quarter of `k_wood_whole`
   times the dithered threshold of its column, the same all the way up
   it, keeping a quarter of its crowns;
