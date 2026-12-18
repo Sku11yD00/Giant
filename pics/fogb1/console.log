@@ -1,0 +1,135 @@
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on wasapi
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] editor: first frame drawn
+sky_stress: NVIDIA GeForce RTX 5090
+[info] editor: imported @tree/broadleaf/1/wood: 23427 triangles, 489 clusters in 9 levels (0.14 s)
+[info] editor: imported @tree/broadleaf/1/leaves: 175896 triangles, 4641 clusters in 10 levels (0.22 s)
+[info] editor: imported @tree/broadleaf/2/wood: 25686 triangles, 526 clusters in 9 levels (0.13 s)
+[info] editor: imported @tree/broadleaf/2/leaves: 176208 triangles, 4684 clusters in 10 levels (0.23 s)
+[info] editor: imported @tree/broadleaf/3/wood: 24030 triangles, 481 clusters in 9 levels (0.14 s)
+[info] editor: imported @tree/broadleaf/3/leaves: 176064 triangles, 4688 clusters in 10 levels (0.22 s)
+[info] editor: imported @tree/conifer/1/wood: 28328 triangles, 679 clusters in 9 levels (0.20 s)
+[info] editor: imported @tree/conifer/1/leaves: 197584 triangles, 8322 clusters in 11 levels (0.39 s)
+[info] editor: imported @tree/conifer/2/wood: 35502 triangles, 862 clusters in 10 levels (0.22 s)
+[info] editor: imported @tree/conifer/2/leaves: 197000 triangles, 8305 clusters in 11 levels (0.40 s)
+sky_stress: R_rain_noon 8.072319984436035
+[info] editor: frame time 15.935341 ms
+sky_stress: R_rain_dusk 8.163104057312012
+sky_stress: R_rain_lamp 8.039679527282715
+[info] editor: frame time 8.475213 ms
+sky_stress: R_storm_noon 8.308480262756348
+sky_stress: R_storm_dusk 3.8904318809509277
+[info] editor: frame time 8.490118 ms
+sky_stress: R_storm_lamp 4.898560047149658
+sky_stress: R_snow_noon 4.26310396194458
+sky_stress: R_snow_dusk 3.9292800426483154
+[info] editor: frame time 8.530327 ms
+sky_stress: R_snow_lamp 4.075104236602783
+sky_stress: R_blizzard_noon 3.97379207611084
+[info] editor: frame time 8.488014 ms
+sky_stress: R_blizzard_dusk 3.871328115463257
+sky_stress: R_blizzard_lamp 4.308095932006836
+sky_stress: R_sun_through_overcast 1.8512639999389648
+[info] editor: frame time 8.544843 ms
+sky_stress: R_sun_through_rain 3.291264057159424
+sky_stress: R_sun_through_snow 2.572767972946167
+[info] editor: frame time 8.416641 ms
+sky_stress: R_sun_through_cloudy 1.871008038520813
+sky_stress: R_sun_through_fog 2.905600070953369
+sky_stress: R_thin_cloud_0 3.808896064758301
+[info] editor: frame time 8.520131 ms
+sky_stress: R_thin_cloud_0_later 3.1667520999908447
+sky_stress: R_thin_cloud_1 3.591775894165039
+sky_stress: R_thin_cloud_1_later 2.871232032775879
+sky_stress: R_thin_cloud_2 3.700927972793579
+sky_stress: R_thin_cloud_2_later 3.1590399742126465
+[info] editor: frame time 8.605284 ms
+sky_stress: R_thin_cloud_3 3.4401280879974365
+sky_stress: R_thin_cloud_3_later 3.6334400177001953
+sky_stress: R_puddles_raining_noon 4.06496000289917
+[info] editor: frame time 8.518045 ms
+sky_stress: R_puddles_after_noon 4.511295795440674
+sky_stress: R_puddles_far_noon 4.3919358253479
+sky_stress: R_puddles_raining_sunset 5.631807804107666
+[info] editor: frame time 8.563809 ms
+sky_stress: R_puddles_after_sunset 4.7309441566467285
+sky_stress: R_puddles_far_sunset 4.889088153839111
+sky_stress: R_puddles_raining_night 5.014368057250977
+[info] editor: frame time 8.589271 ms
+sky_stress: R_puddles_after_night 4.705887794494629
+sky_stress: R_puddles_far_night 4.097792148590088
+sky_stress: O_0.00_noon_street 4.275008201599121
+[info] editor: frame time 8.558844 ms
+sky_stress: O_0.00_noon_air300 2.9705278873443604
+sky_stress: O_0.00_sunset_street 4.448544025421143
+sky_stress: O_0.00_sunset_air300 3.3417279720306396
+[info] editor: frame time 8.760053 ms
+sky_stress: O_0.00_night_street 5.082176208496094
+sky_stress: O_0.00_night_lamp 4.388576030731201
+sky_stress: O_0.15_noon_street 3.520224094390869
+[info] editor: frame time 8.542771 ms
+sky_stress: O_0.15_noon_air300 3.0533759593963623
+sky_stress: O_0.15_sunset_street 5.424992084503174
+sky_stress: O_0.15_sunset_air300 3.541696071624756
+sky_stress: O_0.15_night_street 4.5977277755737305
+[info] editor: frame time 8.853319 ms
+sky_stress: O_0.15_night_lamp 5.05679988861084
+sky_stress: O_0.35_noon_street 4.059999942779541
+sky_stress: O_0.35_noon_air300 2.9378879070281982
+[info] editor: frame time 8.621949 ms
+sky_stress: O_0.35_sunset_street 4.611807823181152
+sky_stress: O_0.35_sunset_air300 3.39520001411438
+sky_stress: O_0.35_night_street 4.6842241287231445
+[info] editor: frame time 8.648558 ms
+sky_stress: O_0.35_night_lamp 4.8658881187438965
+sky_stress: O_0.60_noon_street 3.6098239421844482
+sky_stress: O_0.60_noon_air300 3.1249279975891113
+[info] editor: frame time 8.606632 ms
+sky_stress: O_0.60_sunset_street 4.51475191116333
+sky_stress: O_0.60_sunset_air300 3.2922239303588867
+sky_stress: O_0.60_night_street 4.465280055999756
+[info] editor: frame time 8.634606 ms
+sky_stress: O_0.60_night_lamp 4.110527992248535
+sky_stress: O_0.80_noon_street 4.388031959533691
+sky_stress: O_0.80_noon_air300 2.847424030303955
+[info] editor: frame time 8.606694 ms
+sky_stress: O_0.80_sunset_street 4.276031970977783
+sky_stress: O_0.80_sunset_air300 3.555488109588623
+sky_stress: O_0.80_night_street 4.4028801918029785
+sky_stress: O_0.80_night_lamp 4.4640960693359375
+[info] editor: frame time 8.681516 ms
+sky_stress: O_1.00_noon_street 4.153759956359863
+sky_stress: O_1.00_noon_air300 3.0597119331359863
+sky_stress: O_1.00_sunset_street 5.197696208953857
+[info] editor: frame time 8.570455 ms
+sky_stress: O_1.00_sunset_air300 3.360703945159912
+sky_stress: O_1.00_night_street 4.3924479484558105
+sky_stress: O_1.00_night_lamp 4.096159934997559
+[info] editor: frame time 8.607651 ms
+sky_stress: O_height5_street 4.017439842224121
+sky_stress: O_height5_above 4.3434882164001465
+sky_stress: O_height5_up 2.2110400199890137
+[info] editor: frame time 8.532907 ms
+sky_stress: O_height50_street 3.8727359771728516
+sky_stress: O_height50_above 4.399775981903076
+sky_stress: O_height50_up 2.630592107772827
+[info] editor: frame time 8.502866 ms
+sky_stress: O_height500_street 3.987776041030884
+sky_stress: O_height500_above 3.7817599773406982
+sky_stress: O_height500_up 2.135807991027832
+[info] editor: frame time 8.474599 ms
+sky_stress: O_snow_fog_street 4.352352142333984
+sky_stress: O_into_bank_0 4.675839900970459
+sky_stress: O_into_bank_1 4.451744079589844
+sky_stress: O_into_bank_2 4.225312232971191
+sky_stress: O_into_bank_3 4.255072116851807
+sky_stress: O_into_bank_4 4.120672225952148
+sky_stress: done
+hide_run4: focus handed back 0 times
+hide_run: editor/game window had the foreground in 0 checks
