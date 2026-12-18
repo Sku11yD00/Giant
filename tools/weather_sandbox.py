@@ -12,7 +12,7 @@ keyboard):
                  snow, blizzard, fog
     O / P        the weather changes on its own (its spells, two hours each, passed in two minutes) / it stays
     - / =        the wind: calm / a gale (kept as the weather changes, until set again)
-    [ / ]        ground fog thinner / thicker, in 6 steps from none to dense (about 30 m seen); kept as the
+    [ / ]        ground fog thinner / thicker, in 6 steps from none to dense (about 15 m seen); kept as the
                  weather changes, until set again
     F1 to F8     the time: dawn twilight (3:40), sunrise (4:20), morning (8:00), noon, afternoon (17:00),
                  sunset (19:45), dusk (20:30), night (23:30)
@@ -57,7 +57,7 @@ MOON_DAYS = (168, 183)     # a full moon and a new one (engine/world clock: new 
 WEATHER_PACE = 60.0        # the weather's clock while it changes on its own: a 2-hour spell in 2 minutes
 WIND = {"minus": 1.0, "equals": 25.0}
 # Ground fog, stepped thinner / thicker by [ and ] (set_weather's fog_density: 0.6 is the fog
-# preset's, about 130 m seen; 1 a dense fog, about 30 m).
+# preset's, about 85 m seen; 1 a dense fog, about 15 m).
 FOG_STEPS = (0.0, 0.15, 0.35, 0.6, 0.8, 1.0)
 # Where the lift takes you: (name, feet x, metres over the town, z). The first is the street, where play starts.
 VIEWS = (("the street", 0.0, 0.0, 36.0), ("over the square, 30 m", 0.0, 30.0, 48.0), ("300 m up", 0.0, 300.0, 0.0),
@@ -96,8 +96,10 @@ def key_plan():
     plan = []
     for i, name in enumerate(PRESETS):
         key = str((i + 1) % 10)
-        plan.append((key, ("weather", name), "1 to 0  weather: " + ", ".join(PRESETS) if i == 0 else None,
-                     f"the weather: {name}"))
+        # (Two lines: all ten on one ran past the panel's edge on the PC.)
+        says = ("1 to 5  weather: " + ", ".join(PRESETS[:5]) if i == 0 else
+                "6 to 0  weather: " + ", ".join(PRESETS[5:]) if i == 5 else None)
+        plan.append((key, ("weather", name), says, f"the weather: {name}"))
     plan += [("o", ("changes", 0.8), "O / P  the weather changes on its own / stays", "the weather changes on its own"),
              ("p", ("changes", 0.0), None, "the weather stays as it is"),
              ("minus", ("wind", WIND["minus"]), "- / =  wind calm / a gale", "the wind: calm"),

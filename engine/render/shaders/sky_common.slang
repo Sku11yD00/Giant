@@ -1341,7 +1341,9 @@ void falling_kind(Sky s, inout Falling f, float3 dir, float distance, bool flake
     const float sun_scatter = flakes ? 0.28 * (0.5 + 0.5 * hg_phase(mu, 0.45) * 4.0 * k_pi_sky)
                                      : 0.04 + 0.025 * min(hg_phase(mu, 0.85) * 4.0 * k_pi_sky, 60.0);
     const float3 sky = sky_light_of(s);
-    float3 from_sky = sky * (flakes ? 0.7 : 0.45);
+    // (Rain a little under the sky it shows; snow lit by the sky above and its
+    // own white ground below: near the sky's own brightness.)
+    float3 from_sky = sky * (flakes ? 0.85 : 0.6);
     // (Flakes scatter light from every side at once and read white: much of
     // the sky's tint taken out; a PC look showed them tan under a hazy sky.)
     if (flakes) {
@@ -1364,7 +1366,9 @@ void falling_kind(Sky s, inout Falling f, float3 dir, float distance, bool flake
         // Cells: a whole number round the cylinder; tall for streaks. The
         // nearest two cylinders' wider, so their big flakes (several pixels
         // across) fit inside their cells.
-        const float cell_px = k <= 1 ? 30.0 : 18.0;
+        // (Snow's farther cells smaller: more, fainter flakes; a PC look at 18 showed a
+        // noon snowfall as a few specks.)
+        const float cell_px = k <= 1 ? 30.0 : (flakes ? 12.0 : 18.0);
         const float around = max(floor(2.0 * k_pi_sky * radius / max(px * cell_px, 0.05)), 8.0);
         const float cell_u = 2.0 * k_pi_sky * radius / around;
         const float cell_v = cell_u * (flakes ? 1.0 : 4.0);
@@ -1413,16 +1417,17 @@ void falling_kind(Sky s, inout Falling f, float3 dir, float distance, bool flake
                 }
                 const float u_size = weather_unit(key + uint3(0u, 0u, 4u));
                 const float u_look = weather_unit(key + uint3(0u, 0u, 5u));
-                // Its size in metres: most 1 to 2 mm across in radius, a few
-                // up to 5 (clumps), finer in a gale. Drawn at least about a
+                // Its size in metres: most 1.5 to 3 mm in radius, a few up
+                // to 7 (clumps of flakes), finer in a gale. Drawn at least about a
                 // pixel across with as much less opacity as it is smaller,
                 // so the far ones are faint specks, the near ones soft flakes.
-                const float r = lerp(0.001, 0.0045, u_size * u_size * u_size) * lerp(1.0, 0.6, gale);
+                const float r = lerp(0.0015, 0.007, u_size * u_size * u_size) * lerp(1.0, 0.6, gale);
                 const float soft = 0.6 * px; // (an edge about a pixel wide: no hard dots, no crawl)
                 const float drawn = max(r, 0.5 * px) + soft;
-                // (Its share of the pixel it is drawn over: a far flake a faint speck, as much
-                // light as its own size covers.)
-                const float faint = max(saturate(r / drawn) * saturate(r / drawn), 0.04);
+                // (A far flake fainter as it is smaller than the pixel it is drawn over. By
+                // its width, not its area: each cell stands for the many flakes the cylinder
+                // between it and the next leaves out; by area a noon snowfall all but vanished.)
+                const float faint = max(saturate(r / drawn), 0.12);
                 // Kept whole inside its cell as it flutters (the cells are a few times the biggest).
                 const float margin = min(drawn / min(cell_u, cell_v), 0.45);
                 const float sway = min(0.15 * (1.0 - gale), 0.45 - margin);
@@ -1477,13 +1482,14 @@ void falling_kind(Sky s, inout Falling f, float3 dir, float distance, bool flake
                 const float u_size = weather_unit(key + uint3(0u, 0u, 4u));
                 const float width = lerp(0.00025, 0.001, u_size * u_size); // half its width (m)
                 const float drawn = max(width, 0.45 * px) + 0.4 * px;
-                const float faint = max(saturate(width / drawn), 0.05); // (a thin far streak: faint, not grey hatching)
+                const float faint = max(saturate(width / drawn), 0.12); // (a thin far streak: faint, not grey hatching)
                 const float len = half_len * lerp(0.8, 1.1, u_size); // (bigger drops fall faster)
                 const float2 centre = float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u)));
                 const float2 d = (g - float2(at_cell) - centre) * float2(cell_u, cell_v); // metres from the drop's centre
                 const float across = saturate(1.0 - abs(d.x) / drawn);
                 const float along = saturate(1.0 - abs(d.y) / len);
-                const float a = 0.25 * faint * across * across * sqrt(along);
+                // (0.25 at most read as no rain at all at noon on the PC.)
+                const float a = 0.55 * faint * across * across * sqrt(along);
                 if (a > alpha) {
                     alpha = a;
                     shade = lerp(0.7, 1.0, frac(u_size * 13.7));
