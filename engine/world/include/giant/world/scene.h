@@ -821,6 +821,53 @@ inline constexpr usize k_max_key_bind_label = 80;  // bytes of `label`
 // command is one a key may run and takes the args, is for who runs it.)
 std::string key_bind_problem(const KeyBind& bind);
 
+// A trigger zone (Godot's Area3D, s&box's trigger): a box or a sphere in the
+// world that runs commands when something goes in (`on_enter`) or comes out
+// (`on_exit`) while the world is played: a door that opens as the player
+// nears, a toast in a cave, a cutscene at a ridge. What it watches (`who`):
+// the player; bodies physics moves (dynamic entities); people; or the
+// entities listed in `entities` (a giant, a cart). `once`: it fires its enter
+// once a play; `cooldown`: seconds before it may enter again. A command is as
+// a key's (KeyBind): a command's name and its args as JSON text; who runs it
+// holds it to what a game may run.
+enum class TriggerShape : u8 { box, sphere };
+enum class TriggerWho : u8 { player, bodies, people, entities };
+const char* to_string(TriggerShape shape);
+const char* to_string(TriggerWho who);
+std::optional<TriggerShape> trigger_shape_from_string(std::string_view name);
+std::optional<TriggerWho> trigger_who_from_string(std::string_view name);
+struct TriggerAction {
+    std::string command;
+    std::string args = "{}";
+    bool operator==(const TriggerAction&) const = default;
+};
+inline constexpr usize k_max_triggers = 1024;
+inline constexpr usize k_max_trigger_actions = 8;      // each of on_enter and on_exit
+inline constexpr usize k_max_trigger_entities = 64;
+inline constexpr float k_max_trigger_size = 100000.0f; // metres across
+struct TriggerZone {
+    std::string name; // unique in the scene
+    TriggerShape shape = TriggerShape::box;
+    DVec3 position{};
+    float yaw_degrees = 0.0f;           // a box turned about up
+    Vec3 size{2.0f, 2.0f, 2.0f};        // a box's sides, metres (a sphere: size.x across)
+    TriggerWho who = TriggerWho::player;
+    std::vector<u64> entities;          // with who = entities: their ids
+    std::vector<TriggerAction> on_enter;
+    std::vector<TriggerAction> on_exit;
+    bool enabled = true;
+    bool once = false;
+    float cooldown = 0.0f; // seconds, 0 to 3600
+    bool operator==(const TriggerZone&) const = default;
+};
+// What is wrong with one (empty: nothing): a name of 1 to k_max_name_bytes,
+// a size above 0 and at most k_max_trigger_size, a finite place, actions'
+// commands and args as a key's, at most k_max_trigger_actions each, at most
+// k_max_trigger_entities ids (each once), a cooldown of 0 to 3600.
+std::string trigger_problem(const TriggerZone& zone);
+// Whether `point` is inside the zone.
+bool trigger_contains(const TriggerZone& zone, const DVec3& point);
+
 // A character's animations made after it, in files of their own (Character
 // Creator's "Motion" export, a walk from elsewhere): each file's clips are
 // added to the character's, joint by joint by name (the editor's
@@ -1193,6 +1240,8 @@ public:
     // Keys that run commands while playing, by key (sorted), one a key, at
     // most k_max_key_binds (not tracked: compare).
     std::vector<KeyBind> key_binds;
+    // Trigger zones, by name in creation order (not tracked: compare).
+    std::vector<TriggerZone> triggers;
     // Characters' animations in files of their own, by mesh (sorted), each
     // once. Changed only by set_character_animations, which gives the list
     // a stamp no list has had before (copies keep theirs; an empty list
@@ -1345,6 +1394,7 @@ struct WorldIndex {
     Clock clock;
     std::optional<PlayerStart> player_start;
     std::vector<KeyBind> key_binds;
+    std::vector<TriggerZone> triggers;
     std::vector<CharacterAnimations> character_animations;
     std::vector<Water> water;
     std::vector<Place> places;

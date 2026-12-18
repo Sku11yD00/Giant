@@ -256,7 +256,7 @@ Scene::Identity& Scene::Identity::operator=(const Identity&) {
 Scene::Scene(const Scene& other)
     : lighting(other.lighting), kits(other.kits), terrain(other.terrain), scatter(other.scatter), scatter_graphs(other.scatter_graphs),
       recipe(other.recipe),
-      weather(other.weather), clock(other.clock), player_start(other.player_start), key_binds(other.key_binds),
+      weather(other.weather), clock(other.clock), player_start(other.player_start), key_binds(other.key_binds), triggers(other.triggers),
       water(other.water), places(other.places),
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
       routines(other.routines), behaviours(other.behaviours), routes(other.routes),
@@ -270,7 +270,7 @@ Scene::Scene(const Scene& other)
 Scene::Scene(Scene&& other) noexcept
     : lighting(other.lighting), kits(std::move(other.kits)), terrain(std::move(other.terrain)),
       scatter(std::move(other.scatter)), scatter_graphs(std::move(other.scatter_graphs)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start),
-      key_binds(std::move(other.key_binds)),
+      key_binds(std::move(other.key_binds)), triggers(std::move(other.triggers)),
       water(std::move(other.water)), places(std::move(other.places)), person_looks(std::move(other.person_looks)),
       people(std::move(other.people)), next_person_id(other.next_person_id),
       routines(std::move(other.routines)), behaviours(std::move(other.behaviours)), routes(std::move(other.routes)),
@@ -315,6 +315,7 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         clock = other.clock;
         player_start = other.player_start;
         key_binds = std::move(other.key_binds);
+        triggers = std::move(other.triggers);
         m_character_animations = std::move(other.m_character_animations);
         m_character_animations_stamp = other.m_character_animations_stamp;
         other.m_character_animations.clear();
@@ -1049,6 +1050,37 @@ Json player_start_json(const PlayerStart& s) {
     return {{"position", dvec3_json(s.position)}, {"yaw", s.yaw_degrees}};
 }
 
+Json trigger_actions_json(const std::vector<TriggerAction>& actions) {
+    Json list = Json::array();
+    for (const TriggerAction& a : actions) {
+        Json one{{"command", a.command}};
+        Json args = Json::parse(a.args, nullptr, false);
+        if (args.is_object() && !args.empty()) one["args"] = std::move(args);
+        list.push_back(std::move(one));
+    }
+    return list;
+}
+
+Json triggers_json(const std::vector<TriggerZone>& zones) {
+    Json list = Json::array();
+    for (const TriggerZone& z : zones) {
+        Json one{{"name", z.name},
+                 {"shape", to_string(z.shape)},
+                 {"position", Json::array({z.position.x, z.position.y, z.position.z})},
+                 {"size", Json::array({z.size.x, z.size.y, z.size.z})},
+                 {"who", to_string(z.who)}};
+        if (z.yaw_degrees != 0.0f) one["yaw"] = z.yaw_degrees;
+        if (!z.entities.empty()) one["entities"] = z.entities;
+        if (!z.on_enter.empty()) one["on_enter"] = trigger_actions_json(z.on_enter);
+        if (!z.on_exit.empty()) one["on_exit"] = trigger_actions_json(z.on_exit);
+        if (!z.enabled) one["enabled"] = false;
+        if (z.once) one["once"] = true;
+        if (z.cooldown != 0.0f) one["cooldown"] = z.cooldown;
+        list.push_back(std::move(one));
+    }
+    return list;
+}
+
 Json key_binds_json(const std::vector<KeyBind>& binds) {
     Json list = Json::array();
     for (const KeyBind& b : binds) {
@@ -1696,6 +1728,77 @@ std::string key_bind_problem(const KeyBind& bind) {
     return {};
 }
 
+const char* to_string(TriggerShape shape) { return shape == TriggerShape::box ? "box" : "sphere"; }
+
+const char* to_string(TriggerWho who) {
+    switch (who) {
+    case TriggerWho::player: return "player";
+    case TriggerWho::bodies: return "bodies";
+    case TriggerWho::people: return "people";
+    case TriggerWho::entities: return "entities";
+    }
+    return "player";
+}
+
+std::optional<TriggerShape> trigger_shape_from_string(std::string_view name) {
+    if (name == "box") return TriggerShape::box;
+    if (name == "sphere") return TriggerShape::sphere;
+    return std::nullopt;
+}
+
+std::optional<TriggerWho> trigger_who_from_string(std::string_view name) {
+    for (const TriggerWho w : {TriggerWho::player, TriggerWho::bodies, TriggerWho::people, TriggerWho::entities}) {
+        if (name == to_string(w)) return w;
+    }
+    return std::nullopt;
+}
+
+std::string trigger_problem(const TriggerZone& zone) {
+    if (zone.name.empty() || zone.name.size() > k_max_name_bytes) {
+        return "a name of 1 to " + std::to_string(k_max_name_bytes) + " bytes is needed";
+    }
+    const DVec3& p = zone.position;
+    if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) || std::abs(p.x) > 1e8 || std::abs(p.y) > 1e8 ||
+        std::abs(p.z) > 1e8) {
+        return "its position must be finite, within 1e8 m";
+    }
+    for (const float v : {zone.size.x, zone.size.y, zone.size.z}) {
+        if (!(v > 0.0f) || v > k_max_trigger_size) return "its size must be above 0 and at most 100000 m";
+    }
+    if (!std::isfinite(zone.yaw_degrees) || std::abs(zone.yaw_degrees) > 360.0f) return "its yaw must be -360 to 360 degrees";
+    if (!(zone.cooldown >= 0.0f) || zone.cooldown > 3600.0f) return "its cooldown must be 0 to 3600 seconds";
+    if (zone.entities.size() > k_max_trigger_entities) return "it watches at most 64 entities";
+    for (usize i = 0; i < zone.entities.size(); ++i) {
+        if (zone.entities[i] == 0) return "an entity id must not be 0";
+        for (usize k = 0; k < i; ++k) {
+            if (zone.entities[k] == zone.entities[i]) return "entity " + std::to_string(zone.entities[i]) + " is listed twice";
+        }
+    }
+    for (const auto* list : {&zone.on_enter, &zone.on_exit}) {
+        if (list->size() > k_max_trigger_actions) return "at most 8 commands on enter and 8 on exit";
+        for (const TriggerAction& a : *list) {
+            KeyBind as_key{"x", a.command, a.args, {}};
+            if (std::string problem = key_bind_problem(as_key); !problem.empty()) return problem;
+        }
+    }
+    return {};
+}
+
+bool trigger_contains(const TriggerZone& zone, const DVec3& point) {
+    const DVec3 d = point - zone.position;
+    if (zone.shape == TriggerShape::sphere) {
+        const double r = 0.5 * static_cast<double>(zone.size.x);
+        return d.x * d.x + d.y * d.y + d.z * d.z <= r * r;
+    }
+    // (Turned back by its yaw, about up: +yaw turns -Z towards -X, as a camera's.)
+    const double a = static_cast<double>(zone.yaw_degrees) * 3.14159265358979323846 / 180.0;
+    const double c = std::cos(a);
+    const double s = std::sin(a);
+    const double x = c * d.x - s * d.z;
+    const double z = s * d.x + c * d.z;
+    return std::abs(x) <= 0.5 * zone.size.x && std::abs(d.y) <= 0.5 * zone.size.y && std::abs(z) <= 0.5 * zone.size.z;
+}
+
 std::string save_scene(const Scene& scene) {
     Json out;
     out["format"] = k_format;
@@ -1723,6 +1826,7 @@ std::string save_scene(const Scene& scene) {
     if (scene.player_start) {
         out["player_start"] = player_start_json(*scene.player_start);
     }
+    if (!scene.triggers.empty()) out["triggers"] = triggers_json(scene.triggers);
     if (!scene.key_binds.empty()) {
         out["key_binds"] = key_binds_json(scene.key_binds);
     }
@@ -2019,6 +2123,83 @@ void read_player_start(const Json& json, std::optional<PlayerStart>& out, std::s
     r.number("yaw", s.yaw_degrees, -180, 180);
     r.finish();
     if (r.ok()) out = s;
+}
+
+void read_trigger_actions(Reader& r, const char* key, std::vector<TriggerAction>& out) {
+    const Json* list = r.get(key, false);
+    if (list == nullptr || !r.ok()) return;
+    if (!list->is_array() || list->size() > k_max_trigger_actions) {
+        r.fail(key, "must be an array of at most 8 commands");
+        return;
+    }
+    for (const Json& one : *list) {
+        if (!one.is_object() || !one.contains("command") || !one["command"].is_string() ||
+            (one.contains("args") && !one["args"].is_object()) || one.size() > (one.contains("args") ? 2u : 1u)) {
+            r.fail(key, "each must be {\"command\": name, \"args\": object}");
+            return;
+        }
+        out.push_back({one["command"].get<std::string>(), one.contains("args") ? one["args"].dump() : std::string("{}")});
+    }
+}
+
+void read_triggers(Reader& root, std::vector<TriggerZone>& out, std::string& error) {
+    const Json* list = root.get("triggers", false);
+    if (list == nullptr || !root.ok()) return;
+    if (!list->is_array() || list->size() > k_max_triggers) {
+        root.fail("triggers", "must be an array of at most " + std::to_string(k_max_triggers) + " zones");
+        return;
+    }
+    std::vector<TriggerZone> zones;
+    for (usize i = 0; i < list->size() && error.empty(); ++i) {
+        Reader r((*list)[i], "triggers[" + std::to_string(i) + "]", error);
+        TriggerZone z;
+        r.string("name", z.name, true, k_max_name_bytes);
+        std::string shape = to_string(z.shape);
+        r.string("shape", shape);
+        if (r.ok()) {
+            if (const auto parsed = trigger_shape_from_string(shape)) z.shape = *parsed;
+            else r.fail("shape", "must be box or sphere");
+        }
+        r.vec3("position", z.position, -1e8, 1e8);
+        r.vec3("size", z.size, 0.0001, k_max_trigger_size);
+        r.number("yaw", z.yaw_degrees, -360, 360);
+        std::string who = to_string(z.who);
+        r.string("who", who);
+        if (r.ok()) {
+            if (const auto parsed = trigger_who_from_string(who)) z.who = *parsed;
+            else r.fail("who", "must be player, bodies, people or entities");
+        }
+        if (const Json* ids = r.get("entities", false); ids != nullptr && r.ok()) {
+            if (!ids->is_array() || ids->size() > k_max_trigger_entities) {
+                r.fail("entities", "must be an array of at most 64 ids");
+            } else {
+                for (const Json& id : *ids) {
+                    if (!id.is_number_unsigned()) {
+                        r.fail("entities", "must be entity ids");
+                        break;
+                    }
+                    z.entities.push_back(id.get<u64>());
+                }
+            }
+        }
+        read_trigger_actions(r, "on_enter", z.on_enter);
+        read_trigger_actions(r, "on_exit", z.on_exit);
+        r.boolean("enabled", z.enabled);
+        r.boolean("once", z.once);
+        r.number("cooldown", z.cooldown, 0, 3600);
+        r.finish();
+        if (!r.ok()) return;
+        if (const std::string problem = trigger_problem(z); !problem.empty()) {
+            r.fail("", problem);
+            return;
+        }
+        if (std::any_of(zones.begin(), zones.end(), [&](const TriggerZone& o) { return o.name == z.name; })) {
+            r.fail("name", "is used twice");
+            return;
+        }
+        zones.push_back(std::move(z));
+    }
+    if (error.empty()) out = std::move(zones);
 }
 
 void read_key_binds(Reader& root, std::vector<KeyBind>& out, std::string& error) {
@@ -4440,6 +4621,7 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
         read_player_start(*start, scene.player_start, error);
     }
     read_key_binds(root, scene.key_binds, error);
+    read_triggers(root, scene.triggers, error);
     std::vector<CharacterAnimations> animated;
     read_character_animations(root, animated, error);
     if (!animated.empty()) scene.set_character_animations(std::move(animated));
@@ -4588,6 +4770,7 @@ std::string save_world_index(const WorldIndex& world) {
     if (world.player_start) {
         out["player_start"] = player_start_json(*world.player_start);
     }
+    if (!world.triggers.empty()) out["triggers"] = triggers_json(world.triggers);
     if (!world.key_binds.empty()) {
         out["key_binds"] = key_binds_json(world.key_binds);
     }
@@ -4675,6 +4858,7 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
         read_player_start(*start, world.player_start, error);
     }
     read_key_binds(root, world.key_binds, error);
+    read_triggers(root, world.triggers, error);
     read_character_animations(root, world.character_animations, error);
     read_kits(root, world.kits, error);
     read_scatter_graphs(root, world.scatter_graphs, error);

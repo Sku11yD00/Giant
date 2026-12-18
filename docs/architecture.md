@@ -10302,6 +10302,39 @@ and load, settings), which also route the real mouse and keys to screens.
   the keys are or that a press failed, binds by an entity's name (they
   hold ids), time and weather on a key, and sounds a key's `speak` names
   being there in a fresh game (load_sound is not saved with a world).
+- **Trigger zones.** A scene or world may hold zones that run commands
+  as things go in or come out while it is played (`world::TriggerZone`,
+  `Scene::triggers`, Godot's Area3D and s&box's triggers): a box (sides,
+  turned by a yaw about up) or a sphere, what it watches (the player's
+  middle, the bodies physics moves, the people near, or up to 64 listed
+  entities), up to 8 commands on enter and 8 on exit (each a command's
+  name and its args as JSON text, as a key bind's), `enabled`, `once`
+  and a `cooldown`; at most 1024, by name in the order made, in the text
+  as `"triggers": [...]` only when there are some, in a scene's file and
+  a world's `world.json`. `set_trigger` makes or changes one field by
+  field, `remove_trigger` takes one or all away (both undoable),
+  `get_triggers` reads them with what each holds while playing, and
+  `enable_trigger` turns one on or off for a play (game logic: a key or
+  another zone may run it). While playing (`TriggerState::update`,
+  called by main after the physics step and the cutscene, not under a
+  menu), each zone finds what it watches inside it, sorted by id, and
+  merges that with what it held: each one gone runs `on_exit` if its
+  enter fired, each new one runs `on_enter` unless `once` already fired
+  or the cooldown runs. The commands are held to what a key may run
+  (`key_may_run`, plus no `wait`, `force` or `resolve`), checked again
+  when they run since a world's file is data from anywhere, and run off
+  the undo history, queued and at most 64 a frame (1024 waiting, more
+  dropped and counted), the rest waiting when one opened a menu or
+  stopped play. Play stopping (or another scene) forgets what every zone
+  held without exits, so things inside when play starts go in then. Cost:
+  the bodies and the people are sorted once a frame into 16 m columns
+  (only when an enabled zone watches them) and a zone looks at the
+  columns under it (a zone wider than the points are many looks at each
+  point once); the stress test holds 1000 zones over 5000 moving bodies
+  to the same answers as looking at every body. Left open: zones drawn
+  in the editor's view, a zone following an entity, the thing that
+  entered handed to the command (`$entity` in args), saving what zones
+  hold in a game save, and shapes other than boxes and spheres.
 - **A world's player start.** A scene or world may name where a game
   played in it begins (`world::PlayerStart`, `Scene::player_start`: a
   position, where the player's eyes would be, and a yaw; in the text as
