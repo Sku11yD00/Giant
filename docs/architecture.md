@@ -3192,8 +3192,9 @@ moved, turned off or given other numbers, and the ground follows.
 - **Worn roads and trails (roads piece 5).** A trail's or road's `wear`
   (0, new, to 1) scatters decals along it (`editor/src/road_wear.h`): a
   slot a metre of the path, rolled for each kind from a hash of where the
-  path starts (its first two points: roads branching from one point wear
-  apart) and the metre, so the same path wears the same each time,
+  path starts and ends (its first two points, its last and how many: roads
+  branching from one point, or sharing their first points, wear apart) and
+  the metre, so the same path wears the same each time,
   however and in whatever order its tiles are made; an edit upstream
   moves what lies past it (the tiles' keys hold where along the path
   their pieces lie). At wear 1, a road has a crack
@@ -3229,6 +3230,45 @@ moved, turned off or given other numbers, and the ground follows.
   it all back. Drawn with
   the cell's ground as its decals, as the scars are. `get_terrain`'s
   `roads.wear` counts the tiles, decals and those cleared.
+- **Baked stretches (roads piece 7).** `bake_path` freezes a stretch of a
+  path step (`[from, to)` metres along its spline; `next` bakes on from
+  where the last stretch ends, `whole` all of it; parts already baked are
+  skipped and the gaps between become stretches) into the step itself:
+  `RecipeStep::baked` (`ground_recipe.h`), saved with the recipe as
+  compact arrays (a decal `[x, z, yaw, along, across, shape, r, g, b,
+  opacity, roughness, softness, depth, seed]`, an item `[layer, item, x,
+  z, scale, yaw, align, sink]` naming its layer by the stretch's
+  `layers`). What is frozen is what the rules put there at that moment:
+  the wear decals RoadWear lays on those slots (`RoadWear::bake`, no dent
+  pressed), and the placements of the graph layers that the along nodes
+  make there, found by placing each cell of the stretch's corridor twice,
+  with the features as they are and with the stretch marked baked (the
+  along node places nothing on a line's baked ranges), and keeping the
+  difference (`scatter_frozen`; a layer thinned or kept apart from those
+  points may then place a few more there, which stay procedural). The
+  rules then leave a baked stretch alone: its slots lay no wear (the tile
+  draws the stretch's own decals, binned by the cell their middles lie in,
+  wherever the path has gone since) and its along points place nothing
+  (the layer of each frozen item places it after its graph's own points,
+  `ScatterFeatures::baked`). Baked things stand on the ground as it is:
+  a decal's box is fitted to it when its tile is made, an item stood on
+  it (its height and lean read there, its sink kept), so a sculpt or a
+  kept crater never leaves one floating. While simulating, the run's
+  dents clear baked wear and crush baked things as they do procedural
+  ones; `keep_damage` takes those away from the stretches for good (in
+  its undo step; `baked_crushed` counts them), and `unbake_path` hands a
+  stretch back to the rules (crushed things come back, as the rules have
+  them). A step's stretches are shared by its copies until one is edited
+  (`BakedStretches`), so the recipe copied for undo, by the panel each
+  frame and into the scatter's world costs nothing more for a baked road,
+  and comparing two copies is one pointer. Limits a path: 1,024 stretches,
+  65,536 decals and 65,536 things. In an open world the ground along the
+  stretch must be loaded (else refused: what stands there cannot be
+  known). Known limits: a layer that avoids a baked layer does not see its
+  frozen things; the far scatter's canopies do not hold them (trailside
+  things are lower than canopies keep anyway); a panel edit of a step
+  sends its stretches through the recipe's JSON (a whole long road baked
+  is a few megabytes a slider tick).
 - **The water a river carries (piece 11b).** `recipe_waters`
   (`engine/world/include/giant/world/recipe_water.h`) makes, from each
   river step's channel and the ground as the recipe has just left it, a

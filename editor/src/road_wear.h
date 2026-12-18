@@ -64,14 +64,27 @@ public:
     static constexpr double k_road_cracks = 1.0 / 12.0, k_road_patches = 1.0 / 25.0, k_road_potholes = 1.0 / 30.0;
     static constexpr double k_trail_ruts = 1.0 / 15.0, k_trail_mud = 1.0 / 30.0;
 
-private:
+    // The wear a surfaced path step has on [from, to) metres along it, as bake_path freezes it:
+    // what is drawn there with no dent pressed (its slots' decals, not its baked stretches'), each
+    // to be stood on the ground when drawn. None for a plain path, a disabled one or no wear.
+    static std::vector<world::BakedDecal> bake(const world::RecipeStep& step, double from, double to);
+    // A baked decal as drawn (its box not yet fitted to the ground), and back.
+    static render::Decal decal_of(const world::BakedDecal& d);
+    static world::BakedDecal baked_of(const render::Decal& d);
+    // Whether a decal lies wholly in a dent's bowl (what a stomp clears).
+    static bool in_bowl(const PhysicsState::DentMark& dent, const render::Decal& d);
+
     struct Style {
         float wear = 0.0f;
         Vec3 color{};
         float roughness = 0.75f;
-        u64 seed = 0; // from where the path starts: the same path, the same wear
+        u64 seed = 0; // from where the path starts (and ends): the same path, the same wear
+        std::vector<std::pair<double, double>> baked; // its baked stretches: no slots there
         u64 key = 0;  // all of the above
     };
+    static void style_of(const world::RecipeStep& s, Style& st, u64 bake_key);
+
+private:
     struct Tile {
         u64 key = 0; // what it was made from (0: to be made again)
         std::vector<render::Decal> decals;
@@ -93,6 +106,11 @@ private:
     bool make(const world::Terrain& terrain, std::chrono::steady_clock::time_point deadline);
     // Lays the decals of one piece of a path that fall on the tile in the making.
     void lay_piece(const world::Terrain& terrain, u32 path_index, usize s);
+    // Lays a decal on the tile in the making: its box fitted to the ground, unless cleared by a dent.
+    void lay(const world::Terrain& terrain, u64 id, render::Decal d);
+    // What a tile is made from (its paths' pieces, the baked decals on it), and whether it has any.
+    u64 tile_key(world::CellCoord cell) const;
+    bool has_wear(world::CellCoord cell) const;
     void finish_making();
     void invalidate(world::CellCoord cell);
     void clear_dent(const PhysicsState::DentMark& d);
@@ -101,6 +119,16 @@ private:
     std::vector<Style> m_styles; // in m_paths' order
     world::PathTiles m_path_tiles;
     std::unordered_map<world::CellCoord, Tile, world::CellCoordHash> m_tiles;
+    // The paths' baked stretches (in m_paths' order, as last seen), and their decals by the cell
+    // their middles lie in (drawn there wherever the path has gone since).
+    struct BakedCell {
+        u64 key = 0;
+        std::vector<render::Decal> decals;
+        std::vector<u64> ids;
+    };
+    std::vector<world::BakedStretches> m_bakes;
+    std::vector<u64> m_bake_keys;
+    std::unordered_map<world::CellCoord, BakedCell, world::CellCoordHash> m_baked_cells;
     std::unordered_set<u64> m_cleared;
     // This run's dents (the newest k_kept_dents): a tile made later leaves out what lies in their
     // bowls too; and those over the tile in the making.

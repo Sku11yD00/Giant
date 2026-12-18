@@ -74,6 +74,7 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
     register_scatter_commands(registry, state);
     register_weather_commands(registry, state);
     register_clock_commands(registry, state);
+    register_road_commands(registry, state);
     register_water_commands(registry, state);
     register_people_commands(registry, state);
     register_route_commands(registry, state);

@@ -283,6 +283,36 @@ void scatter_cell(std::span<const ScatterLayer> layers, u32 layer_index, const T
     });
 }
 
+void scatter_frozen(std::span<const ScatterLayer> layers, const Terrain& terrain, CellCoord cell,
+                    const ScatterFeatures& before, const ScatterFeatures& after, std::vector<ScatterFrozen>& out) {
+    if (terrain.find(cell) == nullptr) return;
+    const Box box{cell.x * k_cell_size, cell.z * k_cell_size, (cell.x + 1) * k_cell_size, (cell.z + 1) * k_cell_size};
+    const auto order = [](const Placement& a, const Placement& b) {
+        return std::tie(a.x, a.z, a.item, a.scale, a.yaw, a.align, a.sink) <
+               std::tie(b.x, b.z, b.item, b.scale, b.yaw, b.align, b.sink);
+    };
+    std::vector<Placement> was, now, gone;
+    for (usize l = 0; l < layers.size(); ++l) {
+        const ScatterLayer& layer = layers[l];
+        if (!layer.graph || !layer.visible || layer.dense || layer.items.empty()) continue;
+        was.clear();
+        now.clear();
+        gone.clear();
+        graph_placements(layers, l, terrain, box, was, &before);
+        graph_placements(layers, l, terrain, box, now, &after);
+        // (In the cell as placements are: its far edges the next cell's.)
+        const auto other = [&](const Placement& p) { return !(cell_of({p.x, 0.0, p.z}) == cell); };
+        std::erase_if(was, other);
+        std::erase_if(now, other);
+        std::sort(was.begin(), was.end(), order);
+        std::sort(now.begin(), now.end(), order);
+        std::set_difference(was.begin(), was.end(), now.begin(), now.end(), std::back_inserter(gone), order);
+        for (const Placement& p : gone) {
+            out.push_back({static_cast<u32>(l), p.item, p.x, p.z, p.scale, p.yaw, p.align, p.sink});
+        }
+    }
+}
+
 Canopy scatter_canopy(std::span<const ScatterLayer> layers, std::span<const std::vector<ScatterShape>> shapes,
                       const Terrain& terrain, CellCoord cell, const ScatterFeatures* features) {
     Canopy out;

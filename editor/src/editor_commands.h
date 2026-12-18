@@ -636,6 +636,8 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
 void register_scene_commands(ai::CommandRegistry& registry, EditorState& state);
 // The terrain commands (terrain_commands.cpp).
 void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state);
+// Baking trails' and roads' stretches (road_bake.cpp).
+void register_road_commands(ai::CommandRegistry& registry, EditorState& state);
 // The scatter commands (scatter_commands.cpp).
 void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state);
 // The weather commands (weather_commands.cpp).

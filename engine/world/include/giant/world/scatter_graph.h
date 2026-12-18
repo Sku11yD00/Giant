@@ -134,6 +134,16 @@ struct ScatterLine {
     float widest = 0.0f;                         // its largest half width
     // A lake's shore's edges by rows of k_lake_row metres (z), for "is this place in it".
     std::vector<std::vector<u32>> rows;
+    // A path's baked stretches ([from, to) metres along it, in order): its along nodes place
+    // nothing there (the stretches' frozen placements stand instead: ScatterFeatures::baked).
+    std::vector<std::pair<double, double>> baked;
+};
+// A placement frozen by baking a path's stretch (BakedItem), for the layer named `layer`.
+struct ScatterBaked {
+    std::string layer;
+    u32 item = 0;
+    double x = 0.0, z = 0.0;
+    float scale = 1.0f, yaw = 0.0f, align = 0.0f, sink = 0.0f;
 };
 inline constexpr double k_feature_bin = 32.0; // metres a side of the squares lines and places are found by
 inline constexpr double k_lake_row = 8.0;
@@ -141,6 +151,10 @@ struct ScatterFeatures {
     std::vector<ScatterLine> lines;
     std::vector<Place> places;
     std::vector<float> seas; // the seas' levels
+    // The paths' baked placements, and the squares they stand in: (square key, index), sorted. A
+    // graph layer of that name places them (on the ground as it is there), after its graph's own.
+    std::vector<ScatterBaked> baked;
+    std::vector<std::pair<u64, u32>> baked_squares;
     // Each line's stretch (line, first sample) and each place, by the squares their boxes cover:
     // (square key, index), sorted.
     std::vector<std::pair<u32, u32>> stretches;

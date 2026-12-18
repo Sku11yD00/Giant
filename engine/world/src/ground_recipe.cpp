@@ -171,7 +171,65 @@ std::optional<PathSurface> path_surface_of(std::string_view name) {
     return std::nullopt;
 }
 
+bool in_baked(std::span<const BakedStretch> baked, double along) {
+    // (In order, none overlapping: the first ending past it is the only one it may be in.)
+    const auto it = std::upper_bound(baked.begin(), baked.end(), along,
+                                     [](double a, const BakedStretch& b) { return a < b.to; });
+    return it != baked.end() && along >= it->from;
+}
+
+namespace {
+
+std::optional<std::string> check_baked(const RecipeStep& step) {
+    if (step.baked.empty()) return std::nullopt;
+    if (step.kind != RecipeStepKind::path) return "only a path has baked stretches";
+    if (step.baked.size() > k_max_baked_stretches) {
+        return "a path has at most " + std::to_string(k_max_baked_stretches) + " baked stretches";
+    }
+    usize decals = 0, items = 0;
+    double end = 0.0;
+    for (const BakedStretch& b : step.baked) {
+        if (!(b.from >= end && b.to > b.from && b.to <= k_max_recipe_path_length)) {
+            return "a path's baked stretches must lie along it (0 to " + std::to_string(static_cast<i64>(k_max_recipe_path_length)) +
+                   " metres), in order, none overlapping";
+        }
+        end = b.to;
+        decals += b.decals.size();
+        items += b.items.size();
+        for (const BakedDecal& d : b.decals) {
+            const bool fits = std::isfinite(d.x) && std::isfinite(d.z) && std::abs(d.x) <= 1.0e7 && std::abs(d.z) <= 1.0e7 &&
+                              std::isfinite(d.yaw) && d.along > 0.0f && d.along <= 64.0f && d.across > 0.0f &&
+                              d.across <= 64.0f && d.shape <= 4 && d.opacity >= 0.0f && d.opacity <= 1.0f &&
+                              d.roughness >= 0.0f && d.roughness <= 1.0f && d.softness >= 0.0f && d.softness <= 1.0f &&
+                              d.depth >= 0.0f && d.depth <= 100.0f;
+            if (!fits) return "a baked decal is out of range";
+            for (const float c : {d.color.x, d.color.y, d.color.z}) {
+                if (!(c >= 0.0f && c <= 4.0f)) return "a baked decal's colour must be 0 to 4";
+            }
+        }
+        if (b.layers.size() > k_max_baked_layers) {
+            return "a baked stretch names at most " + std::to_string(k_max_baked_layers) + " layers";
+        }
+        for (const std::string& l : b.layers) {
+            if (l.empty() || l.size() > k_max_recipe_name) return "a baked stretch's layer names must be 1 to 128 bytes";
+        }
+        for (const BakedItem& it : b.items) {
+            const bool fits = it.layer < b.layers.size() && std::isfinite(it.x) && std::isfinite(it.z) &&
+                              std::abs(it.x) <= 1.0e7 && std::abs(it.z) <= 1.0e7 && it.scale > 0.0f && it.scale <= 1000.0f &&
+                              std::isfinite(it.yaw) && it.align >= 0.0f && it.align <= 1.0f && std::isfinite(it.sink) &&
+                              std::abs(it.sink) <= 1000.0f;
+            if (!fits) return "a baked item is out of range (or names no layer of its stretch)";
+        }
+    }
+    if (decals > k_max_baked_decals) return "a path has at most " + std::to_string(k_max_baked_decals) + " baked decals";
+    if (items > k_max_baked_items) return "a path has at most " + std::to_string(k_max_baked_items) + " baked items";
+    return std::nullopt;
+}
+
+} // namespace
+
 std::optional<std::string> check_recipe_step(const RecipeStep& step) {
+    if (const auto bad = check_baked(step)) return *bad;
     if (static_cast<usize>(step.kind) >= std::size(k_kind_names)) return "kind is not a step's";
     if (step.name.size() > k_max_recipe_name) return "name must be at most " + std::to_string(k_max_recipe_name) + " bytes";
     if (step.seed > k_max_recipe_seed) return "seed must be 0 to " + std::to_string(k_max_recipe_seed);
@@ -387,7 +445,7 @@ bool RecipeStep::operator==(const RecipeStep& other) const {
            (kind != RecipeStepKind::path ||
             (surface == other.surface && layer == other.layer && edge == other.edge && dip == other.dip &&
              road_color == other.road_color && road_roughness == other.road_roughness && road_maps == other.road_maps &&
-             road_tiling == other.road_tiling && wear == other.wear)) &&
+             road_tiling == other.road_tiling && wear == other.wear && baked == other.baked)) &&
            recipe_steps_alike(*this, other);
 }
 

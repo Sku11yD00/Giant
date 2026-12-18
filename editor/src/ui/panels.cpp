@@ -1502,6 +1502,24 @@ void EditorPanels::draw_ground_recipe() {
                         number("Texture size (m)", "road.tiling", s.road_tiling, 0.05f, world::k_min_road_tiling, world::k_max_road_tiling, "%.2f");
                     }
                 }
+                // Baking: its wear and the things its along-path scatter places, frozen (bake_path).
+                if (s.baked.empty()) {
+                    ImGui::TextDisabled("Procedural all along");
+                } else {
+                    usize things = 0;
+                    for (const world::BakedStretch& b : s.baked) things += b.items.size() + b.decals.size();
+                    ImGui::Text("Baked: %u stretches to %.0f m, %u things", static_cast<unsigned>(s.baked.size()),
+                                s.baked.back().to, static_cast<unsigned>(things));
+                }
+                if (ImGui::SmallButton("Bake next 64 m")) run("bake_path", {{"step", i}, {"mode", "next"}, {"length", 64}}, 0);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Freeze its wear and scatter on from where the last baked stretch ends");
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Bake whole")) run("bake_path", {{"step", i}, {"mode", "whole"}}, 0);
+                if (!s.baked.empty()) {
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("Unbake")) run("unbake_path", {{"step", i}}, 0);
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Hand every baked stretch back to the rules");
+                }
                 break;
             }
             case world::RecipeStepKind::erode:

@@ -1367,6 +1367,23 @@ Json recipe_json(const GroundRecipe& recipe) {
                     step["road"] = std::move(road);
                 }
             }
+            if (s.kind == RecipeStepKind::path && !s.baked.empty()) {
+                // (Compact: a decal or item a short array, a whole path baked is thousands.)
+                Json baked = Json::array();
+                for (const BakedStretch& b : s.baked) {
+                    Json decals = Json::array(), items = Json::array();
+                    for (const BakedDecal& d : b.decals) {
+                        decals.push_back({d.x, d.z, d.yaw, d.along, d.across, d.shape, d.color.x, d.color.y, d.color.z,
+                                          d.opacity, d.roughness, d.softness, d.depth, d.seed});
+                    }
+                    for (const BakedItem& it : b.items) {
+                        items.push_back({it.layer, it.item, it.x, it.z, it.scale, it.yaw, it.align, it.sink});
+                    }
+                    baked.push_back({{"from", b.from}, {"to", b.to}, {"decals", std::move(decals)}, {"layers", b.layers},
+                                     {"items", std::move(items)}});
+                }
+                step["baked"] = std::move(baked);
+            }
             break;
         }
         case RecipeStepKind::erode:
@@ -4945,6 +4962,103 @@ bool read_ground_point(const Json& json, GroundPoint& out) {
     return true;
 }
 
+// A path step's "baked" stretches (save writes them): each {from, to, decals, layers, items}, a
+// decal [x, z, yaw, along, across, shape, r, g, b, opacity, roughness, softness, depth, seed] and
+// an item [layer, item, x, z, scale, yaw, align, sink]; check_recipe_step checks the ranges.
+void read_baked(Reader& r, const std::string& path, RecipeStep& s, std::string& error) {
+    const Json* baked = r.get("baked", false);
+    if (baked == nullptr || !r.ok()) return;
+    if (!baked->is_array() || baked->size() > k_max_baked_stretches) {
+        r.fail("baked", "must be an array of at most " + std::to_string(k_max_baked_stretches) + " stretches");
+        return;
+    }
+    const auto numbers = [](const Json& a, usize n) {
+        if (!a.is_array() || a.size() != n) return false;
+        for (const Json& v : a) {
+            if (!v.is_number() || !std::isfinite(v.get<double>())) return false;
+        }
+        return true;
+    };
+    const auto whole = [](const Json& v) { return v.is_number_unsigned() && v.get<u64>() <= 0xffffffffull; };
+    for (usize k = 0; k < baked->size() && error.empty(); ++k) {
+        const std::string at = path + ".baked[" + std::to_string(k) + "]";
+        Reader br((*baked)[k], at, error);
+        BakedStretch b;
+        br.get("from", true);
+        br.get("to", true);
+        br.number("from", b.from, 0.0, k_max_recipe_path_length);
+        br.number("to", b.to, 0.0, k_max_recipe_path_length);
+        if (const Json* decals = br.get("decals", false); decals != nullptr && br.ok()) {
+            if (!decals->is_array() || decals->size() > k_max_baked_decals) {
+                br.fail("decals", "must be an array of at most " + std::to_string(k_max_baked_decals) + " decals");
+            } else {
+                b.decals.reserve(decals->size());
+                for (usize i = 0; i < decals->size() && br.ok(); ++i) {
+                    const Json& d = (*decals)[i];
+                    if (!numbers(d, 14) || !whole(d[5]) || !whole(d[13])) {
+                        br.fail("decals[" + std::to_string(i) + "]",
+                                "must be [x, z, yaw, along, across, shape, r, g, b, opacity, roughness, softness, depth, seed]");
+                        break;
+                    }
+                    BakedDecal o;
+                    o.x = d[0].get<double>();
+                    o.z = d[1].get<double>();
+                    o.yaw = d[2].get<float>();
+                    o.along = d[3].get<float>();
+                    o.across = d[4].get<float>();
+                    o.shape = d[5].get<u32>();
+                    o.color = {d[6].get<float>(), d[7].get<float>(), d[8].get<float>()};
+                    o.opacity = d[9].get<float>();
+                    o.roughness = d[10].get<float>();
+                    o.softness = d[11].get<float>();
+                    o.depth = d[12].get<float>();
+                    o.seed = d[13].get<u32>();
+                    b.decals.push_back(o);
+                }
+            }
+        }
+        if (const Json* layers = br.get("layers", false); layers != nullptr && br.ok()) {
+            if (!layers->is_array() || layers->size() > k_max_baked_layers) {
+                br.fail("layers", "must be an array of at most " + std::to_string(k_max_baked_layers) + " names");
+            } else {
+                for (const Json& l : *layers) {
+                    if (!l.is_string()) {
+                        br.fail("layers", "must be names");
+                        break;
+                    }
+                    b.layers.push_back(l.get<std::string>());
+                }
+            }
+        }
+        if (const Json* items = br.get("items", false); items != nullptr && br.ok()) {
+            if (!items->is_array() || items->size() > k_max_baked_items) {
+                br.fail("items", "must be an array of at most " + std::to_string(k_max_baked_items) + " items");
+            } else {
+                b.items.reserve(items->size());
+                for (usize i = 0; i < items->size() && br.ok(); ++i) {
+                    const Json& d = (*items)[i];
+                    if (!numbers(d, 8) || !whole(d[0]) || !whole(d[1])) {
+                        br.fail("items[" + std::to_string(i) + "]", "must be [layer, item, x, z, scale, yaw, align, sink]");
+                        break;
+                    }
+                    BakedItem o;
+                    o.layer = d[0].get<u32>();
+                    o.item = d[1].get<u32>();
+                    o.x = d[2].get<double>();
+                    o.z = d[3].get<double>();
+                    o.scale = d[4].get<float>();
+                    o.yaw = d[5].get<float>();
+                    o.align = d[6].get<float>();
+                    o.sink = d[7].get<float>();
+                    b.items.push_back(o);
+                }
+            }
+        }
+        br.finish();
+        s.baked.edit().push_back(std::move(b));
+    }
+}
+
 void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
     const Json* steps = root.get("ground_recipe", false);
     if (steps == nullptr || !root.ok()) return;
@@ -5089,6 +5203,8 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
                 pr.finish();
                 s.path.push_back(along);
             }
+            if (!error.empty()) return;
+            if (s.kind == RecipeStepKind::path) read_baked(r, path, s, error);
             if (!error.empty()) return;
             break;
         }

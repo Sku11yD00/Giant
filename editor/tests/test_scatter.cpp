@@ -4,6 +4,8 @@
 #include "../src/foliage_mask_sync.h"
 #include "../src/mesh_library.h"
 #include "../src/physics_state.h"
+#include "../src/road_bake.h"
+#include "../src/road_wear.h"
 #include "../src/scatter_placer.h"
 #include "../src/scene_render.h"
 #include "../src/terrain_meshes.h"
@@ -71,6 +73,7 @@ struct Fixture {
         register_scene_commands(commands, state);
         register_terrain_commands(commands, state);
         register_scatter_commands(commands, state);
+        register_road_commands(commands, state);
     }
     ai::CommandResult run(const char* name, const Json& args = Json::object()) {
         return commands.execute(name, args, {});
@@ -2645,4 +2648,224 @@ GIANT_TEST("scatter crush: a deep dent crushes what lies in it (trees stand), a 
         const double ground = scene.terrain.height_at(q.transform.position.x, q.transform.position.z).value_or(-9.0);
         GIANT_CHECK(std::abs(q.transform.position.y - ground) < 0.05);
     }
+}
+
+namespace {
+// Every placement of the trailside layers, in a fixed order (by layer, then where).
+std::vector<world::ScatterPoint> trailside(const ScatterPlacer& p, const world::Scene& scene) {
+    std::vector<world::ScatterPoint> out;
+    for (const char* layer : {"trailside_rocks", "trailside_roots", "trailside_sticks", "trailside_pebbles"}) {
+        std::vector<world::ScatterPoint> of = placed_of(p, scene, layer);
+        std::sort(of.begin(), of.end(), [](const world::ScatterPoint& a, const world::ScatterPoint& b) {
+            return a.transform.position.x != b.transform.position.x ? a.transform.position.x < b.transform.position.x
+                                                                    : a.transform.position.z < b.transform.position.z;
+        });
+        out.insert(out.end(), of.begin(), of.end());
+    }
+    return out;
+}
+// The wear drawn near the middle of the test ground, in a fixed order.
+std::vector<render::Decal> wear_of(const world::Scene& scene) {
+    RoadWear wear;
+    wear.set_budgets(true);
+    wear.update(scene.recipe, scene.terrain, {}, {}, false, 0, 0, DVec3{128.0, 0.0, 64.0});
+    std::vector<render::Decal> out;
+    for (i32 z = -1; z <= 3; ++z) {
+        for (i32 x = -1; x <= 4; ++x) {
+            if (const auto* d = wear.on({x, z})) out.insert(out.end(), d->begin(), d->end());
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const render::Decal& a, const render::Decal& b) {
+        return a.position.x != b.position.x ? a.position.x < b.position.x : a.seed < b.seed;
+    });
+    return out;
+}
+// (Alike to a hair: a baked decal's turn is kept as an angle, so its box, fitted to the ground by
+// its corners, may sit a few nanometres otherwise; `flat`: where it stands, not how high.)
+bool same_wear(const std::vector<render::Decal>& a, const std::vector<render::Decal>& b, bool flat = false) {
+    if (a.size() != b.size()) return false;
+    for (usize i = 0; i < a.size(); ++i) {
+        const Vec3 xa = rotate(a[i].rotation, Vec3{1.0f, 0.0f, 0.0f}), xb = rotate(b[i].rotation, Vec3{1.0f, 0.0f, 0.0f});
+        const bool high = flat || (std::abs(a[i].position.y - b[i].position.y) < 1e-4 && std::abs(a[i].size.y - b[i].size.y) < 1e-4f);
+        if (!(a[i].position.x == b[i].position.x && a[i].position.z == b[i].position.z && high && a[i].size.x == b[i].size.x &&
+              a[i].size.z == b[i].size.z && a[i].seed == b[i].seed && a[i].shape == b[i].shape && a[i].depth == b[i].depth &&
+              a[i].base_color == b[i].base_color && std::abs(xa.x - xb.x) < 1e-5f && std::abs(xa.z - xb.z) < 1e-5f)) {
+            return false;
+        }
+    }
+    return true;
+}
+// `flat`: where each stands, not how high (the ground under it may have changed).
+bool same_points(const std::vector<world::ScatterPoint>& a, const std::vector<world::ScatterPoint>& b, bool flat = false) {
+    if (a.size() != b.size()) return false;
+    for (usize i = 0; i < a.size(); ++i) {
+        const DVec3 &p = a[i].transform.position, &q = b[i].transform.position;
+        if (!(a[i].item == b[i].item && p.x == q.x && p.z == q.z && (flat || p.y == q.y) && a[i].transform.scale == b[i].transform.scale)) {
+            return false;
+        }
+    }
+    return true;
+}
+} // namespace
+
+GIANT_TEST("bake_path: a trail baked whole looks the same, stays as it was when the rules change or the trail moves, and unbakes") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {255, 127}}, {"samples", 16}, {"height", 1}}).ok);
+    const Json trail = {{"kind", "path"}, {"name", "lane"}, {"surface", "trail"}, {"wear", 1.0},
+                        {"path", Json::array({Json{{"x", 10}, {"z", 60}, {"width", 4}}, Json{{"x", 240}, {"z", 60}, {"width", 4}}})}};
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", Json::array({trail})}}).ok);
+    const Json items = {{"rocks", k_shape}, {"roots", k_shape}, {"sticks", k_shape}, {"pebbles", k_shape}};
+    GIANT_CHECK(f.run("add_scatter_biome", {{"preset", "trailside"}, {"items", items}}).ok);
+    f.scatter.camera = {128.0, 0.0, 60.0};
+    place(f.scatter, f.state.scene);
+    const std::vector<world::ScatterPoint> things = trailside(f.scatter, f.state.scene);
+    const std::vector<render::Decal> wear = wear_of(f.state.scene);
+    GIANT_CHECK(things.size() > 80 && wear.size() > 10);
+    // Baked whole: the same things and wear, now frozen in the step.
+    const ai::CommandResult baked = f.run("bake_path", {{"name", "lane"}, {"mode", "whole"}});
+    GIANT_CHECK(baked.ok);
+    GIANT_CHECK(baked.value["items"].get<usize>() == things.size() && baked.value["decals"].get<usize>() == wear.size());
+    GIANT_CHECK(f.state.scene.recipe.steps[0].baked.size() == 1);
+    place(f.scatter, f.state.scene);
+    GIANT_CHECK(same_points(trailside(f.scatter, f.state.scene), things));
+    GIANT_CHECK(same_wear(wear_of(f.state.scene), wear));
+    GIANT_CHECK(!f.run("bake_path", {{"step", 0}, {"mode", "whole"}}).ok); // (baked already)
+    GIANT_CHECK(!f.run("bake_path", {{"step", 0}, {"mode", "next"}}).ok);  // (to its end)
+    // Saved and opened again: the same.
+    world::GroundRecipe back;
+    GIANT_CHECK(!world::load_ground_recipe(world::save_ground_recipe(f.state.scene.recipe), back).has_value());
+    GIANT_CHECK(back == f.state.scene.recipe);
+    // The rules changed (less wear) and the trail moved 30 m: what was baked stays where it was.
+    Json moved = f.run("get_ground_recipe").value["steps"][0];
+    moved["wear"] = 0.2;
+    moved["path"][0]["z"] = moved["path"][1]["z"] = 90;
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", Json::array({moved})}}).ok);
+    GIANT_CHECK(f.state.scene.recipe.steps[0].baked.size() == 1); // (kept through the JSON)
+    place(f.scatter, f.state.scene);
+    // (Where they were: the old trail's dip filled in under them, they stand on the ground as it is now.)
+    const std::vector<world::ScatterPoint> stayed = trailside(f.scatter, f.state.scene);
+    GIANT_CHECK(same_points(stayed, things, true));
+    for (const auto& q : stayed) {
+        const double ground = f.state.scene.terrain.height_at(q.transform.position.x, q.transform.position.z).value_or(-9.0);
+        GIANT_CHECK(std::abs(q.transform.position.y - ground) < 0.5);
+    }
+    GIANT_CHECK(same_wear(wear_of(f.state.scene), wear, true));
+    // Unbaked: procedural again, along the trail where it is now, with its wear now.
+    GIANT_CHECK(f.run("unbake_path", {{"name", "lane"}}).ok);
+    GIANT_CHECK(!f.run("unbake_path", {{"name", "lane"}}).ok); // (nothing left)
+    place(f.scatter, f.state.scene);
+    const std::vector<world::ScatterPoint> now = trailside(f.scatter, f.state.scene);
+    GIANT_CHECK(now.size() > 80);
+    for (const auto& q : now) GIANT_CHECK(std::abs(q.transform.position.z - 90.0) < 5.0);
+    const std::vector<render::Decal> worn = wear_of(f.state.scene);
+    GIANT_CHECK(!worn.empty() && worn.size() < wear.size());
+    for (const auto& d : worn) GIANT_CHECK(std::abs(d.position.z - 90.0) < 2.0);
+    // Undone: baked again (where they were).
+    GIANT_CHECK(f.commands.undo());
+    place(f.scatter, f.state.scene);
+    GIANT_CHECK(same_points(trailside(f.scatter, f.state.scene), things, true));
+}
+
+GIANT_TEST("bake_path: stretches, the next stretch and the gaps between; a baked stretch's things stand where only it was baked") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {255, 127}}, {"samples", 16}, {"height", 1}}).ok);
+    const Json road = {{"kind", "path"}, {"surface", "road"}, {"wear", 1.0},
+                       {"path", Json::array({Json{{"x", 10}, {"z", 60}, {"width", 6}}, Json{{"x", 240}, {"z", 60}, {"width", 6}}})}};
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", Json::array({road})}}).ok);
+    const Json items = {{"rocks", k_shape}, {"roots", k_shape}, {"sticks", k_shape}, {"pebbles", k_shape}};
+    GIANT_CHECK(f.run("add_scatter_biome", {{"preset", "trailside"}, {"items", items}}).ok);
+    f.scatter.camera = {128.0, 0.0, 60.0};
+    place(f.scatter, f.state.scene);
+    const std::vector<world::ScatterPoint> things = trailside(f.scatter, f.state.scene);
+    const std::vector<render::Decal> wear = wear_of(f.state.scene);
+    GIANT_CHECK(f.run("bake_path", {{"step", 0}, {"from", 50}, {"to", 100}}).ok);
+    ai::CommandResult next = f.run("bake_path", {{"step", 0}, {"mode", "next"}, {"length", 64}});
+    GIANT_CHECK(next.ok && next.value["added"].size() == 1 && next.value["added"][0]["from"] == 100.0 &&
+                next.value["added"][0]["to"] == 164.0);
+    // Over both and past: only the gaps are added.
+    const ai::CommandResult over = f.run("bake_path", {{"step", 0}, {"from", 0}, {"to", 200}});
+    GIANT_CHECK(over.ok && over.value["added"].size() == 2 && over.value["added"][0]["to"] == 50.0 &&
+                over.value["added"][1]["from"] == 164.0);
+    GIANT_CHECK(f.state.scene.recipe.steps[0].baked.size() == 4);
+    // Four stretches side by side: the same things and wear as never baked (none twice, none lost).
+    place(f.scatter, f.state.scene);
+    GIANT_CHECK(same_points(trailside(f.scatter, f.state.scene), things));
+    GIANT_CHECK(same_wear(wear_of(f.state.scene), wear));
+    // A stretch unbaked from the middle, the wear turned off: only it goes procedural (no wear there now).
+    GIANT_CHECK(f.run("unbake_path", {{"step", 0}, {"from", 120}, {"to", 130}}).ok);
+    GIANT_CHECK(f.state.scene.recipe.steps[0].baked.size() == 3);
+    Json off = f.run("get_ground_recipe").value["steps"][0];
+    off["wear"] = 0;
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", Json::array({off})}}).ok);
+    usize kept = 0;
+    for (const render::Decal& d : wear_of(f.state.scene)) {
+        const double along = d.position.x - 10.0;
+        GIANT_CHECK(along < 100.0 + 1e-6 || along >= 164.0 - 3.0);
+        ++kept;
+    }
+    GIANT_CHECK(kept > 0 && kept < wear.size());
+    // Refused: no such step, a step that is not a path, both or neither named, an empty stretch.
+    GIANT_CHECK(!f.run("bake_path", {{"step", 3}, {"mode", "whole"}}).ok);
+    GIANT_CHECK(!f.run("bake_path", {{"mode", "whole"}}).ok);
+    GIANT_CHECK(!f.run("bake_path", {{"step", 0}, {"name", "x"}, {"mode", "whole"}}).ok);
+    GIANT_CHECK(!f.run("bake_path", {{"step", 0}, {"from", 500}, {"to", 600}}).ok);
+    GIANT_CHECK(!f.run("bake_path", {{"step", 0}}).ok); // (a stretch takes from and to)
+}
+
+GIANT_TEST("crush_baked: a run's deep dents take away the baked things and wear in them (trees, kits spared); shallow ones nothing") {
+    world::GroundRecipe recipe;
+    world::RecipeStep road;
+    road.kind = world::RecipeStepKind::path;
+    road.surface = world::PathSurface::road;
+    road.path = {{0.0, 0.0, 6.0f}, {100.0, 0.0, 6.0f}};
+    world::BakedStretch b;
+    b.from = 0.0;
+    b.to = 100.0;
+    b.layers = {"stones", "trees"};
+    for (const double x : {20.0, 50.0, 51.0, 80.0}) {
+        world::BakedItem it;
+        it.x = x;
+        it.z = 4.0;
+        it.layer = 0;
+        b.items.push_back(it);
+    }
+    world::BakedItem tree;
+    tree.x = 50.0;
+    tree.z = 4.5;
+    tree.layer = 1;
+    b.items.push_back(tree);
+    for (const double x : {50.0, 80.0}) {
+        world::BakedDecal d;
+        d.x = x;
+        d.z = 1.0;
+        d.along = d.across = 1.0f;
+        b.decals.push_back(d);
+    }
+    road.baked = std::vector<world::BakedStretch>{b};
+    recipe.steps = {road};
+    world::ScatterLayer stones;
+    stones.name = "stones";
+    stones.items.resize(1);
+    world::ScatterLayer trees = stones;
+    trees.name = "trees";
+    trees.items[0].tree = world::ScatterTree{};
+    const std::vector<world::ScatterLayer> layers = {stones, trees};
+    ScatterPlacer::Crusher shallow;
+    shallow.dent.radius = 8.0;
+    shallow.dent.depth = 0.1f;
+    shallow.x = 80.0;
+    shallow.z = 2.0;
+    Crushed c = crush_baked(recipe, std::span(&shallow, 1), layers, 0.25f);
+    GIANT_CHECK(c.items == 0 && c.decals == 1); // (its wear in the bowl: cleared, as live; the stone sits in the dent)
+    ScatterPlacer::Crusher deep;
+    deep.dent.radius = 8.0;
+    deep.dent.depth = 2.0f;
+    deep.x = 50.0;
+    deep.z = 2.0;
+    c = crush_baked(recipe, std::span(&deep, 1), layers, 0.25f);
+    GIANT_CHECK(c.items == 2 && c.decals == 1);
+    const world::BakedStretch& left = recipe.steps[0].baked[0];
+    GIANT_CHECK(left.items.size() == 3 && left.decals.empty());
+    GIANT_CHECK(std::count_if(left.items.begin(), left.items.end(), [](const world::BakedItem& i) { return i.layer == 1; }) == 1);
+    GIANT_CHECK(!world::check_recipe_step(recipe.steps[0]).has_value());
 }
