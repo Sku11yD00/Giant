@@ -1,0 +1,68 @@
+﻿python : [info] editor: the main thread runs a step ahead of the worker threads
+At line:1 char:643
++ ... dows\ws458; python water_sandbox.py C:\Users\gagem\Downloads\giant-ed ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([info] editor: ... worker threads:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on wasapi
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] editor: first frame drawn
+[info] editor: frame time 17.654620 ms
+[info] editor: frame time 10.860925 ms
+[info] editor: frame time 9.042782 ms
+[info] editor: frame time 8.333742 ms
+[info] editor: frame time 8.333706 ms
+[info] editor: frame time 8.333347 ms
+[info] editor: frame time 8.333633 ms
+water_sandbox: building the valley (about a minute)...
+water_sandbox: 2 waterfalls, 7 boulders; water: beck, beck pool 1, beck 2, sea, pond
+water_sandbox: ok: two waterfalls found (2)
+water_sandbox: ok: the sea is there
+water_sandbox: ok: a river ends in the lake and one at the sea's level
+water_sandbox: ok: key 1 pressed and run (1, presses 0 -> 1)
+water_sandbox: ok: playing at the great fall
+water_sandbox: ok: key 2 pressed and run (2, presses 1 -> 2)
+water_sandbox: ok: playing at the lower fall
+water_sandbox: ok: key 3 pressed and run (3, presses 2 -> 3)
+water_sandbox: ok: playing at the river's mouth into the lake
+water_sandbox: ok: key 4 pressed and run (4, presses 3 -> 4)
+water_sandbox: ok: playing at the lake's shore
+water_sandbox: ok: key 5 pressed and run (5, presses 4 -> 5)
+water_sandbox: ok: playing at the boulders in the current
+water_sandbox: ok: key 6 pressed and run (6, presses 5 -> 6)
+water_sandbox: ok: playing at the river into the sea
+water_sandbox: ok: key 7 pressed and run (7, presses 6 -> 7)
+water_sandbox: ok: playing at the open sea
+water_sandbox: ok: key 8 pressed and run (8, presses 7 -> 8)
+water_sandbox: ok: playing at the pond (L: live water)
+water_sandbox: ok: key 5 pressed and run (5, presses 8 -> 9)
+water_sandbox: ok: the boulders part the water (7 entities, 92 in all)
+water_sandbox: ok: key f pressed and run (f, presses 9 -> 10)
+water_sandbox: ok: 8 crates dropped (8)
+water_sandbox: ok: the crates float off with the current (8 of 8 moved)
+water_sandbox: ok: key f pressed and run (f, presses 10 -> 11)
+water_sandbox: ok: the last batch goes when another is dropped
+water_sandbox: ok: key r pressed and run (r, presses 11 -> 12)
+water_sandbox: ok: R: flow round rocks off
+water_sandbox: ok: key r pressed and run (r, presses 12 -> 13)
+water_sandbox: ok: R again: on
+water_sandbox: ok: key m pressed and run (m, presses 13 -> 14)
+water_sandbox: ok: M: mist doubled
+water_sandbox: ok: key g pressed and run (g, presses 14 -> 15)
+water_sandbox: ok: G: a crater ahead (11.205238563283348 -> 8.240980892250736)
+water_sandbox: ok: key t pressed and run (t, presses 15 -> 16)
+water_sandbox: ok: key y pressed and run (y, presses 16 -> 17)
+water_sandbox: ok: key y pressed and run (y, presses 17 -> 18)
+water_sandbox: ok: key y pressed and run (y, presses 18 -> 19)
+water_sandbox: ok: Y three times: snow, the lake frozen over (ice 1.0)
+water_sandbox: ok: key l pressed and run (l, presses 19 -> 20)
+water_sandbox: ok: L: the pond's water woke (1 -> 3)
+water_sandbox: ok: L: baked both times (0 -> 2)
+water_sandbox: ok: playing again after L
+water_sandbox: all checks passed

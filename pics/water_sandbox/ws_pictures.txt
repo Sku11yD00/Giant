@@ -1,0 +1,26 @@
+built in 3 s
+2 falls, 7 boulders, water: beck, beck pool 1, beck 2, sea, pond
+ws_1_the_great_fall.png GPU 3.64 ms (gi 0.57, culling 0.09, raster 0.06, HZB 0.07, shadows 0.17, sky 0.06, ambient occlusion 0.06, bounce light 0.16, sun shadows 0.18, air light 0.11, edge surfaces 0.06, shading 0.96, water 0.33, particles 0.06, post 0.08)
+ws_2_the_lower_fall.png GPU 3.88 ms (gi 0.65, culling 0.09, raster 0.07, HZB 0.06, shadows 0.07, sky 0.06, ambient occlusion 0.06, bounce light 0.17, sun shadows 0.18, air light 0.11, edge surfaces 0.07, shading 0.99, water 0.32, particles 0.07, post 0.08)
+ws_3_the_rivers_mouth_into_the_lake.png GPU 5.46 ms (gi 0.56, culling 0.11, raster 0.08, HZB 0.07, mirror 0.34, shadows 0.06, sky 0.06, clouds 0.08, ambient occlusion 0.06, bounce light 0.64, sun shadows 0.17, air light 0.12, edge surfaces 0.24, shading 1.49, water 0.93, post 0.08)
+ws_4_the_lakes_shore.png GPU 5.46 ms (gi 0.58, culling 0.53, raster 0.07, HZB 0.07, mirror 0.39, shadows 0.08, sky 0.06, clouds 0.07, ambient occlusion 0.06, bounce light 0.16, sun shadows 0.17, air light 0.11, edge surfaces 0.18, shading 1.51, water 1.11, particles 0.05, post 0.08)
+ws_5_the_boulders_in_the_current.png GPU 3.79 ms (gi 0.55, culling 0.07, raster 0.08, HZB 0.07, mirror 0.40, shadows 0.11, sky 0.06, clouds 0.08, ambient occlusion 0.05, bounce light 0.17, sun shadows 0.16, air light 0.12, edge surfaces 0.11, shading 1.04, water 0.46, post 0.08)
+ws_6_the_river_into_the_sea.png GPU 4.17 ms (gi 0.58, culling 0.09, raster 0.06, HZB 0.06, mirror 0.39, shadows 0.12, sky 0.06, clouds 0.08, ambient occlusion 0.05, bounce light 0.17, sun shadows 0.16, air light 0.12, edge surfaces 0.09, shading 0.93, water 0.95, post 0.08)
+ws_7_the_open_sea.png GPU 4.73 ms (gi 0.56, culling 0.51, raster 0.07, HZB 0.07, mirror 0.39, shadows 0.13, sky 0.06, clouds 0.05, ambient occlusion 0.09, bounce light 0.23, sun shadows 0.23, air light 0.12, edge surfaces 0.06, shading 1.07, screen reflections 0.05, water 0.78, post 0.09)
+ws_8_the_pond.png GPU 3.48 ms (gi 0.74, culling 0.11, raster 0.07, HZB 0.06, shadows 0.19, sky 0.06, ambient occlusion 0.09, bounce light 0.19, sun shadows 0.24, air light 0.11, edge surfaces 0.08, shading 1.08, water 0.10, particles 0.05, post 0.08)
+8 crates dropped in beck 2 upstream: they float down with it
+ws_5_crates.png GPU 5.02 ms (gi 0.55, culling 0.07, raster 0.08, HZB 0.07, mirror 0.42, shadows 0.63, sky 0.46, clouds 0.08, ambient occlusion 0.05, bounce light 0.17, sun shadows 0.16, air light 0.12, edge surfaces 0.11, shading 1.06, water 0.46, post 0.08)
+falls' mist: 2 times
+falls' mist: 4 times
+ws_1_mist_x4.png GPU 3.70 ms (gi 0.55, culling 0.09, raster 0.06, HZB 0.49, shadows 0.15, sky 0.06, ambient occlusion 0.06, bounce light 0.16, sun shadows 0.18, air light 0.11, edge surfaces 0.06, shading 0.97, water 0.37, particles 0.09, post 0.08)
+a crater stamped ahead: by water, the water runs into it
+ws_4_crater.png GPU 5.15 ms (gi 0.57, culling 0.11, raster 0.06, HZB 0.07, mirror 0.39, shadows 0.50, sky 0.06, clouds 0.06, ambient occlusion 0.06, bounce light 0.16, sun shadows 0.16, air light 0.11, edge surfaces 0.16, shading 1.51, water 0.86, particles 0.05, post 0.08)
+weather: rain
+weather: a storm
+ws_4_storm.png GPU 5.58 ms (gi 0.49, culling 0.11, raster 0.07, HZB 0.07, mirror 0.39, shadows 0.24, sky 0.09, ambient occlusion 0.06, bounce light 0.16, sun shadows 0.16, air light 0.11, edge surfaces 0.22, shading 2.12, water 0.87, particles 0.07, post 0.08)
+weather: snow, the lake frozen
+ws_4_snow_ice.png GPU 6.12 ms (gi 0.56, culling 0.11, raster 0.06, HZB 0.07, mirror 0.41, shadows 0.28, sky 0.10, ambient occlusion 0.06, bounce light 0.16, sun shadows 0.16, air light 0.11, edge surfaces 0.20, shading 1.93, screen reflections 0.25, water 0.88, particles 0.48, post 0.08)
+weather: clear
+live water: the pond raised 1.5 m over its rim, settled and baked, then lowered back and baked
+live water: woken 1 -> 3, baked 0 -> 2 in 26 s
+ws_8_pond_after_live.png GPU 3.28 ms (gi 0.57, culling 0.11, raster 0.06, HZB 0.07, shadows 0.11, sky 0.09, ambient occlusion 0.09, bounce light 0.19, sun shadows 0.24, air light 0.11, edge surfaces 0.07, shading 1.06, water 0.17, particles 0.06, post 0.08)
