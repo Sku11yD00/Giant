@@ -20,6 +20,7 @@ giant_module(world
   src/people.cpp
   src/routes.cpp
   src/effects.cpp
+  src/prefab.cpp
   src/cutscene.cpp
   src/mods.cpp
   DEPENDS core
@@ -42,6 +43,7 @@ giant_module_tests(world
     tests/test_people.cpp
     tests/test_routes.cpp
     tests/test_effects.cpp
+    tests/test_prefab.cpp
     tests/test_cutscene.cpp
     tests/test_mods.cpp
     tests/test_mod_worlds.cpp

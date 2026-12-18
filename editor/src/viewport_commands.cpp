@@ -7,10 +7,12 @@
 #include "viewport_pick.h"
 
 #include "giant/core/assert.h"
+#include "giant/world/prefab.h"
 
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <unordered_map>
 
 namespace giant::editor {
 
@@ -146,6 +148,21 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
                  copy.transform.position = copy.transform.position + offset;
                  copies.push_back(std::move(copy));
              }
+             // A copy of a prefab instance's entity stays in an instance only when its whole instance is
+             // copied (a new one, named by its first copy); a lone copy is a plain entity.
+             std::unordered_map<world::EntityId, usize> copied; // instance -> its members copied
+             for (const Entity& c : copies) {
+                 if (!c.prefab.name.empty()) ++copied[c.prefab.instance];
+             }
+             for (Entity& c : copies) {
+                 if (c.prefab.name.empty()) continue;
+                 const usize whole = world::prefab_instance(state.scene, c.prefab.name, c.prefab.instance).members.size();
+                 if (copied[c.prefab.instance] != whole) {
+                     c.prefab = {};
+                 } else {
+                     c.prefab.origin.position = c.prefab.origin.position + offset;
+                 }
+             }
              auto created = std::make_shared<std::vector<Entity>>();
              Json ids = Json::array();
              for (Entity& copy : copies) {
@@ -158,6 +175,15 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
                  }
                  created->push_back(*state.scene.find(id));
                  ids.push_back(id);
+             }
+             // (Each copied instance named afresh by its first copy's id.)
+             std::unordered_map<world::EntityId, world::EntityId> renamed;
+             for (Entity& c : *created) {
+                 if (c.prefab.name.empty()) continue;
+                 const auto [it, fresh] = renamed.try_emplace(c.prefab.instance, c.id);
+                 (void)fresh;
+                 c.prefab.instance = it->second;
+                 state.scene.modify(c.id)->prefab.instance = it->second;
              }
              const world::EntityId selected_before = state.selected;
              state.selected = created->back().id;

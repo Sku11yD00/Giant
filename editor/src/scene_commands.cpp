@@ -212,6 +212,9 @@ Json entity_json(const Entity& e) {
     if (!(e.effect == world::EntityEffect{})) {
         j["effect"] = {{"on", e.effect.on}, {"effect", e.effect.effect}, {"rate", e.effect.rate}}; // kept while off
     }
+    if (!e.prefab.name.empty()) {
+        j["prefab"] = {{"name", e.prefab.name}, {"part", e.prefab.part}, {"instance", e.prefab.instance}};
+    }
     return j;
 }
 
@@ -1197,6 +1200,11 @@ void normalize_meshes(world::Scene& scene) {
             if (!p.mesh.empty()) p.mesh = MeshLibrary::normalize(p.mesh);
         }
     }
+    for (world::Prefab& prefab : scene.prefabs) {
+        for (world::Entity& part : prefab.parts) {
+            if (!part.mesh.empty()) part.mesh = MeshLibrary::normalize(part.mesh);
+        }
+    }
     for (world::ScatterLayer& layer : scene.scatter) {
         for (world::ScatterItem& i : layer.items) {
             if (!i.mesh.empty()) i.mesh = MeshLibrary::normalize(i.mesh);
@@ -1586,6 +1594,14 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                  for (const world::ScatterItem& i : l.items) {
                      if (i.shape == world::Shape::kit && i.kit == name) {
                          return CommandResult::failure("scatter layer \"" + l.name + "\" places \"" + name +
+                                                       "\"; change or remove it first");
+                     }
+                 }
+             }
+             for (const world::Prefab& p : state.scene.prefabs) {
+                 for (const Entity& part : p.parts) {
+                     if (part.shape == world::Shape::kit && part.kit == name) {
+                         return CommandResult::failure("prefab \"" + p.name + "\" places \"" + name +
                                                        "\"; change or remove it first");
                      }
                  }

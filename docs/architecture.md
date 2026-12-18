@@ -6231,6 +6231,37 @@ shadow is lit evenly; a particle whose centre is off the screen while its
 quad reaches onto it takes the lamps of the cluster at the screen's edge
 nearest its centre.
 
+## Prefabs
+
+A prefab (`world/prefab.h`, `Scene::prefabs`, saved in the scene and a
+world's world.json) is a named list of whole entities, its parts: each part
+is an `Entity` whose `id` is the part's key and whose transform is relative
+to the prefab's origin. A kit shares meshes and looks between placements; a
+prefab is ordinary entities with every field (lamps, effects, bodies, swing,
+hair), so everything that works on entities works on its instances. An
+instance is the entities placed from it, each carrying a `PrefabLink`
+(prefab name, part key, the instance's id: its first entity's, and the
+instance's origin), saved with the entity, so cells keep them too.
+
+What an instance's entity made its own (an override) is not stored. It is
+whatever field group (name, transform relative to the origin, shape,
+material, decal, cloth, swing, lamp, mirror, effect, hair, visible, body,
+animation) differs from its part placed at its origin, so any command that
+changes an entity makes an override with no bookkeeping, and reverting is
+copying the part's group back. When a prefab changes (`apply_prefab`), each
+instance's entities take the new part's groups where they matched the old
+part, and keep the rest; members of parts the change left alone are not
+looked at. Parts removed are removed from every instance; parts added are
+added to every instance at its own place; a part deleted from one instance
+alone stays deleted there (`revert_prefab` with `instance` brings it back).
+Copying a whole instance (`duplicate_entities`) makes a new instance; a
+lone entity copied out of one is plain. Prefabs do not nest. Cost: one pass
+over the scene's entities and the changed parts' members; a change to a
+64-part prefab placed 300 times (19,200 entities) takes about 65 ms in the
+debug ASan build, undo about 1 ms. Limits: no nesting; an open world must
+have every cell loaded to change, rename or delete a prefab its unloaded
+cells may hold; mods bring no prefabs.
+
 ## Effects (effects plan FX2, FX3, FX4)
 
 Effects are world data (`world/effects.h`), saved with the scene and the

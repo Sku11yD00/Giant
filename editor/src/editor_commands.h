@@ -587,6 +587,8 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
 void register_route_commands(ai::CommandRegistry& registry, EditorState& state);
 // The particle look and effect commands (effects_commands.cpp).
 void register_effects_commands(ai::CommandRegistry& registry, EditorState& state);
+// Prefabs (prefab_commands.cpp): reusable groups of entities, placed as instances.
+void register_prefab_commands(ai::CommandRegistry& registry, EditorState& state);
 // The cutscene commands, and show_timeline (TimelineView) (cutscene_commands.cpp); with them the
 // export commands (export_cutscene, get_export_state, cancel_export: cutscene_export_commands.cpp).
 void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& state);

@@ -464,6 +464,19 @@ struct PartLook {
 
 
 
+// An entity that is part of a prefab's placement (an instance; prefab.h):
+// the prefab by name, which of its parts (the part's key), the instance (its
+// members share it: the id of the first entity made for it) and the
+// instance's own place, which the part's place is relative to. Empty name:
+// none. Kept by the prefab commands; saved with the entity.
+struct PrefabLink {
+    std::string name;
+    u64 part = 0;
+    EntityId instance = 0;
+    Transform origin;
+    bool operator==(const PrefabLink&) const = default;
+};
+
 struct Entity {
     EntityId id = 0;
     std::string name;
@@ -494,7 +507,25 @@ struct Entity {
     // is person_entity_id(person), and the scene keeps such entities after
     // all others in its list (so the others' places never depend on them).
     PersonId person = 0;
+    PrefabLink prefab; // in a prefab's instance (prefab.h); never on one standing for a person
     bool operator==(const Entity&) const = default;
+};
+
+// A reusable group of whole entities (a lamp post with its lamp and its
+// sign, a camp: Unity's and Godot's prefabs): placed any number of times as
+// instances, each a set of ordinary entities linked to it (PrefabLink).
+// Changing the prefab changes every instance, but for what an instance's
+// entity has made its own (an override: a field group that differs from the
+// part's; prefab.h). Its parts are entities whose `id` is the part's key
+// (1 up, unique in the prefab, never an entity's id) and whose transform is
+// relative to the prefab's origin; they carry no link and stand for no one.
+constexpr usize k_max_prefab_parts = 256;
+constexpr usize k_max_prefabs = 256;
+constexpr u64 k_max_prefab_part_key = u64{1} << 32;
+struct Prefab {
+    std::string name; // unique in the scene
+    std::vector<Entity> parts;
+    bool operator==(const Prefab&) const = default;
 };
 
 // One part of a kit, placed relative to the kit entity's transform.
@@ -1173,6 +1204,10 @@ public:
     // load_scene keep them so).
     std::vector<Kit> kits;
     const Kit* find_kit(std::string_view name) const;
+    // By name, in creation order; names unique (prefab.h).
+    std::vector<Prefab> prefabs;
+    const Prefab* find_prefab(std::string_view name) const;
+    Prefab* find_prefab(std::string_view name);
     Kit* find_kit(std::string_view name);
     // The ground (terrain.h): it tracks its own changes (Terrain::take_changes).
     Terrain terrain;
@@ -1338,6 +1373,7 @@ struct WorldIndex {
     EntityId next_id = 1; // one past the last id any cell holds
     Lighting lighting;
     std::vector<Kit> kits;
+    std::vector<Prefab> prefabs; // (a world's own: mods bring none)
     std::vector<ScatterLayer> scatter;
     std::vector<ScatterSubgraph> scatter_graphs;
     GroundRecipe recipe;
