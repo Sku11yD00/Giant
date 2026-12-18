@@ -921,6 +921,10 @@ def player_gate(tool, call, check):
           f"fullscreen is a game's: the editor shows it and leaves its own window alone, got {menu['settings']}")
     tool("set_game_settings", {"fullscreen": False})
     tool("set_game_settings", {"fov": 70})  # (back to the default for the play below)
+    menu = tool("set_player_keys", {"move": "jump", "slot": 1, "key": "j"})
+    check(menu["keys"]["jump"] == ["space", "j"], f"a move gets a second key, got {menu['keys']}")
+    menu = tool("set_player_keys", {"reset": True})
+    check(menu["keys"]["jump"] == ["space", ""] and menu["moved_keys"] == {}, f"the keys go back as the game made them, got {menu['keys']}")
     check(tool("open_menu", {"menu": "none"})["menu"] == "none", "the menu closes")
     tool("set_player_input", {"forward": 1, "yaw": 0})  # down -z, onto the step
     started = time.monotonic()
@@ -1383,7 +1387,7 @@ def main() -> int:
                          "set_autosave", "travel_player", "set_player_view", "set_player_start", "get_player_start", "get_game_ui", "set_game_ui", "show_toast", "ui_load_screen",
                          "ui_remove_screen", "ui_set_values", "ui_click", "ui_key", "get_ui_events",
                          "get_ui_screen", "ui_set_marker", "ui_remove_marker", "get_ui_markers", "ui_fade", "get_menu", "open_menu",
-                         "set_game_settings", "set_water_falls", "get_water_falls", "set_water_rocks", "get_water_rocks", "set_live_water", "get_live_water", "settle_water", "bake_pose", "get_baked_poses", "clear_baked_poses", "set_figure_settings"):
+                         "set_game_settings", "set_player_keys", "set_water_falls", "get_water_falls", "set_water_rocks", "get_water_rocks", "set_live_water", "get_live_water", "settle_water", "bake_pose", "get_baked_poses", "clear_baked_poses", "set_figure_settings"):
             check(expected in names, f"tool {expected} is listed")
 
         info = tool("get_engine_info")

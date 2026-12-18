@@ -25,6 +25,7 @@
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
+#include <initializer_list>
 #include <system_error>
 
 namespace giant::editor {
@@ -200,10 +201,16 @@ Json control_row(const std::string& keys, const std::string& what, const std::st
                 {"layout", "row"},
                 {"gap", 16},
                 {"children",
-                 {{{"type", "text"}, {"text", keys}, {"size", {190, 28}}, {"font_size", 21}, {"color", "#ffd27a"}},
-                  {{"type", "text"}, {"text", what}, {"size", {470, 0}}, {"font_size", 21}, {"wrap", true}}}}};
+                 {{{"type", "text"}, {"text", keys}, {"size", {150, 34}}, {"font_size", 21}, {"color", "#ffd27a"}},
+                  {{"type", "text"}, {"text", what}, {"size", {420, 0}}, {"font_size", 21}, {"wrap", true}}}}};
     if (!shown_by.empty()) row["visible"] = shown_by;
     return row;
+}
+
+// A key on the Controls page: click it, then press the key it is to be.
+Json key_button(const std::string& id, const std::string& text) {
+    return {{"type", "button"}, {"id", id},         {"text", text},     {"size", {150, 34}}, {"align", "center"},
+            {"font_size", 21},  {"background", k_button}, {"hover", k_lit}, {"color", "#ffd27a"}};
 }
 
 Json controls_heading(const std::string& text) {
@@ -212,11 +219,34 @@ Json controls_heading(const std::string& text) {
 
 Json controls_screen() {
     Json own = Json::array({controls_heading("Moving")});
-    for (const GameMenus::Control& c : GameMenus::player_controls()) own.push_back(control_row(c.keys, c.what));
+    for (usize a = 0; a < k_player_actions; ++a) {
+        const std::string name(player_action_name(static_cast<PlayerAction>(a)));
+        Json row = {{"type", "panel"}, {"layout", "row"}, {"gap", 10}, {"children", Json::array()}};
+        row["children"].push_back({{"type", "text"},
+                                   {"text", std::string(player_action_shown(static_cast<PlayerAction>(a)))},
+                                   {"size", {250, 34}},
+                                   {"font_size", 21},
+                                   {"wrap", true}});
+        for (usize slot = 0; slot < PlayerKeys::k_slots; ++slot) {
+            const std::string id = "key." + name + "." + std::to_string(slot);
+            row["children"].push_back(key_button(id, "{keys." + name + "." + std::to_string(slot) + "}"));
+        }
+        own.push_back(std::move(row));
+    }
+    own.push_back({{"type", "panel"}, {"size", {0, 6}}});
+    own.push_back(control_row("Mouse", "look"));
+    own.push_back(control_row("Mouse wheel", "third person: the camera nearer / further"));
+    own.push_back(control_row("Esc", "the pause menu (in a menu: back)"));
     Json bound = Json::array({controls_heading("{controls.title}")});
     for (usize i = 0; i < GameMenus::k_control_rows; ++i) {
         const std::string n = "controls." + std::to_string(i);
-        bound.push_back(control_row("{" + n + ".keys}", "{" + n + ".what}", n + ".shown"));
+        bound.push_back({{"type", "panel"},
+                         {"layout", "row"},
+                         {"gap", 16},
+                         {"visible", n + ".shown"},
+                         {"children",
+                          {key_button("bind." + std::to_string(i), "{" + n + ".keys}"),
+                           {{"type", "text"}, {"text", "{" + n + ".what}"}, {"size", {420, 0}}, {"font_size", 21}, {"wrap", true}}}}});
     }
     bound.push_back({{"type", "text"}, {"text", "{controls.more}"}, {"visible", "controls.more"}, {"font_size", 19}, {"color", "#a0a8b0"}});
     return menu_screen("menu.controls",
@@ -229,12 +259,18 @@ Json controls_screen() {
                          {"children",
                           {{{"type", "panel"}, {"layout", "column"}, {"gap", 4}, {"children", std::move(own)}},
                            {{"type", "panel"}, {"layout", "column"}, {"gap", 4}, {"children", std::move(bound)}}}}},
+                        {{"type", "text"},
+                         {"text", "{controls.message}"},
+                         {"visible", "controls.message"},
+                         {"font_size", 22},
+                         {"color", "#ffd27a"},
+                         {"anchor", {0.5, 0}}},
                         {{"type", "panel"}, {"size", {0, 8}}},
-                        [] {
-                            Json back = button("back", "Back");
-                            back["anchor"] = {0.5, 0};
-                            return back;
-                        }()});
+                        {{"type", "panel"},
+                         {"layout", "row"},
+                         {"gap", 16},
+                         {"anchor", {0.5, 0}},
+                         {"children", {button("reset", "Reset keys", 260.0f), button("back", "Back", 260.0f)}}}});
 }
 
 std::string when(i64 unix_seconds) {
@@ -290,17 +326,30 @@ const char* GameMenus::to_string(Menu menu) {
     return "none";
 }
 
-const std::vector<GameMenus::Control>& GameMenus::player_controls() {
-    // (PlayState's own keys: they are the same in every game.)
-    static const std::vector<Control> list = {
-        {"Mouse", "look"},
-        {"W A S D", "walk (W held into what can be climbed: climb)"},
-        {"Shift", "run"},
-        {"Space", "jump (held in water: swim up)"},
-        {"C", "held in water: swim down"},
-        {"Mouse wheel", "third person: the camera nearer / further"},
-        {"Esc", "the pause menu (in a menu: back)"},
-    };
+namespace {
+
+std::string keys_shown(std::initializer_list<platform::Key> keys) {
+    std::string out;
+    for (const platform::Key k : keys) {
+        const std::string_view n = key_name(k);
+        if (n.empty()) continue;
+        if (!out.empty()) out += " / ";
+        out += GameMenus::key_shown(n);
+    }
+    return out.empty() ? std::string("-") : out;
+}
+
+} // namespace
+
+std::vector<GameMenus::Control> GameMenus::player_controls() const {
+    std::vector<Control> list = {{"Mouse", "look", {}}};
+    for (usize a = 0; a < k_player_actions; ++a) {
+        const auto& k = m_settings.keys.actions[a];
+        list.push_back({keys_shown({k[0], k[1]}), std::string(player_action_shown(static_cast<PlayerAction>(a))),
+                        std::string(player_action_name(static_cast<PlayerAction>(a)))});
+    }
+    list.push_back({"Mouse wheel", "third person: the camera nearer / further", {}});
+    list.push_back({"Esc", "the pause menu (in a menu: back)", {}});
     return list;
 }
 
@@ -325,7 +374,12 @@ std::vector<GameMenus::Control> GameMenus::bound_controls() const {
     std::vector<Control> out;
     for (const world::KeyBind& b : m_state.scene.key_binds) {
         // (Not one a file had that does not run: key_bind_refusal.)
-        if (!b.label.empty() && key_bind_refusal(b).empty()) out.push_back({key_shown(b.key), b.label}); // (by key, as the scene keeps them)
+        if (b.label.empty() || !key_bind_refusal(b).empty()) continue;
+        // (By key as authored, as the scene keeps them; shown with the key it is pressed with now: none when a move took it.)
+        const platform::Key k = m_settings.keys.bind_of(m_settings.keys.bind_key(b.key), m_state.scene.key_binds) == &b
+                                    ? m_settings.keys.bind_key(b.key)
+                                    : platform::Key::unknown;
+        out.push_back({keys_shown({k}), b.label, b.key});
     }
     return out;
 }
@@ -362,6 +416,7 @@ GameMenus::Settings GameMenus::clamped(const Settings& s) {
     out.ui_scale = pick(s.ui_scale, 0.5f, 2.0f, 1.0f);
     out.fov_degrees = pick(s.fov_degrees, 40.0f, 110.0f, 70.0f);
     out.look_sensitivity = pick(s.look_sensitivity, 0.25f, 4.0f, 1.0f);
+    out.keys = s.keys.cleaned();
     if (s.window_width == 0 || s.window_height == 0) { // (none kept: as the program makes it)
         out.window_width = 0;
         out.window_height = 0;
@@ -374,6 +429,7 @@ GameMenus::Settings GameMenus::clamped(const Settings& s) {
 
 void GameMenus::set_settings(const Settings& s) {
     const bool was_fullscreen = m_settings.fullscreen;
+    const PlayerKeys keys_were = m_settings.keys;
     m_settings = clamped(s);
     // (A game's window: the editor's own is left as it is, the setting only shown there.)
     if (m_settings.fullscreen != was_fullscreen && m_state.game_mode && m_state.window != nullptr &&
@@ -381,6 +437,11 @@ void GameMenus::set_settings(const Settings& s) {
         m_settings.fullscreen = was_fullscreen; // (the OS would not: the setting says what the window is)
     if (m_state.game_ui != nullptr) m_state.game_ui->ui_scale = m_settings.ui_scale;
     if (m_state.play != nullptr) m_state.play->look_sensitivity = m_settings.look_sensitivity;
+    if (m_state.play != nullptr && !(m_settings.keys == m_state.play->keys)) {
+        m_state.play->keys = m_settings.keys;
+        if (!(keys_were == m_settings.keys)) m_state.play->release_keys(); // (none held by a key it no longer is)
+    }
+    if (m_state.key_binds != nullptr) m_state.key_binds->keys = m_settings.keys;
     if (m_state.play != nullptr && m_state.play->playing()) m_state.camera.vertical_fov_degrees = m_settings.fov_degrees;
     show_values();
     if (!(m_settings == m_written)) write_later();
@@ -448,13 +509,38 @@ bool GameMenus::store() {
     return !m_keeper->failed;
 }
 
+namespace {
+
+// The moves' keys: {"forward": ["w", ""], ...} ("": none).
+Json keys_json(const PlayerKeys& keys) {
+    Json out = Json::object();
+    for (usize a = 0; a < k_player_actions; ++a) {
+        Json list = Json::array();
+        for (const platform::Key k : keys.actions[a]) list.push_back(std::string(key_name(k)));
+        out[std::string(player_action_name(static_cast<PlayerAction>(a)))] = std::move(list);
+    }
+    return out;
+}
+
+// The binds moved: {"g": "h", ...} (the key as authored: the key it is pressed with; "": none).
+Json moved_json(const PlayerKeys& keys) {
+    Json out = Json::object();
+    for (const PlayerKeys::Moved& m : keys.moved) out[m.from] = std::string(key_name(m.to));
+    return out;
+}
+
+} // namespace
+
 std::string settings_text(const GameMenus::Settings& s) {
     // By hand: a key a line in this order, numbers as a person would write them (1.1, not the float's 1.100000023841858).
     const auto number = [](float v) { return Json(std::round(static_cast<double>(v) * 1000.0) / 1000.0).dump(); };
     const auto flag = [](bool v) { return std::string(v ? "true" : "false"); };
     return "{\n  \"ui_scale\": " + number(s.ui_scale) + ",\n  \"fov\": " + number(s.fov_degrees) + ",\n  \"look_sensitivity\": " +
            number(s.look_sensitivity) + ",\n  \"fullscreen\": " + flag(s.fullscreen) + ",\n  \"vsync\": " + flag(s.vsync) +
-           ",\n  \"window\": [" + std::to_string(s.window_width) + ", " + std::to_string(s.window_height) + "]\n}\n";
+           ",\n  \"window\": [" + std::to_string(s.window_width) + ", " + std::to_string(s.window_height) + "]" +
+           // (The keys only when the player changed them: a file of a game whose keys are as it made them says nothing of them.)
+           (s.keys.actions == PlayerKeys::defaults().actions ? std::string() : ",\n  \"keys\": " + keys_json(s.keys).dump()) +
+           (s.keys.moved.empty() ? std::string() : ",\n  \"moved_keys\": " + moved_json(s.keys).dump()) + "\n}\n";
 }
 
 GameMenus::Settings settings_from_text(std::string_view text, std::vector<std::string>& problems) {
@@ -497,6 +583,55 @@ GameMenus::Settings settings_from_text(std::string_view text, std::vector<std::s
             problems.emplace_back("window is not [width, height]");
         }
     }
+    // The keys: a move left out keeps its keys as the game made them; a name that is no key's is said and none.
+    const auto key_of = [&](const Json& v, const std::string& where) {
+        if (!v.is_string()) {
+            problems.emplace_back(where + " is not a key's name");
+            return platform::Key::unknown;
+        }
+        const std::string n = v.get<std::string>();
+        if (n.empty()) return platform::Key::unknown;
+        const std::optional<platform::Key> k = key_from_name(n);
+        if (!k) problems.emplace_back(where + ": no key is named '" + n.substr(0, 32) + "'");
+        return k.value_or(platform::Key::unknown);
+    };
+    if (const auto keys = json.find("keys"); keys != json.end()) {
+        if (!keys->is_object()) {
+            problems.emplace_back("keys is not an object");
+        } else {
+            for (const auto& [name, list] : keys->items()) {
+                const std::optional<PlayerAction> a = player_action_from_name(name);
+                if (!a) {
+                    problems.emplace_back("keys: no move is named '" + name.substr(0, 32) + "'");
+                    continue;
+                }
+                if (!list.is_array() || list.empty() || list.size() > PlayerKeys::k_slots) {
+                    problems.emplace_back("keys." + name + " is not a list of 1 or 2 keys");
+                    continue;
+                }
+                auto& slots = s.keys.actions[static_cast<usize>(*a)];
+                slots = {};
+                for (usize i = 0; i < list.size(); ++i) slots[i] = key_of(list[i], "keys." + name);
+            }
+        }
+    }
+    if (const auto moved = json.find("moved_keys"); moved != json.end()) {
+        if (!moved->is_object()) {
+            problems.emplace_back("moved_keys is not an object");
+        } else {
+            for (const auto& [from, to] : moved->items()) {
+                if (s.keys.moved.size() >= PlayerKeys::k_most_moved) {
+                    problems.emplace_back("moved_keys: more than " + std::to_string(PlayerKeys::k_most_moved));
+                    break;
+                }
+                if (!key_from_name(from)) {
+                    problems.emplace_back("moved_keys: no key is named '" + from.substr(0, 32) + "'");
+                    continue;
+                }
+                s.keys.moved.push_back({from, key_of(to, "moved_keys." + from)});
+            }
+        }
+    }
     return GameMenus::clamped(s);
 }
 
@@ -509,6 +644,8 @@ void GameMenus::open(Menu menu, bool saving) {
     m_menu = menu;
     m_saving = saving;
     m_message.clear();
+    m_listening.reset();
+    m_controls_message.clear();
     m_notice.clear();
     m_reading = false;
     ++m_read_id; // (a read still under way for an earlier opening is dropped)
@@ -606,6 +743,18 @@ void GameMenus::show_values() {
             v.set(n + ".keys", shown ? bound[i].keys : std::string());
             v.set(n + ".what", shown ? bound[i].what : std::string());
         }
+        for (usize a = 0; a < k_player_actions; ++a) {
+            const std::string name(player_action_name(static_cast<PlayerAction>(a)));
+            for (usize slot = 0; slot < PlayerKeys::k_slots; ++slot) {
+                const bool waiting = m_listening && m_listening->action == static_cast<PlayerAction>(a) && m_listening->slot == slot;
+                v.set("keys." + name + "." + std::to_string(slot),
+                      waiting ? std::string("press a key") : keys_shown({m_settings.keys.actions[a][slot]}));
+            }
+        }
+        for (usize i = 0; i < k_control_rows && i < bound.size(); ++i) {
+            if (m_listening && m_listening->bind == bound[i].id) v.set("controls." + std::to_string(i) + ".keys", std::string("press a key"));
+        }
+        v.set("controls.message", m_controls_message);
         v.set("controls.more", bound.size() > k_control_rows ? "and " + std::to_string(bound.size() - k_control_rows) + " more keys"
                                                              : std::string());
     }
@@ -871,6 +1020,27 @@ std::string GameMenus::gpu_left() const {
            std::to_string(m_arriving.shadows) + " shadow pages, " + std::to_string(m_arriving.geometry) + " geometry";
 }
 
+void GameMenus::take_key(platform::Key key) {
+    if (!m_listening) return;
+    const Listening l = std::move(*m_listening);
+    m_listening.reset();
+    if (key == platform::Key::escape) {
+        m_controls_message.clear();
+        show_values();
+        return;
+    }
+    Settings s = m_settings;
+    const std::string why = l.action ? s.keys.set_action(*l.action, l.slot, key, m_state.scene.key_binds)
+                                     : s.keys.set_bind(l.bind, key, m_state.scene.key_binds);
+    if (!why.empty()) {
+        m_controls_message = why;
+        show_values();
+        return;
+    }
+    m_controls_message = "\"" + l.what + "\": " + key_shown(key_name(key));
+    set_settings(s); // (shows the values)
+}
+
 void GameMenus::press(const std::string& screen, const std::string& id) {
     PlayState* play = m_state.play;
     const bool playing = play != nullptr && play->playing();
@@ -938,7 +1108,36 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
         }
         close(); // back to the game ("Saved" shows when it is written)
     } else if (screen == "menu.controls") {
-        if (id == "back") open(before());
+        if (id == "back") {
+            open(before());
+        } else if (id == "reset") {
+            Settings s = m_settings;
+            s.keys = PlayerKeys::defaults();
+            m_listening.reset();
+            m_controls_message = "Every key is back as the game made it.";
+            set_settings(s);
+        } else if (id.starts_with("key.") && id.size() > 6) {
+            // key.<move>.<slot>
+            const usize dot = id.rfind('.');
+            if (dot <= 4 || dot + 2 != id.size() || (id[dot + 1] != '0' && id[dot + 1] != '1')) return;
+            const std::optional<PlayerAction> a = player_action_from_name(std::string_view(id).substr(4, dot - 4));
+            const usize slot = id[dot + 1] == '1' ? 1 : 0;
+            if (!a) return;
+            m_listening = Listening{a, slot, {}, std::string(player_action_shown(*a))};
+            m_controls_message = "Press a key for \"" + m_listening->what + "\" (Esc: leave it as it is)";
+            show_values();
+        } else if (id.starts_with("bind.")) {
+            const std::vector<Control> bound = bound_controls();
+            usize i = 0;
+            for (const char ch : std::string_view(id).substr(5)) {
+                if (ch < '0' || ch > '9' || i > k_control_rows) return;
+                i = i * 10 + static_cast<usize>(ch - '0');
+            }
+            if (id.size() == 5 || i >= bound.size() || i >= k_control_rows) return;
+            m_listening = Listening{std::nullopt, 0, bound[i].id, bound[i].what};
+            m_controls_message = "Press a key for \"" + m_listening->what + "\" (Esc: leave it as it is)";
+            show_values();
+        }
     } else if (screen == "menu.settings") {
         Settings s = m_settings;
         if (id == "back") {
@@ -1033,6 +1232,11 @@ bool GameMenus::update(const std::vector<platform::InputEvent>& events, float pi
                 // Held Enter, Space or Esc: once (not pressing again, nor toggling the pause menu).
                 if (e.repeat && (e.key == platform::Key::enter || e.key == platform::Key::space || e.key == platform::Key::escape))
                     break;
+                // A key clicked on the Controls page waits for this one (not to move the focus nor go back).
+                if (m_menu == Menu::controls && m_listening) {
+                    if (!e.repeat) take_key(e.key);
+                    break;
+                }
                 const bool shift = (e.modifiers & platform::modifier::shift) != 0;
                 switch (e.key) {
                 case platform::Key::up:

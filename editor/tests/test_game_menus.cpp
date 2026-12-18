@@ -8,6 +8,7 @@
 #include "../src/game_menus.h"
 #include "../src/game_saves.h"
 #include "../src/game_ui.h"
+#include "../src/key_binds.h"
 #include "../src/physics_state.h"
 #include "../src/play_state.h"
 #include "../src/weather_state.h"
@@ -351,7 +352,7 @@ GIANT_TEST("game menus: the Controls page lists the player's keys and the world'
         GIANT_CHECK(game_ui.values.truthy("controls.0.shown") && game_ui.values.truthy("controls.1.shown") &&
                     !game_ui.values.truthy("controls.2.shown") && !game_ui.values.truthy("controls.more"));
         const Json listed = stage.run("get_menu").value["controls"];
-        const usize own = GameMenus::player_controls().size();
+        const usize own = menus.player_controls().size();
         GIANT_CHECK(listed.size() == own + 2 && listed[own]["keys"] == "G" && listed[own]["what"] == "she grows" &&
                     listed[own + 1]["keys"] == "Page Up" && listed[own + 1]["bound"] == true && !listed[0].contains("bound"));
         // Followed while it is open: a bind that does not run (no such key) is not listed.
@@ -382,6 +383,95 @@ GIANT_TEST("game menus: the Controls page lists the player's keys and the world'
     GIANT_CHECK(GameMenus::key_shown("g") == "G" && GameMenus::key_shown("f1") == "F1" && GameMenus::key_shown("f12") == "F12" &&
                 GameMenus::key_shown("page_down") == "Page Down" && GameMenus::key_shown("left_bracket") == "Left Bracket" &&
                 GameMenus::key_shown("1") == "1" && GameMenus::key_shown("tab") == "Tab");
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+}
+
+GIANT_TEST("game menus: the Controls page rebinds the player's moves and the world's keys; play and binds follow; reset") {
+    const std::filesystem::path folder = fresh_folder();
+    {
+        Stage stage(folder, false);
+        GIANT_CHECK(stage.device != nullptr);
+        if (stage.device == nullptr) return;
+        GameMenus& menus = *stage.menus;
+        GameUi& game_ui = *stage.game_ui;
+        KeyBinds key_binds;
+        stage.state.key_binds = &key_binds;
+        stage.state.scene.key_binds = {{"g", "grow", "{}", "she grows"}, {"h", "speak", "{}", "hello"}};
+        GIANT_CHECK(stage.run("play", {{"on", true}}).ok);
+        stage.frame();
+        GIANT_CHECK(stage.run("open_menu", {{"menu", "controls"}}).ok);
+        stage.frame(); // (laid out: its buttons shown)
+        GIANT_CHECK(game_ui.values.text("keys.forward.0") == "W" && game_ui.values.text("keys.forward.1") == "-");
+        // Click forward's second key, press Up: taken. Its button said so meanwhile.
+        GIANT_CHECK(stage.run("ui_click", {{"screen", "menu.controls"}, {"id", "key.forward.1"}}).ok);
+        stage.frame();
+        GIANT_CHECK(menus.listening() && menus.listening()->action == PlayerAction::forward && menus.listening()->slot == 1);
+        GIANT_CHECK(game_ui.values.text("keys.forward.1") == "press a key" && stage.run("get_menu").value["listening"]["slot"] == 1);
+        stage.input.push_back(key(platform::Key::up));
+        stage.frame();
+        GIANT_CHECK(!menus.listening() && menus.settings().keys.actions[0][1] == platform::Key::up);
+        GIANT_CHECK(game_ui.values.text("keys.forward.1") == "Up" && menus.menu() == GameMenus::Menu::controls); // (Up: no focus moved)
+        // Jump onto G, the world's "she grows": the bind takes Space.
+        GIANT_CHECK(stage.run("ui_click", {{"screen", "menu.controls"}, {"id", "key.jump.0"}}).ok);
+        stage.frame();
+        stage.input.push_back(key(platform::Key::g));
+        stage.frame();
+        GIANT_CHECK(menus.settings().keys.actions[static_cast<usize>(PlayerAction::jump)][0] == platform::Key::g);
+        GIANT_CHECK(game_ui.values.text("controls.0.keys") == "Space" && game_ui.values.text("controls.0.what") == "she grows");
+        GIANT_CHECK(key_binds.keys == menus.settings().keys && stage.play.keys == menus.settings().keys);
+        const Json menu = stage.run("get_menu").value;
+        GIANT_CHECK(menu["keys"]["jump"][0] == "g" && menu["moved_keys"]["g"] == "space" && menu["controls"].back()["bind"] == "h");
+        // Esc while a key waits: left as it was, and the page stays.
+        GIANT_CHECK(stage.run("ui_click", {{"screen", "menu.controls"}, {"id", "bind.1"}}).ok);
+        stage.frame();
+        GIANT_CHECK(menus.listening() && menus.listening()->bind == "h");
+        stage.input.push_back(key(platform::Key::escape));
+        stage.frame();
+        GIANT_CHECK(!menus.listening() && menus.menu() == GameMenus::Menu::controls && menus.settings().keys.bind_key("h") == platform::Key::h);
+        // A bind onto a modifier: refused, said on the page.
+        GIANT_CHECK(stage.run("ui_click", {{"screen", "menu.controls"}, {"id", "bind.1"}}).ok);
+        stage.frame();
+        stage.input.push_back(key(platform::Key::left_ctrl));
+        stage.frame();
+        GIANT_CHECK(menus.settings().keys.bind_key("h") == platform::Key::h && !menus.controls_message().empty() &&
+                    game_ui.values.truthy("controls.message"));
+        // Play follows: Up walks forward as W does; Space runs "she grows" now, G (jump's) runs no bind.
+        stage.input.push_back(key(platform::Key::escape)); // (back to the pause menu)
+        stage.frame();
+        GIANT_CHECK(menus.menu() == GameMenus::Menu::pause);
+        menus.close();
+        stage.frame();
+        stage.input.push_back(key(platform::Key::up));
+        stage.frame();
+        GIANT_CHECK(stage.play.input().forward == 1.0f);
+        stage.input.push_back(key(platform::Key::up, false));
+        stage.frame();
+        GIANT_CHECK(stage.play.input().forward == 0.0f);
+        stage.input.push_back(key(platform::Key::w));
+        stage.input.push_back(key(platform::Key::up));
+        stage.input.push_back(key(platform::Key::w, false));
+        stage.frame();
+        GIANT_CHECK(stage.play.input().forward == 1.0f); // (one of its two keys let go: still held)
+        stage.input.push_back(key(platform::Key::up, false));
+        stage.frame();
+        GIANT_CHECK(!key_binds.keys.bind_of(platform::Key::g, stage.state.scene.key_binds) &&
+                    key_binds.keys.bind_of(platform::Key::space, stage.state.scene.key_binds) == &stage.state.scene.key_binds[0]);
+        // set_player_keys: the same changes over MCP; refusals said; reset puts every key back.
+        GIANT_CHECK(stage.run("set_player_keys", {{"move", "run"}, {"key", "left_alt"}}).ok);
+        GIANT_CHECK(menus.settings().keys.actions[static_cast<usize>(PlayerAction::run)][0] == platform::Key::left_alt);
+        GIANT_CHECK(!stage.run("set_player_keys", {{"move", "back"}, {"key", "escape"}}).ok);
+        GIANT_CHECK(!stage.run("set_player_keys", {{"bind", "h"}, {"key", "nope"}}).ok);
+        GIANT_CHECK(!stage.run("set_player_keys", {{"bind", "h"}, {"slot", 1}, {"key", "j"}}).ok);
+        GIANT_CHECK(stage.run("set_player_keys", {{"bind", "h"}, {"key", "j"}}).value["moved_keys"]["h"] == "j");
+        GIANT_CHECK(stage.run("open_menu", {{"menu", "controls"}}).ok);
+        stage.frame();
+        GIANT_CHECK(stage.run("ui_click", {{"screen", "menu.controls"}, {"id", "reset"}}).ok);
+        stage.frame();
+        GIANT_CHECK(menus.settings().keys == PlayerKeys::defaults() && key_binds.keys == PlayerKeys::defaults());
+        GIANT_CHECK(stage.run("set_player_keys", {{"reset", true}}).ok);
+        stage.state.key_binds = nullptr;
+    }
     std::error_code ec;
     std::filesystem::remove_all(folder, ec);
 }
@@ -946,6 +1036,22 @@ GIANT_TEST("game menus: a game's settings as text and back; what is wrong in the
     stepped.window_height = 720;
     GIANT_CHECK(settings_text(stepped) == "{\n  \"ui_scale\": 1.1,\n  \"fov\": 70.0,\n  \"look_sensitivity\": 0.35,\n"
                                           "  \"fullscreen\": false,\n  \"vsync\": true,\n  \"window\": [1280, 720]\n}\n");
+    // The keys only when changed: moves' as lists of names, the binds moved by their keys as authored.
+    GameMenus::Settings rebound;
+    GIANT_CHECK(rebound.keys.set_action(PlayerAction::jump, 1, platform::Key::j, {}).empty());
+    const std::vector<world::KeyBind> binds = {{"g", "grow", "{}", ""}};
+    GIANT_CHECK(rebound.keys.set_bind("g", platform::Key::f5, binds).empty());
+    const std::string rebound_text = settings_text(rebound);
+    GIANT_CHECK(rebound_text.find("\"jump\":[\"space\",\"j\"]") != std::string::npos &&
+                rebound_text.find("\"moved_keys\": {\"g\":\"f5\"}") != std::string::npos);
+    GIANT_CHECK(settings_from_text(rebound_text, problems) == rebound && problems.empty());
+    // Keys of no name, moves there are none of, a key on two moves: said, or cleaned.
+    const GameMenus::Settings odd = settings_from_text(
+        R"({"keys": {"jump": ["w"], "fly": ["f"], "back": ["nope", 3], "run": []}, "moved_keys": {"zz": "g", "g": "space"}})", problems);
+    GIANT_CHECK(problems.size() == 5);
+    GIANT_CHECK(odd.keys.actions[static_cast<usize>(PlayerAction::jump)][0] == platform::Key::unknown); // (W: forward's, first)
+    GIANT_CHECK(odd.keys.moved.size() == 1 && odd.keys.moved[0].to == platform::Key::space); // (space: no move's now)
+    problems.clear();
     // A number beyond what a float holds is brought in as any too large is, not taken for none.
     const GameMenus::Settings huge = settings_from_text(R"({"ui_scale": 1e300, "fov": -1e300})", problems);
     GIANT_CHECK(huge.ui_scale == 2.0f && huge.fov_degrees == 40.0f && problems.empty());

@@ -9898,7 +9898,15 @@ and load, settings), which also route the real mouse and keys to screens.
   quit to editor). Controls (`menu.controls`, from the main menu too)
   lists the player's own keys and, beside them, the world's binds that
   have a `label` (world::KeyBind), by key, 24 at most and the rest
-  counted. While a menu is open over play, `GameMenus::game_seconds` is 0:
+  counted. Every key there can be rebound (Godot's InputMap): click it,
+  press the new key (Esc leaves it), and what had that key takes the old
+  one (`PlayerKeys` in `player_keys.h`: each move has two slots, a bind
+  takes no modifier, Esc is the menus'). The world keeps the keys its
+  binds were authored with; the player's choice is a setting (`keys`,
+  `moved_keys` in the game's settings file, only when changed), pushed
+  to `PlayState` (held keys per key, so a move with two keys stays held
+  while either is) and `KeyBinds` (a move's key runs no bind; a press
+  looks the bind up in a few dozen comparisons). While a menu is open over play, `GameMenus::game_seconds` is 0:
   the frame loop gives that to the player, physics (bullets and dust
   with it), walkers, animation, cloth, swings, weather, scripts and the
   play clock (audio and the UI's own fades keep real time), the mouse is
