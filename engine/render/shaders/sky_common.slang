@@ -379,8 +379,13 @@ float cloud_air_shade(Sky s, float h) {
     if ((s.flags & 1u) == 0u || s.cloud_cover <= 0.6) {
         return 1.0;
     }
-    const float shut = smoothstep(0.6, 0.95, s.cloud_cover) * (0.5 + 0.5 * saturate(s.cloud_density));
-    return lerp(1.0 - shut, 1.0, saturate((h - s.cloud_base) / max(s.cloud_top - s.cloud_base, 1.0)));
+    const float broad = smoothstep(0.6, 0.95, s.cloud_cover);
+    const float shut = broad * (0.5 + 0.5 * saturate(s.cloud_density));
+    // A low sun's light reaches under a broad deck only through many kilometres of it (the
+    // light let through is the deck's diffuse glow, already in the sky's light): what was left
+    // lit the air under an overcast or a snowfall at dawn and dusk brown-orange.
+    const float low = lerp(1.0, smoothstep(0.0, 0.25, s.sun_direction.y), broad);
+    return lerp((1.0 - shut) * low, 1.0, saturate((h - s.cloud_base) / max(s.cloud_top - s.cloud_base, 1.0)));
 }
 
 // How much of the air's light at height `h`, `t` metres along the view, reaches a camera `alt`
