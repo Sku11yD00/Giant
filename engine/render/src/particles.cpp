@@ -117,6 +117,12 @@ float from_half(u32 h) {
     return out;
 }
 
+// A hit a path can take: all its numbers finite, a normal of some length.
+bool usable(const ParticleHit& h) {
+    return std::isfinite(h.fraction) && finite(h.normal) && length_squared(h.normal) > 0.25f && std::isfinite(h.point.x) &&
+           std::isfinite(h.point.y) && std::isfinite(h.point.z);
+}
+
 // The age a motion is held or gone at, and whether it is gone there.
 float end_of(const ParticleMotion& m) { return m.stop < 0.0f ? -m.stop : m.stop; }
 
@@ -308,64 +314,97 @@ void ParticleRing::forget_births() {
     m_born.clear();
 }
 
-bool ParticleRing::trace(gpu::Particle& first, const ParticleStyle& style, const ParticleWorld& world, u32 room) {
-    // Leg by leg: its path cast in segments (chords of the closed form, as the GPU draws it) until
-    // it meets the world; it is gone there, and the next leg (a record more, born with it: same
-    // clock, seed and life) goes on from the point met, bounced, or rests there.
-    constexpr float k_off = 0.01f;     // metres a leg starts off the surface it left
-    constexpr float k_resting = 0.3f;  // m/s: slower off a bounce, it rests
-    constexpr float k_shortest = 1e-4f; // seconds: a leg met again at once rests
+Vec3 particle_wobble(u32 seed, float age, float amount) {
+    if (!(amount > 0.0f)) return {};
+    const auto unit = [](u32 h) { return static_cast<float>(h >> 8) * (1.0f / 16777216.0f); };
+    const u32 h0 = mix(seed ^ 0x51ed270bU);
+    const u32 h1 = mix(h0);
+    const u32 h2 = mix(h1);
+    const u32 hs[3] = {h0, h1, h2};
+    float w[3];
+    for (int k = 0; k < 3; ++k) {
+        const float rate = 2.0f * k_pi * (0.15f + 0.35f * unit(hs[k]));
+        const float phase = 2.0f * k_pi * unit(mix(hs[k] + 1u));
+        w[k] = std::sin(rate * age + phase) - std::sin(phase);
+    }
+    return Vec3{w[0], 0.5f * w[1], w[2]} * amount;
+}
+
+bool ParticleRing::trace(usize index, const ParticleStyle& style, const ParticleWorld& world, u32 room,
+                         std::optional<float> ground) {
+    // Leg by leg: its path as drawn (the closed form and its wobble) cast in chords until it meets
+    // the world; it is gone there, and the next leg (a record more, born with it: same clock, seed
+    // and life) goes on from the point met, bounced, or rests there.
+    constexpr float k_off = 0.01f;       // metres a leg starts off the surface it left
+    constexpr float k_resting = 0.3f;    // m/s: slower off a bounce, it rests
+    constexpr float k_first_chord = 0.1f; // seconds; each chord half as long again as the last
+    constexpr float k_chord_growth = 1.5f;
+    constexpr float k_soonest = 1e-6f;   // seconds: the least age a leg is gone at (never -0)
     ++m_frame.traced;
-    gpu::Particle leg = first;
-    gpu::Particle* now = &first; // (m_born has room reserved: appending never moves it)
+    usize now = index; // (an index: m_born only grows)
     u32 bounced = 0;
+    bool slid = false;
+    const u32 seed = m_born[index].seed_style >> 8;
     for (;;) {
-        // (Traced over its whole life: the world it meets stands in for a burst's flat ground, which
-        // is kept only where it meets nothing, beyond what the world holds.)
+        const gpu::Particle leg = m_born[now];
+        // (Traced over its whole life: the world it meets stands in for a burst's flat ground,
+        // which is kept only where it meets nothing, beyond what the world holds.)
         ParticleMotion m = motion(leg);
         m.stop = 1.0e30f;
         const float end = leg.life;
+        const auto drawn = [&](float age) { return particle_position(m, age) + particle_wobble(seed, age, style.wobble); };
+        // A later leg that meets nothing stops on the burst's flat ground, as the first does.
+        const auto meets_nothing = [&] {
+            if (!ground || now == index) return;
+            ParticleMotion from = m;
+            const float t = particle_ground_stop(from, *ground, end - m.start);
+            if (t <= end - m.start) m_born[now].stop = m.start + t;
+        };
         if (!(end > m.start)) return true;
-        const float dt = (end - m.start) / static_cast<float>(k_particle_world_segments);
         float t_prev = m.start;
-        Vec3 prev = particle_position(m, t_prev);
+        Vec3 prev = drawn(t_prev);
         ParticleHit hit;
         float t_hit = -1.0f;
-        for (u32 k = 1; k <= k_particle_world_segments; ++k) {
-            if (m_frame.casts + 3 > k_max_particle_casts) return true; // (spent: it goes on meeting nothing)
-            const float t = k == k_particle_world_segments ? end : m.start + dt * static_cast<float>(k);
-            const Vec3 at = particle_position(m, t);
+        float chord = k_first_chord;
+        for (u32 k = 0; t_prev < end; ++k) {
+            if (m_frame.casts + 3 > k_max_particle_casts) { // (spent: it goes on meeting nothing)
+                meets_nothing();
+                return true;
+            }
+            const float t = k + 1 >= k_particle_world_segments ? end : std::min(end, t_prev + chord);
+            chord *= k_chord_growth;
+            const Vec3 at = drawn(t);
             ++m_frame.casts;
             const DVec3 from = m_anchor + DVec3{prev.x, prev.y, prev.z};
             const DVec3 to = m_anchor + DVec3{at.x, at.y, at.z};
-            if (world.cast(from, to, hit) && std::isfinite(hit.fraction) && finite(hit.normal) &&
-                std::isfinite(hit.point.x) && std::isfinite(hit.point.y) && std::isfinite(hit.point.z)) {
-                // Met on the chord: the age the path itself crosses the surface's plane there (halving
-                // within the segment), so the next leg begins where this one is drawn, not a chord's sag
-                // away. Then the path up to that age looked along once more: in a corner it may meet
-                // another surface first (that one is taken, the same way).
+            // (Only a surface met going into it: one left behind, or a back face, is passed.)
+            if (world.cast(from, to, hit) && usable(hit) && dot(hit.normal, at - prev) < 0.0f) {
+                // Met on the chord: the age the path itself crosses the surface's plane there
+                // (halving within the chord), so the next leg begins where this one is drawn, not a
+                // chord's sag away. Then the path up to that age looked along once more: in a
+                // corner it may meet another surface first (that one is taken, the same way).
                 float lo_age = t_prev;
                 float hi_age = t;
                 for (int pass = 0; pass < 2; ++pass) {
                     const Vec3 n = normalize_or_zero(hit.normal);
                     const Vec3 p = to_camera_relative(hit.point, m_anchor);
-                    const auto above = [&](float age) { return dot(particle_position(m, age) - p, n); };
+                    const auto above = [&](float age) { return dot(drawn(age) - p, n); };
                     float lo = lo_age;
                     float hi = hi_age;
                     t_hit = lo_age + static_cast<float>(std::clamp(hit.fraction, 0.0, 1.0)) * (hi_age - lo_age);
                     if (above(lo) > 0.0f && above(hi) <= 0.0f) {
-                        for (int i = 0; i < 10; ++i) { // (a thousandth of the segment)
+                        for (int i = 0; i < 10; ++i) { // (a thousandth of the chord)
                             const float mid = 0.5f * (lo + hi);
                             (above(mid) > 0.0f ? lo : hi) = mid;
                         }
                         t_hit = hi;
                     }
                     if (pass == 1) break;
-                    const Vec3 met = particle_position(m, t_hit) + n * 0.005f; // (short of the surface itself)
+                    const Vec3 met = drawn(t_hit) + n * 0.005f; // (short of the surface itself)
                     ParticleHit sooner;
                     ++m_frame.casts;
-                    if (!world.cast(from, m_anchor + DVec3{met.x, met.y, met.z}, sooner) || !std::isfinite(sooner.fraction) ||
-                        !finite(sooner.normal) || dot(normalize_or_zero(sooner.normal), n) > 0.9f) {
+                    if (!world.cast(from, m_anchor + DVec3{met.x, met.y, met.z}, sooner) || !usable(sooner) ||
+                        dot(sooner.normal, met - prev) >= 0.0f || dot(normalize_or_zero(sooner.normal), n) > 0.9f) {
                         break;
                     }
                     // (Another surface on the way: its point along this shorter chord.)
@@ -377,24 +416,34 @@ bool ParticleRing::trace(gpu::Particle& first, const ParticleStyle& style, const
             prev = at;
             t_prev = t;
         }
-        if (t_hit < 0.0f) return true;
+        if (t_hit < 0.0f) {
+            meets_nothing();
+            return true;
+        }
+        t_hit = std::max(t_hit, m.start + k_soonest);
         ++m_frame.hits;
-        now->stop = -t_hit; // (gone there: the next leg takes over, or nothing does)
+        m_born[now].stop = -t_hit; // (gone there: the next leg takes over, or nothing does)
         if (style.collide == ParticleCollide::die) return true;
         const Vec3 n = normalize_or_zero(hit.normal);
         const Vec3 v = particle_velocity(m, t_hit);
         const float into = dot(v, n);
         Vec3 off = v;
         if (into < 0.0f) off = (v - n * into) * (1.0f - style.friction) - n * (into * style.bounce);
-        const bool rest = style.collide == ParticleCollide::stick || bounced >= style.bounces ||
-                          length(off) < k_resting || t_hit - m.start < k_shortest;
+        bool rest = style.collide == ParticleCollide::stick || bounced >= style.bounces || length(off) < k_resting;
+        // A bouncing one that would come to rest on a wall or a ceiling slides off it instead, once
+        // (nothing held up by nothing); stick stays wherever it hit.
+        if (rest && style.collide == ParticleCollide::bounce && n.y < 0.5f && !slid) {
+            rest = false;
+            slid = true;
+            off = into < 0.0f ? (v - n * into) * (1.0f - style.friction) : v;
+        }
         if (room == 0) {
-            now->stop = t_hit; // (no room for the next leg: held where its path met the world)
+            m_born[now].stop = t_hit; // (no room for the next leg: held where its path met the world)
             return false;
         }
         gpu::Particle next = leg;
-        // Where this leg is at that age, on the surface's plane, a little off it.
-        const Vec3 met = particle_position(m, t_hit);
+        // Where this leg is drawn at that age, on the surface's plane, a little off it.
+        const Vec3 met = drawn(t_hit);
         const Vec3 at_hit = to_camera_relative(hit.point, m_anchor) + n * k_off;
         Vec3 from_here = met - n * dot(met - at_hit, n);
         // (Past something else from the point met, in a corner: from the point met itself.)
@@ -406,12 +455,13 @@ bool ParticleRing::trace(gpu::Particle& first, const ParticleStyle& style, const
                 from_here = at_hit;
             }
         }
-        store(next.position, from_here);
+        // (Its wobble goes on from there: the record is where it is drawn less the wobble then.)
+        store(next.position, from_here - particle_wobble(seed, t_hit, style.wobble));
         next.start = t_hit;
         if (rest) {
             store(next.velocity, Vec3{});
             store(next.air, Vec3{});
-            next.stop = t_hit; // (held where it met: it starts and stops there)
+            next.stop = t_hit; // (held where it met, its wobble too: it starts and stops there)
         } else {
             store(next.velocity, off);
             next.stop = 1.0e30f;
@@ -420,8 +470,7 @@ bool ParticleRing::trace(gpu::Particle& first, const ParticleStyle& style, const
         --room;
         if (rest) return true;
         ++bounced;
-        leg = next;
-        now = &m_born.back();
+        now = m_born.size() - 1;
     }
 }
 
@@ -531,7 +580,10 @@ const ParticleRing::Frame& ParticleRing::update(std::span<const ParticleBurst> b
                     ++m_frame.untraced;
                 } else {
                     const u32 left = k_max_particles_born - static_cast<u32>(m_born.size());
-                    (void)trace(m_born.back(), s, *world, std::min(left, s.bounces + 1));
+                    const std::optional<float> ground_here =
+                        grounded ? std::optional<float>(static_cast<float>(std::max(b.ground - m_anchor.y, -1.0e30)))
+                                 : std::nullopt;
+                    (void)trace(m_born.size() - 1, s, *world, std::min(left, s.bounces + 2), ground_here);
                 }
             }
         }

@@ -28,6 +28,7 @@
 #include "giant/render/renderer.h"
 #include "gpu_layout.h"
 
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -57,6 +58,8 @@ struct ParticleMotion {
 Vec3 particle_position(const ParticleMotion& m, float age);
 // Zero once stopped.
 Vec3 particle_velocity(const ParticleMotion& m, float age);
+// Its seeded slow wander at `age` (particles.slang's wobble, the same numbers).
+Vec3 particle_wobble(u32 seed, float age, float amount);
 // Lift and drag as a record keeps them (two halves), and back: the CPU traces a path with the
 // numbers the GPU will draw it with.
 u32 pack_lift_drag(float lift, float drag);
@@ -135,7 +138,8 @@ private:
     usize m_span_first = 0;
     usize m_span_count = 0;
     // A colliding particle's legs after its first, appended to m_born; false: no room left.
-    bool trace(gpu::Particle& first, const ParticleStyle& style, const ParticleWorld& world, u32 room);
+    // `index`: its first record; `ground`: a burst's flat ground (relative to the anchor), if any.
+    bool trace(usize index, const ParticleStyle& style, const ParticleWorld& world, u32 room, std::optional<float> ground);
     std::vector<gpu::Particle> m_born;
     std::vector<u8> m_style_ok;
 };

@@ -298,7 +298,7 @@ void cs_prepare(uint3 id : SV_DispatchThreadID) {
     float decay;
     fall(p.drag, t, e1, e2, decay);
     float3 center = push.anchor + p.position + p.air * t + (p.velocity - p.air) * e1 + float3(0.0, p.lift, 0.0) * e2 +
-                    wobble(seed, age, s.wobble);
+                    wobble(seed, p.stop >= 0.0 ? min(age, p.stop) : age, s.wobble); // (held: its wobble too)
     const float3 velocity = (p.stop < 0.0 || age < p.stop) ? p.air + (p.velocity - p.air) * decay + float3(0.0, p.lift, 0.0) * e1
                                          : float3(0.0, 0.0, 0.0);
     const float a = age / p.life;

@@ -5,7 +5,8 @@
 namespace giant::editor {
 
 PhysicsParticleWorld::PhysicsParticleWorld(const sim::PhysicsWorld& world) : m_world(world) {
-    m_filter.accept = [this](sim::BodyId id, u64) { return !m_world.is_character_body(id); };
+    m_filter.surfaces_only = true;
+    m_filter.accept = [&world](sim::BodyId id, u64) { return !world.is_character_body(id); };
 }
 
 bool PhysicsParticleWorld::cast(const DVec3& from, const DVec3& to, render::ParticleHit& hit) const {
@@ -17,7 +18,11 @@ bool PhysicsParticleWorld::cast(const DVec3& from, const DVec3& to, render::Part
     if (!h) return false;
     hit.fraction = h->distance / reach;
     hit.point = h->point;
-    hit.normal = h->normal;
+    // (Met from outside: the normal faces back along the ray. A zero one: the body was gone.)
+    Vec3 n = h->normal;
+    if (dot(n, way) > 0.0f) n = n * -1.0f;
+    if (!(length_squared(n) > 0.5f)) return false;
+    hit.normal = n;
     return true;
 }
 

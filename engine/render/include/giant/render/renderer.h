@@ -817,9 +817,9 @@ inline constexpr u32 k_max_particles_grounded = 1u << 12;
 // each path is traced in segments at birth (a cast each, about a microsecond against physics).
 // Past k_max_particles_colliding they are left out; once a frame's casts reach
 // k_max_particle_casts the rest are born as if they met nothing (`untraced`: an emitter's flat
-// ground still stops them), so a big burst never holds the frame (about 3 ms at most).
+// ground still stops them), so a big burst never holds the frame (about 2 ms at most).
 inline constexpr u32 k_max_particles_colliding = 1u << 11;
-inline constexpr u32 k_max_particle_casts = 1u << 12;
+inline constexpr u32 k_max_particle_casts = 1u << 11;
 inline constexpr u32 k_max_particle_bounces = 4;
 inline constexpr u32 k_particle_world_segments = 8; // casts a leg of a path at most (and two a bounce)
 inline constexpr float k_max_particle_life = 60.0f;   // seconds

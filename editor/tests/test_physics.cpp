@@ -820,5 +820,12 @@ GIANT_TEST("physics: particles meet the physics world's bodies (a cast along a s
     d.position = {2.0, 0.0, 0.0};
     const sim::CharacterId c = f.physics.world().add_character(d);
     GIANT_CHECK(c != sim::k_no_character);
+    // (A plain ray meets it: it is there to be passed.)
+    const std::optional<sim::RayHit> plain = f.physics.world().raycast({0.0, 1.0, 0.0}, {1.0f, 0.0f, 0.0f}, 9.0);
+    GIANT_CHECK(plain.has_value() && plain->point.x < 4.0);
     GIANT_CHECK(world.cast({0.0, 1.0, 0.0}, {9.0, 1.0, 0.0}, hit) && std::fabs(hit.point.x - 4.5) < 1e-3);
+    // From inside the cube outwards, nothing is met (a spark born in it flies out); from inside
+    // towards a face it reaches from behind, that face is not met either.
+    GIANT_CHECK(!world.cast({5.0, 1.0, 0.0}, {9.0, 1.0, 0.0}, hit));
+    GIANT_CHECK(!world.cast({5.0, 1.0, 0.0}, {5.0, 1.0, 3.0}, hit));
 }

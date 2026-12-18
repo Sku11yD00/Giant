@@ -2769,6 +2769,19 @@ std::optional<RayHit> PhysicsWorld::raycast(const DVec3& origin, const Vec3& dir
                                                      part_filter);
         if (!closest.HadHit()) return std::nullopt;
         result = closest.mHit;
+    } else if (filter.surfaces_only) {
+        JPH::RayCastSettings settings;
+        settings.SetBackFaceMode(JPH::EBackFaceMode::IgnoreBackFaces);
+        settings.mTreatConvexAsSolid = false;
+        JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> closest;
+        if (filter.fixed_only) {
+            const JPH::SpecifiedBroadPhaseLayerFilter broad{JPH::BroadPhaseLayer(layers::fixed)};
+            m_impl->system.GetNarrowPhaseQuery().CastRay(ray, settings, closest, broad, {}, body_filter);
+        } else {
+            m_impl->system.GetNarrowPhaseQuery().CastRay(ray, settings, closest, {}, {}, body_filter);
+        }
+        if (!closest.HadHit()) return std::nullopt;
+        result = closest.mHit;
     } else if (filter.fixed_only) {
         // (Only the fixed tree is walked: nothing that moves is looked at or locked.)
         const JPH::SpecifiedBroadPhaseLayerFilter broad{JPH::BroadPhaseLayer(layers::fixed)};

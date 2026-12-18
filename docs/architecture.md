@@ -6250,16 +6250,24 @@ surface's plane, a centimetre off it; from the point met itself if that
 would put it past something else) with its speed off the surface (the share
 `bounce` of its speed into it kept, `friction` of its speed along it lost).
 After `bounces` bounces, or slower than 0.3 m/s, or for `stick`, the last leg
-rests there (starting and stopping at once); `die` leaves no next leg. Its
-look, opacity and wobble go by its whole age, so a bounce does not pop. Lift
+rests there (starting and stopping at once); `die` leaves no next leg. A
+bouncing leg that would rest on a steep surface (facing less than 60 degrees
+up) slides off it once instead. Its look, opacity and wobble go by its whole
+age, so a bounce does not pop; the path traced is the one drawn, wobble and
+all, and a resting leg holds its wobble where it stopped (so a stuck leaf does
+not drift off what it stuck to). A path is cast in chords from 0.1 s growing
+half again each (eight at most, the last to the end of its life), and where a
+chord meets something the curve is halved down to the point met. A hit the
+path is leaving (born on or in a surface, moving off it) is not a hit. Lift
 and drag are kept as two half floats in one word (`lift_drag`), and the CPU
 traces with those same halves, so the GPU draws exactly the traced path. A
 burst's flat `ground` stands only where the path met nothing (beyond what
 physics holds). Costs: a cast is about a microsecond against physics; a frame
 traces at most `k_max_particles_colliding` (2,048) particles (past them left
-out) and casts at most `k_max_particle_casts` (4,096) segments (past them the
-rest are born meeting nothing, `untraced`), so a huge burst cannot hold the
-frame. Built in: sparks, debris_chips and splinters bounce, leaves stick,
+out) and casts at most `k_max_particle_casts` (2,048) segments (past them the
+rest are born meeting nothing, `untraced`, though a burst's ground still
+stops them), so a huge burst cannot hold the frame (about 2 ms). The `born`
+stat counts records: each bounce is one more. Built in: sparks, debris_chips and splinters bounce, leaves stick,
 embers die. Limits: what moves after a particle is born is not seen (a door
 swung shut, a body falling); water surfaces are not met; nothing is met
 beyond the bodies physics holds near the camera.
