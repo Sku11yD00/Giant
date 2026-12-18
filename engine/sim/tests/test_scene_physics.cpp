@@ -501,6 +501,17 @@ GIANT_TEST("scene physics: a driven body is made where it was sent and carries w
     GIANT_CHECK(follow.drive(deck, to, false));
     run(physics, follow, scene, 1);
     GIANT_CHECK(std::fabs(top() - 3.5) < 0.01);
+    // Another scale: from the shape it was made with, not over the last (three times as thick: top 3.5 + 0.25).
+    to.scale = {4.0f, 1.5f, 4.0f};
+    GIANT_CHECK(follow.drive(deck, to, false));
+    run(physics, follow, scene, 1);
+    GIANT_CHECK(std::fabs(top() - 3.75) < 0.01);
+    // Mirrored: its size (the shape is made from sizes), not turned inside out.
+    to.scale = {4.0f, -1.0f, 4.0f};
+    GIANT_CHECK(follow.drive(deck, to, false));
+    run(physics, follow, scene, 1);
+    GIANT_CHECK(std::fabs(top() - 3.5) < 0.01);
+    to.scale = {4.0f, 1.0f, 4.0f};
     // A scale its shape cannot take (zero): kept as it was; back to the scene's: as made.
     to.scale = {4.0f, 0.0f, 4.0f};
     GIANT_CHECK(follow.drive(deck, to, false));
@@ -512,4 +523,46 @@ GIANT_TEST("scene physics: a driven body is made where it was sent and carries w
     GIANT_CHECK(std::fabs(top() - 3.25) < 0.01);
     // rescale_kinematic leaves a body that is not kinematic be.
     GIANT_CHECK(!physics.rescale_kinematic(follow.body_of(plane), {2.0f, 2.0f, 2.0f}));
+}
+
+GIANT_TEST("scene physics: a driven body shrunk at once wakes what slept on it; one first moved by a cut is put there") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ScenePhysics follow(physics);
+    Scene scene;
+    scene.add(make(world::Shape::plane, {0.0, 0.0, 0.0}, {100.0f, 1.0f, 100.0f}));
+    const EntityId deck = scene.add(make(world::Shape::cube, {0.0, 1.0, 0.0}, {4.0f, 2.0f, 4.0f})); // top at 2
+    const EntityId crate = scene.add(make(world::Shape::cube, {0.0, 2.6, 0.0}, {1.0f, 1.0f, 1.0f}, world::BodyKind::dynamic));
+    follow.flush(scene);
+    const EntityId driven[] = {deck};
+    follow.set_driven(scene, driven);
+    world::Transform to = scene.find(deck)->transform;
+    (void)follow.drive(deck, to, false);
+    follow.flush(scene);
+    run(physics, follow, scene, 240); // (the crate comes to rest on it, and sleeps)
+    GIANT_CHECK(std::fabs(at(follow, scene, crate).y - 2.5) < 0.05 && physics.stats().active == 0);
+    // Shrunk to a quarter as tall at once (top 1.25): the crate falls onto it, not left asleep in the air.
+    to.scale = {4.0f, 0.5f, 4.0f};
+    GIANT_CHECK(follow.drive(deck, to, false));
+    run(physics, follow, scene, 120);
+    GIANT_CHECK(std::fabs(at(follow, scene, crate).y - 1.75) < 0.05);
+    // A uniform sphere made uneven: refused (Jolt's sphere takes even scales only), kept as it was.
+    const EntityId ball = scene.add(make(world::Shape::sphere, {10.0, 1.0, 0.0}, {1.0f, 1.0f, 1.0f}));
+    const EntityId both[] = {deck, ball};
+    follow.set_driven(scene, both);
+    world::Transform ball_to = scene.find(ball)->transform;
+    (void)follow.drive(ball, ball_to, false);
+    follow.flush(scene);
+    ball_to.scale = {1.0f, 2.0f, 1.0f};
+    GIANT_CHECK(follow.drive(ball, ball_to, false));
+    GIANT_CHECK(!physics.rescale_kinematic(follow.body_of(ball), {1.0f, 2.0f, 1.0f}));
+    // Let go and driven again, sent far off (a cut) while its kinematic body is made: made there.
+    follow.set_driven(scene, {});
+    follow.flush(scene);
+    follow.set_driven(scene, driven);
+    to.position = {30.0, 1.0, 0.0};
+    GIANT_CHECK(!follow.drive(deck, to, true));
+    follow.flush(scene);
+    const std::optional<BodyState> made = physics.state(follow.body_of(deck));
+    GIANT_CHECK(made && std::fabs(made->position.x - 30.0) < 1e-6);
 }

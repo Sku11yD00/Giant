@@ -1638,7 +1638,10 @@ int run(const Options& options) {
         walkers.after_step(); // drawn where they walked
         ragdolls.after_step(); // posed by their bones (handed to the animation below)
         if (playing) play.after_step(state.camera, game_delta); // the camera at its eyes
-        cutscenes.apply_camera(state.camera); // (posed before the step, above: over play's eyes and the editor's camera)
+        // (Posed before the step, above; aimed again now at what the step moved: physics, ragdolls,
+        // walkers. Over play's eyes and the editor's camera.)
+        cutscenes.aim(state.scene);
+        cutscenes.apply_camera(state.camera);
         if (!menus.paused() || export_frames) (void)cutscenes.run_fired(commands); // (a menu over play: events wait)
         play.place_figure(state.scene, walkers); // the player's body, where it stands (third person)
         // (And walking as the player does, if its clips are matched.)

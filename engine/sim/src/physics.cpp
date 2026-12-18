@@ -2332,9 +2332,16 @@ bool PhysicsWorld::rescale_kinematic(BodyId id, Vec3 by) {
         scaled->SetUserData(k_rescaled_shape);
         made = scaled;
     }
-    // (Kinematic: no mass to bring in line. Woken, so what it now reaches into is pushed out.)
+    // (Kinematic: no mass to bring in line.) What rested on it or now meets it is woken, over where
+    // it was and where it now reaches: a shrink leaves nothing asleep in the air.
+    const auto bounds = [&] {
+        const JPH::BodyLockRead lock(m_impl->system.GetBodyLockInterfaceNoLock(), from_id(id));
+        return lock.Succeeded() ? lock.GetBody().GetWorldSpaceBounds() : JPH::AABox();
+    };
+    JPH::AABox around = bounds();
     bodies.SetShape(from_id(id), made, false, JPH::EActivation::Activate);
-    m_impl->wake_around(from_id(id));
+    around.Encapsulate(bounds());
+    if (around.IsValid()) m_impl->wake_in(around);
     return true;
 }
 

@@ -6934,21 +6934,26 @@ before the physics step, and `PhysicsState::drive_posed` hands their poses to
 `sim::ScenePhysics`. An entity driven so has its body made again kinematic
 whatever its own `body` says (fixed or dynamic), so it pushes dynamic bodies
 out of its way and is not pushed, and `move_kinematic` sends it to its pose
-by the end of that frame's step: the body is where it is drawn, in the same
-frame, and a character standing on it (the player on a lift) is carried by
-it. Until its kinematic body is made (queued like an edit, within the sync
-budget) nothing is moved, but where it was last sent is kept and the body is
-made there, then moved on (so a rider is never dropped back home for a
-frame). The first time a driven body is seen otherwise, and on a move faster
-than 120 m/s over the frame (a cut, a loop going round), it is put there at
-once (`set_transform`), so it never sweeps through what lies between. Kits are
-never driven (they stay fixed: their breaking goes by a fixed body, and making
-one again would mend it); neither are entities with body `none` (walkers,
-ragdolls). The track's scale over the scene's scales the body's shape
+by the end of the frame's fixed step (the next one, on a frame that runs
+none): the body is where it is drawn, and a character standing on it (the
+player on a lift) is carried by it. Camera keys looking at entities are aimed
+again after the step, at where it moved them. Until its kinematic body is
+made (queued like an edit, within the sync budget) nothing is moved, but
+where it was last sent is kept and the body is made there and at that scale,
+then moved on (so a rider is never dropped back home for a step). The first
+time a driven body is seen otherwise, and on a move faster than 120 m/s over
+the frame (a cut, a loop going round; also measured while it waited), it is
+put there at once (`set_transform`), so it never sweeps through what lies
+between. Kits are never driven (they stay fixed: their breaking goes by a
+fixed body, and making one again would mend it); neither are entities with
+body `none` (walkers, ragdolls). The track's scale over the scene's (sizes:
+a mirror's sign aside) scales the body's shape
 (`PhysicsWorld::rescale_kinematic`: a scaled copy of the shape it was made
-with, never scaled again over itself, and only when the scale changed); a
-scale the shape cannot take (zero, or skewing a part turned within it) leaves
-it as it was.
+with, never scaled again over itself, made only when the scale changed: a
+track whose scale moves every frame makes one small shape a frame), waking
+what rested on it or it now meets; a scale the shape cannot take (zero, a
+plain sphere made uneven, or skewing a part turned within it) leaves it as it
+was.
 
 When the cutscene ends, an entity leaves its tracks, or simulating stops,
 the body is let go and made again as the scene has it: a fixed one where the
@@ -6963,7 +6968,7 @@ the frame's pose, so a rider can show up to a step behind on a fast lift; a
 character standing on one carried sideways lags it by a step's motion as it
 starts. Stress: a cutscene's 64 tracks each sweeping a wall through four
 crates cost 0.9 ms a frame on average in a debug ASan build (letting all 64
-go: 0.45 ms).
+go: 0.45 ms); growing all 64 every frame as they sweep, 1.4-1.9 ms.
 
 ## Where water goes (living-ground plan, piece 1)
 
