@@ -55,7 +55,7 @@ def main():
             # The lake's shore (4), the river's mouth (3), the boulders (5), both falls' feet (1, 2).
             for i in (3, 2, 4, 0, 1):
                 show.go(i)
-                editor.hover(120)
+                editor.hover(360)  # auto exposure settles before the first shot
                 for name, settings in VARIANTS:
                     tool("set_render_settings", dict(ALL_BACK, **settings))
                     shot(f"{i + 1}_{name}")

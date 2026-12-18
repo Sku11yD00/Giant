@@ -50,7 +50,7 @@ def main():
             show = ws.Show(editor, water.places(falls), boulders)
             for i, place in enumerate(ws.PLACES):
                 show.go(i)
-                editor.hover(120)
+                editor.hover(360)  # auto exposure settles before the first shot
                 shot(f"{i + 1}_{place.split(' (')[0].replace(' ', '_').replace(chr(39), '')}")
             show.go(4)
             say(show.press("f"))
