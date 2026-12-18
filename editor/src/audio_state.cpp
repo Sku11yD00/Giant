@@ -429,7 +429,7 @@ void AudioState::set_soundscape(const world::Scene& scene, const PhysicsState* p
     if (best == nullptr) {
         m_room.reset();
     } else {
-        if (!m_room) m_room.emplace();
+        if (!m_room) m_room.emplace(Room{});
         if (m_room->zone != best->name) m_room->zone = best->name; // (kept: no allocation a frame)
         m_room->weight = best_weight;
         m_room->seconds = best->seconds;
