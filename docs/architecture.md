@@ -11859,8 +11859,10 @@ timestamps, which are of the newest finished frame, a frame or two before;
 pass names interned once, at most 256, the rest "other"), the main thread's
 CPU time and the device's waits. A frame over the hitch line (1.5 times the
 median and 2 ms over it, the median found again every 60 frames; or a line
-set) is a hitch: it is kept apart with the 2 frames before it, the newest
-16, so a stutter can be looked at after it scrolled away. Paused, nothing is
+set) is a hitch: it is kept apart with the 2 frames before it and the 2
+after it (the GPU's numbers come a frame or two late, so the hitch's own GPU
+work is in those), the newest 16, in room made up front (a hitch allocates
+nothing), so a stutter can be looked at after it scrolled away. Paused, nothing is
 added; the frame times the gates read are not touched. A frame's record
 costs a few microseconds with 48 GPU passes (a pass's name is looked for
 where it was the frame before first). The panel draws the frames as bars

@@ -82,7 +82,8 @@ void ProfilerPanel::draw() {
     ImGui::SameLine();
     if (ImGui::Button("Save trace")) {
         m_queued_command = "save_profile";
-        m_queued_args = m_capture ? ai::Json{{"path", "giant_profile.json"}, {"hitch", *m_capture}} : ai::Json{{"path", "giant_profile.json"}};
+        const std::optional<usize> at = m_capture ? p.capture_of(*m_capture) : std::nullopt;
+        m_queued_args = at ? ai::Json{{"path", "giant_profile.json"}, {"hitch", *at}} : ai::Json{{"path", "giant_profile.json"}};
     }
     ImGui::SameLine();
     ImGui::TextDisabled("median %.2f ms, hitch line %.2f ms, %llu hitches", static_cast<double>(p.median_ms()),
@@ -107,7 +108,8 @@ void ProfilerPanel::draw() {
     draw->AddRectFilled(origin, ImVec2(origin.x + width, origin.y + height), IM_COL32(20, 20, 24, 255));
     const usize kept = p.size();
     const float bar = kept > 0 ? std::max(2.0f, width / static_cast<float>(kept)) : 2.0f;
-    const usize shown = std::min(kept, static_cast<usize>(width / bar));
+    // (when bars are wider than 2 px, every frame kept fits; else as many as fit)
+    const usize shown = bar > 2.0f ? kept : std::min(kept, static_cast<usize>(width / bar));
     float top_ms = 1000.0f / 30.0f; // (30 frames a second at least on the scale)
     for (usize i = kept - shown; i < kept; ++i) top_ms = std::max(top_ms, p.frame(i).ms);
     top_ms = std::min(top_ms, 250.0f);
@@ -143,7 +145,7 @@ void ProfilerPanel::draw() {
     }
     if (under) {
         const Profiler::Frame& f = p.frame(*under);
-        ImGui::SetTooltip("frame %llu: %.2f ms (CPU %.2f, GPU %.2f)%s", static_cast<unsigned long long>(f.index),
+        ImGui::SetTooltip("frame %llu: %.2f ms (CPU %.2f, GPU %.2f of a frame or two before)%s", static_cast<unsigned long long>(f.index),
                           static_cast<double>(f.ms), static_cast<double>(f.cpu_ms), static_cast<double>(f.gpu_ms),
                           f.hitch ? "\nhitch" : "");
         if (ImGui::IsItemClicked()) {
@@ -153,16 +155,16 @@ void ProfilerPanel::draw() {
     }
 
     // The hitches caught.
-    if (!p.captures().empty() && ImGui::CollapsingHeader("Hitches caught", ImGuiTreeNodeFlags_DefaultOpen)) {
-        for (usize c = p.captures().size(); c-- > 0;) {
-            const Profiler::Capture& cap = p.captures()[c];
-            const Profiler::Frame& f = cap.frames.back();
+    if (p.capture_count() > 0 && ImGui::CollapsingHeader("Hitches caught", ImGuiTreeNodeFlags_DefaultOpen)) {
+        for (usize c = p.capture_count(); c-- > 0;) {
+            const Profiler::Capture& cap = p.capture(c);
+            const Profiler::Frame& f = cap.frames[cap.hitch_at];
             char label[160];
             std::snprintf(label, sizeof label, "frame %llu: %.1f ms (line %.1f)##hitch%zu",
                           static_cast<unsigned long long>(cap.index), static_cast<double>(f.ms),
-                          static_cast<double>(cap.line_ms), c);
-            if (ImGui::Selectable(label, m_capture && *m_capture == c)) {
-                m_capture = c;
+                          static_cast<double>(cap.line_ms), static_cast<usize>(cap.index));
+            if (ImGui::Selectable(label, m_capture && *m_capture == cap.index)) {
+                m_capture = cap.index;
                 m_picked = cap.index;
             }
         }
@@ -185,10 +187,11 @@ void ProfilerPanel::draw() {
 void ProfilerPanel::draw_frame_details() {
     if (!m_picked) return;
     const Profiler& p = *m_state.profiler;
-    // The frame: in the capture picked (it and the frames before it), else among those kept.
+    // The frame: in the capture picked (it and the frames around it), else among those kept.
     std::vector<const Profiler::Frame*> frames;
-    if (m_capture && *m_capture < p.captures().size()) {
-        for (const Profiler::Frame& f : p.captures()[*m_capture].frames) frames.push_back(&f);
+    const std::optional<usize> at = m_capture ? p.capture_of(*m_capture) : std::nullopt;
+    if (at) {
+        for (const Profiler::Frame& f : p.capture(*at).frames) frames.push_back(&f);
     } else if (const Profiler::Frame* f = p.find(*m_picked)) {
         m_capture.reset();
         frames.push_back(f);
@@ -202,7 +205,7 @@ void ProfilerPanel::draw_frame_details() {
         std::snprintf(title, sizeof title, "Frame %llu: %.2f ms%s", static_cast<unsigned long long>(f->index),
                       static_cast<double>(f->ms), f->hitch ? " (hitch)" : "");
         ImGui::SeparatorText(title);
-        ImGui::Text("CPU %.2f ms, GPU %.2f ms, waits for the GPU %.2f ms%s", static_cast<double>(f->cpu_ms),
+        ImGui::Text("CPU %.2f ms, GPU %.2f ms (of a frame or two before), waits for the GPU %.2f ms%s", static_cast<double>(f->cpu_ms),
                     static_cast<double>(f->gpu_ms), static_cast<double>(f->device.wait_ms),
                     f->window ? " (the window was moved or sized)" : "");
         std::vector<std::pair<float, usize>> phases;

@@ -5,6 +5,7 @@
 #include "profiler.h"
 
 #include "giant/core/assert.h"
+#include "giant/core/text.h"
 #include "giant/core/text_files.h"
 
 #include <algorithm>
@@ -48,7 +49,7 @@ Json frame_json(const Profiler& p, const Profiler::Frame& f, float over_ms) {
 
 Json state_json(const Profiler& p) {
     return {{"paused", p.paused()},         {"kept", p.size()},           {"most", Profiler::k_frames},
-            {"recorded", p.recorded()},     {"hitches", p.hitches()},     {"captures", p.captures().size()},
+            {"recorded", p.recorded()},     {"hitches", p.hitches()},     {"captures", p.capture_count()},
             {"median_ms", p.median_ms()},   {"hitch_ms", p.hitch_ms()},   {"line_ms", p.line_ms()}};
 }
 
@@ -61,11 +62,11 @@ void register_profiler_commands(ai::CommandRegistry& registry, EditorState& stat
          "main thread's phases (as get_engine_info's: events, physics, render and its sections, terrain and its parts, "
          "...), its GPU passes (timestamps: of a frame or two before), CPU time and the device's waits; and the "
          "hitches it caught (a frame over the hitch line: 1.5 times the median and 2 ms over it, or set_profiler's "
-         "`hitch_ms`), each kept with the 2 frames before it (the 16 newest). Returns `paused`, `kept`, `most`, "
+         "`hitch_ms`), each kept with the 2 frames before it and the 2 after (the GPU's numbers of a hitch come a frame or two late; the 16 newest). Returns `paused`, `kept`, `most`, "
          "`recorded`, `hitches` (caught, ever), `captures`, `median_ms`, `hitch_ms` (0: from the median), `line_ms`; "
          "with `frames` n (1 to 600), the newest n frames {index, ms, cpu_ms, gpu_ms, hitch, window: the window itself "
          "was handled, phases and gpu over `over_ms` (default 0.05) longest first, device}; with `hitches` true, the "
-         "captures {index, line_ms, frames}; with `frame` an index, that frame (fails when it is not kept).",
+         "captures {index, line_ms, hitch_at: the hitch's place in frames, frames}; with `frame` an index, that frame (fails when it is not kept).",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties",
@@ -87,10 +88,11 @@ void register_profiler_commands(ai::CommandRegistry& registry, EditorState& stat
              }
              if (args.value("hitches", false)) {
                  Json list = Json::array();
-                 for (const Profiler::Capture& c : p.captures()) {
+                 for (usize ci = 0; ci < p.capture_count(); ++ci) {
+                     const Profiler::Capture& c = p.capture(ci);
                      Json frames = Json::array();
                      for (const Profiler::Frame& f : c.frames) frames.push_back(frame_json(p, f, over));
-                     list.push_back({{"index", c.index}, {"line_ms", c.line_ms}, {"frames", std::move(frames)}});
+                     list.push_back({{"index", c.index}, {"line_ms", c.line_ms}, {"hitch_at", c.hitch_at}, {"frames", std::move(frames)}});
                  }
                  out["captures_kept"] = std::move(list);
              }
@@ -131,7 +133,7 @@ void register_profiler_commands(ai::CommandRegistry& registry, EditorState& stat
          "renderer's sections inside `render`, the terrain's parts inside `terrain`: their times are measured, their "
          "order within a frame is not), the GPU's passes on a track of their own (a frame or two behind). `frames` "
          "the newest n (default all kept), or `hitch` i: the i-th capture get_profiler lists (0 oldest) with the "
-         "frames before it. Returns {path, frames, bytes}.",
+         "frames before and after it. Returns {path, frames, bytes}.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"path"}},
@@ -147,10 +149,10 @@ void register_profiler_commands(ai::CommandRegistry& registry, EditorState& stat
              if (args.contains("hitch")) {
                  if (args.contains("frames")) return CommandResult::failure("give `frames` or `hitch`, not both");
                  const usize i = args["hitch"].get<usize>();
-                 if (i >= p.captures().size()) {
-                     return CommandResult::failure("there are " + std::to_string(p.captures().size()) + " hitches caught");
+                 if (i >= p.capture_count()) {
+                     return CommandResult::failure("there are " + std::to_string(p.capture_count()) + " hitches caught");
                  }
-                 for (const Profiler::Frame& f : p.captures()[i].frames) frames.push_back(&f);
+                 for (const Profiler::Frame& f : p.capture(i).frames) frames.push_back(&f);
              } else {
                  const usize n = std::min(args.value("frames", p.size()), p.size());
                  for (usize i = p.size() - n; i < p.size(); ++i) frames.push_back(&p.frame(i));
@@ -158,7 +160,7 @@ void register_profiler_commands(ai::CommandRegistry& registry, EditorState& stat
              if (frames.empty()) return CommandResult::failure("no frames kept yet");
              const std::string text = p.chrome_trace(frames);
              const std::string path = args["path"].get<std::string>();
-             if (!write_text_file(path, text)) return CommandResult::failure("could not write " + path);
+             if (!write_text_file(path_from_utf8(path), text)) return CommandResult::failure("could not write " + path);
              return CommandResult::success(Json{{"path", path}, {"frames", frames.size()}, {"bytes", text.size()}});
          }});
 }

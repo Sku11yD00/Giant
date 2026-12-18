@@ -4,15 +4,17 @@
 // frame's, a frame or two before), the main thread's CPU time and what the
 // device did; and hitches caught as they happen (a frame over the hitch
 // line: one and a half times the median and 2 ms over it, or a line set)
-// with the frames before them, kept apart so a stutter is there to look at
+// with the frames before and after them (after: the GPU's numbers come a
+// frame or two late, so the hitch's own GPU work is in those), kept apart so a stutter is there to look at
 // after it scrolled away. Paused, nothing is added (the frame times the
 // gates read go on). Written out as a Chrome trace (chrome://tracing,
 // Perfetto: the phases laid end to end in their order, the GPU's passes on
 // a track of their own) by save_profile. The panel draws it (Debug >
 // Profiler); get_profiler reads it. View state: nothing is undoable.
 //
-// Cost: a frame's record copies some 600 bytes into a ring made up front
-// and looks its GPU passes' names up among those seen (no allocation once
+// Cost: a frame's record copies about a kilobyte into a ring made up front
+// (the captures' room too: a hitch allocates nothing) and looks its GPU
+// passes' names up where they were the frame before (no allocation once
 // each has been seen); the median is found again every 60 frames.
 #pragma once
 
@@ -35,6 +37,7 @@ public:
     static constexpr usize k_gpu_names = 256;    // pass names kept (more: counted as "other")
     static constexpr usize k_captures = 16;      // hitches kept (the oldest let go)
     static constexpr usize k_capture_before = 2; // frames kept before each
+    static constexpr usize k_capture_after = 2;  // and after (filled in as they come)
     static constexpr usize k_median_every = 60;
 
     struct GpuSlice {
@@ -56,7 +59,8 @@ public:
     struct Capture {
         u64 index = 0;    // the hitch's frame
         float line_ms = 0.0f; // the hitch line it went over
-        std::vector<Frame> frames; // the frames before it, then it (made when caught: a hitch is rare)
+        std::vector<Frame> frames; // the frames before it, it, then those after it as they come (room made up front)
+        usize hitch_at = 0;        // where it is among them
     };
 
     Profiler();
@@ -80,7 +84,9 @@ public:
     // The `i`th frame kept, oldest first (under size()).
     const Frame& frame(usize i) const;
     const Frame* find(u64 index) const; // that frame, if kept
-    const std::vector<Capture>& captures() const { return m_captures; } // oldest first
+    usize capture_count() const { return m_capture_count; }
+    const Capture& capture(usize i) const; // oldest first (under capture_count())
+    std::optional<usize> capture_of(u64 index) const; // the capture of the hitch at frame `index`, if kept
     const std::vector<std::string>& gpu_names() const { return m_gpu_names; }
 
     // A Chrome trace (JSON) of `frames` (each laid after the one before by its time).
@@ -88,6 +94,7 @@ public:
 
 private:
     u16 name_of(std::string_view name);
+    Capture& capture_slot(usize i) { return m_captures[(m_capture_head + i) % k_captures]; }
     std::vector<Frame> m_ring;
     u64 m_count = 0; // in the ring, ever
     u64 m_recorded = 0;
@@ -99,8 +106,11 @@ private:
     std::vector<float> m_sorted; // (the median's scratch)
     std::vector<std::string> m_gpu_names;
     std::array<u16, k_gpu_passes * 2> m_last_gpu{}; // the last frame's passes' names, in their order
+    std::array<u16, k_gpu_passes * 2> m_last_other{}; // (those past the most: which of m_other_names)
     std::array<u8, k_gpu_names> m_slot_of{};        // (record's: a name's place in the frame + 1)
-    std::vector<Capture> m_captures;
+    std::vector<Capture> m_captures; // k_captures, a ring from m_capture_head
+    usize m_capture_head = 0, m_capture_count = 0;
+    std::vector<std::string> m_other_names; // passes past k_gpu_names (so they are not looked for again), at most 1024
 };
 
 } // namespace giant::editor

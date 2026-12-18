@@ -5,7 +5,7 @@
 // the GPU waits and present, the rest), lines at 60 and 30 frames a
 // second, hitches capped red. Hover a bar for its frame; click one to see
 // its phases and GPU passes, longest first. The hitches caught are listed
-// below it: pick one to see it and the frames before it. Pause, Clear and
+// below it: pick one to see it and the frames around it. Pause, Clear and
 // Save (a Chrome trace: save_profile) run their commands after the panel
 // has drawn. It draws only what is shown: no copy of the frames a frame.
 #pragma once
@@ -36,7 +36,7 @@ private:
     ai::CommandRegistry& m_commands;
     EditorState& m_state;
     std::optional<u64> m_picked;       // the frame looked at (by index)
-    std::optional<usize> m_capture;    // ...in this hitch's capture (else among the frames kept)
+    std::optional<u64> m_capture;      // ...in the capture of the hitch at this frame (else among the frames kept)
     std::string m_queued_command;      // run after the panel has drawn
     ai::Json m_queued_args;
     std::string m_message;             // what the last button did

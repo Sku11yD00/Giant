@@ -1,5 +1,5 @@
 // The profiler: frames kept whole in a ring, a hitch caught with the frames
-// before it, paused and cleared, GPU passes summed by name (and their names
+// before and after it, paused and cleared, GPU passes summed by name (and their names
 // bounded), a Chrome trace written, its commands; a long run kept cheap.
 #include "../src/editor_commands.h"
 #include "../src/profiler.h"
@@ -34,7 +34,7 @@ void frames(Profiler& p, int n, float ms, std::vector<rhi::GpuTiming> gpu = {}) 
 
 } // namespace
 
-GIANT_TEST("profiler: frames kept in a ring, a hitch caught with those before it, paused, cleared") {
+GIANT_TEST("profiler: frames kept in a ring, a hitch caught with those around it, paused, cleared") {
     Profiler p;
     frames(p, 100, 8.0f, {{"shade", 2.0f}, {"shadows", 1.0f}, {"shade", 0.5f}});
     GIANT_CHECK(p.size() == 100 && p.recorded() == 100 && p.hitches() == 0);
@@ -42,16 +42,17 @@ GIANT_TEST("profiler: frames kept in a ring, a hitch caught with those before it
     const Profiler::Frame& last = p.frame(99);
     GIANT_CHECK(last.index == 99 && last.gpu_count == 2 && p.gpu_names().size() == 2);
     GIANT_CHECK(std::fabs(last.gpu[0].ms - 2.5f) < 1e-6f); // (shade twice: summed)
-    // A 40 ms frame: a hitch, kept with the two before it.
+    // A 40 ms frame: a hitch, kept with the two before it (and the two after, as they come).
     p.record(40.0f, phases_of(30.0f, 5.0f), 39.0f, {}, false, 9.0f, {});
-    GIANT_CHECK(p.hitches() == 1 && p.captures().size() == 1);
-    const Profiler::Capture& c = p.captures()[0];
-    GIANT_CHECK(c.index == 100 && c.frames.size() == 3 && c.frames.back().ms == 40.0f && c.frames.front().index == 98);
-    GIANT_CHECK(c.frames.back().hitch && std::fabs(c.line_ms - 12.0f) < 1e-6f);
+    GIANT_CHECK(p.hitches() == 1 && p.capture_count() == 1 && p.capture_of(100) == 0u && !p.capture_of(99));
+    const Profiler::Capture& c = p.capture(0);
+    GIANT_CHECK(c.index == 100 && c.frames.size() == 3 && c.hitch_at == 2 && c.frames[2].ms == 40.0f && c.frames.front().index == 98);
+    GIANT_CHECK(c.frames[2].hitch && std::fabs(c.line_ms - 12.0f) < 1e-6f);
     // A set line: 50 ms.
     p.set_hitch_ms(50.0f);
     p.record(45.0f, {}, 0.0f, {}, false, 0.0f, {});
     GIANT_CHECK(p.hitches() == 1);
+    GIANT_CHECK(c.frames.size() == 4 && c.frames[3].index == 101); // (one after it)
     p.set_hitch_ms(0.0f);
     // Paused: nothing added (but the frames go on being counted).
     p.set_paused(true);
@@ -60,6 +61,7 @@ GIANT_TEST("profiler: frames kept in a ring, a hitch caught with those before it
     p.set_paused(false);
     frames(p, 1, 8.0f);
     GIANT_CHECK(p.frame(p.size() - 1).index == 112); // (indices count the paused frames too)
+    GIANT_CHECK(c.frames.size() == 5 && c.frames[4].index == 112); // (two after: the paused ones not among them)
     // The ring: the oldest let go past 600.
     frames(p, 700, 8.0f);
     GIANT_CHECK(p.size() == Profiler::k_frames && p.frame(0).index == 813 - Profiler::k_frames);
@@ -69,10 +71,19 @@ GIANT_TEST("profiler: frames kept in a ring, a hitch caught with those before it
         frames(p, 3, 8.0f);
         p.record(60.0f + static_cast<float>(k), {}, 0.0f, {}, false, 0.0f, {});
     }
-    GIANT_CHECK(p.captures().size() == Profiler::k_captures && p.captures().back().frames.back().ms == 79.0f);
-    GIANT_CHECK(p.captures().front().frames.back().ms == 64.0f);
+    GIANT_CHECK(p.capture_count() == Profiler::k_captures);
+    const Profiler::Capture& newest = p.capture(p.capture_count() - 1);
+    GIANT_CHECK(newest.frames[newest.hitch_at].ms == 79.0f && newest.frames.size() == newest.hitch_at + 1);
+    const Profiler::Capture& oldest = p.capture(0);
+    GIANT_CHECK(oldest.frames[oldest.hitch_at].ms == 64.0f && oldest.frames.size() == oldest.hitch_at + 3);
+    // Back to back hitches: each in the other's frames, marked.
+    p.record(200.0f, {}, 0.0f, {}, false, 0.0f, {});
+    const Profiler::Capture& latest = p.capture(p.capture_count() - 1);
+    GIANT_CHECK(&p.capture(p.capture_count() - 2) == &newest); // (the 79 ms one: now the one before)
+    GIANT_CHECK(newest.frames.size() == newest.hitch_at + 2 && newest.frames.back().hitch && newest.frames.back().ms == 200.0f);
+    GIANT_CHECK(latest.frames[latest.hitch_at].ms == 200.0f && latest.frames[latest.hitch_at - 1].hitch);
     p.clear();
-    GIANT_CHECK(p.size() == 0 && p.captures().empty() && p.line_ms() == 0.0f);
+    GIANT_CHECK(p.size() == 0 && p.capture_count() == 0 && p.line_ms() == 0.0f);
     // Bad numbers: none.
     p.record(std::numeric_limits<float>::quiet_NaN(), {}, -1.0f, {}, false, std::numeric_limits<float>::infinity(), {});
     GIANT_CHECK(p.frame(0).ms == 0.0f && p.frame(0).cpu_ms == 0.0f && p.frame(0).gpu_ms == 0.0f);
@@ -109,12 +120,14 @@ GIANT_TEST("profiler: GPU pass names are bounded; a Chrome trace of frames; its 
     p.record(80.0f, phases_of(70.0f, 1.0f), 80.0f, {}, false, 0.0f, {});
     r = commands.execute("get_profiler", {{"hitches", true}, {"frame", p.frame(p.size() - 1).index}}, {});
     GIANT_CHECK(r.ok && r.value["captures_kept"].size() == 1 && r.value["frame"]["hitch"] == true);
+    GIANT_CHECK(r.value["captures_kept"][0]["hitch_at"] == 2);
+    frames(p, 2, 8.0f); // (the two after it)
     GIANT_CHECK(!commands.execute("get_profiler", {{"frame", 100000}}, {}).ok);
     r = commands.execute("set_profiler", {{"paused", true}, {"hitch_ms", 20.0}}, {});
     GIANT_CHECK(r.ok && r.value["paused"] == true && r.value["line_ms"] == 20.0);
     const std::filesystem::path path = std::filesystem::temp_directory_path() / "giant_profile_test.json";
     r = commands.execute("save_profile", {{"path", path.string()}, {"hitch", 0}}, {});
-    GIANT_CHECK(r.ok && r.value["frames"] == 3);
+    GIANT_CHECK(r.ok && r.value["frames"] == 5);
     const auto text = read_text_file(path);
     GIANT_CHECK(text && Json::parse(*text, nullptr, false).contains("traceEvents"));
     GIANT_CHECK(!commands.execute("save_profile", {{"path", path.string()}, {"hitch", 5}}, {}).ok);
@@ -133,6 +146,6 @@ GIANT_TEST("profiler: an hour of frames, each with 48 GPU passes, kept cheap") {
     for (int k = 0; k < n; ++k) p.record(k % 997 == 0 ? 50.0f : 8.0f, phases, 7.0f, {}, false, 6.0f, gpu);
     const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / n;
     std::printf("    a frame recorded in %.2f us (48 GPU passes), %llu hitches\n", us, static_cast<unsigned long long>(p.hitches()));
-    GIANT_CHECK(p.hitches() >= 30 && p.captures().size() == Profiler::k_captures && p.size() == Profiler::k_frames);
+    GIANT_CHECK(p.hitches() >= 30 && p.capture_count() == Profiler::k_captures && p.size() == Profiler::k_frames);
     GIANT_CHECK(us < 200.0); // (debug and sanitizers; a release build is a few microseconds)
 }

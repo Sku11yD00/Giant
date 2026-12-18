@@ -11,7 +11,20 @@ namespace giant::editor {
 Profiler::Profiler() : m_ring(k_frames) {
     m_sorted.reserve(k_frames);
     m_gpu_names.reserve(k_gpu_names);
-    m_captures.reserve(k_captures);
+    m_captures.resize(k_captures);
+    for (Capture& c : m_captures) c.frames.reserve(k_capture_before + 1 + k_capture_after);
+    m_other_names.reserve(64);
+}
+
+const Profiler::Capture& Profiler::capture(usize i) const {
+    GIANT_ASSERT(i < m_capture_count, "a capture past those kept");
+    return m_captures[(m_capture_head + i) % k_captures];
+}
+
+std::optional<usize> Profiler::capture_of(u64 index) const {
+    for (usize i = 0; i < m_capture_count; ++i)
+        if (capture(i).index == index) return i;
+    return std::nullopt;
 }
 
 u16 Profiler::name_of(std::string_view name) {
@@ -20,6 +33,8 @@ u16 Profiler::name_of(std::string_view name) {
     if (m_gpu_names.size() + 1 >= k_gpu_names) {
         // (The last name kept is "other": every pass past the most.)
         if (m_gpu_names.size() + 1 == k_gpu_names) m_gpu_names.emplace_back("other");
+        if (m_other_names.size() < 1024 && std::find(m_other_names.begin(), m_other_names.end(), name) == m_other_names.end())
+            m_other_names.emplace_back(name);
         return static_cast<u16>(k_gpu_names - 1);
     }
     m_gpu_names.emplace_back(name);
@@ -35,7 +50,7 @@ float Profiler::line_ms() const {
 void Profiler::clear() {
     m_count = 0;
     m_median = 0.0f;
-    m_captures.clear();
+    m_capture_head = m_capture_count = 0;
 }
 
 const Profiler::Frame& Profiler::frame(usize i) const {
@@ -62,7 +77,7 @@ void Profiler::record(float frame_ms, const FramePhaseMs& phases, float cpu_ms, 
     f.ms = finite(frame_ms);
     f.cpu_ms = finite(cpu_ms);
     f.gpu_ms = finite(gpu_ms);
-    f.phases = phases;
+    for (usize i = 0; i < phases.size(); ++i) f.phases[i] = finite(phases[i]);
     f.device = device;
     f.window = window;
     // The GPU's passes, one a name (a pass run twice: its times summed).
@@ -71,11 +86,19 @@ void Profiler::record(float frame_ms, const FramePhaseMs& phases, float cpu_ms, 
     usize n = 0;
     for (const rhi::GpuTiming& t : gpu) {
         u16 name = 0;
-        if (n < m_last_gpu.size() && m_last_gpu[n] < m_gpu_names.size() && m_gpu_names[m_last_gpu[n]] == t.name) {
+        if (n < m_last_gpu.size() && m_last_gpu[n] < m_gpu_names.size() &&
+            (m_gpu_names[m_last_gpu[n]] == t.name ||
+             (m_last_gpu[n] == k_gpu_names - 1 && m_last_other[n] < m_other_names.size() && m_other_names[m_last_other[n]] == t.name))) {
             name = m_last_gpu[n];
         } else {
             name = name_of(t.name);
-            if (n < m_last_gpu.size()) m_last_gpu[n] = name;
+            if (n < m_last_gpu.size()) {
+                m_last_gpu[n] = name;
+                if (name == k_gpu_names - 1) { // (one past the most: where it is among those, for next time)
+                    const auto at = std::find(m_other_names.begin(), m_other_names.end(), t.name);
+                    m_last_other[n] = static_cast<u16>(at - m_other_names.begin());
+                }
+            }
         }
         ++n;
         if (m_slot_of[name] != 0) {
@@ -98,18 +121,24 @@ void Profiler::record(float frame_ms, const FramePhaseMs& phases, float cpu_ms, 
     }
     const float line = line_ms();
     f.hitch = line > 0.0f && f.ms > line;
+    // Captures still waiting for frames after their hitch get this one (marked: it may be a hitch too).
+    for (usize i = 0; i < m_capture_count; ++i) {
+        Capture& c = capture_slot(i);
+        if (c.frames.size() < c.hitch_at + 1 + k_capture_after) c.frames.push_back(f);
+    }
     if (!f.hitch) return;
     ++m_hitches;
-    // Caught: it and the frames before it, kept apart (the oldest capture's room used again when full).
-    if (m_captures.size() == k_captures) std::rotate(m_captures.begin(), m_captures.begin() + 1, m_captures.end());
-    else m_captures.emplace_back();
-    Capture& c = m_captures.back();
+    // Caught: it and the frames before it (those after come), in the oldest capture's room when full.
+    if (m_capture_count == k_captures) m_capture_head = (m_capture_head + 1) % k_captures;
+    else ++m_capture_count;
+    Capture& c = capture_slot(m_capture_count - 1);
     c.index = index;
     c.line_ms = line;
-    c.frames.clear();
+    c.frames.clear(); // (its room kept)
     const usize kept = size();
     const usize before = std::min(k_capture_before, kept - 1);
     for (usize i = kept - 1 - before; i < kept; ++i) c.frames.push_back(frame(i));
+    c.hitch_at = before;
 }
 
 std::string Profiler::chrome_trace(std::span<const Frame* const> frames) const {
@@ -132,9 +161,11 @@ std::string Profiler::chrome_trace(std::span<const Frame* const> frames) const {
                   {"gpu_wait_ms", f->device.wait_ms}, {"created", f->device.created}, {"released", f->device.released}};
         slice("frame " + std::to_string(f->index), "frame", 1, at, f->ms, std::move(args));
         // The phases end to end in their order; the renderer's sections inside `render`, the terrain's parts inside `terrain`.
+        // (Each kept inside the frame: the phases are timed from mark to mark, the frame from start to start.)
+        const double end = at + static_cast<double>(f->ms) * 1000.0;
         double t = at;
         for (usize p = 0; p < k_frame_render_parts; ++p) {
-            const double ms = f->phases[p];
+            const double ms = std::min<double>(f->phases[p], (end - t) / 1000.0);
             if (ms <= 0.0) continue;
             slice(frame_phase_name(p), "cpu", 1, t, ms);
             const bool render = p == static_cast<usize>(FramePhase::render);
@@ -155,8 +186,10 @@ std::string Profiler::chrome_trace(std::span<const Frame* const> frames) const {
         double g = at;
         for (u8 k = 0; k < f->gpu_count; ++k) {
             const GpuSlice& s = f->gpu[k];
-            slice(s.name < m_gpu_names.size() ? m_gpu_names[s.name] : std::string("other"), "gpu", 2, g, s.ms);
-            g += static_cast<double>(s.ms) * 1000.0;
+            const double ms = std::min<double>(s.ms, (end - g) / 1000.0);
+            if (ms <= 0.0) continue;
+            slice(s.name < m_gpu_names.size() ? m_gpu_names[s.name] : std::string("other"), "gpu", 2, g, ms);
+            g += ms * 1000.0;
         }
         at += std::max(static_cast<double>(f->ms), 0.001) * 1000.0;
     }
