@@ -5846,13 +5846,14 @@ as steep), what lies on either side of that looked at again (steep rapids
 below a sheer drop, or a cascade above a sheer lip, are falls of their
 own), its
 foot that part's last point. Off each foot, across its width and a little
-downstream, the built-in `mist` (born up to 0.3 of the drop high, rising
-slowly, drifting on the current and the wind, puffs 0.6 plus 0.12 times
+downstream (a quarter of the drop out over its pool), the built-in `mist`
+(born up to 0.45 of the drop high, rising
+slowly, drifting on the current and the wind, puffs 0.6 plus 0.2 times
 the root of drop times width the look's size, at most 10) and `spray`
 (thrown up and out downstream at up to 0.3 of the falling water's speed,
 ending on the lowest water two widths on) are born by the fall's power,
 drop times flow times width: spray 0.6 a second for each, at most 600;
-mist 0.12, at most 160, and never more than keeps 6 puffs over each spot
+mist 0.12, at most 160, and never more than keeps 10 puffs over each spot
 of its cloud's ground (so its puffs, and the overdraw of standing in
 them, stay bounded however much power falls). Within 250 m of the camera
 all of it; farther, fewer mist puffs and bigger (down to a tenth), no
@@ -5977,7 +5978,8 @@ gives each river stretch its own corners and its own rapids, from
 how steeply its surface falls (none under 2 cm a metre, the most from
 10 cm, a waterfall's two points at one place too); where a stretch's
 neighbour is whiter, the white fades from the neighbour's to its own over
-the point's width (4 m at least, half the stretch at most), cut across
+the point's width (4 m at least; below a fall, 1.5 times its drop, a plunge
+pool's churn; half the stretch at most), cut across
 there, so white water thins out instead of starting at a line (a waterfall
 stays one quad, all its own), and each point its
 stretches' own slopes averaged, so the lighting leans smoothly where the

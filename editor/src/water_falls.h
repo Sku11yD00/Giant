@@ -57,15 +57,15 @@ public:
     // A second, for each cubic metre a second of power (drop x flow x width), and at most.
     static constexpr double k_mist_per_power = 0.12;
     static constexpr double k_mist_most = 160.0;
-    static constexpr double k_mist_layers = 6.0;  // puffs over each spot of its cloud's ground, at most
+    static constexpr double k_mist_layers = 10.0;  // puffs over each spot of its cloud's ground, at most
     static constexpr double k_mist_life = 6.0;    // seconds, the mist look's (4 to 8)
-    static constexpr double k_mist_climb = 0.3;   // of the drop: as high as mist is born
+    static constexpr double k_mist_climb = 0.45;   // of the drop: as high as mist is born
     static constexpr double k_spray_per_power = 0.6;
     static constexpr double k_spray_most = 600.0;
     // Mist puffs' size (times the mist look's): from, plus this times the
     // root of drop x width, at most.
     static constexpr float k_mist_size_from = 0.6f;
-    static constexpr float k_mist_size_per = 0.12f;
+    static constexpr float k_mist_size_per = 0.2f;
     static constexpr float k_mist_size_most = 10.0f;
     static constexpr u32 k_most_bursts = 24; // a fall's a frame, of each
 

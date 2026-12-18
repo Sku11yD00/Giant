@@ -196,7 +196,7 @@ void WaterFalls::update(EffectsState& effects, std::span<const world::Water> wat
         const float size = std::min(
             k_mist_size_from + k_mist_size_per * static_cast<float>(std::sqrt(static_cast<double>(f.drop * f.width))),
             k_mist_size_most);
-        const double ahead = half + 0.1 * static_cast<double>(f.drop);
+        const double ahead = half + 0.25 * static_cast<double>(f.drop); // (a big fall's cloud rolls well out over its pool)
         const double ground = static_cast<double>(f.width) * (ahead + static_cast<double>(size)); // (its cloud's)
         const double puff = 7.07 * static_cast<double>(size * size); // (one puff's, 3 sizes across on average)
         const double thick = k_mist_layers * ground / puff / k_mist_life; // (a second, to keep that many)

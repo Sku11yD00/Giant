@@ -688,8 +688,13 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                         float rapids;
                     };
                     std::vector<Across> cuts{{0.0, sheer ? mine : point_rapids(p)}};
+                    // (Below a fall the white churns on further, as a plunge pool's does: k_plunge times
+                    // the fall's drop; a fall's foot thinned to calm in a width looked thin.)
                     const auto fade_t = [&](usize q) {
-                        const double fade = std::max(4.0, static_cast<double>(w.path[q].width));
+                        double fade = std::max(4.0, static_cast<double>(w.path[q].width));
+                        if (q == p && q > 0 && stretch_rapids[q - 1] > mine)
+                            fade = std::max(fade, k_plunge * std::fabs(static_cast<double>(w.path[q - 1].level) -
+                                                                       static_cast<double>(w.path[q].level)));
                         return run > 1e-6 ? std::min(fade, 0.5 * run) / run : 0.0;
                     };
                     if (!sheer && cuts[0].rapids != mine) cuts.push_back({fade_t(p), mine});

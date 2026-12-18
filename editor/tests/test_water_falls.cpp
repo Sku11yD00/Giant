@@ -52,7 +52,7 @@ Born run(WaterFalls& falls, std::span<const world::Water> water, const DVec3& ca
             const WaterFalls::Fall& at = falls.falls()[0];
             const double dx = b.position.x - at.at.x, dz = b.position.z - at.at.z;
             if (std::fabs(dz) > 0.5 * at.width + 1e-6 || dx < -1e-6 || dx > at.width + at.drop || b.position.y < at.at.y - 1e-9 ||
-                b.position.y > at.at.y + 0.1 + 0.3 * (at.drop + 10.0) + 1e-6) {
+                b.position.y > at.at.y + 0.1 + WaterFalls::k_mist_climb * at.drop + 0.3 * WaterFalls::k_mist_size_most + 1e-6) {
                 out.all_near_foot = false;
             }
             if (b.style == mist) {
@@ -161,7 +161,7 @@ GIANT_TEST("water falls: mist and spray off the foot; spray by its power, mist a
     GIANT_CHECK(faster.spray > slower.spray * 2 && std::abs(static_cast<int>(faster.mist) - static_cast<int>(slower.mist)) <= 1);
     // Puffs over its cloud's ground at most k_mist_layers deep, as alive (6 s of them).
     const double size = static_cast<double>(lots.mist_size);
-    const double ground = 30.0 * (15.0 + 4.0 + size);
+    const double ground = 30.0 * (15.0 + 10.0 + size); // (half its width, a quarter of its drop out, and a puff)
     GIANT_CHECK(static_cast<double>(lots.mist) / 3.0 * WaterFalls::k_mist_life <=
                 WaterFalls::k_mist_layers * ground / (7.07 * size * size) + 1.0);
 
