@@ -75,9 +75,10 @@ struct Particle {
     float3 velocity;
     float life;
     float3 air;
-    float stop;
+    float stop;  // held from this age (negative: gone at -stop)
     float lift;
     float drag;
+    float start; // the age this record (a bounce's leg) begins at
     float size;
     uint seed_style;
 };
@@ -94,8 +95,9 @@ Particle load_particle(ByteAddressBuffer b, uint at) {
     p.life = c.w;
     p.air = d.xyz;
     p.stop = d.w;
-    p.lift = asfloat(e.x);
-    p.drag = asfloat(e.y);
+    p.lift = f16tof32(e.x & 0xffffu);
+    p.drag = f16tof32(e.x >> 16);
+    p.start = asfloat(e.y);
     p.size = asfloat(e.z);
     p.seed_style = e.w;
     return p;
@@ -275,7 +277,9 @@ void cs_prepare(uint3 id : SV_DispatchThreadID) {
     const Particle p = load_particle(read_buffer(push.ring), ((push.first + i) % k_max_particles) * k_particle_bytes);
     const uint style_index = p.seed_style & 0xffu;
     const float age = float(push.now - p.born) * 1e-6; // (wrapping: live ones are under a minute old)
-    if (style_index >= push.style_count || !(age < p.life) || !(p.life > 0.0)) {
+    // (A bounce's later leg not begun, or this one gone where it met the world: not drawn.)
+    const bool gone = p.stop < 0.0 && age >= -p.stop;
+    if (style_index >= push.style_count || !(age < p.life) || !(p.life > 0.0) || age < p.start || gone) {
         store_drawn(out_buffer, out_at, none());
         return;
     }
@@ -286,15 +290,16 @@ void cs_prepare(uint3 id : SV_DispatchThreadID) {
     }
     const Frame f = load_frame(push.frame, push.frame_offset);
     const uint seed = p.seed_style >> 8;
-    // Where it is: the closed form, held at its stop, and its wobble.
-    const float t = clamp(age, 0.0, max(p.stop, 0.0));
+    // Where it is: the closed form from its leg's start, held at its stop, and its wobble (by its
+    // whole age: a bounce does not jump it).
+    const float t = clamp(age, p.start, max(abs(p.stop), p.start)) - p.start;
     float e1;
     float e2;
     float decay;
     fall(p.drag, t, e1, e2, decay);
     float3 center = push.anchor + p.position + p.air * t + (p.velocity - p.air) * e1 + float3(0.0, p.lift, 0.0) * e2 +
                     wobble(seed, age, s.wobble);
-    const float3 velocity = age < p.stop ? p.air + (p.velocity - p.air) * decay + float3(0.0, p.lift, 0.0) * e1
+    const float3 velocity = (p.stop < 0.0 || age < p.stop) ? p.air + (p.velocity - p.air) * decay + float3(0.0, p.lift, 0.0) * e1
                                          : float3(0.0, 0.0, 0.0);
     const float a = age / p.life;
     const float size = 0.5 * lerp(s.size_start, s.size_end, a) * p.size;

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 namespace giant::render {
@@ -80,17 +81,60 @@ Vec3 load(const float (&in)[3]) { return {in[0], in[1], in[2]}; }
 
 u32 saturate_add(u32 a, u32 b) { return a > ~0u - b ? ~0u : a + b; }
 
+// IEEE half floats (round to nearest even; out of range: the largest), as the shaders' f16tof32 reads them.
+u32 to_half(float value) {
+    u32 x;
+    std::memcpy(&x, &value, 4);
+    const u32 sign = (x >> 16) & 0x8000u;
+    const u32 mag = x & 0x7fffffffu;
+    if (mag >= 0x7f800000u) return sign | 0x7bffu; // (not finite: kept out by the style's bounds)
+    if (mag >= 0x477ff000u) return sign | 0x7bffu; // 65504 at most
+    if (mag < 0x33000000u) return sign;            // under half the smallest: zero
+    const int exponent = static_cast<int>(mag >> 23) - 127 + 15;
+    u32 mantissa = (mag & 0x7fffffu) | 0x800000u;
+    if (exponent <= 0) { // subnormal
+        const int shift = 14 - exponent;
+        const u32 rounded = (mantissa + (1u << (shift - 1)) - 1u + ((mantissa >> shift) & 1u)) >> shift;
+        return sign | rounded;
+    }
+    const u32 h = (static_cast<u32>(exponent) << 10) | ((mantissa >> 13) & 0x3ffu);
+    const u32 rest = mantissa & 0x1fffu;
+    const u32 up = rest > 0x1000u || (rest == 0x1000u && (h & 1u)) ? 1u : 0u;
+    return sign | (h + up);
+}
+
+float from_half(u32 h) {
+    const u32 sign = (h & 0x8000u) << 16;
+    const u32 exponent = (h >> 10) & 0x1fu;
+    const u32 mantissa = h & 0x3ffu;
+    float out;
+    if (exponent == 0) {
+        out = std::ldexp(static_cast<float>(mantissa), -24);
+        return sign ? -out : out;
+    }
+    const u32 x = sign | ((exponent - 15u + 127u) << 23) | (mantissa << 13);
+    std::memcpy(&out, &x, 4);
+    return out;
+}
+
+// The age a motion is held or gone at, and whether it is gone there.
+float end_of(const ParticleMotion& m) { return m.stop < 0.0f ? -m.stop : m.stop; }
+
 } // namespace
 
+u32 pack_lift_drag(float lift, float drag) { return to_half(lift) | (to_half(drag) << 16); }
+float unpack_lift(u32 packed) { return from_half(packed & 0xffffu); }
+float unpack_drag(u32 packed) { return from_half(packed >> 16); }
+
 Vec3 particle_position(const ParticleMotion& m, float age) {
-    const float t = std::clamp(age, 0.0f, std::max(m.stop, 0.0f));
+    const float t = std::clamp(age, m.start, std::max(end_of(m), m.start)) - m.start;
     const Fall f = fall(m.drag, t);
     return m.x0 + m.air * t + (m.v0 - m.air) * f.e1 + Vec3{0.0f, m.lift, 0.0f} * f.e2;
 }
 
 Vec3 particle_velocity(const ParticleMotion& m, float age) {
-    if (age >= m.stop) return {};
-    const float t = std::max(age, 0.0f);
+    if (m.stop >= 0.0f && age >= m.stop) return {};
+    const float t = std::max(age - m.start, 0.0f);
     const Fall f = fall(m.drag, t);
     return m.air + (m.v0 - m.air) * f.decay + Vec3{0.0f, m.lift, 0.0f} * f.e1;
 }
@@ -166,6 +210,12 @@ bool particle_style_ok(const ParticleStyle& s) {
     if (s.size_start < 0.0f || s.size_end < 0.0f || s.drag < 0.0f || s.wobble < 0.0f || s.soft < 0.0f) return false;
     if (s.opacity_start < 0.0f || s.opacity_end < 0.0f || s.emissive_end < 0.0f) return false;
     if (!at_least(s.color_start, 0.0f) || !at_least(s.color_end, 0.0f) || !at_least(s.emissive, 0.0f)) return false;
+    if (!(s.bounce >= 0.0f && s.bounce <= 1.0f) || !(s.friction >= 0.0f && s.friction <= 1.0f)) return false;
+    if (s.bounces < 1 || s.bounces > k_max_particle_bounces) return false;
+    if (s.collide != ParticleCollide::none && s.collide != ParticleCollide::bounce && s.collide != ParticleCollide::stick &&
+        s.collide != ParticleCollide::die) {
+        return false;
+    }
     return s.shape == ParticleShape::puff || s.shape == ParticleShape::streak;
 }
 
@@ -205,9 +255,10 @@ ParticleMotion ParticleRing::motion(const gpu::Particle& p) {
     m.x0 = load(p.position);
     m.v0 = load(p.velocity);
     m.air = load(p.air);
-    m.lift = p.lift;
-    m.drag = p.drag;
+    m.lift = unpack_lift(p.lift_drag);
+    m.drag = unpack_drag(p.lift_drag);
     m.stop = p.stop;
+    m.start = p.start;
     return m;
 }
 
@@ -257,9 +308,127 @@ void ParticleRing::forget_births() {
     m_born.clear();
 }
 
+bool ParticleRing::trace(gpu::Particle& first, const ParticleStyle& style, const ParticleWorld& world, u32 room) {
+    // Leg by leg: its path cast in segments (chords of the closed form, as the GPU draws it) until
+    // it meets the world; it is gone there, and the next leg (a record more, born with it: same
+    // clock, seed and life) goes on from the point met, bounced, or rests there.
+    constexpr float k_off = 0.01f;     // metres a leg starts off the surface it left
+    constexpr float k_resting = 0.3f;  // m/s: slower off a bounce, it rests
+    constexpr float k_shortest = 1e-4f; // seconds: a leg met again at once rests
+    ++m_frame.traced;
+    gpu::Particle leg = first;
+    gpu::Particle* now = &first; // (m_born has room reserved: appending never moves it)
+    u32 bounced = 0;
+    for (;;) {
+        // (Traced over its whole life: the world it meets stands in for a burst's flat ground, which
+        // is kept only where it meets nothing, beyond what the world holds.)
+        ParticleMotion m = motion(leg);
+        m.stop = 1.0e30f;
+        const float end = leg.life;
+        if (!(end > m.start)) return true;
+        const float dt = (end - m.start) / static_cast<float>(k_particle_world_segments);
+        float t_prev = m.start;
+        Vec3 prev = particle_position(m, t_prev);
+        ParticleHit hit;
+        float t_hit = -1.0f;
+        for (u32 k = 1; k <= k_particle_world_segments; ++k) {
+            if (m_frame.casts + 3 > k_max_particle_casts) return true; // (spent: it goes on meeting nothing)
+            const float t = k == k_particle_world_segments ? end : m.start + dt * static_cast<float>(k);
+            const Vec3 at = particle_position(m, t);
+            ++m_frame.casts;
+            const DVec3 from = m_anchor + DVec3{prev.x, prev.y, prev.z};
+            const DVec3 to = m_anchor + DVec3{at.x, at.y, at.z};
+            if (world.cast(from, to, hit) && std::isfinite(hit.fraction) && finite(hit.normal) &&
+                std::isfinite(hit.point.x) && std::isfinite(hit.point.y) && std::isfinite(hit.point.z)) {
+                // Met on the chord: the age the path itself crosses the surface's plane there (halving
+                // within the segment), so the next leg begins where this one is drawn, not a chord's sag
+                // away. Then the path up to that age looked along once more: in a corner it may meet
+                // another surface first (that one is taken, the same way).
+                float lo_age = t_prev;
+                float hi_age = t;
+                for (int pass = 0; pass < 2; ++pass) {
+                    const Vec3 n = normalize_or_zero(hit.normal);
+                    const Vec3 p = to_camera_relative(hit.point, m_anchor);
+                    const auto above = [&](float age) { return dot(particle_position(m, age) - p, n); };
+                    float lo = lo_age;
+                    float hi = hi_age;
+                    t_hit = lo_age + static_cast<float>(std::clamp(hit.fraction, 0.0, 1.0)) * (hi_age - lo_age);
+                    if (above(lo) > 0.0f && above(hi) <= 0.0f) {
+                        for (int i = 0; i < 10; ++i) { // (a thousandth of the segment)
+                            const float mid = 0.5f * (lo + hi);
+                            (above(mid) > 0.0f ? lo : hi) = mid;
+                        }
+                        t_hit = hi;
+                    }
+                    if (pass == 1) break;
+                    const Vec3 met = particle_position(m, t_hit) + n * 0.005f; // (short of the surface itself)
+                    ParticleHit sooner;
+                    ++m_frame.casts;
+                    if (!world.cast(from, m_anchor + DVec3{met.x, met.y, met.z}, sooner) || !std::isfinite(sooner.fraction) ||
+                        !finite(sooner.normal) || dot(normalize_or_zero(sooner.normal), n) > 0.9f) {
+                        break;
+                    }
+                    // (Another surface on the way: its point along this shorter chord.)
+                    hi_age = t_hit;
+                    hit = sooner;
+                }
+                break;
+            }
+            prev = at;
+            t_prev = t;
+        }
+        if (t_hit < 0.0f) return true;
+        ++m_frame.hits;
+        now->stop = -t_hit; // (gone there: the next leg takes over, or nothing does)
+        if (style.collide == ParticleCollide::die) return true;
+        const Vec3 n = normalize_or_zero(hit.normal);
+        const Vec3 v = particle_velocity(m, t_hit);
+        const float into = dot(v, n);
+        Vec3 off = v;
+        if (into < 0.0f) off = (v - n * into) * (1.0f - style.friction) - n * (into * style.bounce);
+        const bool rest = style.collide == ParticleCollide::stick || bounced >= style.bounces ||
+                          length(off) < k_resting || t_hit - m.start < k_shortest;
+        if (room == 0) {
+            now->stop = t_hit; // (no room for the next leg: held where its path met the world)
+            return false;
+        }
+        gpu::Particle next = leg;
+        // Where this leg is at that age, on the surface's plane, a little off it.
+        const Vec3 met = particle_position(m, t_hit);
+        const Vec3 at_hit = to_camera_relative(hit.point, m_anchor) + n * k_off;
+        Vec3 from_here = met - n * dot(met - at_hit, n);
+        // (Past something else from the point met, in a corner: from the point met itself.)
+        if (length_squared(from_here - at_hit) > 1e-8f) {
+            ParticleHit between;
+            ++m_frame.casts;
+            if (world.cast(m_anchor + DVec3{at_hit.x, at_hit.y, at_hit.z}, m_anchor + DVec3{from_here.x, from_here.y, from_here.z},
+                           between)) {
+                from_here = at_hit;
+            }
+        }
+        store(next.position, from_here);
+        next.start = t_hit;
+        if (rest) {
+            store(next.velocity, Vec3{});
+            store(next.air, Vec3{});
+            next.stop = t_hit; // (held where it met: it starts and stops there)
+        } else {
+            store(next.velocity, off);
+            next.stop = 1.0e30f;
+        }
+        m_born.push_back(next);
+        --room;
+        if (rest) return true;
+        ++bounced;
+        leg = next;
+        now = &m_born.back();
+    }
+}
+
 const ParticleRing::Frame& ParticleRing::update(std::span<const ParticleBurst> bursts,
                                                 std::span<const ParticleStyle> styles, double delta_seconds,
-                                                const DVec3& camera, const WindState& wind) {
+                                                const DVec3& camera, const WindState& wind,
+                                                const ParticleWorld* world) {
     m_frame = {};
     m_born.clear();
     const double step = delta_seconds > 0.0 ? std::min(delta_seconds, 1.0) : 0.0; // (NaN: 0)
@@ -292,10 +461,14 @@ const ParticleRing::Frame& ParticleRing::update(std::span<const ParticleBurst> b
     if (length(wind_air) > k_particle_max_speed) wind_air = normalize_or_zero(wind_air) * k_particle_max_speed;
     u64 expiry = 0;
     u32 grounded_born = 0;
+    u32 colliding_born = 0;
     for (const ParticleBurst& b : bursts) {
         const bool grounded = b.ground > -1.0e29;
-        const u32 room = std::min(k_max_particles_born - static_cast<u32>(m_born.size()),
-                                  grounded ? k_max_particles_grounded - grounded_born : k_max_particles_born);
+        const bool colliding = world != nullptr && b.style < style_count && m_style_ok[b.style] != 0 &&
+                               styles[b.style].collide != ParticleCollide::none;
+        u32 room = std::min(k_max_particles_born - static_cast<u32>(m_born.size()),
+                            grounded ? k_max_particles_grounded - grounded_born : k_max_particles_born);
+        if (colliding) room = std::min(room, k_max_particles_colliding - colliding_born);
         const u32 count = std::min(b.count, room);
         m_frame.dropped = saturate_add(m_frame.dropped, b.count - count);
         if (count == 0) continue;
@@ -316,7 +489,13 @@ const ParticleRing::Frame& ParticleRing::update(std::span<const ParticleBurst> b
         const float lift = s.buoyancy - k_particle_gravity * s.gravity;
         const float drag = std::min(s.drag, k_particle_max_drag);
         if (grounded) grounded_born += count;
+        if (colliding) colliding_born += count;
+        const u32 lift_drag = pack_lift_drag(lift, drag);
         for (u32 i = 0; i < count; ++i) {
+            if (m_born.size() >= k_max_particles_born) { // (bounces' legs took the room)
+                m_frame.dropped = saturate_add(m_frame.dropped, count - i);
+                break;
+            }
             Dice d{mix(b.seed ^ mix(i + 0x632be5abU))};
             const Vec3 offset = b.spread > 0.0f ? any_way(d) * (b.spread * std::cbrt(d.next())) : Vec3{};
             const float cos_t = 1.0f - d.next() * (1.0f - cos_max);
@@ -334,8 +513,8 @@ const ParticleRing::Frame& ParticleRing::update(std::span<const ParticleBurst> b
             store(p.air, air);
             p.born = static_cast<u32>(m_now_us);
             p.life = life;
-            p.lift = lift;
-            p.drag = drag;
+            p.lift_drag = lift_drag;
+            p.start = 0.0f;
             p.size = b.size_scale;
             p.seed_style = (mix(d.state) << 8) | b.style;
             p.stop = 1.0e30f;
@@ -347,6 +526,14 @@ const ParticleRing::Frame& ParticleRing::update(std::span<const ParticleBurst> b
             }
             expiry = std::max(expiry, m_now_us + static_cast<u64>(std::ceil(static_cast<double>(life) * 1e6)));
             m_born.push_back(p);
+            if (colliding) {
+                if (m_frame.casts + 3 > k_max_particle_casts) {
+                    ++m_frame.untraced;
+                } else {
+                    const u32 left = k_max_particles_born - static_cast<u32>(m_born.size());
+                    (void)trace(m_born.back(), s, *world, std::min(left, s.bounces + 1));
+                }
+            }
         }
     }
 

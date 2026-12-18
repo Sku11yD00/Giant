@@ -6231,6 +6231,39 @@ shadow is lit evenly; a particle whose centre is off the screen while its
 quad reaches onto it takes the lamps of the cluster at the screen's edge
 nearest its centre.
 
+### Particles that meet the world
+
+A style may `collide` (`ParticleCollide`: bounce, stick or die) with
+`FrameInput::particle_world`, an interface the editor gives over the physics
+world (`editor/src/particle_world.h`: a ray cast along a segment against the
+bodies near the camera, characters' left out). Still nothing is simulated:
+each such particle's path is traced once, at birth, on the CPU
+(`ParticleRing::trace`), in at most `k_particle_world_segments` (8) chords of
+the closed form a leg. Where a chord meets something, the age the path itself
+crosses that surface's plane is found by halving within the segment, and the
+path up to there is cast once more (in a corner it may meet another surface
+first). That leg is then gone at that age (a negative `stop`), and the next
+leg is another record born with it, in the same frame's span: the same
+`born`, seed, style and life, its own `start` (the age it begins at, before
+which it is not drawn), from where the last leg was at that age (on the
+surface's plane, a centimetre off it; from the point met itself if that
+would put it past something else) with its speed off the surface (the share
+`bounce` of its speed into it kept, `friction` of its speed along it lost).
+After `bounces` bounces, or slower than 0.3 m/s, or for `stick`, the last leg
+rests there (starting and stopping at once); `die` leaves no next leg. Its
+look, opacity and wobble go by its whole age, so a bounce does not pop. Lift
+and drag are kept as two half floats in one word (`lift_drag`), and the CPU
+traces with those same halves, so the GPU draws exactly the traced path. A
+burst's flat `ground` stands only where the path met nothing (beyond what
+physics holds). Costs: a cast is about a microsecond against physics; a frame
+traces at most `k_max_particles_colliding` (2,048) particles (past them left
+out) and casts at most `k_max_particle_casts` (4,096) segments (past them the
+rest are born meeting nothing, `untraced`), so a huge burst cannot hold the
+frame. Built in: sparks, debris_chips and splinters bounce, leaves stick,
+embers die. Limits: what moves after a particle is born is not seen (a door
+swung shut, a body falling); water surfaces are not met; nothing is met
+beyond the bodies physics holds near the camera.
+
 ## Effects (effects plan FX2, FX3, FX4)
 
 Effects are world data (`world/effects.h`), saved with the scene and the

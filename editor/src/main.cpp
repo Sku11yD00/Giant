@@ -43,6 +43,7 @@
 #include "cutscene_export.h"
 #include "cutscene_state.h"
 #include "effects_state.h"
+#include "particle_world.h"
 #include "event_effects.h"
 #include "water_falls.h"
 #include "water_rocks.h"
@@ -694,6 +695,7 @@ int run(const Options& options) {
     editor::SwingState swing(renderer.get(), &meshes);
     state.swing = &swing;
     editor::EffectsState effects; // entities' effects and spawned ones, born as particles
+    const editor::PhysicsParticleWorld particle_world(physics.world()); // what their particles meet
     state.effects = &effects;
     editor::CutsceneState cutscenes; // the cutscene playing: the view, its entities, its events
     state.cutscenes = &cutscenes;
@@ -1230,6 +1232,7 @@ int run(const Options& options) {
         input.occluders = occluder_frame;
         input.wind = weather.wind();
         input.particle_styles = effects.styles();
+        input.particle_world = &particle_world; // (what colliding styles' particles meet: traced at birth)
         hair.place(&animation, &physics.poses(), &walkers.poses(), &swing.poses(), &ragdolls.poses(), &growth.poses()); // where each is drawn this frame
         input.hair = hair.draws();
         const bool drawn = scene_target.valid();

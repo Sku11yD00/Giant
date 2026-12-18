@@ -65,6 +65,16 @@ Json look_properties() {
                                                    "ballistic, the wind does not move it).")},
         {"wind", number(-pull, pull, "The share of the wind that air moves with (with drag; default 1).")},
         {"wobble", number(0, size, "Metres it wanders off its path, slowly (smoke curling; default 0).")},
+        {"collide", {{"enum", {"none", "bounce", "stick", "die"}},
+                     {"description", "Where it meets the world (the ground, walls, bodies: what physics holds near the "
+                                     "camera): none goes through (the default; an emitter's `ground` still stops it); "
+                                     "bounce comes off (`bounce`, `friction`, at most `bounces` times, then rests); "
+                                     "stick stays where it hit; die is gone there. Traced once at birth (at most 2,048 "
+                                     "a frame; past that left out)."}}},
+        {"bounce", number(0, 1, "The share of its speed into a surface it keeps coming off it (default 0.4).")},
+        {"friction", number(0, 1, "The share of its speed along a surface it loses as it bounces (default 0.3).")},
+        {"bounces", {{"type", "integer"}, {"minimum", 1}, {"maximum", world::k_max_look_bounces},
+                     {"description", "Times it bounces before it rests where it lands (1 to 4, default 2)."}}},
         {"form", {{"enum", {"puff", "streak"}},
                   {"description", "puff: a soft round blot (smoke, dust, spray, fire; the default); streak: "
                                   "stretched along its motion (sparks, chips)."}}},
@@ -93,7 +103,11 @@ Json look_json(const ParticleLook& l) {
             {"wobble", l.wobble},
             {"form", world::to_string(l.form)},
             {"lit", l.lit},
-            {"soft", l.soft}};
+            {"soft", l.soft},
+            {"collide", world::to_string(l.collide)},
+            {"bounce", l.bounce},
+            {"friction", l.friction},
+            {"bounces", l.bounces}};
 }
 
 void apply_look(const Json& a, ParticleLook& l) {
@@ -116,6 +130,14 @@ void apply_look(const Json& a, ParticleLook& l) {
     if (a.contains("form")) l.form = world::particle_form_from_string(a["form"].get<std::string>()).value_or(l.form);
     l.lit = a.value("lit", l.lit);
     l.soft = a.value("soft", l.soft);
+    if (a.contains("collide")) {
+        l.collide = world::particle_collision_from_string(a["collide"].get<std::string>()).value_or(l.collide);
+    }
+    l.bounce = a.value("bounce", l.bounce);
+    l.friction = a.value("friction", l.friction);
+    if (a.contains("bounces") && a["bounces"].is_number_integer()) {
+        l.bounces = static_cast<u32>(std::clamp<i64>(a["bounces"].get<i64>(), 0, 1000)); // (checked after: 1 to 4)
+    }
 }
 
 Json emitter_schema() {
