@@ -629,7 +629,7 @@ bool same(const std::vector<render::Decal>& a, const std::vector<render::Decal>&
     return true;
 }
 // Points round a decal's stamp outline (its corners, for a rectangle).
-std::vector<DVec3> outline(const render::Decal& d) {
+std::vector<DVec3> outline(const render::Decal& d, bool box = false) {
     std::vector<DVec3> out;
     const Vec3 along = rotate(d.rotation, Vec3{0.5f * d.size.x, 0.0f, 0.0f});
     const Vec3 across = rotate(d.rotation, Vec3{0.0f, 0.0f, 0.5f * d.size.z});
@@ -641,7 +641,7 @@ std::vector<DVec3> outline(const render::Decal& d) {
             cv /= most;
         }
         // (Cracks and splats lie within 0.91 of the box's half size.)
-        const double in = d.shape == render::DecalShape::splat ? 0.91 : 1.0;
+        const double in = d.shape == render::DecalShape::splat && !box ? 0.91 : 1.0;
         out.push_back({d.position.x + in * (cu * along.x + cv * across.x), 0.0, d.position.z + in * (cu * along.z + cv * across.z)});
     }
     return out;
@@ -689,6 +689,13 @@ GIANT_TEST("road wear: a path changed upstream wears as a fresh one does; every 
     fresh.update(recipe, terrain, {}, {}, false, 0, 0, camera);
     GIANT_CHECK(same(all_wear(wear, 0, 7, 0, 3), all_wear(fresh, 0, 7, 0, 3)));
     GIANT_CHECK(!same(all_wear(wear, 0, 7, 0, 3), first));
+    // A point in the middle moved: the tiles past it (their slots further along) as a fresh one.
+    recipe.steps[0].path[1].x = 140.0;
+    wear.update(recipe, terrain, {}, {}, false, 0, 0, camera);
+    RoadWear fresh2;
+    fresh2.set_budgets(true);
+    fresh2.update(recipe, terrain, {}, {}, false, 0, 0, camera);
+    GIANT_CHECK(same(all_wear(wear, 0, 7, 0, 3), all_wear(fresh2, 0, 7, 0, 3)));
     // Two roads from one point wear apart.
     world::RecipeStep branch = recipe.steps[0];
     branch.path = {{0.0, 20.0, 6.0f}, {150.0, 25.0, 6.0f}};
@@ -756,8 +763,12 @@ GIANT_TEST("road wear: a crowded tile is made over frames and shown whole; few c
     GIANT_CHECK(most <= RoadWear::k_cells_a_frame && total >= 8);
     // The road gone, the camera standing so tiles lie between the reach and the drop: none left.
     wear.update(recipe, terrain, {}, {}, false, 0, 0, DVec3{512.0 + 340.0, 0.0, 40.0});
+    (void)wear.take_changed();
     recipe.steps.clear();
-    wear.update(recipe, terrain, {}, {}, false, 0, 0, DVec3{512.0 + 340.0, 0.0, 40.0});
+    for (int frame = 0; frame < 20; ++frame) {
+        wear.update(recipe, terrain, {}, {}, false, 0, 0, DVec3{512.0 + 340.0, 0.0, 40.0});
+        GIANT_CHECK(wear.take_changed().size() <= RoadWear::k_cells_a_frame); // (gone a few cells a frame)
+    }
     GIANT_CHECK(wear.stats().decals == 0);
 }
 
@@ -788,8 +799,9 @@ GIANT_TEST("road wear: a long footprint clears only the wear wholly inside its b
     changes.tiles = dented;
     wear.update(recipe, terrain, changes, std::vector{d}, true, 1, 0, camera);
     const std::vector<render::Decal> after = all_wear(wear, 0, 3, 0, 1);
+    // (As the bowl test has it: the stamp's box's outline.)
     const auto in_bowl = [&](const render::Decal& w) {
-        for (const DVec3& p : outline(w)) {
+        for (const DVec3& p : outline(w, true)) {
             const double a = (p.x - d.x) / 10.0, b = (p.z - d.z) / 2.5;
             if (a * a + b * b > 1.0 + 1e-6) return false;
         }
@@ -797,7 +809,14 @@ GIANT_TEST("road wear: a long footprint clears only the wear wholly inside its b
     };
     usize inside = 0;
     for (const render::Decal& w : before) inside += in_bowl(w) ? 1u : 0u;
-    GIANT_CHECK(after.size() + wear.stats().cleared == before.size());
+    GIANT_CHECK(inside > 0 && wear.stats().cleared == inside && after.size() + inside == before.size());
     for (const render::Decal& w : after) GIANT_CHECK(!in_bowl(w));
-    (void)inside;
+    // A tile not made yet when the dent landed (the camera away, back later): its wear in the
+    // bowl left out too.
+    RoadWear later;
+    later.set_budgets(true);
+    later.update(recipe, terrain, {}, {}, true, 1, 0, DVec3{1000.0, 0.0, 1000.0});
+    later.update(recipe, terrain, changes, std::vector{d}, true, 1, 0, DVec3{1000.0, 0.0, 1000.0});
+    later.update(recipe, terrain, {}, {}, true, 1, 0, camera);
+    GIANT_CHECK(same(all_wear(later, 0, 3, 0, 1), after));
 }

@@ -102,6 +102,11 @@ private:
     world::PathTiles m_path_tiles;
     std::unordered_map<world::CellCoord, Tile, world::CellCoordHash> m_tiles;
     std::unordered_set<u64> m_cleared;
+    // This run's dents (the newest k_kept_dents): a tile made later leaves out what lies in their
+    // bowls too; and those over the tile in the making.
+    std::vector<PhysicsState::DentMark> m_dents;
+    std::vector<PhysicsState::DentMark> m_tile_dents;
+    static constexpr usize k_kept_dents = 4096;
     std::vector<world::CellCoord> m_changed;
     std::vector<std::pair<double, world::CellCoord>> m_wanted; // scratch
     u64 m_runs_seen = 0, m_scene_seen = 0;

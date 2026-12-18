@@ -132,20 +132,19 @@ void RoadWear::lay_piece(const world::Terrain& terrain, u32 path_index, usize s)
     if (!(run_len > 0.0)) return;
     const double tx = dx / run_len, tz = dz / run_len; // along
     const float yaw = static_cast<float>(std::atan2(tz, tx));
-    // How sharply it bends here (radians a metre, the most of its turns to the pieces either
-    // side): a long straight rut must not stray off a bend.
-    double bend = 0.0;
-    const auto turn_to = [&](usize from) {
-        if (from + 1 >= path.line.size()) return;
-        const world::RecipePathSample &p = path.line[from], &q = path.line[from + 1];
-        const double len = q.along - p.along;
-        if (!(len > 0.0)) return;
-        double t = std::atan2(q.z - p.z, q.x - p.x) - static_cast<double>(yaw);
-        t = std::remainder(t, 2.0 * std::numbers::pi);
-        bend = std::max(bend, std::abs(t) / (0.5 * (len + span)));
-    };
-    if (s > 0) turn_to(s - 1);
-    turn_to(s + 1);
+    // How far its heading turns within 4 m either side of this piece (radians: a straight stamp
+    // up to 8 m long strays at most half its length times this from it), and its length.
+    double swing = 0.0;
+    for (usize k = s; k > 0 && path.line[k].along > a.along - 4.0; --k) {
+        const world::RecipePathSample &p = path.line[k - 1], &q = path.line[k];
+        swing = std::max(swing, std::abs(std::remainder(std::atan2(q.z - p.z, q.x - p.x) - static_cast<double>(yaw), 2.0 * std::numbers::pi)));
+    }
+    for (usize k = s + 1; k + 1 < path.line.size() && path.line[k].along < b.along + 4.0; ++k) {
+        const world::RecipePathSample &p = path.line[k], &q = path.line[k + 1];
+        swing = std::max(swing, std::abs(std::remainder(std::atan2(q.z - p.z, q.x - p.x) - static_cast<double>(yaw), 2.0 * std::numbers::pi)));
+    }
+    swing = std::min(swing, 1.5);
+    const double total = path.line.back().along;
     // One slot a metre of the path, belonging to the tile its middle lies on.
     for (double m = std::ceil(a.along); m < b.along; m += 1.0) {
         const double f = (m - a.along) / span;
@@ -172,9 +171,20 @@ void RoadWear::lay_piece(const world::Terrain& terrain, u32 path_index, usize s)
             offset = (2.0 * static_cast<double>(unit(slot, static_cast<u64>(kind) * 7 + 1)) - 1.0) * (half - h);
             return true;
         };
+        // Whether a stamp reaching `h` along the path from its middle stays between its ends.
+        const auto within = [&](double h) { return m - h >= 0.0 && m + h <= total; };
         const auto keep = [&](Kind kind, render::Decal d) {
-            const u64 id = mix(slot ^ (static_cast<u64>(kind) << 56) ^ path_index);
+            const u64 id = mix(slot ^ (static_cast<u64>(kind) << 56));
             if (m_cleared.count(id) != 0) return;
+            // (Pressed into the ground by a dent this run: gone, even on a tile made since.)
+            for (const PhysicsState::DentMark& dent : m_tile_dents) {
+                const double half_length = dent.dent.radius * static_cast<double>(std::max(1.0f, dent.dent.stretch));
+                const double ex = d.position.x - dent.x, ez = d.position.z - dent.z;
+                if (ex * ex + ez * ez <= half_length * half_length && inside_bowl(dent, d, half_length, dent.dent.radius)) {
+                    m_cleared.insert(id);
+                    return;
+                }
+            }
             const std::optional<double> floor = terrain.height_at(d.position.x, d.position.z);
             if (!floor) return; // (no ground: none)
             fit_decal_box(terrain, d, *floor, 0.5, 0.3);
@@ -186,7 +196,8 @@ void RoadWear::lay_piece(const world::Terrain& terrain, u32 path_index, usize s)
             if (roll(Kind::crack, k_road_cracks)) {
                 const float size = 1.5f + 2.5f * r(Kind::crack, 2);
                 // (Turned any way: its stamp reaches half its size; less across it, a little.)
-                if (offset_for(Kind::crack, 0.5 * static_cast<double>(size), offset)) {
+                const double h = 0.5 * static_cast<double>(size);
+                if (within(h) && offset_for(Kind::crack, h * (1.0 + swing), offset)) {
                     render::Decal d = place(Kind::crack, size, size * (0.6f + 0.4f * r(Kind::crack, 3)), offset,
                                             6.2831853f * r(Kind::crack, 4));
                     d.shape = render::DecalShape::cracks;
@@ -203,7 +214,8 @@ void RoadWear::lay_piece(const world::Terrain& terrain, u32 path_index, usize s)
                 // (A rectangle turned a little: its corners reach further across.)
                 const double reach = 0.5 * (static_cast<double>(across) * std::cos(static_cast<double>(turn)) +
                                             static_cast<double>(along) * std::abs(std::sin(static_cast<double>(turn))));
-                if (offset_for(Kind::patch, reach + 0.125 * static_cast<double>(along * along) * bend, offset)) {
+                const double h = 0.5 * static_cast<double>(along);
+                if (within(h) && offset_for(Kind::patch, reach + h * swing, offset)) {
                     render::Decal d = place(Kind::patch, along, across, offset, turn);
                     d.shape = render::DecalShape::rectangle;
                     // Newer asphalt (darker) or an older, paler fill.
@@ -216,7 +228,8 @@ void RoadWear::lay_piece(const world::Terrain& terrain, u32 path_index, usize s)
             }
             if (roll(Kind::pothole, k_road_potholes)) {
                 const float size = 0.5f + 1.1f * r(Kind::pothole, 2);
-                if (offset_for(Kind::pothole, 0.5 * static_cast<double>(size), offset)) {
+                const double h = 0.5 * static_cast<double>(size);
+                if (within(h) && offset_for(Kind::pothole, h * (1.0 + swing), offset)) {
                     render::Decal d = place(Kind::pothole, size, size * (0.7f + 0.3f * r(Kind::pothole, 3)), offset,
                                             6.2831853f * r(Kind::pothole, 4));
                     d.shape = render::DecalShape::splat;
@@ -231,15 +244,15 @@ void RoadWear::lay_piece(const world::Terrain& terrain, u32 path_index, usize s)
         } else {
             if (roll(Kind::rut_left, k_trail_ruts)) {
                 // A pair of wheel ruts, a cart's track apart, along the trail; shorter on a bend,
-                // so their ends stay on it (a straight length L strays L^2 / 8 a radian a metre).
+                // so their ends stay on it (a straight length L strays at most L / 2 times the swing).
                 const float width = 0.3f + 0.2f * r(Kind::rut_left, 3);
                 const double apart = std::min(0.75, 0.35 * half);
                 const double edge = apart + 0.5 * static_cast<double>(width);
                 double length = 3.0 + 5.0 * static_cast<double>(r(Kind::rut_left, 2));
                 const double spare = half - edge;
-                if (bend > 0.0 && spare > 0.0) length = std::min(length, std::sqrt(8.0 * 0.5 * spare / bend));
-                const double stray = 0.125 * length * length * bend;
-                if (length >= 1.5 && offset_for(Kind::rut_left, edge + stray, offset)) {
+                if (swing > 0.0 && spare > 0.0) length = std::min(length, spare / swing); // (strays half the spare at most)
+                const double stray = 0.5 * length * swing;
+                if (length >= 1.5 && within(0.5 * length) && offset_for(Kind::rut_left, edge + stray, offset)) {
                     for (const Kind side : {Kind::rut_left, Kind::rut_right}) {
                         const double at = offset + (side == Kind::rut_left ? -apart : apart);
                         render::Decal d = place(side, static_cast<float>(length), width, at, 0.0f);
@@ -255,7 +268,8 @@ void RoadWear::lay_piece(const world::Terrain& terrain, u32 path_index, usize s)
             }
             if (roll(Kind::mud, k_trail_mud)) {
                 const float size = 0.7f + 1.3f * r(Kind::mud, 2);
-                if (offset_for(Kind::mud, 0.5 * static_cast<double>(size), offset)) {
+                const double h = 0.5 * static_cast<double>(size);
+                if (within(h) && offset_for(Kind::mud, h * (1.0 + swing), offset)) {
                     render::Decal d = place(Kind::mud, size, size * (0.6f + 0.4f * r(Kind::mud, 3)), offset,
                                             6.2831853f * r(Kind::mud, 4));
                     d.shape = render::DecalShape::splat;
@@ -353,6 +367,7 @@ void RoadWear::update(const world::GroundRecipe& recipe, const world::Terrain& t
     m_cells_now = 0;
     // A stop, a new run or scene: the wear whole again.
     if (!simulating || runs != m_runs_seen || scene != m_scene_seen) {
+        m_dents.clear();
         if (!m_cleared.empty()) {
             m_cleared.clear();
             for (auto& [c, tile] : m_tiles) tile.key = 0;
@@ -363,7 +378,10 @@ void RoadWear::update(const world::GroundRecipe& recipe, const world::Terrain& t
     }
     if (simulating) {
         for (const PhysicsState::DentMark& d : dents) {
-            if (d.dent.radius > 0.0) clear_dent(d);
+            if (!(d.dent.radius > 0.0)) continue;
+            clear_dent(d);
+            if (m_dents.size() >= k_kept_dents) m_dents.erase(m_dents.begin());
+            m_dents.push_back(d);
         }
     }
     // Ground changed: its tile's and its neighbours' boxes (a stamp reads past its tile's edge;
@@ -393,8 +411,15 @@ void RoadWear::update(const world::GroundRecipe& recipe, const world::Terrain& t
             const auto pt = m_path_tiles.find(it->first);
             gone = pt == m_path_tiles.end() || it->second.key != key_of(pt->second);
         }
+        if (gone && !it->second.decals.empty()) {
+            // (Drawn anew without it: counted with the cells a frame, the rest left for later.)
+            if (!m_loading && m_cells_now >= k_cells_a_frame) gone = false;
+            if (gone) {
+                m_changed.push_back(it->first);
+                ++m_cells_now;
+            }
+        }
         if (gone) {
-            if (!it->second.decals.empty()) m_changed.push_back(it->first);
             it = m_tiles.erase(it);
         } else {
             ++it;
@@ -417,8 +442,13 @@ void RoadWear::update(const world::GroundRecipe& recipe, const world::Terrain& t
             if (pt == m_path_tiles.end()) {
                 // No path here (any more): its wear gone.
                 if (t != m_tiles.end()) {
-                    if (!t->second.decals.empty()) m_changed.push_back(c);
-                    m_tiles.erase(t);
+                    if (t->second.decals.empty()) {
+                        m_tiles.erase(t);
+                    } else if (m_loading || m_cells_now < k_cells_a_frame) {
+                        m_changed.push_back(c);
+                        ++m_cells_now;
+                        m_tiles.erase(t);
+                    }
                 }
                 continue;
             }
@@ -454,6 +484,14 @@ void RoadWear::update(const world::GroundRecipe& recipe, const world::Terrain& t
             m_making.run = m_making.piece = 0;
             m_making.decals.clear();
             m_making.ids.clear();
+            // The run's dents whose bowls may hold some of its wear.
+            m_tile_dents.clear();
+            const double x0 = c.x * world::k_cell_size - 8.0, z0 = c.z * world::k_cell_size - 8.0;
+            const double x1 = x0 + world::k_cell_size + 16.0, z1 = z0 + world::k_cell_size + 16.0;
+            for (const PhysicsState::DentMark& d : m_dents) {
+                const double r = d.dent.radius * static_cast<double>(std::max(1.0f, d.dent.stretch));
+                if (d.x + r >= x0 && d.x - r <= x1 && d.z + r >= z0 && d.z - r <= z1) m_tile_dents.push_back(d);
+            }
         }
         if (!make(terrain, deadline)) break;
         finish_making();

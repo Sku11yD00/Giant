@@ -3030,18 +3030,20 @@ moved, turned off or given other numbers, and the ground follows.
   along it) and a pothole every 30 m (a splat hole decal 0.5 to 1.6 m,
   6 to 18 cm deep); a trail has a pair of wheel ruts every 15 m (soft
   disc holes 3 to 8 m long, 4 to 9 cm deep, a cart's track apart) and a
-  wet mud hole every 30 m. Each lies wholly on the surface (its stamp's
-  reach across, a turned patch's corners and, on a bend, how far a
-  straight stamp strays; ruts shortened on bends; none where it does not
-  fit), its box fitted
+  wet mud hole every 30 m. Each lies wholly on the surface, between the
+  path's ends (its stamp's reach across, a turned patch's corners and, on
+  a bend, how far a straight stamp strays: half its length times how far
+  the heading turns within 4 m; ruts shortened on bends; none where it
+  does not fit), its box fitted
   to the ground under it from 0.5 m below to 0.3 m above (so it stamps
   the road's mesh and the ground, not what stands on it). Made a 64 m
   tile at a time, only within 320 m of the camera, nearest first, 0.25 ms
   a frame (all at once behind a loading screen): a tile crossed by many
   paths is made a piece of a path at a time over several frames and shown
   only when whole, and at most 4 cells are drawn anew a frame for wear
-  that came out otherwise (each such cell's ground is made again; one
-  whose decals came out the same is left). Tiles past the reach are
+  that came out otherwise, came or went (each such cell's ground is made
+  again; one whose decals came out the same is left; a deleted worn road's
+  wear goes a few cells a frame). Tiles past the reach are
   dropped once out of date, and all past it and a tile more. A tile is
   made again when its paths, their wear or look (each path's own: a
   change to one leaves the others' tiles), or its ground or a
@@ -3049,7 +3051,10 @@ moved, turned off or given other numbers, and the ground follows.
   wholly inside its bowl (its scar takes the place) and the tiles it
   reaches are made again on the dented ground (the cleared ones left
   out; its outline, a rectangle's corners, all inside the bowl's
-  ellipse); a stop, a new run or another scene brings it all back. Drawn with
+  ellipse). The run's dents (the newest 4,096) are kept, so a tile made
+  later (half made when the dent landed, or out of reach then) leaves out
+  what lies in their bowls too; a stop, a new run or another scene brings
+  it all back. Drawn with
   the cell's ground as its decals, as the scars are. `get_terrain`'s
   `roads.wear` counts the tiles, decals and those cleared.
 - **The water a river carries (piece 11b).** `recipe_waters`
