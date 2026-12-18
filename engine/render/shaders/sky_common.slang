@@ -375,12 +375,47 @@ float3 multi_scattering(Sky s, float h, float mu_s) {
 // under a storm's); through it, more and more of it; over it, all. Broken
 // cloud (cover 0.6 and less) leaves the air as it is: its shadows fall in
 // patches, the clear sky between them as bright as ever.
+// The clouds' mean shade of the sun's light at the ground (none: 1): a deck's grey share of
+// it, and under a broad deck none of a low sun's (it reaches under only through many kilometres
+// of cloud), as cloud_air_shade takes it from the air.
+float cloud_mean_shade(Sky s) {
+    if ((s.flags & 1u) == 0u) {
+        return 1.0;
+    }
+    const float broad = smoothstep(0.6, 0.95, s.cloud_cover);
+    return (1.0 - 0.65 * saturate(s.cloud_cover) * saturate(s.cloud_density)) *
+           lerp(1.0, smoothstep(0.0, 0.25, s.sun_direction.y), broad);
+}
+
 float cloud_air_shade(Sky s, float h) {
     if ((s.flags & 1u) == 0u || s.cloud_cover <= 0.6) {
         return 1.0;
     }
-    const float shut = smoothstep(0.6, 0.95, s.cloud_cover) * (0.5 + 0.5 * saturate(s.cloud_density));
-    return lerp(1.0 - shut, 1.0, saturate((h - s.cloud_base) / max(s.cloud_top - s.cloud_base, 1.0)));
+    const float broad = smoothstep(0.6, 0.95, s.cloud_cover);
+    const float shut = broad * (0.5 + 0.5 * saturate(s.cloud_density));
+    // A low sun's light reaches under a broad deck only through many kilometres of it (the
+    // light let through is the deck's diffuse glow, already in the sky's light): what was left
+    // lit the air under an overcast or a snowfall at dawn and dusk brown-orange.
+    const float low = lerp(1.0, smoothstep(0.0, 0.25, s.sun_direction.y), broad);
+    return lerp((1.0 - shut) * low, 1.0, saturate((h - s.cloud_base) / max(s.cloud_top - s.cloud_base, 1.0)));
+}
+
+// How much of the air's light at height `h`, `t` metres along the view, reaches a camera `alt`
+// metres up past a cloud deck between them: from under the deck the air over it (lit by a low
+// sun, orange or bright) is seen only through it, so little of it under an overcast and none
+// under a storm's. Only past the distance the layer fades out over (sky.slang's cs_clouds: 25
+// to 55 km): nearer, the clouds drawn over the sky hide it already, and the sky's light from
+// overhead (the ambient table, the deck's own light) keeps the air above it. Broken cloud
+// (cover 0.6 and less): all of it, its gaps letting it through. Eased out as the camera rises
+// through the layer (no step at its base).
+float cloud_view_through(Sky s, float alt, float h, float t) {
+    if ((s.flags & 1u) == 0u || s.cloud_cover <= 0.6 || alt >= s.cloud_top) {
+        return 1.0;
+    }
+    const float thick = max(s.cloud_top - s.cloud_base, 1.0);
+    const float shut = smoothstep(0.6, 0.95, s.cloud_cover) * (0.5 + 0.5 * saturate(s.cloud_density)) *
+                       saturate((s.cloud_top - alt) / thick) * smoothstep(25000.0, 55000.0, t);
+    return 1.0 - shut * saturate((h - s.cloud_base) / thick);
 }
 
 // What a metre of air `h` metres up sends towards the eye (per unit of the
@@ -431,7 +466,9 @@ float3 sky_radiance(Sky s, float3 dir, float alt, bool multi, bool sky_table) {
         prev = t;
         const float h = height_at(alt, dir * t);
         view_depth += air_extinction(h, s.haze) * ds;
-        sum += exp(-view_depth) * air_scattering(s, h, pr, pm, multi) * ds;
+        // (Past a deck the camera is under, only what comes through it: the low sun lit the air
+        // over the deck out at the horizon, an orange band under a blizzard's sky at sunset.)
+        sum += exp(-view_depth) * air_scattering(s, h, pr, pm, multi) * (cloud_view_through(s, alt, h, t) * ds);
     }
     float3 land = float3(0.0, 0.0, 0.0);
     if (ground.x > 0.0) {
@@ -442,7 +479,7 @@ float3 sky_radiance(Sky s, float3 dir, float alt, bool multi, bool sky_table) {
         // night) under the clouds' mean shade (cs_sky_ambient's), and by the sky's light from above
         // (`sky_table`: last frame's ambient table, which reads this one's upper rows only). Its
         // colour the scene's (Sky::ground_color), white under snow.
-        const float shade = (s.flags & 1u) != 0u ? 1.0 - 0.65 * saturate(s.cloud_cover) * saturate(s.cloud_density) : 1.0;
+        const float shade = cloud_mean_shade(s);
         const float3 falls = s.sun_light * (saturate(s.sun_direction.y) * shade / k_pi_sky) +
                              (sky_table ? sky_light_of(s) : s.sky_light);
         const float3 albedo = lerp(s.ground_albedo, float3(0.8, 0.8, 0.8), saturate(s.snow_cover));
@@ -661,8 +698,10 @@ float cloud_outline_stirred(Sky s, float3 p, float h, out float torn) {
     // a sky asked for 0.95 or more is shut.)
     const float cover = saturate(s.cloud_cover * 1.2 + 0.03);
     float coverage = saturate((base - (1.0 - cover)) / max(cover, 0.05));
-    // Overcast: no gaps (eased in: a weather blend passing through no longer fills them in one frame).
-    coverage = max(coverage, 0.6 * smoothstep(0.9, 0.999, cover));
+    // Overcast: no gaps, eased in over cloud_cover 0.6 to 0.81 (where `cover` comes to 1): a
+    // weather blend passing through filled them in one frame, then (0.9 to 1) in a tenth of
+    // the blend. The presets (0.6 and less, 0.9 and more) look as they did.
+    coverage = max(coverage, 0.6 * smoothstep(0.75, 1.0, cover));
     // Rounded bases, rounded tops that reach higher where the pattern says.
     const float tall = lerp(0.45, 1.0, m.a);
     const float profile = smoothstep(0.0, 0.12, h) * (1.0 - smoothstep(tall * 0.45, tall, h));
@@ -782,7 +821,7 @@ float cloud_shadow(Sky s, float3 p) {
     const float2 uv = (q - s.shadow_origin) / s.shadow_size;
     // Past the map (far off, or a low sun's long shadows), the clouds' mean
     // shade, faded into over the map's outer tenth: no hard edge.
-    const float mean = 1.0 - 0.65 * s.cloud_cover * s.cloud_density;
+    const float mean = cloud_mean_shade(s);
     const float2 edge = min(uv, 1.0 - uv);
     const float inside = saturate(min(edge.x, edge.y) * 10.0);
     if (inside <= 0.0) {
@@ -863,7 +902,7 @@ float4 fog_light_at(Sky s, uint2 pixel, float distance) {
 // day and fade under an overcast sky. At most k_fog_sun_most.
 float fog_sun_share(Sky s) {
     const float3 luma = float3(0.2126, 0.7152, 0.0722);
-    const float clouds = (s.flags & 1u) != 0u ? 1.0 - 0.65 * s.cloud_cover * s.cloud_density : 1.0;
+    const float clouds = cloud_mean_shade(s);
     const float sun = dot(s.sun_light, luma) * saturate(clouds);
     // (The sky's light on a surface, over pi: from every way round, about half as much again.)
     const float sky = dot(sky_light_of(s), luma) * 4.7;
@@ -873,8 +912,10 @@ float fog_sun_share(Sky s) {
 // The colour fog fades towards, looking along `dir`: the horizon's.
 float3 fog_color(Sky s, float3 dir) {
     const float3 level = normalize(float3(dir.x, max(dir.y, 0.03), dir.z));
+    // (The sun's glow through the fog shaded as the air round the camera is: under a shut deck
+    // it lit a blizzard's snow haze orange towards a low sun.)
     return sample_sky(s, level) * 0.6 + sky_light_of(s) * 0.4 +
-           s.sun_light * (hg_phase(dot(dir, s.sun_direction), 0.6) * 0.15);
+           s.sun_light * (hg_phase(dot(dir, s.sun_direction), 0.6) * 0.15 * cloud_air_shade(s, s.cam_alt));
 }
 
 // Fog over what a pixel shows `distance` away: it fades into the horizon's colour.
