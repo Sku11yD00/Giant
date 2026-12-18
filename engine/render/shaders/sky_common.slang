@@ -151,6 +151,7 @@ static const uint k_fog_light_slices = 64;
 static const float k_fog_sun_most = 0.75;
 static const uint k_cover_bodies = 64;      // big bodies over the cover map at most (gpu: renderer.h k_cover_bodies)
 static const uint k_cover_size = 256;       // texels a side (gpu: renderer.cpp k_cover_size)
+static const float k_cover_low = 1.5;       // metres over a surface under which what covers it is a thing, not a roof
 static const float k_weather_wrap = 4096.0; // metres: ground patterns repeat this far
 static const float k_drift_cycle = 4.0; // seconds: blown snow's layers start again (3584 s of wrapped time holds a whole number)
 
@@ -1104,7 +1105,24 @@ float open_sky_for(Sky s, float3 p, float3 n, bool falling) {
     if (falling) {
         h = read_texture_float(s.cover_falling).Load(int3(t, 0));
     } else {
-        h = read_texture_float(s.cover).Load(int3(t, 0));
+        // For the surfaces. Where the texel says something low stands over the point (under
+        // k_cover_low above it: a box, a crate, not a roof), the lowest of the eight round it is
+        // taken too: a metre's texel left a dry (or snowless) band that wide round anything
+        // standing on the ground (a box sat in a pale square after rain), where the rain falls
+        // slanted and splashes anyway. Under a roof, an eave or a bridge the texel alone counts.
+        Texture2D<float> cover = read_texture_float(s.cover);
+        h = cover.Load(int3(t, 0));
+        const float over = h - p.y;
+        if (over > 0.0 && over < k_cover_low) {
+            const int last = int(k_cover_size) - 1;
+            [unroll] for (int j = -1; j <= 1; ++j) {
+                [unroll] for (int i = -1; i <= 1; ++i) {
+                    if (i != 0 || j != 0) {
+                        h = min(h, cover.Load(int3(clamp(t + int2(i, j), int2(0, 0), int2(last, last)), 0)));
+                    }
+                }
+            }
+        }
     }
     // At (or above) what is on top (the map is a voxel low already): open.
     return saturate((p.y + max(n.y, 0.0) * 0.25 - h + 0.25) / 0.5);
@@ -1341,9 +1359,10 @@ void falling_kind(Sky s, inout Falling f, float3 dir, float distance, bool flake
     const float sun_scatter = flakes ? 0.28 * (0.5 + 0.5 * hg_phase(mu, 0.45) * 4.0 * k_pi_sky)
                                      : 0.04 + 0.025 * min(hg_phase(mu, 0.85) * 4.0 * k_pi_sky, 60.0);
     const float3 sky = sky_light_of(s);
-    // (Rain a little under the sky it shows; snow lit by the sky above and its
-    // own white ground below: near the sky's own brightness.)
-    float3 from_sky = sky * (flakes ? 0.85 : 0.6);
+    // (A raindrop shows the whole sky above it bent through it, near the sky's own
+    // brightness: faint against the sky, light against walls and trees, as rain
+    // looks by day. Snow lit by the sky above and its own white ground below.)
+    float3 from_sky = sky * (flakes ? 0.85 : 0.9);
     // (Flakes scatter light from every side at once and read white: much of
     // the sky's tint taken out; a PC look showed them tan under a hazy sky.)
     if (flakes) {
@@ -1481,15 +1500,17 @@ void falling_kind(Sky s, inout Falling f, float3 dir, float distance, bool flake
                 }
                 const float u_size = weather_unit(key + uint3(0u, 0u, 4u));
                 const float width = lerp(0.00025, 0.001, u_size * u_size); // half its width (m)
-                const float drawn = max(width, 0.45 * px) + 0.4 * px;
-                const float faint = max(saturate(width / drawn), 0.12); // (a thin far streak: faint, not grey hatching)
+                // (Drawn at least a pixel and a half across: thinner, a noon rain was all
+                // but lost on the PC.)
+                const float drawn = max(width, 0.7 * px) + 0.5 * px;
+                const float faint = max(saturate(width / drawn), 0.2); // (a thin far streak: faint, not grey hatching)
                 const float len = half_len * lerp(0.8, 1.1, u_size); // (bigger drops fall faster)
                 const float2 centre = float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u)));
                 const float2 d = (g - float2(at_cell) - centre) * float2(cell_u, cell_v); // metres from the drop's centre
                 const float across = saturate(1.0 - abs(d.x) / drawn);
                 const float along = saturate(1.0 - abs(d.y) / len);
-                // (0.25 at most read as no rain at all at noon on the PC.)
-                const float a = 0.55 * faint * across * across * sqrt(along);
+                // (0.25 and then 0.55 at most read as no rain at all at noon on the PC.)
+                const float a = 0.75 * faint * across * across * sqrt(along);
                 if (a > alpha) {
                     alpha = a;
                     shade = lerp(0.7, 1.0, frac(u_size * 13.7));
