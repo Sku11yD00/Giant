@@ -1341,9 +1341,10 @@ void falling_kind(Sky s, inout Falling f, float3 dir, float distance, bool flake
     const float sun_scatter = flakes ? 0.28 * (0.5 + 0.5 * hg_phase(mu, 0.45) * 4.0 * k_pi_sky)
                                      : 0.04 + 0.025 * min(hg_phase(mu, 0.85) * 4.0 * k_pi_sky, 60.0);
     const float3 sky = sky_light_of(s);
-    // (Rain a little under the sky it shows; snow lit by the sky above and its
-    // own white ground below: near the sky's own brightness.)
-    float3 from_sky = sky * (flakes ? 0.85 : 0.6);
+    // (A raindrop shows the whole sky above it bent through it, near the sky's own
+    // brightness: faint against the sky, light against walls and trees, as rain
+    // looks by day. Snow lit by the sky above and its own white ground below.)
+    float3 from_sky = sky * (flakes ? 0.85 : 0.9);
     // (Flakes scatter light from every side at once and read white: much of
     // the sky's tint taken out; a PC look showed them tan under a hazy sky.)
     if (flakes) {
@@ -1481,15 +1482,17 @@ void falling_kind(Sky s, inout Falling f, float3 dir, float distance, bool flake
                 }
                 const float u_size = weather_unit(key + uint3(0u, 0u, 4u));
                 const float width = lerp(0.00025, 0.001, u_size * u_size); // half its width (m)
-                const float drawn = max(width, 0.45 * px) + 0.4 * px;
-                const float faint = max(saturate(width / drawn), 0.12); // (a thin far streak: faint, not grey hatching)
+                // (Drawn at least a pixel and a half across: thinner, a noon rain was all
+                // but lost on the PC.)
+                const float drawn = max(width, 0.7 * px) + 0.5 * px;
+                const float faint = max(saturate(width / drawn), 0.2); // (a thin far streak: faint, not grey hatching)
                 const float len = half_len * lerp(0.8, 1.1, u_size); // (bigger drops fall faster)
                 const float2 centre = float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u)));
                 const float2 d = (g - float2(at_cell) - centre) * float2(cell_u, cell_v); // metres from the drop's centre
                 const float across = saturate(1.0 - abs(d.x) / drawn);
                 const float along = saturate(1.0 - abs(d.y) / len);
-                // (0.25 at most read as no rain at all at noon on the PC.)
-                const float a = 0.55 * faint * across * across * sqrt(along);
+                // (0.25 and then 0.55 at most read as no rain at all at noon on the PC.)
+                const float a = 0.75 * faint * across * across * sqrt(along);
                 if (a > alpha) {
                     alpha = a;
                     shade = lerp(0.7, 1.0, frac(u_size * 13.7));
