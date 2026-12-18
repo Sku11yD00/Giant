@@ -2,6 +2,7 @@
 Run from the unzipped giant-editor-windows folder (it imports water_sandbox.py there):
     python probe/water_sandbox_pictures.py giant_editor.exe     (or copy this file next to water_sandbox.py)
 Pictures go to screenshots/ws_*.png; notes and GPU times to ws_pictures.txt."""
+import math
 import os
 import sys
 import tempfile
@@ -52,6 +53,21 @@ def main():
                 show.go(i)
                 editor.hover(360)  # auto exposure settles before the first shot
                 shot(f"{i + 1}_{place.split(' (')[0].replace(' ', '_').replace(chr(39), '')}")
+            # The two falls again from closer and further: along the line from the fall's foot to the place's eye,
+            # 12 m and 40 m out, looking at the face.
+            for i, f in enumerate((falls + falls)[:2] if falls else []):
+                eye, _ = show.places[i]
+                fx, fy, fz = f["at"]
+                dx, dz = eye[0] - fx, eye[2] - fz
+                n = math.hypot(dx, dz) or 1.0
+                for metres, up, name in ((12.0, 2.5, "close"), (40.0, 5.0, "far")):
+                    ex, ez = fx + dx / n * metres, fz + dz / n * metres
+                    ey = max(water.ground(ex, ez) or 0.0, fy) + up
+                    tool("play", {"on": False})
+                    tool("set_camera", {"position": [ex, ey, ez], "look_at": [fx, fy + 0.4 * f["drop"], fz]})
+                    tool("play", {"on": True})
+                    editor.hover(360)
+                    shot(f"{i + 1}_{name}")
             show.go(4)
             say(show.press("f"))
             editor.hover(240)
