@@ -863,6 +863,17 @@ bool scatter_world_changed(const ScatterFeatureInputs& seen, const Scene& scene,
     return false;
 }
 
+void scatter_world_share(ScatterFeatureInputs& seen, const Scene& scene, std::span<const ScatterLayer> layers) {
+    const Wanted w = wanted_by(layers);
+    usize k = 0;
+    for (const RecipeStep& step : scene.recipe.steps) {
+        if (!takes(w, step)) continue;
+        if (k >= seen.lines.size()) return;
+        RecipeStep& mine = seen.lines[k++];
+        if (!mine.baked.shares(step.baked) && same_bake(mine, step)) mine.baked = step.baked;
+    }
+}
+
 std::vector<ScatterArea> scatter_world_changes(const ScatterFeatureInputs& before, const ScatterFeatureInputs& after) {
     std::vector<ScatterArea> out;
     changes_of(before.water, after.water, out);

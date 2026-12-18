@@ -3234,11 +3234,10 @@ moved, turned off or given other numbers, and the ground follows.
   path step (`[from, to)` metres along its spline; `next` bakes on from
   where the last stretch ends, `whole` all of it; parts already baked are
   skipped and the gaps between become stretches) into the step itself:
-  `RecipeStep::baked` (`ground_recipe.h`), saved with the recipe as
-  compact arrays (a decal `[x, z, yaw, along, across, shape, r, g, b,
-  opacity, roughness, softness, depth, seed]`, an item `[layer, item, x,
-  z, scale, yaw, align, sink]` naming its layer by the stretch's
-  `layers`). What is frozen is what the rules put there at that moment:
+  `RecipeStep::baked` (`ground_recipe.h`), saved with the recipe a line
+  of text each (a decal `"x z yaw along across shape r g b opacity
+  roughness softness depth seed"`, an item `"layer item x z scale yaw
+  align sink"` naming its layer by the stretch's `layers`). What is frozen is what the rules put there at that moment:
   the wear decals RoadWear lays on those slots (`RoadWear::bake`, no dent
   pressed), and the placements of the graph layers that the along nodes
   make there, found by placing each cell of the stretch's corridor twice,
@@ -3268,8 +3267,8 @@ moved, turned off or given other numbers, and the ground follows.
   frame and into the scatter's world costs nothing more for a baked road,
   and comparing two copies is one pointer (RoadWear and the scatter's
   world take the new list when a copy compares alike, so they compare a
-  pointer the frames after). Saved floats are written as the shortest
-  decimal that reads back the same (about 100 bytes a decal, 70 a thing).
+  pointer the frames after). Numbers are written as the shortest decimal
+  that reads back the same (about 100 bytes a decal, 70 a thing).
   Limits a path: 1,024 stretches, 65,536 decals and 65,536 things (a bake
   past them is refused as soon as its count passes them). In an open world the ground along the
   stretch must be loaded (else refused: what stands there cannot be

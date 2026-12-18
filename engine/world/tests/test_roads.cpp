@@ -424,3 +424,35 @@ GIANT_TEST("roads: a path's baked things stand when no layer reads paths any mor
     scene.recipe.steps[0].baked.edit()[0].items.clear();
     GIANT_CHECK(scatter_world_changed(in, scene, layers));
 }
+
+GIANT_TEST("roads: baked floats are saved short and read back exactly, over many values") {
+    RecipeStep road = trail_step();
+    BakedStretch b;
+    b.from = 0.0;
+    b.to = 1.0;
+    b.layers = {"rocks"};
+    u32 state = 12345u;
+    const auto next = [&state] {
+        state = state * 1664525u + 1013904223u;
+        return static_cast<float>(state >> 8) / 16777216.0f; // [0, 1)
+    };
+    for (int k = 0; k < 2000; ++k) {
+        BakedItem it;
+        it.x = 1000.0 * static_cast<double>(next());
+        it.z = -1000.0 * static_cast<double>(next());
+        it.scale = 0.01f + 10.0f * next();
+        it.yaw = 6.2831853f * next() - 3.14159265f;
+        it.align = next();
+        it.sink = 0.3f * next() - 0.1f;
+        b.items.push_back(it);
+    }
+    road.baked = std::vector<BakedStretch>{b};
+    GroundRecipe recipe;
+    recipe.steps = {road};
+    GroundRecipe back;
+    const std::string text = save_ground_recipe(recipe);
+    GIANT_CHECK(!load_ground_recipe(text, back).has_value());
+    GIANT_CHECK(back == recipe);
+    // (Short: no float written with a double's 17 digits.)
+    GIANT_CHECK(text.size() < 2000u * 130u);
+}

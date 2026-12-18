@@ -25,16 +25,40 @@ namespace giant::world {
 
 namespace {
 
-// A float as the double whose shortest decimal reads back as that float (0.6f: 0.6), so text
-// holds "0.6" rather than every digit of the float's double; loaded, it is the same float.
-double short_float(float v) {
+// Numbers as one line of text, each as the shortest decimal that reads back as it ("0.6" for
+// 0.6f, not every digit of its double): a baked decal or thing a short line in the scene's text.
+void put_number(std::string& out, double v) {
     char text[32];
     const auto [end, ec] = std::to_chars(text, text + sizeof text, v);
-    if (ec != std::errc{}) return static_cast<double>(v);
-    double out = 0.0;
-    std::from_chars(text, end, out);
-    return out;
+    if (!out.empty()) out += ' ';
+    out.append(text, ec == std::errc{} ? end : text);
 }
+void put_number(std::string& out, float v) {
+    char text[32];
+    const auto [end, ec] = std::to_chars(text, text + sizeof text, v);
+    if (!out.empty()) out += ' ';
+    out.append(text, ec == std::errc{} ? end : text);
+}
+void put_number(std::string& out, u32 v) {
+    char text[16];
+    const auto [end, ec] = std::to_chars(text, text + sizeof text, v);
+    if (!out.empty()) out += ' ';
+    out.append(text, ec == std::errc{} ? end : text);
+}
+// Reads `n` numbers from such a line (finite, within a float's range), or none.
+bool read_numbers(const std::string& line, double* out, usize n) {
+    const char* at = line.data();
+    const char* const end = line.data() + line.size();
+    for (usize k = 0; k < n; ++k) {
+        while (at < end && *at == ' ') ++at;
+        const auto [next, ec] = std::from_chars(at, end, out[k]);
+        if (ec != std::errc{} || next == at || !std::isfinite(out[k]) || std::abs(out[k]) > 1.0e30) return false;
+        at = next;
+    }
+    while (at < end && *at == ' ') ++at;
+    return at == end;
+}
+bool whole_u32(double v) { return v >= 0.0 && v <= 4294967295.0 && v == std::floor(v); }
 
 } // namespace
 
@@ -1387,15 +1411,27 @@ Json recipe_json(const GroundRecipe& recipe) {
                 Json baked = Json::array();
                 for (const BakedStretch& b : s.baked) {
                     Json decals = Json::array(), items = Json::array();
-                    // (A float written as the shortest decimal that reads back as the same float:
-                    // "0.6", not "0.6000000238418579".)
-                    const auto f = [](float v) { return short_float(v); };
+                    // Each a line of numbers (save_ground_recipe's read_baked says which).
                     for (const BakedDecal& d : b.decals) {
-                        decals.push_back({d.x, d.z, f(d.yaw), f(d.along), f(d.across), d.shape, f(d.color.x), f(d.color.y),
-                                          f(d.color.z), f(d.opacity), f(d.roughness), f(d.softness), f(d.depth), d.seed});
+                        std::string line;
+                        put_number(line, d.x);
+                        put_number(line, d.z);
+                        for (const float v : {d.yaw, d.along, d.across}) put_number(line, v);
+                        put_number(line, d.shape);
+                        for (const float v : {d.color.x, d.color.y, d.color.z, d.opacity, d.roughness, d.softness, d.depth}) {
+                            put_number(line, v);
+                        }
+                        put_number(line, d.seed);
+                        decals.push_back(std::move(line));
                     }
                     for (const BakedItem& it : b.items) {
-                        items.push_back({it.layer, it.item, it.x, it.z, f(it.scale), f(it.yaw), f(it.align), f(it.sink)});
+                        std::string line;
+                        put_number(line, it.layer);
+                        put_number(line, it.item);
+                        put_number(line, it.x);
+                        put_number(line, it.z);
+                        for (const float v : {it.scale, it.yaw, it.align, it.sink}) put_number(line, v);
+                        items.push_back(std::move(line));
                     }
                     baked.push_back({{"from", b.from}, {"to", b.to}, {"decals", std::move(decals)}, {"layers", b.layers},
                                      {"items", std::move(items)}});
@@ -4981,8 +5017,8 @@ bool read_ground_point(const Json& json, GroundPoint& out) {
 }
 
 // A path step's "baked" stretches (save writes them): each {from, to, decals, layers, items}, a
-// decal [x, z, yaw, along, across, shape, r, g, b, opacity, roughness, softness, depth, seed] and
-// an item [layer, item, x, z, scale, yaw, align, sink]; check_recipe_step checks the ranges.
+// decal a line "x z yaw along across shape r g b opacity roughness softness depth seed" and an
+// item a line "layer item x z scale yaw align sink"; check_recipe_step checks the ranges.
 void read_baked(Reader& r, const std::string& path, RecipeStep& s, std::string& error) {
     const Json* baked = r.get("baked", false);
     if (baked == nullptr || !r.ok()) return;
@@ -4990,15 +5026,6 @@ void read_baked(Reader& r, const std::string& path, RecipeStep& s, std::string& 
         r.fail("baked", "must be an array of at most " + std::to_string(k_max_baked_stretches) + " stretches");
         return;
     }
-    const auto numbers = [](const Json& a, usize n) {
-        if (!a.is_array() || a.size() != n) return false;
-        for (const Json& v : a) {
-            // (Within a float's range too: read as floats, then checked.)
-            if (!v.is_number() || !std::isfinite(v.get<double>()) || std::abs(v.get<double>()) > 1.0e30) return false;
-        }
-        return true;
-    };
-    const auto whole = [](const Json& v) { return v.is_number_unsigned() && v.get<u64>() <= 0xffffffffull; };
     for (usize k = 0; k < baked->size() && error.empty(); ++k) {
         const std::string at = path + ".baked[" + std::to_string(k) + "]";
         Reader br((*baked)[k], at, error);
@@ -5013,25 +5040,27 @@ void read_baked(Reader& r, const std::string& path, RecipeStep& s, std::string& 
             } else {
                 b.decals.reserve(decals->size());
                 for (usize i = 0; i < decals->size() && br.ok(); ++i) {
-                    const Json& d = (*decals)[i];
-                    if (!numbers(d, 14) || !whole(d[5]) || !whole(d[13])) {
+                    const Json& line = (*decals)[i];
+                    double d[14];
+                    if (!line.is_string() || !read_numbers(line.get_ref<const std::string&>(), d, 14) || !whole_u32(d[5]) ||
+                        !whole_u32(d[13])) {
                         br.fail("decals[" + std::to_string(i) + "]",
-                                "must be [x, z, yaw, along, across, shape, r, g, b, opacity, roughness, softness, depth, seed]");
+                                "must be \"x z yaw along across shape r g b opacity roughness softness depth seed\"");
                         break;
                     }
                     BakedDecal o;
-                    o.x = d[0].get<double>();
-                    o.z = d[1].get<double>();
-                    o.yaw = d[2].get<float>();
-                    o.along = d[3].get<float>();
-                    o.across = d[4].get<float>();
-                    o.shape = d[5].get<u32>();
-                    o.color = {d[6].get<float>(), d[7].get<float>(), d[8].get<float>()};
-                    o.opacity = d[9].get<float>();
-                    o.roughness = d[10].get<float>();
-                    o.softness = d[11].get<float>();
-                    o.depth = d[12].get<float>();
-                    o.seed = d[13].get<u32>();
+                    o.x = d[0];
+                    o.z = d[1];
+                    o.yaw = static_cast<float>(d[2]);
+                    o.along = static_cast<float>(d[3]);
+                    o.across = static_cast<float>(d[4]);
+                    o.shape = static_cast<u32>(d[5]);
+                    o.color = {static_cast<float>(d[6]), static_cast<float>(d[7]), static_cast<float>(d[8])};
+                    o.opacity = static_cast<float>(d[9]);
+                    o.roughness = static_cast<float>(d[10]);
+                    o.softness = static_cast<float>(d[11]);
+                    o.depth = static_cast<float>(d[12]);
+                    o.seed = static_cast<u32>(d[13]);
                     b.decals.push_back(o);
                 }
             }
@@ -5055,20 +5084,22 @@ void read_baked(Reader& r, const std::string& path, RecipeStep& s, std::string& 
             } else {
                 b.items.reserve(items->size());
                 for (usize i = 0; i < items->size() && br.ok(); ++i) {
-                    const Json& d = (*items)[i];
-                    if (!numbers(d, 8) || !whole(d[0]) || !whole(d[1])) {
-                        br.fail("items[" + std::to_string(i) + "]", "must be [layer, item, x, z, scale, yaw, align, sink]");
+                    const Json& line = (*items)[i];
+                    double d[8];
+                    if (!line.is_string() || !read_numbers(line.get_ref<const std::string&>(), d, 8) || !whole_u32(d[0]) ||
+                        !whole_u32(d[1])) {
+                        br.fail("items[" + std::to_string(i) + "]", "must be \"layer item x z scale yaw align sink\"");
                         break;
                     }
                     BakedItem o;
-                    o.layer = d[0].get<u32>();
-                    o.item = d[1].get<u32>();
-                    o.x = d[2].get<double>();
-                    o.z = d[3].get<double>();
-                    o.scale = d[4].get<float>();
-                    o.yaw = d[5].get<float>();
-                    o.align = d[6].get<float>();
-                    o.sink = d[7].get<float>();
+                    o.layer = static_cast<u32>(d[0]);
+                    o.item = static_cast<u32>(d[1]);
+                    o.x = d[2];
+                    o.z = d[3];
+                    o.scale = static_cast<float>(d[4]);
+                    o.yaw = static_cast<float>(d[5]);
+                    o.align = static_cast<float>(d[6]);
+                    o.sink = static_cast<float>(d[7]);
                     b.items.push_back(o);
                 }
             }

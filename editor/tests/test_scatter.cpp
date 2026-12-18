@@ -2802,6 +2802,13 @@ GIANT_TEST("bake_path: stretches, the next stretch and the gaps between; a baked
     // A stretch unbaked from the middle, the wear turned off: only it goes procedural (no wear there now).
     GIANT_CHECK(f.run("unbake_path", {{"step", 0}, {"from", 120}, {"to", 130}}).ok);
     GIANT_CHECK(f.state.scene.recipe.steps[0].baked.size() == 3);
+    // Unbaking exactly a stretch leaves its neighbours (touching it end to end); a point takes its own.
+    GIANT_CHECK(f.run("unbake_path", {{"step", 0}, {"from", 50}, {"to", 100}}).ok);
+    GIANT_CHECK(f.state.scene.recipe.steps[0].baked.size() == 2 && f.state.scene.recipe.steps[0].baked[0].to == 50.0);
+    GIANT_CHECK(f.commands.undo() && f.state.scene.recipe.steps[0].baked.size() == 3);
+    GIANT_CHECK(f.run("unbake_path", {{"step", 0}, {"from", 60}, {"to", 60}}).ok);
+    GIANT_CHECK(f.state.scene.recipe.steps[0].baked.size() == 2);
+    GIANT_CHECK(f.commands.undo());
     Json off = f.run("get_ground_recipe").value["steps"][0];
     off["wear"] = 0;
     GIANT_CHECK(f.run("set_ground_recipe", {{"steps", Json::array({off})}}).ok);

@@ -108,6 +108,9 @@ ScatterFeatureInputs scatter_feature_inputs(const std::vector<Water>& water, con
 // layers) where the nodes read it: the shapes, names and tags of what they look at, not a lake's
 // level or the water's colour. Allocates nothing: cheap to ask each frame.
 bool scatter_world_changed(const ScatterFeatureInputs& seen, const Scene& scene, std::span<const ScatterLayer> layers);
+// With `seen` alike to the scene's world (scatter_world_changed false): its paths' baked lists
+// made the scene's own where they are alike copies, so the next frames compare a pointer.
+void scatter_world_share(ScatterFeatureInputs& seen, const Scene& scene, std::span<const ScatterLayer> layers);
 // Where two gatherings differ: a box round each body of water, line or place added, gone or changed
 // (its old and its new place).
 std::vector<ScatterArea> scatter_world_changes(const ScatterFeatureInputs& before, const ScatterFeatureInputs& after);

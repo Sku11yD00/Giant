@@ -186,44 +186,62 @@ Crushed crush_baked(world::GroundRecipe& recipe, std::span<const ScatterPlacer::
         double c = 1.0, s = 0.0, reach = 0.0;
     };
     std::vector<Near> near;
+    std::vector<u32> huge;
     std::unordered_map<u64, std::vector<u32>> squares;
     for (const ScatterPlacer::Crusher& d : crushers) {
         const double reach = world::dent_reach(d.dent);
-        if (!(reach > 0.0) || reach > 4096.0) continue;
+        if (!(reach > 0.0)) continue;
         const auto k = static_cast<u32>(near.size());
         near.push_back({&d, std::cos(static_cast<double>(d.dent.yaw)), std::sin(static_cast<double>(d.dent.yaw)), reach});
+        if (reach > 4096.0) { // (a huge one: looked at by every thing rather than binned)
+            huge.push_back(k);
+            continue;
+        }
         for (i64 j = square_of(d.z - reach); j <= square_of(d.z + reach); ++j) {
             for (i64 i = square_of(d.x - reach); i <= square_of(d.x + reach); ++i) squares[key_of(i, j)].push_back(k);
         }
     }
     // The wear's dents (every one RoadWear cleared by) the same way, by their bowls' reach.
     std::unordered_map<u64, std::vector<u32>> bowls;
+    std::vector<u32> huge_bowls;
     for (u32 k = 0; k < dents.size(); ++k) {
         const PhysicsState::DentMark& d = dents[k];
         const double reach = d.dent.radius * static_cast<double>(std::max(1.0f, d.dent.stretch));
-        if (!(reach > 0.0) || reach > 4096.0) continue;
+        if (!(reach > 0.0)) continue;
+        if (reach > 4096.0) {
+            huge_bowls.push_back(k);
+            continue;
+        }
         for (i64 j = square_of(d.z - reach); j <= square_of(d.z + reach); ++j) {
             for (i64 i = square_of(d.x - reach); i <= square_of(d.x + reach); ++i) bowls[key_of(i, j)].push_back(k);
         }
     }
     const auto lowered_at = [&](double x, double z) {
         double lowered = 0.0;
-        const auto it = squares.find(key_of(square_of(x), square_of(z)));
-        if (it == squares.end()) return lowered;
-        for (const u32 k : it->second) {
+        const auto by = [&](u32 k) {
             const Near& n = near[k];
             const double dx = x - n.d->x, dz = z - n.d->z;
-            if (std::abs(dx) > n.reach || std::abs(dz) > n.reach) continue;
+            if (std::abs(dx) > n.reach || std::abs(dz) > n.reach) return;
             lowered -= static_cast<double>(world::dent_offset(n.d->dent, dx * n.c + dz * n.s, dz * n.c - dx * n.s));
+        };
+        for (const u32 k : huge) by(k);
+        const auto it = squares.find(key_of(square_of(x), square_of(z)));
+        if (it != squares.end()) {
+            for (const u32 k : it->second) by(k);
         }
         return lowered;
     };
     const auto in_a_bowl = [&](const world::BakedDecal& bd) {
         const auto it = bowls.find(key_of(square_of(bd.x), square_of(bd.z)));
-        if (it == bowls.end()) return false;
+        if (it == bowls.end() && huge_bowls.empty()) return false;
         const render::Decal d = RoadWear::decal_of(bd);
-        for (const u32 k : it->second) {
+        for (const u32 k : huge_bowls) {
             if (RoadWear::in_bowl(dents[k], d)) return true;
+        }
+        if (it != bowls.end()) {
+            for (const u32 k : it->second) {
+                if (RoadWear::in_bowl(dents[k], d)) return true;
+            }
         }
         return false;
     };
@@ -242,7 +260,7 @@ Crushed crush_baked(world::GroundRecipe& recipe, std::span<const ScatterPlacer::
                 }
             }
             gone_items[s].assign(b.items.size(), false);
-            for (usize i = 0; i < b.items.size() && !squares.empty(); ++i) {
+            for (usize i = 0; i < b.items.size() && !near.empty(); ++i) {
                 const world::BakedItem& it = b.items[i];
                 if (it.layer >= of.size()) continue;
                 const world::ScatterLayer* l = of[it.layer];
@@ -254,7 +272,7 @@ Crushed crush_baked(world::GroundRecipe& recipe, std::span<const ScatterPlacer::
                 }
             }
             gone_decals[s].assign(b.decals.size(), false);
-            for (usize i = 0; i < b.decals.size() && !bowls.empty(); ++i) {
+            for (usize i = 0; i < b.decals.size() && !dents.empty(); ++i) {
                 if (in_a_bowl(b.decals[i])) {
                     gone_decals[s][i] = true;
                     any = true;
@@ -263,13 +281,19 @@ Crushed crush_baked(world::GroundRecipe& recipe, std::span<const ScatterPlacer::
         }
         if (!any) continue; // (left shared: nothing copied)
         std::vector<world::BakedStretch>& list = step.baked.edit();
+        // (Kept ones moved down in order, by the marks: no reliance on how erase_if visits.)
+        const auto keep = [](auto& v, const std::vector<bool>& gone) {
+            usize kept = 0;
+            for (usize i = 0; i < v.size(); ++i) {
+                if (!gone[i]) v[kept++] = v[i];
+            }
+            const usize went = v.size() - kept;
+            v.resize(kept);
+            return went;
+        };
         for (usize s = 0; s < list.size(); ++s) {
-            usize i = 0;
-            std::erase_if(list[s].items, [&](const world::BakedItem&) { return gone_items[s][i++]; });
-            out.items += static_cast<usize>(std::count(gone_items[s].begin(), gone_items[s].end(), true));
-            i = 0;
-            std::erase_if(list[s].decals, [&](const world::BakedDecal&) { return gone_decals[s][i++]; });
-            out.decals += static_cast<usize>(std::count(gone_decals[s].begin(), gone_decals[s].end(), true));
+            out.items += keep(list[s].items, gone_items[s]);
+            out.decals += keep(list[s].decals, gone_decals[s]);
         }
     }
     return out;
@@ -424,8 +448,12 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
              const double to = args.value("to", world::k_max_recipe_path_length);
              world::RecipeStep out = state.scene.recipe.steps[*k];
              const usize had = out.baked.size();
-             // (Touching [from, to]: a point asked for takes the stretch it lies in.)
-             if (had > 0) std::erase_if(out.baked.edit(), [&](const world::BakedStretch& b) { return b.to >= from && b.from <= to; });
+             // Those overlapping [from, to) (a neighbour only touching it stays); a point asked for
+             // (from = to) takes the stretch it lies in.
+             const auto hit = [&](const world::BakedStretch& b) {
+                 return from < to ? b.to > from && b.from < to : b.from <= from && from < b.to;
+             };
+             if (had > 0) std::erase_if(out.baked.edit(), hit);
              const usize removed = had - out.baked.size();
              if (removed == 0) return CommandResult::failure("no baked stretch there");
              set_step(state, context, *k, std::move(out));
