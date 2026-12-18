@@ -2122,9 +2122,26 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   changes wait as one region. Its voxel world builds the bricks under
   a tile again on its workers, each column a block of stand-in voxels
   (`voxel::BrickBuilder::add_block`: a voxel is whole from a cover of
-  `k_wood_whole` (0.35) up, and under it filled when the cover reaches
-  the dithered threshold of its column, the same all the way up it, so
-  a thin wood is a sparse field of whole squares and any other solid;
+  `k_wood_whole` (0.35) up; a thin wood's (from a quarter of that) is
+  filled too and keeps its share of the far field's crowns
+  (`voxel::cut_keep`, quarters in a cut voxel's lowest red and blue
+  bits, its red and blue then 4 bits each, rounded alike whatever is
+  kept): the march carves crowns only in that share of their squares,
+  and under its crowns' band and between them it is no wood at all, so
+  a thin wood is tree tops with the ground between them, not a field of
+  4 m squares (pale green blocks on the owner's PC, 2026-12-17, where a
+  scene's scatter reach was 600 m), in voxels under `k_thin_voxel`
+  (32 m: some 2 to 2.9 km out, crowns still some 7 pixels wide at 4K;
+  past that, gaps would sparkle: there a thin wood's voxel is a lower
+  slab, by its share kept, coloured towards its ground's, not a whole
+  wood standing nor whole columns), and not where what is over the
+  voxel is not known yet (a brick streaming in: whole meanwhile, not a
+  gap); a thin wood passed through leaves a thick wood behind it its
+  walls of leaves; cones take a thin wood as fog by its share kept
+  (`voxel_opacity`); thinner still,
+  a voxel is filled when the cover reaches a quarter of `k_wood_whole`
+  times the dithered threshold of its column, the same all the way up
+  it, keeping a quarter of its crowns;
   voxels filled and left out one by one, up the wood too, showed from
   afar as a checker of light and dark cubes and steps; its colour taken darker,
   `far_canopy_shade`: 0.83, 15% more or less in patches over 48 m

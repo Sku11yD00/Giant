@@ -81,7 +81,7 @@ u32 pack_voxel(const Vec3& color, const Vec3& normal) {
 
 u32 pack_water_voxel(const Vec3& color) { return pack_voxel(color, {0.0f, 1.0f, 0.0f}) & 0xFFFFu; }
 
-u32 pack_cut_voxel(const Vec3& color, float bottom, float top) {
+u32 pack_cut_voxel(const Vec3& color, float bottom, float top, float keep) {
     // (NaN: a whole voxel's slab.)
     const float lo = bottom >= 0.0f ? std::min(bottom, 1.0f) : 0.0f;
     const float hi = top <= 1.0f ? std::max(top, 0.0f) : 1.0f;
@@ -91,7 +91,20 @@ u32 pack_cut_voxel(const Vec3& color, float bottom, float top) {
     if (b == 0 && t == 0) {
         t = 1; // (0, 0) is water's: an eighth for the least slab
     }
-    return (pack_voxel(color, {0.0f, 1.0f, 0.0f}) & 0xFFFFu) | (b << 4 | t) << 24;
+    // Kept crowns: quarters (1 to 3; 0 for all) in red's lowest bit (high) and blue's (low); red
+    // and blue in the 4 bits over them (RGB 4-6-4: rounded alike whatever is kept, so woods kept
+    // by different shares side by side are the same colour).
+    const auto root = [](float c) { return std::sqrt(std::max(0.0f, c)); }; // (NaN: 0)
+    const auto bits4 = [&](float c) { return static_cast<u32>(std::lround(std::min(root(c), 1.0f) * 15.0f)); };
+    const u32 quarters = keep >= 0.125f && keep < 0.875f ? static_cast<u32>(std::lround(keep * 4.0f)) : 0u;
+    const u32 rgb = (bits4(color.x) << 1 | quarters >> 1) << 11 | (pack_voxel(color, {0.0f, 1.0f, 0.0f}) & 0x07E0u) |
+                    (bits4(color.z) << 1 | (quarters & 1u));
+    return rgb | (b << 4 | t) << 24;
+}
+
+float cut_keep(u32 voxel) {
+    const u32 quarters = (voxel >> 11 & 1u) << 1 | (voxel & 1u);
+    return cut_voxel(voxel) && quarters != 0u ? static_cast<float>(quarters) * 0.25f : 1.0f;
 }
 
 float cut_bottom(u32 voxel) { return cut_voxel(voxel) ? static_cast<float>(voxel >> 28) / 16.0f : 0.0f; }
@@ -99,9 +112,11 @@ float cut_bottom(u32 voxel) { return cut_voxel(voxel) ? static_cast<float>(voxel
 float cut_top(u32 voxel) { return cut_voxel(voxel) ? static_cast<float>((voxel >> 24 & 15u) + 1u) / 16.0f : 1.0f; }
 
 Vec3 unpack_color(u32 voxel) {
-    const float r = static_cast<float>(voxel >> 11 & 31u) / 31.0f;
+    // (A cut voxel's red and blue: 4 bits each over the kept crowns' bits, pack_cut_voxel.)
+    const bool cut = cut_voxel(voxel);
+    const float r = cut ? static_cast<float>(voxel >> 12 & 15u) / 15.0f : static_cast<float>(voxel >> 11 & 31u) / 31.0f;
     const float g = static_cast<float>(voxel >> 5 & 63u) / 63.0f;
-    const float b = static_cast<float>(voxel & 31u) / 31.0f;
+    const float b = cut ? static_cast<float>(voxel >> 1 & 15u) / 15.0f : static_cast<float>(voxel & 31u) / 31.0f;
     return {r * r, g * g, b * b};
 }
 
@@ -495,13 +510,23 @@ bool BrickBuilder::fills(const Part& part, u32 index) const {
     return part.weight > 0.0f && (part.solid || part.cover >= threshold(index));
 }
 
-bool BrickBuilder::fills_wood(const Part& part, u32 index) const {
-    // A far wood (blocks alone): whole wherever its cover is over k_wood_whole, and a thin one a
-    // sparse field by squares (the threshold of the voxel's column, the same up it), never a field of
-    // single voxels filled and left out at random, in height too: seen from afar that was a checker of
-    // light and dark cubes and steps (the tops of voxels deeper in, unlit, between the ones filled).
+bool BrickBuilder::fills_wood(const Part& part, u32 index, bool blocks) const {
+    // A far wood (blocks alone): whole wherever its cover is over k_wood_whole; a thin one from a
+    // quarter of that whole too (the march keeps its share of crowns, wood_keep: so a thin wood is
+    // crowns with the ground between, not a field of 4 m squares standing as pale blocks, the
+    // owner's PC 2026-12-17); thinner, a sparse field by squares (the threshold of the voxel's
+    // column, the same up it, times a quarter of k_wood_whole: those filled keep a quarter of the
+    // crowns), never a field of single voxels filled and left out at random, in height too: seen
+    // from afar that was a checker of light and dark cubes and steps.
+    // (Leafy crowns standing in, not blocks: whole from k_wood_whole, else by squares.)
     const u32 column = index & ~(7u << 3); // (voxel_index: x + 8 * (y + 8 * z); y taken out)
-    return part.weight > 0.0f && (part.solid || part.cover >= k_wood_whole || part.cover >= threshold(column));
+    const float thin = blocks ? 0.25f * k_wood_whole : 1.0f;
+    return part.weight > 0.0f && (part.solid || part.cover >= std::min(thin, k_wood_whole) || part.cover >= thin * threshold(column));
+}
+
+float BrickBuilder::wood_keep(const Part& part) {
+    // (Quarters, rounded: from 7/8 of k_wood_whole up, all.)
+    return part.solid ? 1.0f : std::clamp(part.cover / k_wood_whole, 0.25f, 1.0f);
 }
 
 Brick BrickBuilder::build() const {
@@ -544,14 +569,32 @@ Brick BrickBuilder::build() const {
         const bool leafy = !blocks && sum.shapes && sum.canopy >= 0.5f * sum.stand.weight;
         const bool crowns = leafy && m_voxel_size >= k_crown_voxel;
         const bool water = sum.water.weight > 0.0f && sum.water.cover >= k_water_share;
-        if ((blocks || crowns ? fills_wood(sum.stand, i) : fills(sum.stand, i)) && !(blocks && water)) {
-            const Vec3 color = sum.stand.color / sum.stand.weight;
+        if ((blocks || crowns ? fills_wood(sum.stand, i, blocks) : fills(sum.stand, i)) && !(blocks && water)) {
+            Vec3 color = sum.stand.color / sum.stand.weight;
             const float bottom = blocks && !fills(own, i) ? std::min(sum.block_bottom, 1.0f) : 0.0f;
-            const float top = blocks ? std::min(std::min(sum.block_bottom, 1.0f) + sum.block_thick / sum.block, 1.0f) : 1.0f;
+            float top = blocks ? std::min(std::min(sum.block_bottom, 1.0f) + sum.block_thick / sum.block, 1.0f) : 1.0f;
             if (blocks) {
+                float keep = wood_keep(sum.stand);
+                if (keep < 1.0f && m_voxel_size >= k_thin_voxel) {
+                    // A thin wood in a voxel as coarse as k_thin_voxel (some 2 km out and on): its
+                    // crowns there a few pixels wide, the march shows no gaps (they would sparkle),
+                    // so a lower slab, its colour taken towards its ground's by what is not wood:
+                    // not a whole wood standing (darker, greener) nor whole columns (blocks).
+                    if (sum.ground.weight > 0.0f) {
+                        color = lerp(sum.ground.color / sum.ground.weight, color, keep);
+                    }
+                    // (Only the wood's top voxel: one it goes on up from stays whole to it, so the
+                    // two meet and no gap opens between them on a slope.)
+                    const float floor = std::min(sum.block_bottom, 1.0f);
+                    if (top < 31.0f / 32.0f) {
+                        top = std::max(floor + (top - floor) * keep, std::min(floor + 1.0f / 16.0f, 1.0f));
+                    }
+                    keep = 1.0f;
+                }
                 // (Even a whole one: a far wood's voxels are known by it, so the march can find
                 // the wood's top over a slab too thin for its crowns, voxel_march.slang.)
-                brick.set(i, pack_cut_voxel(color, bottom > 1.0f / 32.0f ? bottom : 0.0f, top < 31.0f / 32.0f ? top : 1.0f), true);
+                brick.set(i, pack_cut_voxel(color, bottom > 1.0f / 32.0f ? bottom : 0.0f, top < 31.0f / 32.0f ? top : 1.0f, keep),
+                          true);
             } else if (crowns) {
                 // (Darker, as a far tile's: the leaves' shade and the gaps between them, lost in one
                 // voxel, are not in its colour; the far woods beside it match.)
