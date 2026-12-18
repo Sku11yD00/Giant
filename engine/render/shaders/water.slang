@@ -103,7 +103,7 @@ static const float k_face_period = 32.0;    // metres fallen down a fall's face 
 static const float k_face_fall_least = 4.0; // m/s its froth falls down a face, at least
 static const float k_face_fall_most = 12.0; // and at most (faster, the pattern moved more than a cell a frame and strobed)
 static const float k_aerated = 0.85;        // how much of the deep's colour gives way to it, at most
-static const float k_aerated_light = 0.55;  // of the froth's light it gives back
+static const float k_aerated_light = 0.78;  // of the froth's light it gives back (at 0.55 the gaps read as grey smudges on the white: PC water_sandbox4)
 static const float k_foam_albedo = 0.8;
 // The water's edge: its surface (mirror, glint, foam) fades into the bed over the last few centimetres, the
 // line lapping in and out, so it is no hard line along the ground's triangles (PC 12-17: "stylized" edges).

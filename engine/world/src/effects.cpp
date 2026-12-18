@@ -155,9 +155,9 @@ std::vector<ParticleLook> make_looks() {
         l.life_max = 3.0f;
         l.size_start = 0.6f;
         l.size_end = 3.0f;
-        l.color_start = {0.92f, 0.94f, 0.96f};
-        l.color_end = {0.9f, 0.92f, 0.95f};
-        l.opacity_start = 0.75f;
+        l.color_start = {0.97f, 0.98f, 1.0f};
+        l.color_end = {0.95f, 0.97f, 1.0f};
+        l.opacity_start = 1.0f; // (at 0.75 the ground showed through: beige, like dust, PC water_sandbox4)
         l.opacity_end = 0.0f;
         l.gravity = 0.15f; // (hanging and rolling over the pool: at 0.5 they landed in half a second and sat still)
         l.buoyancy = 0.1f;
