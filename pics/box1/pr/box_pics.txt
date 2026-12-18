@@ -1,0 +1,21 @@
+town 20.33; stalls [(-11.0, 44.0), (11.0, 44.0), (-13.0, 54.0), (13.0, 54.0)]; house0 (-7.5, -25.0)
+box1_0dry_crates0.png GPU 3.81 ms
+rain: ground {"ice": 0.0, "snow_cover": 0.0, "wetness": 0.999492347240448}
+box1_rain_awning.png GPU 5.25 ms
+box1_rain_wallfoot.png GPU 6.24 ms
+box1_rain_crates0.png GPU 4.35 ms
+wet clear: ground {"ice": 0.0, "snow_cover": 0.0, "wetness": 0.9990567564964294}
+box1_wet_crates0.png GPU 4.07 ms
+box1_wet_crates1.png GPU 3.61 ms
+box1_wet_crates2.png GPU 3.95 ms
+box1_wet_crates3.png GPU 4.46 ms
+box1_wet_wallfoot.png GPU 5.80 ms
+after wet shots: ground {"ice": 0.0, "snow_cover": 0.0, "wetness": 0.9969077110290527}
+snow: ground {"ice": 0.0003699429507832974, "snow_cover": 1.0, "wetness": 0.9969061017036438}
+box1_snow_crates0.png GPU 3.51 ms
+box1_snow_crates1.png GPU 4.61 ms
+box1_snow_crates2.png GPU 4.13 ms
+box1_snow_crates3.png GPU 4.61 ms
+box1_snow_awning.png GPU 6.01 ms
+box1_snow_wallfoot.png GPU 6.63 ms
+after snow shots: ground {"ice": 0.0011462775291875005, "snow_cover": 1.0, "wetness": 0.9969061017036438}
