@@ -19,6 +19,7 @@ namespace giant::world {
 
 inline constexpr usize k_max_sound_emitters = 1024;
 inline constexpr usize k_max_reverb_zones = 256;
+inline constexpr usize k_max_sound_name_bytes = 64; // a sound's name (load_sound's)
 inline constexpr float k_max_sound_loudness = 100.0f; // at 1 m
 inline constexpr float k_max_sound_reach = 5000.0f;   // metres
 inline constexpr float k_max_reverb_seconds = 12.0f; // (the mixer's longest tail)
@@ -28,7 +29,7 @@ inline constexpr float k_max_reverb_zone_size = 100000.0f; // metres across
 // drawn) plus `position` as an offset.
 struct SoundEmitter {
     std::string name;  // unique in the scene, 1 to k_max_name_bytes on one line
-    std::string sound; // a sound's name (load_sound's, or one made here: river, sea, lapping, tone...)
+    std::string sound; // 1 to k_max_sound_name_bytes on one line: a sound's name (load_sound's, or one made here: river, sea, lapping, tone...)
     DVec3 position{};  // world metres; with `entity`, an offset from where it is (world axes)
     u64 entity = 0;    // 0: none
     float loudness = 1.0f; // its level at 1 m (0 to k_max_sound_loudness)
@@ -67,7 +68,8 @@ std::string sound_emitter_problem(const SoundEmitter& emitter);
 std::string reverb_zone_problem(const ReverbZone& zone);
 // How deep `point` is inside the zone (metres from its nearest face; under 0: outside).
 double reverb_zone_depth(const ReverbZone& zone, const DVec3& point);
-// How much it has the listener at `point`: 0 outside, 1 at `blend` in from its edges or deeper.
+// How much it has the listener at `point`: 0 outside, 1 at `blend` in from its edges or deeper (a
+// blend past half its smallest side: to its middle, so even a small zone is whole there).
 float reverb_zone_weight(const ReverbZone& zone, const DVec3& point);
 
 } // namespace giant::world

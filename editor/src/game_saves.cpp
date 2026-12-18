@@ -1,6 +1,7 @@
 // Game saves in the editor: gathered at once, written and read on a job,
 // applied over frames.
 #include "game_saves.h"
+#include "audio_state.h"
 
 #include "far_ground.h"
 
@@ -234,6 +235,7 @@ struct GameSaves::Sections {
     std::vector<Following> followers;
     std::vector<HandState::Saved> hands;
     std::optional<RideState::Saved> ride;
+    std::map<std::string, bool> sounds_switched; // emitters a game turned on or off (play_sound_emitter)
 };
 
 struct GameSaves::Pending {
@@ -511,6 +513,12 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
         }
         following = list.size();
         sections["followers"] = Json{{"followers", std::move(list)}}.dump(1) + "\n";
+    }
+    // The sound emitters the game turned on or off this play (play_sound_emitter).
+    if (state.audio != nullptr) {
+        Json switched = Json::object();
+        for (const auto& [name, on] : state.audio->emitter_overrides()) switched[name] = on;
+        sections["sounds"] = Json{{"switched", std::move(switched)}}.dump(1) + "\n";
     }
     // Who offers a hand or holds the player on one (only while simulating; one being taken back is not
     // kept; those of a load still waited for are).
@@ -1087,6 +1095,15 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                     f.settings = FollowerState::within(f.settings);
                     p->sections.followers.push_back(f);
                 }
+            } else if (name == "sounds") {
+                const Json switched = j.value("switched", Json::object());
+                if (!only_keys(j, {"switched"}) || !switched.is_object() || switched.size() > world::k_max_sound_emitters)
+                    return fail(file + ": bad sounds");
+                for (const auto& [emitter, on] : switched.items()) {
+                    if (!on.is_boolean() || emitter.empty() || emitter.size() > world::k_max_name_bytes)
+                        return fail(file + ": a bad switched sound emitter");
+                    p->sections.sounds_switched[emitter] = on.get<bool>();
+                }
             } else if (name == "hands") {
                 if (!only_keys(j, {"hands", "ride"}) || !j.value("hands", Json::array()).is_array() ||
                     j.value("hands", Json::array()).size() > HandState::k_max_hands)
@@ -1293,6 +1310,7 @@ void GameSaves::take(EditorState& state) {
     if (state.followers != nullptr) state.followers->clear();
     if (const auto around = hands_around(state)) state.hands->clear(*around); // (reaching in it)
     if (const auto around = rides_around(state)) state.rides->clear(*around); // (ridden in it)
+    if (state.audio != nullptr) state.audio->clear_emitter_overrides(); // (switched in it)
     if (state.orders != nullptr) state.orders->clear(); // (told in it)
     if (state.ragdolls != nullptr && state.meshes != nullptr) state.ragdolls->clear(state.scene, *state.meshes); // (lying in it)
     forget_base(); // (another game now: the other base is not of it)
@@ -1396,6 +1414,11 @@ void GameSaves::finish_load(EditorState& state) {
                 ++m_status.grown;
             }
         }
+    }
+    // The sound emitters the game had switched.
+    if (state.audio != nullptr) {
+        state.audio->clear_emitter_overrides();
+        for (const auto& [emitter, on] : s.sounds_switched) state.audio->set_emitter_playing(emitter, on);
     }
     // Who followed whom (their entities in or not: each follows once it and its leader are).
     m_status.followers = 0;

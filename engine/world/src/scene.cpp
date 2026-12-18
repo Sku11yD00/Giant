@@ -2519,7 +2519,7 @@ void read_one_cutscene(Reader& r, Cutscene& c, std::string& error) {
 void read_sound_emitters(Reader& root, std::vector<SoundEmitter>& out, std::string& error) {
     read_named_list(root, "sound_emitters", k_max_sound_emitters, out, error, [&](Reader& r, const std::string&, SoundEmitter& e) {
         r.string("name", e.name, true, k_max_name_bytes);
-        r.string("sound", e.sound, true, k_max_name_bytes);
+        r.string("sound", e.sound, true, k_max_sound_name_bytes);
         r.get("position", true);
         r.vec3("position", e.position, -1e8, 1e8);
         r.id("entity", e.entity, false, k_max_any_entity_id);

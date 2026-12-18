@@ -27,6 +27,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace giant::editor {
@@ -212,6 +213,7 @@ public:
     void set_emitter_playing(const std::string& name, bool playing);
     void clear_emitter_overrides();
     std::optional<bool> emitter_playing_override(const std::string& name) const;
+    const std::map<std::string, bool>& emitter_overrides() const { return m_emitter_overrides; } // (saved with a game)
     struct Room {
         std::string zone;
         float weight = 0.0f; // 0 to 1
@@ -227,7 +229,8 @@ public:
 
     // The scene as a sound meets it: the physics' ray (null: none) within
     // physics_reach, the terrain marched past it, the nearer hit taken.
-    audio::RayCast ray_cast(const world::Scene& scene, const PhysicsState* physics) const;
+    // `skip_entity` (read at each cast; null or 0: none): that entity's bodies are let through too.
+    audio::RayCast ray_cast(const world::Scene& scene, const PhysicsState* physics, const u64* skip_entity = nullptr) const;
     double physics_reach = 1000.0;
 
     // `sound` made at `at`, `loudness` its level at 1 m, heard at the listener now; `rate`: how fast it
@@ -389,12 +392,16 @@ private:
         std::string name;
         bool looked = false, occluded = false;
         bool top = false; // (set_soundscape's, while it runs: among those heard)
+        std::string sound_name;                   // what `sound` was found for
+        audio::SoundId sound = audio::k_no_sound; // (sounds are never taken away: kept once found)
         u32 slot = 0;     // 0: none (else the slot + 1)
     };
     std::vector<EmitterKept> m_emitters;
     struct Candidate {
         u32 index = 0;
+        audio::SoundId sound = audio::k_no_sound;
         float level = 0.0f; // heard, occlusion as last found
+        float open = 0.0f;  // heard with nothing between
         double distance = 0.0;
         DVec3 at{};
     };
@@ -406,6 +413,7 @@ private:
     u64 m_emitter_casts = 0;
     bool m_emitters_sounding = false; // a slot was given last frame (else none to clear)
     std::optional<Room> m_room;
+    float m_room_sent = 0.0f; // the tail's length last given the mixer (set_room)
     Sent m_last_sent;
 
     // Drop-in lip sync (load): the bakes' results, handed over from the worker under m_lip_mutex

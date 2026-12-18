@@ -9,12 +9,12 @@ namespace giant::world {
 
 namespace {
 
-std::string name_problem(const std::string& name) {
-    if (name.empty() || name.size() > k_max_name_bytes) {
-        return "a name of 1 to " + std::to_string(k_max_name_bytes) + " bytes is needed";
+std::string name_problem(const std::string& name, usize most = k_max_name_bytes, const char* what = "name") {
+    if (name.empty() || name.size() > most) {
+        return std::string("a ") + what + " of 1 to " + std::to_string(most) + " bytes is needed";
     }
     if (std::any_of(name.begin(), name.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7f; })) {
-        return "its name must be one line, without control characters";
+        return std::string("its ") + what + " must be one line, without control characters";
     }
     return {};
 }
@@ -38,9 +38,7 @@ std::optional<ReverbShape> reverb_shape_from_string(std::string_view name) {
 
 std::string sound_emitter_problem(const SoundEmitter& e) {
     if (std::string bad = name_problem(e.name); !bad.empty()) return bad;
-    if (e.sound.empty() || e.sound.size() > k_max_name_bytes) {
-        return "a sound's name of 1 to " + std::to_string(k_max_name_bytes) + " bytes is needed";
-    }
+    if (std::string bad = name_problem(e.sound, k_max_sound_name_bytes, "sound's name"); !bad.empty()) return bad;
     if (!place_ok(e.position)) return "its position must be finite, within 1e8 m";
     if (e.entity > k_max_any_entity_id) return "its entity id is too large";
     if (!within(e.loudness, 0.0f, k_max_sound_loudness)) return "its loudness must be 0 to 100";
@@ -79,8 +77,12 @@ double reverb_zone_depth(const ReverbZone& zone, const DVec3& point) {
 float reverb_zone_weight(const ReverbZone& zone, const DVec3& point) {
     const double depth = reverb_zone_depth(zone, point);
     if (!(depth >= 0.0)) return 0.0f; // (outside, or not a number)
-    if (zone.blend <= 0.0f) return 1.0f;
-    return static_cast<float>(std::min(depth / static_cast<double>(zone.blend), 1.0));
+    // (Its middle is as deep as it gets: a blend past that is cut to it.)
+    const double middle = zone.shape == ReverbShape::sphere ? 0.5 * zone.size.x
+                                                            : 0.5 * std::min({zone.size.x, zone.size.y, zone.size.z});
+    const double blend = std::min(static_cast<double>(zone.blend), middle);
+    if (blend <= 0.0) return 1.0f;
+    return static_cast<float>(std::min(depth / blend, 1.0));
 }
 
 } // namespace giant::world

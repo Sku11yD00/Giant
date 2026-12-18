@@ -1406,11 +1406,12 @@ def main() -> int:
         started = time.monotonic()
         while time.monotonic() - started < 30:
             call("ping")
-            emitters, zones = tool("get_sound_emitters"), tool("get_reverb_zones")
-            if emitters["heard"] >= 1 and zones["room"] is not None:
+            emitter = tool("get_sound_emitters", {"name": "smoke"})["emitters"][0]
+            room = tool("get_reverb_zones")["room"]
+            if "heard" in emitter and room is not None:
                 break
-        check(emitters["emitters"][0]["heard"]["distance"] < 5.5 and zones["room"]["zone"] == "smoke",
-              f"a sound emitter is heard and the camera is in its reverb zone, got {emitters} {zones}")
+        check(emitter.get("heard", {}).get("distance", 99) < 5.5 and (room or {}).get("zone") == "smoke",
+              f"a sound emitter is heard and the camera is in its reverb zone, got {emitter} {room}")
         tool("remove_sound_emitter", {"all": True})
         tool("remove_reverb_zone", {"all": True})
         shot = tool("fire", {"origin": [0, 2, -200], "direction": [0, 0, 1], "resolve": True})

@@ -67,7 +67,9 @@ GIANT_TEST("sound emitters and reverb zones: made, changed, refused, removed, un
     GIANT_CHECK(r.ok && r.value["reach"] == 25.0 && r.value["loudness"] == 1.0 && !r.value.contains("missing"));
     r = f.run("set_sound_emitter", {{"name", "ghost"}, {"sound", "not_loaded"}, {"position", {0.0, 0.0, 0.0}}});
     GIANT_CHECK(r.ok && r.value["missing"] == true);
-    GIANT_CHECK(!f.run("set_sound_emitter", {{"name", "hum"}, {"entity", 99}}).ok); // no such entity
+    r = f.run("set_sound_emitter", {{"name", "ghost"}, {"entity", 99}}); // (not here: kept, silent till it is)
+    GIANT_CHECK(r.ok && r.value["entity_missing"] == true);
+    GIANT_CHECK(!f.run("set_sound_emitter", {{"name", "hum"}, {"sound", std::string(65, 'a')}}).ok);
     GIANT_CHECK(!f.run("set_sound_emitter", {{"name", "hum"}, {"reach", 0.5}}).ok);
     r = f.run("set_sound_emitter", {{"name", "hum"}, {"loudness", 3.0}});
     GIANT_CHECK(r.ok && f.state.scene.sound_emitters[0].loudness == 3.0f && f.state.scene.sound_emitters[0].reach == 25.0f);
@@ -209,6 +211,8 @@ GIANT_TEST("reverb zones: the one the listener is most in shapes what is played;
     // At its edge, half way through its blend: half of it.
     f.hear({19.0, 0.0, 0.0});
     GIANT_CHECK(f.audio.room() && std::fabs(f.audio.room()->weight - 0.5f) < 1e-5f);
+    const audio::Heard edge = f.audio.play(f.state.scene, nullptr, *tone, {12.0, 0.0, 0.0}, 1.0f, none);
+    GIANT_CHECK(std::fabs(f.audio.last_sent().reverb_seconds - 0.5f * (edge.reverb_seconds + 3.0f)) < 1e-4f);
     Json r = f.run("get_reverb_zones").value;
     GIANT_CHECK(r["room"]["zone"] == "hall" && r["zones"][0]["listener_in"].get<double>() > 0.49);
     // Outside: none, plays as traced.
@@ -225,6 +229,53 @@ GIANT_TEST("reverb zones: the one the listener is most in shapes what is played;
     f.hear({0.0, 0.0, 0.0});
     for (int k = 0; k < 20; ++k) f.audio.update(f.state.camera, 0.1);
     GIANT_CHECK(std::fabs(f.audio.mixer().stats().reverb_seconds - 3.0f) < 0.1f);
+}
+
+GIANT_TEST("sound emitters: one found muffled is heard again when the wall goes; its own entity does not muffle it; a missing sound takes no slot; slots kept by name") {
+    Fixture f;
+    // Heard through nothing at all (through 0) behind a wall: dropped, but looked at again once the wall is gone.
+    GIANT_CHECK(f.run("set_sound_emitter", {{"name", "hum"}, {"sound", "tone"}, {"position", {20.0, 2.0, 0.0}}, {"through", 0.0}}).ok);
+    const ai::CommandResult wall = f.run("create_entity", {{"shape", "cube"}, {"position", {10.0, 2.0, 0.0}}, {"scale", {1.0, 4.0, 10.0}}, {"body", "fixed"}});
+    GIANT_CHECK(wall.ok);
+    f.physics.flush(f.state.scene);
+    f.hear({0.0, 2.0, 0.0});
+    f.hear({0.0, 2.0, 0.0});
+    GIANT_CHECK(f.heard("hum") == nullptr || f.heard("hum")->gain == 0.0f);
+    GIANT_CHECK(f.run("delete_entities", {{"ids", Json::array({wall.value["id"]})}}).ok);
+    f.physics.flush(f.state.scene);
+    f.hear({0.0, 2.0, 0.0});
+    f.hear({0.0, 2.0, 0.0});
+    const AudioState::EmitterHeard* h = f.heard("hum");
+    GIANT_CHECK(h != nullptr && !h->occluded && h->gain > 0.04f);
+    // On a crate 2 m across: its own body does not muffle it; another crate between does.
+    const ai::CommandResult crate = f.run("create_entity", {{"shape", "cube"}, {"position", {30.0, 2.0, 0.0}}, {"scale", {2.0, 2.0, 2.0}}, {"body", "fixed"}});
+    GIANT_CHECK(crate.ok);
+    const u64 id = crate.value["id"].get<u64>();
+    f.physics.flush(f.state.scene);
+    GIANT_CHECK(f.run("set_sound_emitter", {{"name", "radio"}, {"sound", "tone"}, {"entity", id}, {"position", {0.0, 0.0, 0.0}}}).ok);
+    const AudioState::EntityPlace where = [&](u64 e) -> std::optional<DVec3> {
+        if (const world::Entity* en = f.state.scene.find(e)) return en->transform.position;
+        return std::nullopt;
+    };
+    f.hear({24.0, 2.0, 0.0}, where);
+    h = f.heard("radio");
+    GIANT_CHECK(h != nullptr && !h->occluded);
+    // A sound not loaded: kept but takes no slot (the twelve go to those heard).
+    for (int k = 0; k < 12; ++k) {
+        GIANT_CHECK(f.run("set_sound_emitter", {{"name", "mute" + std::to_string(k)}, {"sound", "not_loaded"}, {"position", {0.0, 2.0, 1.0}}, {"loudness", 50.0}}).ok);
+    }
+    f.hear({0.0, 2.0, 0.0}, where);
+    GIANT_CHECK(f.heard("hum") != nullptr && f.heard("radio") != nullptr && f.audio.emitters_heard().size() == 2);
+    // Taking away one made before them leaves their slots as they were.
+    const u32 hum_slot = f.heard("hum")->slot, radio_slot = f.heard("radio")->slot;
+    GIANT_CHECK(hum_slot != radio_slot);
+    GIANT_CHECK(f.run("set_sound_emitter", {{"name", "first"}, {"sound", "tone"}, {"position", {0.0, 2.0, 5.0}}}).ok);
+    std::rotate(f.state.scene.sound_emitters.rbegin(), f.state.scene.sound_emitters.rbegin() + 1, f.state.scene.sound_emitters.rend()); // (now first)
+    f.hear({0.0, 2.0, 0.0}, where);
+    GIANT_CHECK(f.heard("hum")->slot == hum_slot && f.heard("radio")->slot == radio_slot && f.heard("first") != nullptr);
+    GIANT_CHECK(f.run("remove_sound_emitter", {{"name", "first"}}).ok);
+    f.hear({0.0, 2.0, 0.0}, where);
+    GIANT_CHECK(f.heard("hum")->slot == hum_slot && f.heard("radio")->slot == radio_slot);
 }
 
 GIANT_TEST("sound emitters and reverb zones: 1024 emitters and 256 zones heard among walls, a frame kept cheap") {

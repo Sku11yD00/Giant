@@ -489,7 +489,7 @@ void Mixer::mix_beds(u32 n, float* chunk) {
     const float ease_out = 1.0f - std::exp(-static_cast<float>(n) / (k_bed_out * static_cast<float>(k_sample_rate)));
     for (Bed& b : *m_beds) {
         // Faded out: the sound asked for (if another) starts from silence.
-        if (b.next != b.id && std::max(b.left, b.right) < 1e-4f) {
+        if (b.next != b.id && std::max({b.left, b.right, b.send}) < 1e-4f) {
             b.id = b.next;
             b.sound = b.id != k_no_sound ? m_audio_sounds[b.id - 1].get() : nullptr;
             b.at = 0;

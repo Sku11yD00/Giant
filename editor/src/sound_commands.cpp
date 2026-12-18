@@ -64,6 +64,7 @@ Json emitter_json(const EditorState& state, const world::SoundEmitter& e) {
              {"occlude", e.occlude},
              {"through", e.through},
              {"playing", e.playing}};
+    if (e.entity != 0 && state.scene.find(e.entity) == nullptr) one["entity_missing"] = true;
     if (state.audio != nullptr) {
         if (!state.audio->find(e.sound)) one["missing"] = true; // (no sound by that name loaded yet)
         if (const auto o = state.audio->emitter_playing_override(e.name)) one["playing_now"] = *o;
@@ -183,8 +184,9 @@ void register_sound_commands(ai::CommandRegistry& registry, EditorState& state) 
          "from a place, heard by distance and muffled through walls (a stream, a radio, a fire, a generator's hum). Heard "
          "in the editor and in play. `name` names it (a new name makes one, which needs `sound` and `position`); only "
          "the fields given change. `sound` a sound's name (load_sound's, or one made here: river, sea, lapping, tone, ...; "
-         "one not loaded yet is kept, silent until it is); `position` [x, y, z] metres, or with `entity` (an id; 0: none) "
-         "an offset from where that entity is drawn (it moves with it); `loudness` its level at 1 m (0 to 100, default 1); "
+         "one not loaded yet is kept, silent until it is; 1 to 64 bytes); `position` [x, y, z] metres, or with `entity` (an id; 0: none) "
+         "an offset from where that entity is drawn (it moves with it; one not here, as in a world's cell not loaded, "
+         "is silent until it is: get_sound_emitters `entity_missing`); `loudness` its level at 1 m (0 to 100, default 1); "
          "`reach` metres it is heard to (1 to 5000, default 40), faded out over its last fifth; `size` metres within "
          "which it is heard from all round (0 to 100: a waterfall, a crowd); `occlude` (default true): when something "
          "stands between it and the listener (bodies or the ground, not characters) it is heard at `through` of its "
@@ -196,7 +198,7 @@ void register_sound_commands(ai::CommandRegistry& registry, EditorState& state) 
               {"required", {"name"}},
               {"properties",
                {{"name", name_schema()},
-                {"sound", name_schema()},
+                {"sound", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_sound_name_bytes}}},
                 {"position", vec3_schema(-1e8, 1e8)},
                 {"entity", {{"type", "integer"}, {"minimum", 0}, {"maximum", world::k_max_any_entity_id}}},
                 {"loudness", number_schema(0, world::k_max_sound_loudness)},
@@ -225,11 +227,7 @@ void register_sound_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (args.contains("sound")) e.sound = args["sound"].get<std::string>();
              if (args.contains("position")) e.position = dvec3_of(args["position"]);
              if (args.contains("entity")) {
-                 const u64 id = args["entity"].get<u64>();
-                 if (id != 0 && state.scene.find(id) == nullptr) {
-                     return CommandResult::failure("there is no entity " + std::to_string(id));
-                 }
-                 e.entity = id;
+                 e.entity = args["entity"].get<u64>(); // (one not here, as in a world's cell not loaded: silent till it is)
              }
              if (args.contains("loudness")) e.loudness = args["loudness"].get<float>();
              if (args.contains("reach")) e.reach = args["reach"].get<float>();
@@ -315,7 +313,7 @@ void register_sound_commands(ai::CommandRegistry& registry, EditorState& state) 
          "degrees a box is turned about up; `seconds` the tail's length to silence (0.1 to 12, default 1.5); `wet` "
          "how much of each sound's direct level goes into it (0 to 2, default 0.3); `blend` metres in from its "
          "edges over which it fades in (0 to 100, default 1). Where zones overlap, the one the listener is most in "
-         "wins (ties: the smaller). Sounds played while the listener is outside are traced as before. `enabled` "
+         "wins (ties: the smaller); a blend past half its smallest side reaches full at its middle. Sounds played while the listener is outside are traced as before. `enabled` "
          "false: kept but not heard. At most 256. Saved with the scene or world. Undoable. Returns the zone as "
          "get_reverb_zones shows it.",
          Json{{"type", "object"},

@@ -1912,6 +1912,23 @@ GIANT_TEST("world: sound emitters and reverb zones are saved and read back; bad 
     Scene twice = scene;
     twice.sound_emitters.push_back(plain);
     GIANT_CHECK(refused(save_scene(twice)));
+    // Read from text: a bad shape, a key not known, a short reach, a size of two numbers, no position.
+    std::string good;
+    for (const char c : save_scene(scene)) // (compact: none of its strings hold spaces)
+        if (c != ' ' && c != '\n') good += c;
+    GIANT_CHECK(!refused(good));
+    const auto with = [&](const std::string& from, const std::string& to) {
+        std::string t = good;
+        const usize at = t.find(from);
+        GIANT_CHECK(at != std::string::npos);
+        if (at != std::string::npos) t.replace(at, from.size(), to);
+        return t;
+    };
+    GIANT_CHECK(refused(with("\"shape\":\"sphere\"", "\"shape\":\"cone\"")));
+    GIANT_CHECK(refused(with("\"name\":\"stream\"", "\"name\":\"stream\",\"pitch\":2")));
+    GIANT_CHECK(refused(with("\"reach\":60.0", "\"reach\":0.5")));
+    GIANT_CHECK(refused(with("\"size\":[30.0,30.0,30.0]", "\"size\":[30.0,30.0]")));
+    GIANT_CHECK(refused(with("\"sound\":\"river\"", "\"sound\":\"riv\\ner\"")));
     // Weight: 0 outside, rising over the blend, 1 deeper; a box turned by its yaw.
     ReverbZone box;
     box.size = {10.0f, 4.0f, 2.0f};
@@ -1921,6 +1938,21 @@ GIANT_TEST("world: sound emitters and reverb zones are saved and read back; bad 
     GIANT_CHECK(reverb_zone_weight(box, {0.0, 0.0, 0.0}) == 1.0f);
     box.yaw_degrees = 90.0f; // its long side now along z
     GIANT_CHECK(reverb_zone_weight(box, {0.0, 0.0, 4.5}) > 0.4f && reverb_zone_weight(box, {4.5, 0.0, 0.0}) == 0.0f);
+    // The way it turns, as a camera's (+yaw turns -Z towards -X): a box 10 long along its own -Z end,
+    // turned 30 degrees, reaches towards -X.
+    ReverbZone arm;
+    arm.size = {1.0f, 1.0f, 10.0f};
+    arm.position = {0.0, 0.0, 0.0};
+    arm.yaw_degrees = 30.0f;
+    arm.blend = 0.0f;
+    const double s30 = 0.5, c30 = 0.8660254;
+    GIANT_CHECK(reverb_zone_weight(arm, {-4.0 * s30, 0.0, -4.0 * c30}) == 1.0f);
+    GIANT_CHECK(reverb_zone_weight(arm, {4.0 * s30, 0.0, -4.0 * c30}) == 0.0f);
+    // A blend past half the smallest side: full at the middle.
+    ReverbZone small;
+    small.size = {1.0f, 1.0f, 1.0f};
+    small.blend = 1.0f;
+    GIANT_CHECK(reverb_zone_weight(small, {0.0, 0.0, 0.0}) == 1.0f);
     ReverbZone ball;
     ball.shape = ReverbShape::sphere;
     ball.size = {10.0f, 10.0f, 10.0f};

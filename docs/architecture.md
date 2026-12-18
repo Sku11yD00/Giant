@@ -9509,24 +9509,30 @@ the mixer's ambience slots 4 to 15 (`Mixer::set_ambience`, eased on the
 audio thread), each keeping its slot while it stays among them (a slot
 handed on fades the old sound out first). Occlusion is one ray from the
 listener (`ray_cast`: bodies, then the terrain marched; characters let
-through), stopping `size` (at least 0.5 m) short of the emitter so its
-own entity's body does not hide it; blocked, it is heard at `through`
+through, and the emitter's own entity's bodies), stopping `size` (at least
+0.5 m) short of the emitter; blocked, it is heard at `through`
 (default 0.15, about 16 dB) with its highs over 900 Hz gone. Rays a
 frame: the 12 heard, then those never looked at, then the rest in turn
 from where the last frame stopped, 16 in all (1024 emitters among walls
 cost about 22 us a frame in a release build). Within `size` (and from
 1 m to 2 m of any) a slot is spread all round, so walking through one
-does not swing it from ear to ear. A game may switch one for its play
-(`play_sound_emitter`, on the key list; forgotten when play stops).
+does not swing it from ear to ear. Whether one may be heard goes by its
+level in the open (so one found behind a wall is still looked at again,
+and one gone out of hearing is found afresh when it comes back); which
+are heard goes by the level as last found; one whose sound is not loaded
+takes no slot. What is kept for each (slot, occlusion) is matched by
+name, so adding or taking one away does not move the others. A game may
+switch one for its play (`play_sound_emitter`, on the key list; kept in
+a game save, forgotten when play stops).
 
 A reverb zone is a box or a sphere with a tail `seconds` long and `wet`.
 The one the listener is most in (`reverb_zone_weight`: depth over its
 `blend`, ties to the smaller: a room in a hall) shapes every play sent
 meanwhile (`AudioState::send`, through which all of the editor's plays
-go): its send moves from the traced one toward `wet` times its loudest
-tap by the weight, and its tail takes the zone's length. The mixer's
-`set_room` holds the tail at that length while the listener is in a zone
-(plays no longer set it), and the emitters' slots send `wet` times the
+go): its send and its tail's length move from the traced ones toward
+`wet` times its loudest tap and the zone's length by the weight. From
+half way in, the mixer's `set_room` holds the tail at the zone's length
+(plays no longer set it; sent only when it changes), and the emitters' slots send `wet` times the
 weight of their level into it (`Ambience::reverb_send`), so a stream heard
 in a cave rings with it. Limits: one ray an emitter (no way round an
 edge, no thickness: one wall or ten muffle alike), emitters of the same
