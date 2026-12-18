@@ -215,6 +215,15 @@ void EditorPanels::draw(const FrameInfo& frame) {
         view_max = ImVec2(central->Pos.x + central->Size.x, central->Pos.y + central->Size.y);
         m_viewport.draw(view_min.x, view_min.y, view_max.x, view_max.y);
     }
+    {
+        const ImVec2 all = ImGui::GetIO().DisplaySize;
+        if (all.x > 0.0f && all.y > 0.0f && view_max.x > view_min.x && view_max.y > view_min.y) {
+            m_state.view_area[0] = std::clamp(view_min.x / all.x, 0.0f, 1.0f);
+            m_state.view_area[1] = std::clamp(view_min.y / all.y, 0.0f, 1.0f);
+            m_state.view_area[2] = std::clamp(view_max.x / all.x, 0.0f, 1.0f);
+            m_state.view_area[3] = std::clamp(view_max.y / all.y, 0.0f, 1.0f);
+        }
+    }
     if (!m_state.game_mode) {
         const PanelSpec* graph_panel = layout.find(ScatterGraphPanel::k_name);
         m_scatter_graph.draw_overlay(graph_panel != nullptr && graph_panel->open);

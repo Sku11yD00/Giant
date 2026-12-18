@@ -503,6 +503,9 @@ struct EditorState {
     // The program runs as a game (--game <world>): the game's menus lead (game_menus.h), its UI
     // always shows, and no editor panel is drawn. Set by main (and tests).
     bool game_mode = false;
+    // The viewport's free area between the editor's docked panels, as shares of the window (x0, y0, x1, y1;
+    // set by the panels each frame): the game's UI is laid out in it, not under the panels. All of it in a game.
+    float view_area[4] = {0.0f, 0.0f, 1.0f, 1.0f};
     bool vsync_now = true; // as the program started: its frames wait for the display
     // The program's own file and where its C# API is (package_game copies them; empty: not known).
     std::string program;

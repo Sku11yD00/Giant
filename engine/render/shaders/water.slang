@@ -113,6 +113,7 @@ static const float k_water_cone = 0.05;      // the voxel cone's width (tangent)
 static const uint k_seen_step = 8;           // one water pixel in this many each way is counted (Renderer::water_seen)
 static const float k_planar_ray = 20.0;      // metres along the mirror direction at which the mirrored view is looked up (what a wave's lean moves the image by)
 static const float k_flow_period = 2.0;      // seconds running water carries its waves before they start again (water.h's k_water_flow_period)
+static const float k_streak = 4.0;           // fast water's froth this many times as long (along the flow) as wide
 static const float k_run_rough = 4.0;        // m/s at which running water is as rough as it gets of itself (rapids roughen it more)
 static const float k_slope_most = 10.0;      // a vertex's slope: snorm16 of this (water.h's k_water_slope_most)
 static const float k_surf_period = 6.0;      // seconds between waves running in (water.h's k_water_surf_period)
@@ -1136,7 +1137,18 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // (None on still or slow water: its crests stay clear.)
     // (Under whole ice no foam shows.)
     const bool lumpy = rapids > 0.0 || speed > 2.0 || (shore > 0.0 && look.waves > 0.0 && frozen < 1.0);
-    const float lumps = lumpy ? white_lumps(crest, at, flow, footprint, weather) : crest;
+    // (Fast water's froth is drawn out along it in streaks, up to k_streak times as long as wide by 8 m/s: on
+    // a fall round lumps saturated into one flat sheet.)
+    float lumps = crest;
+    if (lumpy) {
+        const float stretch = 1.0 + (k_streak - 1.0) * saturate((speed - 2.0) / 6.0);
+        const float2 dir = speed > 1e-3 ? flow / speed : float2(1.0, 0.0);
+        const float2 across = float2(-dir.y, dir.x);
+        // (Measured along the flow in metres over `stretch`: the same noise, long; carried at the same speed.)
+        const float2 at_s = dir * (dot(at, dir) / stretch) + across * dot(at, across);
+        const float2 flow_s = dir * (speed / stretch);
+        lumps = white_lumps(crest, at_s, flow_s, footprint, weather);
+    }
     // The shore's foam: soft, thinning out over the shallows as it deepens
     // and broken into lumps (carried down a river), never a solid band: its
     // inner edge followed the depth's contour, which on a bank steeper than
@@ -1144,8 +1156,10 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float shore_foam = look.waves > 0.0
                                  ? saturate(shore * 1.25 - 0.45 + (lumps - 0.5) * 1.2) * shore * saturate(look.waves)
                                  : 0.0;
+    // (The froth's share sets how much: a fall is mostly white, broken by streaks of clear water running down
+    // it, never one solid sheet; at 1.5 the lumps' spread saturated it everywhere in rapids.)
     const float white = rapids > 0.0 || speed > 2.0
-                            ? saturate(rapids * 1.7 + saturate((speed - 2.0) / 6.0) * 0.6 - 0.7 + (lumps - 0.5) * 1.5) *
+                            ? saturate(rapids * 1.4 + saturate((speed - 2.0) / 6.0) * 0.6 - 0.7 + (lumps - 0.5) * 2.2) *
                                   saturate(rapids * 20.0 + (speed - 2.0))
                             : 0.0;
     // Surf: where it shoals, waves run in to the shore in bands (their

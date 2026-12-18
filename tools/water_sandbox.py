@@ -68,7 +68,8 @@ CRATES = 8                 # dropped by F
 LIVE_WAIT = 45.0           # seconds of the editor's own the live water may take to bake, each way
 MIST = [1.0, 2.0, 4.0, 0.0]
 HOURS = [("morning", 8.0), ("noon", 12.5), ("evening", 18.6), ("night", 23.0)]
-WEATHER = [("clear", "clear", 0.0), ("rain", "rain", 0.0), ("a storm", "storm", 0.0), ("snow, the lake frozen", "snow", 1.0)]
+WEATHER = [("clear", "clear", 0.0, 0.0), ("rain", "rain", 0.0, 0.0), ("a storm", "storm", 0.0, 0.0),
+           ("snow, the lake frozen", "snow", 1.0, 0.8)]  # (name, preset, ice, snow lying: on the ice too, so it reads)
 PLACES = ["the great fall", "the lower fall", "the river's mouth into the lake", "the lake's shore",
           "the boulders in the current", "the river into the sea", "the open sea", "the pond (L: live water)"]
 
@@ -187,11 +188,11 @@ class Valley:
         else:
             out.append(out[-1])
         mid = sum(BOULDERS_X) / 2.0
-        out.append(self.bank_view(self.river_at(mid), BOULDERS_X[0], back=-15.0, side=1.0, up=4.0,
-                                  look_ahead=mid - BOULDERS_X[0]))
+        # (Across at the rocks from a little upstream: from further along the bank the river is a sliver.)
+        out.append(self.bank_view(self.river_at(mid), mid, back=-14.0, side=1.0, up=3.0, look_ahead=6.0))
         river = into_sea or self.river_at(800.0)
         mouth = river["path"][-1]
-        out.append(self.bank_view(river, mouth["x"], back=-50.0, side=1.0, up=5.0, look_ahead=60.0))
+        out.append(self.bank_view(river, mouth["x"], back=-30.0, side=1.0, up=4.0, look_ahead=20.0))
         # The open sea: from the beach south of the mouth, out over the water.
         sz = mouth["z"] - 40.0
         while sz > mouth["z"] - 400.0 and (self.ground(mouth["x"] - 30.0, sz) or 0.0) < 1.0:
@@ -249,6 +250,23 @@ def build(tool, folder):
     tool("set_water_rocks", {"on": True})
     tool("set_water_falls", {"on": True, "amount": 1.0})
     tool("set_world_streaming", {"scatter_radius": 600})
+
+
+def open_views(tool, places):
+    """No trees or bushes in the way of a place's view (the recipe's woods come down to the water): each scatter
+    layer erased along the line from where you stand to what you look at, and round the pond."""
+    layers = [layer["name"] for layer in tool("get_scatter").get("layers", [])]
+    px, pz = pond_centre()
+    strokes = [([[round(px, 2), round(pz, 2)]], POND_R * 2.6)]
+    for eye, look in places:
+        dx, dz = look[0] - eye[0], look[2] - eye[2]
+        n = math.hypot(dx, dz) or 1.0
+        reach = min(n, 90.0)
+        strokes.append(([[round(eye[0] + dx / n * reach * t / 8.0, 2), round(eye[2] + dz / n * reach * t / 8.0, 2)]
+                         for t in range(9)], 9.0))
+    for name in layers:
+        for points, radius in strokes:
+            tool("brush_scatter", {"layer": name, "mode": "erase", "points": points, "radius": radius})
 
 
 def pond_centre():
@@ -382,8 +400,8 @@ class Show:
             return f"time: {HOURS[self.hour][0]}"
         if key == "y":
             self.weather = (self.weather + 1) % len(WEATHER)
-            name, preset, ice = WEATHER[self.weather]
-            self.tool("set_weather", {"preset": preset, "ice": ice})
+            name, preset, ice, snow = WEATHER[self.weather]
+            self.tool("set_weather", {"preset": preset, "ice": ice, "snow_cover": snow})
             return f"weather: {name}"
         if key == "k":
             self.keys_shown = not self.keys_shown
@@ -511,6 +529,7 @@ def main():
                 tool("get_engine_info")
             falls = sorted(tool("get_water_falls", {"most": 8})["falls"], key=lambda f: f["at"][0])  # (upstream first)
             places = water.places(falls)
+            open_views(tool, places)
             plan = key_plan()
             begin(tool, plan)
             show = Show(editor, places, boulders)

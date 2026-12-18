@@ -5995,7 +5995,10 @@ water's waves, never seen starting again); the clock is folded on the CPU in dou
 water is rougher (taller, broader-glinting waves, up to 4 m/s, and
 rapids more: running water ripples even with `waves` 0) and foams on its
 crests from 2 m/s; rapids foam on most of their crests (white water),
-the crests mixed with lumps of froth carried with the flow (value noise
+the crests mixed with lumps of froth carried with the flow, drawn out
+along it in streaks on fast water (up to 4 times as long as wide by 8 m/s:
+a fall is mostly white with clear water running down between, not one
+solid sheet) (value noise
 over the ground place, 1.6 and 0.8 m, from two starts half a period apart
 as the waves are, scaled back to one's spread where they cross-fade;
 `white_lumps`): the waves' few crests alone lie in a regular lattice of
@@ -9816,7 +9819,11 @@ and load, settings), which also route the real mouse and keys to screens.
   distance into coverage over `fwidth` of it (an edge about a pixel wide
   on screen at any size) and lays the outline under the fill.
 - **Editor** (`GameUi`): drawn over the scene, under the panels, while
-  playing (`set_game_ui` "always": in the editor too, for screenshots;
+  playing; its screens, toasts and subtitles laid out in the viewport's
+  free area between the docked panels (`EditorState::view_area`, set by
+  the panels each frame; a game uses the whole window), so a HUD anchored
+  to a corner is not hidden under a panel. The crosshair stays at the
+  window's middle, where the view aims (`set_game_ui` "always": in the editor too, for screenshots;
   "never"). One UI unit is a pixel at 1080 lines high (scaled by height /
   1080). For now: a crosshair while playing (dark-edged), toasts at the
   bottom ("Saved" or "Autosaved" when a save is written; `show_toast`), a
