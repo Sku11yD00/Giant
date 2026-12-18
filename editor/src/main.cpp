@@ -85,6 +85,7 @@
 #include "water_wake.h"
 #include "giant/world/water.h"
 #include "weather_state.h"
+#include "path_draw_tool.h"
 #include "scatter_brush_tool.h"
 #include "terrain_brush_tool.h"
 #include "terrain_meshes.h"
@@ -897,6 +898,7 @@ int run(const Options& options) {
     }
     editor::TerrainBrushTool terrain_brush;
     editor::ScatterBrushTool scatter_brush;
+    editor::PathDrawTool path_draw;
     // Records the scene and the panels into `target` (an sRGB image).
     // Where the main thread's time goes each frame (get_engine_info's
     // phases_since): mark(p) gives p the time since the last mark.
@@ -996,7 +998,7 @@ int run(const Options& options) {
         {
             // The terrain's parts, within its phase (a screenshot's frame is the command's).
             const auto paint_began = clock::now();
-            terrain_paint.update(state.scene.terrain, *renderer);
+            terrain_paint.update(state.scene.terrain, state.scene.recipe, *renderer);
             if (!in_screenshot) {
                 const editor::TerrainMeshes::PartsMs& parts = terrain_meshes.last_parts_ms();
                 const auto part = [&](editor::TerrainPart p) -> float& {
@@ -1509,6 +1511,8 @@ int run(const Options& options) {
                                      static_cast<float>(window->point_height()), delta, state, commands);
                 scatter_brush.update(input, ui->wants_mouse(), static_cast<float>(window->point_width()),
                                      static_cast<float>(window->point_height()), delta, state, commands);
+                path_draw.update(input, ui->wants_mouse(), ui->wants_keyboard(), static_cast<float>(window->point_width()),
+                                 static_cast<float>(window->point_height()), state, commands);
             }
             if (!cutscenes.drives_camera()) viewport_camera.update(state.camera, delta);
         }
