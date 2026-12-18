@@ -517,6 +517,7 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
     // The sound emitters the game turned on or off this play (play_sound_emitter).
     if (state.audio != nullptr) {
         Json switched = Json::object();
+        state.audio->keep_emitter_overrides(state.scene); // (only those of emitters here: at most one each)
         for (const auto& [name, on] : state.audio->emitter_overrides()) switched[name] = on;
         sections["sounds"] = Json{{"switched", std::move(switched)}}.dump(1) + "\n";
     }

@@ -256,6 +256,7 @@ void register_sound_commands(ai::CommandRegistry& registry, EditorState& state) 
                  if (to != state.scene.sound_emitters) put_emitters(state, context, std::move(to));
              });
              if (error) return CommandResult::failure(*error);
+             if (state.audio != nullptr) state.audio->keep_emitter_overrides(state.scene);
              return CommandResult::success(emitters_report(state));
          }});
 

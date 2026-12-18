@@ -225,6 +225,12 @@ GIANT_TEST("reverb zones: the one the listener is most in shapes what is played;
     GIANT_CHECK(f.run("set_reverb_zone", {{"name", "closet"}, {"enabled", false}}).ok);
     f.hear({0.0, 0.0, 0.0});
     GIANT_CHECK(f.audio.room() && f.audio.room()->zone == "hall");
+    // Ties go to the smaller by volume: a sphere 6 m across (113 m3) over a 5 m box (125 m3).
+    GIANT_CHECK(f.run("set_reverb_zone", {{"name", "ball"}, {"shape", "sphere"}, {"position", {50.0, 0.0, 0.0}}, {"size", 6.0}, {"blend", 0.0}}).ok);
+    GIANT_CHECK(f.run("set_reverb_zone", {{"name", "cube"}, {"position", {50.0, 0.0, 0.0}}, {"size", 5.0}, {"blend", 0.0}}).ok);
+    f.hear({50.0, 0.0, 0.0});
+    GIANT_CHECK(f.audio.room() && f.audio.room()->zone == "ball");
+    GIANT_CHECK(f.run("remove_reverb_zone", {{"name", "ball"}}).ok && f.run("remove_reverb_zone", {{"name", "cube"}}).ok);
     // The tail's length follows the room (eased): heard with no plays at all.
     f.hear({0.0, 0.0, 0.0});
     for (int k = 0; k < 20; ++k) f.audio.update(f.state.camera, 0.1);

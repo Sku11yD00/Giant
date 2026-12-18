@@ -387,7 +387,18 @@ void AudioState::send(audio::Play play) {
     m_mixer.play(std::move(play));
 }
 
-void AudioState::set_emitter_playing(const std::string& name, bool playing) { m_emitter_overrides[name] = playing; }
+void AudioState::set_emitter_playing(const std::string& name, bool playing) {
+    // (At most one an emitter there may be: past that, those of emitters gone since are let go first.)
+    if (m_emitter_overrides.size() >= world::k_max_sound_emitters && !m_emitter_overrides.contains(name)) return;
+    m_emitter_overrides[name] = playing;
+}
+
+void AudioState::keep_emitter_overrides(const world::Scene& scene) {
+    std::erase_if(m_emitter_overrides, [&](const auto& o) {
+        return std::none_of(scene.sound_emitters.begin(), scene.sound_emitters.end(),
+                            [&](const world::SoundEmitter& e) { return e.name == o.first; });
+    });
+}
 
 void AudioState::clear_emitter_overrides() { m_emitter_overrides.clear(); }
 
@@ -407,7 +418,7 @@ void AudioState::set_soundscape(const world::Scene& scene, const PhysicsState* p
         const float w = world::reverb_zone_weight(z, listener);
         if (w <= 0.0f) continue;
         const double volume = z.shape == world::ReverbShape::sphere
-                                  ? static_cast<double>(z.size.x) * z.size.x * z.size.x
+                                  ? 3.14159265358979323846 / 6.0 * static_cast<double>(z.size.x) * z.size.x * z.size.x // (x across)
                                   : static_cast<double>(z.size.x) * z.size.y * z.size.z;
         if (best == nullptr || w > best_weight || (w == best_weight && volume < best_volume)) {
             best = &z;
@@ -861,10 +872,14 @@ audio::RayCast AudioState::ray_cast(const world::Scene& scene, const PhysicsStat
             // (And a giant's limbs: her voice and her footfalls start inside them.)
             const sim::PhysicsWorld& w = physics->world();
             sim::PhysicsWorld::RayFilter filter;
-            const u64 skip = skip_entity != nullptr ? *skip_entity : 0;
-            filter.accept = [&w, physics, skip](sim::BodyId id, u64 user) {
-                return !w.is_character_body(id) && physics->stand_in(id) == 0 && (skip == 0 || user != skip);
-            };
+            // (Two pointers, no more: std::function keeps that in place, so a cast allocates nothing.)
+            if (skip_entity == nullptr || *skip_entity == 0) {
+                filter.accept = [&w, physics](sim::BodyId id, u64) { return !w.is_character_body(id) && physics->stand_in(id) == 0; };
+            } else {
+                filter.accept = [physics, skip_entity](sim::BodyId id, u64 user) {
+                    return user != *skip_entity && !physics->world().is_character_body(id) && physics->stand_in(id) == 0;
+                };
+            }
             const auto hit = w.raycast(from, dir, std::min(max_distance, reach), filter);
             if (hit) {
                 best.hit = true;

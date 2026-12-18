@@ -212,6 +212,8 @@ public:
     // clear_emitter_overrides (play stopping). The scene's own `playing` stays as it is.
     void set_emitter_playing(const std::string& name, bool playing);
     void clear_emitter_overrides();
+    // Those of emitters the scene no longer has let go (a removed one's switch is not a new one's of its name).
+    void keep_emitter_overrides(const world::Scene& scene);
     std::optional<bool> emitter_playing_override(const std::string& name) const;
     const std::map<std::string, bool>& emitter_overrides() const { return m_emitter_overrides; } // (saved with a game)
     struct Room {
