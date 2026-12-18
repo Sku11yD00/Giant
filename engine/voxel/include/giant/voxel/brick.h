@@ -24,13 +24,14 @@ inline constexpr u32 k_brick_voxels = k_brick_edge * k_brick_edge * k_brick_edge
 constexpr u32 voxel_index(u32 x, u32 y, u32 z) { return x + k_brick_edge * (y + k_brick_edge * z); }
 // The share of a voxel water must cover to show over the ground there (BrickBuilder).
 inline constexpr float k_water_share = 0.5f;
-// A far wood's voxel (BrickBuilder::add_block) is whole from this cover up; under it, a thin wood:
+// A far wood's voxel (BrickBuilder::add_block) keeps all its crowns' squares from this cover up
+// (whole from k_wood_closed); under k_wood_closed, a thin wood:
 // its voxels filled with the share of crowns kept (cut_keep) the march carves, the ground showing
 // between them (under a quarter kept, filled or not by squares as well).
 inline constexpr float k_wood_whole = 0.35f;
 // A far wood's cover from which its canopy is closed: its voxels whole (walls of leaves, no gaps).
 // Under it a thin wood, three quarters of its crowns kept at most (cut_keep).
-inline constexpr float k_wood_closed = 0.6f;
+inline constexpr float k_wood_closed = 0.5f;
 // A thin wood's voxel this wide (metres) and wider keeps no gaps (the march's crowns there a few
 // pixels wide: gaps would sparkle): a lower slab, coloured towards its ground. Matches
 // voxel_march.slang's k_thin_voxel.
@@ -67,7 +68,7 @@ constexpr bool water_voxel(u32 voxel) { return (voxel >> 16) == 0u; }
 // its high 4 bits, top sixteenths less one in its low 4. The far field and
 // every march see only the slab (render/shaders/voxel_march.slang), so a
 // wood lower than a coarse voxel is a low slab there, not a cube.
-// `keep`: of a thin wood (cover under k_wood_whole), the share of the far field's crowns kept
+// `keep`: of a thin wood (cover under k_wood_closed), the share of the far field's crowns kept
 // (a quarter, a half or three quarters; 1, any other: all, a wood whole), in the colour's lowest
 // red and blue bits (red and blue then 4 bits each, rounded alike whatever is kept: unpack_color).
 u32 pack_cut_voxel(const Vec3& color, float bottom, float top, float keep = 1.0f);

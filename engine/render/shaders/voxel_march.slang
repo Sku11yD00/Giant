@@ -267,7 +267,9 @@ float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bo
     // Samples a third of a crown's spacing apart across the ground (or as many as allowed: the
     // narrowest crown is two of them wide).
     const float run = length(dir.xz) * (t_end - t_in);
-    const uint samples = clamp(uint(ceil(run * 3.0 / k_crown_size)), 1u, k_crown_samples);
+    // (A thin wood met by a ray not the view's, a shadow's or the sky's: a third as many at most.
+    // Most of those go on through it, between its crowns, voxel after voxel.)
+    const uint samples = clamp(uint(ceil(run * 3.0 / k_crown_size)), 1u, thin && !walls ? max(k_crown_samples / 3u, 1u) : k_crown_samples);
     for (uint s = 0; s <= samples; ++s) {
         const float t = t_in + (t_end - t_in) * float(s) / float(samples);
         const float3 q = p + dir * t;
