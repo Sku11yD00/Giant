@@ -63,20 +63,22 @@ VIEWS = (("the street", 0.0, 0.0, 36.0), ("over the square, 30 m", 0.0, 30.0, 48
 LIFT_PARK = -60.0          # metres under the town where the lift waits
 # The lights G puts down: (name, metres ahead, lamp, the body it hangs on: (height of its middle, scale, emissive
 # share) or None, its pole: height or None, aim: None (as the lamp's kind has it), 'ahead' (where you look,
-# a little down) or 'up' (60 degrees over where you look)). Spot lamps shine down the entity's own -y.
+# a little down) or 'up' (60 degrees over where you look)). Spot lamps shine down the entity's own -y. Each
+# lamp's shadow_near clears its own body (else the body's faces shadow all of its light).
 LIGHTS = (
     ("lantern", 3.0, {"kind": "point", "color": [1.0, 0.7, 0.4], "intensity": 3.0, "range": 10.0,
-                      "source_radius": 0.08}, (2.2, [0.25, 0.35, 0.25], 0.7), None, None),
+                      "source_radius": 0.08, "shadow_near": 0.25}, (2.2, [0.25, 0.35, 0.25], 0.7), None, None),
     ("street light", 4.0, {"kind": "spot", "color": [1.0, 0.85, 0.65], "intensity": 60.0, "range": 25.0,
-                           "inner_degrees": 35.0, "outer_degrees": 55.0, "source_radius": 0.1},
+                           "inner_degrees": 35.0, "outer_degrees": 55.0, "source_radius": 0.1, "shadow_near": 0.4},
      (6.0, [0.6, 0.15, 0.4], 0.5), 6.0, None),
     ("campfire", 3.0, {"kind": "point", "color": [1.0, 0.45, 0.15], "intensity": 8.0, "range": 15.0,
-                       "source_radius": 0.3, "offset": [0.0, 1.5, 0.0]}, (0.15, [0.9, 0.3, 0.9], 1.0), None, None),
+                       "source_radius": 0.3, "offset": [0.0, 1.5, 0.0]},  # (scaled: 0.45 m over its middle)
+     (0.15, [0.9, 0.3, 0.9], 1.0), None, None),
     ("floodlight", 2.0, {"kind": "spot", "color": [1.0, 0.97, 0.9], "intensity": 200.0, "range": 80.0,
-                         "inner_degrees": 12.0, "outer_degrees": 22.0, "source_radius": 0.15},
+                         "inner_degrees": 12.0, "outer_degrees": 22.0, "source_radius": 0.15, "shadow_near": 0.45},
      (1.5, [0.5, 0.4, 0.5], 0.3), None, "ahead"),
     ("searchlight", 2.0, {"kind": "spot", "color": [0.9, 0.95, 1.0], "intensity": 4000.0, "range": 600.0,
-                          "inner_degrees": 2.0, "outer_degrees": 4.0, "source_radius": 0.3},
+                          "inner_degrees": 2.0, "outer_degrees": 4.0, "source_radius": 0.3, "shadow_near": 0.75},
      (0.8, [0.8, 0.8, 0.8], 0.3), None, "up"),
 )
 COLOURS = (("its own", None), ("white", [1.0, 1.0, 1.0]), ("cool", [0.7, 0.85, 1.0]), ("sodium", [1.0, 0.55, 0.15]),
@@ -213,6 +215,8 @@ class Sandbox:
 
     def relight(self):
         """The lights put down given the brightness the keys have set (each keeps its own colour)."""
+        there = {e["id"] for e in self.tool("list_entities", {"limit": 10000})["entities"]}
+        self.placed = [p for p in self.placed if p[0] in there]
         for lamp_id, _, kind in self.placed:
             base = LIGHTS[kind][2]["intensity"]
             self.tool("set_entity", {"id": lamp_id, "lamp": {"intensity": base * self.brightness}})
@@ -279,10 +283,12 @@ class Sandbox:
             self.relight()
         elif kind == "unlight":
             gone = self.placed[-1:] if value == "last" else self.placed
-            ids = [i for _, made, _ in gone for i in made]
+            self.placed = self.placed[:-1] if value == "last" else []
+            # (Only those still there: one taken away by other means, an undo, must not stop the rest.)
+            there = {e["id"] for e in tool("list_entities", {"limit": 10000})["entities"]}
+            ids = [i for _, made, _ in gone for i in made if i in there]
             if ids:
                 tool("delete_entities", {"ids": ids})
-            self.placed = self.placed[:-1] if value == "last" else []
         elif kind == "lanterns":
             self.lanterns_on = not self.lanterns_on
             for i in self.lantern_ids():
