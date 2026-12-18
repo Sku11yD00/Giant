@@ -1,0 +1,134 @@
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on wasapi
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] editor: first frame drawn
+fog: NVIDIA GeForce RTX 5090
+[info] editor: imported @tree/broadleaf/1/wood: 23427 triangles, 489 clusters in 9 levels (0.11 s)
+[info] editor: imported @tree/broadleaf/1/leaves: 175896 triangles, 4641 clusters in 10 levels (0.20 s)
+[info] editor: imported @tree/broadleaf/2/wood: 25686 triangles, 526 clusters in 9 levels (0.13 s)
+[info] editor: imported @tree/broadleaf/2/leaves: 176208 triangles, 4684 clusters in 10 levels (0.20 s)
+[info] editor: imported @tree/broadleaf/3/wood: 24030 triangles, 481 clusters in 9 levels (0.12 s)
+[info] editor: imported @tree/broadleaf/3/leaves: 176064 triangles, 4688 clusters in 10 levels (0.20 s)
+[info] editor: imported @tree/conifer/1/wood: 28328 triangles, 679 clusters in 9 levels (0.20 s)
+[info] editor: imported @tree/conifer/1/leaves: 197584 triangles, 8322 clusters in 11 levels (0.34 s)
+[info] editor: imported @tree/conifer/2/wood: 35502 triangles, 862 clusters in 10 levels (0.18 s)
+[info] editor: imported @tree/conifer/2/leaves: 197000 triangles, 8305 clusters in 11 levels (0.34 s)
+fog: set 1_d0.0 ok {"weather": {"changes": 0.0, "cloud_base": 1500.0, "cloud_cover": 0.30000001192092896, "cloud_density": 0.44999998807907104, "cloud_scale": 1.0, "cloud_thickness": 1200.0, "fog_density": 0.0, "fog_height": 50.0, "ground_level": 0.0, "haze": 1.0, "ice": 0.0, "precipitation": 0.0, "snow_cover": 0.0, "
+fog: 1_density_0.00 8.27724838256836 {}
+fog: set 1_d0.05 ok {"weather": {"changes": 0.0, "cloud_base": 1500.0, "cloud_cover": 0.30000001192092896, "cloud_density": 0.44999998807907104, "cloud_scale": 1.0, "cloud_thickness": 1200.0, "fog_density": 0.05000000074505806, "fog_height": 50.0, "ground_level": 0.0, "haze": 1.0, "ice": 0.0, "precipitation": 0.0, "sno
+[info] editor: frame time 14.220920 ms
+fog: 1_density_0.05 7.983712196350098 {}
+fog: set 1_d0.1 ok {"weather": {"changes": 0.0, "cloud_base": 1500.0, "cloud_cover": 0.30000001192092896, "cloud_density": 0.44999998807907104, "cloud_scale": 1.0, "cloud_thickness": 1200.0, "fog_density": 0.10000000149011612, "fog_height": 50.0, "ground_level": 0.0, "haze": 1.0, "ice": 0.0, "precipitation": 0.0, "sno
+fog: 1_density_0.10 8.984831809997559 {}
+fog: set 1_d0.2 ok {"weather": {"changes": 0.0, "cloud_base": 1500.0, "cloud_cover": 0.30000001192092896, "cloud_density": 0.44999998807907104, "cloud_scale": 1.0, "cloud_thickness": 1200.0, "fog_density": 0.20000000298023224, "fog_height": 50.0, "ground_level": 0.0, "haze": 1.0, "ice": 0.0, "precipitation": 0.0, "sno
+fog: 1_density_0.20 9.073823928833008 {}
+fog: set 1_d0.3 ok {"weather": {"changes": 0.0, "cloud_base": 1500.0, "cloud_cover": 0.30000001192092896, "cloud_density": 0.44999998807907104, "cloud_scale": 1.0, "cloud_thickness": 1200.0, "fog_density": 0.30000001192092896, "fog_height": 50.0, "ground_level": 0.0, "haze": 1.0, "ice": 0.0, "precipitation": 0.0, "sno
+[info] editor: frame time 8.404763 ms
+fog: 1_density_0.30 7.219327926635742 {}
+fog: set 1_d0.5 ok {"weather": {"changes": 0.0, "cloud_base": 1500.0, "cloud_cover": 0.30000001192092896, "cloud_density": 0.44999998807907104, "cloud_scale": 1.0, "cloud_thickness": 1200.0, "fog_density": 0.5, "fog_height": 50.0, "ground_level": 0.0, "haze": 1.0, "ice": 0.0, "precipitation": 0.0, "snow_cover": 0.0, "
+fog: 1_density_0.50 3.5768001079559326 {}
+fog: set 1_d0.7 ok {"weather": {"changes": 0.0, "cloud_base": 1500.0, "cloud_cover": 0.30000001192092896, "cloud_density": 0.44999998807907104, "cloud_scale": 1.0, "cloud_thickness": 1200.0, "fog_density": 0.699999988079071, "fog_height": 50.0, "ground_level": 0.0, "haze": 1.0, "ice": 0.0, "precipitation": 0.0, "snow_
+fog: 1_density_0.70 4.117280006408691 {}
+fog: set 1_d0.9 ok {"weather": {"changes": 0.0, "cloud_base": 1500.0, "cloud_cover": 0.30000001192092896, "cloud_density": 0.44999998807907104, "cloud_scale": 1.0, "cloud_thickness": 1200.0, "fog_density": 0.8999999761581421, "fog_height": 50.0, "ground_level": 0.0, "haze": 1.0, "ice": 0.0, "precipitation": 0.0, "snow
+fog: 1_density_0.90 3.4744319915771484 {}
+fog: set 1_d1.0 ok {"weather": {"changes": 0.0, "cloud_base": 1500.0, "cloud_cover": 0.30000001192092896, "cloud_density": 0.44999998807907104, "cloud_scale": 1.0, "cloud_thickness": 1200.0, "fog_density": 1.0, "fog_height": 50.0, "ground_level": 0.0, "haze": 1.0, "ice": 0.0, "precipitation": 0.0, "snow_cover": 0.0, "
+[info] editor: frame time 8.547232 ms
+fog: 1_density_1.00 4.1223039627075195 {}
+fog: set 2_h1 ok {"weather": {"changes": 0.0, "cloud_base": 1500.0, "cloud_cover": 0.30000001192092896, "cloud_density": 0.44999998807907104, "cloud_scale": 1.0, "cloud_thickness": 1200.0, "fog_density": 1.0, "fog_height": 1.0, "ground_level": 0.0, "haze": 1.0, "ice": 0.0, "precipitation": 0.0, "snow_cover": 0.0, "s
+fog: 2_d1_height1_street 3.811840057373047 {}
+fog: 2_d1_height1_air300 3.2980480194091797 {}
+fog: set 2_h5 ok {"weather": {"changes": 0.0, "cloud_base": 1500.0, "cloud_cover": 0.30000001192092896, "cloud_density": 0.44999998807907104, "cloud_scale": 1.0, "cloud_thickness": 1200.0, "fog_density": 1.0, "fog_height": 5.0, "ground_level": 0.0, "haze": 1.0, "ice": 0.0, "precipitation": 0.0, "snow_cover": 0.0, "s
+[info] editor: frame time 8.695452 ms
+fog: 2_d1_height5_street 3.928607940673828 {}
+fog: 2_d1_height5_air300 2.613568067550659 {}
+fog: set 2_h20 ok {"weather": {"changes": 0.0, "cloud_base": 1500.0, "cloud_cover": 0.30000001192092896, "cloud_density": 0.44999998807907104, "cloud_scale": 1.0, "cloud_thickness": 1200.0, "fog_density": 1.0, "fog_height": 20.0, "ground_level": 0.0, "haze": 1.0, "ice": 0.0, "precipitation": 0.0, "snow_cover": 0.0, "
+fog: 2_d1_height20_street 4.664735794067383 {}
+[info] editor: frame time 8.692203 ms
+fog: 2_d1_height20_air300 3.148224115371704 {}
+fog: set 2_h100 ok {"weather": {"changes": 0.0, "cloud_base": 1500.0, "cloud_cover": 0.30000001192092896, "cloud_density": 0.44999998807907104, "cloud_scale": 1.0, "cloud_thickness": 1200.0, "fog_density": 1.0, "fog_height": 100.0, "ground_level": 0.0, "haze": 1.0, "ice": 0.0, "precipitation": 0.0, "snow_cover": 0.0, 
+fog: 2_d1_height100_street 4.1569600105285645 {}
+fog: 2_d1_height100_air300 2.7385599613189697 {}
+fog: set 2_h1000 ok {"weather": {"changes": 0.0, "cloud_base": 1500.0, "cloud_cover": 0.30000001192092896, "cloud_density": 0.44999998807907104, "cloud_scale": 1.0, "cloud_thickness": 1200.0, "fog_density": 1.0, "fog_height": 1000.0, "ground_level": 0.0, "haze": 1.0, "ice": 0.0, "precipitation": 0.0, "snow_cover": 0.0,
+[info] editor: frame time 8.805766 ms
+fog: 2_d1_height1000_street 3.9047040939331055 {}
+fog: 2_d1_height1000_air300 3.2089920043945312 {}
+fog: set 2_h10000 ok {"weather": {"changes": 0.0, "cloud_base": 1500.0, "cloud_cover": 0.30000001192092896, "cloud_density": 0.44999998807907104, "cloud_scale": 1.0, "cloud_thickness": 1200.0, "fog_density": 1.0, "fog_height": 10000.0, "ground_level": 0.0, "haze": 1.0, "ice": 0.0, "precipitation": 0.0, "snow_cover": 0.0
+fog: 2_d1_height10000_street 4.521952152252197 {}
+[info] editor: frame time 8.618116 ms
+fog: 2_d1_height10000_air300 2.7239038944244385 {}
+fog: set 3_d1p5 REFUSED tool set_weather failed: invalid arguments: fog_density: above the maximum 1.0
+fog: 3_d1p5 4.108607769012451 {}
+fog: set 3_d2 REFUSED tool set_weather failed: invalid arguments: fog_density: above the maximum 1.0
+fog: 3_d2 3.8066558837890625 {}
+fog: set 3_d5 REFUSED tool set_weather failed: invalid arguments: fog_density: above the maximum 1.0
+[info] editor: frame time 8.578100 ms
+fog: 3_d5 3.9076480865478516 {}
+fog: set 3_d10 REFUSED tool set_weather failed: invalid arguments: fog_density: above the maximum 1.0
+fog: 3_d10 4.116159915924072 {}
+fog: set 3_dminus1 REFUSED tool set_weather failed: invalid arguments: fog_density: below the minimum 0.0
+fog: 3_dminus1 4.1914238929748535 {}
+fog: set 3_h0 REFUSED tool set_weather failed: invalid arguments: fog_height: below the minimum 1.0
+fog: 3_h0 4.4323201179504395 {}
+fog: set 3_h20000 REFUSED tool set_weather failed: invalid arguments: fog_height: above the maximum 10000.0
+[info] editor: frame time 8.404010 ms
+fog: 3_h20000 4.189663887023926 {}
+fog: set 4_fogpreset ok {"weather": {"changes": 0.0, "cloud_base": 600.0, "cloud_cover": 0.5, "cloud_density": 0.4000000059604645, "cloud_scale": 1.0, "cloud_thickness": 1500.0, "fog_density": 0.6000000238418579, "fog_height": 60.0, "ground_level": 0.0, "haze": 4.0, "ice": 0.0, "precipitation": 0.0, "snow_cover": 0.0, "sto
+fog: 4_fog_preset_alone 4.575776100158691 {}
+fog: set 4_field_only ok {"weather": {"changes": 0.0, "cloud_base": 600.0, "cloud_cover": 0.5, "cloud_density": 0.4000000059604645, "cloud_scale": 1.0, "cloud_thickness": 1500.0, "fog_density": 1.0, "fog_height": 60.0, "ground_level": 0.0, "haze": 4.0, "ice": 0.0, "precipitation": 0.0, "snow_cover": 0.0, "storms": 0.0, "tem
+fog: 4_fog_preset_then_density1 3.8822081089019775 {}
+fog: set 4_preset_after ok {"weather": {"changes": 0.0, "cloud_base": 600.0, "cloud_cover": 0.5, "cloud_density": 0.4000000059604645, "cloud_scale": 1.0, "cloud_thickness": 1500.0, "fog_density": 0.6000000238418579, "fog_height": 60.0, "ground_level": 0.0, "haze": 4.0, "ice": 0.0, "precipitation": 0.0, "snow_cover": 0.0, "sto
+[info] editor: frame time 8.474471 ms
+fog: 4_density1_then_preset_again 3.902143955230713 {}
+fog: set 4_overcast_d1 ok {"weather": {"changes": 0.0, "cloud_base": 900.0, "cloud_cover": 0.949999988079071, "cloud_density": 0.699999988079071, "cloud_scale": 1.5, "cloud_thickness": 1500.0, "fog_density": 1.0, "fog_height": 200.0, "ground_level": 0.0, "haze": 2.5, "ice": 0.0, "precipitation": 0.0, "snow_cover": 0.0, "stor
+fog: 4_overcast_density1_h200 4.167712211608887 {}
+fog: set 5_haze10 ok {"weather": {"changes": 0.0, "cloud_base": 600.0, "cloud_cover": 0.5, "cloud_density": 0.4000000059604645, "cloud_scale": 1.0, "cloud_thickness": 1500.0, "fog_density": 1.0, "fog_height": 200.0, "ground_level": 0.0, "haze": 10.0, "ice": 0.0, "precipitation": 0.0, "snow_cover": 0.0, "storms": 0.0, "t
+fog: 5_haze10_noon_street 3.7878079414367676 {}
+fog: set 5_deck100 ok {"weather": {"changes": 0.0, "cloud_base": 100.0, "cloud_cover": 0.949999988079071, "cloud_density": 0.699999988079071, "cloud_scale": 1.5, "cloud_thickness": 2000.0, "fog_density": 1.0, "fog_height": 200.0, "ground_level": 0.0, "haze": 2.5, "ice": 0.0, "precipitation": 0.0, "snow_cover": 0.0, "stor
+[info] editor: frame time 8.532939 ms
+fog: 5_deck100_noon_street 3.525279998779297 {}
+fog: set 5_snow ok {"weather": {"changes": 0.0, "cloud_base": 900.0, "cloud_cover": 0.8999999761581421, "cloud_density": 0.550000011920929, "cloud_scale": 1.5, "cloud_thickness": 2000.0, "fog_density": 1.0, "fog_height": 200.0, "ground_level": 0.0, "haze": 2.0, "ice": 0.699999988079071, "precipitation": 0.5, "snow_cov
+fog: 5_snow_noon_street 4.159679889678955 {}
+fog: set 5_blizzard ok {"weather": {"changes": 0.0, "cloud_base": 500.0, "cloud_cover": 1.0, "cloud_density": 0.8500000238418579, "cloud_scale": 2.0, "cloud_thickness": 4000.0, "fog_density": 1.0, "fog_height": 200.0, "ground_level": 0.0, "haze": 4.0, "ice": 1.0, "precipitation": 1.0, "snow_cover": 1.0, "storms": 0.0, "te
+fog: 5_blizzard_noon_street 4.622528076171875 {}
+fog: set 5_rain ok {"weather": {"changes": 0.0, "cloud_base": 800.0, "cloud_cover": 0.8999999761581421, "cloud_density": 0.6499999761581421, "cloud_scale": 1.5, "cloud_thickness": 2500.0, "fog_density": 1.0, "fog_height": 200.0, "ground_level": 0.0, "haze": 2.5, "ice": 0.0, "precipitation": 0.44999998807907104, "snow_
+[info] editor: frame time 8.605187 ms
+fog: 5_rain_noon_street 4.7512640953063965 {}
+fog: set 5_all ok {"weather": {"changes": 0.0, "cloud_base": 100.0, "cloud_cover": 1.0, "cloud_density": 0.8500000238418579, "cloud_scale": 2.0, "cloud_thickness": 2000.0, "fog_density": 1.0, "fog_height": 10000.0, "ground_level": 0.0, "haze": 10.0, "ice": 1.0, "precipitation": 1.0, "snow_cover": 1.0, "storms": 0.0, 
+fog: 5_all_noon_street 4.594336032867432 {}
+fog: set 5_haze10 ok {"weather": {"changes": 0.0, "cloud_base": 600.0, "cloud_cover": 0.5, "cloud_density": 0.4000000059604645, "cloud_scale": 1.0, "cloud_thickness": 1500.0, "fog_density": 1.0, "fog_height": 200.0, "ground_level": 0.0, "haze": 10.0, "ice": 0.0, "precipitation": 0.0, "snow_cover": 0.0, "storms": 0.0, "t
+fog: 5_haze10_sunset_street 4.928512096405029 {}
+fog: set 5_deck100 ok {"weather": {"changes": 0.0, "cloud_base": 100.0, "cloud_cover": 0.949999988079071, "cloud_density": 0.699999988079071, "cloud_scale": 1.5, "cloud_thickness": 2000.0, "fog_density": 1.0, "fog_height": 200.0, "ground_level": 0.0, "haze": 2.5, "ice": 0.0, "precipitation": 0.0, "snow_cover": 0.0, "stor
+[info] editor: frame time 8.621460 ms
+fog: 5_deck100_sunset_street 5.890495777130127 {}
+fog: set 5_snow ok {"weather": {"changes": 0.0, "cloud_base": 900.0, "cloud_cover": 0.8999999761581421, "cloud_density": 0.550000011920929, "cloud_scale": 1.5, "cloud_thickness": 2000.0, "fog_density": 1.0, "fog_height": 200.0, "ground_level": 0.0, "haze": 2.0, "ice": 0.699999988079071, "precipitation": 0.5, "snow_cov
+fog: 5_snow_sunset_street 5.116288185119629 {}
+fog: set 5_blizzard ok {"weather": {"changes": 0.0, "cloud_base": 500.0, "cloud_cover": 1.0, "cloud_density": 0.8500000238418579, "cloud_scale": 2.0, "cloud_thickness": 4000.0, "fog_density": 1.0, "fog_height": 200.0, "ground_level": 0.0, "haze": 4.0, "ice": 1.0, "precipitation": 1.0, "snow_cover": 1.0, "storms": 0.0, "te
+fog: 5_blizzard_sunset_street 4.906655788421631 {}
+fog: set 5_rain ok {"weather": {"changes": 0.0, "cloud_base": 800.0, "cloud_cover": 0.8999999761581421, "cloud_density": 0.6499999761581421, "cloud_scale": 1.5, "cloud_thickness": 2500.0, "fog_density": 1.0, "fog_height": 200.0, "ground_level": 0.0, "haze": 2.5, "ice": 0.0, "precipitation": 0.44999998807907104, "snow_
+[info] editor: frame time 8.622000 ms
+fog: 5_rain_sunset_street 5.473440170288086 {}
+fog: set 5_all ok {"weather": {"changes": 0.0, "cloud_base": 100.0, "cloud_cover": 1.0, "cloud_density": 0.8500000238418579, "cloud_scale": 2.0, "cloud_thickness": 2000.0, "fog_density": 1.0, "fog_height": 10000.0, "ground_level": 0.0, "haze": 10.0, "ice": 1.0, "precipitation": 1.0, "snow_cover": 1.0, "storms": 0.0, 
+fog: 5_all_sunset_street 5.475615978240967 {}
+fog: set 6_start ok {"weather": {"changes": 0.0, "cloud_base": 1500.0, "cloud_cover": 0.30000001192092896, "cloud_density": 0.44999998807907104, "cloud_scale": 1.0, "cloud_thickness": 1200.0, "fog_density": 0.0, "fog_height": 100.0, "ground_level": 0.0, "haze": 1.0, "ice": 0.0, "precipitation": 0.0, "snow_cover": 0.0, 
+fog: set 6_blend ok {"weather": {"changes": 0.0, "cloud_base": 600.0, "cloud_cover": 0.5, "cloud_density": 0.4000000059604645, "cloud_scale": 1.0, "cloud_thickness": 1500.0, "fog_density": 1.0, "fog_height": 100.0, "ground_level": 0.0, "haze": 4.0, "ice": 0.0, "precipitation": 0.0, "snow_cover": 0.0, "storms": 0.0, "te
+fog: 6_blend_00s 3.3667519092559814 {}
+[info] editor: frame time 8.619538 ms
+fog: 6_blend_02s 4.200223922729492 {}
+fog: 6_blend_04s 5.311967849731445 {}
+fog: 6_blend_06s 4.255519866943359 {}
+[info] editor: frame time 8.558242 ms
+fog: 6_blend_08s 4.471776008605957 {}
+fog: 6_blend_10s 3.7076799869537354 {}
+fog: set 6_night_0.3 ok {"weather": {"changes": 0.0, "cloud_base": 600.0, "cloud_cover": 0.5, "cloud_density": 0.4000000059604645, "cloud_scale": 1.0, "cloud_thickness": 1500.0, "fog_density": 0.30000001192092896, "fog_height": 100.0, "ground_level": 0.0, "haze": 4.0, "ice": 0.0, "precipitation": 0.0, "snow_cover": 0.0, "s
+[info] editor: frame time 8.433399 ms
+fog: 6_night_lamp_0.3 4.540927886962891 {}
+fog: set 6_night_1.0 ok {"weather": {"changes": 0.0, "cloud_base": 600.0, "cloud_cover": 0.5, "cloud_density": 0.4000000059604645, "cloud_scale": 1.0, "cloud_thickness": 1500.0, "fog_density": 1.0, "fog_height": 100.0, "ground_level": 0.0, "haze": 4.0, "ice": 0.0, "precipitation": 0.0, "snow_cover": 0.0, "storms": 0.0, "te
+fog: 6_night_lamp_1.0 4.566624164581299 {}
+fog: done
+hide_run4: focus handed back 0 times
+hide_run: editor/game window had the foreground in 0 checks
