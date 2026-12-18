@@ -5854,7 +5854,7 @@ waves' clock is the game's time (not a screenshot's; paused, it stands
 still; it keeps up with physics stepped by a command). `set_render_settings` `water` turns it
 off; `last_frame.water` counts triangles drawn, dropped and overflow.
 
-Waterfalls throw up mist and spray (W4d, `editor/src/water_falls.h`),
+Waterfalls throw up mist, spray and splash (W4d, `editor/src/water_falls.h`),
 made by themselves from the scene's rivers: a fall is a run of a visible,
 flowing river's stretches whose surface drops at least 0.35 m a metre,
 1.5 m or more in all (a sheer fall, two points a hair apart, too), cut
@@ -5863,17 +5863,25 @@ as steep), what lies on either side of that looked at again (steep rapids
 below a sheer drop, or a cascade above a sheer lip, are falls of their
 own), its
 foot that part's last point. Off each foot, across its width and a little
-downstream, the built-in `mist` (born up to 0.3 of the drop high, rising
-slowly, drifting on the current and the wind, puffs 0.6 plus 0.12 times
+downstream (a quarter of the drop out over its pool), the built-in `mist`
+(born up to 0.45 of the drop high, rising
+slowly, drifting on the current and the wind, puffs 0.6 plus 0.2 times
 the root of drop times width the look's size, at most 10) and `spray`
 (thrown up and out downstream at up to 0.3 of the falling water's speed,
-ending on the lowest water two widths on) are born by the fall's power,
-drop times flow times width: spray 0.6 a second for each, at most 600;
-mist 0.12, at most 160, and never more than keeps 6 puffs over each spot
+ending on the lowest water two widths on) and `splash` (white water
+churned up in billows hanging over its own pool all along its foot, out
+to 0.4 of its half width plus a tenth of the drop, at up to a quarter of
+the falling water's speed, the look's size 0.6 plus 0.08 times the root
+of drop times width, at most 3: the drops alone left a big fall's foot a
+thin flat strip; 1.5 a second a metre of its width times the root of its
+drop, less on a trickle under 1 m/s, never more than keeps 4 billows over
+each spot of its foot) are born; spray by the fall's power, drop times
+flow times width: 0.6 a second for each, at most 600;
+mist 0.12, at most 160, and never more than keeps 10 puffs over each spot
 of its cloud's ground (so its puffs, and the overdraw of standing in
 them, stay bounded however much power falls). Within 250 m of the camera
 all of it; farther, fewer mist puffs and bigger (down to a tenth), no
-spray past 500 m, nothing past 2.5 km; the nearest first. A river
+spray or splash past 500 m, nothing past 2.5 km; the nearest first. A river
 RiverBelow runs falls with the share of its flow coming down to the
 fall's foot (`RiverBelow::flow_at`: above the window all of it), and its
 centimetre step at the window's side is no fall.
@@ -5996,7 +6004,10 @@ how steeply its surface falls (none under 2 cm a metre, the most from
 neighbour is whiter, the white fades from the neighbour's to its own over
 the point's width (4 m at least, half the stretch at most), cut across
 there, so white water thins out instead of starting at a line (a waterfall
-stays one quad, all its own), and each point its
+stays one quad, all its own); below each fall (stretches 0.35 steep or more dropping
+1.5 m or more in all, as WaterFalls finds them: a recipe's fall is many
+metre-long steps) its plunge pool churns white, all at the foot, none 1.5
+times its drop on (a width, 4 m at least), over every stretch it reaches, and each point its
 stretches' own slopes averaged, so the lighting leans smoothly where the
 geometry folds (a waterfall's corners its own, the steepest: 10). Two
 corners a cut, four cuts at most a stretch: the vertex cap (2^18) holds
@@ -6011,8 +6022,15 @@ the first 0.1 m/s (slower, the two phases come together into still
 water's waves, never seen starting again); the clock is folded on the CPU in double. Faster
 water is rougher (taller, broader-glinting waves, up to 4 m/s, and
 rapids more: running water ripples even with `waves` 0) and foams on its
-crests from 2 m/s; rapids foam on most of their crests (white water),
-the crests mixed with lumps of froth carried with the flow (value noise
+crests from 2 m/s (at the water's edge its surface, mirror, glint and
+shore foam, fades into the bed over the last 8 cm of depth across it, the
+line lapping in and out over 6 s with waves, never on white water or a
+steep face; a lake's or river's shore foam reaches 0.2 m deep, a sea's
+0.6 m); rapids foam on most of their crests (white water),
+the crests mixed with lumps of froth carried with the flow, drawn out
+along it in streaks on fast water (up to 4 times as long as wide by 8 m/s:
+a fall is mostly white with clear water running down between, not one
+solid sheet) (value noise
 over the ground place, 1.6 and 0.8 m, from two starts half a period apart
 as the waves are, scaled back to one's spread where they cross-fade;
 `white_lumps`): the waves' few crests alone lie in a regular lattice of
@@ -6259,7 +6277,7 @@ editor turns one into the other). An `Effect` is a named list of up to 16
 cone round a direction, at a speed, stopping on the ground or not. A spawned
 effect runs its rates for its `duration` after its bursts; an entity's
 `EntityEffect` (on, effect name, rate scale) runs it while on, turned with
-the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, mist,
+the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, mist, splash,
 embers, debris_chips, splinters, leaves, rain_splash, grit: a look and an effect of each name, made once per
 process) is always there; the scene's own of a name stands in for the
 built-in one (`find_particle_look`, `find_effect`), so a world can retune
@@ -9833,7 +9851,11 @@ and load, settings), which also route the real mouse and keys to screens.
   distance into coverage over `fwidth` of it (an edge about a pixel wide
   on screen at any size) and lays the outline under the fill.
 - **Editor** (`GameUi`): drawn over the scene, under the panels, while
-  playing (`set_game_ui` "always": in the editor too, for screenshots;
+  playing; its screens, toasts and subtitles laid out in the viewport's
+  free area between the docked panels (`EditorState::view_area`, set by
+  the panels each frame; a game uses the whole window), so a HUD anchored
+  to a corner is not hidden under a panel. The crosshair stays at the
+  window's middle, where the view aims (`set_game_ui` "always": in the editor too, for screenshots;
   "never"). One UI unit is a pixel at 1080 lines high (scaled by height /
   1080). For now: a crosshair while playing (dark-edged), toasts at the
   bottom ("Saved" or "Autosaved" when a save is written; `show_toast`), a

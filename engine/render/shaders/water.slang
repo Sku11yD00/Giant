@@ -96,7 +96,17 @@ static const float k_scatter_per_turbidity = 1.5; // metres^-1 of scattering at 
 static const float k_refraction_reach = 4.0; // metres through the water the bend is worked out over, at most
 static const uint k_look_bytes = 48u;          // gpu::WaterLook's size
 static const float k_foam_depth = 0.6;       // metres of water at which shore foam fades out entirely (faint past about 0.4 m, in its biggest lumps)
+static const float k_foam_still_depth = 0.2; // the same on a lake or river (no sea's surf to churn it): a thin line, not a band
+// Aerated water: running white water and a fall's face are full of air: what is not froth there is pale and lit
+// through, never the deep's dark colour (the gaps between the froth read as dark green blotches on a fall).
+static const float k_aerated = 0.85;        // how much of the deep's colour gives way to it, at most
+static const float k_aerated_light = 0.55;  // of the froth's light it gives back
 static const float k_foam_albedo = 0.8;
+// The water's edge: its surface (mirror, glint, foam) fades into the bed over the last few centimetres, the
+// line lapping in and out, so it is no hard line along the ground's triangles (PC 12-17: "stylized" edges).
+static const float k_edge_depth = 0.08;     // metres of water over which the surface comes in
+static const float k_lap_period = 6.0;      // seconds a lap in and out
+static const float k_lap = 0.7;             // how far it laps: the edge's depth from (1 - k_lap) to (1 + k_lap) times
 // Ice (the sky's Sky::ice): still water freezes over out from the shallows.
 static const float k_ice_reach = 1.5;          // metres deep the ice has reached at half frozen (Sky::ice 0.5)
 static const float k_ice_still = 0.8;          // metres a second: running water this fast stays open
@@ -111,8 +121,12 @@ static const float k_empty_bend_full = 0.99756; // cos 4 degrees: the cone start
 static const float k_empty_bend_none = 0.99027; // cos 8 degrees: from here on it starts at the surface again
 static const float k_water_cone = 0.05;      // the voxel cone's width (tangent) for the mirror (trace_reflection widens it to a sixth of its distance)
 static const uint k_seen_step = 8;           // one water pixel in this many each way is counted (Renderer::water_seen)
+static const float k_mirror_margin = 0.005;    // mirror.h's: the mirrored view's plane that far under the water's
+static const float k_planar_ray_least = 1.0;  // metres: the nearest the mirrored view's image is looked up along the ray
+static const float k_planar_ray_sky = 400.0;  // and the farthest (the sky, or what is that far)
 static const float k_planar_ray = 20.0;      // metres along the mirror direction at which the mirrored view is looked up (what a wave's lean moves the image by)
 static const float k_flow_period = 2.0;      // seconds running water carries its waves before they start again (water.h's k_water_flow_period)
+static const float k_streak = 4.0;           // fast water's froth this many times as long (along the flow) as wide
 static const float k_run_rough = 4.0;        // m/s at which running water is as rough as it gets of itself (rapids roughen it more)
 static const float k_slope_most = 10.0;      // a vertex's slope: snorm16 of this (water.h's k_water_slope_most)
 static const float k_surf_period = 6.0;      // seconds between waves running in (water.h's k_water_surf_period)
@@ -1067,15 +1081,39 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float3 deep = water_glow(water_source(f, look, sun), extinction, 0.0, through_water, t_still.y);
     // Foam where the bed comes near (how deep straight down), broken up by
     // the waves' crests.
-    const float bed_depth = straight_full * max(-v.y, 0.0);
-    const float shore = saturate(1.0 - bed_depth / k_foam_depth);
+    // (Across the surface as it lies: on a fall's face, seen level or from below, straight down was none.)
+    const float bed_depth = straight_full * max(dot(-v, normalize(float3(-lean.x, 1.0, -lean.y))), 0.0);
+    const float shore = saturate(1.0 - bed_depth / (push.sea_on != 0u ? k_foam_depth : k_foam_still_depth));
+    // The edge, lapping (with waves only; in and out at a place's own phase along the shore).
+    // (k_lap_period is surf_clock's wrap: the lap runs on smoothly over it.)
+    const float lap = 0.5 + 0.5 * sin(6.2831853 * (push.surf_clock / k_lap_period + weather_noise(at, 3.0, 71u)));
+    const float edge_depth = k_edge_depth * lerp(1.0, lerp(1.0 - k_lap, 1.0 + k_lap, lap), saturate(look.waves));
+    // (Never on running white water or a steep face: a fall's foot on its rocks stays white.)
+    const float edge = max(smoothstep(0.0, 1.0, bed_depth / max(edge_depth, 1e-3)),
+                           saturate(max(rapids * 4.0, length(lean) / 0.3)));
     // White water: in rapids, and where it runs fast, on the crests carried down,
     // broken up by lumps of froth carried with the flow (white_lumps: the waves'
     // few crests alone lie in a regular lattice of dots).
     // (None on still or slow water: its crests stay clear.)
     // (Under whole ice no foam shows.)
     const bool lumpy = rapids > 0.0 || speed > 2.0 || (shore > 0.0 && look.waves > 0.0 && frozen < 1.0);
-    const float lumps = lumpy ? white_lumps(crest, at, flow, footprint, weather) : crest;
+    // (Fast water's froth is drawn out along it in streaks, up to k_streak times as long as wide by 8 m/s: on
+    // a fall round lumps saturated into one flat sheet. Three taps along the flow, averaged, not the noise's
+    // frame stretched: that frame, about the far wrapped origin, threw the samples metres away at the least
+    // turn of the flow, and froth round rocks and in eddies flickered.)
+    float lumps = crest;
+    if (lumpy) {
+        const float stretch = 1.0 + (k_streak - 1.0) * saturate((speed - 2.0) / 6.0);
+        lumps = white_lumps(crest, at, flow, footprint, weather);
+        if (stretch > 1.05) {
+            const float2 step = (flow / speed) * (0.6 * (stretch - 1.0)); // (metres; the coarse cell 1.6 m)
+            const float ahead = white_lumps(crest, at + step, flow, footprint, weather);
+            const float behind = white_lumps(crest, at - step, flow, footprint, weather);
+            // (Three partly alike samples averaged are calmer: scaled back towards one's spread as they part.)
+            const float apart = saturate((stretch - 1.0) / 2.0);
+            lumps = saturate(0.5 + ((lumps + ahead + behind) / 3.0 - 0.5) * lerp(1.0, 1.5, apart));
+        }
+    }
     // The shore's foam: soft, thinning out over the shallows as it deepens
     // and broken into lumps (carried down a river), never a solid band: its
     // inner edge followed the depth's contour, which on a bank steeper than
@@ -1083,8 +1121,10 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float shore_foam = look.waves > 0.0
                                  ? saturate(shore * 1.25 - 0.45 + (lumps - 0.5) * 1.2) * shore * saturate(look.waves)
                                  : 0.0;
+    // (The froth's share sets how much: a fall is mostly white, broken by streaks of clear water running down
+    // it, never one solid sheet; at 1.5 the lumps' spread saturated it everywhere in rapids.)
     const float white = rapids > 0.0 || speed > 2.0
-                            ? saturate(rapids * 1.7 + saturate((speed - 2.0) / 6.0) * 0.6 - 0.7 + (lumps - 0.5) * 1.5) *
+                            ? saturate(rapids * 1.4 + saturate((speed - 2.0) / 6.0) * 0.6 - 0.7 + (lumps - 0.5) * 2.2) *
                                   saturate(rapids * 20.0 + (speed - 2.0))
                             : 0.0;
     // Surf: where it shoals, waves run in to the shore in bands (their
@@ -1115,7 +1155,11 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float broken = lumpy ? lumps : white_lumps(crest, at, flow, footprint, weather);
         parted_foam = saturate(obstacle_foam * 1.5 - 0.45 + (broken - 0.5) * 1.2) * saturate(obstacle_foam * 4.0);
     }
-    const float foam = max(max(max(max(shore_foam, white), surf_foam), caps), parted_foam) * (1.0 - frozen);
+    const float foam = max(max(max(max(shore_foam, surf_foam), caps) * edge, white), parted_foam) * (1.0 - frozen);
+    // (Falls and their plunge pools only, where the rapids are whole, and a face whose own surface leans past
+    // 0.2, wholly by 0.5: rapids are whole by a tenth's slope, and over a third of them milked every sloping
+    // river; and never the swell's lean or the water parted round a rock, which milked a rough sea.)
+    const float aerated = saturate(max((rapids - 0.9) * 10.0, (length(i.slope) - 0.2) / 0.3)) * (1.0 - frozen);
     // The screen's ray and the voxel cone, unless foam hides the mirror
     // (water reflects at least a fiftieth even seen straight down: no cut-off by angle).
     const bool mirror_shows = foam < 0.95;
@@ -1154,8 +1198,57 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         // (Nothing further from the mirrored eye than the view drew can be in it.)
         const float3 mirrored_eye = e.planar_plane.xyz * (-2.0 * e.planar_plane.w);
         const bool in_reach = e.planar_far <= 0.0 || length(p - mirrored_eye) < e.planar_far;
-        if (on_plane > 0.0 && in_reach && abs(dot(q, e.planar_across)) <= 1.0 && abs(dot(q, e.planar_up)) <= 1.0) {
-            const float3 along = p + r_up * k_planar_ray;
+        const float box = max(abs(dot(q, e.planar_across)), abs(dot(q, e.planar_up)));
+        if (on_plane > 0.0 && in_reach && box <= 1.0) {
+            // How far the still mirror's ray runs from here to what the view drew there (its depth at this
+            // point, which every point along that ray lies over): a wave's lean moves the image by that
+            // distance times its angle. At a fixed 20 m a bank a few metres off swung about in blobs as
+            // wide as itself, and far hills hardly moved (PC 12-17: the shore "stylized"). The sky: far.
+            float ray = k_planar_ray_sky;
+            {
+                Texture2D<float> image_depth = read_texture_float(e.planar_depth);
+                uint image_w, image_h;
+                image_depth.GetDimensions(image_w, image_h);
+                // (The mirrored view sees a point where the frame sees its mirror image.)
+                const float4 here_clip = to_clip(f, p - e.planar_plane.xyz * (2.0 * off));
+                if (here_clip.w > 1e-4) {
+                    const float2 here_uv = clamp(float2(0.5 - 0.5 * here_clip.x / here_clip.w, 0.5 - 0.5 * here_clip.y / here_clip.w),
+                                                 e.planar_box.xy, e.planar_box.zw);
+                    // (The four texels round it weighed: one texel's alone stepped the length from texel to texel,
+                    // and a wave's lean turned each step into a jump of the image: rings and stair steps on the
+                    // water, PC shore1 12-18. A texel with nothing drawn (the sky's) counts as the sky's length.)
+                    const float2 at_texel = here_uv * float2(image_w, image_h) - 0.5;
+                    const int2 corner = int2(floor(at_texel));
+                    const float2 part = at_texel - float2(corner);
+                    // The mirrored view's depth (mirror.cpp): 1 - s * (in front of the plane, less a margin)
+                    // / its view depth w. Along the ray from the mirrored eye through here both grow
+                    // linearly from the eye, so the hit's w, then how much further it is than here.
+                    const float s_depth = 0.95 * rsqrt(1.0 + 1.0 / (f.p00 * f.p00) + 1.0 / (f.p11 * f.p11));
+                    const float c = e.planar_plane.w - k_mirror_margin; // (the camera's height over it)
+                    const float here_below = (c + off - k_mirror_margin) / here_clip.w;
+                    const float to_here = length(p - mirrored_eye);
+                    // (Weighed as how near, 1 / (to_here + ray): a quarter of the sky's 400 m averaged as a length
+                    // threw a thing's outline a hundred metres off.)
+                    float nearness = 0.0;
+                    for (int tap = 0; tap < 4; ++tap) {
+                        const int2 step = int2(tap & 1, tap >> 1);
+                        const int2 texel = clamp(corner + step, int2(floor(e.planar_box.xy * float2(image_w, image_h))),
+                                                 int2(floor(e.planar_box.zw * float2(image_w, image_h))));
+                        const float weight = (step.x != 0 ? part.x : 1.0 - part.x) * (step.y != 0 ? part.y : 1.0 - part.y);
+                        const float d = image_depth.Load(int3(texel, 0));
+                        float one = k_planar_ray_sky;
+                        if (d > 0.0) {
+                            const float below = here_below - (1.0 - d) / s_depth;
+                            if (below > 1e-6) {
+                                one = clamp(to_here * (c / below / here_clip.w - 1.0), k_planar_ray_least, k_planar_ray_sky);
+                            }
+                        }
+                        nearness += weight / (to_here + one);
+                    }
+                    ray = clamp(1.0 / max(nearness, 1e-9) - to_here, k_planar_ray_least, k_planar_ray_sky);
+                }
+            }
+            const float3 along = p + r_up * ray;
             const float3 under = along - e.planar_plane.xyz * (2.0 * (dot(e.planar_plane.xyz, along) + e.planar_plane.w));
             const float4 clip = to_clip(f, under);
             if (clip.w > 1e-4) {
@@ -1182,7 +1275,9 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                     drawn += covered;
                 }
                 if (drawn > 1e-4) {
-                    planar = e.planar_fade * on_plane * drawn;
+                    // (Faded out over the image's last tenth: its box's edge was a hard line where the voxel
+                    // cone's blocky light took over.)
+                    planar = e.planar_fade * on_plane * drawn * saturate((1.0 - box) * 10.0);
                     planar_light = min(sum / drawn, float3(60000.0, 60000.0, 60000.0));
                 }
             }
@@ -1262,19 +1357,22 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float3 glint = f.sun_light.rgb * (water_highlight(n, -v, l, n_dot_v, alpha) * fresnel * sun);
     const float3 lamps = have ? lamp_highlights(e, f, i.position.xy, p, own_view_z, n, -v, n_dot_v, alpha) : float3(0.0, 0.0, 0.0);
     float3 foam_light = float3(0.0, 0.0, 0.0);
-    if (foam > 0.0) {
+    if (foam > 0.0 || aerated > 0.0) {
         foam_light = k_foam_albedo * (sky_up + f.sun_light.rgb * (saturate(dot(n, l)) * sun * 0.31830989));
         if (have) {
             foam_light += k_foam_albedo * lamp_diffuse(e, f, i.position.xy, p, own_view_z, n);
         }
     }
     // The water's own light (all but what comes from under it).
-    float3 own = lerp(deep * (1.0 - fresnel) + mirrored * fresnel + glint + lamps, foam_light, foam);
+    // (At the edge the surface fades into the bed seen through it: mirror, glint and lamps with it.)
+    const float fresnel_e = fresnel * edge;
+    const float3 body = lerp(deep, foam_light * k_aerated_light, aerated * k_aerated);
+    float3 own = lerp(body * (1.0 - fresnel_e) + (mirrored * fresnel + glint + lamps) * edge, foam_light, foam);
     // Ice over it: lit as a rough surface (clear ice darker: the light goes
     // on into the water), a mirror where no snow lies, the sun's glint a
     // little spread; `hidden`: how much it hides what lies under it.
     float hidden = 0.0;
-    float mirror_share = fresnel; // how much of the mirror shows (the water's, the ice's where frozen)
+    float mirror_share = fresnel_e; // how much of the mirror shows (the water's, the ice's where frozen)
     if (frozen > 0.0) {
         const float3 albedo = lerp(k_ice_albedo, k_ice_snow, snowed / max(frozen, 1e-4));
         // (The sky's light a little shut out by the hollow it lies in, and the light its
@@ -1295,7 +1393,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float3 ice_glint = f.sun_light.rgb * (water_highlight(n, -v, l, n_dot_v, 0.08) * ice_fresnel * sun);
         ice_light = ice_light * (1.0 - ice_fresnel) + mirrored * ice_fresnel + ice_glint;
         own = lerp(own, ice_light, frozen);
-        mirror_share = lerp(fresnel, ice_fresnel, frozen);
+        mirror_share = lerp(fresnel_e, ice_fresnel, frozen);
         hidden = frozen * lerp(0.55, 1.0, snowed / max(frozen, 1e-4));
     }
     // The air in front of it, as shading puts it over the scene; `through`:
@@ -1318,7 +1416,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // What lies under it already holds the air in front of it (and the
     // little more to the bed): that air's light taken off, the rest dimmed
     // by the water.
-    color += max(seen - air, float3(0.0, 0.0, 0.0)) * transmitted * ((1.0 - mirror_share) * (1.0 - foam) * gather * (1.0 - hidden));
+    color += max(seen - air, float3(0.0, 0.0, 0.0)) * transmitted * ((1.0 - mirror_share) * (1.0 - foam) * (1.0 - aerated * k_aerated) * gather * (1.0 - hidden));
     // The screen's reflection over the mirror's (it holds its own air, as reflect.slang's).
     if (trust > 0.0) {
         color += (light.Load(int3(hit_px, 0)).rgb - traced) * (mirror_share * (1.0 - foam) * through * trust);
