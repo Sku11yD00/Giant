@@ -6488,7 +6488,7 @@ GIANT_TEST("render: d3d12 a dust puff hides what is behind it, lit; one behind t
     device->destroy(target);
 }
 
-GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where a roof shelters it") {
+GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where a roof shelters it, not round a box") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
     desc.software_adapter = true;
@@ -6545,6 +6545,7 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
     frame.settings.voxel_ms_per_frame = 1000.0f;
     const auto draw = [&](bool roof) {
         instances[1].position = origin + (roof ? DVec3{0.0, 3.0, 0.0} : DVec3{60.0, 3.0, 0.0});
+        instances[1].scale = {8.0f, 0.3f, 8.0f};
         for (int i = 0; i < 16; ++i) {
             rhi::CommandList* cmd = device->begin_frame(nullptr);
             GIANT_CHECK(cmd != nullptr);
@@ -6566,6 +6567,23 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
     const RenderStats st = renderer->last_stats();
     GIANT_CHECK(st.sky && st.wet_surfaces && st.weather_cover && st.falling && st.voxel_pending == 0);
     const auto sheltered = draw(true);
+    // A 0.6 m box standing on the ground, its side 0.3 m from the spot looked at: rain and snow
+    // fall round it (the cover map's metre texels left a bare band about that wide round every
+    // box; the owner saw pale squares round them after the weather).
+    const auto beside_box = [&] {
+        instances[1].position = origin + DVec3{0.6, 0.3, 0.0};
+        instances[1].scale = {0.6f, 0.6f, 0.6f};
+        for (int i = 0; i < 16; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    }();
     const usize size = usize{k_w} * k_h * 4;
     GIANT_CHECK(dry.size() == size && wet.size() == size && snowy.size() == size && sheltered.size() == size);
     if (dry.size() == size && wet.size() == size && snowy.size() == size && sheltered.size() == size) {
@@ -6579,11 +6597,12 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
             }
             return sum / 9;
         };
-        std::printf("weather ground: dry %d, wet %d, snow %d, snow under a roof %d\n", px(dry), px(wet), px(snowy),
-                    px(sheltered));
+        std::printf("weather ground: dry %d, wet %d, snow %d, snow under a roof %d, snow beside a box %d\n", px(dry),
+                    px(wet), px(snowy), px(sheltered), beside_box.size() == size ? px(beside_box) : -1);
         GIANT_CHECK(px(wet) < px(dry) - 8);       // wet ground is darker
         GIANT_CHECK(px(snowy) > px(dry) + 40);    // snow is bright
         GIANT_CHECK(px(sheltered) < px(snowy) - 40); // none under the roof
+        GIANT_CHECK(beside_box.size() == size && px(beside_box) > px(dry) + 40); // but all round a box
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);

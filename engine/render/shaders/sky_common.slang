@@ -1104,7 +1104,21 @@ float open_sky_for(Sky s, float3 p, float3 n, bool falling) {
     if (falling) {
         h = read_texture_float(s.cover_falling).Load(int3(t, 0));
     } else {
-        h = read_texture_float(s.cover).Load(int3(t, 0));
+        // For the surfaces: the lowest of the texel and the eight round it. A metre's texel,
+        // and the voxels a step coarse at its edge, left a dry (or snowless) band a metre wide
+        // round anything standing on the ground (a box sat in a pale square after rain); the
+        // rain falls slanted and splashes there anyway. Under a roof the walls and the eaves
+        // are as high as it, so the floor a texel in from them stays dry.
+        Texture2D<float> cover = read_texture_float(s.cover);
+        h = cover.Load(int3(t, 0));
+        const int last = int(k_cover_size) - 1;
+        [unroll] for (int j = -1; j <= 1; ++j) {
+            [unroll] for (int i = -1; i <= 1; ++i) {
+                if (i != 0 || j != 0) {
+                    h = min(h, cover.Load(int3(clamp(t + int2(i, j), int2(0, 0), int2(last, last)), 0)));
+                }
+            }
+        }
     }
     // At (or above) what is on top (the map is a voxel low already): open.
     return saturate((p.y + max(n.y, 0.0) * 0.25 - h + 0.25) / 0.5);
