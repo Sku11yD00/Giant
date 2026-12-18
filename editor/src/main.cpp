@@ -1756,16 +1756,19 @@ int run(const Options& options) {
                     state.camera.position, static_cast<double>(delta));
                 audio.set_weather(&*weather.shown(), weather.ground(), weather.wind().velocity, found.cover,
                                   found.roof_near, found.open);
-                if (weather.shown()->storms > 0.0f) {
-                    std::array<world::StormCell, world::k_storm_cells> cells{};
-                    const std::size_t n = world::storm_cells(*weather.shown(), state.camera.position.x,
-                                                             state.camera.position.z, weather.storm_offset(),
-                                                             weather.time(), cells);
-                    audio.thunder(std::span<const world::StormCell>(cells.data(), n), found.cover, found.open);
-                }
+                // (Asked for each frame, with no storms too: those on their way still arrive.)
+                std::array<world::StormCell, world::k_storm_cells> cells{};
+                const std::size_t n = weather.shown()->storms > 0.0f
+                                          ? world::storm_cells(*weather.shown(), state.camera.position.x,
+                                                               state.camera.position.z, weather.storm_offset(),
+                                                               weather.time(), cells)
+                                          : 0;
+                audio.thunder(std::span<const world::StormCell>(cells.data(), n), static_cast<double>(delta),
+                              found.cover, found.open);
             } else {
                 weather_shelter.reset();
                 audio.set_weather(nullptr, weather.ground());
+                audio.thunder({}, static_cast<double>(delta)); // (those already on their way still arrive)
             }
         }
         {

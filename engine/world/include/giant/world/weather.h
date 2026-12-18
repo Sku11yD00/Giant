@@ -115,6 +115,9 @@ struct StormCell {
     // That strike's own number (0: none now), the same all through it and no other's: what hears
     // it (the thunder, late by its distance) or answers it knows a new one by this.
     std::uint64_t strike = 0;
+    // Whether that strike comes down to the ground under `flash_at` (one in four: the rest stay
+    // in the cloud). Its thunder is then heard from the whole channel, the foot nearest.
+    bool to_ground = false;
 };
 inline constexpr double k_storm_square = 24000.0; // metres
 inline constexpr double k_storm_reach = 120000.0; // metres: none farther than this is listed

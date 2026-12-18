@@ -53,7 +53,7 @@ Sound synth_river(u32 seed = 5);
 Sound synth_underwater(u32 seed = 9);
 // The weather, played round and round the same way (RMS about 0.12):
 // rain falling in the open (8 s: a hiss of many small drops, 1.5 to 9 kHz,
-// and nearer drops heard one by one, some hundreds a second), rain on a
+// and nearer drops heard one by one, some 45 a second), rain on a
 // roof overhead (8 s: duller, 200 Hz to 2.5 kHz, each drop a short knock),
 // and the wind (12 s: low noise whose pitch and loudness rise and fall as
 // it gusts, a faint whistle on the stronger gusts).

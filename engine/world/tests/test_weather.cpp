@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <string>
 
 using namespace giant;
@@ -242,23 +243,26 @@ GIANT_TEST("weather: thunderstorms stand round the horizon, carried by the wind,
     }
     GIANT_CHECK(flashes > 0);
     {
-        // The number stays the same all through a strike and the next strike's is another.
+        // Each strike is named from the step it is first lit (the newest lit is the one
+        // named), keeps its place while it is the newest, and some come down to the ground.
         std::uint64_t last_strike = 0;
-        int strikes = 0, changed_lit = 0;
-        float before = 0.0f;
-        for (int k = 0; k < 20000; ++k) {
+        Vec3 at{};
+        int strikes = 0, grounded = 0, moved = 0;
+        for (int k = 0; k < 60000; ++k) {
             std::array<StormCell, 1> now{};
             if (storm_cells(many_w, 0.0, 0.0, {}, 2000.0 + k * 0.01, now) == 0) break;
             if (now[0].strike != 0 && now[0].strike != last_strike) {
                 ++strikes;
-                // (A new one while the last_strike still glows takes over only when brighter.)
-                if (last_strike != 0 && before > 0.0f && now[0].flash < before) ++changed_lit;
+                grounded += now[0].to_ground ? 1 : 0;
+                at = now[0].flash_at;
+            } else if (now[0].strike != 0 && (now[0].flash_at.x != at.x || now[0].flash_at.y != at.y)) {
+                ++moved;
             }
             last_strike = now[0].strike;
-            before = now[0].flash;
         }
-        GIANT_CHECK(strikes > 3);
-        GIANT_CHECK(changed_lit == 0);
+        std::printf("    %d strikes in 10 minutes, %d to the ground\n", strikes, grounded);
+        GIANT_CHECK(strikes > 20 && grounded > 0 && grounded < strikes / 2);
+        GIANT_CHECK(moved == 0);
     }
     // No storm repeats another (a weak hash once gave squares two apart the same storm).
     std::array<StormCell, 12> spread{};

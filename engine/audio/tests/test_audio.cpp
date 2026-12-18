@@ -778,6 +778,26 @@ GIANT_TEST("audio sounds: thunder cracks, then rolls low and dies away") {
     GIANT_CHECK(b_roll < 0.12);
     GIANT_CHECK(l_roll > 0.02 && l_roll < l_crack); // the roll heard, under the crack
     GIANT_CHECK(l_late < l_roll * 0.7 && l_end < 0.01); // dying away to nothing (no click at its end)
+    // The roll swells and sinks on its way down (quarter seconds from 2 to 6 s: some louder
+    // than the one before, not a smooth fall), and little of it lies under what speakers play.
+    int swells_up = 0;
+    double before = 1e9;
+    for (double from = 2.0; from < 6.0; from += 0.25) {
+        double level, bright;
+        part(from, from + 0.25, level, bright);
+        if (level > before * 1.1) ++swells_up;
+        before = level;
+    }
+    double slow = 0.0, deep_sq = 0.0, all_sq = 0.0;
+    const double a_slow = 1.0 - std::exp(-2.0 * 3.14159265358979 * 20.0 / k_sample_rate);
+    for (usize i = static_cast<usize>(3 * k_sample_rate); i < static_cast<usize>(8 * k_sample_rate); ++i) {
+        slow += a_slow * (static_cast<double>(t.samples[i]) - slow);
+        deep_sq += slow * slow;
+        all_sq += static_cast<double>(t.samples[i]) * t.samples[i];
+    }
+    std::printf("    roll: %d swells; under 20 Hz %.0f%% of its power\n", swells_up, 100.0 * deep_sq / all_sq);
+    GIANT_CHECK(swells_up >= 2);
+    GIANT_CHECK(deep_sq < all_sq * 0.12);
     GIANT_CHECK(synth_thunder().samples == t.samples && synth_thunder(5).samples != t.samples);
 }
 

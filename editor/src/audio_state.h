@@ -95,9 +95,11 @@ private:
 // and from four places 2 m round: a doorway or an eave is half under); `roof_near`: how much
 // of that cover is near enough to hear the rain drum on it (all within 6 m, none past 15: a
 // cliff or a high bridge shelters without a sound); `open`: how much of the way round at ear
-// height is open to the sky (k_ways level ways, a few looked along a call and what each found
-// kept: open when nothing stands within k_side_reach metres and the sky is over its far end;
-// a door or a window stood open lets the weather's sound in). All eased over half a second.
+// height leads out under the sky (k_ways level ways, a few looked along a call and what each
+// found kept: open when the sky is over its end, 20 m on or just short of what it meets; a
+// door or a window stood open lets the weather's sound in, a room's own walls do not). Coming
+// under cover or moved k_jump metres since, every way is owed again (shut until looked
+// along, k_catch_up a call). All eased over half a second.
 class WeatherShelter {
 public:
     // Metres to what stands still from `from` along unit `direction` within `reach` (none: nothing).
@@ -105,19 +107,19 @@ public:
     struct Found {
         float cover = 0.0f, roof_near = 0.0f, open = 1.0f;
     };
-    // `ways`: level ways looked along this call (2 casts each at most; all of them on the first
-    // call and after a move of more than k_jump metres). 5 casts up besides.
+    // `ways`: level ways looked along this call (2 casts each; k_catch_up while any are owed).
+    // 5 casts up besides: 13 casts a call at most.
     Found update(const Ray& ray, const DVec3& ear, double seconds, u32 ways = 2);
     const Found& found() const { return m_found; }
     void reset() { *this = {}; }
-    static constexpr u32 k_ways = 16;
+    static constexpr u32 k_ways = 16, k_catch_up = 4;
     static constexpr double k_side_reach = 20.0, k_jump = 4.0;
 
 private:
     std::array<float, k_ways> m_open{};
-    u32 m_next = 0;
+    u32 m_next = 0, m_owed = 0, m_sweep = 0;
     bool m_looked = false;
-    DVec3 m_last{};
+    DVec3 m_last{}; // where every way was last owed from
     Found m_found;
     float m_cover_eased = 0.0f, m_near_eased = 0.0f, m_open_eased = 1.0f;
 };
@@ -209,20 +211,26 @@ public:
     void set_weather(const world::Weather* shown, const world::Ground& ground, const Vec3& wind = {},
                      float sheltered = 0.0f, float roof_near = 1.0f, float open_sides = 0.0f);
     // Thunder: each new strike in `cells` (world::storm_cells: known by StormCell::strike) is
-    // heard from where it flashed, late by its distance (3 s a kilometre; none from past
-    // k_thunder_reach, where it would be a minute late: far lightning is silent), a crack near,
-    // a long roll far (the air takes its highs, more in rain: set_weather's air), under cover
-    // fainter and duller (`sheltered`, `open_sides` as set_weather's). At most k_max_thunders
-    // a call (a frame), the nearest first; each is one voice of four taps (the roll). Their
-    // number played.
-    u32 thunder(std::span<const world::StormCell> cells, float sheltered = 0.0f, float open_sides = 0.0f);
+    // heard late by its distance (3 s a kilometre): from where it flashed in the cloud, or,
+    // when it comes down to the ground (StormCell::to_ground), from the nearest of its channel
+    // (the foot, for a listener on the ground: a strike close by is a crack at once). None from
+    // past k_thunder_reach (far lightning is silent). A crack near, a long roll far (the air
+    // takes its highs, more in rain: set_weather's air), under cover fainter and duller
+    // (`sheltered`, `open_sides` as set_weather's, as they are when it arrives). Strikes wait
+    // here until their sound is half a second off (`seconds`: the frame's, real time), so a far
+    // one holds no voice meanwhile: k_max_thunders wait at most (a new nearer one takes the
+    // farthest's place), at most 2 new a call, and each is one voice of four taps (the roll).
+    // Their number given to the mixer this call.
+    u32 thunder(std::span<const world::StormCell> cells, double seconds, float sheltered = 0.0f,
+                float open_sides = 0.0f);
     // How loud a strike `metres` off is at the listener in the open (its first tap's gain).
     static float thunder_gain(double metres);
     static constexpr double k_thunder_reach = 20000.0;
-    static constexpr u32 k_max_thunders = 2;
-    u64 thunders() const { return m_thunders; }
+    static constexpr u32 k_max_thunders = 8;
+    u64 thunders() const { return m_thunders; } // given to the mixer, ever
+    u32 thunders_waiting() const { return m_thunder_count; }
     struct ThunderHeard {
-        double distance = 0.0, delay = 0.0; // metres, seconds
+        double distance = 0.0, delay = 0.0; // metres; seconds from the flash
         float gain = 0.0f, lowpass = 0.0f;
     };
     const ThunderHeard& last_thunder() const { return m_last_thunder; }
@@ -404,6 +412,13 @@ private:
     u32 m_strike_next = 0;
     u64 m_thunders = 0;
     ThunderHeard m_last_thunder;
+    struct ThunderWaiting {
+        double distance = 0.0, left = 0.0; // metres; seconds until it is heard
+        Vec3 direction{0, 1, 0};
+        u64 strike = 0;
+    };
+    std::array<ThunderWaiting, k_max_thunders> m_thunder_waiting{};
+    u32 m_thunder_count = 0;
     WaterHeard m_water_heard;
     std::optional<audio::Heard> m_last;
     std::vector<float> m_scratch; // headless renders

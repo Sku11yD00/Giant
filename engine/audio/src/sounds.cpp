@@ -317,7 +317,7 @@ Sound synth_river(u32 seed) {
 Sound synth_rain(u32 seed) {
     // 8 s: the hiss of the many drops landing all round (noise from 1.5 to
     // 9 kHz, steady: rain has no rhythm) and the nearer ones one by one (a
-    // tick of bright noise a few milliseconds long, 30 to 80 a second, each
+    // tick of bright noise a few milliseconds long, some 45 a second, as chance spaces them, each
     // its own loudness, well over the hiss: without them it is static).
     const usize n = k_sample_rate * 8, fade = k_sample_rate / 2;
     std::vector<float> out(n + fade, 0.0f);
@@ -336,7 +336,9 @@ Sound synth_rain(u32 seed) {
             start = next;
             const float u = when.next() * 0.5f + 0.5f;
             loud = 0.3f + 0.4f * u * u; // (most faint, a few near; none so loud it sets the whole loop's level)
-            next += 0.012 + 0.021 * (when.next() * 0.5 + 0.5);
+            // (Gaps as chance has them, some 45 a second: many close together, now and then a pause; evenly spaced they flutter.)
+            const double chance = std::clamp(static_cast<double>(when.next()) * 0.5 + 0.5, 1e-4, 1.0);
+            next += std::clamp(-std::log(chance) * 0.022, 0.003, 0.12);
         }
         const float age = static_cast<float>(t - start);
         const float y = noise.next();
@@ -457,8 +459,25 @@ Sound synth_thunder(u32 seed) {
         claps[c] = {0.15f + 2.3f * (static_cast<float>(c) - 1.0f + u) / static_cast<float>(claps.size() - 1),
                     0.25f + 0.45f * v, 0.18f + 0.25f * u};
     }
-    float crack = 0.0f, body = 0.0f, body2 = 0.0f, roll = 0.0f, roll2 = 0.0f, swell = 0.0f, swell2 = 0.0f;
-    const float a_crack = pole(5000.0f), a_body = pole(600.0f), a_roll = pole(110.0f), a_swell = pole(1.2f);
+    // The roll swells and sinks as it dies: slow noise, spread so it runs from a lull to a
+    // full swell (as the wind's gusts are: unspread it hardly moves).
+    std::vector<float> swells(n);
+    {
+        float swell = 0.0f, swell2 = 0.0f;
+        const float a_swell = pole(1.2f);
+        double sum = 0.0;
+        for (usize i = 0; i < n; ++i) {
+            swell += a_swell * (when.next() - swell);
+            swell2 += a_swell * (swell - swell2);
+            swells[i] = swell2;
+            sum += static_cast<double>(swell2) * swell2;
+        }
+        const float deviation = static_cast<float>(std::sqrt(sum / static_cast<double>(n)));
+        const float scale = deviation > 0.0f ? 0.35f / deviation : 0.0f;
+        for (float& v : swells) v = std::clamp(0.65f + v * scale, 0.15f, 1.3f);
+    }
+    float crack = 0.0f, body = 0.0f, body2 = 0.0f, roll = 0.0f, roll2 = 0.0f, deep = 0.0f;
+    const float a_crack = pole(5000.0f), a_body = pole(600.0f), a_roll = pole(110.0f), a_deep = pole(25.0f);
     for (usize i = 0; i < n; ++i) {
         const float t = static_cast<float>(i) / static_cast<float>(k_sample_rate);
         const float x = noise.next();
@@ -475,12 +494,10 @@ Sound synth_thunder(u32 seed) {
         body2 += a_body * (body - body2);
         roll += a_roll * (x - roll);
         roll2 += a_roll * (roll - roll2);
-        // The roll swells and sinks (slow noise) as it dies over the nine seconds.
-        swell += a_swell * (when.next() - swell);
-        swell2 += a_swell * (swell - swell2);
-        const float rolling = std::clamp(0.6f + swell2 * 14.0f, 0.15f, 1.3f) * std::min(t / 0.25f, 1.0f) *
-                              std::exp(-t / 2.6f) * std::min((9.0f - t) / 1.0f, 1.0f);
-        s.samples[i] = crack * 0.9f * sharp + body2 * 3.0f * low + roll2 * 9.0f * rolling;
+        // (What lies under 25 Hz is taken off: no speaker plays it, it only eats the headroom.)
+        deep += a_deep * (roll2 - deep);
+        const float rolling = swells[i] * std::min(t / 0.25f, 1.0f) * std::exp(-t / 2.6f) * std::min((9.0f - t) / 1.0f, 1.0f);
+        s.samples[i] = crack * 0.9f * sharp + body2 * 3.0f * low + (roll2 - deep) * 9.0f * rolling;
     }
     normalize(s, 1.0f);
     return s;

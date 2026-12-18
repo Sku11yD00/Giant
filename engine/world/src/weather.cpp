@@ -392,16 +392,22 @@ std::size_t storm_cells(const Weather& w, double x, double z, const DVec3& cloud
             const double rate = 0.5 * static_cast<double>(c.strength * c.strength); // a second
             const i64 slot = static_cast<i64>(std::floor(seconds / k_strike_slot));
             const u64 cell = storm_hash(i, j, life, 7);
+            double newest = -1e300;
             for (i64 s = slot - 3; s <= slot; ++s) {
                 const u64 h = storm_hash(static_cast<i64>(cell), s, 0, 8);
                 if (static_cast<double>(h >> 11) / 9007199254740992.0 >= rate * k_strike_slot) continue;
                 const double begun = (static_cast<double>(s) + 0.6 * static_cast<double>((h >> 40) & 1023u) / 1023.0) *
                                      k_strike_slot;
                 const float lit = strike(seconds - begun, h);
-                if (lit > c.flash) {
+                c.flash = std::max(c.flash, lit);
+                // The newest strike lit is the one named and placed (an older one's last
+                // flicker may still be the brighter: its light then shows where the new one
+                // is, for a few hundredths of a second), so none comes and goes unnamed.
+                if (lit > 0.0f && begun > newest) {
+                    newest = begun;
                     // Each strike somewhere of its own in the core's lower two thirds.
-                    c.flash = lit;
                     c.strike = h | 1u;
+                    c.to_ground = ((h >> 3) & 3u) == 0; // one in four comes down to the ground
                     const float angle = static_cast<float>((h >> 20) & 1023u) / 1023.0f * 6.2831853f;
                     const float away = c.radius * 0.6f * static_cast<float>((h >> 30) & 1023u) / 1023.0f;
                     const float up = 0.15f + 0.55f * static_cast<float>((h >> 50) & 1023u) / 1023.0f;
