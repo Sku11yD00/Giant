@@ -1,0 +1,35 @@
+﻿[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on wasapi
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] editor: first frame drawn
+[info] editor: imported @tree/broadleaf/1/wood: 23427 triangles, 489 clusters in 9 levels (0.12 s)
+[info] editor: imported @tree/broadleaf/1/leaves: 175896 triangles, 4641 clusters in 10 levels (0.21 s)
+[info] editor: imported @tree/broadleaf/2/wood: 25686 triangles, 526 clusters in 9 levels (0.12 s)
+[info] editor: imported @tree/broadleaf/2/leaves: 176208 triangles, 4684 clusters in 10 levels (0.20 s)
+[info] editor: imported @tree/broadleaf/3/wood: 24030 triangles, 481 clusters in 9 levels (0.12 s)
+[info] editor: imported @tree/broadleaf/3/leaves: 176064 triangles, 4688 clusters in 10 levels (0.21 s)
+[info] editor: imported @tree/conifer/1/wood: 28328 triangles, 679 clusters in 9 levels (0.18 s)
+[info] editor: imported @tree/conifer/1/leaves: 197584 triangles, 8322 clusters in 11 levels (0.34 s)
+[info] editor: imported @tree/conifer/2/wood: 35502 triangles, 862 clusters in 10 levels (0.19 s)
+[info] editor: imported @tree/conifer/2/leaves: 197000 triangles, 8305 clusters in 11 levels (0.35 s)
+[info] editor: imported C:/Users/gagem/AppData/Local/Temp/tmpbtj6l7g0/clump.glb: 54 triangles, 1 clusters in 1 levels (0.02 s)
+[info] editor: frame time 27.031626 ms
+[info] editor: frame time 17.958692 ms
+[info] editor: frame time 19.735994 ms
+[info] editor: frame time 20.791941 ms
+[info] editor: frame time 15.805427 ms
+[info] editor: rendered 1406 frames
+(the window is a background one: never focused, so Windows may give it less time than a window in front; the budgets were set in front)
+grass_stress_probe: room 524288: 3840x2054 pixels, NVIDIA GeForce RTX 5090
+foliage_probe: room 524288 in_grass: GPU total 14.64 ms; foliage 0.07, culling 0.26, raster 1.26, shading 4.10, shadows 0.52; kinds 4 grown 231389 wanted 231389 thin 1.0 waiting 0
+grass_stress_probe: room 524288 in_grass: foliage wanted 231389 grown 231389 (room 0) thin 1.0; about 2,082,501 blades (12,495,006 triangles of foliage) drawn; scene triangles 8,957,459 clusters 155,828 instances 123,408 overflow False
+foliage_probe: room 524288 across: GPU total 14.58 ms; foliage 0.07, culling 0.21, raster 1.44, shading 3.92, shadows 0.55; kinds 4 grown 216004 wanted 216004 thin 1.0 waiting 0
+grass_stress_probe: room 524288 across: foliage wanted 216004 grown 216004 (room 0) thin 1.0; about 1,944,036 blades (11,664,216 triangles of foliage) drawn; scene triangles 12,181,963 clusters 216,346 instances 188,055 overflow False
+foliage_probe: room 524288 high: GPU total 15.85 ms; foliage 0.07, culling 0.19, raster 1.66, shading 5.76, shadows 0.48; kinds 4 grown 221230 wanted 221230 thin 1.0 waiting 0
+grass_stress_probe: room 524288 high: foliage wanted 221230 grown 221230 (room 0) thin 1.0; about 1,991,070 blades (11,946,420 triangles of foliage) drawn; scene triangles 13,981,097 clusters 249,566 instances 220,108 overflow False
+grass_stress_probe: room 524288 walk: 242 frames, average 14.94 ms, median 15.31, p99 16.42, worst 16.54, hitches 0
