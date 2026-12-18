@@ -208,8 +208,11 @@ void PlayState::handle_input(const std::vector<InputEvent>& events, bool ui_has_
         m_input.forward = (m_keys[0] ? 1.0f : 0.0f) - (m_keys[1] ? 1.0f : 0.0f);
         m_input.right = (m_keys[3] ? 1.0f : 0.0f) - (m_keys[2] ? 1.0f : 0.0f);
         // (Shift held from before play: no press came, but the modifiers say so.)
+        // (Only when neither shift is another move's: the modifier does not say which shift is held.)
+        const auto run_or_free = [&](Key k) { const auto a = keys.action_of(k); return !a || a == PlayerAction::run; };
         m_input.sprint = action_held(PlayerAction::run) ||
-                         (m_shift_mod && (keys.held(PlayerAction::run, Key::left_shift) || keys.held(PlayerAction::run, Key::right_shift)));
+                         (m_shift_mod && (keys.held(PlayerAction::run, Key::left_shift) || keys.held(PlayerAction::run, Key::right_shift)) &&
+                          run_or_free(Key::left_shift) && run_or_free(Key::right_shift));
     }
     if (m_from_keys || m_up_from_keys) m_input.up = (m_keys[4] ? 1.0f : 0.0f) - (m_keys[5] ? 1.0f : 0.0f);
 }

@@ -109,6 +109,9 @@ const world::KeyBind* PlayerKeys::bind_of(Key key, std::span<const world::KeyBin
 }
 
 void PlayerKeys::move_bind(std::string_view authored, Key to) {
+    // (A bind of another world moved onto the same key lets it go: the keys are one setting for every world.)
+    if (to != Key::unknown)
+        std::erase_if(moved, [&](const Moved& m) { return m.to == to && m.from != authored; });
     const auto it = std::find_if(moved.begin(), moved.end(), [&](const Moved& m) { return m.from == authored; });
     if (key_from_name(authored) == to) { // (back where it was authored: nothing to keep)
         if (it != moved.end()) moved.erase(it);
@@ -145,6 +148,8 @@ std::string PlayerKeys::set_action(PlayerAction action, usize slot, Key key, std
             move_bind(b->key, old);
         }
     }
+    // (A bind of another world moved onto it lets it go.)
+    if (key != Key::unknown) std::erase_if(moved, [&](const Moved& m) { return m.to == key; });
     actions[a][slot] = key;
     return {};
 }
@@ -155,8 +160,9 @@ std::string PlayerKeys::set_bind(std::string_view authored, Key key, std::span<c
     if (key != Key::unknown && key_kept_from_moved_binds(key)) {
         return "'" + shown(key) + "' is not for a bind (Esc is the menus'; binds do not run with a modifier held)";
     }
-    const Key old = bind_key(authored);
+    Key old = bind_key(authored);
     if (key == old) return {};
+    if (action_of(old)) old = Key::unknown; // (a move took it since, in another world: the bind had none to give)
     const bool kept = std::any_of(moved.begin(), moved.end(), [&](const Moved& m) { return m.from == authored; });
     if (!kept && moved.size() >= k_most_moved && key_from_name(authored) != key) return "too many binds moved";
     if (key != Key::unknown) {
@@ -169,7 +175,8 @@ std::string PlayerKeys::set_bind(std::string_view authored, Key key, std::span<c
             for (const world::KeyBind& o : binds) {
                 if (o.key == authored || bind_key(o.key) != key) continue;
                 const bool o_kept = std::any_of(moved.begin(), moved.end(), [&](const Moved& m) { return m.from == o.key; });
-                if (!o_kept && moved.size() + 1 >= k_most_moved && key_from_name(o.key) != old) return "too many binds moved";
+                const usize adds = (!o_kept && key_from_name(o.key) != old ? 1u : 0u) + (!kept && key_from_name(authored) != key ? 1u : 0u);
+                if (moved.size() + adds > k_most_moved) return "too many binds moved";
                 move_bind(o.key, old);
                 break;
             }

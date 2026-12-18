@@ -90,6 +90,13 @@ void GameUi::toast(std::string text, double seconds) {
     m_toasts.push_back({std::move(text), std::clamp(seconds, 0.1, 30.0)});
 }
 
+bool GameUi::fit_to_window(std::string_view name) {
+    const auto it = m_screens.find(std::string(name));
+    if (it == m_screens.end()) return false;
+    it->second.fit = true;
+    return true;
+}
+
 bool GameUi::load_screen(const std::string& name, std::string_view json, int layer, std::string& error) {
     error.clear();
     if (name.empty() || name.size() > 64) {
@@ -119,7 +126,8 @@ bool GameUi::load_screen(const std::string& name, std::string_view json, int lay
         const std::string focus = it->second.screen->focused();
         if (!focus.empty() && loaded->find(focus) != nullptr && loaded->find(focus)->type == ui::WidgetType::button)
             loaded->focus(focus);
-        it->second = {std::move(loaded), layer};
+        it->second.screen = std::move(loaded); // (fit_to_window kept)
+        it->second.layer = layer;
     } else {
         m_screens.emplace(name, Loaded{std::move(loaded), layer});
     }
@@ -358,9 +366,38 @@ void GameUi::update(const EditorState& state, double seconds, float width, float
     usize text = ui::Screen::k_max_text_bytes; // shown in all, a frame
     for (auto& [name, loaded] : m_order) {
         (void)name;
-        loaded->screen->lay_out(*m_font, values, {width, height}, s, &text);
+        const usize text_before = text;
+        loaded->screen->lay_out(*m_font, values, {width, height}, s * loaded->shrink, &text);
+        if (loaded->fit) {
+            // What it shows (all but its own box), against the window less a margin: smaller to fit, back up when it has room.
+            ui::Rect box{};
+            bool any = false;
+            const auto grow = [&](const auto& self, const ui::Widget& w) -> void {
+                for (const ui::Widget& c : w.children) {
+                    if (!c.shown) continue;
+                    if (c.rect.w > 0.0f && c.rect.h > 0.0f) {
+                        if (!any) box = c.rect;
+                        const float x0 = std::min(box.x, c.rect.x), y0 = std::min(box.y, c.rect.y);
+                        const float x1 = std::max(box.x + box.w, c.rect.x + c.rect.w), y1 = std::max(box.y + box.h, c.rect.y + c.rect.h);
+                        box = {x0, y0, x1 - x0, y1 - y0};
+                        any = true;
+                    }
+                    self(self, c);
+                }
+            };
+            grow(grow, loaded->screen->root());
+            if (any && box.w > 0.0f && box.h > 0.0f) {
+                const float room = 0.96f;
+                const float want = std::min({1.0f, loaded->shrink * room * width / box.w, loaded->shrink * room * height / box.h});
+                if (std::isfinite(want) && want > 0.0f && std::fabs(want - loaded->shrink) > 0.01f * loaded->shrink) {
+                    loaded->shrink = std::max(want, 0.1f);
+                    text = text_before;
+                    loaded->screen->lay_out(*m_font, values, {width, height}, s * loaded->shrink, &text);
+                }
+            }
+        }
         loaded->screen->advance(seconds);
-        loaded->screen->draw(m_canvas, *m_font, values, s, image, markers.compass_marks());
+        loaded->screen->draw(m_canvas, *m_font, values, s * loaded->shrink, image, markers.compass_marks());
     }
 
     // Subtitles: bottom centre, under the toasts, newest lowest: "Speaker: line"

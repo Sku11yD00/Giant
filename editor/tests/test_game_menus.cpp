@@ -429,6 +429,25 @@ GIANT_TEST("game menus: the Controls page rebinds the player's moves and the wor
         stage.input.push_back(key(platform::Key::escape));
         stage.frame();
         GIANT_CHECK(!menus.listening() && menus.menu() == GameMenus::Menu::controls && menus.settings().keys.bind_key("h") == platform::Key::h);
+        // A key the engine has no name for (numpad, caps lock): still waiting, nothing cleared.
+        GIANT_CHECK(stage.run("ui_click", {{"screen", "menu.controls"}, {"id", "key.forward.0"}}).ok);
+        stage.frame();
+        stage.input.push_back(key(platform::Key::unknown));
+        stage.frame();
+        GIANT_CHECK(menus.listening() && menus.settings().keys.actions[0][0] == platform::Key::w && !menus.controls_message().empty());
+        stage.input.push_back(key(platform::Key::escape));
+        stage.frame();
+        // At UI scale 2 the page is made smaller to fit the window, Back and all.
+        GIANT_CHECK(stage.run("set_game_settings", {{"ui_scale", 2.0}}).ok);
+        stage.frame();
+        stage.frame();
+        const ui::Widget* back = game_ui.screen("menu.controls")->find("back");
+        const ui::Widget* first = game_ui.screen("menu.controls")->find("key.forward.0");
+        GIANT_CHECK(back != nullptr && first != nullptr && back->rect.y + back->rect.h <= 1080.0f && first->rect.y >= 0.0f);
+        GIANT_CHECK(stage.run("set_game_settings", {{"ui_scale", 1.0}}).ok);
+        stage.frame();
+        stage.frame();
+        GIANT_CHECK(game_ui.screen("menu.controls")->find("back")->rect.h > 30.0f); // (back to its own size)
         // A bind onto a modifier: refused, said on the page.
         GIANT_CHECK(stage.run("ui_click", {{"screen", "menu.controls"}, {"id", "bind.1"}}).ok);
         stage.frame();
@@ -457,6 +476,10 @@ GIANT_TEST("game menus: the Controls page rebinds the player's moves and the wor
         stage.frame();
         GIANT_CHECK(!key_binds.keys.bind_of(platform::Key::g, stage.state.scene.key_binds) &&
                     key_binds.keys.bind_of(platform::Key::space, stage.state.scene.key_binds) == &stage.state.scene.key_binds[0]);
+        // press_key presses the key as the player has it now: Space runs "she grows", G (jump's) runs none.
+        register_key_bind_commands(stage.commands, stage.state);
+        GIANT_CHECK(!stage.run("press_key", {{"key", "g"}}).ok && stage.run("press_key", {{"key", "space"}}).ok);
+        key_binds.drop_waiting();
         // set_player_keys: the same changes over MCP; refusals said; reset puts every key back.
         GIANT_CHECK(stage.run("set_player_keys", {{"move", "run"}, {"key", "left_alt"}}).ok);
         GIANT_CHECK(menus.settings().keys.actions[static_cast<usize>(PlayerAction::run)][0] == platform::Key::left_alt);

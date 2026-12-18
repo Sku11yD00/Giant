@@ -76,6 +76,21 @@ GIANT_TEST("player keys: moves and binds swap keys, what cannot take a key is re
     // A bind the world added later on a key a move has: the move wins.
     const std::vector<world::KeyBind> later = {{"j", "speak", "{}", ""}};
     GIANT_CHECK(k.set_action(PlayerAction::left, 1, Key::j, {}).empty() && k.bind_of(Key::j, later) == nullptr);
+    // Another world's moved bind on a key: let go when a bind here or a move takes that key (one setting for every world).
+    PlayerKeys worlds = PlayerKeys::defaults();
+    const std::vector<world::KeyBind> world_a = {{"g", "grow", "{}", ""}}, world_b = {{"k", "speak", "{}", ""}};
+    GIANT_CHECK(worlds.set_bind("g", Key::h, world_a).empty());
+    GIANT_CHECK(worlds.set_bind("k", Key::h, world_b).empty() && worlds.cleaned() == worlds && worlds.bind_key("k") == Key::h &&
+                worlds.bind_key("g") == Key::g);
+    GIANT_CHECK(worlds.set_action(PlayerAction::jump, 1, Key::h, world_a).empty() && worlds.cleaned() == worlds &&
+                worlds.bind_key("k") == Key::k);
+    // A bind whose key a move took meanwhile (in another world) has none to give: the move keeps its own.
+    PlayerKeys shadowed = PlayerKeys::defaults();
+    GIANT_CHECK(shadowed.set_action(PlayerAction::jump, 0, Key::f, {}).empty());
+    const std::vector<world::KeyBind> on_f = {{"f", "grow", "{}", ""}};
+    GIANT_CHECK(shadowed.set_bind("f", Key::w, on_f).empty());
+    GIANT_CHECK(shadowed.action_of(Key::f) == PlayerAction::jump && shadowed.actions[0][0] == Key::unknown &&
+                shadowed.bind_key("f") == Key::w && shadowed.cleaned() == shadowed);
     // Cleaned: a key twice kept on its first, Esc and none let go, moved binds of no key or onto a taken key dropped.
     PlayerKeys bad = PlayerKeys::defaults();
     bad.actions[1][1] = Key::w; // (forward's)

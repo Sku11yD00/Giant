@@ -406,6 +406,8 @@ void GameMenus::load_screens() {
         const int layer = std::string_view(name) == "menu.loading" ? GameUi::k_top_layer : k_layer;
         if (!m_state.game_ui->load_screen(name, screen.dump(), layer, error))
             log_error("editor", std::string("the game's menu ") + name + ": " + error);
+        else
+            m_state.game_ui->fit_to_window(name); // (UI scale 2 on a small window: the page smaller, not cut off)
     }
     show_values();
 }
@@ -1022,6 +1024,11 @@ std::string GameMenus::gpu_left() const {
 
 void GameMenus::take_key(platform::Key key) {
     if (!m_listening) return;
+    if (key == platform::Key::unknown) { // (one the engine has no name for: numpad, caps lock... still waiting)
+        m_controls_message = "That key cannot be used: press another (Esc: leave it as it is)";
+        show_values();
+        return;
+    }
     const Listening l = std::move(*m_listening);
     m_listening.reset();
     if (key == platform::Key::escape) {
