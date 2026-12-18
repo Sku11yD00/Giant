@@ -20,6 +20,13 @@ keyboard):
     Z / X        the view: lifted to the previous / next place to look from (over the square at 30 m, 300 m
                  up, at the clouds, over them, over the forest); you stand on a small platform there
     H            back down to the street
+    G            a light put down a few metres in front of you, of the kind chosen (V): a lantern, a street
+                 light, a campfire, a floodlight aimed where you look, or a searchlight's beam up into the sky
+                 (its shaft shows in fog, rain and snow); all of them cast shadows
+    V / B        the next kind of light / its next colour (its own, white, cool, sodium, red, green, blue)
+    , / .        the lights you put down dimmer / brighter (half or twice as bright)
+    U / J        the last light you put down taken away / all of them
+    N            the town's own lanterns off / on
     K / L        the list of keys shown / hidden
     Esc          the pause menu (its Quit to editor ends play)
 
@@ -31,6 +38,7 @@ view on screen): close the editor's window to end it. Nothing is saved.
 `--check` (no window needed: add --hidden --backend null): builds the same town, presses every key through
 `press_key` and checks what each did, then closes. The automated test of this script.
 """
+import math
 import os
 import sys
 import time
@@ -53,6 +61,27 @@ VIEWS = (("the street", 0.0, 0.0, 36.0), ("over the square, 30 m", 0.0, 30.0, 48
          ("at the clouds, 1.5 km", 0.0, 1500.0, 0.0), ("over the clouds, 6 km", 0.0, 6000.0, 0.0),
          ("over the forest, 100 m", 600.0, 100.0, 600.0))
 LIFT_PARK = -60.0          # metres under the town where the lift waits
+# The lights G puts down: (name, metres ahead, lamp, the body it hangs on: (height of its middle, scale, emissive
+# share) or None, its pole: height or None, aim: None (as the lamp's kind has it), 'ahead' (where you look,
+# a little down) or 'up' (60 degrees over where you look)). Spot lamps shine down the entity's own -y.
+LIGHTS = (
+    ("lantern", 3.0, {"kind": "point", "color": [1.0, 0.7, 0.4], "intensity": 3.0, "range": 10.0,
+                      "source_radius": 0.08}, (2.2, [0.25, 0.35, 0.25], 0.7), None, None),
+    ("street light", 4.0, {"kind": "spot", "color": [1.0, 0.85, 0.65], "intensity": 60.0, "range": 25.0,
+                           "inner_degrees": 35.0, "outer_degrees": 55.0, "source_radius": 0.1},
+     (6.0, [0.6, 0.15, 0.4], 0.5), 6.0, None),
+    ("campfire", 3.0, {"kind": "point", "color": [1.0, 0.45, 0.15], "intensity": 8.0, "range": 15.0,
+                       "source_radius": 0.3, "offset": [0.0, 1.5, 0.0]}, (0.15, [0.9, 0.3, 0.9], 1.0), None, None),
+    ("floodlight", 2.0, {"kind": "spot", "color": [1.0, 0.97, 0.9], "intensity": 200.0, "range": 80.0,
+                         "inner_degrees": 12.0, "outer_degrees": 22.0, "source_radius": 0.15},
+     (1.5, [0.5, 0.4, 0.5], 0.3), None, "ahead"),
+    ("searchlight", 2.0, {"kind": "spot", "color": [0.9, 0.95, 1.0], "intensity": 4000.0, "range": 600.0,
+                          "inner_degrees": 2.0, "outer_degrees": 4.0, "source_radius": 0.3},
+     (0.8, [0.8, 0.8, 0.8], 0.3), None, "up"),
+)
+COLOURS = (("its own", None), ("white", [1.0, 1.0, 1.0]), ("cool", [0.7, 0.85, 1.0]), ("sodium", [1.0, 0.55, 0.15]),
+           ("red", [1.0, 0.08, 0.05]), ("green", [0.1, 1.0, 0.2]), ("blue", [0.15, 0.3, 1.0]))
+BRIGHTNESS = (1.0 / 16.0, 16.0)   # the most the lights put down go under / over their own brightness
 NOTE_SECONDS = 6.0
 
 
@@ -80,6 +109,14 @@ def key_plan():
               "the previous place to look from"),
              ("x", ("view", 1), None, "the next place to look from"),
              ("h", ("view", 0), None, "back down to the street"),
+             ("g", ("light", None), "G  a light put down in front of you", "a light put down"),
+             ("v", ("light_kind", None), "V / B  the next kind of light / its next colour", "the next kind of light"),
+             ("b", ("light_colour", None), None, "the light's next colour"),
+             ("comma", ("brightness", 0.5), ", / .  your lights dimmer / brighter", "your lights dimmer"),
+             ("period", ("brightness", 2.0), None, "your lights brighter"),
+             ("u", ("unlight", "last"), "U / J  the last light taken away / all of them", "the last light taken away"),
+             ("j", ("unlight", "all"), None, "all your lights taken away"),
+             ("n", ("lanterns", None), "N  the town's lanterns off / on", "the town's lanterns off or on"),
              ("k", ("keys", True), "K / L  this list shown / hidden", "the key list on screen shown"),
              ("l", ("keys", False), None, "the key list on screen hidden")]
     return plan
@@ -90,6 +127,7 @@ def hud_screen(plan):
     head = [{"type": "text", "text": "{weather}", "font_size": 20, "color": "#ffe9b0", "outline": 1},
             {"type": "text", "text": "{clock}", "font_size": 16, "color": "#ffe9b0", "outline": 1},
             {"type": "text", "text": "{view}", "font_size": 15, "color": "#d8e8ff", "outline": 1},
+            {"type": "text", "text": "{lights}", "font_size": 15, "color": "#fff0c8", "outline": 1},
             {"type": "text", "text": "{note}", "font_size": 15, "color": "#ffb0a0", "outline": 1, "visible": "note"}]
     lines = [{"type": "text", "text": says, "font_size": 14, "color": "#ffffff", "outline": 1}
              for _, _, says, _ in plan if says]
@@ -119,10 +157,77 @@ class Sandbox:
         self.wind, self.fog = None, None   # set by keys: kept over presets
         self.blend_end = 0.0               # when the preset's blend ends (a later change must not cut it)
         self.weather_clock, self.ticked = None, time.monotonic()
+        self.light_kind, self.colour, self.brightness = 0, 0, 1.0
+        self.placed = []          # the lights put down: [(lamp entity id, [every id it is made of], its lamp)]
+        self.lanterns_on = True
+        self._lanterns = None     # the town's lanterns' ids (found on first use)
 
     def weather_line(self):
         extra = ", changing on its own" if self.changes > 0.0 else ""
         return f"Weather: {self.preset}{extra}"
+
+    def lights_line(self):
+        name = LIGHTS[self.light_kind][0]
+        colour = COLOURS[self.colour][0]
+        bright = f", x{self.brightness:g} as bright" if self.brightness != 1.0 else ""
+        return f"Lights put down: {len(self.placed)}  next: {name}, colour {colour}{bright}"
+
+    def lamp_of(self, kind):
+        """The lamp of a light of `kind` as the keys have it now (colour, brightness), casting shadows."""
+        lamp = dict(LIGHTS[kind][2])
+        colour = COLOURS[self.colour][1]
+        if colour is not None:
+            lamp["color"] = colour
+        lamp["intensity"] = lamp["intensity"] * self.brightness
+        lamp.update({"on": True, "shadows": True})
+        return lamp
+
+    def put_light(self):
+        """A light of the chosen kind a few metres in front of the player, facing where they look."""
+        tool = self.tool
+        feet = tool("get_player").get("position")
+        cam = tool("get_camera")
+        if feet is None:
+            return
+        name, ahead, _, body, pole, aim = LIGHTS[self.light_kind]
+        yaw = float(cam.get("yaw", 0.0))
+        fx, fz = -math.sin(math.radians(yaw)), -math.cos(math.radians(yaw))
+        x, z = feet[0] + fx * ahead, feet[2] + fz * ahead
+        lamp = self.lamp_of(self.light_kind)
+        mid, scale, glow = body
+        # (A spot shines down its own -y: pitched 90 degrees it shines where yaw faces; more, up from there.)
+        pitch = {None: 0.0, "ahead": 85.0, "up": 150.0}[aim]
+        colour = lamp["color"]
+        ids = []
+        if pole is not None:
+            ids.append(tool("create_entity", {"name": f"Your {name} pole", "shape": "cube",
+                                              "position": [x, feet[1] + pole / 2, z], "scale": [0.12, pole, 0.12],
+                                              "base_color": [0.12, 0.12, 0.13], "metallic": 1.0, "roughness": 0.5})["id"])
+        made = tool("create_entity", {"name": f"Your {name}", "shape": "cube", "position": [x, feet[1] + mid, z],
+                                      "scale": scale, "rotation": {"yaw": yaw, "pitch": pitch},
+                                      "base_color": [0.15, 0.13, 0.1], "roughness": 0.6,
+                                      "emissive": [c * 2.0 * glow for c in colour], "lamp": lamp})["id"]
+        ids.append(made)
+        self.placed.append((made, ids, self.light_kind))
+        self.say(f"{name[0].upper() + name[1:]} put down")
+
+    def relight(self):
+        """The lights put down given the brightness the keys have set (each keeps its own colour)."""
+        for lamp_id, _, kind in self.placed:
+            base = LIGHTS[kind][2]["intensity"]
+            self.tool("set_entity", {"id": lamp_id, "lamp": {"intensity": base * self.brightness}})
+
+    def lantern_ids(self):
+        if self._lanterns is None:
+            found, offset = [], 0
+            while True:
+                page = self.tool("list_entities", {"offset": offset, "limit": 1000})
+                found += [e["id"] for e in page["entities"] if str(e.get("name", "")).startswith("Lantern ")]
+                offset += len(page["entities"])
+                if not page["entities"] or offset >= page.get("count", 0):
+                    break
+            self._lanterns = found
+        return self._lanterns
 
     def say(self, note):
         self.note, self.note_since = note, time.monotonic()
@@ -163,6 +268,26 @@ class Sandbox:
             self.lift_to(to)
         elif kind == "keys":
             tool("ui_set_values", {"values": {"keys_shown": value}})
+        elif kind == "light":
+            self.put_light()
+        elif kind == "light_kind":
+            self.light_kind = (self.light_kind + 1) % len(LIGHTS)
+        elif kind == "light_colour":
+            self.colour = (self.colour + 1) % len(COLOURS)
+        elif kind == "brightness":
+            self.brightness = min(max(self.brightness * value, BRIGHTNESS[0]), BRIGHTNESS[1])
+            self.relight()
+        elif kind == "unlight":
+            gone = self.placed[-1:] if value == "last" else self.placed
+            ids = [i for _, made, _ in gone for i in made]
+            if ids:
+                tool("delete_entities", {"ids": ids})
+            self.placed = self.placed[:-1] if value == "last" else []
+        elif kind == "lanterns":
+            self.lanterns_on = not self.lanterns_on
+            for i in self.lantern_ids():
+                tool("set_entity", {"id": i, "lamp": {"on": self.lanterns_on},
+                                    "emissive": [2.0, 1.4, 0.6] if self.lanterns_on else [0.0, 0.0, 0.0]})
 
     def lift_to(self, index):
         """The player carried by the lift to view `index` (0: set down on the street, the lift parked)."""
@@ -219,7 +344,8 @@ class Sandbox:
         moon_text = f"  moon {round(100 * lit)}% lit" if isinstance(lit, (int, float)) else ""
         note = self.note if time.monotonic() - self.note_since < NOTE_SECONDS else ""
         self.tool("ui_set_values", {"values": {"weather": self.weather_line(), "clock": f"Time: {clock_text(hours)}{moon_text}",
-                                               "view": f"View: {VIEWS[self.view][0]}", "note": note}})
+                                               "view": f"View: {VIEWS[self.view][0]}", "lights": self.lights_line(),
+                                               "note": note}})
 
 
 def build(tool):
@@ -233,7 +359,8 @@ def build(tool):
         tool("bind_key", {"key": key, "command": "show_toast", "args": {"text": label[0].upper() + label[1:], "seconds": 2},
                           "label": label})
     tool("ui_load_screen", {"name": "weather_sandbox", "screen": hud_screen(plan)})
-    tool("ui_set_values", {"values": {"weather": "Weather: fair", "clock": "", "view": "View: the street", "note": "",
+    tool("ui_set_values", {"values": {"weather": "Weather: fair", "clock": "", "view": "View: the street", "lights": "",
+                                      "note": "",
                                       "keys_shown": True}})
     _, x, _, z = VIEWS[0]
     tool("set_camera", {"position": [x, town_h + 1.7, z], "look_at": [x, town_h + 8.0, z - 60.0]})
@@ -370,6 +497,43 @@ def check(editor, box, plan):
     player = tool("get_player")
     expect(player.get("carried_by") is None and abs(player["position"][1] - box.town_h) < 3.0,
            f"H sets the player down on the street: {player['position']}, carried by {player.get('carried_by')}")
+    # Lights: one of each kind put down (each casting, the spots aimed), colours, brightness, taken away.
+    for i in range(len(LIGHTS)):
+        press("g")
+        lamp_id, ids, kind = box.placed[-1]
+        e = tool("get_entity", {"id": lamp_id})
+        lamp = e.get("lamp") or {}
+        expect(kind == i and lamp.get("on") is True and lamp.get("shadows") is True
+               and lamp.get("kind") == LIGHTS[i][2]["kind"],
+               f"G puts down a {LIGHTS[i][0]}: {lamp}")
+        press("v")
+    expect(len(box.placed) == len(LIGHTS) and box.light_kind == 0, f"V goes through the kinds: {box.light_kind}")
+    press("b")
+    press("g")
+    lamp = tool("get_entity", {"id": box.placed[-1][0]}).get("lamp") or {}
+    expect(lamp.get("color") == COLOURS[1][1], f"B colours the next light: {lamp.get('color')}")
+    press("period")
+    lamp = tool("get_entity", {"id": box.placed[0][0]}).get("lamp") or {}
+    expect(abs(lamp.get("intensity", 0.0) - 2.0 * LIGHTS[0][2]["intensity"]) < 1e-3, f". brightens: {lamp}")
+    press("comma")
+    press("comma")
+    lamp = tool("get_entity", {"id": box.placed[0][0]}).get("lamp") or {}
+    expect(abs(lamp.get("intensity", 0.0) - 0.5 * LIGHTS[0][2]["intensity"]) < 1e-3, f", dims: {lamp}")
+    gone = box.placed[-1][0]
+    press("u")
+    expect(len(box.placed) == len(LIGHTS) and all(e["id"] != gone for e in tool("list_entities", {"limit": 10000})["entities"]),
+           "U takes the last light away")
+    press("n")
+    lanterns = box.lantern_ids()
+    expect(lanterns and all((tool("get_entity", {"id": i}).get("lamp") or {}).get("on") is False for i in lanterns),
+           f"N puts the town's lanterns out ({len(lanterns)})")
+    press("n")
+    expect(all((tool("get_entity", {"id": i}).get("lamp") or {}).get("on") is True for i in lanterns),
+           "N lights them again")
+    press("j")
+    expect(not box.placed, "J takes them all away")
+    expect(not any(str(e.get("name", "")).startswith("Your ") for e in tool("list_entities", {"limit": 10000})["entities"]),
+           "J leaves none of them")
     press("l")
     press("k")
     expect(tool("get_key_binds")["last"].get("ok") is True, "K and L show the list")
