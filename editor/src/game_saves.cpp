@@ -15,6 +15,7 @@
 #include "ride_state.h"
 #include "growth_state.h"
 #include "walker_state.h"
+#include "camera_rigs.h"
 #include "clock_state.h"
 #include "weather_state.h"
 #include "world_streaming.h"
@@ -1294,6 +1295,7 @@ void GameSaves::take(EditorState& state) {
     if (const auto around = hands_around(state)) state.hands->clear(*around); // (reaching in it)
     if (const auto around = rides_around(state)) state.rides->clear(*around); // (ridden in it)
     if (state.orders != nullptr) state.orders->clear(); // (told in it)
+    if (state.camera_rigs != nullptr) state.camera_rigs->stop(); // (its view)
     if (state.ragdolls != nullptr && state.meshes != nullptr) state.ragdolls->clear(state.scene, *state.meshes); // (lying in it)
     forget_base(); // (another game now: the other base is not of it)
     m_applying = std::move(p->loaded);

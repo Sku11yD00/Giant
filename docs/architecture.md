@@ -10303,6 +10303,39 @@ and load, settings), which also route the real mouse and keys to screens.
   the keys are or that a press failed, binds by an entity's name (they
   hold ids), time and weather on a key, and sounds a key's `speak` names
   being there in a fresh game (load_sound is not saved with a world).
+- **Camera rigs.** A scene or world may hold camera rigs
+  (`world::CameraRig`, `Scene::camera_rigs`; Cinemachine's virtual
+  cameras, s&box's camera components): `follow` (an offset turned with
+  what it follows), `orbit` (a distance, a yaw round and a pitch above,
+  turning at a speed) or `fixed` (a place, looking at what it follows or
+  along its own yaw and pitch); what it follows is an entity where it is
+  drawn, or the player; with a look offset, position and look damping,
+  a field of view, a handheld sway, and `collide`. At most 256, by name
+  in the order made, `"camera_rigs": [...]` only when there are some, in
+  a scene's file and a world's `world.json`. `set_camera_rig` and
+  `remove_camera_rig` edit them (undoable); `use_camera_rig` and
+  `shake_camera` are a game's logic (keys and trigger zones may run
+  them). While playing, `CameraRigs::apply` runs after the player's
+  camera is set and before a cutscene's: the rig in use sets where the
+  view stands and looks (exponential lag; a colliding rig casts one ray
+  from what it looks at to itself against the fixed world and stands
+  short of a hit at once, so it never goes through a wall but glides
+  back out), blended from where the view was over the blend's seconds
+  (smoothstep, the yaw the short way round, the field of view with it,
+  handed back once the view is the player's again). The shake is trauma
+  (0 to 1, fading linearly over its seconds) felt as its square through
+  a few sines at unrelated rates: smooth, no jumps, at most 4 degrees and
+  12 cm; it shakes the player's eyes or the rig in use, never a
+  cutscene's camera (authored shots stay still). The player still walks
+  and looks as ever, and its figure is shown while a rig has the view
+  (`PlayState::seen_from_outside`). Play stopping or a game loaded
+  forgets the rig in use and the shake. Cost: a few microseconds a frame
+  and one ray; the stress test switches 256 rigs every 7 frames over 256
+  entities, blending, colliding and shaking. Left open: rigs in the
+  editor's view (outside play), rails and dolly paths, a rig's
+  priority list (the highest live one wins, as Cinemachine's), a group
+  of targets framed together, roll (the camera has none), and a mouse
+  turning an orbit rig.
 - **A world's player start.** A scene or world may name where a game
   played in it begins (`world::PlayerStart`, `Scene::player_start`: a
   position, where the player's eyes would be, and a yaw; in the text as

@@ -73,6 +73,7 @@
 #include "hand_state.h"
 #include "limb_state.h"
 #include "key_binds.h"
+#include "camera_rigs.h"
 #include "order_state.h"
 #include "ride_state.h"
 #include "footfall_state.h"
@@ -744,6 +745,8 @@ int run(const Options& options) {
     editor::connect_orders(state);
     editor::KeyBinds key_binds;
     state.key_binds = &key_binds;
+    editor::CameraRigs camera_rigs; // rigs and shake over the player's view (set_camera_rig)
+    state.camera_rigs = &camera_rigs;
     animation.grown = &growth.poses();
     // One grown walks at its size, and moves as slowly as its size asks.
     walkers.size_of = [&growth](world::EntityId id) { return growth.size(id); };
@@ -1623,6 +1626,19 @@ int run(const Options& options) {
         walkers.after_step(); // drawn where they walked
         ragdolls.after_step(); // posed by their bones (handed to the animation below)
         if (playing) play.after_step(state.camera, game_delta); // the camera at its eyes
+        // A camera rig in use (and shake) over the player's eyes; a cutscene's camera below goes over both.
+        if (play.playing()) {
+            editor::RigTargets rig_targets;
+            if (const auto p = play.player()) rig_targets.player_feet = p->position;
+            rig_targets.player_yaw = play.yaw();
+            rig_targets.drawn = {&growth.poses(), &cutscenes.poses(), &physics.poses(), &ragdolls.poses(), &walkers.poses(), &swing.poses()};
+            rig_targets.physics = &physics.world();
+            camera_rigs.apply(state.scene, rig_targets, state.camera, game_delta);
+            play.seen_from_outside = camera_rigs.drives();
+        } else {
+            camera_rigs.stop();
+            play.seen_from_outside = false;
+        }
         // The cutscene playing: its time on, the view where it puts it (over play's eyes and the
         // editor's camera), its entities posed, and its events passed run as their commands.
         // (One being exported moves by the export's exact step, not the frame's seconds.)

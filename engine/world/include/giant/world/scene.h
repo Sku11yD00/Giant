@@ -796,6 +796,48 @@ struct PlayerStart {
     bool operator==(const PlayerStart&) const = default;
 };
 
+// A camera rig (Cinemachine's virtual cameras, s&box's camera components):
+// how the view is set while the world is played, once use_camera_rig turns
+// to it (a game's logic: a key, a trigger zone, a cutscene's event), in
+// place of the player's own eyes, blended in and back out over seconds.
+// `follow`: behind and above what it follows (`offset`: metres to its right,
+// up and ahead, turned with it), looking at it; `orbit`: `distance` out from
+// it at `yaw_degrees` round and `pitch_degrees` above, turning
+// `orbit_speed` degrees a second, looking at it; `fixed`: standing at
+// `position`, looking at what it follows (`look_at`) or along its yaw and
+// pitch. What it follows: `target`, an entity's id (0: the player), where it
+// is drawn; looked at `look_offset` over it. `damping` and `look_damping`:
+// seconds it lags behind where it would be and where it would look (0:
+// none). `collide`: kept out of the fixed world between what it looks at and
+// itself (ground, walls). `fov_degrees`: its field of view (0: the view's
+// own). `sway`: degrees of steady handheld wobble.
+enum class CameraRigKind : u8 { follow, orbit, fixed };
+const char* to_string(CameraRigKind kind);
+std::optional<CameraRigKind> camera_rig_kind_from_string(std::string_view name);
+inline constexpr usize k_max_camera_rigs = 256;
+struct CameraRig {
+    std::string name; // unique in the scene
+    CameraRigKind kind = CameraRigKind::follow;
+    u64 target = 0;                       // the entity it follows (0: the player)
+    Vec3 offset{0.0f, 2.5f, -6.0f};       // follow: right, up, ahead of it (metres)
+    float distance = 6.0f;                // orbit: metres out (0.5 to 10000)
+    float yaw_degrees = 0.0f;             // orbit: round it (0: from +Z looking down -Z); fixed: where it looks
+    float pitch_degrees = 20.0f;          // orbit: above it; fixed: up is positive (-89 to 89)
+    float orbit_speed = 0.0f;             // orbit: degrees a second (-720 to 720)
+    DVec3 position{};                     // fixed: where it stands
+    bool look_at = true;                  // fixed: turned to what it follows
+    Vec3 look_offset{0.0f, 1.5f, 0.0f};   // the point looked at, from what it follows
+    float damping = 0.15f;                // seconds (0 to 10)
+    float look_damping = 0.08f;           // seconds (0 to 10)
+    bool collide = true;
+    float fov_degrees = 0.0f;             // 0, or 10 to 150
+    float sway = 0.0f;                    // degrees (0 to 10)
+    bool operator==(const CameraRig&) const = default;
+};
+// What is wrong with one (empty: nothing): a name of 1 to k_max_name_bytes
+// on one line, finite numbers in the ranges above.
+std::string camera_rig_problem(const CameraRig& rig);
+
 // A key that runs a command while the world is played (the editor's
 // commands: grow, order, speak, ...): how a game gives its player something
 // to press. `key` is the key's name as the editor knows it ("g", "f1",
@@ -1190,6 +1232,8 @@ public:
     Clock clock;
     // Where a new game begins (none: wherever the view is; not tracked: compare).
     std::optional<PlayerStart> player_start;
+    // Camera rigs, by name in the order made (not tracked: compare).
+    std::vector<CameraRig> camera_rigs;
     // Keys that run commands while playing, by key (sorted), one a key, at
     // most k_max_key_binds (not tracked: compare).
     std::vector<KeyBind> key_binds;
@@ -1344,6 +1388,7 @@ struct WorldIndex {
     std::optional<Weather> weather;
     Clock clock;
     std::optional<PlayerStart> player_start;
+    std::vector<CameraRig> camera_rigs;
     std::vector<KeyBind> key_binds;
     std::vector<CharacterAnimations> character_animations;
     std::vector<Water> water;

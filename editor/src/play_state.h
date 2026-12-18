@@ -161,6 +161,9 @@ public:
     void set_figure(world::EntityId entity, u64 scene_identity);
     world::EntityId figure() const { return m_figure; }
     static constexpr float k_figure_from = 0.6f, k_figure_until = 0.4f;
+    // Something other than the player's eyes sets the view (a camera rig): the figure is shown
+    // whatever the boom (set by main each frame).
+    bool seen_from_outside = false;
     struct FigurePose {
         world::EntityId entity = 0;
         DVec3 feet{};

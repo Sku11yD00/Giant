@@ -1848,3 +1848,53 @@ GIANT_TEST("scene: list_edits goes up when the entity list changes, not when an 
     scene.clear();
     GIANT_CHECK(scene.list_edits() == start + 6);
 }
+
+GIANT_TEST("world: camera rigs save and load with a scene and a world, only when there are some, and are checked") {
+    Scene scene;
+    GIANT_CHECK(!contains(save_scene(scene), "camera_rigs"));
+    CameraRig a;
+    a.name = "behind her";
+    a.target = 42;
+    a.offset = {1.0f, 3.0f, -9.0f};
+    a.damping = 0.4f;
+    a.fov_degrees = 50.0f;
+    CameraRig b;
+    b.name = "round";
+    b.kind = CameraRigKind::orbit;
+    b.distance = 30.0f;
+    b.orbit_speed = -15.0f;
+    b.collide = false;
+    b.sway = 1.5f;
+    CameraRig c;
+    c.name = "tower";
+    c.kind = CameraRigKind::fixed;
+    c.position = {12.5, 40.0, -3e6};
+    c.look_at = false;
+    c.yaw_degrees = 30.0f;
+    c.pitch_degrees = -45.0f;
+    scene.camera_rigs = {a, b, c};
+    const std::string text = save_scene(scene);
+    GIANT_CHECK(contains(text, "\"camera_rigs\"") && contains(text, "behind her") && contains(text, "\"orbit_speed\": -15"));
+    Scene loaded;
+    GIANT_CHECK(!load_scene(text, loaded).has_value() && loaded.camera_rigs == scene.camera_rigs);
+    GIANT_CHECK(save_scene(loaded) == text);
+    const Scene copy = scene;
+    GIANT_CHECK(copy.camera_rigs == scene.camera_rigs);
+    Scene moved = std::move(loaded);
+    GIANT_CHECK(moved.camera_rigs == scene.camera_rigs);
+    Scene assigned;
+    assigned = std::move(moved);
+    GIANT_CHECK(assigned.camera_rigs == scene.camera_rigs);
+    WorldIndex world;
+    GIANT_CHECK(!contains(save_world_index(world), "camera_rigs"));
+    world.camera_rigs = scene.camera_rigs;
+    WorldIndex back;
+    GIANT_CHECK(!load_world_index(save_world_index(world), back).has_value() && back.camera_rigs == world.camera_rigs);
+    for (const char* bad : {R"({})", R"([{}])", R"([{"name": "x", "kind": "crane"}])", R"([{"name": "x", "distance": 0.1}])",
+                            R"([{"name": "x", "pitch": 90}])", R"([{"name": "x", "fov": 5}])", R"([{"name": "x", "target": -1}])",
+                            R"([{"name": "x"}, {"name": "x"}])", R"([{"name": "x", "zoom": 1}])", R"([{"name": "a\nb"}])"}) {
+        Scene refused;
+        const auto error = load_scene(std::string(R"({"format": "giant-scene", "version": 1, "camera_rigs": )") + bad + "}", refused);
+        GIANT_CHECK(error.has_value() && contains(error->message, "camera_rigs"));
+    }
+}
