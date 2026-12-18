@@ -5473,7 +5473,7 @@ GIANT_TEST("render: d3d12 past where grass grows the ground takes its colour; fa
                     middle_kept += std::abs(int(bare[i]) - int(grassy[i])) <= 2 && std::abs(int(bare[i + 1]) - int(grassy[i + 1])) <= 2 ? 1u : 0u;
                 } else if (r > 0.75) {
                     ++far;
-                    far_red += grassy[i] > bare[i] + 10 && grassy[i + 1] + 30 < bare[i + 1] ? 1u : 0u;
+                    far_red += grassy[i] > grassy[i + 1] + 15 && grassy[i + 1] + 30 < bare[i + 1] ? 1u : 0u; // (red, not grey: darker too)
                 }
             }
         }

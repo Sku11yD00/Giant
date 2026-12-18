@@ -243,8 +243,9 @@ static const uint k_foliage_grow_bytes = 256;
 static const uint k_foliage_mask_side = 128; // renderer.h's k_foliage_mask_side
 static const uint k_max_far_kinds = 16;
 // A meadow seen from afar is darker than one blade in the sun (the blades shade each other and
-// the ground between): the kind's colour is taken this much.
-static const float k_far_grass_shade = 0.75;
+// the ground between): the kind's colour is taken this much. (Measured on the PC at 4K, fargrass3:
+// a dense meadow's blades with their shade read about a third of the far ground at 0.75.)
+static const float k_far_grass_shade = 0.3;
 static const float k_far_grass_roughness = 0.85;
 // A kind with a mask fades out over this many metres past its reach (its tiles end a tile past it).
 static const float k_far_mask_fade = 48.0;
