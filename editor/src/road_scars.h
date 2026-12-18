@@ -5,11 +5,14 @@
 // wet dark splat). The road's mesh itself bends into the dent (RoadMeshes follows the ground).
 //
 // Nothing is left floating or buried: a later dent clears the scars wholly inside its bowl (its
-// own take their place) and crushes the chunks there, and lays the chunks within its reach on
-// the ground as it now is; a decal's box is deep enough for its bowl. Stopping the simulation
+// ellipse, for a footprint; its own take their place) and crushes the chunks there, and lays the
+// chunks within its reach on the ground as it now is (no corner under it); a decal's box spans
+// the ground under its stamp (rim and slope too), made again where a dent reaches it. Stopping the simulation
 // clears them all (the ground goes back too). At most k_max_scars are kept, the oldest dropped.
-// They are drawn with their cell's ground (SceneFrame::road_scars): a cell is rebuilt when its
-// scars change.
+// They are drawn with their cell's ground (SceneFrame::road_scars): a cell whose scars changed
+// in place (laid again) is made again in place with its ground; one that gained or lost a scar
+// or a chunk is rebuilt whole. Ground changed by other than a dent (water wearing it) does not lay
+// chunks again.
 #pragma once
 
 #include "physics_state.h"
@@ -47,9 +50,12 @@ struct RoadScar {
 class RoadScars {
 public:
     // Once a frame, with the dents pressed since the last (and whether simulating: not, and
-    // all are cleared).
+    // all are cleared; as they are when `runs` (PhysicsState::runs: a stop and start within a
+    // frame, a game loaded) or `scene` (world::Scene::identity) changes). The roads and trails
+    // are followed every frame (cheap when they are the same; worked out again when the recipe
+    // changes, never first on a stomp's frame).
     void update(std::span<const PhysicsState::DentMark> dents, const world::GroundRecipe& recipe,
-                const world::Terrain& terrain, bool simulating);
+                const world::Terrain& terrain, bool simulating, u64 runs = 0, u64 scene = 0);
     // The scars on a cell (their chunks drawn with `chunk_mesh`, a 1 m cube).
     void on(world::CellCoord cell, std::vector<const RoadScar*>& out) const;
     // Cells whose scars changed since the last call.
@@ -58,7 +64,7 @@ public:
 
     // A road or trail is scarred where its cover under the dent is at least this.
     static constexpr float k_min_cover = 0.3f;
-    static constexpr usize k_max_scars = 256;
+    static constexpr usize k_max_scars = 1024; // (about 1.2 MB; 8 minutes of footprints at two a second)
     // Chunks thrown by a crater, by its width (a footprint throws fewer), and their size.
     static constexpr u32 k_most_chunks = 12;
     render::MeshId chunk_mesh = render::k_no_mesh;
@@ -66,12 +72,15 @@ public:
 private:
     // How much of a road (or, `road` false, a trail) lies under the dent: the most cover at its
     // middle and round its bowl.
-    float cover_under(const PhysicsState::DentMark& d, bool road) const;
+    float cover_under(const PhysicsState::DentMark& d, bool road);
     void scar(const PhysicsState::DentMark& d, bool road, const world::Terrain& terrain);
     void settle(const PhysicsState::DentMark& d, const world::Terrain& terrain);
+    void clear();
 
     std::vector<world::SurfacedPath> m_paths;
-    std::vector<world::RecipeStep> m_steps; // the surfaced steps (their road looks), in m_paths' order
+    std::vector<std::pair<Vec3, float>> m_looks; // each surfaced step's road colour and roughness, in m_paths' order
+    std::vector<world::PathRun> m_runs;          // scratch
+    u64 m_runs_seen = 0, m_scene_seen = 0;
     world::PathTiles m_tiles;
     std::vector<RoadScar> m_scars;
     std::vector<world::CellCoord> m_changed;

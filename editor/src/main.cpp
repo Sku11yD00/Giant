@@ -1743,7 +1743,8 @@ int run(const Options& options) {
         footfalls.update(state.scene, physics, growth, &walkers, &animation, game_delta); // what its steps do to the world
         {
             const std::vector<editor::PhysicsState::DentMark> dents = physics.take_dents();
-            road_scars.update(dents, state.scene.recipe, state.scene.terrain, physics.simulating());
+            road_scars.update(dents, state.scene.recipe, state.scene.terrain, physics.simulating(), physics.runs(),
+                              state.scene.identity());
             water_wake.update(state.scene, dents, footfalls.feet_now(), game_delta, physics.simulating(), physics.runs());
         }
         // Live water in the editor: an edit to a lake or a river moves its water to the new shape, on

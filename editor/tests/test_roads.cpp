@@ -331,9 +331,34 @@ PhysicsState::DentMark press(world::Terrain& terrain, double x, double z, double
     return d;
 }
 
+// No corner of the slab under the ground beneath it, and one on it (none floating).
 bool on_ground(const world::Terrain& terrain, const RoadChunk& c) {
-    const double h = terrain.height_at(c.position.x, c.position.z).value();
-    return std::abs(c.position.y - 0.5 * static_cast<double>(c.size.y) - h) < 1e-6;
+    double least = 1e30;
+    for (int k = 0; k < 8; ++k) {
+        const Vec3 corner{(k & 1) != 0 ? 0.5f * c.size.x : -0.5f * c.size.x, (k & 2) != 0 ? 0.5f * c.size.y : -0.5f * c.size.y,
+                          (k & 4) != 0 ? 0.5f * c.size.z : -0.5f * c.size.z};
+        const Vec3 at = rotate(c.rotation, corner);
+        const double x = c.position.x + at.x, z = c.position.z + at.z;
+        const double above = c.position.y + at.y - terrain.height_at(x, z).value();
+        if (above < -1e-6) return false;
+        least = std::min(least, above);
+    }
+    return least < 1e-6;
+}
+
+// Whether a decal's box holds the ground everywhere under its stamp (its middle and a grid over it).
+bool box_holds_ground(const world::Terrain& terrain, const render::Decal& d) {
+    for (int i = -4; i <= 4; ++i) {
+        for (int j = -4; j <= 4; ++j) {
+            if (i * i + j * j > 16) continue; // (the stamp's ellipse: its shapes are round)
+            const Vec3 at = rotate(d.rotation, Vec3{0.125f * static_cast<float>(i) * d.size.x, 0.0f,
+                                                    0.125f * static_cast<float>(j) * d.size.z});
+            const std::optional<double> h = terrain.height_at(d.position.x + at.x, d.position.z + at.z);
+            if (!h) continue;
+            if (*h < d.position.y - 0.5 * d.size.y || *h > d.position.y + 0.5 * d.size.y) return false;
+        }
+    }
+    return true;
 }
 
 } // namespace
@@ -393,11 +418,45 @@ GIANT_TEST("road scars: a stomp cracks a road and throws chunks on the ground, c
     GIANT_CHECK(!scars.take_changed().empty());
     // Many: the oldest dropped.
     for (u32 k = 0; k < RoadScars::k_max_scars + 10; ++k) {
-        scars.update(std::vector{PhysicsState::DentMark{{1.0, 0.01f}, 10.0 + 0.9 * k, 40.0}}, recipe, terrain, true);
+        scars.update(std::vector{PhysicsState::DentMark{{1.0, 0.01f}, 10.0 + 0.2 * k, 40.0}}, recipe, terrain, true);
     }
     GIANT_CHECK(scars.scars().size() == RoadScars::k_max_scars);
     // Stopping: all gone, their cells told.
     scars.take_changed();
     scars.update({}, recipe, terrain, false);
     GIANT_CHECK(scars.scars().empty() && !scars.take_changed().empty());
+}
+
+GIANT_TEST("road scars: a deep crater's cracks reach its rim, a footprint clears only what is in it, far stomps change nothing, a new run starts clean") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {255, 127}}, {"samples", 64}, {"height", 5}}).ok);
+    world::Terrain& terrain = f.state.scene.terrain;
+    world::GroundRecipe recipe;
+    world::RecipeStep road;
+    road.kind = world::RecipeStepKind::path;
+    road.surface = world::PathSurface::road;
+    road.path = {{0.0, 40.0, 30.0f}, {250.0, 40.0, 30.0f}};
+    recipe.steps = {road};
+    RoadScars scars;
+    // A deep crater (6 m): the box holds the ground from its floor to past its rim.
+    scars.update(std::vector{press(terrain, 60.0, 40.0, 8.0, 6.0f)}, recipe, terrain, true);
+    GIANT_CHECK(scars.scars().size() == 1);
+    for (const render::Decal& d : scars.scars()[0].decals) GIANT_CHECK(box_holds_ground(terrain, d));
+    for (const RoadChunk& c : scars.scars()[0].chunks) GIANT_CHECK(on_ground(terrain, c));
+    // A footprint (long along x) beside a small scar: the scar is outside its ellipse, kept.
+    scars.update(std::vector{press(terrain, 150.0, 40.0, 1.5, 0.2f)}, recipe, terrain, true);
+    GIANT_CHECK(scars.scars().size() == 2);
+    scars.update(std::vector{press(terrain, 150.0, 43.5, 2.0, 0.3f, 3.0f)}, recipe, terrain, true);
+    GIANT_CHECK(scars.scars().size() == 3);
+    // A stomp far from them all: no cell told.
+    scars.take_changed();
+    scars.update(std::vector{press(terrain, 230.0, 120.0, 1.0, 0.2f)}, recipe, terrain, true);
+    GIANT_CHECK(scars.take_changed().empty());
+    // Stopped and started within a frame (another run), or another scene: cleared.
+    scars.update({}, recipe, terrain, true, 2);
+    GIANT_CHECK(scars.scars().empty() && !scars.take_changed().empty());
+    scars.update(std::vector{press(terrain, 100.0, 40.0, 2.0, 0.3f)}, recipe, terrain, true, 2);
+    GIANT_CHECK(scars.scars().size() == 1);
+    scars.update({}, recipe, terrain, true, 2, 7);
+    GIANT_CHECK(scars.scars().empty());
 }

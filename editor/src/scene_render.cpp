@@ -801,7 +801,8 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
     }
     if (out.road_scars != nullptr && cell.ground) {
         // Stomps' cracks, mud and thrown chunks on the tile's roads and trails.
-        std::vector<const RoadScar*> scars;
+        std::vector<const RoadScar*>& scars = out.scar_scratch;
+        scars.clear();
         out.road_scars->on(coord, scars);
         for (const RoadScar* s : scars) {
             cell.decals.insert(cell.decals.end(), s->decals.begin(), s->decals.end());
@@ -872,6 +873,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
     cell.reflectors.clear();
     emit_ground(scene, terrain, far, coord, out, cell);
     cell.ground_count = static_cast<u32>(cell.instances.size());
+    cell.ground_decals = static_cast<u32>(cell.decals.size());
     cell.ground_dirty = false;
     cell.prev_version = 0;
     cell.slots.clear();
@@ -979,12 +981,15 @@ bool rebuild_ground(const world::Scene& scene, const TerrainMeshes* terrain, con
     }
     SceneFrame::Cell fresh;
     emit_ground(scene, terrain, far, coord, out, fresh); // counts its materials' users
-    if (fresh.instances.size() != cell.ground_count || !fresh.decals.empty()) {
+    if (fresh.instances.size() != cell.ground_count || fresh.decals.size() != cell.ground_decals ||
+        cell.ground_decals > cell.decals.size()) {
         for (const render::Instance& i : fresh.instances) {
             if (i.material < out.users.size()) --out.users[i.material]; // not used after all
         }
         return false;
     }
+    // (The same number of scars' decals: theirs made again in place, as the instances.)
+    std::copy(fresh.decals.begin(), fresh.decals.end(), cell.decals.begin());
     for (u32 k = 0; k < cell.ground_count; ++k) {
         const u32 m = cell.instances[k].material;
         if (m < out.users.size() && --out.users[m] == 0) compact = true;
@@ -1702,8 +1707,10 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     std::vector<world::CellCoord> roads =
         out.roads != nullptr ? out.roads->take_changed() : std::vector<world::CellCoord>{};
     if (out.road_scars != nullptr) {
-        const std::vector<world::CellCoord> scarred = out.road_scars->take_changed();
-        roads.insert(roads.end(), scarred.begin(), scarred.end());
+        // (Only cells there are: a scar dropped from a cell gone needs none made.)
+        for (const world::CellCoord c : out.road_scars->take_changed()) {
+            if (out.grid.count(c) != 0) roads.push_back(c);
+        }
     }
     if (changes.all || scene.identity() != out.scene_identity || meshes.version() != out.meshes_version) {
         out.scene_identity = scene.identity();

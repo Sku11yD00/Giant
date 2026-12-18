@@ -191,6 +191,7 @@ struct SceneFrame {
     RoadMeshes* roads = nullptr;
     // What stomps left on roads and trails (road_scars.h; null: none), drawn with their cells' ground.
     RoadScars* road_scars = nullptr;
+    std::vector<const RoadScar*> scar_scratch;
     std::vector<std::array<u32, 4>> material_textures; // per material
     // Each material's own two_sided and alpha_cutoff (materials[i] has them
     // only while the material is used: each kind is a raster pass).
@@ -261,6 +262,7 @@ struct SceneFrame {
         // in place, the rest kept, and the renderer told only they changed.
         bool ground_dirty = false;
         u32 ground_count = 0;
+        u32 ground_decals = 0; // its first decals: the ground's (stomps' scars on its roads), made again with it
         // Only its fallen trees moved (the same ones): the instances drawing
         // them, from fallen_first (after every other), are made again in place.
         bool fallen_dirty = false;
