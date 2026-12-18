@@ -1,0 +1,3 @@
+weather_sandbox: all checks passed
+hide_run4: focus handed back 0 times
+hide_run: editor/game window had the foreground in 0 checks
