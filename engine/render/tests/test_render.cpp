@@ -3587,7 +3587,7 @@ GIANT_TEST("render: d3d12 after rain the flat ground holds mirror puddles that g
     auto renderer = Renderer::create(*device);
     GIANT_CHECK(renderer != nullptr);
     if (renderer == nullptr) return;
-    constexpr u32 k_w = 96, k_h = 64;
+    constexpr u32 k_w = 192, k_h = 128; // (the near pools a few pixels each)
     rhi::TextureDesc target_desc;
     target_desc.width = k_w;
     target_desc.height = k_h;
@@ -3637,11 +3637,12 @@ GIANT_TEST("render: d3d12 after rain the flat ground holds mirror puddles that g
         return device->read_texture(target);
     };
     const auto dry = draw(0.0f);
-    // The ground's pixels in the band under the horizon (rows 19 to 40: the horizon is at
-    // about 16.6). Damp ground (0.3: its film of water whole, no puddles yet) is one even
-    // sheen; wetter, the puddles stand out of it (darker ground under a sharper mirror),
-    // counted as the pixels that differ from the damp ground's by a margin.
-    constexpr u32 k_from = 19, k_to = 40;
+    // The near ground (rows 64 to 120: 8 m off to 3 m, a pixel a quarter of a metre and
+    // less; the horizon is at about row 33). Damp ground (0.3: its film of water whole, no
+    // puddles yet) is one even sheen; wetter, the pools stand out of it (darker ground
+    // under a sharper mirror), counted as the pixels that differ from the damp ground's by
+    // a margin. The far ground (rows 38 to 50) has their share blended in: no sheet of mirror.
+    constexpr u32 k_from = 64, k_to = 120, k_far_from = 38, k_far_to = 50;
     const auto at = [](const std::vector<u8>& p, u32 x, u32 y) {
         const usize i = (static_cast<usize>(y) * k_w + x) * 4;
         return i + 2 < p.size() ? p[i] + p[i + 1] + p[i + 2] : 0;
@@ -3649,9 +3650,9 @@ GIANT_TEST("render: d3d12 after rain the flat ground holds mirror puddles that g
     const auto damp = draw(0.3f);
     const auto wet = draw(0.7f);
     const auto soaked = draw(1.0f);
-    const auto puddles = [&](const std::vector<u8>& p) {
+    const auto pools = [&](const std::vector<u8>& p, u32 from, u32 to) {
         int n = 0;
-        for (u32 y = k_from; y <= k_to; ++y)
+        for (u32 y = from; y <= to; ++y)
             for (u32 x = 0; x < k_w; ++x) n += std::abs(at(p, x, y) - at(damp, x, y)) > 20 ? 1 : 0;
         return n;
     };
@@ -3662,12 +3663,15 @@ GIANT_TEST("render: d3d12 after rain the flat ground holds mirror puddles that g
         return sum / static_cast<int>(k_w * (k_to - k_from + 1));
     };
     const int band = static_cast<int>(k_w * (k_to - k_from + 1));
-    std::printf("puddles: band mean dry %d, damp %d, wet %d, soaked %d; puddle pixels wet %d, soaked %d of %d\n", mean(dry),
-                mean(damp), mean(wet), mean(soaked), puddles(wet), puddles(soaked), band);
-    GIANT_CHECK(mean(damp) != mean(dry));            // the film shows (darker ground, a sheen at a skim)
-    GIANT_CHECK(puddles(wet) > 8);                   // wet: puddles
-    GIANT_CHECK(puddles(soaked) > puddles(wet));     // they spread as it gets wetter
-    GIANT_CHECK(puddles(soaked) < band / 2);         // separate pools, never the road one sheet
+    const int far_band = static_cast<int>(k_w * (k_far_to - k_far_from + 1));
+    std::printf("puddles: near mean dry %d, damp %d, wet %d, soaked %d; pool pixels wet %d, soaked %d of %d; far soaked %d of %d\n",
+                mean(dry), mean(damp), mean(wet), mean(soaked), pools(wet, k_from, k_to), pools(soaked, k_from, k_to), band,
+                pools(soaked, k_far_from, k_far_to), far_band);
+    GIANT_CHECK(std::abs(mean(damp) - mean(dry)) >= 3);                          // the film shows (darker ground, a sheen)
+    GIANT_CHECK(pools(wet, k_from, k_to) > band / 100);                           // wet: pools (about a twentieth of it)
+    GIANT_CHECK(pools(soaked, k_from, k_to) > pools(wet, k_from, k_to) * 3 / 2);  // they spread as it gets wetter
+    GIANT_CHECK(pools(soaked, k_from, k_to) < band * 2 / 5);                      // separate pools, never the road one sheet
+    GIANT_CHECK(pools(soaked, k_far_from, k_far_to) < far_band / 2);              // nor far off
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);

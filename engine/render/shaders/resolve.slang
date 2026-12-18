@@ -1850,6 +1850,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 if (sky_on && !lighting_view) {
                     float far_puddle;
                     weather_surface(sky, world, 0.0, albedo, far_rough, far_metal, far_n, vn, far_pixel, far_puddle);
+                    // (No normal map's spread out here to widen a wet film's highlight: on the
+                    // voxels' stepped tops it would be a hard glint that crawls.)
+                    far_rough = max(far_rough, 0.3);
                 }
                 float3 spec_weight;
                 float3 spec_light;

@@ -117,9 +117,10 @@ GIANT_TEST("weather: the renderer's sky and light follow it, and stay flat witho
     GIANT_CHECK(under.sun_light.z < flat.sun_light.z); // through the air
     GIANT_CHECK(std::fabs(under.sky_light.z - under.sky_light.x) < std::fabs(flat.sky_light.z - flat.sky_light.x));
     // A storm's day is held darker (its gloom, about a stop); a fair day is not, nor a scene with no weather.
-    GIANT_CHECK(flat.exposure == l.exposure);
-    GIANT_CHECK(under.exposure < l.exposure * 0.55f && under.exposure > l.exposure * 0.45f);
-    GIANT_CHECK(weather_lighting(l, *world::weather_preset("fair")).exposure > l.exposure * 0.98f);
+    // (Handed to auto exposure, which aims that much lower within its limits: not the manual exposure.)
+    GIANT_CHECK(flat.gloom == 0.0f && flat.exposure == l.exposure && under.exposure == l.exposure);
+    GIANT_CHECK(under.gloom > 0.9f && under.gloom <= 1.0f);
+    GIANT_CHECK(weather_lighting(l, *world::weather_preset("fair")).gloom < 0.03f);
     // Dusk: the sun 3 degrees under the horizon lights the ground no more, the air overhead still
     // (the sky is not black between sunset and the night's light); 6 under, neither.
     w = *world::weather_preset("fair");

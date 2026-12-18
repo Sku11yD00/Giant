@@ -154,7 +154,8 @@ static const uint k_cover_size = 256;       // texels a side (gpu: renderer.cpp 
 static const float k_cover_low = 1.5;       // metres over a surface under which what covers it is a thing, not a roof
 static const float k_deck_fill = 0.6;   // an overcast's fill of the gaps between its clouds (the outline's level)
 static const float k_deck_swell = 0.2;  // how far the fill swings with the pattern (thick and thin places)
-static const float k_deck_base = 0.2;   // how far up the layer its base sits where it is thinnest
+static const float k_deck_base = 0.15;  // how far up the layer its base sits where it is thinnest
+static const float k_deck_base_metres = 250.0; // and at most
 static const float k_wet_rough = 0.14;   // a wet surface's roughness at most (over reflect.slang's mirrors' 0.12: a film blurs what it shows, a puddle does not)
 static const float k_puddle_low = 0.2;   // the puddles' level in the ground's hollows (0 to 1) as they start
 static const float k_puddle_high = 0.36; // and on soaked ground
@@ -719,7 +720,10 @@ float cloud_outline_stirred(Sky s, float3 p, float h, out float torn) {
     coverage = max(coverage, (k_deck_fill + k_deck_swell * (m.g - 0.5)) * filled);
     // Rounded bases, rounded tops that reach higher where the pattern says.
     const float tall = lerp(0.45, 1.0, m.a);
-    const float low = k_deck_base * filled * (1.0 - m.r);
+    // (In metres, capped: a storm's 7 km layer would hang its base a kilometre lower in
+    // places, over rain and fog that start from the one flat base.)
+    const float thick = max(s.cloud_top - s.cloud_base, 1.0);
+    const float low = min(k_deck_base, k_deck_base_metres / thick) * filled * (1.0 - m.r);
     const float profile = smoothstep(low, low + 0.12, h) * (1.0 - smoothstep(tall * 0.45, tall, h));
     const float outline = coverage * profile;
     if (outline <= 0.0) {
@@ -1281,7 +1285,11 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
             h = h4 < level ? h4 : h4 + 0.45; // (beyond reach of the rest: its sign is all that counts)
         }
         const float depth = level - h;
-        puddle = smoothstep(-edge, edge, depth) * smoothstep(0.985, 0.998, surface_n.y) * open;
+        // (Far off the widened shore tended to half whatever the level: beyond a couple of
+        // hundred metres all flat ground was a third puddle, one sheet again. There it is
+        // the share of the ground the level really floods, a hundredth to a sixth.)
+        const float share = saturate((level - 0.13) / 0.56);
+        puddle = lerp(share * share, smoothstep(-edge, edge, depth), keep4) * smoothstep(0.985, 0.998, surface_n.y) * open;
         const float rim = smoothstep(-0.04, 0.0, depth) * (1.0 - puddle); // (the soaked ring round it)
         base *= lerp(1.0, 0.75, rim);
         // Clear water over the ground: the ground under it darker, its

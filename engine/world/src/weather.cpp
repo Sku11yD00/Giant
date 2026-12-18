@@ -270,6 +270,9 @@ float twilight_share(float elevation_degrees) {
 }
 
 Vec3 sun_above_air(const Lighting& l) {
+    if (l.moon) {
+        return l.sun_color; // (the moon's is given above the air: the night as it was tuned)
+    }
     const Vec3 through = air_transmittance(60.0f, 1.0f);
     return {l.sun_color.x / through.x, l.sun_color.y / through.y, l.sun_color.z / through.z};
 }
@@ -298,7 +301,7 @@ WeatherLight weather_light(const Lighting& l, const Weather& w, std::optional<fl
     // is shut (a sky of gaps is a bright day); none at night (dark already).
     const float shut = std::clamp(w.cloud_cover, 0.0f, 1.0f);
     const float deep = std::clamp(w.cloud_density, 0.0f, 1.0f) * std::clamp(w.cloud_thickness, 0.0f, 10000.0f) / 7000.0f;
-    out.gloom = std::isfinite(deep) ? shut * shut * shut * (0.3f + 0.7f * std::min(deep, 1.0f)) * day : 0.0f;
+    out.gloom = std::isfinite(deep) && std::isfinite(shut) ? shut * shut * shut * (0.3f + 0.7f * std::min(deep, 1.0f)) * day : 0.0f;
     return out;
 }
 

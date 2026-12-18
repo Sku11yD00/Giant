@@ -47,7 +47,7 @@ struct WeatherLight {
 // sun's on the ground on a clear day (60 degrees up, clean air): what the
 // air takes out on the way down put back, so a high sun through clear air
 // lights the ground with the scene's own colour and a low one reddens from
-// there. (The scene's colour sent through the air as it was came out cream
+// there. The moon's (Lighting::moon) is returned as it is. (The scene's colour sent through the air as it was came out cream
 // at noon: reddened twice. Clouds were cream, the sky by the sun dull.)
 Vec3 sun_above_air(const Lighting& l);
 // `daylight`: the sky's light against the day's (clock.h's ambient_scale,
@@ -98,8 +98,10 @@ struct Ground {
     bool operator==(const Ground&) const = default;
 };
 // `seconds` later (any step size gives about the same result): rain wets
-// it in about 5 minutes and it dries in about 40 (faster when warm and
-// windy, slower under cloud); snow covers it in about 20 minutes and melts
+// it in about 2.5 minutes of hard rain (a quarter of that lays the surface's
+// film: under a minute; steady rain about twice as long) and it dries in
+// about 40 (faster when warm and windy, slower under cloud); snow covers it
+// in about 8 minutes of heavy snow and melts
 // above 0 degrees (in about 10 minutes at 10), wetting it as it goes;
 // still water freezes over below 0 (in about an hour at -10, ten at -1)
 // and thaws above it (in about two hours at 10).

@@ -1,4 +1,4 @@
-# cmake -DINPUT=<file> -DOUTPUT=<file.cpp> -DNAME=<symbol> [-DNAMESPACE=<ns>] -P embed_file.cmake
+# cmake -DINPUT=<file> -DOUTPUT=<file.cpp> -DNAME=<symbol> [-DNAMESPACE=<ns>] [-DOVERRIDE=ON] -P embed_file.cmake
 # Writes the bytes of INPUT as giant::NAMESPACE::NAME() (default: shaders).
 if(NOT DEFINED NAMESPACE)
   set(NAMESPACE shaders)
@@ -15,14 +15,14 @@ else()
   string(REPEAT "0x[0-9a-f][0-9a-f]," 32 row)
   string(REGEX REPLACE "(${row})" "\\1\n        " bytes "${bytes}")
   set(body "    static const std::uint8_t bytes[${size}] = {\n        ${bytes}\n    };\n")
-  if(NAMESPACE STREQUAL "shaders")
+  if(NAMESPACE STREQUAL "shaders" AND OVERRIDE)
     # For tuning a look on a PC with no build tools: with GIANT_SHADER_DIR
     # set, <dir>/<name>.bin (compiled by hand with slangc) stands in for the
     # built-in shader. Read once, the first time the shader is asked for
     # (pipelines are made at start-up), never mid-frame.
     string(APPEND body
       "    static const std::vector<std::uint8_t> other = [] {\n"
-      "        std::vector<std::uint8_t> read;\n"
+      "        std::vector<std::uint8_t> found;\n"
       "#if defined(_WIN32)\n"
       "        char* dir = nullptr; // (without the CRT's deprecated getenv)\n"
       "        std::size_t length = 0;\n"
@@ -35,14 +35,16 @@ else()
       "        if (dir != nullptr && dir[0] != 0) {\n"
       "            std::ifstream file(std::string(dir) + \"/${NAME}.bin\", std::ios::binary);\n"
       "            if (file) {\n"
-      "                read.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());\n"
-      "                std::fprintf(stderr, \"shader ${NAME}: %zu bytes from GIANT_SHADER_DIR\\n\", read.size());\n"
+      "                found.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());\n"
+      "            }\n"
+      "            if (!found.empty()) {\n"
+      "                std::fprintf(stderr, \"shader ${NAME}: NOT the built-in one, %zu bytes from GIANT_SHADER_DIR\\n\", found.size());\n"
       "            }\n"
       "        }\n"
       "#if defined(_WIN32)\n"
       "        std::free(dir);\n"
       "#endif\n"
-      "        return read;\n"
+      "        return found;\n"
       "    }();\n"
       "    if (!other.empty()) {\n        return {other.data(), other.size()};\n    }\n")
   endif()

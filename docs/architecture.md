@@ -200,7 +200,9 @@ follow without touching the renderer.
   PC with no build tools, the environment variable `GIANT_SHADER_DIR` names
   a folder whose `<name>.bin` (compiled by hand with the same slangc line)
   stands in for the built-in shader of that name, read once as pipelines
-  are made at start-up (cmake/embed_file.cmake; a line on stderr says so).
+  are made at start-up (cmake/embed_file.cmake; a line on stderr for each says so; the build
+  option `GIANT_SHADER_OVERRIDE`, on by default, off for a shipping build,
+  leaves the code out).
 
 The renderer (`render`) sits on top: plain per-frame data in (camera,
 lighting, instances), an image out. Since N1 part 3 it draws clusters
@@ -2714,13 +2716,14 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   of flat ground under water to a sixth: separate pools, not one sheet).
   An overcast's fill of its gaps follows the cloud pattern (`k_deck_fill`,
   `k_deck_swell`) and its base hangs lower where it is thick
-  (`k_deck_base`), so a deck is mottled from below. The scene's
+  (`k_deck_base`), so a deck is mottled from below; what its thin
+  places let through is taken as cloud light (no sun's disc through them). The scene's
   `sun_color` is the sun's on the ground on a clear day:
   `world::sun_above_air` puts back what the air takes at 60 degrees for
   the sky's `sun_top` and `weather_light`, so noon is not reddened twice.
-  `WeatherLight::gloom` (stops, up to 1 under a storm by day) lowers
-  `Lighting::exposure` so auto exposure does not lift a storm to a sunny
-  day's brightness, and rain adds a grey haze to the fog
+  `WeatherLight::gloom` (stops, up to 1 under a storm by day) goes to the
+  renderer as `Lighting::gloom`, taken off auto exposure's compensation
+  (within its limits), so a storm is not lifted to a sunny day's brightness, and rain adds a grey haze to the fog
   (`world::snow_haze`, a downpour about 1.2 km of sight). Voxel-cone reflections
   follow the dry roughness, so rain does not put a cone on every open
   pixel (the wet gloss shows in screen and sky reflections). `apply_falling`

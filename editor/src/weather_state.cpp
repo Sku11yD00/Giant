@@ -121,7 +121,7 @@ render::Lighting weather_lighting(const world::Lighting& lighting, const std::op
         out.sun_light = w.sun_light;
         out.sky_light = w.sky_light;
         out.ground_light = w.ground_light;
-        out.exposure *= std::exp2(-w.gloom);
+        out.gloom = w.gloom;
     }
     return out;
 }

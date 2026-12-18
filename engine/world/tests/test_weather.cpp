@@ -159,9 +159,9 @@ GIANT_TEST("weather: rain or snow by temperature; the ground wets, dries, is cov
     Ground steps = g;
     for (int i = 0; i < 3600; ++i) steps = weather_ground(steps, sun, 1.0);
     GIANT_CHECK(std::fabs(steps.wetness - dried.wetness) < 1e-3f);
-    // Snow covers in tens of minutes and stays while cold.
+    // Snow covers in a quarter of an hour (the preset's half-strength snow: 16 minutes) and stays while cold.
     Weather snow = *weather_preset("snow");
-    Ground s = weather_ground({}, snow, 3600.0); // half-strength snow: 40 minutes
+    Ground s = weather_ground({}, snow, 3600.0);
     GIANT_CHECK(s.snow_cover > 0.7f && s.wetness == 0.0f);
     snow.precipitation = 0.0f;
     GIANT_CHECK(weather_ground(s, snow, 7200.0).snow_cover == s.snow_cover);
