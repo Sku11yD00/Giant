@@ -289,6 +289,11 @@ if(GIANT_BUILD_TESTS)
         COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/sandbox.py
                 $<TARGET_FILE:giant_editor> --check --hidden --backend null)
       set_tests_properties(editor_sandbox PROPERTIES TIMEOUT 1800 ENVIRONMENT "${game_gate_env}")
+      # The water sandbox: its valley built (falls, lake, boulders, the sea, a pond), played, and every key pressed.
+      add_test(NAME editor_water_sandbox
+        COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/water_sandbox.py
+                $<TARGET_FILE:giant_editor> --check --hidden --backend null)
+      set_tests_properties(editor_water_sandbox PROPERTIES TIMEOUT 1800 ENVIRONMENT "${game_gate_env}")
     endif()
   else()
     message(WARNING "Python 3 not found: the editor_mcp test is skipped")
