@@ -525,6 +525,7 @@ constexpr u64 k_max_prefab_part_key = u64{1} << 32;
 struct Prefab {
     std::string name; // unique in the scene
     std::vector<Entity> parts;
+    u64 next_key = 1; // the key the next new part takes (keys are never used again: links in unloaded cells)
     bool operator==(const Prefab&) const = default;
 };
 

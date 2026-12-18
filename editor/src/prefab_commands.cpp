@@ -111,6 +111,7 @@ std::vector<EntityId> members_of(const EditorState& state, const Entity& e) {
 // A change to entities and the prefab list in one undo step: entities set
 // whole (by id), removed, added (their ids given when done).
 struct Edit {
+    bool prefabs_changed = false; // (only then are the lists kept: most steps change entities alone)
     std::vector<Prefab> prefabs_before;
     std::vector<Prefab> prefabs_after;
     std::vector<Entity> set_before;
@@ -140,7 +141,7 @@ bool run(EditorState& state, Edit& edit, std::span<const EntityId> remove) {
         *state.scene.modify(e.id) = e;
     }
     edit.removed = state.scene.remove_many(remove);
-    state.scene.prefabs = edit.prefabs_after;
+    if (edit.prefabs_changed) state.scene.prefabs = edit.prefabs_after;
     if (state.scene.find(state.selected) == nullptr) state.selected = 0;
     return true;
 }
@@ -160,7 +161,7 @@ void record(EditorState& state, CommandContext& context, std::shared_ptr<const E
             for (const Entity& e : edit->set_before) {
                 if (Entity* target = state.scene.modify(e.id)) *target = e;
             }
-            state.scene.prefabs = edit->prefabs_before;
+            if (edit->prefabs_changed) state.scene.prefabs = edit->prefabs_before;
             if (state.scene.find(state.selected) == nullptr) state.selected = 0;
         },
         [&state, edit] {
@@ -173,7 +174,7 @@ void record(EditorState& state, CommandContext& context, std::shared_ptr<const E
             for (const Entity& e : edit->added) {
                 if (state.scene.find(e.id) == nullptr) state.scene.add(e);
             }
-            state.scene.prefabs = edit->prefabs_after;
+            if (edit->prefabs_changed) state.scene.prefabs = edit->prefabs_after;
             if (state.scene.find(state.selected) == nullptr) state.selected = 0;
         }));
 }
@@ -198,11 +199,11 @@ Json instance_json(const EditorState& state, const Prefab& prefab, const world::
         }
         members.push_back(std::move(m));
     }
+    std::unordered_set<u64> present;
+    for (const EntityId id : in.members) present.insert(state.scene.find(id)->prefab.part);
     Json missing = Json::array();
     for (const Entity& p : prefab.parts) {
-        const bool there = std::any_of(in.members.begin(), in.members.end(),
-                                       [&](EntityId id) { return state.scene.find(id)->prefab.part == p.id; });
-        if (!there) missing.push_back(p.id);
+        if (!present.contains(p.id)) missing.push_back(p.id);
     }
     Json out = {{"instance", in.instance}, {"origin", transform_json(in.origin)}, {"members", std::move(members)}};
     if (!missing.empty()) out["missing_parts"] = std::move(missing);
@@ -213,8 +214,17 @@ Json instance_json(const EditorState& state, const Prefab& prefab, const world::
 std::optional<std::string> refused_part(const Entity& e) {
     if (e.person != 0) return "entity " + std::to_string(e.id) + " stands for a person";
     if (!e.prefab.name.empty()) {
-        return "entity " + std::to_string(e.id) + " is already in an instance of prefab \"" + e.prefab.name +
-               "\" (prefabs do not nest: unpack_prefab it first)";
+        return "entity " + std::to_string(e.id) + " is already in instance " + std::to_string(e.prefab.instance) +
+               " of prefab \"" + e.prefab.name + "\" (an entity is in one instance at most, and prefabs do not nest: "
+               "unpack_prefab it first)";
+    }
+    return std::nullopt;
+}
+
+// An entity still linked to a prefab of this name (one that is gone: undone, or a hand-edited file).
+std::optional<EntityId> linked_to(const world::Scene& scene, const std::string& name) {
+    for (const Entity& e : scene.entities()) {
+        if (e.person == 0 && e.prefab.name == name) return e.id;
     }
     return std::nullopt;
 }
@@ -244,6 +254,10 @@ void register_prefab_commands(ai::CommandRegistry& registry, EditorState& state)
          [&state](const Json& args, CommandContext& context) {
              const std::string name = args["name"].get<std::string>();
              if (state.scene.find_prefab(name) != nullptr) return CommandResult::failure("a prefab named \"" + name + "\" exists");
+             if (const auto stale = linked_to(state.scene, name)) {
+                 return CommandResult::failure("entity " + std::to_string(*stale) + " is still linked to a prefab named \"" + name +
+                                               "\" that is gone: unpack_prefab it, or give another name");
+             }
              if (state.scene.prefabs.size() >= world::k_max_prefabs) {
                  return CommandResult::failure("the scene has " + std::to_string(world::k_max_prefabs) + " prefabs, the most it can");
              }
@@ -272,6 +286,8 @@ void register_prefab_commands(ai::CommandRegistry& registry, EditorState& state)
                  edit.set_after.push_back(std::move(linked));
                  ++key;
              }
+             prefab.next_key = key;
+             edit.prefabs_changed = true;
              edit.prefabs_after = edit.prefabs_before;
              edit.prefabs_after.push_back(prefab);
              run(state, edit, {});
@@ -309,8 +325,6 @@ void register_prefab_commands(ai::CommandRegistry& registry, EditorState& state)
                  link.origin.scale = {s[0].get<float>(), s[1].get<float>(), s[2].get<float>()};
              }
              Edit edit;
-             edit.prefabs_before = state.scene.prefabs;
-             edit.prefabs_after = state.scene.prefabs;
              for (const Entity& p : prefab->parts) edit.added.push_back(world::prefab_member(p, link));
              if (!run(state, edit, {})) return CommandResult::failure("no entity ids are left");
              // The instance is named by its first entity's id.
@@ -334,7 +348,12 @@ void register_prefab_commands(ai::CommandRegistry& registry, EditorState& state)
          "instance alone). With id: the instance that entity is in.",
          Json{{"type", "object"},
               {"additionalProperties", false},
-              {"properties", {{"name", name_schema}, {"id", id_schema("An entity in an instance.")}}}},
+              {"properties",
+               {{"name", name_schema},
+                {"id", id_schema("An entity in an instance.")},
+                {"limit", {{"type", "integer"}, {"minimum", 1}, {"maximum", 10000},
+                           {"description", "With name: at most this many instances listed (default 100), from offset."}}},
+                {"offset", {{"type", "integer"}, {"minimum", 0}, {"maximum", 1e9}}}}}},
          true,
          [&state](const Json& args, CommandContext&) {
              if (args.contains("id")) {
@@ -367,7 +386,10 @@ void register_prefab_commands(ai::CommandRegistry& registry, EditorState& state)
                  Json item = {{"name", p.name}, {"parts", std::move(parts)}, {"instances", instances.size()}};
                  if (args.contains("name")) {
                      Json each = Json::array();
-                     for (const auto& in : instances) each.push_back(instance_json(state, p, in));
+                     const usize from = args.value("offset", usize{0});
+                     const usize most = args.value("limit", usize{100});
+                     for (usize k = from; k < instances.size() && k < from + most; ++k) each.push_back(instance_json(state, p, instances[k]));
+                     item["instance_count"] = instances.size();
                      item["instances"] = std::move(each);
                  }
                  list.push_back(std::move(item));
@@ -390,6 +412,8 @@ void register_prefab_commands(ai::CommandRegistry& registry, EditorState& state)
               {"properties",
                {{"id", id_schema("An entity in the instance.")},
                 {"fields", fields_schema("Which field groups to apply (default all).")},
+                {"ids", {{"type", "array"}, {"minItems", 1}, {"maxItems", world::k_max_prefab_parts}, {"items", id_schema("")},
+                         {"description", "Only these entities of the instance have their changes applied (default all of it)."}}},
                 {"add", {{"type", "array"}, {"minItems", 1}, {"maxItems", world::k_max_prefab_parts}, {"items", id_schema("")}}},
                 {"remove_missing", {{"type", "boolean"}}}}}},
          false,
@@ -404,14 +428,28 @@ void register_prefab_commands(ai::CommandRegistry& registry, EditorState& state)
              const Prefab before = *found;
              Prefab after = before;
              const std::vector<EntityId> members = members_of(state, *e);
+             std::vector<EntityId> chosen = members;
+             if (args.contains("ids")) {
+                 chosen.clear();
+                 for (const Json& j : args["ids"]) {
+                     const EntityId c = j.get<EntityId>();
+                     if (std::find(members.begin(), members.end(), c) == members.end()) {
+                         return CommandResult::failure("entity " + std::to_string(c) + " is not in instance " +
+                                                       std::to_string(e->prefab.instance));
+                     }
+                     chosen.push_back(c);
+                 }
+             }
              const world::Transform origin = e->prefab.origin;
              Edit edit;
+             edit.prefabs_changed = true;
              edit.prefabs_before = state.scene.prefabs;
              // This instance's own changes go into the parts.
              std::vector<u64> present;
              for (const EntityId m : members) {
                  const Entity& member = *state.scene.find(m);
                  present.push_back(member.prefab.part);
+                 if (std::find(chosen.begin(), chosen.end(), m) == chosen.end()) continue;
                  for (Entity& part : after.parts) {
                      if (part.id != member.prefab.part) continue;
                      const PrefabFields own = world::prefab_overrides(member, part) & fields;
@@ -448,6 +486,7 @@ void register_prefab_commands(ai::CommandRegistry& registry, EditorState& state)
                      joining.push_back(a);
                      ++key;
                  }
+                 after.next_key = key;
              }
              if (after == before) return CommandResult::success({{"name", before.name}, {"changed", 0}, {"applied", false}});
              // Every instance (this one too: its added entities are now its parts') follows.
@@ -488,10 +527,14 @@ void register_prefab_commands(ai::CommandRegistry& registry, EditorState& state)
              if (prefab == nullptr) return CommandResult::failure("entity " + std::to_string(id) + " is in no prefab's instance");
              const PrefabFields fields = fields_from(args, "fields");
              const bool whole = args.value("instance", false);
+             if (whole) {
+                 if (const auto why = unreachable(state, prefab->name)) return CommandResult::failure(*why);
+             } else if (world::find_part(*prefab, e->prefab.part) == nullptr) {
+                 return CommandResult::failure("entity " + std::to_string(id) + "'s part was removed from \"" + prefab->name +
+                                               "\": nothing to revert to (unpack_prefab or delete it)");
+             }
              const std::vector<EntityId> members = whole ? members_of(state, *e) : std::vector<EntityId>{id};
              Edit edit;
-             edit.prefabs_before = state.scene.prefabs;
-             edit.prefabs_after = state.scene.prefabs;
              std::vector<u64> present;
              for (const EntityId m : members) {
                  const Entity& member = *state.scene.find(m);
@@ -533,6 +576,10 @@ void register_prefab_commands(ai::CommandRegistry& registry, EditorState& state)
              const Entity* e = state.scene.find(id);
              if (e == nullptr) return CommandResult::failure("no entity with id " + std::to_string(id));
              if (e->prefab.name.empty()) return CommandResult::failure("entity " + std::to_string(id) + " is in no prefab's instance");
+             if (!args.contains("position") && !args.contains("rotation") && !args.contains("scale")) {
+                 return CommandResult::failure("give position, rotation or scale");
+             }
+             if (const auto why = unreachable(state, e->prefab.name)) return CommandResult::failure(*why);
              const world::Transform from = e->prefab.origin;
              world::Transform to = from;
              if (args.contains("position")) to.position = dvec3_from(args["position"]);
@@ -546,8 +593,6 @@ void register_prefab_commands(ai::CommandRegistry& registry, EditorState& state)
                  to.scale = {s[0].get<float>(), s[1].get<float>(), s[2].get<float>()};
              }
              Edit edit;
-             edit.prefabs_before = state.scene.prefabs;
-             edit.prefabs_after = state.scene.prefabs;
              for (const EntityId m : members_of(state, *e)) {
                  Entity moved = *state.scene.find(m);
                  moved.transform = world::place_at(to, world::relative_to(from, moved.transform));
@@ -575,9 +620,8 @@ void register_prefab_commands(ai::CommandRegistry& registry, EditorState& state)
              const Entity* e = state.scene.find(id);
              if (e == nullptr) return CommandResult::failure("no entity with id " + std::to_string(id));
              if (e->prefab.name.empty()) return CommandResult::failure("entity " + std::to_string(id) + " is in no prefab's instance");
+             if (const auto why = unreachable(state, e->prefab.name)) return CommandResult::failure(*why);
              Edit edit;
-             edit.prefabs_before = state.scene.prefabs;
-             edit.prefabs_after = state.scene.prefabs;
              for (const EntityId m : members_of(state, *e)) {
                  Entity plain = *state.scene.find(m);
                  plain.prefab = {};
@@ -605,6 +649,7 @@ void register_prefab_commands(ai::CommandRegistry& registry, EditorState& state)
              if (state.scene.find_prefab(to) != nullptr) return CommandResult::failure("a prefab named \"" + to + "\" exists");
              if (const auto why = unreachable(state, name)) return CommandResult::failure(*why);
              Edit edit;
+             edit.prefabs_changed = true;
              edit.prefabs_before = state.scene.prefabs;
              edit.prefabs_after = state.scene.prefabs;
              for (Prefab& p : edit.prefabs_after) {
@@ -635,6 +680,7 @@ void register_prefab_commands(ai::CommandRegistry& registry, EditorState& state)
              if (state.scene.find_prefab(name) == nullptr) return CommandResult::failure("no prefab named \"" + name + "\"");
              if (const auto why = unreachable(state, name)) return CommandResult::failure(*why);
              Edit edit;
+             edit.prefabs_changed = true;
              edit.prefabs_before = state.scene.prefabs;
              edit.prefabs_after = state.scene.prefabs;
              std::erase_if(edit.prefabs_after, [&](const Prefab& p) { return p.name == name; });

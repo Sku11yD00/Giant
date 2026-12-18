@@ -12,7 +12,9 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <set>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace giant::editor {
 
@@ -150,14 +152,41 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
              }
              // A copy of a prefab instance's entity stays in an instance only when its whole instance is
              // copied (a new one, named by its first copy); a lone copy is a plain entity.
-             std::unordered_map<world::EntityId, usize> copied; // instance -> its members copied
-             for (const Entity& c : copies) {
-                 if (!c.prefab.name.empty()) ++copied[c.prefab.instance];
+             // (Counted in one pass over the scene, distinct entities only: a whole instance is every one of them.)
+             struct Count {
+                 std::string name; // the prefab (an instance is its name and id together)
+                 usize copied = 0; // its distinct members copied
+                 usize whole = 0;  // its members
+             };
+             std::unordered_map<world::EntityId, Count> counts; // by instance
+             {
+                 std::unordered_set<world::EntityId> seen;
+                 for (const Json& j : args["ids"]) {
+                     const world::EntityId id = j.get<world::EntityId>();
+                     if (!seen.insert(id).second) continue;
+                     const Entity& e = *state.scene.find(id);
+                     if (!e.prefab.name.empty()) {
+                         Count& n = counts[e.prefab.instance];
+                         n.name = e.prefab.name;
+                         ++n.copied;
+                     }
+                 }
+                 if (!counts.empty()) {
+                     for (const Entity& e : state.scene.entities()) {
+                         if (e.person != 0 || e.prefab.name.empty()) continue;
+                         if (const auto it = counts.find(e.prefab.instance); it != counts.end() && it->second.name == e.prefab.name) {
+                             ++it->second.whole;
+                         }
+                     }
+                 }
              }
+             std::set<std::pair<world::EntityId, u64>> taken; // (instance, part) copied as linked already
              for (Entity& c : copies) {
                  if (c.prefab.name.empty()) continue;
-                 const usize whole = world::prefab_instance(state.scene, c.prefab.name, c.prefab.instance).members.size();
-                 if (copied[c.prefab.instance] != whole) {
+                 // (An id listed twice is copied twice: the second copy is a plain entity.)
+                 const bool again = !taken.insert({c.prefab.instance, c.prefab.part}).second;
+                 const Count& n = counts[c.prefab.instance];
+                 if (again || n.name != c.prefab.name || n.copied != n.whole) {
                      c.prefab = {};
                  } else {
                      c.prefab.origin.position = c.prefab.origin.position + offset;

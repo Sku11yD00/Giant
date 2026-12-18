@@ -864,6 +864,13 @@ std::optional<std::string> places_mods_kit(const world::Scene& scene, const std:
             return "entity " + std::to_string(e.id) + " places the kit \"" + e.kit + "\"";
         }
     }
+    for (const world::Prefab& prefab : scene.prefabs) {
+        for (const Entity& part : prefab.parts) {
+            if (part.shape == world::Shape::kit && names.contains(part.kit)) {
+                return "prefab \"" + prefab.name + "\" places the kit \"" + part.kit + "\"";
+            }
+        }
+    }
     for (const world::ScatterLayer& layer : scene.scatter) {
         for (const world::ScatterItem& item : layer.items) {
             if (item.shape == world::Shape::kit && names.contains(item.kit)) {

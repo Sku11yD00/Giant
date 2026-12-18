@@ -2,6 +2,7 @@
 // one instance and so every instance (each keeping its own changes),
 // reverted, moved, unpacked, renamed, deleted, saved, undone; and a stress.
 #include "../src/editor_commands.h"
+#include "../src/asset_files.h"
 #include "../src/mesh_library.h"
 
 #include "giant_test.h"
@@ -214,4 +215,66 @@ GIANT_TEST("prefabs: a whole instance copied is a new instance; one entity copie
     GIANT_CHECK(f.run("create_prefab", {{"name", "with kit"}, {"from_entities", {k}}}).ok);
     GIANT_CHECK(f.run("delete_entities", {{"ids", {k}}}).ok);
     GIANT_CHECK(!f.run("delete_kit", {{"name", "k"}}).ok);
+}
+
+GIANT_TEST("prefabs: review cases: keys never reused, one entity applied alone, stale names refused, a repeated copy, renamed files") {
+    Fixture f;
+    register_viewport_commands(f.commands, f.state);
+    const u64 a = f.make({{"name", "a"}, {"position", {0, 0, 0}}});
+    const u64 b = f.make({{"name", "b"}, {"position", {1, 0, 0}}});
+    const u64 c = f.make({{"name", "c"}, {"position", {2, 0, 0}}});
+    GIANT_CHECK(f.run("create_prefab", {{"name", "row"}, {"from_entities", {a, b, c}}}).ok);
+    const auto other = f.run("place_prefab", {{"name", "row"}, {"position", {0, 0, 10}}});
+    // Part 3 removed through the first instance, a new part added in the same step: a new key, so the other
+    // instance loses its c and gains the new one, not its c turned into it.
+    const u64 x = f.make({{"name", "x"}, {"position", {0, 5, 0}}});
+    GIANT_CHECK(f.run("delete_entities", {{"ids", {c}}}).ok);
+    GIANT_CHECK(f.run("apply_prefab", {{"id", a}, {"remove_missing", true}, {"add", {x}}}).ok);
+    const world::Prefab* row = f.state.scene.find_prefab("row");
+    GIANT_CHECK(row->parts.size() == 3 && row->parts[2].id == 4 && row->next_key == 5 && f.at(x).prefab.part == 4);
+    auto got = f.run("get_prefabs", {{"id", other.value["instance"]}});
+    GIANT_CHECK(got.value["members"].size() == 3 && got.value["members"][2]["name"] == "x" && got.value["members"][2]["part"] == 4);
+    // Redo of that step again the same.
+    GIANT_CHECK(f.commands.undo() && f.state.scene.find_prefab("row")->parts.size() == 3 && f.state.scene.find_prefab("row")->next_key == 4);
+    GIANT_CHECK(f.commands.redo() && f.state.scene.find_prefab("row")->next_key == 5);
+
+    // Two entities changed in the first instance; only one applied (the panel's button): the other stays its own.
+    GIANT_CHECK(f.run("set_entity", {{"id", a}, {"name", "A"}}).ok);
+    GIANT_CHECK(f.run("set_entity", {{"id", b}, {"name", "B"}}).ok);
+    GIANT_CHECK(f.run("apply_prefab", {{"id", a}, {"ids", {a}}}).ok);
+    got = f.run("get_prefabs", {{"id", other.value["instance"]}});
+    GIANT_CHECK(got.value["members"][0]["name"] == "A" && got.value["members"][1]["name"] == "b");
+    GIANT_CHECK(f.run("get_prefabs", {{"id", b}}).value["members"][1]["overrides"] == Json::array({"name"}));
+    GIANT_CHECK(!f.run("apply_prefab", {{"id", a}, {"ids", {other.value["instance"]}}}).ok); // not of this instance
+
+    // A prefab undone away leaves no links behind here, but a stale link (a hand-edited file) blocks its name.
+    world::Entity stale;
+    stale.name = "old";
+    stale.prefab = {"ghost", 1, 1, {}};
+    f.state.scene.add(stale);
+    const u64 y = f.make({{"name", "y"}});
+    GIANT_CHECK(!f.run("create_prefab", {{"name", "ghost"}, {"from_entities", {y}}}).ok);
+    // Moving with nothing to move is refused; a part gone has nothing to revert to.
+    GIANT_CHECK(!f.run("move_prefab", {{"id", a}}).ok);
+
+    // An id listed twice: the copy of the whole instance is new, the second copy of `a` plain.
+    const auto copied = f.run("duplicate_entities", {{"ids", {a, a, b, x}}});
+    GIANT_CHECK(copied.ok && copied.value["ids"].size() == 4);
+    GIANT_CHECK(!f.at(copied.value["ids"][0].get<u64>()).prefab.name.empty() && f.at(copied.value["ids"][1].get<u64>()).prefab.name.empty());
+    // A whole instance listed with a repeat but missing one: plain.
+    const auto part_only = f.run("duplicate_entities", {{"ids", {a, a, b}}});
+    GIANT_CHECK(part_only.ok && f.at(part_only.value["ids"][0].get<u64>()).prefab.name.empty());
+}
+
+GIANT_TEST("prefabs: a renamed file is renamed in the prefab's parts too: no override, and new instances find it") {
+    Fixture f;
+    world::Entity rock;
+    rock.name = "rock";
+    rock.shape = world::Shape::mesh;
+    rock.mesh = "assets/rock.glb";
+    const u64 id = f.state.scene.add(rock);
+    GIANT_CHECK(f.run("create_prefab", {{"name", "rocks"}, {"from_entities", {id}}}).ok);
+    GIANT_CHECK(rename_asset_paths(f.state.scene, "assets/rock.glb", "assets/stone.glb") == 2);
+    GIANT_CHECK(f.state.scene.find_prefab("rocks")->parts[0].mesh == "assets/stone.glb");
+    GIANT_CHECK(f.run("get_prefabs", {{"id", id}}).value["members"][0]["overrides"].empty());
 }

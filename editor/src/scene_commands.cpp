@@ -1233,6 +1233,11 @@ std::vector<std::string> meshes_used(const world::Scene& scene, bool looks_and_k
             }
         }
     }
+    for (const world::Prefab& prefab : scene.prefabs) { // (placed later, imported on open all the same)
+        for (const Entity& part : prefab.parts) {
+            if (part.shape == world::Shape::mesh) out.push_back(MeshLibrary::normalize(part.mesh));
+        }
+    }
     for (const world::ScatterLayer& layer : scene.scatter) {
         for (const world::ScatterItem& i : layer.items) {
             if (i.shape == world::Shape::mesh) out.push_back(MeshLibrary::normalize(i.mesh));

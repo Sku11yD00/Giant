@@ -46,21 +46,36 @@ std::optional<PrefabField> prefab_field_from_string(std::string_view name) {
     return std::nullopt;
 }
 
+namespace {
+
+// A quaternion turn of a double vector, in double (a part kilometres from its origin keeps its millimetres).
+DVec3 turn(const Quat& q, const DVec3& v) {
+    // (Made unit in double first: a float quaternion a ten-millionth long or short would scale a 50 km
+    // offset by centimetres.)
+    const double n = std::sqrt(static_cast<double>(q.x) * q.x + static_cast<double>(q.y) * q.y +
+                               static_cast<double>(q.z) * q.z + static_cast<double>(q.w) * q.w);
+    if (!(n > 0.0)) return v;
+    const double x = q.x / n, y = q.y / n, z = q.z / n, w = q.w / n;
+    // v + 2w (q x v) + 2 q x (q x v)
+    const DVec3 u{x, y, z};
+    const DVec3 c{u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x};
+    const DVec3 cc{u.y * c.z - u.z * c.y, u.z * c.x - u.x * c.z, u.x * c.y - u.y * c.x};
+    return {v.x + 2.0 * (w * c.x + cc.x), v.y + 2.0 * (w * c.y + cc.y), v.z + 2.0 * (w * c.z + cc.z)};
+}
+
+} // namespace
+
 Transform place_at(const Transform& origin, const Transform& local) {
-    const Vec3 scaled{static_cast<float>(local.position.x) * origin.scale.x,
-                      static_cast<float>(local.position.y) * origin.scale.y,
-                      static_cast<float>(local.position.z) * origin.scale.z};
-    const Vec3 offset = rotate(origin.rotation, scaled);
+    const DVec3 scaled{local.position.x * origin.scale.x, local.position.y * origin.scale.y, local.position.z * origin.scale.z};
     Transform out;
-    out.position = origin.position + DVec3{offset.x, offset.y, offset.z};
+    out.position = origin.position + turn(origin.rotation, scaled);
     out.rotation = normalize(origin.rotation * local.rotation);
     out.scale = {origin.scale.x * local.scale.x, origin.scale.y * local.scale.y, origin.scale.z * local.scale.z};
     return out;
 }
 
 Transform relative_to(const Transform& origin, const Transform& placed) {
-    const DVec3 d = placed.position - origin.position;
-    const Vec3 back = rotate(conjugate(origin.rotation), Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)});
+    const DVec3 back = turn(conjugate(origin.rotation), placed.position - origin.position);
     Transform out;
     out.position = {back.x / origin.scale.x, back.y / origin.scale.y, back.z / origin.scale.z};
     out.rotation = normalize(conjugate(origin.rotation) * placed.rotation);
@@ -73,9 +88,16 @@ bool same_place(const Transform& a, const Transform& b) {
     if (!(std::abs(d.x) <= 1e-4 && std::abs(d.y) <= 1e-4 && std::abs(d.z) <= 1e-4)) return false;
     const Quat& p = a.rotation;
     const Quat& q = b.rotation;
-    const float dot = p.x * q.x + p.y * q.y + p.z * q.z + p.w * q.w; // (q and -q: the same turn)
-    if (!(std::abs(dot) >= 1.0f - 1e-6f)) return false;
-    const auto near = [](float x, float y) { return std::abs(x - y) <= 1e-5f * std::max(1.0f, std::abs(y)); };
+    // (q and -q: the same turn.) 1 - |dot| about angle^2 / 8: within about a hundredth of a degree.
+    // (Each measured to its own length: a float quaternion's is a ten-millionth off one.)
+    const auto length = [](const Quat& r) {
+        return std::sqrt(static_cast<double>(r.x) * r.x + static_cast<double>(r.y) * r.y + static_cast<double>(r.z) * r.z +
+                         static_cast<double>(r.w) * r.w);
+    };
+    const double dot = (static_cast<double>(p.x) * q.x + static_cast<double>(p.y) * q.y + static_cast<double>(p.z) * q.z +
+                        static_cast<double>(p.w) * q.w) / (length(p) * length(q));
+    if (!(1.0 - std::abs(dot) <= 4e-9)) return false;
+    const auto near = [](float x, float y) { return std::abs(x - y) <= 1e-5f * std::max(std::abs(x), std::abs(y)); };
     return near(a.scale.x, b.scale.x) && near(a.scale.y, b.scale.y) && near(a.scale.z, b.scale.z);
 }
 
@@ -147,7 +169,7 @@ Entity prefab_part(const Entity& entity, const Transform& origin, u64 key) {
 u64 next_part_key(const Prefab& prefab) {
     u64 top = 0;
     for (const Entity& p : prefab.parts) top = std::max(top, p.id);
-    return top + 1;
+    return std::max(top + 1, prefab.next_key); // (a key once used is never handed out again)
 }
 
 const Entity* find_part(const Prefab& prefab, u64 key) {
@@ -190,7 +212,7 @@ PrefabUpdate update_instances(const Scene& scene, const Prefab& before, const Pr
         if (now == nullptr || !(*now == p)) touched.insert(p.id);
     }
     const bool renamed = before.name != after.name;
-    const auto instances = only != 0 ? std::vector<PrefabInstance>{prefab_instance(scene, after.name, only)}
+    const auto instances = only != 0 ? std::vector<PrefabInstance>{prefab_instance(scene, before.name, only)}
                                      : prefab_instances(scene, before.name);
     for (const PrefabInstance& in : instances) {
         if (in.members.empty()) continue;

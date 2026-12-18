@@ -21,6 +21,18 @@ GIANT_TEST("prefab: a place relative to a turned, scaled origin and back is the 
     const Transform placed = place_at(origin, local);
     GIANT_CHECK(same_place(relative_to(origin, placed), local));
     GIANT_CHECK(!same_place(placed, local));
+    // Far from its origin (50 km), still the same to the millimetre's tenth, and a tenth of a degree is seen.
+    Transform far = local;
+    far.position = {50000.0, 0.0, 0.0};
+    GIANT_CHECK(same_place(relative_to(origin, place_at(origin, far)), far));
+    Transform turned = placed;
+    turned.rotation = normalize(placed.rotation * quat_from_euler({0.0f, 0.1f, 0.0f}));
+    GIANT_CHECK(!same_place(turned, placed));
+    Transform tiny = placed;
+    tiny.scale = {0.001f, 0.001f, 0.001f};
+    Transform tiny2 = tiny;
+    tiny2.scale.x = 0.00101f;
+    GIANT_CHECK(!same_place(tiny, tiny2));
     Transform nudged = placed;
     nudged.position.x += 0.001;
     GIANT_CHECK(!same_place(nudged, placed));
@@ -81,10 +93,15 @@ GIANT_TEST("prefab: a world index keeps its prefabs; bad ones are refused") {
     part.name = "post";
     part.lamp.on = true;
     p.parts.push_back(part);
+    p.next_key = 9; // (one used and removed past 7: kept)
     index.prefabs.push_back(p);
     WorldIndex back;
     GIANT_CHECK(!load_world_index(save_world_index(index), back).has_value());
     GIANT_CHECK(back.prefabs == index.prefabs);
+    // An older file with no next_key: past the largest key.
+    WorldIndex old_index = index;
+    old_index.prefabs[0].next_key = 1;
+    GIANT_CHECK(!load_world_index(save_world_index(old_index), back).has_value() && back.prefabs[0].next_key == 8);
     Scene scene;
     GIANT_CHECK(load_scene(R"({"format": "giant-scene", "version": 1, "prefabs": [{"name": "a", "parts": [{"id": 1}, {"id": 1}]}]})", scene).has_value());
     GIANT_CHECK(load_scene(R"({"format": "giant-scene", "version": 1, "prefabs": [{"name": "a", "parts": [{"id": 1, "prefab": {"name": "b", "part": 1, "instance": 2}}]}]})", scene).has_value());

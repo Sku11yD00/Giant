@@ -1637,7 +1637,7 @@ Json prefabs_json(std::span<const Prefab> prefabs) {
     for (const Prefab& p : prefabs) {
         Json parts = Json::array();
         for (const Entity& e : p.parts) parts.push_back(entity_json(e)); // (its id: the part's key)
-        out.push_back({{"name", p.name}, {"parts", std::move(parts)}});
+        out.push_back({{"name", p.name}, {"parts", std::move(parts)}, {"next_key", p.next_key}});
     }
     return out;
 }
@@ -3824,7 +3824,9 @@ void read_prefabs(Reader& root, std::vector<Prefab>& out, std::string& error) {
             if (!error.empty()) break;
             p.parts.push_back(std::move(e));
         }
+        r.id("next_key", p.next_key, false, k_max_prefab_part_key + 1);
         r.finish();
+        for (const Entity& part : p.parts) p.next_key = std::max(p.next_key, part.id + 1);
         if (error.empty() && std::any_of(out.begin(), out.end(), [&](const Prefab& o) { return o.name == p.name; })) {
             error = path + ".name \"" + p.name + "\" is used twice";
         }

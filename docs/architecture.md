@@ -6253,14 +6253,27 @@ instance's entities take the new part's groups where they matched the old
 part, and keep the rest; members of parts the change left alone are not
 looked at. Parts removed are removed from every instance; parts added are
 added to every instance at its own place; a part deleted from one instance
-alone stays deleted there (`revert_prefab` with `instance` brings it back).
-Copying a whole instance (`duplicate_entities`) makes a new instance; a
-lone entity copied out of one is plain. Prefabs do not nest. Cost: one pass
+alone stays deleted there (`revert_prefab` with `instance` brings it back);
+a part's key is never used again (`Prefab::next_key`, saved), so a link
+never finds a different part. Places relative to the origin are worked in
+double (a part 50 km from its origin keeps a tenth of a millimetre); an
+override of place is a tenth of a millimetre, about a hundredth of a degree
+or a hundred-thousandth of the scale. Renaming a file (`rename_asset`)
+renames it in prefab parts too, and their meshes are imported with the
+scene's.
+Copying a whole instance (`duplicate_entities`, each entity listed once)
+makes a new instance; a lone entity copied out of one, or a second copy of
+one, is plain. A prefab change that moves or reshapes a kit placement makes
+it stand whole again, as any such edit does (kept damage). Prefabs do not nest. Cost: one pass
 over the scene's entities and the changed parts' members; a change to a
 64-part prefab placed 300 times (19,200 entities) takes about 65 ms in the
-debug ASan build, undo about 1 ms. Limits: no nesting; an open world must
-have every cell loaded to change, rename or delete a prefab its unloaded
-cells may hold; mods bring no prefabs.
+debug ASan build, undo about 1 ms; undo keeps the prefab list only for
+steps that change it. Limits: no nesting; an open world must have every
+cell loaded to change, rename, delete, move, unpack or wholly revert
+prefabs or instances its unloaded cells may hold (overrides are found by
+comparing with the part, so a cell loaded after a change has nothing to
+compare with: keeping each entity's overrides and the prefab's revision in
+the link would lift this); mods bring no prefabs.
 
 ## Effects (effects plan FX2, FX3, FX4)
 

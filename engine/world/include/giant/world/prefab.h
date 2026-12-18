@@ -57,7 +57,7 @@ void copy_prefab_field(PrefabField field, const Entity& from, Entity& to);
 Entity prefab_member(const Entity& part, const PrefabLink& link, const Entity* own = nullptr, PrefabFields keep = 0);
 // `entity` as a part: its place relative to `origin`, no id, no link.
 Entity prefab_part(const Entity& entity, const Transform& origin, u64 key);
-// One past the largest key in use.
+// The key a new part takes: never one used before (Prefab::next_key, past every key in use).
 u64 next_part_key(const Prefab& prefab);
 const Entity* find_part(const Prefab& prefab, u64 key);
 
