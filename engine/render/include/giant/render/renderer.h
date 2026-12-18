@@ -2867,8 +2867,9 @@ private:
     // the camera, not about the world's origin kilometres off.
     double m_drift_place[2] = {0.0, 0.0};
     // The height what falls is leant from (gpu::SkyParams::fall_lift): follows the camera's
-    // over a few seconds, at most 40 m from it.
+    // over a second or two, at most 8 m from it.
     double m_fall_ref = 0.0;
+    double m_fall_camera_y = 0.0; // (last frame's: a move of metres in a frame is a cut)
     bool m_fall_ref_on = false;
     DVec3 m_drift_camera{};
     bool m_drift_on = false;

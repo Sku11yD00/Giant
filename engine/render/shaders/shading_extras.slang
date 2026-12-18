@@ -416,10 +416,14 @@ float3 under_sky_lit(Sky s, Extras e, Frame f, float3 color, float3 dir, float d
     }
     const float3 at = drops.at / drops.seen;
     float3 lit = drops.color;
-    if (any(drops.sun > 0.0)) {
+    // (The sun's shadow looked up only where its share shows: by night, under
+    // a deck, at a low sun, the sky's light alone; the plain lookup, unsoftened.)
+    if (dot(drops.sun - 0.05 * drops.color, float3(0.2126, 0.7152, 0.0722)) > 1e-5) {
         const float3 l = f.sun_direction.xyz;
         const float pixel_size = length(at) * 2.0 / max(f.p11 * f.height, 1e-6);
-        lit += drops.sun * sun_visibility(e.shadows, at, l, l, pixel_size * shown_pixels(f), false);
+        lit += drops.sun * sun_visibility(e.shadows, at, l, l, pixel_size * shown_pixels(f), false, false);
+    } else {
+        lit += drops.sun;
     }
     if (drops.lamp > 0.0) {
         const float view_z = -dot(f.view_rows[2].xyz, at);

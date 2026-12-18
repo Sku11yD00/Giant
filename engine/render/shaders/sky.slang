@@ -1142,10 +1142,15 @@ void cs_cloud_filter(uint3 id : SV_DispatchThreadID) {
     const int2 hsize = int2(s.half_size);
     const int2 at = int2(id.xy);
     const float4 own = raw.Load(int3(at, 0));
+    // (Clear sky stays exactly clear: no cloud's light spread from a neighbour into a ring
+    // round its outline, there taken as far off as nothing met, and fogged so.)
+    if (own.a >= 0.9999) {
+        write_texture(push.target)[id.xy] = own;
+        return;
+    }
     const float want = log2(tb.Load(int3(at, 0)).y + 1.0);
     float4 sum = float4(0.0, 0.0, 0.0, 0.0);
     float total = 0.0;
-    bool all_clear = true;
     [unroll] for (int y = -1; y <= 1; ++y) {
         [unroll] for (int x = -1; x <= 1; ++x) {
             const int2 q = clamp(at + int2(x, y), int2(0, 0), hsize - 1);
@@ -1154,11 +1159,9 @@ void cs_cloud_filter(uint3 id : SV_DispatchThreadID) {
             const float w = abs(d - want) <= 0.1 ? 1.0 : 0.0;
             sum += a * w;
             total += w;
-            all_clear = all_clear && a.a >= 0.9999;
         }
     }
-    // (Clear sky stays exactly clear: no cloud's light averaged into it from nothing.)
-    write_texture(push.target)[id.xy] = all_clear || total <= 0.0 ? own : sum / total;
+    write_texture(push.target)[id.xy] = total <= 0.0 ? own : sum / total;
 }
 
 // --- The cloud stir map: where big bodies push the clouds aside ---------------

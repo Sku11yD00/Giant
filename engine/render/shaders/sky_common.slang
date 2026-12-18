@@ -1217,15 +1217,28 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
     // wetter: they grow from the deepest spots and shrink back into them as
     // it dries, each a mirror with a sharp shore (the level's line, a pixel
     // soft), never the whole road half a puddle.
-    if (s.wetness > 0.35 && surface_n.y > 0.96) {
-        const float2 warp = float2(weather_noise(at, 4.0, 51u), weather_noise(at, 4.0, 53u)) - 0.5;
-        const float2 q = at + warp * 1.6;
-        const float h = weather_noise(q, 4.0, 7u) * 0.55 + weather_noise(q, 1.0, 11u) * 0.3 + weather_noise(q, 0.5, 13u) * 0.15;
+    // Far off, where a pixel spans a hollow, the finer hollows are their mean
+    // (filtered by the pixel's size, as the rain's rings are): the shores
+    // widen to the pixel and the puddles there blend to their share of the
+    // ground, never a speckle that crawls as the camera moves (no frames blended).
+    if (s.wetness > 0.35 && surface_n.y > 0.985) {
         const float level = lerp(0.3, 0.47, saturate((s.wetness - 0.35) / 0.65));
+        const float keep4 = saturate(2.0 - pixel / 1.0); // (each octave kept while its cell is over 2 pixels or so)
+        const float keep1 = saturate(2.0 - pixel / 0.25);
+        const float keep05 = saturate(2.0 - pixel / 0.125);
+        // (The coarse hollows first: past them, wholly dry or wholly under water, the rest not looked at.)
+        const float2 warp = keep4 > 0.0 ? float2(weather_noise(at, 4.0, 51u), weather_noise(at, 4.0, 53u)) - 0.5 : float2(0.0, 0.0);
+        const float2 q = at + warp * 1.6 * keep4;
+        const float h4 = lerp(0.5, weather_noise(q, 4.0, 7u), keep4) * 0.55;
+        const float edge = max(pixel * 0.8, 0.004) * (0.3 + 0.7 * keep4) + (1.0 - keep4) * 0.2;
+        float h = h4 + 0.225;
+        if (h4 + 0.45 > level - edge && h4 < level + edge) {
+            h = h4 + lerp(0.5, weather_noise(q, 1.0, 11u), keep1) * 0.3 + lerp(0.5, weather_noise(q, 0.5, 13u), keep05) * 0.15;
+        } else {
+            h = h4 < level ? h4 : h4 + 0.45; // (beyond reach of the rest: its sign is all that counts)
+        }
         const float depth = level - h;
-        // (The height's change over a pixel: how soft its shore must be, the noise's slope at most about 1 a cell.)
-        const float edge = clamp(pixel * 0.8, 0.004, 0.05);
-        puddle = smoothstep(-edge, edge, depth) * smoothstep(0.96, 0.995, surface_n.y) * open;
+        puddle = smoothstep(-edge, edge, depth) * smoothstep(0.985, 0.998, surface_n.y) * open;
         const float rim = smoothstep(-0.04, 0.0, depth) * (1.0 - puddle); // (the soaked ring round it)
         base *= lerp(1.0, 0.75, rim);
         // Clear water over the ground: the ground under it darker, its
@@ -1369,7 +1382,10 @@ void falling_kind(Sky s, inout Falling f, float3 dir, float distance, bool flake
         // each drop keeping its place, where measured from the eye the drops
         // at its height slid sideways and the slant bent round them.
         const float lean = across_wind * min(wind * 0.8 / fall, 1.5);
-        const float sheared = 0.5 * radius * tanh((p.y + s.fall_lift) / (0.5 * radius));
+        // (The lift kept within a third of the radius: a climb's lag never takes the band of
+        // slant off the eye, near rain falling straight while the far leans.)
+        const float lifted = clamp(s.fall_lift, -0.3 * radius, 0.3 * radius);
+        const float sheared = 0.5 * radius * tanh((p.y + lifted) / (0.5 * radius));
         // Where this point was in the falling frame (cells), the height
         // taken within the hash's vertical period.
         const float period_v = fall_cells * cell_v;
@@ -1404,15 +1420,18 @@ void falling_kind(Sky s, inout Falling f, float3 dir, float distance, bool flake
                 const float r = lerp(0.001, 0.0045, u_size * u_size * u_size) * lerp(1.0, 0.6, gale);
                 const float soft = 0.6 * px; // (an edge about a pixel wide: no hard dots, no crawl)
                 const float drawn = max(r, 0.5 * px) + soft;
-                const float faint = max(saturate((r + soft) / drawn), 0.25);
-                // Kept whole inside its cell (the cells are a few times the biggest).
-                const float margin = min(drawn * 1.0 / min(cell_u, cell_v), 0.45);
-                float2 centre = margin + float2(weather_unit(key + uint3(0u, 0u, 1u)),
-                                                weather_unit(key + uint3(0u, 0u, 2u))) * (1.0 - 2.0 * margin);
+                // (Its share of the pixel it is drawn over: a far flake a faint speck, as much
+                // light as its own size covers.)
+                const float faint = max(saturate(r / drawn) * saturate(r / drawn), 0.04);
+                // Kept whole inside its cell as it flutters (the cells are a few times the biggest).
+                const float margin = min(drawn / min(cell_u, cell_v), 0.45);
+                const float sway = min(0.15 * (1.0 - gale), 0.45 - margin);
+                float2 centre = float2(margin + sway, margin) +
+                                float2(weather_unit(key + uint3(0u, 0u, 1u)) * (1.0 - 2.0 * (margin + sway)),
+                                       weather_unit(key + uint3(0u, 0u, 2u)) * (1.0 - 2.0 * margin));
                 // A flake flutters side to side as it falls (less as the gale drives it)...
                 const float wobble = weather_unit(key + uint3(0u, 0u, 3u));
-                centre.x += sin(cycle * (2.0 * k_pi_sky / k_fall_cycle) * (4.0 + floor(wobble * 4.0)) + wobble * 6.28) *
-                            min(0.15 * (1.0 - gale), margin);
+                centre.x += sin(cycle * (2.0 * k_pi_sky / k_fall_cycle) * (4.0 + floor(wobble * 4.0)) + wobble * 6.28) * sway;
                 const float2 d0 = (g - float2(at_cell) - centre) * float2(cell_u, cell_v); // metres from its centre
                 // ...and tumbles: flattened, each its own way, turning a whole
                 // number of times a cycle (the time wraps without a jump).
@@ -1458,13 +1477,13 @@ void falling_kind(Sky s, inout Falling f, float3 dir, float distance, bool flake
                 const float u_size = weather_unit(key + uint3(0u, 0u, 4u));
                 const float width = lerp(0.00025, 0.001, u_size * u_size); // half its width (m)
                 const float drawn = max(width, 0.45 * px) + 0.4 * px;
-                const float faint = max(saturate((width + 0.4 * px) / drawn), 0.2);
+                const float faint = max(saturate(width / drawn), 0.05); // (a thin far streak: faint, not grey hatching)
                 const float len = half_len * lerp(0.8, 1.1, u_size); // (bigger drops fall faster)
                 const float2 centre = float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u)));
                 const float2 d = (g - float2(at_cell) - centre) * float2(cell_u, cell_v); // metres from the drop's centre
                 const float across = saturate(1.0 - abs(d.x) / drawn);
                 const float along = saturate(1.0 - abs(d.y) / len);
-                const float a = 0.55 * faint * across * across * sqrt(along);
+                const float a = 0.25 * faint * across * across * sqrt(along);
                 if (a > alpha) {
                     alpha = a;
                     shade = lerp(0.7, 1.0, frac(u_size * 13.7));
@@ -1476,7 +1495,7 @@ void falling_kind(Sky s, inout Falling f, float3 dir, float distance, bool flake
             continue;
         }
         const float3 sun_on = s.sun_light * (sun_scatter * sun_up * cloud_shadow(s, p) * shade);
-        f.color = lerp(f.color, from_sky * (shade * open), alpha);
+        f.color = lerp(f.color, from_sky * shade, alpha);
         f.sun = lerp(f.sun, sun_on, alpha);
         f.lamp = lerp(f.lamp, albedo * shade, alpha);
         // (The drops' place, weighted as they are seen: the lamps and the shadow taken there.)

@@ -2686,7 +2686,7 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     if (extras.sky_on != 0u) {
         const Sky sky = load_sky(extras.sky_params, extras.sky_params_offset);
         float unused;
-        air = under_sky(sky, air, v, distance, uint2(pixel), unused);
+        air = under_sky_lit(sky, extras, f, air, v, distance, uint2(pixel), unused); // (as `through` has it)
     }
     {
         float unused = 1.0;

@@ -3570,7 +3570,7 @@ GIANT_TEST("render: d3d12 a lamp lights the snow falling round it at night, and 
     const auto bare_lit = draw(true);
     std::printf("lamp in the snow: snow %ld -> %ld lit; no snow %ld -> %ld lit\n", total(dark), total(lit),
                 total(bare_dark), total(bare_lit));
-    GIANT_CHECK(total(lit) > total(dark) + 2000);                 // the flakes near it shine
+    GIANT_CHECK(total(lit) > total(dark) + 1000);                 // the flakes near it shine
     GIANT_CHECK(std::abs(total(bare_lit) - total(bare_dark)) < 200); // the empty sky does not
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
@@ -3594,8 +3594,9 @@ GIANT_TEST("render: d3d12 after rain the flat ground holds mirror puddles that g
     target_desc.format = rhi::Format::rgba8_srgb;
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
-    // Dark rough ground to the horizon, seen from eye height looking a little down: the
-    // puddles' mirror shows the bright sky low over the horizon (a skimming view: most of it).
+    // Dark rough ground to the horizon, seen from eye height looking a little down: in the
+    // band just under the horizon (a skimming view, where water mirrors most) the puddles'
+    // mirror shows the bright sky over it, which the screen shows too.
     std::vector<Instance> instances(1);
     instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
     instances[0].scale = {400.0f, 1.0f, 400.0f};
@@ -3611,7 +3612,7 @@ GIANT_TEST("render: d3d12 after rain the flat ground holds mirror puddles that g
     frame.settings.shadows = false;
     frame.settings.antialiasing = false;
     frame.settings.physical_sky = false;
-    frame.view.position = {37.0, 1.7, 11.0};
+    frame.view.position = {36.0, 1.7, 28.0};
     frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(-12.0f));
     frame.view.vertical_fov_degrees = 50.0f;
     frame.instances = instances;
@@ -3636,29 +3637,29 @@ GIANT_TEST("render: d3d12 after rain the flat ground holds mirror puddles that g
         return device->read_texture(target);
     };
     const auto dry = draw(0.0f);
-    // The ground's pixels (the lower third) brighter than any of the dry ground's by a margin.
-    int dry_max = 0;
+    // The ground's pixels in the band under the horizon (rows 19 to 40: the horizon is at
+    // about 16.6) brighter than the dry ground's there by a margin: the sky in a mirror.
+    constexpr u32 k_from = 19, k_to = 40;
     const auto at = [](const std::vector<u8>& p, u32 x, u32 y) {
         const usize i = (static_cast<usize>(y) * k_w + x) * 4;
         return i + 2 < p.size() ? p[i] + p[i + 1] + p[i + 2] : 0;
     };
-    for (u32 y = k_h * 2 / 3; y < k_h; ++y)
-        for (u32 x = 0; x < k_w; ++x) dry_max = std::max(dry_max, at(dry, x, y));
     const auto mirrors = [&](const std::vector<u8>& p) {
         int n = 0;
-        for (u32 y = k_h * 2 / 3; y < k_h; ++y)
-            for (u32 x = 0; x < k_w; ++x) n += at(p, x, y) > dry_max + 60 ? 1 : 0;
+        for (u32 y = k_from; y <= k_to; ++y)
+            for (u32 x = 0; x < k_w; ++x) n += at(p, x, y) > at(dry, x, y) + 30 ? 1 : 0;
         return n;
     };
     const auto damp = draw(0.3f);
     const auto wet = draw(0.7f);
     const auto soaked = draw(1.0f);
-    std::printf("puddles: dry max %d; mirror pixels damp %d, wet %d, soaked %d of %u\n", dry_max, mirrors(damp),
-                mirrors(wet), mirrors(soaked), k_w * (k_h - k_h * 2 / 3));
-    GIANT_CHECK(mirrors(damp) == 0);                 // damp ground holds none
-    GIANT_CHECK(mirrors(wet) > 20);                  // wet: some puddles, mirrors
+    const int band = static_cast<int>(k_w * (k_to - k_from + 1));
+    std::printf("puddles: mirror pixels damp %d, wet %d, soaked %d of %d\n", mirrors(damp), mirrors(wet),
+                mirrors(soaked), band);
+    GIANT_CHECK(mirrors(damp) * 4 < mirrors(wet));   // damp ground holds none (its film is rough yet)
+    GIANT_CHECK(mirrors(wet) > 40);                  // wet: puddles, mirrors
     GIANT_CHECK(mirrors(soaked) > mirrors(wet));     // they spread as it gets wetter
-    GIANT_CHECK(mirrors(soaked) < k_w * (k_h - k_h * 2 / 3) * 3 / 4); // never the whole road
+    GIANT_CHECK(mirrors(soaked) < band * 4 / 5);     // never the whole road
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);

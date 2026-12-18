@@ -333,7 +333,8 @@ void cs_prepare(uint3 id : SV_DispatchThreadID) {
     // The air between it and the camera, as over a surface there.
     if (sky_on) {
         float through;
-        light = under_sky(sky, light, v, distance, pixel, through);
+        // (The drops in front lit as round it: the sun's shadow, the lamps.)
+        light = have ? under_sky_lit(sky, e, f, light, v, distance, pixel, through) : under_sky(sky, light, v, distance, pixel, through);
     }
     if (have) {
         float through = 1.0;

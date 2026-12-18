@@ -8432,17 +8432,22 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     }
     {
         // The wind leans what falls as a slant through the world's heights, taken from a
-        // height that follows the camera's over a few seconds: a jump moves the eye through
+        // height that follows the camera's over a second or two: a jump moves the eye through
         // the slant (the drops keep their places), where measured from the eye itself the
         // drops at its height slid sideways and the slant bent round them.
         const double dt = std::clamp(static_cast<double>(finite(frame.delta_seconds, 0.0f)), 0.0, 0.25);
+        // (A cut to a new view, or a move of over 3 m in a frame: placed afresh; the shader
+        // keeps the lift within a third of each cylinder's radius, so a steady climb or fall
+        // never takes the slant's band off the eye.)
         const double lift = cam.y - m_fall_ref;
-        if (!m_fall_ref_on || !std::isfinite(lift) || std::abs(lift) > 2000.0) {
-            m_fall_ref = cam.y; // (a new view or a jump of kilometres: placed afresh)
+        const double moved = cam.y - m_fall_camera_y;
+        if (!m_fall_ref_on || !std::isfinite(lift) || !std::isfinite(moved) || std::abs(moved) > 3.0) {
+            m_fall_ref = cam.y;
         } else {
-            m_fall_ref += lift * (1.0 - std::exp(-dt / 4.0));
-            m_fall_ref = cam.y - std::clamp(cam.y - m_fall_ref, -40.0, 40.0);
+            m_fall_ref += lift * (1.0 - std::exp(-dt / 1.5));
+            m_fall_ref = cam.y - std::clamp(cam.y - m_fall_ref, -8.0, 8.0);
         }
+        m_fall_camera_y = cam.y;
         m_fall_ref_on = std::isfinite(m_fall_ref);
         p.fall_lift = m_fall_ref_on ? static_cast<float>(cam.y - m_fall_ref) : 0.0f;
     }

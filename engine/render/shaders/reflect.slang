@@ -131,19 +131,23 @@ float4 ps_main(float4 position : SV_Position) : SV_Target {
                     const float3 used = read_texture(push.fallback).Load(int3(pixel, 0)).rgb;
                     color += weight * trust * (seen.rgb - used * seen.a);
                 }
-            } else if (!met && float(gloss.y >> 26) / 63.0 < 0.12 && r.y > 0.0) {
+            } else if (!met) {
                 // A near-mirror's ray into the open (a puddle, still water seen off the ground):
                 // the sky where the screen shows it along the same direction (it is as far as
                 // the sky is from the camera too), clouds and all; else the hemisphere's light,
                 // which has no clouds, no sunset, no sun. The screen's own sky pixels only (a
-                // surface there stood in front of it from the camera, not from here).
+                // surface there stood in front of it from the camera, not from here). Not the
+                // sun's or the moon's disc: shading's highlight is the sun's mirror image already.
+                float sky_share = 0.0;
+                const float mirror_rough = float(gloss.y >> 26) / 63.0;
                 const float4 clip = f.view_proj[0] * r.x + f.view_proj[1] * r.y + f.view_proj[2] * r.z;
-                if (clip.w > 1e-4) {
+                if (mirror_rough < 0.12 && r.y > 0.0 && clip.w > 1e-4) {
                     const float2 at = clip.xy / clip.w;
                     const float2 px = float2((at.x * 0.5 + 0.5) * f.width, (0.5 - at.y * 0.5) * f.height);
                     const float edge = min(min(px.x, f.width - px.x) / f.width, min(px.y, f.height - px.y) / f.height);
-                    const float sharp = 1.0 - saturate((float(gloss.y >> 26) / 63.0 - 0.08) / 0.04);
-                    const float fade = saturate(edge * 12.0) * sharp;
+                    const float sharp = 1.0 - saturate((mirror_rough - 0.08) / 0.04);
+                    const float off_disc = 1.0 - smoothstep(0.9995, 0.99995, dot(r, f.sun_direction.xyz));
+                    const float fade = saturate(edge * 12.0) * sharp * off_disc;
                     if (fade > 0.0) {
                         const int2 q = clamp(int2(px), int2(0, 0), int2(int(f.width) - 1, int(f.height) - 1));
                         if (read_texture_float(push.depth).Load(int3(q, 0)) <= 0.0) {
@@ -151,20 +155,23 @@ float4 ps_main(float4 position : SV_Position) : SV_Target {
                             const float4 seen = seen_light(radiance, f, q, across);
                             if (seen.a > 0.0) {
                                 const float3 used = read_texture(push.fallback).Load(int3(pixel, 0)).rgb;
-                                color += weight * (fade * seen.a) * (seen.rgb / seen.a - used);
+                                sky_share = fade * seen.a;
+                                color += weight * sky_share * (seen.rgb / seen.a - used);
                             }
                         }
                     }
                 }
-            } else if (!met && end_trust > 0.0 && push.blur != 0u) {
-                // Into the open: what of its cone the things round where it ended fill (none of a
-                // narrow cone's: the pixel there is not what the ray met).
-                const float3 end = from + r * end_t;
-                const float across = 2.0 * cone_tan * end_t / max(length(end) * pixel_tan, 1e-6);
-                if (across > 3.0) {
-                    const float4 seen = seen_light(radiance, f, end_px, across);
-                    const float3 used = read_texture(push.fallback).Load(int3(pixel, 0)).rgb;
-                    color += weight * (end_trust * saturate(across - 3.0)) * (seen.rgb - used * seen.a);
+                // (Else, or for the share the sky did not give:)
+                if (end_trust > 0.0 && push.blur != 0u && sky_share < 0.999) {
+                    // Into the open: what of its cone the things round where it ended fill (none of a
+                    // narrow cone's: the pixel there is not what the ray met).
+                    const float3 end = from + r * end_t;
+                    const float across = 2.0 * cone_tan * end_t / max(length(end) * pixel_tan, 1e-6);
+                    if (across > 3.0) {
+                        const float4 seen = seen_light(radiance, f, end_px, across);
+                        const float3 used = read_texture(push.fallback).Load(int3(pixel, 0)).rgb;
+                        color += weight * (end_trust * saturate(across - 3.0) * (1.0 - sky_share)) * (seen.rgb - used * seen.a);
+                    }
                 }
             }
         }
