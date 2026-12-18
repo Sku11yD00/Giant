@@ -63,8 +63,10 @@ struct ScatterFrozen {
     double x = 0.0, z = 0.0;
     float scale = 1.0f, yaw = 0.0f, align = 0.0f, sink = 0.0f;
 };
+// `only`: the layers to look at (by index; none: every graph layer, hidden ones too).
 void scatter_frozen(std::span<const ScatterLayer> layers, const Terrain& terrain, CellCoord cell,
-                    const ScatterFeatures& before, const ScatterFeatures& after, std::vector<ScatterFrozen>& out);
+                    const ScatterFeatures& before, const ScatterFeatures& after, std::vector<ScatterFrozen>& out,
+                    const std::vector<bool>* only = nullptr);
 
 // --- Far scatter: a cell's placements as one block, with no point kept ---
 //

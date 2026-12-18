@@ -276,7 +276,11 @@ void RoadWear::follow(const world::GroundRecipe& recipe) {
     usize k = 0;
     for (const world::RecipeStep& s : recipe.steps) {
         if (!surfaced_step(s) || k >= m_styles.size()) continue;
-        if (!same_wear_bake(m_bakes[k], s.baked)) {
+        if (same_wear_bake(m_bakes[k], s.baked)) {
+            // (Alike but another list, say a copy: shared from now on, so the next frames compare a
+            // pointer, not every decal.)
+            if (!m_bakes[k].shares(s.baked)) m_bakes[k] = s.baked;
+        } else {
             m_bakes[k] = s.baked;
             u64 key = 0;
             m_styles[k].baked.clear();
@@ -298,7 +302,12 @@ void RoadWear::follow(const world::GroundRecipe& recipe) {
             for (usize i = 0; i < decals.size(); ++i) {
                 const render::Decal d = decal_of(decals[i]);
                 BakedCell& cell = m_baked_cells[world::cell_of(d.position)];
-                const u64 id = mix(m_styles[p].seed ^ 0xBA4ED0000000000ull ^ mix((static_cast<u64>(b) << 24) | i));
+                // (Its id from the decal itself, not where it is listed: a stretch baked before it
+                // or a decal crushed out of the list leaves the others' ids, so what a dent cleared
+                // this run stays the same decals.)
+                const world::BakedDecal& bd = decals[i];
+                const u64 id = mix(0xBA4ED0000000000ull ^ bits_of(bd.x) ^ mix(bits_of(bd.z) ^ mix(bits_of(bd.yaw) ^ bd.seed)) ^
+                                   (static_cast<u64>(bd.shape) << 61));
                 cell.decals.push_back(d);
                 cell.ids.push_back(id);
                 cell.key = mix(cell.key ^ id ^ mix(bits_of(decals[i].x) ^ (bits_of(decals[i].z) << 1)) ^
@@ -451,9 +460,13 @@ bool RoadWear::make(const world::Terrain& terrain, std::chrono::steady_clock::ti
             lay_piece(terrain, run.path, m_making.piece);
         }
     }
-    // Then the baked decals whose middles lie on it (a few: all at once).
+    // Then the baked decals whose middles lie on it, within the budget too (a cell crossed by
+    // several winding baked paths holds hundreds).
     if (const auto b = m_baked_cells.find(m_making.cell); b != m_baked_cells.end()) {
-        for (usize i = 0; i < b->second.decals.size(); ++i) lay(terrain, b->second.ids[i], b->second.decals[i]);
+        for (; m_making.baked < b->second.decals.size(); ++m_making.baked) {
+            if ((m_making.baked & 31u) == 0 && std::chrono::steady_clock::now() >= deadline) return false;
+            lay(terrain, b->second.ids[m_making.baked], b->second.decals[m_making.baked]);
+        }
     }
     return true;
 }
@@ -633,7 +646,7 @@ void RoadWear::update(const world::GroundRecipe& recipe, const world::Terrain& t
             m_making.active = true;
             m_making.cell = c;
             m_making.key = tile_key(c);
-            m_making.run = m_making.piece = 0;
+            m_making.run = m_making.piece = m_making.baked = 0;
             m_making.decals.clear();
             m_making.ids.clear();
             // The run's dents whose bowls may hold some of its wear.

@@ -53,6 +53,8 @@ public:
     // Cells whose wear changed since the last call.
     std::vector<world::CellCoord> take_changed();
     RoadWearStats stats() const;
+    // This run's dents the wear was cleared by (the newest k_kept_dents; none when not simulating).
+    std::span<const PhysicsState::DentMark> dents() const { return m_dents; }
     // Behind a loading screen: every tile near the camera at once.
     void set_budgets(bool loading) { m_loading = loading; }
 
@@ -95,7 +97,7 @@ private:
         bool active = false;
         world::CellCoord cell;
         u64 key = 0;
-        usize run = 0, piece = 0;
+        usize run = 0, piece = 0, baked = 0; // (baked: its baked decals laid so far)
         std::vector<render::Decal> decals;
         std::vector<u64> ids;
     };

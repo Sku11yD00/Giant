@@ -2778,7 +2778,15 @@ GIANT_TEST("bake_path: stretches, the next stretch and the gaps between; a baked
     place(f.scatter, f.state.scene);
     const std::vector<world::ScatterPoint> things = trailside(f.scatter, f.state.scene);
     const std::vector<render::Decal> wear = wear_of(f.state.scene);
+    // The pebbles hidden while it is baked: theirs are frozen all the same, shown when they are.
+    world::ScatterLayer* pebbles = nullptr;
+    for (world::ScatterLayer& l : f.state.scene.scatter) {
+        if (l.name == "trailside_pebbles") pebbles = &l;
+    }
+    GIANT_CHECK(pebbles != nullptr);
+    pebbles->visible = false;
     GIANT_CHECK(f.run("bake_path", {{"step", 0}, {"from", 50}, {"to", 100}}).ok);
+    pebbles->visible = true;
     ai::CommandResult next = f.run("bake_path", {{"step", 0}, {"mode", "next"}, {"length", 64}});
     GIANT_CHECK(next.ok && next.value["added"].size() == 1 && next.value["added"][0]["from"] == 100.0 &&
                 next.value["added"][0]["to"] == 164.0);
@@ -2855,14 +2863,31 @@ GIANT_TEST("crush_baked: a run's deep dents take away the baked things and wear 
     shallow.dent.depth = 0.1f;
     shallow.x = 80.0;
     shallow.z = 2.0;
-    Crushed c = crush_baked(recipe, std::span(&shallow, 1), layers, 0.25f);
+    const auto mark = [](const ScatterPlacer::Crusher& c) {
+        PhysicsState::DentMark m;
+        m.dent = c.dent;
+        m.x = c.x;
+        m.z = c.z;
+        return m;
+    };
+    const world::GroundRecipe untouched = recipe;
+    // Nothing near: nothing gone, nothing copied (the list still shared).
+    ScatterPlacer::Crusher away = shallow;
+    away.x = 500.0;
+    const PhysicsState::DentMark away_mark = mark(away);
+    Crushed c = crush_baked(recipe, std::span(&away, 1), std::span(&away_mark, 1), layers, 0.25f);
+    GIANT_CHECK(c.items == 0 && c.decals == 0 && recipe.steps[0].baked.shares(untouched.steps[0].baked));
+    const PhysicsState::DentMark shallow_mark = mark(shallow);
+    c = crush_baked(recipe, std::span(&shallow, 1), std::span(&shallow_mark, 1), layers, 0.25f);
     GIANT_CHECK(c.items == 0 && c.decals == 1); // (its wear in the bowl: cleared, as live; the stone sits in the dent)
+    GIANT_CHECK(untouched.steps[0].baked[0].decals.size() == 2); // (the copy it shared with: as it was)
     ScatterPlacer::Crusher deep;
     deep.dent.radius = 8.0;
     deep.dent.depth = 2.0f;
     deep.x = 50.0;
     deep.z = 2.0;
-    c = crush_baked(recipe, std::span(&deep, 1), layers, 0.25f);
+    const PhysicsState::DentMark deep_mark = mark(deep);
+    c = crush_baked(recipe, std::span(&deep, 1), std::span(&deep_mark, 1), layers, 0.25f);
     GIANT_CHECK(c.items == 2 && c.decals == 1);
     const world::BakedStretch& left = recipe.steps[0].baked[0];
     GIANT_CHECK(left.items.size() == 3 && left.decals.empty());

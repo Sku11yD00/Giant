@@ -25,6 +25,21 @@ namespace giant::world {
 
 namespace {
 
+// A float as the double whose shortest decimal reads back as that float (0.6f: 0.6), so text
+// holds "0.6" rather than every digit of the float's double; loaded, it is the same float.
+double short_float(float v) {
+    char text[32];
+    const auto [end, ec] = std::to_chars(text, text + sizeof text, v);
+    if (ec != std::errc{}) return static_cast<double>(v);
+    double out = 0.0;
+    std::from_chars(text, end, out);
+    return out;
+}
+
+} // namespace
+
+namespace {
+
 using Json = nlohmann::ordered_json;
 
 constexpr const char* k_format = "giant-scene";
@@ -1372,12 +1387,15 @@ Json recipe_json(const GroundRecipe& recipe) {
                 Json baked = Json::array();
                 for (const BakedStretch& b : s.baked) {
                     Json decals = Json::array(), items = Json::array();
+                    // (A float written as the shortest decimal that reads back as the same float:
+                    // "0.6", not "0.6000000238418579".)
+                    const auto f = [](float v) { return short_float(v); };
                     for (const BakedDecal& d : b.decals) {
-                        decals.push_back({d.x, d.z, d.yaw, d.along, d.across, d.shape, d.color.x, d.color.y, d.color.z,
-                                          d.opacity, d.roughness, d.softness, d.depth, d.seed});
+                        decals.push_back({d.x, d.z, f(d.yaw), f(d.along), f(d.across), d.shape, f(d.color.x), f(d.color.y),
+                                          f(d.color.z), f(d.opacity), f(d.roughness), f(d.softness), f(d.depth), d.seed});
                     }
                     for (const BakedItem& it : b.items) {
-                        items.push_back({it.layer, it.item, it.x, it.z, it.scale, it.yaw, it.align, it.sink});
+                        items.push_back({it.layer, it.item, it.x, it.z, f(it.scale), f(it.yaw), f(it.align), f(it.sink)});
                     }
                     baked.push_back({{"from", b.from}, {"to", b.to}, {"decals", std::move(decals)}, {"layers", b.layers},
                                      {"items", std::move(items)}});
@@ -4975,7 +4993,8 @@ void read_baked(Reader& r, const std::string& path, RecipeStep& s, std::string& 
     const auto numbers = [](const Json& a, usize n) {
         if (!a.is_array() || a.size() != n) return false;
         for (const Json& v : a) {
-            if (!v.is_number() || !std::isfinite(v.get<double>())) return false;
+            // (Within a float's range too: read as floats, then checked.)
+            if (!v.is_number() || !std::isfinite(v.get<double>()) || std::abs(v.get<double>()) > 1.0e30) return false;
         }
         return true;
     };

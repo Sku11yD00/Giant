@@ -2,6 +2,7 @@
 // the grass they keep bare.
 #include "giant/world/dense_mask.h"
 #include "giant/world/roads.h"
+#include "giant/world/scatter_graph.h"
 #include "giant/world/scene.h"
 
 #include "giant_test.h"
@@ -394,4 +395,32 @@ GIANT_TEST("roads: baked stretches are checked, saved as compact text and loaded
     GIANT_CHECK(at != std::string::npos);
     short_decal.replace(at, 10, "-1");
     GIANT_CHECK(load_ground_recipe(short_decal, back).has_value());
+}
+
+GIANT_TEST("roads: a path's baked things stand when no layer reads paths any more, by their layer's name") {
+    Scene scene;
+    RecipeStep road = trail_step();
+    BakedStretch b;
+    b.from = 0.0;
+    b.to = 10.0;
+    b.layers = {"rocks"};
+    BakedItem it;
+    it.x = 5.0;
+    it.z = 3.0;
+    b.items = {it};
+    road.baked = std::vector<BakedStretch>{b};
+    scene.recipe.steps = {road};
+    ScatterLayer rocks;
+    rocks.name = "rocks";
+    rocks.items.resize(1);
+    rocks.graph = ScatterGraph{}; // (reads no paths)
+    const std::vector<ScatterLayer> layers = {rocks};
+    const ScatterFeatureInputs in = scatter_feature_inputs(scene, layers);
+    GIANT_CHECK(in.lines.size() == 1);
+    const ScatterFeatures f = make_scatter_features(in);
+    GIANT_CHECK(f.baked.size() == 1 && f.baked_layers.size() == 1 && f.baked_layers[0] == "rocks");
+    GIANT_CHECK(!scatter_world_changed(in, scene, layers));
+    // A crush taking the item out is a change the scatter sees.
+    scene.recipe.steps[0].baked.edit()[0].items.clear();
+    GIANT_CHECK(scatter_world_changed(in, scene, layers));
 }

@@ -804,9 +804,13 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
              // the scatter leaves them out and the wear clears them: kept, they stay gone).
              Crushed crushed;
              std::shared_ptr<const world::GroundRecipe> recipe_was, recipe_is;
-             if (state.scatter != nullptr) {
+             if (state.scatter != nullptr || state.road_wear != nullptr) {
                  world::GroundRecipe after = state.scene.recipe;
-                 crushed = crush_baked(after, state.scatter->crusher_list(), state.scatter->layers(), state.scatter->crush_depth);
+                 const ScatterPlacer* scatter = state.scatter;
+                 crushed = crush_baked(after, scatter != nullptr ? scatter->crusher_list() : std::span<const ScatterPlacer::Crusher>(),
+                                       state.road_wear != nullptr ? state.road_wear->dents() : std::span<const PhysicsState::DentMark>(),
+                                       scatter != nullptr ? scatter->layers() : std::span<const world::ScatterLayer>(),
+                                       scatter != nullptr ? scatter->crush_depth : 0.25f);
                  if (crushed.items + crushed.decals > 0) {
                      recipe_was = std::make_shared<const world::GroundRecipe>(state.scene.recipe);
                      recipe_is = std::make_shared<const world::GroundRecipe>(std::move(after));

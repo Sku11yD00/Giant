@@ -709,7 +709,12 @@ bool takes(const Wanted& w, const Water& body) {
     return body.visible && (w.water || (w.rivers && body.kind == WaterKind::river));
 }
 bool takes(const Wanted& w, const RecipeStep& step) {
-    return step.enabled && ((w.rivers && step.kind == RecipeStepKind::river) || (w.paths && step.kind == RecipeStepKind::path));
+    // (A path with baked things is taken whatever reads paths now: its frozen things stand.)
+    const auto frozen = [&step] {
+        return std::any_of(step.baked.begin(), step.baked.end(), [](const BakedStretch& b) { return !b.items.empty(); });
+    };
+    return step.enabled && ((w.rivers && step.kind == RecipeStepKind::river) ||
+                            (step.kind == RecipeStepKind::path && (w.paths || frozen())));
 }
 
 // What the nodes read of each: alike when these are.
@@ -723,6 +728,7 @@ bool same_shape(const Water& a, const Water& b) {
 }
 // (Baked stretches count: where along nodes place, and what stands there instead; their decals do not.)
 bool same_bake(const RecipeStep& a, const RecipeStep& b) {
+    if (a.baked.shares(b.baked)) return true; // (the same list: alike without looking, each frame)
     if (a.baked.size() != b.baked.size()) return false;
     for (usize k = 0; k < a.baked.size(); ++k) {
         const BakedStretch &p = a.baked[k], &q = b.baked[k];
@@ -938,9 +944,16 @@ ScatterFeatures make_scatter_features(const ScatterFeatureInputs& in) {
         for (const RecipePathSample& p : recipe_path_spline(step.path)) line.samples.push_back({p.x, p.z, p.along, p.width * 0.5f});
         for (const BakedStretch& b : step.baked) {
             line.baked.emplace_back(b.from, b.to);
+            // (Layer names kept once, the things by index: a whole road baked is tens of thousands.)
+            std::vector<u32> names(b.layers.size());
+            for (usize k = 0; k < b.layers.size(); ++k) {
+                const auto at = std::find(out.baked_layers.begin(), out.baked_layers.end(), b.layers[k]);
+                names[k] = static_cast<u32>(at - out.baked_layers.begin());
+                if (at == out.baked_layers.end()) out.baked_layers.push_back(b.layers[k]);
+            }
             for (const BakedItem& it : b.items) {
                 if (it.layer >= b.layers.size()) continue;
-                out.baked.push_back({b.layers[it.layer], it.item, it.x, it.z, it.scale, it.yaw, it.align, it.sink});
+                out.baked.push_back({names[it.layer], it.item, it.x, it.z, it.scale, it.yaw, it.align, it.sink});
             }
         }
         finish(line);
@@ -1616,10 +1629,13 @@ void scatter_detail::graph_placements(std::span<const ScatterLayer> layers, usiz
                        it.sink + p.sink});
     }
     // The paths' baked placements of this layer, as they were frozen (on the ground as it is now).
-    if (features != nullptr && !features->baked.empty()) {
+    const auto named = features != nullptr ? std::find(features->baked_layers.begin(), features->baked_layers.end(), layer.name)
+                                           : std::vector<std::string>::const_iterator{};
+    if (features != nullptr && named != features->baked_layers.end()) {
+        const auto mine = static_cast<u32>(named - features->baked_layers.begin());
         each_in(features->baked_squares, box.x0, box.z0, box.x1, box.z1, [&](u32 k) {
             const ScatterBaked& b = features->baked[k];
-            if (b.layer != layer.name || b.item >= layer.items.size() || !box.holds(b.x, b.z) || erased.holds(b.x, b.z)) return;
+            if (b.layer != mine || b.item >= layer.items.size() || !box.holds(b.x, b.z) || erased.holds(b.x, b.z)) return;
             Pt p;
             p.x = b.x;
             p.z = b.z;

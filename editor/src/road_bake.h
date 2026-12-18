@@ -34,14 +34,15 @@ struct BakeCounts {
 std::optional<std::string> bake_stretch(const world::Scene& scene, usize step, double from, double to, bool streamed,
                                         world::RecipeStep& out, BakeCounts& counts);
 
-// Takes away the baked things a run's dents crushed (items lowered at least `deep` times their
-// scale, trees and kits spared; decals wholly in a dent's bowl) from the recipe's path steps:
-// how many items and decals went.
+// Takes away the baked things a run's dents crushed from the recipe's path steps, by the same
+// rules as live: items the scatter's crushers lowered at least `deep` times their scale (trees and
+// kits spared: ScatterPlacer::crush), decals wholly in the bowl of a dent the wear cleared by
+// (RoadWear::dents). How many items and decals went; a step with none is left as it was (shared).
 struct Crushed {
     usize items = 0;
     usize decals = 0;
 };
-Crushed crush_baked(world::GroundRecipe& recipe, std::span<const ScatterPlacer::Crusher> dents,
-                    std::span<const world::ScatterLayer> layers, float deep);
+Crushed crush_baked(world::GroundRecipe& recipe, std::span<const ScatterPlacer::Crusher> crushers,
+                    std::span<const PhysicsState::DentMark> dents, std::span<const world::ScatterLayer> layers, float deep);
 
 } // namespace giant::editor

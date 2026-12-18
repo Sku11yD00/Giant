@@ -284,7 +284,8 @@ void scatter_cell(std::span<const ScatterLayer> layers, u32 layer_index, const T
 }
 
 void scatter_frozen(std::span<const ScatterLayer> layers, const Terrain& terrain, CellCoord cell,
-                    const ScatterFeatures& before, const ScatterFeatures& after, std::vector<ScatterFrozen>& out) {
+                    const ScatterFeatures& before, const ScatterFeatures& after, std::vector<ScatterFrozen>& out,
+                    const std::vector<bool>* only) {
     if (terrain.find(cell) == nullptr) return;
     const Box box{cell.x * k_cell_size, cell.z * k_cell_size, (cell.x + 1) * k_cell_size, (cell.z + 1) * k_cell_size};
     const auto order = [](const Placement& a, const Placement& b) {
@@ -294,7 +295,8 @@ void scatter_frozen(std::span<const ScatterLayer> layers, const Terrain& terrain
     std::vector<Placement> was, now, gone;
     for (usize l = 0; l < layers.size(); ++l) {
         const ScatterLayer& layer = layers[l];
-        if (!layer.graph || !layer.visible || layer.dense || layer.items.empty()) continue;
+        // (Hidden ones too: their along nodes leave the stretch to its frozen things all the same.)
+        if (!layer.graph || layer.dense || layer.items.empty() || (only != nullptr && !(*only)[l])) continue;
         was.clear();
         now.clear();
         gone.clear();

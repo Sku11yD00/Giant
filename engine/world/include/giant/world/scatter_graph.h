@@ -138,9 +138,10 @@ struct ScatterLine {
     // nothing there (the stretches' frozen placements stand instead: ScatterFeatures::baked).
     std::vector<std::pair<double, double>> baked;
 };
-// A placement frozen by baking a path's stretch (BakedItem), for the layer named `layer`.
+// A placement frozen by baking a path's stretch (BakedItem), for the layer named
+// ScatterFeatures::baked_layers[layer].
 struct ScatterBaked {
-    std::string layer;
+    u32 layer = 0;
     u32 item = 0;
     double x = 0.0, z = 0.0;
     float scale = 1.0f, yaw = 0.0f, align = 0.0f, sink = 0.0f;
@@ -153,6 +154,7 @@ struct ScatterFeatures {
     std::vector<float> seas; // the seas' levels
     // The paths' baked placements, and the squares they stand in: (square key, index), sorted. A
     // graph layer of that name places them (on the ground as it is there), after its graph's own.
+    std::vector<std::string> baked_layers;
     std::vector<ScatterBaked> baked;
     std::vector<std::pair<u64, u32>> baked_squares;
     // Each line's stretch (line, first sample) and each place, by the squares their boxes cover:
