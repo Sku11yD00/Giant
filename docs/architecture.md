@@ -5978,10 +5978,12 @@ gives each river stretch its own corners and its own rapids, from
 how steeply its surface falls (none under 2 cm a metre, the most from
 10 cm, a waterfall's two points at one place too); where a stretch's
 neighbour is whiter, the white fades from the neighbour's to its own over
-the point's width (4 m at least; below a fall, 1.5 times its drop, a plunge
-pool's churn; half the stretch at most), cut across
+the point's width (4 m at least, half the stretch at most), cut across
 there, so white water thins out instead of starting at a line (a waterfall
-stays one quad, all its own), and each point its
+stays one quad, all its own); below each fall (stretches 0.35 steep or more dropping
+1.5 m or more in all, as WaterFalls finds them: a recipe's fall is many
+metre-long steps) its plunge pool churns white, all at the foot, none 1.5
+times its drop on (a width, 4 m at least), over every stretch it reaches, and each point its
 stretches' own slopes averaged, so the lighting leans smoothly where the
 geometry folds (a waterfall's corners its own, the steepest: 10). Two
 corners a cut, four cuts at most a stretch: the vertex cap (2^18) holds
@@ -5996,7 +5998,11 @@ the first 0.1 m/s (slower, the two phases come together into still
 water's waves, never seen starting again); the clock is folded on the CPU in double. Faster
 water is rougher (taller, broader-glinting waves, up to 4 m/s, and
 rapids more: running water ripples even with `waves` 0) and foams on its
-crests from 2 m/s; rapids foam on most of their crests (white water),
+crests from 2 m/s (at the water's edge its surface, mirror, glint and
+shore foam, fades into the bed over the last 8 cm of depth across it, the
+line lapping in and out over 6 s with waves, never on white water or a
+steep face; a lake's or river's shore foam reaches 0.2 m deep, a sea's
+0.6 m); rapids foam on most of their crests (white water),
 the crests mixed with lumps of froth carried with the flow, drawn out
 along it in streaks on fast water (up to 4 times as long as wide by 8 m/s:
 a fall is mostly white with clear water running down between, not one

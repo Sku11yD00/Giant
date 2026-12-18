@@ -117,6 +117,7 @@ static const float k_empty_bend_full = 0.99756; // cos 4 degrees: the cone start
 static const float k_empty_bend_none = 0.99027; // cos 8 degrees: from here on it starts at the surface again
 static const float k_water_cone = 0.05;      // the voxel cone's width (tangent) for the mirror (trace_reflection widens it to a sixth of its distance)
 static const uint k_seen_step = 8;           // one water pixel in this many each way is counted (Renderer::water_seen)
+static const float k_mirror_margin = 0.005;    // mirror.h's: the mirrored view's plane that far under the water's
 static const float k_planar_ray_least = 1.0;  // metres: the nearest the mirrored view's image is looked up along the ray
 static const float k_planar_ray_sky = 400.0;  // and the farthest (the sky, or what is that far)
 static const float k_planar_ray = 20.0;      // metres along the mirror direction at which the mirrored view is looked up (what a wave's lean moves the image by)
@@ -1137,14 +1138,16 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float3 deep = water_glow(water_source(f, look, sun), extinction, 0.0, through_water, t_still.y);
     // Foam where the bed comes near (how deep straight down), broken up by
     // the waves' crests.
-    const float bed_depth = straight_full * max(-v.y, 0.0);
+    // (Across the surface as it lies: on a fall's face, seen level or from below, straight down was none.)
+    const float bed_depth = straight_full * max(dot(-v, normalize(float3(-lean.x, 1.0, -lean.y))), 0.0);
     const float shore = saturate(1.0 - bed_depth / (push.sea_on != 0u ? k_foam_depth : k_foam_still_depth));
     // The edge, lapping (with waves only; in and out at a place's own phase along the shore).
-    const float lap = look.waves > 0.0
-                          ? 0.5 + 0.5 * sin(6.2831853 * (push.surf_clock / k_lap_period + weather_noise(at, 3.0, 71u)))
-                          : 0.5;
-    const float edge_depth = k_edge_depth * lerp(1.0 - k_lap, 1.0 + k_lap, lap * saturate(look.waves));
-    const float edge = smoothstep(0.0, 1.0, bed_depth / max(edge_depth, 1e-3));
+    // (k_lap_period is surf_clock's wrap: the lap runs on smoothly over it.)
+    const float lap = 0.5 + 0.5 * sin(6.2831853 * (push.surf_clock / k_lap_period + weather_noise(at, 3.0, 71u)));
+    const float edge_depth = k_edge_depth * lerp(1.0, lerp(1.0 - k_lap, 1.0 + k_lap, lap), saturate(look.waves));
+    // (Never on running white water or a steep face: a fall's foot on its rocks stays white.)
+    const float edge = max(smoothstep(0.0, 1.0, bed_depth / max(edge_depth, 1e-3)),
+                           saturate(max(rapids * 4.0, length(lean) / 0.3)));
     // White water: in rapids, and where it runs fast, on the crests carried down,
     // broken up by lumps of froth carried with the flow (white_lumps: the waves'
     // few crests alone lie in a regular lattice of dots).
@@ -1209,7 +1212,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float broken = lumpy ? lumps : white_lumps(crest, at, flow, footprint, weather);
         parted_foam = saturate(obstacle_foam * 1.5 - 0.45 + (broken - 0.5) * 1.2) * saturate(obstacle_foam * 4.0);
     }
-    const float foam = max(max(max(max(shore_foam, white), surf_foam), caps), parted_foam) * (1.0 - frozen) * edge;
+    const float foam = max(max(max(max(shore_foam, surf_foam), caps) * edge, white), parted_foam) * (1.0 - frozen);
     // The screen's ray and the voxel cone, unless foam hides the mirror
     // (water reflects at least a fiftieth even seen straight down: no cut-off by angle).
     const bool mirror_shows = foam < 0.95;
@@ -1259,17 +1262,24 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                 Texture2D<float> image_depth = read_texture_float(e.planar_depth);
                 uint image_w, image_h;
                 image_depth.GetDimensions(image_w, image_h);
-                const float4 here_clip = to_clip(f, p);
+                // (The mirrored view sees a point where the frame sees its mirror image.)
+                const float4 here_clip = to_clip(f, p - e.planar_plane.xyz * (2.0 * off));
                 if (here_clip.w > 1e-4) {
                     const float2 here_uv = clamp(float2(0.5 - 0.5 * here_clip.x / here_clip.w, 0.5 - 0.5 * here_clip.y / here_clip.w),
                                                  e.planar_box.xy, e.planar_box.zw);
                     const int2 texel = int2(clamp(here_uv * float2(image_w, image_h), float2(0.0, 0.0), float2(image_w, image_h) - 1.0));
                     const float d = image_depth.Load(int3(texel, 0));
                     if (d > 0.0) {
-                        // (Along a ray from the mirrored eye the view's depth grows with the distance: the
-                        // hit's past this point by the eye's distance times its depth over this point's.)
-                        const float z_hit = min(f.near_plane / d, 1.0e6);
-                        ray = clamp(length(p - mirrored_eye) * (z_hit / here_clip.w - 1.0), k_planar_ray_least, k_planar_ray_sky);
+                        // The mirrored view's depth (mirror.cpp): 1 - s * (in front of the plane, less a margin)
+                        // / its view depth w. Along the ray from the mirrored eye through here both grow
+                        // linearly from the eye, so the hit's w, then how much further it is than here.
+                        const float s_depth = 0.95 * rsqrt(1.0 + 1.0 / (f.p00 * f.p00) + 1.0 / (f.p11 * f.p11));
+                        const float c = e.planar_plane.w - k_mirror_margin; // (the camera's height over it)
+                        const float below = (c + off - k_mirror_margin) / here_clip.w - (1.0 - d) / s_depth;
+                        if (below > 1e-6) {
+                            const float w_hit = c / below;
+                            ray = clamp(length(p - mirrored_eye) * (w_hit / here_clip.w - 1.0), k_planar_ray_least, k_planar_ray_sky);
+                        }
                     }
                 }
             }
