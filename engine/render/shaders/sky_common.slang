@@ -375,6 +375,18 @@ float3 multi_scattering(Sky s, float h, float mu_s) {
 // under a storm's); through it, more and more of it; over it, all. Broken
 // cloud (cover 0.6 and less) leaves the air as it is: its shadows fall in
 // patches, the clear sky between them as bright as ever.
+// The clouds' mean shade of the sun's light at the ground (none: 1): a deck's grey share of
+// it, and under a broad deck none of a low sun's (it reaches under only through many kilometres
+// of cloud), as cloud_air_shade takes it from the air.
+float cloud_mean_shade(Sky s) {
+    if ((s.flags & 1u) == 0u) {
+        return 1.0;
+    }
+    const float broad = smoothstep(0.6, 0.95, s.cloud_cover);
+    return (1.0 - 0.65 * saturate(s.cloud_cover) * saturate(s.cloud_density)) *
+           lerp(1.0, smoothstep(0.0, 0.25, s.sun_direction.y), broad);
+}
+
 float cloud_air_shade(Sky s, float h) {
     if ((s.flags & 1u) == 0u || s.cloud_cover <= 0.6) {
         return 1.0;
@@ -467,7 +479,7 @@ float3 sky_radiance(Sky s, float3 dir, float alt, bool multi, bool sky_table) {
         // night) under the clouds' mean shade (cs_sky_ambient's), and by the sky's light from above
         // (`sky_table`: last frame's ambient table, which reads this one's upper rows only). Its
         // colour the scene's (Sky::ground_color), white under snow.
-        const float shade = (s.flags & 1u) != 0u ? 1.0 - 0.65 * saturate(s.cloud_cover) * saturate(s.cloud_density) : 1.0;
+        const float shade = cloud_mean_shade(s);
         const float3 falls = s.sun_light * (saturate(s.sun_direction.y) * shade / k_pi_sky) +
                              (sky_table ? sky_light_of(s) : s.sky_light);
         const float3 albedo = lerp(s.ground_albedo, float3(0.8, 0.8, 0.8), saturate(s.snow_cover));
@@ -809,7 +821,7 @@ float cloud_shadow(Sky s, float3 p) {
     const float2 uv = (q - s.shadow_origin) / s.shadow_size;
     // Past the map (far off, or a low sun's long shadows), the clouds' mean
     // shade, faded into over the map's outer tenth: no hard edge.
-    const float mean = 1.0 - 0.65 * s.cloud_cover * s.cloud_density;
+    const float mean = cloud_mean_shade(s);
     const float2 edge = min(uv, 1.0 - uv);
     const float inside = saturate(min(edge.x, edge.y) * 10.0);
     if (inside <= 0.0) {
@@ -890,7 +902,7 @@ float4 fog_light_at(Sky s, uint2 pixel, float distance) {
 // day and fade under an overcast sky. At most k_fog_sun_most.
 float fog_sun_share(Sky s) {
     const float3 luma = float3(0.2126, 0.7152, 0.0722);
-    const float clouds = (s.flags & 1u) != 0u ? 1.0 - 0.65 * s.cloud_cover * s.cloud_density : 1.0;
+    const float clouds = cloud_mean_shade(s);
     const float sun = dot(s.sun_light, luma) * saturate(clouds);
     // (The sky's light on a surface, over pi: from every way round, about half as much again.)
     const float sky = dot(sky_light_of(s), luma) * 4.7;
