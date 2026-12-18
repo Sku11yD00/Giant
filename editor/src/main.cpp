@@ -1646,7 +1646,7 @@ int run(const Options& options) {
         // came out run (a menu over play: they wait; play stopped: forgotten, no exits).
         if (!play.playing()) {
             triggers.stop();
-        } else if (!menus.paused() || export_frames) {
+        } else if (!menus.paused()) {
             editor::TriggerWatch watch;
             if (const auto p = play.player()) {
                 watch.player = p->position + DVec3{0.0, 0.5 * static_cast<double>(play.settings().body.height), 0.0};

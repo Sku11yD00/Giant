@@ -1076,6 +1076,7 @@ Json triggers_json(const std::vector<TriggerZone>& zones) {
         if (!z.enabled) one["enabled"] = false;
         if (z.once) one["once"] = true;
         if (z.cooldown != 0.0f) one["cooldown"] = z.cooldown;
+        if (!z.each) one["each"] = false;
         list.push_back(std::move(one));
     }
     return list;
@@ -1757,17 +1758,21 @@ std::string trigger_problem(const TriggerZone& zone) {
     if (zone.name.empty() || zone.name.size() > k_max_name_bytes) {
         return "a name of 1 to " + std::to_string(k_max_name_bytes) + " bytes is needed";
     }
+    if (std::any_of(zone.name.begin(), zone.name.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7f; })) {
+        return "its name must be one line, without control characters";
+    }
     const DVec3& p = zone.position;
     if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) || std::abs(p.x) > 1e8 || std::abs(p.y) > 1e8 ||
         std::abs(p.z) > 1e8) {
         return "its position must be finite, within 1e8 m";
     }
     for (const float v : {zone.size.x, zone.size.y, zone.size.z}) {
-        if (!(v > 0.0f) || v > k_max_trigger_size) return "its size must be above 0 and at most 100000 m";
+        if (!(v >= 0.001f) || v > k_max_trigger_size) return "its size must be 0.001 to 100000 m";
     }
     if (!std::isfinite(zone.yaw_degrees) || std::abs(zone.yaw_degrees) > 360.0f) return "its yaw must be -360 to 360 degrees";
     if (!(zone.cooldown >= 0.0f) || zone.cooldown > 3600.0f) return "its cooldown must be 0 to 3600 seconds";
     if (zone.entities.size() > k_max_trigger_entities) return "it watches at most 64 entities";
+    if (zone.who == TriggerWho::entities && zone.entities.empty()) return "a zone that watches entities needs their ids";
     for (usize i = 0; i < zone.entities.size(); ++i) {
         if (zone.entities[i] == 0) return "an entity id must not be 0";
         for (usize k = 0; k < i; ++k) {
@@ -2161,7 +2166,7 @@ void read_triggers(Reader& root, std::vector<TriggerZone>& out, std::string& err
             else r.fail("shape", "must be box or sphere");
         }
         r.vec3("position", z.position, -1e8, 1e8);
-        r.vec3("size", z.size, 0.0001, k_max_trigger_size);
+        r.vec3("size", z.size, 0.001, k_max_trigger_size);
         r.number("yaw", z.yaw_degrees, -360, 360);
         std::string who = to_string(z.who);
         r.string("who", who);
@@ -2187,6 +2192,7 @@ void read_triggers(Reader& root, std::vector<TriggerZone>& out, std::string& err
         r.boolean("enabled", z.enabled);
         r.boolean("once", z.once);
         r.number("cooldown", z.cooldown, 0, 3600);
+        r.boolean("each", z.each);
         r.finish();
         if (!r.ok()) return;
         if (const std::string problem = trigger_problem(z); !problem.empty()) {

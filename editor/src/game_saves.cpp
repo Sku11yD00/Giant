@@ -1,6 +1,7 @@
 // Game saves in the editor: gathered at once, written and read on a job,
 // applied over frames.
 #include "game_saves.h"
+#include "trigger_state.h"
 
 #include "far_ground.h"
 
@@ -1294,6 +1295,7 @@ void GameSaves::take(EditorState& state) {
     if (const auto around = hands_around(state)) state.hands->clear(*around); // (reaching in it)
     if (const auto around = rides_around(state)) state.rides->clear(*around); // (ridden in it)
     if (state.orders != nullptr) state.orders->clear(); // (told in it)
+    if (state.triggers != nullptr) state.triggers->stop(); // (what its zones held, fired and were turned)
     if (state.ragdolls != nullptr && state.meshes != nullptr) state.ragdolls->clear(state.scene, *state.meshes); // (lying in it)
     forget_base(); // (another game now: the other base is not of it)
     m_applying = std::move(p->loaded);

@@ -37,6 +37,7 @@ struct Fixture {
     u32 spoken = 0;
     std::string line;
     bool menu = false;
+    std::vector<u64> hit; // impact's ids
     std::unordered_map<world::EntityId, world::Transform> bodies;
     Fixture() {
         state.triggers = &triggers;
@@ -62,6 +63,13 @@ struct Fixture {
         add("save_scene", Json{{"type", "object"}, {"additionalProperties", false}}, [](const Json&, ai::CommandContext&) {
             return ai::CommandResult::success();
         });
+        add("load_game", Json{{"type", "object"}}, [](const Json&, ai::CommandContext&) { return ai::CommandResult::success(); });
+        add("impact", Json{{"type", "object"}, {"additionalProperties", false}, {"required", {"id"}},
+                           {"properties", {{"id", {{"type", "integer"}, {"minimum", 0}}}}}},
+            [this](const Json& args, ai::CommandContext&) {
+                hit.push_back(args["id"].get<u64>());
+                return ai::CommandResult::success();
+            });
     }
     void add(const char* name, Json schema, std::function<ai::CommandResult(const Json&, ai::CommandContext&)> run_it) {
         GIANT_CHECK(commands.add({name, "A stand-in.", std::move(schema), false, std::move(run_it)}));
@@ -128,6 +136,11 @@ GIANT_TEST("trigger commands: refused are commands a zone may not run, args they
     GIANT_CHECK(!set({{"who", "entities"}}).ok);              // with no entities
     GIANT_CHECK(!set({{"entities", {4, 4}}, {"who", "entities"}}).ok);
     GIANT_CHECK(!set({{"size", {1, 0, 1}}}).ok && !set({{"cooldown", -1}}).ok);
+    // A size: one number or three, each a number in range.
+    for (const Json& size : {Json{1, 2}, Json{1, 2, 3, 4}, Json{true, 2, 3}, Json("big"), Json(0), Json(2e5)}) GIANT_CHECK(!set({{"size", size}}).ok);
+    const ai::CommandResult load = set({{"on_enter", Json::array({{{"command", "load_game"}}})}}); // (no press: it would load for ever)
+    GIANT_CHECK(!load.ok && load.error.find("not for a trigger") != std::string::npos);
+    GIANT_CHECK(!f.run("set_trigger", {{"name", "two\nlines"}, {"position", {0, 0, 0}}}).ok);
     GIANT_CHECK(f.state.scene.triggers.empty());
     // enable_trigger: only while playing.
     GIANT_CHECK(set({}).ok && !f.run("enable_trigger", {{"name", "z"}, {"enabled", false}}).ok);
@@ -225,7 +238,8 @@ GIANT_TEST("triggers: turned off and on for a play, held by a menu, at most 64 a
     GIANT_CHECK(f.grown == 1.0);
     // Off: forgotten, no exit; the saved zone untouched. On again while inside: it goes in.
     ai::CommandResult r = f.run("enable_trigger", {{"name", "door"}, {"enabled", false}});
-    GIANT_CHECK(r.ok && r.value["playing"]["enabled"] == false && f.state.scene.triggers[0].enabled);
+    GIANT_CHECK(r.ok && r.value["name"] == "door" && r.value["enabled"] == false && f.state.scene.triggers[0].enabled);
+    GIANT_CHECK(f.run("get_triggers").value["zones"][0]["playing"]["enabled"] == false);
     (void)f.frame(DVec3{0, 0, 0});
     GIANT_CHECK(f.grown == 1.0 && f.triggers.zone("door")->inside.empty());
     GIANT_CHECK(f.run("enable_trigger", {{"name", "door"}}).ok && !f.run("enable_trigger", {{"name", "gate"}}).ok);
@@ -248,17 +262,89 @@ GIANT_TEST("triggers: turned off and on for a play, held by a menu, at most 64 a
     f.menu = false;
     (void)f.frame(DVec3{30, 0, 0});
     GIANT_CHECK(f.spoken == 1 && f.triggers.waiting() == 0);
-    // Many at once: 64 a frame, the rest after.
-    GIANT_CHECK(f.run("set_trigger", {{"name", "pit"}, {"position", {500, 0, 0}}, {"size", 100}, {"who", "bodies"},
-                                      {"on_enter", Json::array({{{"command", "speak"}}})}}).ok);
+    // Many at once: a zone queues 32 a frame (the rest dropped, counted), 64 run a frame, the rest after.
+    for (const char* name : {"pit", "pit2", "pit3"}) {
+        GIANT_CHECK(f.run("set_trigger", {{"name", name}, {"position", {500, 0, 0}}, {"size", 100}, {"who", "bodies"},
+                                          {"on_enter", Json::array({{{"command", "speak"}}})}}).ok);
+    }
     for (u64 i = 1; i <= 100; ++i) f.bodies[i] = at(500.0 + static_cast<double>(i) * 0.1, 0, 0);
     f.spoken = 0;
-    GIANT_CHECK(f.frame(std::nullopt) == TriggerState::k_most_runs_a_frame && f.triggers.waiting() == 36);
-    GIANT_CHECK(f.frame(std::nullopt) == 36 && f.spoken == 100);
+    GIANT_CHECK(f.frame(std::nullopt) == TriggerState::k_most_runs_a_frame && f.triggers.waiting() == 32);
+    GIANT_CHECK(f.triggers.zone("pit")->dropped == 68 && f.triggers.zone("pit")->inside.size() == 100);
+    GIANT_CHECK(f.frame(std::nullopt) == 32 && f.spoken == 96);
+    GIANT_CHECK(f.run("get_triggers", {{"name", "pit"}}).value["zones"][0]["playing"]["dropped"] == 68);
     // Renamed (as a new zone) or removed: what the old one held is forgotten.
     f.state.scene.triggers[2].name = "hole";
     (void)f.frame(std::nullopt);
     GIANT_CHECK(f.triggers.zone("pit") == nullptr && f.triggers.zone("hole")->inside.size() == 100);
+}
+
+GIANT_TEST("triggers: what went in handed to its command, a group's first in and last out, and enable_trigger before the first look") {
+    Fixture f;
+    // "$other": the id of what went in (checked at set time with an id in its place).
+    GIANT_CHECK(f.run("set_trigger", {{"name", "pit"}, {"position", {0, 0, 0}}, {"size", 10}, {"who", "bodies"},
+                                      {"on_enter", Json::array({{{"command", "impact"}, {"args", {{"id", "$other"}}}}})}}).ok);
+    GIANT_CHECK(!f.run("set_trigger", {{"name", "pit"}, {"on_enter", Json::array({{{"command", "impact"}, {"args", {{"id", "$someone"}}}}})}}).ok);
+    f.bodies = {{21, at(1, 0, 0)}, {22, at(-1, 0, 0)}};
+    (void)f.frame(std::nullopt);
+    GIANT_CHECK(f.hit == (std::vector<u64>{21, 22}));
+    // As a group (a door): in as the first goes in, out as the last comes out.
+    GIANT_CHECK(f.run("set_trigger", {{"name", "door"}, {"position", {100, 0, 0}}, {"size", 10}, {"who", "bodies"}, {"each", false},
+                                      {"on_enter", Fixture::grow(1)}, {"on_exit", Fixture::grow(100)}}).ok);
+    f.bodies[31] = at(100, 0, 0);
+    (void)f.frame(std::nullopt);
+    f.bodies[32] = at(101, 0, 0);
+    (void)f.frame(std::nullopt);
+    GIANT_CHECK(f.grown == 1.0);
+    f.bodies.erase(31);
+    (void)f.frame(std::nullopt);
+    GIANT_CHECK(f.grown == 1.0);
+    f.bodies.erase(32);
+    (void)f.frame(std::nullopt);
+    GIANT_CHECK(f.grown == 101.0 && f.triggers.zone("door")->enters == 1 && f.triggers.zone("door")->exits == 1);
+    // Play started, the zone turned off before the frame's look: it stays off.
+    f.triggers.stop();
+    GIANT_CHECK(f.play.start(f.state.scene, f.state.camera, f.state.scene_generation) && f.play.playing());
+    GIANT_CHECK(f.run("enable_trigger", {{"name", "door"}, {"enabled", false}}).ok);
+    f.bodies[33] = at(100, 0, 0);
+    (void)f.frame(std::nullopt);
+    GIANT_CHECK(f.grown == 101.0 && f.triggers.zone("door")->inside.empty());
+    // Turned off with its commands waiting: they do not run.
+    GIANT_CHECK(f.run("enable_trigger", {{"name", "door"}}).ok);
+    f.menu = true; // (held)
+    (void)f.frame(std::nullopt);
+    GIANT_CHECK(f.triggers.waiting() == 1 && f.run("enable_trigger", {{"name", "door"}, {"enabled", false}}).ok);
+    f.menu = false;
+    (void)f.frame(std::nullopt);
+    GIANT_CHECK(f.grown == 101.0 && f.triggers.waiting() == 0);
+}
+
+GIANT_TEST("triggers stress: a hostile world of 1024 zones as wide as can be over 5000 bodies spreads over frames, never stalling one") {
+    Fixture f;
+    for (int i = 0; i < 1024; ++i) {
+        world::TriggerZone z;
+        z.name = "huge" + std::to_string(i);
+        z.position = {0.0, 0.0, 0.0};
+        z.size = {100000.0f, 100000.0f, 100000.0f};
+        z.yaw_degrees = 30.0f;
+        z.who = world::TriggerWho::bodies;
+        z.on_enter = std::vector<world::TriggerAction>(8, world::TriggerAction{"speak", "{}"});
+        f.state.scene.triggers.push_back(z);
+    }
+    for (u64 i = 1; i <= 5000; ++i) f.bodies[i] = at(static_cast<double>(i % 70) * 10.0, 0, static_cast<double>(i / 70) * 10.0);
+    usize most_looked = 0;
+    usize frames = 0;
+    while (frames < 200 && !(f.triggers.zone("huge1023") != nullptr && f.triggers.zone("huge1023")->inside.size() == 5000)) {
+        (void)f.frame(std::nullopt);
+        most_looked = std::max(most_looked, f.triggers.looked());
+        ++frames;
+        GIANT_CHECK(f.triggers.waiting() <= TriggerState::k_most_waiting);
+    }
+    // (5000 a zone, 2^16 looks a frame: 14 zones a frame, every zone reached in about 75 frames.)
+    std::printf("    1024 huge zones x 5000 bodies: every zone reached in %zu frames, at most %zu zones a frame, dropped %llu\n", frames,
+                most_looked, static_cast<unsigned long long>(f.triggers.dropped()));
+    GIANT_CHECK(frames < 100 && most_looked < 20);
+    GIANT_CHECK(f.triggers.zone("huge0")->dropped > 0 && f.spoken <= frames * TriggerState::k_most_runs_a_frame);
 }
 
 GIANT_TEST("triggers stress: 1000 zones over 5000 bodies moving, with zones of every size, stay cheap and exact") {
@@ -306,7 +392,7 @@ GIANT_TEST("triggers stress: 1000 zones over 5000 bodies moving, with zones of e
     std::printf("    1000 zones x 5000 bodies: %.3f ms a frame on average, worst %.3f ms (runs %llu, waiting %zu, dropped %llu)\n",
                 total / k_frames, worst, static_cast<unsigned long long>(f.triggers.runs()), f.triggers.waiting(),
                 static_cast<unsigned long long>(f.triggers.dropped()));
-    GIANT_CHECK(f.triggers.zone("z999")->inside.size() == 5000);
+    GIANT_CHECK(f.triggers.zone("z999")->inside.size() == 5000 && f.triggers.looked() == 1000);
     // (Debug and sanitizers run it far slower than a game's build: a loose bound that still catches a quadratic look.)
     GIANT_CHECK(total / k_frames < 250.0);
 }

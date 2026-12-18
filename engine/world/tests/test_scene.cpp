@@ -1867,7 +1867,7 @@ GIANT_TEST("world: trigger zones hold what is inside them, turned by their yaw; 
     ball.size = {10.0f, 1.0f, 1.0f};
     GIANT_CHECK(trigger_contains(ball, {3.0, 3.0, 2.0}) && !trigger_contains(ball, {3.0, 3.0, 3.0}));
     // Checked: a name, a size, a finite place, a cooldown, ids once, commands as a key's.
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 10; ++i) {
         TriggerZone bad = box;
         if (i == 0) bad.name.clear();
         if (i == 1) bad.size.y = 0.0f;
@@ -1877,6 +1877,8 @@ GIANT_TEST("world: trigger zones hold what is inside them, turned by their yaw; 
         if (i == 5) bad.on_enter = {{"grow now", "{}"}};
         if (i == 6) bad.on_exit = {{"grow", "[1]"}};
         if (i == 7) bad.on_enter.assign(k_max_trigger_actions + 1, TriggerAction{"grow", "{}"});
+        if (i == 8) bad.name = "two\nlines";
+        if (i == 9) bad.who = TriggerWho::entities; // (with none listed)
         GIANT_CHECK(!trigger_problem(bad).empty());
     }
 }
@@ -1899,10 +1901,12 @@ GIANT_TEST("world: trigger zones save and load with a scene and a world, only wh
     b.entities = {7, 12};
     b.enabled = false;
     b.cooldown = 2.5f;
+    b.each = false;
     b.on_enter = {{"growth_pulse", "{}"}};
     scene.triggers = {a, b};
     const std::string text = save_scene(scene);
-    GIANT_CHECK(contains(text, "\"triggers\"") && contains(text, "dark in here") && contains(text, "\"once\": true"));
+    GIANT_CHECK(contains(text, "\"triggers\"") && contains(text, "dark in here") && contains(text, "\"once\": true") &&
+                contains(text, "\"each\": false"));
     Scene loaded;
     GIANT_CHECK(!load_scene(text, loaded).has_value() && loaded.triggers == scene.triggers);
     GIANT_CHECK(save_scene(loaded) == text);

@@ -65,13 +65,15 @@ Json zone_json(const EditorState& state, const world::TriggerZone& z) {
              {"on_exit", actions_json(z.on_exit)},
              {"enabled", z.enabled},
              {"once", z.once},
-             {"cooldown", z.cooldown}};
+             {"cooldown", z.cooldown},
+             {"each", z.each}};
     if (z.who == world::TriggerWho::entities) one["entities"] = z.entities;
     if (state.triggers != nullptr) {
         if (const TriggerState::Zone* now = state.triggers->zone(z.name)) {
             one["playing"] = Json{{"inside", now->inside.size()},
                                   {"enters", now->enters},
                                   {"exits", now->exits},
+                                  {"dropped", now->dropped},
                                   {"enabled", state.triggers->enabled(z)}};
         }
     }
@@ -126,7 +128,8 @@ std::string read_actions(const ai::CommandRegistry& registry, const Json& list, 
         const ai::CommandDesc* command = registry.find(a.command);
         if (command == nullptr) return "there is no command '" + a.command + "'";
         if (std::string why = trigger_action_refusal(a); !why.empty()) return why;
-        if (std::string error = ai::validate_args(command->input_schema, args); !error.empty()) {
+        // (Checked with an id where "$other" stands: what went in, known when it runs.)
+        if (std::string error = ai::validate_args(command->input_schema, trigger_args_with_other(args, 1)); !error.empty()) {
             return a.command + " does not take these args: " + error;
         }
         out.push_back(std::move(a));
@@ -147,10 +150,13 @@ void register_trigger_commands(ai::CommandRegistry& registry, EditorState& state
          "[x, y, z] a box's sides (a sphere: x across), or one number for all three (default 2); `yaw` degrees a box is "
          "turned about up. `who` it watches: player (default; its middle), bodies (what physics moves), people (those "
          "near, given entities), entities (those in `entities`, by id, at most 64: a giant, a cart; where each is drawn). "
-         "`on_enter` and `on_exit` are at most 8 commands each, {command, args}, each one a key may run (bind_key's "
-         "list: grow, speak, show_toast, play_cutscene, enable_trigger, ...; never `wait`, `force` or `resolve`): run for "
-         "each thing that goes in and each that comes out (an exit only answers an enter that fired), as a game's own "
-         "logic (nothing on the undo history), at most 64 a frame (more wait, at most 1024; get_triggers `playing`). "
+         "`on_enter` and `on_exit` are at most 8 commands each, {command, args}, each one a key may run but load_game (bind_key's "
+         "list: grow, speak, show_toast, play_cutscene, enable_trigger, ...; never `wait`, `force` or `resolve`); an arg "
+         "whose value is the text \"$other\" is given the id of what went in or came out (the player's: 0): run for "
+         "each thing that goes in and each that comes out (an exit only answers an enter that fired), or with `each` "
+         "false as a group (on_enter as the first goes in, on_exit as the last comes out: a door), as a game's own "
+         "logic (nothing on the undo history), at most 64 a frame (more wait, at most 1024; a zone queues at most 32 a "
+         "frame, more dropped and counted; get_triggers `playing`). "
          "Things already inside when play starts go in then. `once` true: it fires its enter once a play; `cooldown` "
          "seconds (0 to 3600) before it may fire an enter again. `enabled` false: it watches nothing (on again: what is "
          "inside goes in). At most 1024 zones. Saved with the scene or world. Undoable. Returns the zone as get_triggers "
@@ -162,8 +168,7 @@ void register_trigger_commands(ai::CommandRegistry& registry, EditorState& state
                {{"name", name_schema()},
                 {"shape", {{"type", "string"}, {"enum", {"box", "sphere"}}}},
                 {"position", vec3_schema(-1e8, 1e8)},
-                {"size", {{"oneOf", {vec3_schema(0.001, world::k_max_trigger_size),
-                                      {{"type", "number"}, {"minimum", 0.001}, {"maximum", world::k_max_trigger_size}}}}}},
+                {"size", {{"type", {"array", "number"}}}}, // (one number, or three: checked below)
                 {"yaw", {{"type", "number"}, {"minimum", -360}, {"maximum", 360}}},
                 {"who", {{"type", "string"}, {"enum", {"player", "bodies", "people", "entities"}}}},
                 {"entities", {{"type", "array"}, {"maxItems", world::k_max_trigger_entities}, {"items", {{"type", "integer"}, {"minimum", 1}}}}},
@@ -171,7 +176,8 @@ void register_trigger_commands(ai::CommandRegistry& registry, EditorState& state
                 {"on_exit", actions_schema()},
                 {"enabled", {{"type", "boolean"}}},
                 {"once", {{"type", "boolean"}}},
-                {"cooldown", {{"type", "number"}, {"minimum", 0}, {"maximum", 3600}}}}}},
+                {"cooldown", {{"type", "number"}, {"minimum", 0}, {"maximum", 3600}}},
+                {"each", {{"type", "boolean"}}}}}},
          false,
          [&state, &registry](const Json& args, CommandContext& context) {
              const std::string name = args["name"].get<std::string>();
@@ -194,11 +200,21 @@ void register_trigger_commands(ai::CommandRegistry& registry, EditorState& state
              }
              if (args.contains("size")) {
                  const Json& s = args["size"];
-                 z.size = s.is_number() ? Vec3{s.get<float>(), s.get<float>(), s.get<float>()} : Vec3{s[0].get<float>(), s[1].get<float>(), s[2].get<float>()};
+                 const auto side = [](const Json& v) {
+                     return v.is_number() && v.get<double>() >= 0.001 && v.get<double>() <= world::k_max_trigger_size;
+                 };
+                 if (side(s)) {
+                     z.size = Vec3{s.get<float>(), s.get<float>(), s.get<float>()};
+                 } else if (s.is_array() && s.size() == 3 && side(s[0]) && side(s[1]) && side(s[2])) {
+                     z.size = Vec3{s[0].get<float>(), s[1].get<float>(), s[2].get<float>()};
+                 } else {
+                     return CommandResult::failure("`size` is one number or three, each 0.001 to 100000 m");
+                 }
              }
              if (args.contains("yaw")) z.yaw_degrees = args["yaw"].get<float>();
              if (args.contains("who")) z.who = *world::trigger_who_from_string(args["who"].get<std::string>());
              if (args.contains("entities")) z.entities = args["entities"].get<std::vector<u64>>();
+             if (z.who != world::TriggerWho::entities) z.entities.clear(); // (kept only while it watches them)
              if (args.contains("on_enter")) {
                  if (std::string error = read_actions(registry, args["on_enter"], z.on_enter); !error.empty()) {
                      return CommandResult::failure("on_enter: " + error);
@@ -212,6 +228,7 @@ void register_trigger_commands(ai::CommandRegistry& registry, EditorState& state
              if (args.contains("enabled")) z.enabled = args["enabled"].get<bool>();
              if (args.contains("once")) z.once = args["once"].get<bool>();
              if (args.contains("cooldown")) z.cooldown = args["cooldown"].get<float>();
+             if (args.contains("each")) z.each = args["each"].get<bool>();
              if (z.who == world::TriggerWho::entities && z.entities.empty()) {
                  return CommandResult::failure("a zone that watches `entities` needs their ids in `entities`");
              }
@@ -275,8 +292,9 @@ void register_trigger_commands(ai::CommandRegistry& registry, EditorState& state
         {"enable_trigger",
          "Turns a trigger zone (set_trigger) on or off for this play only, as a game does (a key or another zone may "
          "run it: a lever that arms a trap): `name`, `enabled` (default true). Off, it watches nothing and what was in "
-         "it is forgotten without exits; on again, what is inside goes in. The saved zone is left as it is (set_trigger "
-         "`enabled` for that); play stopping forgets it. Fails when not playing.",
+         "it is forgotten without exits; on again, what is inside goes in; off, what it had waiting does not "
+         "run. The saved zone is left as it is (set_trigger `enabled` for that); play stopping forgets it. Fails when "
+         "not playing. Returns {name, enabled}.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"name"}},
@@ -289,9 +307,7 @@ void register_trigger_commands(ai::CommandRegistry& registry, EditorState& state
              if (!state.triggers->set_enabled(state.scene, name, args.value("enabled", true))) {
                  return CommandResult::failure("there is no zone '" + name + "'");
              }
-             const auto z = std::find_if(state.scene.triggers.begin(), state.scene.triggers.end(),
-                                         [&](const world::TriggerZone& t) { return t.name == name; });
-             return CommandResult::success(zone_json(state, *z));
+             return CommandResult::success(Json{{"name", name}, {"enabled", args.value("enabled", true)}});
          }});
 }
 

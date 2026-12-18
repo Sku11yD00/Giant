@@ -858,12 +858,17 @@ struct TriggerZone {
     bool enabled = true;
     bool once = false;
     float cooldown = 0.0f; // seconds, 0 to 3600
+    // True: its commands run for each thing that goes in and comes out.
+    // False: as a group (a door): on_enter as the first goes in, on_exit
+    // as the last comes out.
+    bool each = true;
     bool operator==(const TriggerZone&) const = default;
 };
-// What is wrong with one (empty: nothing): a name of 1 to k_max_name_bytes,
-// a size above 0 and at most k_max_trigger_size, a finite place, actions'
+// What is wrong with one (empty: nothing): a name of 1 to k_max_name_bytes
+// on one line, a size of at least 0.001 and at most k_max_trigger_size, a finite place, actions'
 // commands and args as a key's, at most k_max_trigger_actions each, at most
-// k_max_trigger_entities ids (each once), a cooldown of 0 to 3600.
+// k_max_trigger_entities ids (each once; some when it watches entities),
+// a cooldown of 0 to 3600.
 std::string trigger_problem(const TriggerZone& zone);
 // Whether `point` is inside the zone.
 bool trigger_contains(const TriggerZone& zone, const DVec3& point);

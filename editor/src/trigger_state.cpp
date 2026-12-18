@@ -23,19 +23,46 @@ u64 column_key(i64 cx, i64 cz) {
     return (static_cast<u64>(static_cast<u32>(cx + 2147483648LL)) << 32) | static_cast<u64>(static_cast<u32>(cz + 2147483648LL));
 }
 
-// How far the zone reaches from its middle, across x and z.
-std::pair<double, double> reach(const world::TriggerZone& z) {
-    if (z.shape == world::TriggerShape::sphere) {
-        const double r = 0.5 * static_cast<double>(z.size.x);
-        return {r, r};
+bool finite(const DVec3& p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z); }
+
+// A zone's shape with its turn worked out once (world::trigger_contains, without the sine and cosine per point).
+struct Shape {
+    const world::TriggerZone& z;
+    double c = 1.0;
+    double s = 0.0;
+    double hx = 0.0;
+    double hy = 0.0;
+    double hz = 0.0;
+    double r2 = 0.0;
+    explicit Shape(const world::TriggerZone& zone) : z(zone) {
+        if (z.shape == world::TriggerShape::sphere) {
+            const double r = 0.5 * static_cast<double>(z.size.x);
+            r2 = r * r;
+            hx = hz = r;
+        } else {
+            const double a = static_cast<double>(z.yaw_degrees) * k_pi / 180.0;
+            c = std::cos(a);
+            s = std::sin(a);
+            hx = 0.5 * static_cast<double>(z.size.x);
+            hy = 0.5 * static_cast<double>(z.size.y);
+            hz = 0.5 * static_cast<double>(z.size.z);
+        }
     }
-    const double a = static_cast<double>(z.yaw_degrees) * k_pi / 180.0;
-    const double c = std::abs(std::cos(a));
-    const double s = std::abs(std::sin(a));
-    const double hx = 0.5 * static_cast<double>(z.size.x);
-    const double hz = 0.5 * static_cast<double>(z.size.z);
-    return {c * hx + s * hz, s * hx + c * hz};
-}
+    bool contains(const DVec3& p) const {
+        const DVec3 d = p - z.position;
+        if (z.shape == world::TriggerShape::sphere) return d.x * d.x + d.y * d.y + d.z * d.z <= r2;
+        const double x = c * d.x - s * d.z;
+        const double zz = s * d.x + c * d.z;
+        return std::abs(x) <= hx && std::abs(d.y) <= hy && std::abs(zz) <= hz;
+    }
+    // How far it reaches from its middle, across x and z.
+    std::pair<double, double> reach() const {
+        if (z.shape == world::TriggerShape::sphere) return {hx, hz};
+        const double ac = std::abs(c);
+        const double as = std::abs(s);
+        return {ac * hx + as * hz, as * hx + ac * hz};
+    }
+};
 
 const world::Transform* posed_or_placed(const world::Scene& scene, const DrawnPoseMaps& drawn, world::EntityId id) {
     if (const world::Transform* t = drawn_pose(drawn, id)) return t;
@@ -45,17 +72,30 @@ const world::Transform* posed_or_placed(const world::Scene& scene, const DrawnPo
 
 } // namespace
 
-std::string trigger_action_refusal(const world::TriggerAction& action) {
-    if (!key_may_run(action.command)) {
-        return action.command + " is not for a trigger (it runs what a game does as it is played, as a key: grow, speak, "
-                                "show_toast, play_cutscene, enable_trigger, ...)";
+bool trigger_may_run(std::string_view command) { return key_may_run(command) && command != "load_game"; }
+
+std::string trigger_action_refusal(const world::TriggerAction& action, const ai::Json& args) {
+    if (!trigger_may_run(action.command)) {
+        return action.command + " is not for a trigger (it runs what a game does as it is played, as a key but load_game: "
+                                "grow, speak, show_toast, play_cutscene, enable_trigger, ...)";
     }
-    const ai::Json args = ai::Json::parse(action.args, nullptr, false);
     if (!args.is_object()) return "its args are not an object";
     for (const char* no : {"wait", "force", "resolve"}) {
         if (args.contains(no)) return std::string("`") + no + "` is not for a trigger";
     }
     return {};
+}
+
+std::string trigger_action_refusal(const world::TriggerAction& action) {
+    return trigger_action_refusal(action, ai::Json::parse(action.args, nullptr, false));
+}
+
+ai::Json trigger_args_with_other(ai::Json args, u64 other) {
+    if (!args.is_object()) return args;
+    for (auto& [key, value] : args.items()) {
+        if (value.is_string() && value.get_ref<const std::string&>() == "$other") value = other;
+    }
+    return args;
 }
 
 bool TriggerState::enabled(const world::TriggerZone& zone) const {
@@ -68,11 +108,21 @@ const TriggerState::Zone* TriggerState::zone(const std::string& name) const {
     return z == m_zones.end() ? nullptr : &z->second;
 }
 
+void TriggerState::follow(const world::Scene& scene) {
+    // (Another scene: what the last one's zones held is gone. The first look of a play only takes the scene on,
+    // keeping what enable_trigger said before it.)
+    if (m_scene != 0 && scene.identity() != m_scene) stop();
+    m_scene = scene.identity();
+}
+
 bool TriggerState::set_enabled(const world::Scene& scene, const std::string& name, bool on) {
     const auto it = std::find_if(scene.triggers.begin(), scene.triggers.end(),
                                  [&](const world::TriggerZone& z) { return z.name == name; });
     if (it == scene.triggers.end()) return false;
-    m_zones[name].enabled = on;
+    follow(scene);
+    Zone& z = m_zones[name];
+    z.enabled = on;
+    if (!on) z.on = false; // (what it had waiting does not run)
     return true;
 }
 
@@ -80,6 +130,7 @@ void TriggerState::stop() {
     m_zones.clear();
     m_waiting.clear();
     m_seconds = 0.0;
+    m_cursor = 0;
     m_scene = 0;
 }
 
@@ -87,6 +138,7 @@ void TriggerState::gather(const world::Scene& scene, const TriggerWatch& watch, 
     m_bodies.clear();
     m_people.clear();
     const auto put = [](std::vector<Point>& out, u64 id, const DVec3& at) {
+        if (!finite(at)) return;
         out.push_back({column_key(column_of(at.x), column_of(at.z)), id, at});
     };
     if (bodies && watch.bodies != nullptr) {
@@ -109,25 +161,28 @@ void TriggerState::gather(const world::Scene& scene, const TriggerWatch& watch, 
     }
 }
 
-void TriggerState::find_inside(const world::Scene& scene, const world::TriggerZone& z, const TriggerWatch& watch,
-                               std::vector<u64>& out) const {
+usize TriggerState::find_inside(const world::Scene& scene, const world::TriggerZone& z, const TriggerWatch& watch,
+                                std::vector<u64>& out) const {
     out.clear();
+    const Shape shape(z);
+    usize looks = 0;
     switch (z.who) {
     case world::TriggerWho::player:
-        if (watch.player && world::trigger_contains(z, *watch.player)) out.push_back(k_player);
-        return;
+        if (watch.player && shape.contains(*watch.player)) out.push_back(k_player);
+        return 1;
     case world::TriggerWho::entities:
         for (const u64 id : z.entities) {
-            if (const world::Transform* t = posed_or_placed(scene, watch.drawn, id); t != nullptr && world::trigger_contains(z, t->position)) {
+            if (const world::Transform* t = posed_or_placed(scene, watch.drawn, id); t != nullptr && shape.contains(t->position)) {
                 out.push_back(id);
             }
         }
+        looks = z.entities.size();
         break;
     case world::TriggerWho::bodies:
     case world::TriggerWho::people: {
         const std::vector<Point>& points = z.who == world::TriggerWho::bodies ? m_bodies : m_people;
-        if (points.empty()) return;
-        const auto [rx, rz] = reach(z);
+        if (points.empty()) return 1;
+        const auto [rx, rz] = shape.reach();
         const i64 x0 = column_of(z.position.x - rx);
         const i64 x1 = column_of(z.position.x + rx);
         const i64 z0 = column_of(z.position.z - rz);
@@ -136,14 +191,16 @@ void TriggerState::find_inside(const world::Scene& scene, const world::TriggerZo
         if (static_cast<u64>(x1 - x0 + 1) > points.size()) {
             // (A zone wider than the points are many: each looked at once.)
             for (const Point& p : points) {
-                if (world::trigger_contains(z, p.at)) out.push_back(p.id);
+                if (shape.contains(p.at)) out.push_back(p.id);
             }
+            looks = points.size();
         } else {
+            looks = static_cast<usize>(x1 - x0 + 1); // (a search a row)
             for (i64 x = x0; x <= x1; ++x) {
                 auto p = std::lower_bound(points.begin(), points.end(), column_key(x, z0), by_key);
                 const u64 last = column_key(x, z1);
-                for (; p != points.end() && p->key <= last; ++p) {
-                    if (world::trigger_contains(z, p->at)) out.push_back(p->id);
+                for (; p != points.end() && p->key <= last; ++p, ++looks) {
+                    if (shape.contains(p->at)) out.push_back(p->id);
                 }
             }
         }
@@ -152,22 +209,27 @@ void TriggerState::find_inside(const world::Scene& scene, const world::TriggerZo
     }
     std::sort(out.begin(), out.end());
     out.erase(std::unique(out.begin(), out.end()), out.end());
+    return looks;
 }
 
 void TriggerState::run(const Waiting& w, ai::CommandRegistry& commands) {
     Ran ran{w.zone, w.action.command, w.enter, false, {}};
-    if (std::string why = trigger_action_refusal(w.action); !why.empty()) {
+    const ai::Json args = ai::Json::parse(w.action.args, nullptr, false);
+    if (std::string why = trigger_action_refusal(w.action, args); !why.empty()) {
         ran.error = std::move(why);
     } else {
         ai::ExecuteOptions options;
         options.record_history = false;
-        const ai::CommandResult result = commands.execute(w.action.command, ai::Json::parse(w.action.args, nullptr, false), options);
+        const ai::CommandResult result = commands.execute(w.action.command, trigger_args_with_other(args, w.other), options);
         ran.ok = result.ok;
         ran.error = result.error;
     }
-    // (Said once, not each time a zone's command cannot do its thing.)
-    if (!ran.ok && !(m_last && !m_last->ok && m_last->zone == ran.zone && m_last->command == ran.command && m_last->error == ran.error)) {
-        log_warning("editor", "trigger " + ran.zone + " (" + ran.command + "): " + ran.error);
+    // (Said once a play for each zone, not each time its command cannot do its thing.)
+    if (!ran.ok) {
+        if (const auto z = m_zones.find(ran.zone); z != m_zones.end() && !z->second.warned) {
+            z->second.warned = true;
+            log_warning("editor", "trigger " + ran.zone + " (" + ran.command + "): " + ran.error);
+        }
     }
     m_last = std::move(ran);
     ++m_runs;
@@ -175,56 +237,75 @@ void TriggerState::run(const Waiting& w, ai::CommandRegistry& commands) {
 
 usize TriggerState::update(const world::Scene& scene, const TriggerWatch& watch, ai::CommandRegistry& commands, double seconds,
                            const std::function<bool()>& may_run) {
-    if (scene.identity() != m_scene) {
-        stop(); // (another scene: what the last one's zones held is gone)
-        m_scene = scene.identity();
-    }
+    follow(scene);
     m_seconds += std::max(0.0, seconds);
     bool bodies = false;
     bool people = false;
-    for (const world::TriggerZone& z : scene.triggers) {
-        if (!enabled(z)) continue;
-        bodies = bodies || z.who == world::TriggerWho::bodies;
-        people = people || z.who == world::TriggerWho::people;
-    }
-    gather(scene, watch, bodies, people);
     for (auto& [name, zone] : m_zones) zone.seen = false;
-    const auto queue = [this](const std::string& zone, const std::vector<world::TriggerAction>& actions, bool enter) {
-        for (const world::TriggerAction& a : actions) {
-            if (m_waiting.size() >= k_most_waiting) {
-                ++m_dropped;
-                continue;
-            }
-            m_waiting.push_back({zone, a, enter});
-        }
-    };
     for (const world::TriggerZone& z : scene.triggers) {
         Zone& zone = m_zones[z.name];
         zone.seen = true;
-        if (!enabled(z)) {
-            zone.inside.clear(); // (forgotten: those inside when it is turned on again go in then)
+        zone.on = enabled(z);
+        if (!zone.on) {
+            // (Forgotten: those inside when it is turned on again go in then.)
+            zone.inside.clear();
+            zone.group_fired = false;
             continue;
         }
-        find_inside(scene, z, watch, m_found);
+        bodies = bodies || z.who == world::TriggerWho::bodies;
+        people = people || z.who == world::TriggerWho::people;
+    }
+    // (Zones taken away or renamed: theirs forgotten.)
+    std::erase_if(m_zones, [](const auto& z) { return !z.second.seen; });
+    gather(scene, watch, bodies, people);
+
+    usize queued = 0; // (this zone's, this frame)
+    const auto queue = [this, &queued](const std::string& name, Zone& zone, const std::vector<world::TriggerAction>& actions,
+                                       u64 other, bool enter) {
+        for (usize i = 0; i < actions.size(); ++i) {
+            if (m_waiting.size() >= k_most_waiting || queued >= k_most_queued_a_zone) {
+                m_dropped += actions.size() - i;
+                zone.dropped += actions.size() - i;
+                return;
+            }
+            m_waiting.push_back({name, actions[i], other, enter});
+            ++queued;
+        }
+    };
+    const usize count = scene.triggers.size();
+    if (m_cursor >= count) m_cursor = 0;
+    usize looks = 0;
+    m_looked = 0;
+    for (usize n = 0; n < count && looks < k_looks_a_frame; ++n) {
+        const usize at = (m_cursor + n) % count;
+        const world::TriggerZone& z = scene.triggers[at];
+        ++m_looked;
+        Zone& zone = m_zones[z.name];
+        if (!zone.on) continue;
+        looks += find_inside(scene, z, watch, m_found);
+        queued = 0;
+        const bool was_empty = zone.inside.empty();
+        const auto may_enter = [&] { return !(z.once && zone.fired_once) && m_seconds >= zone.quiet_until; };
+        const auto entered = [&](u64 other) {
+            zone.fired_once = true;
+            zone.quiet_until = m_seconds + static_cast<double>(z.cooldown);
+            ++zone.enters;
+            queue(z.name, zone, z.on_enter, other, true);
+        };
         // Merged with what was inside: those gone came out, those new went in.
         m_next.clear();
         usize a = 0;
         usize b = 0;
         while (a < zone.inside.size() || b < m_found.size()) {
             if (b == m_found.size() || (a < zone.inside.size() && zone.inside[a].first < m_found[b])) {
-                if (zone.inside[a].second) { // (an exit answers an enter that fired)
+                if (z.each && zone.inside[a].second) { // (an exit answers an enter that fired)
                     ++zone.exits;
-                    queue(z.name, z.on_exit, false);
+                    queue(z.name, zone, z.on_exit, zone.inside[a].first, false);
                 }
                 ++a;
             } else if (a == zone.inside.size() || m_found[b] < zone.inside[a].first) {
-                bool fire = !(z.once && zone.fired_once) && m_seconds >= zone.quiet_until;
-                if (fire) {
-                    zone.fired_once = true;
-                    zone.quiet_until = m_seconds + static_cast<double>(z.cooldown);
-                    ++zone.enters;
-                    queue(z.name, z.on_enter, true);
-                }
+                const bool fire = z.each && may_enter();
+                if (fire) entered(m_found[b]);
                 m_next.emplace_back(m_found[b], fire);
                 ++b;
             } else {
@@ -233,14 +314,27 @@ usize TriggerState::update(const world::Scene& scene, const TriggerWatch& watch,
                 ++b;
             }
         }
+        if (!z.each) {
+            // As a group: in as the first goes in, out as the last comes out.
+            if (was_empty && !m_next.empty() && may_enter()) {
+                zone.group_fired = true;
+                entered(m_next.front().first);
+            } else if (!was_empty && m_next.empty() && zone.group_fired) {
+                zone.group_fired = false;
+                ++zone.exits;
+                queue(z.name, zone, z.on_exit, zone.inside.front().first, false);
+            }
+        }
         zone.inside.swap(m_next);
     }
-    // (Zones taken away or renamed: theirs forgotten.)
-    std::erase_if(m_zones, [](const auto& z) { return !z.second.seen; });
+    m_cursor = count == 0 ? 0 : (m_cursor + m_looked) % count;
+
     usize ran = 0;
     while (!m_waiting.empty() && ran < k_most_runs_a_frame && (!may_run || may_run())) {
         const Waiting w = std::move(m_waiting.front());
         m_waiting.pop_front();
+        // (Its zone turned off or taken away since: what it had waiting does not run.)
+        if (const auto z = m_zones.find(w.zone); z == m_zones.end() || !z->second.on) continue;
         run(w, commands);
         ++ran;
     }
