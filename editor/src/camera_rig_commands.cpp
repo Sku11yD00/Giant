@@ -48,6 +48,7 @@ Json rig_json(const world::CameraRig& r) {
             {"damping", r.damping},
             {"look_damping", r.look_damping},
             {"collide", r.collide},
+            {"scale_with_target", r.scale_with_target},
             {"fov", r.fov_degrees},
             {"sway", r.sway}};
 }
@@ -100,7 +101,10 @@ void register_camera_rig_commands(ai::CommandRegistry& registry, EditorState& st
          "`target`: the entity it follows (0, default: the player), where it is drawn; held where it was while that "
          "is gone. `look_offset`: the point looked at, from its origin (default [0, 1.5, 0]). `damping` and "
          "`look_damping`: seconds it lags where it would stand and look (0 to 10; default 0.15 and 0.08). `collide` "
-         "(default true): kept out of the ground and walls between what it looks at and itself (one ray a frame). "
+         "(default true; follow and orbit, a fixed rig stands where it is put): kept out of the ground and walls between "
+         "what it looks at and itself, not its target's own bodies (one ray a frame; pulled in at once, easing back out). "
+         "`scale_with_target` (default true): `offset`, `look_offset` and `distance` grow with what it follows' size (a "
+         "giant 50 times a person's is framed as a person is). "
          "`fov`: its field of view (0: the view's own; 10 to 150). `sway`: degrees of steady handheld wobble (0 to "
          "10). At most 256 rigs. Saved with the scene or world. Undoable. Returns the rig.",
          Json{{"type", "object"},
@@ -121,6 +125,7 @@ void register_camera_rig_commands(ai::CommandRegistry& registry, EditorState& st
                 {"damping", number(0, 10)},
                 {"look_damping", number(0, 10)},
                 {"collide", {{"type", "boolean"}}},
+                {"scale_with_target", {{"type", "boolean"}}},
                 {"fov", number(0, 150)},
                 {"sway", number(0, 10)}}}},
          false,
@@ -153,6 +158,7 @@ void register_camera_rig_commands(ai::CommandRegistry& registry, EditorState& st
              if (args.contains("damping")) r.damping = args["damping"].get<float>();
              if (args.contains("look_damping")) r.look_damping = args["look_damping"].get<float>();
              if (args.contains("collide")) r.collide = args["collide"].get<bool>();
+             if (args.contains("scale_with_target")) r.scale_with_target = args["scale_with_target"].get<bool>();
              if (args.contains("fov")) r.fov_degrees = args["fov"].get<float>();
              if (args.contains("sway")) r.sway = args["sway"].get<float>();
              if (std::string problem = world::camera_rig_problem(r); !problem.empty()) return CommandResult::failure(std::move(problem));
@@ -199,7 +205,7 @@ void register_camera_rig_commands(ai::CommandRegistry& registry, EditorState& st
          "`name` (or \"\"), blended over `blend` seconds (0 to 30, default 1: eased, angles the short way round; 0: a "
          "cut). A game's logic: a key or a trigger zone may run it (a cutaway as she steps into the square). The "
          "player still walks and looks as ever (a follow rig of the player turns as it does); a cutscene playing has "
-         "the view over any rig. Play stopping forgets it. Returns get_camera_rigs's report.",
+         "the view over any rig. Play stopping forgets it. Returns {active, blended}.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties", {{"name", {{"type", "string"}, {"maxLength", world::k_max_name_bytes}}}, {"blend", number(0, 30)}}}},
@@ -210,14 +216,15 @@ void register_camera_rig_commands(ai::CommandRegistry& registry, EditorState& st
              if (!state.camera_rigs->use(state.scene, name, args.value("blend", 1.0f))) {
                  return CommandResult::failure("there is no rig '" + name + "'");
              }
-             return CommandResult::success(report(state));
+             // (Small: a key or a zone may run it often.)
+             return CommandResult::success(Json{{"active", state.camera_rigs->active()}, {"blended", state.camera_rigs->blended()}});
          }});
 
     add(registry,
         {"shake_camera",
          "While playing, shakes the view (a blast, a stomp near, a door slammed): `strength` (0 to 1, default 0.5) "
          "is added to the trauma left (at most 1), which fades over `seconds` (0.05 to 10, default 0.6); `frequency` "
-         "how fast it shakes (1 to 60 a second, default 15). Felt as trauma squared, up to 4 degrees in where it "
+         "how fast it shakes (1 to 60 times a second, default 10; a stronger shake while one goes on keeps the slower fade). Felt as trauma squared, up to 4 degrees in where it "
          "looks and 12 cm in where it stands, smooth noise (no jumps); on the player's eyes or the rig in use, not a "
          "cutscene. A game's logic: a key or a trigger zone may run it. Returns {trauma}.",
          Json{{"type", "object"},
@@ -226,7 +233,7 @@ void register_camera_rig_commands(ai::CommandRegistry& registry, EditorState& st
          false,
          [&state](const Json& args, CommandContext&) {
              if (std::string why = playing_refusal(state); !why.empty()) return CommandResult::failure(std::move(why));
-             state.camera_rigs->shake(args.value("strength", 0.5f), args.value("seconds", 0.6f), args.value("frequency", 15.0f));
+             state.camera_rigs->shake(args.value("strength", 0.5f), args.value("seconds", 0.6f), args.value("frequency", 10.0f));
              return CommandResult::success(Json{{"trauma", state.camera_rigs->trauma()}});
          }});
 }

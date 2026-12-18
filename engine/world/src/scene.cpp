@@ -1053,32 +1053,25 @@ Json player_start_json(const PlayerStart& s) {
 Json camera_rigs_json(const std::vector<CameraRig>& rigs) {
     Json list = Json::array();
     const CameraRig d;
+    const auto vec = [](const Vec3& v) { return Json::array({v.x, v.y, v.z}); };
     for (const CameraRig& r : rigs) {
+        // (Every field not at its default, whatever the kind: one changed later finds its own again.)
         Json one{{"name", r.name}, {"kind", to_string(r.kind)}};
         if (r.target != 0) one["target"] = r.target;
-        switch (r.kind) {
-        case CameraRigKind::follow: one["offset"] = Json::array({r.offset.x, r.offset.y, r.offset.z}); break;
-        case CameraRigKind::orbit:
-            one["distance"] = r.distance;
-            one["yaw"] = r.yaw_degrees;
-            one["pitch"] = r.pitch_degrees;
-            if (r.orbit_speed != 0.0f) one["orbit_speed"] = r.orbit_speed;
-            break;
-        case CameraRigKind::fixed:
-            one["position"] = dvec3_json(r.position);
-            one["look_at"] = r.look_at;
-            if (!r.look_at) {
-                one["yaw"] = r.yaw_degrees;
-                one["pitch"] = r.pitch_degrees;
-            }
-            break;
-        }
-        if (!(r.look_offset == d.look_offset)) one["look_offset"] = Json::array({r.look_offset.x, r.look_offset.y, r.look_offset.z});
+        if (!(r.offset == d.offset)) one["offset"] = vec(r.offset);
+        if (r.distance != d.distance) one["distance"] = r.distance;
+        if (r.yaw_degrees != d.yaw_degrees) one["yaw"] = r.yaw_degrees;
+        if (r.pitch_degrees != d.pitch_degrees) one["pitch"] = r.pitch_degrees;
+        if (r.orbit_speed != d.orbit_speed) one["orbit_speed"] = r.orbit_speed;
+        if (!(r.position == d.position)) one["position"] = dvec3_json(r.position);
+        if (r.look_at != d.look_at) one["look_at"] = r.look_at;
+        if (!(r.look_offset == d.look_offset)) one["look_offset"] = vec(r.look_offset);
         if (r.damping != d.damping) one["damping"] = r.damping;
         if (r.look_damping != d.look_damping) one["look_damping"] = r.look_damping;
-        if (!r.collide) one["collide"] = false;
-        if (r.fov_degrees != 0.0f) one["fov"] = r.fov_degrees;
-        if (r.sway != 0.0f) one["sway"] = r.sway;
+        if (r.collide != d.collide) one["collide"] = r.collide;
+        if (r.scale_with_target != d.scale_with_target) one["scale_with_target"] = r.scale_with_target;
+        if (r.fov_degrees != d.fov_degrees) one["fov"] = r.fov_degrees;
+        if (r.sway != d.sway) one["sway"] = r.sway;
         list.push_back(std::move(one));
     }
     return list;
@@ -2126,6 +2119,7 @@ void read_camera_rigs(Reader& root, std::vector<CameraRig>& out, std::string& er
         r.number("damping", c.damping, 0, 10);
         r.number("look_damping", c.look_damping, 0, 10);
         r.boolean("collide", c.collide);
+        r.boolean("scale_with_target", c.scale_with_target);
         r.number("fov", c.fov_degrees, 0, 150);
         r.number("sway", c.sway, 0, 10);
         r.finish();

@@ -1629,7 +1629,7 @@ int run(const Options& options) {
         // A camera rig in use (and shake) over the player's eyes; a cutscene's camera below goes over both.
         if (play.playing()) {
             editor::RigTargets rig_targets;
-            if (const auto p = play.player()) rig_targets.player_feet = p->position;
+            if (play.player()) rig_targets.player_feet = play.feet(); // (as drawn: a rig on the player does not jitter against it)
             rig_targets.player_yaw = play.yaw();
             rig_targets.drawn = {&growth.poses(), &cutscenes.poses(), &physics.poses(), &ragdolls.poses(), &walkers.poses(), &swing.poses()};
             rig_targets.physics = &physics.world();

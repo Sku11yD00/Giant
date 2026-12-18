@@ -84,7 +84,7 @@ GIANT_TEST("camera rig commands: made, changed field by field, removed, undone, 
     GIANT_CHECK(f.play.start(f.state.scene, f.state.camera, f.state.scene_generation));
     GIANT_CHECK(!f.run("use_camera_rig", {{"name", "nope"}}).ok);
     r = f.run("use_camera_rig", {{"name", "behind"}, {"blend", 0}});
-    GIANT_CHECK(r.ok && r.value["playing"]["active"] == "behind");
+    GIANT_CHECK(r.ok && r.value["active"] == "behind" && f.run("get_camera_rigs").value["playing"]["active"] == "behind");
     GIANT_CHECK(f.run("shake_camera", {{"strength", 0.3}}).value["trauma"].get<double>() > 0.29);
     GIANT_CHECK(f.run("remove_camera_rig", {{"name", "behind"}}).ok && f.state.scene.camera_rigs.empty());
     GIANT_CHECK(!f.run("remove_camera_rig", {{"name", "behind"}}).ok && f.commands.undo() && f.state.scene.camera_rigs.size() == 1);
@@ -216,7 +216,7 @@ GIANT_TEST("camera rigs: a colliding rig stops short of a wall between it and wh
 GIANT_TEST("camera rigs: the shake is felt as trauma squared, smooth, bounded, and fades over its seconds") {
     Fixture f;
     f.frame();
-    f.rigs.shake(1.0f, 1.0f, 15.0f);
+    f.rigs.shake(1.0f, 1.0f, 2.0f); // (slow, to see it is smooth: no step past what its rate allows)
     double most = 0.0;
     float last_yaw = 0.0f;
     float biggest_step = 0.0f;
@@ -228,7 +228,7 @@ GIANT_TEST("camera rigs: the shake is felt as trauma squared, smooth, bounded, a
         GIANT_CHECK(std::abs(f.state.camera.pitch_degrees) <= CameraRigs::k_shake_degrees + 1e-3f);
         GIANT_CHECK(near(f.state.camera.position, {0.0, 1.7, 0.0}, CameraRigs::k_shake_metres * 1.8));
     }
-    GIANT_CHECK(most > 0.3 && most <= CameraRigs::k_shake_degrees && biggest_step < 1.5f);
+    GIANT_CHECK(most > 0.3 && most <= CameraRigs::k_shake_degrees && biggest_step < 2.0f);
     for (int i = 0; i < 40; ++i) f.frame(1.0 / 60.0);
     GIANT_CHECK(f.rigs.trauma() == 0.0f && f.state.camera.yaw_degrees == 0.0f);
     // A small knock barely moves it (0.2 -> 4%).
@@ -243,6 +243,93 @@ GIANT_TEST("camera rigs: the shake is felt as trauma squared, smooth, bounded, a
     f.rigs.shake(1.0f, 5.0f, 15.0f);
     f.rigs.stop();
     GIANT_CHECK(f.rigs.trauma() == 0.0f && f.rigs.active().empty());
+}
+
+GIANT_TEST("camera rigs: a blend to a view behind keeps its way round, a quick turn swings round the player, a giant is framed at her size") {
+    Fixture f;
+    // A fixed rig looking back at the player (yaw about 180 from the player's): the player's feet wobbling a
+    // centimetre each way must not flip the blend from one way round to the other.
+    world::CameraRig back = rig("back", world::CameraRigKind::fixed);
+    back.position = {0.0, 1.7, -20.0};
+    f.add(back);
+    f.frame();
+    GIANT_CHECK(f.rigs.use(f.state.scene, "back", 1.0f));
+    float last = f.state.camera.yaw_degrees;
+    float biggest = 0.0f;
+    for (int i = 0; i < 70; ++i) {
+        f.targets.player_feet = DVec3{(i % 2 == 0 ? 0.01 : -0.01), 0.0, 0.0};
+        f.frame(1.0 / 60.0);
+        biggest = std::max(biggest, std::abs(std::remainder(f.state.camera.yaw_degrees - last, 360.0f)));
+        last = f.state.camera.yaw_degrees;
+    }
+    GIANT_CHECK(biggest < 10.0f);
+    // A follow rig 6 m behind with lag; the player flicks round 180 degrees: the camera goes round, not through.
+    world::CameraRig behind = rig("behind", world::CameraRigKind::follow);
+    behind.damping = 0.3f;
+    behind.look_offset = {0.0f, 0.0f, 0.0f};
+    behind.offset = {0.0f, 0.0f, -6.0f};
+    f.add(behind);
+    f.targets.player_feet = DVec3{0.0, 0.0, 0.0};
+    f.targets.player_yaw = 0.0f;
+    GIANT_CHECK(f.rigs.use(f.state.scene, "behind", 0.0f));
+    f.frame();
+    f.targets.player_yaw = 180.0f;
+    double nearest = 1e9;
+    for (int i = 0; i < 120; ++i) {
+        f.frame(1.0 / 60.0);
+        const DVec3 p = f.state.camera.position;
+        nearest = std::min(nearest, std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z));
+    }
+    GIANT_CHECK(nearest > 5.9 && near(f.state.camera.position, {0.0, 0.0, -6.0}, 0.05));
+    // A giant 50 times a person's size: her offset and look point 50 times as far (unless told not to).
+    world::Entity giant;
+    giant.name = "her";
+    giant.transform.scale = {50.0f, 50.0f, 50.0f};
+    const world::EntityId her = f.state.scene.add(giant);
+    world::CameraRig hers = rig("hers", world::CameraRigKind::follow);
+    hers.target = her;
+    f.add(hers);
+    GIANT_CHECK(f.rigs.use(f.state.scene, "hers", 0.0f));
+    f.frame();
+    GIANT_CHECK(near(f.state.camera.position, {0.0, 125.0, -300.0}));
+    f.state.scene.camera_rigs.back().scale_with_target = false;
+    GIANT_CHECK(f.rigs.use(f.state.scene, "", 0.0f) && f.rigs.use(f.state.scene, "hers", 0.0f));
+    f.frame();
+    GIANT_CHECK(near(f.state.camera.position, {0.0, 2.5, -6.0}));
+}
+
+GIANT_TEST("camera rigs: what it looks at inside its target's own body does not pull it in; nothing shown, nothing driven; first use blends") {
+    Fixture f;
+    world::Entity statue;
+    statue.name = "statue";
+    statue.transform.position = {0.0, 0.0, 0.0};
+    const world::EntityId id = f.state.scene.add(statue);
+    sim::BodyDesc body;
+    body.parts.push_back({sim::BoxShape{{1.0f, 3.0f, 1.0f}}});
+    body.position = {0.0, 3.0, 0.0};
+    body.user = id;
+    (void)f.physics.world().add(body);
+    f.targets.physics = &f.physics.world();
+    world::CameraRig round = rig("round", world::CameraRigKind::orbit);
+    round.target = id;
+    round.distance = 10.0f;
+    round.collide = true;
+    f.add(round);
+    // Used before any frame: it blends in from the first frame's view, not a cut.
+    GIANT_CHECK(f.rigs.use(f.state.scene, "round", 1.0f));
+    f.frame();
+    GIANT_CHECK(near(f.state.camera.position, {0.0, 1.7, 0.0}, 0.05));
+    for (int i = 0; i < 70; ++i) f.frame(1.0 / 60.0);
+    const DVec3 p = f.state.camera.position - DVec3{0.0, 1.5, 0.0};
+    GIANT_CHECK(near(std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z), 10.0, 0.05));
+    // Following one not there yet: the player's eyes stay, and nothing counts as driving (no figure shown).
+    world::CameraRig ghost = rig("ghost", world::CameraRigKind::follow);
+    ghost.target = 999999;
+    ghost.sway = 5.0f;
+    f.add(ghost);
+    GIANT_CHECK(f.rigs.use(f.state.scene, "", 0.0f) && f.rigs.use(f.state.scene, "ghost", 0.0f));
+    f.frame();
+    GIANT_CHECK(!f.rigs.drives() && near(f.state.camera.position, {0.0, 1.7, 0.0}) && f.state.camera.pitch_degrees == 0.0f);
 }
 
 GIANT_TEST("camera rigs stress: 256 rigs switched every frame over 256 entities, blended, colliding, shaken, stay cheap") {

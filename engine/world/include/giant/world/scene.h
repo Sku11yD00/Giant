@@ -808,8 +808,10 @@ struct PlayerStart {
 // pitch. What it follows: `target`, an entity's id (0: the player), where it
 // is drawn; looked at `look_offset` over it. `damping` and `look_damping`:
 // seconds it lags behind where it would be and where it would look (0:
-// none). `collide`: kept out of the fixed world between what it looks at and
-// itself (ground, walls). `fov_degrees`: its field of view (0: the view's
+// none). `collide` (follow and orbit): kept out of the fixed world between
+// what it looks at and itself (ground, walls). `scale_with_target`: its
+// offsets and distance grow with what it follows (a giant 50 times a
+// person's size framed as a person is). `fov_degrees`: its field of view (0: the view's
 // own). `sway`: degrees of steady handheld wobble.
 enum class CameraRigKind : u8 { follow, orbit, fixed };
 const char* to_string(CameraRigKind kind);
@@ -829,7 +831,8 @@ struct CameraRig {
     Vec3 look_offset{0.0f, 1.5f, 0.0f};   // the point looked at, from what it follows
     float damping = 0.15f;                // seconds (0 to 10)
     float look_damping = 0.08f;           // seconds (0 to 10)
-    bool collide = true;
+    bool collide = true;                  // (follow and orbit: a fixed rig stands where it is put)
+    bool scale_with_target = true;        // offset, look_offset and distance times what it follows' size
     float fov_degrees = 0.0f;             // 0, or 10 to 150
     float sway = 0.0f;                    // degrees (0 to 10)
     bool operator==(const CameraRig&) const = default;

@@ -152,6 +152,8 @@ public:
     float view_back() const { return m_view_back; }
     // The player's eyes now, wherever the camera stands (playing only).
     DVec3 eyes() const { return m_eye_at; }
+    // Its feet as drawn now (between the physics' last two steps, as the eyes), playing only.
+    DVec3 feet() const { return m_feet_at; }
     // The entity drawn as the player's body (0: none), of the scene with
     // `scene_identity` (another scene has no figure): where the player
     // stands, facing where it looks, while the camera stands back far
