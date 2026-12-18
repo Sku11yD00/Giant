@@ -77,6 +77,8 @@ public:
         u64 exits = 0;
         u64 dropped = 0;             // its commands dropped this play (too many at once)
         bool seen = false;           // (still in the scene this frame)
+        bool each = true;            // (the zone's, at its last look)
+        world::TriggerWho who = world::TriggerWho::player;
     };
     // What the last command a zone ran did.
     struct Ran {

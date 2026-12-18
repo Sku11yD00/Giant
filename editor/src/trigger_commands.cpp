@@ -152,7 +152,7 @@ void register_trigger_commands(ai::CommandRegistry& registry, EditorState& state
          "near, given entities), entities (those in `entities`, by id, at most 64: a giant, a cart; where each is drawn). "
          "`on_enter` and `on_exit` are at most 8 commands each, {command, args}, each one a key may run but load_game (bind_key's "
          "list: grow, speak, show_toast, play_cutscene, enable_trigger, ...; never `wait`, `force` or `resolve`); an arg "
-         "whose value is the text \"$other\" is given the id of what went in or came out (the player's: 0): run for "
+         "whose value is the text \"$other\" is given the id of what went in or came out (the player's: 0, which a command wanting an entity refuses): run for "
          "each thing that goes in and each that comes out (an exit only answers an enter that fired), or with `each` "
          "false as a group (on_enter as the first goes in, on_exit as the last comes out: a door), as a game's own "
          "logic (nothing on the undo history), at most 64 a frame (more wait, at most 1024; a zone queues at most 32 a "

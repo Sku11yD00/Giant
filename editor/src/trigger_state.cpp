@@ -122,7 +122,10 @@ bool TriggerState::set_enabled(const world::Scene& scene, const std::string& nam
     follow(scene);
     Zone& z = m_zones[name];
     z.enabled = on;
-    if (!on) z.on = false; // (what it had waiting does not run)
+    if (!on) {
+        z.on = false; // (what it had waiting does not run, though it is turned on again before its turn)
+        std::erase_if(m_waiting, [&](const Waiting& w) { return w.zone == name; });
+    }
     return true;
 }
 
@@ -220,7 +223,7 @@ void TriggerState::run(const Waiting& w, ai::CommandRegistry& commands) {
     } else {
         ai::ExecuteOptions options;
         options.record_history = false;
-        const ai::CommandResult result = commands.execute(w.action.command, trigger_args_with_other(args, w.other), options);
+        const ai::CommandResult result = commands.execute(w.action.command, trigger_args_with_other(args, w.other == k_player ? 0 : w.other), options);
         ran.ok = result.ok;
         ran.error = result.error;
     }
@@ -246,6 +249,13 @@ usize TriggerState::update(const world::Scene& scene, const TriggerWatch& watch,
         Zone& zone = m_zones[z.name];
         zone.seen = true;
         zone.on = enabled(z);
+        if (zone.each != z.each || zone.who != z.who) {
+            // (Changed how it counts or what it watches: what it held is of the old way, forgotten.)
+            zone.each = z.each;
+            zone.who = z.who;
+            zone.inside.clear();
+            zone.group_fired = false;
+        }
         if (!zone.on) {
             // (Forgotten: those inside when it is turned on again go in then.)
             zone.inside.clear();

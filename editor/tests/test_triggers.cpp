@@ -288,6 +288,11 @@ GIANT_TEST("triggers: what went in handed to its command, a group's first in and
     f.bodies = {{21, at(1, 0, 0)}, {22, at(-1, 0, 0)}};
     (void)f.frame(std::nullopt);
     GIANT_CHECK(f.hit == (std::vector<u64>{21, 22}));
+    // The player's: 0.
+    GIANT_CHECK(f.run("set_trigger", {{"name", "gate"}, {"position", {0, 50, 0}}, {"size", 2},
+                                      {"on_enter", Json::array({{{"command", "impact"}, {"args", {{"id", "$other"}}}}})}}).ok);
+    (void)f.frame(DVec3{0, 50, 0});
+    GIANT_CHECK(f.hit == (std::vector<u64>{21, 22, 0}));
     // As a group (a door): in as the first goes in, out as the last comes out.
     GIANT_CHECK(f.run("set_trigger", {{"name", "door"}, {"position", {100, 0, 0}}, {"size", 10}, {"who", "bodies"}, {"each", false},
                                       {"on_enter", Fixture::grow(1)}, {"on_exit", Fixture::grow(100)}}).ok);
@@ -314,6 +319,7 @@ GIANT_TEST("triggers: what went in handed to its command, a group's first in and
     f.menu = true; // (held)
     (void)f.frame(std::nullopt);
     GIANT_CHECK(f.triggers.waiting() == 1 && f.run("enable_trigger", {{"name", "door"}, {"enabled", false}}).ok);
+    GIANT_CHECK(f.triggers.waiting() == 0 && f.run("enable_trigger", {{"name", "door"}}).ok); // (on again before its turn: still dropped)
     f.menu = false;
     (void)f.frame(std::nullopt);
     GIANT_CHECK(f.grown == 101.0 && f.triggers.waiting() == 0);
