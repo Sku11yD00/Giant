@@ -152,6 +152,7 @@ class PeopleFigures;
 class PeopleRoutines;
 class PeopleSenses;
 class PeopleTravel;
+class Profiler;
 class RagdollState;
 class GameUi;
 class GameMenus;
@@ -499,6 +500,8 @@ struct EditorState {
     u32 water_broken_lakes = 0; // lakes not drawn: their shore crosses itself (WaterMeshes)
     float water_swell = 0.0f;   // the most the sea's swell rises now (world::swell_most, before a sea's waves)
     FrameTimes frame_times; // updated by the main loop
+    // The profiler (profiler.h: frames kept whole, hitches caught); set by main (and tests). Null: none.
+    Profiler* profiler = nullptr;
     bool quit_requested = false;
     // The program runs as a game (--game <world>): the game's menus lead (game_menus.h), its UI
     // always shows, and no editor panel is drawn. Set by main (and tests).
@@ -670,6 +673,8 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state);
 void register_asset_file_commands(ai::CommandRegistry& registry, EditorState& state);
 // find_anything, show_find_anything, show_asset_drawer (find_commands.cpp); adds the default find sources.
 void register_find_commands(ai::CommandRegistry& registry, EditorState& state);
+// get_profiler, set_profiler, save_profile (profiler_commands.cpp).
+void register_profiler_commands(ai::CommandRegistry& registry, EditorState& state);
 // Once a frame (main): finished copies said in the log, looked at again and picked in the Assets panel.
 void take_imports(EditorState& state);
 // The person's answer to EditorState::mods_scripts_request, given in the editor's window (the panels'

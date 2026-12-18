@@ -99,6 +99,8 @@ add_executable(giant_editor
   src/effects_commands.cpp
   src/effects_state.cpp
   src/cutscene_commands.cpp
+  src/profiler.cpp
+  src/profiler_commands.cpp
   src/cutscene_state.cpp
   src/cutscene_export.cpp
   src/cutscene_export_commands.cpp
@@ -122,6 +124,7 @@ add_executable(giant_editor
   src/ui/viewport_tools.cpp
   src/ui/scatter_graph_panel.cpp
   src/ui/timeline_panel.cpp
+  src/ui/profiler_panel.cpp
   src/ui/asset_browser.cpp
   src/ui/quick_find.cpp
 )
@@ -319,6 +322,7 @@ if(GIANT_BUILD_TESTS)
     tests/test_ground_recipe_commands.cpp
     tests/test_water_looks.cpp tests/test_tree_meshes.cpp tests/test_physics.cpp tests/test_wet.cpp tests/test_animation.cpp tests/test_cloth.cpp tests/test_hair.cpp tests/test_pose_bakes.cpp tests/test_figures.cpp tests/test_swing.cpp tests/test_lamps.cpp tests/test_mirrors.cpp tests/test_nav.cpp tests/test_walkers.cpp tests/test_walker_size.cpp tests/test_footfalls.cpp tests/test_followers.cpp tests/test_hands.cpp tests/test_limbs.cpp tests/test_rides.cpp tests/test_key_binds.cpp tests/test_play_view.cpp tests/test_growth.cpp tests/test_ragdolls.cpp tests/test_audio.cpp tests/test_game_saves.cpp tests/test_game_ui.cpp tests/test_game_menus.cpp tests/test_view_jump.cpp tests/test_game_package.cpp tests/test_textures.cpp tests/test_cc_character.cpp tests/test_face_wrinkles.cpp tests/test_chat.cpp tests/test_script_commands.cpp tests/test_mods.cpp tests/test_mcp_pump.cpp tests/test_editor_layout.cpp tests/test_asset_drop.cpp tests/test_asset_files.cpp tests/test_find_anything.cpp tests/test_viewport_pick.cpp tests/test_asset_index.cpp tests/test_asset_thumbnails.cpp tests/test_steady_passes.cpp tests/test_jiggle.cpp tests/test_scatter_graph_panel.cpp
     tests/test_snapshots.cpp tests/test_timeline.cpp tests/test_cutscene_export.cpp
+    tests/test_profiler.cpp
                  src/scene_commands.cpp src/terrain_commands.cpp src/terrain_meshes.cpp src/ground_relief.cpp src/far_ground.cpp src/terrain_brush_tool.cpp src/viewport_camera.cpp
                  src/scatter_brush_tool.cpp src/scatter_graph_edit.cpp src/scatter_preview.cpp
                  src/scatter_placer.cpp
@@ -327,7 +331,8 @@ if(GIANT_BUILD_TESTS)
                  src/animation_state.cpp src/lip_shapes.cpp src/animation_commands.cpp src/hit_targets.cpp src/cloth_state.cpp
                  src/cloth_commands.cpp src/hair_state.cpp src/hair_commands.cpp src/pose_bakes.cpp src/pose_commands.cpp src/swing_commands.cpp src/swing_state.cpp src/nav_commands.cpp src/nav_state.cpp src/walker_commands.cpp src/walker_state.cpp src/growth_state.cpp src/growth_commands.cpp src/footfall_state.cpp src/footfall_commands.cpp src/follower_state.cpp src/hand_state.cpp src/hand_commands.cpp src/limb_state.cpp src/limb_commands.cpp src/ride_state.cpp src/order_state.cpp src/ride_commands.cpp src/key_binds.cpp src/key_bind_commands.cpp src/follower_commands.cpp src/ragdoll_commands.cpp src/ragdoll_state.cpp src/audio_commands.cpp src/audio_state.cpp
                  src/game_saves.cpp src/save_commands.cpp src/game_ui.cpp src/game_ui_commands.cpp src/game_menus.cpp src/game_package.cpp src/chat_commands.cpp src/script_commands.cpp src/mods.cpp src/mods_commands.cpp src/editor_layout.cpp src/layout_commands.cpp src/viewport_commands.cpp src/viewport_pick.cpp src/asset_index.cpp src/asset_commands.cpp src/asset_file_commands.cpp src/find_anything.cpp src/find_commands.cpp src/asset_files.cpp src/asset_notes.cpp src/asset_thumbnails.cpp src/growth_pulse.cpp
-                 src/live_snapshot.cpp src/snapshot_commands.cpp)
+                 src/live_snapshot.cpp src/snapshot_commands.cpp
+                 src/profiler.cpp src/profiler_commands.cpp)
   target_link_libraries(giant_editor_tests PRIVATE giant::core giant::platform giant::rhi giant::geometry giant::texture
                         giant::render giant::world giant::sim giant::nav giant::audio giant::save giant::ui giant::ai giant::test_main)
   target_include_directories(giant_editor_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/geometry/tests) # gltf_test_files.h

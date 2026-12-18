@@ -11848,6 +11848,29 @@ foliage too, as grown for the frame's own frustum), the sun and
   standing on the reflecting plane), miss emissive light and leak through
   thin walls; far voxels (the far field) do not reflect.
 
+## Profiler
+
+The profiler (`editor/src/profiler.h`, Debug > Profiler, `get_profiler`,
+`set_profiler`, `save_profile`; Unity's and Godot's profilers) keeps the last
+600 frames whole in a ring made up front: each frame's main-thread phases
+(the same `FramePhaseMs` the frame times keep: the loop's phases, the
+renderer's CPU sections, the terrain's parts), its GPU passes (the device's
+timestamps, which are of the newest finished frame, a frame or two before;
+pass names interned once, at most 256, the rest "other"), the main thread's
+CPU time and the device's waits. A frame over the hitch line (1.5 times the
+median and 2 ms over it, the median found again every 60 frames; or a line
+set) is a hitch: it is kept apart with the 2 frames before it, the newest
+16, so a stutter can be looked at after it scrolled away. Paused, nothing is
+added; the frame times the gates read are not touched. A frame's record
+costs a few microseconds with 48 GPU passes (a pass's name is looked for
+where it was the frame before first). The panel draws the frames as bars
+split six ways (render recording, simulation, world, editor, GPU waits and
+present, the rest), lines at 60 and 30 frames a second, hitches capped red;
+a click shows a frame's phases and passes, longest first. `save_profile`
+writes a Chrome trace: the phases laid end to end in their order inside each
+frame (their times are measured, their order within the frame is the loop's
+order, not measured), GPU passes on a track of their own.
+
 ## Frame budget (1440p, 60 fps, reference GPU, High preset)
 
 Frame pacing counts as much as the average (AGENTS.md rule 9). Performance

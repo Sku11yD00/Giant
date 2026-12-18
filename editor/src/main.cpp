@@ -67,6 +67,7 @@
 #include "ragdoll_state.h"
 #include "walker_state.h"
 #include "audio_state.h"
+#include "profiler.h"
 #include "growth_pulse.h"
 #include "growth_state.h"
 #include "follower_state.h"
@@ -789,6 +790,8 @@ int run(const Options& options) {
             cutscenes.meshes = nullptr;
         }
     } looks_gone{cutscenes};
+    editor::Profiler profiler; // frames kept whole, hitches caught (Debug > Profiler, get_profiler)
+    state.profiler = &profiler;
     editor::AudioState audio("giant_cache/lipsync"); // the speakers when shown (hidden runs: tests, gates, stay silent)
     editor::WaterHearing water_hearing; // the water heard round the camera, a few ways a frame
     if (!options.hidden) audio.open_device();
@@ -1402,6 +1405,8 @@ int run(const Options& options) {
                                                    frame_wait_ms, frame_release_ms};
             state.frame_times.add(frame_info.frame_ms, phase_ms, static_cast<float>(cpu_now - cpu_mark), frame_device,
                                   window_handled);
+            profiler.record(frame_info.frame_ms, phase_ms, static_cast<float>(cpu_now - cpu_mark), frame_device,
+                            window_handled, device->gpu_frame_ms(), device->gpu_timings());
             device_mark = counts;
             frame_wait_ms = 0.0f;
             frame_release_ms = 0.0f;

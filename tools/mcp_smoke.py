@@ -1377,7 +1377,7 @@ def main() -> int:
         editor.stdin.flush()
 
         names = {t["name"] for t in call("tools/list")["tools"]}
-        for expected in ("get_engine_info", "set_clear_color", "undo", "get_log", "quit_editor", "get_animation",
+        for expected in ("get_engine_info", "get_profiler", "set_profiler", "save_profile", "set_clear_color", "undo", "get_log", "quit_editor", "get_animation",
                          "get_swing", "find_path", "get_nav", "walk_to", "get_walker", "grow", "stop_growth", "get_growth", "growth_pulse", "set_growth_pulse", "get_growth_pulses", "set_footfalls", "follow", "stop_following", "get_followers", "offer_hand", "pick_up", "put_down", "withdraw_hand", "get_hands", "set_limbs", "get_limbs", "ride", "dismount", "get_ride", "order", "get_orders", "bind_key", "unbind_key", "press_key", "get_key_binds", "get_footfalls", "play_sound", "speak",
                          "record_audio", "get_audio", "save_game", "load_game", "list_saves", "get_save",
                          "set_autosave", "travel_player", "set_player_view", "set_player_start", "get_player_start", "get_game_ui", "set_game_ui", "show_toast", "ui_load_screen",
@@ -1388,6 +1388,15 @@ def main() -> int:
 
         info = tool("get_engine_info")
         check(info["frames_completed"] >= 0, "engine info")
+        profile = tool("get_profiler", {"frames": 1})
+        check(profile["kept"] >= 1 and len(profile["frames"]) == 1 and profile["frames"][0]["ms"] >= 0,
+              f"the profiler keeps frames, got {profile}")
+        tool("show_panel", {"name": "Profiler"})  # (drawn a few frames: its bars, with frames kept)
+        for _ in range(3):
+            call("ping")
+        check(tool("set_profiler", {"paused": True})["paused"] and not tool("set_profiler", {"paused": False})["paused"],
+              "the profiler pauses and resumes")
+        tool("show_panel", {"name": "Profiler", "open": False})
         late_reader_gate(editor, tool, call, check)
 
         way = tool("find_path", {"from": [0, 0, 0], "to": [5, 0, 0]})
