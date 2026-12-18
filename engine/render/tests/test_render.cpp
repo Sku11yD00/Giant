@@ -6567,11 +6567,13 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
     const RenderStats st = renderer->last_stats();
     GIANT_CHECK(st.sky && st.wet_surfaces && st.weather_cover && st.falling && st.voxel_pending == 0);
     const auto sheltered = draw(true);
-    // A 0.6 m box standing on the ground, its side 0.3 m from the spot looked at: rain and snow
-    // fall round it (the cover map's metre texels left a bare band about that wide round every
-    // box; the owner saw pale squares round them after the weather).
+    // A 0.6 m box standing on the ground over a cover texel's centre (0.5, 0.5: the map's grid
+    // is a metre's), its sides 0.15 m and more from the spots looked at: rain and snow fall
+    // round it (the texel left a bare band round every box; the owner saw pale squares round
+    // them after the weather). No ambient occlusion: the box's foot is near.
+    frame.settings.ambient_occlusion = false;
     const auto beside_box = [&] {
-        instances[1].position = origin + DVec3{0.6, 0.3, 0.0};
+        instances[1].position = origin + DVec3{0.6, 0.3, 0.6};
         instances[1].scale = {0.6f, 0.6f, 0.6f};
         for (int i = 0; i < 16; ++i) {
             rhi::CommandList* cmd = device->begin_frame(nullptr);
@@ -6602,7 +6604,7 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
         GIANT_CHECK(px(wet) < px(dry) - 8);       // wet ground is darker
         GIANT_CHECK(px(snowy) > px(dry) + 40);    // snow is bright
         GIANT_CHECK(px(sheltered) < px(snowy) - 40); // none under the roof
-        GIANT_CHECK(beside_box.size() == size && px(beside_box) > px(dry) + 40); // but all round a box
+        GIANT_CHECK(beside_box.size() == size && px(beside_box) > px(snowy) - 30); // but all round a box
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);

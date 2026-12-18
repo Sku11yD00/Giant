@@ -151,6 +151,7 @@ static const uint k_fog_light_slices = 64;
 static const float k_fog_sun_most = 0.75;
 static const uint k_cover_bodies = 64;      // big bodies over the cover map at most (gpu: renderer.h k_cover_bodies)
 static const uint k_cover_size = 256;       // texels a side (gpu: renderer.cpp k_cover_size)
+static const float k_cover_low = 1.5;       // metres over a surface under which what covers it is a thing, not a roof
 static const float k_weather_wrap = 4096.0; // metres: ground patterns repeat this far
 static const float k_drift_cycle = 4.0; // seconds: blown snow's layers start again (3584 s of wrapped time holds a whole number)
 
@@ -1104,18 +1105,21 @@ float open_sky_for(Sky s, float3 p, float3 n, bool falling) {
     if (falling) {
         h = read_texture_float(s.cover_falling).Load(int3(t, 0));
     } else {
-        // For the surfaces: the lowest of the texel and the eight round it. A metre's texel,
-        // and the voxels a step coarse at its edge, left a dry (or snowless) band a metre wide
-        // round anything standing on the ground (a box sat in a pale square after rain); the
-        // rain falls slanted and splashes there anyway. Under a roof the walls and the eaves
-        // are as high as it, so the floor a texel in from them stays dry.
+        // For the surfaces. Where the texel says something low stands over the point (under
+        // k_cover_low above it: a box, a crate, not a roof), the lowest of the eight round it is
+        // taken too: a metre's texel left a dry (or snowless) band that wide round anything
+        // standing on the ground (a box sat in a pale square after rain), where the rain falls
+        // slanted and splashes anyway. Under a roof, an eave or a bridge the texel alone counts.
         Texture2D<float> cover = read_texture_float(s.cover);
         h = cover.Load(int3(t, 0));
-        const int last = int(k_cover_size) - 1;
-        [unroll] for (int j = -1; j <= 1; ++j) {
-            [unroll] for (int i = -1; i <= 1; ++i) {
-                if (i != 0 || j != 0) {
-                    h = min(h, cover.Load(int3(clamp(t + int2(i, j), int2(0, 0), int2(last, last)), 0)));
+        const float over = h - p.y;
+        if (over > 0.0 && over < k_cover_low) {
+            const int last = int(k_cover_size) - 1;
+            [unroll] for (int j = -1; j <= 1; ++j) {
+                [unroll] for (int i = -1; i <= 1; ++i) {
+                    if (i != 0 || j != 0) {
+                        h = min(h, cover.Load(int3(clamp(t + int2(i, j), int2(0, 0), int2(last, last)), 0)));
+                    }
                 }
             }
         }
