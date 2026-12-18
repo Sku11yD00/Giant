@@ -620,7 +620,10 @@ void register_prefab_commands(ai::CommandRegistry& registry, EditorState& state)
              const Entity* e = state.scene.find(id);
              if (e == nullptr) return CommandResult::failure("no entity with id " + std::to_string(id));
              if (e->prefab.name.empty()) return CommandResult::failure("entity " + std::to_string(id) + " is in no prefab's instance");
-             if (const auto why = unreachable(state, e->prefab.name)) return CommandResult::failure(*why);
+             // (A link to a prefab that is gone can always be cleared.)
+             if (prefab_of(state, *e) != nullptr) {
+                 if (const auto why = unreachable(state, e->prefab.name)) return CommandResult::failure(*why);
+             }
              Edit edit;
              for (const EntityId m : members_of(state, *e)) {
                  Entity plain = *state.scene.find(m);
@@ -647,6 +650,10 @@ void register_prefab_commands(ai::CommandRegistry& registry, EditorState& state)
              if (state.scene.find_prefab(name) == nullptr) return CommandResult::failure("no prefab named \"" + name + "\"");
              if (name == to) return CommandResult::success({{"name", to}});
              if (state.scene.find_prefab(to) != nullptr) return CommandResult::failure("a prefab named \"" + to + "\" exists");
+             if (const auto stale = linked_to(state.scene, to)) {
+                 return CommandResult::failure("entity " + std::to_string(*stale) + " is still linked to a prefab named \"" + to +
+                                               "\" that is gone: unpack_prefab it, or give another name");
+             }
              if (const auto why = unreachable(state, name)) return CommandResult::failure(*why);
              Edit edit;
              edit.prefabs_changed = true;

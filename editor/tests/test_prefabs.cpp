@@ -254,6 +254,9 @@ GIANT_TEST("prefabs: review cases: keys never reused, one entity applied alone, 
     f.state.scene.add(stale);
     const u64 y = f.make({{"name", "y"}});
     GIANT_CHECK(!f.run("create_prefab", {{"name", "ghost"}, {"from_entities", {y}}}).ok);
+    GIANT_CHECK(!f.run("rename_prefab", {{"name", "row"}, {"new_name", "ghost"}}).ok);
+    const u64 ghost = f.state.scene.entities().back().id == y ? f.state.scene.entities()[f.state.scene.size() - 2].id : 0;
+    GIANT_CHECK(ghost != 0 && f.run("unpack_prefab", {{"id", ghost}}).ok && f.run("create_prefab", {{"name", "ghost"}, {"from_entities", {y}}}).ok);
     // Moving with nothing to move is refused; a part gone has nothing to revert to.
     GIANT_CHECK(!f.run("move_prefab", {{"id", a}}).ok);
 
