@@ -5852,12 +5852,14 @@ slowly, drifting on the current and the wind, puffs 0.6 plus 0.2 times
 the root of drop times width the look's size, at most 10) and `spray`
 (thrown up and out downstream at up to 0.3 of the falling water's speed,
 ending on the lowest water two widths on) and `splash` (white water
-churned up in thick billows all along its foot, out to 0.4 of its half
-width plus a tenth of the drop, at up to a quarter of the falling water's
-speed, the look's size 0.6 plus 0.08 times the root of drop times width,
-at most 3: the drops alone left a big fall's foot a thin flat strip) are
-born by the fall's power, drop times flow times width: spray 0.6 a second
-for each, at most 600; splash 0.15 bursts of two, at most 120;
+churned up in billows hanging over its own pool all along its foot, out
+to 0.4 of its half width plus a tenth of the drop, at up to a quarter of
+the falling water's speed, the look's size 0.6 plus 0.08 times the root
+of drop times width, at most 3: the drops alone left a big fall's foot a
+thin flat strip; 1.5 a second a metre of its width times the root of its
+drop, less on a trickle under 1 m/s, never more than keeps 4 billows over
+each spot of its foot) are born; spray by the fall's power, drop times
+flow times width: 0.6 a second for each, at most 600;
 mist 0.12, at most 160, and never more than keeps 10 puffs over each spot
 of its cloud's ground (so its puffs, and the overdraw of standing in
 them, stay bounded however much power falls). Within 250 m of the camera

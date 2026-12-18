@@ -159,7 +159,8 @@ std::vector<ParticleLook> make_looks() {
         l.color_end = {0.9f, 0.92f, 0.95f};
         l.opacity_start = 0.75f;
         l.opacity_end = 0.0f;
-        l.gravity = 0.5f;
+        l.gravity = 0.15f; // (hanging and rolling over the pool: at 0.5 they landed in half a second and sat still)
+        l.buoyancy = 0.1f;
         l.drag = 1.5f;
         l.wind = 0.3f;
         l.wobble = 0.3f;

@@ -42,7 +42,7 @@ Json name_schema() {
 Json vec3_json(const Vec3& v) { return Json::array({v.x, v.y, v.z}); }
 Vec3 vec(const Json& v) { return {v[0].get<float>(), v[1].get<float>(), v[2].get<float>()}; }
 
-constexpr const char* k_built_ins = "smoke, fire, sparks, dust_kick, spray, mist, embers, debris_chips, splinters, leaves, rain_splash, grit";
+constexpr const char* k_built_ins = "smoke, fire, sparks, dust_kick, spray, mist, splash, embers, debris_chips, splinters, leaves, rain_splash, grit";
 
 Json look_properties() {
     const double pull = world::k_max_look_pull, size = world::k_max_look_size;

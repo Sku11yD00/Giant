@@ -96,11 +96,11 @@ static const float k_scatter_per_turbidity = 1.5; // metres^-1 of scattering at 
 static const float k_refraction_reach = 4.0; // metres through the water the bend is worked out over, at most
 static const uint k_look_bytes = 48u;          // gpu::WaterLook's size
 static const float k_foam_depth = 0.6;       // metres of water at which shore foam fades out entirely (faint past about 0.4 m, in its biggest lumps)
-static const float k_foam_still_depth = 0.2;
+static const float k_foam_still_depth = 0.2; // the same on a lake or river (no sea's surf to churn it): a thin line, not a band
 // Aerated water: running white water and a fall's face are full of air: what is not froth there is pale and lit
 // through, never the deep's dark colour (the gaps between the froth read as dark green blotches on a fall).
 static const float k_aerated = 0.85;        // how much of the deep's colour gives way to it, at most
-static const float k_aerated_light = 0.55;  // of the froth's light it gives back // the same on a lake or river (no sea's surf to churn it): a thin line, not a band
+static const float k_aerated_light = 0.55;  // of the froth's light it gives back
 static const float k_foam_albedo = 0.8;
 // The water's edge: its surface (mirror, glint, foam) fades into the bed over the last few centimetres, the
 // line lapping in and out, so it is no hard line along the ground's triangles (PC 12-17: "stylized" edges).
@@ -1217,8 +1217,10 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         parted_foam = saturate(obstacle_foam * 1.5 - 0.45 + (broken - 0.5) * 1.2) * saturate(obstacle_foam * 4.0);
     }
     const float foam = max(max(max(max(shore_foam, surf_foam), caps) * edge, white), parted_foam) * (1.0 - frozen);
-    // (Over a third of white water or a face leaning past 0.2, wholly by 0.7.)
-    const float aerated = saturate(max(rapids * 3.0, (length(lean) - 0.2) / 0.5)) * (1.0 - frozen);
+    // (Falls and their plunge pools only, where the rapids are whole, and a face whose own surface leans past
+    // 0.2, wholly by 0.5: rapids are whole by a tenth's slope, and over a third of them milked every sloping
+    // river; and never the swell's lean or the water parted round a rock, which milked a rough sea.)
+    const float aerated = saturate(max((rapids - 0.9) * 10.0, (length(i.slope) - 0.2) / 0.3)) * (1.0 - frozen);
     // The screen's ray and the voxel cone, unless foam hides the mirror
     // (water reflects at least a fiftieth even seen straight down: no cut-off by angle).
     const bool mirror_shows = foam < 0.95;
@@ -1286,10 +1288,13 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                     const float c = e.planar_plane.w - k_mirror_margin; // (the camera's height over it)
                     const float here_below = (c + off - k_mirror_margin) / here_clip.w;
                     const float to_here = length(p - mirrored_eye);
-                    float rays = 0.0;
+                    // (Weighed as how near, 1 / (to_here + ray): a quarter of the sky's 400 m averaged as a length
+                    // threw a thing's outline a hundred metres off.)
+                    float nearness = 0.0;
                     for (int tap = 0; tap < 4; ++tap) {
                         const int2 step = int2(tap & 1, tap >> 1);
-                        const int2 texel = clamp(corner + step, int2(0, 0), int2(image_w, image_h) - 1);
+                        const int2 texel = clamp(corner + step, int2(floor(e.planar_box.xy * float2(image_w, image_h))),
+                                                 int2(floor(e.planar_box.zw * float2(image_w, image_h))));
                         const float weight = (step.x != 0 ? part.x : 1.0 - part.x) * (step.y != 0 ? part.y : 1.0 - part.y);
                         const float d = image_depth.Load(int3(texel, 0));
                         float one = k_planar_ray_sky;
@@ -1299,9 +1304,9 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                                 one = clamp(to_here * (c / below / here_clip.w - 1.0), k_planar_ray_least, k_planar_ray_sky);
                             }
                         }
-                        rays += one * weight;
+                        nearness += weight / (to_here + one);
                     }
-                    ray = rays;
+                    ray = clamp(1.0 / max(nearness, 1e-9) - to_here, k_planar_ray_least, k_planar_ray_sky);
                 }
             }
             const float3 along = p + r_up * ray;

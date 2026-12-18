@@ -68,7 +68,7 @@ Born run(WaterFalls& falls, std::span<const world::Water> water, const DVec3& ca
             } else if (b.style == splash) {
                 out.splash += b.count;
                 out.splash_size = std::max(out.splash_size, static_cast<double>(b.size_scale));
-                if (std::fabs(b.ground - at.land) > 1e-9) out.splash_on_water = false;
+                if (std::fabs(b.ground - (at.at.y - 0.02)) > 1e-9 || b.position.y - b.spread < at.at.y - 1e-9) out.splash_on_water = false;
             }
         }
     }

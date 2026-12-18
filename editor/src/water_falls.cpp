@@ -235,16 +235,28 @@ void WaterFalls::update(EffectsState& effects, std::span<const world::Water> wat
         }
         // Splash: the white water churned up where it lands, in thick billows all along its foot (the drops
         // alone, a few centimetres each, left a big fall's foot a thin flat strip).
-        const u32 splashes = owed(m_splash_carry[k], std::min(k_splash_per_power * power, k_splash_most) * amount * share,
-                                  seconds, k_most_bursts);
-        const float churn = static_cast<float>(std::min(0.25 * fall_speed, 10.0));
+        // (Along its foot by its width and the root of its drop, a trickle less, and never thicker than
+        // k_splash_layers billows over the foot's water: the overdraw of standing in it bounded, as the mist's.)
+        const double churn_speed = std::min(0.25 * fall_speed, 10.0);
+        const float churn = static_cast<float>(churn_speed);
         const float billow = std::min(0.6f + 0.08f * static_cast<float>(std::sqrt(static_cast<double>(f.drop * f.width))), 3.0f);
+        const double foot_ground = static_cast<double>(f.width) * (0.4 * half + 0.1 * static_cast<double>(f.drop) + billow);
+        const double billow_area = 2.25 * static_cast<double>(billow * billow); // (its look 0.5 to 2.5 across)
+        const double splash_thick = k_splash_layers * foot_ground / billow_area / k_splash_life;
+        const double splash_rate =
+            std::min(k_splash_per_width * static_cast<double>(f.width) * std::sqrt(std::max(static_cast<double>(f.drop), 1.0)) *
+                         std::min(static_cast<double>(f.flow) * flowing, 1.0) * amount,
+                     splash_thick * std::min(amount, 1.0)) *
+            share / 2.0; // (bursts of two)
+        const u32 splashes = owed(m_splash_carry[k], splash_rate, seconds, k_most_bursts);
         for (u32 m = 0; m < splashes; ++m) {
             const u32 seed = seed_of(m_count++, 9);
             render::ParticleBurst b;
             b.count = 2;
-            b.position = across(seed, 0.4 * half + 0.1 * static_cast<double>(f.drop), 0.3 * static_cast<double>(billow));
             b.spread = 0.3f * billow;
+            // (Born over the pool, its spread with it: none under the water.)
+            b.position = across(seed, 0.4 * half + 0.1 * static_cast<double>(f.drop), 0.3 * static_cast<double>(billow));
+            b.position.y += static_cast<double>(b.spread);
             const float lean = 0.4f; // (up, and rolling out downstream)
             const float len = std::sqrt(1.0f + lean * lean);
             b.direction = {f.dir_x * lean / len, 1.0f / len, f.dir_z * lean / len};
@@ -252,7 +264,7 @@ void WaterFalls::update(EffectsState& effects, std::span<const world::Water> wat
             b.speed_min = 0.4f * churn;
             b.speed_max = churn;
             b.size_scale = static_cast<float>(billow / std::sqrt(share));
-            b.ground = f.land;
+            b.ground = f.at.y - 0.02; // (its own pool: the spray's landing, two widths on, may lie metres lower)
             b.seed = seed;
             if (effects.add_burst("splash", b, EffectsState::Share::water)) {
                 m_stats.splash += b.count;
