@@ -1848,7 +1848,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 float far_metal = 0.0;
                 float3 far_n = !on_crown ? vn : normalize(lerp(vn, woods.xyz, on_wall ? max(slope_detail, 0.5) : slope_detail));
                 if (sky_on && !lighting_view) {
-                    weather_surface(sky, world, 0.0, albedo, far_rough, far_metal, far_n);
+                    float far_puddle;
+                    weather_surface(sky, world, 0.0, albedo, far_rough, far_metal, far_n, vn, far_pixel, far_puddle);
                 }
                 float3 spec_weight;
                 float3 spec_light;
@@ -1866,7 +1867,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 }
                 float far_through = 1.0;
                 if (sky_on) {
-                    color = under_sky(sky, color, dir, t, pixel, far_through);
+                    color = under_sky_lit(sky, extras, f, color, dir, t, pixel, far_through);
                 }
                 if (far_woods_view) {
                     const float3 tint = !wood ? float3(1.0, 0.0, 1.0) : on_wall ? float3(1.0, 0.5, 0.0)
@@ -1881,7 +1882,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (!hit) {
         if (sky_on) {
             float through;
-            const float3 behind = under_sky(sky, sky_background(sky, view_dir), view_dir, 3.0e38, pixel, through);
+            const float3 behind = under_sky_lit(sky, extras, f, sky_background(sky, view_dir), view_dir, 3.0e38, pixel, through);
             return lit_output(apply_dust(extras, f, behind, view_dir, 3.0e38, through));
         }
         if (lit_path && extras.dust_count != 0u) {
@@ -2018,7 +2019,12 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // not (the wet gloss shows in the screen's reflections and the sky's).
     const float dry_rough = rough;
     if (sky_on && !lighting_view) {
-        weather_surface(sky, world, decal_wet, base, rough, metal, n); // wet (the rain's or a wet decal's), puddles, snow
+        // wet (the rain's or a wet decal's), puddles, snow
+        const float across_ground = pixel_size / max(abs(dot(surface_n, from_eye)) / max(eye_distance, 1e-6), 0.1);
+        float puddle;
+        weather_surface(sky, world, decal_wet, base, rough, metal, n, surface_n, across_ground, puddle);
+        // (Standing water is flat however bumpy what is under it: its highlights as sharp as its mirror.)
+        variance *= 1.0 - puddle;
     } else if (!lighting_view) {
         wet_surface(decal_wet, base, rough, metal);
     }
@@ -2294,7 +2300,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     }
     float through = 1.0; // of the reflection, which reflect.slang adds over the fog and clouds
     if (sky_on) {
-        color = under_sky(sky, color, view_dir, eye_distance, pixel, through);
+        color = under_sky_lit(sky, extras, f, color, view_dir, eye_distance, pixel, through);
     }
     color = apply_dust(extras, f, color, view_dir, eye_distance, through);
     Shaded o = lit_output(color);

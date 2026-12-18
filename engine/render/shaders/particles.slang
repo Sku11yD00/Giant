@@ -233,37 +233,6 @@ float4 to_clip(Frame f, float3 p) {
     return f.view_proj[0] * p.x + f.view_proj[1] * p.y + f.view_proj[2] * p.z + f.view_proj[3];
 }
 
-// The lamps' light on a particle at `p` (camera-relative), seen from the
-// camera along `v`: as a soft ball, lit a little on its far side too.
-float3 lamps_on(Extras e, Frame f, float2 position, float3 p, float view_z, float3 v) {
-    float3 sum = float3(0.0, 0.0, 0.0);
-    if (e.local.count == 0u) {
-        return sum;
-    }
-    ByteAddressBuffer b = read_buffer(e.local.buffer);
-    const uint2 listed = light_cluster(e.local, b, position, f.width, f.height, view_z);
-    [loop] for (uint i = 0; i < listed.y; ++i) {
-        const uint index = b.Load(e.local.entries + (listed.x + i) * 4u);
-        const LocalLight lamp = load_light(b, e.local.lights + index * k_light_bytes);
-        const float3 to_light = lamp.position - p;
-        const float d2 = dot(to_light, to_light);
-        if (d2 >= lamp.range * lamp.range || d2 < 1e-8) {
-            continue;
-        }
-        const float3 l = to_light * rsqrt(d2);
-        float falloff = light_falloff(lamp, to_light, l);
-        if (falloff <= 0.0) {
-            continue;
-        }
-        if (lamp.shadow != 0u && e.local.atlas_on != 0u) {
-            falloff *= light_shadow(e.local, b, lamp, p, l);
-        }
-        const float wrap = 0.25 + 0.75 * saturate(0.5 - 0.5 * dot(v, l));
-        sum += lamp.color * (falloff * wrap / 3.14159265);
-    }
-    return sum;
-}
-
 [numthreads(64, 1, 1)]
 void cs_prepare(uint3 id : SV_DispatchThreadID) {
     const uint i = id.x;
@@ -357,7 +326,7 @@ void cs_prepare(uint3 id : SV_DispatchThreadID) {
         }
         lit += round_light;
         if (have) {
-            lit += lamps_on(e, f, position, center, view_z, v);
+            lit += lamps_on_ball(e, f, position, center, view_z, v);
         }
         light += color * lit;
     }

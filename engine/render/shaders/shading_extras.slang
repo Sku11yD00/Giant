@@ -374,6 +374,60 @@ float3 under_sky(Sky s, float3 color, float3 dir, float distance, uint2 pixel, o
     return apply_falling(s, color, dir, distance);
 }
 
+// The lamps' light on a particle (or a raindrop or flake) at `p` (camera-relative), seen from the
+// camera along `v`: as a soft ball, lit a little on its far side too.
+float3 lamps_on_ball(Extras e, Frame f, float2 position, float3 p, float view_z, float3 v) {
+    float3 sum = float3(0.0, 0.0, 0.0);
+    if (e.local.count == 0u) {
+        return sum;
+    }
+    ByteAddressBuffer b = read_buffer(e.local.buffer);
+    const uint2 listed = light_cluster(e.local, b, position, f.width, f.height, view_z);
+    [loop] for (uint i = 0; i < listed.y; ++i) {
+        const uint index = b.Load(e.local.entries + (listed.x + i) * 4u);
+        const LocalLight lamp = load_light(b, e.local.lights + index * k_light_bytes);
+        const float3 to_light = lamp.position - p;
+        const float d2 = dot(to_light, to_light);
+        if (d2 >= lamp.range * lamp.range || d2 < 1e-8) {
+            continue;
+        }
+        const float3 l = to_light * rsqrt(d2);
+        float falloff = light_falloff(lamp, to_light, l);
+        if (falloff <= 0.0) {
+            continue;
+        }
+        if (lamp.shadow != 0u && e.local.atlas_on != 0u) {
+            falloff *= light_shadow(e.local, b, lamp, p, l);
+        }
+        const float wrap = 0.25 + 0.75 * saturate(0.5 - 0.5 * dot(v, l));
+        sum += lamp.color * (falloff * wrap / 3.14159265);
+    }
+    return sum;
+}
+
+// The same, the drops in the sun's shadow (a flake under a roof's eave, in
+// a wood) and lit by the lamps (snow round a street light at night): both
+// taken once a pixel, where drops are seen.
+float3 under_sky_lit(Sky s, Extras e, Frame f, float3 color, float3 dir, float distance, uint2 pixel, out float through) {
+    color = clouds_and_fog(s, color, dir, distance, pixel, through);
+    const Falling drops = falling_drops(s, color, dir, distance);
+    if (drops.seen <= 1.0 / 512.0) {
+        return drops.color;
+    }
+    const float3 at = drops.at / drops.seen;
+    float3 lit = drops.color;
+    if (any(drops.sun > 0.0)) {
+        const float3 l = f.sun_direction.xyz;
+        const float pixel_size = length(at) * 2.0 / max(f.p11 * f.height, 1e-6);
+        lit += drops.sun * sun_visibility(e.shadows, at, l, l, pixel_size * shown_pixels(f), false);
+    }
+    if (drops.lamp > 0.0) {
+        const float view_z = -dot(f.view_rows[2].xyz, at);
+        lit += lamps_on_ball(e, f, float2(pixel) + 0.5, at, view_z, dir) * drops.lamp;
+    }
+    return lit;
+}
+
 // Dust in the air: soft balls (gpu::GpuDustPuff, centres camera-relative)
 // whose density falls as (1 - r^2 / R^2)^2 from the centre, taken along the
 // ray exactly from the camera to what the pixel shows `scene_t` metres

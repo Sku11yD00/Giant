@@ -2837,6 +2837,7 @@ private:
     rhi::PipelineHandle m_cloud_stir_pass;
     rhi::PipelineHandle m_cover_pass;
     rhi::PipelineHandle m_clouds_pass;
+    rhi::PipelineHandle m_cloud_filter_pass; // the march's light over 3x3 texels of like depth (its dither's pattern gone)
     rhi::PipelineHandle m_sky_multi_pass;
     rhi::PipelineHandle m_sky_aerial_pass;
     rhi::PipelineHandle m_sky_ambient_pass;
@@ -2865,6 +2866,10 @@ private:
     // camera's moves turned into the wind's frame: a turning wind pivots the streaks about
     // the camera, not about the world's origin kilometres off.
     double m_drift_place[2] = {0.0, 0.0};
+    // The height what falls is leant from (gpu::SkyParams::fall_lift): follows the camera's
+    // over a few seconds, at most 40 m from it.
+    double m_fall_ref = 0.0;
+    bool m_fall_ref_on = false;
     DVec3 m_drift_camera{};
     bool m_drift_on = false;
     double m_stir_heal_pending = 0.0;
@@ -2874,6 +2879,7 @@ private:
     rhi::TextureHandle m_cover;        // r32_float, camera-relative height of what is on top (rain and snow)
     rhi::TextureHandle m_cover_falling; // the same with big bodies in it (what falls stops at a giant overhead too)
     rhi::TextureHandle m_clouds_a;     // rgba16_float, half resolution: the clouds' light and transmittance
+    rhi::TextureHandle m_clouds_raw;   // rgba16_float, half resolution: m_clouds_a as the march leaves it (before the filter)
     rhi::TextureHandle m_clouds_b;     // rgba16_float, half resolution: their distance and the scene's
     bool m_cloud_map_made = false;
     bool m_sky_ambient_made = false; // filled by a frame before (global illumination reads it before the sky's passes)

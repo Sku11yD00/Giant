@@ -369,68 +369,7 @@ float caustic_weight(Frame f, float sun) {
     return from_sun / max(from_sun + from_sky, 1e-6);
 }
 
-// Rain on the water (W5c): rings spreading from where drops land. Three
-// layers of cells (k_rain_cells metres, a ground place `at`, wrapped as the
-// weather's are); in each cell, each second of a layer's own cycle (its
-// second counted within the k_rain_cycle clock, so the clock's wrap is one
-// more second), a drop lands with chance `rain` at a place and moment from
-// a hash, its ring spreading to 0.3 of the cell in k_rain_life seconds as
-// it fades, its middle kept 0.3 of a cell in and the whole faded out
-// before the cell's edge. Nothing is kept from frame to frame. Returns the
-// rings' slope (x, z); `fine` is how much of them a pixel `footprint`
-// metres wide resolves (four pixels a ring's wavelength, as the waves;
-// where it does not, the rain roughens the glint instead).
-static const float k_rain_cycle = 64.0;      // seconds (water.h's k_water_rain_period)
-static const float k_rain_life = 0.6;        // seconds a ring lasts
-static const float k_rain_wavelength = 0.03; // metres between a ring's crests
-static const float k_rain_height = 0.0012;   // metres: a fresh ring's height
-float rain_cell(uint layer) { return layer == 0u ? 0.5 : (layer == 1u ? 0.4 : 0.32); } // metres (each divides k_weather_wrap)
-float2 rain_rings(float2 at, float rain, float clock, float footprint, out float fine) {
-    fine = saturate(k_rain_wavelength / max(footprint * 4.0, 1e-6) - 1.0);
-    float2 slope = float2(0.0, 0.0);
-    if (fine <= 0.0 || rain <= 0.0) {
-        return slope;
-    }
-    const float w = k_rain_wavelength;
-    const float a = 6.2831853 / w;
-    [unroll]
-    for (uint layer = 0; layer < 3; ++layer) {
-        const float cell = rain_cell(layer);
-        const float2 v = at / cell;
-        const float2 c = floor(v);
-        const int period = int(k_weather_wrap / cell + 0.5);
-        const int2 ci = ((int2(c) % period) + period) % period;
-        // The layer's cycle (1 s, its start shifted by the layer) and which second.
-        const float t = clock + float(layer) * 0.37;
-        const float turn = floor(t);
-        const uint second = uint(turn) % uint(k_rain_cycle);
-        const uint3 key = uint3(uint(ci.x), uint(ci.y), second * 3u + layer + 101u);
-        if (weather_unit(key) >= rain * 0.85) {
-            continue; // no drop here this time
-        }
-        const float age = (t - turn) - weather_unit(key + uint3(0u, 0u, 7919u)) * (1.0 - k_rain_life);
-        if (age <= 0.0 || age >= k_rain_life) {
-            continue;
-        }
-        const float2 middle = float2(0.3, 0.3) + 0.4 * float2(weather_unit(key + uint3(0u, 0u, 15013u)),
-                                                              weather_unit(key + uint3(0u, 0u, 22111u)));
-        const float2 in_cell = v - c;
-        const float2 off = (in_cell - middle) * cell; // metres from where it landed
-        const float r = length(off);
-        const float life = age / k_rain_life;
-        const float d = r - life * 0.3 * cell;    // from the ring's crest
-        const float envelope = exp(-(d * d) / (w * w));
-        // Fading as it spreads (in over its first 30 ms), and out before
-        // the cell's edge; none at its very middle (no point there).
-        const float edge = min(min(in_cell.x, 1.0 - in_cell.x), min(in_cell.y, 1.0 - in_cell.y)) * cell;
-        const float fade = (1.0 - life) * (1.0 - life) * saturate(age / 0.03) * smoothstep(0.0, 2.0 * w, edge) *
-                           saturate(r / w);
-        // The height h = A sin(a d) e^-(d/w)^2, sloped along the radius.
-        const float dh = k_rain_height * fade * envelope * (a * cos(a * d) - 2.0 * d / (w * w) * sin(a * d));
-        slope += r > 1e-5 ? off / r * dh : float2(0.0, 0.0);
-    }
-    return slope * fine;
-}
+// (Rain's rings on the water: rain_rings, sky_common.slang, which puddles share.)
 
 // How far the waves' crests spread round 0.5 (crest is 0.5 plus the mean
 // of the sines drawn, each faded as the pixel `footprint` outgrows it): the
@@ -1368,8 +1307,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     float3 air = float3(0.0, 0.0, 0.0);
     if (sky_on) {
         float unused;
-        color = under_sky(sky, color, v, distance, uint2(pixel), through);
-        air = under_sky(sky, air, v, distance, uint2(pixel), unused);
+        color = under_sky_lit(sky, e, f, color, v, distance, uint2(pixel), through);
+        air = under_sky_lit(sky, e, f, air, v, distance, uint2(pixel), unused);
     }
     if (have) {
         float unused = 1.0;

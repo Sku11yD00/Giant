@@ -3426,6 +3426,244 @@ GIANT_TEST("render: d3d12 draws a blue sky, grey under overcast clouds that shad
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 an overcast deck hides the sun's disc (no crisp ball through it)") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 64, k_h = 48;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // The camera looks straight at a sun 25 degrees up through a narrow view
+    // (5 degrees: the half-degree disc some pixels across).
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.physical_sky = false;
+    frame.settings.cloud_steps = 32;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(25.0f));
+    frame.view.vertical_fov_degrees = 5.0f;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.0f, std::sin(degrees_to_radians(25.0f)), -std::cos(degrees_to_radians(25.0f))});
+    frame.lighting.sun_light = {2.6f, 2.5f, 2.3f};
+    frame.lighting.sky_light = {0.15f, 0.25f, 0.45f};
+    frame.lighting.ground_light = {0.08f, 0.07f, 0.06f};
+    frame.sky.on = true;
+    frame.sky.sun_top = {3.0f, 3.0f, 3.0f};
+    const auto draw = [&] {
+        for (int i = 0; i < 6; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto clear = draw();
+    frame.sky.cloud_cover = 0.95f;
+    frame.sky.cloud_density = 0.7f;
+    frame.sky.cloud_base = 800.0f;
+    frame.sky.cloud_top = 2300.0f;
+    const auto overcast = draw();
+    GIANT_CHECK(renderer->last_stats().clouds);
+    const usize size = usize{k_w} * k_h * 4;
+    GIANT_CHECK(clear.size() == size && overcast.size() == size);
+    if (clear.size() == size && overcast.size() == size) {
+        const auto sum = [](const std::vector<u8>& p, u32 x, u32 y) {
+            const usize i = (static_cast<usize>(y) * k_w + x) * 4;
+            return p[i] + p[i + 1] + p[i + 2];
+        };
+        const int disc_clear = sum(clear, k_w / 2, k_h / 2);
+        const int disc = sum(overcast, k_w / 2, k_h / 2);
+        const int beside = sum(overcast, 4, k_h / 2);
+        std::printf("sun through overcast: clear disc %d; overcast disc %d, beside it %d\n", disc_clear, disc, beside);
+        GIANT_CHECK(disc_clear > 600);              // the disc seen in a clear sky
+        GIANT_CHECK(std::abs(disc - beside) < 40);  // under the deck, grey like the rest
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 a lamp lights the snow falling round it at night, and only the snow") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // Nothing but the night sky ahead; a lamp 2 m in front of the camera.
+    std::vector<LocalLight> lights(1);
+    lights[0].position = {0.0, 2.0, -2.0};
+    lights[0].range = 12.0f;
+    lights[0].intensity = 40.0f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.physical_sky = false;
+    frame.settings.air_light = false; // (the lamp's glow in the air is not what this checks)
+    frame.settings.air_dust = 0.0f;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(5.0f));
+    frame.view.vertical_fov_degrees = 60.0f;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, -0.8f, 0.2f});
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.004f, 0.005f, 0.008f};
+    frame.lighting.ground_light = {0.002f, 0.002f, 0.002f};
+    frame.lighting.exposure = 4.0f;
+    frame.sky.on = true;
+    frame.sky.snow = 1.0f;
+    frame.sky.time = 10.0;
+    const auto draw = [&](bool lamp) {
+        frame.lights = lamp ? std::span<const LocalLight>(lights) : std::span<const LocalLight>();
+        for (int i = 0; i < 6; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto total = [](const std::vector<u8>& p) {
+        long sum = 0;
+        for (usize i = 0; i + 3 < p.size(); i += 4) sum += p[i] + p[i + 1] + p[i + 2];
+        return sum;
+    };
+    const auto dark = draw(false);
+    const auto lit = draw(true);
+    GIANT_CHECK(renderer->last_stats().falling);
+    frame.sky.snow = 0.0f;
+    const auto bare_dark = draw(false);
+    const auto bare_lit = draw(true);
+    std::printf("lamp in the snow: snow %ld -> %ld lit; no snow %ld -> %ld lit\n", total(dark), total(lit),
+                total(bare_dark), total(bare_lit));
+    GIANT_CHECK(total(lit) > total(dark) + 2000);                 // the flakes near it shine
+    GIANT_CHECK(std::abs(total(bare_lit) - total(bare_dark)) < 200); // the empty sky does not
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 after rain the flat ground holds mirror puddles that grow as it gets wetter") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // Dark rough ground to the horizon, seen from eye height looking a little down: the
+    // puddles' mirror shows the bright sky low over the horizon (a skimming view: most of it).
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {400.0f, 1.0f, 400.0f};
+    instances[0].always_mesh = true;
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.12f, 0.12f, 0.12f};
+    materials[0].roughness = 0.85f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.physical_sky = false;
+    frame.view.position = {37.0, 1.7, 11.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(-12.0f));
+    frame.view.vertical_fov_degrees = 50.0f;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.5f, 0.4f, 0.6f});
+    frame.lighting.sun_light = {2.0f, 1.9f, 1.8f};
+    frame.lighting.sky_light = {0.5f, 0.6f, 0.8f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    frame.sky.on = true;
+    frame.sky.sun_top = {3.0f, 3.0f, 3.0f};
+    const auto draw = [&](float wet) {
+        frame.sky.wetness = wet;
+        for (int i = 0; i < 6; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto dry = draw(0.0f);
+    // The ground's pixels (the lower third) brighter than any of the dry ground's by a margin.
+    int dry_max = 0;
+    const auto at = [](const std::vector<u8>& p, u32 x, u32 y) {
+        const usize i = (static_cast<usize>(y) * k_w + x) * 4;
+        return i + 2 < p.size() ? p[i] + p[i + 1] + p[i + 2] : 0;
+    };
+    for (u32 y = k_h * 2 / 3; y < k_h; ++y)
+        for (u32 x = 0; x < k_w; ++x) dry_max = std::max(dry_max, at(dry, x, y));
+    const auto mirrors = [&](const std::vector<u8>& p) {
+        int n = 0;
+        for (u32 y = k_h * 2 / 3; y < k_h; ++y)
+            for (u32 x = 0; x < k_w; ++x) n += at(p, x, y) > dry_max + 60 ? 1 : 0;
+        return n;
+    };
+    const auto damp = draw(0.3f);
+    const auto wet = draw(0.7f);
+    const auto soaked = draw(1.0f);
+    std::printf("puddles: dry max %d; mirror pixels damp %d, wet %d, soaked %d of %u\n", dry_max, mirrors(damp),
+                mirrors(wet), mirrors(soaked), k_w * (k_h - k_h * 2 / 3));
+    GIANT_CHECK(mirrors(damp) == 0);                 // damp ground holds none
+    GIANT_CHECK(mirrors(wet) > 20);                  // wet: some puddles, mirrors
+    GIANT_CHECK(mirrors(soaked) > mirrors(wet));     // they spread as it gets wetter
+    GIANT_CHECK(mirrors(soaked) < k_w * (k_h - k_h * 2 / 3) * 3 / 4); // never the whole road
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 ground above a cloud deck is not in its shadow; fog stands on its floor") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

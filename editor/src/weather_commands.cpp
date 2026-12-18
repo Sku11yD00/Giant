@@ -85,7 +85,7 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                 {"cloud_scale", number(0.25, 4, "The clouds' size (1: about 3 km across).")},
                 {"wind_direction_degrees", number(-360, 360, "Where the wind blows to (0 north, 90 east).")},
                 {"wind_speed", number(0, 200, "Metres a second.")},
-                {"fog_density", number(0, 1, "Ground fog: at 1 things about 150 m away are hidden.")},
+                {"fog_density", number(0, 1, "Ground fog: 0.6 (the fog preset) hides things about 130 m away, 1 (dense) about 30 m.")},
                 {"fog_height", number(1, 10000, "Metres: the fog thins by half each this much higher.")},
                 {"haze", number(0, 10, "Dust and moisture in the air (paler sky, redder sun). Default 1.")},
                 {"precipitation", number(0, 1, "How hard it rains or snows.")},

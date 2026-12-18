@@ -131,6 +131,31 @@ float4 ps_main(float4 position : SV_Position) : SV_Target {
                     const float3 used = read_texture(push.fallback).Load(int3(pixel, 0)).rgb;
                     color += weight * trust * (seen.rgb - used * seen.a);
                 }
+            } else if (!met && float(gloss.y >> 26) / 63.0 < 0.12 && r.y > 0.0) {
+                // A near-mirror's ray into the open (a puddle, still water seen off the ground):
+                // the sky where the screen shows it along the same direction (it is as far as
+                // the sky is from the camera too), clouds and all; else the hemisphere's light,
+                // which has no clouds, no sunset, no sun. The screen's own sky pixels only (a
+                // surface there stood in front of it from the camera, not from here).
+                const float4 clip = f.view_proj[0] * r.x + f.view_proj[1] * r.y + f.view_proj[2] * r.z;
+                if (clip.w > 1e-4) {
+                    const float2 at = clip.xy / clip.w;
+                    const float2 px = float2((at.x * 0.5 + 0.5) * f.width, (0.5 - at.y * 0.5) * f.height);
+                    const float edge = min(min(px.x, f.width - px.x) / f.width, min(px.y, f.height - px.y) / f.height);
+                    const float sharp = 1.0 - saturate((float(gloss.y >> 26) / 63.0 - 0.08) / 0.04);
+                    const float fade = saturate(edge * 12.0) * sharp;
+                    if (fade > 0.0) {
+                        const int2 q = clamp(int2(px), int2(0, 0), int2(int(f.width) - 1, int(f.height) - 1));
+                        if (read_texture_float(push.depth).Load(int3(q, 0)) <= 0.0) {
+                            const float across = 2.0 * cone_tan / max(pixel_tan, 1e-6);
+                            const float4 seen = seen_light(radiance, f, q, across);
+                            if (seen.a > 0.0) {
+                                const float3 used = read_texture(push.fallback).Load(int3(pixel, 0)).rgb;
+                                color += weight * (fade * seen.a) * (seen.rgb / seen.a - used);
+                            }
+                        }
+                    }
+                }
             } else if (!met && end_trust > 0.0 && push.blur != 0u) {
                 // Into the open: what of its cone the things round where it ended fill (none of a
                 // narrow cone's: the pixel there is not what the ray met).

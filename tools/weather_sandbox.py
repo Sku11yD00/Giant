@@ -12,7 +12,8 @@ keyboard):
                  snow, blizzard, fog
     O / P        the weather changes on its own (its spells, two hours each, passed in two minutes) / it stays
     - / =        the wind: calm / a gale (kept as the weather changes, until set again)
-    [ / ]        ground fog: none / thick (kept as the weather changes, until set again)
+    [ / ]        ground fog thinner / thicker, in 6 steps from none to dense (about 30 m seen); kept as the
+                 weather changes, until set again
     F1 to F8     the time: dawn twilight (3:40), sunrise (4:20), morning (8:00), noon, afternoon (17:00),
                  sunset (19:45), dusk (20:30), night (23:30)
     T / Y        the clock runs (a day in about two and a half minutes) / stops
@@ -55,7 +56,9 @@ CLOCK_FAST = 600.0         # game seconds a real second while the clock runs: a 
 MOON_DAYS = (168, 183)     # a full moon and a new one (engine/world clock: new on day 1, a month 365/12 days)
 WEATHER_PACE = 60.0        # the weather's clock while it changes on its own: a 2-hour spell in 2 minutes
 WIND = {"minus": 1.0, "equals": 25.0}
-FOG = {"left_bracket": 0.0, "right_bracket": 0.6}
+# Ground fog, stepped thinner / thicker by [ and ] (set_weather's fog_density: 0.6 is the fog
+# preset's, about 130 m seen; 1 a dense fog, about 30 m).
+FOG_STEPS = (0.0, 0.15, 0.35, 0.6, 0.8, 1.0)
 # Where the lift takes you: (name, feet x, metres over the town, z). The first is the street, where play starts.
 VIEWS = (("the street", 0.0, 0.0, 36.0), ("over the square, 30 m", 0.0, 30.0, 48.0), ("300 m up", 0.0, 300.0, 0.0),
          ("at the clouds, 1.5 km", 0.0, 1500.0, 0.0), ("over the clouds, 6 km", 0.0, 6000.0, 0.0),
@@ -99,8 +102,9 @@ def key_plan():
              ("p", ("changes", 0.0), None, "the weather stays as it is"),
              ("minus", ("wind", WIND["minus"]), "- / =  wind calm / a gale", "the wind: calm"),
              ("equals", ("wind", WIND["equals"]), None, "the wind: a gale"),
-             ("left_bracket", ("fog", FOG["left_bracket"]), "[ / ]  ground fog none / thick", "ground fog: none"),
-             ("right_bracket", ("fog", FOG["right_bracket"]), None, "ground fog: thick")]
+             ("left_bracket", ("fog", -1), "[ / ]  ground fog thinner / thicker (6 steps, none to dense)",
+              "ground fog: thinner"),
+             ("right_bracket", ("fog", 1), None, "ground fog: thicker")]
     for i, (key, hours, name) in enumerate(TIMES):
         plan.append((key, ("time", hours), "F1 to F8  dawn, sunrise, morning, noon, afternoon, sunset, dusk, night"
                      if i == 0 else None, f"the time: {name}"))
@@ -258,8 +262,12 @@ class Sandbox:
             self.wind = value
             tool("set_weather", {"wind_speed": value, "over_seconds": over(2.0)})
         elif kind == "fog":
-            self.fog = value
-            tool("set_weather", {"fog_density": value, "over_seconds": over(3.0)})
+            now = self.fog
+            if now is None:
+                now = float(tool("get_weather")["weather"].get("fog_density", 0.0))
+            at = min(range(len(FOG_STEPS)), key=lambda i: abs(FOG_STEPS[i] - now))
+            self.fog = FOG_STEPS[max(0, min(len(FOG_STEPS) - 1, at + value))]
+            tool("set_weather", {"fog_density": self.fog, "over_seconds": over(2.0)})
         elif kind == "time":
             tool("set_time", {"hours": value})
         elif kind == "clock":
@@ -451,9 +459,11 @@ def check(editor, box, plan):
     expect(abs(tool("get_weather")["weather"]["wind_speed"] - WIND["equals"]) < 1e-3, "= blows a gale")
     press("minus")
     expect(abs(tool("get_weather")["weather"]["wind_speed"] - WIND["minus"]) < 1e-3, "- calms the wind")
-    press("right_bracket")
-    expect(abs(tool("get_weather")["weather"]["fog_density"] - FOG["right_bracket"]) < 1e-3, "] thickens the fog")
-    press("left_bracket")
+    for _ in range(len(FOG_STEPS)):
+        press("right_bracket")
+    expect(abs(tool("get_weather")["weather"]["fog_density"] - FOG_STEPS[-1]) < 1e-3, "] thickens the fog to dense")
+    for _ in range(len(FOG_STEPS)):
+        press("left_bracket")
     expect(tool("get_weather")["weather"]["fog_density"] == 0.0, "[ clears the fog")
     press("o")
     expect(tool("get_weather")["weather"]["changes"] > 0.0, "O lets the weather change")
