@@ -85,8 +85,11 @@ float exit_distance(float3 p, float3 inv_dir, float3 lo, float3 size) {
 
 // A voxel's colour (RGB565, sRGB-ish: squared to linear) and normal
 // (octahedral, 8 bits a component), as voxel::Brick packs them.
+// (A cut voxel's red and blue: 4 bits each over its kept crowns' bits, voxel::pack_cut_voxel.)
 float3 unpack_color(uint v) {
-    const float3 c = float3(float((v >> 11) & 31u) / 31.0, float((v >> 5) & 63u) / 63.0, float(v & 31u) / 31.0);
+    const bool cut = ((v >> 16) & 255u) == 0u && (v >> 24) != 0u;
+    const float3 c = cut ? float3(float((v >> 12) & 15u) / 15.0, float((v >> 5) & 63u) / 63.0, float((v >> 1) & 15u) / 15.0)
+                         : float3(float((v >> 11) & 31u) / 31.0, float((v >> 5) & 63u) / 63.0, float(v & 31u) / 31.0);
     return c * c;
 }
 
@@ -99,9 +102,16 @@ bool water_voxel(uint v) { return (v >> 16) == 0u; }
 bool cut_voxel(uint v) { return ((v >> 16) & 255u) == 0u && (v >> 24) != 0u; }
 float cut_bottom(uint v) { return float(v >> 28) / 16.0; }
 float cut_top(uint v) { return float(((v >> 24) & 15u) + 1u) / 16.0; }
-// How much of a voxel is filled, for cones that take voxels as fog (1 but
-// for a cut voxel: its slab's height).
+// A thin far wood's share of crowns kept (brick.h, pack_cut_voxel: quarters in the colour's lowest
+// red and blue bits; 1: all, a wood whole or no wood).
+float cut_keep(uint v) {
+    const uint quarters = ((v >> 10) & 2u) | (v & 1u);
+    return cut_voxel(v) && quarters != 0u ? float(quarters) * 0.25 : 1.0;
+}
+// How much of a voxel is filled (1 but for a cut voxel: its slab's height).
 float voxel_fill(uint v) { return cut_voxel(v) ? cut_top(v) - cut_bottom(v) : 1.0; }
+// How much it hides, for cones that take voxels as fog: its fill, a thin wood's by its crowns kept.
+float voxel_opacity(uint v) { return voxel_fill(v) * cut_keep(v); }
 
 // A far wood's crowns over a cut voxel's slab: how high the canopy stands at world (x, z),
 // 1 on a crown's top, 0 between crowns. Crowns `size` metres apart, one a square of that size,
@@ -109,8 +119,9 @@ float voxel_fill(uint v) { return cut_voxel(v) ? cut_top(v) - cut_bottom(v) : 1.
 // tallest's), by a hash of the square (so the same at every level and from frame to frame);
 // their rows bent by a slow wave each way. `slope`: how the height changes a metre along x and
 // z (of the crown standing highest there; its foot's steepness capped at half its height's).
+// `keep`: the share of squares with a crown (a thin wood's, cut_keep; by a hash of its own).
 static const float k_crown_blend = 0.3; // of a crown's height: over this much its slope fades to level, towards a neighbour or its foot
-float crown_shape(float2 xz, float size, out float2 slope) {
+float crown_shape(float2 xz, float size, float keep, out float2 slope) {
     // (Rows of crowns bent a little: no straight lanes into the distance.)
     // (A wave of parabolas, -1 to 1 over a period of 1: as a sine's, with no sine to pay for at
     // each sample along a ray.)
@@ -127,8 +138,14 @@ float crown_shape(float2 xz, float size, out float2 slope) {
             const float2 c = cell + toward + float2(float(i), float(j));
             const int2 ci = int2(c);
             const uint k = hash(uint(ci.x) * 73856093u ^ uint(ci.y) * 19349663u);
+            if (keep < 1.0 && float(hash(k) & 1023u) >= keep * 1024.0) {
+                continue; // (a thin wood: no crown in this square)
+            }
             const float2 centre = c + 0.5 + (float2(float(k & 255u), float((k >> 8) & 255u)) / 255.0 - 0.5) * 0.25; // (an eighth of a square off at most: so no crown reaches past the squares looked at)
-            const float r = 0.65 + 0.2 * float((k >> 16) & 255u) / 255.0; // (rows overlap at the foot: no lane between them)
+            // (A thin wood's crowns narrower too, by the root of its share kept: with half the squares
+            // kept at full width its crowns still met as a carpet, PC 2026-12-18; so the ground
+            // shows about as much as its cover leaves.)
+            const float r = (0.65 + 0.2 * float((k >> 16) & 255u) / 255.0) * (keep < 1.0 ? 0.85 * sqrt(keep) : 1.0); // (rows overlap at the foot: no lane between them)
             const float2 d = (q - centre) / r;
             const float tall = 0.7 + 0.3 * float(k >> 24) / 255.0; // (trees of their own heights: a wood's top is not level)
             const float high2 = tall * tall * (1.0 - dot(d, d));
@@ -155,6 +172,7 @@ static const float k_crown_size = 8.0; // metres between crowns, at every level 
 static const float k_crown_dip = 4.0;  // metres down between them (a voxel's height at most)
 static const uint k_crown_samples = 12; // along the ray through the crowns' band, at most
 static const uint k_crown_halves = 2;   // halvings of the last step to where the view meets a crown (to a quarter of it)
+static const float k_thin_voxel = 32.0; // metres: a thin wood's gaps in voxels finer than this (some 2 to 2.9 km out; voxel::k_thin_voxel: coarser, a lower slab)
 
 // A far wood's side face as a wall of leaves, met at `world` (metres), `off` from the voxel's
 // middle in voxels (on the face: half a voxel along x or z): enter_woods' `woods` for it. The
@@ -165,7 +183,7 @@ float4 wall_of_leaves(float3 world, float3 off) {
     const float3 along = by_x ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
     const float2 uv = float2(dot(world, along) + dot(world, face) * 0.5, world.y);
     float2 slope;
-    const float h = crown_shape(uv, k_crown_size, slope);
+    const float h = crown_shape(uv, k_crown_size, 1.0, slope);
     // (Leaves face the sky more than the wall does: a normal along the face would leave it dark
     // whenever the sun is behind the wood.)
     return float4(normalize(float3(0.0, 1.0, 0.0) + 0.3 * face - along * (0.5 * k_crown_dip * slope.x)),
@@ -185,10 +203,32 @@ float4 wall_of_leaves(float3 world, float3 off) {
 // on its risers, not flat panels), xyz the wall's normal there (only with `walls`: else -2); w 0 to 1: on a crown carved in
 // the band, how high on it (0 between crowns, 1 on a top), xyz the crown's normal there; w -1:
 // the slab's flat top (not carved). `shift`: camera-relative to world (y for the walls).
+// `keep` under 1: a thin wood (cut_keep), its crowns only in that share of their squares, and no
+// wood under the band or between crowns: crowns on unseen trunks, the ground showing between
+// them, whichever way the ray comes (no walls, no solid floor: a thin wood's voxels stood as pale
+// green blocks, the owner's PC 2026-12-17).
 float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bool carved, float top, float band_dip,
-                  float3 shift, bool walls, bool outside, out float4 woods) {
-    const float t_in = enter_distance(p, inv_dir, lo, hi);
-    const float3 at = p + dir * max(t_in, 0.0);
+                  float3 shift, bool walls, bool outside, float keep, out float4 woods) {
+    float t_in = enter_distance(p, inv_dir, lo, hi);
+    float3 at = p + dir * max(t_in, 0.0);
+    const bool thin = keep < 1.0;
+    if (thin && t_in >= 0.0) {
+        // (Only the band: come in under it, the ray goes on to where it rises into it, if it does.)
+        const float band_floor = top - band_dip;
+        if (!carved || (at.y <= band_floor && dir.y <= 0.0)) {
+            woods = float4(0.0, 1.0, 0.0, -1.0);
+            return -1.0;
+        }
+        if (at.y < band_floor) {
+            const float rise = t_in + (band_floor - at.y) / dir.y;
+            if (rise >= t_in + exit_distance(at, inv_dir, lo, hi - lo)) {
+                woods = float4(0.0, 1.0, 0.0, -1.0);
+                return -1.0;
+            }
+            t_in = rise;
+            at = p + dir * t_in;
+        }
+    }
     const bool side = t_in >= 0.0 && at.y < hi.y - 1e-3 * (hi.x - lo.x);
     woods = float4(0.0, 1.0, 0.0, side ? -2.0 : -1.0);
     const float3 off = (at - 0.5 * (lo + hi)) / (hi - lo);
@@ -204,11 +244,11 @@ float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bo
     // were a field of boxes and steps, the owner's PC, 2026-12-12). (From a wood's voxel next to it,
     // between its crowns, it stays the band: no holes down a flat wood's voxels' faces.)
     // (Twice the band at most: deeper, crowns k_crown_size apart would stand as spires.)
-    const float dip = side && walls && outside && carved && top <= hi.y + 1e-3 * (hi.x - lo.x)
+    const float dip = !thin && side && walls && outside && carved && top <= hi.y + 1e-3 * (hi.x - lo.x)
                           ? max(band_dip, min(top - lo.y, 2.0 * k_crown_dip))
                           : band_dip;
     const float band = top - dip; // (under it: solid)
-    if (!carved || at.y <= band) {
+    if (!thin && (!carved || at.y <= band)) {
         if (wall) {
             woods = wall_of_leaves(at + shift, off);
         }
@@ -233,8 +273,8 @@ float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bo
         const float3 q = p + dir * t;
         const float2 xz = q.xz + shift.xz;
         float2 slope;
-        const float h = crown_shape(xz, k_crown_size, slope);
-        if (q.y <= top - dip * (1.0 - h)) {
+        const float h = crown_shape(xz, k_crown_size, keep, slope);
+        if (q.y <= top - dip * (1.0 - h) && (!thin || h > 0.0)) {
             if (side && s == 0u && !walls) {
                 return t; // (woods: a side)
             }
@@ -252,8 +292,8 @@ float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bo
                     const float t_mid = 0.5 * (t_out + t_hit);
                     const float3 m = p + dir * t_mid;
                     float2 slope_mid;
-                    const float h_mid = crown_shape(m.xz + shift.xz, k_crown_size, slope_mid);
-                    if (m.y <= top - dip * (1.0 - h_mid)) {
+                    const float h_mid = crown_shape(m.xz + shift.xz, k_crown_size, keep, slope_mid);
+                    if (m.y <= top - dip * (1.0 - h_mid) && (!thin || h_mid > 0.0)) {
                         t_hit = t_mid;
                         h_hit = h_mid;
                         slope_hit = slope_mid;
@@ -274,7 +314,7 @@ float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bo
         }
     }
     woods = float4(0.0, 1.0, 0.0, 0.0); // (the band's floor, between crowns)
-    return sure ? t_end : -1.0;
+    return sure && !thin ? t_end : -1.0;
 }
 
 float3 unpack_normal(uint v) {
@@ -456,6 +496,7 @@ bool march_voxels_carved(VoxelWorld w, float3 origin, float3 dir, uint first_lev
                 // more woods (or something else) are over it, and it is not carved.
                 float top = cell_min.y + cut_top(found) * voxel;
                 bool carved = crowns && cut_top(found) < 1.0;
+                bool known = true; // (what is over it: else a brick not built yet, or the window's top)
                 if (crowns && !carved) {
                     uint above = 0u;
                     bool open = false;
@@ -466,13 +507,16 @@ bool march_voxels_carved(VoxelWorld w, float3 origin, float3 dir, uint first_lev
                     } else if (sample_y + 1 < n) {
                         const uint over = table.Load((sample_level * slots + slot_of(sample_brick + int3(0, 1, 0), n)) * 4);
                         open = over == k_no_brick; // (one not built yet: unknown, left flat)
+                        known = over != k_unbuilt;
                         if (over != k_no_brick && over != k_unbuilt) {
                             const uint up = uint(v.x + 64 * v.z);
                             const uint over_base = over * k_brick_bytes;
                             open = ((pool.Load(over_base + bits_at + (up >> 5) * 4) >> (up & 31u)) & 1u) == 0u;
                             above = open ? 0u : pool.Load(over_base + 64 + up * 4);
                         }
-                    } // (else the window's top: unknown, left flat)
+                    } else {
+                        known = false; // (the window's top: unknown, left flat)
+                    }
                     if (open) {
                         carved = true;
                     } else if (cut_voxel(above) && cut_bottom(above) == 0.0 && cut_top(above) < 1.0) {
@@ -506,10 +550,18 @@ bool march_voxels_carved(VoxelWorld w, float3 origin, float3 dir, uint first_lev
                     }
                 }
                 const float3 shift = float3(sample_brick) * sample_size - sample_min; // camera-relative to world
+                // (A thin wood's gaps only with its crowns carved, and in voxels finer than
+                // k_thin_voxel: past those its crowns are a few pixels wide, and gaps between them
+                // would sparkle as the camera moves; there it is whole, as a wood is.)
+                // (Nor where what is over it is not known, a brick not built yet: whole, as before,
+                // not a gap the whole wood's height while it streams.)
+                const float keep = crowns && voxel < k_thin_voxel && (carved || known) ? cut_keep(found) : 1.0;
                 into = enter_woods(p, dir, inv_dir, cell_min + float3(0.0, cut_bottom(found) * voxel, 0.0),
                                    cell_min + float3(voxel, cut_top(found) * voxel, voxel), carved, top,
-                                   top - max(top - dip, lowest), shift, walls, outside, woods);
-                outside = false; // (a wood's voxel passed: what comes next is among its crowns)
+                                   top - max(top - dip, lowest), shift, walls, outside, keep, woods);
+                // (A wood's voxel passed: what comes next is among its crowns. Not a thin wood's
+                // passed through: a thick wood's edge behind its fringe keeps its walls of leaves.)
+                outside = outside && keep < 1.0 && into < 0.0;
             }
             if (into >= 0.0 && t + into < t_limit) {
                 hit_t = t + into;

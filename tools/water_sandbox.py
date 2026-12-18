@@ -249,7 +249,10 @@ def build(tool, folder):
     tool("set_live_water", {"on": True})
     tool("set_water_rocks", {"on": True})
     tool("set_water_falls", {"on": True, "amount": 1.0})
-    tool("set_world_streaming", {"scatter_radius": 600})
+    # Trees as trees over the whole valley (2,048 m a side): the placer's default reach. At 600 m the
+    # hillsides past it were far tiles, a thin wood's voxels 4 m wide that read as pale green blocks
+    # (the owner's PC, 2026-12-17). The valley gate draws the same valley at this reach in budget.
+    tool("set_world_streaming", {"scatter_radius": 2048})
 
 
 def open_views(tool, places):

@@ -599,6 +599,29 @@ GIANT_TEST("voxel: a cut voxel keeps its slab in sixteenths, at least one, facin
     GIANT_CHECK(cut_bottom(upside) == 0.5f && cut_top(upside) == 9.0f / 16.0f);
     const u32 unknown = pack_cut_voxel(c, nan, nan);
     GIANT_CHECK(cut_voxel(unknown) && cut_bottom(unknown) == 0.0f && cut_top(unknown) == 1.0f);
+    // A thin wood's crowns kept, in quarters, in the colour's lowest red and blue bits: all by
+    // default and for any share from 7/8 up or under 1/8; the slab and colour as without.
+    GIANT_CHECK(cut_keep(v) == 1.0f && cut_keep(pack_cut_voxel(c, 0.3f, 0.55f, 0.9f)) == 1.0f &&
+                cut_keep(pack_cut_voxel(c, 0.3f, 0.55f, 0.1f)) == 1.0f && cut_keep(pack_cut_voxel(c, 0.3f, 0.55f, nan)) == 1.0f);
+    for (const float keep : {0.25f, 0.5f, 0.75f}) {
+        for (const Vec3 shade : {Vec3{0.0f, 0.0f, 0.0f}, c, Vec3{1.0f, 1.0f, 1.0f}}) {
+            const u32 k = pack_cut_voxel(shade, 0.3f, 0.55f, keep);
+            GIANT_CHECK(cut_keep(k) == keep && cut_voxel(k) && !water_voxel(k) && cut_bottom(k) == 4.0f / 16.0f &&
+                        cut_top(k) == 9.0f / 16.0f);
+            const Vec3 got = unpack_color(k);
+            GIANT_CHECK(std::fabs(got.x - shade.x) < 0.07f && std::fabs(got.y - shade.y) < 0.05f && std::fabs(got.z - shade.z) < 0.07f);
+        }
+    }
+    // Rounded alike whatever is kept: a dark wood's colour the same in each (no seams of hue
+    // where woods kept by different shares meet).
+    const Vec3 dark{0.04f, 0.09f, 0.025f};
+    const Vec3 all = unpack_color(pack_cut_voxel(dark, 0.0f, 1.0f));
+    for (const float keep : {0.25f, 0.5f, 0.75f}) {
+        GIANT_CHECK(unpack_color(pack_cut_voxel(dark, 0.0f, 1.0f, keep)) == all);
+    }
+    GIANT_CHECK(std::fabs(all.x - dark.x) < 0.3f * dark.x && std::fabs(all.y - dark.y) < 0.1f * dark.y &&
+                std::fabs(all.z - dark.z) < 0.5f * dark.z);
+    GIANT_CHECK(cut_keep(pack_voxel(c, {0.0f, 1.0f, 0.0f})) == 1.0f && cut_keep(pack_voxel({1.0f, 1.0f, 1.0f}, {0.0f, 1.0f, 0.0f})) == 1.0f);
     // Not cut: the whole of it.
     GIANT_CHECK(cut_bottom(pack_voxel(c, {0.0f, 1.0f, 0.0f})) == 0.0f && cut_top(pack_voxel(c, {0.0f, 1.0f, 0.0f})) == 1.0f);
 }
@@ -678,16 +701,48 @@ GIANT_TEST("voxel: a block of small things fills voxels by its cover, as stand-i
                 !brick.occupied(voxel_index(1, 4, 1)) && !brick.occupied(voxel_index(1, 2, 2)) && !brick.occupied(voxel_index(4, 2, 1)));
     GIANT_CHECK(unpack_normal(brick.voxels[inside]).y > 0.99f && std::fabs(unpack_color(brick.voxels[inside]).y - 0.5f) < 0.05f);
     // Half covered: whole (a far wood's gaps are too small to see from afar; picked out at random they
-    // showed as a checker of cubes). Thinly covered: about that share of the columns, each whole up
-    // its height (filled or not by squares), the same ones each time; none: nothing; outside or
-    // empty: nothing.
+    // showed as a checker of cubes), all its crowns kept. Thinly covered (from a quarter of
+    // k_wood_whole): every voxel, keeping its share of crowns, in quarters (so its voxels are
+    // crowns with the ground between, not pale blocks). Thinner still: about that share of a
+    // quarter's columns, each whole up its height (filled or not by squares), the same ones each
+    // time, keeping a quarter; none: nothing; outside or empty: nothing.
     b.reset(2.0f, 7);
     b.add_block({0.0f, 0.0f, 0.0f}, {16.0f, 16.0f, 16.0f}, green, 0.5f);
-    GIANT_CHECK(b.build().count() == 512);
+    brick = b.build();
+    GIANT_CHECK(brick.count() == 512 && cut_keep(brick.voxels[inside]) == 1.0f);
     b.reset(2.0f, 7);
     b.add_block({0.0f, 0.0f, 0.0f}, {16.0f, 16.0f, 16.0f}, green, 0.2f);
     brick = b.build();
-    GIANT_CHECK(brick.count() > 512 / 20 && brick.count() < 512 * 4 / 10 && brick.count() % 8 == 0);
+    GIANT_CHECK(brick.count() == 512 && cut_keep(brick.voxels[inside]) == 0.5f); // (0.2 / 0.35: about 0.57)
+    GIANT_CHECK(std::fabs(unpack_color(brick.voxels[inside]).y - 0.5f) < 0.05f);
+    b.reset(2.0f, 7);
+    b.add_block({0.0f, 0.0f, 0.0f}, {16.0f, 16.0f, 16.0f}, green, 0.3f);
+    GIANT_CHECK(cut_keep(b.build().voxels[inside]) == 0.75f);
+    b.reset(2.0f, 7);
+    b.add_block({0.0f, 0.0f, 0.0f}, {16.0f, 16.0f, 16.0f}, green, 0.04f);
+    brick = b.build();
+    GIANT_CHECK(brick.count() > 512 / 5 && brick.count() < 512 * 8 / 10 && brick.count() % 8 == 0);
+    for (u32 k = 0; k < k_brick_voxels; ++k) {
+        GIANT_CHECK(!brick.occupied(k) || cut_keep(brick.voxels[k]) == 0.25f);
+    }
+    // As coarse as k_thin_voxel: no gaps (they would sparkle), a lower slab coloured towards its
+    // ground by what is not wood, all kept.
+    b.reset(k_thin_voxel, 7);
+    const Vec3 soil{0.3f, 0.2f, 0.1f};
+    b.add_triangle({0.0f, 0.5f * k_thin_voxel, 0.0f}, {0.0f, 0.5f * k_thin_voxel, k_thin_voxel},
+                   {k_thin_voxel, 0.5f * k_thin_voxel, 0.0f}, soil, false, 1.0f, {}, true);
+    b.add_block({0.0f, 0.5f * k_thin_voxel, 0.0f}, {k_thin_voxel, 0.5f * k_thin_voxel + 12.0f, k_thin_voxel}, green, 0.15f);
+    const Brick coarse_brick = b.build();
+    const u32 coarse = coarse_brick.voxels[voxel_index(0, 0, 0)];
+    GIANT_CHECK(coarse_brick.occupied(voxel_index(0, 0, 0)) && cut_voxel(coarse) && cut_keep(coarse) == 1.0f);
+    GIANT_CHECK(cut_top(coarse) < 0.5f + 12.0f / k_thin_voxel - 1.0f / 16.0f);
+    GIANT_CHECK(unpack_color(coarse).x > 0.08f && unpack_color(coarse).y < 0.45f);
+    // A wood going on up into the next voxel: whole to it there (no gap between the two).
+    b.reset(k_thin_voxel, 7);
+    b.add_block({0.0f, 0.75f * k_thin_voxel, 0.0f}, {k_thin_voxel, 1.25f * k_thin_voxel, k_thin_voxel}, green, 0.15f);
+    const Brick across = b.build();
+    GIANT_CHECK(cut_top(across.voxels[voxel_index(0, 0, 0)]) == 1.0f && cut_bottom(across.voxels[voxel_index(0, 1, 0)]) == 0.0f &&
+                cut_top(across.voxels[voxel_index(0, 1, 0)]) < 0.25f);
     for (u32 z = 0; z < 8; ++z) {
         for (u32 x = 0; x < 8; ++x) {
             for (u32 y = 1; y < 8; ++y) {
@@ -697,7 +752,7 @@ GIANT_TEST("voxel: a block of small things fills voxels by its cover, as stand-i
     }
     BrickBuilder again;
     again.reset(2.0f, 7);
-    again.add_block({0.0f, 0.0f, 0.0f}, {16.0f, 16.0f, 16.0f}, green, 0.2f);
+    again.add_block({0.0f, 0.0f, 0.0f}, {16.0f, 16.0f, 16.0f}, green, 0.04f);
     GIANT_CHECK(again.build().occupancy == brick.occupancy);
     b.reset(2.0f, 7);
     GIANT_CHECK(b.add_block({0.0f, 0.0f, 0.0f}, {16.0f, 16.0f, 16.0f}, green, 0.0f) == 0 &&
