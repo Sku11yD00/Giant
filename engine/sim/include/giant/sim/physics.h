@@ -406,6 +406,12 @@ public:
     // Sent twice before then, it goes where it was last sent; put
     // somewhere with set_transform meanwhile, it stays there.
     void move_kinematic(BodyId id, const DVec3& position, const Quat& rotation);
+    // A kinematic body's shape scaled by `by` along its own axes from the shape it was made with
+    // (rescaled again: from that same shape, never compounded; `by` all 1: as made). What it now
+    // reaches into is pushed out by the next step. False (left as it is): not a kinematic body, a
+    // character's or a bone, or a scale its shape cannot take (zero, not finite, or skewing a
+    // part turned within it).
+    bool rescale_kinematic(BodyId id, Vec3 by);
 
     // Moves time on by `seconds` (see the top of this file); returns the
     // fixed steps run.

@@ -194,9 +194,10 @@ public:
     // changed (a lookup each).
     void set_driven(const world::Scene& scene, std::span<const world::EntityId> ids);
     // A driven entity's body sent to `to`, reached by the end of the next step that runs (pushing
-    // what is in the way); put there at once (a teleport, pushing nothing) the first time its
-    // kinematic body is seen, or with `jump` (a cut, a loop going round). False: not driven, or its
-    // body not made kinematic yet (still queued: nothing is moved).
+    // what is in the way, carrying what stands on it); put there at once (a teleport, pushing
+    // nothing) the first time its kinematic body is seen, or with `jump` (a cut, a loop going
+    // round). `to.scale` over the scene's scales its shape (only when it changed: cheap). False:
+    // not driven, or its body not made kinematic yet (still queued: it is made where `to` puts it).
     bool drive(world::EntityId id, const world::Transform& to, bool jump);
     bool driven(world::EntityId id) const { return m_driven.count(id) != 0; }
     usize driven_count() const { return m_driven.size(); }
@@ -273,9 +274,16 @@ private:
     u64 m_scene = 0;
     std::vector<world::Kit> m_kits;
     std::unordered_map<world::EntityId, Tracked> m_entities;
-    // Driven entities (set_driven), each with the kinematic body last put where it was sent
-    // (k_no_body: none yet: the next drive puts it there at once).
-    std::unordered_map<world::EntityId, BodyId> m_driven;
+    // Driven entities (set_driven): the kinematic body last put where it was sent (k_no_body:
+    // none yet: the next drive puts it there at once), the scale its shape was last given (over
+    // the scene's), and where it was sent while its kinematic body waited to be made (made there,
+    // not where the scene puts it: no frame back at home under what stands on it).
+    struct Driven {
+        BodyId body = k_no_body;
+        Vec3 scaled{1.0f, 1.0f, 1.0f};
+        std::optional<world::Transform> waiting;
+    };
+    std::unordered_map<world::EntityId, Driven> m_driven;
     std::vector<world::EntityId> m_driven_scratch; // (set_driven's: those let go, grown once)
     // Dynamic entities let go: where they were last driven, made there (and drawn there) when made
     // again, not back where the scene put them.

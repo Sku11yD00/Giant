@@ -85,6 +85,8 @@ public:
     // or a loop going round, puts it there at once). Kits stay fixed. Those no longer posed, or
     // all when not simulating, are let go: made again as the scene has them (a dynamic one where
     // it was last driven). A lookup each when the set is the same; nothing allocated once grown.
+    // Called before update's step (main), so each body is where it is drawn by the frame's end and
+    // carries what stands on it; a track's scale over the scene's scales its body's shape.
     void drive_posed(const world::Scene& scene, const std::unordered_map<world::EntityId, world::Transform>& posed,
                      double seconds);
     static constexpr double k_drive_jump_speed = 120.0; // m/s
