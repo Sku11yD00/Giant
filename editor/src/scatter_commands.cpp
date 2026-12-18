@@ -1042,7 +1042,7 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
          "sea's); needs water: create_water) or "
          "rocky_slope (rocks, trees, bushes, grass, flowers: rocks on steep ground, sparse trees between) or "
          "trailside (rocks, roots, sticks, pebbles: along the ground recipe's paths, stones and roots at their "
-         "edges, sticks just off them, pebbles on them; followed live as a path moves; needs a path step). A role "
+         "edges, sticks and pebbles on the verge, none on the surface; followed live as a path moves; needs a path step). A role "
          "left out has no layer. Grass and flowers are dense layers (grown on the GPU about the camera; meshes or "
          "shapes only; at most 16 items over all the scene's dense layers, more refused), kept out of water "
          "(keep_out_of_water: lakes, rivers, the sea). `area` and `outline` hold every layer. The layers are "

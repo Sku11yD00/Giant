@@ -135,7 +135,8 @@ const std::vector<BiomeSpec>& biomes() {
               {"id": "size", "op": "transform", "inputs": ["few"], "scale": [0.4, 1.2], "align": 0.8, "sink": 0.1}])"),
           dense("grass", 0.35f, 0.85f, 20.0f, 0.3f, 35.0f, 40.0f), dense("flowers", 1.4f, 0.4f, 16.0f, 0.7f, 25.0f, 30.0f)}},
         // Along trails and roads (the recipe's paths, any surface): stones and roots at their edges,
-        // fallen sticks just off them, pebbles strewn on them. Followed live as a path is drawn or
+        // fallen sticks and pebbles on the verge. All just outside the surface (offsets out from its
+        // edge), so none lies on a road's asphalt or crosses a narrow trail. Followed live as a path is drawn or
         // moved (the scatter world's paths are made again on a worker, its cells placed again).
         {"trailside",
          {graphed("rocks", R"([
@@ -143,7 +144,7 @@ const std::vector<BiomeSpec>& biomes() {
               {"id": "few", "op": "keep", "inputs": ["points"], "share": 0.45},
               {"id": "size", "op": "transform", "inputs": ["few"], "scale": [0.35, 1.1], "align": 0.8, "sink": 0.08}])"),
           graphed("roots", R"([
-              {"id": "points", "op": "along", "feature": "paths", "spacing": 4, "jitter": 1, "offset": -0.15, "seed": 2},
+              {"id": "points", "op": "along", "feature": "paths", "spacing": 4, "jitter": 1, "offset": 0.1, "seed": 2},
               {"id": "few", "op": "keep", "inputs": ["points"], "share": 0.35},
               {"id": "size", "op": "transform", "inputs": ["few"], "scale": [0.6, 1.3], "align": 1, "sink": 0.05}])"),
           graphed("sticks", R"([
@@ -152,7 +153,7 @@ const std::vector<BiomeSpec>& biomes() {
               {"id": "clear", "op": "avoid_layer", "inputs": ["few"], "layer": "@rocks", "distance": 0.6},
               {"id": "size", "op": "transform", "inputs": ["clear"], "scale": [0.6, 1.4], "align": 1}])"),
           graphed("pebbles", R"([
-              {"id": "points", "op": "along", "feature": "paths", "spacing": 2.5, "jitter": 1, "offset": -0.9, "seed": 4},
+              {"id": "points", "op": "along", "feature": "paths", "spacing": 4, "jitter": 1, "offset": 0.25, "seed": 4},
               {"id": "few", "op": "keep", "inputs": ["points"], "share": 0.3},
               {"id": "size", "op": "transform", "inputs": ["few"], "scale": [0.12, 0.35], "align": 1, "sink": 0.02}])")}},
         {"rocky_slope",

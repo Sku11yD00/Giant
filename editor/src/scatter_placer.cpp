@@ -19,20 +19,29 @@ bool in_i32(i64 v) { return v >= std::numeric_limits<i32>::min() && v <= std::nu
 
 } // namespace
 
+// A dent reaching a cell, ready for its points: its turn and reach worked out once.
+struct CellCrusher {
+    world::Dent dent;
+    double x = 0.0, z = 0.0, c = 1.0, s = 0.0, reach = 0.0;
+};
+
 // Drops the points from `from` on that lie where the dents pressed the ground down at least
-// `deep` times their scale (trees fall instead: kept).
-static void crush_points(std::span<const ScatterPlacer::Crusher> dents, const world::ScatterLayer& layer, float deep,
-                  std::vector<world::ScatterPoint>& points, usize from) {
+// `deep` times their scale (an item about a metre across at scale 1). Trees fall instead and a
+// kit (a building, a fence) stands: kept.
+static void crush_points(std::span<const CellCrusher> dents, const world::ScatterLayer& layer, float deep,
+                         std::vector<world::ScatterPoint>& points, usize from) {
     usize out = from;
     for (usize n = from; n < points.size(); ++n) {
         const world::ScatterPoint& p = points[n];
         bool crushed = false;
-        if (p.item >= layer.items.size() || !layer.items[p.item].tree) {
+        const bool soft = p.item >= layer.items.size() ||
+                          (!layer.items[p.item].tree && layer.items[p.item].shape != world::Shape::kit);
+        if (soft) {
             double lowered = 0.0;
-            for (const ScatterPlacer::Crusher& d : dents) {
+            for (const CellCrusher& d : dents) {
                 const double dx = p.transform.position.x - d.x, dz = p.transform.position.z - d.z;
-                const double c = std::cos(static_cast<double>(d.dent.yaw)), s = std::sin(static_cast<double>(d.dent.yaw));
-                lowered -= static_cast<double>(world::dent_offset(d.dent, dx * c + dz * s, dz * c - dx * s));
+                if (std::abs(dx) > d.reach || std::abs(dz) > d.reach) continue;
+                lowered -= static_cast<double>(world::dent_offset(d.dent, dx * d.c + dz * d.s, dz * d.c - dx * d.s));
             }
             crushed = lowered >= static_cast<double>(deep * p.transform.scale.x);
         }
@@ -532,17 +541,18 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
             first_item[k + 1] = static_cast<u32>(weights.size());
         }
         // The dents reaching the cell (crushing what is under them).
-        std::shared_ptr<std::vector<Crusher>> crushing;
-        if (m_crushers && m_crushed.contains(cell)) {
+        std::shared_ptr<std::vector<CellCrusher>> crushing;
+        if (!m_crushers.empty() && m_crushed.contains(cell)) {
             const double x0 = cell.x * world::k_cell_size, z0 = cell.z * world::k_cell_size;
-            for (const Crusher& d : *m_crushers) {
+            for (const Crusher& d : m_crushers) {
                 const double reach = world::dent_reach(d.dent);
                 if (d.x + reach < x0 || d.x - reach > x0 + world::k_cell_size || d.z + reach < z0 ||
                     d.z - reach > z0 + world::k_cell_size) {
                     continue;
                 }
-                if (!crushing) crushing = std::make_shared<std::vector<Crusher>>();
-                crushing->push_back(d);
+                if (!crushing) crushing = std::make_shared<std::vector<CellCrusher>>();
+                crushing->push_back({d.dent, d.x, d.z, std::cos(static_cast<double>(d.dent.yaw)),
+                                     std::sin(static_cast<double>(d.dent.yaw)), reach});
             }
         }
         const u64 serial = ++m_serial;
@@ -582,28 +592,35 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
 }
 
 void ScatterPlacer::crush(std::span<const Crusher> dents) {
-    if (dents.empty()) return;
-    auto kept = m_crushers ? std::make_shared<std::vector<Crusher>>(*m_crushers) : std::make_shared<std::vector<Crusher>>();
     for (const Crusher& d : dents) {
         const double reach = world::dent_reach(d.dent);
         if (!(reach > 0.0) || !(d.dent.depth > 0.0f)) continue;
-        if (kept->size() >= k_max_crushers) kept->erase(kept->begin());
-        kept->push_back(d);
+        // (Full, the newest are not kept: an old one dropped would bring back what it crushed.)
+        if (m_crushers.size() >= k_max_crushers) {
+            m_crush_full = true;
+            continue;
+        }
+        m_crushers.push_back(d);
         // (Its bowl's cells placed again: their key takes this.)
         ++m_crush_serial;
         const world::CellCoord lo = world::cell_of(DVec3{d.x - reach, 0.0, d.z - reach});
         const world::CellCoord hi = world::cell_of(DVec3{d.x + reach, 0.0, d.z + reach});
         for (i32 z = lo.z; z <= hi.z; ++z) {
-            for (i32 x = lo.x; x <= hi.x; ++x) m_crushed[{x, z}] = m_crush_serial;
+            for (i32 x = lo.x; x <= hi.x; ++x) {
+                m_crushed[{x, z}] = m_crush_serial;
+                want({x, z});
+            }
         }
     }
-    m_crushers = std::move(kept);
 }
 
 void ScatterPlacer::clear_crush() {
-    if (!m_crushers && m_crushed.empty()) return;
-    m_crushers.reset();
-    m_crushed.clear(); // (their keys go back: placed again, whole)
+    if (m_crushers.empty() && m_crushed.empty()) return;
+    m_crushers.clear();
+    m_crush_full = false;
+    // (Their keys go back: placed again, whole.)
+    for (const auto& [cell, serial] : m_crushed) want(cell);
+    m_crushed.clear();
 }
 
 void ScatterPlacer::finish(const world::Scene& scene, const world::TerrainChanges& changes) {
