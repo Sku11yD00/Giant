@@ -17,6 +17,7 @@
 #include "giant/world/ground_recipe.h"
 #include "giant/world/terrain.h"
 
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -821,6 +822,29 @@ inline constexpr usize k_max_key_bind_label = 80;  // bytes of `label`
 // command is one a key may run and takes the args, is for who runs it.)
 std::string key_bind_problem(const KeyBind& bind);
 
+// A language the game's text is in (Godot's and Unity's string tables):
+// `code` ("en", "fr", "pt_br"), the `name` the player picks it by
+// ("Français"), and its strings by key ("menu.resume", "line.ilsa.hello").
+// A game's UI shows one with "{#key}" in its text, its subtitles and toasts
+// too; the first language is the game's own, what a key another language
+// leaves out shows in. Text may hold values itself ("and {n} more").
+struct Language {
+    std::string code;
+    std::string name;
+    std::map<std::string, std::string, std::less<>> strings;
+    bool operator==(const Language&) const = default;
+};
+inline constexpr usize k_max_languages = 32;
+inline constexpr usize k_max_language_strings = 16384;
+inline constexpr usize k_max_string_key = 96;    // bytes: lower-case letters, digits, '_', '.', '-'
+inline constexpr usize k_max_string_text = 2048; // bytes of UTF-8 (new lines allowed, no other control characters)
+inline constexpr usize k_max_language_name = 48;
+// What is wrong with a code (1 to 16 lower-case letters, digits and '_'), a key, a text, a name (empty: nothing).
+std::string language_code_problem(std::string_view code);
+std::string string_key_problem(std::string_view key);
+std::string string_text_problem(std::string_view text);
+std::string language_problem(const Language& language); // all of its own (not whether its code is taken)
+
 // A character's animations made after it, in files of their own (Character
 // Creator's "Motion" export, a walk from elsewhere): each file's clips are
 // added to the character's, joint by joint by name (the editor's
@@ -1193,6 +1217,11 @@ public:
     // Keys that run commands while playing, by key (sorted), one a key, at
     // most k_max_key_binds (not tracked: compare).
     std::vector<KeyBind> key_binds;
+    // The languages the game's text is in, the game's own first, at most k_max_languages (not
+    // tracked: commands that change them count `languages_revision` up, so who follows them
+    // compares that and the scene's generation, not every string, each frame).
+    std::vector<Language> languages;
+    u64 languages_revision = 0; // (not saved)
     // Characters' animations in files of their own, by mesh (sorted), each
     // once. Changed only by set_character_animations, which gives the list
     // a stamp no list has had before (copies keep theirs; an empty list
@@ -1345,6 +1374,7 @@ struct WorldIndex {
     Clock clock;
     std::optional<PlayerStart> player_start;
     std::vector<KeyBind> key_binds;
+    std::vector<Language> languages;
     std::vector<CharacterAnimations> character_animations;
     std::vector<Water> water;
     std::vector<Place> places;

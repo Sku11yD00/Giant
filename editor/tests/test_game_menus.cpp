@@ -8,6 +8,7 @@
 #include "../src/game_menus.h"
 #include "../src/game_saves.h"
 #include "../src/game_ui.h"
+#include "../src/translations.h"
 #include "../src/physics_state.h"
 #include "../src/play_state.h"
 #include "../src/weather_state.h"
@@ -382,6 +383,65 @@ GIANT_TEST("game menus: the Controls page lists the player's keys and the world'
     GIANT_CHECK(GameMenus::key_shown("g") == "G" && GameMenus::key_shown("f1") == "F1" && GameMenus::key_shown("f12") == "F12" &&
                 GameMenus::key_shown("page_down") == "Page Down" && GameMenus::key_shown("left_bracket") == "Left Bracket" &&
                 GameMenus::key_shown("1") == "1" && GameMenus::key_shown("tab") == "Tab");
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+}
+
+GIANT_TEST("game menus: the menus in the game's language; Language in the settings goes through the world's") {
+    const std::filesystem::path folder = fresh_folder();
+    {
+        Stage stage(folder, false);
+        GIANT_CHECK(stage.device != nullptr);
+        if (stage.device == nullptr) return;
+        GameMenus& menus = *stage.menus;
+        GameUi& game_ui = *stage.game_ui;
+        Translations translations;
+        stage.state.translations = &translations;
+        const auto frame = [&] {
+            translations.update(stage.state.scene, stage.state.scene_generation, menus.settings().language, game_ui.values);
+            stage.frame();
+        };
+        GIANT_CHECK(stage.run("play", {{"on", true}}).ok);
+        frame();
+        GIANT_CHECK(stage.run("open_menu", {{"menu", "pause"}}).ok);
+        frame();
+        GIANT_CHECK(game_ui.screen("menu.pause")->find("resume")->shown_text == "Resume"); // (the engine's English)
+        world::Language en{"en", "English", {{"line.hi", "Hi"}}};
+        world::Language fr{"fr", "Français", {{"menu.resume", "Reprendre"}, {"menu.settings", "Paramètres"}, {"menu.on", "Oui"}}};
+        stage.state.scene.languages = {en, fr};
+        ++stage.state.scene.languages_revision;
+        frame();
+        GIANT_CHECK(game_ui.screen("menu.pause")->find("resume")->shown_text == "Resume");
+        // Settings > Language: French. The pause menu, the settings' words and their values follow.
+        GIANT_CHECK(stage.run("open_menu", {{"menu", "settings"}}).ok);
+        frame();
+        GIANT_CHECK(game_ui.values.text("settings.language") == "English");
+        GIANT_CHECK(stage.run("ui_click", {{"screen", "menu.settings"}, {"id", "language.toggle"}}).ok);
+        frame();
+        frame();
+        GIANT_CHECK(menus.settings().language == "fr" && game_ui.values.text("settings.language") == "Français");
+        GIANT_CHECK(stage.run("get_menu").value["settings"]["language"] == "fr");
+        GIANT_CHECK(stage.run("open_menu", {{"menu", "pause"}}).ok);
+        frame();
+        GIANT_CHECK(game_ui.screen("menu.pause")->find("resume")->shown_text == "Reprendre" &&
+                    game_ui.screen("menu.pause")->find("settings")->shown_text == "Paramètres" &&
+                    game_ui.screen("menu.pause")->find("save")->shown_text == "Save game"); // (not given: the English)
+        // Round it goes; set_game_settings too; a code that is no code refused.
+        GIANT_CHECK(stage.run("set_game_settings", {{"language", "en"}}).ok && menus.settings().language == "en");
+        GIANT_CHECK(!stage.run("set_game_settings", {{"language", "EN!"}}).ok);
+        // Toasts and subtitles: "{#key}" in them.
+        game_ui.toast("{#line.hi}!", 2.0);
+        frame();
+        GIANT_CHECK(game_ui.localized("{#line.hi}!") == "Hi!" && game_ui.localized("plain {text}") == "plain {text}");
+        // The language kept in the settings' text (only when one is picked).
+        GameMenus::Settings s;
+        GIANT_CHECK(settings_text(s).find("language") == std::string::npos);
+        s.language = "pt_br";
+        std::vector<std::string> problems;
+        GIANT_CHECK(settings_from_text(settings_text(s), problems).language == "pt_br" && problems.empty());
+        GIANT_CHECK(settings_from_text(R"({"language": "No Good"})", problems).language.empty() && problems.size() == 1);
+        stage.state.translations = nullptr;
+    }
     std::error_code ec;
     std::filesystem::remove_all(folder, ec);
 }

@@ -1,4 +1,5 @@
 #include "game_ui.h"
+#include "translations.h"
 
 #include "editor_commands.h"
 #include "game_saves.h"
@@ -28,7 +29,12 @@ const char* GameUi::to_string(Show show) {
     return "playing";
 }
 
+std::string GameUi::localized(const std::string& text) const {
+    return text.find("{#") == std::string::npos ? text : ui::fill_text(text, values);
+}
+
 GameUi::GameUi(rhi::Device* device) : m_device(device) {
+    values.set_strings(Translations::engine_strings_shared()); // (the engine's English, until a game's language is put on)
     m_font = ui::Font::load_default(m_error);
     if (m_font == nullptr) {
         log_error("editor", "the game UI's font: " + m_error);
@@ -71,7 +77,7 @@ std::vector<GameUi::ShownLine> GameUi::subtitle_lines() const {
     std::vector<ShownLine> out;
     for (const Spoken& s : m_spoken) {
         if (const audio::SubtitleLine* line = audio::subtitle_at(*s.sync, s.seconds)) {
-            out.push_back({s.speaker.empty() ? s.sync->speaker : s.speaker, line->text});
+            out.push_back({localized(s.speaker.empty() ? s.sync->speaker : s.speaker), localized(line->text)});
         }
     }
     return out;
@@ -396,13 +402,14 @@ void GameUi::update(const EditorState& state, double seconds, float width, float
     const float pad_x = 18.0f * s, pad_y = 8.0f * s, gap = 16.0f * s;
     for (auto it = m_toasts.rbegin(); it != m_toasts.rend(); ++it) {
         const float fade = static_cast<float>(std::clamp(it->left / 0.5, 0.0, 1.0));
-        const ui::Vec2 size = ui::measure(*m_font, it->text, style);
+        const std::string toast_text = localized(it->text);
+        const ui::Vec2 size = ui::measure(*m_font, toast_text, style);
         const auto alpha = [&](float a) { return static_cast<u8>(std::lround(a * fade)); };
         const float y = bottom - size.y;
         m_canvas.rect({cx - 0.5f * size.x - pad_x, y - pad_y, size.x + 2.0f * pad_x, size.y + 2.0f * pad_y},
                       ui::rgba(10, 12, 14, alpha(170.0f)));
         style.color = ui::rgba(255, 255, 255, alpha(255.0f));
-        m_canvas.text({cx - 0.5f * style.wrap, y}, it->text, style); // (centred within the wrap's width)
+        m_canvas.text({cx - 0.5f * style.wrap, y}, toast_text, style); // (centred within the wrap's width)
         bottom = y - 2.0f * pad_y - gap;
     }
     // The fade, over everything.
@@ -417,7 +424,7 @@ void GameUi::update(const EditorState& state, double seconds, float width, float
         mark.align = ui::Align::right;
         mark.color = ui::rgba(255, 255, 255, 200);
         mark.shadow = std::max(1.0f, 2.0f * s);
-        m_canvas.text({width - 32.0f * s, height - 56.0f * s}, doing == "saving" ? "Saving…" : "Loading…", mark);
+        m_canvas.text({width - 32.0f * s, height - 56.0f * s}, said(&values, doing == "saving" ? "menu.saving" : "menu.loading_mark"), mark);
     }
     m_build_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
 }

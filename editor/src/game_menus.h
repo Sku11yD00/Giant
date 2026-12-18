@@ -50,6 +50,10 @@
 #include <string_view>
 #include <vector>
 
+namespace giant::ui {
+class Values;
+} // namespace giant::ui
+
 namespace giant::editor {
 
 struct EditorCamera;
@@ -75,6 +79,9 @@ public:
         // The window's size in points while it is not fullscreen (0: as the program makes it; else 320 to
         // 7680 by 240 to 4320).
         u32 window_width = 0, window_height = 0;
+        // The language the game's text is shown in (a world::Language's code; empty or one the world has not:
+        // the game's own). The settings menu's Language goes through the world's languages.
+        std::string language;
         bool operator==(const Settings&) const = default;
     };
     const Settings& settings() const { return m_settings; }
@@ -198,6 +205,9 @@ private:
     bool load(const std::string& slot);
     // A game: the main menu, saying `notice`.
     void lead(std::string notice);
+    ui::Values* ui_values() const;
+    std::string language_shown() const; // the language in use, by name
+    std::string next_language() const;  // the one after it among the world's
     // Play begun from the menus (a new game, or the loaded one). A game: the loading screen stands
     // first (true). Else at once; false: the main menu, saying why not.
     bool begin_play();

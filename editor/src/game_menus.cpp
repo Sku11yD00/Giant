@@ -4,6 +4,7 @@
 #include "far_ground.h"
 #include "game_saves.h"
 #include "key_binds.h"
+#include "translations.h"
 #include "game_ui.h"
 #include "play_state.h"
 #include "pose_bakes.h"
@@ -61,13 +62,13 @@ Json menu_screen(const std::string& shown_by, Json column) {
 }
 
 Json pause_screen() {
-    return menu_screen("menu.pause", {title("Paused"),
+    return menu_screen("menu.pause", {title("{#menu.paused}"),
                                       {{"type", "panel"}, {"size", {0, 12}}},
-                                      button("resume", "Resume"),
-                                      button("save", "Save game"),
-                                      button("load", "Load game"),
-                                      button("controls", "Controls"),
-                                      button("settings", "Settings"),
+                                      button("resume", "{#menu.resume}"),
+                                      button("save", "{#menu.save_game}"),
+                                      button("load", "{#menu.load_game}"),
+                                      button("controls", "{#menu.controls}"),
+                                      button("settings", "{#menu.settings}"),
                                       button("quit", "{menu.quit}")});
 }
 
@@ -78,17 +79,17 @@ Json message(const std::string& value) {
 }
 
 Json main_screen() {
-    Json again = button("continue", "Continue");
+    Json again = button("continue", "{#menu.continue}");
     again["visible"] = "menu.continue";
     return menu_screen("menu.main", {title("{menu.title}"),
                                      message("menu.message"),
                                      {{"type", "panel"}, {"size", {0, 12}}},
                                      std::move(again),
-                                     button("new", "New game"),
-                                     button("load", "Load game"),
-                                     button("controls", "Controls"),
-                                     button("settings", "Settings"),
-                                     button("quit", "Quit")});
+                                     button("new", "{#menu.new_game}"),
+                                     button("load", "{#menu.load_game}"),
+                                     button("controls", "{#menu.controls}"),
+                                     button("settings", "{#menu.settings}"),
+                                     button("quit", "{#menu.quit}")});
 }
 
 // Over everything while the world round the player comes in: nothing of the half-made world shows.
@@ -103,7 +104,7 @@ Json loading_screen() {
                {"gap", 18},
                {"children",
                 {title("{menu.title}"),
-                 {{"type", "text"}, {"text", "Loading..."}, {"font_size", 26}, {"anchor", {0.5, 0}}},
+                 {{"type", "text"}, {"text", "{#menu.loading}"}, {"font_size", 26}, {"anchor", {0.5, 0}}},
                  {{"type", "bar"},
                   {"id", "progress"},
                   {"value", "loading.progress"},
@@ -131,7 +132,7 @@ Json saves_screen() {
     Json column = {title("{saves.title}"),
                    message("saves.message"),
                    {{"type", "text"},
-                    {"text", "No saves yet"},
+                    {"text", "{#saves.none}"},
                     {"visible", "saves.empty"},
                     {"anchor", {0.5, 0}},
                     {"color", "#a0a8b0"},
@@ -150,11 +151,11 @@ Json saves_screen() {
                             {"color", "#b8c0c8"}}};
         column.push_back(std::move(row));
     }
-    Json fresh = button("new", "New save", 720.0f);
+    Json fresh = button("new", "{#saves.new}", 720.0f);
     fresh["visible"] = "saves.new";
     column.push_back(std::move(fresh));
     column.push_back({{"type", "panel"}, {"size", {0, 8}}});
-    column.push_back(button("back", "Back"));
+    column.push_back(button("back", "{#menu.back}"));
     return menu_screen("menu.saves", std::move(column));
 }
 
@@ -179,19 +180,20 @@ Json toggle_row(const std::string& id, const std::string& label, const std::stri
             {"children",
              {{{"type", "text"}, {"text", label}, {"size", {260, 54}}, {"font_size", 26}},
               {{"type", "text"}, {"text", value}, {"size", {128, 54}}, {"font_size", 26}, {"align", "center"}},
-              button(id + ".toggle", "Change", 152.0f)}}};
+              button(id + ".toggle", "{#menu.change}", 152.0f)}}};
 }
 
 Json settings_screen() {
-    return menu_screen("menu.settings", {title("Settings"),
+    return menu_screen("menu.settings", {title("{#menu.settings}"),
                                          {{"type", "panel"}, {"size", {0, 12}}},
-                                         setting_row("ui_scale", "UI scale", "{settings.ui_scale:2}"),
-                                         setting_row("fov", "Field of view", "{settings.fov:0}"),
-                                         setting_row("look", "Mouse speed", "{settings.look:2}"),
-                                         toggle_row("fullscreen", "Fullscreen", "{settings.fullscreen}"),
-                                         toggle_row("vsync", "Vsync (next start)", "{settings.vsync}"),
+                                         setting_row("ui_scale", "{#settings.ui_scale_label}", "{settings.ui_scale:2}"),
+                                         setting_row("fov", "{#settings.fov_label}", "{settings.fov:0}"),
+                                         setting_row("look", "{#settings.look_label}", "{settings.look:2}"),
+                                         toggle_row("fullscreen", "{#settings.fullscreen_label}", "{settings.fullscreen}"),
+                                         toggle_row("vsync", "{#settings.vsync_label}", "{settings.vsync}"),
+                                         toggle_row("language", "{#settings.language_label}", "{settings.language}"),
                                          {{"type", "panel"}, {"size", {0, 8}}},
-                                         button("back", "Back")});
+                                         button("back", "{#menu.back}")});
 }
 
 // One line of the Controls page: the keys, then what they do.
@@ -362,6 +364,7 @@ GameMenus::Settings GameMenus::clamped(const Settings& s) {
     out.ui_scale = pick(s.ui_scale, 0.5f, 2.0f, 1.0f);
     out.fov_degrees = pick(s.fov_degrees, 40.0f, 110.0f, 70.0f);
     out.look_sensitivity = pick(s.look_sensitivity, 0.25f, 4.0f, 1.0f);
+    if (!out.language.empty() && !world::language_code_problem(out.language).empty()) out.language.clear();
     if (s.window_width == 0 || s.window_height == 0) { // (none kept: as the program makes it)
         out.window_width = 0;
         out.window_height = 0;
@@ -454,7 +457,8 @@ std::string settings_text(const GameMenus::Settings& s) {
     const auto flag = [](bool v) { return std::string(v ? "true" : "false"); };
     return "{\n  \"ui_scale\": " + number(s.ui_scale) + ",\n  \"fov\": " + number(s.fov_degrees) + ",\n  \"look_sensitivity\": " +
            number(s.look_sensitivity) + ",\n  \"fullscreen\": " + flag(s.fullscreen) + ",\n  \"vsync\": " + flag(s.vsync) +
-           ",\n  \"window\": [" + std::to_string(s.window_width) + ", " + std::to_string(s.window_height) + "]\n}\n";
+           ",\n  \"window\": [" + std::to_string(s.window_width) + ", " + std::to_string(s.window_height) + "]" +
+           (s.language.empty() ? std::string() : ",\n  \"language\": " + Json(s.language).dump()) + "\n}\n";
 }
 
 GameMenus::Settings settings_from_text(std::string_view text, std::vector<std::string>& problems) {
@@ -488,6 +492,12 @@ GameMenus::Settings settings_from_text(std::string_view text, std::vector<std::s
     number("look_sensitivity", s.look_sensitivity);
     boolean("fullscreen", s.fullscreen);
     boolean("vsync", s.vsync);
+    if (const auto language = json.find("language"); language != json.end()) {
+        if (language->is_string() && (language->get<std::string>().empty() || world::language_code_problem(language->get<std::string>()).empty()))
+            s.language = language->get<std::string>();
+        else
+            problems.emplace_back("language is not a language's code");
+    }
     if (const auto window = json.find("window"); window != json.end()) {
         const auto whole = [](const Json& v) { return v.is_number_unsigned() && v.get<u64>() <= 100000; };
         if (window->is_array() && window->size() == 2 && whole((*window)[0]) && whole((*window)[1])) {
@@ -523,18 +533,18 @@ void GameMenus::read_slots() {
     m_names.clear();
     m_newest.clear();
     if (m_state.saves == nullptr || m_state.world == nullptr) {
-        m_message = "No world open: games are saved beside an open world.";
+        m_message = said(ui_values(), "saves.no_world");
         return;
     }
     const std::filesystem::path root = GameSaves::root(m_state);
     if (root.empty()) {
-        m_message = "No world open: games are saved beside an open world.";
+        m_message = said(ui_values(), "saves.no_world");
         return;
     }
     const u64 hash = GameSaves::world_identity(*m_state.world);
     const std::string world_name = m_state.world->folder().filename().string(); // (as a save names its world)
     m_reading = true;
-    m_message = "Reading saves...";
+    m_message = said(ui_values(), "saves.reading");
     // On a job: every slot's manifest opened (no wait on the disk on the frame).
     m_jobs.submit(m_group, [this, root, hash, world_name, saving = m_saving, id = m_read_id] {
         struct Row {
@@ -585,6 +595,26 @@ void GameMenus::take_read() {
     show_values();
 }
 
+ui::Values* GameMenus::ui_values() const { return m_state.game_ui != nullptr ? &m_state.game_ui->values : nullptr; }
+
+std::string GameMenus::language_shown() const {
+    const std::vector<world::Language>& list = m_state.scene.languages;
+    if (list.empty()) return "English"; // (the engine's own: the world has none)
+    const world::Language* in_use = &list.front();
+    for (const world::Language& l : list)
+        if (l.code == m_settings.language) in_use = &l;
+    return in_use->name.empty() ? in_use->code : in_use->name;
+}
+
+std::string GameMenus::next_language() const {
+    const std::vector<world::Language>& list = m_state.scene.languages;
+    if (list.empty()) return m_settings.language;
+    usize at = 0;
+    for (usize i = 0; i < list.size(); ++i)
+        if (list[i].code == m_settings.language) at = i;
+    return list[(at + 1) % list.size()].code;
+}
+
 void GameMenus::show_values() {
     if (m_state.game_ui == nullptr) return;
     ui::Values& v = m_state.game_ui->values;
@@ -616,9 +646,9 @@ void GameMenus::show_values() {
     v.set("menu.title", world.empty() ? std::string("Giant") : world);
     v.set("menu.continue", !m_reading && !m_newest.empty());
     v.set("menu.message", m_notice);
-    v.set("menu.quit", std::string(m_state.game_mode ? "Quit to menu" : "Quit to editor"));
+    v.set("menu.quit", said(&v, m_state.game_mode ? "menu.quit_to_menu" : "menu.quit_to_editor"));
     v.set("menu.open", m_menu != Menu::none);
-    v.set("saves.title", std::string(m_saving ? "Save game" : "Load game"));
+    v.set("saves.title", said(&v, m_saving ? "menu.save_game" : "menu.load_game"));
     v.set("saves.message", m_message);
     v.set("saves.empty", m_menu == Menu::saves && m_slots.empty() && m_message.empty());
     v.set("saves.new", m_saving && m_message.empty() && m_state.world != nullptr);
@@ -632,8 +662,9 @@ void GameMenus::show_values() {
     v.set("settings.ui_scale", static_cast<double>(m_settings.ui_scale));
     v.set("settings.fov", static_cast<double>(m_settings.fov_degrees));
     v.set("settings.look", static_cast<double>(m_settings.look_sensitivity));
-    v.set("settings.fullscreen", std::string(m_settings.fullscreen ? "On" : "Off"));
-    v.set("settings.vsync", std::string(m_settings.vsync ? "On" : "Off"));
+    v.set("settings.fullscreen", said(&v, m_settings.fullscreen ? "menu.on" : "menu.off"));
+    v.set("settings.vsync", said(&v, m_settings.vsync ? "menu.on" : "menu.off"));
+    v.set("settings.language", language_shown());
 }
 
 GameMenus::Menu GameMenus::before() const {
@@ -918,7 +949,7 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
             if (i >= m_slots.size()) return;
             const Slot& row = m_slots[i];
             if (!m_saving && (!row.readable || !row.of_this_world)) {
-                m_message = !row.readable ? "That save cannot be read." : "That save is of an older version of this world.";
+                m_message = said(ui_values(), !row.readable ? "saves.unreadable" : "saves.older");
                 show_values();
                 return;
             }
@@ -953,6 +984,7 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
         if (id == "look.up") s.look_sensitivity += 0.25f;
         if (id == "fullscreen.toggle") s.fullscreen = !s.fullscreen;
         if (id == "vsync.toggle") s.vsync = !s.vsync;
+        if (id == "language.toggle") s.language = next_language();
         s.ui_scale = std::round(s.ui_scale * 20.0f) / 20.0f;
         set_settings(s);
     }

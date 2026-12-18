@@ -9898,7 +9898,20 @@ and load, settings), which also route the real mouse and keys to screens.
   quit to editor). Controls (`menu.controls`, from the main menu too)
   lists the player's own keys and, beside them, the world's binds that
   have a `label` (world::KeyBind), by key, 24 at most and the rest
-  counted. While a menu is open over play, `GameMenus::game_seconds` is 0:
+  counted.
+- **Languages** (editor `translations.h`, world::Language): the world
+  keeps its text in languages (code, name, strings by key; the game's own
+  first; in the file as `[key, text]` pairs, which this JSON reads in
+  linear time where an object of thousands of keys took minutes). The
+  game UI shows a string with `{#key}` (ui::Values::set_strings: a
+  template's `{#key}` is the text, its own `{name}`s filled in, a missing
+  key shown as the key) in screens, subtitles and toasts. `Translations`
+  lays the player's pick over the game's own over the engine's English
+  (its menus' words), made again only when a command counts
+  `Scene::languages_revision` up, a new scene comes or the pick changes
+  (a frame otherwise: two comparisons); then every `{#...}` lays out
+  again. The pick is a setting (`language`), the settings menu's Language
+  goes through the world's. While a menu is open over play, `GameMenus::game_seconds` is 0:
   the frame loop gives that to the player, physics (bullets and dust
   with it), walkers, animation, cloth, swings, weather, scripts and the
   play clock (audio and the UI's own fades keep real time), the mouse is

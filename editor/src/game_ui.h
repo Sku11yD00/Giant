@@ -76,6 +76,8 @@ public:
     };
     // The lines showing now, oldest first (whether or not the UI is drawn).
     std::vector<ShownLine> subtitle_lines() const;
+    // `text` in the game's language: its "{#key}"s (and values) filled in when it has one (subtitles, toasts).
+    std::string localized(const std::string& text) const;
     void stop_speech(); // every line said stops (a new scene, stop_sounds)
 
     // Screens: loaded from JSON under `name` (1 to 64 bytes; the same name

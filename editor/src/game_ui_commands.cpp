@@ -518,6 +518,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
                       {"fullscreen_now", state.window != nullptr && state.window->fullscreen()},
                       {"vsync_now", state.vsync_now},
                       {"window", {s.window_width, s.window_height}},
+                      {"language", s.language},
                       {"kept_in", m.kept_in()}}}};
     };
 
@@ -540,11 +541,11 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
          "could not be loaded), `saving` (the saves menu saves, else loads), `paused` (a menu over play: the game stands still), the "
          "saves menu's `slots` (newest first: `name`, `info` date and play time, `of_this_world`) and "
          "`message`, and `settings` (`ui_scale`, `fov`, `look_sensitivity`, `fullscreen`, `vsync`, the `window`'s "
-         "[width, height] in points as last seen while a plain window, `kept_in` the file a game keeps them in, "
+         "[width, height] in points as last seen while a plain window, `language` the picked one (get_languages), `kept_in` the file a game keeps them in, "
          "empty in the editor, and what the program has now: `fullscreen_now` its window's, `vsync_now` as it "
          "started). Its buttons are on the screens "
          "menu.pause (resume, save, load, controls, settings, quit), menu.controls (back), menu.saves (slot.0 to slot.7, new, back) and "
-         "menu.settings (ui_scale.down/up, fov.down/up, look.down/up, fullscreen.toggle, vsync.toggle, back): press them with ui_click.",
+         "menu.settings (ui_scale.down/up, fov.down/up, look.down/up, fullscreen.toggle, vsync.toggle, language.toggle, back): press them with ui_click.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,
          [&state, menu_json](const Json&, CommandContext&) {
@@ -583,7 +584,8 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
          "(0.5 to 2, times the window's), `fov` (vertical degrees while playing, 40 to 110), "
          "(`fullscreen` and `vsync` are a game's: the editor shows them and leaves its own window and frames as they are) "
          "`look_sensitivity` (mouse look speed, 0.25 to 4), `fullscreen` (the window borderless over its "
-         "whole screen, at once) and `vsync` (taken up when the program next starts). Returns get_menu.",
+         "whole screen, at once), `vsync` (taken up when the program next starts) and `language` (a code of "
+         "get_languages: the game's text in it; \"\" or one the world has not: the game's own). Returns get_menu.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties",
@@ -591,11 +593,18 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
                 {"fov", {{"type", "number"}, {"minimum", 40}, {"maximum", 110}}},
                 {"look_sensitivity", {{"type", "number"}, {"minimum", 0.25}, {"maximum", 4}}},
                 {"fullscreen", {{"type", "boolean"}}},
-                {"vsync", {{"type", "boolean"}}}}}},
+                {"vsync", {{"type", "boolean"}}},
+                {"language", {{"type", "string"}, {"maxLength", 16}}}}}},
          false,
          [&state, menu_json](const Json& args, CommandContext&) {
              if (state.menus == nullptr) return CommandResult::failure("the game's menus are not available");
              GameMenus::Settings s = state.menus->settings();
+             if (args.contains("language")) {
+                 const std::string code = args["language"].get<std::string>();
+                 if (!code.empty() && !world::language_code_problem(code).empty())
+                     return CommandResult::failure(world::language_code_problem(code));
+                 s.language = code;
+             }
              s.ui_scale = args.value("ui_scale", s.ui_scale);
              s.fov_degrees = args.value("fov", s.fov_degrees);
              s.look_sensitivity = args.value("look_sensitivity", s.look_sensitivity);
