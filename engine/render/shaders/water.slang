@@ -1138,16 +1138,21 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // (Under whole ice no foam shows.)
     const bool lumpy = rapids > 0.0 || speed > 2.0 || (shore > 0.0 && look.waves > 0.0 && frozen < 1.0);
     // (Fast water's froth is drawn out along it in streaks, up to k_streak times as long as wide by 8 m/s: on
-    // a fall round lumps saturated into one flat sheet.)
+    // a fall round lumps saturated into one flat sheet. Three taps along the flow, averaged, not the noise's
+    // frame stretched: that frame, about the far wrapped origin, threw the samples metres away at the least
+    // turn of the flow, and froth round rocks and in eddies flickered.)
     float lumps = crest;
     if (lumpy) {
         const float stretch = 1.0 + (k_streak - 1.0) * saturate((speed - 2.0) / 6.0);
-        const float2 dir = speed > 1e-3 ? flow / speed : float2(1.0, 0.0);
-        const float2 across = float2(-dir.y, dir.x);
-        // (Measured along the flow in metres over `stretch`: the same noise, long; carried at the same speed.)
-        const float2 at_s = dir * (dot(at, dir) / stretch) + across * dot(at, across);
-        const float2 flow_s = dir * (speed / stretch);
-        lumps = white_lumps(crest, at_s, flow_s, footprint, weather);
+        lumps = white_lumps(crest, at, flow, footprint, weather);
+        if (stretch > 1.05) {
+            const float2 step = (flow / speed) * (0.6 * (stretch - 1.0)); // (metres; the coarse cell 1.6 m)
+            const float ahead = white_lumps(crest, at + step, flow, footprint, weather);
+            const float behind = white_lumps(crest, at - step, flow, footprint, weather);
+            // (Three partly alike samples averaged are calmer: scaled back towards one's spread as they part.)
+            const float apart = saturate((stretch - 1.0) / 2.0);
+            lumps = saturate(0.5 + ((lumps + ahead + behind) / 3.0 - 0.5) * lerp(1.0, 1.5, apart));
+        }
     }
     // The shore's foam: soft, thinning out over the shallows as it deepens
     // and broken into lumps (carried down a river), never a solid band: its

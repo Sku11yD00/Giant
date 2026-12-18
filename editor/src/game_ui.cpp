@@ -427,7 +427,7 @@ void GameUi::update(const EditorState& state, double seconds, float width, float
         mark.align = ui::Align::right;
         mark.color = ui::rgba(255, 255, 255, 200);
         mark.shadow = std::max(1.0f, 2.0f * s);
-        m_canvas.text({width - 32.0f * s, height - 56.0f * s}, doing == "saving" ? "Saving…" : "Loading…", mark);
+        m_canvas.text({m_area.x + m_area.w - 32.0f * s, m_area.y + m_area.h - 56.0f * s}, doing == "saving" ? "Saving…" : "Loading…", mark);
     }
     m_build_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
 }
