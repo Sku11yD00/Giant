@@ -51,4 +51,15 @@ inline constexpr float k_exposure_most = 20.0f;
 // brightening and `down` when darkening, over `seconds`.
 float ease_exposure(float current, float target, float up, float down, float seconds);
 
+
+// Lightning on the screen, kept from whiting it out at a night's wide-open
+// exposure. `flash_seen`: Lighting::flash as shading takes it at `exposure`:
+// never more than lights a white surface to k_flash_most before tone mapping.
+// `glare_seen`: how much of a bolt's or a lit cloud's own brightness is kept:
+// all of it up to exposure 1, then less as the exposure opens (as bright on
+// the screen as at exposure 1, no brighter).
+inline constexpr float k_flash_most = 0.35f;
+float flash_seen(float flash, float exposure);
+float glare_seen(float exposure);
+
 } // namespace giant::render

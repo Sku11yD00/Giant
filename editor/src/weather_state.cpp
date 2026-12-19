@@ -5,6 +5,7 @@
 #include "giant/world/weather.h"
 
 #include <algorithm>
+#include <functional>
 #include <array>
 #include <cmath>
 
@@ -176,13 +177,21 @@ render::Sky weather_sky(const world::Lighting& lighting, const std::optional<wor
     return sky;
 }
 
-void weather_storms(render::Sky& sky, const std::optional<world::Weather>& weather, const DVec3& storm_offset,
-                    const DVec3& camera, double time) {
+float weather_storms(render::Sky& sky, const std::optional<world::Weather>& weather, const DVec3& storm_offset,
+                     const DVec3& camera, double time, const std::function<double(double, double)>& ground,
+                     world::LightningLimit* limit, double seconds) {
     sky.storm_count = 0;
+    sky.bolt_light = 0.0f;
     sky.billow_offset = storm_offset; // (the wind's carry, never rescaled: billows keep their size and place)
-    if (!weather || !sky.on) return;
+    if (!weather || !sky.on) return 0.0f;
     std::array<world::StormCell, render::k_max_storms> cells{};
     const std::size_t n = world::storm_cells(*weather, camera.x, camera.z, storm_offset, time, cells);
+    if (limit != nullptr) limit->step(std::span<world::StormCell>(cells.data(), n), seconds);
+    // The bolt drawn: the one that lights the land here most (the brightest, the nearest).
+    std::size_t drawn = n;
+    float best = 0.0f;
+    std::array<std::uint64_t, render::k_max_storms> lit{};
+    std::size_t lit_count = 0;
     for (std::size_t i = 0; i < n; ++i) {
         const world::StormCell& c = cells[i];
         render::StormCloud& o = sky.storms[i];
@@ -194,8 +203,40 @@ void weather_storms(render::Sky& sky, const std::optional<world::Weather>& weath
         o.strength = c.strength;
         o.flash = c.flash;
         o.flash_at = c.flash_at;
+        if (!(c.ground_flash > 0.0f) || c.ground_strike == 0) continue;
+        world::StormCell grounded = c;
+        grounded.flash = 0.0f;
+        const float here = world::lightning_on_land(std::span<const world::StormCell>(&grounded, 1), camera.x, camera.z);
+        lit[lit_count++] = c.ground_strike;
+        if (here > best) {
+            best = here;
+            drawn = i;
+            std::swap(lit[0], lit[lit_count - 1]);
+        }
+    }
+    if (limit != nullptr && lit_count > 0) {
+        // (The limit's choice: the one drawn before while it lasts, never one come late.)
+        const std::uint64_t strike = limit->bolt(std::span<const std::uint64_t>(lit.data(), lit_count));
+        drawn = n;
+        for (std::size_t i = 0; i < n; ++i)
+            if (strike != 0 && cells[i].ground_strike == strike && cells[i].ground_flash > 0.0f) drawn = i;
+    }
+    if (drawn < n) {
+        const world::StormCell& c = cells[drawn];
+        const float bolt = std::clamp(c.ground_flash, 0.0f, 1.0f);
+        world::StrikeChannel ch = world::strike_channel(c);
+        if (ground) {
+            // Down to the land found under its foot, where there is any.
+            const double h = ground(ch.foot.x, ch.foot.z);
+            if (std::isfinite(h)) ch.foot.y = std::clamp(h, ch.foot.y - 5000.0, ch.top.y - 50.0);
+        }
+        sky.bolt_top = ch.top;
+        sky.bolt_foot = ch.foot;
+        sky.bolt_light = bolt * bolt; // (a stroke's light falls off faster than the cloud's glow)
+        sky.bolt_seed = static_cast<u32>(c.ground_strike ^ (c.ground_strike >> 32));
     }
     sky.storm_count = static_cast<u32>(n);
+    return world::lightning_on_land(std::span<const world::StormCell>(cells.data(), n), camera.x, camera.z);
 }
 
 } // namespace giant::editor

@@ -253,6 +253,7 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
              out["sky"] = {{"on", s.sky},
                            {"clouds", s.clouds},
                            {"cloud_shadows", s.cloud_shadows},
+                           {"lightning", s.lightning},
                            {"falling", s.falling},
                            {"wet_surfaces", s.wet_surfaces},
                            {"weather_cover", s.weather_cover}};

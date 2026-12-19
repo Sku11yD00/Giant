@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <array>
 #include <span>
 #include <string>
 #include <string_view>
@@ -133,6 +134,75 @@ struct StormCell {
     // Whether that strike comes down to the ground under `flash_at` (one in four: the rest stay
     // in the cloud). Its thunder is then heard from the whole channel, the foot nearest.
     bool to_ground = false;
+    float ground = 0.0f; // metres above 0: the level it stands on (Weather::ground_level's)
+    // The newest strike lit that came down to the ground, whatever came after it in the cloud:
+    // its light now (0: none), its number and its place as `flash_at`'s. What draws the bolt
+    // goes by these (a later flash in the cloud neither hides nor relights it).
+    float ground_flash = 0.0f;
+    std::uint64_t ground_strike = 0;
+    Vec3 ground_at{};
+};
+// The channel of the strike come down to the ground (StormCell::ground_strike): from
+// just inside the cloud's base over `ground_at` to the ground, its foot up to a
+// fifth of its height aside each way (by the strike's own number: the same all through
+// it). What draws the bolt and what hears its thunder both take it from here.
+// `foot.y` is the cell's level; the caller may set it on the land found there.
+struct StrikeChannel {
+    DVec3 top{};
+    DVec3 foot{};
+};
+StrikeChannel strike_channel(const StormCell& c);
+// The nearest point of the channel to `p`.
+DVec3 nearest_on(const StrikeChannel& ch, const DVec3& p);
+// The nearest point to `p` of a grounded strike's whole path: its channel and, in the cloud,
+// from the channel's top up to where the strike is (what its thunder is heard from).
+DVec3 nearest_of_strike(const StormCell& c, const DVec3& p);
+
+// The light lightning gives the land round (x, z), 0 and up (1: a bolt down
+// within a couple of kilometres at its brightest): the brightest of `cells`
+// there, a strike kept in its cloud a quarter of one come down, less by the
+// fourth power of its distance past 4 km (none to speak of by 12).
+float lightning_on_land(std::span<const StormCell> cells, double x, double z);
+
+// Keeps lightning safe to look at, whatever the storms do: of the strikes that
+// begin, at most k_lightning_onsets in any second are shown; one past that is
+// not shown at all (its cell's flash 0 while it is the newest there). A strike
+// shown only fades: its later pulses, which would be flashes of their own, are
+// levelled to what it has fallen to, and one gone for a frame (another strike
+// took its cell, the clock was put back) stays out. So the clouds' glow, the bolt and the land's
+// flash (all from the cells' `flash` and `ground_flash`) brighten at most that
+// often, however many storms there are.
+inline constexpr int k_lightning_onsets = 2;
+class LightningLimit {
+public:
+    // The cells' `flash` and `ground_flash` changed to what may be shown. `seconds`: since
+    // the last call. Call once a frame with the cells listed (storm_cells).
+    void step(std::span<StormCell> cells, double seconds);
+    void reset() { *this = {}; }
+    std::uint32_t held_back() const { return m_held; } // strikes not shown, so far
+    // The one bolt to draw of the grounded strikes lit now (`lit`: their numbers after `step`,
+    // the one to take first first; 0: none): the one drawn stays the one until it is out, and
+    // one not taken the frame it came is never drawn (drawn late, it would be a flash of its
+    // own with no leave).
+    std::uint64_t bolt(std::span<const std::uint64_t> lit);
+
+private:
+    struct Seen {
+        std::uint64_t strike = 0;
+        bool shown = false;
+        float flash = 1.0f;  // the lowest its light has been (it never rises again)
+        float ground = 1.0f; // the same of its bolt's
+        std::uint64_t in_cloud = 0;  // the frame it was last its cell's light (0: never)
+        std::uint64_t on_ground = 0; // the frame it was last its cell's bolt
+        bool passed = false;         // lit on the ground while another bolt was drawn
+    };
+    Seen& seen(std::uint64_t strike);
+    std::array<Seen, 32> m_seen{};
+    std::uint64_t m_frame = 0;
+    std::uint64_t m_bolt = 0;
+    std::uint32_t m_held = 0;
+    double m_clock = 0.0;
+    double m_onsets[k_lightning_onsets] = {-1e9, -1e9};
 };
 inline constexpr double k_storm_square = 24000.0; // metres
 inline constexpr double k_storm_reach = 120000.0; // metres: none farther than this is listed

@@ -13,6 +13,7 @@
 #include "voxel_bodies.h"
 #include "voxel_lamps.h"
 #include "water.h"
+#include "bolt_shape.h"
 #include "brdf.h"
 #include "exposure.h"
 #include "instance_store.h"
@@ -4785,6 +4786,7 @@ bool Renderer::shade_mirror(rhi::CommandList& cmd, const FrameData& data, const 
         p.atmosphere &= ~2u;    // nor the air over the view (its froxels are the frame's)
         p.fog_light_far = 0.0f; // nor the light in the air (the same)
         p.weather_flags &= ~1u; // nor rain or snow falling (the frame's falls over the mirror already)
+        p.bolt_light = 0.0f;    // nor a bolt (its points are from the frame's camera; the frame draws it over the mirror's part)
         const rhi::TransientMemory params = cmd.upload(bytes_of_one(p));
         e.sky_params = params.data != nullptr ? params.descriptor : data.frame.descriptor;
         e.sky_params_offset = params.data != nullptr ? params.offset : 0u;
@@ -5574,6 +5576,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     k.display[1] = m_display.paper;
     k.display[2] = m_display.peak / m_display.paper;
     k.exposure = update_exposure(frame, lit_view);
+    k.ground_light[3] = flash_seen(light.flash, k.exposure); // (common.slang ambient_light2)
     k.debug_view = static_cast<u32>(settings.debug_view);
     k.threshold = lod_error_of(settings) * m_super_scale; // (in the frame's pixels)
     k.pixels_per_unit = 0.5f * focal * static_cast<float>(height);
@@ -8495,11 +8498,35 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         g.radius = std::clamp(finite(c.radius, 3000.0f), 100.0f, 50000.0f);
         g.anvil = std::clamp(finite(c.anvil, g.radius), g.radius, 100000.0f);
         g.strength = std::clamp(finite(c.strength, 1.0f), 0.0f, 1.0f);
-        g.flash = std::clamp(finite(c.flash, 0.0f), 0.0f, 1.0f);
+        // (Its glow no brighter on the screen for a night's wide-open exposure.)
+        g.flash = std::clamp(finite(c.flash, 0.0f), 0.0f, 1.0f) * glare_seen(m_frame_exposure);
         g.flash_at[0] = std::clamp(finite(c.flash_at.x, 0.0f), -g.anvil, g.anvil);
         g.flash_at[1] = std::clamp(finite(c.flash_at.y, g.base), -20000.0f, g.top);
         g.flash_at[2] = std::clamp(finite(c.flash_at.z, 0.0f), -g.anvil, g.anvil);
     }
+    // A bolt to the ground: within 100 km and a real length, or none.
+    bool lightning = false;
+    if (settings.lightning && settings.clouds && std::isfinite(sky.bolt_light) && sky.bolt_light > 0.0f) {
+        const DVec3 top = sky.bolt_top - frame.view.position;
+        const DVec3 foot = sky.bolt_foot - frame.view.position;
+        const auto within = [](const DVec3& v) {
+            return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && std::abs(v.x) < 1e5 &&
+                   std::abs(v.y) < 1e5 && std::abs(v.z) < 1e5;
+        };
+        const double len = within(top) && within(foot) ? length(top - foot) : 0.0;
+        // (Its light as the screen shows it: one too faint to see is not drawn, nor paid for.)
+        const float light_now = std::min(sky.bolt_light, 4.0f) * glare_seen(m_frame_exposure);
+        if (len >= 1.0 && len <= 4e4 && light_now * m_frame_exposure * k_bolt_radiance >= 0.02f) {
+            const BoltShape shape = bolt_shape(sky.bolt_top, sky.bolt_foot, sky.bolt_seed, frame.view.position);
+            std::memcpy(p.bolt_points, shape.points, sizeof(p.bolt_points));
+            std::memcpy(p.bolt_balls, shape.balls, sizeof(p.bolt_balls));
+            // (Nothing nearer than this can be behind it: its nearest point less its glow's reach.)
+            p.bolt_near = std::max(shape.nearest * 0.9f - 25.0f, 0.0f);
+            p.bolt_light = light_now;
+            lightning = true;
+        }
+    }
+    p.flash = flash_seen(light.flash, m_frame_exposure);
     // (Night vision for the sky's own: the clouds' light and the land past the scene's ground.)
     p.night = night_vision_amount(settings, light);
     const bool layer = p.cloud_cover > 0.0f && p.cloud_density > 0.0f;
@@ -8841,6 +8868,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     m_stats.physical_sky = physical;
     m_stats.clouds = clouds;
     m_stats.cloud_shadows = shadows;
+    m_stats.lightning = lightning;
     m_stats.falling = falling;
     m_stats.wet_surfaces = surfaces;
     m_stats.weather_cover = cover;

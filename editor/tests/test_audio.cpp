@@ -678,10 +678,16 @@ GIANT_TEST("editor audio: thunder follows each strike, late by its distance, a r
     cell.strike = 1005;
     cell.x = 300.0;
     cell.to_ground = true;
-    GIANT_CHECK(f.audio.thunder(one, 0.0) == 0);
-    GIANT_CHECK(f.audio.thunder(none_lit, 0.4) == 1);
+    cell.ground_strike = cell.strike;
+    cell.ground_at = cell.flash_at;
+    cell.ground_flash = cell.flash;
+    // (Heard from the nearest of its path, world::nearest_of_strike: the bolt that is drawn,
+    // its foot up to 260 m aside of the 300.)
+    GIANT_CHECK(hear() == 1);
     const AudioState::ThunderHeard close = f.audio.last_thunder();
-    GIANT_CHECK(close.gain > 0.8f && close.gain <= 0.9f && close.delay < 1.0 && close.lowpass > near_one.lowpass);
+    const DVec3 nearest = world::nearest_of_strike(cell, DVec3{});
+    GIANT_CHECK(std::fabs(close.distance - std::max(length(nearest), 1.0)) < 1.0 && close.distance < 600.0);
+    GIANT_CHECK(close.gain > 0.75f && close.gain <= 0.9f && close.delay < 1.8 && close.lowpass > near_one.lowpass);
     // Under a roof: fainter and duller.
     cell.strike = 1007;
     GIANT_CHECK(hear(1.0f) == 1);

@@ -8,6 +8,8 @@
 
 #include "giant/world/weather.h"
 
+#include <algorithm>
+#include <vector>
 #include <array>
 #include <cmath>
 
@@ -388,4 +390,147 @@ GIANT_TEST("weather: a ground level lifts the sky's clouds and fog floor; a pres
     GIANT_CHECK(f.run("set_weather", {{"preset", "blizzard"}}).ok); // (the map's level stays)
     GIANT_CHECK(f.state.scene.weather && f.state.scene.weather->ground_level == 1500.0f);
     GIANT_CHECK(!f.run("set_weather", {{"ground_level", 20000.0}}).ok);
+}
+
+namespace {
+// Counts flashes as an eye does: a rise of more than a tenth over the lowest since the last
+// one turned down a tenth (so a rise spread over frames is one, a second pulse another).
+struct FlashCounter {
+    bool up = false;
+    float low = 0.0f, high = 0.0f;
+    bool step(float v) {
+        if (!up) {
+            low = std::min(low, v);
+            if (v > low + 0.1001f) {
+                up = true;
+                high = v;
+                return true;
+            }
+        } else {
+            high = std::max(high, v);
+            if (v < high - 0.1001f) {
+                up = false;
+                low = v;
+            }
+        }
+        return false;
+    }
+};
+
+} // namespace
+
+GIANT_TEST("weather: a strike come down to the ground is the sky's bolt, from the cloud's base to the ground, and lights the land") {
+    world::Lighting l;
+    world::Weather w = *world::weather_preset("thunderheads");
+    w.storms = 1.0f;
+    w.ground_level = 300.0f;
+    render::Sky sky = weather_sky(l, w, {});
+    // Through half an hour of storms in tenths of a second: bolts come and go; each keeps
+    // its shape while it lasts and stands where a lit, grounded cell's strike is.
+    // (Stood under the nearest storm: the land's flash reaches a few kilometres.)
+    DVec3 eye{};
+    {
+        std::array<world::StormCell, render::k_max_storms> near_cells{};
+        GIANT_CHECK(world::storm_cells(w, 0.0, 0.0, {}, 4900.0, near_cells) >= 1);
+        eye = {near_cells[0].x, 300.0, near_cells[0].z};
+    }
+    int bolts = 0, flashes = 0, onsets = 0;
+    u32 last_seed = 0;
+    float most = 0.0f;
+    DVec3 last_offset{};
+    world::LightningLimit limit;
+    std::array<int, 10> window{}; // onsets in each of the last ten tenths
+    std::array<int, 10> cloud_window{};
+    FlashCounter cloud_eye, land_eye;
+    for (int i = 0; i < 18000; ++i) {
+        const double time = 4000.0 + i * 0.1;
+        // (The land under it: a slope, so the foot stands on what the callback says.)
+        const float glow = weather_storms(sky, w, {}, eye, time, [](double x, double) { return 300.0 + 0.001 * x; }, &limit, 0.1);
+        GIANT_CHECK(std::isfinite(glow) && glow >= 0.0f && glow <= 1.0f);
+        most = std::max(most, glow);
+        // (What was asked, before the limiter: what is shown is never more.)
+        std::array<world::StormCell, render::k_max_storms> cells{};
+        const std::size_t n = world::storm_cells(w, eye.x, eye.z, {}, time, cells);
+        bool lit = false, grounded = false;
+        float cloud_now = 0.0f;
+        GIANT_CHECK(sky.storm_count == n);
+        for (std::size_t k = 0; k < n; ++k) {
+            lit = lit || cells[k].flash > 0.0f;
+            grounded = grounded || cells[k].ground_flash > 0.0f;
+            GIANT_CHECK(sky.storms[k].flash >= 0.0f && sky.storms[k].flash <= cells[k].flash);
+            cloud_now = std::max(cloud_now, sky.storms[k].flash);
+        }
+        GIANT_CHECK(glow <= 0.0f || lit);
+        GIANT_CHECK(sky.bolt_light <= 0.0f || grounded);
+        flashes += glow > 0.01f ? 1 : 0;
+        // The clouds' flashes and the land's: each brightens at most twice in any second.
+        const float shown = glow;
+        cloud_window[static_cast<std::size_t>(i % 10)] = cloud_eye.step(cloud_now) ? 1 : 0;
+        int cloud_in_second = 0;
+        for (int v : cloud_window) cloud_in_second += v;
+        GIANT_CHECK(cloud_in_second <= world::k_lightning_onsets);
+        window[static_cast<std::size_t>(i % 10)] = land_eye.step(shown) ? 1 : 0;
+        onsets += window[static_cast<std::size_t>(i % 10)];
+        int in_second = 0;
+        for (int v : window) in_second += v;
+        GIANT_CHECK(in_second <= world::k_lightning_onsets);
+        const bool bolt_lit = sky.bolt_light > 0.0f;
+        if (bolt_lit) {
+            const DVec3 offset = sky.bolt_foot - sky.bolt_top;
+            if (sky.bolt_seed != last_seed) {
+                ++bolts;
+            } else {
+                // The same strike: the same channel (its shape is by its seed and this line).
+                GIANT_CHECK(length(offset - last_offset) < 1e-6);
+            }
+            last_seed = sky.bolt_seed;
+            last_offset = offset;
+            GIANT_CHECK(sky.bolt_light <= 1.0f);
+            GIANT_CHECK(std::abs(sky.bolt_foot.y - (300.0 + 0.001 * sky.bolt_foot.x)) < 1e-6);
+            GIANT_CHECK(sky.bolt_top.y > 300.0 + 600.0 && sky.bolt_top.y < 300.0 + 2200.0); // just inside the base
+            const double aside = std::hypot(sky.bolt_foot.x - sky.bolt_top.x, sky.bolt_foot.z - sky.bolt_top.z);
+            GIANT_CHECK(aside <= 0.3 * (sky.bolt_top.y - 300.0));
+        }
+    }
+    std::printf("bolts: %d in half an hour, %d lit tenths, %d onsets shown, the land's flash %.2f at most\n", bolts, flashes,
+                onsets, static_cast<double>(most));
+    GIANT_CHECK(bolts >= 5 && onsets >= 5 && most > 0.5f);
+    // Ten minutes frame by frame: a bolt only fades while it is drawn, one gone never comes
+    // back (no bolt drawn late when a nearer one goes out), and the land's flash brightens at
+    // most twice in any second.
+    {
+        world::LightningLimit fine;
+        std::vector<u32> gone;
+        u32 drawn = 0;
+        float drawn_light = 0.0f;
+        int drawn_bolts = 0;
+        std::array<int, 60> second{};
+        FlashCounter land;
+        for (int i = 0; i < 36000; ++i) {
+            const float glow = weather_storms(sky, w, {}, eye, 4000.0 + i / 60.0, {}, &fine, 1.0 / 60.0);
+            second[static_cast<std::size_t>(i % 60)] = land.step(glow) ? 1 : 0;
+            int in_second = 0;
+            for (int v : second) in_second += v;
+            GIANT_CHECK(in_second <= world::k_lightning_onsets);
+            const u32 now = sky.bolt_light > 0.0f ? sky.bolt_seed : 0;
+            if (now != drawn) {
+                if (drawn != 0) gone.push_back(drawn);
+                GIANT_CHECK(std::find(gone.begin(), gone.end(), now) == gone.end() || now == 0);
+                drawn_bolts += now != 0 ? 1 : 0;
+            } else if (now != 0) {
+                GIANT_CHECK(sky.bolt_light <= drawn_light);
+            }
+            drawn = now;
+            drawn_light = sky.bolt_light;
+        }
+        std::printf("bolts frame by frame: %d drawn in ten minutes, %u strikes held back\n", drawn_bolts, fine.held_back());
+        GIANT_CHECK(drawn_bolts >= 3);
+    }
+    // No weather, or no storms: none.
+    w.storms = 0.0f;
+    const float none = weather_storms(sky, w, {}, {}, 4000.0);
+    GIANT_CHECK(none == 0.0f && sky.bolt_light == 0.0f && sky.storm_count == 0);
+    Fixture f;
+    GIANT_CHECK(f.run("set_render_settings", {{"lightning", false}}).ok && !f.state.render_settings.lightning);
+    GIANT_CHECK(f.run("get_render_settings").value["lightning"] == false);
 }

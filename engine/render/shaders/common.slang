@@ -183,6 +183,16 @@ float3 ambient_light(Frame f, float3 n) {
     return sh_irradiance(f.sky_ambient, n);
 }
 
+// A lightning flash's colour (a cool white).
+static const float3 k_flash_color = float3(0.8, 0.86, 1.0);
+// Lightning's flash on what faces `dir` (ground_light.w: Lighting::flash, capped by the
+// exposure): from above, over pi as the ambient light is. Added by what shades this frame's
+// pixels, after any bounce light takes the ambient's place; the voxel world's light
+// (ambient_light) never has it, so it is gone with the frame.
+float3 flash_light(Frame f, float3 dir) {
+    return k_flash_color * (f.ground_light.w * (dir.y * 0.5 + 0.5));
+}
+
 // The same for two directions (shading's normal and reflection), the
 // table read once.
 void ambient_light2(Frame f, float3 n, float3 r, out float3 along_n, out float3 along_r) {

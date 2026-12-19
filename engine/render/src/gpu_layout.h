@@ -1003,10 +1003,18 @@ struct SkyParams {
     // falling_kind).
     float fall_lift;
     float place_y; // the camera's height wrapped at k_weather_wrap metres (a fall's face patterned down it: water.slang)
-    float pad_sky;
+    float flash;   // lightning's light on the land now (the fog's share of it: fog_color)
     GpuStormCell storms[12]; // render::k_max_storms
+    // A lightning bolt (sky_common.slang k_bolt_at; src/bolt_shape.h): its light and how far
+    // its nearest point is, then its points and the balls round its runs.
+    float bolt_light;
+    float bolt_near;
+    float pad_bolt[2];
+    float bolt_points[46][4]; // render::k_bolt_points
+    float bolt_balls[14][4];  // render::k_bolt_runs
 };
-static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell));
+static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 46 * 16 + 14 * 16);
+static_assert(offsetof(SkyParams, bolt_light) == 432 + 12 * sizeof(GpuStormCell)); // sky_common.slang k_bolt_at
 static_assert(offsetof(SkyParams, storms) == 432); // sky_common.slang k_storms_at
 
 // A big body's capsule over the cover map (sky.slang's cover pass): camera-relative.
