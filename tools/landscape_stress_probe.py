@@ -312,6 +312,11 @@ def main() -> int:
             x, z = rng.uniform(-3800, 3800) * S, rng.uniform(-3800, 3800) * S
             timed(f"C_crater_spread_{k}", "dent_ground", {"point": [x, 0, z], "radius": 200, "depth": 100}, hover=4)
         # A giant walking 40 m/s: a 12 m long footprint every 0.3 s (stride 12 m), 400 of them.
+        # (The cut to the walk's start is a view jump: its loading shares are waited out first.)
+        x0 = -0.9 * half
+        cam([x0 - 30, ground(x0, 0) + 25, 30], [x0, ground(x0, 0), 0])
+        wait_built("C_walk_view_settled")
+        editor.hover(240)
         frames_since()
         t0 = time.perf_counter()
         worst_cmd = 0.0
@@ -496,6 +501,7 @@ def main() -> int:
                     maps["roughness_metal"] = orm
                 layers[k]["maps"] = maps
                 layers[k]["tiling"] = 2.0  # (2 m scans)
+                layers[k]["relief"] = 0.3  # (a scan's stones, not the made-up boulders)
                 if rel:
                     layers[k]["relief_map"] = rel
                 else:
@@ -534,6 +540,24 @@ def main() -> int:
 
         gy = ground(0, 0)
         cam([0, gy + 1.7, -6], [0, gy, 4])
+        if fab:
+            # Each scan alone over the whole ground (the eight together are painted over one
+            # another where the pictures are taken): what a scan looks like, close and grazing.
+            timed("G_fab_relief_on", "set_terrain_relief", {"on": True, "detail": 6, "reach": 1}, hover=10)
+            for u in used:
+                one = dict(layers[u["layer"]])
+                one.update({"min_slope": 0, "max_slope": 90})
+                one.pop("min_height", None)
+                one.pop("max_height", None)
+                one.pop("height_blend", None)
+                timed(f"G_fab_{u['surface']}", "set_terrain_layers", {"layers": [one]}, hover=30)
+                relief_state(f"G_fab_{u['surface']}_built", 60, want_tiles=real)
+                cam([0, gy + 1.7, -6], [0, gy, 4])
+                shot(f"G_fab_close_{u['surface']}")
+                cam([3, gy + 0.4, -2], [0, gy + 0.1, 3])
+                shot(f"G_fab_grazing_{u['surface']}")
+            timed("G_fab_layers_back", "set_terrain_layers", {"layers": layers}, hover=30)
+            cam([0, gy + 1.7, -6], [0, gy, 4])
         for name, settings in [("default", {"on": True, "detail": 6, "reach": 1}),
                                ("most", {"on": True, "detail": 16, "reach": 2}),
                                ("weak", {"on": True, "detail": 4, "reach": 1})]:
