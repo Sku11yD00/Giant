@@ -51,6 +51,10 @@ public:
     // metre, the most from k_rapids_full (a waterfall too).
     static constexpr double k_rapids_from = 0.02;
     static constexpr double k_plunge = 1.5; // below a fall: its white fades over this many times its drop (its width, 4 m at least)
+    static constexpr double k_fall_slope_span = 1.5; // metres of a fall's sheet each way its slope at a row is taken over
+    static constexpr double k_plunge_boil = 0.5;   // of its width past where its sheet lands (2 m at least): all white
+    static constexpr double k_plunge_patchy = 0.45; // the white left at the pool's end: patches of foam from there
+    static constexpr double k_plunge_trail = 4.0;   // times the pool's reach: the patches carried on, thinning to none
     static constexpr double k_plunge_slope = 0.35; // a fall's stretches (WaterFalls::k_fall_slope)
     static constexpr double k_plunge_least = 1.5;  // metres a fall drops in all, at least (WaterFalls::k_fall_least)
     static constexpr double k_rapids_full = 0.1;
@@ -156,9 +160,25 @@ private:
     // how far it reaches, the width and half-width it starts at, its speed,
     // how white it churns where it comes in and how white the river is at its
     // mouth, and its surface's slope (level water: none).
+    // A fall's plunge pool as it lies along the river below: how white, `on` metres past a point.
+    struct Pool {
+        double from = 0.0;  // metres below its fall's foot, at this point
+        double flat = 0.0;  // all white as far as this
+        double reach = 0.0; // thinning to patches over this (0: no pool here)
+        double trail = 0.0; // the patches thinning to none over this
+        double white(double on) const {
+            if (!(reach > 0.0)) return 0.0;
+            const double d = from + on;
+            if (d <= flat) return 1.0;
+            if (d <= flat + reach) return 1.0 - (1.0 - k_plunge_patchy) * (d - flat) / reach;
+            return std::max(k_plunge_patchy * (1.0 - (d - flat - reach) / trail), 0.0);
+        }
+    };
+    static constexpr usize k_pools_most = 4; // falls' pools kept at a point (the whitest there)
     struct Plume {
         double reach = 20.0, width = 1.0, half = 0.5;
         float speed = 0.0f, churn = 0.0f, rapids = 0.0f, slope_x = 0.0f, slope_z = 0.0f;
+        Pool pool; // a fall's that reaches the mouth (from: at the mouth)
     };
     // One end of a piece of plume: where, its level and width, which way is
     // downstream there, and how far out from the mouth.

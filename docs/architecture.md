@@ -6178,12 +6178,19 @@ the point's width (4 m at least, half the stretch at most), cut across
 there, so white water thins out instead of starting at a line (a waterfall
 stays one quad, all its own); below each fall (stretches 0.35 steep or more dropping
 1.5 m or more in all, as WaterFalls finds them: a recipe's fall is many
-metre-long steps) its plunge pool churns white, all at the foot, none 1.5
-times its drop on (a width, 4 m at least), over every stretch it reaches, and each point its
+metre-long steps) its plunge pool churns white from its foot: all white as
+far as its sheet is thrown and half its width on (2 m at least), thinning to
+patches (0.45) over 1.5 times its drop (a width, 4 m at least), the patches
+carried on down the river four times as far again, fewer and fewer, drawn
+out in lines along the current (3 to 1, on level water: sloping rapids keep
+their round lumps), over every stretch it reaches (a cut where each fade
+turns; the whitest four pools at a point, so a small fall below a great one
+never ends its trail), and out over the lake or sea a fall comes down into
+(white right across the mouth's plume, gone by its end), and each point its
 stretches' own slopes averaged, so the lighting leans smoothly where the
 geometry folds (a waterfall's corners its own, the steepest: 10). Two
-corners a cut, four cuts at most a stretch: the vertex cap (2^18) holds
-32,768 stretches at worst (65,536 where none fades). The waves on running water are carried downstream as a
+corners a cut, four cuts a stretch and three more for each pool on it (sixteen at most): the vertex cap (2^18) holds
+8,192 stretches at worst (65,536 where none fades). The waves on running water are carried downstream as a
 flow map's two phases would carry a texture: the wave sum taken where
 the water was up to a second ago and a second ahead, from two starts
 half of `k_water_flow_period` (2 s) apart, each faded out as it starts
@@ -6230,7 +6237,9 @@ passes, and through the air every 0.05 s of falling or a 48th of the fall
 so far if that is longer (never on rock: a long chute costs its path's
 points alone), drawn after the river's own stretches (over the pool it
 lands on). `WaterFalls` takes its falls from the same sheets:
-a foot (mist, spray, splash) where the sheet lands at its end, and part way
+a foot (mist, spray, splash; the mist's cloud born evenly from three quarters of a
+puff out past the fall's sides and back over its foot as far as its sheet was thrown, hiding it) where
+the sheet lands at its end, and part way
 down wherever it comes out of the air on to water running at 0.75 a metre
 or less after 1.5 m or more of drop.
 Each corner carries the seconds fallen, the metres across and the fall's
@@ -6242,7 +6251,7 @@ through it: a sheet is 0.4 m of water at most, a quarter of that broken up), the
 strands (0.35 m across) gathered in clumps (1.1 m), covering 0.3 of it at a
 slow river's foot to 0.92 of a fast one's (6 m/s) in the air, 0.94 running
 down rock (told by its slope: under 1.2 rock, over 2.4 air), its edges
-drawn in raggedly (up to 0.22 of its width, 0.7 m). The water pass blends a
+drawn in raggedly (up to 0.3 of its width, 1.2 m; its slope at a row taken over 1.5 m of the sheet each way). The water pass blends a
 sheet over what is drawn behind it by its cover (straight alpha; all other
 water writes alpha 1, as without), from either side; a pixel no water
 covers is left at once. The pattern is the water's own: its place across
