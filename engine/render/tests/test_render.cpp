@@ -3587,7 +3587,7 @@ GIANT_TEST("render: d3d12 after rain the flat ground holds mirror puddles that g
     auto renderer = Renderer::create(*device);
     GIANT_CHECK(renderer != nullptr);
     if (renderer == nullptr) return;
-    constexpr u32 k_w = 96, k_h = 64;
+    constexpr u32 k_w = 192, k_h = 128; // (the near pools a few pixels each)
     rhi::TextureDesc target_desc;
     target_desc.width = k_w;
     target_desc.height = k_h;
@@ -3637,29 +3637,53 @@ GIANT_TEST("render: d3d12 after rain the flat ground holds mirror puddles that g
         return device->read_texture(target);
     };
     const auto dry = draw(0.0f);
-    // The ground's pixels in the band under the horizon (rows 19 to 40: the horizon is at
-    // about 16.6) brighter than the dry ground's there by a margin: the sky in a mirror.
-    constexpr u32 k_from = 19, k_to = 40;
+    // The near ground (rows 64 to 120: 8 m off to 3 m, a pixel a quarter of a metre and
+    // less; the horizon is at about row 33). Damp ground (0.3: its film of water whole, no
+    // puddles yet) is one even sheen; wetter, the pools stand out of it (darker ground
+    // under a sharper mirror), counted as the pixels that differ from the damp ground's by
+    // a margin. The far ground (rows 38 to 50) has their share blended in: no sheet of mirror.
+    constexpr u32 k_from = 64, k_to = 120, k_far_from = 38, k_far_to = 50;
     const auto at = [](const std::vector<u8>& p, u32 x, u32 y) {
         const usize i = (static_cast<usize>(y) * k_w + x) * 4;
         return i + 2 < p.size() ? p[i] + p[i + 1] + p[i + 2] : 0;
     };
-    const auto mirrors = [&](const std::vector<u8>& p) {
-        int n = 0;
-        for (u32 y = k_from; y <= k_to; ++y)
-            for (u32 x = 0; x < k_w; ++x) n += at(p, x, y) > at(dry, x, y) + 30 ? 1 : 0;
-        return n;
-    };
     const auto damp = draw(0.3f);
     const auto wet = draw(0.7f);
     const auto soaked = draw(1.0f);
+    const auto pools = [&](const std::vector<u8>& p, u32 from, u32 to) {
+        int n = 0;
+        for (u32 y = from; y <= to; ++y)
+            for (u32 x = 0; x < k_w; ++x) n += std::abs(at(p, x, y) - at(damp, x, y)) > 20 ? 1 : 0;
+        return n;
+    };
+    const auto mean = [&](const std::vector<u8>& p) {
+        int sum = 0;
+        for (u32 y = k_from; y <= k_to; ++y)
+            for (u32 x = 0; x < k_w; ++x) sum += at(p, x, y);
+        return sum / static_cast<int>(k_w * (k_to - k_from + 1));
+    };
+    const auto far_mean = [&](const std::vector<u8>& p) {
+        int sum = 0;
+        for (u32 y = k_far_from; y <= k_far_to; ++y)
+            for (u32 x = 0; x < k_w; ++x) sum += at(p, x, y);
+        return sum / static_cast<int>(k_w * (k_far_to - k_far_from + 1));
+    };
     const int band = static_cast<int>(k_w * (k_to - k_from + 1));
-    std::printf("puddles: mirror pixels damp %d, wet %d, soaked %d of %d\n", mirrors(damp), mirrors(wet),
-                mirrors(soaked), band);
-    GIANT_CHECK(mirrors(damp) * 4 < mirrors(wet));   // damp ground holds none (its film is rough yet)
-    GIANT_CHECK(mirrors(wet) > 40);                  // wet: puddles, mirrors
-    GIANT_CHECK(mirrors(soaked) > mirrors(wet));     // they spread as it gets wetter
-    GIANT_CHECK(mirrors(soaked) < band * 4 / 5);     // never the whole road
+    const int far_band = static_cast<int>(k_w * (k_far_to - k_far_from + 1));
+    std::printf("puddles: near mean dry %d, damp %d, wet %d, soaked %d; pool pixels wet %d, soaked %d of %d; far soaked %d of %d, "
+                "far mean damp %d, soaked %d\n",
+                mean(dry), mean(damp), mean(wet), mean(soaked), pools(wet, k_from, k_to), pools(soaked, k_from, k_to), band,
+                pools(soaked, k_far_from, k_far_to), far_band, far_mean(damp), far_mean(soaked));
+    // (Measured on WARP at the first try: wet 30 pool pixels, soaked 827 of 10944: at 0.7 the
+    // first pools are a few pixels, soaked about a thirteenth of the ground.)
+    GIANT_CHECK(std::abs(mean(damp) - mean(dry)) >= 3);                          // the film shows (darker ground, a sheen)
+    GIANT_CHECK(pools(wet, k_from, k_to) >= 10);                                  // wet: the first pools
+    GIANT_CHECK(pools(soaked, k_from, k_to) > band / 50);                         // soaked: pools over a good part of it
+    GIANT_CHECK(pools(soaked, k_from, k_to) > pools(wet, k_from, k_to) * 3 / 2);  // they spread as it gets wetter
+    GIANT_CHECK(pools(soaked, k_from, k_to) < band * 2 / 5);                      // separate pools, never the road one sheet
+    // Far off the pools' share is blended in (most pixels change a little), but the ground
+    // is no sheet of mirror: on the whole it stays near the damp ground's brightness.
+    GIANT_CHECK(std::abs(far_mean(soaked) - far_mean(damp)) < 120);
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);

@@ -162,7 +162,7 @@ GIANT_TEST("clock: the light it places and the night sky it gives the renderer")
         const ClockLight l = clock_light(lighting, c);
         const render::Lighting r = weather_lighting(l.lighting, w, l.daylight);
         if (b.sun_elevation_degrees <= -2.0f && b.sun_elevation_degrees > -6.0f) GIANT_CHECK(r.sun_light.y == 0.0f);
-        if (last >= 0.0f) GIANT_CHECK(std::fabs(r.sun_light.y - last) < 0.01f);
+        if (last >= 0.0f) GIANT_CHECK(std::fabs(r.sun_light.y - last) < 0.012f); // (a 15 s step; the sun above the air a little brighter than the scene's on the ground)
         last = r.sun_light.y;
         // Without weather (the sun's full colour) likewise.
         const render::Lighting flat = weather_lighting(l.lighting, std::nullopt, l.daylight);

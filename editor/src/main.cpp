@@ -663,6 +663,7 @@ int run(const Options& options) {
     world_streaming.seen_from = [&meshes](const world::Entity& e) { return editor::character_seen_from(meshes, e); };
     state.world = &world_streaming;
     editor::TerrainMeshes terrain_meshes(renderer.get()); // after the renderer: released first
+    editor::RoadMeshes road_meshes(renderer.get());
     state.terrain_meshes = &terrain_meshes;
     state.machine_memory = platform::physical_memory();
     editor::TerrainPaintSync terrain_paint; // the tiles' paint, handed to the renderer
@@ -676,6 +677,7 @@ int run(const Options& options) {
     state.ground_relief = &ground_relief;
     editor::FarGround far_ground(renderer.get()); // after the renderer: released first
     state.far_ground = &far_ground;
+    road_meshes.wanted = [&far_ground](world::CellCoord c) { return far_ground.draws_tile(c); }; // (drawn with its ground)
     editor::ScatterPlacer scatter;
     state.scatter = &scatter;
     editor::FarScatter far_scatter(renderer.get()); // after the renderer: released first
@@ -809,6 +811,7 @@ int run(const Options& options) {
     state.profiler = &profiler;
     editor::AudioState audio("giant_cache/lipsync"); // the speakers when shown (hidden runs: tests, gates, stay silent)
     editor::WaterHearing water_hearing; // the water heard round the camera, a few ways a frame
+    editor::WeatherShelter weather_shelter; // how much cover the listener is under (the rain, wind and thunder heard by it)
     if (!options.hidden) audio.open_device();
     state.audio = &audio;
     editor::GameSaves saves; // beside the open world; its job waited for before what it reads goes
@@ -876,6 +879,7 @@ int run(const Options& options) {
     scene_frame.cutscene = &cutscenes.poses();
     scene_frame.mask_bits = &foliage_mask.bits(); // (the bits its tiles are made with)
     scene_frame.textures = &textures;
+    scene_frame.roads = &road_meshes;
     physics.take_frame_changes = [&scene_frame] { return scene_frame.take_for_followers(); };
     editor::EditorPanels panels(commands, state, log_history);
     // After the registry, so scripts' OnStop can still run commands.
@@ -1009,9 +1013,11 @@ int run(const Options& options) {
             }
             terrain_meshes.more_workers = loading ? editor::MoreWorkers::for_loading() : 0u;
             ground_relief.builds = loading ? 4u : 1u; // (its four workers: a build is most of a second of one)
+            road_meshes.set_budgets(loading);
         }
         terrain_meshes.set_camera(state.camera.position); // (far tiles coarser: TerrainMeshes::coarse_far)
         terrain_meshes.update(state.scene.terrain);
+        road_meshes.update(state.scene.terrain, state.scene.recipe, terrain_meshes.last_changes(), state.camera.position);
         ground_relief.update(state.scene.terrain, state.camera.position);
         {
             // The terrain's parts, within its phase (a screenshot's frame is the command's).
@@ -1728,6 +1734,12 @@ int run(const Options& options) {
             limbs.update({state.scene, physics, animation, meshes, &growth, &walkers, &hands,
                           played ? played->position : state.camera.position});
         }
+        // Those riding what hands, rides and limbs just sent (this pose's): drawn on it now, not a
+        // frame behind (the player's camera too, unless a cutscene has it).
+        if (physics.simulating()) {
+            walkers.follow_rides();
+            if (playing && !cutscenes.drives_camera()) play.follow_ride(state.camera);
+        }
         growth.update(state.scene, physics.simulating(), physics.runs(), game_delta); // drawn at its new size next frame
         pulses.update(state.scene, physics.simulating(), physics.runs(), game_delta);
         footfalls.update(state.scene, physics, growth, &walkers, &animation, game_delta); // what its steps do to the world
@@ -1795,7 +1807,38 @@ int run(const Options& options) {
         mark(editor::FramePhase::effects);
         nav.update(state.scene); // tiles taken and started, searches moved on (bounded)
         mark(editor::FramePhase::nav);
-        audio.set_weather(weather.shown() ? &*weather.shown() : nullptr, weather.ground());
+        {
+            // How sheltered the listener is (editor::WeatherShelter: cover overhead, how near it
+            // is, how open the sides are), by the physics' rays against what stands still; the
+            // weather heard by it, and the thunder of each new strike.
+            const sim::PhysicsWorld& pw = physics.world();
+            if (weather.shown()) {
+                sim::PhysicsWorld::RayFilter still;
+                still.fixed_only = true;
+                const editor::WeatherShelter::Found found = weather_shelter.update(
+                    [&pw, &still](const DVec3& from, const Vec3& direction, double reach) -> std::optional<double> {
+                        const auto hit = pw.raycast(from, direction, reach, still);
+                        if (!hit) return std::nullopt;
+                        return hit->distance;
+                    },
+                    state.camera.position, static_cast<double>(delta));
+                audio.set_weather(&*weather.shown(), weather.ground(), weather.wind().velocity, found.cover,
+                                  found.roof_near, found.open);
+                // (Asked for each frame, with no storms too: those on their way still arrive.)
+                std::array<world::StormCell, world::k_storm_cells> cells{};
+                const std::size_t n = weather.shown()->storms > 0.0f
+                                          ? world::storm_cells(*weather.shown(), state.camera.position.x,
+                                                               state.camera.position.z, weather.storm_offset(),
+                                                               weather.time(), cells)
+                                          : 0;
+                audio.thunder(std::span<const world::StormCell>(cells.data(), n), static_cast<double>(delta),
+                              found.cover, found.open);
+            } else {
+                weather_shelter.reset();
+                audio.set_weather(nullptr, weather.ground());
+                audio.thunder({}, static_cast<double>(delta)); // (those already on their way still arrive)
+            }
+        }
         {
             // The water heard round the camera (as the physics has it: the sea with its swell).
             const sim::PhysicsWorld& pw = physics.world();

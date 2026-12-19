@@ -582,6 +582,10 @@ struct Lighting {
     Vec3 ground_light{0.1f, 0.1f, 0.1f};  // ambient from below, times intensity
     Vec3 background{0.33f, 0.52f, 0.85f}; // linear, where nothing is drawn
     float exposure = 1.0f;
+    // Stops auto exposure aims lower by (0 to 4; a dull day under thick cloud:
+    // world/weather.h's WeatherLight::gloom), within its limits as
+    // exposure_compensation is; nothing with auto exposure off.
+    float gloom = 0.0f;
 };
 
 // A thunderstorm in the sky (world/weather.h StormCell): a tower of cloud
@@ -1080,7 +1084,7 @@ struct RenderSettings {
     // surface's screen reflection is taken from this frame's light blurred
     // as wide as its highlight where the ray lands (the light halved six
     // times, each frame: nothing from earlier frames), and screen
-    // reflections reach rougher surfaces (roughness 0.5 instead of 0.4).
+    // reflections reach rougher surfaces (whole to roughness 0.3, none from 0.4).
     // Off: every screen reflection mirror sharp.
     bool glossy_reflections = true;
     // Ambient occlusion (lit views): creases, corners and contact darken

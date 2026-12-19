@@ -538,8 +538,29 @@ def main() -> int:
             row(step, None, times, False, {"relief": r, "wait_s": round(time.monotonic() - t0, 1)})
             return r
 
+        def wait_textures(step, limit_s=240):
+            # The layers' images are cooked in the background the first time (from the cache
+            # after): pictures wait for them, and the row says how long that took.
+            if not real:
+                return
+            t0 = time.monotonic()
+            got = {}
+            while time.monotonic() - t0 < limit_s:
+                try:
+                    got = tool("get_textures")
+                except Exception:
+                    return
+                if not got.get("pending"):
+                    break
+                editor.hover(30)
+            slow = sorted(((t.get("seconds") or 0, t.get("name") or t.get("path") or "?") for t in got.get("textures", [])),
+                          reverse=True)[:4]
+            row(step, None, None, False, {"wait_s": round(time.monotonic() - t0, 1), "pending": got.get("pending"),
+                                          "slowest_cooks_s": [[round(sec, 2), name] for sec, name in slow]})
+
         gy = ground(0, 0)
         cam([0, gy + 1.7, -6], [0, gy, 4])
+        wait_textures("G_textures_ready")
         if fab:
             # Each scan alone over the whole ground (the eight together are painted over one
             # another where the pictures are taken): what a scan looks like, close and grazing.
@@ -552,6 +573,7 @@ def main() -> int:
                 one.pop("height_blend", None)
                 timed(f"G_fab_{u['surface']}", "set_terrain_layers", {"layers": [one]}, hover=30)
                 relief_state(f"G_fab_{u['surface']}_built", 60, want_tiles=real)
+                wait_textures(f"G_fab_{u['surface']}_textures")
                 cam([0, gy + 1.7, -6], [0, gy, 4])
                 shot(f"G_fab_close_{u['surface']}")
                 cam([3, gy + 0.4, -2], [0, gy + 0.1, 3])

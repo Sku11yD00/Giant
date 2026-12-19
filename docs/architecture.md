@@ -196,7 +196,13 @@ follow without touching the renderer.
   fails on any validation error.
 - **Shaders** are Slang, compiled at build time by `giant_shaders()`
   (cmake/GiantShaders.cmake) to DXIL and embedded in the module; one Linux
-  CI job compiles them too, to catch errors there.
+  CI job compiles them too, to catch errors there. For tuning a look on a
+  PC with no build tools, the environment variable `GIANT_SHADER_DIR` names
+  a folder whose `<name>.bin` (compiled by hand with the same slangc line)
+  stands in for the built-in shader of that name, read once as pipelines
+  are made at start-up (cmake/embed_file.cmake; a line on stderr for each says so; the build
+  option `GIANT_SHADER_OVERRIDE`, on by default, off for a shipping build,
+  leaves the code out).
 
 The renderer (`render`) sits on top: plain per-frame data in (camera,
 lighting, instances), an image out. Since N1 part 3 it draws clusters
@@ -629,8 +635,9 @@ an offline cooker can use it without a device.
   `"material": {"maps": ...}` on entities, kit pieces and scatter items,
   only when set. The editor's `TextureLibrary` cooks each (file, slot) the
   first time a drawn material asks for it, at most two at once (one a
-  worker, each encoded on its own worker, so no cook starts inside another
-  and only two hold their images), at most 4096 texels a side; roughness is
+  worker, so only two hold their images; their rows of blocks are encoded
+  on the library's own pool of deferred workers, half the machine's
+  threads, `JobSystem::Pace::deferred`: a step behind the frame's threads), at most 4096 texels a side; roughness is
   cooked with the material's normal map (Toksvig). Results are kept in
   `giant_cache/textures/<key>-<files>.gtex` under the working folder: the
   first hash names the key, the second the files' sizes and change times,
@@ -2780,7 +2787,23 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   (darker by porosity, rougher surfaces most; glossier; puddles from a
   noise that repeats every 4096 m in the hollows of flat ground) and lays
   snow on what faces up, before shading, on meshes and far-field voxels
-  alike (walls judged from the air beside them). Voxel-cone reflections
+  alike (walls judged from the air beside them). The film of water is
+  whole by a quarter of the ground's wetness (`wet_film`: under a minute
+  of hard rain, `world::weather_ground` wetting in 2.5 minutes) at
+  roughness `k_wet_rough` 0.4, walls half; the rest of the way the
+  puddles' level rises from `k_puddle_low` to `k_puddle_high` (a hundredth
+  of flat ground under water to a sixth: separate pools, not one sheet).
+  An overcast's fill of its gaps follows the cloud pattern (`k_deck_fill`,
+  `k_deck_swell`) and its base hangs lower where it is thick
+  (`k_deck_base`), so a deck is mottled from below; what its thin
+  places let through is taken as cloud light (no sun's disc through them). The scene's
+  `sun_color` is the sun's on the ground on a clear day:
+  `world::sun_above_air` puts back what the air takes at 60 degrees for
+  the sky's `sun_top` and `weather_light`, so noon is not reddened twice.
+  `WeatherLight::gloom` (stops, up to 1 under a storm by day) goes to the
+  renderer as `Lighting::gloom`, taken off auto exposure's compensation
+  (within its limits), so a storm is not lifted to a sunny day's brightness, and rain adds a grey haze to the fog
+  (`world::snow_haze`, a downpour about 1.2 km of sight). Voxel-cone reflections
   follow the dry roughness, so rain does not put a cone on every open
   pixel (the wet gloss shows in screen and sky reflections). `apply_falling`
   draws rain streaks or snowflakes on five cylinders round the camera (1.5
@@ -2855,6 +2878,29 @@ moved, turned off or given other numbers, and the ground follows.
   old and new boxes' tiles again. The editor's path pen (Terrain panel,
   "Draw trail" / "Draw road"; `editor/src/path_draw_tool.h`) lays points
   with clicks on the ground and adds the step with set_ground_recipe.
+- **Road meshes (roads piece 2).** A road step also lays a mesh along its
+  spline (`editor/src/road_meshes.h`): one a road a terrain tile, made of
+  the spline pieces whose middle lies over the tile, each sample a row of
+  points across (about a ground sample apart, 3 to 33) on the ground the
+  recipe flattened and crowned (`Terrain::height_at`, lifted 4 cm), a
+  0.35 m wall down each side so the edge meets ground falling away, uvs in
+  metres over `road.tiling`. The heights are read on the main thread (at
+  most 4 tiles and 0.3 ms a frame, about 850 points a tile of a 12 m road),
+  nearest the camera first, only tiles with ground and where the near
+  ground draws (FarGround::draws_tile); the meshes are made, cluster built
+  (each strip's first and last rows locked, so tiles meet at every level
+  of detail) and packed (`Renderer::prepare_mesh`) on two workers; a
+  tile's old mesh draws until the new one can. A tile is made again when
+  its stretch's samples change (keyed, with one sample either side for the
+  rows' directions) or the ground its rows read changes
+  (TerrainMeshes::last_changes: sculpting, stomps; a change marks only the
+  tiles whose read box reaches it), and the road follows the new ground. A
+  waiting tile keeps its place when marked again. A road changed is worked
+  out again alone; its look (`road`: colour, roughness, maps) is read at
+  draw time: changing it remakes no mesh, and is one undo step like any. Drawn with the tile's ground
+  (`always_mesh`, not `ground`: its colour wins a voxel they share), so it
+  shows where the near ground's tile does. Its blended edge is the step's
+  painted `layer` (a shoulder fading over `edge`).
 - **The water a river carries (piece 11b).** `recipe_waters`
   (`engine/world/include/giant/world/recipe_water.h`) makes, from each
   river step's channel and the ground as the recipe has just left it, a
@@ -3241,11 +3287,68 @@ camera until no entity waits and the ground under it is in
 then stands it on what is under the camera. It also holds it
 (`hold_character`) while the ground tile under it is still being made
 (`ScenePhysics::ground_waiting`), so streaming in never drops it through.
-Only the camera is drawn between steps: bodies are drawn where the last
-step left them, so a platform it rides can lag the view by up to a step
-(16 ms) until poses are blended too.
+Bodies are drawn between steps too (`PhysicsWorld::drawn`, below), so a
+dynamic platform it rides moves with the view.
 Like simulating it is view state: stopping removes the character and puts
 the camera and simulating back as they were.
+
+### Drawing bodies between steps
+
+Every loose thing is drawn the way the camera and characters are: between
+where it was before the last fixed step and where that step left it,
+`step_fraction()` of the way (its turn by slerp, the short way round), so a
+crate, rubble, a felled tree or a ragdoll moves as smoothly at 144 or 240 Hz
+as at 60, and nothing is guessed ahead or drawn from old frames (no history:
+the world is one step behind at most, as the characters already were).
+`PhysicsWorld::step` keeps, before the last fixed step of each call only,
+the pose of each body awake then (the active list copied into a kept vector,
+each pose written by Jolt's body index into a flat array grown as bodies are
+made, never in a step: nothing allocated or sorted a frame once warm); after
+it, a body that step woke is taken back along its speed (a second pass over
+the active list). One put somewhere between steps (`set_transform`,
+`move_ragdoll`, `place_ragdoll`) is drawn there at once (a teleport is not
+slid to), and one added since is drawn where it was added. `drawn(id)` reads
+it without a lock (game thread, between steps) and says `still` once the
+last step did not move it. `ScenePhysics` (entities, loose pieces, found by
+piece in order) and `Forest` (felled trees) pose what they draw each update
+from `drawn` (settings `smooth`, on), keeping a list of bodies still on their
+way so frames without a step pose them too, and dropping each once a step
+leaves it still: a body at rest costs nothing a frame. Ragdolls (posed once
+more where they lie when they fall asleep) and wet bodies' waterlines follow
+the same poses.
+
+Characters riding something that moves (carried by it, pulling up onto or
+climbing it, or standing or sliding on it; held: nothing) are drawn on it as
+it is drawn this frame (`PhysicsWorld::character_drawn`, used by the play
+camera, walkers and wet characters): their place on it before and after the
+last step, in its frame, blended by `step_fraction()` and put where it is
+drawn. A kinematic body sent with `move_kinematic` counts as where it was last
+sent (a cutscene's platform, a giant's hand, seat or limb: drawn at the
+frame's pose by their animation), one moved by steps alone as `drawn`, another
+character's body as that character is drawn; on still ground it is the plain
+blend. Getting on or off a ride (a jump off a rising lift, let go from a
+hand), the gap between the two is eased out over `k_ride_ease` (0.1 s), not
+jumped. Hands, seats and limbs are sent after the animation, late in the
+frame, so the editor draws walkers and the play camera on them once more then
+(`WalkerState::follow_rides`, `PlayState::follow_ride`; not over a cutscene's
+camera). The play camera's ease up steps is off on moving ground (it would
+trail a lift). Stress (release, 200 riders, half carried in hands swinging at
+8 m/s and turning 140 degrees a second, 30 to 240 Hz with 30% frame jitter):
+carried riders drawn 0.000 m off their hands (the plain blend: 0.17 to 2.2 m
+off); 55 to 80 ns a character; walking off a swaying platform and jumping off
+an 8 m/s lift draw no jump. `ScenePhysics::poses()` is where things are drawn; a game
+save keeps where the bodies are (`body_at`).
+
+Cost (release build, 4 cores, stress probe): 8,000 cubes and spheres falling
+into a pile at 144 Hz took 0.74 ms a frame to pose (0.83 ms before, posed
+only on frames with a step) and the steps no longer; `drawn` costs about
+33 ns a body. Moving things are posed (and moved in place by the scene
+frame) every frame instead of every step, so at 144 Hz that work runs about
+2.4 times as often while things move: a felled tree's cell rebuilds its
+fallen trees in place each frame it has one moving. A drawn free fall's speed
+changed frame to frame by at most 0.09 m/s beyond gravity at 144 Hz (65 m/s
+before: a step drawn every other frame), 0.12 at 240 Hz, and frames of 2 to
+120 ms (steps dropped) drew nothing more than a step behind.
 
 ### Climbing and being carried (N4 part 9)
 
@@ -6107,12 +6210,19 @@ the point's width (4 m at least, half the stretch at most), cut across
 there, so white water thins out instead of starting at a line (a waterfall
 stays one quad, all its own); below each fall (stretches 0.35 steep or more dropping
 1.5 m or more in all, as WaterFalls finds them: a recipe's fall is many
-metre-long steps) its plunge pool churns white, all at the foot, none 1.5
-times its drop on (a width, 4 m at least), over every stretch it reaches, and each point its
+metre-long steps) its plunge pool churns white from its foot: all white as
+far as its sheet is thrown and half its width on (2 m at least), thinning to
+patches (0.45) over 1.5 times its drop (a width, 4 m at least), the patches
+carried on down the river four times as far again, fewer and fewer, drawn
+out in lines along the current (3 to 1, on level water: sloping rapids keep
+their round lumps), over every stretch it reaches (a cut where each fade
+turns; the whitest four pools at a point, so a small fall below a great one
+never ends its trail), and out over the lake or sea a fall comes down into
+(white right across the mouth's plume, gone by its end), and each point its
 stretches' own slopes averaged, so the lighting leans smoothly where the
 geometry folds (a waterfall's corners its own, the steepest: 10). Two
-corners a cut, four cuts at most a stretch: the vertex cap (2^18) holds
-32,768 stretches at worst (65,536 where none fades). The waves on running water are carried downstream as a
+corners a cut, four cuts a stretch and three more for each pool on it (sixteen at most): the vertex cap (2^18) holds
+8,192 stretches at worst (65,536 where none fades). The waves on running water are carried downstream as a
 flow map's two phases would carry a texture: the wave sum taken where
 the water was up to a second ago and a second ahead, from two starts
 half of `k_water_flow_period` (2 s) apart, each faded out as it starts
@@ -6159,7 +6269,9 @@ passes, and through the air every 0.05 s of falling or a 48th of the fall
 so far if that is longer (never on rock: a long chute costs its path's
 points alone), drawn after the river's own stretches (over the pool it
 lands on). `WaterFalls` takes its falls from the same sheets:
-a foot (mist, spray, splash) where the sheet lands at its end, and part way
+a foot (mist, spray, splash; the mist's cloud born evenly from three quarters of a
+puff out past the fall's sides and back over its foot as far as its sheet was thrown, hiding it) where
+the sheet lands at its end, and part way
 down wherever it comes out of the air on to water running at 0.75 a metre
 or less after 1.5 m or more of drop.
 Each corner carries the seconds fallen, the metres across and the fall's
@@ -6171,7 +6283,7 @@ through it: a sheet is 0.4 m of water at most, a quarter of that broken up), the
 strands (0.35 m across) gathered in clumps (1.1 m), covering 0.3 of it at a
 slow river's foot to 0.92 of a fast one's (6 m/s) in the air, 0.94 running
 down rock (told by its slope: under 1.2 rock, over 2.4 air), its edges
-drawn in raggedly (up to 0.22 of its width, 0.7 m). The water pass blends a
+drawn in raggedly (up to 0.3 of its width, 1.2 m; its slope at a row taken over 1.5 m of the sheet each way). The water pass blends a
 sheet over what is drawn behind it by its cover (straight alpha; all other
 water writes alpha 1, as without), from either side; a pixel no water
 covers is left at once. The pattern is the water's own: its place across
@@ -7228,12 +7340,12 @@ dynamic one where it was last driven (at rest, drawn there, falling from
 there; stopping simulating puts everything back where the scene has it, as
 always). Another scene forgets what was driven. The set is compared each
 frame (a hash lookup an entity; nothing queued or allocated when it is the
-same); `get_physics` reports `driven`. Limits: a character is drawn where the
-last fixed step left it (smoothed between steps) while the body is drawn at
-the frame's pose, so a rider can show up to a step behind on a fast lift; a
-character standing on one carried sideways lags it by a step's motion as it
-starts. Stress: a cutscene's 64 tracks each sweeping a wall through four
-crates cost 0.9 ms a frame on average in a debug ASan build (letting all 64
+same); `get_physics` reports `driven`. A character riding one is drawn on it
+as the frame draws it (`PhysicsWorld::character_drawn`, see "Drawing bodies
+between steps"), not a step behind. Limit: a character standing on one
+carried sideways lags it by a step's motion as it starts (the physics, not
+the drawing).
+Stress: a cutscene's 64 tracks each sweeping a wall through four crates cost 0.9 ms a frame on average in a debug ASan build (letting all 64
 go: 0.45 ms); growing all 64 every frame as they sweep, 1.4-1.9 ms.
 
 ## Where water goes (living-ground plan, piece 1)
@@ -9804,7 +9916,7 @@ place or an entity (where it is drawn, plus an offset). Each frame
 every emitter at the camera: its loudness by `distance_gain` (the air's
 share counted as for plays), faded out over the last fifth of its reach,
 times its `through` when it was last found occluded; the 12 loudest go to
-the mixer's ambience slots 4 to 15 (`Mixer::set_ambience`, eased on the
+the mixer's ambience slots 7 to 18 (4 to 6 are the weather's) (`Mixer::set_ambience`, eased on the
 audio thread), each keeping its slot while it stays among them (a slot
 handed on fades the old sound out first). Occlusion is one ray from the
 listener (`ray_cast`: bodies, then the terrain marched; characters let
@@ -9871,7 +9983,34 @@ room under it) the whole mix is muffled to 400 Hz with the deep's
 rumble. Under is the camera 5 cm below the physics' surface there (the
 swell's crest counted where it is now); the picture's under-water view
 switches on the renderer's own test, so near the surface in a swell the
-two can part by a few centimetres. `stop_sounds` stops what is playing;
+two can part by a few centimetres. The weather is heard the same way
+(`AudioState::set_weather`, slots 4 to 6, made loops `rain`, `rain_roof`
+and `wind` from `synth_rain`, `synth_rain_roof` and `synth_wind`): rain
+falling in the open by the square root of how hard it rains (snow falls
+silent), rain drumming on the roof by how much cover the listener is
+under (main: a physics ray up at the camera and at four places 2 m round
+it, against what stands still only, eased over half a second; the roof
+drums only where the cover is within 6 to 15 m overhead; under cover the
+open rain is a quarter and dulled to 1.5 kHz), and the ground wind from
+2 m/s up to a gale's 20,
+from where it blows, fainter and duller under cover; under water all
+three nearly gone. The shelter is `editor::WeatherShelter` (5 rays up, and
+16 level ways of which 2 are looked along a frame, 4 while catching up
+after coming under cover: a way is open when the sky is over its end, 20 m
+on or just short of what it meets, so a door facing a house across the
+street counts and a room's own wall does not); by the square root of its
+open share the rain and wind come in as outside (an open door: a quarter;
+a porch: all). Thunder (`AudioState::thunder`, the made `thunder` from
+`synth_thunder`) follows each new lightning strike (`StormCell::strike`,
+the newest lit): from where it flashed in the cloud, or for the one in
+four that comes down (`to_ground`) from its foot, late by its distance
+(3 s a kilometre, none past 20 km). Strikes wait in `AudioState` (8 at
+most, the nearest kept, 2 met a frame) and are given to the mixer half a
+second before they are heard, as one voice of four taps (the roll), so a
+far one holds no voice and sets no reverb while it travels; the air takes
+its crack with distance. `get_audio` reports `rain_heard`, `roof_heard`,
+`wind_heard`, `thunders`, `thunders_waiting` and the last `thunder`.
+`stop_sounds` stops what is playing;
 the water carries on (perhaps after a brief dip), set again each frame
 from the water still there.
 `get_audio` reports `ambience`, `muffle` and the `water` heard. Rain on
@@ -10245,7 +10384,10 @@ and load, settings), which also route the real mouse and keys to screens.
   quit to editor). Controls (`menu.controls`, from the main menu too)
   lists the player's own keys and, beside them, the world's binds that
   have a `label` (world::KeyBind), by key, 24 at most and the rest
-  counted.
+  counted. Its words, the moves' names, the keys' names (`key.<name>`)
+  and what it says (kept as a string key and its parts, PlayerKeys'
+  refusals by `KeyRefusalCode`) are strings of the player's language,
+  said again when the language changes.
 - **Languages** (editor `translations.h`, world::Language): the world
   keeps its text in languages (code, name, strings by key; the game's own
   first; in the file as `[key, text]` pairs, which this JSON reads in
@@ -12349,6 +12491,15 @@ window is such a one, as Windows may give it less time than one in front). Where
   about 1 ms on the mainstream card with a giant's skin filling the
   screen (see Animation, "Skin relief"). To be timed there.
 
+- Known edit cost (road meshes, roads piece 2): a road step changed works
+  its road out again on the main thread in the frame the recipe changes
+  (its spline and the tiles it lies over: about 5 ms for a 65 km road,
+  1,024 points; 0.4 ms for a look alone, whatever the roads). The others
+  keep theirs. It comes with a set_ground_recipe call, whose own ground
+  work is far more; moved to a worker if it ever shows on its own. Each
+  frame after: under 0.3 ms reading heights (`start_ms_per_frame`), two
+  workers making meshes (about 3 ms a 64 m tile of a 12 m road, most of
+  it build_clusters), nearest the camera first.
 - Known wait (voxel bricks prepared on workers): once a frame
   `VoxelScene::update` takes the scene's lock whole to apply the frame's
   changes, and waits for the workers holding a share of it. Each share is

@@ -88,6 +88,11 @@ std::vector<WaterFalls::Fall> WaterFalls::find(std::span<const world::Water> wat
                 f.drop = static_cast<float>(drop);
                 f.width = std::max(static_cast<float>(2.0 * r.half), 0.1f);
                 f.flow = w.flow;
+                // (How far it flew: from the last rock it ran on.)
+                double left = sheet.rows.front().along;
+                for (usize j = 0; j < k; ++j)
+                    if (!sheet.rows[j].air) left = sheet.rows[j].along;
+                f.thrown = static_cast<float>(std::max(r.along - left, 0.0));
                 f.shortest = along(f.top);
                 for (usize q = f.top; q < f.foot; ++q) f.shortest = std::min(f.shortest, along(q));
                 // Where its spray falls back: the lowest water within two widths downstream of where it lands.
@@ -181,7 +186,12 @@ void WaterFalls::update(EffectsState& effects, std::span<const world::Water> wat
             k_mist_size_from + k_mist_size_per * static_cast<float>(std::sqrt(static_cast<double>(f.drop * f.width))),
             k_mist_size_most);
         const double ahead = half + 0.25 * static_cast<double>(f.drop); // (a big fall's cloud rolls well out over its pool)
-        const double ground = static_cast<double>(f.width) * (ahead + static_cast<double>(size)); // (its cloud's)
+        // (The cloud is wider than the fall and hides its foot: born out past both sides by k_mist_wide of a
+        // puff, and back over the foot, where the sheet comes down.)
+        const double wide = k_mist_wide * static_cast<double>(size);
+        // (Back no further than the sheet was thrown clear of the rock: none born inside the cliff.)
+        const double back = std::min(wide, std::max(static_cast<double>(f.thrown), 0.0));
+        const double ground = (static_cast<double>(f.width) + 2.0 * wide) * (ahead + back + static_cast<double>(size)); // (its cloud's)
         const double puff = 7.07 * static_cast<double>(size * size); // (one puff's, 3 sizes across on average)
         const double thick = k_mist_layers * ground / puff / k_mist_life; // (a second, to keep that many)
         // (`amount` past 1 thickens it only up to the most its foot holds.)
@@ -192,7 +202,16 @@ void WaterFalls::update(EffectsState& effects, std::span<const world::Water> wat
             const u32 seed = seed_of(m_count++, 7);
             render::ParticleBurst b;
             b.count = 1;
-            b.position = across(seed, ahead, 0.3 * static_cast<double>(size) + k_mist_climb * static_cast<double>(f.drop));
+            {
+                // (Evenly over all of it: across its width and `wide` past each side, from `back` behind where
+                // it lands to `ahead` on.)
+                const double s = (2.0 * static_cast<double>(unit(mix(seed ^ 0x61u))) - 1.0) * (half + wide);
+                const double a = -back + (ahead + back) * static_cast<double>(unit(mix(seed ^ 0x62u)));
+                const double h = (0.3 * static_cast<double>(size) + k_mist_climb * static_cast<double>(f.drop)) *
+                                 static_cast<double>(unit(mix(seed ^ 0x63u)));
+                b.position = DVec3{f.at.x + side_x * s + static_cast<double>(f.dir_x) * a, f.at.y + h,
+                                   f.at.z + side_z * s + static_cast<double>(f.dir_z) * a};
+            }
             b.spread = 0.25f * size;
             b.direction = {0.0f, 1.0f, 0.0f};
             b.cone_degrees = 70.0f;

@@ -24,6 +24,9 @@ else()
   set(giant_shaders_default OFF)
 endif()
 option(GIANT_COMPILE_SHADERS "Compile shaders with Slang (needed for the D3D12 backend)" ${giant_shaders_default})
+# For tuning looks on a PC with no build tools (see docs/architecture.md,
+# Shaders). Off for a game's shipping build.
+option(GIANT_SHADER_OVERRIDE "Shaders may be replaced from the folder GIANT_SHADER_DIR names" ON)
 option(GIANT_REQUIRE_DOTNET "Fail the configure if the .NET SDK is missing (CI)" OFF)
 
 # The .NET SDK builds the C# API and scripts. Without it the engine still

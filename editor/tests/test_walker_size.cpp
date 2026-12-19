@@ -163,6 +163,7 @@ GIANT_TEST("walker size: a striding giant steps over people, and they keep clear
     GIANT_CHECK(std::fabs(gx - 60.0) < 5.0);
     // One walking past where it now stands is steered round it (found though it is squares away).
     const world::EntityId other = f.person(gx, 44.0);
+    f.nav.update(f.state.scene); // (a new frame: its share of searching at once)
     GIANT_CHECK(f.run("walk_to", {{"id", other}, {"to", {gx, 0.0, 84.0}}}).ok);
     double nearest = 1e9;
     for (int k = 0; k < 400 && f.walker(other)["phase"] == "walking"; ++k) {

@@ -116,6 +116,18 @@ struct BodyState {
     bool active = false; // simulated this step (a resting body sleeps)
 };
 
+// Where to draw a body this frame (PhysicsWorld::drawn): step_fraction() of
+// the way from where it was before the last fixed step to where that step
+// left it (turned the short way round), so loose things move as smoothly at
+// 144 Hz as at 60 and match the characters, drawn the same way. `still`: the
+// last step did not move it (put somewhere since, or asleep): drawn where it
+// is, and nothing changes until another step moves it.
+struct DrawnPose {
+    DVec3 position{};
+    Quat rotation{};
+    bool still = true;
+};
+
 struct RayHit {
     BodyId body = k_no_body;
     u64 user = 0;
@@ -265,6 +277,7 @@ struct CharacterState {
     bool on_steep = false;  // on a slope too steep: sliding
     Vec3 ground_normal{0.0f, 1.0f, 0.0f};
     BodyId ground = k_no_body; // the body stood on (or touched, sliding)
+    bool ground_moving = false; // that body is not fixed (a lift, a raft, a giant's foot)
     bool climbing = false;     // on a wall (`wall`: the body, `wall_normal`: out of it)
     bool mantling = false;     // pulling itself up onto a ledge
     BodyId wall = k_no_body;
@@ -449,6 +462,25 @@ public:
     // How far time is into the next fixed step (0 to 1): the share of the
     // way from where things were to where they are to draw them at.
     double step_fraction() const;
+    // A body where it is to be drawn now (see DrawnPose); none for no body.
+    // Cheap (no lock: for the game thread between steps). Only bodies awake
+    // as the last fixed step began have their pose from before it kept (one
+    // woken in it is taken back along its speed); one put somewhere with
+    // set_transform since is drawn there.
+    std::optional<DrawnPose> drawn(BodyId id) const;
+    // A character's feet where they are to be drawn now: between the last two
+    // steps (lerp(previous, position, step_fraction())), and on what it rides
+    // (what carries it, what it pulls itself onto or climbs, else what it
+    // stands on; held: nothing) as that is drawn this frame: its place on it
+    // blended between the steps in its frame, put where it is drawn. A kinematic
+    // body sent with move_kinematic counts as where it was last sent (as its
+    // animation draws it), one moved by steps alone as drawn(), another
+    // character's body as that character is drawn. Getting on or off a ride,
+    // the gap is eased out over k_ride_ease seconds of the world's clock, not
+    // jumped. For the game thread, after this frame's sends (a send after it
+    // is drawn next frame); it keeps what it last drew (cheap: no allocation).
+    std::optional<DVec3> character_drawn(CharacterId id) const;
+    static constexpr double k_ride_ease = 0.1;
 
     // Characters (see CharacterDesc). k_no_character when the description
     // has bad numbers (a radius too big for the height) or the world is full.

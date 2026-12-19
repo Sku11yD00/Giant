@@ -83,7 +83,7 @@ void register_nav_commands(ai::CommandRegistry& registry, EditorState& state) {
         {"get_nav",
          "The walkable map: tiles built (64 m cells, 128 x 128 samples 0.5 m apart), being built, stale "
          "(waiting to be built again after what they were built from changed), built ever, searches "
-         "running, and the settings (max_slope_degrees, step_height, clearance, agent_radius, wade_depth: "
+         "running (`searches_waiting`: of them, those waiting for a tile to be built), and the settings (max_slope_degrees, step_height, clearance, agent_radius, wade_depth: "
          "water that deep over the ground is swum at five times the cost of walking, so paths go round "
          "it where they can; shallower is waded). With "
          "`point` (world metres [x, y, z]): its tile built now if it is not (or is stale), and whether "
@@ -103,6 +103,7 @@ void register_nav_commands(ai::CommandRegistry& registry, EditorState& state) {
                          {"stale", nav.stale()},
                          {"tiles_built", nav.tiles_built()},
                          {"searches", nav.searches()},
+                         {"searches_waiting", nav.searches_waiting()},
                          {"settings",
                           {{"max_slope_degrees", s.max_slope_degrees},
                            {"step_height", s.step_height},

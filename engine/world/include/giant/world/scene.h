@@ -804,6 +804,9 @@ struct Lighting {
     Vec3 ground_color{0.22f, 0.2f, 0.18f};  // light bounced from below
     float ambient_intensity = 0.6f;         // multiplies sky and ground light
     float exposure = 1.0f;                  // camera brightness, before tone mapping
+    // The light is the moon's (clock.h's lighting at night; never saved): its colour is
+    // taken as it is above the air (weather.h's sun_above_air).
+    bool moon = false;
     bool operator==(const Lighting&) const = default;
 };
 
