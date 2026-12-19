@@ -600,6 +600,41 @@ void VoxelScene::stands_for(MeshId with, MeshId old) {
     m_stands_for[with] = old;
 }
 
+void VoxelScene::stand_in_copy(u32 index, const Instance& in, std::span<const Material> materials, const MeshLookup& meshes) {
+    // (Its box: both meshes', so what was built of the old one is cleared with it some day.)
+    const Box was = m_copies[index].box;
+    grid_erase(index);
+    set_copy(index, in, materials, meshes);
+    Box& box = m_copies[index].box;
+    if (!was.empty() && !box.empty()) {
+        box.min = {std::min(box.min.x, was.min.x), std::min(box.min.y, was.min.y), std::min(box.min.z, was.min.z)};
+        box.max = {std::max(box.max.x, was.max.x), std::max(box.max.y, was.max.y), std::max(box.max.z, was.max.z)};
+    } else if (!was.empty()) {
+        box = was;
+    }
+    grid_insert(index);
+}
+
+void VoxelScene::id_reused(MeshId id) {
+    // Removed by replace_mesh (so not forgotten then) and taken by another mesh while cuts of
+    // the old one are still cached, or before the copies that held it were seen with what
+    // stood for it: forgotten now, as any removed mesh (its copies are looked at again).
+    bool stale = false;
+    for (auto it = m_stands_for.begin(); it != m_stands_for.end();) {
+        if (it->second == id) {
+            stale = true;
+            it = m_stands_for.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    {
+        const std::lock_guard lock(m_mesh_mutex);
+        stale = stale || m_meshes.contains(id);
+    }
+    if (stale) forget_mesh(id);
+}
+
 void VoxelScene::forget_mesh(MeshId mesh) {
     { // (nothing of the scene's: the workers are not held for it)
         const std::lock_guard lock(m_mesh_mutex);
@@ -1565,9 +1600,7 @@ void VoxelScene::change(u32 index, const Instance& in, std::span<const Material>
             if (!differs(as_was, materials, m_copies[index])) {
                 const MeshId old = same->second;
                 m_stands_for.erase(same);
-                grid_erase(index);
-                set_copy(index, in, materials, meshes);
-                grid_insert(index);
+                stand_in_copy(index, in, materials, meshes);
                 const std::lock_guard lock(m_mesh_mutex);
                 m_meshes.erase(old);
                 return;
@@ -1710,6 +1743,43 @@ void VoxelScene::see_changes(std::span<const Instance> instances, std::span<cons
     // Meshes added or removed: the cached ones that are gone (or came back)
     // and the instances using them.
     const bool looks_changed = material_changes(materials);
+    if (!m_stands_for.empty()) {
+        // Meshes that stand for removed ones (stands_for) whose instance was not taken in with
+        // the change last time (change() does it as the instance comes; one drawn through
+        // another mesh, or taken in some other way, never comes so): the copies that held the
+        // removed ones hold these now, whichever way instances are taken in below. Those told
+        // since the last update are left for change() this once.
+        MeshId top = 0;
+        bool late = false;
+        for (const auto& [with, old] : m_stands_for) {
+            if (m_stood_seen.contains(with)) {
+                late = true;
+                top = std::max(top, old);
+            }
+        }
+        if (late) {
+            const Writing writing(*this);
+            std::vector<MeshId> now(usize{top} + 1, k_no_mesh); // by the removed one
+            for (const auto& [with, old] : m_stands_for) {
+                if (m_stood_seen.contains(with)) now[old] = with;
+            }
+            for (u32 i = 0; i < m_copy_mesh.size(); ++i) {
+                const MeshId old = m_copy_mesh[i];
+                if (old > top || now[old] == k_no_mesh) continue;
+                Instance in = m_copies[i].instance;
+                in.mesh = now[old];
+                stand_in_copy(i, in, materials, meshes);
+            }
+            const std::lock_guard lock(m_mesh_mutex);
+            for (MeshId old = 0; old <= top; ++old) {
+                if (now[old] == k_no_mesh) continue;
+                m_meshes.erase(old);
+                m_stands_for.erase(now[old]);
+            }
+        }
+        m_stood_seen.clear();
+        for (const auto& [with, old] : m_stands_for) m_stood_seen.insert(with);
+    }
     if (meshes_version != m_meshes_version) {
         m_meshes_version = meshes_version;
         std::unordered_set<MeshId> stale(m_forgotten.begin(), m_forgotten.end());

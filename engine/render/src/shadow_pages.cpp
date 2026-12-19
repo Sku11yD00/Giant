@@ -1103,6 +1103,9 @@ void ShadowPages::track(std::span<const Instance> instances, std::span<const Cel
                 continue;
             }
         }
+        if (moved && !m_stands_for.empty() && in.mesh != was.mesh) {
+            m_stands_for.erase(in.mesh); // (it moved too, or held another: drawn again, the word spent)
+        }
         if (!moved && stale_any && in.mesh < m_mesh_stale.size() && m_mesh_stale[in.mesh] == 3) {
             c.instance = in;
             if (cast != c.casts) {

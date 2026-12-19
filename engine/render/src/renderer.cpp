@@ -1271,6 +1271,7 @@ MeshId Renderer::add_mesh(std::shared_ptr<PreparedMesh> prepared) {
         m_meshes.push_back(std::move(mesh));
     } else {
         m_free_meshes.pop_back();
+        m_voxels->id_reused(id); // (one replace_mesh removed, its copies not yet seen with the other)
         m_meshes[id] = std::move(mesh);
     }
     ++m_meshes_version;
@@ -1405,6 +1406,7 @@ MeshId Renderer::add_skinned_copy(MeshId of) {
         m_meshes.push_back(std::move(mesh));
     } else {
         m_free_meshes.pop_back();
+        m_voxels->id_reused(id); // (one replace_mesh removed, its copies not yet seen with the other)
         m_meshes[id] = std::move(mesh);
     }
     ++m_meshes_version;
@@ -1692,6 +1694,7 @@ MeshId Renderer::add(geometry::ClusterMesh data, const std::vector<geometry::Ski
         m_meshes.push_back(std::move(mesh));
     } else {
         m_free_meshes.pop_back();
+        m_voxels->id_reused(id); // (one replace_mesh removed, its copies not yet seen with the other)
         m_meshes[id] = std::move(mesh);
     }
     ++m_meshes_version;

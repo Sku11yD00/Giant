@@ -142,7 +142,7 @@ public:
     // 8,192 and 1.1 MB, a stomped or rough tile stays fine until that shows less than a pixel.
     // However rough, it takes every 2nd or 4th once its vertices would still be closer than
     // k_coarse_spacing as seen from the camera (every 2nd sample of 1 m ground from 1 km,
-    // every 4th from 2 km), so the biggest ground there may be holds some 2.5 GB of meshes in
+    // every 4th from 2 km), so the biggest ground there may be holds under 4 GB of meshes in
     // place of 18 (terrain_memory). Normals stay each sample's own, so tiles of different
     // strides are lit alike. A tile is built finer again as the camera nears and coarser as it
     // leaves (k_coarser_*); these builds wait in lists of their own (m_finer, m_coarser), a

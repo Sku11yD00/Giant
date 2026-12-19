@@ -1788,3 +1788,44 @@ GIANT_TEST("terrain meshes: tiles to draw finer or coarser wait behind changes t
     for (u32 frame = 0; frame < 40; ++frame) m.update(t);
     GIANT_CHECK(m.stats().built == settled);
 }
+
+GIANT_TEST("terrain meshes: with a renderer, a tile built finer or coarser takes its old mesh's place and none is left behind") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    Terrain t;
+    t.set_samples(64);
+    for (i32 x = 0; x < 12; ++x) {
+        for (i32 z = -1; z <= 1; ++z) t.set({x, z}, Terrain::Heights(64 * 64, 5.0f));
+    }
+    const u32 before = renderer->live_counts().meshes;
+    TerrainMeshes m(renderer.get());
+    m.skirt_depth = 8.0f;
+    m.set_camera({32.0, 7.0, 32.0});
+    m.finish(t);
+    GIANT_CHECK(m.stats().tiles == 36 && m.stride({0, 0}) == 1 && m.stride({10, 0}) == 8);
+    GIANT_CHECK(renderer->live_counts().meshes == before + 36);
+    const render::MeshId near_was = m.mesh({0, 0});
+    const render::MeshId far_was = m.mesh({10, 0});
+    GIANT_CHECK(near_was != render::k_no_mesh && far_was != render::k_no_mesh);
+    // The camera at the other end: both are built again and swapped in (Renderer::replace_mesh).
+    m.set_camera({10.5 * 64.0, 7.0, 32.0});
+    m.finish(t);
+    GIANT_CHECK(m.stride({0, 0}) == 8 && m.stride({10, 0}) == 1);
+    GIANT_CHECK(m.mesh({0, 0}) != render::k_no_mesh && m.mesh({10, 0}) != render::k_no_mesh);
+    GIANT_CHECK(renderer->live_counts().meshes == before + 36);
+    // While another's mesh is drawn in a tile's place, its own is still built again for the camera.
+    m.draw_instead({0, 0}, renderer->builtin(render::BuiltinMesh::cube));
+    m.set_camera({32.0, 7.0, 32.0});
+    m.finish(t);
+    GIANT_CHECK(m.stride({0, 0}) == 1 && m.mesh({0, 0}) == renderer->builtin(render::BuiltinMesh::cube));
+    m.draw_instead({0, 0}, render::k_no_mesh);
+    GIANT_CHECK(m.mesh({0, 0}) != render::k_no_mesh && renderer->live_counts().meshes == before + 36);
+    // A change to the ground is another surface: built and swapped in as ever.
+    t.modify({0, 0})->at(100) = 9.0f;
+    m.finish(t);
+    GIANT_CHECK(m.stats().tiles == 36 && renderer->live_counts().meshes == before + 36);
+}

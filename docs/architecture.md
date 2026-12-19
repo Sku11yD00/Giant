@@ -1693,7 +1693,7 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   tile stays fine until its crater is under a pixel deep; and every 2nd
   or 4th, however rough, once its vertices would be closer than 0.002
   of the distance (`k_coarse_spacing`: 1 m ground from 1 km and 2 km),
-  which bounds any ground at about 2.5 GB (`terrain_memory`,
+  which bounds any ground at under 4 GB (`terrain_memory`,
   `get_terrain`'s `memory_mb`; the full 8 km of hills measured 1.3 GB
   and 10 s to build). Normals are each sample's own at any stride, so
   tiles of different strides are lit alike and a tile built again does

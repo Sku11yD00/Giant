@@ -516,7 +516,10 @@ void TerrainMeshes::commit(world::CellCoord cell, Tile& tile) {
     if (m_renderer != nullptr && tile.mesh != render::k_no_mesh) {
         // The same ground from more or fewer of its samples (a far tile, for where the camera is
         // now): the voxel world and the shadows keep what they have of it.
-        if (tile.drawn && tile.ground != 0 && tile.pending_ground == tile.ground && tile.pending != render::k_no_mesh) {
+        // (Not while another's mesh is drawn in its place, or its ground is gone: no instance
+        // goes from the one to the other.)
+        if (tile.drawn && !tile.gone && tile.ground != 0 && tile.pending_ground == tile.ground &&
+            tile.pending != render::k_no_mesh && !m_instead.contains(cell)) {
             m_renderer->replace_mesh(tile.mesh, tile.pending);
         } else {
             m_renderer->remove_mesh(tile.mesh);
@@ -637,8 +640,8 @@ void TerrainMeshes::update(world::Terrain& terrain) {
         if (m_renderer != nullptr) {
             id = m_renderer->add_mesh(std::move(r.mesh));
             if (id == render::k_no_mesh) {
-                tile.hash = 0; // not drawn as made: build it again when it next changes
-                tile.refused = r.stride; // (and not for the camera's place alone, over and over)
+                if (!tile.drawn) tile.hash = 0; // nothing drawn: build it again when it next changes
+                tile.refused = r.stride;        // (not for the camera's place alone, over and over)
                 continue;
             }
         }
@@ -784,7 +787,10 @@ void TerrainMeshes::update(world::Terrain& terrain) {
         // camera's place have it now. Where its edges are steeper than the skirts are deep, a
         // neighbour of another stride would gape past them: deeper there.
         heights.stride = stride_for(cell, tile);
-        if (coarse_far && m_has_camera) heights.skirt = std::max(heights.skirt, std::min(tile.deviation.edge * 1.25f, 64.0f));
+        if (heights.stride == tile.refused && tile.drawn) heights.stride = tile.stride; // (not taken before: as it is)
+        // (Twice: between a tile from every 2nd sample and one from every 4th the gap can be
+        // half as much again as from every 8th to every one.)
+        if (coarse_far && m_has_camera) heights.skirt = std::max(heights.skirt, std::min(tile.deviation.edge * 2.0f, 64.0f));
         const u64 hash = heights.stride == 1 && heights.skirt == skirt_depth ? ground : hash_of(heights);
         if (hash == (tile.waiting ? tile.pending_hash : tile.hash)) continue; // as drawn (or about to be)
         start(cell, tile, std::move(heights), hash, ground);

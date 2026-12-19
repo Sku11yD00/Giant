@@ -169,10 +169,12 @@ public:
     // cuts go, and instances that used it are looked at again.
     void forget_mesh(MeshId mesh);
     // `with` is the same surface as `old`, which is being removed, to within what a voxel
-    // shows (Renderer::replace_mesh): an instance that changes from `old` to `with` and
-    // nothing else keeps its bricks as they are (whatever is built there next is from `with`),
-    // and `old`'s cached cuts go then, not before (a brick being built may still read them).
+    // shows (Renderer::replace_mesh): at the next update the copies of instances that held
+    // `old` hold `with`, their bricks as they are (whatever is built there next is from
+    // `with`), and `old`'s cached cuts go then, not before (a brick being built may still read them).
     void stands_for(MeshId with, MeshId old);
+    // The renderer gives a removed mesh's id to a new mesh.
+    void id_reused(MeshId id);
     // Water's surfaces (water plan W5b): lakes' and rivers' triangles as
     // FrameInput gives them (a triangle riding the swell, or naming a vertex
     // not there, left out), a body to each look, voxelized as water
@@ -805,6 +807,8 @@ private:
     // added, which streaming does every frame).
     std::unordered_set<MeshId> m_missing;
     std::unordered_map<MeshId, MeshId> m_stands_for; // stands_for: a mesh, and the removed one it replaced
+    std::unordered_set<MeshId> m_stood_seen; // of m_stands_for's meshes: told before the last update (not taken up by it)
+    void stand_in_copy(u32 index, const Instance& in, std::span<const Material> materials, const MeshLookup& meshes);
 
     // Bricks being built, on m_build_jobs' workers (or, with time to spare, the main thread),
     // each from what was over it when the thread preparing it copied that out (so changes after
