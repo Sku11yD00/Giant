@@ -270,14 +270,20 @@ float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bo
     // (A thin wood met by a ray not the view's, a shadow's or the sky's: a third as many at most.
     // Most of those go on through it, between its crowns, voxel after voxel.)
     const uint samples = clamp(uint(ceil(run * 3.0 / k_crown_size)), 1u, thin && !walls ? max(k_crown_samples / 3u, 1u) : k_crown_samples);
-    for (uint s = 0; s <= samples; ++s) {
-        const float t = t_in + (t_end - t_in) * float(s) / float(samples);
+    // (A thin wood's at the middles of the steps, one fewer: nothing of it is met at a voxel's
+    // face, and the next voxel's first sample would look where this one's last did. A ray
+    // crossing a thin wood low passes voxel after voxel of its band, a sample or two in each:
+    // most of its cost.)
+    const float first = thin ? 0.5 : 0.0;
+    const uint count = thin ? samples : samples + 1u;
+    for (uint s = 0; s < count; ++s) {
+        const float t = t_in + (t_end - t_in) * (float(s) + first) / float(samples);
         const float3 q = p + dir * t;
         const float2 xz = q.xz + shift.xz;
         float2 slope;
         const float h = crown_shape(xz, k_crown_size, keep, slope);
         if (q.y <= top - dip * (1.0 - h) && (!thin || h > 0.0)) {
-            if (side && s == 0u && !walls) {
+            if (side && s == 0u && !walls && !thin) {
                 return t; // (woods: a side)
             }
             // (In the band a side is a crown cut by the voxel's face: with `walls`, the crown.)
@@ -288,8 +294,8 @@ float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bo
             float t_hit = t;
             float h_hit = h;
             float2 slope_hit = slope;
-            if (walls && s > 0u) {
-                float t_out = t_in + (t_end - t_in) * float(s - 1u) / float(samples);
+            if (walls && (s > 0u || thin)) {
+                float t_out = s > 0u ? t_in + (t_end - t_in) * (float(s - 1u) + first) / float(samples) : t_in;
                 for (uint i = 0; i < k_crown_halves; ++i) {
                     const float t_mid = 0.5 * (t_out + t_hit);
                     const float3 m = p + dir * t_mid;
