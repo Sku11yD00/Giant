@@ -530,8 +530,9 @@ struct PhysicsWorld::Impl {
     struct Before {
         BodyId id = k_no_body;
         u64 step = 0; // `steps` once that step had run
-        JPH::RVec3 position;
-        JPH::Quat rotation;
+        // (Plain types, not Jolt's SIMD ones: no alignment padding.)
+        DVec3 position{};
+        Quat rotation{};
         // A kinematic body moved where it was sent by the step() call that ran to `steps`
         // == sent_step (there now, as its animation draws it; not left as keep_before writes).
         BodyId sent_id = k_no_body;
@@ -552,8 +553,8 @@ struct PhysicsWorld::Impl {
         Before& e = drawn_from[i];
         e.id = to_id(b);
         e.step = step;
-        e.position = position;
-        e.rotation = rotation;
+        e.position = from_jolt_r(position);
+        e.rotation = from_jolt(rotation);
     }
     // Put somewhere between steps (a teleport): drawn there at once, until a step moves it on.
     void snap(JPH::BodyID id) {
@@ -2738,8 +2739,9 @@ std::optional<DrawnPose> PhysicsWorld::drawn(BodyId id) const {
     if (m_impl->steps == 0) return out;
     const usize i = jid.GetIndex();
     if (i >= m_impl->drawn_from.size() || m_impl->drawn_from[i].id != id || m_impl->drawn_from[i].step != m_impl->steps) return out;
-    const JPH::RVec3 was = m_impl->drawn_from[i].position;
-    const JPH::Quat was_turn = m_impl->drawn_from[i].rotation;
+    const JPH::RVec3 was = to_jolt(m_impl->drawn_from[i].position);
+    const Quat& r = m_impl->drawn_from[i].rotation;
+    const JPH::Quat was_turn(r.x, r.y, r.z, r.w); // (as kept: not made unit again)
     if (was == now && was_turn == turn) return out;
     out.still = false;
     const double f = step_fraction();
@@ -2798,8 +2800,8 @@ std::optional<DVec3> PhysicsWorld::character_drawn(CharacterId id) const {
         const usize i = on.GetIndex();
         const Impl::Before* kept = i < m_impl->drawn_from.size() ? &m_impl->drawn_from[i] : nullptr;
         if (kept != nullptr && kept->id == body && kept->step == m_impl->steps) {
-            was = kept->position;
-            was_turn = kept->rotation;
+            was = to_jolt(kept->position);
+            was_turn = JPH::Quat(kept->rotation.x, kept->rotation.y, kept->rotation.z, kept->rotation.w);
         }
         JPH::RVec3 shown = at;
         JPH::Quat shown_turn = turn;
