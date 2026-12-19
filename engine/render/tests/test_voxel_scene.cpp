@@ -2195,9 +2195,16 @@ GIANT_TEST("voxel scene: far tiles become stand-in voxels with no instance, rebu
     b.voxels->set_far_tiles({&bare, 1}, {});
     b.step();
     GIANT_CHECK(b.voxels->far_tiles() == 0 && b.voxels->stats().bricks == 0);
-    // A thin wood: some voxels, not all, the same ones each time.
-    const FarTile thin = wood(0, 0, 2.0f, 12.0f, 0.3f);
+    // A thin wood: every voxel, keeping its share of crowns (the march's gaps: no pale blocks).
+    const FarTile thin = wood(0, 0, 2.0f, 12.0f, 0.2f);
     b.voxels->set_far_tiles({&thin, 1}, {});
+    b.step();
+    for (int k = 0; k < 64; ++k) {
+        GIANT_CHECK(b.voxel_at({0.5 + k, 8.0, 0.5 + (k * 7) % 64}, packed) && voxel::cut_keep(packed) == 0.5f);
+    }
+    // Thinner still: some voxels, not all, the same ones each time, keeping a quarter.
+    const FarTile thinner = wood(0, 0, 2.0f, 12.0f, 0.04f);
+    b.voxels->set_far_tiles({&thinner, 1}, {});
     b.step();
     u32 filled = 0;
     std::vector<u8> which;
@@ -2205,12 +2212,13 @@ GIANT_TEST("voxel scene: far tiles become stand-in voxels with no instance, rebu
         const bool at = b.voxel_at({0.5 + k, 8.0, 0.5 + (k * 7) % 64}, packed);
         which.push_back(at ? 1 : 0);
         filled += at ? 1u : 0u;
+        GIANT_CHECK(!at || voxel::cut_keep(packed) == 0.25f);
     }
-    GIANT_CHECK(filled > 4 && filled < 40);
+    GIANT_CHECK(filled > 4 && filled < 60);
     b.voxels->clear_far_tiles();
     b.step();
     GIANT_CHECK(b.voxels->far_tiles() == 0 && b.voxels->stats().bricks == 0);
-    b.voxels->set_far_tiles({&thin, 1}, {});
+    b.voxels->set_far_tiles({&thinner, 1}, {});
     b.step();
     for (int k = 0; k < 64; ++k) {
         GIANT_CHECK((which[static_cast<usize>(k)] != 0) == b.voxel_at({0.5 + k, 8.0, 0.5 + (k * 7) % 64}, packed));

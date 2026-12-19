@@ -712,21 +712,22 @@ std::unique_ptr<Screen> Screen::load(std::string_view json, std::string& error) 
     return screen;
 }
 
-void Screen::lay_out(const Font& font, const Values& values, Vec2 size, float scale, usize* text_budget) {
+void Screen::lay_out(const Font& font, const Values& values, Vec2 size, float scale, usize* text_budget, Vec2 origin) {
     if (!finite(size.x) || !finite(size.y) || !finite(scale) || scale <= 0.0f) return;
+    if (!finite(origin.x) || !finite(origin.y)) origin = {};
     size = {std::max(size.x, 0.0f), std::max(size.y, 0.0f)};
     const usize budget = std::min(text_budget != nullptr ? *text_budget : k_max_text_bytes, k_max_text_bytes);
     // Nothing changed: as it was (its text still counted).
     const bool same_reads = std::all_of(m_reads.begin(), m_reads.end(),
                                         [&](const auto& r) { return values.generation(r.first) == r.second; });
     if (!m_dirty && m_font == &font && m_values == &values && same_reads && m_size.x == size.x && m_size.y == size.y &&
-        m_scale == scale && m_budget == budget) {
+        m_origin.x == origin.x && m_origin.y == origin.y && m_scale == scale && m_budget == budget) {
         if (text_budget != nullptr) *text_budget -= std::min(*text_budget, m_text_bytes);
         return;
     }
     Layouter l{font, values, scale, budget, 0, {}};
     l.natural(m_root, size.x);
-    l.place(m_root, {0.0f, 0.0f, size.x, size.y}, size, false, {}); // (the root fills the screen)
+    l.place(m_root, {origin.x, origin.y, size.x, size.y}, size, false, {}); // (the root fills its area)
     m_text_bytes = l.used;
     if (text_budget != nullptr) *text_budget -= std::min(*text_budget, m_text_bytes);
     m_font = &font;
@@ -741,6 +742,7 @@ void Screen::lay_out(const Font& font, const Values& values, Vec2 size, float sc
         m_reads.emplace_back(std::move(name), g);
     }
     m_size = size;
+    m_origin = origin;
     m_scale = scale;
     m_budget = budget;
     // The focus on a button no longer shown moves on.

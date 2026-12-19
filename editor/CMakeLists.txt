@@ -78,6 +78,7 @@ add_executable(giant_editor
   src/ground_relief.cpp
   src/terrain_brush_tool.cpp
   src/scatter_brush_tool.cpp
+  src/path_draw_tool.cpp
   src/scatter_graph_edit.cpp
   src/scatter_preview.cpp
   src/far_ground.cpp
@@ -296,6 +297,11 @@ if(GIANT_BUILD_TESTS)
         COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/water_sandbox.py
                 $<TARGET_FILE:giant_editor> --check --hidden --backend null)
       set_tests_properties(editor_water_sandbox PROPERTIES TIMEOUT 1800 ENVIRONMENT "${game_gate_env}")
+      # The weather sandbox: the town built, played, and every key pressed (weather, time, moon, the lift).
+      add_test(NAME editor_weather_sandbox
+        COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/weather_sandbox.py
+                $<TARGET_FILE:giant_editor> --check --hidden --backend null)
+      set_tests_properties(editor_weather_sandbox PROPERTIES TIMEOUT 1800 ENVIRONMENT "${game_gate_env}")
     endif()
   else()
     message(WARNING "Python 3 not found: the editor_mcp test is skipped")
@@ -313,11 +319,11 @@ if(GIANT_BUILD_TESTS)
   add_executable(giant_editor_tests tests/test_scene_commands.cpp tests/test_kits.cpp tests/test_scene_cells.cpp
                  tests/test_world_streaming.cpp tests/test_terrain.cpp tests/test_ground_relief.cpp tests/test_far_ground.cpp tests/test_scatter.cpp tests/test_far_scatter.cpp tests/test_weather.cpp tests/test_clock.cpp tests/test_water.cpp tests/test_people.cpp tests/test_travel.cpp tests/test_routines.cpp tests/test_senses.cpp tests/test_people_list.cpp tests/test_behaviours.cpp tests/test_routes.cpp tests/test_effects.cpp tests/test_cutscenes.cpp tests/test_water_meshes.cpp tests/test_water_falls.cpp tests/test_water_rocks.cpp tests/test_live_water.cpp tests/test_water_wake.cpp tests/test_river_below.cpp tests/test_lakes_filling.cpp tests/test_water_slump.cpp
     tests/test_water_carve.cpp
-    tests/test_ground_recipe_commands.cpp
+    tests/test_ground_recipe_commands.cpp tests/test_roads.cpp
     tests/test_water_looks.cpp tests/test_tree_meshes.cpp tests/test_physics.cpp tests/test_wet.cpp tests/test_animation.cpp tests/test_cloth.cpp tests/test_hair.cpp tests/test_pose_bakes.cpp tests/test_figures.cpp tests/test_swing.cpp tests/test_lamps.cpp tests/test_mirrors.cpp tests/test_nav.cpp tests/test_walkers.cpp tests/test_walker_size.cpp tests/test_footfalls.cpp tests/test_followers.cpp tests/test_hands.cpp tests/test_limbs.cpp tests/test_rides.cpp tests/test_key_binds.cpp tests/test_triggers.cpp tests/test_play_view.cpp tests/test_growth.cpp tests/test_ragdolls.cpp tests/test_audio.cpp tests/test_game_saves.cpp tests/test_game_ui.cpp tests/test_game_menus.cpp tests/test_view_jump.cpp tests/test_game_package.cpp tests/test_textures.cpp tests/test_cc_character.cpp tests/test_face_wrinkles.cpp tests/test_chat.cpp tests/test_script_commands.cpp tests/test_mods.cpp tests/test_mcp_pump.cpp tests/test_editor_layout.cpp tests/test_asset_drop.cpp tests/test_asset_files.cpp tests/test_find_anything.cpp tests/test_viewport_pick.cpp tests/test_asset_index.cpp tests/test_asset_thumbnails.cpp tests/test_steady_passes.cpp tests/test_jiggle.cpp tests/test_scatter_graph_panel.cpp
     tests/test_snapshots.cpp tests/test_timeline.cpp tests/test_cutscene_export.cpp
                  src/scene_commands.cpp src/terrain_commands.cpp src/terrain_meshes.cpp src/ground_relief.cpp src/far_ground.cpp src/terrain_brush_tool.cpp src/viewport_camera.cpp
-                 src/scatter_brush_tool.cpp src/scatter_graph_edit.cpp src/scatter_preview.cpp
+                 src/scatter_brush_tool.cpp src/path_draw_tool.cpp src/scatter_graph_edit.cpp src/scatter_preview.cpp
                  src/scatter_placer.cpp
   src/scatter_world.cpp src/foliage_mask_sync.cpp src/far_scatter.cpp src/scatter_commands.cpp src/scatter_biomes.cpp src/weather_state.cpp src/weather_commands.cpp src/clock_state.cpp src/clock_commands.cpp src/water_commands.cpp src/people_commands.cpp src/people_state.cpp src/people_figures.cpp src/people_routines.cpp src/people_senses.cpp src/people_list.cpp src/people_travel.cpp src/route_commands.cpp src/effects_commands.cpp src/effects_state.cpp src/cutscene_commands.cpp src/cutscene_state.cpp src/cutscene_export.cpp src/cutscene_export_commands.cpp src/timeline_rows.cpp src/event_effects.cpp src/weather_effects.cpp src/water_falls.cpp src/water_rocks.cpp src/water_meshes.cpp src/water_wake.cpp src/river_below.cpp src/lakes_filling.cpp src/physics_state.cpp src/wet_things.cpp src/physics_commands.cpp src/play_state.cpp
                  src/mesh_library.cpp src/cc_character.cpp src/face_wrinkles.cpp src/texture_library.cpp src/scene_render.cpp src/world_streaming.cpp src/frame_times.cpp

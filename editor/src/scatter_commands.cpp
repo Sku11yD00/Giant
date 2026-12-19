@@ -250,7 +250,7 @@ Json layer_properties() {
                                    "about the camera out to `reach`, bent flat by stomps (standing again over 90 s) "
                                    "and torn out by deep ones. Items: meshes or built-in shapes (no kits or trees); "
                                    "no avoid or graph; no layer may avoid it. area, outline, erased dabs "
-                                   "(brush_scatter) and keep_out_of_water hold it through a mask of 0.5 m texels. "
+                                   "(brush_scatter), keep_out_of_water and keep_off_paths hold it through a mask of 0.5 m texels. "
                                    "At most 16 items over all dense layers are drawn. Default false."}}},
         {"reach", number(world::k_min_dense_reach, world::k_max_dense_reach,
                          "Dense only: metres from the camera it grows to (thinned out over the last third). "
@@ -263,6 +263,10 @@ Json layer_properties() {
                                {"description", "Dense only: none grows on ground under water (lakes, rivers, "
                                                "the sea: where the water's surface is over the ground); only in a "
                                                "scene with visible water (none: it costs nothing). Default true."}}},
+        {"keep_off_paths", {{"type", "boolean"},
+                            {"description", "Dense only: none grows on the ground recipe's trails and roads (path "
+                                            "steps with a surface); only in a scene with some (none: it costs "
+                                            "nothing). Default true."}}},
     };
 }
 
@@ -375,6 +379,7 @@ std::string apply_layer(const Json& args, ScatterLayer& l, EditorState& state) {
     l.dense = args.value("dense", l.dense);
     l.reach = args.value("reach", l.reach);
     l.keep_out_of_water = args.value("keep_out_of_water", l.keep_out_of_water);
+    l.keep_off_paths = args.value("keep_off_paths", l.keep_off_paths);
     l.draw_distance = args.value("draw_distance", l.draw_distance);
     if (const auto bad = world::check_scatter_layer(l, state.scene.scatter_graphs)) return *bad;
     return {};
@@ -431,6 +436,7 @@ Json layer_json(const ScatterLayer& l) {
                 {"dense", l.dense},
                 {"reach", l.reach},
                 {"keep_out_of_water", l.keep_out_of_water},
+                {"keep_off_paths", l.keep_off_paths},
                 {"draw_distance", l.draw_distance}};
     out["area"] = l.area ? Json{{"from", {l.area->from_x, l.area->from_z}}, {"to", {l.area->to_x, l.area->to_z}}}
                          : Json(nullptr);

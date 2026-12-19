@@ -27,7 +27,14 @@ float exposure_bin_stops(u32 bin);
 // The average brightness in stops of the pixels from fraction `low` to
 // `high` of them (0 to 1, darkest first), bin 0 (black) left out. False
 // with nothing counted past it (all black: the exposure is held).
-bool histogram_stops(std::span<const u32> bins, float low, float high, float& stops);
+//
+// `drop_below` (stops; 0 or less: none): pixels more than that under the
+// brightness of the `reference` fraction of them (0 to 1, darkest first)
+// are left out as bin 0 is. By day the black of space (a camera tens of
+// km up) filled most of the view: metered with the lit planet, it pushed
+// the exposure to its most and the planet's limb burnt white.
+bool histogram_stops(std::span<const u32> bins, float low, float high, float& stops, float drop_below = 0.0f,
+                     float reference = 0.85f);
 
 // The exposure (in stops: log2 of the multiplier) that brings a scene
 // `scene_stops` bright to middle grey, raised by `compensation` stops and

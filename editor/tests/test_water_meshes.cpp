@@ -247,6 +247,51 @@ GIANT_TEST("water meshes: the camera's water is the highest over its place, with
     GIANT_CHECK(!camera_water(std::vector<world::Water>{pond}, {5.0, 1.0, 5.0}).on);
 }
 
+GIANT_TEST("water meshes: below a fall of many steps its plunge pool churns white for 1.5 times its drop") {
+    // A recipe's fall: 12 m down in twelve 1 m steps (each 1 m along), then level for 100 m; 8 m wide.
+    world::Water r;
+    r.name = "river";
+    r.kind = world::WaterKind::river;
+    r.path.push_back({0.0, 0.0, 8.0f, 30.0f});
+    for (int k = 0; k <= 12; ++k) r.path.push_back({50.0 + k, 0.0, 8.0f, 30.0f - static_cast<float>(k)});
+    r.path.push_back({63.0, 0.0, 8.0f, 18.0f}); // (the step just past the foot, as the recipe keeps)
+    r.path.push_back({170.0, 0.0, 8.0f, 18.0f});
+    WaterMeshes m;
+    const std::vector<world::Water> water{r};
+    m.update(water);
+    const auto v = m.vertices();
+    // White at the foot (62), fading to none 18 m on (80): about half way at 71, none past.
+    float at_71 = -1.0f, past = 0.0f, foot = -1.0f;
+    for (const render::WaterVertex& c : v) {
+        if (std::fabs(c.position.x - 62.0) < 1e-3) foot = std::max(foot, c.rapids);
+        if (c.position.x > 81.0) past = std::max(past, c.rapids);
+    }
+    // (The level stretch's corners: the white at 71 m lies between them, as drawn.)
+    double below = 1e9, above = -1e9;
+    float white_below = 0.0f, white_above = 0.0f;
+    for (const render::WaterVertex& c : v) {
+        const double x = c.position.x;
+        if (x >= 63.0 - 1e-6 && x <= 71.0 && x > above) { above = x; white_above = c.rapids; }
+        if (x >= 71.0 && x < below) { below = x; white_below = c.rapids; }
+    }
+    if (below > above + 1e-6) at_71 = white_above + (white_below - white_above) * static_cast<float>((71.0 - above) / (below - above));
+    GIANT_CHECK(foot == 1.0f);
+    GIANT_CHECK(at_71 > 0.4f && at_71 < 0.6f);
+    GIANT_CHECK(past == 0.0f);
+
+    // Gentle rapids (0.08 a metre, no fall): no plunge past their own white's fade (a width).
+    world::Water g;
+    g.name = "rapids";
+    g.kind = world::WaterKind::river;
+    g.path = {{0.0, 0.0, 8.0f, 30.0f}, {200.0, 0.0, 8.0f, 14.0f}, {400.0, 0.0, 8.0f, 14.0f}};
+    WaterMeshes n;
+    n.update(std::vector<world::Water>{g});
+    float far_white = 0.0f;
+    for (const render::WaterVertex& c : n.vertices())
+        if (c.position.x > 208.5) far_white = std::max(far_white, c.rapids);
+    GIANT_CHECK(far_white == 0.0f);
+}
+
 GIANT_TEST("water meshes: a river foams in rapids where it falls steeply, calm where level, the white fading") {
     world::Water r;
     r.name = "river";
