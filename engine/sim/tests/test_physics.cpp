@@ -71,6 +71,7 @@ GIANT_TEST("physics: with a step budget, slow steps run fewer a call (the world 
     JobSystem jobs(2);
     PhysicsSettings settings;
     settings.step_budget_ms = 1e-9; // (every step over it: one a call)
+    settings.step_budget_share = 0.0f; // (and no share of the call's time: the budget alone)
     PhysicsWorld w(jobs, settings);
     w.add(ground_box());
     w.add(crate({0.0, 3.0, 0.0}));
@@ -88,6 +89,15 @@ GIANT_TEST("physics: with a step budget, slow steps run fewer a call (the world 
     r.add(ground_box());
     r.add(crate({0.0, 3.0, 0.0}));
     GIANT_CHECK(r.step(4.0 / 60.0) == 4 && r.step(4.0 / 60.0) == 4 && r.stats().dropped == 0);
+    // A long frame keeps its steps when they are a small share of it (a slow machine, a debug
+    // build: the world must not go into slow motion because drawing is slow): with a quarter of
+    // a one second call for the steps, four cheap ones run, whatever the budget.
+    PhysicsSettings slow_frames;
+    slow_frames.step_budget_ms = 1e-9;
+    PhysicsWorld l(jobs, slow_frames);
+    l.add(ground_box());
+    l.add(crate({0.0, 3.0, 0.0}));
+    GIANT_CHECK(l.step(1.0) == 4 && l.step(1.0) == 4 && l.step(1.0) == 4);
 }
 
 GIANT_TEST("physics: double precision: a crate 30 km out rests as at the origin") {

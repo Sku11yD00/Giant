@@ -2378,8 +2378,12 @@ u32 PhysicsWorld::step(double seconds) {
     // between one step and two.
     u32 cap = m_impl->settings.max_steps_per_call;
     if (m_impl->settings.step_budget_ms > 0.0 && m_impl->per_step_ms > 0.0) {
-        const double fit = std::min(std::floor(m_impl->settings.step_budget_ms / m_impl->per_step_ms),
-                                    static_cast<double>(cap));
+        // (A frame long for other reasons keeps its steps: the budget is at least step_budget_share
+        // of the time this call covers, so that only steps that are themselves most of a frame are
+        // left out. A machine drawing a frame a second still runs its four cheap steps.)
+        const double budget = std::max(m_impl->settings.step_budget_ms,
+                                       static_cast<double>(m_impl->settings.step_budget_share) * seconds * 1000.0);
+        const double fit = std::min(std::floor(budget / m_impl->per_step_ms), static_cast<double>(cap));
         const u32 fits = static_cast<u32>(std::max(fit, 1.0));
         if (m_impl->budget_cap == 0 || fits < m_impl->budget_cap) {
             m_impl->budget_cap = fits;

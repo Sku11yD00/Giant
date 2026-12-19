@@ -18,8 +18,9 @@
 //
 // Time moves in fixed steps of 1/60 s (the same result at any frame rate),
 // each spread over the job system's workers; step() runs as many as the
-// time given holds, at most `max_steps_per_call` (fewer when steps are slow:
-// step_budget_ms), and keeps the remainder.
+// time given holds, at most `max_steps_per_call` (fewer when steps are slow
+// and most of the frame: step_budget_ms, step_budget_share), and keeps the
+// remainder.
 #pragma once
 
 #include "giant/core/jobs.h"
@@ -190,6 +191,10 @@ struct PhysicsSettings {
     // took 190 ms frames on a 4-core machine). The rest is dropped, as past max_steps_per_call.
     // The cost a step is smoothed, and the count rises again only after a few calls with room.
     double step_budget_ms = 0.0; // (the editor and games: 10)
+    // The budget is never less than this share of the time a call covers: steps are left out only
+    // when they themselves would be most of the frame, not because the frame is long (a slow
+    // machine, a debug build, a hitch elsewhere), which would only slow the world down for nothing.
+    float step_budget_share = 0.25f;
     Vec3 gravity{0.0f, -9.81f, 0.0f};
     // Hits under this (N s) are not reported (resting, rolling, a nudge).
     float min_hit_impulse = 50.0f;
