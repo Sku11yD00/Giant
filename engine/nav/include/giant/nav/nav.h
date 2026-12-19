@@ -157,6 +157,9 @@ public:
     SearchState state() const { return m_state; }
     world::CellCoord missing_tile() const { return m_missing; }
     const char* reason() const { return m_reason; }
+    // Failed because the ground the end stands on is closed round it (as the
+    // map is: a wall since taken away and not built out yet still counts).
+    bool walled_in() const { return m_walled_in; }
     // The corners from the start to the end (found): heights where one
     // stands; the first the start, the last the end (each as snapped).
     const std::vector<DVec3>& path() const { return m_path; }
@@ -179,6 +182,10 @@ private:
     // The found path made, within the budget left (false: not yet).
     bool finish(u64& looked, u64 budget);
     bool clear_line(i64 ai, i64 aj, i64 bi, i64 bj) const;
+    // Whether the ground one can reach from the end closes round it, small,
+    // without the start (no way there, known at once); over calls, within
+    // the budget (false while m_wall_todo is left).
+    bool end_walled_in(u64& looked, u64 budget);
     DVec3 point(i64 i, i64 j) const;
 
     const NavMap& m_map;
@@ -197,6 +204,7 @@ private:
         float g = std::numeric_limits<float>::infinity(); // metres from the start (inf: not reached)
         u8 from = 0xFF; // the neighbour (0 to 7) it was reached from; 0xFF: none (the start)
         u8 closed = 0;
+        u8 flooded = 0; // reached by end_walled_in
     };
     Seen& seen(i64 i, i64 j);
     // m_map.sample, through the last tile looked at.
@@ -221,6 +229,11 @@ private:
     std::vector<std::pair<i64, i64>> m_cells;
     i64 m_wi = 0, m_wj = 0;
     usize m_anchor = 0, m_best = 0, m_k = 0;
+    std::vector<std::pair<i64, i64>> m_wall_todo; // end_walled_in's samples to look round
+    usize m_wall_count = 0; // and reached
+    bool m_flooded = false;  // end_walled_in begun (once a search)
+    bool m_walled_in = false;
+    bool m_far_tried = false; // the lookahead's farthest sample looked at straight from this anchor
     std::vector<DVec3> m_path;
 };
 
