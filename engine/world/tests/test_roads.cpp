@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -106,6 +107,39 @@ GIANT_TEST("roads: a path's surface, layer, edge and dip are checked, saved as t
     GIANT_CHECK(check_recipe_step(wide).has_value());
     wide.surface = PathSurface::plain;
     GIANT_CHECK(!check_recipe_step(wide).has_value());
+}
+
+GIANT_TEST("roads: a road's look is checked, saved as text, partly given, and is not ground") {
+    RecipeStep road = trail_step();
+    road.surface = PathSurface::road;
+    road.road_color = {0.2f, 0.18f, 0.15f};
+    road.road_roughness = 0.6f;
+    road.road_tiling = 6.0f;
+    road.road_maps.base_color = "textures/asphalt.png";
+    GIANT_CHECK(!check_recipe_step(road).has_value());
+    GroundRecipe recipe;
+    recipe.steps = {road};
+    GroundRecipe back;
+    GIANT_CHECK(!load_ground_recipe(save_ground_recipe(recipe), back).has_value());
+    GIANT_CHECK(back == recipe);
+    // A look alone is no new ground.
+    RecipeStep other = road;
+    other.road_color = {0.5f, 0.5f, 0.5f};
+    GIANT_CHECK(recipe_steps_alike(road, other) && !(road == other));
+    for (const auto& bad_of : std::initializer_list<void (*)(RecipeStep&)>{
+             [](RecipeStep& r) { r.road_color.x = 1.5f; }, [](RecipeStep& r) { r.road_roughness = -0.1f; },
+             [](RecipeStep& r) { r.road_tiling = 0.0f; }}) {
+        RecipeStep bad = road;
+        bad_of(bad);
+        GIANT_CHECK(check_recipe_step(bad).has_value());
+    }
+    // Given in part: the rest default.
+    GIANT_CHECK(!load_ground_recipe(R"([{"kind": "path", "surface": "road", "road": {"tiling": 2},
+        "path": [{"x": 0, "z": 0}, {"x": 9, "z": 0}]}])", back).has_value());
+    GIANT_CHECK(back.steps.size() == 1 && back.steps[0].road_tiling == 2.0f &&
+                back.steps[0].road_color == RecipeStep{}.road_color);
+    GIANT_CHECK(load_ground_recipe(R"([{"kind": "path", "road": {"shine": 2}, "path": [{"x": 0, "z": 0}, {"x": 9, "z": 0}]}])", back)
+                    .has_value());
 }
 
 GIANT_TEST("roads: a trail is worn down in its middle; a road keeps its crown") {

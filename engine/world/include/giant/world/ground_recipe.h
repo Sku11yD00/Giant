@@ -29,8 +29,10 @@
 // ground layer, kept clear of grass), or a road.
 #pragma once
 
+#include "giant/core/math.h"
 #include "giant/core/types.h"
 #include "giant/world/height_map.h"
+#include "giant/world/material_maps.h"
 #include "giant/world/terrain_brush.h"
 
 #include <optional>
@@ -64,6 +66,7 @@ constexpr float k_max_recipe_path_width = 512.0f; // metres
 constexpr double k_max_recipe_erode_side = 512.0; // metres: the most an erode step's outline spans each way
 constexpr float k_max_path_edge = 16.0f;  // metres a trail's or road's paint fades over past its side
 constexpr float k_max_path_dip = 2.0f;    // metres a trail sinks in its middle
+constexpr float k_min_road_tiling = 0.1f, k_max_road_tiling = 1000.0f; // metres
 constexpr float k_max_surfaced_path_width = 64.0f; // metres: a trail's or road's widest (a plain path: k_max_recipe_path_width)
 
 // A point of a river's or path's spline, and its width there (metres, across).
@@ -127,6 +130,13 @@ struct RecipeStep {
     u32 layer = 0;
     float edge = 0.75f;
     float dip = 0.12f;
+    // A road's look (the mesh laid along it: roads.h): its colour (linear; multiplies the colour
+    // map), roughness, and image maps (base_color, normal, roughness_metal, occlusion) laid
+    // `road_tiling` metres a repeat along it and across.
+    Vec3 road_color{0.045f, 0.045f, 0.05f};
+    float road_roughness = 0.75f;
+    MaterialMaps road_maps;
+    float road_tiling = 4.0f;
 
     // The same name, the same ground (recipe_steps_alike) and, with a map, the same mark.
     bool operator==(const RecipeStep& other) const;

@@ -2846,6 +2846,29 @@ moved, turned off or given other numbers, and the ground follows.
   old and new boxes' tiles again. The editor's path pen (Terrain panel,
   "Draw trail" / "Draw road"; `editor/src/path_draw_tool.h`) lays points
   with clicks on the ground and adds the step with set_ground_recipe.
+- **Road meshes (roads piece 2).** A road step also lays a mesh along its
+  spline (`editor/src/road_meshes.h`): one a road a terrain tile, made of
+  the spline pieces whose middle lies over the tile, each sample a row of
+  points across (about a ground sample apart, 3 to 33) on the ground the
+  recipe flattened and crowned (`Terrain::height_at`, lifted 4 cm), a
+  0.35 m wall down each side so the edge meets ground falling away, uvs in
+  metres over `road.tiling`. The heights are read on the main thread (at
+  most 4 tiles and 0.3 ms a frame, about 850 points a tile of a 12 m road),
+  nearest the camera first, only tiles with ground and where the near
+  ground draws (FarGround::draws_tile); the meshes are made, cluster built
+  (each strip's first and last rows locked, so tiles meet at every level
+  of detail) and packed (`Renderer::prepare_mesh`) on two workers; a
+  tile's old mesh draws until the new one can. A tile is made again when
+  its stretch's samples change (keyed, with one sample either side for the
+  rows' directions) or the ground its rows read changes
+  (TerrainMeshes::last_changes: sculpting, stomps; a change marks only the
+  tiles whose read box reaches it), and the road follows the new ground. A
+  waiting tile keeps its place when marked again. A road changed is worked
+  out again alone; its look (`road`: colour, roughness, maps) is read at
+  draw time: changing it remakes no mesh, and is one undo step like any. Drawn with the tile's ground
+  (`always_mesh`, not `ground`: its colour wins a voxel they share), so it
+  shows where the near ground's tile does. Its blended edge is the step's
+  painted `layer` (a shoulder fading over `edge`).
 - **The water a river carries (piece 11b).** `recipe_waters`
   (`engine/world/include/giant/world/recipe_water.h`) makes, from each
   river step's channel and the ground as the recipe has just left it, a
@@ -12377,6 +12400,15 @@ window is such a one, as Windows may give it less time than one in front). Where
   about 1 ms on the mainstream card with a giant's skin filling the
   screen (see Animation, "Skin relief"). To be timed there.
 
+- Known edit cost (road meshes, roads piece 2): a road step changed works
+  its road out again on the main thread in the frame the recipe changes
+  (its spline and the tiles it lies over: about 5 ms for a 65 km road,
+  1,024 points; 0.4 ms for a look alone, whatever the roads). The others
+  keep theirs. It comes with a set_ground_recipe call, whose own ground
+  work is far more; moved to a worker if it ever shows on its own. Each
+  frame after: under 0.3 ms reading heights (`start_ms_per_frame`), two
+  workers making meshes (about 3 ms a 64 m tile of a 12 m road, most of
+  it build_clusters), nearest the camera first.
 - Known wait (voxel bricks prepared on workers): once a frame
   `VoxelScene::update` takes the scene's lock whole to apply the frame's
   changes, and waits for the workers holding a share of it. Each share is

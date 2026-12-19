@@ -663,6 +663,7 @@ int run(const Options& options) {
     world_streaming.seen_from = [&meshes](const world::Entity& e) { return editor::character_seen_from(meshes, e); };
     state.world = &world_streaming;
     editor::TerrainMeshes terrain_meshes(renderer.get()); // after the renderer: released first
+    editor::RoadMeshes road_meshes(renderer.get());
     state.terrain_meshes = &terrain_meshes;
     state.machine_memory = platform::physical_memory();
     editor::TerrainPaintSync terrain_paint; // the tiles' paint, handed to the renderer
@@ -676,6 +677,7 @@ int run(const Options& options) {
     state.ground_relief = &ground_relief;
     editor::FarGround far_ground(renderer.get()); // after the renderer: released first
     state.far_ground = &far_ground;
+    road_meshes.wanted = [&far_ground](world::CellCoord c) { return far_ground.draws_tile(c); }; // (drawn with its ground)
     editor::ScatterPlacer scatter;
     state.scatter = &scatter;
     editor::FarScatter far_scatter(renderer.get()); // after the renderer: released first
@@ -876,6 +878,7 @@ int run(const Options& options) {
     scene_frame.cutscene = &cutscenes.poses();
     scene_frame.mask_bits = &foliage_mask.bits(); // (the bits its tiles are made with)
     scene_frame.textures = &textures;
+    scene_frame.roads = &road_meshes;
     physics.take_frame_changes = [&scene_frame] { return scene_frame.take_for_followers(); };
     editor::EditorPanels panels(commands, state, log_history);
     // After the registry, so scripts' OnStop can still run commands.
@@ -1009,9 +1012,11 @@ int run(const Options& options) {
             }
             terrain_meshes.more_workers = loading ? editor::MoreWorkers::for_loading() : 0u;
             ground_relief.builds = loading ? 4u : 1u; // (its four workers: a build is most of a second of one)
+            road_meshes.set_budgets(loading);
         }
         terrain_meshes.set_camera(state.camera.position); // (far tiles coarser: TerrainMeshes::coarse_far)
         terrain_meshes.update(state.scene.terrain);
+        road_meshes.update(state.scene.terrain, state.scene.recipe, terrain_meshes.last_changes(), state.camera.position);
         ground_relief.update(state.scene.terrain, state.camera.position);
         {
             // The terrain's parts, within its phase (a screenshot's frame is the command's).
