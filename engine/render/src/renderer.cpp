@@ -8624,6 +8624,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     };
     p.place[0] = wrap_place(cam.x);
     p.place[1] = wrap_place(cam.z);
+    p.place_y = wrap_place(cam.y);
     // (A pixel of the target's: supersampling draws the streaks no thinner.)
     p.pixel_angle = 2.0f * std::tan(degrees_to_radians(std::clamp(frame.view.vertical_fov_degrees, 1.0f, 170.0f)) * 0.5f) /
                     static_cast<float>(std::max(m_height, 1u)) * m_super_scale;

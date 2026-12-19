@@ -99,8 +99,11 @@ static const float k_foam_depth = 0.6;       // metres of water at which shore f
 static const float k_foam_still_depth = 0.2; // the same on a lake or river (no sea's surf to churn it): a thin line, not a band
 // Aerated water: running white water and a fall's face are full of air: what is not froth there is pale and lit
 // through, never the deep's dark colour (the gaps between the froth read as dark green blotches on a fall).
+static const float k_face_period = 32.0;    // metres fallen down a fall's face over which its froth's pattern runs on (two phases; divides the 4096 m wrap)
+static const float k_face_fall_least = 4.0; // m/s its froth falls down a face, at least
+static const float k_face_fall_most = 12.0; // and at most (faster, the pattern moved more than a cell a frame and strobed)
 static const float k_aerated = 0.85;        // how much of the deep's colour gives way to it, at most
-static const float k_aerated_light = 0.55;  // of the froth's light it gives back
+static const float k_aerated_light = 0.78;  // of the froth's light it gives back (at 0.55 the gaps read as grey smudges on the white: PC water_sandbox4)
 static const float k_foam_albedo = 0.8;
 // The water's edge: its surface (mirror, glint, foam) fades into the bed over the last few centimetres, the
 // line lapping in and out, so it is no hard line along the ground's triangles (PC 12-17: "stylized" edges).
@@ -706,6 +709,23 @@ float white_lumps(float crest, float2 at, float2 flow, float footprint, bool pla
     return saturate(0.5 + ((crest - 0.5) * 0.4 + (noise - 0.5) * 1.2) * 1.15);
 }
 
+// White water's lumps drawn out along fast water in streaks, `stretch` times as long as wide: three taps along
+// the flow, averaged (not the noise's frame stretched: that frame, about the far wrapped origin, threw the samples
+// metres away at the least turn of the flow, and froth round rocks and in eddies flickered).
+float streaked_lumps(float crest, float2 at, float2 flow, float stretch, float footprint, bool placed) {
+    float lumps = white_lumps(crest, at, flow, footprint, placed);
+    const float speed = length(flow);
+    if (stretch > 1.05 && speed > 1e-3) {
+        const float2 step = (flow / speed) * (0.6 * (stretch - 1.0)); // (metres; the coarse cell 1.6 m)
+        const float ahead = white_lumps(crest, at + step, flow, footprint, placed);
+        const float behind = white_lumps(crest, at - step, flow, footprint, placed);
+        // (Three partly alike samples averaged are calmer: scaled back towards one's spread as they part.)
+        const float apart = saturate((stretch - 1.0) / 2.0);
+        lumps = saturate(0.5 + ((lumps + ahead + behind) / 3.0 - 0.5) * lerp(1.0, 1.5, apart));
+    }
+    return lumps;
+}
+
 // The waves' normal on running water: carried `flow` (m/s) downstream
 // from two starts half a period apart, each faded out as it starts again
 // (a flow map's two phases; the second shifted so the two differ), the
@@ -1098,20 +1118,38 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // (Under whole ice no foam shows.)
     const bool lumpy = rapids > 0.0 || speed > 2.0 || (shore > 0.0 && look.waves > 0.0 && frozen < 1.0);
     // (Fast water's froth is drawn out along it in streaks, up to k_streak times as long as wide by 8 m/s: on
-    // a fall round lumps saturated into one flat sheet. Three taps along the flow, averaged, not the noise's
-    // frame stretched: that frame, about the far wrapped origin, threw the samples metres away at the least
-    // turn of the flow, and froth round rocks and in eddies flickered.)
+    // a fall round lumps saturated into one flat sheet: streaked_lumps.)
+    // (On a fall's face the pattern runs down it: patterned by the ground place alone, the whole face's height
+    // lay over a metre or two of it, its lumps grey smudges as tall as the fall, PC water_sandbox3. Down the face
+    // the place is carried on by the height fallen (two phases of k_face_period, faded across each one's wrap,
+    // so no seam; the period divides the camera height's wrap, so none there), downhill by the surface's own
+    // slope (the flow turns round rocks: a 32 m lever turned by it threw the samples about), the froth falling
+    // at k_face_fall_least to k_face_fall_most, streaked whatever the river's speed. The face's pattern is
+    // whole and the ground's faded into it by how steep: scaling the shift by it squeezed metres of the pattern
+    // into the lip's few centimetres, and slid it as the slope changed. Its pixel's width is the face's own:
+    // the level ground's, seen level, blurred the pattern away past 50 m.)
     float lumps = crest;
     if (lumpy) {
         const float stretch = 1.0 + (k_streak - 1.0) * saturate((speed - 2.0) / 6.0);
-        lumps = white_lumps(crest, at, flow, footprint, weather);
-        if (stretch > 1.05) {
-            const float2 step = (flow / speed) * (0.6 * (stretch - 1.0)); // (metres; the coarse cell 1.6 m)
-            const float ahead = white_lumps(crest, at + step, flow, footprint, weather);
-            const float behind = white_lumps(crest, at - step, flow, footprint, weather);
-            // (Three partly alike samples averaged are calmer: scaled back towards one's spread as they part.)
-            const float apart = saturate((stretch - 1.0) / 2.0);
-            lumps = saturate(0.5 + ((lumps + ahead + behind) / 3.0 - 0.5) * lerp(1.0, 1.5, apart));
+        const float face_lean = length(i.slope);
+        const float face = weather ? saturate((face_lean - 0.35) / 0.3) : 0.0;
+        if (face < 1.0) {
+            lumps = streaked_lumps(crest, at, flow, stretch, footprint, weather);
+        }
+        if (face > 0.0) {
+            const float2 down = -i.slope / face_lean;
+            const float fall = clamp(max(dot(flow, down), 0.0) * (1.0 + face_lean), k_face_fall_least, k_face_fall_most);
+            const float2 face_flow = down * fall;
+            const float3 face_n = normalize(float3(-i.slope.x, 1.0, -i.slope.y));
+            const float face_footprint = distance * 2.0 / max(f.p11 * f.height, 1e-6) / max(abs(dot(v, face_n)), 0.05);
+            const float u = frac((sky.place_y + p.y) / k_face_period);
+            const float w = abs(2.0 * u - 1.0);
+            const float l0 = streaked_lumps(crest, at - down * (u * k_face_period), face_flow, k_streak, face_footprint, weather);
+            const float l1 = streaked_lumps(crest, at - down * (frac(u + 0.5) * k_face_period) + float2(5.1, 1.7),
+                                            face_flow, k_streak, face_footprint, weather);
+            // (Two unlike patterns halfway averaged are calmer: scaled back to one's spread.)
+            const float face_lumps = saturate(0.5 + (lerp(l0, l1, w) - 0.5) * rsqrt(max((1.0 - w) * (1.0 - w) + w * w, 0.5)));
+            lumps = lerp(lumps, face_lumps, face);
         }
     }
     // The shore's foam: soft, thinning out over the shallows as it deepens

@@ -2000,7 +2000,9 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   darkened to 0.15 (a meadow from afar shades itself: the blades with
   their shade read about that on the PC), but only as the
   blades' own ground shade (`grass_shade`, over the reach's last twelfth
-  and the shade grid's edge) fades out, so the two never stack. Masks are
+  and the shade grid's edge) fades out, so the two never stack. The soil
+  still seen between the far blades is in their shade: it keeps as much
+  light as it is seen, never under a fifth. Masks are
   read once a pixel (all masked kinds share the texel). A kind held by an
   area, outline or erased dabs fades out over 48 m past its reach (its
   mask tiles end a tile past it); one kept out of water alone counts on to
@@ -5892,8 +5894,8 @@ churned up in billows hanging over its own pool all along its foot, out
 to 0.4 of its half width plus a tenth of the drop, at up to a quarter of
 the falling water's speed, the look's size 0.6 plus 0.08 times the root
 of drop times width, at most 3: the drops alone left a big fall's foot a
-thin flat strip; 1.5 a second a metre of its width times the root of its
-drop, less on a trickle under 1 m/s, never more than keeps 4 billows over
+thin flat strip; 3 a second a metre of its width times the root of its
+drop, less on a trickle under 1 m/s, never more than keeps 10 billows over
 each spot of its foot) are born; spray by the fall's power, drop times
 flow times width: 0.6 a second for each, at most 600;
 mist 0.12, at most 160, and never more than keeps 10 puffs over each spot
@@ -6049,7 +6051,13 @@ steep face; a lake's or river's shore foam reaches 0.2 m deep, a sea's
 the crests mixed with lumps of froth carried with the flow, drawn out
 along it in streaks on fast water (up to 4 times as long as wide by 8 m/s:
 a fall is mostly white with clear water running down between, not one
-solid sheet) (value noise
+solid sheet; on a fall's face, past a 0.35 lean, the place runs on by the
+height fallen downhill, two phases 32 m apart faded across each one's
+wrap, the ground's pattern faded into it by how steep, its noise faded by
+the face's own pixel width, the froth falling at 4 to 12 m/s, streaked: by the ground place alone a
+face's whole height lay over a metre or two of it, its lumps grey smudges
+as tall as the fall; between the froth whole rapids and steep faces are
+aerated, pale and lit through, the bed hidden) (value noise
 over the ground place, 1.6 and 0.8 m, from two starts half a period apart
 as the waves are, scaled back to one's spread where they cross-fade;
 `white_lumps`): the waves' few crests alone lie in a regular lattice of
@@ -7025,32 +7033,46 @@ exported once through, up to `to`.
 ### Tracks that push (kinematic tracks)
 
 A track moves its entity in the view only, but while physics is simulating
-the entity's body follows it: each frame, once the cutscene has posed its
-entities, `PhysicsState::drive_posed` hands their poses to
+the entity's body follows it: each frame the cutscene poses its entities
+before the physics step, and `PhysicsState::drive_posed` hands their poses to
 `sim::ScenePhysics`. An entity driven so has its body made again kinematic
 whatever its own `body` says (fixed or dynamic), so it pushes dynamic bodies
 out of its way and is not pushed, and `move_kinematic` sends it to its pose
-by the end of the next step (a frame behind the drawing, as physics steps
-before the cutscene moves on). Until its kinematic body is made (queued like
-an edit, within the sync budget) nothing is moved. The first time a driven
-body is seen, and on a move faster than 120 m/s over the frame (a cut, a
-loop going round), it is put there at once (`set_transform`), so it never
-sweeps through what lies between. Kits are never driven (they stay fixed:
-their breaking goes by a fixed body, and making one again would mend it);
-neither are entities with body `none` (walkers, ragdolls). The track's scale
-is drawn but the body keeps the entity's.
+by the end of the frame's fixed step (the next one, on a frame that runs
+none): the body is where it is drawn, and a character standing on it (the
+player on a lift) is carried by it. Camera keys looking at entities are aimed
+again after the step, at where it moved them. Until its kinematic body is
+made (queued like an edit, within the sync budget) nothing is moved, but
+where it was last sent is kept and the body is made there and at that scale,
+then moved on (so a rider is never dropped back home for a step). The first
+time a driven body is seen otherwise, and on a move faster than 120 m/s over
+the frame (a cut, a loop going round; also measured while it waited), it is
+put there at once (`set_transform`), so it never sweeps through what lies
+between. Kits are never driven (they stay fixed: their breaking goes by a
+fixed body, and making one again would mend it); neither are entities with
+body `none` (walkers, ragdolls). The track's scale over the scene's (sizes:
+a mirror's sign aside) scales the body's shape
+(`PhysicsWorld::rescale_kinematic`: a scaled copy of the shape it was made
+with, never scaled again over itself, made only when the scale changed: a
+track whose scale moves every frame makes one small shape a frame), waking
+what rested on it or it now meets; a scale the shape cannot take (zero, a
+plain sphere made uneven, or skewing a part turned within it) leaves it as it
+was.
 
 When the cutscene ends, an entity leaves its tracks, or simulating stops,
 the body is let go and made again as the scene has it: a fixed one where the
-scene put it, a dynamic one where it was last driven (at rest, drawn there,
-falling from there; stopping simulating puts everything back where the
-scene has it, as always). Another scene forgets what was driven. The set is
-compared each frame (a hash lookup an entity; nothing queued or allocated
-when it is the same); `get_physics` reports `driven`. Limits: a driven body
-is a new body, so a player riding it (a lift) is dropped when driving starts
-and ends. Stress: a cutscene's 64 tracks each sweeping a wall through four
+scene put it (whoever stood on it falls if it is no longer under them), a
+dynamic one where it was last driven (at rest, drawn there, falling from
+there; stopping simulating puts everything back where the scene has it, as
+always). Another scene forgets what was driven. The set is compared each
+frame (a hash lookup an entity; nothing queued or allocated when it is the
+same); `get_physics` reports `driven`. Limits: a character is drawn where the
+last fixed step left it (smoothed between steps) while the body is drawn at
+the frame's pose, so a rider can show up to a step behind on a fast lift; a
+character standing on one carried sideways lags it by a step's motion as it
+starts. Stress: a cutscene's 64 tracks each sweeping a wall through four
 crates cost 0.9 ms a frame on average in a debug ASan build (letting all 64
-go: 0.45 ms).
+go: 0.45 ms); growing all 64 every frame as they sweep, 1.4-1.9 ms.
 
 ## Where water goes (living-ground plan, piece 1)
 

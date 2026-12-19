@@ -241,7 +241,7 @@ void WaterFalls::update(EffectsState& effects, std::span<const world::Water> wat
         const float churn = static_cast<float>(churn_speed);
         const float billow = std::min(0.6f + 0.08f * static_cast<float>(std::sqrt(static_cast<double>(f.drop * f.width))), 3.0f);
         const double foot_ground = static_cast<double>(f.width) * (0.4 * half + 0.1 * static_cast<double>(f.drop) + billow);
-        const double billow_area = 2.25 * static_cast<double>(billow * billow); // (its look 0.5 to 2.5 across)
+        const double billow_area = 3.7 * static_cast<double>(billow * billow); // (its look 0.6 to 3 across: size squared over its life)
         const double splash_thick = k_splash_layers * foot_ground / billow_area / k_splash_life;
         const double splash_rate =
             std::min(k_splash_per_width * static_cast<double>(f.width) * std::sqrt(std::max(static_cast<double>(f.drop), 1.0)) *

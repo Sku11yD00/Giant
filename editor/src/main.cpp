@@ -1626,12 +1626,11 @@ int run(const Options& options) {
         // What floats rides the water that moves, as the GPU last finished it.
         const bool water_surface_read = water_wake.awake() && renderer->water_sim_surface(water_sim_surface);
         water_wake.float_on(physics.world(), water_surface_read ? &water_sim_surface : nullptr);
-        physics.update(state.scene, scene_frame.take_for_followers(), game_delta);
-        walkers.after_step(); // drawn where they walked
-        ragdolls.after_step(); // posed by their bones (handed to the animation below)
-        if (playing) play.after_step(state.camera, game_delta); // the camera at its eyes
-        // The cutscene playing: its time on, the view where it puts it (over play's eyes and the
-        // editor's camera), its entities posed, and its events passed run as their commands.
+        // The cutscene playing: its time on, its entities posed, and its events passed put by (run
+        // as their commands below). Before the step, so its tracks' bodies are where they are drawn
+        // by the frame's end: they push what is in the way and carry what stands on them in the
+        // same frame, not one behind (kinematic; let go when it ends). The view goes where it puts
+        // it after play's eyes (apply_camera below).
         // (One being exported moves by the export's exact step, not the frame's seconds.)
         // (Started this frame by a command or the panels: no step yet, so it stays at `from`.)
         if (export_frames) {
@@ -1640,11 +1639,16 @@ int run(const Options& options) {
         } else {
             cutscenes.update(state.scene, game_delta);
         }
-        cutscenes.apply_camera(state.camera);
         cutscenes.follow(state.scene); // (a key or menu swapped the scene this frame: old events dropped)
-        // Its tracks' entities drive their bodies while simulating (kinematic: they push what is in
-        // the way, there by the next step); let go when it ends.
         physics.drive_posed(state.scene, cutscenes.poses(), game_delta);
+        physics.update(state.scene, scene_frame.take_for_followers(), game_delta);
+        walkers.after_step(); // drawn where they walked
+        ragdolls.after_step(); // posed by their bones (handed to the animation below)
+        if (playing) play.after_step(state.camera, game_delta); // the camera at its eyes
+        // (Posed before the step, above; aimed again now at what the step moved: physics, ragdolls,
+        // walkers. Over play's eyes and the editor's camera.)
+        cutscenes.aim(state.scene);
+        cutscenes.apply_camera(state.camera);
         if (!menus.paused() || export_frames) (void)cutscenes.run_fired(commands); // (a menu over play: events wait)
         play.place_figure(state.scene, walkers); // the player's body, where it stands (third person)
         // (And walking as the player does, if its clips are matched.)
