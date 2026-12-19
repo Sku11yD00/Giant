@@ -183,12 +183,13 @@ void cs_bloom_up(uint3 id : SV_DispatchThreadID) {
 // Its numbers ride the look's fields: balance.x and .y the sharp band's
 // near and far edge (metres), balance.z and vignette one over the metres
 // the blur comes in over (near, far), lift.x its most as a radius in the
-// frame's pixels. source: the light; add: the depth; target: the blur (a:
-// how much of it the image's pass takes, 0 to 1).
-float dof_blur_at(float depth) {
+// frame's pixels. source: the light; add: the depth; target: the blur times
+// how much of it the image's pass takes (a: that share, 0 to 1). A flat
+// background shown as it is (the light's a: 0) is neither blurred nor
+// gathered.
+float dof_blur_at(float depth, float near_plane) {
     // (No depth: the sky, as far as can be.)
-    const Frame f = load_frame(push.frame, push.frame_offset);
-    const float distance = depth > 0.0 ? f.near_plane / depth : 1e30;
+    const float distance = depth > 0.0 ? near_plane / depth : 1e30;
     if (distance < push.balance.x) {
         return saturate((push.balance.x - distance) * push.balance.z);
     }
@@ -212,12 +213,15 @@ void cs_dof(uint3 id : SV_DispatchThreadID) {
     const float2 texel = 1.0 / float2(full_w, full_h);
     const float2 centre = (float2(id.xy) * 2.0 + 1.0); // (the middle of its four pixels, in the frame's)
     const int2 at = min(int2(id.xy) * 2, most);
+    const float near_plane = load_frame(push.frame, push.frame_offset).near_plane;
     const float depth_here = depths.Load(int3(at, 0));
-    const float blur_here = dof_blur_at(depth_here);
+    const float blur_here = dof_blur_at(depth_here, near_plane);
     const float radius = max(push.lift.x, 0.0);
-    float3 here = min(max(light.SampleLevel(clamped, centre * texel, 0.0).rgb, float3(0.0, 0.0, 0.0)), k_bloom_most);
+    const float4 lit_here = light.SampleLevel(clamped, centre * texel, 0.0);
+    const float3 here = min(max(lit_here.rgb, float3(0.0, 0.0, 0.0)), k_bloom_most);
+    // (Every tap counts 1: by its weight its own light, the rest this pixel's, so a few blurred
+    // taps over a sharp pixel tint it by their share and no more.)
     float3 sum = here;
-    float weight = 1.0;
     float in_front = 0.0;
     // (A spiral turned a pixel to the next, so its pattern does not show as rings.)
     const float turn = float((id.x * 7u + id.y * 13u) & 15u) * 0.3927;
@@ -227,26 +231,36 @@ void cs_dof(uint3 id : SV_DispatchThreadID) {
         const float2 p = centre + float2(cos(a), sin(a)) * r;
         const int2 q = clamp(int2(p), int2(0, 0), most);
         const float d = depths.Load(int3(q, 0));
-        float blur = dof_blur_at(d);
+        float blur = dof_blur_at(d, near_plane);
         // (What is behind this pixel does not spread over it past this pixel's own blur: a sharp
         // thing keeps its edge against a blurred background. What is in front spreads by its own.)
         const bool nearer = d > depth_here;
         if (!nearer) {
             blur = min(blur, blur_here);
         }
-        const float w = saturate(blur * radius - r + 1.0);
-        const float3 c = min(max(light.SampleLevel(clamped, p * texel, 0.0).rgb, float3(0.0, 0.0, 0.0)), k_bloom_most);
-        sum += c * w;
-        weight += w;
+        // (Its blur's disc reaches this pixel, and it is blurred at all: what is sharp spreads nowhere,
+        // so a picture all in focus comes out untouched, to the bit.)
+        const float disc = blur * radius;
+        float w = saturate(disc - r + 1.0) * saturate(disc);
+        float3 c = here;
+        if (w > 0.0) {
+            const float4 lit = light.SampleLevel(clamped, p * texel, 0.0);
+            // (What is not lit light, a flat background shown as it is, is not gathered.)
+            w *= saturate(lit.a);
+            c = min(max(lit.rgb, float3(0.0, 0.0, 0.0)), k_bloom_most);
+        }
+        sum += c * w + here * (1.0 - w);
         if (nearer) {
             in_front += w;
         }
     }
-    // How blurred: its own, or what blurred things in front spread over it.
-    const float spread = saturate(in_front * (2.0 / float(k_dof_taps)));
+    // How much of it the image's pass takes: all from two pixels of the pixel's own blur, or by
+    // what blurred things in front spread over it. Kept times that share (premultiplied), so the
+    // image's pass, reading between texels, never mixes one texel's light with another's share.
+    const float spread = saturate(in_front * (4.0 / float(k_dof_taps)));
+    const float share = saturate(max(blur_here * radius * 0.5, spread)) * saturate(lit_here.a);
     RWTexture2D<float4> target = write_texture(push.target);
-    // (As the image's pass mixes it in: all of it from two pixels of blur.)
-    target[id.xy] = float4(sum / weight, saturate(max(blur_here, spread) * radius * 0.5));
+    target[id.xy] = float4(sum / float(k_dof_taps + 1) * share, share);
 }
 
 [shader("vertex")]
@@ -316,7 +330,7 @@ float4 ps_main(float4 position : SV_Position) : SV_Target {
         // Depth of field: the blurred light where the pixel is out of focus (all of it from two pixels of blur).
         const float2 uv = position.xy / float2(max(f.width, 1.0), max(f.height, 1.0));
         const float4 blurred = read_texture(push.target).SampleLevel(get_sampler(k_sampler_linear_clamp), uv, 0.0);
-        light = lerp(light, max(blurred.rgb, float3(0.0, 0.0, 0.0)), blurred.a);
+        light = light * (1.0 - saturate(blurred.a)) + max(blurred.rgb, float3(0.0, 0.0, 0.0));
     }
     if ((push.flags & 4u) != 0u) {
         // The lit light round the pixel, averaged over the levels and over

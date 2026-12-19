@@ -2346,7 +2346,7 @@ void EditorPanels::draw_look() {
         }
     };
     focus_slider("Focus", "dof_focus", r.dof_focus, 0.05f, 1000.0f, "%.2f m");
-    focus_slider("Sharp either side", "dof_range", r.dof_range, 0.01f, 1000.0f, "%.2f m");
+    focus_slider("Sharp either side", "dof_range", r.dof_range, 0.0f, 1000.0f, "%.2f m");
     focus_slider("Falloff", "dof_falloff", r.dof_falloff, 0.01f, 1000.0f, "%.2f m");
     float dof_blur = r.dof_blur;
     if (ImGui::SliderFloat("Blur", &dof_blur, 0.0f, 1.0f, "%.2f")) run("set_render_settings", {{"dof_blur", std::clamp(dof_blur, 0.0f, 1.0f)}});

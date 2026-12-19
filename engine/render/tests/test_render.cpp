@@ -6999,7 +6999,7 @@ GIANT_TEST("render: d3d12 bloom spreads a bright light round it; AgX keeps grey 
     const u32 draws_before = w.renderer->last_stats().post_draws;
     const auto all_sharp = w.draw(frame, 2);
     int sharp_differ = 0;
-    for (u32 x = 0; x < WarpScene::k_w; ++x) sharp_differ += std::abs(WarpScene::px(all_sharp, x, cy)[1] - WarpScene::px(plain, x, cy)[1]) > 1 ? 1 : 0;
+    for (u32 x = 0; x < WarpScene::k_w; ++x) sharp_differ += WarpScene::px(all_sharp, x, cy) != WarpScene::px(plain, x, cy) ? 1 : 0;
     GIANT_CHECK(sharp_differ == 0);
     frame.settings.dof_focus = 0.05f;
     frame.settings.dof_range = 0.0f;
@@ -7015,8 +7015,12 @@ GIANT_TEST("render: d3d12 bloom spreads a bright light round it; AgX keeps grey 
     // (Bad numbers: as their defaults; off again: the draw gone.)
     frame.settings.dof_focus = NAN;
     frame.settings.dof_falloff = NAN;
-    frame.settings.dof_blur = NAN;
+    frame.settings.dof_range = NAN;
     w.draw(frame, 1);
+    GIANT_CHECK(w.renderer->last_stats().post_draws == draws_before + 1);
+    frame.settings.dof_blur = NAN; // (no blur: off)
+    w.draw(frame, 1);
+    GIANT_CHECK(w.renderer->last_stats().post_draws == draws_before);
     frame.settings.depth_of_field = false;
     frame.settings.dof_focus = 10.0f;
     frame.settings.dof_falloff = 10.0f;

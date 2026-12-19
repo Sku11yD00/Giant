@@ -2415,6 +2415,7 @@ bool Renderer::ensure_post_targets() {
         desc.usage = rhi::TextureUsage::sampled | rhi::TextureUsage::shader_write;
         desc.name = "depth of field";
         m_dof = m_device.create_texture(desc);
+        ok = ok && m_dof.valid();
     }
     // Ambient occlusion: half the frame's size.
     m_ao_width = std::max((m_width + 1) / 2, 1u);
