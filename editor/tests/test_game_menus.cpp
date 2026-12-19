@@ -1066,3 +1066,17 @@ GIANT_TEST("game menus: a game's settings are kept in a file as they change, the
     std::error_code ec;
     for (const std::filesystem::path& made : {folder, second, third}) std::filesystem::remove_all(made, ec);
 }
+
+GIANT_TEST("game menus: behind the loading screen the voxel world and its light get their loading budgets") {
+    using giant::editor::GameMenus;
+    giant::render::RenderSettings settings; // (play's: 1 ms of voxel work, 256 bricks lit in 1.5 ms)
+    GameMenus::loading_budgets(settings);
+    GIANT_CHECK(settings.voxel_ms_per_frame == GameMenus::k_loading_voxel_ms);
+    GIANT_CHECK(settings.gi_bricks_per_frame == GameMenus::k_loading_gi_bricks && settings.gi_ms_per_frame == GameMenus::k_loading_gi_ms);
+    // Never less than the settings' own; a light budget with no limit stays so.
+    settings.voxel_ms_per_frame = 50.0f;
+    settings.gi_ms_per_frame = 0.0f;
+    settings.gi_bricks_per_frame = 8000;
+    GameMenus::loading_budgets(settings);
+    GIANT_CHECK(settings.voxel_ms_per_frame == 50.0f && settings.gi_ms_per_frame == 0.0f && settings.gi_bricks_per_frame == 8000);
+}

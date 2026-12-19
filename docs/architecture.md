@@ -10220,7 +10220,10 @@ and load, settings), which also route the real mouse and keys to screens.
   ground's tiles meshed and put up 256 a frame (8), cells read 1,024 at
   once and put in the scene 65,536 entities a frame, and the voxel
   world has 12 ms a frame and more workers (up to half the cores, eight
-  at most, beside the two to four of play). The cells' reader, the
+  at most, beside the two to four of play), and its light 12 ms and
+  up to 4,096 bricks a frame (`GameMenus::loading_budgets`; 1.5 ms and
+  256 in play, which made the light the stage the screen waited on
+  longest and its wait follow the loading frames' uneven lengths). The cells' reader, the
   ground's builders and the plants' placers each get more threads too
   (`MoreWorkers`, more_workers.h: a quarter of the cores each, one to
   six, started the first time a loading screen asks and given nothing

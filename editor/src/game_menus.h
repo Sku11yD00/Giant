@@ -40,8 +40,10 @@
 #include "giant/core/math.h"
 #include "giant/core/types.h"
 #include "giant/platform/input.h"
+#include "giant/render/renderer.h"
 #include "giant/world/scene.h"
 
+#include <algorithm>
 #include <chrono>
 #include <memory>
 #include <mutex>
@@ -155,6 +157,21 @@ public:
     static constexpr double k_most_loading_seconds = 120.0;
     // The voxel world's CPU budget a frame while the screen stands (RenderSettings::voxel_ms_per_frame, 1 in play).
     static constexpr float k_loading_voxel_ms = 12.0f;
+    // The light's GPU budget a frame while it stands (RenderSettings::gi_ms_per_frame, 1.5 in play:
+    // at play's the voxel world built in 12 ms a frame was lit 256 bricks a frame at most, and
+    // the screen stood 1.5 to 2.9 s for the light alone, the owner's PC 2026-12-19), and the
+    // most bricks lit a frame with it.
+    static constexpr float k_loading_gi_ms = 12.0f;
+    static constexpr u32 k_loading_gi_bricks = 4096;
+    // The render settings as they are while the screen stands (or the world comes in as fast as
+    // it can for another reason: a view that jumped, an export's frame): the voxel world and its
+    // light given their loading budgets, never less than the settings' own (a light budget of 0,
+    // no limit, stays 0).
+    static void loading_budgets(render::RenderSettings& settings) {
+        settings.voxel_ms_per_frame = std::max(settings.voxel_ms_per_frame, k_loading_voxel_ms);
+        settings.gi_bricks_per_frame = std::max(settings.gi_bricks_per_frame, k_loading_gi_bricks);
+        if (settings.gi_ms_per_frame > 0.0f) settings.gi_ms_per_frame = std::max(settings.gi_ms_per_frame, k_loading_gi_ms);
+    }
     // The GPU's own (voxels, light, shadows, geometry), once the rest is in, of the clock, not of frames:
     // this long with none of the voxel world built or lit meanwhile (some never is done), and this long in all (a
     // software device takes seconds a frame).

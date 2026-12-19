@@ -1116,8 +1116,7 @@ int run(const Options& options) {
             static_cast<float>(std::min(static_cast<double>(input.settings.far_field_distance), far_scatter.far_field_limit()));
         // (And the voxel world, the far land and its light: built with far more of each frame, so
         // play does not begin with it still filling in.)
-        if (loading)
-            input.settings.voxel_ms_per_frame = std::max(input.settings.voxel_ms_per_frame, editor::GameMenus::k_loading_voxel_ms);
+        if (loading) editor::GameMenus::loading_budgets(input.settings);
         input.instances = scene_frame.instances;
         input.cells = scene_frame.cells;
         input.materials = scene_frame.materials;
