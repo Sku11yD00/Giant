@@ -6256,7 +6256,7 @@ lines (`course_lines`: lumps 8 m long and 0.5 m wide carried down at the
 river's speed from two starts half a turn of the 6 s surf clock apart,
 cross-faded: down its own course a river's speed is one, so nothing shears
 in that time, and in the waves' 2 s a line moved less than its own length
-before it faded, coming and going where it lay; about 0.07 of a river running
+before it faded, coming and going where it lay; about 0.1 of a river running
 2 m/s or more, none under 0.5 m/s; their edge never thinner than a pixel,
 and past where a pixel is 0.25 to 0.5 m wide, a line's own width, they
 fade into that share spread evenly, nothing more read for them; a fall's
@@ -6267,11 +6267,11 @@ the ground, which on a fast level river were soft blotches metres wide)
 and standing waves (in rapids
 and on water over 2.5 m/s, in patches 8 m by 2 m over half the river:
 trains of waves that stay where they are, as long as the speed makes
-them, 2 pi v^2 / g, 0.75 to 6 m, blended from the two lengths about that
+them, 2 pi v^2 / g, 0.75 to 2 m, blended from the two lengths about that
 which are powers of two of a metre, so each goes a whole number of times
 into the course's wrap and the length never changes from pixel to pixel;
 their crests bowed a quarter of a length; their faces leaning the surface
-up to 0.3 along the flow, in the normal alone: what is under the surface,
+up to 0.18 along the flow, in the normal alone: what is under the surface,
 the bed's depth and the shore's edge go by the surface without them; their
 crests white in rapids, and broken white on level water from 2.5 m/s, all
 of it by 4 m/s; each length gone by a pixel a quarter of it).
