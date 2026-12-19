@@ -408,7 +408,7 @@ def main() -> int:
                  "hairpin": ([150, 0, 120], [185, 0, 102]), "widest": ([-100, 0, -100], [0, 0, -160]),
                  "above": ([0, 220, 0], [1, 0, 0])}
         for hour in (12, 18.3):
-            tool("set_time", {"hour": hour})
+            tool("set_time", {"on": True, "hours": hour, "day": 172, "latitude": 48, "speed": 1.0})
             for name, (position, look) in views.items():
                 h = heights([[position[0], position[2]], [look[0], look[2]]])
                 eye = [position[0], (h[0] or 0) + (position[1] or 2.0), position[2]]
