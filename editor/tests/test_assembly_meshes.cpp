@@ -1,0 +1,75 @@
+// Assemblies as the mesh library's meshes: "@assembly/<kind>/<seed>/<wood|leaves>" (a tree made
+// as parts) and ".assembly" files (geometry/assembly.h), each drawn far as its merged mesh.
+#include "../src/mesh_library.h"
+
+#include "giant_test.h"
+#include "gltf_test_files.h"
+
+#include <filesystem>
+#include <fstream>
+#include <random>
+#include <string>
+
+using namespace giant;
+using namespace giant::editor;
+namespace fs = std::filesystem;
+
+GIANT_TEST("assembly meshes: a tree made as parts loads as its merged far mesh, with its parts counted") {
+    MeshLibrary meshes{nullptr};
+    const MeshLibrary::Loaded leaves = meshes.load("@assembly/broadleaf/2/leaves");
+    const MeshLibrary::Loaded wood = meshes.load("@assembly/conifer/2/wood");
+    GIANT_CHECK(leaves.mesh != nullptr && leaves.error.empty());
+    GIANT_CHECK(wood.mesh != nullptr && wood.error.empty());
+    if (leaves.mesh == nullptr || wood.mesh == nullptr) return;
+    GIANT_CHECK(MeshLibrary::normalize("@assembly/broadleaf/2/leaves") == "@assembly/broadleaf/2/leaves");
+    GIANT_CHECK(leaves.mesh->assembly_placements > 40);
+    GIANT_CHECK(leaves.mesh->assembly_stored_triangles * 10 < leaves.mesh->assembly_drawn_triangles);
+    GIANT_CHECK(leaves.mesh->triangles < leaves.mesh->assembly_drawn_triangles); // (the far mesh: merged, fewer)
+    GIANT_CHECK(leaves.mesh->material && leaves.mesh->material->two_sided && leaves.mesh->material->canopy > 0.0f);
+    GIANT_CHECK(wood.mesh->material && !wood.mesh->material->two_sided);
+    for (const char* bad : {"@assembly/palm/1/wood", "@assembly/broadleaf/1", "@assembly/"}) {
+        const MeshLibrary::Loaded loaded = meshes.load(bad);
+        GIANT_CHECK(loaded.mesh == nullptr && loaded.error.find("@assembly/<broadleaf or conifer>") != std::string::npos);
+    }
+}
+
+GIANT_TEST("assembly meshes: an assembly file's parts of one material, the first named unless asked") {
+    const fs::path dir = fs::temp_directory_path() / ("giant_assembly_" + std::to_string(std::random_device{}()));
+    fs::create_directories(dir);
+    {
+        const std::vector<u8> glb = geometry::testing::two_material_quad("normal.png");
+        std::ofstream(dir / "quad.glb", std::ios::binary).write(reinterpret_cast<const char*>(glb.data()),
+                                                                static_cast<std::streamsize>(glb.size()));
+        std::ofstream(dir / "plant.assembly") << "assembly 1\n"
+                                                 "part stem quad.glb bark\n"
+                                                 "part leaf quad.glb leaf\n"
+                                                 "place stem 0 0 0 0 0 0 1 1 1 1\n"
+                                                 "place leaf 0 1 0 0 0 0 1 0.5 0.5 0.5\n"
+                                                 "place leaf 1 1 0 0 0 0 1 0.5 0.5 0.5\n"
+                                                 "place leaf 2 1 0 0 0 0 1 0.5 0.5 0.5\n";
+        std::ofstream(dir / "broken.assembly") << "assembly 1\npart stem quad.glb\nplace twig 0 0 0 0 0 0 1 1 1 1\n";
+        std::ofstream(dir / "missing.assembly") << "assembly 1\npart stem nowhere.glb\nplace stem 0 0 0 0 0 0 1 1 1 1\n";
+    }
+    MeshLibrary meshes{nullptr};
+    const std::string plant = (dir / "plant.assembly").string();
+    const MeshLibrary::Loaded bark = meshes.load(plant);
+    const MeshLibrary::Loaded leaf = meshes.load(plant + "|leaf");
+    GIANT_CHECK(bark.mesh != nullptr && bark.error.empty());
+    GIANT_CHECK(leaf.mesh != nullptr && leaf.error.empty());
+    if (bark.mesh != nullptr && leaf.mesh != nullptr) {
+        GIANT_CHECK(bark.mesh->assembly_placements == 1 && leaf.mesh->assembly_placements == 3);
+        GIANT_CHECK(bark.mesh != leaf.mesh);
+        GIANT_CHECK(leaf.mesh->material.has_value()); // its part file's look
+    }
+    GIANT_CHECK(meshes.load(plant + "|stone").error.find("no parts of material \"stone\"") != std::string::npos);
+    GIANT_CHECK(meshes.load((dir / "broken.assembly").string()).error.find("line 3") != std::string::npos);
+    GIANT_CHECK(meshes.load((dir / "missing.assembly").string()).error.find("part \"stem\"") != std::string::npos);
+    GIANT_CHECK(meshes.load((dir / "nothing.assembly").string()).error.find("could not open") != std::string::npos);
+    // Part meshes only beside the file or under its folder.
+    for (const char* outside : {"../quad.glb", "/tmp/quad.glb", "sub/../../quad.glb"}) {
+        std::ofstream(dir / "outside.assembly") << "assembly 1\npart p \"" << outside << "\"\nplace p 0 0 0 0 0 0 1 1 1 1\n";
+        GIANT_CHECK(meshes.load((dir / "outside.assembly").string()).error.find("beside the assembly file") != std::string::npos);
+    }
+    std::error_code ignored;
+    fs::remove_all(dir, ignored);
+}

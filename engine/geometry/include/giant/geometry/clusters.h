@@ -120,6 +120,17 @@ ClusterMesh build_clusters(const TriangleMesh& mesh, std::span<const u8> locked 
 // (`grow` is empty: a flat leaf has no outside to grow towards).
 ClusterMesh build_piece_clusters(const TriangleMesh& mesh, u32 piece_triangles);
 
+// The error a merged piece counts (build_piece_clusters and simplify_part, assembly.h).
+// How large (radius, in pixels) a merged piece may be drawn: five times over. (0.4 and half the
+// move drew a wood's edge with 70 million triangles at 4K; at half of each it is 20 million and
+// the crowns looked the same at 40, 100 and 250 m: the owner's machine, 2026-12-08.)
+inline constexpr float k_piece_error_per_radius = 0.2f;
+// And how much of the way its originals' middles moved counts.
+inline constexpr float k_piece_error_per_move = 0.25f;
+// The share of a pair's area the merged piece takes: spread out, fewer, larger pieces overlap
+// less than the many they stand for, so the whole of both would cover more of the screen.
+inline constexpr float k_piece_area_kept = 0.95f;
+
 // A skinned mesh's clusters, vertices merged only where their weights
 // and morph deltas match too. `weights` is one per ClusterMesh vertex;
 // `morphs` are the mesh's targets, in its order, their deltas renumbered to
