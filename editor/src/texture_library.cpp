@@ -269,7 +269,7 @@ u32 encoder_workers() { return std::clamp(std::thread::hardware_concurrency() / 
 
 TextureLibrary::TextureLibrary(render::Renderer* renderer, std::filesystem::path cache, u32 workers)
     : m_renderer(renderer), m_cache(std::move(cache)), m_workers(std::max(workers, 1u)),
-      m_encoders(std::make_unique<JobSystem>(encoder_workers(), true)),
+      m_encoders(std::make_unique<JobSystem>(encoder_workers(), JobSystem::Pace::deferred)),
       m_jobs(std::make_unique<JobSystem>(m_workers)) {
     // Files of another .gtex version are never read again (their names hash the version): they go,
     // on a worker, so an engine update does not leave the old cache behind.

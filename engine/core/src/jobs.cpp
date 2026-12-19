@@ -8,7 +8,7 @@
 
 namespace giant {
 
-JobSystem::JobSystem(u32 worker_count, bool deferred) : m_deferred(deferred) {
+JobSystem::JobSystem(u32 worker_count, Pace pace) : m_pace(pace) {
     if (worker_count == 0) {
         const u32 hardware = std::thread::hardware_concurrency();
         worker_count = hardware > 1 ? hardware - 1 : 1;
@@ -112,7 +112,10 @@ void JobSystem::worker_loop() {
     // (A thread woken from a wait is boosted for a moment on Windows: not these, or with every
     // core busy the one just woken takes the core of the thread that woke it, the frame's.)
     no_wake_boost_for_this_thread();
-    if (m_deferred) (void)defer_this_thread();
+    if (m_pace == Pace::deferred && !defer_this_thread()) {
+        static std::atomic<bool> said{false};
+        if (!said.exchange(true)) log_warning("core", "jobs: a deferred worker runs at the usual priority (the system refused)");
+    }
     for (;;) {
         // The signal is read before looking: a job posted after the look changes it, and the
         // wait returns at once. (A look that finds nothing found nothing posted either.)
@@ -148,9 +151,15 @@ void JobSystem::parallel_for(usize count, usize batch_size,
     }
     batch_size = std::max<usize>(batch_size, 1);
     WaitGroup group;
-    for (usize begin = 0; begin < count; begin += batch_size) {
-        const usize end = std::min(count, begin + batch_size);
-        submit(group, [&fn, begin, end] { fn(begin, end); });
+    try {
+        for (usize begin = 0; begin < count; begin += batch_size) {
+            const usize end = std::min(count, begin + batch_size);
+            submit(group, [&fn, begin, end] { fn(begin, end); });
+        }
+    } catch (...) {
+        // (No memory for a job: those posted still name `fn` and `group`; they run out first.)
+        wait(group);
+        throw;
     }
     wait(group);
 }

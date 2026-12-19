@@ -629,8 +629,9 @@ an offline cooker can use it without a device.
   `"material": {"maps": ...}` on entities, kit pieces and scatter items,
   only when set. The editor's `TextureLibrary` cooks each (file, slot) the
   first time a drawn material asks for it, at most two at once (one a
-  worker, each encoded on its own worker, so no cook starts inside another
-  and only two hold their images), at most 4096 texels a side; roughness is
+  worker, so only two hold their images; their rows of blocks are encoded
+  on the library's own pool of deferred workers, half the machine's
+  threads, `JobSystem::Pace::deferred`: a step behind the frame's threads), at most 4096 texels a side; roughness is
   cooked with the material's normal map (Toksvig). Results are kept in
   `giant_cache/textures/<key>-<files>.gtex` under the working folder: the
   first hash names the key, the second the files' sizes and change times,

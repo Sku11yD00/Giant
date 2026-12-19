@@ -26,7 +26,7 @@ GIANT_TEST("jobs: every submitted job runs before wait returns") {
 GIANT_TEST("jobs: deferred workers run their jobs, and two threads' parallel_for share them") {
     // (The texture cooks' encoders: a pool a step behind the frame's threads, called into by
     // two cooking threads at once.)
-    JobSystem jobs(3, true);
+    JobSystem jobs(3, JobSystem::Pace::deferred);
     std::vector<std::atomic<int>> hits(2000);
     const auto half = [&](usize from) {
         jobs.parallel_for(1000, 2, [&](usize begin, usize end) {
