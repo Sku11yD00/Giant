@@ -56,7 +56,7 @@ import valley_gate as valley
 
 # The valley floor (metres) along x: high ground in the west, a great fall, a shelf, a lower fall, the
 # basin's lake, rapids, and the land falling under the sea in the east.
-FLOOR = [(-1024.0, 92.0), (-620.0, 78.0), (-470.0, 74.0), (-450.0, 73.5), (-438.0, 58.0), (-330.0, 52.0),
+FLOOR = [(-1024.0, 92.0), (-620.0, 78.0), (-470.0, 74.0), (-450.0, 73.5), (-446.0, 58.0), (-330.0, 52.0),
          (-300.0, 40.0), (-150.0, 26.0), (-40.0, 27.0), (60.0, 33.0), (110.0, 37.0), (280.0, 35.5), (300.0, 35.0),
          (308.0, 29.0), (560.0, 12.0), (720.0, 8.0), (840.0, 2.0), (900.0, -6.0), (1024.0, -12.0)]
 SEA_LEVEL = 0.0

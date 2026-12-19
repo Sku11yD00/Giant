@@ -582,6 +582,10 @@ struct Lighting {
     Vec3 ground_light{0.1f, 0.1f, 0.1f};  // ambient from below, times intensity
     Vec3 background{0.33f, 0.52f, 0.85f}; // linear, where nothing is drawn
     float exposure = 1.0f;
+    // Stops auto exposure aims lower by (0 to 4; a dull day under thick cloud:
+    // world/weather.h's WeatherLight::gloom), within its limits as
+    // exposure_compensation is; nothing with auto exposure off.
+    float gloom = 0.0f;
 };
 
 // A thunderstorm in the sky (world/weather.h StormCell): a tower of cloud
@@ -1080,7 +1084,7 @@ struct RenderSettings {
     // surface's screen reflection is taken from this frame's light blurred
     // as wide as its highlight where the ray lands (the light halved six
     // times, each frame: nothing from earlier frames), and screen
-    // reflections reach rougher surfaces (roughness 0.5 instead of 0.4).
+    // reflections reach rougher surfaces (whole to roughness 0.3, none from 0.4).
     // Off: every screen reflection mirror sharp.
     bool glossy_reflections = true;
     // Ambient occlusion (lit views): creases, corners and contact darken
@@ -2091,6 +2095,14 @@ public:
     bool skinned(MeshId mesh) const;
     // Built-in meshes stay. Unknown or removed ids are ignored.
     void remove_mesh(MeshId mesh);
+    // Removes `mesh`, whose instances draw `with` from this frame on: the same surface to well
+    // within what shows from where it is seen (a far terrain tile built from fewer or more of
+    // its height samples). The voxel world and the sun's shadow pages keep what they made of
+    // the old one, where remove_mesh and another mesh on the instance would have its bricks
+    // built and its pages drawn again; whatever they build next is from `with`. Each instance
+    // of `mesh` must be given `with` in the same frame, placed the same. As remove_mesh when
+    // `with` is no live mesh.
+    void replace_mesh(MeshId mesh, MeshId with);
     // Uploads a sampled texture for materials (texture::Cooked's desc and
     // contents: any format rhi samples, mips and all); k_no_texture (logged)
     // if rhi refuses it or it is an array. Call it, like remove_texture, from
@@ -2521,6 +2533,7 @@ private:
     } m_water_sim_stats; // this frame's (RenderStats::water_sim_*)
     rhi::BufferHandle m_particle_ring;          // their records (k_max_particles, made at init)
     u64 m_meshes_version = 0; // changes on every add_mesh and remove_mesh
+    bool m_replacing = false; // replace_mesh's remove_mesh: the voxel world is not told to forget
     std::vector<CellRange> m_seen_cells; // last frame's FrameInput::cells
     std::vector<CellRange> m_changed_cells;
     u32 m_cells_count = 0;

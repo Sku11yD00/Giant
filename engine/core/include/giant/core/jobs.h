@@ -43,7 +43,11 @@ private:
 class JobSystem {
 public:
     // worker_count 0 means "hardware threads minus one" (at least one).
-    explicit JobSystem(u32 worker_count = 0);
+    // Pace::deferred: its workers run a step behind the engine's other threads
+    // (defer_this_thread: below normal on Windows, where a waking frame thread takes their
+    // core; a smaller share on Linux), for long background work nobody waits a frame for.
+    enum class Pace : u8 { normal, deferred };
+    explicit JobSystem(u32 worker_count = 0, Pace pace = Pace::normal);
     ~JobSystem();
 
     JobSystem(const JobSystem&) = delete;
@@ -94,6 +98,7 @@ private:
     // wait or parallel_for), for a few pointers' work; never to submit one.
     std::mutex m_mutex;
     Posted* m_first = nullptr; // the queue: the oldest taken in and not yet run
+    Pace m_pace = Pace::normal;
     std::vector<std::thread> m_workers;
 };
 

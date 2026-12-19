@@ -39,6 +39,64 @@ TileHeights tile_heights(const world::Terrain& terrain, world::CellCoord cell) {
     return out;
 }
 
+TileDeviation tile_deviation(const TileHeights& in) {
+    TileDeviation out;
+    const float none = std::numeric_limits<float>::infinity();
+    const u32 n = in.samples;
+    const u32 side = n + 3;
+    const auto h = [&](u32 i, u32 j) { return in.heights[usize{j + 1} * side + i + 1]; }; // vertex (i, j)
+    // (Its own vertices: the ring past them only turns normals, one-sided where it has no ground.)
+    for (u32 j = 0; j <= n; ++j) {
+        for (u32 i = 0; i <= n; ++i) {
+            if (std::isnan(h(i, j))) {
+                out.by[0] = out.by[1] = out.by[2] = none;
+                return out;
+            }
+        }
+    }
+    for (u32 k = 0; k < 3; ++k) {
+        const u32 s = 2u << k;
+        if (n % s != 0 || n / s < 8) {
+            out.by[k] = none;
+            continue;
+        }
+        const float step = 1.0f / static_cast<float>(s);
+        float worst = 0.0f;
+        for (u32 j = 0; j <= n; ++j) {
+            const u32 j0 = std::min(j / s, n / s - 1) * s;
+            const float v = static_cast<float>(j - j0) * step;
+            for (u32 i = 0; i <= n; ++i) {
+                const u32 i0 = std::min(i / s, n / s - 1) * s;
+                const float u = static_cast<float>(i - i0) * step;
+                // (The square's two triangles, split as tile_surface splits them.)
+                const float h00 = h(i0, j0), h11 = h(i0 + s, j0 + s);
+                const float flat = u <= v ? h00 + (h11 - h(i0, j0 + s)) * u + (h(i0, j0 + s) - h00) * v
+                                          : h00 + (h(i0 + s, j0) - h00) * u + (h11 - h(i0 + s, j0)) * v;
+                worst = std::max(worst, std::abs(flat - h(i, j)));
+            }
+        }
+        out.by[k] = worst;
+    }
+    // Along its four edges, from every 8th sample (or the coarsest stride there is): the most a
+    // neighbour of another stride can gape from it there, which the skirts must cover.
+    for (u32 k = 3; k-- > 0;) {
+        const u32 s = 2u << k;
+        if (std::isinf(out.by[k])) continue;
+        float worst = 0.0f;
+        for (u32 i = 0; i <= n; ++i) {
+            const u32 i0 = std::min(i / s, n / s - 1) * s;
+            const float u = static_cast<float>(i - i0) / static_cast<float>(s);
+            for (const u32 e : {0u, n}) {
+                worst = std::max(worst, std::abs(h(i0, e) + (h(i0 + s, e) - h(i0, e)) * u - h(i, e)));
+                worst = std::max(worst, std::abs(h(e, i0) + (h(e, i0 + s) - h(e, i0)) * u - h(e, i)));
+            }
+        }
+        out.edge = worst;
+        break;
+    }
+    return out;
+}
+
 namespace {
 
 // The rise per metre at a sample from those either side (`before` or
@@ -99,12 +157,17 @@ void cut_wall(const std::vector<geometry::Vertex>& vertices, std::vector<u32> le
 
 TileSurface tile_surface(const TileHeights& in) {
     TileSurface out;
-    const u32 n = in.samples;
-    const u32 side = n + 3;
+    // A vertex at every `every`-th sample (TileHeights::stride), with the normal the heights
+    // give there, as a tile from every sample has it: tiles of different strides are lit alike
+    // where they meet, and one built finer or coarser does not change its shading.
+    const u32 every = std::max(in.stride, 1u);
+    const u32 n = in.samples / every;
+    const u32 side = in.samples + 3;
     const u32 row = n + 1; // vertices a row
-    const float s = static_cast<float>(in.spacing);
-    const auto h = [&](u32 i, u32 j) { return in.heights[usize{j} * side + i]; }; // i, j from -1, shifted by one
-    const auto ground = [&](u32 i, u32 j) { return !std::isnan(h(i + 1, j + 1)); }; // vertex (i, j)
+    const float fine = static_cast<float>(in.spacing);
+    const float s = fine * static_cast<float>(every);
+    const auto h = [&](u32 i, u32 j) { return in.heights[usize{j} * side + i]; }; // samples from -1, shifted by one
+    const auto ground = [&](u32 i, u32 j) { return !std::isnan(h(i * every + 1, j * every + 1)); }; // vertex (i, j)
     out.mesh.vertices.resize(usize{row} * row);
     out.edge.resize(usize{row} * row);
     // Which edge vertices are locked: with skirts, every (n / 8)th (corners included), so far
@@ -121,9 +184,10 @@ TileSurface tile_surface(const TileHeights& in) {
     for (u32 j = 0; j <= n; ++j) {
         for (u32 i = 0; i <= n; ++i) {
             const usize v = usize{j} * row + i;
-            const float y = ground(i, j) ? h(i + 1, j + 1) : 0.0f; // no ground: no triangle uses it
-            const float dx = slope(h(i, j + 1), y, h(i + 2, j + 1), s);
-            const float dz = slope(h(i + 1, j), y, h(i + 1, j + 2), s);
+            const u32 fi = i * every, fj = j * every; // its sample
+            const float y = ground(i, j) ? h(fi + 1, fj + 1) : 0.0f; // no ground: no triangle uses it
+            const float dx = slope(h(fi, fj + 1), y, h(fi + 2, fj + 1), fine);
+            const float dz = slope(h(fi + 1, fj), y, h(fi + 1, fj + 2), fine);
             out.mesh.vertices[v].position = {static_cast<float>(i) * s, y, static_cast<float>(j) * s};
             out.mesh.vertices[v].normal = normalize_or_zero(Vec3{-dx, 1.0f, -dz}); // y is 1: never zero
             out.edge[v] = locked(i, j) ? 1 : 0;
@@ -244,7 +308,7 @@ namespace {
 
 // Tells apart the heights two builds were made from (FNV-1a over the bytes).
 u64 hash_of(const TileHeights& h) {
-    u64 x = 1469598103934665603ull ^ h.samples;
+    u64 x = 1469598103934665603ull ^ h.samples ^ (u64{h.stride} << 32);
     u32 skirt = 0;
     std::memcpy(&skirt, &h.skirt, sizeof(skirt));
     x = (x ^ skirt) * 1099511628211ull;
@@ -318,6 +382,13 @@ void TerrainMeshes::drop(world::CellCoord cell, Tile& tile) {
         m_changed.push_back(cell); // (one let go said so then)
     }
     m_tiles.erase(cell);
+    // (m_cells keeps it until check_strides next compacts: every 4,096 tiles gone.)
+    if (++m_cells_gone >= 4096 || m_tiles.empty()) {
+        m_cells.clear(); // (afresh: one gone and back since was listed twice)
+        for (const auto& [held, other] : m_tiles) m_cells.push_back(held);
+        m_cells_gone = 0;
+        m_check_at = 0;
+    }
 }
 
 void TerrainMeshes::let_go(world::CellCoord cell, Tile& tile) {
@@ -333,35 +404,133 @@ void TerrainMeshes::came_back(world::CellCoord cell, Tile& tile) {
     if (tile.drawn) m_changed.push_back(cell);
 }
 
-void TerrainMeshes::start(world::CellCoord cell, Tile& tile, TileHeights heights, u64 hash) {
+u32 TerrainMeshes::stride(world::CellCoord cell) const {
+    const auto it = m_tiles.find(cell);
+    return it == m_tiles.end() || it->second.gone ? 0u : it->second.stride;
+}
+
+u32 TerrainMeshes::stride_for(world::CellCoord cell, const Tile& tile) const {
+    if (!coarse_far || !m_has_camera || !(skirt_depth > 0.0f) || tile.seen == 0) return 1;
+    const double x0 = cell.x * world::k_cell_size;
+    const double z0 = cell.z * world::k_cell_size;
+    const double off_x = std::max({x0 - m_camera.x, m_camera.x - (x0 + world::k_cell_size), 0.0});
+    const double off_z = std::max({z0 - m_camera.z, m_camera.z - (z0 + world::k_cell_size), 0.0});
+    const double far_off = std::hypot(off_x, off_z);
+    // As it is drawn (or about to be): it stays, or gets finer, within the bounds; it gets
+    // coarser only well within them (one never built takes what the bounds give).
+    const u32 now = tile.waiting ? tile.pending_stride : tile.stride;
+    if (far_off < coarse_from * (now == 1 ? k_coarser_from : 1.0)) return 1;
+    const double bound = coarse_error * far_off;
+    for (u32 k = 3; k-- > 0;) {
+        const u32 s = 2u << k;
+        const double dev = static_cast<double>(tile.deviation.by[k]);
+        if (std::isinf(dev)) continue; // a hole's outline, or samples that do not divide: as it is
+        const bool coarser = now != 0 && now < s;
+        if (dev <= bound * (coarser ? k_coarser_error : 1.0)) return s;
+        // Far enough that vertices this far apart are as near as any need be, however rough it is
+        // (k_coarse_spacing: what bounds a big ground's memory). Every 8th sample only by its error.
+        if (s <= 4 && s * m_spacing <= k_coarse_spacing * far_off * (coarser ? k_coarser_spacing : 1.0)) return s;
+    }
+    return 1;
+}
+
+void TerrainMeshes::check_stride(world::CellCoord cell, Tile& tile) {
+    // (One being built, or queued, is looked at when its turn comes: the look picks its stride.)
+    if (tile.gone || tile.in_flight || tile.seen == 0 || m_queued.contains(cell)) return;
+    const u32 now = tile.waiting ? tile.pending_stride : tile.stride;
+    if (now == 0) return;
+    const u32 wanted = stride_for(cell, tile);
+    if (wanted == now || wanted == tile.refused) return;
+    const u8 way = wanted < now ? 1 : 2;
+    if (tile.restride == way) return; // waiting already
+    // (One waiting to get coarser that should now be finer, or the other way: listed again;
+    // its old place is passed over.)
+    tile.restride = way;
+    (way == 1 ? m_finer : m_coarser).push_back(cell);
+}
+
+void TerrainMeshes::check_strides() {
+    if (!m_has_camera || m_cells.empty()) return;
+    // The tiles round the camera every frame (those it nears must be fine before it is on them),
+    // the rest in turn.
+    const world::CellCoord here = world::cell_of(m_camera);
+    const i32 near = m_finishing ? 0 : k_check_near;
+    for (i32 dz = -near; dz <= near && !m_finishing; ++dz) {
+        for (i32 dx = -near; dx <= near; ++dx) {
+            const auto t = m_tiles.find({here.x + dx, here.z + dz});
+            if (t != m_tiles.end()) check_stride(t->first, t->second);
+        }
+    }
+    const usize most = m_finishing ? m_cells.size() : std::min<usize>(coarse_checks, m_cells.size());
+    for (usize k = 0; k < most; ++k) {
+        if (m_check_at >= m_cells.size()) m_check_at = 0;
+        const world::CellCoord cell = m_cells[m_check_at++];
+        const auto t = m_tiles.find(cell);
+        if (t != m_tiles.end()) check_stride(cell, t->second);
+    }
+}
+
+// A tile from one of the lists of those to build finer or coarser, into the queue.
+bool TerrainMeshes::take_restride(std::deque<world::CellCoord>& from, u8 way) {
+    while (!from.empty()) {
+        const world::CellCoord cell = from.front();
+        from.pop_front();
+        const auto t = m_tiles.find(cell);
+        if (t == m_tiles.end() || t->second.restride != way) continue; // gone, taken, or listed the other way since
+        t->second.restride = 0;
+        if (t->second.gone) continue;
+        want(cell);
+        return true;
+    }
+    return false;
+}
+
+void TerrainMeshes::start(world::CellCoord cell, Tile& tile, TileHeights heights, u64 hash, u64 ground) {
     tile.wanted = ++m_serial;
     tile.in_flight = true;
     ++m_in_flight;
     JobSystem* const more = m_more.next(more_workers, m_jobs.worker_count());
     JobSystem& jobs = more != nullptr ? *more : m_jobs;
     jobs.submit(more != nullptr ? m_more.group() : m_builds,
-                [this, cell, serial = tile.wanted, hash, heights = std::move(heights)] {
+                [this, cell, serial = tile.wanted, hash, ground, prepare = m_renderer != nullptr, heights = std::move(heights)] {
         TileSurface surface = tile_surface(heights);
         Result r;
         r.cell = cell;
         r.serial = serial;
         r.hash = hash;
+        r.ground = ground;
+        r.stride = heights.stride;
         r.triangles = static_cast<u32>(surface.mesh.indices.size() / 3);
         // The ground does not grow (RenderSettings::grow_pixels): it has
         // nothing thin, and what lies just over it (a road, a path) must
         // not sink into a slope that rose more than it did.
-        r.mesh = geometry::build_clusters(surface.mesh, surface.edge, geometry::Growing{false, {}});
+        geometry::ClusterMesh mesh = geometry::build_clusters(surface.mesh, surface.edge, geometry::Growing{false, {}});
+        // (What the renderer needs of it is made here too, not in a frame: most of handing it over.)
+        if (prepare) r.mesh = render::Renderer::prepare_mesh(std::move(mesh));
         const std::lock_guard lock(m_mutex);
         m_done.push_back(std::move(r));
     });
 }
 
 void TerrainMeshes::commit(world::CellCoord cell, Tile& tile) {
-    if (m_renderer != nullptr && tile.mesh != render::k_no_mesh) m_renderer->remove_mesh(tile.mesh);
+    if (m_renderer != nullptr && tile.mesh != render::k_no_mesh) {
+        // The same ground from more or fewer of its samples (a far tile, for where the camera is
+        // now): the voxel world and the shadows keep what they have of it.
+        // (Not while another's mesh is drawn in its place, or its ground is gone: no instance
+        // goes from the one to the other.)
+        if (tile.drawn && !tile.gone && tile.ground != 0 && tile.pending_ground == tile.ground &&
+            tile.pending != render::k_no_mesh && !m_instead.contains(cell)) {
+            m_renderer->replace_mesh(tile.mesh, tile.pending);
+        } else {
+            m_renderer->remove_mesh(tile.mesh);
+        }
+    }
+    tile.ground = tile.pending_ground;
     tile.mesh = tile.pending;
     tile.pending = render::k_no_mesh;
     tile.triangles = tile.pending_triangles;
     tile.hash = tile.pending_hash;
+    tile.stride = tile.pending_stride;
     tile.drawn = true;
     tile.waiting = false;
     m_changed.push_back(cell);
@@ -376,6 +545,7 @@ void TerrainMeshes::update(world::Terrain& terrain) {
     };
     const double began = now_ms();
     world::TerrainChanges changes = terrain.take_changes();
+    m_spacing = terrain.spacing();
     ++m_frame;
     if (terrain.identity() != m_identity) {
         m_identity = terrain.identity();
@@ -437,7 +607,16 @@ void TerrainMeshes::update(world::Terrain& terrain) {
             const std::lock_guard lock(m_mutex);
             done.swap(m_done);
         }
-        for (Result& r : done) m_arrived.push_back(std::move(r));
+        // (A build for the camera's place alone waits behind those of changed ground.)
+        for (Result& r : done) {
+            const auto t = m_tiles.find(r.cell);
+            const bool restride = t != m_tiles.end() && t->second.drawn && r.ground == t->second.ground;
+            if (restride) {
+                m_arrived.push_back(std::move(r));
+            } else {
+                m_arrived.insert(m_arrived.begin() + static_cast<std::ptrdiff_t>(m_arrived_changes++), std::move(r));
+            }
+        }
     }
     u32 taken = 0;
     const double uploads_began = now_ms();
@@ -446,6 +625,7 @@ void TerrainMeshes::update(world::Terrain& terrain) {
            (taken == 0 || now_ms() - uploads_began < static_cast<double>(upload_ms_per_frame))) {
         Result r = std::move(m_arrived.front());
         m_arrived.pop_front();
+        if (m_arrived_changes > 0) --m_arrived_changes;
         --m_in_flight;
         const auto t = m_tiles.find(r.cell);
         if (t == m_tiles.end()) continue; // never: a building tile is not dropped
@@ -460,7 +640,8 @@ void TerrainMeshes::update(world::Terrain& terrain) {
         if (m_renderer != nullptr) {
             id = m_renderer->add_mesh(std::move(r.mesh));
             if (id == render::k_no_mesh) {
-                tile.hash = 0; // not drawn as made: build it again when it next changes
+                if (!tile.drawn) tile.hash = 0; // nothing drawn: build it again when it next changes
+                tile.refused = r.stride;        // (not for the camera's place alone, over and over)
                 continue;
             }
         }
@@ -468,6 +649,8 @@ void TerrainMeshes::update(world::Terrain& terrain) {
         tile.pending = id;
         tile.pending_triangles = r.triangles;
         tile.pending_hash = r.hash;
+        tile.pending_stride = r.stride;
+        tile.pending_ground = r.ground;
         if (!tile.waiting) {
             tile.waiting = true;
             m_waiting.push_back(r.cell);
@@ -527,6 +710,25 @@ void TerrainMeshes::update(world::Terrain& terrain) {
             read_clock = true;
         }
     }
+    // Tiles to draw finer or coarser for the camera's place join the queue only while it is
+    // short and few of their kind wait for an upload, so a stomp or a brush is never behind
+    // more than a few of them: k_restrides_a_frame a frame
+    // in play, the finer first, every fourth a coarser one if any waits (those free memory: they
+    // must not wait for ever behind a camera that keeps moving).
+    check_strides();
+    {
+        const u32 loading = builds_per_frame > k_per_frame ? builds_per_frame : 0u; // (a loading screen's budgets)
+        const u32 most = m_finishing ? std::numeric_limits<u32>::max() : std::max(k_restrides_a_frame, loading);
+        const usize arrived_most = m_finishing || loading != 0 ? std::numeric_limits<usize>::max() : usize{k_restrides_arrived};
+        for (u32 taken_in = 0; taken_in < most && (m_finishing || m_queue.size() < std::max<usize>(builds_per_frame, 1)) &&
+                               m_arrived.size() - m_arrived_changes < arrived_most; ++taken_in) {
+            const bool coarser_first = m_finer.empty() || ++m_restride_turn % 4 == 0;
+            if (!(coarser_first ? take_restride(m_coarser, 2) || take_restride(m_finer, 1)
+                                : take_restride(m_finer, 1) || take_restride(m_coarser, 2))) {
+                break;
+            }
+        }
+    }
     // Start builds, oldest wish first; a tile already building waits its
     // turn. Each look takes a heights snapshot (cheap); one that matches
     // what is drawn needs no build.
@@ -563,6 +765,7 @@ void TerrainMeshes::update(world::Terrain& terrain) {
             m_queued.erase(cell);
             continue;
         }
+        if (t == m_tiles.end()) m_cells.push_back(cell);
         Tile& tile = t != m_tiles.end() ? t->second : m_tiles[cell];
         came_back(cell, tile);
         if (tile.in_flight) {
@@ -574,9 +777,23 @@ void TerrainMeshes::update(world::Terrain& terrain) {
         read_clock = true;
         TileHeights heights = tile_heights(terrain, cell);
         heights.skirt = skirt_depth;
-        const u64 hash = hash_of(heights);
+        const u64 ground = hash_of(heights);
+        if (ground != tile.seen) {
+            tile.seen = ground;
+            tile.deviation = tile_deviation(heights);
+            tile.refused = 0;
+        }
+        // A far tile from every 2nd, 4th or 8th sample (coarse_far): as its heights and the
+        // camera's place have it now. Where its edges are steeper than the skirts are deep, a
+        // neighbour of another stride would gape past them: deeper there.
+        heights.stride = stride_for(cell, tile);
+        if (heights.stride == tile.refused && tile.drawn) heights.stride = tile.stride; // (not taken before: as it is)
+        // (Twice: between a tile from every 2nd sample and one from every 4th the gap can be
+        // half as much again as from every 8th to every one.)
+        if (coarse_far && m_has_camera) heights.skirt = std::max(heights.skirt, std::min(tile.deviation.edge * 2.0f, 64.0f));
+        const u64 hash = heights.stride == 1 && heights.skirt == skirt_depth ? ground : hash_of(heights);
         if (hash == (tile.waiting ? tile.pending_hash : tile.hash)) continue; // as drawn (or about to be)
-        start(cell, tile, std::move(heights), hash);
+        start(cell, tile, std::move(heights), hash, ground);
         ++started;
     }
     m_parts_ms.starts = static_cast<float>(now_ms() - starts_began);
@@ -599,7 +816,7 @@ void TerrainMeshes::finish(world::Terrain& terrain) {
             if (t != m_tiles.end() && t->second.waiting) commit(c, t->second);
         }
         m_waiting.clear();
-        if (m_queue.empty() && m_gone.empty() && m_in_flight == 0 && m_arrived.empty()) break;
+        if (m_queue.empty() && m_gone.empty() && m_in_flight == 0 && m_arrived.empty() && m_finer.empty() && m_coarser.empty()) break;
         m_jobs.wait(m_builds);
         m_more.wait();
     }
@@ -622,6 +839,8 @@ TerrainMeshStats TerrainMeshes::stats() const {
         s.building += building ? 1u : 0u;
         s.waiting += building && !tile.in_flight ? 1u : 0u;
         s.triangles += tile.drawn ? tile.triangles : 0u;
+        s.coarse += tile.drawn && tile.stride > 1 ? 1u : 0u;
+        s.restriding += tile.restride != 0 ? 1u : 0u;
     }
     s.building += static_cast<u32>(m_queue.size());
     s.built = m_built;

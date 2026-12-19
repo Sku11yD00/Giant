@@ -1143,7 +1143,10 @@ GIANT_TEST("terrain commands: ground that would fill half the machine's memory i
     // (The landscape stress test: the 16,384 tiles the limits allow were 20 GB and rising.)
     Fixture f;
     f.state.machine_memory = u64{64} << 20; // a machine of 64 MB: 32 MB for the ground, 30 tiles of 64 samples
-    GIANT_CHECK(terrain_memory(1, 64) == 64 * 64 * 270 && terrain_memory(16384, 64) > (u64{16} << 30));
+    GIANT_CHECK(terrain_memory(1, 64) == 64 * 64 * 270 && terrain_memory(16384, 64, false) > (u64{16} << 30));
+    // Far tiles coarser (TerrainMeshes::coarse_far): the biggest ground there may be is under 3 GB.
+    GIANT_CHECK(terrain_memory(16384, 64) < (u64{4} << 30) && terrain_memory(16384, 64) > (u64{1} << 30));
+    GIANT_CHECK(terrain_memory(700, 64) == terrain_memory(700, 64, false) && terrain_memory(5000, 64) < terrain_memory(5001, 64));
     ai::CommandResult r = f.run("create_terrain", {{"from", {0, 0}}, {"to", {511, 255}}, {"samples", 64}}); // 32 tiles
     GIANT_CHECK(!r.ok && r.error.find("open_world") != std::string::npos && r.error.find("30 tiles") != std::string::npos);
     GIANT_CHECK(f.state.scene.terrain.empty());
@@ -1602,4 +1605,227 @@ GIANT_TEST("terrain paint sync: hands the renderer only the tiles whose paint ch
     GIANT_CHECK(sync.sent() == 1 && renderer->terrain_paint_tiles() == 4);
     sync.finish(finer, {}, *renderer);
     GIANT_CHECK(sync.path_tiles() == 0 && renderer->terrain_paint_tiles() == 1);
+}
+
+GIANT_TEST("terrain meshes: how far a tile from every 2nd, 4th and 8th sample lies from its samples") {
+    Terrain t;
+    t.set_samples(64);
+    t.set({0, 0}, Terrain::Heights(64 * 64, 2.0f));
+    for (i32 z = -1; z <= 1; ++z) {
+        for (i32 x = -1; x <= 1; ++x) t.set({x, z}, Terrain::Heights(64 * 64, 2.0f));
+    }
+    TileDeviation d = tile_deviation(tile_heights(t, {0, 0}));
+    GIANT_CHECK(d.by[0] == 0.0f && d.by[1] == 0.0f && d.by[2] == 0.0f);
+    // A slope is no error either (the triangles lie in it).
+    {
+        Terrain::Heights& h = *t.modify({0, 0});
+        for (usize j = 0; j < 64; ++j) {
+            for (usize i = 0; i < 64; ++i) h[j * 64 + i] = 2.0f + 0.5f * static_cast<float>(i) + 0.25f * static_cast<float>(j);
+        }
+    }
+    {
+        Terrain::Heights& h = *t.modify({1, 0});
+        for (usize j = 0; j < 64; ++j) {
+            for (usize i = 0; i < 64; ++i) h[j * 64 + i] = 2.0f + 0.5f * static_cast<float>(i + 64) + 0.25f * static_cast<float>(j);
+        }
+    }
+    {
+        Terrain::Heights& h = *t.modify({0, 1});
+        for (usize j = 0; j < 64; ++j) {
+            for (usize i = 0; i < 64; ++i) h[j * 64 + i] = 2.0f + 0.5f * static_cast<float>(i) + 0.25f * static_cast<float>(j + 64);
+        }
+    }
+    {
+        Terrain::Heights& h = *t.modify({1, 1});
+        for (usize j = 0; j < 64; ++j) {
+            for (usize i = 0; i < 64; ++i) h[j * 64 + i] = 2.0f + 0.5f * static_cast<float>(i + 64) + 0.25f * static_cast<float>(j + 64);
+        }
+    }
+    d = tile_deviation(tile_heights(t, {0, 0}));
+    GIANT_CHECK(d.by[0] < 1e-3f && d.by[1] < 1e-3f && d.by[2] < 1e-3f);
+    // A 3 m spike on a sample every stride skips: all of it is lost; on one a stride of 2 keeps
+    // (but 4 and 8 skip): the samples beside it are half of it off (a spike 2 m wide for one of 1).
+    t.modify({0, 0})->at(21 * 64 + 33) += 3.0f;
+    d = tile_deviation(tile_heights(t, {0, 0}));
+    GIANT_CHECK(std::abs(d.by[0] - 3.0f) < 1e-3f && std::abs(d.by[1] - 3.0f) < 1e-3f && std::abs(d.by[2] - 3.0f) < 1e-3f);
+    t.modify({0, 0})->at(21 * 64 + 33) -= 3.0f;
+    t.modify({0, 0})->at(22 * 64 + 34) += 3.0f;
+    d = tile_deviation(tile_heights(t, {0, 0}));
+    GIANT_CHECK(std::abs(d.by[0] - 1.5f) < 1e-3f && std::abs(d.by[1] - 3.0f) < 1e-3f && std::abs(d.by[2] - 3.0f) < 1e-3f);
+    // A coarse tile's surface: 16 x 16 squares over the same 64 m, each vertex where the fine tile
+    // has one, with the same height and the same normal (so both are lit alike where they meet).
+    TileHeights fine = tile_heights(t, {0, 0});
+    fine.skirt = 8.0f;
+    TileHeights coarse = fine;
+    coarse.stride = 4;
+    const TileSurface whole = tile_surface(fine);
+    const TileSurface surface = tile_surface(coarse);
+    GIANT_CHECK(surface.mesh.vertices[16].position.x == 64.0f && surface.mesh.vertices[17 * 16].position.z == 64.0f);
+    bool same = true;
+    for (u32 j = 0; j <= 16; ++j) {
+        for (u32 i = 0; i <= 16; ++i) {
+            const geometry::Vertex& a = surface.mesh.vertices[j * 17 + i];
+            const geometry::Vertex& b = whole.mesh.vertices[(4 * j) * 65 + 4 * i];
+            same = same && a.position.x == b.position.x && a.position.y == b.position.y && a.position.z == b.position.z &&
+                   a.normal.x == b.normal.x && a.normal.y == b.normal.y && a.normal.z == b.normal.z;
+        }
+    }
+    GIANT_CHECK(same);
+    // (The ground's own squares: 16 x 16 x 2 triangles, then the skirts'.)
+    GIANT_CHECK(surface.mesh.indices.size() >= 16u * 16u * 6u && surface.mesh.indices.size() < whole.mesh.indices.size() / 8);
+    // Along the edges alone: the spike is inside, the edges straight.
+    GIANT_CHECK(d.edge < 1e-3f);
+    t.modify({0, 0})->at(0 * 64 + 33) += 2.0f; // on the tile's first row: an edge
+    GIANT_CHECK(std::abs(tile_deviation(tile_heights(t, {0, 0})).edge - 2.0f) < 1e-3f);
+    // Samples that do not leave 8 squares a side: never coarser.
+    Terrain small;
+    small.set_samples(16);
+    for (i32 z = -1; z <= 1; ++z) {
+        for (i32 x = -1; x <= 1; ++x) small.set({x, z}, Terrain::Heights(256, 0.0f));
+    }
+    d = tile_deviation(tile_heights(small, {0, 0}));
+    GIANT_CHECK(d.by[0] == 0.0f && std::isinf(d.by[1]) && std::isinf(d.by[2]));
+}
+
+GIANT_TEST("terrain meshes: far tiles are built from fewer samples where it does not show, finer as the camera nears") {
+    Terrain t;
+    t.set_samples(64);
+    // A row of level tiles 3 wide and 80 long (5 km), one rough tile far along it.
+    for (i32 x = 0; x < 80; ++x) {
+        for (i32 z = -1; z <= 1; ++z) t.set({x, z}, Terrain::Heights(64 * 64, 5.0f));
+    }
+    {
+        Terrain::Heights& h = *t.modify({10, 0}); // 0.3 m bumps on every other sample
+        for (usize j = 8; j < 56; ++j) {
+            for (usize i = 8; i < 56; ++i) h[j * 64 + i] += ((i + j) % 2 == 1) ? 0.3f : 0.0f;
+        }
+    }
+    {
+        Terrain::Heights& h = *t.modify({70, 0}); // 3 m ones
+        for (usize j = 8; j < 56; ++j) {
+            for (usize i = 8; i < 56; ++i) h[j * 64 + i] += ((i + j) % 2 == 1) ? 3.0f : 0.0f;
+        }
+    }
+    TerrainMeshes m(nullptr);
+    m.skirt_depth = 8.0f;
+    // No camera told: every tile from every sample, as before.
+    m.finish(t);
+    GIANT_CHECK(m.stats().tiles == 240 && m.stats().coarse == 0 && m.stride({40, 0}) == 1);
+    const u64 fine_triangles = m.stats().triangles;
+    // The camera at the row's start.
+    m.set_camera({32.0, 7.0, 32.0});
+    m.finish(t);
+    GIANT_CHECK(m.stride({0, 0}) == 1 && m.stride({1, 1}) == 1 && m.stride({2, 0}) == 1); // within coarse_from (128 m)
+    GIANT_CHECK(m.stride({4, 0}) == 8 && m.stride({40, -1}) == 8 && m.stride({78, 0}) == 8);  // level: the coarsest at once
+    // The rough one, 0.3 m wrong from every 2nd sample, 600 m off (0.18 m allowed): from every sample.
+    GIANT_CHECK(m.stride({10, 0}) == 1);
+    // The very rough one, at 4.4 km: 3 m is over what its distance allows (1.3 m), but vertices
+    // 2 m apart are near enough from over 1 km, 4 m from over 2 km (every 8th only by its error).
+    GIANT_CHECK(m.stride({70, 0}) == 4);
+    GIANT_CHECK(m.stats().coarse > 150 && m.stats().triangles < fine_triangles / 2 && m.stats().restriding == 0);
+    // The camera nearer the very rough one (1.5 km off): every 2nd sample now. Nearer than 1 km: every one.
+    // The rough one is 2.3 km behind: 0.3 m is well within the 0.68 m allowed there (under 0.6 of it).
+    m.set_camera({70.0 * 64.0 - 1500.0, 7.0, 32.0});
+    m.finish(t);
+    GIANT_CHECK(m.stride({70, 0}) == 2 && m.stride({0, 0}) == 8 && m.stride({10, 0}) == 8);
+    m.set_camera({70.0 * 64.0 - 700.0, 7.0, 32.0});
+    m.finish(t);
+    GIANT_CHECK(m.stride({70, 0}) == 1);
+    // A crater stomped into a level far tile: built again as rough as it now is.
+    const u32 before = m.stride({30, 0});
+    {
+        Terrain::Heights& h = *t.modify({30, 0});
+        for (usize j = 8; j < 56; ++j) {
+            for (usize i = 8; i < 56; ++i) h[j * 64 + i] -= ((i + j) % 2 == 1) ? 2.0f : 0.0f;
+        }
+    }
+    m.finish(t);
+    GIANT_CHECK(before == 8 && m.stride({30, 0}) == 2); // 2 km off: 2 m is over 0.6 m; every 2nd from 1 km
+    // Off: all from every sample again. On: coarse again.
+    m.coarse_far = false;
+    m.finish(t);
+    GIANT_CHECK(m.stats().coarse == 0 && m.stride({0, 0}) == 1);
+    m.coarse_far = true;
+    m.finish(t);
+    GIANT_CHECK(m.stats().coarse > 150);
+    // Without skirts tiles of different strides would gape: all from every sample.
+    m.skirt_depth = 0.0f;
+    m.finish(t);
+    GIANT_CHECK(m.stats().coarse == 0);
+}
+
+GIANT_TEST("terrain meshes: tiles to draw finer or coarser wait behind changes to the ground, the finer first") {
+    Terrain t;
+    t.set_samples(64);
+    for (i32 x = 0; x < 40; ++x) {
+        for (i32 z = -1; z <= 1; ++z) t.set({x, z}, Terrain::Heights(64 * 64, 5.0f));
+    }
+    TerrainMeshes m(nullptr);
+    m.skirt_depth = 8.0f;
+    m.start_ms_per_frame = TerrainMeshes::k_loading_start_ms;
+    m.upload_ms_per_frame = TerrainMeshes::k_loading_upload_ms;
+    m.set_camera({32.0, 7.0, 32.0});
+    m.finish(t);
+    GIANT_CHECK(m.stride({0, 0}) == 1 && m.stride({38, 0}) == 8);
+    const u64 built = m.stats().built;
+    // The camera cut to the far end: frames of play look over coarse_checks tiles each and take
+    // a few into the queue at a time; in the end those by the camera are fine, those left behind coarse.
+    m.set_camera({38.5 * 64.0, 7.0, 32.0});
+    m.coarse_checks = 16;
+    m.update(t);
+    // (The tiles round the camera are looked over at once, 16 of the rest: no more are waiting.)
+    GIANT_CHECK(m.stats().restriding + m.stats().building > 0 && m.stats().restriding + m.stats().building <= 16 + 81);
+    // A change to the ground meanwhile is looked at in this very frame's queue.
+    t.modify({20, 0})->at(100) = 9.0f;
+    for (u32 frame = 0; frame < 20000 && (m.stride({38, 0}) != 1 || m.stride({0, 0}) != 8 || m.stats().building != 0 || m.stats().restriding != 0); ++frame) {
+        m.update(t);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    GIANT_CHECK(m.stride({38, 0}) == 1 && m.stride({37, -1}) == 1 && m.stride({0, 0}) == 8 && m.stride({20, 0}) == 2);
+    GIANT_CHECK(m.stats().building == 0 && m.stats().restriding == 0 && m.stats().built > built);
+    // Nothing more to do: frames build nothing.
+    const u64 settled = m.stats().built;
+    for (u32 frame = 0; frame < 40; ++frame) m.update(t);
+    GIANT_CHECK(m.stats().built == settled);
+}
+
+GIANT_TEST("terrain meshes: with a renderer, a tile built finer or coarser takes its old mesh's place and none is left behind") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    Terrain t;
+    t.set_samples(64);
+    for (i32 x = 0; x < 12; ++x) {
+        for (i32 z = -1; z <= 1; ++z) t.set({x, z}, Terrain::Heights(64 * 64, 5.0f));
+    }
+    const u32 before = renderer->live_counts().meshes;
+    TerrainMeshes m(renderer.get());
+    m.skirt_depth = 8.0f;
+    m.set_camera({32.0, 7.0, 32.0});
+    m.finish(t);
+    GIANT_CHECK(m.stats().tiles == 36 && m.stride({0, 0}) == 1 && m.stride({10, 0}) == 8);
+    GIANT_CHECK(renderer->live_counts().meshes == before + 36);
+    const render::MeshId near_was = m.mesh({0, 0});
+    const render::MeshId far_was = m.mesh({10, 0});
+    GIANT_CHECK(near_was != render::k_no_mesh && far_was != render::k_no_mesh);
+    // The camera at the other end: both are built again and swapped in (Renderer::replace_mesh).
+    m.set_camera({10.5 * 64.0, 7.0, 32.0});
+    m.finish(t);
+    GIANT_CHECK(m.stride({0, 0}) == 8 && m.stride({10, 0}) == 1);
+    GIANT_CHECK(m.mesh({0, 0}) != render::k_no_mesh && m.mesh({10, 0}) != render::k_no_mesh);
+    GIANT_CHECK(renderer->live_counts().meshes == before + 36);
+    // While another's mesh is drawn in a tile's place, its own is still built again for the camera.
+    m.draw_instead({0, 0}, renderer->builtin(render::BuiltinMesh::cube));
+    m.set_camera({32.0, 7.0, 32.0});
+    m.finish(t);
+    GIANT_CHECK(m.stride({0, 0}) == 1 && m.mesh({0, 0}) == renderer->builtin(render::BuiltinMesh::cube));
+    m.draw_instead({0, 0}, render::k_no_mesh);
+    GIANT_CHECK(m.mesh({0, 0}) != render::k_no_mesh && renderer->live_counts().meshes == before + 36);
+    // A change to the ground is another surface: built and swapped in as ever.
+    t.modify({0, 0})->at(100) = 9.0f;
+    m.finish(t);
+    GIANT_CHECK(m.stats().tiles == 36 && renderer->live_counts().meshes == before + 36);
 }

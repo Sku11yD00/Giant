@@ -109,7 +109,8 @@ def main() -> int:
         new = ft["recorded"] - state["recorded"]
         # The slow frames' phases: the slowest since the last row is written with it (where its time went).
         for frame in (ft.get("phases") or {}).get("slow", []):
-            if state.get("slow") is None or frame["ms"] > state["slow"]["ms"]:
+            less = frame["ms"] - frame["phases"].get("mcp", 0.0)
+            if state.get("slow") is None or less > state["slow"]["ms"] - state["slow"]["phases"].get("mcp", 0.0):
                 state["slow"] = frame
         state["recorded"] = ft["recorded"]
         recent = ft["recent_ms"]
@@ -119,7 +120,8 @@ def main() -> int:
         t = tool("get_terrain")
         m = t.get("meshes", {})
         return {"tiles": t["tiles"], "drawn": m.get("tiles"), "building": m.get("building"),
-                "triangles": m.get("triangles")}
+                "triangles": m.get("triangles"), "coarse": m.get("coarse"), "restriding": m.get("restriding"),
+                "memory_mb": t.get("memory_mb")}
 
     def row(step, cmd_ms=None, times=None, lost=False, extra=None):
         r = {"step": step, "cmd_ms": None if cmd_ms is None else round(cmd_ms, 2)}
@@ -133,7 +135,10 @@ def main() -> int:
         slow, state["slow"] = state.get("slow"), None
         if slow and times:
             top = sorted(slow["phases"].items(), key=lambda kv: -kv[1])[:5]
-            r["slowest"] = {"ms": round(slow["ms"], 1), "phases": {k: round(v, 1) for k, v in top if v >= 0.5}}
+            # (mcp: the command itself, or the editor waiting on this script between two of its
+            # calls: `less_mcp` is the frame without it.)
+            r["slowest"] = {"ms": round(slow["ms"], 1), "less_mcp": round(slow["ms"] - slow["phases"].get("mcp", 0.0), 1),
+                            "phases": {k: round(v, 1) for k, v in top if v >= 0.5}}
         if extra:
             r.update(extra)
         log.write(json.dumps(r) + "\n")
@@ -293,6 +298,11 @@ def main() -> int:
     def stomp_storm():
         x0, z0 = 500.0, 500.0
         cam([x0 - 500, ground(x0, z0) + 300, z0 - 500], [x0, ground(x0, z0), z0])
+        # (The camera was put here in one frame: the editor brings the world in with a loading
+        # screen's shares of a frame until nothing comes for a while (view_jump.h). Stomps in a
+        # game are at play's shares: waited out first, and the slow craters a second apart.)
+        wait_built("C_view_settled")
+        editor.hover(240)
         for k in range(30):
             timed(f"C_crater_same_{k}", "dent_ground",
                   {"point": [x0, 0, z0], "radius": 200, "depth": 100, "rim": 1.0}, hover=4)
@@ -302,6 +312,11 @@ def main() -> int:
             x, z = rng.uniform(-3800, 3800) * S, rng.uniform(-3800, 3800) * S
             timed(f"C_crater_spread_{k}", "dent_ground", {"point": [x, 0, z], "radius": 200, "depth": 100}, hover=4)
         # A giant walking 40 m/s: a 12 m long footprint every 0.3 s (stride 12 m), 400 of them.
+        # (The cut to the walk's start is a view jump: its loading shares are waited out first.)
+        x0 = -0.9 * half
+        cam([x0 - 30, ground(x0, 0) + 25, 30], [x0, ground(x0, 0), 0])
+        wait_built("C_walk_view_settled")
+        editor.hover(240)
         frames_since()
         t0 = time.perf_counter()
         worst_cmd = 0.0
@@ -455,6 +470,45 @@ def main() -> int:
             if hhi:
                 layer.update({"min_height": hlo, "max_height": hhi, "height_blend": 15})
             layers.append(layer)
+        # Real scans in place of the made-up images: LAND_FAB names a folder beside the probe
+        # with one folder a surface (unpacked texture sets; local test files, never committed).
+        # Maps are found by name. A separate roughness image is not the engine's packed
+        # roughness_metal map, so those layers keep a plain roughness unless an ORM map is there.
+        fab = os.environ.get("LAND_FAB", "")
+        if fab:
+            def find(folder, words):
+                for root, _, names in os.walk(folder):
+                    for name in sorted(names):
+                        low = name.lower()
+                        if low.endswith((".png", ".jpg", ".jpeg")) and any(w in low for w in words):
+                            return os.path.relpath(os.path.join(root, name), here).replace("\\", "/")
+                return ""
+            base = os.path.join(here, fab)
+            surfaces = sorted(d for d in os.listdir(base) if os.path.isdir(os.path.join(base, d)))
+            used = []
+            for k, name in enumerate(surfaces[:8]):
+                folder = os.path.join(base, name)
+                col = find(folder, ("basecolor", "albedo", "diffuse"))
+                nor = find(folder, ("normal",))
+                rel = find(folder, ("displacement", "height"))
+                orm = find(folder, ("_orm", "_arm"))
+                if not col:
+                    continue
+                maps = {"base_color": col}
+                if nor:
+                    maps["normal"] = nor
+                if orm:
+                    maps["roughness_metal"] = orm
+                layers[k]["maps"] = maps
+                layers[k]["tiling"] = 2.0  # (2 m scans)
+                layers[k]["relief"] = 0.3  # (a scan's stones, not the made-up boulders)
+                if rel:
+                    layers[k]["relief_map"] = rel
+                else:
+                    layers[k].pop("relief_map", None)
+                    layers[k]["relief"] = 0.0
+                used.append({"layer": k, "surface": name, "relief": bool(rel), "normal": bool(nor), "orm": bool(orm)})
+            row("G_fab_surfaces", extra={"used": used})
         if terrain_state()["tiles"] == 0:  # (after F: 2 km is plenty here)
             timed("G_ground", "create_terrain", {"from": [-1024, -1024], "to": [1024, 1024], "hills": HILLS, "samples": 64})
             wait_built("G_ground_built")
@@ -484,8 +538,48 @@ def main() -> int:
             row(step, None, times, False, {"relief": r, "wait_s": round(time.monotonic() - t0, 1)})
             return r
 
+        def wait_textures(step, limit_s=240):
+            # The layers' images are cooked in the background the first time (from the cache
+            # after): pictures wait for them, and the row says how long that took.
+            if not real:
+                return
+            t0 = time.monotonic()
+            got = {}
+            while time.monotonic() - t0 < limit_s:
+                try:
+                    got = tool("get_textures")
+                except Exception:
+                    return
+                if not got.get("pending"):
+                    break
+                editor.hover(30)
+            slow = sorted(((t.get("seconds") or 0, t.get("name") or t.get("path") or "?") for t in got.get("textures", [])),
+                          reverse=True)[:4]
+            row(step, None, None, False, {"wait_s": round(time.monotonic() - t0, 1), "pending": got.get("pending"),
+                                          "slowest_cooks_s": [[round(sec, 2), name] for sec, name in slow]})
+
         gy = ground(0, 0)
         cam([0, gy + 1.7, -6], [0, gy, 4])
+        wait_textures("G_textures_ready")
+        if fab:
+            # Each scan alone over the whole ground (the eight together are painted over one
+            # another where the pictures are taken): what a scan looks like, close and grazing.
+            timed("G_fab_relief_on", "set_terrain_relief", {"on": True, "detail": 6, "reach": 1}, hover=10)
+            for u in used:
+                one = dict(layers[u["layer"]])
+                one.update({"min_slope": 0, "max_slope": 90})
+                one.pop("min_height", None)
+                one.pop("max_height", None)
+                one.pop("height_blend", None)
+                timed(f"G_fab_{u['surface']}", "set_terrain_layers", {"layers": [one]}, hover=30)
+                relief_state(f"G_fab_{u['surface']}_built", 60, want_tiles=real)
+                wait_textures(f"G_fab_{u['surface']}_textures")
+                cam([0, gy + 1.7, -6], [0, gy, 4])
+                shot(f"G_fab_close_{u['surface']}")
+                cam([3, gy + 0.4, -2], [0, gy + 0.1, 3])
+                shot(f"G_fab_grazing_{u['surface']}")
+            timed("G_fab_layers_back", "set_terrain_layers", {"layers": layers}, hover=30)
+            cam([0, gy + 1.7, -6], [0, gy, 4])
         for name, settings in [("default", {"on": True, "detail": 6, "reach": 1}),
                                ("most", {"on": True, "detail": 16, "reach": 2}),
                                ("weak", {"on": True, "detail": 4, "reach": 1})]:

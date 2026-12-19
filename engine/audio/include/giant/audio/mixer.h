@@ -89,7 +89,7 @@ struct Ambience {
     float reverb_send = 0.0f;
 };
 // (The editor's: 0 to 3 the water heard, 4 on the scene's sound emitters.)
-inline constexpr usize k_max_ambience = 16;
+inline constexpr usize k_max_ambience = 19; // (the editor: 4 the water's, 3 the weather's, 12 sound emitters)
 
 struct MixerStats {
     u32 voices = 0;      // playing now (or waiting for their first tap)
@@ -125,6 +125,8 @@ public:
     // (as set_muffle) at once: one lock, not one each (the audio thread
     // taking its work is kept waiting less).
     void set_ambience(u32 first, std::span<const Ambience> slots, float muffle_hz);
+    // (The same, the muffle left as it is.)
+    void set_ambience(u32 first, std::span<const Ambience> slots);
     // The whole mix heard through a lowpass at `hz` (under water: a few
     // hundred; 20000: none), eased over about a tenth of a second.
     void set_muffle(float hz);

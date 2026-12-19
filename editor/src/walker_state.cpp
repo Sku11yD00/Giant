@@ -738,15 +738,30 @@ void WalkerState::after_step() {
             if (taken > 0) stride(w, taken);
             at = w.previous + (w.feet - w.previous) * f;
         } else {
-            const auto s = world.character_state(w.character);
-            if (!s) continue;
-            at = s->previous + (s->position - s->previous) * f;
+            // (On what it rides as that is drawn: a lift, a giant's hand.)
+            const std::optional<DVec3> drawn = world.character_drawn(w.character);
+            if (!drawn) continue;
+            at = *drawn;
         }
         world::Transform t;
         t.position = at + DVec3{0.0, w.lift * static_cast<double>(w.size), 0.0};
         t.rotation = normalize(quat_from_axis_angle({0.0f, 1.0f, 0.0f}, w.yaw) * w.rotation);
         t.scale = w.scale;
         pose(id, t);
+    }
+}
+
+void WalkerState::follow_rides() {
+    const sim::PhysicsWorld& world = m_physics.world();
+    for (auto& [id, w] : m_walkers) {
+        if (w.striding || w.character == sim::k_no_character) continue;
+        const std::optional<DVec3> at = world.character_drawn(w.character);
+        if (!at) continue;
+        world::Transform t;
+        t.position = *at + DVec3{0.0, w.lift * static_cast<double>(w.size), 0.0};
+        t.rotation = normalize(quat_from_axis_angle({0.0f, 1.0f, 0.0f}, w.yaw) * w.rotation);
+        t.scale = w.scale;
+        pose(id, t); // (unchanged: nothing)
     }
 }
 

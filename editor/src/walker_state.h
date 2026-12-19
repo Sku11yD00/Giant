@@ -183,6 +183,9 @@ public:
     void before_step(const world::Scene& scene, double seconds);
     // After it steps: where each is drawn (between the last two steps).
     void after_step();
+    // Once what they ride was sent where this frame's pose has it (a giant's hand, a limb: after
+    // the animation), those on something moving drawn on it again (cheap: one lookup a walker).
+    void follow_rides();
 
     // An entity that does not walk, drawn where its owner says with the
     // walkers' poses (the player's figure: PlayState::figure_pose): its feet

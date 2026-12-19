@@ -332,6 +332,14 @@ void Mixer::set_ambience(u32 first, std::span<const Ambience> slots, float muffl
     m_shared->muffle = m;
 }
 
+void Mixer::set_ambience(u32 first, std::span<const Ambience> slots) {
+    std::array<Ambience, k_max_ambience> a{};
+    const usize count = first < k_max_ambience ? std::min<usize>(slots.size(), k_max_ambience - first) : 0;
+    for (usize k = 0; k < count; ++k) a[k] = cleaned(slots[k], sound(slots[k].sound) != nullptr);
+    std::lock_guard<std::mutex> lock(m_shared->mutex);
+    for (usize k = 0; k < count; ++k) m_shared->ambience[first + k] = a[k];
+}
+
 void Mixer::set_room(float seconds) {
     const float r = std::isfinite(seconds) && seconds > 0.0f ? std::clamp(seconds, k_min_reverb, k_max_reverb) : 0.0f;
     std::lock_guard<std::mutex> lock(m_shared->mutex);

@@ -75,7 +75,7 @@ function(giant_shaders module)
     endif()
     add_custom_command(
       OUTPUT ${cpp}
-      COMMAND ${CMAKE_COMMAND} -DINPUT=${blob} -DOUTPUT=${cpp} -DNAME=${name}
+      COMMAND ${CMAKE_COMMAND} -DINPUT=${blob} -DOUTPUT=${cpp} -DNAME=${name} -DOVERRIDE=${GIANT_SHADER_OVERRIDE}
               -P ${GIANT_SHADER_EMBED_SCRIPT}
       DEPENDS ${blob} ${GIANT_SHADER_EMBED_SCRIPT}
       VERBATIM)

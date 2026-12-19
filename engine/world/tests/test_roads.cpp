@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -106,6 +107,39 @@ GIANT_TEST("roads: a path's surface, layer, edge and dip are checked, saved as t
     GIANT_CHECK(check_recipe_step(wide).has_value());
     wide.surface = PathSurface::plain;
     GIANT_CHECK(!check_recipe_step(wide).has_value());
+}
+
+GIANT_TEST("roads: a road's look is checked, saved as text, partly given, and is not ground") {
+    RecipeStep road = trail_step();
+    road.surface = PathSurface::road;
+    road.road_color = {0.2f, 0.18f, 0.15f};
+    road.road_roughness = 0.6f;
+    road.road_tiling = 6.0f;
+    road.road_maps.base_color = "textures/asphalt.png";
+    GIANT_CHECK(!check_recipe_step(road).has_value());
+    GroundRecipe recipe;
+    recipe.steps = {road};
+    GroundRecipe back;
+    GIANT_CHECK(!load_ground_recipe(save_ground_recipe(recipe), back).has_value());
+    GIANT_CHECK(back == recipe);
+    // A look alone is no new ground.
+    RecipeStep other = road;
+    other.road_color = {0.5f, 0.5f, 0.5f};
+    GIANT_CHECK(recipe_steps_alike(road, other) && !(road == other));
+    for (const auto& bad_of : std::initializer_list<void (*)(RecipeStep&)>{
+             [](RecipeStep& r) { r.road_color.x = 1.5f; }, [](RecipeStep& r) { r.road_roughness = -0.1f; },
+             [](RecipeStep& r) { r.road_tiling = 0.0f; }}) {
+        RecipeStep bad = road;
+        bad_of(bad);
+        GIANT_CHECK(check_recipe_step(bad).has_value());
+    }
+    // Given in part: the rest default.
+    GIANT_CHECK(!load_ground_recipe(R"([{"kind": "path", "surface": "road", "road": {"tiling": 2},
+        "path": [{"x": 0, "z": 0}, {"x": 9, "z": 0}]}])", back).has_value());
+    GIANT_CHECK(back.steps.size() == 1 && back.steps[0].road_tiling == 2.0f &&
+                back.steps[0].road_color == RecipeStep{}.road_color);
+    GIANT_CHECK(load_ground_recipe(R"([{"kind": "path", "road": {"shine": 2}, "path": [{"x": 0, "z": 0}, {"x": 9, "z": 0}]}])", back)
+                    .has_value());
 }
 
 GIANT_TEST("roads: a trail is worn down in its middle; a road keeps its crown") {
@@ -237,4 +271,48 @@ GIANT_TEST("roads: dense grass is kept off trails and roads through its mask; on
     scene.scatter[0].keep_off_paths = false;
     Scene back;
     GIANT_CHECK(!load_scene(save_scene(scene), back).has_value() && !back.scatter[0].keep_off_paths);
+}
+
+GIANT_TEST("roads: a wide trail's wandering edge stays one side, with no patches come loose from it") {
+    // A 64 m trail with a 16 m edge: its sides wander by metres, but the bare ground stays one
+    // piece and the grass one piece a side (bumps a few metres across left grass islands in it).
+    GroundRecipe recipe;
+    RecipeStep s = trail_step(0.0, 64.0f);
+    s.edge = 16.0f;
+    s.path = {{-200.0, 0.0, 64.0f}, {400.0, 0.0, 64.0f}};
+    recipe.steps = {s};
+    const std::vector<SurfacedPath> paths = surfaced_paths(recipe);
+    const u32 n = 400;
+    std::vector<float> cover(usize{n} * n, 0.0f);
+    path_cover_grid(paths, 0.0, -100.0, 0.5, n, cover);
+    std::vector<u8> seen(cover.size(), 0);
+    u32 bare_pieces = 0, grown_pieces = 0;
+    std::vector<u32> open;
+    for (u32 start = 0; start < n * n; ++start) {
+        if (seen[start] != 0) continue;
+        const bool bare = cover[start] > k_path_bare_cover;
+        (bare ? bare_pieces : grown_pieces) += 1;
+        seen[start] = 1;
+        open.assign(1, start);
+        while (!open.empty()) {
+            const u32 at = open.back();
+            open.pop_back();
+            const u32 i = at % n, j = at / n;
+            const auto visit = [&](u32 to) {
+                if (seen[to] == 0 && (cover[to] > k_path_bare_cover) == bare) {
+                    seen[to] = 1;
+                    open.push_back(to);
+                }
+            };
+            if (i > 0) visit(at - 1);
+            if (i + 1 < n) visit(at + 1);
+            if (j > 0) visit(at - n);
+            if (j + 1 < n) visit(at + n);
+        }
+    }
+    GIANT_CHECK(bare_pieces == 1);
+    GIANT_CHECK(grown_pieces == 2);
+    // A narrow edge wanders as it did.
+    const SurfacedPath narrow = surfaced_paths({{trail_step(32.0, 4.0f)}})[0];
+    GIANT_CHECK(path_cover(narrow, 30.0, 32.0) == 1.0f && path_cover(narrow, 30.0, 36.0) == 0.0f);
 }

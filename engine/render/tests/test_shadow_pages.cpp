@@ -1643,3 +1643,59 @@ GIANT_TEST("shadow pages: pages a giant's move dirtied are drawn past the budget
     s.plan(1, 0, 8);
     GIANT_CHECK(s.stats().giant == 0);
 }
+
+GIANT_TEST("shadow pages: a caster given a mesh that stands for its removed one has no page drawn again") {
+    const geometry::ClusterMesh cube = geometry::build_clusters(geometry::make_cube());
+    const ShadowPages::MeshLookup meshes = [&](MeshId id) { return id >= 1 && id <= 5 ? &cube : nullptr; };
+    ShadowPages s;
+    const DVec3 camera{0.0, 0.0, 0.0};
+    const DVec3 a{-5.5, 0.0, -5.5};
+    const DVec3 b{5.5, 0.0, 5.5};
+    std::vector<Instance> instances(2);
+    instances[0].position = a;
+    instances[1].position = b;
+    instances[0].mesh = 1;
+    instances[1].mesh = 2;
+    std::vector<CellRange> cells{{0, 1, 1}, {1, 1, 2}};
+    Requests r(s);
+    r.ask(s, 0, a);
+    r.ask(s, 0, b);
+    u64 version = 1;
+    const auto settle = [&] {
+        s.begin_frame(camera, k_up_sun);
+        s.track(instances, cells, {}, version, meshes);
+        s.request(r.bits);
+        return s.plan(16);
+    };
+    GIANT_CHECK(settle().size() == 2);
+    GIANT_CHECK(settle().empty());
+    // Another mesh on the caster: its pages are drawn again.
+    instances[1].mesh = 3;
+    ++version;
+    ++cells[1].version; // (its cell's instances changed)
+    GIANT_CHECK(!settle().empty());
+    GIANT_CHECK(settle().empty());
+    // One that stands for the removed one (Renderer::replace_mesh: the same surface): none is.
+    s.stands_for(4, 3);
+    s.forget_mesh(3);
+    instances[1].mesh = 4;
+    ++version;
+    ++cells[1].version; // (its cell's instances changed)
+    GIANT_CHECK(settle().empty());
+    // Twice before the caster is seen again.
+    s.stands_for(5, 4);
+    s.forget_mesh(4);
+    s.stands_for(2, 5);
+    s.forget_mesh(5);
+    instances[1].mesh = 2;
+    ++version;
+    ++cells[1].version; // (its cell's instances changed)
+    GIANT_CHECK(settle().empty());
+    // The word given, but the caster moved too: drawn again where it was and where it is.
+    s.stands_for(3, 2);
+    instances[1].mesh = 3;
+    instances[1].position = {5.5, 0.0, 3.5};
+    ++version;
+    ++cells[1].version; // (its cell's instances changed)
+    GIANT_CHECK(!settle().empty());
+}

@@ -202,9 +202,12 @@ Ground ground_step(Ground ground, const Weather& w, double seconds) {
     const double cloud = std::isfinite(w.cloud_cover) ? std::clamp(static_cast<double>(w.cloud_cover), 0.0, 1.0) : 0.0;
     // Rates a second, each applied as a steady approach to its end
     // (exponential within the step).
-    const double wet_rate = f.rain / 300.0; // wetting: 5 minutes at full rain
+    // (Wetting took 5 minutes: a road stayed dry-looking well into a downpour. The surface's
+    // film is whole at a quarter of this (the renderer's wet_film: under a minute of hard
+    // rain); the rest is water gathering into puddles.)
+    const double wet_rate = f.rain / 150.0; // wetting: 2.5 minutes at full rain
     const double dry_rate = (0.3 + 0.7 * warm) * (1.0 + wind / 10.0) * (1.0 - 0.5 * cloud) / 2400.0;
-    const double snow_rate = f.snow / 1200.0;                // 20 minutes to cover
+    const double snow_rate = f.snow / 480.0;                 // 8 minutes to cover
     const double melt_rate = t > 0.0 ? t / 6000.0 : 0.0;     // 10 minutes at 10 degrees
     double wet = std::clamp(static_cast<double>(ground.wetness), 0.0, 1.0);
     double snow = std::clamp(static_cast<double>(ground.snow_cover), 0.0, 1.0);
@@ -266,12 +269,21 @@ float twilight_share(float elevation_degrees) {
     return std::isfinite(elevation_degrees) ? std::clamp((elevation_degrees - k_twilight_ends) * 0.5f, 0.0f, 1.0f) : 0.0f;
 }
 
+Vec3 sun_above_air(const Lighting& l) {
+    if (l.moon) {
+        return l.sun_color; // (the moon's is given above the air: the night as it was tuned)
+    }
+    const Vec3 through = air_transmittance(60.0f, 1.0f);
+    return {l.sun_color.x / through.x, l.sun_color.y / through.y, l.sun_color.z / through.z};
+}
+
 WeatherLight weather_light(const Lighting& l, const Weather& w, std::optional<float> daylight) {
     WeatherLight out;
     // Below the horizon the sun stops lighting (night); the sky dims with it.
     const float sun = l.sun_intensity * sun_share(l.sun_elevation_degrees);
     const Vec3 through = air_transmittance(std::max(l.sun_elevation_degrees, 0.0f), w.haze);
-    out.sun_light = Vec3{l.sun_color.x * through.x, l.sun_color.y * through.y, l.sun_color.z * through.z} * sun;
+    const Vec3 top = sun_above_air(l);
+    out.sun_light = Vec3{top.x * through.x, top.y * through.y, top.z * through.z} * sun;
     // Day: the sky's light follows the sun up from dusk.
     const float day = daylight && std::isfinite(*daylight) ? std::clamp(*daylight, 0.0f, 1.0f)
                                                            : std::clamp((l.sun_elevation_degrees + 6.0f) / 16.0f, 0.05f, 1.0f);
@@ -285,6 +297,13 @@ WeatherLight weather_light(const Lighting& l, const Weather& w, std::optional<fl
     const float sky_grey = luminance(out.sky_light);
     out.sky_light = out.sky_light * (1.0f - hazed) + Vec3{sky_grey, sky_grey, sky_grey} * hazed;
     out.ground_light = l.ground_color * (l.ambient_intensity * day) * (1.0f - 0.5f * covered);
+    // Gloom: by how deep the deck is (thin overcast a little, a storm's 7 km a stop), where it
+    // is shut (a sky of gaps is a bright day); none at night (dark already).
+    const float shut = std::clamp(w.cloud_cover, 0.0f, 1.0f);
+    const float deep = std::clamp(w.cloud_density, 0.0f, 1.0f) * std::clamp(w.cloud_thickness, 0.0f, 10000.0f) / 7000.0f;
+    out.gloom = std::isfinite(deep) && std::isfinite(shut) ? shut * shut * shut * (0.3f + 0.7f * std::min(deep, 1.0f)) * day : 0.0f;
+    if (!std::isfinite(out.gloom)) out.gloom = 0.0f; // (a sun or a deck that is no number)
+    out.gloom = std::clamp(out.gloom, 0.0f, 1.0f);
     return out;
 }
 
@@ -343,6 +362,8 @@ std::size_t storm_cells(const Weather& w, double x, double z, const DVec3& cloud
     // In the clouds' frame.
     const double cx = x - ox;
     const double cz = z - oz;
+    // (A place past any world: its square's number would not fit; the fuzz, a camera at 1e30.)
+    if (!(std::fabs(cx) < 1e12) || !(std::fabs(cz) < 1e12) || !(std::fabs(seconds) < 1e15)) return 0;
     const i64 reach = static_cast<i64>(std::ceil(k_storm_reach / k_storm_square)) + 1;
     const i64 ci = static_cast<i64>(std::floor(cx / k_storm_square));
     const i64 cj = static_cast<i64>(std::floor(cz / k_storm_square));
@@ -392,15 +413,22 @@ std::size_t storm_cells(const Weather& w, double x, double z, const DVec3& cloud
             const double rate = 0.5 * static_cast<double>(c.strength * c.strength); // a second
             const i64 slot = static_cast<i64>(std::floor(seconds / k_strike_slot));
             const u64 cell = storm_hash(i, j, life, 7);
+            double newest = -1e300;
             for (i64 s = slot - 3; s <= slot; ++s) {
                 const u64 h = storm_hash(static_cast<i64>(cell), s, 0, 8);
                 if (static_cast<double>(h >> 11) / 9007199254740992.0 >= rate * k_strike_slot) continue;
                 const double begun = (static_cast<double>(s) + 0.6 * static_cast<double>((h >> 40) & 1023u) / 1023.0) *
                                      k_strike_slot;
                 const float lit = strike(seconds - begun, h);
-                if (lit > c.flash) {
+                c.flash = std::max(c.flash, lit);
+                // The newest strike lit is the one named and placed (an older one's last
+                // flicker may still be the brighter: its light then shows where the new one
+                // is, for a few hundredths of a second), so none comes and goes unnamed.
+                if (lit > 0.0f && begun > newest) {
+                    newest = begun;
                     // Each strike somewhere of its own in the core's lower two thirds.
-                    c.flash = lit;
+                    c.strike = h | 1u;
+                    c.to_ground = ((h >> 3) & 3u) == 0; // one in four comes down to the ground
                     const float angle = static_cast<float>((h >> 20) & 1023u) / 1023.0f * 6.2831853f;
                     const float away = c.radius * 0.6f * static_cast<float>((h >> 30) & 1023u) / 1023.0f;
                     const float up = 0.15f + 0.55f * static_cast<float>((h >> 50) & 1023u) / 1023.0f;
@@ -553,7 +581,7 @@ SnowHaze snow_haze(const Weather& w, float snow_cover) {
     const float base = std::isfinite(w.cloud_base) ? std::clamp(w.cloud_base, 100.0f, 10000.0f) : 1500.0f;
     // Falling: flakes in the air, more of them seen the harder the wind
     // drives them (sight about 3 / density).
-    const float falling_snow = snow * (0.0015f + 0.0008f * std::min(wind, 25.0f));
+    const float falling_snow = snow * (0.0015f + 0.0008f * std::min(wind, 25.0f)) + falling(w).rain * 0.0025f;
     const float fall_falloff = std::log(2.0f) / (0.5f * base);
     // Blown off the ground: a drift tens of metres deep in a gale, of dry
     // snow only (a thawing cover sticks). (The fog thins with height above

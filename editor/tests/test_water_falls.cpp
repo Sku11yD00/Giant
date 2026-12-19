@@ -38,6 +38,8 @@ struct Born {
     double mist_size = 0.0; // the largest
     bool spray_on_water = true;
     bool all_near_foot = true;
+    double mist_out = 0.0;  // the furthest mist was born past the fall's side, of the most it may be
+    double mist_back = 0.0; // metres: the furthest behind where it lands
 };
 
 // `frames` of `seconds` with the camera at `camera`, the particles counted.
@@ -56,7 +58,15 @@ Born run(WaterFalls& falls, std::span<const world::Water> water, const DVec3& ca
             if (falls.falls().empty()) continue;
             const WaterFalls::Fall& at = falls.falls()[0];
             const double dx = b.position.x - at.at.x, dz = b.position.z - at.at.z;
-            if (std::fabs(dz) > 0.5 * at.width + 1e-6 || dx < -1e-6 || dx > at.width + at.drop || b.position.y < at.at.y - 1e-9 ||
+            // (Mist alone is born out past the fall's sides, three quarters of its puff's size, and back over
+            // its foot as far as its sheet was thrown, no further.)
+            const double wide = b.style == mist ? WaterFalls::k_mist_wide * static_cast<double>(b.size_scale) : 0.0;
+            const double back = std::min(wide, static_cast<double>(at.thrown));
+            if (b.style == mist) {
+                out.mist_out = std::max(out.mist_out, (std::fabs(dz) - 0.5 * at.width) / std::max(wide, 1e-9));
+                out.mist_back = std::max(out.mist_back, -dx);
+            }
+            if (std::fabs(dz) > 0.5 * at.width + wide + 1e-6 || dx < -back - 1e-6 || dx > at.width + at.drop || b.position.y < at.at.y - 1e-9 ||
                 b.position.y > at.at.y + 0.1 + WaterFalls::k_mist_climb * at.drop + 0.3 * WaterFalls::k_mist_size_most + 1e-6) {
                 out.all_near_foot = false;
             }
@@ -167,6 +177,10 @@ GIANT_TEST("water falls: mist, spray and splash off the foot; spray and splash b
     GIANT_CHECK(lots.mist > little.mist && lots.spray > little.spray * 4);
     GIANT_CHECK(lots.mist_size > little.mist_size * 2.0); // (a great fall stands in a cloud of its own)
     GIANT_CHECK(lots.all_near_foot && little.all_near_foot);
+    // The cloud is wider than the fall: mist born well out past its sides; behind its landing only as far as
+    // it was thrown.
+    GIANT_CHECK(lots.mist_out > 0.6 && lots.mist_out <= 1.0 + 1e-9 && little.mist_out > 0.2);
+    GIANT_CHECK(b.falls()[0].thrown > 0.0f && lots.mist_back > 0.0 && lots.mist_back <= static_cast<double>(b.falls()[0].thrown) + 1e-6);
     GIANT_CHECK(lots.spray_on_water && little.spray_on_water);
     // White billows churned up all along the foot, by its power, bigger under a great fall.
     GIANT_CHECK(little.splash > 0 && lots.splash > little.splash * 4);
@@ -183,7 +197,9 @@ GIANT_TEST("water falls: mist, spray and splash off the foot; spray and splash b
     GIANT_CHECK(faster.spray > slower.spray * 2 && std::abs(static_cast<int>(faster.mist) - static_cast<int>(slower.mist)) <= 1);
     // Puffs over its cloud's ground at most k_mist_layers deep, as alive (6 s of them).
     const double size = static_cast<double>(lots.mist_size);
-    const double ground = 30.0 * (15.0 + 10.0 + size); // (half its width, a quarter of its drop out, and a puff)
+    // (Its width and three quarters of a puff past each side; half its width, a quarter of its drop out, back
+    // over its foot as far as it was thrown, and a puff.)
+    const double ground = (30.0 + 1.5 * size) * (15.0 + 10.0 + std::min(0.75 * size, static_cast<double>(b.falls()[0].thrown)) + size);
     GIANT_CHECK(static_cast<double>(lots.mist) / 3.0 * WaterFalls::k_mist_life <=
                 WaterFalls::k_mist_layers * ground / (7.07 * size * size) + 1.0);
 

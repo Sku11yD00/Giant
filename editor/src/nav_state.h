@@ -31,10 +31,13 @@
 #include "giant/core/jobs.h"
 #include "giant/nav/nav.h"
 #include "giant/render/renderer.h"
+#include "giant/sim/scene_physics.h"
 #include "giant/world/scene.h"
 
 #include <deque>
+#include <limits>
 #include <memory>
+#include <tuple>
 #include <optional>
 #include <set>
 #include <unordered_map>
@@ -45,9 +48,13 @@ namespace giant::editor {
 
 class LiveReport;
 
-// The boxes an entity stands in the way with (none for those that do not).
+// Kit placements' pieces knocked loose while simulating, by placement (ScenePhysics::piece_poses).
+using LoosePieces = std::unordered_map<world::EntityId, std::vector<sim::PiecePose>>;
+
+// The boxes an entity stands in the way with (none for those that do not). `live`: pieces knocked
+// loose while simulating (left out, as the scene's kept damage's are).
 void nav_obstacles(const world::Scene& scene, const world::Entity& e, const render::Renderer* renderer,
-                   const MeshLibrary* meshes, std::vector<nav::Obstacle>& out);
+                   const MeshLibrary* meshes, std::vector<nav::Obstacle>& out, const LoosePieces* live = nullptr);
 
 // More cells than this under an entity's footprint: kept apart (m_large).
 inline constexpr usize k_large_cells = 64;
@@ -66,7 +73,14 @@ public:
     // Each frame: finished tiles taken, tiles checked and started, searches
     // moved on (at most nodes_per_frame samples between them).
     void update(const world::Scene& scene);
+    // The pieces knocked loose while simulating (not owned; null: none): a building brought down
+    // while playing is walked through, not round, once its tiles are built again (each update
+    // looks over the broken placements for those whose loose pieces changed). Stopping (no loose
+    // pieces) puts it back in the way.
+    void set_loose(const LoosePieces* loose) { m_loose = loose; }
     u32 nodes_per_frame = 1536;  // about 0.7 ms
+    // Work past which a search waits behind the ordinary ones (see update).
+    u64 long_search_work = 1u << 16;
     u32 tiles_in_flight = 2;
     u32 checks_per_frame = 32;   // built tiles looked at for changed inputs
     usize max_tiles = 512;       // about 40 MB
@@ -82,12 +96,29 @@ public:
     bool settled(SearchId id) const;
     void cancel(SearchId id);
     usize searches() const { return m_searches.size(); }
+    // Searches waiting for a tile to be built (the rest search, or are done).
+    usize searches_waiting() const;
     // At once (a command): the tiles it needs built here (at most
     // max_tiles_now), then searched to the end (at most `nodes`).
     // `stale`: the path found crosses a tile older than what it is built
     // from that it could not build again (past max_tiles_now).
+    // `work_now`: samples' worth of searching it may do here (past it the
+    // search is handed back unfinished: search over frames instead);
+    // `work`: what it did (every search it made, searched again past stale
+    // tiles, counted).
     std::unique_ptr<nav::PathSearch> find_path_now(const world::Scene& scene, const DVec3& from, const DVec3& to,
-                                                   u32 max_tiles_now = 64, u32* built = nullptr, bool* stale = nullptr);
+                                                   u32 max_tiles_now = 64, u32* built = nullptr, bool* stale = nullptr,
+                                                   u64 work_now = std::numeric_limits<u64>::max(), u64* work = nullptr);
+    // Searching done at once (commands sending walkers) shares this much a
+    // frame (rule 9: three hundred walkers sent in one frame must not search
+    // a million samples each there); what is left of it this frame.
+    u64 searching_now_per_frame = 1u << 14;
+    // What a tile built at once (by a command) is counted as against that
+    // share (a bare tile takes about as long as this much searching).
+    u64 tile_now_work = 1u << 13;
+    u64 search_now_left() const { return m_now_spent >= searching_now_per_frame ? 0 : searching_now_per_frame - m_now_spent; }
+    void spend_search_now(u64 work) { m_now_spent += work; }
+    bool search_now_untouched() const { return m_now_spent == 0; } // none sent yet this frame
     // The tile of `cell` built now if it is not (or is stale).
     const nav::NavTile* tile_now(const world::Scene& scene, world::CellCoord cell);
 
@@ -144,6 +175,26 @@ private:
         std::vector<world::CellCoord> cells;
     };
     std::unordered_map<world::EntityId, Placed> m_placed;
+    const LoosePieces* m_loose = nullptr;
+    // Placements with loose pieces as last seen: how many, the first and last (poses are in piece
+    // order: a set put back and broken again differently shows), the frame that last changed, the
+    // frame last queued to be followed, and whether a change waits to be followed.
+    struct LooseSeen {
+        usize count = 0;
+        u32 first = 0;
+        u32 last = 0;
+        u64 changed = 0;
+        u64 queued = 0;
+        bool waiting = false;
+    };
+    std::unordered_map<world::EntityId, LooseSeen> m_loose_seen;
+    // A collapse goes on over many frames: a placement is followed once its pieces have stopped
+    // coming loose for k_loose_quiet frames, or every k_loose_every while they go on (its tiles are
+    // not built again and again meanwhile, nor do searches wait on them all that time).
+    static constexpr u64 k_loose_quiet = 10;
+    static constexpr u64 k_loose_every = 30;
+    void follow_loose(const world::Scene& scene);
+    void queue_refollow(world::EntityId id);
     std::unordered_map<world::CellCoord, std::vector<world::EntityId>, world::CellCoordHash> m_in_cell;
     std::unordered_map<world::CellCoord, u64, world::CellCoordHash> m_stamp; // the cell's entities changed
     std::unordered_set<world::EntityId> m_large; // placed with no cells: looked at for every tile
@@ -175,6 +226,7 @@ private:
     usize m_check_next = 0;
     u64 m_frame = 0;
     u64 m_built = 0;
+    u64 m_now_spent = 0; // search_now_left: spent this frame
     struct Search {
         std::unique_ptr<nav::PathSearch> search;
         DVec3 from{}, to{};
@@ -183,10 +235,12 @@ private:
         bool checked = false; // its path looked over for stale tiles (once, when found)
     };
     std::unordered_map<SearchId, Search> m_searches;
+    std::vector<std::tuple<bool, u64, SearchId>> m_moving; // update's scratch: searches to move on, in turn
     // Entities to look at again (their kit or mesh changed), a share a frame.
     std::deque<world::EntityId> m_refollow;
     std::unordered_set<world::EntityId> m_refollowing;
     u32 refollows_per_frame = 256;
+    u32 refollow_pieces_per_frame = 16384; // kit pieces looked at by refollow a frame (at least one entity)
     bool stale_at(const world::Scene& scene, world::CellCoord cell) const;
     void refollow(const world::Scene& scene, usize count);
     SearchId m_next_search = 1;

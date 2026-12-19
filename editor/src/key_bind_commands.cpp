@@ -84,7 +84,8 @@ void register_key_bind_commands(ai::CommandRegistry& registry, EditorState& stat
          "frame's), and as a game's own logic does: nothing goes on the undo history, and what it returns is "
          "dropped. A press whose command fails is logged and shown by get_key_binds `last`. `label` says what it "
          "does in the player's words (\"she grows\", at most 80 bytes on one line): the pause menu's Controls page "
-         "lists the binds that have one, by key, beside the player's own keys. At most 64 binds, "
+         "lists the binds that have one, by key, beside the player's own keys (a label may hold a key of the "
+         "game's languages, \"{#bind.grow}\", said in the player's language). At most 64 binds, "
          "args of at most 2048 bytes. Saved with the scene or world. Undoable. Returns get_key_binds's report.",
          Json{{"type", "object"},
               {"additionalProperties", false},

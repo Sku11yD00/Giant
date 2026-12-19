@@ -9,6 +9,7 @@
 #include "giant/world/scene.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
@@ -36,7 +37,19 @@ struct WeatherLight {
     Vec3 sun_light;    // the sun's colour times intensity, through the air
     Vec3 sky_light;    // ambient from above
     Vec3 ground_light; // ambient from below
+    // Stops the picture is held darker by day under thick cloud (0 under a
+    // clear sky, about 0.4 under an overcast, 1 under a storm): the eye
+    // settles to a dull day's light but still reads it as dull, where auto
+    // exposure alone would lift a storm at noon to a sunny day's brightness.
+    float gloom = 0.0f;
 };
+// The sun's colour above the air for a scene whose `sun_color` is the
+// sun's on the ground on a clear day (60 degrees up, clean air): what the
+// air takes out on the way down put back, so a high sun through clear air
+// lights the ground with the scene's own colour and a low one reddens from
+// there. The moon's (Lighting::moon) is returned as it is. (The scene's colour sent through the air as it was came out cream
+// at noon: reddened twice. Clouds were cream, the sky by the sun dull.)
+Vec3 sun_above_air(const Lighting& l);
 // `daylight`: the sky's light against the day's (clock.h's ambient_scale,
 // with a clock); none: from the sun's elevation (dusk down to a night floor).
 // How much of the sun's light reaches the ground by its elevation: all of
@@ -64,7 +77,8 @@ struct Falling {
 };
 Falling falling(const Weather& w);
 
-// How snow in the air hides what is far, as fog: falling snow (heavy snow
+// How what falls hides what is far, as fog: rain (a downpour about 1.2 km
+// of sight, grey with distance) and falling snow (heavy snow
 // about 1.5 km of sight, a blizzard's gale under 200 m), filling the air
 // up to the clouds, and dry snow blown off the ground (`snow_cover` 0 to 1,
 // below 0 degrees) when the wind passes 7 m/s, low over it (halving every
@@ -84,8 +98,10 @@ struct Ground {
     bool operator==(const Ground&) const = default;
 };
 // `seconds` later (any step size gives about the same result): rain wets
-// it in about 5 minutes and it dries in about 40 (faster when warm and
-// windy, slower under cloud); snow covers it in about 20 minutes and melts
+// it in about 2.5 minutes of hard rain (a quarter of that lays the surface's
+// film: under a minute; steady rain about twice as long) and it dries in
+// about 40 (faster when warm and windy, slower under cloud); snow covers it
+// in about 8 minutes of heavy snow and melts
 // above 0 degrees (in about 10 minutes at 10), wetting it as it goes;
 // still water freezes over below 0 (in about an hour at -10, ten at -1)
 // and thaws above it (in about two hours at 10).
@@ -111,6 +127,12 @@ struct StormCell {
     float strength = 1.0f;  // 0 to 1 over its life: how dense it is, how hard it rains and flashes
     float flash = 0.0f;     // 0 to 1: lightning in it at this moment
     Vec3 flash_at{};        // metres from its foot's middle: where that strike is (x, height above 0, z)
+    // That strike's own number (0: none now), the same all through it and no other's: what hears
+    // it (the thunder, late by its distance) or answers it knows a new one by this.
+    std::uint64_t strike = 0;
+    // Whether that strike comes down to the ground under `flash_at` (one in four: the rest stay
+    // in the cloud). Its thunder is then heard from the whole channel, the foot nearest.
+    bool to_ground = false;
 };
 inline constexpr double k_storm_square = 24000.0; // metres
 inline constexpr double k_storm_reach = 120000.0; // metres: none farther than this is listed

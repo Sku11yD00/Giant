@@ -247,36 +247,49 @@ GIANT_TEST("water meshes: the camera's water is the highest over its place, with
     GIANT_CHECK(!camera_water(std::vector<world::Water>{pond}, {5.0, 1.0, 5.0}).on);
 }
 
-GIANT_TEST("water meshes: below a fall of many steps its plunge pool churns white for 1.5 times its drop") {
-    // A recipe's fall: 12 m down in twelve 1 m steps (each 1 m along), then level for 100 m; 8 m wide.
+GIANT_TEST("water meshes: below a fall its pool boils white where the sheet lands, thins over 1.5 times its drop, and trails foam far down the river") {
+    // A recipe's fall: 12 m down in twelve 1 m steps (each 1 m along), then level for 200 m; 8 m wide.
     world::Water r;
     r.name = "river";
     r.kind = world::WaterKind::river;
     r.path.push_back({0.0, 0.0, 8.0f, 30.0f});
     for (int k = 0; k <= 12; ++k) r.path.push_back({50.0 + k, 0.0, 8.0f, 30.0f - static_cast<float>(k)});
     r.path.push_back({63.0, 0.0, 8.0f, 18.0f}); // (the step just past the foot, as the recipe keeps)
-    r.path.push_back({170.0, 0.0, 8.0f, 18.0f});
+    r.path.push_back({270.0, 0.0, 8.0f, 18.0f});
+    const std::vector<WaterMeshes::FallSheet> sheets = WaterMeshes::fall_sheets(r, false);
+    GIANT_CHECK(sheets.size() == 1);
+    if (sheets.size() != 1) return;
+    // Where its sheet lands: so far past its foot (62 m), and half its width on, all white.
+    const double thrown = std::max(sheets[0].rows.back().along - 12.0, 0.0);
+    const double boil = 62.0 + thrown + 4.0;
     WaterMeshes m;
     const std::vector<world::Water> water{r};
     m.update(water);
     const auto v = m.vertices();
-    // White at the foot (62), fading to none 18 m on (80): about half way at 71, none past.
-    float at_71 = -1.0f, past = 0.0f, foot = -1.0f;
-    for (const render::WaterVertex& c : v) {
-        if (std::fabs(c.position.x - 62.0) < 1e-3) foot = std::max(foot, c.rapids);
-        if (c.position.x > 81.0) past = std::max(past, c.rapids);
-    }
-    // (The level stretch's corners: the white at 71 m lies between them, as drawn.)
-    double below = 1e9, above = -1e9;
-    float white_below = 0.0f, white_above = 0.0f;
-    for (const render::WaterVertex& c : v) {
-        const double x = c.position.x;
-        if (x >= 63.0 - 1e-6 && x <= 71.0 && x > above) { above = x; white_above = c.rapids; }
-        if (x >= 71.0 && x < below) { below = x; white_below = c.rapids; }
-    }
-    if (below > above + 1e-6) at_71 = white_above + (white_below - white_above) * static_cast<float>((71.0 - above) / (below - above));
-    GIANT_CHECK(foot == 1.0f);
-    GIANT_CHECK(at_71 > 0.4f && at_71 < 0.6f);
+    // The white at `x` down the level river, between the corners drawn either side of it.
+    const auto white_at = [&](double x) {
+        double below = 1e9, above = -1e9;
+        float white_below = 0.0f, white_above = 0.0f;
+        for (const render::WaterVertex& c : v) {
+            if (c.fall_time >= 0.0f) continue;
+            const double cx = c.position.x;
+            if (cx >= 62.0 - 1e-6 && cx <= x && cx > above) { above = cx; white_above = c.rapids; }
+            if (cx >= x && cx < below) { below = cx; white_below = c.rapids; }
+        }
+        if (!(below > above + 1e-6)) return white_above;
+        return white_above + (white_below - white_above) * static_cast<float>((x - above) / (below - above));
+    };
+    GIANT_CHECK(thrown < 12.0);
+    GIANT_CHECK(white_at(62.0) == 1.0f && white_at(boil - 0.01) == 1.0f);
+    // Thinning to patches (0.45) over 18 m: half way there, half way between.
+    GIANT_CHECK(std::fabs(white_at(boil + 9.0) - 0.725f) < 0.01f);
+    GIANT_CHECK(std::fabs(white_at(boil + 18.0) - 0.45f) < 0.01f);
+    // The patches carried on four times as far again, fewer and fewer; none past.
+    GIANT_CHECK(std::fabs(white_at(boil + 18.0 + 36.0) - 0.225f) < 0.01f);
+    GIANT_CHECK(white_at(boil + 18.0 + 71.0) > 0.0f && white_at(boil + 18.0 + 71.0) < 0.02f);
+    float past = 0.0f;
+    for (const render::WaterVertex& c : v)
+        if (c.fall_time < 0.0f && c.position.x > boil + 90.0 + 1e-3) past = std::max(past, c.rapids);
     GIANT_CHECK(past == 0.0f);
 
     // Gentle rapids (0.08 a metre, no fall): no plunge past their own white's fade (a width).
@@ -632,8 +645,8 @@ GIANT_TEST("water meshes: a river foams in rapids where it falls steeply, calm w
             }
             ++sheer;
         }
-        if (std::fabs(c.position.x) < 1e-6 || std::fabs(c.position.x - 200.0) < 1e-6 || std::fabs(c.position.x - 92.0) < 1e-6 ||
-            std::fabs(c.position.x - 108.0) < 1e-6) {
+        // (Calm above the fall; below it the pool's foam is carried a long way down: test of its own.)
+        if (std::fabs(c.position.x) < 1e-6 || std::fabs(c.position.x - 92.0) < 1e-6) {
             GIANT_CHECK(c.rapids == 0.0f && c.slope_x == 0.0f);
         }
     }
@@ -647,6 +660,100 @@ GIANT_TEST("water meshes: a river foams in rapids where it falls steeply, calm w
     float most = 0.0f;
     for (const render::WaterVertex& c : m.vertices()) most = std::max(most, c.rapids);
     GIANT_CHECK(std::fabs(most - 0.5f) < 0.01f);
+}
+
+GIANT_TEST("water meshes: down a stepped fall the sheet's slope runs smooth from row to row, not steep and flat by turns") {
+    // A recipe's fall cut in steps: 1.6 m down in a metre, then 0.4 m in the next, eight times over; 6 m wide.
+    world::Water r;
+    r.name = "steps";
+    r.kind = world::WaterKind::river;
+    r.flow = 1.0f;
+    r.path.push_back({0.0, 0.0, 6.0f, 40.0f});
+    for (int k = 0; k <= 16; ++k)
+        r.path.push_back({50.0 + k, 0.0, 6.0f, 40.0f - 2.0f * static_cast<float>(k / 2) - (k % 2 == 1 ? 1.6f : 0.0f)});
+    r.path.push_back({120.0, 0.0, 6.0f, 24.0f});
+    WaterMeshes m;
+    m.update(std::vector<world::Water>{r});
+    std::vector<std::pair<float, float>> rows; // (seconds fallen, slope)
+    for (const render::WaterVertex& c : m.vertices())
+        if (c.fall_time >= 0.0f && c.fall_across == 0.0f) rows.push_back({c.fall_time, std::hypot(c.slope_x, c.slope_z)});
+    std::sort(rows.begin(), rows.end());
+    GIANT_CHECK(rows.size() >= 16);
+    float jump = 0.0f, least = 1e9f, most = 0.0f;
+    for (usize k = 3; k + 3 < rows.size(); ++k) { // (its middle: the lip and the foot turn)
+        jump = std::max(jump, std::fabs(rows[k].second - rows[k - 1].second));
+        least = std::min(least, rows[k].second);
+        most = std::max(most, rows[k].second);
+    }
+    GIANT_CHECK(jump < 0.5f && least > 0.6f && most < 1.6f);
+}
+
+GIANT_TEST("water meshes: a small fall below a great one never ends the great one's foam trail; a fall into a lake whitens the lake") {
+    // 8 m wide: a 20 m fall at x 50 to 52, a 2 m fall at x 100 to 101, on to 150 and 400.
+    world::Water r;
+    r.name = "river";
+    r.kind = world::WaterKind::river;
+    r.path = {{0.0, 0.0, 8.0f, 30.0f},  {50.0, 0.0, 8.0f, 30.0f},  {52.0, 0.0, 8.0f, 10.0f}, {100.0, 0.0, 8.0f, 10.0f},
+              {101.0, 0.0, 8.0f, 8.0f}, {150.0, 0.0, 8.0f, 8.0f}, {400.0, 0.0, 8.0f, 8.0f}};
+    WaterMeshes m;
+    m.update(std::vector<world::Water>{r});
+    // The white along the river at each corner drawn: no jump between corners at one place, and the
+    // great fall's trail (30 m of pool, 120 m of patches from about x 56) still there past the small one's.
+    std::vector<std::pair<double, float>> whites;
+    for (const render::WaterVertex& c : m.vertices())
+        if (c.fall_time < 0.0f) whites.push_back({c.position.x, c.rapids});
+    std::sort(whites.begin(), whites.end());
+    float at_145 = -1.0f, at_150 = -1.0f, at_190 = -1.0f;
+    for (usize k = 0; k < whites.size(); ++k) {
+        if (k > 0 && whites[k].first - whites[k - 1].first < 1e-6 && whites[k].first > 101.5)
+            GIANT_CHECK(std::fabs(whites[k].second - whites[k - 1].second) < 1e-4f);
+        if (k > 0 && whites[k - 1].first <= 145.0 && whites[k].first >= 145.0 && whites[k].first > whites[k - 1].first)
+            at_145 = whites[k - 1].second + (whites[k].second - whites[k - 1].second) *
+                                                static_cast<float>((145.0 - whites[k - 1].first) / (whites[k].first - whites[k - 1].first));
+        if (std::fabs(whites[k].first - 150.0) < 1e-6) at_150 = whites[k].second;
+        if (std::fabs(whites[k].first - 190.0) < 5.0) at_190 = std::max(at_190, whites[k].second);
+    }
+    GIANT_CHECK(at_145 > 0.15f && at_145 < 0.3f && at_150 > 0.15f && at_150 < 0.3f);
+    GIANT_CHECK(std::fabs(at_145 - at_150) < 0.05f);
+
+    // A 12 m fall whose foot (x 51) is the river's mouth: the next point lies out in a lake at its level.
+    world::Water lake;
+    lake.name = "lake";
+    lake.kind = world::WaterKind::lake;
+    lake.level = 18.0f;
+    lake.outline = {{51.5, -60.0}, {200.0, -60.0}, {200.0, 60.0}, {51.5, 60.0}};
+    world::Water f;
+    f.name = "falls in";
+    f.kind = world::WaterKind::river;
+    f.flow = 2.0f;
+    f.path = {{0.0, 0.0, 8.0f, 30.0f}, {50.0, 0.0, 8.0f, 30.0f}, {51.0, 0.0, 8.0f, 18.0f}, {70.0, 0.0, 8.0f, 18.0f}};
+    WaterMeshes n;
+    n.update(std::vector<world::Water>{lake, f});
+    // All white right across where it comes down and boils (it lands 3 m out: as far as 7 m past its foot), still mostly
+    // white 9 m out, where the mouth's own churn alone had all but gone.
+    float near_side = 2.0f, further = 0.0f;
+    usize near = 0;
+    for (const render::WaterVertex& c : n.vertices()) {
+        if (c.fall_time >= 0.0f || std::fabs(c.position.z) > 20.0 || std::fabs(c.position.y - 18.0) > 1e-3) continue;
+        if (c.position.x > 51.0 + 1e-6 && c.position.x < 58.0) {
+            near_side = std::min(near_side, c.rapids);
+            ++near;
+        }
+        if (c.position.x > 59.0 && c.position.x < 62.0) further = std::max(further, c.rapids);
+    }
+    GIANT_CHECK(near > 0 && near_side == 1.0f);
+    GIANT_CHECK(further > 0.6f);
+    // And gone where the plume ends: no white line out on the lake.
+    double furthest = 0.0;
+    float at_end = 0.0f;
+    for (const render::WaterVertex& c : n.vertices()) {
+        if (c.fall_time >= 0.0f || std::fabs(c.position.z) > 40.0 || std::fabs(c.position.y - 18.0) > 1e-3 || c.flow_x == 0.0f) continue;
+        if (c.position.x > furthest) furthest = c.position.x;
+    }
+    for (const render::WaterVertex& c : n.vertices())
+        if (c.fall_time < 0.0f && std::fabs(c.position.y - 18.0) < 1e-3 && c.position.x > furthest + 1e-6)
+            at_end = std::max(at_end, c.rapids); // (past the last corner that still flows: the plume's end, the lake)
+    GIANT_CHECK(furthest > 60.0 && at_end == 0.0f);
 }
 
 GIANT_TEST("water meshes: a river running on into a lake or the sea carries its current out as a plume, spreading and fading") {

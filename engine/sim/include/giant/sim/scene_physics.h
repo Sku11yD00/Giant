@@ -62,6 +62,10 @@ struct ScenePhysicsSettings {
     // Rays a blow (an impact, a step's hits) casts at most to lay rubble on
     // what is under it; past them rubble lies at its building's foot.
     u32 rubble_rays = 4096;
+    // Moving bodies' poses as drawn (PhysicsWorld::drawn): between the last
+    // two fixed steps each update, smooth at any frame rate. Off: where the
+    // last step left them (a test that checks poses against bodies).
+    bool smooth = true;
 };
 
 struct ScenePhysicsStats {
@@ -118,8 +122,9 @@ public:
     // step_physics).
     void flush(world::Scene& scene, std::span<const world::EntityId> changed = {}, bool all = false);
 
-    // After a step: the dynamic entities whose bodies moved get their pose
-    // (and are to be drawn again). Returns how many.
+    // After a step (each frame, steps run or not): the dynamic entities whose
+    // bodies moved get their pose as drawn now (settings' `smooth`; and are to
+    // be drawn again). Returns how many.
     usize update_poses();
     // Where the simulation has moved dynamic entities to (position and
     // rotation; the scale is the entity's). Entities not in it are where
@@ -189,6 +194,9 @@ public:
     // Where the scene had the entity when its body was last brought in line
     // (null: not tracked). A pose is stale while the scene's transform differs.
     const world::Transform* placed(world::EntityId entity) const;
+    // Where a dynamic entity's body is now: where the last step left it (poses() has it as
+    // drawn, up to a step behind: a save keeps this). None: not a dynamic entity with a body.
+    std::optional<world::Transform> body_at(world::EntityId entity) const;
     world::EntityId entity_of(BodyId body) const;
     BodyId body_of(world::EntityId entity) const;
 
@@ -321,6 +329,13 @@ private:
         u32 piece = 0;
     };
     std::unordered_map<BodyId, PieceOf> m_piece_bodies; // loose pieces' bodies
+    // Bodies drawn on their way between two steps (smooth): posed again each
+    // update until a step leaves them still; in id order.
+    std::vector<BodyId> m_blending;
+    std::vector<BodyId> m_blend_scratch;
+    // A body's entity or loose piece posed as drawn now; false: neither (any more).
+    // `stepped`: its body moved in this update's steps (a loose piece's creep counted).
+    bool pose_body(BodyId body, const DVec3& position, const Quat& rotation, bool stepped);
     std::unordered_set<world::EntityId> m_broken;       // placements with pieces loose
     struct Whole {
         Vec3 scale{};
