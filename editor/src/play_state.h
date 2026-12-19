@@ -128,6 +128,10 @@ public:
     // between the last two fixed steps (smooth at any frame rate), a step
     // up eased (`seconds` since the last call), not snapped.
     void after_step(EditorCamera& camera, double seconds);
+    // Once what the player rides was sent where this frame's pose has it (a giant's hand, a
+    // seat, a limb: after the animation), the camera moved on with it: drawn on it, not a frame
+    // behind. Leaves a cutscene's camera be (call only when play has the camera).
+    void follow_ride(EditorCamera& camera);
     // The view: through the player's eyes (first), or from behind them
     // (third: what shows how small the player is beside what has grown).
     // In third the camera stands `view_distance` metres back from the eyes
@@ -266,6 +270,7 @@ private:
     bool m_from_keys = false; // the keys, not set_input, give the input
     bool m_up_from_keys = false; // jump and down give `up` (pressed since set_input)
     double m_eye = 0.0; // the camera's height shown (eased up steps)
+    DVec3 m_drawn_feet{}; // where the feet were drawn (after_step or follow_ride)
     DVec3 m_eye_at{};   // the eyes, as after_step last had them
     DVec3 m_feet_at{};  // and the feet (drawn between steps, a step up eased as the eyes)
     View m_view = View::first;

@@ -1722,6 +1722,12 @@ int run(const Options& options) {
             limbs.update({state.scene, physics, animation, meshes, &growth, &walkers, &hands,
                           played ? played->position : state.camera.position});
         }
+        // Those riding what hands, rides and limbs just sent (this pose's): drawn on it now, not a
+        // frame behind (the player's camera too, unless a cutscene has it).
+        if (physics.simulating()) {
+            walkers.follow_rides();
+            if (playing && !cutscenes.drives_camera()) play.follow_ride(state.camera);
+        }
         growth.update(state.scene, physics.simulating(), physics.runs(), game_delta); // drawn at its new size next frame
         pulses.update(state.scene, physics.simulating(), physics.runs(), game_delta);
         footfalls.update(state.scene, physics, growth, &walkers, &animation, game_delta); // what its steps do to the world

@@ -77,6 +77,9 @@ struct ForestSettings {
     u32 max_fallen = 1u << 14;   // fallen at once (resting ones asleep)
     u32 lays_per_impact = 2048;  // trees with no trunk body an impact lays down at most
     float density = 700.0f;      // kilograms a cubic metre (wood)
+    // Falling trees drawn between the last two fixed steps (PhysicsWorld::drawn),
+    // smooth at any frame rate; off: where the last step left them.
+    bool smooth = true;
 };
 
 struct ForestStats {
@@ -221,6 +224,10 @@ private:
     std::unordered_map<world::CellCoord, Cell, world::CellCoordHash> m_cells;
     std::unordered_map<BodyId, Owner> m_by_body;
     std::unordered_map<BodyId, Falling> m_falling; // fallen trees moving (awake)
+    // Fallen trees drawn on their way between two steps: posed again each
+    // after_step until a step leaves them still; in id order.
+    std::vector<BodyId> m_blending;
+    std::vector<BodyId> m_blend_scratch;
     std::vector<BodyId> m_doomed; // bodies no tree has now, to go within the syncs' budget
     FallenTrees m_fallen;
     std::vector<world::CellCoord> m_redraw;

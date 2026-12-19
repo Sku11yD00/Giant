@@ -527,6 +527,82 @@ struct PhysicsWorld::Impl {
     u32 budget_room = 0;      // calls in a row that had room for more than budget_cap
     u32 bodies = 0;
 
+    // Where bodies awake as the last fixed step began were then (drawn between
+    // there and where it left them: PhysicsWorld::drawn), by Jolt's body index;
+    // an entry counts only for its own body (`id`, sequence and all) and step.
+    struct Before {
+        BodyId id = k_no_body;
+        u64 step = 0; // `steps` once that step had run
+        // (Plain types, not Jolt's SIMD ones: no alignment padding.)
+        DVec3 position{};
+        Quat rotation{};
+        // A kinematic body moved where it was sent by the step() call that ran to `steps`
+        // == sent_step (there now, as its animation draws it; not left as keep_before writes).
+        BodyId sent_id = k_no_body;
+        u64 sent_step = 0;
+    };
+    std::vector<Before> drawn_from;
+
+    JPH::BodyIDVector awake_before; // (keep_before_step's, grown once)
+
+    // Room for a body made (grown as bodies are made, by doubling: never in a step).
+    void room_for(JPH::BodyID b) {
+        const usize i = b.GetIndex();
+        if (i >= drawn_from.size()) drawn_from.resize(std::max<usize>(i + 1, std::min<usize>(2 * drawn_from.size(), settings.max_bodies)));
+    }
+    void keep_before(JPH::BodyID b, u64 step, JPH::RVec3Arg position, JPH::QuatArg rotation) {
+        const usize i = b.GetIndex();
+        if (i >= drawn_from.size()) return;
+        Before& e = drawn_from[i];
+        e.id = to_id(b);
+        e.step = step;
+        e.position = from_jolt_r(position);
+        e.rotation = from_jolt(rotation);
+    }
+    // Put somewhere between steps (a teleport): drawn there at once, until a step moves it on.
+    void snap(JPH::BodyID id) {
+        if (const JPH::Body* b = system.GetBodyLockInterfaceNoLock().TryGetBody(id)) {
+            keep_before(id, steps, b->GetPosition(), b->GetRotation());
+        }
+    }
+    // Before the last fixed step of a call (numbered `step`): where each body awake now is.
+    void keep_before_step(u64 step) {
+        JPH::BodyIDVector& active = awake_before;
+        active.clear();
+        system.GetActiveBodies(JPH::EBodyType::RigidBody, active);
+        const JPH::BodyLockInterfaceNoLock& look = system.GetBodyLockInterfaceNoLock();
+        for (const JPH::BodyID id : active) {
+            const JPH::Body* b = look.TryGetBody(id);
+            if (b == nullptr) continue;
+            keep_before(id, step, b->GetPosition(), b->GetRotation());
+        }
+    }
+    // After that step: those it woke (still as it began, so not kept) taken back along their
+    // speed, where they would have been a step ago.
+    void keep_woken(u64 step, const JPH::BodyIDVector& active) {
+        const JPH::BodyLockInterfaceNoLock& look = system.GetBodyLockInterfaceNoLock();
+        const float dt = static_cast<float>(PhysicsWorld::k_step_seconds);
+        for (const JPH::BodyID id : active) {
+            const usize i = id.GetIndex();
+            if (i < drawn_from.size() && drawn_from[i].id == to_id(id) && drawn_from[i].step == step) continue;
+            const JPH::Body* b = look.TryGetBody(id);
+            if (b == nullptr || b->IsStatic()) continue;
+            const JPH::Quat turn = b->GetRotation();
+            const JPH::Vec3 w = b->GetAngularVelocity();
+            const float angle = w.Length() * dt;
+            const JPH::Quat was_turn =
+                angle > 1e-7f && std::isfinite(angle) ? (JPH::Quat::sRotation(w / (angle / dt), -angle) * turn).Normalized() : turn;
+            // (Jolt's speed is its centre of mass's: the body's origin is that far from it, turned as it was.)
+            const JPH::RVec3 centre = b->GetCenterOfMassPosition() - JPH::RVec3(b->GetLinearVelocity() * dt);
+            const JPH::RVec3 was = centre - JPH::RVec3(was_turn * b->GetShape()->GetCenterOfMass());
+            if (!std::isfinite(static_cast<double>(was.GetX())) || !std::isfinite(static_cast<double>(was.GetY())) ||
+                !std::isfinite(static_cast<double>(was.GetZ())) || !was_turn.IsNormalized()) {
+                continue;
+            }
+            keep_before(id, step, was, was_turn);
+        }
+    }
+
     struct Ragdoll {
         std::vector<BodyId> bodies;                              // per bone
         std::vector<JPH::BodyID> jolt_ids;                       // the same, as Jolt has them
@@ -586,6 +662,13 @@ struct PhysicsWorld::Impl {
         // Carried (carry_character): by this body, held at `carry_at` in its frame.
         JPH::BodyID carrier;
         DVec3 carry_at{};
+        // As last drawn (character_drawn, game thread): on what, where, and the gap left when
+        // that changed (getting on or off a ride), eased out over k_ride_ease.
+        JPH::BodyID drawn_on;
+        DVec3 drawn_at{};
+        DVec3 drawn_gap{};
+        double drawn_flip = 0.0;
+        bool drawn = false;
         // In water (as of its last step).
         bool swimming = false;
         float water_depth = 0.0f;
@@ -1151,7 +1234,9 @@ struct PhysicsWorld::Impl {
             // A giantess's foot pushes sleeping buildings awake.
             s.mCollideKinematicVsNonDynamic = false;
         }
-        return bodies_interface().CreateBody(s);
+        JPH::Body* made = bodies_interface().CreateBody(s);
+        if (made != nullptr) room_for(made->GetID());
+        return made;
     }
 
     // Wakes the sleeping moving bodies in or touching a box (what rested on
@@ -2064,6 +2149,7 @@ bool PhysicsWorld::move_ragdoll(RagdollId id, const DVec3& position, const Quat&
         bi.SetPositionAndRotation(b, to + turn * JPH::Vec3(at - root_at), (turn * q).Normalized(),
                                   JPH::EActivation::Activate);
         bi.SetLinearAndAngularVelocity(b, turn * linear, turn * angular);
+        m_impl->snap(b); // (drawn there at once)
     }
     for (const BodyId bone : bones) m_impl->wake_around(from_id(bone)); // and what it now touches
     return true;
@@ -2089,6 +2175,7 @@ bool PhysicsWorld::place_ragdoll(RagdollId id, std::span<const BodyState> states
         const BodyState& s = states[i];
         bi.SetPositionAndRotation(b, to_jolt(s.position), to_jolt(s.rotation).Normalized(),
                                   awake ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+        m_impl->snap(b); // (drawn there at once)
         if (awake) {
             bi.SetLinearAndAngularVelocity(b, to_jolt(s.linear_velocity), to_jolt(s.angular_velocity));
         } else {
@@ -2283,6 +2370,7 @@ void PhysicsWorld::set_transform(BodyId id, const DVec3& position, const Quat& r
     m_impl->bodies_interface().SetPositionAndRotation(from_id(id), to_jolt(position), to_jolt(rotation),
                                                       JPH::EActivation::Activate);
     m_impl->wake_around(from_id(id)); // and what it now touches
+    m_impl->snap(from_id(id)); // (drawn there at once: a teleport is not slid to)
 }
 
 void PhysicsWorld::set_velocity(BodyId id, const Vec3& linear, const Vec3& angular) {
@@ -2413,6 +2501,10 @@ u32 PhysicsWorld::step(double seconds) {
             if (m.body.IsInvalid() || !kinematic(m.body)) continue;
             bodies.MoveKinematic(m.body, to_jolt(m.position), to_jolt(m.rotation), static_cast<float>(steps * k_step_seconds));
             m_impl->kinematic_arrived.push_back(m.body);
+            if (const usize i = m.body.GetIndex(); i < m_impl->drawn_from.size()) { // (where it was sent: drawn there)
+                m_impl->drawn_from[i].sent_id = to_id(m.body);
+                m_impl->drawn_from[i].sent_step = m_impl->steps + steps;
+            }
         }
         m_impl->kinematic_moves.clear();
         m_impl->kinematic_sent.clear();
@@ -2427,6 +2519,9 @@ u32 PhysicsWorld::step(double seconds) {
             break;
         }
         m_impl->carried -= k_step_seconds;
+        // The last step this call runs: where what is awake was, to draw it on its way from there.
+        const bool last = m_impl->carried < k_step_seconds || run + 1 == m_impl->settings.max_steps_per_call;
+        if (last) m_impl->keep_before_step(m_impl->steps + run + 1);
         const usize step_entries = m_impl->entries.size();
         const usize step_in_water = m_impl->in_water.size();
         m_impl->float_bodies(static_cast<float>(k_step_seconds));
@@ -2500,6 +2595,7 @@ u32 PhysicsWorld::step(double seconds) {
         JPH::BodyIDVector active;
         m_impl->system.GetActiveBodies(JPH::EBodyType::RigidBody, active);
         for (const JPH::BodyID b : active) m_moved.push_back(to_id(b));
+        if (last) m_impl->keep_woken(m_impl->steps + run, active);
     }
     m_impl->steps += run;
     std::sort(m_hits.begin(), m_hits.end(), [](const ContactHit& x, const ContactHit& y) {
@@ -2589,6 +2685,7 @@ void PhysicsWorld::set_character_position(CharacterId id, const DVec3& position)
     if (it == m_impl->characters.end() || !finite(position)) return;
     it->second.body->SetPosition(to_jolt(position));
     it->second.previous = position;
+    it->second.drawn = false; // (drawn there at once, nothing eased)
     it->second.body->SetLinearVelocity(JPH::Vec3::sZero());
     it->second.velocity = {};
     it->second.vertical = 0.0f;
@@ -2669,6 +2766,128 @@ void PhysicsWorld::hold_character(CharacterId id, bool held) {
 
 double PhysicsWorld::step_fraction() const { return std::clamp(m_impl->carried / k_step_seconds, 0.0, 1.0); }
 
+std::optional<DrawnPose> PhysicsWorld::drawn(BodyId id) const {
+    if (id == k_no_body) return std::nullopt;
+    const JPH::BodyID jid = from_id(id);
+    const JPH::Body* b = m_impl->system.GetBodyLockInterfaceNoLock().TryGetBody(jid);
+    if (b == nullptr || to_id(b->GetID()) != id || !b->IsInBroadPhase()) return std::nullopt;
+    const JPH::RVec3 now = b->GetPosition();
+    const JPH::Quat turn = b->GetRotation();
+    DrawnPose out{from_jolt_r(now), from_jolt(turn), true};
+    if (m_impl->steps == 0) return out;
+    const usize i = jid.GetIndex();
+    if (i >= m_impl->drawn_from.size() || m_impl->drawn_from[i].id != id || m_impl->drawn_from[i].step != m_impl->steps) return out;
+    const JPH::RVec3 was = to_jolt(m_impl->drawn_from[i].position);
+    const Quat& r = m_impl->drawn_from[i].rotation;
+    const JPH::Quat was_turn(r.x, r.y, r.z, r.w); // (as kept: not made unit again)
+    if (was == now && was_turn == turn) return out;
+    out.still = false;
+    const double f = step_fraction();
+    const DVec3 from = from_jolt_r(was);
+    out.position = from + (out.position - from) * f;
+    // The short way round, at an even speed (slerp; nearly the same turn: a plain blend).
+    JPH::Quat a = was_turn;
+    JPH::Quat c = turn;
+    float cosine = a.Dot(c);
+    if (cosine < 0.0f) {
+        c = -c;
+        cosine = -cosine;
+    }
+    const float t = static_cast<float>(f);
+    JPH::Quat q;
+    if (cosine > 0.9995f) {
+        q = (a * (1.0f - t) + c * t).Normalized();
+    } else {
+        const float angle = std::acos(std::min(cosine, 1.0f));
+        const float s = std::sin(angle);
+        q = (a * (std::sin((1.0f - t) * angle) / s) + c * (std::sin(t * angle) / s)).Normalized();
+    }
+    out.rotation = from_jolt(q);
+    return out;
+}
+
+std::optional<DVec3> PhysicsWorld::character_drawn(CharacterId id) const {
+    const auto it = m_impl->characters.find(id);
+    if (it == m_impl->characters.end()) return std::nullopt;
+    Impl::Character& ch = it->second;
+    const JPH::CharacterVirtual& c = *ch.body;
+    const DVec3 now = from_jolt_r(c.GetPosition());
+    const double f = step_fraction();
+    const DVec3 between = ch.previous + (now - ch.previous) * f;
+    // What it rides: carried, else what it pulls itself onto or climbs, else what it stands on
+    // (on the ground or sliding: not a wall it only touches). Held: none.
+    JPH::BodyID on;
+    if (!ch.held) {
+        const JPH::CharacterVirtual::EGroundState g = c.GetGroundState();
+        if (!ch.carrier.IsInvalid()) on = ch.carrier;
+        else if (ch.mantling) on = ch.mantle_on;
+        else if (ch.climbing) on = ch.wall;
+        else if (g == JPH::CharacterVirtual::EGroundState::OnGround || g == JPH::CharacterVirtual::EGroundState::OnSteepGround) on = c.GetGroundBodyID();
+    }
+    const JPH::Body* b = on.IsInvalid() ? nullptr : m_impl->system.GetBodyLockInterfaceNoLock().TryGetBody(on);
+    if (b == nullptr || b->IsStatic() || !b->IsInBroadPhase()) on = JPH::BodyID();
+    DVec3 target = between;
+    if (!on.IsInvalid()) {
+        // Where it is now, where it was as the last step began (kept for it, or it did not move),
+        // and where it is drawn this frame.
+        const JPH::RVec3 at = b->GetPosition();
+        const JPH::Quat turn = b->GetRotation();
+        JPH::RVec3 was = at;
+        JPH::Quat was_turn = turn;
+        const BodyId body = to_id(on);
+        const usize i = on.GetIndex();
+        const Impl::Before* kept = i < m_impl->drawn_from.size() ? &m_impl->drawn_from[i] : nullptr;
+        if (kept != nullptr && kept->id == body && kept->step == m_impl->steps) {
+            was = to_jolt(kept->position);
+            was_turn = JPH::Quat(kept->rotation.x, kept->rotation.y, kept->rotation.z, kept->rotation.w);
+        }
+        JPH::RVec3 shown = at;
+        JPH::Quat shown_turn = turn;
+        if (m_impl->is_character_body(on)) {
+            // Another character's: drawn as that one is, between steps (not turned).
+            for (const auto& [other_id, other] : m_impl->characters) {
+                if (other.body->GetInnerBodyID() != on) continue;
+                const DVec3 o_now = from_jolt_r(other.body->GetPosition());
+                shown = at + to_jolt(other.previous + (o_now - other.previous) * f - o_now);
+                break;
+            }
+        } else if (const auto sent = b->IsKinematic() ? m_impl->kinematic_sent.find(body) : m_impl->kinematic_sent.end();
+                   sent != m_impl->kinematic_sent.end() && !m_impl->kinematic_moves[sent->second].body.IsInvalid()) {
+            // Sent and not moved there yet (no step since): where it was sent, as its animation draws it.
+            shown = to_jolt(m_impl->kinematic_moves[sent->second].position);
+            shown_turn = to_jolt(m_impl->kinematic_moves[sent->second].rotation);
+        } else if (!(b->IsKinematic() && kept != nullptr && kept->sent_id == body && kept->sent_step == m_impl->steps)) {
+            // Moved by the steps alone (falling, pushed, a speed given): drawn between them, as drawn() has it.
+            if (const std::optional<DrawnPose> d = drawn(body)) {
+                shown = to_jolt(d->position);
+                shown_turn = to_jolt(d->rotation);
+            }
+        } // (else moved where it was last sent: there now, as drawn)
+        // Its place on it then and now, blended, put where it is drawn.
+        const JPH::Vec3 then_on = was_turn.Conjugated() * JPH::Vec3(to_jolt(ch.previous) - was);
+        const JPH::Vec3 now_on = turn.Conjugated() * JPH::Vec3(to_jolt(now) - at);
+        const JPH::Vec3 on_it = then_on + (now_on - then_on) * static_cast<float>(f);
+        const DVec3 riding = from_jolt_r(shown + JPH::RVec3(shown_turn * on_it));
+        if (finite(riding)) target = riding;
+    }
+    // Getting on or off (or onto another ride): the gap from where it was drawn eased out, not
+    // jumped (a jump off a fast lift, let go from a hand); a gap of a metre or more is a move.
+    const double clock = static_cast<double>(m_impl->steps) * k_step_seconds + m_impl->carried;
+    if (!ch.drawn) {
+        ch.drawn_gap = {};
+    } else if (on != ch.drawn_on) {
+        ch.drawn_gap = ch.drawn_at - target;
+        ch.drawn_flip = clock;
+        if (!(length(ch.drawn_gap) < 1.0)) ch.drawn_gap = {};
+    }
+    const double fade = std::clamp(1.0 - (clock - ch.drawn_flip) / k_ride_ease, 0.0, 1.0);
+    const DVec3 out = target + ch.drawn_gap * fade;
+    ch.drawn = true;
+    ch.drawn_on = on;
+    ch.drawn_at = out;
+    return out;
+}
+
 std::optional<CharacterDesc> PhysicsWorld::character_desc(CharacterId id) const {
     const auto it = m_impl->characters.find(id);
     if (it == m_impl->characters.end()) return std::nullopt;
@@ -2687,7 +2906,11 @@ std::optional<CharacterState> PhysicsWorld::character_state(CharacterId id) cons
     s.on_ground = c.GetGroundState() == JPH::CharacterVirtual::EGroundState::OnGround;
     s.on_steep = c.GetGroundState() == JPH::CharacterVirtual::EGroundState::OnSteepGround;
     if (c.IsSupported()) s.ground_normal = from_jolt(c.GetGroundNormal());
-    if (c.GetGroundState() != JPH::CharacterVirtual::EGroundState::InAir) s.ground = to_id(c.GetGroundBodyID());
+    if (c.GetGroundState() != JPH::CharacterVirtual::EGroundState::InAir) {
+        s.ground = to_id(c.GetGroundBodyID());
+        const JPH::Body* g = m_impl->system.GetBodyLockInterfaceNoLock().TryGetBody(c.GetGroundBodyID());
+        s.ground_moving = g != nullptr && !g->IsStatic();
+    }
     const Impl::Character& ch = it->second;
     s.climbing = ch.climbing || ch.mantling;
     s.mantling = ch.mantling;
