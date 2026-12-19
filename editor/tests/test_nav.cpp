@@ -38,6 +38,13 @@ struct Fixture {
         GIANT_CHECK(r.ok);
         return r.ok ? r.value["id"].get<world::EntityId>() : 0;
     }
+    // Frames enough for loose pieces to be followed (NavState::k_loose_quiet and more).
+    void quiet() {
+        for (int k = 0; k < 12; ++k) {
+            nav.follow(state.scene, state.scene.take_changes());
+            nav.update(state.scene);
+        }
+    }
     // Frames until the map has nothing to build (at most `frames`).
     void settle(int frames = 2000) {
         for (int k = 0; k < frames; ++k) {
@@ -279,18 +286,21 @@ GIANT_TEST("editor nav: a kit's pieces knocked loose while simulating are walked
     sim::PiecePose p1;
     p1.piece = 1;
     loose[wall] = {p0, p1};
+    f.quiet(); // (loose pieces followed once they stop coming loose a while)
     f.settle();
     r = f.run("find_path", ends);
     GIANT_CHECK(r.value["state"] == "found");
     GIANT_CHECK(r.value["path"].size() == 2);
     // One put back (a count changed: looked at again): round it on that side.
     loose[wall] = {p1};
+    f.quiet(); // (loose pieces followed once they stop coming loose a while)
     f.settle();
     r = f.run("find_path", ends);
     GIANT_CHECK(r.value["state"] == "found");
     GIANT_CHECK(!crosses(r.value["path"], 32.0, 29.0, 0.25, 3.0, 0.3));
     // Simulating stopped (none loose): in the way again.
     loose.clear();
+    f.quiet(); // (loose pieces followed once they stop coming loose a while)
     f.settle();
     r = f.run("find_path", ends);
     GIANT_CHECK(r.value["state"] == "found" && r.value["path"].size() >= 3);

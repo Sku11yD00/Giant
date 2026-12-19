@@ -49,10 +49,10 @@ class LiveReport;
 // Kit placements' pieces knocked loose while simulating, by placement (ScenePhysics::piece_poses).
 using LoosePieces = std::unordered_map<world::EntityId, std::vector<sim::PiecePose>>;
 
-// The boxes an entity stands in the way with (none for those that do not). `loose`: pieces knocked
+// The boxes an entity stands in the way with (none for those that do not). `live`: pieces knocked
 // loose while simulating (left out, as the scene's kept damage's are).
 void nav_obstacles(const world::Scene& scene, const world::Entity& e, const render::Renderer* renderer,
-                   const MeshLibrary* meshes, std::vector<nav::Obstacle>& out, const LoosePieces* loose = nullptr);
+                   const MeshLibrary* meshes, std::vector<nav::Obstacle>& out, const LoosePieces* live = nullptr);
 
 // More cells than this under an entity's footprint: kept apart (m_large).
 inline constexpr usize k_large_cells = 64;
@@ -155,8 +155,25 @@ private:
     };
     std::unordered_map<world::EntityId, Placed> m_placed;
     const LoosePieces* m_loose = nullptr;
-    std::unordered_map<world::EntityId, usize> m_loose_seen; // placements with loose pieces, how many last followed
+    // Placements with loose pieces as last seen: how many, the first and last (poses are in piece
+    // order: a set put back and broken again differently shows), the frame that last changed, the
+    // frame last queued to be followed, and whether a change waits to be followed.
+    struct LooseSeen {
+        usize count = 0;
+        u32 first = 0;
+        u32 last = 0;
+        u64 changed = 0;
+        u64 queued = 0;
+        bool waiting = false;
+    };
+    std::unordered_map<world::EntityId, LooseSeen> m_loose_seen;
+    // A collapse goes on over many frames: a placement is followed once its pieces have stopped
+    // coming loose for k_loose_quiet frames, or every k_loose_every while they go on (its tiles are
+    // not built again and again meanwhile, nor do searches wait on them all that time).
+    static constexpr u64 k_loose_quiet = 10;
+    static constexpr u64 k_loose_every = 30;
     void follow_loose(const world::Scene& scene);
+    void queue_refollow(world::EntityId id);
     std::unordered_map<world::CellCoord, std::vector<world::EntityId>, world::CellCoordHash> m_in_cell;
     std::unordered_map<world::CellCoord, u64, world::CellCoordHash> m_stamp; // the cell's entities changed
     std::unordered_set<world::EntityId> m_large; // placed with no cells: looked at for every tile
@@ -200,6 +217,7 @@ private:
     std::deque<world::EntityId> m_refollow;
     std::unordered_set<world::EntityId> m_refollowing;
     u32 refollows_per_frame = 256;
+    u32 refollow_pieces_per_frame = 16384; // kit pieces looked at by refollow a frame (at least one entity)
     bool stale_at(const world::Scene& scene, world::CellCoord cell) const;
     void refollow(const world::Scene& scene, usize count);
     SearchId m_next_search = 1;

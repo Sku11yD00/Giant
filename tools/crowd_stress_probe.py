@@ -163,10 +163,17 @@ def main() -> int:
 
     if "A" in sections:
         def a():
-            over = 65536 - len(ids) + 10
-            if over <= 4096:
-                timed("over_the_most", "create_people",
-                      {"people": [{"look": "walker", "position": [0, heights[0], 0]}] * over}, expect_fail=True)
+            # Up to the most a scene keeps (65,536), then one more: refused.
+            made = len(ids)
+            while made < 65536:
+                n = min(4096, 65536 - made)
+                tool("create_people", {"people": [{"look": "walker", "position": [x, h, z]}
+                                                  for (x, z), h in zip(spots[:n], heights[:n])]})
+                made += n
+            editor.hover(60)
+            row("people_most", None, frames_since(), {"people": made})
+            timed("over_the_most", "create_people", {"people": [{"look": "walker", "position": [0, heights[0], 0]}]},
+                  expect_fail=True)
             for spot in ([0, 2, 0], [900, 2, 900], [0, 400, 0]):
                 tool("set_camera", {"position": spot, "look_at": [spot[0] + 10, 0, spot[2] + 50]})
                 editor.hover(120)
@@ -191,9 +198,9 @@ def main() -> int:
                 editor.hover(30)
                 phases = {}
                 for i in sent[::50]:
-                    ph = tool("get_travel", {"id": i}).get("phase", "none")
+                    ph = (tool("get_travel", {"id": i}).get("trip") or {}).get("phase", "none")
                     phases[ph] = phases.get(ph, 0) + 1
-                if phases.get("searching", 0) == 0:
+                if tool("get_travel").get("searching", 0) == 0:
                     break
             row("sent_5000_ways", (time.perf_counter() - t0) * 1000, frames_since(), {"sample_phases": phases})
             t0 = time.perf_counter()
@@ -214,11 +221,12 @@ def main() -> int:
                                                    "max_tiles": 512}, keep=keep)
             # A pen of walls 3 m high round (400, 400): no way in.
             walls = []
+            pen_h = tool("get_terrain", {"points": [[400, 400]]})["heights"][0]
             for k in range(4):
                 ang = k * math.pi / 2
                 walls.append({"name": f"pen{k}", "shape": "cube", "body": "fixed",
-                              "position": [400 + 6 * math.cos(ang), 1.5, 400 + 6 * math.sin(ang)],
-                              "rotation": {"yaw": math.degrees(ang)}, "scale": [0.5, 30, 13]})
+                              "position": [400 + 6 * math.cos(ang), pen_h + 1.5, 400 + 6 * math.sin(ang)],
+                              "rotation": {"yaw": math.degrees(ang)}, "scale": [0.5, 3, 13]})  # 3 m high
             tool("create_entities", {"entities": walls})
             timed("path_into_pen", "find_path", {"from": [-HALF + 10, 0, -HALF + 10], "to": [400, 0, 400],
                                                   "max_tiles": 512}, keep=keep)
@@ -247,7 +255,7 @@ def main() -> int:
             tool("create_entities", {"entities": town})
             keep = ("state", "length", "nodes", "tiles_built", "reason", "stale")
             ends = {"from": [-320, 0, -320], "to": [-300 + 19 * 6 + 20, 0, -300 + 19 * 6 + 20], "max_tiles": 64}
-            timed("town_path", "find_path", ends, keep=keep)
+            before = timed("town_path", "find_path", ends, keep=keep) or {}
             tool("set_camera", {"position": [-250, 40, -360], "look_at": [-250, 0, -250]})
             timed("town_flattened", "impact", {"point": [-243, 0, -243], "radius": 120, "impulse": 1e7}, frames=60)
             timed("town_path_after", "find_path", ends, keep=keep)
@@ -256,9 +264,15 @@ def main() -> int:
             for k in range(30):
                 editor.hover(30)
             row("town_after_900_frames", (time.perf_counter() - t0) * 1000, frames_since())
-            timed("town_path_later", "find_path", ends, keep=keep)
+            later = timed("town_path_later", "find_path", ends, keep=keep) or {}
             timed("town_stop_sim", "simulate", {"on": False}, frames=60)
-            timed("town_path_mended", "find_path", ends, keep=keep)
+            mended = timed("town_path_mended", "find_path", ends, keep=keep) or {}
+            # Through the flattened town: shorter; whole again: as long as before.
+            if not later.get("length", 1e9) < before.get("length", 0) - 10:
+                failures.append(f"the path did not go through the flattened town ({later.get('length')} m, "
+                                f"{before.get('length')} m before)")
+            if abs(mended.get("length", 0) - before.get("length", 0)) > 1.0:
+                failures.append(f"the path round the town mended is {mended.get('length')} m, not {before.get('length')} m")
             tool("simulate", {"on": True})
         safe("D", d)
 
