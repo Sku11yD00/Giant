@@ -2000,7 +2000,9 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   darkened to 0.15 (a meadow from afar shades itself: the blades with
   their shade read about that on the PC), but only as the
   blades' own ground shade (`grass_shade`, over the reach's last twelfth
-  and the shade grid's edge) fades out, so the two never stack. Masks are
+  and the shade grid's edge) fades out, so the two never stack. The soil
+  still seen between the far blades is in their shade: it keeps as much
+  light as it is seen, never under a fifth. Masks are
   read once a pixel (all masked kinds share the texel). A kind held by an
   area, outline or erased dabs fades out over 48 m past its reach (its
   mask tiles end a tile past it); one kept out of water alone counts on to

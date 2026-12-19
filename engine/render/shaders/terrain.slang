@@ -248,6 +248,11 @@ static const uint k_max_far_kinds = 16;
 // light the blades with their shade are about a ninth of one lit blade's colour.)
 static const float k_far_grass_shade = 0.15;
 static const float k_far_grass_roughness = 0.85;
+// The ground still seen between far blades lies in their shade: it keeps as much of its light as it
+// is seen (the sun comes through the same leaf the eye does), never less than this (the sky's share).
+// (fargrass5 on the PC: a quarter of the sunlit soil showing through made up over half of the far
+// ground's light, and left it 1.45x the blades' brightness whatever the grass's own colour.)
+static const float k_far_ground_light = 0.2;
 // A kind with a mask fades out over this many metres past its reach (its tiles end a tile past it).
 static const float k_far_mask_fade = 48.0;
 // The grass's shade grid's reach each way (renderer.cpp's shade_grass: (k_foliage_shade_side / 2 - 1)
@@ -402,7 +407,7 @@ float far_grass(float3 world, float3 geo, float height, inout float3 color, inou
     if (hidden > 0.0 && weight > 0.0) {
         // Clump-sized brightness drifts (2 m and 1 m cells): no flat sheet from afar.
         const float fuzz = terrain_noise(xz, 2048.0) * 0.6 + terrain_noise(xz, 4096.0) * 0.4;
-        color = lerp(color, sum / weight * lerp(0.88, 1.12, fuzz), hidden);
+        color = lerp(color * max(bare, k_far_ground_light), sum / weight * lerp(0.88, 1.12, fuzz), hidden);
         roughness = lerp(roughness, k_far_grass_roughness, hidden);
     }
     return hidden;
