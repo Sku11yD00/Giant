@@ -74,7 +74,7 @@ void register_key_bind_commands(ai::CommandRegistry& registry, EditorState& stat
          "withdraw_hand, speak, play_sound, stop_sounds, walk_to, stop_walker, play_animation, blend_animations, "
          "set_morphs, set_footfalls, set_limbs, ragdoll_entity, get_up, stop_ragdoll, impact, fire, dent_ground, "
          "spawn_effect, push_cloth, push_swing, make_noise, carry_player, show_toast, ui_set_values, ui_fade, "
-         "save_game, load_game, open_menu, set_player_view, play_cutscene, stop_cutscene (`skip` true: a skip key) (get_key_binds `commands`; never one that writes files where it is "
+         "save_game, load_game, open_menu, set_player_view, play_cutscene, stop_cutscene (`skip` true: a skip key), play_sound_emitter, use_camera_rig, shake_camera, enable_trigger (get_key_binds `commands`; never one that writes files where it is "
          "told, swaps or edits the scene, ends the program or talks to Claude: a world's file is data from "
          "anywhere, and a bind in one that bind_key would refuse does not run: get_key_binds `refused`). "
          "`args` are its arguments, without `wait`, `force` or `resolve` (checked now against what the command takes; what they name, an entity "
@@ -152,8 +152,9 @@ void register_key_bind_commands(ai::CommandRegistry& registry, EditorState& stat
         {"press_key",
          "Presses a bound `key` as the player would, while playing: its command runs with the next frame's "
          "keys, held to what a real press is (not under a menu; dropped if play stops first), so read "
-         "get_key_binds `presses` and `last` a frame later. Fails when not playing, when the key is not "
-         "bound, or when 16 presses wait already. View state. Returns `waiting`, how many presses wait.",
+         "get_key_binds `presses` and `last` a frame later. `key` is the key pressed, as the player's keys are now "
+         "(set_player_keys may have moved a bind to another key; a move's key runs no bind). Fails when not playing, "
+         "when the key runs no bind, or when 16 presses wait already. View state. Returns `waiting`, how many presses wait.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"key"}},
@@ -164,9 +165,9 @@ void register_key_bind_commands(ai::CommandRegistry& registry, EditorState& stat
              if (state.play == nullptr || !state.play->playing()) return CommandResult::failure("not playing (play first): a bound key runs its command only in play");
              const std::string name = args["key"].get<std::string>();
              const std::optional<platform::Key> key = key_from_name(name);
-             const auto bound = std::find_if(state.scene.key_binds.begin(), state.scene.key_binds.end(),
-                                             [&](const world::KeyBind& b) { return b.key == name; });
-             if (!key || bound == state.scene.key_binds.end()) return CommandResult::failure("'" + name + "' is not bound");
+             // (The key as the player presses it now: set_player_keys may have moved binds, and a move's key runs none.)
+             if (!key || state.key_binds->keys.bind_of(*key, state.scene.key_binds) == nullptr)
+                 return CommandResult::failure("'" + name + "' runs no bind (as the player's keys are now: get_menu `moved_keys`)");
              if (!state.key_binds->press(*key)) return CommandResult::failure("too many presses wait already");
              return CommandResult::success({{"waiting", state.key_binds->waiting()}});
          }});
