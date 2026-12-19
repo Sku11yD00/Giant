@@ -11,7 +11,9 @@
 #include "giant/world/scene.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <thread>
 #include <vector>
 
 using namespace giant;
@@ -210,9 +212,44 @@ GIANT_TEST("walkers: searches with no way (into a big pen) do not keep a short o
     for (int k = 0; k < 4; ++k) hopeless.push_back(f.nav.find_path({6.0 + k, 0.0, 6.0}, {40.0, 0.0, 40.0}));
     for (int k = 0; k < 30; ++k) f.nav.update(f.state.scene); // they have searched a while (and built their tiles)
     const NavState::SearchId shortway = f.nav.find_path({8.0, 0.0, 20.0}, {16.0, 0.0, 24.0});
+    // (More of them begun after it: whatever order the searches are kept in, some come before it.)
+    for (int k = 0; k < 4; ++k) hopeless.push_back(f.nav.find_path({6.0 + k, 0.0, 8.0}, {40.0, 0.0, 40.0}));
     int frames = 0;
     for (; frames < 40 && !f.nav.settled(shortway); ++frames) f.nav.update(f.state.scene);
     GIANT_CHECK(f.nav.settled(shortway) && f.nav.search(shortway)->state() == nav::SearchState::found);
     GIANT_CHECK(frames < 10);
     for (const NavState::SearchId id : hopeless) GIANT_CHECK(!f.nav.settled(id)); // still at it
+}
+
+GIANT_TEST("walkers: a way into a yard whose gate was just opened is found once its tile is built again, not refused") {
+    Fixture f;
+    f.create({{"shape", "plane"}, {"position", {32.0, 0.0, 32.0}}, {"scale", {64.0, 1.0, 64.0}}});
+    // A yard at (32, 32), 8 m a side; the east wall is the gate. Walls keep the search out for long
+    // enough that it looks whether the end is walled in (as the map still has it: it is).
+    f.create({{"shape", "cube"}, {"position", {28.0, 1.5, 32.0}}, {"scale", {0.5, 3.0, 8.5}}});
+    f.create({{"shape", "cube"}, {"position", {32.0, 1.5, 28.0}}, {"scale", {8.5, 3.0, 0.5}}});
+    f.create({{"shape", "cube"}, {"position", {32.0, 1.5, 36.0}}, {"scale", {8.5, 3.0, 0.5}}});
+    const world::EntityId gate = f.create({{"shape", "cube"}, {"position", {36.0, 1.5, 32.0}}, {"scale", {0.5, 3.0, 8.5}}});
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    f.nav.follow(f.state.scene, f.state.scene.untaken_changes());
+    for (i32 x = -1; x <= 1; ++x) {
+        for (i32 z = -1; z <= 1; ++z) f.nav.tile_now(f.state.scene, {x, z});
+    }
+    // Still shut: refused as walled in, and that stands.
+    const NavState::SearchId shut = f.nav.find_path({50.0, 0.0, 32.0}, {32.0, 0.0, 32.0});
+    for (int k = 0; k < 300 && !f.nav.settled(shut); ++k) f.nav.update(f.state.scene);
+    GIANT_CHECK(f.nav.settled(shut) && f.nav.search(shut)->state() == nav::SearchState::failed && f.nav.search(shut)->walled_in());
+    GIANT_CHECK(f.run("delete_entities", {{"ids", {gate}}}).ok); // the gate opened
+    f.nav.follow(f.state.scene, f.state.scene.untaken_changes());
+    f.nav.nodes_per_frame = 1u << 16; // (searched to its end in the first frame, before the tile is built again)
+    const NavState::SearchId id = f.nav.find_path({50.0, 0.0, 32.0}, {32.0, 0.0, 32.0});
+    f.nav.update(f.state.scene);
+    // Walled in as the map is, but its tile is being built again: not settled, it waits for it.
+    const bool refused = f.nav.search(id)->state() == nav::SearchState::failed;
+    GIANT_CHECK(!refused || (f.nav.search(id)->walled_in() && !f.nav.settled(id)));
+    for (int k = 0; k < 20000 && !f.nav.settled(id); ++k) {
+        f.nav.update(f.state.scene);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1)); // (the tile is built on a worker)
+    }
+    GIANT_CHECK(f.nav.settled(id) && f.nav.search(id)->state() == nav::SearchState::found);
 }

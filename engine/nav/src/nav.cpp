@@ -6,7 +6,6 @@
 #include <atomic>
 #include <cmath>
 #include <limits>
-#include <unordered_set>
 
 namespace giant::nav {
 
@@ -14,6 +13,7 @@ namespace {
 
 constexpr float k_nan = std::numeric_limits<float>::quiet_NaN();
 constexpr usize k_walled_in = 2048; // samples the ground reached from a search's end is looked over for an enclosure (about 22 m x 22 m)
+constexpr u32 k_flood_after = 4096; // samples searched without reaching the end before that is looked at
 constexpr u32 k_lookahead = 64; // samples a straight run is looked along when pulling the path straight
 // The estimate to the end a hair over: among equal paths the one nearer the
 // end is looked at first (far fewer samples on open ground), at most 0.1%
@@ -363,6 +363,8 @@ void PathSearch::restart() {
     m_last_block = ~0u;
     m_cells.clear();
     m_path.clear();
+    m_wall_todo.clear();
+    m_flooded = false;
 }
 
 DVec3 PathSearch::point(i64 i, i64 j) const {
@@ -407,17 +409,6 @@ SearchState PathSearch::advance(u32 nodes) {
         seen(m_gi, m_gj); // the end's tile watched too
         seen(m_si, m_sj).g = 0.0f;
         m_open.push({0.0f, m_si, m_sj});
-        m_wall_reached = {key_of(m_gi, m_gj)};
-        m_wall_todo = {{m_gi, m_gj}};
-    }
-    if (!m_wall_todo.empty()) {
-        // (Within the budget: what is left of it goes on next call.)
-        if (end_walled_in(looked, budget)) {
-            m_state = SearchState::failed;
-            m_reason = "no way there (the end is walled in)";
-            return spent();
-        }
-        if (!m_wall_todo.empty()) return spent();
     }
     if (m_phase != Phase::search) {
         if (finish(looked, budget)) m_state = SearchState::found;
@@ -431,6 +422,24 @@ SearchState PathSearch::advance(u32 nodes) {
     static constexpr int k_dj[8] = {0, 0, 1, -1, 1, -1, 1, -1};
     while (!m_open.empty()) {
         if (looked >= budget) return spent();
+        if (m_nodes >= k_flood_after && !m_flooded) {
+            // Long without reaching the end: is the end walled in? (Looked at
+            // before the search goes on, within the budget; a short way never
+            // pays.)
+            m_flooded = true;
+            m_wall_count = 1;
+            seen(m_gi, m_gj).flooded = 1;
+            m_wall_todo = {{m_gi, m_gj}};
+        }
+        if (!m_wall_todo.empty()) {
+            if (end_walled_in(looked, budget)) {
+                m_state = SearchState::failed;
+                m_reason = "no way there (the end is walled in)";
+                m_walled_in = true;
+                return spent();
+            }
+            if (!m_wall_todo.empty()) return spent(); // (the rest of it next call)
+        }
         const Node n = m_open.top();
         Seen& here = seen(n.i, n.j);
         if (here.closed != 0) {
@@ -509,18 +518,17 @@ PathSearch::Seen& PathSearch::seen(i64 i, i64 j) {
 }
 
 bool PathSearch::end_walled_in(u64& looked, u64 budget) {
-    // The ground one can reach from the end (the way between two samples is
-    // the same both ways): if it closes within k_walled_in samples and the
-    // start is not in it, there is no way there, found now and not after the
-    // whole search space (a million samples) is looked at. Ground not built
-    // yet: not known (the search finds out). Done (or given up), m_wall_todo
-    // is left empty.
+    // The samples from which one can reach the end (each move looked at as
+    // the search would take it, into the sample it comes to): if they close
+    // within k_walled_in samples without the start, there is no way there,
+    // found now and not after the whole search space (a million samples) is
+    // looked at. Ground not built yet: not known (the search finds out).
+    // Done (or given up), m_wall_todo is left empty.
     static constexpr int k_di[8] = {1, -1, 0, 0, 1, 1, -1, -1};
     static constexpr int k_dj[8] = {0, 0, 1, -1, 1, -1, 1, -1};
     const float step = m_map.settings().step_height;
     const auto give_up = [&] {
         m_wall_todo = {};
-        m_wall_reached = {};
         return false;
     };
     while (!m_wall_todo.empty()) {
@@ -529,25 +537,28 @@ bool PathSearch::end_walled_in(u64& looked, u64 budget) {
         m_wall_todo.pop_back();
         ++looked;
         if (ci == m_si && cj == m_sj) return give_up();
-        const NavMap::Sample hs = at(ci, cj);
-        const auto steps = [&](const NavMap::Sample& to) {
-            return (hs.deep && to.deep) || std::fabs(to.height - hs.height) <= step;
-        };
+        const NavMap::Sample to = at(ci, cj);
         for (int d = 0; d < 8; ++d) {
             const i64 i = ci + k_di[d], j = cj + k_dj[d];
-            const NavMap::Sample s = at(i, j);
-            if (!s.built) return give_up();
-            if (!s.walkable || !steps(s)) continue;
+            const NavMap::Sample from = at(i, j);
+            if (!from.built) return give_up();
+            if (!from.walkable) continue;
+            // The search's move from `from` into `to`, as it checks it.
+            const auto steps = [&](const NavMap::Sample& next) {
+                return (from.deep && next.deep) || std::fabs(next.height - from.height) <= step;
+            };
+            if (!steps(to)) continue;
             if (d >= 4) {
-                const NavMap::Sample a = at(ci + k_di[d], cj), b = at(ci, cj + k_dj[d]);
+                const NavMap::Sample a = at(ci, j), b = at(i, cj); // (the move's corners, from either end)
                 if (!a.walkable || !b.walkable || !steps(a) || !steps(b)) continue;
             }
-            if (!m_wall_reached.insert(key_of(i, j)).second) continue;
-            if (m_wall_reached.size() > k_walled_in) return give_up(); // open enough: the search finds out
+            Seen& mark = seen(i, j);
+            if (mark.flooded != 0) continue;
+            mark.flooded = 1;
+            if (++m_wall_count > k_walled_in) return give_up(); // open enough: the search finds out
             m_wall_todo.emplace_back(i, j);
         }
     }
-    m_wall_reached = {};
     return true;
 }
 
