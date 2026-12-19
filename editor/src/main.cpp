@@ -1010,6 +1010,7 @@ int run(const Options& options) {
             terrain_meshes.more_workers = loading ? editor::MoreWorkers::for_loading() : 0u;
             ground_relief.builds = loading ? 4u : 1u; // (its four workers: a build is most of a second of one)
         }
+        terrain_meshes.set_camera(state.camera.position); // (far tiles coarser: TerrainMeshes::coarse_far)
         terrain_meshes.update(state.scene.terrain);
         ground_relief.update(state.scene.terrain, state.camera.position);
         {

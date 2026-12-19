@@ -204,14 +204,20 @@ Json cell_json(CellCoord c) { return Json::array({c.x, c.z}); }
 // before the machine runs out (the landscape stress test's 8 km of ground was 20 GB and rising when
 // stopped). None where the machine's memory is not known.
 std::optional<std::string> ground_over_memory(const EditorState& state, usize tiles, usize samples) {
-    const u64 needs = terrain_memory(tiles, static_cast<u32>(samples));
+    const bool coarse = state.terrain_meshes == nullptr || state.terrain_meshes->coarse_far;
+    const u32 n = static_cast<u32>(samples);
+    const u64 needs = terrain_memory(tiles, n, coarse);
     if (state.machine_memory == 0 || needs <= state.machine_memory / 2) return std::nullopt;
     const auto gb = [](u64 bytes) {
         char text[32];
         std::snprintf(text, sizeof(text), "%.1f", static_cast<double>(bytes) / static_cast<double>(u64{1} << 30));
         return std::string(text);
     };
-    const usize most = static_cast<usize>(state.machine_memory / 2 / terrain_memory(1, static_cast<u32>(samples)));
+    // (The most that fit: the memory only grows with the tiles.)
+    usize most = 0;
+    for (usize step = usize{1} << 20; step > 0; step /= 2) {
+        if (terrain_memory(most + step, n, coarse) <= state.machine_memory / 2) most += step;
+    }
     return "the terrain would hold " + std::to_string(tiles) + " tiles loaded at once, about " + gb(needs) +
            " GB of memory; this machine has " + gb(state.machine_memory) + " GB (at most half for the ground: " +
            std::to_string(most) + " tiles of " + std::to_string(samples) +
@@ -1614,11 +1620,26 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  {{"type", "integer"},
                   {"minimum", 0},
                   {"maximum", 2},
-                  {"description", "Tiles each way from the camera's that get relief (default 1: nine tiles; 0: its own alone)."}}}}}},
+                  {"description", "Tiles each way from the camera's that get relief (default 1: nine tiles; 0: its own alone)."}}},
+                {"coarse_far",
+                 {{"type", "boolean"},
+                  {"description",
+                   "Not relief's: whether tiles far from the camera are built from every 2nd, 4th or 8th height sample "
+                   "where that shows well under a pixel wrong (default true: level ground far off takes a "
+                   "fiftieth of the memory; false, to compare: every tile from every sample)."}}}}}},
          false,
          [&state](const Json& args, CommandContext&) {
              if (state.ground_relief == nullptr) return CommandResult::failure("the ground has no relief here");
              GroundRelief& g = *state.ground_relief;
+             if (state.terrain_meshes != nullptr && args.contains("coarse_far")) {
+                 const bool coarse = args["coarse_far"].get<bool>();
+                 const world::Terrain& t = state.scene.terrain;
+                 // (Every tile of every sample: the memory far tiles were spared. Before anything is set.)
+                 if (!coarse && state.machine_memory != 0 && terrain_memory(t.size(), t.samples(), false) > state.machine_memory / 2) {
+                     return CommandResult::failure("coarse_far: every tile of this ground from every sample would take over half this machine's memory");
+                 }
+                 state.terrain_meshes->coarse_far = coarse;
+             }
              g.on = args.value("on", g.on);
              g.detail = args.value("detail", g.detail);
              g.reach = args.value("reach", g.reach);
@@ -1648,7 +1669,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              const Terrain& t = state.scene.terrain;
              Json out = {{"tiles", t.size()}, {"samples", t.samples()}, {"spacing", t.spacing()},
                          {"material", material_json(t.material)}, {"painted_tiles", t.paints().size()},
-                         {"memory_mb", terrain_memory(t.size(), t.samples()) >> 20}};
+                         {"memory_mb", terrain_memory(t.size(), t.samples(), state.terrain_meshes == nullptr || state.terrain_meshes->coarse_far) >> 20}};
              if (!t.empty()) {
                  CellCoord lo = t.tiles().begin()->first;
                  CellCoord hi = lo;
@@ -1665,7 +1686,10 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  out["meshes"] = {{"tiles", s.tiles},
                                   {"building", s.building + t.untaken_changes()},
                                   {"built", s.built},
-                                  {"triangles", s.triangles}};
+                                  {"triangles", s.triangles},
+                                  {"coarse", s.coarse},
+                                  {"restriding", s.restriding},
+                                  {"coarse_far", state.terrain_meshes->coarse_far}};
              }
              if (state.ground_relief != nullptr) {
                  const GroundReliefStats s = state.ground_relief->stats();

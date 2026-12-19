@@ -2430,3 +2430,104 @@ GIANT_TEST("voxel scene: stress: a camera moving tens of metres a frame, then th
     GIANT_CHECK(solid > 500);
     std::printf("    (the worst frame's voxel work in the flight, the windows following, finding and bricks: %.2f ms of a 1 ms budget)\n", static_cast<double>(worst));
 }
+
+GIANT_TEST("voxel scene: an instance given a mesh that stands for its removed one keeps its bricks; another mesh builds them again") {
+    Bench b;
+    GIANT_CHECK(b.voxels->init());
+    b.cubes_below = 8; // meshes 2 to 7 are the cube too
+    Instance in;
+    in.mesh = 2;
+    in.position = {0.0, 1.1, 0.0};
+    b.instances.push_back(in);
+    const auto settle = [&] {
+        u32 built = 0;
+        for (int frame = 0; frame < 400; ++frame) {
+            b.step();
+            built += b.voxels->stats().built;
+            if (frame > 4 && b.voxels->stats().pending == 0) break;
+        }
+        return built;
+    };
+    GIANT_CHECK(settle() > 0);
+    GIANT_CHECK(settle() == 0);
+    const DVec3 face{0.5, 1.0, 0.0};
+    GIANT_CHECK(b.voxels->probe(0, face) == VoxelProbe::solid);
+    // Mesh 3 takes mesh 2's place, the same surface (Renderer::replace_mesh): nothing is built.
+    b.voxels->stands_for(3, 2);
+    b.instances[0].mesh = 3;
+    ++b.version;
+    GIANT_CHECK(settle() == 0);
+    GIANT_CHECK(b.voxels->probe(0, face) == VoxelProbe::solid);
+    // Twice before the instance is seen again (3 to 4, 4 to 5): still the surface it had.
+    b.voxels->stands_for(4, 3);
+    b.voxels->stands_for(5, 4);
+    b.instances[0].mesh = 5;
+    ++b.version;
+    GIANT_CHECK(settle() == 0);
+    // What is built there next is built from the mesh it has now: moved, its bricks are made
+    // at the new place and cleared at the old.
+    b.instances[0].position = {4.0, 1.1, 0.0};
+    GIANT_CHECK(settle() > 0);
+    GIANT_CHECK(b.voxels->probe(0, face) != VoxelProbe::solid && b.voxels->probe(0, {4.5, 1.0, 0.0}) == VoxelProbe::solid);
+    // Another mesh without the word (removed, and one made in its place): built again.
+    b.voxels->forget_mesh(5);
+    b.instances[0].mesh = 2;
+    ++b.version;
+    GIANT_CHECK(settle() > 0);
+    // The word given, but the instance moved too: not the same surface there, built again.
+    b.voxels->stands_for(3, 2);
+    b.instances[0].mesh = 3;
+    b.instances[0].position = {0.0, 1.1, 0.0};
+    ++b.version;
+    GIANT_CHECK(settle() > 0);
+    GIANT_CHECK(b.voxels->probe(0, face) == VoxelProbe::solid);
+    // That miss does not spoil the next: the same surface again, nothing is built.
+    b.voxels->stands_for(4, 3);
+    b.instances[0].mesh = 4;
+    ++b.version;
+    GIANT_CHECK(settle() == 0);
+    b.voxels->stands_for(5, 4);
+    b.instances[0].mesh = 5;
+    ++b.version;
+    GIANT_CHECK(settle() == 0);
+}
+
+GIANT_TEST("voxel scene: a removed mesh's id taken by another mesh never shows the old one's voxels") {
+    // Mesh 1 is what `held` is: a 1 m cube, replaced (Renderer::replace_mesh) by mesh 2, the same;
+    // then id 1 is given to a sphere 3 m across before the copy was seen with mesh 2.
+    Bench b;
+    GIANT_CHECK(b.voxels->init());
+    b.cubes_below = 4;
+    b.held = std::make_shared<const geometry::ClusterMesh>(geometry::build_clusters(geometry::make_cube()));
+    Instance in;
+    in.mesh = 1;
+    in.position = {0.0, 1.1, 0.0};
+    b.instances.push_back(in);
+    const auto settle = [&] {
+        for (int frame = 0; frame < 400; ++frame) {
+            b.step();
+            if (frame > 4 && b.voxels->stats().pending == 0) break;
+        }
+    };
+    settle();
+    GIANT_CHECK(b.voxels->probe(0, {0.5, 1.0, 0.0}) == VoxelProbe::solid);
+    b.voxels->stands_for(2, 1);
+    geometry::TriangleMesh ball = geometry::make_sphere(32, 16);
+    for (geometry::Vertex& v : ball.vertices) v.position = v.position * 3.0f;
+    b.held = std::make_shared<const geometry::ClusterMesh>(geometry::build_clusters(ball));
+    b.voxels->id_reused(1);
+    // The first instance has mesh 2 now; another uses the new mesh 1, elsewhere.
+    b.instances[0].mesh = 2;
+    Instance other;
+    other.mesh = 1;
+    other.position = {0.0, 1.1, 3.0};
+    b.instances.push_back(other);
+    ++b.version;
+    settle();
+    GIANT_CHECK(b.voxels->probe(0, {0.5, 1.0, 0.0}) == VoxelProbe::solid); // the cube, as it was
+    const float r = b.held->bounds.radius;
+    GIANT_CHECK(r > 1.0f);
+    // The ball's own surface, well outside where a 1 m cube there would end.
+    GIANT_CHECK(b.voxels->probe(0, {0.0, 1.1, 3.0 + static_cast<double>(r) - 0.1}) == VoxelProbe::solid);
+    GIANT_CHECK(b.voxels->probe(0, {0.5, 1.0, 3.0}) != VoxelProbe::solid);
+}
