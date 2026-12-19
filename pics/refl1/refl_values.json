@@ -1,0 +1,110 @@
+{
+ "build": "PR 478 a12ccd6 (a12ccd65bb85fdb7ac1fe2fe9f246b29ec42fcaf), shaders via GIANT_SHADER_DIR compiled from same commit",
+ "settings": "night 23:00 rain wetness 0.6, lanterns on; noon rain wetness 0.6 road view",
+ "variants": {
+  "base": "unchanged",
+  "A": "resolve k_glossy_reflection_rough 0.5->0.4",
+  "B": "reflect across>3 branch off",
+  "C": "full ssr steps/refine when coarse",
+  "D": "B+C",
+  "E": "B + fade by across (8..32)"
+ },
+ "results": {
+  "base": {
+   "wetness": {
+    "spot1": 0.603,
+    "spot2": 0.606,
+    "spot3": 0.61,
+    "noon_road": 0.604
+   },
+   "night_frame_ms": {
+    "spot1": 7.42,
+    "spot2": 4.665,
+    "spot3": 5.269
+   },
+   "noon_frame_ms_median": 4.616,
+   "noon_screen_reflections_ms_median": 0.0836,
+   "errors": []
+  },
+  "B": {
+   "wetness": {
+    "spot1": 0.603,
+    "spot2": 0.606,
+    "spot3": 0.61,
+    "noon_road": 0.604
+   },
+   "night_frame_ms": {
+    "spot1": 7.705,
+    "spot2": 4.145,
+    "spot3": 4.922
+   },
+   "noon_frame_ms_median": 4.415,
+   "noon_screen_reflections_ms_median": 0.0791,
+   "errors": []
+  },
+  "C": {
+   "wetness": {
+    "spot1": 0.603,
+    "spot2": 0.606,
+    "spot3": 0.61,
+    "noon_road": 0.604
+   },
+   "night_frame_ms": {
+    "spot1": 7.563,
+    "spot2": 4.12,
+    "spot3": 3.897
+   },
+   "noon_frame_ms_median": 4.008,
+   "noon_screen_reflections_ms_median": 0.1146,
+   "errors": []
+  },
+  "D": {
+   "wetness": {
+    "spot1": 0.603,
+    "spot2": 0.606,
+    "spot3": 0.61,
+    "noon_road": 0.604
+   },
+   "night_frame_ms": {
+    "spot1": 9.163,
+    "spot2": 4.665,
+    "spot3": 5.331
+   },
+   "noon_frame_ms_median": 4.022,
+   "noon_screen_reflections_ms_median": 0.103,
+   "errors": []
+  },
+  "E": {
+   "wetness": {
+    "spot1": 0.603,
+    "spot2": 0.606,
+    "spot3": 0.61,
+    "noon_road": 0.604
+   },
+   "night_frame_ms": {
+    "spot1": 8.627,
+    "spot2": 4.172,
+    "spot3": 5.088
+   },
+   "noon_frame_ms_median": 3.973,
+   "noon_screen_reflections_ms_median": 0.0796,
+   "errors": []
+  },
+  "A": {
+   "wetness": {
+    "spot1": 0.603,
+    "spot2": 0.606,
+    "spot3": 0.61,
+    "noon_road": 0.604
+   },
+   "night_frame_ms": {
+    "spot1": 8.579,
+    "spot2": 5.597,
+    "spot3": 5.193
+   },
+   "noon_frame_ms_median": 4.49,
+   "noon_screen_reflections_ms_median": 0.0678,
+   "errors": []
+  }
+ }
+}
