@@ -265,6 +265,7 @@ struct CharacterState {
     bool on_steep = false;  // on a slope too steep: sliding
     Vec3 ground_normal{0.0f, 1.0f, 0.0f};
     BodyId ground = k_no_body; // the body stood on (or touched, sliding)
+    bool ground_moving = false; // that body is not fixed (a lift, a raft, a giant's foot)
     bool climbing = false;     // on a wall (`wall`: the body, `wall_normal`: out of it)
     bool mantling = false;     // pulling itself up onto a ledge
     BodyId wall = k_no_body;
@@ -456,14 +457,18 @@ public:
     // set_transform since is drawn there.
     std::optional<DrawnPose> drawn(BodyId id) const;
     // A character's feet where they are to be drawn now: between the last two
-    // steps (lerp(previous, position, step_fraction())), and on what carries
-    // it, climbs or holds it up (carrier, then the wall climbed, then the
-    // ground stood on, if that moves) as that is drawn this frame: its place
-    // on it blended between the steps and put where it is drawn (a kinematic
-    // body sent somewhere and not yet moved there: where it was sent, as its
-    // animation draws it; a dynamic one: drawn()). A rider on a lift, a
-    // giant's hand or a cutscene's platform stays on it at any frame rate.
+    // steps (lerp(previous, position, step_fraction())), and on what it rides
+    // (what carries it, what it pulls itself onto or climbs, else what it
+    // stands on; held: nothing) as that is drawn this frame: its place on it
+    // blended between the steps in its frame, put where it is drawn. A kinematic
+    // body sent with move_kinematic counts as where it was last sent (as its
+    // animation draws it), one moved by steps alone as drawn(), another
+    // character's body as that character is drawn. Getting on or off a ride,
+    // the gap is eased out over k_ride_ease seconds of the world's clock, not
+    // jumped. For the game thread, after this frame's sends (a send after it
+    // is drawn next frame); it keeps what it last drew (cheap: no allocation).
     std::optional<DVec3> character_drawn(CharacterId id) const;
+    static constexpr double k_ride_ease = 0.1;
 
     // Characters (see CharacterDesc). k_no_character when the description
     // has bad numbers (a radius too big for the height) or the world is full.

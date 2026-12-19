@@ -462,3 +462,52 @@ GIANT_TEST("physics drawn: a character on a sliding sled is drawn on the sled as
     }
     GIANT_CHECK(on > 100 && hi - lo < 0.02);
 }
+
+GIANT_TEST("physics drawn: jumping off a fast lift and landing on it again draws no jump, and held a rider is drawn where it is") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground_box());
+    DVec3 lift{0.0, 1.0, 0.0};
+    const BodyId body = physics.add(lift_at(lift));
+    CharacterDesc c;
+    c.position = {0.0, 1.3, 0.0};
+    const CharacterId rider = physics.add_character(c);
+    for (int i = 0; i < 60; ++i) physics.step(k_step);
+    DVec3 last = *physics.character_drawn(rider);
+    double worst = 0.0;
+    int flips = 0;
+    bool was_on = true;
+    for (int f = 0; f < 432; ++f) {
+        const double dt = 1.0 / 144.0;
+        lift.y += 8.0 * dt; // (up at 8 m/s: a jump off it is left a step's rise, 13 cm, behind)
+        physics.move_kinematic(body, lift, Quat{});
+        if (f % 144 == 40) physics.jump(rider, 6.0f);
+        physics.step(dt);
+        const DVec3 feet = *physics.character_drawn(rider);
+        const CharacterState s = *physics.character_state(rider);
+        const bool on = s.ground == body;
+        if (on != was_on) ++flips;
+        was_on = on;
+        // How far it was drawn to move this frame beyond what its own and the lift's speed take it.
+        const double most = (std::fabs(static_cast<double>(s.velocity.y)) + 8.0 + 2.0) * dt;
+        worst = std::max(worst, length(feet - last) - most);
+        last = feet;
+    }
+    GIANT_CHECK(flips >= 2);
+    GIANT_CHECK(worst < 0.01);
+    // Held (waiting for the ground under it): drawn where it is, not on the lift.
+    physics.hold_character(rider, true);
+    physics.step(k_step);
+    physics.step(k_step * 0.5);
+    const CharacterState s = *physics.character_state(rider);
+    double drift = 0.0;
+    const DVec3 first = *physics.character_drawn(rider);
+    for (int f = 0; f < 60; ++f) {
+        lift.y += 8.0 / 144.0;
+        physics.move_kinematic(body, lift, Quat{});
+        physics.step(1.0 / 144.0);
+        drift = std::max(drift, length(*physics.character_drawn(rider) - first));
+    }
+    GIANT_CHECK(drift < 0.15); // (only the ease of the last ride's gap, a step's rise at most)
+    (void)s;
+}

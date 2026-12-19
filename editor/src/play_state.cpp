@@ -308,6 +308,20 @@ bool PlayState::before_step(const world::Scene& scene, EditorCamera& camera, u64
     return true;
 }
 
+void PlayState::follow_ride(EditorCamera& camera) {
+    if (m_player == sim::k_no_character) return;
+    const std::optional<DVec3> drawn = m_physics.world().character_drawn(m_player);
+    if (!drawn) return;
+    const DVec3 by = *drawn - m_drawn_feet;
+    if (by.x == 0.0 && by.y == 0.0 && by.z == 0.0) return;
+    // (Carried along with what it rides, eyes, boom and all: nothing eased.)
+    camera.position = camera.position + by;
+    m_eye += by.y;
+    m_eye_at = m_eye_at + by;
+    m_feet_at = m_feet_at + by;
+    m_drawn_feet = *drawn;
+}
+
 void PlayState::after_step(EditorCamera& camera, double seconds) {
     const std::optional<sim::CharacterState> s = player();
     if (!s) return;
@@ -320,7 +334,7 @@ void PlayState::after_step(EditorCamera& camera, double seconds) {
     // Up a step (a small rise while on the ground): eased. Anything else
     // (falling, jumping, down a step) followed at once.
     const double rise = eye - m_eye;
-    if (s->on_ground && s->carrier == sim::k_no_body && !s->climbing && rise > 0.0 &&
+    if (s->on_ground && !s->ground_moving && s->carrier == sim::k_no_body && !s->climbing && rise > 0.0 &&
         rise <= static_cast<double>(m_settings.body.step_height) + 0.05) {
         m_eye += rise * (1.0 - std::exp(-k_eye_ease * dt));
     } else {
@@ -338,6 +352,7 @@ void PlayState::after_step(EditorCamera& camera, double seconds) {
     }
     camera.yaw_degrees = m_yaw;
     camera.pitch_degrees = m_pitch;
+    m_drawn_feet = at;
     m_eye_at = camera.position;
     m_feet_at = {at.x, m_eye - static_cast<double>(m_settings.eye_height), at.z};
     m_speed_at = s->on_ground && s->carrier == sim::k_no_body && !s->climbing ? Vec3{s->velocity.x, 0.0f, s->velocity.z} : Vec3{};

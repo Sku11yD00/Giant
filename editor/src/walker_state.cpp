@@ -751,6 +751,20 @@ void WalkerState::after_step() {
     }
 }
 
+void WalkerState::follow_rides() {
+    const sim::PhysicsWorld& world = m_physics.world();
+    for (auto& [id, w] : m_walkers) {
+        if (w.striding || w.character == sim::k_no_character) continue;
+        const std::optional<DVec3> at = world.character_drawn(w.character);
+        if (!at) continue;
+        world::Transform t;
+        t.position = *at + DVec3{0.0, w.lift * static_cast<double>(w.size), 0.0};
+        t.rotation = normalize(quat_from_axis_angle({0.0f, 1.0f, 0.0f}, w.yaw) * w.rotation);
+        t.scale = w.scale;
+        pose(id, t); // (unchanged: nothing)
+    }
+}
+
 void WalkerState::pose(world::EntityId id, const world::Transform& t) {
     const auto old = m_poses.find(id);
     if (old != m_poses.end() && old->second.position == t.position && old->second.scale == t.scale &&

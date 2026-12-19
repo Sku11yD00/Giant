@@ -3199,19 +3199,26 @@ leaves it still: a body at rest costs nothing a frame. Ragdolls (posed once
 more where they lie when they fall asleep) and wet bodies' waterlines follow
 the same poses.
 
-Characters riding something that moves (carried by it, climbing it, or
-standing on it) are drawn on it as it is drawn this frame
-(`PhysicsWorld::character_drawn`, used by the play camera, walkers and wet
-characters): their place on it before and after the last step, in its frame,
-blended by `step_fraction()` and put where it is drawn. A kinematic body sent
-with `move_kinematic` and not yet moved there (a cutscene's platform, a
-giant's hand or limb: drawn at the frame's pose by their animation) counts as
-where it was sent; a dynamic one as `drawn`. On still ground it is the plain
-blend. Stress (release, 200 riders, half carried in hands swinging at 8 m/s
-and turning 140 degrees a second, 30 to 240 Hz with 30% frame jitter): carried
-riders drawn 0.000 m off their hands (the plain blend: 0.17 to 2.2 m off);
-about 40 to 80 ns a character; walking off a swaying platform onto the ground
-draws no pop. `ScenePhysics::poses()` is where things are drawn; a game
+Characters riding something that moves (carried by it, pulling up onto or
+climbing it, or standing or sliding on it; held: nothing) are drawn on it as
+it is drawn this frame (`PhysicsWorld::character_drawn`, used by the play
+camera, walkers and wet characters): their place on it before and after the
+last step, in its frame, blended by `step_fraction()` and put where it is
+drawn. A kinematic body sent with `move_kinematic` counts as where it was last
+sent (a cutscene's platform, a giant's hand, seat or limb: drawn at the
+frame's pose by their animation), one moved by steps alone as `drawn`, another
+character's body as that character is drawn; on still ground it is the plain
+blend. Getting on or off a ride (a jump off a rising lift, let go from a
+hand), the gap between the two is eased out over `k_ride_ease` (0.1 s), not
+jumped. Hands, seats and limbs are sent after the animation, late in the
+frame, so the editor draws walkers and the play camera on them once more then
+(`WalkerState::follow_rides`, `PlayState::follow_ride`; not over a cutscene's
+camera). The play camera's ease up steps is off on moving ground (it would
+trail a lift). Stress (release, 200 riders, half carried in hands swinging at
+8 m/s and turning 140 degrees a second, 30 to 240 Hz with 30% frame jitter):
+carried riders drawn 0.000 m off their hands (the plain blend: 0.17 to 2.2 m
+off); 55 to 80 ns a character; walking off a swaying platform and jumping off
+an 8 m/s lift draw no jump. `ScenePhysics::poses()` is where things are drawn; a game
 save keeps where the bodies are (`body_at`).
 
 Cost (release build, 4 cores, stress probe): 8,000 cubes and spheres falling
@@ -7084,9 +7091,10 @@ always). Another scene forgets what was driven. The set is compared each
 frame (a hash lookup an entity; nothing queued or allocated when it is the
 same); `get_physics` reports `driven`. A character riding one is drawn on it
 as the frame draws it (`PhysicsWorld::character_drawn`, see "Drawing bodies
-between steps"), not a step behind. Limit: a character standing on one carried
-sideways lags it by a step's motion as it starts (the physics, not the drawing). Stress: a cutscene's 64 tracks each sweeping a wall through four
-crates cost 0.9 ms a frame on average in a debug ASan build (letting all 64
+between steps"), not a step behind. Limit: a character standing on one
+carried sideways lags it by a step's motion as it starts (the physics, not
+the drawing).
+Stress: a cutscene's 64 tracks each sweeping a wall through four crates cost 0.9 ms a frame on average in a debug ASan build (letting all 64
 go: 0.45 ms); growing all 64 every frame as they sweep, 1.4-1.9 ms.
 
 ## Where water goes (living-ground plan, piece 1)
