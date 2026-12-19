@@ -797,3 +797,43 @@ GIANT_TEST("physics stress: a cutscene's most tracks (64) drive their bodies thr
     std::printf("[stress] let 64 go: %.3f ms\n", gone);
     GIANT_CHECK(f.physics.driven() == 0 && all / 240.0 < 1.0);
 }
+
+GIANT_TEST("physics stress: 64 tracks growing every frame rescale their bodies, never compounded") {
+    Fixture f;
+    f.create({{"shape", "plane"}, {"position", {0, 0, 0}}, {"scale", {400, 1, 400}}});
+    std::unordered_map<world::EntityId, world::Transform> posed;
+    std::vector<world::EntityId> walls;
+    for (int i = 0; i < 64; ++i) {
+        const world::EntityId id = f.create({{"shape", "cube"}, {"position", {0, 1, i * 3.0}}, {"scale", {0.5, 2, 2}}});
+        posed[id] = f.state.scene.find(id)->transform;
+        walls.push_back(id);
+        for (int k = 0; k < 4; ++k) f.create({{"shape", "cube"}, {"position", {2.0 + k * 1.2, 0.5, i * 3.0}}, {"body", "dynamic"}});
+    }
+    f.physics.set_simulating(true);
+    f.physics.flush(f.state.scene);
+    double most = 0.0, all = 0.0;
+    for (int frame = 0; frame < 240; ++frame) {
+        // Each grows 1x to 3x thick along x over the 4 s (a new scale every frame), and moves on.
+        const float grown = 1.0f + 2.0f * static_cast<float>(frame + 1) / 240.0f;
+        for (auto& [id, pose] : posed) {
+            pose.position.x = 4.0 * (frame + 1) / 240.0;
+            pose.scale = {0.5f * grown, 2.0f, 2.0f};
+        }
+        const auto start = std::chrono::steady_clock::now();
+        f.physics.drive_posed(f.state.scene, posed, 1.0 / 60.0);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        if (frame > 0) { // (the first: their kinematic bodies queued, made where sent)
+            most = std::max(most, ms);
+            all += ms;
+        }
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 1.0 / 60.0}}).ok);
+    }
+    std::printf("[stress] drive + rescale 64 tracks: %.4f ms a frame on average, %.4f at most\n", all / 239.0, most);
+    // Each wall's far face where its pose puts it (x 4 + 0.75 = 4.75 m), not scaled again over its last scale.
+    for (const world::EntityId id : {walls.front(), walls.back()}) {
+        const DVec3 at = f.state.scene.find(id)->transform.position;
+        const auto hit = f.physics.world().raycast({10.0, 1.0, at.z}, {-1.0f, 0.0f, 0.0f}, 20.0);
+        GIANT_CHECK(hit && std::fabs(hit->point.x - 4.75) < 0.02);
+    }
+    GIANT_CHECK(all / 239.0 < 4.0); // (a debug ASan build: a new shape and a wake query a body a frame)
+}
