@@ -5,6 +5,7 @@
 #include "giant/world/water.h"
 
 #include <algorithm>
+#include <tuple>
 #include <cmath>
 #include <limits>
 
@@ -504,6 +505,7 @@ void NavState::follow_loose(const world::Scene& scene) {
 
 void NavState::update(const world::Scene& scene) {
     ++m_frame;
+    m_now_spent = 0;
     follow_water(scene);
     follow_loose(scene);
     refollow(scene, refollows_per_frame);
@@ -555,8 +557,12 @@ void NavState::update(const world::Scene& scene) {
         it = m_dirty.erase(it);
         start(scene, c);
     }
-    // Searches moved on, sharing the budget.
-    u64 budget = nodes_per_frame;
+    // Searches moved on, sharing the budget: the oldest first while it has
+    // done less than long_search_work (an ordinary way, done in a few frames,
+    // each finished in turn), then those past it by the least done so far (a
+    // far or walled-in `to` searching a million samples keeps no ordinary way
+    // waiting behind it, nor one another).
+    std::vector<std::tuple<bool, u64, SearchId>> moving;
     for (auto& [id, entry] : m_searches) {
         if (!entry.waits.empty()) {
             const bool fresh = std::none_of(entry.waits.begin(), entry.waits.end(), [&](world::CellCoord c) {
@@ -580,8 +586,15 @@ void NavState::update(const world::Scene& scene) {
                 m_used[world::cell_of(end)] = m_frame;
             }
         }
-        if (budget == 0) continue;
-        nav::PathSearch& search = *entry.search;
+        const u64 work = entry.search->work();
+        const bool long_one = work >= long_search_work;
+        moving.emplace_back(long_one, long_one ? work : u64{id}, id);
+    }
+    std::sort(moving.begin(), moving.end());
+    u64 budget = nodes_per_frame;
+    for (const auto& [long_one, order, id] : moving) {
+        if (budget == 0) break;
+        nav::PathSearch& search = *m_searches.at(id).search;
         for (int tries = 0; tries < 4 && budget > 0; ++tries) {
             if (search.state() == nav::SearchState::missing && m_map.find(search.missing_tile()) == nullptr) {
                 want(search.missing_tile());
@@ -593,13 +606,15 @@ void NavState::update(const world::Scene& scene) {
             const u64 spent = std::max<u64>(1, search.work() - before);
             budget = spent >= budget ? 0 : budget - spent;
         }
-        if (search.state() != nav::SearchState::found) continue;
+    }
+    for (auto& [id, entry] : m_searches) {
+        if (!entry.waits.empty() || entry.search->state() != nav::SearchState::found) continue;
         // Found over a tile older than what it is built from (a wall put
         // down there, not built in yet): searched again once it is.
         if (entry.checked) continue;
         entry.checked = true;
         if (entry.redone >= 4) continue; // as found (the map keeps changing under it)
-        const std::vector<DVec3>& path = search.path();
+        const std::vector<DVec3>& path = entry.search->path();
         for (usize k = 0; k + 1 < path.size(); ++k) {
             const double d = std::hypot(path[k + 1].x - path[k].x, path[k + 1].z - path[k].z);
             const int steps = static_cast<int>(std::ceil(d / 8.0)) + 1;
@@ -643,6 +658,12 @@ bool NavState::settled(SearchId id) const {
 
 void NavState::cancel(SearchId id) { m_searches.erase(id); }
 
+usize NavState::searches_waiting() const {
+    return static_cast<usize>(std::count_if(m_searches.begin(), m_searches.end(), [](const auto& e) {
+        return !e.second.waits.empty() || e.second.search->state() == nav::SearchState::missing;
+    }));
+}
+
 const nav::NavTile* NavState::tile_now(const world::Scene& scene, world::CellCoord cell) {
     follow_water(scene);
     refollow(scene, m_refollow.size());
@@ -658,7 +679,7 @@ const nav::NavTile* NavState::tile_now(const world::Scene& scene, world::CellCoo
 }
 
 std::unique_ptr<nav::PathSearch> NavState::find_path_now(const world::Scene& scene, const DVec3& from, const DVec3& to,
-                                                         u32 max_tiles_now, u32* built, bool* stale) {
+                                                         u32 max_tiles_now, u32* built, bool* stale, u64 work_now) {
     follow_water(scene);
     refollow(scene, m_refollow.size()); // a kit or mesh changed just now: its users as they are (a command)
     u32 made = 0;
@@ -686,11 +707,19 @@ std::unique_ptr<nav::PathSearch> NavState::find_path_now(const world::Scene& sce
         }
     }
     std::unique_ptr<nav::PathSearch> search;
+    u64 spent = 0; // by searches before this one (searched again past stale tiles)
     for (;;) {
+        if (search) spent += search->work();
         search = std::make_unique<nav::PathSearch>(m_map, from, to);
         for (;;) {
-            nav::SearchState state = search->advance(1u << 20);
-            while (state == nav::SearchState::searching) state = search->advance(1u << 20); // to the end (max_nodes bounds it)
+            // To the end (max_nodes bounds it), or to work_now.
+            const auto slice = [&] {
+                const u64 done = spent + search->work();
+                const u64 left = done >= work_now ? 0 : work_now - done;
+                return static_cast<u32>(std::min<u64>(left, 1u << 20));
+            };
+            nav::SearchState state = slice() > 0 ? search->advance(slice()) : search->state(); // (on past a tile built)
+            while (state == nav::SearchState::searching && slice() > 0) state = search->advance(slice());
             if (state != nav::SearchState::missing || made >= max_tiles_now) break;
             tile_now(scene, search->missing_tile());
             ++made;

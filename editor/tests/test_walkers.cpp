@@ -163,3 +163,56 @@ GIANT_TEST("walkers: one walked into a wall is stuck and looks for its way again
     GIANT_CHECK(wb->phase == WalkerState::Phase::arrived && wb->searches == 1);
     GIANT_CHECK(std::hypot(wb->feet.x - 24.0, wb->feet.z - 20.4) < 0.5);
 }
+
+GIANT_TEST("walkers: many sent in one frame share its searching; past it they find their way over the next frames") {
+    Fixture f;
+    f.create({{"shape", "plane"}, {"position", {32.0, 0.0, 32.0}}, {"scale", {40.0, 1.0, 40.0}}});
+    f.create({{"shape", "cube"}, {"position", {32.0, 1.5, 32.0}}, {"scale", {0.5, 3.0, 12.0}}});
+    const world::EntityId a = f.person(24.0, 32.0);
+    const world::EntityId b = f.person(24.0, 28.0);
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    f.nav.searching_now_per_frame = 200; // less than one way round the wall
+    GIANT_CHECK(f.nav.search_now_left() == 200);
+    ai::CommandResult r = f.run("walk_to", {{"id", a}, {"to", {40.0, 0.0, 32.0}}});
+    GIANT_CHECK(r.ok && r.value["phase"] == "searching"); // its share spent, the way not yet found
+    GIANT_CHECK(f.nav.search_now_left() == 0);
+    r = f.run("walk_to", {{"id", b}, {"to", {40.0, 0.0, 28.0}}});
+    GIANT_CHECK(r.ok && r.value["phase"] == "searching"); // none left this frame: not searched here at all
+    // The next frames: both find their way and walk round the wall.
+    for (int k = 0; k < 60 && (f.walkers.find(a)->phase != WalkerState::Phase::arrived ||
+                               f.walkers.find(b)->phase != WalkerState::Phase::arrived); ++k) {
+        f.nav.update(f.state.scene);
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 0.5}}).ok);
+    }
+    GIANT_CHECK(f.walkers.find(a)->phase == WalkerState::Phase::arrived);
+    GIANT_CHECK(f.walkers.find(b)->phase == WalkerState::Phase::arrived);
+    GIANT_CHECK(std::hypot(f.walkers.find(a)->feet.x - 40.0, f.walkers.find(a)->feet.z - 32.0) < 0.7);
+    // A new frame: its share back.
+    f.nav.update(f.state.scene);
+    GIANT_CHECK(f.nav.search_now_left() == 200);
+}
+
+GIANT_TEST("walkers: searches with no way (into a big pen) do not keep a short one waiting behind them") {
+    Fixture f;
+    f.create({{"shape", "plane"}, {"position", {32.0, 0.0, 32.0}}, {"scale", {64.0, 1.0, 64.0}}});
+    // A pen at (40, 40), 28 m a side (too big to be seen closed at once): four walls, no way in.
+    for (int k = 0; k < 4; ++k) {
+        const double a = k * 1.5707963267948966;
+        f.create({{"shape", "cube"}, {"position", {40.0 + 14.0 * std::cos(a), 1.5, 40.0 + 14.0 * std::sin(a)}},
+                  {"rotation", {{"yaw", k * 90.0}}}, {"scale", {0.5, 3.0, 28.6}}});
+    }
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    f.nav.follow(f.state.scene, f.state.scene.untaken_changes());
+    GIANT_CHECK(f.nav.tile_now(f.state.scene, {0, 0}) != nullptr);
+    f.nav.nodes_per_frame = 256; // (a small budget: the hopeless ones' work outlasts the test)
+    f.nav.long_search_work = 1024; // (past it, a search waits behind ordinary ones)
+    std::vector<NavState::SearchId> hopeless;
+    for (int k = 0; k < 4; ++k) hopeless.push_back(f.nav.find_path({6.0 + k, 0.0, 6.0}, {40.0, 0.0, 40.0}));
+    for (int k = 0; k < 30; ++k) f.nav.update(f.state.scene); // they have searched a while (and built their tiles)
+    const NavState::SearchId shortway = f.nav.find_path({8.0, 0.0, 20.0}, {16.0, 0.0, 24.0});
+    int frames = 0;
+    for (; frames < 40 && !f.nav.settled(shortway); ++frames) f.nav.update(f.state.scene);
+    GIANT_CHECK(f.nav.settled(shortway) && f.nav.search(shortway)->state() == nav::SearchState::found);
+    GIANT_CHECK(frames < 10);
+    for (const NavState::SearchId id : hopeless) GIANT_CHECK(!f.nav.settled(id)); // still at it
+}

@@ -6,12 +6,14 @@
 #include <atomic>
 #include <cmath>
 #include <limits>
+#include <unordered_set>
 
 namespace giant::nav {
 
 namespace {
 
 constexpr float k_nan = std::numeric_limits<float>::quiet_NaN();
+constexpr usize k_walled_in = 2048; // samples the ground reached from a search's end is looked over for an enclosure (about 22 m x 22 m)
 constexpr u32 k_lookahead = 64; // samples a straight run is looked along when pulling the path straight
 // The estimate to the end a hair over: among equal paths the one nearer the
 // end is looked at first (far fewer samples on open ground), at most 0.1%
@@ -405,6 +407,17 @@ SearchState PathSearch::advance(u32 nodes) {
         seen(m_gi, m_gj); // the end's tile watched too
         seen(m_si, m_sj).g = 0.0f;
         m_open.push({0.0f, m_si, m_sj});
+        m_wall_reached = {key_of(m_gi, m_gj)};
+        m_wall_todo = {{m_gi, m_gj}};
+    }
+    if (!m_wall_todo.empty()) {
+        // (Within the budget: what is left of it goes on next call.)
+        if (end_walled_in(looked, budget)) {
+            m_state = SearchState::failed;
+            m_reason = "no way there (the end is walled in)";
+            return spent();
+        }
+        if (!m_wall_todo.empty()) return spent();
     }
     if (m_phase != Phase::search) {
         if (finish(looked, budget)) m_state = SearchState::found;
@@ -495,6 +508,49 @@ PathSearch::Seen& PathSearch::seen(i64 i, i64 j) {
     return m_blocks[m_last_block][static_cast<usize>(lj) * k_nav_side + static_cast<usize>(li)];
 }
 
+bool PathSearch::end_walled_in(u64& looked, u64 budget) {
+    // The ground one can reach from the end (the way between two samples is
+    // the same both ways): if it closes within k_walled_in samples and the
+    // start is not in it, there is no way there, found now and not after the
+    // whole search space (a million samples) is looked at. Ground not built
+    // yet: not known (the search finds out). Done (or given up), m_wall_todo
+    // is left empty.
+    static constexpr int k_di[8] = {1, -1, 0, 0, 1, 1, -1, -1};
+    static constexpr int k_dj[8] = {0, 0, 1, -1, 1, -1, 1, -1};
+    const float step = m_map.settings().step_height;
+    const auto give_up = [&] {
+        m_wall_todo = {};
+        m_wall_reached = {};
+        return false;
+    };
+    while (!m_wall_todo.empty()) {
+        if (looked >= budget) return false;
+        const auto [ci, cj] = m_wall_todo.back();
+        m_wall_todo.pop_back();
+        ++looked;
+        if (ci == m_si && cj == m_sj) return give_up();
+        const NavMap::Sample hs = at(ci, cj);
+        const auto steps = [&](const NavMap::Sample& to) {
+            return (hs.deep && to.deep) || std::fabs(to.height - hs.height) <= step;
+        };
+        for (int d = 0; d < 8; ++d) {
+            const i64 i = ci + k_di[d], j = cj + k_dj[d];
+            const NavMap::Sample s = at(i, j);
+            if (!s.built) return give_up();
+            if (!s.walkable || !steps(s)) continue;
+            if (d >= 4) {
+                const NavMap::Sample a = at(ci + k_di[d], cj), b = at(ci, cj + k_dj[d]);
+                if (!a.walkable || !b.walkable || !steps(a) || !steps(b)) continue;
+            }
+            if (!m_wall_reached.insert(key_of(i, j)).second) continue;
+            if (m_wall_reached.size() > k_walled_in) return give_up(); // open enough: the search finds out
+            m_wall_todo.emplace_back(i, j);
+        }
+    }
+    m_wall_reached = {};
+    return true;
+}
+
 NavMap::Sample PathSearch::at(i64 i, i64 j) {
     const world::CellCoord c = NavMap::cell_of_sample(i, j);
     if (m_tile_version != m_map.version() || !(c == m_tile_cell)) {
@@ -565,6 +621,7 @@ bool PathSearch::finish(u64& looked, u64 budget) {
                 m_anchor = 0;
                 m_best = 1;
                 m_k = 2;
+                m_far_tried = false;
                 m_phase = Phase::pull;
                 break;
             }
@@ -574,9 +631,26 @@ bool PathSearch::finish(u64& looked, u64 budget) {
         if (m_phase == Phase::walk) return false;
     }
     // Pulled straight: from each corner, as far along as the way is clear
-    // (each line looked along costs its length).
+    // (each line looked along costs its length). The lookahead's farthest
+    // sample is looked at first: clear (open ground, most of a long way), the
+    // corner goes there at once, one line looked along, not the lookahead's
+    // every line (sixty-odd times the work).
     while (m_anchor + 1 < m_cells.size()) {
         if (looked >= budget) return false;
+        if (!m_far_tried) {
+            m_far_tried = true;
+            const usize far = std::min(m_cells.size() - 1, m_anchor + k_lookahead);
+            if (far > m_anchor + 1) {
+                const auto [ai, aj] = m_cells[m_anchor];
+                const auto [bi, bj] = m_cells[far];
+                looked += static_cast<u64>(std::llabs(bi - ai) + std::llabs(bj - aj)) + 1;
+                if (clear_line(ai, aj, bi, bj)) {
+                    m_best = far;
+                    m_k = far + 1; // (past the lookahead or the end: the corner goes there)
+                    continue;
+                }
+            }
+        }
         if (m_k < m_cells.size() && m_k <= m_anchor + k_lookahead) {
             const auto [ai, aj] = m_cells[m_anchor];
             const auto [bi, bj] = m_cells[m_k];
@@ -590,6 +664,7 @@ bool PathSearch::finish(u64& looked, u64 budget) {
         m_anchor = m_best;
         m_best = m_anchor + 1;
         m_k = m_anchor + 2;
+        m_far_tried = false;
     }
     // Collinear corners left by the lookahead's limit: merged.
     const float step = m_map.settings().step_height;

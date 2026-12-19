@@ -8,6 +8,7 @@
 
 #include "giant/core/assert.h"
 
+#include <algorithm>
 #include <string>
 
 namespace giant::editor {
@@ -70,7 +71,8 @@ void register_walker_commands(ai::CommandRegistry& registry, EditorState& state)
         {"walk_to",
          "Sends an entity walking to `to` (world metres) at `speed` m/s (default 1.4, a walk; 3 a jog; 6 a "
          "run) while simulating (simulate on first): it becomes a character that walks the way find_path "
-         "finds (built now when it takes at most 64 tiles, else over the next frames), turning to face "
+         "finds (found now when it takes at most 64 tiles and a share of this frame's searching, else over the "
+         "next frames: phase \"searching\"), turning to face "
          "where it goes, walking up steps and slopes, stepping round other walkers, and stopping at the end. "
          "The entity must have body \"none\" (it walks as a character, not as its own body); a cube's or "
          "sphere's feet are its bottom, a mesh's or kit's its origin. Drawn where it walks; the scene keeps "
@@ -103,9 +105,15 @@ void register_walker_commands(ai::CommandRegistry& registry, EditorState& state)
              // The way now, if it is near enough to find at once.
              std::vector<DVec3> path;
              const std::optional<DVec3> feet = state.walkers->feet_of(state.scene, id);
-             if (feet && state.physics->simulating() && !state.walkers->strides(state.scene, id)) {
+             // Within the frame's share of searching at once: past it (many
+             // sent in one frame, or a far or walled-in `to`) it searches over
+             // the next frames as a walker does when sent on.
+             const u64 now = state.nav->search_now_left();
+             if (feet && now > 0 && state.physics->simulating() && !state.walkers->strides(state.scene, id)) {
                  bool stale = false;
-                 const std::unique_ptr<nav::PathSearch> s = state.nav->find_path_now(state.scene, *feet, to, 64, nullptr, &stale);
+                 const std::unique_ptr<nav::PathSearch> s =
+                     state.nav->find_path_now(state.scene, *feet, to, 64, nullptr, &stale, now);
+                 state.nav->spend_search_now(std::max<u64>(1, s->work()));
                  if (s->state() == nav::SearchState::found && !stale) path = s->path(); // (stale: searched over frames)
                  if (s->state() == nav::SearchState::failed) {
                      return CommandResult::failure(std::string("no way there: ") + s->reason());

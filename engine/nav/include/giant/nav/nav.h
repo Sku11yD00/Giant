@@ -49,6 +49,7 @@
 #include <queue>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace giant::nav {
@@ -179,6 +180,11 @@ private:
     // The found path made, within the budget left (false: not yet).
     bool finish(u64& looked, u64 budget);
     bool clear_line(i64 ai, i64 aj, i64 bi, i64 bj) const;
+    // Whether the ground one can reach from the end closes round it, small,
+    // without the start (no way there, known at once); over calls, within
+    // the budget (false while m_wall_todo is left).
+    bool end_walled_in(u64& looked, u64 budget);
+    static u64 key_of(i64 i, i64 j) { return (static_cast<u64>(i) << 32) ^ (static_cast<u64>(j) & 0xFFFFFFFFu); }
     DVec3 point(i64 i, i64 j) const;
 
     const NavMap& m_map;
@@ -221,6 +227,9 @@ private:
     std::vector<std::pair<i64, i64>> m_cells;
     i64 m_wi = 0, m_wj = 0;
     usize m_anchor = 0, m_best = 0, m_k = 0;
+    std::unordered_set<u64> m_wall_reached; // end_walled_in's samples reached
+    std::vector<std::pair<i64, i64>> m_wall_todo;
+    bool m_far_tried = false; // the lookahead's farthest sample looked at straight from this anchor
     std::vector<DVec3> m_path;
 };
 

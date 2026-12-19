@@ -217,6 +217,31 @@ GIANT_TEST("nav: enclosed, there is no way out; a gap lets it through") {
     GIANT_CHECK(via_gate);
 }
 
+GIANT_TEST("nav: an end walled in fails at once, not after the whole map is searched; out of a big pen, the search finds out") {
+    const world::Terrain f = ground(0, 1, 0, 1, flat);
+    std::vector<Obstacle> pen = {box(28.0, 11.0, 32.0, 0.2f, 1.0f, 4.2f), box(36.0, 11.0, 32.0, 0.2f, 1.0f, 4.2f),
+                                 box(32.0, 11.0, 28.0, 4.2f, 1.0f, 0.2f), box(32.0, 11.0, 36.0, 4.2f, 1.0f, 0.2f)};
+    NavMap map;
+    build(map, f, pen, 0, 1, 0, 1);
+    PathSearch in(map, {100.0, 10.0, 100.0}, {32.0, 10.0, 32.0});
+    GIANT_CHECK(in.advance(1u << 16) == SearchState::failed);
+    GIANT_CHECK(std::string(in.reason()).find("walled in") != std::string::npos);
+    GIANT_CHECK(in.nodes() == 0 && in.work() < 1024); // the pen's inside, a few hundred samples
+    // From inside to inside: found.
+    PathSearch within(map, {30.0, 10.0, 30.0}, {34.0, 10.0, 34.0});
+    GIANT_CHECK(run(within) == SearchState::found);
+    // A pen 40 m a side (past what is looked over at once): failed by the search itself.
+    const std::vector<Obstacle> big = {box(44.0, 11.0, 64.0, 0.2f, 1.0f, 20.2f), box(84.0, 11.0, 64.0, 0.2f, 1.0f, 20.2f),
+                                       box(64.0, 11.0, 44.0, 20.2f, 1.0f, 0.2f), box(64.0, 11.0, 84.0, 20.2f, 1.0f, 0.2f)};
+    NavMap wide;
+    build(wide, f, big, 0, 1, 0, 1);
+    PathSearch far_in(wide, {10.0, 10.0, 10.0}, {64.0, 10.0, 64.0});
+    GIANT_CHECK(far_in.advance(1u << 12) == SearchState::searching);
+    GIANT_CHECK(run(far_in) == SearchState::failed);
+    GIANT_CHECK(std::string(far_in.reason()).find("walled in") == std::string::npos);
+    GIANT_CHECK(far_in.nodes() > 4096);
+}
+
 GIANT_TEST("nav: with no terrain, a floor is the ground; walls on it block, a crate on it is stood on") {
     const world::Terrain t; // none
     const Obstacle floor = box(32.0, -0.5, 32.0, 20.0f, 0.5f, 20.0f);   // top at 0
@@ -298,9 +323,9 @@ GIANT_TEST("nav: far-off places fail; stacked low things are stood on whatever t
 
 GIANT_TEST("nav: a search spent on max_nodes fails as too far, though one call's budget ran out first") {
     const world::Terrain t = ground(0, 0, 0, 0, flat);
-    // The end walled in.
-    const Obstacle ring[] = {box(40.0, 11.0, 36.0, 4.0f, 2.0f, 0.3f), box(40.0, 11.0, 44.0, 4.0f, 2.0f, 0.3f),
-                             box(36.0, 11.0, 40.0, 0.3f, 2.0f, 4.0f), box(44.0, 11.0, 40.0, 0.3f, 2.0f, 4.0f)};
+    // The end walled in, in a pen too big to be seen closed at once (30 m a side).
+    const Obstacle ring[] = {box(40.0, 11.0, 25.0, 15.3f, 2.0f, 0.3f), box(40.0, 11.0, 55.0, 15.3f, 2.0f, 0.3f),
+                             box(25.0, 11.0, 40.0, 0.3f, 2.0f, 15.3f), box(55.0, 11.0, 40.0, 0.3f, 2.0f, 15.3f)};
     NavMap map;
     build(map, t, ring, 0, 0, 0, 0);
     SearchLimits limits;
