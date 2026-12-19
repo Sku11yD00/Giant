@@ -92,7 +92,7 @@ def main() -> int:
             options.append(a)
         else:
             letters.append(a)
-    sections = set("".join(letters).upper()) or set("ABCDEFG")
+    sections = set("".join(letters).upper()) or set("ABCDEFG")  # (H, round two: by name)
     here = os.path.dirname(os.path.abspath(__file__))
     out = os.path.join(here, "landscape_stress_out")
     os.makedirs(out, exist_ok=True)
@@ -630,7 +630,84 @@ def main() -> int:
               {"layers": [dict(layers[0], relief_map="no_such_relief.png")]}, expect_fail=True)
         timed("G_layers_back", "set_terrain_layers", {"layers": layers}, hover=10)
 
-    plan = [("A", biggest_ground), ("B", flights), ("C", stomps), ("D", sculpting), ("E", painting), ("F", extremes), ("G", textured)]
+    def round_two():
+        """Stomps where more is going on: on relief ground, in dense scatter, across painted
+        seams, on ground whose meshes still build, and one crater over hundreds of tiles."""
+        need_ground()
+
+        def relief_wait(step, limit_s=60):
+            t0 = time.monotonic()
+            frames_since()
+            times, r = [], {}
+            while time.monotonic() - t0 < limit_s:
+                editor.hover(30)
+                more, _ = frames_since()
+                times += more
+                r = tool("get_terrain").get("relief", {})
+                if not r.get("building") and not r.get("held"):
+                    break
+            row(step, None, times, False, {"relief": r, "wait_s": round(time.monotonic() - t0, 1)})
+
+        gy = ground(0, 0)
+        cam([0, gy + 1.7, -6], [0, gy, 30])
+        wait_built("H_view_settled")
+        editor.hover(240)
+        timed("H_relief_on", "set_terrain_relief", {"on": True, "detail": 6, "reach": 1}, hover=10)
+        relief_wait("H_relief_built")
+        timed("H_simulate_on", "simulate", {"on": True})
+        try:
+            # (1) Footprints and craters in the relief ring by the camera: its dense tiles rebuild.
+            for k in range(20):
+                timed(f"H_relief_step_{k}", "dent_ground",
+                      {"point": [(-1) ** k * 3.0, 0, 6.0 + 2.5 * k], "radius": 2.5, "depth": 0.8, "stretch": 2.4, "yaw": 0}, hover=18)
+            relief_wait("H_relief_after_steps")
+            for k in range(5):
+                timed(f"H_relief_crater_{k}", "dent_ground", {"point": [20.0 * k - 40, 0, 70], "radius": 30, "depth": 12, "rim": 1.0}, hover=30)
+            relief_wait("H_relief_after_craters")
+            shot("H_relief_stomped")
+            # (2) Dense scatter round the camera, then the same.
+            timed("H_scatter_dense", "add_scatter_layer",
+                  {"name": "probe blades", "dense": True, "reach": 40, "spacing": 0.4, "density": 0.85, "jitter": 1.0, "seed": 3,
+                   "items": [{"shape": "cube", "scale": [0.05, 0.4], "base_color": [0.16, 0.3, 0.07], "roughness": 0.8}]},
+                  hover=240, may_fail=True)
+            for k in range(20):
+                timed(f"H_scatter_step_{k}", "dent_ground",
+                      {"point": [(-1) ** k * 3.0 + 12, 0, 6.0 + 2.5 * k], "radius": 2.5, "depth": 0.8, "stretch": 2.4, "yaw": 0}, hover=18)
+            timed("H_scatter_crater", "dent_ground", {"point": [30, 0, 25], "radius": 20, "depth": 8, "rim": 1.0}, hover=120)
+            shot("H_scatter_stomped")
+            # (3) Painted seams: three layers in stripes, stomps along the seam.
+            colours = [[0.3, 0.3, 0.25], [0.2, 0.3, 0.1], [0.45, 0.4, 0.3], [0.5, 0.5, 0.5]]
+            timed("H_layers", "set_terrain_layers", {"layers": [{"base_color": c, "tiling": 4.0} for c in colours]}, hover=30)
+            for layer in range(1, 4):
+                timed(f"H_paint_{layer}", "paint_terrain",
+                      {"layer": layer, "points": [[-60 + 40 * layer, -20], [-60 + 40 * layer, 120]], "radius": 20, "strength": 1})
+            for k in range(20):
+                timed(f"H_seam_step_{k}", "dent_ground", {"point": [-40 + 4.0 * k, 0, 20 + 3.0 * k], "radius": 4, "depth": 1.5}, hover=18)
+            shot("H_seams_stomped")
+            # (4) Craters over hundreds of tiles (more than 256 crush tiles), with the scatter standing.
+            # The biggest crater a command takes is 200 m, so nine of them side by side, one a frame or so.
+            for k in range(9):
+                timed(f"H_big_crater_{k}", "dent_ground",
+                      {"point": [-350 + 350 * (k % 3), 0, 600 + 350 * (k // 3)], "radius": 200, "depth": 100, "rim": 1.0},
+                      hover=2 if k < 8 else 240)
+            wait_built("H_big_craters_rebuilt")
+        finally:
+            timed("H_simulate_off_restore", "simulate", {"on": False}, hover=120)
+        wait_built("H_rebuilt_after_restore")
+        timed("H_simulate_on_again", "simulate", {"on": True}, hover=60)
+        timed("H_simulate_off_again", "simulate", {"on": False}, hover=60)
+        # (5) Edits on ground whose meshes still build: sculpt, paint and dents straight after a create.
+        timed("H_new_ground", "create_terrain", {"from": [6000, 6000], "to": [7023, 7023], "hills": HILLS, "samples": 64}, hover=2, may_fail=True)
+        timed("H_sculpt_while_building", "sculpt_terrain", {"op": "raise", "points": [[6500, 6500]], "radius": 300, "strength": 40}, hover=2, may_fail=True)
+        timed("H_paint_while_building", "paint_terrain", {"layer": 1, "points": [[6500, 6500]], "radius": 300, "strength": 1}, hover=2, may_fail=True)
+        timed("H_undo_while_building", "undo", hover=2)
+        timed("H_remove_while_building", "remove_terrain", {"from": [6000, 6000], "to": [7023, 7023]}, hover=60, may_fail=True)
+        wait_built("H_after_edits_built")
+        timed("H_scatter_removed", "undo", hover=30, may_fail=True)
+        timed("H_relief_off", "set_terrain_relief", {"on": False}, hover=10)
+
+    plan = [("A", biggest_ground), ("B", flights), ("C", stomps), ("D", sculpting), ("E", painting), ("F", extremes), ("G", textured),
+            ("H", round_two)]
     for letter, fn in plan:
         if letter in sections:
             safe(letter, fn)
