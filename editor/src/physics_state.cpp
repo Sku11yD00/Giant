@@ -302,7 +302,9 @@ void PhysicsState::drive_posed(const world::Scene& scene, const std::unordered_m
         // Faster than k_drive_jump_speed over the frame (a cut, a loop going round): there at once.
         const bool jump = last != m_drive_last.end() &&
                           length(pose.position - last->second) > std::max(k_drive_jump_least, k_drive_jump_speed * std::max(seconds, 0.0));
-        if (m_bodies.drive(id, pose, jump)) m_drive_last[id] = pose.position;
+        (void)m_bodies.drive(id, pose, jump);
+        // (Also while its kinematic body waits to be made: a cut on the frame it is first moved is seen.)
+        m_drive_last[id] = pose.position;
     }
 }
 

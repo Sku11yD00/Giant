@@ -1959,3 +1959,137 @@ GIANT_TEST("world: sound emitters and reverb zones are saved and read back; bad 
     ball.blend = 0.0f;
     GIANT_CHECK(reverb_zone_weight(ball, {0.0, 4.9, 0.0}) == 1.0f && reverb_zone_weight(ball, {0.0, 5.1, 0.0}) == 0.0f);
 }
+
+GIANT_TEST("world: camera rigs save and load with a scene and a world, only when there are some, and are checked") {
+    Scene scene;
+    GIANT_CHECK(!contains(save_scene(scene), "camera_rigs"));
+    CameraRig a;
+    a.name = "behind her";
+    a.target = 42;
+    a.offset = {1.0f, 3.0f, -9.0f};
+    a.damping = 0.4f;
+    a.fov_degrees = 50.0f;
+    CameraRig b;
+    b.name = "round";
+    b.kind = CameraRigKind::orbit;
+    b.distance = 30.0f;
+    b.orbit_speed = -15.0f;
+    b.collide = false;
+    b.sway = 1.5f;
+    CameraRig c;
+    c.name = "tower";
+    c.kind = CameraRigKind::fixed;
+    c.position = {12.5, 40.0, -3e6};
+    c.look_at = false;
+    c.yaw_degrees = 30.0f;
+    c.pitch_degrees = -45.0f;
+    scene.camera_rigs = {a, b, c};
+    const std::string text = save_scene(scene);
+    GIANT_CHECK(contains(text, "\"camera_rigs\"") && contains(text, "behind her") && contains(text, "\"orbit_speed\": -15"));
+    Scene loaded;
+    GIANT_CHECK(!load_scene(text, loaded).has_value() && loaded.camera_rigs == scene.camera_rigs);
+    GIANT_CHECK(save_scene(loaded) == text);
+    const Scene copy = scene;
+    GIANT_CHECK(copy.camera_rigs == scene.camera_rigs);
+    Scene moved = std::move(loaded);
+    GIANT_CHECK(moved.camera_rigs == scene.camera_rigs);
+    Scene assigned;
+    assigned = std::move(moved);
+    GIANT_CHECK(assigned.camera_rigs == scene.camera_rigs);
+    WorldIndex world;
+    GIANT_CHECK(!contains(save_world_index(world), "camera_rigs"));
+    world.camera_rigs = scene.camera_rigs;
+    WorldIndex back;
+    GIANT_CHECK(!load_world_index(save_world_index(world), back).has_value() && back.camera_rigs == world.camera_rigs);
+    for (const char* bad : {R"({})", R"([{}])", R"([{"name": "x", "kind": "crane"}])", R"([{"name": "x", "distance": 0.1}])",
+                            R"([{"name": "x", "pitch": 90}])", R"([{"name": "x", "fov": 5}])", R"([{"name": "x", "target": -1}])",
+                            R"([{"name": "x"}, {"name": "x"}])", R"([{"name": "x", "zoom": 1}])", R"([{"name": "a\nb"}])"}) {
+        Scene refused;
+        const auto error = load_scene(std::string(R"({"format": "giant-scene", "version": 1, "camera_rigs": )") + bad + "}", refused);
+        GIANT_CHECK(error.has_value() && contains(error->message, "camera_rigs"));
+    }
+}
+
+GIANT_TEST("world: trigger zones hold what is inside them, turned by their yaw; a sphere by its size across") {
+    TriggerZone box;
+    box.name = "door";
+    box.position = {100.0, 5.0, -20.0};
+    box.size = {4.0f, 2.0f, 1.0f};
+    GIANT_CHECK(trigger_problem(box).empty());
+    GIANT_CHECK(trigger_contains(box, {100.0, 5.0, -20.0}) && trigger_contains(box, {101.9, 5.9, -19.6}));
+    GIANT_CHECK(!trigger_contains(box, {102.1, 5.0, -20.0}) && !trigger_contains(box, {100.0, 6.1, -20.0}) &&
+                !trigger_contains(box, {100.0, 5.0, -19.4}));
+    // Turned a quarter: its long side runs along z.
+    box.yaw_degrees = 90.0f;
+    GIANT_CHECK(trigger_contains(box, {100.0, 5.0, -21.9}) && !trigger_contains(box, {101.9, 5.0, -20.0}));
+    TriggerZone ball;
+    ball.name = "pool";
+    ball.shape = TriggerShape::sphere;
+    ball.size = {10.0f, 1.0f, 1.0f};
+    GIANT_CHECK(trigger_contains(ball, {3.0, 3.0, 2.0}) && !trigger_contains(ball, {3.0, 3.0, 3.0}));
+    // Checked: a name, a size, a finite place, a cooldown, ids once, commands as a key's.
+    for (int i = 0; i < 10; ++i) {
+        TriggerZone bad = box;
+        if (i == 0) bad.name.clear();
+        if (i == 1) bad.size.y = 0.0f;
+        if (i == 2) bad.position.x = std::numeric_limits<double>::infinity();
+        if (i == 3) bad.cooldown = 4000.0f;
+        if (i == 4) bad.entities = {3, 3};
+        if (i == 5) bad.on_enter = {{"grow now", "{}"}};
+        if (i == 6) bad.on_exit = {{"grow", "[1]"}};
+        if (i == 7) bad.on_enter.assign(k_max_trigger_actions + 1, TriggerAction{"grow", "{}"});
+        if (i == 8) bad.name = "two\nlines";
+        if (i == 9) bad.who = TriggerWho::entities; // (with none listed)
+        GIANT_CHECK(!trigger_problem(bad).empty());
+    }
+}
+
+GIANT_TEST("world: trigger zones save and load with a scene and a world, only when there are some, and are checked") {
+    Scene scene;
+    GIANT_CHECK(!contains(save_scene(scene), "triggers"));
+    TriggerZone a;
+    a.name = "cave";
+    a.position = {1.5, -2.0, 3e6};
+    a.size = {6.0f, 3.0f, 8.0f};
+    a.yaw_degrees = 30.0f;
+    a.on_enter = {{"show_toast", R"({"text":"dark in here"})"}, {"play_sound", "{}"}};
+    a.on_exit = {{"stop_sounds", "{}"}};
+    a.once = true;
+    TriggerZone b;
+    b.name = "her square";
+    b.shape = TriggerShape::sphere;
+    b.who = TriggerWho::entities;
+    b.entities = {7, 12};
+    b.enabled = false;
+    b.cooldown = 2.5f;
+    b.each = false;
+    b.on_enter = {{"growth_pulse", "{}"}};
+    scene.triggers = {a, b};
+    const std::string text = save_scene(scene);
+    GIANT_CHECK(contains(text, "\"triggers\"") && contains(text, "dark in here") && contains(text, "\"once\": true") &&
+                contains(text, "\"each\": false"));
+    Scene loaded;
+    GIANT_CHECK(!load_scene(text, loaded).has_value() && loaded.triggers == scene.triggers);
+    GIANT_CHECK(save_scene(loaded) == text);
+    const Scene copy = scene;
+    GIANT_CHECK(copy.triggers == scene.triggers);
+    Scene moved = std::move(loaded);
+    GIANT_CHECK(moved.triggers == scene.triggers);
+    Scene assigned;
+    assigned = std::move(moved);
+    GIANT_CHECK(assigned.triggers == scene.triggers);
+    GIANT_CHECK(!load_scene(save_scene(Scene{}), assigned).has_value() && assigned.triggers.empty());
+    WorldIndex world;
+    GIANT_CHECK(!contains(save_world_index(world), "triggers"));
+    world.triggers = scene.triggers;
+    WorldIndex back;
+    GIANT_CHECK(!load_world_index(save_world_index(world), back).has_value() && back.triggers == world.triggers);
+    for (const char* bad : {R"({})", R"([{}])", R"([{"name": "x", "shape": "cone"}])", R"([{"name": "x", "who": "birds"}])",
+                            R"([{"name": "x", "size": [0, 1, 1]}])", R"([{"name": "x", "on_enter": [{"command": "grow", "when": 1}]}])",
+                            R"([{"name": "x", "on_enter": [{"args": {}}]}])", R"([{"name": "x", "entities": [-1]}])",
+                            R"([{"name": "x"}, {"name": "x"}])", R"([{"name": "x", "sound": 1}])"}) {
+        Scene refused;
+        const auto error = load_scene(std::string(R"({"format": "giant-scene", "version": 1, "triggers": )") + bad + "}", refused);
+        GIANT_CHECK(error.has_value() && contains(error->message, "triggers"));
+    }
+}

@@ -141,12 +141,13 @@ public:
     // Null (and `error` set, saying where) if the JSON is not a screen.
     static std::unique_ptr<Screen> load(std::string_view json, std::string& error);
 
-    // Laid out over `size` pixels (a frame's: the values read, text filled
+    // Laid out over `size` pixels from `origin` (a frame's area: the values read, text filled
     // in and measured), only if the values, size or scale changed since it
     // last was (or `font`). Its text, filled in, is cut to `text_budget`
     // bytes in all (counted down by each text's template or what it made,
     // the larger: share one budget across screens a frame).
-    void lay_out(const Font& font, const Values& values, Vec2 size, float scale, usize* text_budget = nullptr);
+    void lay_out(const Font& font, const Values& values, Vec2 size, float scale, usize* text_budget = nullptr,
+                 Vec2 origin = {});
     // Bytes of text work as last laid out (each text's template or what it made, the larger).
     usize text_bytes() const { return m_text_bytes; }
     // At most this much text, filled in, a screen (or all a frame shares).
@@ -194,6 +195,7 @@ private:
     bool m_dirty = false; // a fade out ended: laid out again
     std::vector<std::pair<std::string, u64>> m_reads; // the values its layout read, and their generations
     Vec2 m_size{-1.0f, -1.0f};
+    Vec2 m_origin{};
     float m_scale = 0.0f;
     usize m_budget = 0;
     std::string m_focus; // a button's id

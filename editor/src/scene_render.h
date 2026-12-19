@@ -5,11 +5,13 @@
 #include "mesh_library.h"
 #include "terrain_meshes.h"
 
+#include "giant/core/jobs.h"
 #include "giant/render/renderer.h"
 #include "giant/sim/forest.h"
 #include "giant/sim/scene_physics.h"
 #include "giant/world/crush_map.h"
 #include "giant/world/dense_mask.h"
+#include "giant/world/roads.h"
 #include "giant/world/scene.h"
 
 #include <algorithm>
@@ -406,18 +408,66 @@ world::Transform place(const world::Transform& parent, const world::Transform& c
 render::Lighting scene_lighting(const world::Lighting& lighting, std::optional<float> daylight = std::nullopt);
 
 // Keeps the renderer's painted terrain tiles (Renderer::set_terrain_paint)
-// the terrain's: once a frame, only the tiles whose paint changed (all of
-// them for a new terrain or another spacing).
+// the terrain's, with the ground recipe's trails and roads painted over
+// them (world/roads.h: drawn, never stored in the terrain). Once a frame:
+// tiles no trail or road reaches are handed over at once when their paint
+// changes (all of them for a new terrain or another spacing); those one
+// reaches wait for a worker, which paints them a batch at a time (one batch
+// in flight; a frame never waits, rule 9, and a tile shows its old paint
+// until its new one is in). A tile waits again when its own paint changes,
+// when it comes or goes (streamed, made, removed), or when what covers it
+// changes (world::path_tiles' keys: a path moved in one place repaints the
+// tiles near there alone).
 class TerrainPaintSync {
 public:
-    void update(world::Terrain& terrain, render::Renderer& renderer);
-    usize sent() const { return m_sent; } // tiles handed over by the last update
+    TerrainPaintSync() = default;
+    ~TerrainPaintSync();
+    TerrainPaintSync(const TerrainPaintSync&) = delete;
+    TerrainPaintSync& operator=(const TerrainPaintSync&) = delete;
+
+    void update(world::Terrain& terrain, const world::GroundRecipe& recipe, render::Renderer& renderer);
+    // Updates until no tile waits (tests and tools; never in a frame). sent() counts all it sent.
+    void finish(world::Terrain& terrain, const world::GroundRecipe& recipe, render::Renderer& renderer);
+    usize sent() const { return m_sent; }                 // tiles handed over by the last update
+    usize path_tiles() const { return m_tiles.size(); }   // tiles some painted trail or road reaches
+    usize waiting() const { return m_waiting.size(); }    // of those, not painted as they are yet
+    static constexpr usize k_batch = 16;                  // tiles a worker's batch
+
+    // A tile's paint as handed over: `own` (the terrain's; null: none) with each path's layer raised
+    // to its cover and the painted layers above it lowered under it, so a trail shows over the hand
+    // painting (`runs`: those over the tile; none: `own` alone). Empty when neither paints it.
+    static world::Terrain::Paint tile_paint(const world::Terrain::Paint* own, u32 samples, double x0, double z0,
+                                            double spacing, std::span<const world::SurfacedPath> paths,
+                                            std::span<const world::PathRun> runs);
 
 private:
+    struct Job {
+        std::shared_ptr<const std::vector<world::SurfacedPath>> paths;
+        u32 samples = 0;
+        double tile_size = 0.0, spacing = 0.0;
+        std::vector<world::CellCoord> tiles;
+        std::vector<u64> counts;
+        std::vector<std::vector<world::PathRun>> runs;
+        std::vector<world::Terrain::Paint> paint; // the terrain's in, the drawn out
+        std::vector<u8> own;                      // whether the terrain had paint there
+    };
+    void mark(world::CellCoord c) { m_waiting[c] = ++m_count; }
+    void take_made(render::Renderer& renderer);
+    void start(const world::Terrain& terrain, render::Renderer& renderer);
+
     u64 m_identity = 0;
+    u64 m_edits = ~u64{0};
     double m_tile_size = 0.0;
     u32 m_samples = 0;
     usize m_sent = 0;
+    std::shared_ptr<const std::vector<world::SurfacedPath>> m_paths = std::make_shared<const std::vector<world::SurfacedPath>>();
+    world::PathTiles m_tiles;
+    std::unordered_map<world::CellCoord, bool, world::CellCoordHash> m_present; // path tiles: had ground when looked at
+    std::unordered_map<world::CellCoord, u64, world::CellCoordHash> m_waiting;  // the count each was marked at
+    u64 m_count = 0;
+    std::shared_ptr<Job> m_job; // in flight
+    WaitGroup m_done;
+    JobSystem m_jobs{1}; // last: destroyed (finishing its job) first
 };
 
 // Keeps the renderer's GPU foliage ground (Renderer::set_foliage_heights,

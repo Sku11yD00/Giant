@@ -2,6 +2,7 @@
 // applied over frames.
 #include "game_saves.h"
 #include "audio_state.h"
+#include "trigger_state.h"
 
 #include "far_ground.h"
 
@@ -16,6 +17,7 @@
 #include "ride_state.h"
 #include "growth_state.h"
 #include "walker_state.h"
+#include "camera_rigs.h"
 #include "clock_state.h"
 #include "weather_state.h"
 #include "world_streaming.h"
@@ -313,7 +315,13 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
     // (The player's eyes while playing, wherever a third-person camera stands: a save with no
     // player in it yet begins under them.)
     EditorCamera eyes = state.camera;
-    if (playing) eyes.position = state.play->eyes();
+    if (playing) {
+        // (Where the player looks and its own field of view, not a camera rig's or its shake.)
+        eyes.position = state.play->eyes();
+        eyes.yaw_degrees = state.play->yaw();
+        eyes.pitch_degrees = state.play->pitch();
+        if (state.camera_rigs != nullptr && state.camera_rigs->view_fov()) eyes.vertical_fov_degrees = *state.camera_rigs->view_fov();
+    }
     sections["camera"] = camera_text(eyes, playing);
     // The weather it is going to (a blend under way saved as where it ends), and the ground now.
     const std::optional<world::Weather>& target = weather() != nullptr ? *weather() : state.scene.weather;
@@ -1313,6 +1321,8 @@ void GameSaves::take(EditorState& state) {
     if (const auto around = rides_around(state)) state.rides->clear(*around); // (ridden in it)
     if (state.audio != nullptr) state.audio->clear_emitter_overrides(); // (switched in it)
     if (state.orders != nullptr) state.orders->clear(); // (told in it)
+    if (state.camera_rigs != nullptr) state.camera_rigs->stop(); // (its view)
+    if (state.triggers != nullptr) state.triggers->stop(); // (what its zones held, fired and were turned)
     if (state.ragdolls != nullptr && state.meshes != nullptr) state.ragdolls->clear(state.scene, *state.meshes); // (lying in it)
     forget_base(); // (another game now: the other base is not of it)
     m_applying = std::move(p->loaded);

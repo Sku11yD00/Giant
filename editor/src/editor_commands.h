@@ -54,6 +54,19 @@ struct BrushSettings {
     u32 layer = 1; // paint / erase: paint_terrain's layer (1 to 7: the second layer to the eighth)
 };
 
+// The viewport's path pen (editor/src/path_draw_tool.h): view state, set in the Terrain panel's
+// ground recipe. Clicks on the ground lay a new trail's or road's points; finishing adds it to the
+// ground recipe as a path step (set_ground_recipe), one undo step.
+struct PathDrawSettings {
+    bool enabled = false;
+    world::PathSurface surface = world::PathSurface::trail;
+    float width = 2.5f; // metres
+    u32 layer = 0;      // the ground layer painted over it (0: none)
+    std::vector<world::GroundPoint> points;
+    std::optional<DVec3> hover; // where the pointer meets the ground (none: off it)
+    std::string error;          // why the last finish was refused
+};
+
 // The viewport's scatter brush (editor/src/scatter_brush_tool.h): view state, set in the Scatter
 // graph panel. Dragging over the ground sends brush_scatter strokes.
 struct ScatterBrushSettings {
@@ -143,6 +156,8 @@ class HandState;
 class LimbState;
 class OrderState;
 class KeyBinds;
+class CameraRigs;
+class TriggerState;
 class RideState;
 class FootfallState;
 class GrowthState;
@@ -332,6 +347,7 @@ struct EditorState {
     EditorCamera camera;
     BrushSettings brush;
     ScatterBrushSettings scatter_brush;
+    PathDrawSettings path_draw;
     // What the Scatter graph panel shows (show_scatter_graph): view state.
     ScatterGraphView scatter_graph_view;
     // What the Timeline panel shows (show_timeline): view state.
@@ -341,7 +357,7 @@ struct EditorState {
     u64 cutscene_edits = 0;
     // Whether a brush has the viewport's left mouse button (the terrain's or the scatter's): picking
     // and the move handles then stand aside.
-    bool mouse_tool_active() const { return brush.enabled || scatter_brush.enabled; }
+    bool mouse_tool_active() const { return brush.enabled || scatter_brush.enabled || path_draw.enabled; }
     world::EntityId selected = 0; // in the outliner; view state
     // The editor window's panels, Add menu, layouts and UI size (editor_layout.h): view state.
     EditorLayout layout;
@@ -444,6 +460,8 @@ struct EditorState {
     RideState* rides = nullptr;   // the player on a giant's shoulder (ride_state.h); set by main
     OrderState* orders = nullptr; // what giants are told to do (order_state.h); set by main
     KeyBinds* key_binds = nullptr; // what the last bound key did (key_binds.h); set by main
+    CameraRigs* camera_rigs = nullptr; // camera rigs and shake while playing (camera_rigs.h); set by main
+    TriggerState* triggers = nullptr; // trigger zones while playing (trigger_state.h); set by main
     // The people near the camera, given entities (people_state.h); set by
     // main (and tests). Null: people stay records.
     PeopleState* people = nullptr;
@@ -503,6 +521,9 @@ struct EditorState {
     // The program runs as a game (--game <world>): the game's menus lead (game_menus.h), its UI
     // always shows, and no editor panel is drawn. Set by main (and tests).
     bool game_mode = false;
+    // The viewport's free area between the editor's docked panels, as shares of the window (x0, y0, x1, y1;
+    // set by the panels each frame): the game's UI is laid out in it, not under the panels. All of it in a game.
+    float view_area[4] = {0.0f, 0.0f, 1.0f, 1.0f};
     bool vsync_now = true; // as the program started: its frames wait for the display
     // The program's own file and where its C# API is (package_game copies them; empty: not known).
     std::string program;
@@ -587,6 +608,8 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
 void register_route_commands(ai::CommandRegistry& registry, EditorState& state);
 // The particle look and effect commands (effects_commands.cpp).
 void register_effects_commands(ai::CommandRegistry& registry, EditorState& state);
+// Prefabs (prefab_commands.cpp): reusable groups of entities, placed as instances.
+void register_prefab_commands(ai::CommandRegistry& registry, EditorState& state);
 // The cutscene commands, and show_timeline (TimelineView) (cutscene_commands.cpp); with them the
 // export commands (export_cutscene, get_export_state, cancel_export: cutscene_export_commands.cpp).
 void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& state);
@@ -648,6 +671,11 @@ void register_ride_commands(ai::CommandRegistry& registry, EditorState& state);
 void connect_orders(EditorState& state);
 // bind_key, unbind_key, press_key, get_key_binds: keys that run commands while playing (key_binds.h).
 void register_key_bind_commands(ai::CommandRegistry& registry, EditorState& state);
+// set_camera_rig, remove_camera_rig, get_camera_rigs, use_camera_rig, shake_camera (camera_rigs.h).
+void register_camera_rig_commands(ai::CommandRegistry& registry, EditorState& state);
+// set_trigger, remove_trigger, get_triggers, enable_trigger: zones that run commands as things go in
+// or come out while playing (trigger_state.h; kept with the scene as world::TriggerZone).
+void register_trigger_commands(ai::CommandRegistry& registry, EditorState& state);
 // ragdoll_entity, stop_ragdoll, get_ragdoll: characters gone limp (ragdoll_state.h).
 void register_ragdoll_commands(ai::CommandRegistry& registry, EditorState& state);
 // chat_send, get_chat, stop_chat, clear_chat: the chat with Claude (chat.h).
