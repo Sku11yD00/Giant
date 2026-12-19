@@ -1,6 +1,7 @@
 #include "streaming.h"
 
 #include "giant/core/assert.h"
+#include "giant/core/free_later.h"
 #include "giant/core/log.h"
 
 #include <algorithm>
@@ -334,6 +335,7 @@ void GeometryStreamer::remove(u32 mesh) {
     give_groups(m.group_base, static_cast<u32>(m.resident.size()));
     m_stats.used_bytes = m_alloc.used() * k_unit;
     m_device.destroy(m.table); // deferred by the device past frames in flight
+    free_later(std::move(m.lay)); // (megabytes of a big mesh's, when this is its last holder: free_later.h)
     m = {};
 }
 

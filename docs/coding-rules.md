@@ -26,7 +26,8 @@ person can read cold, and that sanitizers can check.
   module code. The exceptions are `platform::LineReader`, whose thread
   blocks on stdin, and `platform::LineWriter`, whose thread blocks on
   stdout; a blocking OS read or write would tie up a worker for as long as
-  the client takes.
+  the client takes. One more is `free_later` (`giant/core/free_later.h`),
+  whose one deferred thread only frees big blocks handed to it.
 - Shared mutable state needs a comment naming what protects it.
 - Jobs must not throw, and a job may only wait on work it submitted itself.
   (One stated exception: a voxel brick job waits for the main thread to

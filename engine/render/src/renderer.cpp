@@ -1,6 +1,7 @@
 #include "giant/render/renderer.h"
 
 #include "giant/core/assert.h"
+#include "giant/core/free_later.h"
 #include "giant/core/log.h"
 #include "giant/geometry/mesh.h"
 #include "cells.h"
@@ -1140,6 +1141,7 @@ Renderer::SharedBuffers::~SharedBuffers() {
 
 void Renderer::destroy(Mesh& mesh) {
     m_device.destroy(mesh.clusters); // the rest go with the last mesh sharing them
+    free_later(std::move(mesh.data)); // (a detailed mesh's vertices: milliseconds to free, free_later.h)
     mesh = {};
 }
 
@@ -1241,7 +1243,10 @@ MeshId Renderer::add_mesh(std::shared_ptr<PreparedMesh> prepared) {
     if (!prepared || m_meshes.size() >= k_no_mesh) return k_no_mesh;
     // A removed mesh's slot first (as add).
     const u32 id = m_free_meshes.empty() ? static_cast<u32>(m_meshes.size()) : m_free_meshes.back();
-    if (!m_streamer->add(id, prepared->lay, false)) return k_no_mesh;
+    if (!m_streamer->add(id, prepared->lay, false)) {
+        free_later(std::move(prepared)); // (as any big mesh let go of: free_later.h)
+        return k_no_mesh;
+    }
     const auto upload = [this](std::span<const u8> bytes, const char* name) {
         rhi::BufferDesc desc;
         desc.usage = rhi::BufferUsage::shader_read;
