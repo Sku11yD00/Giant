@@ -2827,7 +2827,9 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   the brightest segment (no beads where two meet), each at least a pixel
   wide and fainter by its width there (no crawl far off) with a glow that
   ends 40 widths out, hidden by anything nearer along the ray and by
-  cloud before it, dimmed by the fog and by the air (half gone in about
+  the cloud before it (the share, by distance, of the cloud along the ray
+  that lies in front: a bolt down a rain shaft shows through the rain, the
+  tower behind it hides nothing), dimmed by the fog and by the air (half gone in about
   5.5 km), and no brighter on screen for a night's exposure
   (`glare_seen`, which holds the storms' cloud glow down the same way).
   Nothing is paid with no bolt lit; particles draw none over themselves.
@@ -2837,14 +2839,14 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   `world::lightning_on_land` (the brightest strike round the camera, one
   kept in its cloud a quarter of a bolt, less by the fourth power of the
   distance past 4 km) times `k_lightning_land`. It reaches shading as
-  `flash_light` (common.slang, FrameConstants `ground_light.w`), added in
+  `flash_light` (common.slang, FrameConstants `ground_light.w`: from overhead, steeper than the sky's light, so the land keeps its shape), added in
   resolve.slang (and by hair, particles and scatter after their ambient
   light) by how open the sky is after the voxel world's light is
   mixed in (so it shows where that light is trusted too, and does not dim
   reflections), and the fog in `fog_color`, for that frame only: never
   the voxel world's light (which would keep it for seconds) nor what
   night vision goes by, and the renderer caps it by the frame's exposure
-  (`flash_seen`: a white surface never past 0.35 before tone mapping),
+  (`flash_seen`: a white surface never past 0.2 before tone mapping),
   so a night's flash lights the land without whiting the screen out and
   a day's is a flicker. `RenderSettings::lightning` turns the bolt and
   the land's flash off (`last_frame.sky.lightning`). Voxel-cone reflections

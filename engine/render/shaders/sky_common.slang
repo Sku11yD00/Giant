@@ -1027,8 +1027,9 @@ Air aerial_at(Sky s, uint2 pixel, float distance) {
 // whose own distance matches best (so the clouds keep to silhouettes).
 // Returns their light (rgb) and transmittance (a), and in `first` the
 // distance to the first of them (metres).
-float4 clouds_at(Sky s, uint2 pixel, float distance, out float first) {
+float4 clouds_at(Sky s, uint2 pixel, float distance, out float first, out float end) {
     first = 3.0e38;
+    end = 3.0e38;
     if ((s.flags & 1u) == 0u) {
         return float4(0.0, 0.0, 0.0, 1.0);
     }
@@ -1074,12 +1075,17 @@ float4 clouds_at(Sky s, uint2 pixel, float distance, out float first) {
     a /= total;
     // Nearer than where the march ended (the far field's voxels are not in
     // depth): only the share of the clouds in front of it, by distance.
-    const float end = b.z * 1000.0;
+    end = b.z * 1000.0;
     if (distance < end) {
         const float share = saturate((distance - first) / max(end - first, 1.0));
         a = float4(a.rgb * share, lerp(1.0, a.a, share));
     }
     return a;
+}
+
+float4 clouds_at(Sky s, uint2 pixel, float distance, out float first) {
+    float end;
+    return clouds_at(s, pixel, distance, first, end);
 }
 
 // --- Rain and snow ---------------------------------------------------------------
@@ -1661,7 +1667,7 @@ float bolt_segment(float3 p0, float3 p1, float3 dir, float distance, float pixel
 // the fog up to it and hidden by cloud before it (`cloud_first` metres off,
 // letting `cloud_through` of what is behind show). Nothing unless a bolt is
 // lit; a ray that passes none of its runs' balls pays fourteen tests.
-float3 bolt_glow(Sky s, float3 dir, float distance, float cloud_first, float cloud_through) {
+float3 bolt_glow(Sky s, float3 dir, float distance, float cloud_first, float cloud_end, float cloud_through) {
     if (s.bolt_light <= 0.0 || distance <= s.bolt_near) {
         return float3(0.0, 0.0, 0.0);
     }
@@ -1696,8 +1702,14 @@ float3 bolt_glow(Sky s, float3 dir, float distance, float cloud_first, float clo
     if (most <= 0.0) {
         return float3(0.0, 0.0, 0.0);
     }
-    // Behind cloud: only what the cloud lets through (over 100 m, so its top goes up into the base).
-    const float hidden = lerp(1.0, cloud_through, saturate((at - cloud_first) / 100.0));
+    // In or behind cloud: what the cloud before it lets through, the share of the cloud along
+    // the ray that lies before it (by distance, as clouds_at shares it out; `cloud_through` is
+    // of all the cloud before what the pixel shows, the tower behind the bolt too). A bolt
+    // down a storm's rain shaft shows through the rain before it, and its top goes up into
+    // the base.
+    const float cloud_last = min(cloud_end, distance);
+    const float before = saturate((at - cloud_first) / max(cloud_last - cloud_first, 100.0));
+    const float hidden = pow(max(cloud_through, 1e-4), before);
     return float3(0.8, 0.86, 1.0) *
            (min(most, 1.0) * hidden * s.bolt_light * k_bolt_radiance * exp(-at / k_bolt_air) *
             fog_transmittance(s, dir, min(at, 30000.0)));

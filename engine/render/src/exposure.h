@@ -58,7 +58,7 @@ float ease_exposure(float current, float target, float up, float down, float sec
 // `glare_seen`: how much of a bolt's or a lit cloud's own brightness is kept:
 // all of it up to exposure 1, then less as the exposure opens (as bright on
 // the screen as at exposure 1, no brighter).
-inline constexpr float k_flash_most = 0.35f;
+inline constexpr float k_flash_most = 0.2f;
 float flash_seen(float flash, float exposure);
 float glare_seen(float exposure);
 

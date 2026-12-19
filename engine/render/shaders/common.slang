@@ -190,7 +190,11 @@ static const float3 k_flash_color = float3(0.8, 0.86, 1.0);
 // pixels, after any bounce light takes the ambient's place; the voxel world's light
 // (ambient_light) never has it, so it is gone with the frame.
 float3 flash_light(Frame f, float3 dir) {
-    return k_flash_color * (f.ground_light.w * (dir.y * 0.5 + 0.5));
+    // (Steeper than the sky's: it comes from the storm's base overhead, so walls take a
+    // quarter and what faces down nothing, and the land keeps its shape under it; an even
+    // fill turned open ground one flat grey: pictures bolt1.)
+    const float up = dir.y * 0.5 + 0.5;
+    return k_flash_color * (f.ground_light.w * up * up);
 }
 
 // The same for two directions (shading's normal and reflection), the

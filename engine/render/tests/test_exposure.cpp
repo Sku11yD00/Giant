@@ -116,7 +116,7 @@ GIANT_TEST("exposure: by day, the black of space far under the lit planet is not
 }
 
 GIANT_TEST("exposure: lightning is capped by the exposure, the land's flash and a bolt's glare alike") {
-    // By day (a low exposure) a flash is what it is; at night it lights a white surface to 0.35 at most.
+    // By day (a low exposure) a flash is what it is; at night it lights a white surface to 0.2 at most.
     GIANT_CHECK(flash_seen(0.06f, 0.25f) == 0.06f);
     GIANT_CHECK(std::abs(flash_seen(0.06f, 12.0f) * 12.0f - k_flash_most) < 1e-5f);
     GIANT_CHECK(std::abs(flash_seen(1e9f, 1.0f) - k_flash_most) < 1e-6f);

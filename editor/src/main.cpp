@@ -1132,6 +1132,9 @@ int run(const Options& options) {
             // second, whatever the storms do.)
             &lightning_limit, static_cast<double>(render_seconds));
         const float flash = lightning;
+        state.bolt_top = input.sky.bolt_top;
+        state.bolt_foot = input.sky.bolt_foot;
+        state.bolt_light = input.sky.bolt_light;
         if (state.render_settings.lightning && state.render_settings.clouds) {
             input.lighting.flash = flash * editor::k_lightning_land;
         }

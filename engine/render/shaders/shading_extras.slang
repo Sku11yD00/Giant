@@ -331,9 +331,9 @@ float hair_shade(Extras e, float3 sun_direction, float3 world) {
 
 // The clouds in front of what a pixel shows `distance` metres away, then
 // the fog over it all (as far as 30 km: the sky's own air does the rest).
-// `first`: metres to the first cloud; `cloud_through`: how much shows through them (1: none there).
+// `first`: metres to the first cloud, `cloud_end`: to where the last ends; `cloud_through`: how much shows through them (1: none there).
 float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pixel, out float through, out float first,
-                      out float cloud_through) {
+                      out float cloud_end, out float cloud_through) {
     // The scene fogged over its whole distance, then the clouds over it,
     // themselves fogged only over the distance to the first of them.
     // `through`: how much of the scene's own light comes through.
@@ -352,7 +352,7 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
     const float reach_t = shaded ? fog_transmittance(s, dir, min(distance, s.fog_light_far)) : 1.0;
     color = color * t + fog * (1.0 - t - shade * (1.0 - reach_t));
     through = air_through * t;
-    const float4 cloud = clouds_at(s, pixel, distance, first);
+    const float4 cloud = clouds_at(s, pixel, distance, first, cloud_end);
     cloud_through = cloud.a;
     if (cloud.a >= 0.9999) {
         return color + shaft.rgb;
@@ -372,18 +372,20 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
 
 float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pixel, out float through) {
     float first;
+    float cloud_end;
     float cloud_through;
-    return clouds_and_fog(s, color, dir, distance, pixel, through, first, cloud_through);
+    return clouds_and_fog(s, color, dir, distance, pixel, through, first, cloud_end, cloud_through);
 }
 
 // The sky's part over what a pixel shows: clouds, fog, a lightning bolt, then what falls.
 // (`bolt`: false for what is blended over a scene that holds the bolt already: particles.)
 float3 under_sky(Sky s, float3 color, float3 dir, float distance, uint2 pixel, out float through, bool bolt = true) {
     float first;
+    float cloud_end;
     float cloud_through;
-    color = clouds_and_fog(s, color, dir, distance, pixel, through, first, cloud_through);
+    color = clouds_and_fog(s, color, dir, distance, pixel, through, first, cloud_end, cloud_through);
     if (bolt) {
-        color += bolt_glow(s, dir, distance, first, cloud_through);
+        color += bolt_glow(s, dir, distance, first, cloud_end, cloud_through);
     }
     return apply_falling(s, color, dir, distance);
 }
@@ -425,10 +427,11 @@ float3 lamps_on_ball(Extras e, Frame f, float2 position, float3 p, float view_z,
 float3 under_sky_lit(Sky s, Extras e, Frame f, float3 color, float3 dir, float distance, uint2 pixel, out float through,
                      bool bolt = true) {
     float first;
+    float cloud_end;
     float cloud_through;
-    color = clouds_and_fog(s, color, dir, distance, pixel, through, first, cloud_through);
+    color = clouds_and_fog(s, color, dir, distance, pixel, through, first, cloud_end, cloud_through);
     if (bolt) {
-        color += bolt_glow(s, dir, distance, first, cloud_through);
+        color += bolt_glow(s, dir, distance, first, cloud_end, cloud_through);
     }
     const Falling drops = falling_drops(s, color, dir, distance);
     if (drops.seen <= 1.0 / 512.0) {

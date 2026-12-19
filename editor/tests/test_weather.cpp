@@ -363,6 +363,23 @@ GIANT_TEST("weather state: a changing weather wanders by its clock, and a storm 
     // Under the nearest thunderstorm's core it rains, whatever the weather says.
     GIANT_CHECK(f.run("set_weather", {{"preset", "thunderheads"}, {"weather_seconds", 1000}}).ok);
     f.weather.update(f.state.scene.weather, 0.0);
+    {
+        // Its storms tell their lightning, and the bolt the last frame drew is told (none: null).
+        const Json storm = f.run("get_weather").value;
+        GIANT_CHECK(storm["storms"].is_array() && !storm["storms"].empty());
+        for (const Json& c : storm["storms"]) {
+            GIANT_CHECK(c["flash"].get<float>() >= 0.0f && c["flash"].get<float>() <= 1.0f);
+            GIANT_CHECK(c["ground_flash"].get<float>() >= 0.0f && c["ground_flash"].get<float>() <= c["flash"].get<float>());
+        }
+        GIANT_CHECK(storm["bolt"].is_null());
+        f.state.bolt_top = {10.0, 1500.0, 20.0};
+        f.state.bolt_foot = {30.0, 5.0, 40.0};
+        f.state.bolt_light = 0.5f;
+        const Json lit = f.run("get_weather").value;
+        GIANT_CHECK(lit["bolt"]["top"][1].get<double>() == 1500.0 && lit["bolt"]["foot"][2].get<double>() == 40.0 &&
+                    lit["bolt"]["light"].get<float>() == 0.5f);
+        f.state.bolt_light = 0.0f;
+    }
     std::array<world::StormCell, 12> cells{};
     GIANT_CHECK(world::storm_cells(*f.weather.shown(), 0.0, 0.0, f.weather.storm_offset(), f.weather.time(), cells) > 0);
     const DVec3 under{cells[0].x, 0.0, cells[0].z};
