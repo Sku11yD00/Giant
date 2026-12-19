@@ -1908,13 +1908,15 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   of 0.25 s, wrapping at 65535; 90 s to stand) and a gone bit where the
   dent lowered the ground 0.12 m or more; `stand` lets tiles go once all
   is up and none gone; stopping the simulation clears it. A press works
-  only on the texels within the dent's reach (each row's run, from the
-  dent's ellipse), a tile each on the physics' workers: a giant's crater
-  (200 m, some six million texels) was 65 ms of one frame on the main
-  thread, found by `tools/landscape_stress_probe.py` (which tries to
-  break the ground: the most tiles, flights, stomp storms, the biggest
-  brushes, cliffs, textured layers with relief), and is a quarter of
-  that on three workers. The editor's
+  only on the texels within the dent's reach (each row's runs, from the
+  dent's ellipse: bent, bent flat, torn; a new tile's flat and torn runs
+  are filled, no texel read), a tile each on the physics' workers when
+  the dent is big: a giant's crater (200 m: 5.8 million texels in its
+  square) was 65 ms of one frame on the main thread, found by
+  `tools/landscape_stress_probe.py` (which tries to break the ground:
+  the most tiles, flights, stomp storms, the biggest brushes, cliffs,
+  textured layers with relief), and is 7 ms on three workers (20 ms
+  alone). The editor's
   `FoliageGroundSync` sends the tiles within the largest reach (plus a
   tile) of the camera when their version changes, the crushed ones
   (`PhysicsState::take_crushed`) among them, and drops tiles two tiles

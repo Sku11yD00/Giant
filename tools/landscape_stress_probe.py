@@ -10,7 +10,7 @@ where it stalls a frame. Sections (each can be run alone: python landscape_stres
      same spot and spread out, 400 footprints in a fast walk (a giant's strides), then stopping (the
      ground put back) timed
   D  sculpting: the biggest dabs (2 km raise, smooth, flatten), a long fast drag, undo and redo of them
-  E  painting: eight layers, 1 km paint strokes over the whole ground, erase, undo
+  E  painting: eight layers, a 1 km dab of each of the seven painted ones, erase, undo
   F  extremes: a tile of +-10 km spikes (cliffs 20 km tall), a 10 km cliff edge, ground 90,000 km out
      (precision), 8 and 128 samples a side, a 8192 x 8192 16-bit height map imported over 4 km,
      removing and undoing everything
@@ -22,6 +22,10 @@ where it stalls a frame. Sections (each can be run alone: python landscape_stres
 Pictures to screenshots/ (land_*), one row a step to landscape_stress_out/steps.jsonl: the command's
 time (ms, on the main thread: a frame waits on it), the frames after it (count, worst, p99, over 25 ms)
 and the terrain's state (tiles, meshes building).
+
+A section run alone makes the ground it needs. LAND_QUARTERS=1: 4 km x 4 km of ground in A's place (under
+32 GB of memory: the biggest takes some 16 GB). The flights' speeds are per frame: metres a stop, a frame
+or two a stop. Exits 1 when a step failed (a refusal not expected, a mesh never built, ...).
 
     python landscape_stress_probe.py giant_editor.exe [sections] [--background]"""
 import json
@@ -205,6 +209,19 @@ def main() -> int:
             failures.append(f"{label}: {e}")
             print("land: FAILED", label, e, flush=True)
 
+    small = os.environ.get("LAND_QUARTERS", "4") != "4"
+    half = 2048.0 if small else HALF  # the ground's half side
+    S = half / HALF                   # places and lengths below are the big ground's, scaled to it
+
+    def need_ground():
+        """A section run alone: the ground A makes (quickly: no pictures)."""
+        if terrain_state()["tiles"] > 0:
+            return
+        quarters = [((-2048.0, -2048.0), (2048.0, 2048.0))] if small else QUARTERS
+        for k, (a, b) in enumerate(quarters):
+            timed(f"ground_q{k}", "create_terrain", {"from": list(a), "to": list(b), "hills": HILLS, "samples": 64})
+        wait_built("ground_built", 1800)
+
     info = tool("get_engine_info")
     print("land: backend", info["backend"], "gpu", info.get("adapter"), flush=True)
     timed("clear", "remove_terrain", {"all": True}, expect_fail=False)
@@ -212,31 +229,32 @@ def main() -> int:
 
     def biggest_ground():
         # LAND_QUARTERS=1: a quarter of it (4 km x 4 km), for machines with under 32 GB.
-        quarters = QUARTERS if os.environ.get("LAND_QUARTERS", "4") == "4" else [((-2048.0, -2048.0), (2048.0, 2048.0))]
+        quarters = [((-2048.0, -2048.0), (2048.0, 2048.0))] if small else QUARTERS
         for k, (a, b) in enumerate(quarters):
             timed(f"A_create_q{k}", "create_terrain", {"from": list(a), "to": list(b), "hills": HILLS, "samples": 64})
-        if os.environ.get("LAND_QUARTERS", "4") == "4":
+        if not small:
             timed("A_create_17th_refused", "create_terrain",
                   {"from": [HALF, 0], "to": [HALF + 64, 64], "hills": HILLS}, expect_fail=True)
-        wait_built("A_meshes_built")
+        wait_built("A_meshes_built", 1800)
         cam([0, 1500, -3000], [0, 0, 0])
         shot("A_overview")
         cam([0, 4000, -9000], [0, 0, 0])
         shot("A_far_overview")
 
     def flights():
-        gy = ground(-3000, 0)
+        need_ground()
+        gy = ground(-3000 * S, 0)
         path = []
-        for k in range(1500):  # 1.5 m a stop
-            x = -3000 + 1.5 * k
+        for k in range(1500):  # 1.5 m a stop (a frame or two each: 90 m/s and more at 60 frames a second)
+            x = -3000 * S + 1.5 * k
             path.append(([x, None, 0.0], [x + 100, None, 0.0]))
         # Heights along the path, read in batches (get_terrain takes 4096 points).
         hs = tool("get_terrain", {"points": [[p[0][0], 0.0] for p in path]})["heights"]
-        low = [([p[0], (h or gy) + 20.0, 0.0], [l[0], (h or gy) + 15.0, 0.0])
-               for (p, l), h in zip(path, hs)]
+        hs = [gy if h is None else h for h in hs]
+        low = [([p[0], h + 20.0, 0.0], [l[0], h + 15.0, 0.0]) for (p, l), h in zip(path, hs)]
         fly("B_low_90ms", low)
-        high = [([-3500 + 5.0 * k, 600.0, -2000 + 2.0 * k], [-3400 + 5.0 * k, 450.0, -1900 + 2.0 * k])
-                for k in range(1400)]
+        high = [([-3500 * S + 5.0 * k, 600.0, -2000 * S + 2.0 * k], [-3400 * S + 5.0 * k, 450.0, -1900 * S + 2.0 * k])
+                for k in range(int(1400 * S))]
         fly("B_high_300ms", high)
         dive = [([1000.0, 3000.0 - 2.0 * k, 1000.0], [1000.0 + 50, 0.0, 1050.0]) for k in range(1490)]
         gy = ground(1000, 1000)
@@ -246,7 +264,15 @@ def main() -> int:
         shot("B_under_ground")
 
     def stomps():
+        need_ground()
         timed("C_simulate_on", "simulate", {"on": True})
+        try:
+            stomp_storm()
+        finally:
+            timed("C_simulate_off_restore", "simulate", {"on": False}, hover=60)
+        wait_built("C_rebuilt_after_restore")
+
+    def stomp_storm():
         x0, z0 = 500.0, 500.0
         cam([x0 - 500, ground(x0, z0) + 300, z0 - 500], [x0, ground(x0, z0), z0])
         for k in range(30):
@@ -255,7 +281,7 @@ def main() -> int:
         shot("C_crater_stack")
         rng = random.Random(3)
         for k in range(30):
-            x, z = rng.uniform(-3800, 3800), rng.uniform(-3800, 3800)
+            x, z = rng.uniform(-3800, 3800) * S, rng.uniform(-3800, 3800) * S
             timed(f"C_crater_spread_{k}", "dent_ground", {"point": [x, 0, z], "radius": 200, "depth": 100}, hover=4)
         # A giant walking 40 m/s: a 12 m long footprint every 0.3 s (stride 12 m), 400 of them.
         frames_since()
@@ -263,7 +289,7 @@ def main() -> int:
         worst_cmd = 0.0
         times = []
         for k in range(400):
-            x = -2000 + 12.0 * k
+            x = -0.9 * half + (12.0 * k) % (1.8 * half)
             side = 4.0 if k % 2 else -4.0
             c0 = time.perf_counter()
             tool("dent_ground", {"point": [x, 0, side], "radius": 2.5, "depth": 0.8, "stretch": 2.4, "yaw": 0})
@@ -273,27 +299,26 @@ def main() -> int:
                 more, _ = frames_since()
                 times += more
         row("C_footprints_400", worst_cmd, times, False, {"wall_s": round(time.perf_counter() - t0, 1)})
-        x = -2000 + 12.0 * 200
+        x = -0.9 * half + 12.0 * 100
         cam([x - 30, ground(x, 0) + 25, 30], [x, ground(x, 0), 0])
         shot("C_footprints")
-        timed("C_simulate_off_restore", "simulate", {"on": False}, hover=60)
-        wait_built("C_rebuilt_after_restore")
 
     def sculpting():
+        need_ground()
         timed("D_raise_2km", "sculpt_terrain", {"op": "raise", "points": [[0, 0]], "radius": 2000, "strength": 300})
         timed("D_smooth_2km", "sculpt_terrain", {"op": "smooth", "points": [[0, 0]], "radius": 2000, "strength": 1})
         timed("D_flatten_2km", "sculpt_terrain",
               {"op": "flatten", "points": [[1000, 1000]], "radius": 2000, "strength": 1, "height": 50})
         timed("D_too_big_refused", "sculpt_terrain",
               {"op": "raise", "points": [[0, 0], [4000, 0]], "radius": 2000, "strength": 1}, expect_fail=True)
-        # A fast drag: one call a frame, 64 m a frame, radius 30 (the editor's brush tool's way).
+        # A fast drag: one call a frame, 25 m a frame, radius 30 (the editor's brush tool's way).
         frames_since()
         worst = 0.0
         times = []
         for k in range(240):
-            x = -3000 + 25.0 * k
+            x = (-3000 + 25.0 * k) * S
             c0 = time.perf_counter()
-            tool("sculpt_terrain", {"op": "raise", "points": [[x - 25, 300], [x, 300]], "radius": 30, "strength": 2,
+            tool("sculpt_terrain", {"op": "raise", "points": [[x - 25 * S, 300], [x, 300]], "radius": 30, "strength": 2,
                                     "continues": k > 0})
             worst = max(worst, (time.perf_counter() - c0) * 1000.0)
             if k % 60 == 59:
@@ -312,13 +337,14 @@ def main() -> int:
         wait_built("D_meshes_after_undo")
 
     def painting():
+        need_ground()
         colours = [[0.2, 0.3, 0.1], [0.4, 0.35, 0.25], [0.5, 0.5, 0.5], [0.15, 0.25, 0.1],
                    [0.6, 0.55, 0.4], [0.3, 0.2, 0.15], [0.8, 0.8, 0.85], [0.1, 0.1, 0.1]]
         layers = [{"base_color": c, "tiling": 4.0 + k} for k, c in enumerate(colours)]
         timed("E_layers_8", "set_terrain_layers", {"layers": layers})
         rng = random.Random(5)
         for layer in range(1, 8):
-            pts = [[rng.uniform(-3800, 3800), rng.uniform(-3800, 3800)] for _ in range(1)]
+            pts = [[rng.uniform(-3000, 3000) * S, rng.uniform(-3000, 3000) * S]]
             timed(f"E_paint_1km_l{layer}", "paint_terrain", {"layer": layer, "points": pts, "radius": 1000, "strength": 1})
         timed("E_erase_1km", "paint_terrain", {"op": "erase", "layer": 3, "points": [[0, 0]], "radius": 1000, "strength": 1})
         cam([0, 2500, -4500], [0, 0, 0])
@@ -327,6 +353,7 @@ def main() -> int:
             timed(f"E_undo_{k}", "undo", hover=10)
 
     def extremes():
+        need_ground()
         n = tool("get_terrain")["samples"]
         spikes = [10000.0 if (i + j) % 2 else -10000.0 for j in range(n) for i in range(n)]
         timed("F_spike_tile", "set_terrain_heights", {"cell": [2, 2], "heights": spikes})
@@ -342,15 +369,15 @@ def main() -> int:
         path = os.path.join(here, "land_stress_8k.r16")
         if not os.path.exists(path):
             side = 8192
+            print("land: writing a 128 MB height map (a few seconds)", flush=True)
+            wave = [math.sin(i * 0.002) for i in range(side)]
+            # (512 rows worked out, each written 16 times: steps a metre high, quick to write.)
             with open(path, "wb") as f:
-                rowbuf = bytearray(side * 2)
-                for j in range(side):
-                    for i in range(0, side, 1):
-                        v = int(32767 + 30000 * math.sin(i * 0.002) * math.cos(j * 0.0017))
-                        struct.pack_into("<H", rowbuf, i * 2, v)
-                    f.write(rowbuf)
+                for band in range(512):
+                    c = 30000 * math.cos(band * 16 * 0.0017)
+                    f.write(struct.pack(f"<{side}H", *[int(32767 + c * w) for w in wave]) * 16)
         timed("F_import_8k_map", "import_height_map",
-              {"file": os.path.basename(path), "from": [-4096, -4096], "to": [0, 0], "low": -50, "high": 400}, hover=10)
+              {"file": os.path.basename(path), "from": [-half, -half], "to": [-half + 4096, -half + 4096], "low": -50, "high": 400}, hover=10)
         wait_built("F_import_built")
         timed("F_remove_all", "remove_terrain", {"all": True}, hover=30)
         timed("F_undo_remove_all", "undo", hover=30)
@@ -364,9 +391,10 @@ def main() -> int:
         cam([far + 300, ground(far + 320, far + 320) + 4, far + 260], [far + 340, ground(far + 340, far + 340), far + 340])
         shot("F_far_out_close", 90)
         timed("F_far_remove", "remove_terrain", {"all": True})
-        for s in (8, 128):
+        for s in (8, 128):  # (128 samples: 1,024 tiles a command at most, 2 km)
+            e = 2048 if s == 8 else 1024
             timed(f"F_samples_{s}", "create_terrain",
-                  {"from": [-2048, -2048], "to": [2048, 2048], "hills": HILLS, "samples": s}, hover=10)
+                  {"from": [-e, -e], "to": [e, e], "hills": HILLS, "samples": s}, hover=10)
             wait_built(f"F_samples_{s}_built")
             cam([0, ground(0, 0) + 3, 0], [60, ground(60, 0), 30])
             shot(f"F_samples_{s}_close")
@@ -409,8 +437,8 @@ def main() -> int:
             if hhi:
                 layer.update({"min_height": hlo, "max_height": hhi, "height_blend": 15})
             layers.append(layer)
-        if terrain_state()["tiles"] == 0:
-            timed("G_ground", "create_terrain", {"from": [-2048, -2048], "to": [2048, 2048], "hills": HILLS})
+        if terrain_state()["tiles"] == 0:  # (after F: 2 km is plenty here)
+            timed("G_ground", "create_terrain", {"from": [-1024, -1024], "to": [1024, 1024], "hills": HILLS, "samples": 64})
             wait_built("G_ground_built")
         timed("G_layers_8_relief", "set_terrain_layers", {"layers": layers}, hover=60)
         for layer in range(1, 8):
@@ -425,7 +453,11 @@ def main() -> int:
                 editor.hover(30)
                 more, _ = frames_since()
                 times += more
-                r = tool("get_terrain").get("relief", {})
+                r = tool("get_terrain").get("relief")
+                if r is None:
+                    failures.append(f"{step}: the ground has no relief here")
+                    r = {}
+                    break
                 if not r.get("building") or time.monotonic() - t0 > limit_s:
                     break
             row(step, None, times, False, {"relief": r, "wait_s": round(time.monotonic() - t0, 1)})
@@ -437,18 +469,23 @@ def main() -> int:
                                ("most", {"on": True, "detail": 16, "reach": 2}),
                                ("weak", {"on": True, "detail": 4, "reach": 1})]:
             timed(f"G_relief_{name}", "set_terrain_relief", settings, hover=10)
-            relief_state(f"G_relief_{name}_built")
+            built = relief_state(f"G_relief_{name}_built")
+            if real and not built.get("triangles"):
+                failures.append(f"G_relief_{name}: no relief was built by the camera")
+            if built.get("failed_images"):
+                failures.append(f"G_relief_{name}: {built['failed_images']} relief images failed to load")
             cam([0, gy + 1.7, -6], [0, gy, 4])
             shot(f"G_close_{name}")
             cam([3, gy + 0.4, -2], [0, gy + 0.1, 3])
             shot(f"G_grazing_{name}")
             for speed, step_m in (("walk", 0.05), ("run90", 1.5), ("fly300", 5.0)):
                 path = []
-                for k in range(600):
-                    x = -1500 + step_m * k
+                for k in range(min(600, int(1800 / step_m))):
+                    x = -900 + step_m * k
                     path.append((x, None))
                 hs = tool("get_terrain", {"points": [[p[0], 0.0] for p in path]})["heights"]
-                legs = [([x, (h or 0) + 2.0, 0.0], [x + 30, (h or 0), 0.0]) for (x, _), h in zip(path, hs)]
+                hs = [0.0 if h is None else h for h in hs]
+                legs = [([x, h + 2.0, 0.0], [x + 30, h, 0.0]) for (x, _), h in zip(path, hs)]
                 fly(f"G_{name}_{speed}", legs)
                 relief_state(f"G_{name}_{speed}_caught_up", 60)
         timed("G_relief_off", "set_terrain_relief", {"on": False}, hover=30)
@@ -487,7 +524,7 @@ def main() -> int:
     print("land: done,", len(failures), "failures", flush=True)
     for f in failures:
         print("  ", f, flush=True)
-    return 0
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":

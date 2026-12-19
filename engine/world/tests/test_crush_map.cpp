@@ -182,5 +182,37 @@ GIANT_TEST("crush map: a giant's crater on workers marks every texel as worked o
         }
         // (A texel right on a boundary may round the other way: e squared, not e, decides it.)
         GIANT_CHECK(missed == 0 && wrong * 100000 <= checked);
+        // No tile is made that nothing bends in.
+        for (const CellCoord c : a) {
+            const CrushTile* t = on_workers.find(c);
+            GIANT_CHECK(t != nullptr && std::any_of(t->texels.begin(), t->texels.end(), [](u32 v) { return v != 0; }));
+        }
+        // Pressed again a while later, beside where it was: tiles already there take it the same.
+        std::vector<CellCoord> up;
+        on_workers.stand(40.0f, up);
+        alone.stand(40.0f, up);
+        a.clear();
+        b.clear();
+        on_workers.press(d, at[k][0] + 0.3 * d.radius, at[k][1] - 7.0, a, &jobs);
+        alone.press(d, at[k][0] + 0.3 * d.radius, at[k][1] - 7.0, b);
+        GIANT_CHECK(a == b);
+        for (const CellCoord c : a) {
+            const CrushTile* t = on_workers.find(c);
+            const CrushTile* u = alone.find(c);
+            GIANT_CHECK(t != nullptr && u != nullptr && t->texels == u->texels && t->version == u->version &&
+                        t->up_until == u->up_until && t->any_gone == u->any_gone);
+        }
     }
+    // A dent whose reach only brushes a cell's corner, no texel's middle in it, makes no tile there
+    // (the stress review's: one was made, empty, and at the most tiles it pushed a real one out).
+    CrushMap corner;
+    std::vector<CellCoord> changed;
+    corner.press(foot(33.9 / 1.5, 1.0f), 40.0, 40.0, changed);
+    GIANT_CHECK(corner.find({1, 1}) == nullptr && corner.find({0, 0}) != nullptr);
+    // A mound (depth below zero) lowers the ground at its rim: torn there, not in its middle.
+    CrushMap mound;
+    Dent m = foot(10.0, -2.0f);
+    m.rim = 0.5f;
+    mound.press(m, 0.0, 0.0, changed, &jobs);
+    GIANT_CHECK(mound.gone_at(12.5, 0.1) && !mound.gone_at(0.1, 0.1) && mound.bent_at(0.1, 0.1) == 1.0f);
 }

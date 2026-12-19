@@ -2116,7 +2116,7 @@ public:
     // Uploaded in render() under foliage_ground_bytes_per_frame.
     void set_foliage_ground_grid(double tile_size, u32 samples);
     bool set_foliage_heights(i32 tile_x, i32 tile_z, std::vector<float> heights);
-    bool set_foliage_crush(i32 tile_x, i32 tile_z, std::vector<u32> texels);
+    bool set_foliage_crush(i32 tile_x, i32 tile_z, std::span<const u32> texels);
     // Where masked kinds (FoliageKind::mask) may grow: k_foliage_mask_side^2 texels a tile (texel
     // (i, j) at row j, its centre standing for it), bit b set where the kind of mask b grows. Kept
     // like the heights (empty removes); a masked kind grows nothing on a tile without one.
