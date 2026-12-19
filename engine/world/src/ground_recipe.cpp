@@ -651,7 +651,10 @@ void shape_channel(const RecipeStep& step, RecipeChannel& c) {
 }
 
 u64 square_key(i64 i, i64 j) {
-    return (static_cast<u64>(static_cast<u32>(static_cast<i32>(i))) << 32) | static_cast<u64>(static_cast<u32>(static_cast<i32>(j)));
+    // (Each half offset so the keys sort as (i, j) do, below zero too: the squares of one i
+    // from j - 1 to j + 1 lie together.)
+    const auto half = [](i64 v) { return static_cast<u64>(static_cast<u32>(static_cast<i32>(v)) ^ 0x80000000u); };
+    return (half(i) << 32) | half(j);
 }
 
 void index_channel(RecipeChannel& c) {
@@ -672,11 +675,12 @@ template <typename Each>
 void near_spline(const RecipeChannel& c, double x, double z, const Each& each) {
     const std::vector<RecipeChannel::Sample>& s = c.samples;
     const i64 ci = static_cast<i64>(std::floor(x / c.bin)), cj = static_cast<i64>(std::floor(z / c.bin));
-    for (i64 j = cj - 1; j <= cj + 1; ++j) {
+    {
         for (i64 i = ci - 1; i <= ci + 1; ++i) {
-            const u64 key = square_key(i, j);
-            auto it = std::lower_bound(c.squares.begin(), c.squares.end(), std::pair<u64, u32>{key, 0});
-            for (; it != c.squares.end() && it->first == key; ++it) {
+            // (One search a column: its three squares' samples lie together.)
+            const u64 last = square_key(i, cj + 1);
+            auto it = std::lower_bound(c.squares.begin(), c.squares.end(), std::pair<u64, u32>{square_key(i, cj - 1), 0});
+            for (; it != c.squares.end() && it->first <= last; ++it) {
                 const usize at = it->second;
                 for (usize other : {at > 0 ? at - 1 : at, at + 1 < s.size() ? at + 1 : at}) {
                     const usize a = std::min(at, other), b = std::max(at, other);
@@ -690,6 +694,39 @@ void near_spline(const RecipeChannel& c, double x, double z, const Each& each) {
         }
     }
 }
+
+} // namespace
+
+bool recipe_channel_near(const RecipeChannel& c, double x, double z) {
+    const std::vector<RecipeChannel::Sample>& s = c.samples;
+    if (s.size() < 2) return false;
+    // channel_height's own rule (it leaves the height alone past the reach of every stretch
+    // near_spline shows it), stopping at the first stretch within reach: with a wide falloff
+    // most places are, and are found at once.
+    const double reach2 = c.reach * c.reach;
+    const i64 ci = static_cast<i64>(std::floor(x / c.bin)), cj = static_cast<i64>(std::floor(z / c.bin));
+    for (i64 i = ci - 1; i <= ci + 1; ++i) {
+        const u64 last = square_key(i, cj + 1);
+        auto it = std::lower_bound(c.squares.begin(), c.squares.end(), std::pair<u64, u32>{square_key(i, cj - 1), 0});
+        for (; it != c.squares.end() && it->first <= last; ++it) {
+            const usize at = it->second;
+            // (A sample within reach is on both its stretches; else each is tried.)
+            const double px = x - s[at].x, pz = z - s[at].z;
+            if (px * px + pz * pz <= reach2) return true;
+            for (usize other : {at > 0 ? at - 1 : at, at + 1 < s.size() ? at + 1 : at}) {
+                const usize a = std::min(at, other), b = std::max(at, other);
+                const double ex = s[b].x - s[a].x, ez = s[b].z - s[a].z;
+                const double length = ex * ex + ez * ez;
+                const double t = length > 0.0 ? std::clamp(((x - s[a].x) * ex + (z - s[a].z) * ez) / length, 0.0, 1.0) : 0.0;
+                const double dx = x - (s[a].x + t * ex), dz = z - (s[a].z + t * ez);
+                if (dx * dx + dz * dz <= reach2) return true;
+            }
+        }
+    }
+    return false;
+}
+
+namespace {
 
 // The height a river or path leaves at a place where the steps before left `h`.
 float channel_height(const RecipeStep& step, const RecipeChannel& c, double x, double z, float h) {
