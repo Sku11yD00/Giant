@@ -243,6 +243,8 @@ std::optional<std::string> WorldStreaming::open(const std::filesystem::path& fol
     base.player_start = index.player_start;
     base.camera_rigs = index.camera_rigs;
     base.key_binds = index.key_binds;
+    base.languages = index.languages;
+    ++base.languages_revision;
     base.triggers = index.triggers;
     base.set_character_animations(index.character_animations);
     base.water = index.water;
@@ -814,6 +816,7 @@ WorldStreaming::Saved WorldStreaming::create(const std::filesystem::path& folder
     m_index.player_start = scene.player_start;
     m_index.camera_rigs = scene.camera_rigs;
     m_index.key_binds = scene.key_binds;
+    m_index.languages = scene.languages;
     m_index.triggers = scene.triggers;
     m_index.character_animations = scene.character_animations();
     m_index.water = scene.water;
@@ -1193,6 +1196,7 @@ WorldStreaming::Saved WorldStreaming::write(const world::Scene& scene, std::vect
     m_index.player_start = scene.player_start;
     m_index.camera_rigs = scene.camera_rigs;
     m_index.key_binds = scene.key_binds;
+    m_index.languages = scene.languages;
     m_index.triggers = scene.triggers;
     m_index.character_animations = scene.character_animations();
     m_index.water = scene.water;
@@ -1419,7 +1423,7 @@ bool WorldStreaming::unsaved_settings(const world::Scene& scene) const {
     }
     return !(scene.lighting == m_index.lighting) || !(scene.prefabs == m_index.prefabs) ||
            !(scene.scatter == m_index.scatter) || !(scene.scatter_graphs == m_index.scatter_graphs) || !(scene.recipe == m_index.recipe) || !(scene.weather == m_index.weather) ||
-           !(scene.clock == m_index.clock) || !(scene.player_start == m_index.player_start) || !(scene.camera_rigs == m_index.camera_rigs) || !(scene.key_binds == m_index.key_binds) || !(scene.triggers == m_index.triggers) || !(scene.character_animations() == m_index.character_animations) || !(scene.water == m_index.water) || !same_people_things ||
+           !(scene.clock == m_index.clock) || !(scene.player_start == m_index.player_start) || !(scene.camera_rigs == m_index.camera_rigs) || !(scene.key_binds == m_index.key_binds) || !(scene.languages == m_index.languages) || !(scene.triggers == m_index.triggers) || !(scene.character_animations() == m_index.character_animations) || !(scene.water == m_index.water) || !same_people_things ||
            scene.next_person_id != m_index.next_person_id ||
            !(scene.routes == m_index.routes) ||
            !(scene.particle_looks == m_index.particle_looks) || !(scene.effects == m_index.effects) ||

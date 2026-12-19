@@ -110,17 +110,10 @@ std::string key_bind_refusal(const world::KeyBind& bind) {
 }
 
 void KeyBinds::answer(Key key, const world::Scene& scene, ai::CommandRegistry& commands, u32& answered) {
-    const std::string_view name = key_name(key);
-    if (name.empty()) return;
-    // (A copy: the command may change the scene.)
-    std::optional<world::KeyBind> bind;
-    for (const world::KeyBind& b : scene.key_binds) {
-        if (b.key == name) {
-            bind = b;
-            break;
-        }
-    }
-    if (!bind) return;
+    // (A copy: the command may change the scene. Pressed with the key the player moved it to.)
+    const world::KeyBind* found = keys.bind_of(key, scene.key_binds);
+    if (found == nullptr) return;
+    const std::optional<world::KeyBind> bind = *found;
     Pressed pressed{bind->key, bind->command, false, {}};
     const ai::Json args = ai::Json::parse(bind->args, nullptr, false);
     if (std::string why = refusal(*bind, args); !why.empty()) {

@@ -10178,7 +10178,28 @@ and load, settings), which also route the real mouse and keys to screens.
   quit to editor). Controls (`menu.controls`, from the main menu too)
   lists the player's own keys and, beside them, the world's binds that
   have a `label` (world::KeyBind), by key, 24 at most and the rest
-  counted. While a menu is open over play, `GameMenus::game_seconds` is 0:
+  counted.
+- **Languages** (editor `translations.h`, world::Language): the world
+  keeps its text in languages (code, name, strings by key; the game's own
+  first; in the file as `[key, text]` pairs, which this JSON reads in
+  linear time where an object of thousands of keys took minutes). The
+  game UI shows a string with `{#key}` (ui::Values::set_strings: a
+  template's `{#key}` is the text, its own `{name}`s filled in, a missing
+  key shown as the key) in screens, subtitles and toasts. `Translations`
+  lays the player's pick over the game's own over the engine's English
+  (its menus' words), made again only when a command counts
+  `Scene::languages_revision` up, a new scene comes or the pick changes
+  (a frame otherwise: two comparisons); then every `{#...}` lays out
+  again. The pick is a setting (`language`), the settings menu's Language
+  goes through the world's. Every key there can be rebound (Godot's InputMap): click it,
+  press the new key (Esc leaves it), and what had that key takes the old
+  one (`PlayerKeys` in `player_keys.h`: each move has two slots, a bind
+  takes no modifier, Esc is the menus'). The world keeps the keys its
+  binds were authored with; the player's choice is a setting (`keys`,
+  `moved_keys` in the game's settings file, only when changed), pushed
+  to `PlayState` (held keys per key, so a move with two keys stays held
+  while either is) and `KeyBinds` (a move's key runs no bind; a press
+  looks the bind up in a few dozen comparisons). While a menu is open over play, `GameMenus::game_seconds` is 0:
   the frame loop gives that to the player, physics (bullets and dust
   with it), walkers, animation, cloth, swings, weather, scripts and the
   play clock (audio and the UI's own fades keep real time), the mouse is

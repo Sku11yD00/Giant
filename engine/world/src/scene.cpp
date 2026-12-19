@@ -267,7 +267,8 @@ Scene::Identity& Scene::Identity::operator=(const Identity&) {
 Scene::Scene(const Scene& other)
     : lighting(other.lighting), kits(other.kits), prefabs(other.prefabs), terrain(other.terrain), scatter(other.scatter), scatter_graphs(other.scatter_graphs),
       recipe(other.recipe),
-      weather(other.weather), clock(other.clock), player_start(other.player_start), camera_rigs(other.camera_rigs), key_binds(other.key_binds), triggers(other.triggers),
+      weather(other.weather), clock(other.clock), player_start(other.player_start), camera_rigs(other.camera_rigs), key_binds(other.key_binds),
+      languages(other.languages), languages_revision(other.languages_revision), triggers(other.triggers),
       water(other.water), places(other.places),
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
       routines(other.routines), behaviours(other.behaviours), routes(other.routes),
@@ -282,7 +283,7 @@ Scene::Scene(const Scene& other)
 Scene::Scene(Scene&& other) noexcept
     : lighting(other.lighting), kits(std::move(other.kits)), prefabs(std::move(other.prefabs)), terrain(std::move(other.terrain)),
       scatter(std::move(other.scatter)), scatter_graphs(std::move(other.scatter_graphs)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start),
-      camera_rigs(std::move(other.camera_rigs)), key_binds(std::move(other.key_binds)), triggers(std::move(other.triggers)),
+      camera_rigs(std::move(other.camera_rigs)), key_binds(std::move(other.key_binds)), languages(std::move(other.languages)), languages_revision(other.languages_revision), triggers(std::move(other.triggers)),
       water(std::move(other.water)), places(std::move(other.places)), person_looks(std::move(other.person_looks)),
       people(std::move(other.people)), next_person_id(other.next_person_id),
       routines(std::move(other.routines)), behaviours(std::move(other.behaviours)), routes(std::move(other.routes)),
@@ -330,6 +331,8 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         player_start = other.player_start;
         camera_rigs = std::move(other.camera_rigs);
         key_binds = std::move(other.key_binds);
+        languages = std::move(other.languages);
+        languages_revision = other.languages_revision;
         triggers = std::move(other.triggers);
         m_character_animations = std::move(other.m_character_animations);
         m_character_animations_stamp = other.m_character_animations_stamp;
@@ -1178,6 +1181,20 @@ Json key_binds_json(const std::vector<KeyBind>& binds) {
     return list;
 }
 
+Json languages_json(const std::vector<Language>& list) {
+    Json out = Json::array();
+    for (const Language& l : list) {
+        // As [key, text] pairs, by key: an object of thousands of keys is slow to make and read in
+        // this file's JSON (its keys kept in order, each looked for along the list).
+        Json strings = Json::array();
+        for (const auto& [key, text] : l.strings) strings.push_back(Json::array({key, text}));
+        Json one{{"code", l.code}, {"strings", std::move(strings)}};
+        if (!l.name.empty()) one["name"] = l.name;
+        out.push_back(std::move(one));
+    }
+    return out;
+}
+
 Json character_animations_json(const std::vector<CharacterAnimations>& list) {
     Json out = Json::array();
     for (const CharacterAnimations& c : list) out.push_back({{"mesh", c.mesh}, {"files", c.files}});
@@ -1819,6 +1836,41 @@ std::string character_animations_problem(const std::vector<CharacterAnimations>&
     return {};
 }
 
+std::string language_code_problem(std::string_view code) {
+    if (code.empty() || code.size() > 16) return "a language's code is 1 to 16 characters (en, fr, pt_br)";
+    for (const char c : code)
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return "a language's code is lower-case letters, digits and '_'";
+    return {};
+}
+
+std::string string_key_problem(std::string_view key) {
+    if (key.empty() || key.size() > k_max_string_key) return "a string's key is 1 to " + std::to_string(k_max_string_key) + " characters";
+    for (const char c : key)
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-'))
+            return "a string's key ('" + std::string(key.substr(0, 32)) + "') is lower-case letters, digits, '_', '.' and '-'";
+    return {};
+}
+
+std::string string_text_problem(std::string_view text) {
+    if (text.size() > k_max_string_text) return "a string is at most " + std::to_string(k_max_string_text) + " bytes";
+    for (const char c : text)
+        if (static_cast<unsigned char>(c) < 0x20 && c != '\n') return "a string has no control characters (but new lines)";
+    return {};
+}
+
+std::string language_problem(const Language& l) {
+    if (std::string p = language_code_problem(l.code); !p.empty()) return p;
+    if (l.name.size() > k_max_language_name) return "a language's name is at most " + std::to_string(k_max_language_name) + " bytes";
+    for (const char c : l.name)
+        if (static_cast<unsigned char>(c) < 0x20) return "a language's name has no control characters";
+    if (l.strings.size() > k_max_language_strings) return "a language has at most " + std::to_string(k_max_language_strings) + " strings";
+    for (const auto& [key, text] : l.strings) {
+        if (std::string p = string_key_problem(key); !p.empty()) return p;
+        if (std::string p = string_text_problem(text); !p.empty()) return "'" + key + "': " + p;
+    }
+    return {};
+}
+
 const char* to_string(CameraRigKind kind) {
     switch (kind) {
     case CameraRigKind::follow: return "follow";
@@ -1978,6 +2030,7 @@ std::string save_scene(const Scene& scene) {
     if (scene.player_start) {
         out["player_start"] = player_start_json(*scene.player_start);
     }
+    if (!scene.languages.empty()) out["languages"] = languages_json(scene.languages);
     if (!scene.camera_rigs.empty()) out["camera_rigs"] = camera_rigs_json(scene.camera_rigs);
     if (!scene.triggers.empty()) out["triggers"] = triggers_json(scene.triggers);
     if (!scene.key_binds.empty()) {
@@ -2278,6 +2331,62 @@ void read_player_start(const Json& json, std::optional<PlayerStart>& out, std::s
     r.number("yaw", s.yaw_degrees, -180, 180);
     r.finish();
     if (r.ok()) out = s;
+}
+
+void read_languages(Reader& root, std::vector<Language>& out, std::string& error) {
+    const Json* list = root.get("languages", false);
+    if (list == nullptr || !root.ok()) return;
+    if (!list->is_array() || list->size() > k_max_languages) {
+        root.fail("languages", "must be an array of at most " + std::to_string(k_max_languages) + " languages");
+        return;
+    }
+    std::vector<Language> languages;
+    for (usize i = 0; i < list->size() && error.empty(); ++i) {
+        Reader r((*list)[i], "languages[" + std::to_string(i) + "]", error);
+        Language l;
+        r.string("code", l.code, true, 16);
+        r.string("name", l.name, false, k_max_language_name);
+        if (const Json* strings = r.get("strings", false); strings != nullptr && r.ok()) {
+            // [[key, text], ...] (as written), or {key: text} (a short one by hand).
+            if (!(strings->is_object() || strings->is_array()) || strings->size() > k_max_language_strings) {
+                r.fail("strings", "must be [[key, text], ...] of at most " + std::to_string(k_max_language_strings) + " strings");
+            } else if (strings->is_array()) {
+                for (const Json& pair : *strings) {
+                    if (!pair.is_array() || pair.size() != 2 || !pair[0].is_string() || !pair[1].is_string()) {
+                        r.fail("strings", "each is [key, text]");
+                        break;
+                    }
+                    if (!l.strings.emplace(pair[0].get<std::string>(), pair[1].get<std::string>()).second) {
+                        r.fail("strings", "'" + pair[0].get<std::string>().substr(0, 96) + "' is there twice");
+                        break;
+                    }
+                }
+            } else {
+                for (const auto& [key, text] : strings->items()) {
+                    if (!text.is_string()) {
+                        r.fail("strings", "'" + key.substr(0, 96) + "' is not text");
+                        break;
+                    }
+                    l.strings.emplace(key, text.get<std::string>());
+                }
+            }
+        }
+        r.finish();
+        if (!r.ok()) return;
+        if (const std::string problem = language_problem(l); !problem.empty()) {
+            r.fail("", problem);
+            return;
+        }
+        for (const Language& other : languages) {
+            if (other.code == l.code) {
+                r.fail("code", "is there twice");
+                return;
+            }
+        }
+        languages.push_back(std::move(l));
+    }
+    if (!error.empty()) return;
+    out = std::move(languages);
 }
 
 void read_camera_rigs(Reader& root, std::vector<CameraRig>& out, std::string& error) {
@@ -4957,6 +5066,7 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
         read_player_start(*start, scene.player_start, error);
     }
     read_key_binds(root, scene.key_binds, error);
+    read_languages(root, scene.languages, error);
     read_camera_rigs(root, scene.camera_rigs, error);
     read_triggers(root, scene.triggers, error);
     std::vector<CharacterAnimations> animated;
@@ -5111,6 +5221,7 @@ std::string save_world_index(const WorldIndex& world) {
     if (world.player_start) {
         out["player_start"] = player_start_json(*world.player_start);
     }
+    if (!world.languages.empty()) out["languages"] = languages_json(world.languages);
     if (!world.camera_rigs.empty()) out["camera_rigs"] = camera_rigs_json(world.camera_rigs);
     if (!world.triggers.empty()) out["triggers"] = triggers_json(world.triggers);
     if (!world.key_binds.empty()) {
@@ -5202,6 +5313,7 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
         read_player_start(*start, world.player_start, error);
     }
     read_key_binds(root, world.key_binds, error);
+    read_languages(root, world.languages, error);
     read_camera_rigs(root, world.camera_rigs, error);
     read_triggers(root, world.triggers, error);
     read_character_animations(root, world.character_animations, error);

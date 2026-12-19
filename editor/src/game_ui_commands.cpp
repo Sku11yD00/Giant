@@ -6,11 +6,13 @@
 #include "editor_commands.h"
 #include "game_menus.h"
 #include "game_ui.h"
+#include "key_binds.h"
 
 #include "giant/core/assert.h"
 #include "giant/platform/window.h"
 
 #include <cmath>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -479,8 +481,25 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
     const auto menu_json = [&state]() {
         const GameMenus& m = *state.menus;
         Json controls = Json::array();
-        for (const GameMenus::Control& c : GameMenus::player_controls()) controls.push_back({{"keys", c.keys}, {"what", c.what}});
-        for (const GameMenus::Control& c : m.bound_controls()) controls.push_back({{"keys", c.keys}, {"what", c.what}, {"bound", true}});
+        for (const GameMenus::Control& c : m.player_controls()) {
+            Json row = {{"keys", c.keys}, {"what", c.what}};
+            if (!c.id.empty()) row["move"] = c.id;
+            controls.push_back(std::move(row));
+        }
+        for (const GameMenus::Control& c : m.bound_controls())
+            controls.push_back({{"keys", c.keys}, {"what", c.what}, {"bound", true}, {"bind", c.id}});
+        Json keys = Json::object();
+        for (usize a = 0; a < k_player_actions; ++a) {
+            Json list = Json::array();
+            for (const platform::Key k : m.settings().keys.actions[a]) list.push_back(std::string(key_name(k)));
+            keys[std::string(player_action_name(static_cast<PlayerAction>(a)))] = std::move(list);
+        }
+        Json moved = Json::object();
+        for (const PlayerKeys::Moved& mv : m.settings().keys.moved) moved[mv.from] = std::string(key_name(mv.to));
+        Json listening = nullptr;
+        if (const auto& l = m.listening()) {
+            listening = l->action ? Json{{"move", std::string(player_action_name(*l->action))}, {"slot", l->slot}} : Json{{"bind", l->bind}};
+        }
         Json slots = Json::array();
         for (const GameMenus::Slot& slot : m.slots())
             slots.push_back({{"name", slot.name}, {"info", slot.info}, {"of_this_world", slot.of_this_world}});
@@ -491,6 +510,10 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
                     {"paused", m.paused()},
                     {"slots", slots},
                     {"controls", controls},
+                    {"keys", std::move(keys)},
+                    {"moved_keys", std::move(moved)},
+                    {"listening", std::move(listening)},
+                    {"controls_message", m.controls_message()},
                     {"message", m.message()},
                     {"notice", m.notice()},
                     {"loading",
@@ -518,6 +541,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
                       {"fullscreen_now", state.window != nullptr && state.window->fullscreen()},
                       {"vsync_now", state.vsync_now},
                       {"window", {s.window_width, s.window_height}},
+                      {"language", s.language},
                       {"kept_in", m.kept_in()}}}};
     };
 
@@ -525,7 +549,10 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
         {"get_menu",
          "The game's menus over play: `menu` open (none, pause, saves, settings, main, loading, controls; Esc in play opens pause), "
          "`controls` (what the Controls page lists: the player's own keys, then the world's binds with a label, each `keys` and "
-         "`what`, `bound` true for a bind's), "
+         "`what`, `move` the move's name for the player's moves, `bound` true and `bind` its key as authored for a bind's), "
+         "`keys` (each move's keys, \"\" none: forward, back, left, right, run, jump, down), `moved_keys` (the binds the player moved: "
+         "key as authored to the key pressed now), `listening` (a key clicked on the Controls page waiting for the next key "
+         "pressed: {move, slot} or {bind}; null), `controls_message`, "
          "`loading` (a game being loaded from a menu or about to be played, one loaded in play held still, while it and the "
          "world round the player come in behind the screen menu.loading: `on`, `game` the saved game itself still being read, "
          "the `cells` streaming is still bringing, the `textures` cooking, uploading or reading finer levels, the `ground` "
@@ -540,11 +567,11 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
          "could not be loaded), `saving` (the saves menu saves, else loads), `paused` (a menu over play: the game stands still), the "
          "saves menu's `slots` (newest first: `name`, `info` date and play time, `of_this_world`) and "
          "`message`, and `settings` (`ui_scale`, `fov`, `look_sensitivity`, `fullscreen`, `vsync`, the `window`'s "
-         "[width, height] in points as last seen while a plain window, `kept_in` the file a game keeps them in, "
+         "[width, height] in points as last seen while a plain window, `language` the picked one (get_languages), `kept_in` the file a game keeps them in, "
          "empty in the editor, and what the program has now: `fullscreen_now` its window's, `vsync_now` as it "
          "started). Its buttons are on the screens "
-         "menu.pause (resume, save, load, controls, settings, quit), menu.controls (back), menu.saves (slot.0 to slot.7, new, back) and "
-         "menu.settings (ui_scale.down/up, fov.down/up, look.down/up, fullscreen.toggle, vsync.toggle, back): press them with ui_click.",
+         "menu.pause (resume, save, load, controls, settings, quit), menu.controls (key.<move>.0 and .1, bind.0 to bind.23, reset, back), menu.saves (slot.0 to slot.7, new, back) and "
+         "menu.settings (ui_scale.down/up, fov.down/up, look.down/up, fullscreen.toggle, vsync.toggle, language.toggle, back): press them with ui_click.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,
          [&state, menu_json](const Json&, CommandContext&) {
@@ -583,7 +610,8 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
          "(0.5 to 2, times the window's), `fov` (vertical degrees while playing, 40 to 110), "
          "(`fullscreen` and `vsync` are a game's: the editor shows them and leaves its own window and frames as they are) "
          "`look_sensitivity` (mouse look speed, 0.25 to 4), `fullscreen` (the window borderless over its "
-         "whole screen, at once) and `vsync` (taken up when the program next starts). Returns get_menu.",
+         "whole screen, at once), `vsync` (taken up when the program next starts) and `language` (a code of "
+         "get_languages: the game's text in it; \"\" or one the world has not: the game's own). Returns get_menu.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties",
@@ -591,16 +619,79 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
                 {"fov", {{"type", "number"}, {"minimum", 40}, {"maximum", 110}}},
                 {"look_sensitivity", {{"type", "number"}, {"minimum", 0.25}, {"maximum", 4}}},
                 {"fullscreen", {{"type", "boolean"}}},
-                {"vsync", {{"type", "boolean"}}}}}},
+                {"vsync", {{"type", "boolean"}}},
+                {"language", {{"type", "string"}, {"maxLength", 16}}}}}},
          false,
          [&state, menu_json](const Json& args, CommandContext&) {
              if (state.menus == nullptr) return CommandResult::failure("the game's menus are not available");
              GameMenus::Settings s = state.menus->settings();
+             if (args.contains("language")) {
+                 const std::string code = args["language"].get<std::string>();
+                 if (!code.empty() && !world::language_code_problem(code).empty())
+                     return CommandResult::failure(world::language_code_problem(code));
+                 s.language = code;
+             }
              s.ui_scale = args.value("ui_scale", s.ui_scale);
              s.fov_degrees = args.value("fov", s.fov_degrees);
              s.look_sensitivity = args.value("look_sensitivity", s.look_sensitivity);
              s.fullscreen = args.value("fullscreen", s.fullscreen);
              s.vsync = args.value("vsync", s.vsync);
+             state.menus->set_settings(s);
+             return CommandResult::success(menu_json());
+         }});
+
+    add(registry,
+        {"set_player_keys",
+         "The player's keys (Godot's InputMap; the Controls page sets them, clicking a key then pressing another): "
+         "`move` (forward, back, left, right, run, jump, down) with `slot` 0 or 1 (default 0), or `bind` (a world bind's "
+         "key as it was authored, get_key_binds), takes `key` (a key's name as bind_key takes them, or \"\" for none). "
+         "No key does two things: what had `key` takes the key this one had (a swap), or the change is refused when it "
+         "cannot (a bind takes no modifier, Esc is the menus'). `reset` true: every key back as the game made it. Kept "
+         "with the game's settings (not the world: its binds keep the keys they were authored with). Returns get_menu.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"move", {{"type", "string"}, {"enum", [] {
+                              Json names = Json::array();
+                              for (usize a = 0; a < k_player_actions; ++a) names.push_back(std::string(player_action_name(static_cast<PlayerAction>(a))));
+                              return names;
+                          }()}}},
+                {"slot", {{"type", "integer"}, {"minimum", 0}, {"maximum", PlayerKeys::k_slots - 1}}},
+                {"bind", {{"type", "string"}, {"minLength", 1}, {"maxLength", 16}}},
+                {"key", {{"type", "string"}, {"maxLength", 16}}},
+                {"reset", {{"type", "boolean"}}}}}},
+         false,
+         [&state, menu_json](const Json& args, CommandContext&) {
+             if (state.menus == nullptr) return CommandResult::failure("the game's menus are not available");
+             GameMenus::Settings s = state.menus->settings();
+             const bool reset = args.value("reset", false);
+             if (reset) {
+                 if (args.contains("move") || args.contains("bind") || args.contains("key")) {
+                     return CommandResult::failure("give `reset` alone");
+                 }
+                 s.keys = PlayerKeys::defaults();
+                 state.menus->set_settings(s);
+                 return CommandResult::success(menu_json());
+             }
+             if (args.contains("move") == args.contains("bind")) return CommandResult::failure("give `move` or `bind` (or `reset`)");
+             if (!args.contains("key")) return CommandResult::failure("give `key` (\"\": none)");
+             if (args.contains("slot") && !args.contains("move")) return CommandResult::failure("`slot` is a move's");
+             const std::string name = args["key"].get<std::string>();
+             platform::Key key = platform::Key::unknown;
+             if (!name.empty()) {
+                 const std::optional<platform::Key> k = key_from_name(name);
+                 if (!k) return CommandResult::failure("no key is named '" + name + "' (as bind_key takes them: g, 1, f5, left, page_up, left_shift, ...)");
+                 key = *k;
+             }
+             std::string why;
+             if (args.contains("move")) {
+                 const std::optional<PlayerAction> a = player_action_from_name(args["move"].get<std::string>());
+                 if (!a) return CommandResult::failure("no such move");
+                 why = s.keys.set_action(*a, args.value("slot", usize{0}), key, state.scene.key_binds);
+             } else {
+                 why = s.keys.set_bind(args["bind"].get<std::string>(), key, state.scene.key_binds);
+             }
+             if (!why.empty()) return CommandResult::failure(why);
              state.menus->set_settings(s);
              return CommandResult::success(menu_json());
          }});

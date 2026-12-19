@@ -16,11 +16,13 @@
 
 #include "editor_commands.h"
 #include "physics_state.h"
+#include "player_keys.h"
 
 #include "giant/platform/input.h"
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <optional>
 #include <vector>
 
@@ -105,6 +107,9 @@ public:
     void release_keys();
     // How far the mouse turns the view (1: 0.15 degrees a point).
     float look_sensitivity = 1.0f;
+    // What the player's moves are pressed with (the game's settings: player_keys.h). Changed while
+    // a key is held: let the keys go (release_keys), as a menu opening does.
+    PlayerKeys keys = PlayerKeys::defaults();
 
     // The keys and the mouse, while playing (Esc stops on the next update).
     // `ui_has_keyboard`: a panel's text field has the keys.
@@ -252,13 +257,14 @@ private:
     PlayerInput m_input;
     float m_yaw = 0.0f;
     float m_pitch = 0.0f;
-    std::array<bool, 6> m_keys{}; // W S A D, Space C
-    bool m_shift = false;
-    bool m_space = false;
+    bool action_held(PlayerAction action) const;
+    std::array<bool, 6> m_keys{}; // forward, back, left, right, up (jump), down
+    std::bitset<static_cast<usize>(platform::Key::count)> m_held; // the keys held now
+    bool m_shift_mod = false; // shift held, as the last key's modifiers say (held from before play: run)
     bool m_escape = false; // Esc pressed, for the menus
     bool m_stop = false; // Esc pressed
     bool m_from_keys = false; // the keys, not set_input, give the input
-    bool m_up_from_keys = false; // Space and C give `up` (pressed since set_input)
+    bool m_up_from_keys = false; // jump and down give `up` (pressed since set_input)
     double m_eye = 0.0; // the camera's height shown (eased up steps)
     DVec3 m_eye_at{};   // the eyes, as after_step last had them
     DVec3 m_feet_at{};  // and the feet (drawn between steps, a step up eased as the eyes)

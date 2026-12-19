@@ -95,6 +95,7 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
     register_limb_commands(registry, state);
     register_ride_commands(registry, state);
     register_key_bind_commands(registry, state);
+    register_language_commands(registry, state);
     register_camera_rig_commands(registry, state);
     register_trigger_commands(registry, state);
     register_ragdoll_commands(registry, state);

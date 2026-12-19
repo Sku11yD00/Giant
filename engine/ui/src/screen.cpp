@@ -592,7 +592,21 @@ void Values::clear() {
     m_generation = next_generation();
 }
 
+void Values::set_strings(std::shared_ptr<const Strings> strings) {
+    if (strings == m_strings) return;
+    m_strings = std::move(strings);
+    m_strings_generation = next_generation();
+    m_generation = m_strings_generation;
+}
+
+const std::string* Values::string(std::string_view key) const {
+    if (m_strings == nullptr) return nullptr;
+    const auto it = m_strings->find(key);
+    return it != m_strings->end() ? &it->second : nullptr;
+}
+
 u64 Values::generation(std::string_view name) const {
+    if (!name.empty() && name[0] == '#') return m_strings_generation; // (a string: changes with the language)
     const auto it = m_generations.find(name);
     return it != m_generations.end() ? it->second : 0;
 }
@@ -672,7 +686,37 @@ std::string fill_text(std::string_view text, const Values& values, std::vector<s
             if (ec == std::errc() && p == d.data() + d.size() && n >= 0 && n <= 9) decimals = n;
             name = name.substr(0, colon);
         }
-        out += values.text(name, decimals);
+        if (!name.empty() && name[0] == '#') {
+            // The game's language's text, its own values filled in (its "{#...}" not again: no loops).
+            const std::string_view key = name.substr(1);
+            const std::string* found = values.string(key);
+            if (found == nullptr) {
+                out += key;
+            } else if (found->find('{') == std::string::npos) {
+                out += *found;
+            } else {
+                for (usize j = 0; j < found->size(); ++j) {
+                    const char d = (*found)[j];
+                    if (d == '{' && j + 1 < found->size() && (*found)[j + 1] != '#' && (*found)[j + 1] != '{') {
+                        const usize close = found->find('}', j + 1);
+                        if (close == std::string::npos) {
+                            out.append(*found, j);
+                            break;
+                        }
+                        out += fill_text(std::string_view(*found).substr(j, close - j + 1), values, read);
+                        j = close;
+                    } else if ((d == '{' || d == '}') && j + 1 < found->size() && (*found)[j + 1] == d) {
+                        out.push_back(d);
+                        ++j;
+                    } else {
+                        out.push_back(d);
+                    }
+                    if (out.size() >= k_max_text) break;
+                }
+            }
+        } else {
+            out += values.text(name, decimals);
+        }
         if (read != nullptr) read->emplace_back(name);
         i = end;
         if (out.size() >= k_max_text) break; // (a pathological template)

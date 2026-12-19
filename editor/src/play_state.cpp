@@ -67,7 +67,8 @@ bool PlayState::start(world::Scene& scene, EditorCamera& camera, u64 scene_gener
     m_physics.set_simulating(true);
     m_input = {};
     m_keys = {};
-    m_shift = m_space = m_stop = m_escape = m_from_keys = m_up_from_keys = false;
+    m_held.reset();
+    m_shift_mod = m_stop = m_escape = m_from_keys = m_up_from_keys = false;
     m_waiting = false;
     m_travelled = false;
     m_placing = placing_waits(scene, m_place_eye);
@@ -153,36 +154,31 @@ void PlayState::handle_input(const std::vector<InputEvent>& events, bool ui_has_
         }
             break;
         case InputEvent::Type::key: {
-            m_shift = (e.modifiers & platform::modifier::shift) != 0;
+            m_shift_mod = (e.modifiers & platform::modifier::shift) != 0;
             // Releases always count, so a key let go over a panel never sticks.
             if (ui_has_keyboard && e.down && e.key != Key::escape) break;
-            const auto set = [&](usize i) {
-                m_keys[i] = e.down;
-                m_from_keys = true;
-            };
-            switch (e.key) {
-            case Key::w: set(0); break;
-            case Key::s: set(1); break;
-            case Key::a: set(2); break;
-            case Key::d: set(3); break;
-            case Key::left_shift:
-            case Key::right_shift: m_shift = e.down; break;
-            case Key::space:
-                if (e.down && !e.repeat && !m_space) jump(); // a press, not the key repeating
-                m_space = e.down;
-                // Held: up, swimming (the rest of the input left as it was told).
-                m_keys[4] = e.down;
-                m_up_from_keys = true;
-                break;
-            case Key::c: // held: down, swimming
-                m_keys[5] = e.down;
-                m_up_from_keys = true;
-                break;
-            case Key::escape:
+            if (e.key == Key::escape) {
                 if (e.down && escape_stops) m_stop = true; // even with a text field focused
                 if (e.down && !e.repeat && !escape_stops) m_escape = true; // (held: not again and again)
                 break;
-            default: break;
+            }
+            const usize k = static_cast<usize>(e.key);
+            if (k == 0 || k >= m_held.size()) break;
+            const std::optional<PlayerAction> action = keys.action_of(e.key);
+            const bool jumping = action == PlayerAction::jump && action_held(PlayerAction::jump);
+            m_held.set(k, e.down);
+            if (!action) break;
+            switch (*action) {
+            case PlayerAction::forward:
+            case PlayerAction::back:
+            case PlayerAction::left:
+            case PlayerAction::right: m_from_keys = true; break;
+            case PlayerAction::jump:
+                if (e.down && !e.repeat && !jumping) jump(); // a press, not the key repeating (nor its other key)
+                m_up_from_keys = true; // held: up, swimming (the rest of the input left as it was told)
+                break;
+            case PlayerAction::down: m_up_from_keys = true; break; // held: down, swimming
+            default: break; // (run: read below)
             }
             break;
         }
@@ -195,17 +191,28 @@ void PlayState::handle_input(const std::vector<InputEvent>& events, bool ui_has_
         case InputEvent::Type::focus:
             if (!e.down) { // focus lost: no release will arrive
                 m_keys = {};
-                m_shift = m_space = false;
+                m_held.reset();
+                m_shift_mod = false;
             }
             break;
         default: break;
         }
     }
+    for (usize i = 0; i < m_keys.size(); ++i) {
+        constexpr std::array<PlayerAction, 6> of = {PlayerAction::forward, PlayerAction::back, PlayerAction::left,
+                                                    PlayerAction::right,   PlayerAction::jump, PlayerAction::down};
+        m_keys[i] = action_held(of[i]);
+    }
     if (m_from_keys) {
         m_input.climb = true; // the keys climb (set_input can say not to)
         m_input.forward = (m_keys[0] ? 1.0f : 0.0f) - (m_keys[1] ? 1.0f : 0.0f);
         m_input.right = (m_keys[3] ? 1.0f : 0.0f) - (m_keys[2] ? 1.0f : 0.0f);
-        m_input.sprint = m_shift;
+        // (Shift held from before play: no press came, but the modifiers say so.)
+        // (Only when neither shift is another move's: the modifier does not say which shift is held.)
+        const auto run_or_free = [&](Key k) { const auto a = keys.action_of(k); return !a || a == PlayerAction::run; };
+        m_input.sprint = action_held(PlayerAction::run) ||
+                         (m_shift_mod && (keys.held(PlayerAction::run, Key::left_shift) || keys.held(PlayerAction::run, Key::right_shift)) &&
+                          run_or_free(Key::left_shift) && run_or_free(Key::right_shift));
     }
     if (m_from_keys || m_up_from_keys) m_input.up = (m_keys[4] ? 1.0f : 0.0f) - (m_keys[5] ? 1.0f : 0.0f);
 }
@@ -230,9 +237,18 @@ bool PlayState::take_escape() {
     return e;
 }
 
+bool PlayState::action_held(PlayerAction action) const {
+    for (const Key k : keys.actions[static_cast<usize>(action)]) {
+        const usize i = static_cast<usize>(k);
+        if (i != 0 && i < m_held.size() && m_held.test(i)) return true;
+    }
+    return false;
+}
+
 void PlayState::release_keys() {
     m_keys = {};
-    m_shift = m_space = false;
+    m_held.reset();
+    m_shift_mod = false;
     if (m_from_keys) m_input = {};
     if (m_up_from_keys) m_input.up = 0.0f;
 }

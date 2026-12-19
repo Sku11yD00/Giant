@@ -75,6 +75,7 @@
 #include "hand_state.h"
 #include "limb_state.h"
 #include "key_binds.h"
+#include "translations.h"
 #include "camera_rigs.h"
 #include "trigger_state.h"
 #include "order_state.h"
@@ -752,6 +753,8 @@ int run(const Options& options) {
     editor::connect_orders(state);
     editor::KeyBinds key_binds;
     state.key_binds = &key_binds;
+    editor::Translations translations;
+    state.translations = &translations;
     editor::CameraRigs camera_rigs; // rigs and shake over the player's view (set_camera_rig)
     state.camera_rigs = &camera_rigs;
     editor::TriggerState triggers; // trigger zones while playing (set_trigger)
@@ -1809,6 +1812,8 @@ int run(const Options& options) {
         });
         audio.update(state.camera, delta); // heard from the camera (where the player's eyes are in play)
         mark(editor::FramePhase::audio);
+        // The game's text in the player's language (made again only when the languages or the pick change).
+        translations.update(state.scene, state.scene_generation, menus.settings().language, game_ui.values);
         // The game's UI from this frame's camera (the player's eyes, in play): markers meet the scene drawn.
         game_ui.update(state, delta, static_cast<float>(window->pixel_width()),
                        static_cast<float>(window->pixel_height())); // (counted with the panels)
