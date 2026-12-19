@@ -14,6 +14,7 @@
 #include "giant/world/damage.h"
 #include "giant/world/effects.h"
 #include "giant/world/material_maps.h"
+#include "giant/world/soundscape.h"
 #include "giant/world/ground_recipe.h"
 #include "giant/world/terrain.h"
 
@@ -464,6 +465,19 @@ struct PartLook {
 
 
 
+// An entity that is part of a prefab's placement (an instance; prefab.h):
+// the prefab by name, which of its parts (the part's key), the instance (its
+// members share it: the id of the first entity made for it) and the
+// instance's own place, which the part's place is relative to. Empty name:
+// none. Kept by the prefab commands; saved with the entity.
+struct PrefabLink {
+    std::string name;
+    u64 part = 0;
+    EntityId instance = 0;
+    Transform origin;
+    bool operator==(const PrefabLink&) const = default;
+};
+
 struct Entity {
     EntityId id = 0;
     std::string name;
@@ -494,7 +508,26 @@ struct Entity {
     // is person_entity_id(person), and the scene keeps such entities after
     // all others in its list (so the others' places never depend on them).
     PersonId person = 0;
+    PrefabLink prefab; // in a prefab's instance (prefab.h); never on one standing for a person
     bool operator==(const Entity&) const = default;
+};
+
+// A reusable group of whole entities (a lamp post with its lamp and its
+// sign, a camp: Unity's and Godot's prefabs): placed any number of times as
+// instances, each a set of ordinary entities linked to it (PrefabLink).
+// Changing the prefab changes every instance, but for what an instance's
+// entity has made its own (an override: a field group that differs from the
+// part's; prefab.h). Its parts are entities whose `id` is the part's key
+// (1 up, unique in the prefab, never an entity's id) and whose transform is
+// relative to the prefab's origin; they carry no link and stand for no one.
+constexpr usize k_max_prefab_parts = 256;
+constexpr usize k_max_prefabs = 256;
+constexpr u64 k_max_prefab_part_key = u64{1} << 32;
+struct Prefab {
+    std::string name; // unique in the scene
+    std::vector<Entity> parts;
+    u64 next_key = 1; // the key the next new part takes (keys are never used again: links in unloaded cells)
+    bool operator==(const Prefab&) const = default;
 };
 
 // One part of a kit, placed relative to the kit entity's transform.
@@ -798,6 +831,51 @@ struct PlayerStart {
     bool operator==(const PlayerStart&) const = default;
 };
 
+// A camera rig (Cinemachine's virtual cameras, s&box's camera components):
+// how the view is set while the world is played, once use_camera_rig turns
+// to it (a game's logic: a key, a trigger zone, a cutscene's event), in
+// place of the player's own eyes, blended in and back out over seconds.
+// `follow`: behind and above what it follows (`offset`: metres to its right,
+// up and ahead, turned with it), looking at it; `orbit`: `distance` out from
+// it at `yaw_degrees` round and `pitch_degrees` above, turning
+// `orbit_speed` degrees a second, looking at it; `fixed`: standing at
+// `position`, looking at what it follows (`look_at`) or along its yaw and
+// pitch. What it follows: `target`, an entity's id (0: the player), where it
+// is drawn; looked at `look_offset` over it. `damping` and `look_damping`:
+// seconds it lags behind where it would be and where it would look (0:
+// none). `collide` (follow and orbit): kept out of the fixed world between
+// what it looks at and itself (ground, walls). `scale_with_target`: its
+// offsets and distance grow with what it follows (a giant 50 times a
+// person's size framed as a person is). `fov_degrees`: its field of view (0: the view's
+// own). `sway`: degrees of steady handheld wobble.
+enum class CameraRigKind : u8 { follow, orbit, fixed };
+const char* to_string(CameraRigKind kind);
+std::optional<CameraRigKind> camera_rig_kind_from_string(std::string_view name);
+inline constexpr usize k_max_camera_rigs = 256;
+struct CameraRig {
+    std::string name; // unique in the scene
+    CameraRigKind kind = CameraRigKind::follow;
+    u64 target = 0;                       // the entity it follows (0: the player)
+    Vec3 offset{0.0f, 2.5f, -6.0f};       // follow: right, up, ahead of it (metres)
+    float distance = 6.0f;                // orbit: metres out (0.5 to 10000)
+    float yaw_degrees = 0.0f;             // orbit: round it (0: from +Z looking down -Z); fixed: where it looks
+    float pitch_degrees = 20.0f;          // orbit: above it; fixed: up is positive (-89 to 89)
+    float orbit_speed = 0.0f;             // orbit: degrees a second (-720 to 720)
+    DVec3 position{};                     // fixed: where it stands
+    bool look_at = true;                  // fixed: turned to what it follows
+    Vec3 look_offset{0.0f, 1.5f, 0.0f};   // the point looked at, from what it follows
+    float damping = 0.15f;                // seconds (0 to 10)
+    float look_damping = 0.08f;           // seconds (0 to 10)
+    bool collide = true;                  // (follow and orbit: a fixed rig stands where it is put)
+    bool scale_with_target = true;        // offset, look_offset and distance times what it follows' size
+    float fov_degrees = 0.0f;             // 0, or 10 to 150
+    float sway = 0.0f;                    // degrees (0 to 10)
+    bool operator==(const CameraRig&) const = default;
+};
+// What is wrong with one (empty: nothing): a name of 1 to k_max_name_bytes
+// on one line, finite numbers in the ranges above.
+std::string camera_rig_problem(const CameraRig& rig);
+
 // A key that runs a command while the world is played (the editor's
 // commands: grow, order, speak, ...): how a game gives its player something
 // to press. `key` is the key's name as the editor knows it ("g", "f1",
@@ -822,6 +900,58 @@ inline constexpr usize k_max_key_bind_label = 80;  // bytes of `label`
 // bytes with no control characters. (Whether the key and command exist, the
 // command is one a key may run and takes the args, is for who runs it.)
 std::string key_bind_problem(const KeyBind& bind);
+
+// A trigger zone (Godot's Area3D, s&box's trigger): a box or a sphere in the
+// world that runs commands when something goes in (`on_enter`) or comes out
+// (`on_exit`) while the world is played: a door that opens as the player
+// nears, a toast in a cave, a cutscene at a ridge. What it watches (`who`):
+// the player; bodies physics moves (dynamic entities); people; or the
+// entities listed in `entities` (a giant, a cart). `once`: it fires its enter
+// once a play; `cooldown`: seconds before it may enter again. A command is as
+// a key's (KeyBind): a command's name and its args as JSON text; who runs it
+// holds it to what a game may run.
+enum class TriggerShape : u8 { box, sphere };
+enum class TriggerWho : u8 { player, bodies, people, entities };
+const char* to_string(TriggerShape shape);
+const char* to_string(TriggerWho who);
+std::optional<TriggerShape> trigger_shape_from_string(std::string_view name);
+std::optional<TriggerWho> trigger_who_from_string(std::string_view name);
+struct TriggerAction {
+    std::string command;
+    std::string args = "{}";
+    bool operator==(const TriggerAction&) const = default;
+};
+inline constexpr usize k_max_triggers = 1024;
+inline constexpr usize k_max_trigger_actions = 8;      // each of on_enter and on_exit
+inline constexpr usize k_max_trigger_entities = 64;
+inline constexpr float k_max_trigger_size = 100000.0f; // metres across
+struct TriggerZone {
+    std::string name; // unique in the scene
+    TriggerShape shape = TriggerShape::box;
+    DVec3 position{};
+    float yaw_degrees = 0.0f;           // a box turned about up
+    Vec3 size{2.0f, 2.0f, 2.0f};        // a box's sides, metres (a sphere: size.x across)
+    TriggerWho who = TriggerWho::player;
+    std::vector<u64> entities;          // with who = entities: their ids
+    std::vector<TriggerAction> on_enter;
+    std::vector<TriggerAction> on_exit;
+    bool enabled = true;
+    bool once = false;
+    float cooldown = 0.0f; // seconds, 0 to 3600
+    // True: its commands run for each thing that goes in and comes out.
+    // False: as a group (a door): on_enter as the first goes in, on_exit
+    // as the last comes out.
+    bool each = true;
+    bool operator==(const TriggerZone&) const = default;
+};
+// What is wrong with one (empty: nothing): a name of 1 to k_max_name_bytes
+// on one line, a size of at least 0.001 and at most k_max_trigger_size, a finite place, actions'
+// commands and args as a key's, at most k_max_trigger_actions each, at most
+// k_max_trigger_entities ids (each once; some when it watches entities),
+// a cooldown of 0 to 3600.
+std::string trigger_problem(const TriggerZone& zone);
+// Whether `point` is inside the zone.
+bool trigger_contains(const TriggerZone& zone, const DVec3& point);
 
 // A character's animations made after it, in files of their own (Character
 // Creator's "Motion" export, a walk from elsewhere): each file's clips are
@@ -1175,6 +1305,10 @@ public:
     // load_scene keep them so).
     std::vector<Kit> kits;
     const Kit* find_kit(std::string_view name) const;
+    // By name, in creation order; names unique (prefab.h).
+    std::vector<Prefab> prefabs;
+    const Prefab* find_prefab(std::string_view name) const;
+    Prefab* find_prefab(std::string_view name);
     Kit* find_kit(std::string_view name);
     // The ground (terrain.h): it tracks its own changes (Terrain::take_changes).
     Terrain terrain;
@@ -1192,9 +1326,13 @@ public:
     Clock clock;
     // Where a new game begins (none: wherever the view is; not tracked: compare).
     std::optional<PlayerStart> player_start;
+    // Camera rigs, by name in the order made (not tracked: compare).
+    std::vector<CameraRig> camera_rigs;
     // Keys that run commands while playing, by key (sorted), one a key, at
     // most k_max_key_binds (not tracked: compare).
     std::vector<KeyBind> key_binds;
+    // Trigger zones, by name in creation order (not tracked: compare).
+    std::vector<TriggerZone> triggers;
     // Characters' animations in files of their own, by mesh (sorted), each
     // once. Changed only by set_character_animations, which gives the list
     // a stamp no list has had before (copies keep theirs; an empty list
@@ -1223,6 +1361,10 @@ public:
     std::vector<Effect> effects;
     // Cutscenes (cutscene.h), by name, in order, at most k_max_cutscenes (not tracked: compare).
     std::vector<Cutscene> cutscenes;
+    // Sounds played round and round from places, and places' reverb (soundscape.h), by name in
+    // creation order, at most k_max_sound_emitters and k_max_reverb_zones (not tracked: compare).
+    std::vector<SoundEmitter> sound_emitters;
+    std::vector<ReverbZone> reverb_zones;
 
     // Damage kept (damage.h), by cell: copied, saved and loaded with the
     // scene, not undone by itself (commands record it). Setting a cell's
@@ -1340,13 +1482,16 @@ struct WorldIndex {
     EntityId next_id = 1; // one past the last id any cell holds
     Lighting lighting;
     std::vector<Kit> kits;
+    std::vector<Prefab> prefabs; // (a world's own: mods bring none)
     std::vector<ScatterLayer> scatter;
     std::vector<ScatterSubgraph> scatter_graphs;
     GroundRecipe recipe;
     std::optional<Weather> weather;
     Clock clock;
     std::optional<PlayerStart> player_start;
+    std::vector<CameraRig> camera_rigs;
     std::vector<KeyBind> key_binds;
+    std::vector<TriggerZone> triggers;
     std::vector<CharacterAnimations> character_animations;
     std::vector<Water> water;
     std::vector<Place> places;
@@ -1362,6 +1507,8 @@ struct WorldIndex {
     std::vector<ParticleLook> particle_looks;
     std::vector<Effect> effects;
     std::vector<Cutscene> cutscenes;
+    std::vector<SoundEmitter> sound_emitters;
+    std::vector<ReverbZone> reverb_zones;
     std::vector<std::string> meshes; // imported when the world opens
     std::vector<CellCoord> cells;    // cells that have a file
     // The ground: one sample spacing and material for every tile, and the

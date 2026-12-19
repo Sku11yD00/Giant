@@ -438,7 +438,7 @@ void PlayState::place_figure(const world::Scene& scene, WalkerState& walkers) {
     }
     if (!p) return;
     // Seen from k_figure_from back, and until the camera is nearer than k_figure_until (not on and off at the edge).
-    const bool shown = m_view_back >= (m_figure_shown ? k_figure_until : k_figure_from);
+    const bool shown = seen_from_outside || m_view_back >= (m_figure_shown ? k_figure_until : k_figure_from);
     if (!shown && (m_figure_shown || m_figure_held == 0)) m_figure_away = p->feet - DVec3{0.0, k_figure_away, 0.0}; // (and left there)
     m_figure_shown = shown;
     if (walkers.hold(scene, p->entity, shown ? p->feet : m_figure_away, p->yaw)) {

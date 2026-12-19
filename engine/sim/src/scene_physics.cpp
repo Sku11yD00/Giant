@@ -429,8 +429,16 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
     BodyDesc desc = kept != nullptr && kit != nullptr ? make_kept(id, t, *kit, kept->pieces) : entity_body(kit, *e);
     // Driven (a cutscene's track): kinematic while it is, so it pushes and is not pushed. (Kits stay
     // fixed: their breaking goes by a fixed body.)
-    const bool kinematic = kit == nullptr && m_driven.count(id) != 0;
-    if (kinematic) desc.motion = Motion::kinematic;
+    const auto driven = kit == nullptr ? m_driven.find(id) : m_driven.end();
+    const bool kinematic = driven != m_driven.end();
+    if (kinematic) {
+        desc.motion = Motion::kinematic;
+        // (Sent somewhere: made there, so what stands on it is not dropped home for a step.)
+        if (driven->second.sent) {
+            desc.position = driven->second.sent->position;
+            desc.rotation = driven->second.sent->rotation;
+        }
+    }
     // A dynamic one let go: made where it was last driven, at rest, and drawn there.
     if (const auto released = m_released.find(id); released != m_released.end()) {
         const world::Transform& placed = released->second.placed;
@@ -544,6 +552,14 @@ void ScenePhysics::sync_entities(const world::Scene& scene, u32 budget) {
             t.dynamic = made[k].dynamic && ids[k] != k_no_body;
             t.kinematic = made[k].kinematic && ids[k] != k_no_body;
             if (ids[k] != k_no_body) m_by_body[ids[k]] = made[k].id;
+            // A driven one made where it was last sent: at that scale too, and moved on from there.
+            if (t.kinematic) {
+                if (const auto d = m_driven.find(made[k].id); d != m_driven.end() && d->second.sent) {
+                    d->second.body = ids[k];
+                    d->second.scaled = {1.0f, 1.0f, 1.0f};
+                    rescale_driven(d->second, t, d->second.sent->scale);
+                }
+            }
         }
     }
     // Old bodies go after the new ones are in (what rested on them wakes).
@@ -957,7 +973,7 @@ void ScenePhysics::set_driven(const world::Scene& scene, std::span<const world::
         return e != nullptr && e->shape == world::Shape::kit;
     };
     m_driven_scratch.clear();
-    for (const auto& [id, body] : m_driven) {
+    for (const auto& [id, driven] : m_driven) {
         if (std::find(ids.begin(), ids.end(), id) == ids.end()) m_driven_scratch.push_back(id);
     }
     for (const world::EntityId id : m_driven_scratch) {
@@ -974,24 +990,40 @@ void ScenePhysics::set_driven(const world::Scene& scene, std::span<const world::
     }
     for (const world::EntityId id : ids) {
         if (is_kit(id)) continue; // (kits stay fixed: nothing to make again)
-        if (m_driven.emplace(id, k_no_body).second) remake(id);
+        if (m_driven.emplace(id, Driven{}).second) remake(id);
     }
+}
+
+void ScenePhysics::rescale_driven(Driven& d, const Tracked& t, const Vec3& scale) {
+    // The track's scale over the scene's (the body was made at that; its shapes from their sizes, a
+    // mirror's sign aside): only when it changed.
+    const Vec3& made = t.look.transform.scale;
+    const auto over = [](float a, float b) { return b != 0.0f ? std::fabs(a) / std::fabs(b) : 1.0f; };
+    const Vec3 by{over(scale.x, made.x), over(scale.y, made.y), over(scale.z, made.z)};
+    const auto near = [](float a, float b) { return std::fabs(a - b) <= 1e-4f * std::max(1.0f, std::fabs(b)); };
+    if (near(by.x, d.scaled.x) && near(by.y, d.scaled.y) && near(by.z, d.scaled.z)) return;
+    // (A scale its shape cannot take, a sphere made uneven: kept as it was.)
+    if (m_physics.rescale_kinematic(t.body, by)) d.scaled = by;
 }
 
 bool ScenePhysics::drive(world::EntityId id, const world::Transform& to, bool jump) {
     const auto it = m_driven.find(id);
     if (it == m_driven.end()) return false;
+    Driven& d = it->second;
+    d.sent = to; // (a kinematic body made for it is made here)
     const BodyId body = body_of(id);
     if (body == k_no_body || m_edited.count(id) != 0) return false;
     const auto tracked = m_entities.find(id);
     // (Its kinematic body not made yet, the old one waiting to be made again: nothing moved.)
     if (tracked == m_entities.end() || !tracked->second.kinematic || tracked->second.remake) return false;
-    if (jump || it->second != body) {
+    if (jump || d.body != body) {
         m_physics.set_transform(body, to.position, to.rotation); // (first seen, or a cut: there at once)
-        it->second = body;
+        if (d.body != body) d.scaled = {1.0f, 1.0f, 1.0f}; // (a body made new: as the scene scales it)
+        d.body = body;
     } else {
         m_physics.move_kinematic(body, to.position, to.rotation);
     }
+    rescale_driven(d, tracked->second, to.scale);
     return true;
 }
 

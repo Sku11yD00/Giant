@@ -157,6 +157,8 @@ public:
     float view_back() const { return m_view_back; }
     // The player's eyes now, wherever the camera stands (playing only).
     DVec3 eyes() const { return m_eye_at; }
+    // Its feet as drawn now (between the physics' last two steps, as the eyes), playing only.
+    DVec3 feet() const { return m_feet_at; }
     // The entity drawn as the player's body (0: none), of the scene with
     // `scene_identity` (another scene has no figure): where the player
     // stands, facing where it looks, while the camera stands back far
@@ -166,6 +168,9 @@ public:
     void set_figure(world::EntityId entity, u64 scene_identity);
     world::EntityId figure() const { return m_figure; }
     static constexpr float k_figure_from = 0.6f, k_figure_until = 0.4f;
+    // Something other than the player's eyes sets the view (a camera rig): the figure is shown
+    // whatever the boom (set by main each frame).
+    bool seen_from_outside = false;
     struct FigurePose {
         world::EntityId entity = 0;
         DVec3 feet{};
