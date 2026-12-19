@@ -912,3 +912,89 @@ GIANT_TEST("editor audio: a crate dropped in the water splashes, a stone plops, 
     busy.splashes_from(f.state.scene, nullptr, many);
     GIANT_CHECK(busy.splashes() == AudioState::k_max_splashes_frame + AudioState::k_max_splashes);
 }
+
+GIANT_TEST("editor audio: the shelter and the thunder stay sane under broken rays, places, cells and times (a fuzz)") {
+    // Whatever the rays answer (nothing, hits beyond the reach, behind, not numbers), wherever the
+    // ear goes (jumps, not numbers) and whatever the step, the cover found is a number from 0 to 1.
+    std::uint64_t seed = 0x9e3779b97f4a7c15ull;
+    const auto next = [&seed] {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        return seed;
+    };
+    const auto unit = [&next] { return static_cast<double>(next() >> 11) / 9007199254740992.0; };
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    const std::array<double, 8> odd = {0.0, -1.0, 1e-9, 1e30, -1e30, nan, inf, -inf};
+    WeatherShelter shelter;
+    u32 casts = 0;
+    for (int i = 0; i < 20000; ++i) {
+        const u64 mode = next() % 6;
+        const WeatherShelter::Ray ray = [&](const DVec3&, const Vec3&, double reach) -> std::optional<double> {
+            ++casts;
+            switch (mode) {
+                case 0: return std::nullopt;
+                case 1: return unit() * reach;
+                case 2: return odd[next() % odd.size()];
+                case 3: return unit() < 0.5 ? std::optional<double>(unit() * reach) : std::nullopt;
+                case 4: return reach * 2.0;
+                default: return 0.0;
+            }
+        };
+        DVec3 ear{unit() * 100.0, unit() * 10.0, unit() * 100.0};
+        if (next() % 16 == 0) ear.x = odd[next() % odd.size()];
+        if (next() % 16 == 0) ear.y = odd[next() % odd.size()];
+        const double seconds = next() % 8 == 0 ? odd[next() % odd.size()] : unit() * 0.1;
+        const u32 before = casts;
+        const u32 ways = static_cast<u32>(next() % 40);
+        const WeatherShelter::Found found = shelter.update(ray, ear, seconds, next() % 4 == 0 ? ways : 2u);
+        GIANT_CHECK(casts - before <= 5u + 2u * WeatherShelter::k_ways); // (never more than every way once)
+        GIANT_CHECK(std::isfinite(found.cover) && found.cover >= 0.0f && found.cover <= 1.0f);
+        GIANT_CHECK(std::isfinite(found.roof_near) && found.roof_near >= 0.0f && found.roof_near <= 1.0f);
+        GIANT_CHECK(std::isfinite(found.open) && found.open >= 0.0f && found.open <= 1.0f);
+        if (next() % 500 == 0) shelter.reset();
+    }
+    // Thunder: cells with broken places, heights and flashes, the same strike named by many, the
+    // listener thrown about, steps of any size: voices and the waiting list stay in bounds and
+    // every gain heard is a number.
+    Fixture f;
+    const float fnan = std::numeric_limits<float>::quiet_NaN();
+    u32 most_waiting = 0;
+    for (int i = 0; i < 1500; ++i) {
+        std::array<world::StormCell, world::k_storm_cells> cells{};
+        const std::size_t n = next() % (cells.size() + 1);
+        for (std::size_t k = 0; k < n; ++k) {
+            world::StormCell& c = cells[k];
+            c.x = next() % 20 == 0 ? odd[next() % odd.size()] : (unit() - 0.5) * 60000.0;
+            c.z = next() % 20 == 0 ? odd[next() % odd.size()] : (unit() - 0.5) * 60000.0;
+            c.flash = next() % 10 == 0 ? fnan : static_cast<float>(unit() * 2.0 - 0.5);
+            c.flash_at = {static_cast<float>((unit() - 0.5) * 8000.0),
+                          next() % 10 == 0 ? fnan : static_cast<float>(unit() * 12000.0 - 1000.0),
+                          static_cast<float>((unit() - 0.5) * 8000.0)};
+            c.strike = next() % 3 == 0 ? next() % 8 : next(); // (few numbers: the same strike again and again)
+            c.to_ground = next() % 2 == 0;
+        }
+        if (next() % 50 == 0) {
+            f.state.camera.position = {next() % 4 == 0 ? odd[next() % odd.size()] : (unit() - 0.5) * 1e5,
+                                       (unit() - 0.5) * 4e4, (unit() - 0.5) * 1e5};
+            f.audio.update(f.state.camera, 0.0);
+        }
+        const double seconds = next() % 8 == 0 ? odd[next() % odd.size()] : unit() * 0.2;
+        const float sheltered = next() % 8 == 0 ? fnan : static_cast<float>(unit() * 3.0 - 1.0);
+        f.audio.thunder(std::span<const world::StormCell>(cells.data(), n), seconds, sheltered,
+                        static_cast<float>(unit() * 3.0 - 1.0));
+        most_waiting = std::max(most_waiting, f.audio.thunders_waiting());
+        const auto last = f.audio.last_thunder();
+        GIANT_CHECK(std::isfinite(last.gain) && last.gain >= 0.0f && last.gain <= 1.0f);
+        GIANT_CHECK(std::isfinite(last.delay) && last.delay >= 0.0f && std::isfinite(last.distance));
+        // (The mixer's time kept up with the thunder's: the same step, as a frame gives both.)
+        f.audio.update(f.state.camera, std::isfinite(seconds) ? std::clamp(seconds, 0.0, 1.0) : 0.0);
+    }
+    GIANT_CHECK(most_waiting <= 8u);
+    const ai::CommandResult r = f.run("get_audio");
+    std::printf("thunder fuzz: voices %d, dropped %d, stolen %d, thunders %d, most waiting %u\n", r.value["voices"].get<int>(),
+                r.value["dropped"].get<int>(), r.value["stolen"].get<int>(), r.value["thunders"].get<int>(), most_waiting);
+    GIANT_CHECK(r.value["voices"].get<int>() <= 64 && r.value["dropped"].get<int>() == 0);
+    GIANT_CHECK(std::isfinite(r.value["peak"].get<double>()));
+}

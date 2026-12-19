@@ -788,11 +788,14 @@ audio::Heard AudioState::speak(const world::Scene& scene, const PhysicsState* ph
 
 WeatherShelter::Found WeatherShelter::update(const Ray& ray, const DVec3& ear, double seconds, u32 ways) {
     if (!ray) return m_found;
+    // (An ear nowhere, or a ray answered with no number: nothing learnt, nothing spoilt. One
+    // NaN distance used to stay in the eased roof for good: the fuzz.)
+    if (!std::isfinite(ear.x) || !std::isfinite(ear.y) || !std::isfinite(ear.z)) return m_found;
     Found now;
     float cover = 0.0f, near_over = 0.0f;
     const auto over = [&](double dx, double dz, float share) {
         const std::optional<double> hit = ray({ear.x + dx, ear.y + 0.05, ear.z + dz}, {0.0f, 1.0f, 0.0f}, 100.0);
-        if (!hit) return;
+        if (!hit || !std::isfinite(*hit)) return;
         cover += share;
         near_over += share * static_cast<float>(std::clamp((15.0 - *hit) / 9.0, 0.0, 1.0));
     };
@@ -825,7 +828,7 @@ WeatherShelter::Found WeatherShelter::update(const Ray& ray, const DVec3& ear, d
             // Open: the sky is over where this way leads, 20 m on or just short of what it meets
             // (a house across the street), when that is more than a room's wall away.
             const std::optional<double> hit = ray(ear, dir, k_side_reach);
-            const double along = hit ? *hit - 0.3 : k_side_reach;
+            const double along = hit ? (std::isfinite(*hit) ? std::min(*hit, k_side_reach) - 0.3 : 0.0) : k_side_reach;
             float open = 0.0f;
             if (along > 0.5) {
                 const DVec3 end{ear.x + dir.x * along, ear.y, ear.z + dir.z * along};
@@ -899,6 +902,7 @@ u32 AudioState::thunder(std::span<const world::StormCell> cells, double seconds,
     const float cover = unit(sheltered) * (1.0f - std::sqrt(unit(open_sides)));
     const float under = m_water_heard.under ? 0.1f : 1.0f;
     u32 played = 0;
+    m_thunder_clock += step;
     for (u32 i = 0; i < m_thunder_count;) {
         ThunderWaiting& w = m_thunder_waiting[i];
         w.left -= step;
@@ -909,6 +913,10 @@ u32 AudioState::thunder(std::span<const world::StormCell> cells, double seconds,
         const ThunderWaiting n = w;
         w = m_thunder_waiting[--m_thunder_count]; // (taken out; the last in its place, looked at next)
         if (!sound) continue;
+        double* free_voice = nullptr;
+        for (double& until : m_thunder_until)
+            if (until <= m_thunder_clock) free_voice = &until;
+        if (free_voice == nullptr) continue; // (eight sounding already: this one is lost in them)
         const float gain = thunder_gain(n.distance) * (1.0f - 0.5f * cover) * under;
         // The air takes the crack (more in rain and snow), walls more of it.
         const float lowpass = std::min(audio::air_lowpass(n.distance, m_air), std::lerp(20000.0f, 900.0f, cover));
@@ -932,6 +940,8 @@ u32 AudioState::thunder(std::span<const world::StormCell> cells, double seconds,
         }
         // Each a little lower or higher than the last (0.8 to 1.15 of the made one).
         p.rate = 0.8f + 0.35f * static_cast<float>((h >> 48) & 1023u) / 1023.0f;
+        // (Its last tap's start and the made thunder's 9 s at this rate.)
+        *free_voice = m_thunder_clock + p.taps.back().delay + 9.0 / static_cast<double>(p.rate);
         // Its tail in the open: the land round answers a little.
         p.reverb_send = 0.15f * gain;
         p.reverb_seconds = 3.0f;

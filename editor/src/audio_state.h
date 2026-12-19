@@ -419,6 +419,10 @@ private:
     };
     std::array<ThunderWaiting, k_max_thunders> m_thunder_waiting{};
     u32 m_thunder_count = 0;
+    // When each thunder now sounding ends, by thunder()'s own clock: at most this many at once
+    // (a sky full of strikes never takes the mixer's voices from everything else).
+    std::array<double, 8> m_thunder_until{};
+    double m_thunder_clock = 0.0;
     WaterHeard m_water_heard;
     std::optional<audio::Heard> m_last;
     std::vector<float> m_scratch; // headless renders
