@@ -105,8 +105,12 @@ def main() -> int:
 
     def frames_since():
         """Frame times since the last call (the editor keeps its last 240)."""
-        ft = tool("get_engine_info")["frame_times"]
+        ft = tool("get_engine_info", {"phases_since": state["recorded"], "phases_over_ms": 20.0})["frame_times"]
         new = ft["recorded"] - state["recorded"]
+        # The slow frames' phases: the slowest since the last row is written with it (where its time went).
+        for frame in (ft.get("phases") or {}).get("slow", []):
+            if state.get("slow") is None or frame["ms"] > state["slow"]["ms"]:
+                state["slow"] = frame
         state["recorded"] = ft["recorded"]
         recent = ft["recent_ms"]
         return recent[-new:] if 0 < new <= len(recent) else (recent if new > 0 else []), new > len(recent)
@@ -126,6 +130,10 @@ def main() -> int:
                       "avg_ms": round(sum(s) / len(s), 2), "over25": sum(1 for t in s if t > 25.0)})
         if lost:
             r["frames_lost"] = True
+        slow, state["slow"] = state.get("slow"), None
+        if slow and times:
+            top = sorted(slow["phases"].items(), key=lambda kv: -kv[1])[:5]
+            r["slowest"] = {"ms": round(slow["ms"], 1), "phases": {k: round(v, 1) for k, v in top if v >= 0.5}}
         if extra:
             r.update(extra)
         log.write(json.dumps(r) + "\n")
