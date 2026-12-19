@@ -1,6 +1,7 @@
 #include "giant/render/renderer.h"
 
 #include "giant/core/assert.h"
+#include "giant/core/free_later.h"
 #include "giant/core/log.h"
 #include "giant/geometry/mesh.h"
 #include "cells.h"
@@ -1140,6 +1141,7 @@ Renderer::SharedBuffers::~SharedBuffers() {
 
 void Renderer::destroy(Mesh& mesh) {
     m_device.destroy(mesh.clusters); // the rest go with the last mesh sharing them
+    free_later(std::move(mesh.data)); // (a detailed mesh's vertices: milliseconds to free, free_later.h)
     mesh = {};
 }
 

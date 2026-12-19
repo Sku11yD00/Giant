@@ -3,6 +3,7 @@
 #include "cells.h"
 
 #include "giant/core/assert.h"
+#include "giant/core/free_later.h"
 #include "giant/core/log.h"
 #include "giant/core/thread_time.h"
 #include "gpu_layout.h"
@@ -638,9 +639,16 @@ void VoxelScene::id_reused(MeshId id) {
 void VoxelScene::forget_mesh(MeshId mesh) {
     { // (nothing of the scene's: the workers are not held for it)
         const std::lock_guard lock(m_mesh_mutex);
-        m_meshes.erase(mesh);
+        // (What is cached of a detailed mesh takes milliseconds to free: free_later.h.)
+        const auto let_go = [&](MeshId id) {
+            if (const auto it = m_meshes.find(id); it != m_meshes.end()) {
+                free_later(std::move(it->second));
+                m_meshes.erase(it);
+            }
+        };
+        let_go(mesh);
         if (const auto was = m_stands_for.find(mesh); was != m_stands_for.end()) {
-            m_meshes.erase(was->second); // (never taken up by an instance)
+            let_go(was->second); // (never taken up by an instance)
             m_stands_for.erase(was);
         }
     }
