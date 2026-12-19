@@ -2643,7 +2643,17 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
     it moves saturation a little too, as a film's does. Light is held
     under 65504 before any curve, so a blazing highlight never makes
     inf / inf. Bad values (NaN, out of range)
-    are clamped or fall back on the CPU. The curve and look go in the
+    are clamped or fall back on the CPU. The picture's look
+    (`picture_look`, post.slang `look_of`): white balance
+    (`grade_temperature`, `grade_tint`: a multiplier on the light before
+    the curve, a white's brightness kept), then on the tone mapped colour
+    lift, gamma and gain a channel, a vignette and film grain (a hash of
+    the pixel and the frame: no texture, nothing kept between frames, a
+    grain a screen pixel under supersampling). It rides the image's last
+    pass in its push constants behind one flag bit, so the defaults cost
+    nothing and give the same image to the bit; an HDR screen's
+    highlights over the paper white keep their range (only gain and the
+    vignette scale them). The curve and look go in the
     frame constants (`FrameConstants::tone_mapper`, `tone`), and every
     place that tone maps (post, the dust over a flat background, hair and
     particles over what is shown as it is) calls `tone_map_frame`, a

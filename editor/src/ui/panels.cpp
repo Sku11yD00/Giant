@@ -2275,6 +2275,37 @@ void EditorPanels::draw_look() {
         }
     }
     ImGui::EndDisabled();
+    // The picture's look: white balance, lift/gamma/gain, vignette, grain.
+    ImGui::SeparatorText("Colour grading");
+    float temperature = r.grade_temperature;
+    if (ImGui::SliderFloat("Temperature", &temperature, -1.0f, 1.0f, "%.2f")) {
+        run("set_render_settings", {{"grade_temperature", std::clamp(temperature, -1.0f, 1.0f)}});
+    }
+    float tint = r.grade_tint;
+    if (ImGui::SliderFloat("Tint", &tint, -1.0f, 1.0f, "%.2f")) {
+        run("set_render_settings", {{"grade_tint", std::clamp(tint, -1.0f, 1.0f)}});
+    }
+    const auto grade = [&](const char* label, const char* key, const Vec3& now, float lo, float hi) {
+        float v[3] = {now.x, now.y, now.z};
+        if (ImGui::SliderFloat3(label, v, lo, hi, "%.2f")) {
+            run("set_render_settings", {{key, Json::array({std::clamp(v[0], lo, hi), std::clamp(v[1], lo, hi), std::clamp(v[2], lo, hi)})}});
+        }
+    };
+    grade("Lift (darks)", "grade_lift", r.grade_lift, -0.5f, 0.5f);
+    grade("Gamma (middle)", "grade_gamma", r.grade_gamma, 0.25f, 4.0f);
+    grade("Gain (all)", "grade_gain", r.grade_gain, 0.0f, 4.0f);
+    float vignette = r.vignette;
+    if (ImGui::SliderFloat("Vignette", &vignette, 0.0f, 1.0f, "%.2f")) {
+        run("set_render_settings", {{"vignette", std::clamp(vignette, 0.0f, 1.0f)}});
+    }
+    float vignette_start = r.vignette_start;
+    if (ImGui::SliderFloat("Vignette start", &vignette_start, 0.0f, 0.95f, "%.2f")) {
+        run("set_render_settings", {{"vignette_start", std::clamp(vignette_start, 0.0f, 0.95f)}});
+    }
+    float grain = r.film_grain;
+    if (ImGui::SliderFloat("Film grain", &grain, 0.0f, 1.0f, "%.2f")) {
+        run("set_render_settings", {{"film_grain", std::clamp(grain, 0.0f, 1.0f)}});
+    }
     ImGui::TextDisabled("The look is a view setting: Reset look, not Ctrl+Z, undoes it.");
     if (ImGui::Button("Reset look")) {
         run("set_render_settings", {{"tone_mapper", "pbr_neutral"},
@@ -2283,7 +2314,15 @@ void EditorPanels::draw_look() {
                                     {"tone_saturation", 1.0},
                                     {"exposure_compensation", 0.0},
                                     {"bloom", true},
-                                    {"bloom_strength", 0.04}});
+                                    {"bloom_strength", 0.04},
+                                    {"grade_temperature", 0.0},
+                                    {"grade_tint", 0.0},
+                                    {"grade_lift", Json::array({0.0, 0.0, 0.0})},
+                                    {"grade_gamma", Json::array({1.0, 1.0, 1.0})},
+                                    {"grade_gain", Json::array({1.0, 1.0, 1.0})},
+                                    {"vignette", 0.0},
+                                    {"vignette_start", 0.4},
+                                    {"film_grain", 0.0}});
     }
 }
 

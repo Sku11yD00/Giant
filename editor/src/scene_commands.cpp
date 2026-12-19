@@ -1011,6 +1011,14 @@ Json render_settings_json(const EditorState& state) {
             {"tone_white", state.render_settings.tone_white},
             {"tone_contrast", state.render_settings.tone_contrast},
             {"tone_saturation", state.render_settings.tone_saturation},
+            {"grade_temperature", state.render_settings.grade_temperature},
+            {"grade_tint", state.render_settings.grade_tint},
+            {"grade_lift", vec3_json(state.render_settings.grade_lift)},
+            {"grade_gamma", vec3_json(state.render_settings.grade_gamma)},
+            {"grade_gain", vec3_json(state.render_settings.grade_gain)},
+            {"vignette", state.render_settings.vignette},
+            {"vignette_start", state.render_settings.vignette_start},
+            {"film_grain", state.render_settings.film_grain},
             {"hdr_output", state.render_settings.hdr_output},
             {"hdr_paper_white_nits", state.render_settings.hdr_paper_white_nits},
             {"hdr_peak_nits", state.render_settings.hdr_peak_nits},
@@ -2615,7 +2623,13 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "(Uchimura's), lottes (AMD's), reinhard, reinhard_luminance (hue kept), unreal_classic (Unreal Engine 3's), linear "
          "(none, clipped) or exposure_bands (an exposure check: one-stop colour bands, cyan middle grey). tone_white: the "
          "exposed light that comes out white with aces, filmic, lottes and both reinhards (default 6). tone_contrast: stops from middle "
-         "grey scaled before the curve (default 1: none). tone_saturation: colour after it (default 1; 0 grey). hdr_output (default on): HDR10 output where the window's screen is in "
+         "grey scaled before the curve (default 1: none). tone_saturation: colour after it (default 1; 0 grey). "
+         "The picture's look (Unity's and Godot's colour adjustments; in the image's last pass, free when all are their "
+         "defaults): grade_temperature (-1 cool to 1 warm) and grade_tint (-1 green to 1 magenta), the white balance before the "
+         "tone mapper; grade_lift ([r, g, b], -0.5 to 0.5: added to the darks), grade_gamma ([r, g, b], 0.25 to 4: the "
+         "middle, over 1 brighter) and grade_gain ([r, g, b], 0 to 4: times all) after it; vignette (0 to 1: the corners "
+         "darkened) from vignette_start of the way out to the corner (0 to 0.95, default 0.4); film_grain (0 to 1: fine "
+         "noise anew each frame, nothing blended between frames). hdr_output (default on): HDR10 output where the window's screen is in "
          "HDR mode (Windows' Use HDR): the picture as on an SDR screen up to the middle of the curve, highlights carried on to "
          "the screen's peak; hdr_paper_white_nits how bright white paper and the UI are (80 to 1000, default 200), "
          "hdr_peak_nits the brightest shown (400 to 10000; 0, the default: the screen's own). last_frame.hdr says if it is on "
@@ -2712,6 +2726,14 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"tone_white", number(0.5, 64, "Exposed light that comes out white with aces, filmic, lottes and both reinhards. Default 6.")},
                 {"tone_contrast", number(0.5, 2, "Contrast around middle grey before the tone mapper. Default 1: none.")},
                 {"tone_saturation", number(0, 2, "Colour after the tone mapper. Default 1; 0 grey.")},
+                {"grade_temperature", number(-1, 1, "White balance: -1 cool (blue) to 1 warm (orange). Default 0.")},
+                {"grade_tint", number(-1, 1, "White balance: -1 green to 1 magenta. Default 0.")},
+                {"grade_lift", triple(-0.5, 0.5, "[r, g, b] added to the darks of the tone mapped image, none at white. Default 0.")},
+                {"grade_gamma", triple(0.25, 4, "[r, g, b] the middle of the tone mapped image; over 1 brighter. Default 1.")},
+                {"grade_gain", triple(0, 4, "[r, g, b] times the tone mapped image. Default 1.")},
+                {"vignette", number(0, 1, "How dark the picture's corners go. Default 0: none.")},
+                {"vignette_start", number(0, 0.95, "Where the vignette begins, of the way from the middle to a corner. Default 0.4.")},
+                {"film_grain", number(0, 1, "Fine noise over the picture, anew each frame. Default 0: none.")},
                 {"hdr_output", {{"type", "boolean"}}},
                 {"hdr_paper_white_nits", number(80, 1000, "HDR: how bright white paper (SDR white, the UI) is, nits. Default 200.")},
                 {"hdr_peak_nits", number(0, 10000, "HDR: the brightest shown, nits (400 to 10000); 0, the default: the screen's own.")},
@@ -2861,6 +2883,14 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.tone_white = args.value("tone_white", r.tone_white);
              r.tone_contrast = args.value("tone_contrast", r.tone_contrast);
              r.tone_saturation = args.value("tone_saturation", r.tone_saturation);
+             r.grade_temperature = args.value("grade_temperature", r.grade_temperature);
+             r.grade_tint = args.value("grade_tint", r.grade_tint);
+             if (args.contains("grade_lift")) r.grade_lift = vec3_from(args["grade_lift"]);
+             if (args.contains("grade_gamma")) r.grade_gamma = vec3_from(args["grade_gamma"]);
+             if (args.contains("grade_gain")) r.grade_gain = vec3_from(args["grade_gain"]);
+             r.vignette = args.value("vignette", r.vignette);
+             r.vignette_start = args.value("vignette_start", r.vignette_start);
+             r.film_grain = args.value("film_grain", r.film_grain);
              r.hdr_output = args.value("hdr_output", r.hdr_output);
              r.hdr_paper_white_nits = args.value("hdr_paper_white_nits", r.hdr_paper_white_nits);
              r.hdr_peak_nits = args.value("hdr_peak_nits", r.hdr_peak_nits);

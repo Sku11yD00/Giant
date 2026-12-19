@@ -26,10 +26,20 @@ struct PostPush {
     uint target; // write: the level made, or the histogram's bins
     uint width;  // of what is made (the histogram: the image)
     uint height;
-    uint flags;  // bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped
+    uint flags;  // bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look
     float strength; // bloom
     float levels;   // bloom: how many levels make its top
-    uint pad[2];
+    // ps_main, with flags bit 4 (RenderSettings' grade_*, vignette, film_grain; all neutral: the bit is clear).
+    float grain;
+    uint grain_seed;
+    float3 balance;
+    float vignette;
+    float3 lift;
+    float vignette_start;
+    float3 inverse_gamma;
+    float grain_cell;
+    float3 gain;
+    float aspect;
 };
 ConstantBuffer<PostPush> push : register(b0);
 
@@ -174,13 +184,56 @@ float4 vs_main(uint vertex_id : SV_VertexID) : SV_Position {
     return float4(p, 0.0, 1.0);
 }
 
+// A pixel's grain: -1 to 1, even, from its place and the frame (a hash: no
+// texture, nothing kept).
+float grain_of(uint2 cell, uint seed) {
+    uint h = cell.x * 0x9e3779b1u ^ (cell.y * 0x85ebca77u + seed * 0xc2b2ae3du);
+    h ^= h >> 15;
+    h *= 0x2c1b3c6du;
+    h ^= h >> 12;
+    h *= 0x297a2d39u;
+    h ^= h >> 15;
+    return float(h >> 8) * (2.0 / 16777216.0) - 1.0;
+}
+
+// The picture's look on the tone mapped colour (1: the paper white; an HDR
+// screen's highlights above it keep their range): lift, gamma and gain a
+// channel, the corners darkened, the grain.
+float3 look_of(float3 shown, float2 position) {
+    const float3 under = saturate(shown);
+    const float3 over = max(shown - under, float3(0.0, 0.0, 0.0));
+    float3 c = max(under + push.lift * (1.0 - under), float3(0.0, 0.0, 0.0));
+    c = pow(c, push.inverse_gamma) * push.gain + over * push.gain;
+    if (push.vignette > 0.0) {
+        // (From the middle to a corner: 1; round on a wide screen up to the frame's own shape.)
+        float2 d = position / float2(max(float(push.width), 1.0), max(float(push.height), 1.0)) * 2.0 - 1.0;
+        d.x *= lerp(1.0, push.aspect, 0.5);
+        const float corner = length(float2(lerp(1.0, push.aspect, 0.5), 1.0));
+        const float r = length(d) / corner;
+        const float t = smoothstep(push.vignette_start, 1.0, r);
+        c *= 1.0 - push.vignette * t * t;
+    }
+    if (push.grain > 0.0) {
+        const float n = grain_of(uint2(position / max(push.grain_cell, 1.0)), push.grain_seed);
+        const float luminance = dot(saturate(c), k_luminance);
+        // (Most in the middle greys and the darks, fading out in the brights as film's does.)
+        c = max(c + n * push.grain * 0.08 * (1.0 - 0.75 * luminance), float3(0.0, 0.0, 0.0));
+    }
+    return c;
+}
+
 [shader("pixel")]
 float4 ps_main(float4 position : SV_Position) : SV_Target {
     const int2 pixel = int2(position.xy);
     const float4 c = read_texture(push.source).Load(int3(pixel, 0));
+    const bool look = (push.flags & 16u) != 0u;
     if (c.a <= 0.0) {
-        // The background and debug views, as they are (encoded for an HDR screen).
-        return float4(display_output(load_frame(push.frame, push.frame_offset), c.rgb), 1.0);
+        // The background and debug views, as they are (encoded for an HDR
+        // screen); what was tone mapped where it was drawn (hair, particles,
+        // dust over a flat background) takes the look after its curve here,
+        // the white balance too (on the shown colour: close, and one picture).
+        const float3 as_is = look ? look_of(c.rgb * push.balance, position.xy) : c.rgb;
+        return float4(display_output(load_frame(push.frame, push.frame_offset), as_is), 1.0);
     }
     const Frame f = load_frame(push.frame, push.frame_offset);
     float3 light = max(c.rgb, float3(0.0, 0.0, 0.0));
@@ -194,6 +247,12 @@ float4 ps_main(float4 position : SV_Position) : SV_Target {
         }
     }
     light *= f.exposure;
-    const float3 shown = display_output(f, tone_map_screen(f, light));
-    return float4(shown, 1.0);
+    if (look) {
+        light *= push.balance;
+    }
+    float3 shown = tone_map_screen(f, light);
+    if (look) {
+        shown = look_of(shown, position.xy);
+    }
+    return float4(display_output(f, shown), 1.0);
 }
