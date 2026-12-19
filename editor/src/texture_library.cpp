@@ -170,6 +170,7 @@ struct TextureLibrary::Done {
     texture::ColorSummary summary; // base colour: measured on the worker
     std::filesystem::path file; // the .gtex it is in (read from, or written to), if any
     bool from_cache = false;
+    bool preview = false; // a small first version while the whole one cooks (shown only if nothing is yet)
     float seconds = 0.0f;
 };
 
@@ -463,10 +464,14 @@ void TextureLibrary::start_waiting() {
     // blocks only while it runs, and finished ones show while others wait.
     // A key already cooking waits for that cook (two would race over its
     // cache file).
+    // Colour maps first (pass 0), then the rest: a character's look reads from its colours, and
+    // with a hundred maps waiting her body stayed grey for seconds behind its other maps (the
+    // owner's PC, 2026-12-19).
+    for (int pass = 0; pass < 2; ++pass)
     for (usize i = 0; i < m_waiting_to_cook.size() && m_running < m_workers;) {
         const Ref ref = m_waiting_to_cook[i];
         Entry& e = m_entries[ref];
-        if (e.cooking > 0) {
+        if (e.cooking > 0 || (pass == 0 && e.key.slot != Slot::base_color)) {
             ++i;
             continue;
         }
@@ -474,8 +479,10 @@ void TextureLibrary::start_waiting() {
         e.queued = false;
         ++e.cooking;
         ++m_running;
-        m_jobs->submit(m_group, [this, key = e.key, ref, generation = e.generation, side = max_size] {
-            cook(key, ref, generation, side);
+        m_jobs->submit(m_group, [this, key = e.key, ref, generation = e.generation, side = max_size,
+                                       // (A small first version only where one can be drawn: a renderer, nothing up yet.)
+                                       preview = m_renderer != nullptr && e.status != Status::ready ? tail_size : 0u] {
+            cook(key, ref, generation, side, preview);
         });
     }
 }
@@ -483,12 +490,14 @@ void TextureLibrary::start_waiting() {
 // On a worker: the texture from the cache, else decoded and cooked (and
 // cached). Always answers with a Done (unless closing): a failure, or even
 // an exception, is a failed one.
-void TextureLibrary::cook(Key key, Ref ref, u32 generation, u32 max_side) {
+void TextureLibrary::cook(Key key, Ref ref, u32 generation, u32 max_side, u32 preview_side) {
     if (m_stopping.load(std::memory_order_relaxed)) return; // closing: nobody will take it
     std::unique_ptr<Done> done;
     try {
         done = std::make_unique<Done>();
-        cook_into(key, max_side, *done);
+        done->ref = ref;
+        done->generation = generation;
+        cook_into(key, max_side, preview_side, *done);
     } catch (const std::exception& e) {
         if (done == nullptr) done = std::make_unique<Done>(); // (if this throws too, JobSystem reports it)
         done->ok = false;
@@ -504,7 +513,7 @@ void TextureLibrary::cook(Key key, Ref ref, u32 generation, u32 max_side) {
     m_done.push_back(std::move(done));
 }
 
-void TextureLibrary::cook_into(const Key& key, u32 max_side, Done& result) {
+void TextureLibrary::cook_into(const Key& key, u32 max_side, u32 preview_side, Done& result) {
     const auto begin = std::chrono::steady_clock::now();
     Done* done = &result;
     {
@@ -572,6 +581,27 @@ void TextureLibrary::cook_into(const Key& key, u32 max_side, Done& result) {
                         done->warning = "normal map " + key.normal + " left out: " + why;
                     }
                 }
+                // A cook from the image (not the cache) takes a while for a big map: a small
+                // version first, shown until the whole one is up.
+                // (Not when the whole one is itself small: capped by max_side too.)
+                const u32 preview_cap = std::max(preview_side, 4u); // (0: none wanted)
+                const u32 whole_side = std::min(std::max(image.width, image.height), std::max(max_side, 4u));
+                if (preview_side != 0 && whole_side > preview_cap * 2u && !m_stopping.load(std::memory_order_relaxed)) {
+                    auto preview = std::make_unique<Done>();
+                    preview->ref = done->ref;
+                    preview->generation = done->generation;
+                    preview->preview = true;
+                    texture::CookOptions small = options;
+                    small.max_size = preview_cap;
+                    small.normal = nullptr; // (its roughness widened by the whole cook alone)
+                    std::string why;
+                    if (texture::cook(image, small, preview->cooked, why)) {
+                        preview->ok = true;
+                        if (key.slot == Slot::base_color) preview->summary = texture::summarize_color(preview->cooked);
+                        const std::lock_guard lock(m_mutex);
+                        m_done.push_back(std::move(preview));
+                    }
+                }
                 done->ok = texture::cook(image, options, done->cooked, done->error);
                 if (!done->ok) done->error = key.path + ": " + done->error;
             }
@@ -624,8 +654,16 @@ void TextureLibrary::take_done() {
         done.swap(m_done);
     }
     for (auto& d : done) {
-        --m_running;
         Entry& e = m_entries[d->ref];
+        if (d->preview) {
+            // (Shown only while nothing is: never over a drawn version, and the cook goes on.)
+            if (d->generation == e.generation && e.status != Status::ready) {
+                ++e.uploading;
+                m_to_upload.push_back(std::move(d));
+            }
+            continue;
+        }
+        --m_running;
         --e.cooking;
         // Asked for again since (reload): the newer answer counts.
         if (d->generation == e.generation) {
@@ -639,7 +677,7 @@ void TextureLibrary::take_done() {
 u32 TextureLibrary::upload_first(const Done& done, bool whole) const {
     u32 first = whole ? 0 : tail_of(done.cooked.desc);
     const Entry& e = m_entries[done.ref];
-    if (m_renderer != nullptr && e.id != render::k_no_texture) {
+    if (m_renderer != nullptr && e.id != render::k_no_texture && !e.previewed && !done.preview) {
         // A new version of a drawn texture: as sharp as the one it replaces
         // (a reload does not blur the screen).
         if (const auto r = m_renderer->texture_residency(e.id)) first = std::min(first, r->first_mip);
@@ -672,17 +710,20 @@ void TextureLibrary::upload(Done& done, bool whole) {
             done.error = e.key.path + ": the renderer refused the texture";
         }
     }
+    if (!done.ok && done.preview) return; // (a refused first version: the whole one still comes)
     if (!done.ok) {
         log_warning("editor", "texture " + name + " failed: " + done.error);
         e.error = done.error;
         e.seconds = done.seconds;
-        if (e.status != Status::ready) e.status = Status::failed; // else it keeps its last good version
+        // (A small first version alone is no good version: it stays drawn, but the texture failed.)
+        if (e.status != Status::ready || e.previewed) e.status = Status::failed; // else it keeps its last good version
         ++m_version;
         return;
     }
     if (m_renderer != nullptr) m_renderer->remove_texture(e.id); // frames in flight finish with it
     e.id = id;
     e.status = Status::ready;
+    e.previewed = done.preview;
     e.error.clear();
     e.warning = std::move(done.warning);
     e.width = desc.width;

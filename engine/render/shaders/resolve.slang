@@ -221,6 +221,45 @@ float3 terminator_point(float3 p, float3 a, float3 b, float3 c, float3 na, float
     return p - (na * (da * w.x) + nb * (db * w.y) + nc * (dc * w.z));
 }
 
+// The normal of the sphere a triangle's corners lie on, where the view ray meets it (an eye's: a
+// sphere, or near one, whose corners' normals point out from its centre). The radius from the
+// triangle's own spread: two corners' distance over their normals' (the same chord on a sphere).
+// Each corner's own normal's difference from the sphere's there is added back by the barycentric
+// weights `w`, so the normal is each corner's own at its corner (where the mesh is no one sphere:
+// a cornea's bulge); along an edge both sides' spheres are near the same. `p0`..`p2`, `at`: from
+// the eye; `dir` the unit view ray; `n` the interpolated normal, kept where the triangle is flat
+// and eased back to where the ray grazes the sphere (no hard step at the eye's rim).
+float3 eye_sphere_normal(float3 p0, float3 p1, float3 p2, float3 n0, float3 n1, float3 n2, float3 w, float3 dir, float3 at,
+                         float3 n) {
+    const float turn = length(n0 - n1) + length(n1 - n2) + length(n2 - n0);
+    if (!(turn > 1e-3)) {
+        return n;
+    }
+    const float span = length(p0 - p1) + length(p1 - p2) + length(p2 - p0);
+    const float radius = span / turn;
+    if (!(radius < 100.0 * span)) {
+        return n; // (near flat: the interpolated normal is as good, and a huge radius loses precision)
+    }
+    const float3 centre = (p0 - n0 * radius + p1 - n1 * radius + p2 - n2 * radius) / 3.0;
+    // (The ray from the triangle's point `at`, not the eye, so a far eye keeps its precision:
+    // |at + s dir - centre| = radius, the root nearer the eye, s within a quarter radius.)
+    const float3 q = at - centre;
+    const float half_b = dot(dir, q);
+    const float d = half_b * half_b - (dot(q, q) - radius * radius);
+    if (!(d > 0.0)) {
+        return n;
+    }
+    const float step = -half_b - sqrt(d);
+    const float ease = saturate(4.0 - 16.0 * abs(step) / radius); // whole within 3/16 radius, none from 1/4
+    if (!(ease > 0.0)) {
+        return n;
+    }
+    const float3 sphere = safe_normalize(q + dir * step, n);
+    const float3 own = (n0 - safe_normalize(p0 - centre, n0)) * w.x + (n1 - safe_normalize(p1 - centre, n1)) * w.y +
+                       (n2 - safe_normalize(p2 - centre, n2)) * w.z;
+    return safe_normalize(lerp(n, safe_normalize(sphere + own, n), ease), n);
+}
+
 Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
     const uint2 entry = read_buffer(push.visible).Load2(push.visible_offset + (vis.x - 1) * 8);
     const Instance inst = load_instance(read_buffer(push.instances), push.instance_offset + entry.x * k_instance_bytes);
@@ -346,6 +385,15 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
     // detail normals, an eye's cornea and hair cards' strands need both).
     h.textures = read_buffer(push.materials).Load4(material_at + 32);
     h.flags = read_buffer(push.materials).Load(material_at + 48);
+    // An eye's normal from the sphere its triangle lies on, not interpolated across the triangle:
+    // a wet eye is a near mirror, and interpolated normals bend its reflection at every edge
+    // (ripple bands and shards over the white up close; the owner's PC, 2026-12-19).
+    if ((h.flags & k_material_eye) != 0u) {
+        h.n = eye_sphere_normal(a - eye, b - eye, c - eye, safe_normalize(to_world_normal(inst, n0), h.n),
+                                safe_normalize(to_world_normal(inst, n1), h.n), safe_normalize(to_world_normal(inst, n2), h.n),
+                                w, normalize(dir), h.world - eye, h.n);
+        h.shading_n = h.n;
+    }
     // Skin's shadows from the curved surface, not its facets (terminator_point).
     if ((h.flags & k_material_skin) != 0u) {
         if (relief) {
@@ -1600,6 +1648,7 @@ void hair_cards(Extras e, Hit s, float3 n, float depth, inout Lobes k, inout flo
 
 static const uint k_eye_look_bytes = 80; // gpu::EyeLook
 static const float k_cornea_index = 1.376;
+static const float k_eye_lid_occlusion = 0.4; // of an eye's ambient light and reflections the lids hide at its corners
 
 // What an eye pixel shows (gpu::EyeLook).
 struct Eye {
@@ -1944,6 +1993,10 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     skin_wrinkle_colors(extras, textured, base_roughness, base, rough);
     eye_colors(eye, base, rough, metal);
     variance += eye.variance;
+    // (The lids hide the sky from an eye's white toward its corners: its reflections and ambient
+    // light dimmed there, as Character Creator's eye occlusion shell does; without it the white
+    // mirrored the open sky right up to the lids, navy blotches on a grown eye.)
+    occlusion *= 1.0 - k_eye_lid_occlusion * eye.corner; // (its colour's own shade, eye_colors, darkens the diffuse too)
     const uint material_flags = materials.Load(material_at + 48);
     // Glass (ps_glass shades it): its highlights and reflections alone; its
     // colour tints what shows through it there.

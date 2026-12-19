@@ -191,9 +191,9 @@ float jaw_openness(const std::array<float, audio::k_viseme_count>& visemes) {
     return std::isfinite(open) ? std::clamp(open, 0.0f, 1.0f) : 0.0f;
 }
 
-void open_jaw(const LipJaw& jaw, float openness, std::span<anim::JointTransform> local) {
+void open_jaw(const LipJaw& jaw, float openness, std::span<anim::JointTransform> local, float degrees) {
     if (jaw.joint >= local.size() || !(openness > 0.0f)) return;
-    const float radians = degrees_to_radians(std::min(openness, 1.0f) * k_jaw_open_degrees);
+    const float radians = degrees_to_radians(std::min(openness, 1.0f) * degrees);
     anim::JointTransform& t = local[jaw.joint];
     t.rotation = normalize(quat_from_axis_angle(jaw.axis, radians) * t.rotation);
 }
@@ -227,5 +227,36 @@ void apply_lips(std::span<const LipShape> shapes, const std::array<float, audio:
     }
     for (const auto& [morph, sum] : sums) morphs[morph] = std::max(morphs[morph], std::min(sum, 1.0f));
 }
+
+
+namespace {
+// Character Creator's targets that open the mouth, and how far each opens the jaw at full weight
+// (a share of k_cc_jaw_open_degrees): its expression Jaw_Open whole, its visemes as k_jaw_open
+// opens them (V_Open the "aa").
+struct CcJawShape {
+    std::string_view name;
+    float share;
+};
+constexpr CcJawShape k_cc_jaw_shapes[] = {
+    {"Jaw_Open", 1.0f}, {"Mouth_Open", 1.0f}, {"V_Open", 0.5f}, {"V_Explosive", 0.05f}, {"V_Dental_Lip", 0.05f},
+    {"V_Tight_O", 0.35f}, {"V_Tight", 0.05f}, {"V_Wide", 0.25f}, {"V_Affricate", 0.1f}, {"V_Lip_Open", 0.15f},
+};
+} // namespace
+
+std::vector<std::pair<u32, float>> cc_jaw_morphs(std::span<const geometry::MorphTarget> targets,
+                                                 const anim::Skeleton& skeleton, const LipJaw& jaw) {
+    std::vector<std::pair<u32, float>> out;
+    if (jaw.joint >= skeleton.names.size() || jaw_rank(skeleton.names[jaw.joint]) != 0) return out; // CC_Base_JawRoot only
+    for (u32 t = 0; t < targets.size(); ++t) {
+        for (const CcJawShape& shape : k_cc_jaw_shapes) {
+            if (targets[t].name == shape.name) {
+                out.emplace_back(t, shape.share);
+                break;
+            }
+        }
+    }
+    return out;
+}
+
 
 } // namespace giant::editor
