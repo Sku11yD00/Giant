@@ -412,6 +412,18 @@ GIANT_TEST("breakage: a blow reaches a kit's far pieces, however far they are fr
     GIANT_CHECK(follow.impact({-800.0 + 4.0 * 200, 0.5, 0.0}, 2.0f, 1e6f) == 1);
     // Out of every piece's reach: nothing.
     GIANT_CHECK(follow.impact({-800.0 + 4.0 * 200, 0.5, 50.0}, 2.0f, 1e6f) == 0);
+    // Placed at twice its size, turned a quarter: its far end is 3.2 km off, along z.
+    Entity big;
+    big.shape = world::Shape::kit;
+    big.kit = "wall";
+    big.transform.position = {0.0, 0.0, -1300.0};
+    big.transform.scale = {2.0f, 2.0f, 2.0f};
+    big.transform.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, -0.5f * k_pi); // +x to +z
+    const EntityId b = scene.add(big);
+    run(physics, follow, scene, 1);
+    const Vec3 far_end = rotate(big.transform.rotation, Vec3{8.0f * 399, 1.0f, 0.0f});
+    GIANT_CHECK(follow.impact({far_end.x, 1.0, -1300.0 + far_end.z}, 2.0f, 1e6f) == 1);
+    GIANT_CHECK(loose(follow, b, 399) != nullptr);
 }
 
 GIANT_TEST("breakage: a kit of thousands of pieces: what touches is found as pair by pair") {

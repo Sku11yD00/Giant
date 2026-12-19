@@ -234,7 +234,7 @@ def main() -> int:
             # One more step once the heaps have settled: its pieces fall as bodies (those at rest give
             # theirs up), not laid at once as rubble.
             before = tool("get_physics")
-            hit = timed("step_after_rest", "impact", {"point": [0, 0.5, half - 30], "radius": 12, "impulse": 2.0e5},
+            hit = timed("step_after_rest", "impact", {"point": [-half + 18 * SPACING, 0.5, -half + 15 * SPACING], "radius": 12, "impulse": 2.0e5},
                         frames=2)
             after = tool("get_physics")
             row("after_rest_counts", None, None, {"loosened": hit.get("loosened") if hit else None,

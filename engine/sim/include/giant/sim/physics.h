@@ -188,6 +188,7 @@ struct PhysicsSettings {
     // last call's cost a step fits in it (at least one), so heavy steps slow the world down at once
     // instead of each frame running four, growing longer and owing more (a city falling at once
     // took 190 ms frames on a 4-core machine). The rest is dropped, as past max_steps_per_call.
+    // The cost a step is smoothed, and the count rises again only after a few calls with room.
     double step_budget_ms = 0.0; // (the editor and games: 10)
     Vec3 gravity{0.0f, -9.81f, 0.0f};
     // Hits under this (N s) are not reported (resting, rolling, a nudge).
@@ -199,7 +200,7 @@ struct PhysicsStats {
     u32 characters = 0;
     u32 active = 0;  // dynamic and kinematic bodies awake
     u64 steps = 0;   // fixed steps run since made
-    u32 dropped = 0; // steps a step() call left out (over max_steps_per_call), in all
+    u32 dropped = 0; // steps a step() call left out (over max_steps_per_call or step_budget_ms), in all
     double last_step_ms = 0.0; // CPU time of the last step() call
 };
 

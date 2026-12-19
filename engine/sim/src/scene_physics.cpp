@@ -155,6 +155,8 @@ bool same_kept(const std::vector<world::KeptPiece>& had, const world::KeptKit* n
 constexpr float k_touching = 0.02f;
 // Pieces whose bottom is this close to the kit's lowest stand on the ground.
 constexpr float k_footing = 0.05f;
+// Sizes of each kit whose whole pieces are kept (ScenePhysics::whole).
+constexpr usize k_whole_sizes = 8;
 // Fastest a blow sends a piece flying (m/s).
 constexpr float k_max_push = 15.0f;
 // How fast a piece shot out (strike) is sent the way the shots went (m/s).
@@ -179,6 +181,10 @@ struct ScenePhysics::Broken {
     std::vector<u32> standing_parts; // the standing body's parts: which piece each is
     float lowest = 0.0f;             // the lowest piece's bottom in the placement's frame
     float reach = 0.0f;              // the farthest any piece's bounds reach from the placement's origin
+    // Over each piece, its bounds' centre's distance plus half their diagonal: at scale 1, times a
+    // placement's largest scale it bounds how far that placement reaches (rotated pieces and
+    // uneven scales included; a metre more covers a plane's fixed thickness).
+    float reach_bound = 0.0f;
 
     // The pieces of `kit` placed at `at`: their bounds, which touch, which stand on the ground.
     Broken(const world::Kit& kit, const world::Transform& at) {
@@ -215,6 +221,7 @@ struct ScenePhysics::Broken {
                     for (const float z : {p.lo.z, p.hi.z}) reach = std::max(reach, std::sqrt(x * x + y * y + z * z));
                 }
             }
+            reach_bound = std::max(reach_bound, length((p.lo + p.hi) * 0.5f) + length((p.hi - p.lo) * 0.5f));
         }
         std::sort(order.begin(), order.end(), [this](u32 a, u32 b) {
             return pieces[a].lo.x < pieces[b].lo.x || (pieces[a].lo.x == pieces[b].lo.x && a < b);
@@ -1274,8 +1281,11 @@ std::shared_ptr<const ScenePhysics::Broken> ScenePhysics::whole(const world::Kit
     }
     world::Transform at;
     at.scale = scale;
-    made.push_back({scale, std::make_shared<const Broken>(kit, at)});
-    return made.back().pieces;
+    auto pieces = std::make_shared<const Broken>(kit, at);
+    // A few sizes a kit kept (a town's houses share one or two); placements of every size (a
+    // scatter's) are made each time, as before, not kept without end.
+    if (made.size() < k_whole_sizes) made.push_back({scale, pieces});
+    return pieces;
 }
 
 usize ScenePhysics::retire_still(usize want) {
@@ -1300,7 +1310,9 @@ usize ScenePhysics::retire_still(usize want) {
         }
         still.push_back({far, body, &*pose});
     }
-    want = std::min(want, still.size());
+    // A share of the cap at once (when there are that many at rest), so a giant's next steps find
+    // room without each looking over every loose body again.
+    want = std::min(std::max<usize>(want, m_settings.max_loose / 16), still.size());
     if (want == 0) return 0;
     // The farthest first (then by body: the same every run).
     const auto farther = [](const Still& a, const Still& b) { return a.far > b.far || (a.far == b.far && a.body < b.body); };
@@ -1322,7 +1334,9 @@ usize ScenePhysics::retire_still(usize want) {
         still[k].pose->still = PiecePose::k_still; // (a creeping one: lying where it is, as rubble does)
         still[k].pose->creeping = 0;
     }
-    m_physics.remove_many(gone);
+    // (Not waking what rests on them: asleep, it stays lying on the rubble they became, rather than
+    // drop through it.)
+    m_physics.remove_many(gone, false);
     return gone.size();
 }
 
@@ -1470,7 +1484,10 @@ void ScenePhysics::break_from_hits() {
             if (part >= it->second.broken->standing_parts.size()) return;
             piece = it->second.broken->standing_parts[part];
         } else {
-            const std::vector<u32> parts = kit_parts(*kit, it->second.look.transform.scale);
+            // (Its parts' pieces made once, as owner_of's: a castle under a heap of falling pieces
+            // takes many hard hits a step.)
+            std::vector<u32>& parts = it->second.part_pieces;
+            if (parts.empty()) parts = kit_parts(*kit, it->second.look.transform.scale);
             if (part >= parts.size()) return;
             piece = parts[part];
         }
@@ -1505,10 +1522,18 @@ usize ScenePhysics::impact(const DVec3& point, float radius, float impulse) {
         if (t.look.shape != world::Shape::kit || t.body == k_no_body || t.remake) continue;
         const world::Kit* kit = find_kit(t.look.kit);
         if (kit == nullptr || !kit->breakable) continue;
-        // Only placements whose pieces come within the blow's reach.
-        const float reach = t.broken != nullptr ? t.broken->reach : whole(*kit, t.look.transform.scale)->reach;
+        // Only placements whose pieces come within the blow's reach: first by the kit's reach at
+        // its own size times the placement's largest scale (an upper bound: nothing made for the
+        // far ones), then exactly.
         const DVec3 d = t.look.transform.position - point;
-        if (std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z) > static_cast<double>(radius) + reach + 0.01) continue;
+        const double apart = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+        const Vec3& sc = t.look.transform.scale;
+        const float most = std::max({std::fabs(sc.x), std::fabs(sc.y), std::fabs(sc.z)});
+        if (!std::isfinite(most)) continue;
+        const float bound = whole(*kit, {1.0f, 1.0f, 1.0f})->reach_bound * most + 1.0f;
+        if (apart > static_cast<double>(radius) + bound) continue;
+        const float reach = t.broken != nullptr ? t.broken->reach : whole(*kit, sc)->reach;
+        if (apart > static_cast<double>(radius) + reach + 0.01) continue;
         ids.push_back(id);
     }
     std::sort(ids.begin(), ids.end()); // the same order every run
