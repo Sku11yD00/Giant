@@ -96,6 +96,8 @@ struct Fixture {
     // A frame as main runs one.
     void frame(double seconds = 1.0 / 60.0) {
         const world::SceneChanges changed = state.scene.take_changes();
+        nav.follow(state.scene, changed);
+        nav.update(state.scene); // (its searches move on, the frame's share of searching at once is new)
         walkers.before_step(state.scene, seconds);
         ragdolls.before_step(state.scene, meshes, seconds);
         physics.update(state.scene, changed, seconds);
@@ -639,10 +641,10 @@ GIANT_TEST("ragdolls: a blast drops those standing in its reach, a few a step, a
     const double outwards = (static_cast<double>(thrown.x) * lay.x + static_cast<double>(thrown.z) * lay.z) /
                             std::sqrt(lay.x * lay.x + lay.z * lay.z);
     GIANT_CHECK(outwards > 1.0 && length(thrown) < 14.0f);
-    // (And its pose follows: one asleep is woken.)
+    // (And its pose follows, as drawn between the last two steps: one asleep is woken.)
     f.frames(0.3);
     GIANT_CHECK(length(f.physics.world().state(root)->position - lay) > 0.2);
-    GIANT_CHECK(length(f.ragdolls.poses().at(ring[0]).position - (f.physics.world().state(root)->position - r->root_start + r->start.position)) < 1e-6);
+    GIANT_CHECK(length(f.ragdolls.poses().at(ring[0]).position - (f.physics.world().drawn(root)->position - r->root_start + r->start.position)) < 1e-6);
     // Blasts drop none with 0.
     GIANT_CHECK(f.run("set_ragdoll_settings", {{"blast_drop", 0.0}}).ok);
     GIANT_CHECK(f.run("impact", {{"point", {29.0, 1.0, 0.0}}, {"radius", 6.0}, {"impulse", 1e6}}).ok);

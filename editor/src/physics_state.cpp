@@ -34,7 +34,8 @@ u32 physics_workers() {
 } // namespace
 
 PhysicsState::PhysicsState()
-    : m_jobs(physics_workers()), m_physics(m_jobs), m_bodies(m_physics), m_forest(m_physics),
+    : m_jobs(physics_workers()), m_physics(m_jobs, sim::PhysicsSettings{.step_budget_ms = 10.0}), m_bodies(m_physics),
+      m_forest(m_physics),
       m_ballistics(m_physics) {
     m_bodies.set_dust(&m_dust);
     m_forest.set_dust(&m_dust);
@@ -542,7 +543,7 @@ usize PhysicsState::dent(world::Scene& scene, const world::Dent& dent, const DVe
     restore_ground(scene); // (stopped and started again since: that first)
     std::vector<world::CellCoord> changed;
     m_ground.dent(scene.terrain, dent, at.x, at.z, changed);
-    m_crush.press(dent, at.x, at.z, m_crushed); // (foliage bends where the ground did not change too)
+    m_crush.press(dent, at.x, at.z, m_crushed, &m_jobs); // (foliage bends where the ground did not change too)
     if (m_crushed.size() > 4 * world::k_max_crush_tiles) sort_cells(m_crushed); // (nobody taking them: kept short)
     if (!changed.empty()) {
         if (m_dents.size() == k_dents_kept) {

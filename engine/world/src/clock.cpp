@@ -167,6 +167,7 @@ Lighting clock_lighting(const Lighting& lighting, const Clock& clock) {
     out.sun_elevation_degrees = b.moon_elevation_degrees;
     out.sun_azimuth_degrees = b.moon_azimuth_degrees;
     out.sun_color = {0.78f, 0.84f, 1.0f};
+    out.moon = true;
     const float dusk = smooth(k_moon_leads_below, k_moon_leads_below - 6.0f, b.sun_elevation_degrees);
     out.sun_intensity = lighting.sun_intensity * k_moon_light * b.moon_lit * dusk;
     return out;

@@ -245,6 +245,13 @@ std::optional<std::string> check_recipe_step(const RecipeStep& step) {
             if (!(step.dip >= 0.0f && step.dip <= k_max_path_dip)) {
                 return "a path's dip must be 0 to " + std::to_string(static_cast<int>(k_max_path_dip)) + " metres";
             }
+            for (const float c : {step.road_color.x, step.road_color.y, step.road_color.z}) {
+                if (!(c >= 0.0f && c <= 1.0f)) return "a road's colour must be 0 to 1";
+            }
+            if (!(step.road_roughness >= 0.0f && step.road_roughness <= 1.0f)) return "a road's roughness must be 0 to 1";
+            if (!(step.road_tiling >= k_min_road_tiling && step.road_tiling <= k_max_road_tiling)) {
+                return "a road's tiling must be 0.1 to 1000 metres";
+            }
             if (step.surface != PathSurface::plain) {
                 for (const RecipePathPoint& p : step.path) {
                     if (p.width > k_max_surfaced_path_width) {
@@ -377,7 +384,9 @@ bool recipe_steps_alike(const RecipeStep& a, const RecipeStep& b) {
 bool RecipeStep::operator==(const RecipeStep& other) const {
     return name == other.name && (!takes_map(kind) || made_with == other.made_with) && water == other.water &&
            (kind != RecipeStepKind::path ||
-            (surface == other.surface && layer == other.layer && edge == other.edge && dip == other.dip)) &&
+            (surface == other.surface && layer == other.layer && edge == other.edge && dip == other.dip &&
+             road_color == other.road_color && road_roughness == other.road_roughness && road_maps == other.road_maps &&
+             road_tiling == other.road_tiling)) &&
            recipe_steps_alike(*this, other);
 }
 
@@ -642,7 +651,10 @@ void shape_channel(const RecipeStep& step, RecipeChannel& c) {
 }
 
 u64 square_key(i64 i, i64 j) {
-    return (static_cast<u64>(static_cast<u32>(static_cast<i32>(i))) << 32) | static_cast<u64>(static_cast<u32>(static_cast<i32>(j)));
+    // (Each half offset so the keys sort as (i, j) do, below zero too: the squares of one i
+    // from j - 1 to j + 1 lie together.)
+    const auto half = [](i64 v) { return static_cast<u64>(static_cast<u32>(static_cast<i32>(v)) ^ 0x80000000u); };
+    return (half(i) << 32) | half(j);
 }
 
 void index_channel(RecipeChannel& c) {
@@ -663,11 +675,12 @@ template <typename Each>
 void near_spline(const RecipeChannel& c, double x, double z, const Each& each) {
     const std::vector<RecipeChannel::Sample>& s = c.samples;
     const i64 ci = static_cast<i64>(std::floor(x / c.bin)), cj = static_cast<i64>(std::floor(z / c.bin));
-    for (i64 j = cj - 1; j <= cj + 1; ++j) {
+    {
         for (i64 i = ci - 1; i <= ci + 1; ++i) {
-            const u64 key = square_key(i, j);
-            auto it = std::lower_bound(c.squares.begin(), c.squares.end(), std::pair<u64, u32>{key, 0});
-            for (; it != c.squares.end() && it->first == key; ++it) {
+            // (One search a column: its three squares' samples lie together.)
+            const u64 last = square_key(i, cj + 1);
+            auto it = std::lower_bound(c.squares.begin(), c.squares.end(), std::pair<u64, u32>{square_key(i, cj - 1), 0});
+            for (; it != c.squares.end() && it->first <= last; ++it) {
                 const usize at = it->second;
                 for (usize other : {at > 0 ? at - 1 : at, at + 1 < s.size() ? at + 1 : at}) {
                     const usize a = std::min(at, other), b = std::max(at, other);
@@ -681,6 +694,39 @@ void near_spline(const RecipeChannel& c, double x, double z, const Each& each) {
         }
     }
 }
+
+} // namespace
+
+bool recipe_channel_near(const RecipeChannel& c, double x, double z) {
+    const std::vector<RecipeChannel::Sample>& s = c.samples;
+    if (s.size() < 2) return false;
+    // channel_height's own rule (it leaves the height alone past the reach of every stretch
+    // near_spline shows it), stopping at the first stretch within reach: with a wide falloff
+    // most places are, and are found at once.
+    const double reach2 = c.reach * c.reach;
+    const i64 ci = static_cast<i64>(std::floor(x / c.bin)), cj = static_cast<i64>(std::floor(z / c.bin));
+    for (i64 i = ci - 1; i <= ci + 1; ++i) {
+        const u64 last = square_key(i, cj + 1);
+        auto it = std::lower_bound(c.squares.begin(), c.squares.end(), std::pair<u64, u32>{square_key(i, cj - 1), 0});
+        for (; it != c.squares.end() && it->first <= last; ++it) {
+            const usize at = it->second;
+            // (A sample within reach is on both its stretches; else each is tried.)
+            const double px = x - s[at].x, pz = z - s[at].z;
+            if (px * px + pz * pz <= reach2) return true;
+            for (usize other : {at > 0 ? at - 1 : at, at + 1 < s.size() ? at + 1 : at}) {
+                const usize a = std::min(at, other), b = std::max(at, other);
+                const double ex = s[b].x - s[a].x, ez = s[b].z - s[a].z;
+                const double length = ex * ex + ez * ez;
+                const double t = length > 0.0 ? std::clamp(((x - s[a].x) * ex + (z - s[a].z) * ez) / length, 0.0, 1.0) : 0.0;
+                const double dx = x - (s[a].x + t * ex), dz = z - (s[a].z + t * ez);
+                if (dx * dx + dz * dz <= reach2) return true;
+            }
+        }
+    }
+    return false;
+}
+
+namespace {
 
 // The height a river or path leaves at a place where the steps before left `h`.
 float channel_height(const RecipeStep& step, const RecipeChannel& c, double x, double z, float h) {
@@ -764,9 +810,12 @@ float channel_height(const RecipeStep& step, const RecipeChannel& c, double x, d
 // (2015). Every number is worked with + - * / and sqrt alone, the drops placed by a counter hash,
 // so the same ground comes out on every machine.
 constexpr double k_erode_spacing = 1.0;   // metres between the grid's samples
-constexpr int k_drop_steps = 32;          // the most steps a drop runs
-constexpr int k_drop_radius = 2;          // samples round a drop it wears
-constexpr double k_drop_inertia = 0.05;   // how much a drop keeps its way
+constexpr int k_drop_steps = 64;          // the most steps a drop runs
+constexpr int k_drop_radius = 3;          // samples round a drop it wears
+// (Drops that kept a twentieth of their way, ran 32 steps and wore two samples round them left
+// no gullies at a drop a square metre: pits and mounds a few metres across, a steep slope
+// bumpy all over from afar, the owner's PC 2026-12-18.)
+constexpr double k_drop_inertia = 0.3;    // how much a drop keeps its way
 constexpr double k_drop_capacity = 1.0;   // soil a drop can carry, for its fall, speed and water
 constexpr double k_drop_least_capacity = 0.01;
 constexpr double k_drop_erode = 0.1;      // of what it could still carry, taken a step
@@ -774,6 +823,7 @@ constexpr double k_drop_deposit = 0.3;    // of what it carries over that, laid 
 constexpr double k_drop_evaporate = 0.02; // of its water lost a step
 constexpr double k_drop_gravity = 4.0;
 constexpr double k_drop_most_cut = 0.5;   // metres a drop takes a step at most (so it never digs a pit)
+constexpr int k_worn_smooth = 2;          // times what the rain did is smoothed (1 2 1 each way: the lone drops' marks)
 
 u32 drop_hash(u32 seed, u32 n) {
     u32 h = seed * 0x9E3779B9u ^ (n + 0x7F4A7C15u) * 0x85EBCA6Bu;
@@ -873,7 +923,11 @@ void rain_on(std::vector<double>& h, u32 width, u32 height, const std::vector<u3
             x += dx;
             z += dz;
             if (!(x >= 0.0 && x < right && z >= 0.0 && z < far)) {
-                gone = true; // (its soil leaves the grid with it)
+                // Its soil stays at the grid's edge, where it left. (Carried off with it, the
+                // edge was only ever cut: under heavy rain a trench tens of metres deep that
+                // ate back into the outline.)
+                lay(i, j, u, v, soil);
+                gone = true;
                 break;
             }
             double nx = 0.0, nz = 0.0;
@@ -923,12 +977,32 @@ RecipeChannel::Change worn_ground(const RecipeStep& step, const Before& before) 
     }
     const std::vector<double> was = h;
     rain_on(h, g.width, g.height, inside, erode_drops(step, inside.size()), step.seed);
+    // What the rain did, smoothed: a gully is many drops' work and wider than the smoothing, a
+    // lone drop's pit or the mound it left is not, and goes. (Sums and halves alone: the same
+    // on every machine. At the grid's edge, the edge's own sample again.)
+    std::vector<double> did(g.size()), across(g.size());
+    for (usize k = 0; k < g.size(); ++k) did[k] = h[k] - was[k];
+    for (int pass = 0; pass < k_worn_smooth; ++pass) {
+        for (u32 j = 0; j < g.height; ++j) {
+            const usize row = static_cast<usize>(j) * g.width;
+            for (u32 i = 0; i < g.width; ++i) {
+                across[row + i] = 0.25 * did[row + (i > 0 ? i - 1 : i)] + 0.5 * did[row + i] +
+                                  0.25 * did[row + (i + 1 < g.width ? i + 1 : i)];
+            }
+        }
+        for (u32 j = 0; j < g.height; ++j) {
+            const usize row = static_cast<usize>(j) * g.width;
+            const usize up = static_cast<usize>(j > 0 ? j - 1 : j) * g.width;
+            const usize down = static_cast<usize>(j + 1 < g.height ? j + 1 : j) * g.width;
+            for (u32 i = 0; i < g.width; ++i) did[row + i] = 0.25 * across[up + i] + 0.5 * across[row + i] + 0.25 * across[down + i];
+        }
+    }
     out.x0 = g.x0;
     out.z0 = g.z0;
     out.width = g.width;
     out.height = g.height;
     out.metres.resize(g.size());
-    for (usize k = 0; k < g.size(); ++k) out.metres[k] = static_cast<float>(h[k] - was[k]);
+    for (usize k = 0; k < g.size(); ++k) out.metres[k] = static_cast<float>(did[k]);
     return out;
 }
 

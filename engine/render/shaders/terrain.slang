@@ -242,11 +242,19 @@ static const uint k_foliage_empty = 0xFFFFFFFFu;
 static const uint k_foliage_grow_bytes = 256;
 static const uint k_foliage_mask_side = 128; // renderer.h's k_foliage_mask_side
 static const uint k_max_far_kinds = 16;
-// A meadow seen from afar is darker than one blade in the sun (the blades shade each other and
-// the ground between): the kind's colour is taken this much. (Measured on the PC at 4K: at 0.75 the
-// far ground read 2.1x the dense blades' brightness, at 0.3 1.7x (fargrass3, fargrass4); in linear
-// light the blades with their shade are about a ninth of one lit blade's colour.)
-static const float k_far_grass_shade = 0.15;
+// A meadow seen from afar is darker than one blade in the sun: the blades shade each other and the
+// ground between. Its colour is taken this much (a blade's turned faces and its darker foot), and the
+// sun and sky reach it this much (k_far_grass_light, as shading's grass_through does under the blades
+// near by): together 0.15 of one lit blade's colour, and the ground's grey shine dimmed with it.
+// (Measured on the PC at 4K, by colour alone: at 0.75 the far ground read 2.1x the dense blades'
+// brightness, at 0.3 1.7x, at 0.15 1.5x (fargrass3 to fargrass6): the rest was its shine, 1.7x the
+// blades' and no colour's to dim, on ground lit over twice as much as they are (fargrass6b).)
+static const float k_far_grass_shade = 0.5;
+static const float k_far_grass_light = 0.3;
+// With the blades' own shade off (grass_shade 0) the blades near by stand brighter: the far ground
+// takes this much light instead, between by the setting. (fargrass7: at 0.3 with the shade off the
+// far ground read 0.87x the blades' brightness on screen, about three quarters of their light.)
+static const float k_far_grass_light_unshaded = 0.42;
 static const float k_far_grass_roughness = 0.85;
 // The ground still seen between far blades lies in their shade: it keeps as much of its light as it
 // is seen (the sun comes through the same leaf the eye does), never less than this (the sky's share).
@@ -339,7 +347,8 @@ int far_mask(ByteAddressBuffer t, uint at, float x, float z) {
 // (leaf a square metre, clumps, height, slope, mask), more where the view grazes: a meadow stays a
 // meadow to the horizon instead of ending in a line. Kinds together hide 1 - (1 - w1)(1 - w2)...,
 // coloured by their shares. Returns how much of the ground they hide (its bumps are flattened by it).
-float far_grass(float3 world, float3 geo, float height, inout float3 color, inout float roughness) {
+float far_grass(float3 world, float3 geo, float height, inout float3 color, inout float roughness, out float light) {
+    light = 1.0;
     ByteAddressBuffer t = read_buffer(push.foliage);
     const uint kinds = min(t.Load(0u), k_max_far_kinds);
     const float d = length(world.xz);
@@ -351,6 +360,7 @@ float far_grass(float3 world, float3 geo, float height, inout float3 color, inou
     int mask_texel = -1;
     float bare = 1.0, weight = 0.0;
     float3 sum = float3(0.0, 0.0, 0.0);
+    float lit = 0.0;
     [loop] for (uint k = 0u; k < kinds; ++k) {
         const uint at = 16u + k * k_foliage_grow_bytes;
         const float reach = asfloat(t.Load(at + 100u));
@@ -397,9 +407,13 @@ float far_grass(float3 world, float3 geo, float height, inout float3 color, inou
         }
         // The blades' own shade of the ground (shading's grass_through) fades out over the reach's
         // last twelfth: the far look's darkening takes over as it goes (bits 8 to 15: its strength).
-        const float near_shade = saturate((1.0 - ramp) * 4.0) * grid * float((bits >> 8) & 0xFFu) * (1.0 / 255.0);
+        const float shade_set = float((bits >> 8) & 0xFFu) * (1.0 / 255.0);
+        const float near_shade = saturate((1.0 - ramp) * 4.0) * grid * shade_set;
+        const float far_light = lerp(k_far_grass_light_unshaded, k_far_grass_light, shade_set);
         const float3 kc = asfloat(uint3(t.Load(at + 244u), t.Load(at + 248u), t.Load(at + 252u)));
-        sum += w * kc * lerp(k_far_grass_shade, 1.0, near_shade);
+        // (Its colour as lit: the shade and the light together; the light's share is taken back below.)
+        sum += w * kc * lerp(k_far_grass_shade * far_light, 1.0, near_shade);
+        lit += w * lerp(far_light, 1.0, near_shade);
         weight += w;
         bare *= 1.0 - w;
     }
@@ -407,7 +421,10 @@ float far_grass(float3 world, float3 geo, float height, inout float3 color, inou
     if (hidden > 0.0 && weight > 0.0) {
         // Clump-sized brightness drifts (2 m and 1 m cells): no flat sheet from afar.
         const float fuzz = terrain_noise(xz, 2048.0) * 0.6 + terrain_noise(xz, 4096.0) * 0.4;
-        color = lerp(color * max(bare, k_far_ground_light), sum / weight * lerp(0.88, 1.12, fuzz), hidden);
+        // Shading multiplies the whole ground here by `light` (its shine too): the colour is the look
+        // wanted, lit, over it, so soil and grass keep their shares whatever the cover.
+        light = lerp(1.0, lit / weight, hidden);
+        color = lerp(color * max(bare, k_far_ground_light), sum / weight * lerp(0.88, 1.12, fuzz), hidden) / light;
         roughness = lerp(roughness, k_far_grass_roughness, hidden);
     }
     return hidden;
@@ -566,12 +583,13 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
         }
     }
     // Far grass: past where each dense kind grows, the ground takes its colour (its own look from afar).
+    float light = 1.0; // (how much of the sun and sky reach it through far grass: the normal's fourth)
     if (push.foliage != k_no_texture) {
-        bump *= 1.0 - far_grass(world, geo, height, color, roughness); // (grass hides the ground's bumps)
+        bump *= 1.0 - far_grass(world, geo, height, color, roughness, light); // (grass hides the ground's bumps)
     }
     // Brightness drifting slowly over tens and hundreds of metres.
     const float2 xz = world.xz + push.camera_xz;
     const float macro = terrain_noise(xz, 128.0) * 0.6 + terrain_noise(xz, 32.0) * 0.4; // 32 m and 128 m cells
     write_texture(push.surface)[id.xy] = float4(color * lerp(0.82, 1.18, macro), saturate(roughness));
-    write_texture(push.normal)[id.xy] = float4(safe_normalize(geo + bump, geo), 1.0);
+    write_texture(push.normal)[id.xy] = float4(safe_normalize(geo + bump, geo), light);
 }

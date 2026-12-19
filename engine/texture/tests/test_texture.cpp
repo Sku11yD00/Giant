@@ -360,6 +360,22 @@ GIANT_TEST("texture: cooking on workers gives the same bytes, and the device tak
     Cooked spread;
     GIANT_CHECK(cook(image, options, spread, error));
     GIANT_CHECK(alone.contents == spread.contents);
+    // Every kind's encoder, on a bigger image and on deferred workers (the editor's cooks).
+    JobSystem deferred(3, JobSystem::Pace::deferred);
+    const Image big = colour_image(256, 256);
+    for (const Kind kind : {Kind::color, Kind::normal, Kind::roughness_metal, Kind::mask, Kind::flow}) {
+        for (const bool small : {false, true}) {
+            CookOptions one;
+            one.kind = kind;
+            one.small = small;
+            Cooked a;
+            Cooked b;
+            GIANT_CHECK(cook(big, one, a, error));
+            one.jobs = &deferred;
+            GIANT_CHECK(cook(big, one, b, error));
+            GIANT_CHECK(a.contents == b.contents);
+        }
+    }
 
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::null;

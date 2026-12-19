@@ -130,6 +130,7 @@ static const float k_planar_ray_sky = 400.0;  // and the farthest (the sky, or w
 static const float k_planar_ray = 20.0;      // metres along the mirror direction at which the mirrored view is looked up (what a wave's lean moves the image by)
 static const float k_flow_period = 2.0;      // seconds running water carries its waves before they start again (water.h's k_water_flow_period)
 static const float k_streak = 4.0;           // fast water's froth this many times as long (along the flow) as wide
+static const float k_trail_streak = 3.0; // a fall's foam trail's lumps: this many times as long as wide
 static const float k_run_rough = 4.0;        // m/s at which running water is as rough as it gets of itself (rapids roughen it more)
 static const float k_slope_most = 10.0;      // a vertex's slope: snorm16 of this (water.h's k_water_slope_most)
 static const float k_surf_period = 6.0;      // seconds between waves running in (water.h's k_water_surf_period)
@@ -140,6 +141,27 @@ static const float k_surf_shelving = 0.01;   // metres the bed falls a metre at 
 static const float k_surf_edge = 0.5;        // a bed falling more than this a metre (twice it: none) is an edge, not a shore
 static const float k_surf_still = 0.3;       // metres a second the water runs at which no surf runs in (a river's: none; half at half)
 static const uint k_swell_bit = 0x80000000u; // a vertex's look's top bit: it rides the swell (water.h's k_water_swell_bit)
+static const uint k_look_mask = 0x1ffu;      // a vertex's look's index (water.h's k_water_look_mask)
+static const uint k_fall_bit = 0x40000000u;  // a waterfall's sheet (water.h's k_water_fall_*): its share across in bits 9 to 12, its time fallen in 13 to 29
+// A waterfall's sheet (thrown off its lip in an arc: the editor's WaterMeshes). The water leaves the lip whole
+// and glassy, and breaks up as it falls: into strands and veils with the rock showing between them, its edges
+// ragged, never one flat sheet with straight sides (real falls against PC water_sandbox4). The pattern is the
+// water's own: each strand keeps its place across the fall and its moment of leaving the lip, so it falls
+// with the water, drawn out as that speeds up, with nothing sliding over the face.
+static const float k_sheet_glassy = 0.12;    // seconds fallen before it starts to break up
+static const float k_sheet_break = 0.55;     // seconds more over which it breaks up wholly
+static const float k_sheet_thin = 0.3;       // of it left covering at the foot of a slow river's fall
+static const float k_sheet_full = 0.92;      // and of a fast one's (k_sheet_fast metres a second at the lip)
+static const float k_sheet_fast = 6.0;
+static const float k_strand_across = 0.35;   // metres across a strand
+static const float k_strand_long = 0.9;      // seconds of falling water a strand runs on for
+static const float k_clump_across = 1.1;     // metres across the clumps that gather and part the strands
+static const float k_clump_long = 0.45;      // seconds
+static const float k_sheet_ragged = 0.3;     // of its width its broken edges draw in, at most (k_sheet_ragged_most metres)
+static const float k_sheet_ragged_most = 1.2;
+static const float k_sheet_rock = 1.2;       // metres a metre it slopes running down rock, at most (twice it: all in the air)
+static const float k_sheet_on_rock = 0.94;   // of it left covering where it runs down rock
+static const float k_sheet_thick = 0.4;      // metres of water it is at the lip (a quarter of it broken up)
 static const float k_swell_mesh = 0.03;      // the sea's mesh: its triangles about this share of their distance across (water.h's k_sea_*)
 static const uint k_sea_segments = 256;      // round each of the sea's rings (water.h's k_sea_segments)
 static const float k_swell_reach = 2000.0;   // metres out the sea's mesh is fine; the swell fades out over the last quarter
@@ -209,6 +231,7 @@ struct WaterVaryings {
     float2 flow : FLOW;     // m/s
     float rapids : RAPIDS;  // 0 to 1
     float2 slope : SLOPE;   // the surface's rise a metre along x, z
+    float3 fall : FALL;     // a fall's sheet: metres across from its left edge, seconds fallen, its width (else all 0)
     nointerpolation uint look : LOOK;
 };
 
@@ -256,7 +279,7 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
     }
     if ((look & k_swell_bit) != 0u) {
         // Risen or fallen with the swell, by its look's waves.
-        const uint look_at = push.looks_offset + min(look & ~k_swell_bit, push.look_count - 1u) * k_look_bytes;
+        const uint look_at = push.looks_offset + min(look & k_look_mask, push.look_count - 1u) * k_look_bytes;
         p.y += swell_at(p.xz, asfloat(b.Load(look_at + 28u))).height;
     }
     const Frame f = load_frame(push.frame, push.frame_offset);
@@ -264,6 +287,12 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
     o.position = to_clip(f, p);
     o.world = p;
     o.flow = flow;
+    o.fall = float3(0.0, 0.0, 0.0);
+    if ((look & k_fall_bit) != 0u) {
+        // (Its width where the rapids are kept: a fall's sheet is all white water.)
+        o.fall = float3(float((look >> 9u) & 0xfu) / 15.0 * rapids, float((look >> 13u) & 0x1ffffu) / 256.0, rapids);
+        rapids = 1.0;
+    }
     o.rapids = rapids;
     o.slope = float2(float(int(slope << 16) >> 16), float(int(slope) >> 16)) * (k_slope_most / 32767.0);
     o.look = look;
@@ -726,6 +755,19 @@ float streaked_lumps(float crest, float2 at, float2 flow, float stretch, float f
     return lumps;
 }
 
+// A fall's sheet's pattern where the water `across` metres from its left edge left the lip at `left` seconds
+// (of the surf's clock), `side` of it (0 left, 1 right), a pixel `wide` metres there: its strands, the clumps
+// they gather in, and how far its edge has drawn in (each 0 to 1 about a half; smoothed to it as the pixel
+// outgrows them).
+float3 sheet_pattern(float across, float left, float side, float wide) {
+    const float strand_seen = saturate(2.0 - wide / (0.5 * k_strand_across));
+    const float clump_seen = saturate(2.0 - wide / (0.5 * k_clump_across));
+    const float strand = weather_noise(float2(across, left * (k_strand_across / k_strand_long)), k_strand_across, 83u);
+    const float clump = weather_noise(float2(across + 17.0, left * (k_clump_across / k_clump_long)), k_clump_across, 85u);
+    const float edge = weather_noise(float2(side * 9.0 + 3.0, left * 1.3), 1.0, 87u);
+    return float3(lerp(0.5, strand, strand_seen), lerp(0.5, clump, clump_seen), edge);
+}
+
 // The waves' normal on running water: carried `flow` (m/s) downstream
 // from two starts half a period apart, each faded out as it starts again
 // (a flow map's two phases; the second shifted so the two differ), the
@@ -953,7 +995,59 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float3 p = i.world;
     const float distance = length(p);
     const float3 v = p / max(distance, 1e-6); // from the camera
-    const Look look = load_look(i.look & ~k_swell_bit);
+    const Look look = load_look(i.look & k_look_mask);
+    // A fall's sheet: how much of the pixel its water covers (`veil`: whole at the lip, strands and veils
+    // lower down, its edges drawn in raggedly), its froth's pattern, and how white (the lip glassy).
+    // (Worked out before anything else is: a pixel none of it covers is left as it was drawn, at no more cost.)
+    const bool sheet = i.fall.z > 0.0;
+    float veil = 1.0;
+    float sheet_lumps = 0.5;
+    float sheet_white = 1.0;
+    float sheet_broken = 0.0;
+    if (sheet) {
+        const float fallen = i.fall.y;
+        const float broken = saturate((fallen - k_sheet_glassy) / k_sheet_break);
+        sheet_broken = broken;
+        const float steep = length(i.slope);
+        const float3 sheet_n = normalize(float3(-i.slope.x, 1.0, -i.slope.y));
+        const float wide = distance * 2.0 / max(f.p11 * f.height, 1e-6) / max(abs(dot(v, sheet_n)), 0.05);
+        const float side = i.fall.x * 2.0 > i.fall.z ? 1.0 : 0.0;
+        // (The clock starts over every k_surf_period: over its last second the pattern that then begins
+        // fades in, the same water a period on, so it runs on without a jump; two unlike patterns halfway
+        // averaged are calmer, and would thin or fill the fall for that second: scaled back to one's spread.)
+        const float left = push.surf_clock - fallen;
+        const float turn = smoothstep(k_surf_period - 1.0, k_surf_period, push.surf_clock);
+        float3 pattern = sheet_pattern(i.fall.x, left, side, wide);
+        if (turn > 0.0) {
+            const float3 next = sheet_pattern(i.fall.x, left - k_surf_period, side, wide);
+            pattern = 0.5 + (lerp(pattern, next, turn) - 0.5) * rsqrt(max((1.0 - turn) * (1.0 - turn) + turn * turn, 0.5));
+        }
+        const float strand_seen = saturate(2.0 - wide / (0.5 * k_strand_across));
+        const float clump_seen = saturate(2.0 - wide / (0.5 * k_clump_across));
+        const float mixed = 0.5 + (pattern.x - 0.5) * 0.7 + (pattern.y - 0.5) * 0.8;
+        // In the air it breaks up (a faster river's fall stays fuller to its foot); running down rock it
+        // stays nearly whole (told by how steep it is there: sheer in the air, k_sheet_rock or less on rock).
+        const float air = saturate((steep - k_sheet_rock) / k_sheet_rock);
+        const float least = lerp(k_sheet_on_rock, lerp(k_sheet_thin, k_sheet_full, saturate(length(i.flow) / k_sheet_fast)), air);
+        const float cover = lerp(1.0, least, broken);
+        // (Over the lip the cut lies below all the pattern reaches: no holes in it there.)
+        const float cut = lerp(-0.4, 0.5 + (0.5 - cover) * 0.7, saturate(broken * 3.0));
+        // (The cut's edge at least a pixel wide on the pattern: finer, it shimmers.)
+        const float soft = max(0.07, wide * (1.05 * strand_seen / k_strand_across + 1.2 * clump_seen / k_clump_across));
+        // (Past where a pixel holds many strands: their share of it, even.)
+        veil = lerp(cover, smoothstep(cut - soft, cut + soft, mixed), clump_seen);
+        const float ragged = min(k_sheet_ragged * i.fall.z, k_sheet_ragged_most) * broken * lerp(0.6, 1.0, air);
+        const float inset = ragged * saturate(pattern.z * 1.2 + (pattern.x - 0.5) * 0.8);
+        const float from_edge = min(i.fall.x, i.fall.z - i.fall.x);
+        // (At its own side the sheet ends as its triangles do; drawn in, it fades over a pixel or so.)
+        veil *= inset > 1e-4 ? saturate((from_edge - inset) / max(max(wide, 0.03), 0.4 * inset) + 0.5) : 1.0;
+        sheet_lumps = saturate(0.5 + (mixed - 0.5) * 1.6);
+        sheet_white = max(smoothstep(0.0, k_sheet_glassy + 0.5 * k_sheet_break, fallen), 0.1);
+        if (veil <= 0.004) {
+            discard;
+            return float4(0.0, 0.0, 0.0, 0.0);
+        }
+    }
     // How the surface lies: a river's slope, the swell's.
     float2 lean = i.slope;
     if ((i.look & k_swell_bit) != 0u) {
@@ -1038,7 +1132,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         // (Under ice: little of the light above comes through it.)
         return float4(shade_below(f, screen_on, sky_on, sky, look, n, p, distance, v, footprint, depth, light) *
                           (1.0 - 0.8 * frozen),
-                      1.0);
+                      veil);
     }
     const float n_dot_v = saturate(dot(n, -v));
     // Fresnel (Schlick), n 1.33.
@@ -1070,7 +1164,9 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         under_z = straight_z;
     }
     // The distance through the water to what is seen (the view's slant kept).
-    const float through_water = under_z >= 1.0e37 ? 1.0e6 : max(under_z - own_view_z, 0.0) * (distance / max(own_view_z, 1e-6));
+    // (A fall's sheet is no deeper than itself, thinner as it breaks up: the rock behind shows through its lip.)
+    const float through_all = under_z >= 1.0e37 ? 1.0e6 : max(under_z - own_view_z, 0.0) * (distance / max(own_view_z, 1e-6));
+    const float through_water = sheet ? min(through_all, lerp(k_sheet_thick, 0.25 * k_sheet_thick, sheet_broken)) : through_all;
     // (At least a little: clear water over the sky still hides it, as the
     // sky behind is light post has not exposed.)
     const float3 extinction = max(look.absorption + look.turbidity * k_scatter_per_turbidity, float3(1e-3, 1e-3, 1e-3));
@@ -1129,8 +1225,16 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // into the lip's few centimetres, and slid it as the slope changed. Its pixel's width is the face's own:
     // the level ground's, seen level, blurred the pattern away past 50 m.)
     float lumps = crest;
-    if (lumpy) {
-        const float stretch = 1.0 + (k_streak - 1.0) * saturate((speed - 2.0) / 6.0);
+    if (sheet) {
+        lumps = sheet_lumps;
+    } else if (lumpy) {
+        // (And below a fall, past its pool: the foam left is carried off in lines along the current, not round
+        // lumps: where the white is part, on water that runs.)
+        // (On level water only: a pool's trail lies on the level stretches below its fall; rapids, white by
+        // their slope, 0.02 a metre or more, keep their round lumps and their one tap.)
+        const float trail = saturate(rapids * 5.0) * saturate((0.9 - rapids) * 5.0) * saturate(speed / 0.5) *
+                            saturate(1.0 - length(i.slope) / 0.02);
+        const float stretch = 1.0 + max((k_streak - 1.0) * saturate((speed - 2.0) / 6.0), (k_trail_streak - 1.0) * trail);
         const float face_lean = length(i.slope);
         const float face = weather ? saturate((face_lean - 0.35) / 0.3) : 0.0;
         if (face < 1.0) {
@@ -1156,14 +1260,14 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // and broken into lumps (carried down a river), never a solid band: its
     // inner edge followed the depth's contour, which on a bank steeper than
     // the ground's triangles are wide zig-zags with them, in white teeth.
-    const float shore_foam = look.waves > 0.0
+    const float shore_foam = look.waves > 0.0 && !sheet // (the rock behind a fall's sheet is no shore of it)
                                  ? saturate(shore * 1.25 - 0.45 + (lumps - 0.5) * 1.2) * shore * saturate(look.waves)
                                  : 0.0;
     // (The froth's share sets how much: a fall is mostly white, broken by streaks of clear water running down
     // it, never one solid sheet; at 1.5 the lumps' spread saturated it everywhere in rapids.)
     const float white = rapids > 0.0 || speed > 2.0
                             ? saturate(rapids * 1.4 + saturate((speed - 2.0) / 6.0) * 0.6 - 0.7 + (lumps - 0.5) * 2.2) *
-                                  saturate(rapids * 20.0 + (speed - 2.0))
+                                  saturate(rapids * 20.0 + (speed - 2.0)) * sheet_white
                             : 0.0;
     // Surf: where it shoals, waves run in to the shore in bands (their
     // crests along the depth's contours, coming in as the depth they are
@@ -1197,7 +1301,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // (Falls and their plunge pools only, where the rapids are whole, and a face whose own surface leans past
     // 0.2, wholly by 0.5: rapids are whole by a tenth's slope, and over a third of them milked every sloping
     // river; and never the swell's lean or the water parted round a rock, which milked a rough sea.)
-    const float aerated = saturate(max((rapids - 0.9) * 10.0, (length(i.slope) - 0.2) / 0.3)) * (1.0 - frozen);
+    // (A fall's lip is glassy: the water goes over whole and clear, and whitens as it breaks up.)
+    const float aerated = saturate(max((rapids - 0.9) * 10.0, (length(i.slope) - 0.2) / 0.3)) * (1.0 - frozen) * sheet_white;
     // The screen's ray and the voxel cone, unless foam hides the mirror
     // (water reflects at least a fiftieth even seen straight down: no cut-off by angle).
     const bool mirror_shows = foam < 0.95;
@@ -1218,7 +1323,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // sky or background bleeds in at a thing's outline.
     // (What the water pass sees of the water, for the choice of the frame's
     // reflector: one pixel in k_seen_step squared counted, the seas' apart.)
-    if (have && e.water_seen_on != 0u && (pixel.x % k_seen_step) == 0 && (pixel.y % k_seen_step) == 0) {
+    // (A fall's sheet is none of a reflector's.)
+    if (have && e.water_seen_on != 0u && !sheet && (pixel.x % k_seen_step) == 0 && (pixel.y % k_seen_step) == 0) {
         uint was;
         write_buffer(e.water_seen).InterlockedAdd(push.sea_on != 0u ? 0 : 4, 1u, was);
     }
@@ -1460,7 +1566,9 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         color += (light.Load(int3(hit_px, 0)).rgb - traced) * (mirror_share * (1.0 - foam) * through * trust);
     }
     color = min(max(color, float3(0.0, 0.0, 0.0)), float3(60000.0, 60000.0, 60000.0));
-    return float4(color, 1.0);
+    // (Between a fall's strands what was drawn behind it shows, the rock and the pool it lands on: blended
+    // over them by how much of the pixel it covers; all other water covers its pixel whole.)
+    return float4(color, veil);
 }
 
 [shader("pixel")]

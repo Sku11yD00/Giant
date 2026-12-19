@@ -97,6 +97,7 @@ public:
         DVec3 root_start{};         // its first bone's place then
         bool posed = false;         // its pose handed on at least once
         bool asleep = false;        // its bodies at rest (as last looked)
+        bool blending = false;      // last posed between two steps (posed again once more, where it lies)
         double lying = 0.0;         // seconds at rest, on end
         // Scratch (kept: nothing allocated as it moves).
         std::vector<Mat4> placed;   // per bone, in the entity's space

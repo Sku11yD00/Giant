@@ -704,6 +704,11 @@ AudioState::AudioState(std::filesystem::path lip_cache)
     m_names["sea"] = m_mixer.add_sound(audio::synth_lapping(11));
     m_names["river"] = m_mixer.add_sound(audio::synth_river());
     m_names["underwater"] = m_mixer.add_sound(audio::synth_underwater());
+    // The weather's, the same way (set_weather).
+    m_names["rain"] = m_mixer.add_sound(audio::synth_rain());
+    m_names["rain_roof"] = m_mixer.add_sound(audio::synth_rain_roof());
+    m_names["wind"] = m_mixer.add_sound(audio::synth_wind());
+    m_names["thunder"] = m_mixer.add_sound(audio::synth_thunder());
     // Things going into it (splash).
     m_names["splash"] = m_mixer.add_sound(audio::synth_splash());
     m_names["plop"] = m_mixer.add_sound(audio::synth_plop());
@@ -1028,16 +1033,229 @@ audio::Heard AudioState::speak(const world::Scene& scene, const PhysicsState* ph
     return play(scene, physics, sound, at, loudness * voice_gain(size), settings, rate > 0.0f ? rate : voice_rate(size, voice_pitch));
 }
 
-void AudioState::set_weather(const world::Weather* shown, const world::Ground& ground) {
+WeatherShelter::Found WeatherShelter::update(const Ray& ray, const DVec3& ear, double seconds, u32 ways) {
+    if (!ray) return m_found;
+    // (An ear nowhere, or a ray answered with no number: nothing learnt, nothing spoilt. One
+    // NaN distance used to stay in the eased roof for good: the fuzz.)
+    if (!std::isfinite(ear.x) || !std::isfinite(ear.y) || !std::isfinite(ear.z)) return m_found;
+    Found now;
+    float cover = 0.0f, near_over = 0.0f;
+    const auto over = [&](double dx, double dz, float share) {
+        const std::optional<double> hit = ray({ear.x + dx, ear.y + 0.05, ear.z + dz}, {0.0f, 1.0f, 0.0f}, 100.0);
+        if (!hit || !std::isfinite(*hit)) return;
+        cover += share;
+        near_over += share * static_cast<float>(std::clamp((15.0 - *hit) / 9.0, 0.0, 1.0));
+    };
+    over(0.0, 0.0, 0.5f);
+    over(2.0, 0.0, 0.125f);
+    over(-2.0, 0.0, 0.125f);
+    over(0.0, 2.0, 0.125f);
+    over(0.0, -2.0, 0.125f);
+    // The ways round: only looked along under cover (in the open they are not asked for).
+    // Coming under cover, or after a jump, every way is owed again: until then they count as
+    // shut, and k_catch_up are looked along a call (never all at once: walking an eave line
+    // would cast them all each time).
+    const double moved2 = (ear.x - m_last.x) * (ear.x - m_last.x) + (ear.y - m_last.y) * (ear.y - m_last.y) +
+                          (ear.z - m_last.z) * (ear.z - m_last.z);
+    if (cover > 0.0f) {
+        if (!m_looked || moved2 > k_jump * k_jump) {
+            m_open.fill(0.0f);
+            m_owed = k_ways;
+            m_last = ear;
+            m_looked = true;
+        }
+        const u32 count = std::min(m_owed > 0 ? std::max(ways, k_catch_up) : ways, k_ways);
+        for (u32 n = 0; n < count; ++n) {
+            const u32 w = m_next;
+            m_next = (m_next + 1) % k_ways;
+            if (m_next == 0) ++m_sweep; // (each time round turned a little: a door between two ways is met by the next)
+            const float turn = static_cast<float>(m_sweep % 4u) * 0.25f;
+            const float angle = (static_cast<float>(w) + turn) * (6.2831853f / static_cast<float>(k_ways));
+            const Vec3 dir{std::cos(angle), 0.0f, std::sin(angle)};
+            // Open: the sky is over where this way leads, 20 m on or just short of what it meets
+            // (a house across the street), when that is more than a room's wall away.
+            const std::optional<double> hit = ray(ear, dir, k_side_reach);
+            const double along = hit ? (std::isfinite(*hit) ? std::min(*hit, k_side_reach) - 0.3 : 0.0) : k_side_reach;
+            float open = 0.0f;
+            if (along > 0.5) {
+                const DVec3 end{ear.x + dir.x * along, ear.y, ear.z + dir.z * along};
+                if (!ray(end, {0.0f, 1.0f, 0.0f}, 100.0)) open = 1.0f;
+            }
+            m_open[w] = open;
+        }
+        m_owed -= std::min(m_owed, count);
+        float sum = 0.0f;
+        for (const float o : m_open) sum += o;
+        now.open = sum / static_cast<float>(k_ways);
+    } else {
+        m_looked = false; // (owed again when next under something)
+        now.open = 1.0f;
+    }
+    const float ease = static_cast<float>(1.0 - std::exp(-std::max(std::isfinite(seconds) ? seconds : 0.0, 0.0) / 0.5));
+    m_cover_eased += (cover - m_cover_eased) * ease;
+    m_near_eased += (near_over - m_near_eased) * ease;
+    m_open_eased += (now.open - m_open_eased) * ease;
+    m_found.cover = m_cover_eased;
+    m_found.roof_near = m_cover_eased > 1e-3f ? std::clamp(m_near_eased / m_cover_eased, 0.0f, 1.0f) : 0.0f;
+    m_found.open = m_open_eased;
+    return m_found;
+}
+
+float AudioState::thunder_gain(double metres) {
+    if (!std::isfinite(metres)) return 0.0f;
+    // Full within half a kilometre (a blow), then by distance to the power 0.8 (a line of
+    // sound some kilometres long falls off slower than a point): 0.52 at 1 km, 0.15 at 5,
+    // 0.08 at 10, 0.05 at 20.
+    return static_cast<float>(0.9 * std::pow(std::max(metres, 500.0) / 500.0, -0.8));
+}
+
+u32 AudioState::thunder(std::span<const world::StormCell> cells, double seconds, float sheltered, float open_sides) {
+    const std::optional<audio::SoundId> sound = find("thunder");
+    const auto unit = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f; };
+    u32 met = 0;
+    for (const world::StormCell& c : cells) {
+        if (c.strike == 0) continue;
+        if (std::find(m_strikes.begin(), m_strikes.end(), c.strike) != m_strikes.end()) continue;
+        if (met >= 2) break; // (the rest next call, while they are still lit; a clock set forward: a few, not a flood)
+        ++met;
+        // Met: heard or never (one past the reach is not asked for again).
+        m_strikes[m_strike_next] = c.strike;
+        m_strike_next = (m_strike_next + 1) % static_cast<u32>(m_strikes.size());
+        DVec3 at{c.x + static_cast<double>(c.flash_at.x), static_cast<double>(c.flash_at.y),
+                 c.z + static_cast<double>(c.flash_at.z)};
+        // One come down to the ground is heard from the nearest of its channel.
+        if (c.to_ground && m_listener.y < at.y) at.y = m_listener.y;
+        const DVec3 to = at - m_listener;
+        const double d = length(to);
+        if (!std::isfinite(d) || d > k_thunder_reach) continue;
+        const double metres = std::max(d, 1.0);
+        ThunderWaiting w;
+        w.distance = metres;
+        w.left = metres / audio::k_speed_of_sound;
+        w.direction = d > 1e-6 ? Vec3{static_cast<float>(to.x / d), static_cast<float>(to.y / d), static_cast<float>(to.z / d)}
+                               : Vec3{0.0f, 1.0f, 0.0f};
+        w.strike = c.strike;
+        if (m_thunder_count < m_thunder_waiting.size()) {
+            m_thunder_waiting[m_thunder_count++] = w;
+        } else {
+            // Full: the farthest waiting gives way to a nearer one.
+            ThunderWaiting* farthest = &m_thunder_waiting[0];
+            for (ThunderWaiting& o : m_thunder_waiting)
+                if (o.distance > farthest->distance) farthest = &o;
+            if (w.distance < farthest->distance) *farthest = w;
+        }
+    }
+    const double step = std::isfinite(seconds) ? std::clamp(seconds, 0.0, 1.0) : 0.0;
+    const float cover = unit(sheltered) * (1.0f - std::sqrt(unit(open_sides)));
+    const float under = m_water_heard.under ? 0.1f : 1.0f;
+    u32 played = 0;
+    m_thunder_clock += step;
+    for (u32 i = 0; i < m_thunder_count;) {
+        ThunderWaiting& w = m_thunder_waiting[i];
+        w.left -= step;
+        if (w.left > 0.5) {
+            ++i;
+            continue;
+        }
+        const ThunderWaiting n = w;
+        w = m_thunder_waiting[--m_thunder_count]; // (taken out; the last in its place, looked at next)
+        if (!sound) continue;
+        double* free_voice = nullptr;
+        for (double& until : m_thunder_until)
+            if (until <= m_thunder_clock) free_voice = &until;
+        if (free_voice == nullptr) continue; // (eight sounding already: this one is lost in them)
+        const float gain = thunder_gain(n.distance) * (1.0f - 0.5f * cover) * under;
+        // The air takes the crack (more in rain and snow), walls more of it.
+        const float lowpass = std::min(audio::air_lowpass(n.distance, m_air), std::lerp(20000.0f, 900.0f, cover));
+        audio::Play p;
+        p.sound = *sound;
+        // The roll: the channel is kilometres long, so the rest of it is heard after its
+        // nearest part, weaker and duller, from much the same way (the later the farther).
+        const u64 h = n.strike;
+        const double first = std::max(n.left, 0.0);
+        for (u32 t = 0; t < 4; ++t) {
+            audio::Tap tap;
+            const float u = static_cast<float>((h >> (8 + 10 * t)) & 1023u) / 1023.0f;
+            const float late = t == 0 ? 0.0f
+                                      : (0.5f + 1.3f * (static_cast<float>(t) - 1.0f + u)) *
+                                            static_cast<float>(std::clamp(n.distance / 3000.0, 0.3, 1.5));
+            tap.delay = first + static_cast<double>(late);
+            tap.gain = gain * (t == 0 ? 1.0f : 0.55f / static_cast<float>(t));
+            tap.lowpass = t == 0 ? lowpass : std::min(lowpass, 1200.0f / static_cast<float>(t));
+            tap.direction = n.direction;
+            p.taps.push_back(tap);
+        }
+        // Each a little lower or higher than the last (0.8 to 1.15 of the made one).
+        p.rate = 0.8f + 0.35f * static_cast<float>((h >> 48) & 1023u) / 1023.0f;
+        // (Its last tap's start and the made thunder's 9 s at this rate.)
+        *free_voice = m_thunder_clock + p.taps.back().delay + 9.0 / static_cast<double>(p.rate);
+        // Its tail in the open: the land round answers a little.
+        p.reverb_send = 0.15f * gain;
+        p.reverb_seconds = 3.0f;
+        m_last_thunder = {n.distance, n.distance / audio::k_speed_of_sound, gain, lowpass};
+        m_mixer.play(std::move(p));
+        ++m_thunders;
+        ++played;
+    }
+    return played;
+}
+
+void AudioState::set_weather(const world::Weather* shown, const world::Ground& ground, const Vec3& wind,
+                             float sheltered, float roof_near, float open_sides) {
     float air = 1.0f;
+    const auto unit = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f; };
+    float rain = 0.0f;
+    float thin = 1.0f;
     if (shown != nullptr) {
         const world::Falling f = world::falling(*shown);
-        const auto unit = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f; };
         // Wet air and what falls through it take the highs: rain a little, snow more, thick fog too.
         air += 1.0f * unit(f.rain) + 2.0f * unit(f.snow) + 1.0f * unit(shown->fog_density);
+        rain = unit(f.rain);
+        // Rain falls from the clouds' base down: none heard in the deck or over it (a flight up
+        // through a storm kept the downpour's hiss to space; the stress probe's heights).
+        const double level = std::isfinite(shown->ground_level) ? static_cast<double>(shown->ground_level) : 0.0;
+        const double base = std::isfinite(shown->cloud_base) ? static_cast<double>(shown->cloud_base) : 1500.0;
+        const double height = std::isfinite(m_listener.y) ? m_listener.y - level : 0.0;
+        rain *= static_cast<float>(std::clamp((base - height) / 150.0, 0.0, 1.0));
+        // The wind's rush thins with the air (half by 5.5 km, nothing left to hear in space).
+        thin = static_cast<float>(std::exp(-std::max(height, 0.0) / 8000.0));
     }
     m_air = air;
     m_snow = std::isfinite(ground.snow_cover) ? std::clamp(ground.snow_cover, 0.0f, 1.0f) : 0.0f;
+    // The weather's own sounds. Loudness by the square root of how hard it rains (a drizzle is
+    // already heard; a downpour is not ten times it); under cover the open rain comes through
+    // the walls and the doorway (a quarter of it, its highs gone) and the roof drums.
+    const float cover = unit(sheltered);
+    // What stands between the listener and the open: the cover, less what its open sides let in.
+    const float walled = cover * (1.0f - std::sqrt(unit(open_sides)));
+    const float speed = std::sqrt(wind.x * wind.x + wind.z * wind.z);
+    float blowing = shown != nullptr && std::isfinite(speed) ? unit((speed - k_wind_heard) / (k_wind_gale - k_wind_heard)) : 0.0f;
+    blowing = std::pow(blowing, 0.7f);
+    const float under = m_water_heard.under ? 0.1f : 1.0f;
+    // (The rain's own hiss is not dulled by the wet air it makes: it is all round and near.)
+    const float clear = 12000.0f;
+    WeatherHeard heard;
+    heard.rain = 0.5f * std::sqrt(rain) * (1.0f - 0.75f * walled) * under;
+    heard.roof = 0.42f * std::sqrt(rain) * cover * unit(roof_near) * under;
+    heard.wind = 0.45f * blowing * (1.0f - 0.85f * walled) * under * thin;
+    m_weather_heard = heard;
+    std::array<audio::Ambience, 3> slots{};
+    const auto slot = [this, &slots](u32 index, const char* name, float gain, float lowpass) {
+        audio::Ambience& a = slots[index];
+        const std::optional<audio::SoundId> id = find(name);
+        a.sound = id ? *id : audio::k_no_sound;
+        a.gain = gain;
+        a.lowpass = lowpass;
+    };
+    slot(0, "rain", heard.rain, std::lerp(clear, 1500.0f, walled));
+    slot(1, "rain_roof", heard.roof, clear);
+    slot(2, "wind", heard.wind, std::lerp(clear / std::max(m_air, 1.0f), 250.0f, walled));
+    if (speed > 1e-3f && std::isfinite(speed)) {
+        // Heard from where it blows (mostly all round: the air moves past both ears).
+        slots[2].direction = Vec3{-wind.x / speed, 0.0f, -wind.z / speed};
+        slots[2].spread = 0.8f;
+    }
+    m_mixer.set_ambience(k_weather_slot, slots); // (one lock for the three)
 }
 
 float AudioState::shot_loudness(float mass, float speed) {

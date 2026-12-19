@@ -128,6 +128,239 @@ double smooth01(double t) {
 
 } // namespace
 
+double WaterMeshes::fall_lip_speed(double flow) {
+    const double f = std::isfinite(flow) ? std::max(flow, 0.0) : 0.0;
+    return std::clamp(k_fall_lip * f, k_fall_lip_least, k_fall_lip_most);
+}
+
+std::vector<WaterMeshes::FallSheet> WaterMeshes::fall_sheets(std::span<const world::Water> water,
+                                                            const world::Water& river) {
+    if (river.kind != world::WaterKind::river || river.path.size() < 2) return {};
+    const world::Water* still = still_at(water, river.path.back(), true);
+    return fall_sheets(river, still != nullptr, still != nullptr ? static_cast<double>(still->level) : 0.0);
+}
+
+std::vector<WaterMeshes::FallSheet> WaterMeshes::fall_sheets(const world::Water& river, bool still_below,
+                                                            double still_level) {
+    std::vector<FallSheet> out;
+    const std::vector<world::RiverPoint>& path = river.path;
+    const usize n = path.size();
+    if (river.kind != world::WaterKind::river || !river.visible || n < 2 || !(river.flow > 0.0f) ||
+        !std::isfinite(river.flow)) {
+        return out;
+    }
+    constexpr double k_g = 9.81;
+    const double speed = fall_lip_speed(river.flow);
+    const double bend = k_g / (2.0 * speed * speed); // an arc falls this times the square of how far out it is
+    // Level metres down the river to each point.
+    std::vector<double> reach(n, 0.0);
+    for (usize q = 0; q + 1 < n; ++q) {
+        reach[q + 1] = reach[q] + std::hypot(path[q + 1].x - path[q].x, path[q + 1].z - path[q].z);
+    }
+    const auto run_of = [&](usize q) { return reach[q + 1] - reach[q]; };
+    const auto steep = [&](usize q) {
+        const double run = run_of(q);
+        const double drop = static_cast<double>(path[q].level) - path[q + 1].level;
+        return drop > 0.0 && (run < 1e-6 || drop / run >= k_plunge_slope);
+    };
+    // The way the river goes at stretch q: its own, or (no length) the last with any at or above
+    // it, else the first below; else +x.
+    const auto way_at = [&](usize q, double& tx, double& tz) {
+        const auto of = [&](usize p) {
+            const double len = run_of(p);
+            if (!(len > 1e-6)) return false;
+            tx = (path[p + 1].x - path[p].x) / len;
+            tz = (path[p + 1].z - path[p].z) / len;
+            return true;
+        };
+        for (usize p = std::min(q, n - 2) + 1; p-- > 0;) {
+            if (of(p)) return;
+        }
+        for (usize p = q; p + 1 < n; ++p) {
+            if (of(p)) return;
+        }
+        tx = 1.0;
+        tz = 0.0;
+    };
+    // The river's last level: the still water's it ends in (the sheet lands on that), else its own.
+    const double last_level =
+        still_below && std::isfinite(still_level) && std::fabs(still_level - static_cast<double>(path[n - 1].level)) <= 1.0
+            ? still_level
+            : static_cast<double>(path[n - 1].level);
+    for (usize top = 0; top + 1 < n;) {
+        if (!steep(top)) {
+            ++top;
+            continue;
+        }
+        usize foot = top;
+        while (foot + 1 < n && steep(foot)) ++foot;
+        const double top_level = path[top].level;
+        const double fell = top_level - static_cast<double>(path[foot].level);
+        if (!(fell >= k_plunge_least)) {
+            top = foot;
+            continue;
+        }
+        const double from = reach[top];
+        const double end = reach[n - 1] - from;
+        const auto at = [&](usize q) { return reach[q] - from; };
+        // The arcs thrown from each lip (the fall's points but its foot), as lines once the square
+        // of the distance all share is taken off: level - bend * (a - a_lip)^2
+        // = -bend * a^2 + (2 * bend * a_lip) * a + (level - bend * a_lip^2). The highest at a place is on
+        // their upper hull; the lips come in order of slope, so it is built in one pass and walked in one.
+        struct Line {
+            double m, b;
+        };
+        std::vector<Line> hull;
+        for (usize q = top; q < foot; ++q) {
+            const double a = at(q);
+            const Line line{2.0 * bend * a, static_cast<double>(path[q].level) - bend * a * a};
+            if (!hull.empty() && line.m <= hull.back().m + 1e-12) continue; // (under a sheer lip: the upper one's)
+            while (hull.size() >= 2) {
+                const Line& h1 = hull[hull.size() - 2];
+                const Line& h2 = hull.back();
+                // h2 is never the highest if the new line passes h1 before h2 does.
+                if ((line.b - h1.b) * (h2.m - h1.m) >= (h2.b - h1.b) * (line.m - h1.m)) {
+                    hull.pop_back();
+                } else {
+                    break;
+                }
+            }
+            hull.push_back(line);
+        }
+        usize on = 0; // (the hull's line highest at the place last asked for: the next is near it)
+        const auto arc = [&](double a) {
+            while (on + 1 < hull.size() && hull[on + 1].m * a + hull[on + 1].b >= hull[on].m * a + hull[on].b) ++on;
+            while (on > 0 && hull[on - 1].m * a + hull[on - 1].b > hull[on].m * a + hull[on].b) --on;
+            return hull[on].m * a + hull[on].b - bend * a * a;
+        };
+        // The river's own surface `a` along (past a sheer drop: below it; past its end: its last level).
+        usize under = top;
+        const auto surface = [&](double a, usize& stretch, double& part) {
+            while (under > top && at(under) > a) --under;
+            while (under + 1 < n && at(under + 1) <= a) ++under;
+            if (under + 1 >= n) {
+                stretch = n - 2;
+                part = 1.0;
+                return last_level;
+            }
+            const double run = at(under + 1) - at(under);
+            stretch = under;
+            part = run > 0.0 ? std::clamp((a - at(under)) / run, 0.0, 1.0) : 1.0;
+            const double lower = under + 2 == n ? last_level : static_cast<double>(path[under + 1].level);
+            return static_cast<double>(path[under].level) + (lower - path[under].level) * part;
+        };
+        FallSheet sheet;
+        sheet.top = top;
+        sheet.foot = foot;
+        const double most = still_below ? std::numeric_limits<double>::infinity() : end;
+        // A row `a` along: in the river's channel there (straight on past its end), at the arcs'
+        // height or the river's own surface, whichever is higher, and never above the row before.
+        const auto row_at = [&](double a) {
+            FallRow r;
+            const double thrown = arc(a);
+            const double level = surface(a, r.stretch, r.part);
+            r.along = a;
+            r.air = thrown > level + 1e-4;
+            r.y = r.air ? thrown : level;
+            if (!sheet.rows.empty()) r.y = std::min(r.y, sheet.rows.back().y);
+            const world::RiverPoint& p0 = path[r.stretch];
+            const world::RiverPoint& p1 = path[r.stretch + 1];
+            way_at(r.stretch, r.tx, r.tz);
+            const double past = std::max(a - end, 0.0);
+            r.x = p0.x + (p1.x - p0.x) * r.part + r.tx * past;
+            r.z = p0.z + (p1.z - p0.z) * r.part + r.tz * past;
+            r.past = past;
+            r.half = 0.5 * std::max(static_cast<double>(p0.width) + (static_cast<double>(p1.width) - p0.width) * r.part, 0.0);
+            return r;
+        };
+        const auto push = [&](const FallRow& r) {
+            if (!sheet.rows.empty()) {
+                const FallRow& last = sheet.rows.back();
+                if (r.along - last.along < 1e-9 && std::fabs(r.y - last.y) < 1e-9) return; // (the same place)
+            }
+            sheet.rows.push_back(r);
+        };
+        // Rows: at every path point it passes; in the air, every `step` too (the arc curves; down
+        // rock the surface is straight from point to point). (A fall so long its rows would be
+        // too many: wider apart the further down.)
+        const double step = speed * std::max(k_fall_row_time, std::sqrt(2.0 * fell / k_g) / k_fall_rows_free);
+        usize next_point = top + 1;
+        usize in_air = 0;
+        double a = 0.0;
+        push(row_at(0.0));
+        const double foot_along = at(foot);
+        bool whole = false;
+        const usize most_rows = 2 * n + 65536; // (never reached: a stop for numbers gone wrong)
+        while (sheet.rows.size() < most_rows) {
+            while (next_point < n && at(next_point) <= a) ++next_point;
+            const FallRow last = sheet.rows.back();
+            double to = std::numeric_limits<double>::infinity();
+            if (next_point < n) to = at(next_point);
+            if (last.air || next_point >= n) to = std::min(to, a + step * (1.0 + static_cast<double>(in_air / 256)));
+            const bool ended = to >= most;
+            if (ended) to = most;
+            FallRow r = row_at(to);
+            if (last.air && !r.air && to > last.along) {
+                // It came down between the two: a row where the arc meets the surface (halved to).
+                double lo = last.along, hi = to;
+                for (int k = 0; k < 40; ++k) {
+                    const double mid = 0.5 * (lo + hi);
+                    usize stretch = 0;
+                    double part = 0.0;
+                    (arc(mid) > surface(mid, stretch, part) + 1e-4 ? lo : hi) = mid;
+                }
+                if (hi < to - 1e-9 && hi > last.along + 1e-9) {
+                    FallRow landed = row_at(hi);
+                    landed.air = false;
+                    push(landed);
+                    if (hi >= foot_along) {
+                        whole = true;
+                        break;
+                    }
+                }
+                r = row_at(to);
+            }
+            if (r.air) ++in_air;
+            push(r);
+            a = to;
+            if (!r.air && a >= foot_along) { // landed, the fall behind it
+                whole = true;
+                break;
+            }
+            if (ended) {
+                if (r.air) {
+                    // The river ends in the air: straight down from its end to its last level.
+                    FallRow down = r;
+                    down.y = std::min(last_level, r.y);
+                    down.air = false;
+                    push(down);
+                }
+                whole = true;
+                break;
+            }
+        }
+        // The seconds fallen, row by row: as long as it takes level at the lip's speed, or down at
+        // the speed of a free fall from the top, whichever is longer.
+        for (usize k = 1; k < sheet.rows.size(); ++k) {
+            FallRow& r = sheet.rows[k];
+            const FallRow& last = sheet.rows[k - 1];
+            const double down = std::max(last.y - r.y, 0.0);
+            const double falling = std::sqrt(2.0 * k_g * std::max(top_level - 0.5 * (last.y + r.y), 0.0));
+            r.time = last.time + std::max((r.along - last.along) / speed, down / std::max(falling, 1.0));
+        }
+        // Where the river goes on from: past the fall, and past where its sheet came down (a fall
+        // it flew over is none of its own: its water never touched that lip).
+        usize next = foot;
+        if (whole && sheet.rows.size() >= 2) {
+            const FallRow& landed = sheet.rows.back();
+            if (landed.along > foot_along) next = std::max(next, std::min(landed.stretch + (landed.part > 0.0 ? 1 : 0), n - 1));
+            out.push_back(std::move(sheet));
+        }
+        top = next;
+    }
+    return out;
+}
+
 void WaterMeshes::river_plume(const Plume& plume, const PlumeEnd& a, const PlumeEnd& c,
                               std::vector<render::WaterVertex>& vertices, std::vector<u32>& indices,
                               const std::function<bool(double, double)>& inside) {
@@ -186,7 +419,10 @@ void WaterMeshes::river_plume(const Plume& plume, const PlumeEnd& a, const Plume
         const double carry = 1.0 - smooth01(into / reach);
         const double side_carry = 1.0 - smooth01(into / side_reach);
         const double white = smooth01(into / rise) * (1.0 - smooth01((into - rise) / (churn_reach - rise)));
-        const float side_rapids = plume.rapids * static_cast<float>(side_carry);
+        // (A fall's pool out here: white right across, and gone by the plume's end whatever its own reach.)
+        const float pool_white =
+            static_cast<float>(plume.pool.white(std::max(into, 0.0)) * std::clamp((reach - into) / (0.25 * reach), 0.0, 1.0));
+        const float side_rapids = std::max(plume.rapids * static_cast<float>(side_carry), pool_white);
         const float middle_rapids = std::max(side_rapids, plume.churn * static_cast<float>(white));
         const float flow_mid = static_cast<float>(plume.speed * carry);
         const float flow_side = static_cast<float>(plume.speed * side_carry);
@@ -537,39 +773,48 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                     stretch_rapids[p] =
                         static_cast<float>(std::clamp((fall - k_rapids_from) / (k_rapids_full - k_rapids_from), 0.0, 1.0));
                 }
-                // Below each fall (stretches k_plunge_slope steep or more, k_plunge_least of drop or more
-                // in all, as WaterFalls finds them: a recipe's fall is many metre-long steps), its plunge
-                // pool's churn: all white at its foot, none k_plunge times its drop (a width, 4 m at
-                // least) downstream, carried over the stretches it reaches; a foot thinned to calm in a
-                // width looked thin (PC 12-17). `plunge_rate`: the white it loses a metre from a point.
-                std::vector<float> plunge(n, 0.0f);
-                std::vector<double> plunge_rate(n, 0.0);
-                for (usize a = 0; a + 1 < n;) {
-                    const auto steep = [&](usize q) {
-                        const double run = std::hypot(w.path[q + 1].x - w.path[q].x, w.path[q + 1].z - w.path[q].z);
-                        const double drop = static_cast<double>(w.path[q].level) - w.path[q + 1].level;
-                        return drop > 0.0 && (run < 1e-6 || drop / run >= k_plunge_slope);
-                    };
-                    if (!steep(a)) {
-                        ++a;
-                        continue;
-                    }
-                    usize foot = a;
-                    while (foot + 1 < n && steep(foot)) ++foot;
-                    const double fell = static_cast<double>(w.path[a].level) - w.path[foot].level;
-                    if (fell >= k_plunge_least) {
-                        const double reach = std::max({4.0, static_cast<double>(w.path[foot].width), k_plunge * fell});
-                        double d = 0.0;
-                        for (usize q = foot; q < n && d < reach; ++q) {
-                            const float white = static_cast<float>(1.0 - d / reach);
-                            if (white > plunge[q]) {
-                                plunge[q] = white;
-                                plunge_rate[q] = 1.0 / reach;
-                            }
-                            if (q + 1 < n) d += std::hypot(w.path[q + 1].x - w.path[q].x, w.path[q + 1].z - w.path[q].z);
+                // Below each fall (fall_sheets), its plunge pool, measured from the fall's foot along the
+                // river: all white where the sheet lands and boils (as far as it is thrown, and k_plunge_boil
+                // of its width on, 2 m at least); thinning to k_plunge_patchy over k_plunge times its drop (a
+                // width, 4 m at least: a foot thinned to calm in a width looked thin, PC 12-17); then patches
+                // of foam carried on down the river, fewer and fewer, for k_plunge_trail times as far again
+                // (real falls trail foam far downstream; ended at the pool, the river below ran bare).
+                // (As many as k_pools_most at a point, the whitest there: a small fall below a great one
+                // never ends the great one's trail.)
+                std::vector<std::vector<Pool>> pools(n);
+                // The falls themselves (their top and foot points), and the stretches they are made of:
+                // drawn as sheets thrown off their lips (below), not as the river's flat stretches.
+                const std::vector<FallSheet> falls =
+                    fall_sheets(w, ends[1].body != nullptr, ends[1].body != nullptr ? static_cast<double>(ends[1].body->level) : 0.0);
+                std::vector<u8> in_fall(n, 0);
+                for (const FallSheet& f : falls) {
+                    for (usize q = f.top; q < f.foot; ++q) in_fall[q] = 1;
+                }
+                for (const FallSheet& f : falls) {
+                    if (f.rows.empty() || f.foot >= n) continue;
+                    const double fell = f.rows.front().y - f.rows.back().y;
+                    if (!(fell >= k_plunge_least)) continue;
+                    double face = 0.0; // (its run along, top to foot)
+                    for (usize q = f.top; q < f.foot; ++q)
+                        face += std::hypot(w.path[q + 1].x - w.path[q].x, w.path[q + 1].z - w.path[q].z);
+                    const double width = static_cast<double>(w.path[f.foot].width);
+                    Pool pool;
+                    pool.flat = std::max(f.rows.back().along - face, 0.0) + std::max(k_plunge_boil * width, 2.0);
+                    pool.reach = std::max({4.0, width, k_plunge * fell});
+                    pool.trail = k_plunge_trail * pool.reach;
+                    if (!std::isfinite(pool.flat + pool.reach + pool.trail)) continue;
+                    for (usize q = f.foot; q < n && pool.from < pool.flat + pool.reach + pool.trail; ++q) {
+                        std::vector<Pool>& here = pools[q];
+                        if (here.size() < k_pools_most) {
+                            here.push_back(pool);
+                        } else {
+                            const auto least = std::min_element(here.begin(), here.end(), [](const Pool& x, const Pool& y) {
+                                return x.white(0.0) < y.white(0.0);
+                            });
+                            if (pool.white(0.0) > least->white(0.0)) *least = pool;
                         }
+                        if (q + 1 < n) pool.from += std::hypot(w.path[q + 1].x - w.path[q].x, w.path[q + 1].z - w.path[q].z);
                     }
-                    a = foot;
                 }
                 // At a point, the whiter of the stretches either side: a stretch
                 // calmer than its neighbour fades from that white to its own over
@@ -640,6 +885,10 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                     pl.speed = std::max(w.flow, 0.0f);
                     pl.churn = downstream ? std::min(k_churn_most, pl.speed * k_churn_per_speed) : 0.0f;
                     pl.rapids = point_rapids(mouth);
+                    // (A fall that comes down at the mouth, or just above it: its pool goes on out over the still water.)
+                    if (downstream)
+                        for (const Pool& pool : pools[mouth])
+                            if (pool.white(0.0) > pl.pool.white(0.0)) pl.pool = pool;
                     return pl;
                 };
                 const auto plume_end = [&](usize q) {
@@ -705,6 +954,7 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                 // two more a fade's length in. Out in a lake or the sea from a
                 // mouth, the river's plume instead (river_plume).
                 for (usize p = 0; p + 1 < n; ++p) {
+                    if (in_fall[p] != 0) continue; // (its fall's sheet, below)
                     if (into[p] >= 0.0 && into[p + 1] >= 0.0) {
                         const bool downstream = mouth_at[1] < n && p >= mouth_at[1];
                         const Still& e = ends[downstream ? 1 : 0];
@@ -737,23 +987,25 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                         }
                     }
                     if (cuts.back().t < 1.0) cuts.push_back({1.0, last});
-                    // Below a fall, its plunge pool's churn over all it reaches (cut where it ends).
-                    if (!sheer && plunge[p] > 0.0f && run > 1e-6) {
-                        const double fall_off = plunge_rate[p] * run; // (its white lost over the stretch)
-                        const double white_ends = static_cast<double>(plunge[p]) / fall_off;
-                        if (white_ends < 1.0) {
-                            usize k = 1;
-                            while (k < cuts.size() && cuts[k].t < white_ends) ++k;
-                            const Across& a = cuts[k - 1];
-                            const Across& c = cuts[std::min(k, cuts.size() - 1)];
-                            const double f = c.t > a.t ? (white_ends - a.t) / (c.t - a.t) : 0.0;
-                            if (white_ends > a.t + 1e-6 && white_ends < c.t - 1e-6)
-                                cuts.insert(cuts.begin() + static_cast<std::ptrdiff_t>(k),
-                                            {white_ends, a.rapids + (c.rapids - a.rapids) * static_cast<float>(f)});
+                    // Below a fall, its plunge pool's white over all it reaches (a cut wherever its fade
+                    // turns: where the boil ends, where the patches begin, where they end).
+                    if (!sheer && !pools[p].empty() && run > 1e-6) {
+                        for (const Pool& pool : pools[p]) {
+                            for (const double turn : {pool.flat, pool.flat + pool.reach, pool.flat + pool.reach + pool.trail}) {
+                                const double t = (turn - pool.from) / run;
+                                if (!(t > 1e-6 && t < 1.0 - 1e-6)) continue;
+                                usize k = 1;
+                                while (k < cuts.size() && cuts[k].t < t) ++k;
+                                const Across& a = cuts[k - 1];
+                                const Across& c = cuts[std::min(k, cuts.size() - 1)];
+                                const double f = c.t > a.t ? (t - a.t) / (c.t - a.t) : 0.0;
+                                if (t > a.t + 1e-6 && t < c.t - 1e-6)
+                                    cuts.insert(cuts.begin() + static_cast<std::ptrdiff_t>(k),
+                                                {t, a.rapids + (c.rapids - a.rapids) * static_cast<float>(f)});
+                            }
                         }
                         for (Across& c : cuts)
-                            c.rapids = std::max(c.rapids, static_cast<float>(std::max(
-                                                              static_cast<double>(plunge[p]) - fall_off * c.t, 0.0)));
+                            for (const Pool& pool : pools[p]) c.rapids = std::max(c.rapids, static_cast<float>(pool.white(run * c.t)));
                     }
                     // Two corners across at each cut, shared by the quads either side of it.
                     const u32 first = static_cast<u32>(b.vertices.size());
@@ -771,6 +1023,51 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                         }
                     }
                     for (usize k = 0; k + 1 < cuts.size(); ++k) {
+                        const u32 at = first + static_cast<u32>(2 * k);
+                        b.indices.insert(b.indices.end(), {at, at + 2, at + 1, at + 1, at + 2, at + 3});
+                    }
+                }
+                // Each fall's sheet (fall_sheets), after the river's stretches (drawn over the pool it
+                // lands on: the water pass blends it over them). Two corners across each row, on the
+                // river's own banks there: it stays in the river's channel however that bends.
+                for (const FallSheet& f : falls) {
+                    const u32 first = static_cast<u32>(b.vertices.size());
+                    const usize rows = f.rows.size();
+                    for (usize k = 0; k < rows; ++k) {
+                        const FallRow& r = f.rows[k];
+                        // (Its top the river's own banks at its lip, to meet the stretch above; past
+                        // the river's end, its last banks carried straight on.)
+                        const Bank bank = k == 0 ? banks[f.top]
+                                                 : lerp_bank(banks[r.stretch], banks[std::min(r.stretch + 1, n - 1)], r.part);
+                        const double lx = bank.lx + r.tx * r.past, lz = bank.lz + r.tz * r.past;
+                        const double rx = bank.rx + r.tx * r.past, rz = bank.rz + r.tz * r.past;
+                        // How it slopes there: over the rows either side (sheer: the steepest kept).
+                        // (Over k_fall_slope_span of the sheet each way, not the next row alone: down a
+                        // recipe's metre-long steps the rows' own slopes go steep, flat, steep, and the
+                        // sheet was lit and broken up in bands across it, PC water_sandbox5.)
+                        usize above = k, below = k;
+                        const auto apart = [&](usize q) { return std::hypot(f.rows[q].along - r.along, f.rows[q].y - r.y); };
+                        while (above > 0 && apart(above) < k_fall_slope_span) --above;
+                        while (below + 1 < rows && apart(below) < k_fall_slope_span) ++below;
+                        const FallRow& up = f.rows[above];
+                        const FallRow& down = f.rows[below];
+                        const double run = down.along - up.along, drop = up.y - down.y;
+                        const double slope =
+                            run > 1e-6 ? std::clamp(drop / run, 0.0, k_slope_most) : (drop > 0.0 ? k_slope_most : 0.0);
+                        const double width = std::hypot(rx - lx, rz - lz);
+                        for (const bool left : {true, false}) {
+                            render::WaterVertex v = vertex(left ? lx : rx, r.y, left ? lz : rz,
+                                                           static_cast<float>(r.tx) * w.flow, static_cast<float>(r.tz) * w.flow);
+                            v.rapids = 1.0f;
+                            v.slope_x = static_cast<float>(-r.tx * slope);
+                            v.slope_z = static_cast<float>(-r.tz * slope);
+                            v.fall_time = static_cast<float>(r.time);
+                            v.fall_across = left ? 0.0f : static_cast<float>(width);
+                            v.fall_width = static_cast<float>(width);
+                            b.vertices.push_back(v);
+                        }
+                    }
+                    for (usize k = 0; k + 1 < rows; ++k) {
                         const u32 at = first + static_cast<u32>(2 * k);
                         b.indices.insert(b.indices.end(), {at, at + 2, at + 1, at + 1, at + 2, at + 3});
                     }
@@ -800,6 +1097,11 @@ render::WaterVertex mix(const render::WaterVertex& a, const render::WaterVertex&
     v.rapids = a.rapids + (b.rapids - a.rapids) * f;
     v.slope_x = a.slope_x + (b.slope_x - a.slope_x) * f;
     v.slope_z = a.slope_z + (b.slope_z - a.slope_z) * f;
+    if (a.fall_time >= 0.0f && b.fall_time >= 0.0f) {
+        v.fall_time = a.fall_time + (b.fall_time - a.fall_time) * f;
+        v.fall_across = a.fall_across + (b.fall_across - a.fall_across) * f;
+        v.fall_width = a.fall_width + (b.fall_width - a.fall_width) * f;
+    }
     return v;
 }
 

@@ -781,6 +781,24 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
     if (mesh != render::k_no_mesh && scene.terrain.find(coord) != nullptr && (far == nullptr || far->draws_tile(coord))) {
         put(mesh, coord.x * world::k_cell_size, coord.z * world::k_cell_size);
     }
+    if (out.roads != nullptr && cell.ground) {
+        // Roads on the tile, drawn where its ground is (as part of it: rebuilt with it).
+        std::vector<RoadMeshes::Piece> roads;
+        out.roads->pieces(coord, roads);
+        for (const RoadMeshes::Piece& p : roads) {
+            if (p.mesh == render::k_no_mesh) continue;
+            world::Material look;
+            look.base_color = p.look->color;
+            look.roughness = p.look->roughness;
+            look.maps = p.look->maps;
+            render::Instance i;
+            i.position = {coord.x * world::k_cell_size, 0.0, coord.z * world::k_cell_size};
+            i.mesh = p.mesh;
+            i.material = material_index(look, out, true);
+            i.always_mesh = true; // (as the ground under it; not the ground: its colour wins a voxel they share)
+            cell.instances.push_back(i);
+        }
+    }
     if (far == nullptr) return;
     std::vector<FarGround::Piece> pieces;
     far->pieces(coord, pieces);
@@ -1657,6 +1675,8 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     const std::vector<world::CellCoord> ground = far != nullptr       ? far->take_changed()
                                                  : terrain != nullptr ? terrain->take_changed()
                                                                       : std::vector<world::CellCoord>{};
+    const std::vector<world::CellCoord> roads =
+        out.roads != nullptr ? out.roads->take_changed() : std::vector<world::CellCoord>{};
     if (changes.all || scene.identity() != out.scene_identity || meshes.version() != out.meshes_version) {
         out.scene_identity = scene.identity();
         out.meshes_version = meshes.version();
@@ -1668,6 +1688,7 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
         for (const world::CellCoord c : ground) {
             out.grid[c].ground_dirty = true; // (a new cell is dirty anyway)
         }
+        for (const world::CellCoord c : roads) out.grid[c].ground_dirty = true;
         // (Only what the ground's instances carry: the layers themselves go
         // to the renderer each frame, so dragging a layer's slider
         // rebuilds no cells.)

@@ -929,7 +929,7 @@ GIANT_TEST("ground recipe: erode steps are checked, saved, alike by their rain, 
     GIANT_CHECK(reads.x0 < 0.0 && reads.x1 > 160.0 && reads.z1 > 160.0);
     // Its cost: the grid it reads and its drops' steps.
     GIANT_CHECK(recipe_step_samples(recipe.steps[1]) >= 161 * 161);
-    GIANT_CHECK(recipe_step_rain(recipe.steps[1]) >= 161 * 161 * 32);
+    GIANT_CHECK(recipe_step_rain(recipe.steps[1]) >= 161 * 161 * 64);
 }
 
 GIANT_TEST("ground recipe: rain wears the same ground on every machine") {
@@ -937,12 +937,94 @@ GIANT_TEST("ground recipe: rain wears the same ground on every machine") {
     // otherwise would make other ground from the same recipe.
     const RecipePrepared p = prepare_recipe(rained_hills(), {});
     const RecipeChannel::Change& c = p.channels[1].change;
-    GIANT_CHECK(c.width == 167 && c.height == 167);
+    GIANT_CHECK(c.width == 169 && c.height == 169);
     double sum = 0.0, abs_sum = 0.0;
     for (const float v : c.metres) sum += static_cast<double>(v), abs_sum += std::abs(static_cast<double>(v));
-    GIANT_CHECK_NEAR(sum, -697.284860, 1.0e-2);
-    GIANT_CHECK_NEAR(abs_sum, 7938.817235, 1.0e-2);
-    GIANT_CHECK_NEAR(static_cast<double>(c.metres[5000]), -0.384838, 1.0e-4);
-    GIANT_CHECK_NEAR(static_cast<double>(c.metres[12345]), -0.052105, 1.0e-4);
-    GIANT_CHECK_NEAR(static_cast<double>(c.metres[20000]), 1.051329, 1.0e-4);
+    GIANT_CHECK_NEAR(sum, 0.0, 1.0e-2); // (no soil lost: what a drop carries off the grid stays at its edge)
+    GIANT_CHECK_NEAR(abs_sum, 12786.142773, 1.0e-2);
+    GIANT_CHECK_NEAR(static_cast<double>(c.metres[5000]), 1.718897, 1.0e-4);
+    GIANT_CHECK_NEAR(static_cast<double>(c.metres[12345]), -0.028978, 1.0e-4);
+    GIANT_CHECK_NEAR(static_cast<double>(c.metres[20000]), -0.205544, 1.0e-4);
+}
+
+GIANT_TEST("ground recipe: rain leaves gullies, not a slope pitted all over") {
+    // What the rain did, against the mean of its four neighbours a metre off: a gully is metres
+    // wide and smooth across a sample; lone drops' pits and mounds are not (0.13 m when drops
+    // kept a twentieth of their way and what they did was not smoothed: a steep slope bumpy all
+    // over from afar, the owner's PC 2026-12-18).
+    const RecipePrepared p = prepare_recipe(rained_hills(), {});
+    const RecipeChannel::Change& c = p.channels[1].change;
+    const auto m = [&](u32 i, u32 j) { return static_cast<double>(c.metres[static_cast<usize>(j) * c.width + i]); };
+    double rough = 0.0, deepest = 0.0;
+    usize n = 0;
+    for (u32 j = 20; j + 20 < c.height; ++j) {
+        for (u32 i = 20; i + 20 < c.width; ++i, ++n) {
+            const double lone = m(i, j) - 0.25 * (m(i - 1, j) + m(i + 1, j) + m(i, j - 1) + m(i, j + 1));
+            rough += lone * lone;
+            deepest = std::max(deepest, -m(i, j));
+        }
+    }
+    GIANT_CHECK(std::sqrt(rough / static_cast<double>(n)) < 0.03);
+    GIANT_CHECK(deepest > 0.5); // (the gullies are still there)
+    // The most rain: no trench where the drops leave the grid (their soil stays at its edge;
+    // carried off, the edge was cut 14 m deep here, hills 31 m from foot to top), and no soil made.
+    const RecipePrepared heavy = prepare_recipe(rained_hills(4.0f), {});
+    double trench = 0.0, sum = 0.0;
+    for (const float v : heavy.channels[1].change.metres) trench = std::max(trench, -static_cast<double>(v)), sum += static_cast<double>(v);
+    GIANT_CHECK(trench > 1.0 && trench < 6.0);
+    GIANT_CHECK(std::abs(sum) < 1.0);
+}
+
+GIANT_TEST("ground recipe: a channel is near only where it can move the ground; channels worked out alike shape alike") {
+    GroundRecipe r;
+    RecipeStep trail = river_step({{0.0, 0.0, 4.0f}, {60.0, 20.0, 4.0f}, {120.0, -30.0, 9.0f}, {125.0, -30.0, 9.0f}});
+    trail.kind = RecipeStepKind::path;
+    trail.amount = 0.1f;
+    trail.surface = PathSurface::trail;
+    trail.dip = 0.5f;
+    trail.falloff = 6.0f;
+    RecipeStep river = river_step({{-40.0, -50.0, 6.0f}, {30.0, 40.0, 6.0f}, {90.0, 45.0, 6.0f}});
+    r.steps = {trail, river};
+    const RecipePrepared p = prepare_recipe(r, {});
+    // Against every stretch tried in turn, below zero too (the squares' keys sort as their
+    // places do), on a grid finer than the squares.
+    usize within_count = 0, moved = 0;
+    for (usize k = 0; k < 2; ++k) {
+        const RecipeChannel& c = p.channels[k];
+        for (double z = -90.0; z <= 90.0; z += 0.7) {
+            for (double x = -80.0; x <= 160.0; x += 0.7) {
+                bool by_hand = false;
+                for (usize a = 0; a + 1 < c.samples.size() && !by_hand; ++a) {
+                    const double ex = c.samples[a + 1].x - c.samples[a].x, ez = c.samples[a + 1].z - c.samples[a].z;
+                    const double length = ex * ex + ez * ez;
+                    const double t = length > 0.0 ? std::clamp(((x - c.samples[a].x) * ex + (z - c.samples[a].z) * ez) / length, 0.0, 1.0) : 0.0;
+                    const double dx = x - (c.samples[a].x + t * ex), dz = z - (c.samples[a].z + t * ez);
+                    by_hand = dx * dx + dz * dz <= c.reach * c.reach;
+                }
+                const float h = 3.0f + static_cast<float>(std::sin(x * 0.1) * 2.0);
+                const bool within = recipe_channel_near(c, x, z);
+                const bool changed = recipe_step_height(r.steps[k], nullptr, x, z, h, &c) != h;
+                GIANT_CHECK(within == by_hand);
+                GIANT_CHECK(by_hand || !changed);
+                within_count += within ? 1 : 0;
+                moved += changed ? 1 : 0;
+            }
+        }
+    }
+    // (Near is not much more than where it moves: the corridor, not the box.)
+    GIANT_CHECK(moved > 2000 && within_count < moved * 2);
+    GIANT_CHECK(!recipe_channel_near(RecipeChannel{}, 0.0, 0.0));
+    // The same steps over the same ground: the same channels; the trail's ground raised under
+    // one end: not the same.
+    const RecipePrepared again = prepare_recipe(r, {});
+    GIANT_CHECK(p.channels[0].shapes_as(again.channels[0]) && p.channels[1].shapes_as(again.channels[1]));
+    GroundRecipe raised = r;
+    RecipeStep mound;
+    mound.kind = RecipeStepKind::raise;
+    mound.amount = 2.0f;
+    mound.outline = {{100.0, -50.0}, {140.0, -50.0}, {140.0, -10.0}, {100.0, -10.0}};
+    raised.steps.insert(raised.steps.begin(), mound);
+    const RecipePrepared other = prepare_recipe(raised, {});
+    GIANT_CHECK(!p.channels[0].shapes_as(other.channels[1]));
+    GIANT_CHECK(p.channels[1].shapes_as(other.channels[2])); // (the river is nowhere near the mound)
 }

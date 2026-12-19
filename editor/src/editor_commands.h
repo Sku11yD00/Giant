@@ -335,6 +335,9 @@ std::vector<rhi::GpuTiming> gpu_passes(const rhi::Device& device);
 
 // What the commands read and change. Owned by main; outlives the registry.
 struct EditorState {
+    // The computer's RAM in bytes (platform::physical_memory; 0: not known, as in tests): ground
+    // that would fill half of it is refused (terrain_commands.cpp).
+    u64 machine_memory = 0;
     platform::Window* window = nullptr;
     rhi::Device* device = nullptr;
     const LogHistory* log = nullptr;

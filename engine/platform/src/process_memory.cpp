@@ -12,6 +12,7 @@
 #include <psapi.h>
 #else
 #include <cstdio>
+#include <unistd.h>
 #endif
 
 namespace giant::platform {
@@ -55,6 +56,17 @@ ProcessMemory process_memory() {
     }
 #endif
     return out;
+}
+
+u64 physical_memory() {
+#if defined(_WIN32)
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof(status);
+    return GlobalMemoryStatusEx(&status) ? static_cast<u64>(status.ullTotalPhys) : 0;
+#else
+    const long pages = sysconf(_SC_PHYS_PAGES), size = sysconf(_SC_PAGE_SIZE);
+    return pages > 0 && size > 0 ? static_cast<u64>(pages) * static_cast<u64>(size) : 0;
+#endif
 }
 
 } // namespace giant::platform

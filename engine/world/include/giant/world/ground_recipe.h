@@ -29,8 +29,10 @@
 // ground layer, kept clear of grass), or a road.
 #pragma once
 
+#include "giant/core/math.h"
 #include "giant/core/types.h"
 #include "giant/world/height_map.h"
+#include "giant/world/material_maps.h"
 #include "giant/world/terrain_brush.h"
 
 #include <optional>
@@ -64,6 +66,7 @@ constexpr float k_max_recipe_path_width = 512.0f; // metres
 constexpr double k_max_recipe_erode_side = 512.0; // metres: the most an erode step's outline spans each way
 constexpr float k_max_path_edge = 16.0f;  // metres a trail's or road's paint fades over past its side
 constexpr float k_max_path_dip = 2.0f;    // metres a trail sinks in its middle
+constexpr float k_min_road_tiling = 0.1f, k_max_road_tiling = 1000.0f; // metres
 constexpr float k_max_surfaced_path_width = 64.0f; // metres: a trail's or road's widest (a plain path: k_max_recipe_path_width)
 
 // A point of a river's or path's spline, and its width there (metres, across).
@@ -127,6 +130,13 @@ struct RecipeStep {
     u32 layer = 0;
     float edge = 0.75f;
     float dip = 0.12f;
+    // A road's look (the mesh laid along it: roads.h): its colour (linear; multiplies the colour
+    // map), roughness, and image maps (base_color, normal, roughness_metal, occlusion) laid
+    // `road_tiling` metres a repeat along it and across.
+    Vec3 road_color{0.045f, 0.045f, 0.05f};
+    float road_roughness = 0.75f;
+    MaterialMaps road_maps;
+    float road_tiling = 4.0f;
 
     // The same name, the same ground (recipe_steps_alike) and, with a map, the same mark.
     bool operator==(const RecipeStep& other) const;
@@ -195,6 +205,7 @@ struct RecipeChannel {
         float bed = 0.0f;     // river: its bed at the middle; path: its surface
         ChannelType type = ChannelType::plane_bed;
         float pool = 0.0f;    // river: how much it is a pool here (0 to 1, blended over a width)
+        bool operator==(const Sample&) const = default;
     };
     std::vector<Sample> samples;
     // erode: what the rain did to the ground the steps before left, metres up (down where
@@ -203,8 +214,14 @@ struct RecipeChannel {
         double x0 = 0.0, z0 = 0.0;
         u32 width = 0, height = 0;
         std::vector<float> metres;
+        bool operator==(const Change&) const = default;
     };
     Change change;
+    // Whether two channels shape the ground alike (their steps alike too: the same height from
+    // the same height at every place).
+    bool shapes_as(const RecipeChannel& other) const {
+        return reach == other.reach && samples == other.samples && change == other.change;
+    }
     // Nothing worked out (a step turned off, or not a river, path or erode).
     bool empty() const { return samples.empty() && change.metres.empty(); }
     // Stretches of one type: [from, to) sample indices.
@@ -220,6 +237,11 @@ struct RecipeChannel {
     double bin = 1.0;
     std::vector<std::pair<u64, u32>> squares;
 };
+
+// Whether a river's or path's channel may change the ground at (x, z): false only where no part
+// of its spline lies within its reach (recipe_step_height then gives back the height it was
+// given, exactly).
+bool recipe_channel_near(const RecipeChannel& channel, double x, double z);
 
 // A river's running samples that stand level with a pool's lake (its water within
 // k_level_with_lake of the pool's last, lowest level), next to the pool and within

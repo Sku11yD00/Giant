@@ -62,6 +62,10 @@ struct ScenePhysicsSettings {
     // Rays a blow (an impact, a step's hits) casts at most to lay rubble on
     // what is under it; past them rubble lies at its building's foot.
     u32 rubble_rays = 4096;
+    // Moving bodies' poses as drawn (PhysicsWorld::drawn): between the last
+    // two fixed steps each update, smooth at any frame rate. Off: where the
+    // last step left them (a test that checks poses against bodies).
+    bool smooth = true;
 };
 
 struct ScenePhysicsStats {
@@ -89,7 +93,14 @@ struct PiecePose {
     u32 piece = 0; // its index in the kit
     world::Transform at;
     u32 still = k_still; // update_poses calls since its body last moved (rubble and kept pieces: still)
+    // update_poses calls its body moved in, in a row, no faster than a creep (k_creep: a heap's
+    // pieces jostling one another, awake but going nowhere).
+    u32 creeping = 0;
+    static constexpr float k_creep = 0.05f; // m/s (and rad/s over 2)
     bool moving() const { return still < k_still; }
+    // At rest for good: still, or creeping for k_still updates (its body may give way when room is
+    // wanted: ScenePhysicsSettings::max_loose).
+    bool resting() const { return !moving() || creeping >= k_still; }
 };
 
 class ScenePhysics {
@@ -111,8 +122,9 @@ public:
     // step_physics).
     void flush(world::Scene& scene, std::span<const world::EntityId> changed = {}, bool all = false);
 
-    // After a step: the dynamic entities whose bodies moved get their pose
-    // (and are to be drawn again). Returns how many.
+    // After a step (each frame, steps run or not): the dynamic entities whose
+    // bodies moved get their pose as drawn now (settings' `smooth`; and are to
+    // be drawn again). Returns how many.
     usize update_poses();
     // Where the simulation has moved dynamic entities to (position and
     // rotation; the scale is the entity's). Entities not in it are where
@@ -182,6 +194,9 @@ public:
     // Where the scene had the entity when its body was last brought in line
     // (null: not tracked). A pose is stale while the scene's transform differs.
     const world::Transform* placed(world::EntityId entity) const;
+    // Where a dynamic entity's body is now: where the last step left it (poses() has it as
+    // drawn, up to a step behind: a save keeps this). None: not a dynamic entity with a body.
+    std::optional<world::Transform> body_at(world::EntityId entity) const;
     world::EntityId entity_of(BodyId body) const;
     BodyId body_of(world::EntityId entity) const;
 
@@ -251,6 +266,13 @@ private:
     // update_poses' start: an update further for what moves (moving()).
     void settle_poses();
     const world::Kit* find_kit(const std::string& name) const;
+    // A breakable kit's pieces placed whole at `scale` (their bounds, which touch, how far they
+    // reach): made once a kit and scale, shared by every placement (a blow looks at it; a placement
+    // that breaks takes its own copy). Forgotten when the kits change.
+    std::shared_ptr<const Broken> whole(const world::Kit& kit, const Vec3& scale) const;
+    // Loose pieces at rest (not moving) given up as bodies to make room for `want` more, the
+    // farthest from the camera first: they stay where they lie, as rubble. Returns how many.
+    usize retire_still(usize want);
     BodyDesc entity_body(const world::Kit* kit, const world::Entity& e) const;
     // The scene's kept record of `e` while it still matches it (null: none).
     const world::KeptKit* kept_of(const world::Scene& scene, const world::Entity& e) const;
@@ -307,7 +329,19 @@ private:
         u32 piece = 0;
     };
     std::unordered_map<BodyId, PieceOf> m_piece_bodies; // loose pieces' bodies
+    // Bodies drawn on their way between two steps (smooth): posed again each
+    // update until a step leaves them still; in id order.
+    std::vector<BodyId> m_blending;
+    std::vector<BodyId> m_blend_scratch;
+    // A body's entity or loose piece posed as drawn now; false: neither (any more).
+    // `stepped`: its body moved in this update's steps (a loose piece's creep counted).
+    bool pose_body(BodyId body, const DVec3& position, const Quat& rotation, bool stepped);
     std::unordered_set<world::EntityId> m_broken;       // placements with pieces loose
+    struct Whole {
+        Vec3 scale{};
+        std::shared_ptr<const Broken> pieces;
+    };
+    mutable std::unordered_map<std::string, std::vector<Whole>> m_whole; // whole()'s, by kit
     std::unordered_set<world::EntityId> m_worn;         // placements with wear (strike)
     // Entities to look at: those changed (queued once), then the scene's in
     // turn after an "all"; new dynamic ones go to their own queue to wait

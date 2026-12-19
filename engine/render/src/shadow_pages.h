@@ -268,6 +268,16 @@ public:
     // bounds (a terrain tile made again with other heights), so the casters that use the id are
     // redrawn at the next mesh change track() sees.
     void forget_mesh(MeshId mesh);
+    // `with` is the same surface as `old`, which is being removed, to well within a texel where
+    // it is seen from (Renderer::replace_mesh): a caster that changes from `old` to `with` and
+    // nothing else has no page drawn again for it.
+    void stands_for(MeshId with, MeshId old) {
+        if (const auto was = m_stands_for.find(old); was != m_stands_for.end()) {
+            old = was->second; // (no caster had left that one yet)
+            m_stands_for.erase(was);
+        }
+        m_stands_for[with] = old;
+    }
     // Groups of a mesh came to show (GeometryStreamer::take_shown), and what stood in for them had
     // this error (mesh space): at the next track(), the pages under the mesh's casters on the
     // levels that draw finer than that (by `threshold`, the LOD error in texels: detail_texel)
@@ -394,6 +404,7 @@ private:
         u64 within = 0;
     };
     std::vector<Finer> m_finer; // finer() since track() last looked
+    std::unordered_map<MeshId, MeshId> m_stands_for; // stands_for: a mesh, and the removed one it replaced
     float m_finer_threshold = 1.0f;
     std::vector<float> m_mesh_finer; // scratch, by MeshId: the largest error finer() gave
     std::vector<u64> m_mesh_within;  // scratch, by MeshId: the most frames back finer() gave

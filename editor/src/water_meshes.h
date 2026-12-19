@@ -51,12 +51,56 @@ public:
     // metre, the most from k_rapids_full (a waterfall too).
     static constexpr double k_rapids_from = 0.02;
     static constexpr double k_plunge = 1.5; // below a fall: its white fades over this many times its drop (its width, 4 m at least)
+    static constexpr double k_fall_slope_span = 1.5; // metres of a fall's sheet each way its slope at a row is taken over
+    static constexpr double k_plunge_boil = 0.5;   // of its width past where its sheet lands (2 m at least): all white
+    static constexpr double k_plunge_patchy = 0.45; // the white left at the pool's end: patches of foam from there
+    static constexpr double k_plunge_trail = 4.0;   // times the pool's reach: the patches carried on, thinning to none
     static constexpr double k_plunge_slope = 0.35; // a fall's stretches (WaterFalls::k_fall_slope)
     static constexpr double k_plunge_least = 1.5;  // metres a fall drops in all, at least (WaterFalls::k_fall_least)
     static constexpr double k_rapids_full = 0.1;
     // A river's surface slope given to the renderer (render::WaterVertex::slope_*,
     // a waterfall's too) is at most this (metres a metre).
     static constexpr double k_slope_most = 10.0;
+    // A fall's sheet (render::WaterVertex::fall_time): the water leaves each lip of the fall level, at
+    // k_fall_lip times the river's speed (k_fall_lip_least to k_fall_lip_most metres a second: it quickens
+    // coming to the edge), and falls free, thrown out in an arc clear of the rock; where the river's own
+    // surface is higher than the arcs from every lip above (a gentler stretch: rock), it runs down that.
+    // It stays in the river's channel (between its banks, as far down the river as it is thrown: the
+    // ground is cut along that, and a sheet thrown straight on past a bend would lie on the bank). It
+    // lands where the arc meets the river below the fall (on its level there, however that slopes), or
+    // straight on out in the lake or sea the river ends in; a river that ends in the air ends its sheet
+    // there (straight down from its end). A row across it at every path point it passes and, in the
+    // air, every k_fall_row_time of falling at least (k_fall_rows_free over a free fall; wider apart down
+    // a fall of hundreds of rows). A fall whose lip another's sheet flies over is none of its own.
+    static constexpr double k_fall_lip = 1.3;
+    static constexpr double k_fall_lip_least = 1.0;
+    static constexpr double k_fall_lip_most = 8.0;
+    static constexpr double k_fall_row_time = 0.05;
+    static constexpr double k_fall_rows_free = 48.0;
+    // The water's speed leaving a fall's lip, for a river running at `flow`.
+    static double fall_lip_speed(double flow);
+    struct FallRow {
+        double x = 0.0, z = 0.0; // its middle
+        double y = 0.0;          // its level
+        double half = 0.0;       // half its width
+        double tx = 1.0, tz = 0.0; // the way the river goes there (level, unit)
+        double along = 0.0;      // level metres down the river from the fall's top
+        double time = 0.0;       // seconds the water has been falling
+        bool air = false;        // thrown clear (else running down the river's own surface)
+        usize stretch = 0;       // the river's stretch it is over (its upper point), and how far along that
+        double part = 0.0;
+        double past = 0.0;       // metres past the river's end (out in the still water it ends in)
+    };
+    struct FallSheet {
+        usize top = 0;  // the path points the fall's steep stretches run between
+        usize foot = 0;
+        std::vector<FallRow> rows; // from its top to where it lands, two at least
+    };
+    // A river's falls (each run of stretches dropping k_plunge_slope a metre or more, k_plunge_least or
+    // more in all), in order down it: none for water that is no river, hidden, or not flowing.
+    // `still_below`: the river ends in a lake or the sea at `still_level` (a fall at its end lands out on that).
+    static std::vector<FallSheet> fall_sheets(const world::Water& river, bool still_below, double still_level = 0.0);
+    static std::vector<FallSheet> fall_sheets(std::span<const world::Water> water, const world::Water& river);
     // A river's mouth (where it runs on into a lake or the sea): its current
     // carried out as a plume (river_plume), k_plume_widths of its width long
     // (k_plume_least to k_plume_most metres), k_plume_fan times as wide at its
@@ -116,9 +160,25 @@ private:
     // how far it reaches, the width and half-width it starts at, its speed,
     // how white it churns where it comes in and how white the river is at its
     // mouth, and its surface's slope (level water: none).
+    // A fall's plunge pool as it lies along the river below: how white, `on` metres past a point.
+    struct Pool {
+        double from = 0.0;  // metres below its fall's foot, at this point
+        double flat = 0.0;  // all white as far as this
+        double reach = 0.0; // thinning to patches over this (0: no pool here)
+        double trail = 0.0; // the patches thinning to none over this
+        double white(double on) const {
+            if (!(reach > 0.0)) return 0.0;
+            const double d = from + on;
+            if (d <= flat) return 1.0;
+            if (d <= flat + reach) return 1.0 - (1.0 - k_plunge_patchy) * (d - flat) / reach;
+            return std::max(k_plunge_patchy * (1.0 - (d - flat - reach) / trail), 0.0);
+        }
+    };
+    static constexpr usize k_pools_most = 4; // falls' pools kept at a point (the whitest there)
     struct Plume {
         double reach = 20.0, width = 1.0, half = 0.5;
         float speed = 0.0f, churn = 0.0f, rapids = 0.0f, slope_x = 0.0f, slope_z = 0.0f;
+        Pool pool; // a fall's that reaches the mouth (from: at the mouth)
     };
     // One end of a piece of plume: where, its level and width, which way is
     // downstream there, and how far out from the mouth.
