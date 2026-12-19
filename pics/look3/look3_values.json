@@ -1,0 +1,638 @@
+{
+ "build": "PR 478 a12ccd6 run 50432234571",
+ "errors": [],
+ "shots": {
+  "a_noon_clear_street": {
+   "gpu_ms": 8.278592109680176,
+   "wetness": 0.0,
+   "puddles": null,
+   "t": 10.5
+  },
+  "a_noon_fair_street": {
+   "gpu_ms": 4.138847827911377,
+   "wetness": 0.0,
+   "puddles": null,
+   "t": 17.4
+  },
+  "a_noon_overcast_street": {
+   "gpu_ms": 3.875648021697998,
+   "wetness": 0.0,
+   "puddles": null,
+   "t": 24.3
+  },
+  "a_noon_overcast_up40": {
+   "gpu_ms": 2.058271884918213,
+   "wetness": 0.0,
+   "puddles": null,
+   "t": 27.2
+  },
+  "a_noon_rain_street": {
+   "gpu_ms": 3.5739200115203857,
+   "wetness": 0.017863664776086807,
+   "puddles": null,
+   "t": 34.1
+  },
+  "a_noon_storm_street": {
+   "gpu_ms": 4.020832061767578,
+   "wetness": 0.039316754788160324,
+   "puddles": null,
+   "t": 41.0
+  },
+  "a_noon_snow_street": {
+   "gpu_ms": 4.382976055145264,
+   "wetness": 0.0,
+   "puddles": null,
+   "t": 47.9
+  },
+  "a_noon_blizzard_street": {
+   "gpu_ms": 4.467296123504639,
+   "wetness": 0.0,
+   "puddles": null,
+   "t": 54.8
+  },
+  "b_rain_road_000s": {
+   "gpu_ms": 4.260831832885742,
+   "wetness": 0.0015968477819114923,
+   "puddles": null,
+   "t": 68.3
+  },
+  "b_rain_road_060s": {
+   "gpu_ms": 3.9401280879974365,
+   "wetness": 0.1690138578414917,
+   "puddles": null,
+   "t": 128.7
+  },
+  "b_rain_road_300s": {
+   "gpu_ms": 4.935423851013184,
+   "wetness": 0.591100811958313,
+   "puddles": null,
+   "t": 369.2
+  },
+  "b_clear_30s_after_rain_road": {
+   "gpu_ms": 3.4732160568237305,
+   "wetness": 0.5861616730690002,
+   "puddles": null,
+   "t": 400.6
+  },
+  "c_night_rain_spot1_all_on": {
+   "gpu_ms": 5.822976112365723,
+   "wetness": 0.999751091003418,
+   "puddles": null,
+   "t": 407.5
+  },
+  "c_night_rain_spot2_all_on": {
+   "gpu_ms": 4.194431781768799,
+   "wetness": 0.9993945956230164,
+   "puddles": null,
+   "t": 410.4
+  },
+  "c_night_rain_spot3_all_on": {
+   "gpu_ms": 4.784704208374023,
+   "wetness": 0.9990424513816833,
+   "puddles": null,
+   "t": 413.3
+  },
+  "c_night_rain_spot1_ssr_off": {
+   "gpu_ms": 5.5199360847473145,
+   "wetness": 0.9986904859542847,
+   "puddles": null,
+   "t": 416.2
+  },
+  "c_night_rain_spot2_ssr_off": {
+   "gpu_ms": 5.048672199249268,
+   "wetness": 0.9983425736427307,
+   "puddles": null,
+   "t": 419.1
+  },
+  "c_night_rain_spot3_ssr_off": {
+   "gpu_ms": 4.651648044586182,
+   "wetness": 0.9979967474937439,
+   "puddles": null,
+   "t": 422.0
+  },
+  "c_night_rain_spot1_glossy_off": {
+   "gpu_ms": 5.806911945343018,
+   "wetness": 0.9976543188095093,
+   "puddles": null,
+   "t": 424.9
+  },
+  "c_night_rain_spot2_glossy_off": {
+   "gpu_ms": 5.767551898956299,
+   "wetness": 0.9973152279853821,
+   "puddles": null,
+   "t": 427.8
+  },
+  "c_night_rain_spot3_glossy_off": {
+   "gpu_ms": 4.971136093139648,
+   "wetness": 0.9969781637191772,
+   "puddles": null,
+   "t": 430.7
+  }
+ },
+ "rain_timeline": [
+  {
+   "rain_s": 0.0,
+   "ground": {
+    "ice": 0.0013145625125616789,
+    "snow_cover": 0.014007036574184895,
+    "wetness": 5.2454495744314045e-05
+   }
+  },
+  {
+   "rain_s": 60.4,
+   "ground": {
+    "ice": 0.0,
+    "snow_cover": 0.01253858394920826,
+    "wetness": 0.16773565113544464
+   }
+  },
+  {
+   "rain_s": 300.9,
+   "ground": {
+    "ice": 0.0,
+    "snow_cover": 0.0080683259293437,
+    "wetness": 0.5905088186264038
+   }
+  },
+  {
+   "clear_after_s": 30.0,
+   "ground": {
+    "ice": 0.0,
+    "snow_cover": 0.007655080873519182,
+    "wetness": 0.5862607955932617
+   }
+  }
+ ],
+ "audio": {
+  "clear_street": [
+   {
+    "rain_heard": 0.0,
+    "roof_heard": 0.0,
+    "wind_heard": 0.0,
+    "thunders": 4,
+    "thunders_waiting": 0,
+    "peak": 0.0021367042791098356,
+    "dropped": 0,
+    "stolen": 0,
+    "device": "wasapi",
+    "voices": 0
+   },
+   {
+    "rain_heard": 0.0,
+    "roof_heard": 0.0,
+    "wind_heard": 0.0,
+    "thunders": 4,
+    "thunders_waiting": 0,
+    "peak": 0.0012285109842196107,
+    "dropped": 0,
+    "stolen": 0,
+    "device": "wasapi",
+    "voices": 0
+   },
+   {
+    "rain_heard": 0.0,
+    "roof_heard": 0.0,
+    "wind_heard": 0.0,
+    "thunders": 4,
+    "thunders_waiting": 0,
+    "peak": 0.0008948864997364581,
+    "dropped": 0,
+    "stolen": 0,
+    "device": "wasapi",
+    "voices": 0
+   }
+  ],
+  "clear_indoor": [
+   {
+    "rain_heard": 0.0,
+    "roof_heard": 0.0,
+    "wind_heard": 0.0,
+    "thunders": 4,
+    "thunders_waiting": 0,
+    "peak": 1.4465482536252239e-06,
+    "dropped": 0,
+    "stolen": 0,
+    "device": "wasapi",
+    "voices": 0
+   },
+   {
+    "rain_heard": 0.0,
+    "roof_heard": 0.0,
+    "wind_heard": 0.0,
+    "thunders": 4,
+    "thunders_waiting": 0,
+    "peak": 0.0,
+    "dropped": 0,
+    "stolen": 0,
+    "device": "wasapi",
+    "voices": 0
+   },
+   {
+    "rain_heard": 0.0,
+    "roof_heard": 0.0,
+    "wind_heard": 0.0,
+    "thunders": 4,
+    "thunders_waiting": 0,
+    "peak": 0.0,
+    "dropped": 0,
+    "stolen": 0,
+    "device": "wasapi",
+    "voices": 0
+   }
+  ],
+  "rain_street": [
+   {
+    "rain_heard": 0.33510440587997437,
+    "roof_heard": 0.013804671354591846,
+    "wind_heard": 0.0965387299656868,
+    "thunders": 4,
+    "thunders_waiting": 0,
+    "peak": 0.0526772178709507,
+    "dropped": 0,
+    "stolen": 0,
+    "device": "wasapi",
+    "voices": 0
+   },
+   {
+    "rain_heard": 0.3354046642780304,
+    "roof_heard": 0.0018658299231901765,
+    "wind_heard": 0.09663676470518112,
+    "thunders": 4,
+    "thunders_waiting": 0,
+    "peak": 0.07889577746391296,
+    "dropped": 0,
+    "stolen": 0,
+    "device": "wasapi",
+    "voices": 0
+   },
+   {
+    "rain_heard": 0.33541008830070496,
+    "roof_heard": 0.0,
+    "wind_heard": 0.09663853049278259,
+    "thunders": 4,
+    "thunders_waiting": 0,
+    "peak": 0.07857347279787064,
+    "dropped": 0,
+    "stolen": 0,
+    "device": "wasapi",
+    "voices": 0
+   }
+  ],
+  "rain_indoor": [
+   {
+    "rain_heard": 0.14917431771755219,
+    "roof_heard": 0.2679239809513092,
+    "wind_heard": 0.035825736820697784,
+    "thunders": 4,
+    "thunders_waiting": 0,
+    "peak": 0.05231000855565071,
+    "dropped": 0,
+    "stolen": 0,
+    "device": "wasapi",
+    "voices": 0
+   },
+   {
+    "rain_heard": 0.10586570203304291,
+    "roof_heard": 0.27987682819366455,
+    "wind_heard": 0.021683884784579277,
+    "thunders": 4,
+    "thunders_waiting": 0,
+    "peak": 0.055576253682374954,
+    "dropped": 0,
+    "stolen": 0,
+    "device": "wasapi",
+    "voices": 0
+   },
+   {
+    "rain_heard": 0.09154406934976578,
+    "roof_heard": 0.28149569034576416,
+    "wind_heard": 0.01700735092163086,
+    "thunders": 4,
+    "thunders_waiting": 0,
+    "peak": 0.04409017041325569,
+    "dropped": 0,
+    "stolen": 0,
+    "device": "wasapi",
+    "voices": 0
+   }
+  ],
+  "storm_street": [
+   {
+    "rain_heard": 0.49953171610832214,
+    "roof_heard": 0.02085697278380394,
+    "wind_heard": 0.35787272453308105,
+    "thunders": 4,
+    "thunders_waiting": 3,
+    "peak": 0.13963410258293152,
+    "dropped": 0,
+    "stolen": 0,
+    "device": "wasapi",
+    "voices": 0
+   },
+   {
+    "rain_heard": 0.4999918043613434,
+    "roof_heard": 0.002774045802652836,
+    "wind_heard": 0.3582462966442108,
+    "thunders": 4,
+    "thunders_waiting": 4,
+    "peak": 0.10919500887393951,
+    "dropped": 0,
+    "stolen": 0,
+    "device": "wasapi",
+    "voices": 0
+   },
+   {
+    "rain_heard": 0.49999985098838806,
+    "roof_heard": 0.0,
+    "wind_heard": 0.3582528531551361,
+    "thunders": 4,
+    "thunders_waiting": 4,
+    "peak": 0.12569400668144226,
+    "dropped": 0,
+    "stolen": 0,
+    "device": "wasapi",
+    "voices": 0
+   }
+  ],
+  "storm_indoor": [
+   {
+    "rain_heard": 0.22238001227378845,
+    "roof_heard": 0.39939597249031067,
+    "wind_heard": 0.132814422249794,
+    "thunders": 4,
+    "thunders_waiting": 4,
+    "peak": 0.07739467173814774,
+    "dropped": 0,
+    "stolen": 0,
+    "device": "wasapi",
+    "voices": 0
+   },
+   {
+    "rain_heard": 0.15785855054855347,
+    "roof_heard": 0.4172089695930481,
+    "wind_heard": 0.08042040467262268,
+    "thunders": 4,
+    "thunders_waiting": 5,
+    "peak": 0.0897786021232605,
+    "dropped": 0,
+    "stolen": 0,
+    "device": "wasapi",
+    "voices": 0
+   },
+   {
+    "rain_heard": 0.13646551966667175,
+    "roof_heard": 0.4196290969848633,
+    "wind_heard": 0.06304839998483658,
+    "thunders": 4,
+    "thunders_waiting": 5,
+    "peak": 0.06444709748029709,
+    "dropped": 0,
+    "stolen": 0,
+    "device": "wasapi",
+    "voices": 0
+   }
+  ],
+  "blizzard_street": [
+   {
+    "rain_heard": 0.0,
+    "roof_heard": 0.0,
+    "wind_heard": 0.2547605037689209,
+    "thunders": 4,
+    "thunders_waiting": 5,
+    "peak": 0.043010953813791275,
+    "dropped": 0,
+    "stolen": 0,
+    "device": "wasapi",
+    "voices": 0
+   },
+   {
+    "rain_heard": 0.0,
+    "roof_heard": 0.0,
+    "wind_heard": 0.2550259530544281,
+    "thunders": 4,
+    "thunders_waiting": 5,
+    "peak": 0.060276664793491364,
+    "dropped": 0,
+    "stolen": 0,
+    "device": "wasapi",
+    "voices": 0
+   },
+   {
+    "rain_heard": 0.0,
+    "roof_heard": 0.0,
+    "wind_heard": 0.2550306022167206,
+    "thunders": 4,
+    "thunders_waiting": 5,
+    "peak": 0.05226334184408188,
+    "dropped": 0,
+    "stolen": 0,
+    "device": "wasapi",
+    "voices": 0
+   }
+  ],
+  "blizzard_indoor": [
+   {
+    "rain_heard": 0.0,
+    "roof_heard": 0.0,
+    "wind_heard": 0.09453820437192917,
+    "thunders": 4,
+    "thunders_waiting": 5,
+    "peak": 0.022865446284413338,
+    "dropped": 0,
+    "stolen": 0,
+    "device": "wasapi",
+    "voices": 0
+   },
+   {
+    "rain_heard": 0.0,
+    "roof_heard": 0.0,
+    "wind_heard": 0.05707859247922897,
+    "thunders": 4,
+    "thunders_waiting": 5,
+    "peak": 0.0068281409330666065,
+    "dropped": 0,
+    "stolen": 0,
+    "device": "wasapi",
+    "voices": 0
+   },
+   {
+    "rain_heard": 0.0,
+    "roof_heard": 0.0,
+    "wind_heard": 0.044829901307821274,
+    "thunders": 4,
+    "thunders_waiting": 5,
+    "peak": 0.0089722303673625,
+    "dropped": 0,
+    "stolen": 0,
+    "device": "wasapi",
+    "voices": 0
+   }
+  ],
+  "storm_60s": {
+   "thunders_before": 4,
+   "thunders_after": 9,
+   "heard_in_60s": 5,
+   "full_get_audio_after": {
+    "air": 2.049999952316284,
+    "ambience": 3,
+    "device": "wasapi",
+    "dropped": 0,
+    "footfall_heard": 0.0,
+    "footfall_loudness": 0.0,
+    "footfall_rate": 1.0,
+    "footfalls": 0,
+    "frames": 26303520,
+    "impacts": 0,
+    "lip_sync": {},
+    "lip_sync_baked": 0,
+    "lip_sync_cached": 0,
+    "listener": [
+     0.0,
+     22.029999999999998,
+     0.0
+    ],
+    "muffle": 20000.0,
+    "peak": 0.16081228852272034,
+    "played": 0,
+    "rain_heard": 0.5,
+    "reverb_seconds": 2.9990384578704834,
+    "roof_heard": 0.0,
+    "shots": 0,
+    "snow_cover": 0.02874067611992359,
+    "sounds": [
+     "click",
+     "crack",
+     "footfall",
+     "growth_pulse",
+     "gunshot",
+     "impact",
+     "lapping",
+     "plop",
+     "rain",
+     "rain_roof",
+     "river",
+     "sea",
+     "splash",
+     "thunder",
+     "tone",
+     "underwater",
+     "wind"
+    ],
+    "speed_of_sound": 343.0,
+    "splash_loudness": 0.0,
+    "splash_plop": false,
+    "splashes": 0,
+    "stolen": 0,
+    "taps": 0,
+    "thunder": {
+     "delay": 49.85673344081763,
+     "distance": 17100.859570200446,
+     "gain": 0.05333400145173073,
+     "lowpass": 141.61593627929688
+    },
+    "thunders": 9,
+    "thunders_waiting": 7,
+    "voices": 0,
+    "water": {
+     "depth": 0.0,
+     "river": 0.0,
+     "sea": 0.0,
+     "shore": 0.010907434858381748,
+     "under": false
+    },
+    "wind_heard": 0.35825297236442566
+   }
+  }
+ },
+ "gpu": {
+  "noon_clear": {
+   "frame_ms": 3.9615681171417236,
+   "passes": {
+    "streaming": 0.0001,
+    "voxels": 0.0002,
+    "gi": 0.9153,
+    "culling": 0.0966,
+    "raster": 0.0619,
+    "HZB": 0.0566,
+    "shadows": 0.3596,
+    "multisampling": 0.0228,
+    "sky": 0.0751,
+    "ambient occlusion": 0.0389,
+    "contact shadows": 0.0215,
+    "bounce light": 0.1143,
+    "sun shadows": 0.1138,
+    "air light": 0.1292,
+    "edge surfaces": 0.1655,
+    "shading": 1.6246,
+    "screen reflections": 0.0409,
+    "water": 0.0126,
+    "post": 0.0627,
+    "anti-aliasing": 0.0228,
+    "UI": 0.0141
+   },
+   "reflections": null
+  },
+  "noon_rain": {
+   "frame_ms": 4.605792045593262,
+   "passes": {
+    "streaming": 0.0005,
+    "skin": 0.0449,
+    "voxels": 0.0001,
+    "gi": 0.5928,
+    "culling": 0.1008,
+    "raster": 0.4811,
+    "HZB": 0.0564,
+    "shadows": 0.4253,
+    "multisampling": 0.0235,
+    "sky": 0.0852,
+    "clouds": 0.0673,
+    "ambient occlusion": 0.0388,
+    "contact shadows": 0.0239,
+    "bounce light": 0.1141,
+    "sun shadows": 0.1149,
+    "air light": 0.1369,
+    "edge surfaces": 0.1857,
+    "shading": 1.8914,
+    "screen reflections": 0.0407,
+    "water": 0.0128,
+    "particles": 0.0528,
+    "post": 0.0628,
+    "anti-aliasing": 0.0219,
+    "UI": 0.0146
+   },
+   "reflections": null
+  },
+  "night_rain": {
+   "frame_ms": 5.654655933380127,
+   "passes": {
+    "streaming": 0.0011,
+    "skin": 0.0436,
+    "voxels": 0.0001,
+    "gi": 0.9928,
+    "culling": 0.1022,
+    "raster": 0.0666,
+    "HZB": 0.0584,
+    "shadows": 0.8992,
+    "multisampling": 0.0235,
+    "sky": 0.0867,
+    "clouds": 0.0603,
+    "ambient occlusion": 0.0404,
+    "contact shadows": 0.0237,
+    "bounce light": 0.1157,
+    "sun shadows": 0.1988,
+    "air light": 0.1347,
+    "edge surfaces": 0.1852,
+    "shading": 1.9297,
+    "screen reflections": 0.0957,
+    "water": 0.0128,
+    "particles": 0.0556,
+    "post": 0.0624,
+    "anti-aliasing": 0.0215,
+    "UI": 0.0146
+   },
+   "reflections": null
+  }
+ },
+ "adapter": "NVIDIA GeForce RTX 5090",
+ "ground_h": 20.33
+}
