@@ -278,6 +278,16 @@ private:
     std::vector<world::KeyBind> m_controls_shown; // the binds the Controls page shows (while it is open)
     std::optional<Listening> m_listening;
     std::string m_controls_message;
+    // What it says, kept as its parts so it follows the language: a string's key (controls.*), the
+    // move's name or the bind's label it is about, and the keys it names.
+    struct ControlsSaid {
+        std::string key;
+        std::string move, label;
+        platform::Key pressed = platform::Key::unknown, other = platform::Key::unknown;
+    };
+    std::optional<ControlsSaid> m_controls_said;
+    std::string controls_text(const ui::Values* values) const;
+    std::string bind_label(const std::string& authored) const; // as the world wrote it ("{#key}" and all)
     std::string m_message;
     bool m_was_playing = false;
     // A load begun from the menus, until it is in or has failed (a game then plays it, or says why not).

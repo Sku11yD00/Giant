@@ -428,6 +428,38 @@ GIANT_TEST("game menus: the menus in the game's language; Language in the settin
         GIANT_CHECK(game_ui.screen("menu.pause")->find("resume")->shown_text == "Reprendre" &&
                     game_ui.screen("menu.pause")->find("settings")->shown_text == "Paramètres" &&
                     game_ui.screen("menu.pause")->find("save")->shown_text == "Save game"); // (not given: the English)
+        // The Controls page's words follow too: a move's name, a key's name, and what the page says while a key is
+        // waited for, said again in the other language when it changes meanwhile.
+        {
+            world::Language& french = stage.state.scene.languages[1];
+            french.strings["controls.move.jump"] = "sauter";
+            french.strings["controls.press_for"] = "Appuyez sur une touche pour « {what} »";
+            french.strings["controls.press_a_key"] = "appuyez";
+            french.strings["key.space"] = "Espace";
+            ++stage.state.scene.languages_revision;
+            GIANT_CHECK(stage.run("open_menu", {{"menu", "controls"}}).ok);
+            frame();
+            frame();
+            GIANT_CHECK(game_ui.values.text("keys.jump.0") == "Espace" && game_ui.values.text("keys.forward.0") == "W");
+            bool named = false;
+            const Json listed = stage.run("get_menu").value["controls"];
+            for (const Json& row : listed) named = named || (row.value("move", "") == "jump" && row["what"] == "sauter");
+            GIANT_CHECK(named);
+            GIANT_CHECK(stage.run("ui_click", {{"screen", "menu.controls"}, {"id", "key.jump.0"}}).ok);
+            frame();
+            GIANT_CHECK(menus.controls_message() == "Appuyez sur une touche pour « sauter »" && game_ui.values.text("keys.jump.0") == "appuyez");
+            GIANT_CHECK(stage.run("set_game_settings", {{"language", "en"}}).ok);
+            frame();
+            frame();
+            GIANT_CHECK(menus.listening() && menus.controls_message() == "Press a key for \"jump (held in water: swim up)\" (Esc: leave it as it is)");
+            GIANT_CHECK(game_ui.values.text("keys.jump.0") == "press a key");
+            stage.input.push_back(key(platform::Key::escape));
+            frame();
+            GIANT_CHECK(!menus.listening() && menus.controls_message().empty());
+            GIANT_CHECK(stage.run("set_game_settings", {{"language", "fr"}}).ok);
+            GIANT_CHECK(stage.run("open_menu", {{"menu", "pause"}}).ok);
+            frame();
+        }
         // Round it goes; set_game_settings too; a code that is no code refused.
         GIANT_CHECK(stage.run("set_game_settings", {{"language", "en"}}).ok && menus.settings().language == "en");
         GIANT_CHECK(!stage.run("set_game_settings", {{"language", "EN!"}}).ok);
@@ -516,6 +548,7 @@ GIANT_TEST("game menus: the Controls page rebinds the player's moves and the wor
         stage.frame();
         GIANT_CHECK(menus.settings().keys.bind_key("h") == platform::Key::h && !menus.controls_message().empty() &&
                     game_ui.values.truthy("controls.message"));
+        GIANT_CHECK(menus.controls_message().starts_with("'Left Ctrl' is not for this")); // (the refusal by its code, in the language)
         // Play follows: Up walks forward as W does; Space runs "she grows" now, G (jump's) runs no bind.
         stage.input.push_back(key(platform::Key::escape)); // (back to the pause menu)
         stage.frame();
