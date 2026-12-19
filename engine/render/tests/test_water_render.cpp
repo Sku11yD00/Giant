@@ -498,6 +498,42 @@ GIANT_TEST("water render: rapids packed in range; running water's clock cycles")
     GIANT_CHECK((none.vertices[0].look & k_water_fall_bit) == 0u && none.vertices[0].rapids == 1.0f);
     GIANT_CHECK((none.vertices[1].look & k_water_fall_bit) == 0u && none.vertices[1].rapids == 1.0f);
     GIANT_CHECK(across(none.vertices[2].look) == 1.0f && fallen(none.vertices[2].look) == 0.0f && none.vertices[2].rapids == 6.0f);
+    // A river's own place: metres down it (sixteenths, to the period) and across it (quarters, one more than
+    // they are: none is 0) in its look's spare bits, never with a sheet's; its rapids, index and swell kept.
+    v[0] = {};
+    v[0].look = 0;
+    v[0].swell = true;
+    v[0].rapids = 0.25f;
+    v[0].course_along = 100.3125f;
+    v[0].course_across = 7.25f;
+    v[1] = {};
+    v[1].course_along = 1.0e6f;
+    v[1].course_across = 1.0e6f;
+    v[2] = {};
+    v[2].course_along = 0.0f;
+    v[2].course_across = std::nanf("");
+    const WaterBatch coursed = pack_water(v, idx, {}, {});
+    const auto down = [](u32 look) {
+        return static_cast<float>((look >> k_water_course_along_shift) & k_water_course_along_mask) / 16.0f;
+    };
+    const auto over = [](u32 look) {
+        return (static_cast<float>((look >> k_water_course_across_shift) & k_water_course_across_mask) - 1.0f) / 4.0f;
+    };
+    GIANT_CHECK((coursed.vertices[0].look & k_water_fall_bit) == 0u && (coursed.vertices[0].look & k_water_swell_bit) != 0u);
+    GIANT_CHECK((coursed.vertices[0].look & k_water_look_mask) == 0u && coursed.vertices[0].rapids == 0.25f);
+    GIANT_CHECK(down(coursed.vertices[0].look) == 100.3125f && over(coursed.vertices[0].look) == 7.25f);
+    // (Past the period: the last place of it, never wrapped back to its start; too far across: the most.)
+    GIANT_CHECK(down(coursed.vertices[1].look) == k_water_course_period - 1.0f / 16.0f);
+    GIANT_CHECK(over(coursed.vertices[1].look) == k_water_course_across_most && (coursed.vertices[1].look & k_water_fall_bit) == 0u);
+    GIANT_CHECK(down(coursed.vertices[2].look) == 0.0f && over(coursed.vertices[2].look) == 0.0f);
+    // (None: its bits all clear; a sheet's corner keeps the sheet's.)
+    v[0].course_along = -1.0f;
+    v[1].course_along = std::nanf("");
+    v[2].fall_time = 2.0f;
+    v[2].fall_width = 4.0f;
+    const WaterBatch uncoursed = pack_water(v, idx, {}, {});
+    GIANT_CHECK(uncoursed.vertices[0].look == k_water_swell_bit && uncoursed.vertices[1].look == 0u);
+    GIANT_CHECK((uncoursed.vertices[2].look & k_water_fall_bit) != 0u && fallen(uncoursed.vertices[2].look) == 2.0f);
     for (WaterVertex& w : v) w = {};
     GIANT_CHECK(std::fabs(water_flow_clock(5.5) - 1.5f) < 1e-6f);
     GIANT_CHECK(std::fabs(water_flow_clock(1.0e9 + 0.25) - 0.25f) < 1e-4f);

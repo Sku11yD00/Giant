@@ -1442,7 +1442,13 @@ struct WaterVertex {
     // The sheet's own `rapids` is not used (all of it white water).
     float fall_time = -1.0f;
     float fall_across = 0.0f;
-    float fall_width = 0.0f;
+    float fall_width = 0.0f;    // A river's own place (its foam lines and standing waves are laid out
+    // along its course, not over the ground: water.slang): metres down the
+    // river, wrapped to k_water_course_period (under 0: none, as a lake's, the
+    // sea's, a mouth's plume's and a fall's sheet's), and metres across from
+    // its left bank (0 to k_water_course_across_most).
+    float course_along = -1.0f;
+    float course_across = 0.0f;
 };
 // Water that moves (FrameInput::water_sim; living ground, piece 3b): one
 // window of simulated water on the GPU (core's ShallowWater, step for step)
@@ -1581,6 +1587,8 @@ inline constexpr u32 k_max_far_tiles = 1u << 18;
 
 // What one frame draws at most (the rest are left out: RenderStats::water_overflow).
 inline constexpr u32 k_max_water_vertices = 1u << 18;
+inline constexpr float k_water_course_period = 512.0f;             // metres down a river its own place wraps at (WaterVertex::course_along)
+inline constexpr float k_water_course_across_most = 254.0f / 4.0f; // metres across it, at most
 inline constexpr u32 k_max_water_triangles = 1u << 18;
 inline constexpr u32 k_max_water_looks = 256;
 

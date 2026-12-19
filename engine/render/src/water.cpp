@@ -83,6 +83,13 @@ WaterBatch pack_water(std::span<const WaterVertex> vertices, std::span<const u32
             } else {
                 g.rapids = 1.0f;
             }
+        } else if (v.course_along >= 0.0f && std::isfinite(v.course_along)) {
+            // A river's own place: metres down it and across it (the look's spare bits).
+            const float along = std::min(v.course_along, k_water_course_period);
+            const float across = clamp_or(v.course_across, 0.0f, k_water_course_across_most, 0.0f);
+            g.look |= (std::min(static_cast<u32>(std::lround(along * 16.0f)), k_water_course_along_mask)
+                       << k_water_course_along_shift) |
+                      ((static_cast<u32>(std::lround(across * 4.0f)) + 1u) << k_water_course_across_shift);
         }
     }
     const usize triangles = indices.size() / 3;

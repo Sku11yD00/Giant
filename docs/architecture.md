@@ -6242,6 +6242,23 @@ over the ground place, 1.6 and 0.8 m, from two starts half a period apart
 as the waves are, scaled back to one's spread where they cross-fade;
 `white_lumps`): the waves' few crests alone lie in a regular lattice of
 dots.
+A river's corners also know their own place (`WaterVertex::course_along`,
+`course_across`: metres down its course, wrapped every 512 m, and across
+from its left bank; in the look's spare bits, 13 for sixteenths of a metre
+down it and 8 for quarters across; a lake's, the sea's, a mouth's plume's
+and a sheet's have none). Where the course wraps inside a stretch the mesh
+cuts it, corners either side, so no triangle spans the wrap. water.slang
+lays two things out along it (`course_noise`: value noise that wraps with
+the course), so they follow the river's bends where a pattern stretched
+along the flow over the ground swung about wherever the flow turned: foam
+lines (`course_lines`: lumps 8 m long and 0.5 m wide carried down at the
+river's speed, two phases as the waves'; at most 0.07 of a river running
+2 m/s or more, none under 0.5 m/s, none past where a pixel is 2 m wide;
+a fall's foam trail is drawn out of the same lines) and standing waves
+(in rapids and on water over 2.5 m/s, in patches 8 m by 2 m: trains of
+waves that stay where they are, as long as the speed makes them, 2 pi v^2
+/ g, 0.8 to 6 m, their faces leaning the surface up to 0.3 along the flow
+and their crests white).
 A fall itself is a sheet (`WaterMeshes::fall_sheets`: every run of a
 flowing river's stretches dropping 0.35 m a metre or more, 1.5 m or more in
 all, is drawn as one, in place of its flat stretches): the water leaves

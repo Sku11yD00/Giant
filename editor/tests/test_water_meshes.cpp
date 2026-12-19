@@ -688,6 +688,60 @@ GIANT_TEST("water meshes: down a stepped fall the sheet's slope runs smooth from
     GIANT_CHECK(jump < 0.5f && least > 0.6f && most < 1.6f);
 }
 
+GIANT_TEST("water meshes: a river's corners know their place down its course and across it; the course wraps at a cut, never inside a triangle") {
+    // 6 m wide, round a bend, 1,300 m long: its course wraps (every 512 m) twice, once inside a long stretch.
+    world::Water r;
+    r.name = "long";
+    r.kind = world::WaterKind::river;
+    r.flow = 1.5f;
+    r.path = {{0.0, 0.0, 6.0f, 20.0f},   {100.0, 0.0, 6.0f, 20.0f},  {100.0, 300.0, 6.0f, 20.0f},
+              {700.0, 300.0, 6.0f, 20.0f}, {700.0, 412.0, 6.0f, 20.0f}, {1000.0, 412.0, 6.0f, 20.0f}};
+    WaterMeshes m;
+    m.update(std::vector<world::Water>{r});
+    const auto v = m.vertices();
+    const auto idx = m.indices();
+    const float period = render::k_water_course_period;
+    GIANT_CHECK(!v.empty() && idx.size() % 3 == 0);
+    usize at_start = 0, at_wrap_end = 0, at_wrap_start = 0;
+    for (const render::WaterVertex& c : v) {
+        GIANT_CHECK(c.course_along >= 0.0f && c.course_along <= period && c.fall_time < 0.0f);
+        GIANT_CHECK(c.course_across == 0.0f || std::fabs(c.course_across - 6.0f) < 0.5f || c.course_across > 6.0f);
+        if (c.course_along == 0.0f) ++(std::fabs(c.position.x) < 1e-6 ? at_start : at_wrap_start);
+        if (c.course_along == period) ++at_wrap_end;
+    }
+    // Its first corners at 0; at each wrap (512 m down: x 212 on the third stretch; 1,024 m: where the fourth
+    // stretch ends and the fifth starts, each stretch its own corners) a pair at the period and a pair at 0.
+    GIANT_CHECK(at_start == 2 && at_wrap_start == 4 && at_wrap_end == 4);
+    // No triangle spans a wrap: its corners' places lie within its own length of each other (and a width); and down the
+    // first, straight stretch the place is the distance from the river's start.
+    for (usize t = 0; t + 2 < idx.size(); t += 3) {
+        const render::WaterVertex& a = v[idx[t]];
+        const render::WaterVertex& b = v[idx[t + 1]];
+        const render::WaterVertex& c = v[idx[t + 2]];
+        const float least = std::min({a.course_along, b.course_along, c.course_along});
+        const float most = std::max({a.course_along, b.course_along, c.course_along});
+        const double longest = std::max({std::hypot(a.position.x - b.position.x, a.position.z - b.position.z),
+                                         std::hypot(a.position.x - c.position.x, a.position.z - c.position.z),
+                                         std::hypot(b.position.x - c.position.x, b.position.z - c.position.z)});
+        // (At a bend the inner bank is shorter than the course by up to the river's width.)
+        GIANT_CHECK(static_cast<double>(most - least) <= longest + 6.0 + 1e-3);
+        for (const render::WaterVertex* q : {&a, &b, &c}) {
+            if (q->position.x < 90.0 && std::fabs(q->position.z) < 3.5)
+                GIANT_CHECK(std::fabs(static_cast<double>(q->course_along) - q->position.x) < 1e-3);
+        }
+    }
+
+    // A lake's corners, a mouth's plume's and a fall's sheet's have none.
+    world::Water lake;
+    lake.name = "lake";
+    lake.kind = world::WaterKind::lake;
+    lake.level = 20.0f;
+    lake.outline = {{0.0, 0.0}, {50.0, 0.0}, {50.0, 50.0}, {0.0, 50.0}};
+    WaterMeshes still;
+    still.update(std::vector<world::Water>{lake});
+    for (const render::WaterVertex& c : still.vertices()) GIANT_CHECK(c.course_along < 0.0f);
+}
+
 GIANT_TEST("water meshes: a small fall below a great one never ends the great one's foam trail; a fall into a lake whitens the lake") {
     // 8 m wide: a 20 m fall at x 50 to 52, a 2 m fall at x 100 to 101, on to 150 and 400.
     world::Water r;
