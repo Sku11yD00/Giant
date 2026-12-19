@@ -464,6 +464,44 @@ def main() -> int:
             if hhi:
                 layer.update({"min_height": hlo, "max_height": hhi, "height_blend": 15})
             layers.append(layer)
+        # Real scans in place of the made-up images: LAND_FAB names a folder beside the probe
+        # with one folder a surface (unpacked texture sets; local test files, never committed).
+        # Maps are found by name. A separate roughness image is not the engine's packed
+        # roughness_metal map, so those layers keep a plain roughness unless an ORM map is there.
+        fab = os.environ.get("LAND_FAB", "")
+        if fab:
+            def find(folder, words):
+                for root, _, names in os.walk(folder):
+                    for name in sorted(names):
+                        low = name.lower()
+                        if low.endswith((".png", ".jpg", ".jpeg")) and any(w in low for w in words):
+                            return os.path.relpath(os.path.join(root, name), here).replace("\\", "/")
+                return ""
+            base = os.path.join(here, fab)
+            surfaces = sorted(d for d in os.listdir(base) if os.path.isdir(os.path.join(base, d)))
+            used = []
+            for k, name in enumerate(surfaces[:8]):
+                folder = os.path.join(base, name)
+                col = find(folder, ("basecolor", "albedo", "diffuse"))
+                nor = find(folder, ("normal",))
+                rel = find(folder, ("displacement", "height"))
+                orm = find(folder, ("_orm", "_arm"))
+                if not col:
+                    continue
+                maps = {"base_color": col}
+                if nor:
+                    maps["normal"] = nor
+                if orm:
+                    maps["roughness_metal"] = orm
+                layers[k]["maps"] = maps
+                layers[k]["tiling"] = 2.0  # (2 m scans)
+                if rel:
+                    layers[k]["relief_map"] = rel
+                else:
+                    layers[k].pop("relief_map", None)
+                    layers[k]["relief"] = 0.0
+                used.append({"layer": k, "surface": name, "relief": bool(rel), "normal": bool(nor), "orm": bool(orm)})
+            row("G_fab_surfaces", extra={"used": used})
         if terrain_state()["tiles"] == 0:  # (after F: 2 km is plenty here)
             timed("G_ground", "create_terrain", {"from": [-1024, -1024], "to": [1024, 1024], "hills": HILLS, "samples": 64})
             wait_built("G_ground_built")
