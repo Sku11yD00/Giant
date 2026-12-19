@@ -338,13 +338,116 @@ GIANT_TEST("breakage: near the camera at most max_loose pieces fall as bodies, t
         const PiecePose* p = loose(follow, h, i);
         GIANT_CHECK(p != nullptr && p->at.position.y > -0.5 && p->at.position.y < 3.0);
     }
-    // A second house: no room, all rubble.
+    // A second house: the first's pieces, long at rest, give up their bodies (lying where they
+    // are) so two of the new house's fall as bodies; the rest come down as rubble.
+    // (Until the two fallen as bodies are at rest: asleep, PiecePose::k_still updates.)
+    for (int k = 0; k < 40; ++k) {
+        bool all_still = true;
+        for (u32 i = 0; i < 5; ++i) all_still = all_still && !loose(follow, h, i)->moving();
+        if (all_still) break;
+        run(physics, follow, scene, 30);
+    }
+    for (u32 i = 0; i < 5; ++i) GIANT_CHECK(!loose(follow, h, i)->moving());
+    const PiecePose rested = *loose(follow, h, 0);
     const EntityId h2 = place(scene, "house", {30.0, 0.0, 0.0});
     run(physics, follow, scene, 2);
     GIANT_CHECK(follow.impact({30.0, 1.5, 0.0}, 10.0f, 1e6f) == 5);
     s = follow.stats();
     GIANT_CHECK(s.loose_pieces == 2 && s.rubble == 8 && s.broken_kits == 2);
     GIANT_CHECK(loose(follow, h2, 4) != nullptr);
+    usize falling = 0;
+    for (u32 i = 0; i < 5; ++i) falling += loose(follow, h2, i)->moving() ? 1u : 0u;
+    GIANT_CHECK(falling == 2);
+    for (u32 i = 0; i < 5; ++i) GIANT_CHECK(!loose(follow, h, i)->moving());
+    GIANT_CHECK(loose(follow, h, 0)->at == rested.at); // (lies where it came to rest)
+    run(physics, follow, scene, 120);
+    GIANT_CHECK(loose(follow, h, 0)->at == rested.at);
+    // Stopping puts both back whole.
+    follow.reset_poses();
+    s = follow.stats();
+    GIANT_CHECK(s.broken_kits == 0 && s.rubble == 0 && s.loose_pieces == 0 && follow.piece_poses().empty());
+}
+
+GIANT_TEST("breakage: pieces still falling keep their bodies when room is wanted") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ScenePhysicsSettings settings;
+    settings.max_loose = 2;
+    ScenePhysics follow(physics, settings);
+    follow.set_camera({10.0, 2.0, 10.0});
+    Scene scene;
+    ground(scene);
+    scene.kits.push_back(house());
+    place(scene, "house", {0.0, 0.0, 0.0});
+    const EntityId h2 = place(scene, "house", {30.0, 0.0, 0.0});
+    run(physics, follow, scene, 1);
+    GIANT_CHECK(follow.impact({0.0, 1.5, 0.0}, 10.0f, 1e6f) == 5);
+    // At once (the first house's two still in the air): no room, the second's all rubble.
+    GIANT_CHECK(follow.impact({30.0, 1.5, 0.0}, 10.0f, 1e6f) == 5);
+    const ScenePhysicsStats s = follow.stats();
+    GIANT_CHECK(s.loose_pieces == 2 && s.rubble == 8);
+    for (u32 i = 0; i < 5; ++i) GIANT_CHECK(!loose(follow, h2, i)->moving());
+}
+
+GIANT_TEST("breakage: a blow reaches a kit's far pieces, however far they are from its origin") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ScenePhysics follow(physics);
+    Scene scene;
+    Entity e;
+    e.shape = world::Shape::plane;
+    e.transform.scale = {3000.0f, 1.0f, 3000.0f};
+    scene.add(e);
+    // A wall 1.6 km long of 1 m blocks, its origin at one end (a city wall, a dam).
+    world::Kit wall;
+    wall.name = "wall";
+    wall.breakable = true;
+    for (int i = 0; i < 400; ++i) wall.pieces.push_back(cube({4.0 * i, 0.5, 0.0}, {1.0f, 1.0f, 1.0f}));
+    scene.kits.push_back(wall);
+    const EntityId w = place(scene, "wall", {-800.0, 0.0, 0.0});
+    run(physics, follow, scene, 1);
+    // Its far end, 1.6 km from its origin.
+    GIANT_CHECK(follow.impact({-800.0 + 4.0 * 399, 0.5, 0.0}, 2.0f, 1e6f) == 1);
+    GIANT_CHECK(loose(follow, w, 399) != nullptr);
+    GIANT_CHECK(follow.impact({-800.0 + 4.0 * 200, 0.5, 0.0}, 2.0f, 1e6f) == 1);
+    // Out of every piece's reach: nothing.
+    GIANT_CHECK(follow.impact({-800.0 + 4.0 * 200, 0.5, 50.0}, 2.0f, 1e6f) == 0);
+}
+
+GIANT_TEST("breakage: a kit of thousands of pieces: what touches is found as pair by pair") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ScenePhysics follow(physics);
+    follow.set_camera({3000.0, 10.0, 0.0}); // (rubble: no bodies to wait on)
+    Scene scene;
+    ground(scene);
+    // A wall 64 blocks wide and 60 high, every other row offset half a block (a brick bond), and
+    // loose blocks over it here and there not touching it.
+    world::Kit k;
+    k.name = "castle";
+    k.breakable = true;
+    for (int row = 0; row < 60; ++row) {
+        for (int i = 0; i < 64; ++i) {
+            k.pieces.push_back(cube({i + (row % 2 ? 0.5 : 0.0), 0.25 + 0.5 * row, 0.0}, {1.0f, 0.5f, 0.5f}));
+        }
+    }
+    scene.kits.push_back(k);
+    const EntityId c = place(scene, "castle", {0.0, 0.0, 0.0});
+    run(physics, follow, scene, 1);
+    // Knock out every block of row 30 but one at its west end: what is above stands on that one
+    // through the bond; then that one too, and everything above it falls.
+    std::vector<u32> row30;
+    for (u32 i = 1; i < 64; ++i) row30.push_back(30 * 64 + i);
+    for (const u32 i : row30) {
+        const DVec3 at = k.pieces[i].transform.position;
+        GIANT_CHECK(follow.impact(at, 0.01f, 1e6f) >= 1);
+    }
+    ScenePhysicsStats s = follow.stats();
+    GIANT_CHECK(s.rubble == 63);
+    GIANT_CHECK(follow.impact(k.pieces[30 * 64].transform.position, 0.01f, 1e6f) == 1 + 29 * 64);
+    s = follow.stats();
+    GIANT_CHECK(s.rubble == 64 + 29 * 64);
+    GIANT_CHECK(loose(follow, c, 59 * 64 + 63) != nullptr && loose(follow, c, 29 * 64) == nullptr);
 }
 
 GIANT_TEST("breakage: rubble lies on fixed things under it, never on its own building's pieces nor on falling ones") {

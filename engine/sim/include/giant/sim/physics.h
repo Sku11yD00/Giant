@@ -18,7 +18,8 @@
 //
 // Time moves in fixed steps of 1/60 s (the same result at any frame rate),
 // each spread over the job system's workers; step() runs as many as the
-// time given holds, at most `max_steps_per_call`, and keeps the remainder.
+// time given holds, at most `max_steps_per_call` (fewer when steps are slow:
+// step_budget_ms), and keeps the remainder.
 #pragma once
 
 #include "giant/core/jobs.h"
@@ -183,6 +184,11 @@ struct PhysicsSettings {
     // Fixed steps a step() call runs at most (time past them is dropped,
     // so a long frame slows the world down rather than freezing the game).
     u32 max_steps_per_call = 4;
+    // A step() call's time it aims to stay within (ms; 0: no aim): it runs only as many steps as the
+    // last call's cost a step fits in it (at least one), so heavy steps slow the world down at once
+    // instead of each frame running four, growing longer and owing more (a city falling at once
+    // took 190 ms frames on a 4-core machine). The rest is dropped, as past max_steps_per_call.
+    double step_budget_ms = 0.0; // (the editor and games: 10)
     Vec3 gravity{0.0f, -9.81f, 0.0f};
     // Hits under this (N s) are not reported (resting, rolling, a nudge).
     float min_hit_impulse = 50.0f;

@@ -522,6 +522,7 @@ struct PhysicsWorld::Impl {
     u64 steps = 0;
     u32 dropped = 0;
     double last_step_ms = 0.0;
+    double per_step_ms = 0.0; // the last call that stepped: its time a step (step_budget_ms's)
     u32 bodies = 0;
 
     struct Ragdoll {
@@ -2362,7 +2363,15 @@ u32 PhysicsWorld::step(double seconds) {
     // the frame ran). Those the last call got there and nobody sent again stand, before the
     // characters step.
     u32 steps = 0;
-    for (double left = m_impl->carried; left >= k_step_seconds && steps < m_impl->settings.max_steps_per_call; left -= k_step_seconds) {
+    // At most as many as the time budget holds at the last call's cost a step (at least one): a
+    // heavy step (a city's pieces falling) slows the world down at once, rather than running four
+    // a frame, making the frame longer and the next frame owe more.
+    u32 cap = m_impl->settings.max_steps_per_call;
+    if (m_impl->settings.step_budget_ms > 0.0 && m_impl->per_step_ms > 0.0) {
+        const double fit = std::floor(m_impl->settings.step_budget_ms / m_impl->per_step_ms);
+        cap = std::clamp<u32>(fit >= 1e6 ? 1000000u : static_cast<u32>(std::max(fit, 1.0)), 1u, cap);
+    }
+    for (double left = m_impl->carried; left >= k_step_seconds && steps < cap; left -= k_step_seconds) {
         ++steps;
     }
     if (steps > 0) {
@@ -2385,7 +2394,7 @@ u32 PhysicsWorld::step(double seconds) {
     }
     u32 run = 0;
     while (m_impl->carried >= k_step_seconds) {
-        if (run == m_impl->settings.max_steps_per_call) {
+        if (run == cap) {
             // Too far behind: drop the rest (slow motion, not a spiral of death).
             const double left = std::floor(m_impl->carried / k_step_seconds);
             m_impl->dropped += static_cast<u32>(std::min(left, 1e9));
@@ -2475,6 +2484,7 @@ u32 PhysicsWorld::step(double seconds) {
     m_moved.erase(std::unique(m_moved.begin(), m_moved.end()), m_moved.end());
     m_impl->last_step_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    if (run > 0) m_impl->per_step_ms = m_impl->last_step_ms / run;
     return run;
 }
 
