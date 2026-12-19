@@ -720,6 +720,7 @@ int run(const Options& options) {
     editor::WaterRocks water_rocks; // what stands in running water, parting it
     state.water_rocks = &water_rocks;
     editor::NavState nav(renderer.get(), &meshes, &scatter); // after what it reads
+    nav.set_loose(&physics.bodies().piece_poses()); // (buildings knocked down while simulating: walked through)
     state.nav = &nav;
     editor::WalkerState walkers(physics, nav); // after both: its characters and searches go first
     state.walkers = &walkers;

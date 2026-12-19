@@ -31,6 +31,7 @@
 #include "giant/core/jobs.h"
 #include "giant/nav/nav.h"
 #include "giant/render/renderer.h"
+#include "giant/sim/scene_physics.h"
 #include "giant/world/scene.h"
 
 #include <deque>
@@ -45,9 +46,13 @@ namespace giant::editor {
 
 class LiveReport;
 
-// The boxes an entity stands in the way with (none for those that do not).
+// Kit placements' pieces knocked loose while simulating, by placement (ScenePhysics::piece_poses).
+using LoosePieces = std::unordered_map<world::EntityId, std::vector<sim::PiecePose>>;
+
+// The boxes an entity stands in the way with (none for those that do not). `live`: pieces knocked
+// loose while simulating (left out, as the scene's kept damage's are).
 void nav_obstacles(const world::Scene& scene, const world::Entity& e, const render::Renderer* renderer,
-                   const MeshLibrary* meshes, std::vector<nav::Obstacle>& out);
+                   const MeshLibrary* meshes, std::vector<nav::Obstacle>& out, const LoosePieces* live = nullptr);
 
 // More cells than this under an entity's footprint: kept apart (m_large).
 inline constexpr usize k_large_cells = 64;
@@ -66,6 +71,11 @@ public:
     // Each frame: finished tiles taken, tiles checked and started, searches
     // moved on (at most nodes_per_frame samples between them).
     void update(const world::Scene& scene);
+    // The pieces knocked loose while simulating (not owned; null: none): a building brought down
+    // while playing is walked through, not round, once its tiles are built again (each update
+    // looks over the broken placements for those whose loose pieces changed). Stopping (no loose
+    // pieces) puts it back in the way.
+    void set_loose(const LoosePieces* loose) { m_loose = loose; }
     u32 nodes_per_frame = 1536;  // about 0.7 ms
     u32 tiles_in_flight = 2;
     u32 checks_per_frame = 32;   // built tiles looked at for changed inputs
@@ -144,6 +154,26 @@ private:
         std::vector<world::CellCoord> cells;
     };
     std::unordered_map<world::EntityId, Placed> m_placed;
+    const LoosePieces* m_loose = nullptr;
+    // Placements with loose pieces as last seen: how many, the first and last (poses are in piece
+    // order: a set put back and broken again differently shows), the frame that last changed, the
+    // frame last queued to be followed, and whether a change waits to be followed.
+    struct LooseSeen {
+        usize count = 0;
+        u32 first = 0;
+        u32 last = 0;
+        u64 changed = 0;
+        u64 queued = 0;
+        bool waiting = false;
+    };
+    std::unordered_map<world::EntityId, LooseSeen> m_loose_seen;
+    // A collapse goes on over many frames: a placement is followed once its pieces have stopped
+    // coming loose for k_loose_quiet frames, or every k_loose_every while they go on (its tiles are
+    // not built again and again meanwhile, nor do searches wait on them all that time).
+    static constexpr u64 k_loose_quiet = 10;
+    static constexpr u64 k_loose_every = 30;
+    void follow_loose(const world::Scene& scene);
+    void queue_refollow(world::EntityId id);
     std::unordered_map<world::CellCoord, std::vector<world::EntityId>, world::CellCoordHash> m_in_cell;
     std::unordered_map<world::CellCoord, u64, world::CellCoordHash> m_stamp; // the cell's entities changed
     std::unordered_set<world::EntityId> m_large; // placed with no cells: looked at for every tile
@@ -187,6 +217,7 @@ private:
     std::deque<world::EntityId> m_refollow;
     std::unordered_set<world::EntityId> m_refollowing;
     u32 refollows_per_frame = 256;
+    u32 refollow_pieces_per_frame = 16384; // kit pieces looked at by refollow a frame (at least one entity)
     bool stale_at(const world::Scene& scene, world::CellCoord cell) const;
     void refollow(const world::Scene& scene, usize count);
     SearchId m_next_search = 1;

@@ -84,7 +84,7 @@ i64 cell_floor(double metres) { return static_cast<i64>(std::floor(metres / worl
 } // namespace
 
 void nav_obstacles(const world::Scene& scene, const world::Entity& e, const render::Renderer* renderer,
-                   const MeshLibrary* meshes, std::vector<nav::Obstacle>& out) {
+                   const MeshLibrary* meshes, std::vector<nav::Obstacle>& out, const LoosePieces* live) {
     if (e.body != world::BodyKind::fixed || e.swing.on) return; // (hidden ones collide too)
     if (e.shape == world::Shape::mesh && (!e.animation.clip.empty() || !e.animation.matched.empty())) return; // a character, moving
     const world::Transform& t = e.transform;
@@ -102,6 +102,14 @@ void nav_obstacles(const world::Scene& scene, const world::Entity& e, const rend
         loose.assign(kit->pieces.size(), 0);
         for (const world::KeptPiece& p : kept->pieces) {
             if (p.piece < loose.size()) loose[p.piece] = 1;
+        }
+    }
+    if (live != nullptr) {
+        if (const auto it = live->find(e.id); it != live->end()) {
+            if (loose.empty()) loose.assign(kit->pieces.size(), 0);
+            for (const sim::PiecePose& p : it->second) {
+                if (p.piece < loose.size()) loose[p.piece] = 1;
+            }
         }
     }
     for (u32 i = 0; i < kit->pieces.size(); ++i) {
@@ -152,7 +160,7 @@ void NavState::unplace(world::EntityId id) {
 void NavState::follow_one(const world::Scene& scene, world::EntityId id) {
     const world::Entity* e = scene.find(id);
     Placed now;
-    if (e != nullptr) nav_obstacles(scene, *e, m_renderer, m_meshes, now.boxes);
+    if (e != nullptr) nav_obstacles(scene, *e, m_renderer, m_meshes, now.boxes, m_loose);
     const auto it = m_placed.find(id);
     if (it != m_placed.end() && same(it->second.boxes, now.boxes)) return; // as it was (moved nothing that matters)
     unplace(id);
@@ -222,6 +230,7 @@ void NavState::follow(const world::Scene& scene, const world::SceneChanges& chan
         m_check_next = 0;
         m_refollow.clear();
         m_refollowing.clear();
+        m_loose_seen.clear(); // (the new scene's broken placements are seen afresh: ids are used again)
         m_kits = scene.kits;
         if (m_meshes != nullptr) m_meshes_version = m_meshes->version();
         follow_all(scene);
@@ -437,17 +446,66 @@ bool NavState::stale_at(const world::Scene& scene, world::CellCoord cell) const 
 
 void NavState::refollow(const world::Scene& scene, usize count) {
     if (scene.identity() != m_scene) return; // (follow starts over first)
+    // (At most `count` entities and refollow_pieces_per_frame kit pieces a frame, one at least: a
+    // town's hundreds of broken houses are spread over frames.)
+    usize pieces = 0;
     for (usize n = 0; n < count && !m_refollow.empty(); ++n) {
         const world::EntityId id = m_refollow.front();
+        if (n > 0 && pieces >= refollow_pieces_per_frame) break;
+        if (const world::Entity* e = scene.find(id); e != nullptr && e->shape == world::Shape::kit) {
+            if (const world::Kit* kit = scene.find_kit(e->kit)) pieces += kit->pieces.size();
+        }
         m_refollow.pop_front();
         m_refollowing.erase(id);
         follow_one(scene, id);
     }
 }
 
+void NavState::queue_refollow(world::EntityId id) {
+    if (m_refollowing.insert(id).second) m_refollow.push_back(id);
+}
+
+void NavState::follow_loose(const world::Scene& scene) {
+    if (m_loose == nullptr && m_loose_seen.empty()) return;
+    if (scene.identity() != m_scene) return; // (follow starts over first)
+    // Only the broken placements, by count and ends each frame; each followed (queued, within
+    // refollow's budget) once its pieces have stopped coming loose a while.
+    if (m_loose != nullptr) {
+        for (const auto& [id, poses] : *m_loose) {
+            LooseSeen& seen = m_loose_seen[id];
+            const u32 first = poses.empty() ? 0 : poses.front().piece;
+            const u32 last = poses.empty() ? 0 : poses.back().piece;
+            if (seen.count != poses.size() || seen.first != first || seen.last != last) {
+                seen.count = poses.size();
+                seen.first = first;
+                seen.last = last;
+                seen.changed = m_frame;
+                if (!seen.waiting) seen.queued = m_frame; // (the wait to the next follow starts now)
+                seen.waiting = true;
+            }
+            if (seen.waiting && (m_frame - seen.changed >= k_loose_quiet || m_frame - seen.queued >= k_loose_every)) {
+                seen.waiting = false;
+                seen.queued = m_frame;
+                queue_refollow(id);
+            }
+        }
+    }
+    if (m_loose != nullptr && m_loose_seen.size() == m_loose->size()) return; // (none left the map)
+    for (auto it = m_loose_seen.begin(); it != m_loose_seen.end();) {
+        if (m_loose != nullptr && m_loose->contains(it->first)) {
+            ++it;
+            continue;
+        }
+        const world::EntityId id = it->first; // whole again (simulating stopped): in the way again
+        it = m_loose_seen.erase(it);
+        queue_refollow(id);
+    }
+}
+
 void NavState::update(const world::Scene& scene) {
     ++m_frame;
     follow_water(scene);
+    follow_loose(scene);
     refollow(scene, refollows_per_frame);
     // Tiles finished: kept (a tile whose inputs changed meanwhile is kept
     // for now and built again).
