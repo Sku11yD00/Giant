@@ -355,3 +355,110 @@ GIANT_TEST("physics drawn: not smooth, entities are posed where the last step le
         GIANT_CHECK(!follow.body_at(world::EntityId{999999}));
     }
 }
+
+namespace {
+
+BodyDesc lift_at(DVec3 at) {
+    BodyDesc d;
+    d.motion = Motion::kinematic;
+    d.position = at;
+    d.parts.push_back({BoxShape{{2.0f, 0.25f, 2.0f}}});
+    return d;
+}
+
+} // namespace
+
+GIANT_TEST("physics drawn: a character on a lift sent up every frame at 144 Hz is drawn on the lift as it is drawn") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground_box());
+    DVec3 lift{0.0, 1.0, 0.0};
+    const BodyId body = physics.add(lift_at(lift));
+    CharacterDesc c;
+    c.position = {0.0, 1.3, 0.0};
+    const CharacterId rider = physics.add_character(c);
+    for (int i = 0; i < 60; ++i) physics.step(k_step); // (stood on it)
+    GIANT_CHECK(physics.character_state(rider)->ground == body);
+    // Up at 6 m/s, as an animation would send it: where it is drawn each frame.
+    double worst = 0.0, worst_plain = 0.0;
+    for (int f = 0; f < 288; ++f) {
+        const double dt = 1.0 / 144.0;
+        lift.y += 6.0 * dt;
+        physics.move_kinematic(body, lift, Quat{});
+        physics.step(dt);
+        const CharacterState s = *physics.character_state(rider);
+        if (f < 30 || s.ground != body) continue;
+        const DVec3 feet = *physics.character_drawn(rider);
+        const double plain = (s.previous + (s.position - s.previous) * physics.step_fraction()).y;
+        worst = std::max(worst, std::fabs(feet.y - (lift.y + 0.25)));
+        worst_plain = std::max(worst_plain, std::fabs(plain - (lift.y + 0.25)));
+    }
+    GIANT_CHECK(worst < 0.01);       // (on the top as it is drawn)
+    GIANT_CHECK(worst_plain > 0.05); // (blended alone, it trails the lift: what this mends)
+}
+
+GIANT_TEST("physics drawn: carried in a turning hand, a character is drawn where the hand is sent; on still ground, between steps") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground_box());
+    const BodyId hand = physics.add(lift_at({0.0, 3.0, 0.0}));
+    CharacterDesc c;
+    c.position = {1.5, 3.25, 0.0};
+    const CharacterId rider = physics.add_character(c);
+    GIANT_CHECK(physics.carry_character(rider, hand));
+    physics.step(k_step);
+    const DVec3 held = physics.character_state(rider)->position; // (in the hand's frame: 1.5 m out along x)
+    float yaw = 0.0f;
+    double worst = 0.0;
+    for (int f = 0; f < 200; ++f) {
+        yaw += 0.02f; // (about 165 degrees a second)
+        const Quat turn = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, yaw);
+        const DVec3 at{std::sin(0.03 * f) * 4.0, 3.0 + 0.01 * f, 0.0};
+        physics.move_kinematic(hand, at, turn);
+        physics.step(1.0 / 144.0);
+        const Vec3 out = rotate(turn, Vec3{static_cast<float>(held.x), static_cast<float>(held.y - 3.0), static_cast<float>(held.z)});
+        const DVec3 want = at + DVec3{out.x, out.y, out.z};
+        worst = std::max(worst, length(*physics.character_drawn(rider) - want));
+    }
+    GIANT_CHECK(worst < 0.02);
+    // Let go, on the ground: drawn between steps as before.
+    physics.release_character(rider);
+    for (int i = 0; i < 120; ++i) physics.step(k_step);
+    physics.step(k_step * 0.5);
+    const CharacterState s = *physics.character_state(rider);
+    GIANT_CHECK(near(*physics.character_drawn(rider), s.previous + (s.position - s.previous) * physics.step_fraction(), 1e-9));
+    GIANT_CHECK(!physics.character_drawn(rider + 100));
+}
+
+GIANT_TEST("physics drawn: a character on a sliding sled is drawn on the sled as the sled is drawn") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    BodyDesc ice = ground_box();
+    ice.friction = 0.0f;
+    physics.add(ice);
+    BodyDesc sled;
+    sled.motion = Motion::dynamic;
+    sled.position = {-20.0, 0.25, 0.0};
+    sled.mass = 2000.0f;
+    sled.friction = 0.0f;
+    sled.parts.push_back({BoxShape{{2.0f, 0.25f, 2.0f}}});
+    const BodyId body = physics.add(sled);
+    CharacterDesc c;
+    c.position = {-20.0, 0.55, 0.0};
+    const CharacterId rider = physics.add_character(c);
+    for (int i = 0; i < 30; ++i) physics.step(k_step); // (stood on it)
+    physics.set_velocity(body, {8.0f, 0.0f, 0.0f}, {});
+    for (int i = 0; i < 10; ++i) physics.step(k_step);
+    // Sliding on at 8 m/s: the rider's place on it as drawn stays the same frame to frame.
+    double lo = 1e9, hi = -1e9;
+    int on = 0;
+    for (int f = 0; f < 144; ++f) {
+        physics.step(1.0 / 144.0);
+        if (physics.character_state(rider)->ground != body) continue;
+        ++on;
+        const double gap = physics.character_drawn(rider)->x - physics.drawn(body)->position.x;
+        lo = std::min(lo, gap);
+        hi = std::max(hi, gap);
+    }
+    GIANT_CHECK(on > 100 && hi - lo < 0.02);
+}

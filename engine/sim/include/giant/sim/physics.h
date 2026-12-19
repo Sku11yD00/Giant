@@ -455,6 +455,15 @@ public:
     // woken in it is taken back along its speed); one put somewhere with
     // set_transform since is drawn there.
     std::optional<DrawnPose> drawn(BodyId id) const;
+    // A character's feet where they are to be drawn now: between the last two
+    // steps (lerp(previous, position, step_fraction())), and on what carries
+    // it, climbs or holds it up (carrier, then the wall climbed, then the
+    // ground stood on, if that moves) as that is drawn this frame: its place
+    // on it blended between the steps and put where it is drawn (a kinematic
+    // body sent somewhere and not yet moved there: where it was sent, as its
+    // animation draws it; a dynamic one: drawn()). A rider on a lift, a
+    // giant's hand or a cutscene's platform stays on it at any frame rate.
+    std::optional<DVec3> character_drawn(CharacterId id) const;
 
     // Characters (see CharacterDesc). k_no_character when the description
     // has bad numbers (a radius too big for the height) or the world is full.

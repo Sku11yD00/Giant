@@ -2745,6 +2745,55 @@ std::optional<DrawnPose> PhysicsWorld::drawn(BodyId id) const {
     return out;
 }
 
+std::optional<DVec3> PhysicsWorld::character_drawn(CharacterId id) const {
+    const auto it = m_impl->characters.find(id);
+    if (it == m_impl->characters.end()) return std::nullopt;
+    const Impl::Character& ch = it->second;
+    const JPH::CharacterVirtual& c = *ch.body;
+    const DVec3 now = from_jolt_r(c.GetPosition());
+    const double f = step_fraction();
+    const DVec3 between = ch.previous + (now - ch.previous) * f;
+    // What it rides: carried, else the wall it climbs, else what it stands on.
+    JPH::BodyID on = ch.carrier;
+    if (on.IsInvalid() && (ch.climbing || ch.mantling)) on = ch.wall;
+    if (on.IsInvalid() && c.GetGroundState() != JPH::CharacterVirtual::EGroundState::InAir) on = c.GetGroundBodyID();
+    if (on.IsInvalid()) return between;
+    const JPH::Body* b = m_impl->system.GetBodyLockInterfaceNoLock().TryGetBody(on);
+    if (b == nullptr || b->IsStatic() || !b->IsInBroadPhase()) return between;
+    // Where it is now, where it was as the last step began (kept for it, or it did not move),
+    // and where it is drawn this frame.
+    const JPH::RVec3 at = b->GetPosition();
+    const JPH::Quat turn = b->GetRotation();
+    JPH::RVec3 was = at;
+    JPH::Quat was_turn = turn;
+    const BodyId body = to_id(on);
+    const usize i = on.GetIndex();
+    if (i < m_impl->drawn_from.size() && m_impl->drawn_from[i].id == body && m_impl->drawn_from[i].step == m_impl->steps) {
+        was = m_impl->drawn_from[i].position;
+        was_turn = m_impl->drawn_from[i].rotation;
+    }
+    JPH::RVec3 shown = at;
+    JPH::Quat shown_turn = turn;
+    if (b->IsKinematic()) {
+        if (const auto sent = m_impl->kinematic_sent.find(body); sent != m_impl->kinematic_sent.end()) {
+            const Impl::KinematicMove& m = m_impl->kinematic_moves[sent->second];
+            if (!m.body.IsInvalid()) {
+                shown = to_jolt(m.position);
+                shown_turn = to_jolt(m.rotation);
+            }
+        }
+    } else if (const std::optional<DrawnPose> d = drawn(body)) {
+        shown = to_jolt(d->position);
+        shown_turn = to_jolt(d->rotation);
+    }
+    // Its place on it then and now, blended, put where it is drawn.
+    const JPH::Vec3 then_on = was_turn.Conjugated() * JPH::Vec3(to_jolt(ch.previous) - was);
+    const JPH::Vec3 now_on = turn.Conjugated() * JPH::Vec3(to_jolt(now) - at);
+    const JPH::Vec3 on_it = then_on + (now_on - then_on) * static_cast<float>(f);
+    const DVec3 out = from_jolt_r(shown + JPH::RVec3(shown_turn * on_it));
+    return finite(out) ? out : between;
+}
+
 std::optional<CharacterDesc> PhysicsWorld::character_desc(CharacterId id) const {
     const auto it = m_impl->characters.find(id);
     if (it == m_impl->characters.end()) return std::nullopt;

@@ -312,9 +312,10 @@ void PlayState::after_step(EditorCamera& camera, double seconds) {
     const std::optional<sim::CharacterState> s = player();
     if (!s) return;
     const double dt = std::isfinite(seconds) ? std::max(seconds, 0.0) : 0.0; // (a frame of no countable time: none)
-    // Between the last two fixed steps, by how far time is into the next.
-    const double t = m_physics.world().step_fraction();
-    const DVec3 at = s->previous + (s->position - s->previous) * t;
+    // Between the last two fixed steps, by how far time is into the next, and on what it rides
+    // as that is drawn this frame (a lift, a giant's hand, a cutscene's platform).
+    const std::optional<DVec3> drawn = m_physics.world().character_drawn(m_player);
+    const DVec3 at = drawn ? *drawn : s->position;
     const double eye = at.y + static_cast<double>(m_settings.eye_height);
     // Up a step (a small rise while on the ground): eased. Anything else
     // (falling, jumping, down a step) followed at once.

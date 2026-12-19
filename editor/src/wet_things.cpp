@@ -205,7 +205,7 @@ void WetThings::decals(const sim::PhysicsWorld& physics, std::vector<render::Dec
             const float top = all ? c->height + k_character_margin : w.line * c->height + 0.5f * k_waterline;
             const float height = std::max(top - k_feet_gap, k_margin);
             const float across = 2.0f * (c->radius + k_character_margin);
-            const DVec3 feet = lerp(s->previous, s->position, physics.step_fraction());
+            const DVec3 feet = physics.character_drawn(w.character).value_or(s->position);
             d.position = feet + DVec3{0.0, static_cast<double>(k_feet_gap + 0.5f * height), 0.0};
             d.size = {across, height, across};
             d.softness = all ? 0.0f : std::min(k_waterline / height, 0.5f);
