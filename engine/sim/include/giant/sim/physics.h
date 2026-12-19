@@ -657,8 +657,14 @@ public:
     // and with fixed_only only fixed ones: what something can rest on for good.
     // With `body`, only that body; and with `part` too, only that part of
     // it (a compound's: RayHit::part), the others passed through.
+    // With surfaces_only, a ray starting inside a convex body meets nothing there (not a hit at its
+    // start) and back faces are passed through: only surfaces met from outside (what a particle
+    // leaving one meets next). A ray starting exactly on a convex face and going in passes
+    // through that body (Jolt meets a face only past the start); a particle is born off the
+    // surface for that.
     struct RayFilter {
         bool fixed_only = false;
+        bool surfaces_only = false;
         std::function<bool(BodyId, u64)> accept;
         BodyId body = k_no_body;
         std::optional<u32> part;

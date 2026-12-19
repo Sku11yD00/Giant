@@ -1135,7 +1135,7 @@ GIANT_TEST("effects commands: waterfalls' mist and spray turned off, their amoun
     r = f.run("get_water_falls");
     GIANT_CHECK(r.ok && r.value["found"] == 1 && r.value["falls"].size() == 1);
     GIANT_CHECK(r.value["falls"][0]["river"] == "beck" && r.value["falls"][0]["foot"] == 2 &&
-                r.value["falls"][0]["drop"] == 20.0);
+                std::fabs(r.value["falls"][0]["drop"].get<double>() - 20.0) < 0.05);
     GIANT_CHECK(f.run("get_water_falls", {{"most", 0}}).value["falls"].empty());
     // Only what is given changes.
     GIANT_CHECK(f.run("set_water_falls", {{"on", true}}).value["amount"] == 2.5);

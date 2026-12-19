@@ -43,6 +43,7 @@
 #include "cutscene_export.h"
 #include "cutscene_state.h"
 #include "effects_state.h"
+#include "particle_world.h"
 #include "event_effects.h"
 #include "water_falls.h"
 #include "water_rocks.h"
@@ -106,6 +107,7 @@
 #include "giant/core/thread_time.h"
 #include "giant/platform/crash_report.h"
 #include "giant/platform/line_reader.h"
+#include "giant/platform/process_memory.h"
 #include "giant/platform/window.h"
 #include "giant/render/renderer.h"
 #include "giant/rhi/rhi.h"
@@ -658,6 +660,7 @@ int run(const Options& options) {
     state.world = &world_streaming;
     editor::TerrainMeshes terrain_meshes(renderer.get()); // after the renderer: released first
     state.terrain_meshes = &terrain_meshes;
+    state.machine_memory = platform::physical_memory();
     editor::TerrainPaintSync terrain_paint; // the tiles' paint, handed to the renderer
     editor::FoliageGroundSync foliage_ground; // the ground (and stomps) GPU foliage grows on
     editor::FoliageMaskSync foliage_mask;     // where its masked layers may grow (areas, erased, water)
@@ -695,6 +698,7 @@ int run(const Options& options) {
     editor::SwingState swing(renderer.get(), &meshes);
     state.swing = &swing;
     editor::EffectsState effects; // entities' effects and spawned ones, born as particles
+    const editor::PhysicsParticleWorld particle_world(physics.world()); // what their particles meet
     state.effects = &effects;
     editor::CutsceneState cutscenes; // the cutscene playing: the view, its entities, its events
     state.cutscenes = &cutscenes;
@@ -1232,6 +1236,7 @@ int run(const Options& options) {
         input.occluders = occluder_frame;
         input.wind = weather.wind();
         input.particle_styles = effects.styles();
+        input.particle_world = &particle_world; // (what colliding styles' particles meet: traced at birth)
         hair.place(&animation, &physics.poses(), &walkers.poses(), &swing.poses(), &ragdolls.poses(), &growth.poses()); // where each is drawn this frame
         input.hair = hair.draws();
         const bool drawn = scene_target.valid();

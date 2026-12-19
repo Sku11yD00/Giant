@@ -327,6 +327,7 @@ GroundReliefStats GroundRelief::stats() const {
         if (image.done && !image.image) ++s.failed;
     }
     s.built = m_built;
+    s.held = m_held;
     s.last_build_ms = m_last_build_ms;
     return s;
 }
@@ -510,13 +511,18 @@ void GroundRelief::update(const world::Terrain& terrain, const DVec3& camera) {
     const auto now = std::chrono::steady_clock::now();
     const double seconds = std::chrono::duration<double>(now - m_last_time).count();
     const double moved = std::hypot(camera.x - m_last_camera.x, camera.z - m_last_camera.z);
-    if (m_seen && seconds > 1e-4) m_speed += (moved / seconds - m_speed) * std::min(seconds * 4.0, 1.0);
+    // (A cut is not flight: a camera put somewhere else in one frame (a respawn, a cutscene's cut,
+    // fast travel) would read as thousands of metres a second and hold relief off for seconds
+    // after it, where it is looked at from the first frame.)
+    const bool cut = seconds > 1e-4 && moved > k_cut_metres && moved / seconds > k_cut_speed;
+    if (m_seen && seconds > 1e-4 && !cut) m_speed += (moved / seconds - m_speed) * std::min(seconds * 4.0, 1.0);
     m_last_time = now;
     m_last_camera = camera;
     m_seen = true;
     const std::optional<double> under = terrain.height_at(camera.x, camera.z);
     const bool held = on && !m_finishing && (m_speed > max_speed || (under && camera.y - *under > max_height));
     bool settled = !reading;
+    m_held = wanted && held;
     if (wanted && !reading && !held) {
         // Nearest first: the camera's tile, then the ring.
         std::vector<world::CellCoord> cells;

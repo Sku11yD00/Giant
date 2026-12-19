@@ -5,6 +5,7 @@
 #include "../src/physics_state.h"
 #include "../src/play_state.h"
 #include "../src/lakes_filling.h"
+#include "../src/particle_world.h"
 #include "../src/water_wake.h"
 
 #include "giant_test.h"
@@ -796,6 +797,37 @@ GIANT_TEST("physics stress: a cutscene's most tracks (64) drive their bodies thr
     const double gone = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     std::printf("[stress] let 64 go: %.3f ms\n", gone);
     GIANT_CHECK(f.physics.driven() == 0 && all / 240.0 < 1.0);
+}
+
+GIANT_TEST("physics: particles meet the physics world's bodies (a cast along a segment), characters' bodies left out") {
+    Fixture f;
+    f.create({{"shape", "plane"}, {"position", {0, 0, 0}}, {"scale", {100, 1, 100}}});
+    f.create({{"shape", "cube"}, {"position", {5, 1, 0}}, {"scale", {1, 2, 4}}});
+    f.physics.flush(f.state.scene);
+    const editor::PhysicsParticleWorld world(f.physics.world());
+    render::ParticleHit hit;
+    // Down onto the plane: a quarter of the way.
+    GIANT_CHECK(world.cast({0.0, 1.0, 0.0}, {0.0, -3.0, 0.0}, hit));
+    GIANT_CHECK(std::fabs(hit.fraction - 0.25) < 1e-3 && std::fabs(hit.point.y) < 1e-3 && hit.normal.y > 0.99f);
+    // Along x into the cube's face at x 4.5.
+    GIANT_CHECK(world.cast({0.0, 1.0, 0.0}, {9.0, 1.0, 0.0}, hit));
+    GIANT_CHECK(std::fabs(hit.point.x - 4.5) < 1e-3 && hit.normal.x < -0.99f);
+    // Nothing between, or no length: nothing met.
+    GIANT_CHECK(!world.cast({0.0, 1.0, 0.0}, {2.0, 1.0, 0.0}, hit));
+    GIANT_CHECK(!world.cast({0.0, 1.0, 0.0}, {0.0, 1.0, 0.0}, hit));
+    // A character's body is passed through (sparks from a shot are born inside the one firing it).
+    sim::CharacterDesc d;
+    d.position = {2.0, 0.0, 0.0};
+    const sim::CharacterId c = f.physics.world().add_character(d);
+    GIANT_CHECK(c != sim::k_no_character);
+    // (A plain ray meets it: it is there to be passed.)
+    const std::optional<sim::RayHit> plain = f.physics.world().raycast({0.0, 1.0, 0.0}, {1.0f, 0.0f, 0.0f}, 9.0);
+    GIANT_CHECK(plain.has_value() && plain->point.x < 4.0);
+    GIANT_CHECK(world.cast({0.0, 1.0, 0.0}, {9.0, 1.0, 0.0}, hit) && std::fabs(hit.point.x - 4.5) < 1e-3);
+    // From inside the cube outwards, nothing is met (a spark born in it flies out); from inside
+    // towards a face it reaches from behind, that face is not met either.
+    GIANT_CHECK(!world.cast({5.0, 1.0, 0.0}, {9.0, 1.0, 0.0}, hit));
+    GIANT_CHECK(!world.cast({5.0, 1.0, 0.0}, {5.0, 1.0, 3.0}, hit));
 }
 
 GIANT_TEST("physics stress: 64 tracks growing every frame rescale their bodies, never compounded") {

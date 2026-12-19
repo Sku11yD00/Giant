@@ -1492,7 +1492,9 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   changed since is thrown away. None is built while the camera moves
   faster than 25 m/s over the ground or is more than 120 m above it
   (`max_speed`, `max_height`: ground flown over is not looked at
-  closely, and every tile built costs its voxels and shadows again); a
+  closely, and every tile built costs its voxels and shadows again; a
+  camera put more than 64 m off in one frame, a cut or a respawn, is
+  not flight and does not count towards the speed); a
   loading screen builds whatever. `set_terrain_relief` turns it off or
   sets `detail` and `reach` (a machine's settings, not the world's). A
   relief image keeps its levels of 1024 texels a side and less (finer
@@ -1676,6 +1678,16 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   .raw; square, little-endian) and PGM (P5 or P2, 8 or 16 bit), up to
   16384 a side, sampled bilinearly into tiles at the terrain's spacing; a
   `to` on a cell's edge also sets the first samples of a tile past it.
+  **Memory.** A loaded tile holds about 270 bytes a height sample (1.1 MB a
+  tile of 64: its mesh twice over, as clusters for the voxels and laid
+  out to stream to the GPU, plus heights and physics;
+  `terrain_memory`, `get_terrain`'s `memory_mb`). The commands that add
+  tiles refuse ground that would take over half the machine's RAM
+  (`EditorState::machine_memory`, `platform::physical_memory`) and say
+  how many tiles fit: the 16,384 tiles the limits allow are 18 GB, which
+  ran a 16 GB machine out of memory in the landscape stress test. Ground
+  that size is an open world's, which keeps the tiles within its load
+  radius only (1,536 m: some 1,800 tiles, 2 GB).
 - **Scatter (N3 part 6).** Rules for strewing things over the ground
   (`engine/world/include/giant/world/scatter.h`; the layer types are scene
   data in `scene.h`, saved with scenes and in world.json). A layer's points
@@ -1907,7 +1919,16 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   footfalls): a texel holds the clock tick it stands up again at (ticks
   of 0.25 s, wrapping at 65535; 90 s to stand) and a gone bit where the
   dent lowered the ground 0.12 m or more; `stand` lets tiles go once all
-  is up and none gone; stopping the simulation clears it. The editor's
+  is up and none gone; stopping the simulation clears it. A press works
+  only on the texels within the dent's reach (each row's runs, from the
+  dent's ellipse: bent, bent flat, torn; a new tile's flat and torn runs
+  are filled, no texel read), a tile each on the physics' workers when
+  the dent is big: a giant's crater (200 m: 5.8 million texels in its
+  square) was 65 ms of one frame on the main thread, found by
+  `tools/landscape_stress_probe.py` (which tries to break the ground:
+  the most tiles, flights, stomp storms, the biggest brushes, cliffs,
+  textured layers with relief), and is 7 ms on three workers (20 ms
+  alone). The editor's
   `FoliageGroundSync` sends the tiles within the largest reach (plus a
   tile) of the camera when their version changes, the crushed ones
   (`PhysicsState::take_crushed`) among them, and drops tiles two tiles
@@ -6127,6 +6148,44 @@ over the ground place, 1.6 and 0.8 m, from two starts half a period apart
 as the waves are, scaled back to one's spread where they cross-fade;
 `white_lumps`): the waves' few crests alone lie in a regular lattice of
 dots.
+A fall itself is a sheet (`WaterMeshes::fall_sheets`: every run of a
+flowing river's stretches dropping 0.35 m a metre or more, 1.5 m or more in
+all, is drawn as one, in place of its flat stretches): the water leaves
+each lip level at 1.3 times the river's speed (1 to 8 m/s) and falls free,
+thrown out in an arc clear of the rock; where the river's own surface is
+higher than the arcs from every lip above (the arcs' upper hull, one pass),
+it runs down that. Its rows follow the river's channel, centred on its path
+and as wide as its banks there (round a bend under a fall too; straight on
+past the river's end, out on the lake or sea it ends in). It lands where
+its arc meets the river below, on its level there however that slopes; a
+river that ends in the air ends its sheet straight down from its end, and
+a sheet that lands past its run's foot starts the next run from where it
+landed (stairs never overlap). A row across it at every path point it
+passes, and through the air every 0.05 s of falling or a 48th of the fall
+so far if that is longer (never on rock: a long chute costs its path's
+points alone), drawn after the river's own stretches (over the pool it
+lands on). `WaterFalls` takes its falls from the same sheets:
+a foot (mist, spray, splash) where the sheet lands at its end, and part way
+down wherever it comes out of the air on to water running at 0.75 a metre
+or less after 1.5 m or more of drop.
+Each corner carries the seconds fallen, the metres across and the fall's
+width (`WaterVertex::fall_*`: the look's spare bits hold the time in
+256ths of a second, up to 512 s, and the place across in fifteenths of the
+width, the rapids' float the width: the vertex stays 32 bytes). water.slang breaks the sheet up
+as it falls: whole and glassy over the lip (0.12 s; the rock behind shows
+through it: a sheet is 0.4 m of water at most, a quarter of that broken up), then
+strands (0.35 m across) gathered in clumps (1.1 m), covering 0.3 of it at a
+slow river's foot to 0.92 of a fast one's (6 m/s) in the air, 0.94 running
+down rock (told by its slope: under 1.2 rock, over 2.4 air), its edges
+drawn in raggedly (up to 0.22 of its width, 0.7 m). The water pass blends a
+sheet over what is drawn behind it by its cover (straight alpha; all other
+water writes alpha 1, as without), from either side; a pixel no water
+covers is left at once. The pattern is the water's own: its place across
+and the moment it left the lip (the surf's clock less the time fallen,
+cross-faded over the clock's last second at one pattern's spread), so
+strands fall with the water and draw out as it speeds up; the cut's edge
+is never finer than a pixel, and past where a pixel holds many strands
+their share covers it evenly (no shimmer).
 Still, slow water never foams but at the shore. A sloping surface is lit
 as it leans (its slope added to the waves'; the bed seen through it
 bent only by the waves, not by its lean), and the caustics under it
@@ -6357,6 +6416,48 @@ scene's, without the water); lit at their centres, a big puff half in
 shadow is lit evenly; a particle whose centre is off the screen while its
 quad reaches onto it takes the lamps of the cluster at the screen's edge
 nearest its centre.
+
+### Particles that meet the world
+
+A style may `collide` (`ParticleCollide`: bounce, stick or die) with
+`FrameInput::particle_world`, an interface the editor gives over the physics
+world (`editor/src/particle_world.h`: a ray cast along a segment against the
+bodies near the camera, characters' left out). Still nothing is simulated:
+each such particle's path is traced once, at birth, on the CPU
+(`ParticleRing::trace`), in at most `k_particle_world_segments` (8) chords of
+the closed form a leg. Where a chord meets something, the age the path itself
+crosses that surface's plane is found by halving within the segment, and the
+path up to there is cast once more (in a corner it may meet another surface
+first). That leg is then gone at that age (a negative `stop`), and the next
+leg is another record born with it, in the same frame's span: the same
+`born`, seed, style and life, its own `start` (the age it begins at, before
+which it is not drawn), from where the last leg was at that age (on the
+surface's plane, a centimetre off it; from the point met itself if that
+would put it past something else) with its speed off the surface (the share
+`bounce` of its speed into it kept, `friction` of its speed along it lost).
+After `bounces` bounces, or slower than 0.3 m/s, or for `stick`, the last leg
+rests there (starting and stopping at once); `die` leaves no next leg. A
+bouncing leg that would rest on a steep surface (facing less than 60 degrees
+up) slides off it once instead. Its look, opacity and wobble go by its whole
+age, so a bounce does not pop; the path traced is the one drawn, wobble and
+all, and a resting leg holds its wobble where it stopped (so a stuck leaf does
+not drift off what it stuck to). A path is cast in chords from 0.1 s growing
+half again each (eight at most, the last to the end of its life), and where a
+chord meets something the curve is halved down to the point met. A hit the
+path is leaving (born on or in a surface, moving off it) is not a hit. Lift
+and drag are kept as two half floats in one word (`lift_drag`), and the CPU
+traces with those same halves, so the GPU draws exactly the traced path. A
+burst's flat `ground` stands only where the path met nothing (beyond what
+physics holds). Costs: a short cast is about 0.4 microseconds against physics (release,
+rolling ground among 400 boxes: the sim physics stress test); a frame
+traces at most `k_max_particles_colliding` (2,048) particles (past them left
+out) and casts at most `k_max_particle_casts` (2,048) segments (past them the
+rest are born meeting nothing, `untraced`, though a burst's ground still
+stops them), so a huge burst cannot hold the frame (about 1 ms with the tracing). The `born`
+stat counts records: each bounce is one more. Built in: sparks, debris_chips and splinters bounce, leaves stick,
+embers die. Limits: what moves after a particle is born is not seen (a door
+swung shut, a body falling); water surfaces are not met; nothing is met
+beyond the bodies physics holds near the camera.
 
 ## Effects (effects plan FX2, FX3, FX4)
 
