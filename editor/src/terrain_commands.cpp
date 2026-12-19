@@ -53,8 +53,9 @@ constexpr usize k_max_terrain_samples = 4 * k_max_samples_per_command;
 constexpr usize k_max_points = 4096;
 
 // Heights one set_ground_recipe may take through steps (each sample once a step that reaches its
-// tile, in the list as it was and as it is): a few seconds' work at the worst.
-constexpr usize k_max_recipe_work = 8 * k_max_samples_per_command;
+// tile, in the list as it was and as it is): a few seconds' work at the worst. (Room for the
+// most rain over the largest outline twice, a change to such a step: 2 x 69.5 million.)
+constexpr usize k_max_recipe_work = 9 * k_max_samples_per_command;
 
 // Every terrain edit is made to the ground as authored: dents pressed in
 // while simulating are lifted for it (and its snapshots), and put back
