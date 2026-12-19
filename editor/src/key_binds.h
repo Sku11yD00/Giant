@@ -3,6 +3,8 @@
 // something to press: grow her, call her, ride, speak.
 #pragma once
 
+#include "player_keys.h"
+
 #include "giant/ai/commands.h"
 #include "giant/core/types.h"
 #include "giant/platform/input.h"
@@ -63,6 +65,10 @@ public:
     void drop_waiting() { m_waiting.clear(); }
     usize waiting() const { return m_waiting.size(); }
     static constexpr usize k_most_waiting = 16;
+
+    // The player's keys (the game's settings, player_keys.h): a bind is pressed with the key the
+    // player moved it to, and a key the player's moves take runs no bind.
+    PlayerKeys keys = PlayerKeys::defaults();
 
     const std::optional<Pressed>& last() const { return m_last; }
     u64 presses() const { return m_presses; }

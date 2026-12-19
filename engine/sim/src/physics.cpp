@@ -522,6 +522,9 @@ struct PhysicsWorld::Impl {
     u64 steps = 0;
     u32 dropped = 0;
     double last_step_ms = 0.0;
+    double per_step_ms = 0.0; // the time a step, smoothed over the calls that stepped (step_budget_ms's)
+    u32 budget_cap = 0;       // steps a call the budget allows now (0: not known yet)
+    u32 budget_room = 0;      // calls in a row that had room for more than budget_cap
     u32 bodies = 0;
 
     struct Ragdoll {
@@ -2308,6 +2311,48 @@ void PhysicsWorld::move_kinematic(BodyId id, const DVec3& position, const Quat& 
     }
 }
 
+namespace {
+// Marks a ScaledShape made by rescale_kinematic (its inner shape: the one the body was made with).
+constexpr JPH::uint64 k_rescaled_shape = 0x6769616e74726573ull; // "giantres"
+} // namespace
+
+bool PhysicsWorld::rescale_kinematic(BodyId id, Vec3 by) {
+    if (!contains(id) || !finite(by) || m_impl->is_character_body(from_id(id))) return false;
+    if (m_impl->ragdoll_bones.contains(id)) return false;
+    JPH::BodyInterface& bodies = m_impl->bodies_interface();
+    if (bodies.GetMotionType(from_id(id)) != JPH::EMotionType::Kinematic) return false;
+    JPH::RefConst<JPH::Shape> base = bodies.GetShape(from_id(id));
+    if (base == nullptr) return false;
+    if (base->GetSubType() == JPH::EShapeSubType::Scaled && base->GetUserData() == k_rescaled_shape) {
+        base = static_cast<const JPH::ScaledShape*>(base.GetPtr())->GetInnerShape();
+    }
+    const bool plain = std::fabs(by.x - 1.0f) < 1e-6f && std::fabs(by.y - 1.0f) < 1e-6f && std::fabs(by.z - 1.0f) < 1e-6f;
+    JPH::RefConst<JPH::Shape> made = base;
+    if (!plain) {
+        const JPH::Vec3 scale = to_jolt(by);
+        if (by.x == 0.0f || by.y == 0.0f || by.z == 0.0f || !base->IsValidScale(scale)) return false;
+        JPH::Ref<JPH::Shape> scaled = new JPH::ScaledShape(base, scale);
+        scaled->SetUserData(k_rescaled_shape);
+        made = scaled;
+    }
+    // (Kinematic: no mass to bring in line.) What rested on it or now meets it is woken, over where
+    // it was and where it now reaches: a shrink leaves nothing asleep in the air.
+    const auto bounds = [&] {
+        const JPH::BodyLockRead lock(m_impl->system.GetBodyLockInterfaceNoLock(), from_id(id));
+        return lock.Succeeded() ? lock.GetBody().GetWorldSpaceBounds() : JPH::AABox();
+    };
+    JPH::AABox around = bounds();
+    bodies.SetShape(from_id(id), made, false, JPH::EActivation::Activate);
+    around.Encapsulate(bounds());
+    if (around.IsValid()) m_impl->wake_in(around);
+    return true;
+}
+
+namespace {
+// Calls in a row with room for another step before the step budget allows it.
+constexpr u32 k_budget_rise = 8;
+} // namespace
+
 u32 PhysicsWorld::step(double seconds) {
     const auto start = std::chrono::steady_clock::now();
     m_moved.clear();
@@ -2325,7 +2370,33 @@ u32 PhysicsWorld::step(double seconds) {
     // the frame ran). Those the last call got there and nobody sent again stand, before the
     // characters step.
     u32 steps = 0;
-    for (double left = m_impl->carried; left >= k_step_seconds && steps < m_impl->settings.max_steps_per_call; left -= k_step_seconds) {
+    // At most as many as the time budget holds at the last call's cost a step (at least one): a
+    // heavy step (a city's pieces falling) slows the world down at once, rather than running four
+    // a frame, making the frame longer and the next frame owe more.
+    // The cost a step is smoothed, and the cap rises only after k_budget_rise calls in a row with
+    // room for more (it falls at once): a cost hovering near a boundary does not flip the frame
+    // between one step and two.
+    u32 cap = m_impl->settings.max_steps_per_call;
+    if (m_impl->settings.step_budget_ms > 0.0 && m_impl->per_step_ms > 0.0) {
+        // (A frame long for other reasons keeps its steps: the budget is at least step_budget_share
+        // of the time this call covers, so that only steps that are themselves most of a frame are
+        // left out. A machine drawing a frame a second still runs its four cheap steps.)
+        const double budget = std::max(m_impl->settings.step_budget_ms,
+                                       static_cast<double>(m_impl->settings.step_budget_share) * seconds * 1000.0);
+        const double fit = std::min(std::floor(budget / m_impl->per_step_ms), static_cast<double>(cap));
+        const u32 fits = static_cast<u32>(std::max(fit, 1.0));
+        if (m_impl->budget_cap == 0 || fits < m_impl->budget_cap) {
+            m_impl->budget_cap = fits;
+            m_impl->budget_room = 0;
+        } else if (fits > m_impl->budget_cap && ++m_impl->budget_room >= k_budget_rise) {
+            m_impl->budget_cap = std::min(m_impl->budget_cap + 1, cap);
+            m_impl->budget_room = 0;
+        } else if (fits == m_impl->budget_cap) {
+            m_impl->budget_room = 0;
+        }
+        cap = std::min(cap, m_impl->budget_cap);
+    }
+    for (double left = m_impl->carried; left >= k_step_seconds && steps < cap; left -= k_step_seconds) {
         ++steps;
     }
     if (steps > 0) {
@@ -2348,7 +2419,7 @@ u32 PhysicsWorld::step(double seconds) {
     }
     u32 run = 0;
     while (m_impl->carried >= k_step_seconds) {
-        if (run == m_impl->settings.max_steps_per_call) {
+        if (run == cap) {
             // Too far behind: drop the rest (slow motion, not a spiral of death).
             const double left = std::floor(m_impl->carried / k_step_seconds);
             m_impl->dropped += static_cast<u32>(std::min(left, 1e9));
@@ -2438,6 +2509,10 @@ u32 PhysicsWorld::step(double seconds) {
     m_moved.erase(std::unique(m_moved.begin(), m_moved.end()), m_moved.end());
     m_impl->last_step_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    if (run > 0) {
+        const double now = m_impl->last_step_ms / run;
+        m_impl->per_step_ms = m_impl->per_step_ms > 0.0 ? 0.7 * m_impl->per_step_ms + 0.3 * now : now;
+    }
     return run;
 }
 
@@ -2764,9 +2839,26 @@ std::optional<RayHit> PhysicsWorld::raycast(const DVec3& origin, const Vec3& dir
         } part_filter;
         part_filter.compound = static_cast<const JPH::CompoundShape*>(root.GetPtr());
         part_filter.part = *filter.part;
+        JPH::RayCastSettings settings;
+        if (filter.surfaces_only) {
+            settings.SetBackFaceMode(JPH::EBackFaceMode::IgnoreBackFaces);
+            settings.mTreatConvexAsSolid = false;
+        }
         JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> closest;
-        m_impl->system.GetNarrowPhaseQuery().CastRay(ray, JPH::RayCastSettings{}, closest, {}, {}, body_filter,
-                                                     part_filter);
+        m_impl->system.GetNarrowPhaseQuery().CastRay(ray, settings, closest, {}, {}, body_filter, part_filter);
+        if (!closest.HadHit()) return std::nullopt;
+        result = closest.mHit;
+    } else if (filter.surfaces_only) {
+        JPH::RayCastSettings settings;
+        settings.SetBackFaceMode(JPH::EBackFaceMode::IgnoreBackFaces);
+        settings.mTreatConvexAsSolid = false;
+        JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> closest;
+        if (filter.fixed_only) {
+            const JPH::SpecifiedBroadPhaseLayerFilter broad{JPH::BroadPhaseLayer(layers::fixed)};
+            m_impl->system.GetNarrowPhaseQuery().CastRay(ray, settings, closest, broad, {}, body_filter);
+        } else {
+            m_impl->system.GetNarrowPhaseQuery().CastRay(ray, settings, closest, {}, {}, body_filter);
+        }
         if (!closest.HadHit()) return std::nullopt;
         result = closest.mHit;
     } else if (filter.fixed_only) {

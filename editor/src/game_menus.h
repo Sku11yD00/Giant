@@ -36,6 +36,8 @@
 // does.
 #pragma once
 
+#include "player_keys.h"
+
 #include "giant/core/jobs.h"
 #include "giant/core/math.h"
 #include "giant/core/types.h"
@@ -48,7 +50,12 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
+
+namespace giant::ui {
+class Values;
+} // namespace giant::ui
 
 namespace giant::editor {
 
@@ -75,6 +82,11 @@ public:
         // The window's size in points while it is not fullscreen (0: as the program makes it; else 320 to
         // 7680 by 240 to 4320).
         u32 window_width = 0, window_height = 0;
+        // The language the game's text is shown in (a world::Language's code; empty or one the world has not:
+        // the game's own). The settings menu's Language goes through the world's languages.
+        std::string language;
+        // The player's keys: their moves', and the world's binds they moved (player_keys.h; the Controls page sets them).
+        PlayerKeys keys = PlayerKeys::defaults();
         bool operator==(const Settings&) const = default;
     };
     const Settings& settings() const { return m_settings; }
@@ -170,16 +182,31 @@ public:
     void wait();
     static constexpr usize k_rows = 8;
 
-    // The Controls page (pause menu and main menu): the player's own keys, then the keys the world
-    // binds that have a label (world::KeyBind::label), by key, k_control_rows at most (the rest
-    // counted under them). `keys` as the player reads them ("G", "Page Up", "F1").
+    // The Controls page (pause menu and main menu): the player's own keys (their moves' as the
+    // settings have them, then the mouse's and Esc), then the keys the world binds that have a label
+    // (world::KeyBind::label), by key (as authored), k_control_rows at most (the rest counted under
+    // them). `keys` as the player reads them ("G", "Page Up", "W / Up"; "-": none). Click a key
+    // (`key.<move>.<0|1>`, `bind.<row>`) and press another: it is put there (what had it takes the key
+    // this one had: PlayerKeys); Esc leaves it. `reset` puts every key back as the game made it.
     struct Control {
         std::string keys, what;
+        std::string id; // a move's name, a bind's key as authored; empty: a key that is not moved (the mouse, Esc)
     };
-    static const std::vector<Control>& player_controls();
+    std::vector<Control> player_controls() const;
     // The world's labelled binds as the page lists them now (all of them, past k_control_rows too).
     std::vector<Control> bound_controls() const;
     static constexpr usize k_control_rows = 24;
+    // The key a click on the Controls page is waiting for (none: no key is).
+    struct Listening {
+        std::optional<PlayerAction> action; // a move's slot
+        usize slot = 0;
+        std::string bind; // else a bind's key as authored
+        std::string what;
+    };
+    const std::optional<Listening>& listening() const { return m_listening; }
+    // That key pressed (Esc: left as it was). The page says what was done, or why not (controls_message).
+    void take_key(platform::Key key);
+    const std::string& controls_message() const { return m_controls_message; }
     // A key's name as binds keep it ("page_up") as the player reads it ("Page Up").
     static std::string key_shown(std::string_view name);
 
@@ -198,6 +225,13 @@ private:
     bool load(const std::string& slot);
     // A game: the main menu, saying `notice`.
     void lead(std::string notice);
+    ui::Values* ui_values() const;
+    std::string language_shown() const; // the language in use, by name
+    std::string next_language() const;  // the one after it among the world's
+    void say(std::string key); // m_message, in the game's language (again when it changes)
+    std::string m_message_key;
+    const void* m_strings_shown = nullptr; // the strings the values were shown with
+    std::pair<u64, u64> m_languages_shown{}; // and the scene's generation, languages_revision
     // Play begun from the menus (a new game, or the loaded one). A game: the loading screen stands
     // first (true). Else at once; false: the main menu, saying why not.
     bool begin_play();
@@ -242,6 +276,8 @@ private:
     void write_later();
     std::vector<Slot> m_slots;
     std::vector<world::KeyBind> m_controls_shown; // the binds the Controls page shows (while it is open)
+    std::optional<Listening> m_listening;
+    std::string m_controls_message;
     std::string m_message;
     bool m_was_playing = false;
     // A load begun from the menus, until it is in or has failed (a game then plays it, or says why not).

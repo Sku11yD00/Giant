@@ -55,7 +55,9 @@ constexpr DWORD k_gpu_wait_timeout_ms = 10'000;
 // it, on the CPU, and a frame that brings in the shading shader has taken over ten seconds on
 // a CI runner. It gets two minutes before it is called lost.
 constexpr DWORD k_software_wait_timeout_ms = 120'000;
-constexpr u32 k_max_shader_descriptors = 1u << 16;
+// (Every mesh takes four, its clusters, groups, LOD tree and residency table: the biggest
+// ground there may be, 16,384 tiles, ran out of 65,536 and tiles went missing.)
+constexpr u32 k_max_shader_descriptors = 1u << 18;
 constexpr u32 k_max_rtvs = 1024;
 constexpr u32 k_max_dsvs = 256;
 constexpr u32 k_sampler_count = 4;

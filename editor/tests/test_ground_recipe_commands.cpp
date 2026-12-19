@@ -502,6 +502,13 @@ GIANT_TEST("ground recipe commands: hand sculpting under rain is kept when the r
                             static_cast<double>(world::recipe_height(was, {}, 60, 60));
     GIANT_CHECK(std::abs(f.at(60, 60) - expected) < 1.0e-3);
     GIANT_CHECK(std::abs(expected - sculpted) > 1.0e-4); // (the rain did move it)
+    // The most rain over the largest outline, as it was and as it is (a change to its seed), is
+    // work a command may do (k_max_recipe_work, 9 x 16,777,216: not run here, it is seconds).
+    world::RecipeStep most;
+    most.kind = world::RecipeStepKind::erode;
+    most.amount = 4.0f;
+    most.outline = {{0, 0}, {512, 0}, {512, 512}, {0, 512}};
+    GIANT_CHECK(2 * world::recipe_step_rain(most) + 2 * world::recipe_step_samples(most) < usize{9} * 16777216);
     // Four steps of the most rain over 500 m each are more work than a command may do.
     Json heavy = Json::array({hills});
     for (int k = 0; k < 4; ++k) {

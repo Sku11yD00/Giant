@@ -89,7 +89,14 @@ struct PiecePose {
     u32 piece = 0; // its index in the kit
     world::Transform at;
     u32 still = k_still; // update_poses calls since its body last moved (rubble and kept pieces: still)
+    // update_poses calls its body moved in, in a row, no faster than a creep (k_creep: a heap's
+    // pieces jostling one another, awake but going nowhere).
+    u32 creeping = 0;
+    static constexpr float k_creep = 0.05f; // m/s (and rad/s over 2)
     bool moving() const { return still < k_still; }
+    // At rest for good: still, or creeping for k_still updates (its body may give way when room is
+    // wanted: ScenePhysicsSettings::max_loose).
+    bool resting() const { return !moving() || creeping >= k_still; }
 };
 
 class ScenePhysics {
@@ -194,9 +201,11 @@ public:
     // changed (a lookup each).
     void set_driven(const world::Scene& scene, std::span<const world::EntityId> ids);
     // A driven entity's body sent to `to`, reached by the end of the next step that runs (pushing
-    // what is in the way); put there at once (a teleport, pushing nothing) the first time its
-    // kinematic body is seen, or with `jump` (a cut, a loop going round). False: not driven, or its
-    // body not made kinematic yet (still queued: nothing is moved).
+    // what is in the way, carrying what stands on it); put there at once (a teleport, pushing
+    // nothing) the first time its kinematic body is seen, or with `jump` (a cut, a loop going
+    // round). `to.scale` over the scene's scales its shape (only when it changed: a small shape made;
+    // see PhysicsWorld::rescale_kinematic). False: not driven, or its body not made kinematic yet
+    // (still queued: it is made where `to` puts it, at that scale).
     bool drive(world::EntityId id, const world::Transform& to, bool jump);
     bool driven(world::EntityId id) const { return m_driven.count(id) != 0; }
     usize driven_count() const { return m_driven.size(); }
@@ -249,6 +258,13 @@ private:
     // update_poses' start: an update further for what moves (moving()).
     void settle_poses();
     const world::Kit* find_kit(const std::string& name) const;
+    // A breakable kit's pieces placed whole at `scale` (their bounds, which touch, how far they
+    // reach): made once a kit and scale, shared by every placement (a blow looks at it; a placement
+    // that breaks takes its own copy). Forgotten when the kits change.
+    std::shared_ptr<const Broken> whole(const world::Kit& kit, const Vec3& scale) const;
+    // Loose pieces at rest (not moving) given up as bodies to make room for `want` more, the
+    // farthest from the camera first: they stay where they lie, as rubble. Returns how many.
+    usize retire_still(usize want);
     BodyDesc entity_body(const world::Kit* kit, const world::Entity& e) const;
     // The scene's kept record of `e` while it still matches it (null: none).
     const world::KeptKit* kept_of(const world::Scene& scene, const world::Entity& e) const;
@@ -273,9 +289,18 @@ private:
     u64 m_scene = 0;
     std::vector<world::Kit> m_kits;
     std::unordered_map<world::EntityId, Tracked> m_entities;
-    // Driven entities (set_driven), each with the kinematic body last put where it was sent
-    // (k_no_body: none yet: the next drive puts it there at once).
-    std::unordered_map<world::EntityId, BodyId> m_driven;
+    // Driven entities (set_driven): the kinematic body last put where it was sent (k_no_body:
+    // none yet: the next drive puts it there at once), the scale its shape was last given (over
+    // the scene's), and where it was last sent: a kinematic body made for it (made again by an edit
+    // too) is made there and at that scale, not where the scene puts it (no step back at home under
+    // what stands on it), and moved on from there.
+    struct Driven {
+        BodyId body = k_no_body;
+        Vec3 scaled{1.0f, 1.0f, 1.0f};
+        std::optional<world::Transform> sent;
+    };
+    std::unordered_map<world::EntityId, Driven> m_driven;
+    void rescale_driven(Driven& d, const Tracked& t, const Vec3& scale); // (drive's, and a body made where sent)
     std::vector<world::EntityId> m_driven_scratch; // (set_driven's: those let go, grown once)
     // Dynamic entities let go: where they were last driven, made there (and drawn there) when made
     // again, not back where the scene put them.
@@ -297,6 +322,11 @@ private:
     };
     std::unordered_map<BodyId, PieceOf> m_piece_bodies; // loose pieces' bodies
     std::unordered_set<world::EntityId> m_broken;       // placements with pieces loose
+    struct Whole {
+        Vec3 scale{};
+        std::shared_ptr<const Broken> pieces;
+    };
+    mutable std::unordered_map<std::string, std::vector<Whole>> m_whole; // whole()'s, by kit
     std::unordered_set<world::EntityId> m_worn;         // placements with wear (strike)
     // Entities to look at: those changed (queued once), then the scene's in
     // turn after an "all"; new dynamic ones go to their own queue to wait

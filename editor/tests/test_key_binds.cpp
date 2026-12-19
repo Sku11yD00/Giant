@@ -255,7 +255,11 @@ GIANT_TEST("key binds: what a file binds that bind_key would refuse does not run
         {"key": "h", "command": "speak"}, {"key": "j", "command": "speak", "args": {"wait": true}}]})", f.state.scene);
     GIANT_CHECK(!error.has_value() && f.state.scene.key_binds.size() == 5);
     GIANT_CHECK(f.press({Fixture::key(Key::j)}) == 1 && f.spoken == 0 && !f.keys.last()->ok);
+    GIANT_CHECK(f.press({Fixture::key(Key::w)}) == 0 && f.spoken == 0); // (the player's move's key: no bind's)
+    // Moved off it by the player, w is free: the bind there is answered, and still refused.
+    f.keys.keys.actions[0] = {Key::up, Key::unknown};
     GIANT_CHECK(f.press({Fixture::key(Key::w)}) == 1 && f.spoken == 0 && !f.keys.last()->ok);
+    f.keys.keys = PlayerKeys::defaults();
     GIANT_CHECK(f.press({Fixture::key(Key::g)}) == 1 && f.saved == 0 && !f.keys.last()->ok &&
                 f.keys.last()->error.find("is not for a key") != std::string::npos);
     GIANT_CHECK(f.press({Fixture::key(Key::h)}) == 1 && f.spoken == 1 && f.keys.last()->ok);

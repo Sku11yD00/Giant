@@ -18,7 +18,9 @@
 //
 // Time moves in fixed steps of 1/60 s (the same result at any frame rate),
 // each spread over the job system's workers; step() runs as many as the
-// time given holds, at most `max_steps_per_call`, and keeps the remainder.
+// time given holds, at most `max_steps_per_call` (fewer when steps are slow
+// and most of the frame: step_budget_ms, step_budget_share), and keeps the
+// remainder.
 #pragma once
 
 #include "giant/core/jobs.h"
@@ -183,6 +185,16 @@ struct PhysicsSettings {
     // Fixed steps a step() call runs at most (time past them is dropped,
     // so a long frame slows the world down rather than freezing the game).
     u32 max_steps_per_call = 4;
+    // A step() call's time it aims to stay within (ms; 0: no aim): it runs only as many steps as the
+    // last call's cost a step fits in it (at least one), so heavy steps slow the world down at once
+    // instead of each frame running four, growing longer and owing more (a city falling at once
+    // took 190 ms frames on a 4-core machine). The rest is dropped, as past max_steps_per_call.
+    // The cost a step is smoothed, and the count rises again only after a few calls with room.
+    double step_budget_ms = 0.0; // (the editor and games: 10)
+    // The budget is never less than this share of the time a call covers: steps are left out only
+    // when they themselves would be most of the frame, not because the frame is long (a slow
+    // machine, a debug build, a hitch elsewhere), which would only slow the world down for nothing.
+    float step_budget_share = 0.25f;
     Vec3 gravity{0.0f, -9.81f, 0.0f};
     // Hits under this (N s) are not reported (resting, rolling, a nudge).
     float min_hit_impulse = 50.0f;
@@ -193,7 +205,7 @@ struct PhysicsStats {
     u32 characters = 0;
     u32 active = 0;  // dynamic and kinematic bodies awake
     u64 steps = 0;   // fixed steps run since made
-    u32 dropped = 0; // steps a step() call left out (over max_steps_per_call), in all
+    u32 dropped = 0; // steps a step() call left out (over max_steps_per_call or step_budget_ms), in all
     double last_step_ms = 0.0; // CPU time of the last step() call
 };
 
@@ -406,6 +418,13 @@ public:
     // Sent twice before then, it goes where it was last sent; put
     // somewhere with set_transform meanwhile, it stays there.
     void move_kinematic(BodyId id, const DVec3& position, const Quat& rotation);
+    // A kinematic body's shape scaled by `by` along its own axes from the shape it was made with
+    // (rescaled again: from that same shape, never compounded; `by` all 1: as made). What rested on
+    // it or it now reaches into is woken (pushed out, or falling, by the next step). Each new scale
+    // is a small shape made (Jolt's scaled shapes are fixed). False (left as it is): not a
+    // kinematic body, a character's or a bone, or a scale its shape cannot take (zero, not finite,
+    // a sphere made uneven, or skewing a part turned within it).
+    bool rescale_kinematic(BodyId id, Vec3 by);
 
     // Moves time on by `seconds` (see the top of this file); returns the
     // fixed steps run.
@@ -618,8 +637,14 @@ public:
     // and with fixed_only only fixed ones: what something can rest on for good.
     // With `body`, only that body; and with `part` too, only that part of
     // it (a compound's: RayHit::part), the others passed through.
+    // With surfaces_only, a ray starting inside a convex body meets nothing there (not a hit at its
+    // start) and back faces are passed through: only surfaces met from outside (what a particle
+    // leaving one meets next). A ray starting exactly on a convex face and going in passes
+    // through that body (Jolt meets a face only past the start); a particle is born off the
+    // surface for that.
     struct RayFilter {
         bool fixed_only = false;
+        bool surfaces_only = false;
         std::function<bool(BodyId, u64)> accept;
         BodyId body = k_no_body;
         std::optional<u32> part;

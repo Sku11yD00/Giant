@@ -700,16 +700,26 @@ GIANT_TEST("voxel: a block of small things fills voxels by its cover, as stand-i
     GIANT_CHECK(brick.occupied(inside) && brick.stands_in(inside) && !brick.occupied(voxel_index(1, 0, 1)) &&
                 !brick.occupied(voxel_index(1, 4, 1)) && !brick.occupied(voxel_index(1, 2, 2)) && !brick.occupied(voxel_index(4, 2, 1)));
     GIANT_CHECK(unpack_normal(brick.voxels[inside]).y > 0.99f && std::fabs(unpack_color(brick.voxels[inside]).y - 0.5f) < 0.05f);
-    // Half covered: whole (a far wood's gaps are too small to see from afar; picked out at random they
-    // showed as a checker of cubes), all its crowns kept. Thinly covered (from a quarter of
+    // Closed (k_wood_closed): whole (a far wood's gaps are too small to see from afar; picked out at
+    // random they showed as a checker of cubes), all its crowns kept. Just under it: a thin wood
+    // still, three quarters kept (whole, it stood as a pale panel among its neighbours' crowns).
+    // Thinly covered (from a quarter of
     // k_wood_whole): every voxel, keeping its share of crowns, in quarters (so its voxels are
     // crowns with the ground between, not pale blocks). Thinner still: about that share of a
     // quarter's columns, each whole up its height (filled or not by squares), the same ones each
     // time, keeping a quarter; none: nothing; outside or empty: nothing.
     b.reset(2.0f, 7);
-    b.add_block({0.0f, 0.0f, 0.0f}, {16.0f, 16.0f, 16.0f}, green, 0.5f);
+    b.add_block({0.0f, 0.0f, 0.0f}, {16.0f, 16.0f, 16.0f}, green, 0.7f);
     brick = b.build();
     GIANT_CHECK(brick.count() == 512 && cut_keep(brick.voxels[inside]) == 1.0f);
+    b.reset(2.0f, 7);
+    b.add_block({0.0f, 0.0f, 0.0f}, {16.0f, 16.0f, 16.0f}, green, k_wood_closed);
+    brick = b.build();
+    GIANT_CHECK(brick.count() == 512 && cut_keep(brick.voxels[inside]) == 1.0f);
+    b.reset(2.0f, 7);
+    b.add_block({0.0f, 0.0f, 0.0f}, {16.0f, 16.0f, 16.0f}, green, k_wood_closed - 0.02f);
+    brick = b.build();
+    GIANT_CHECK(brick.count() == 512 && cut_keep(brick.voxels[inside]) == 0.75f);
     b.reset(2.0f, 7);
     b.add_block({0.0f, 0.0f, 0.0f}, {16.0f, 16.0f, 16.0f}, green, 0.2f);
     brick = b.build();

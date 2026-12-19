@@ -18,6 +18,7 @@
 #include "giant/world/terrain_brush.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cmath>
 #include <filesystem>
 #include <functional>
@@ -50,9 +51,11 @@ constexpr usize k_max_samples_per_command = 4096 * 64 * 64;
 // much again) until terrain streams with the world.
 constexpr usize k_max_terrain_samples = 4 * k_max_samples_per_command;
 constexpr usize k_max_points = 4096;
+
 // Heights one set_ground_recipe may take through steps (each sample once a step that reaches its
-// tile, in the list as it was and as it is): a few seconds' work at the worst.
-constexpr usize k_max_recipe_work = 8 * k_max_samples_per_command;
+// tile, in the list as it was and as it is): a few seconds' work at the worst. (Room for the
+// most rain over the largest outline twice, a change to such a step: 2 x 69.5 million.)
+constexpr usize k_max_recipe_work = 9 * k_max_samples_per_command;
 
 // Every terrain edit is made to the ground as authored: dents pressed in
 // while simulating are lifted for it (and its snapshots), and put back
@@ -196,6 +199,24 @@ std::vector<CellCoord> cells_in(const Area& a) {
 }
 
 Json cell_json(CellCoord c) { return Json::array({c.x, c.z}); }
+
+// The ground's tiles held loaded would take more of the computer's memory than it can give: refused
+// before the machine runs out (the landscape stress test's 8 km of ground was 20 GB and rising when
+// stopped). None where the machine's memory is not known.
+std::optional<std::string> ground_over_memory(const EditorState& state, usize tiles, usize samples) {
+    const u64 needs = terrain_memory(tiles, static_cast<u32>(samples));
+    if (state.machine_memory == 0 || needs <= state.machine_memory / 2) return std::nullopt;
+    const auto gb = [](u64 bytes) {
+        char text[32];
+        std::snprintf(text, sizeof(text), "%.1f", static_cast<double>(bytes) / static_cast<double>(u64{1} << 30));
+        return std::string(text);
+    };
+    const usize most = static_cast<usize>(state.machine_memory / 2 / terrain_memory(1, static_cast<u32>(samples)));
+    return "the terrain would hold " + std::to_string(tiles) + " tiles loaded at once, about " + gb(needs) +
+           " GB of memory; this machine has " + gb(state.machine_memory) + " GB (at most half for the ground: " +
+           std::to_string(most) + " tiles of " + std::to_string(samples) +
+           " samples). A world this size is an open world (open_world): it keeps only the ground near the camera loaded";
+}
 
 Json point_schema(const char* description) {
     return {{"type", "array"},
@@ -575,6 +596,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                                                " tiles; at most " + std::to_string(k_max_terrain_samples / (n * n)) +
                                                " of " + std::to_string(n) + " samples loaded at once");
              }
+             if (auto over = ground_over_memory(state, t.size() + added, n)) return CommandResult::failure(*over);
              if (auto refused = ground_not_loaded(state, cells)) return CommandResult::failure(*refused);
              auto before = std::make_shared<const TileStates>(snapshot(t, cells));
              t.set_samples(samples);
@@ -684,6 +706,9 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              if (t.find(cell) == nullptr && (t.size() + 1) * n * n > k_max_terrain_samples) {
                  return CommandResult::failure("the terrain holds the most tiles it may (" + std::to_string(t.size()) +
                                                ") until terrain streams");
+             }
+             if (t.find(cell) == nullptr) {
+                 if (auto over = ground_over_memory(state, t.size() + 1, n)) return CommandResult::failure(*over);
              }
              Terrain::Heights heights(n * n);
              for (usize i = 0; i < n * n; ++i) heights[i] = values[i].get<float>();
@@ -869,8 +894,10 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              const usize n = t.samples();
              usize added = 0;
              for (const CellCoord c : cells) added += t.find(c) == nullptr ? usize{1} : usize{0};
-             if (cells.size() * n * n > k_max_samples_per_command) {
-                 return CommandResult::failure("the area needs " + std::to_string(cells.size() * n * n) +
+             // (The tiles past a `to` on a cell's edge take only their first row or column: the
+             // area's own cells are what the limit counts, so a 4 km map over 4 km is taken.)
+             if (area->count() * n * n > k_max_samples_per_command) {
+                 return CommandResult::failure("the area needs " + std::to_string(area->count() * n * n) +
                                                " heights; at most " + std::to_string(k_max_samples_per_command) +
                                                " a command: split it");
              }
@@ -878,6 +905,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  return CommandResult::failure("the terrain would hold " + std::to_string(t.size() + added) +
                                                " tiles; at most " + std::to_string(k_max_terrain_samples / (n * n)));
              }
+             if (auto over = ground_over_memory(state, t.size() + added, n)) return CommandResult::failure(*over);
              if (auto refused = ground_not_loaded(state, cells)) return CommandResult::failure(*refused);
              auto before = std::make_shared<const TileStates>(snapshot(t, cells));
              const double spacing = t.spacing();
@@ -1737,7 +1765,8 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
          [&state](const Json& args, CommandContext&) {
              const Terrain& t = state.scene.terrain;
              Json out = {{"tiles", t.size()}, {"samples", t.samples()}, {"spacing", t.spacing()},
-                         {"material", material_json(t.material)}, {"painted_tiles", t.paints().size()}};
+                         {"material", material_json(t.material)}, {"painted_tiles", t.paints().size()},
+                         {"memory_mb", terrain_memory(t.size(), t.samples()) >> 20}};
              if (!t.empty()) {
                  CellCoord lo = t.tiles().begin()->first;
                  CellCoord hi = lo;
@@ -1762,6 +1791,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                                   {"detail", state.ground_relief->detail},
                                   {"reach", state.ground_relief->reach},
                                   {"tiles", s.tiles},         {"building", s.building},
+                                  {"held", s.held},
                                   {"images", s.images},       {"failed_images", s.failed},
                                   {"built", s.built},         {"triangles", s.triangles},
                                   {"last_build_ms", s.last_build_ms}};

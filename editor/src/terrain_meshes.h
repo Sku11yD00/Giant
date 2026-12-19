@@ -54,6 +54,16 @@ struct TileSurface {
 };
 TileSurface tile_surface(const TileHeights& heights);
 
+// About the memory (bytes) `tiles` loaded tiles of `samples` a side hold: mostly their meshes
+// (each as the renderer keeps it, its clusters for the voxels and its geometry laid out to
+// stream to the GPU: some 270 bytes a height sample, 1.1 MB a tile of 64), their heights and
+// their physics. Measured, not exact (tools/landscape_stress_probe.py): for telling a ground
+// that cannot fit before the machine runs out.
+inline constexpr u64 k_tile_bytes_a_sample = 270;
+inline u64 terrain_memory(usize tiles, u32 samples) {
+    return static_cast<u64>(tiles) * samples * samples * k_tile_bytes_a_sample;
+}
+
 struct TerrainMeshStats {
     u32 tiles = 0;     // with a mesh drawn
     u32 building = 0;  // waiting for or being built (newer heights than drawn)
