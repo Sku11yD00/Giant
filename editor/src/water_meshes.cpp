@@ -1017,7 +1017,10 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                     // the period. Where it wraps inside the stretch, a cut with corners either side of it
                     // (the last of one turn, the first of the next), so no triangle spans the wrap.
                     const double period = static_cast<double>(render::k_water_course_period);
-                    const double turn = std::floor(course[p] / period);
+                    // (A stretch that starts a hair short of a wrap starts past it: the wrap, too near its
+                    // start for a cut of its own, was skipped with the turn left behind, every corner after
+                    // it a period too far.)
+                    const double turn = std::floor((course[p] + 1e-6 * run) / period);
                     if (run > 1e-6) {
                         for (double at_wrap = (turn + 1.0) * period; at_wrap < course[p] + run; at_wrap += period) {
                             const double t = (at_wrap - course[p]) / run;
@@ -1151,6 +1154,7 @@ render::WaterVertex mix(const render::WaterVertex& a, const render::WaterVertex&
         v.course_across = a.course_across + (b.course_across - a.course_across) * f;
     } else {
         v.course_along = -1.0f;
+        v.course_across = 0.0f;
     }
     if (a.fall_time >= 0.0f && b.fall_time >= 0.0f) {
         v.fall_time = a.fall_time + (b.fall_time - a.fall_time) * f;

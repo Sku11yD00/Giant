@@ -705,9 +705,15 @@ GIANT_TEST("water meshes: a river's corners know their place down its course and
     usize at_start = 0, at_wrap_end = 0, at_wrap_start = 0;
     for (const render::WaterVertex& c : v) {
         GIANT_CHECK(c.course_along >= 0.0f && c.course_along <= period && c.fall_time < 0.0f);
-        GIANT_CHECK(c.course_across == 0.0f || std::fabs(c.course_across - 6.0f) < 0.5f || c.course_across > 6.0f);
         if (c.course_along == 0.0f) ++(std::fabs(c.position.x) < 1e-6 ? at_start : at_wrap_start);
         if (c.course_along == period) ++at_wrap_end;
+    }
+    // (Corners come in pairs across: the left bank's at 0, the right's at the river's width there, 6 m, more
+    // across a bend's mitre.)
+    GIANT_CHECK(v.size() % 2 == 0);
+    for (usize k = 0; k + 1 < v.size(); k += 2) {
+        GIANT_CHECK(v[k].course_across == 0.0f && v[k + 1].course_across > 5.9f && v[k + 1].course_across < 9.0f);
+        GIANT_CHECK(v[k].course_along == v[k + 1].course_along);
     }
     // Its first corners at 0; at each wrap (512 m down: x 212 on the third stretch; 1,024 m: where the fourth
     // stretch ends and the fifth starts, each stretch its own corners) a pair at the period and a pair at 0.
@@ -728,6 +734,39 @@ GIANT_TEST("water meshes: a river's corners know their place down its course and
         for (const render::WaterVertex* q : {&a, &b, &c}) {
             if (q->position.x < 90.0 && std::fabs(q->position.z) < 3.5)
                 GIANT_CHECK(std::fabs(static_cast<double>(q->course_along) - q->position.x) < 1e-3);
+        }
+    }
+
+    // Straight rivers down x, whose place down the course is known from x alone: one stretch 1,500 m long (two
+    // wraps inside it), and one whose second stretch starts a hair short of the first wrap (too near its start
+    // for a cut: it starts past the wrap, or every corner after it lay a period too far, all at the period).
+    for (const double second : {1500.0, 511.9999999, 512.0, 512.0000001, 1024.0}) {
+        world::Water s = r;
+        s.path = {{0.0, 0.0, 6.0f, 20.0f}, {second, 0.0, 6.0f, 20.0f}};
+        if (second < 1500.0) s.path.push_back({1500.0, 0.0, 6.0f, 20.0f});
+        WaterMeshes straight;
+        straight.update(std::vector<world::Water>{s});
+        const auto sv = straight.vertices();
+        const auto si = straight.indices();
+        GIANT_CHECK(!sv.empty());
+        usize ends = 0, starts = 0;
+        for (const render::WaterVertex& c : sv) {
+            const double down = std::fmod(c.position.x, static_cast<double>(period));
+            // (At a wrap itself: the period on one side, 0 on the other.)
+            const double off = std::fabs(static_cast<double>(c.course_along) - down);
+            GIANT_CHECK(off < 1e-3 || std::fabs(off - period) < 1e-3);
+            if (c.course_along > period - 1e-3f) ++ends;
+            if (c.course_along < 1e-3f && c.position.x > 1.0) ++starts;
+        }
+        // (Two wraps, a pair of corners each side of each; where a wrap is a path point both stretches have
+        // their own corners there, the count the same.)
+        GIANT_CHECK(ends == 4 && starts == 4);
+        for (usize t = 0; t + 2 < si.size(); t += 3) {
+            const float least = std::min({sv[si[t]].course_along, sv[si[t + 1]].course_along, sv[si[t + 2]].course_along});
+            const float most = std::max({sv[si[t]].course_along, sv[si[t + 1]].course_along, sv[si[t + 2]].course_along});
+            const double x0 = std::min({sv[si[t]].position.x, sv[si[t + 1]].position.x, sv[si[t + 2]].position.x});
+            const double x1 = std::max({sv[si[t]].position.x, sv[si[t + 1]].position.x, sv[si[t + 2]].position.x});
+            GIANT_CHECK(std::fabs(static_cast<double>(most - least) - (x1 - x0)) < 1e-2);
         }
     }
 

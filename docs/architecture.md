@@ -6244,21 +6244,30 @@ as the waves are, scaled back to one's spread where they cross-fade;
 dots.
 A river's corners also know their own place (`WaterVertex::course_along`,
 `course_across`: metres down its course, wrapped every 512 m, and across
-from its left bank; in the look's spare bits, 13 for sixteenths of a metre
-down it and 8 for quarters across; a lake's, the sea's, a mouth's plume's
-and a sheet's have none). Where the course wraps inside a stretch the mesh
+from its left bank; in the look's spare bits, 13 for 8191ths of the 512 m
+down it and 8 for quarters across, up to 63.5 m, the far side of a wider
+river all lying at that; a lake's, the sea's, a mouth's plume's and a
+sheet's have none). Where the course wraps inside a stretch the mesh
 cuts it, corners either side, so no triangle spans the wrap. water.slang
 lays two things out along it (`course_noise`: value noise that wraps with
 the course), so they follow the river's bends where a pattern stretched
 along the flow over the ground swung about wherever the flow turned: foam
 lines (`course_lines`: lumps 8 m long and 0.5 m wide carried down at the
-river's speed, two phases as the waves'; at most 0.07 of a river running
-2 m/s or more, none under 0.5 m/s, none past where a pixel is 2 m wide;
-a fall's foam trail is drawn out of the same lines) and standing waves
-(in rapids and on water over 2.5 m/s, in patches 8 m by 2 m: trains of
-waves that stay where they are, as long as the speed makes them, 2 pi v^2
-/ g, 0.8 to 6 m, their faces leaning the surface up to 0.3 along the flow
-and their crests white).
+river's speed, two phases as the waves'; about 0.07 of a river running
+2 m/s or more, none under 0.5 m/s; their edge never thinner than a pixel,
+and past where a pixel is 0.25 to 0.5 m wide, a line's own width, they
+fade into that share spread evenly, nothing more read for them; a fall's
+foam trail is drawn out of the same lines) and standing waves (in rapids
+and on water over 2.5 m/s, in patches 8 m by 2 m over half the river:
+trains of waves that stay where they are, as long as the speed makes
+them, 2 pi v^2 / g, 0.75 to 6 m, blended from the two lengths about that
+which are powers of two of a metre, so each goes a whole number of times
+into the course's wrap and the length never changes from pixel to pixel;
+their crests bowed a quarter of a length; their faces leaning the surface
+up to 0.3 along the flow, in the normal alone: what is under the surface,
+the bed's depth and the shore's edge go by the surface without them; their
+crests white in rapids, and broken white on level water from 2.5 m/s, all
+of it by 4 m/s; each length gone by a pixel a quarter of it).
 A fall itself is a sheet (`WaterMeshes::fall_sheets`: every run of a
 flowing river's stretches dropping 0.35 m a metre or more, 1.5 m or more in
 all, is drawn as one, in place of its flat stretches): the water leaves

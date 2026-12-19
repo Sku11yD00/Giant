@@ -1446,7 +1446,8 @@ struct WaterVertex {
     // along its course, not over the ground: water.slang): metres down the
     // river, wrapped to k_water_course_period (under 0: none, as a lake's, the
     // sea's, a mouth's plume's and a fall's sheet's), and metres across from
-    // its left bank (0 to k_water_course_across_most).
+    // its left bank (0 to k_water_course_across_most: on a wider river the
+    // far side all lies at the most, its pattern drawn out across).
     float course_along = -1.0f;
     float course_across = 0.0f;
 };

@@ -44,8 +44,9 @@ inline constexpr u32 k_water_fall_time_mask = 0x1ffffu;
 inline constexpr float k_water_fall_width_most = 1000.0f; // metres
 inline constexpr float k_water_fall_time_most = 131071.0f / 256.0f; // seconds
 // A river's own place (WaterVertex::course_along; never with the fall bit):
-// metres down it in sixteenths, wrapped to the period (bits 9 to 21), and
-// metres across in quarters, plus one (bits 22 to 29: 0 for none).
+// metres down it in 8191ths of the period it is wrapped to (bits 9 to 21:
+// the period's end itself fits, so a wrap's two sides meet), and metres
+// across in quarters, plus one (bits 22 to 29: 0 for none).
 inline constexpr u32 k_water_course_along_shift = 9;
 inline constexpr u32 k_water_course_along_mask = 0x1fffu;
 inline constexpr u32 k_water_course_across_shift = 22;
