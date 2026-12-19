@@ -2375,7 +2375,10 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          [&state](const Json&, CommandContext&) {
              Json list = Json::array();
              if (state.meshes != nullptr) {
-                 for (const auto& m : state.meshes->meshes()) list.push_back(mesh_json(*m));
+                 for (const auto& m : state.meshes->meshes()) {
+                     // (A choppable tree's own cut meshes are part of it: not listed.)
+                     if (m->path.find(MeshLibrary::k_chop_marker) == std::string::npos) list.push_back(mesh_json(*m));
+                 }
              }
              return CommandResult::success({{"meshes", std::move(list)}});
          }});

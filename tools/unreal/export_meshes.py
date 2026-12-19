@@ -1,0 +1,437 @@
+"""Exports meshes of an Unreal project for Giant (foliage plan, piece 2), read-only: no asset is saved.
+
+Run with the project's engine, headless:
+
+  UnrealEditor-Cmd.exe <project>.uproject -run=pythonscript -script=<this file> -unattended -nosplash -nullrhi
+
+What to export comes from the environment:
+
+  GIANT_EXPORT_ASSETS   ';'-separated content paths: a mesh ("/Game/Pack/Meshes/SM_Tree") or a folder
+                        ("/Game/Pack/Meshes/"; every static mesh under it)
+  GIANT_EXPORT_OUT      folder to write (default <project>/Saved/giant_export/out)
+  GIANT_EXPORT_TEXTURES "0" to leave textures out (default: the textures the meshes' materials name, as PNG)
+  GIANT_EXPORT_LOD      level of detail to export (default 0)
+
+It writes, per mesh, <name>.glb (metres, +Y up, as Giant reads glTF), every texture as <name>.png, and
+export.json: per mesh its file, triangles, bounds and materials, each material with the textures and
+numbers its instance sets (so the import can map base colour, normal and the packed maps by name).
+
+A tree made of repeated parts (an Unreal Nanite assembly, as the Procedural Vegetation Editor makes:
+the static mesh holds the wood alone, its Nanite settings the branch meshes and where each is placed)
+also gets <name>.assembly: Giant's text file of parts and placements (docs/architecture.md "Plant
+assemblies"), the wood placed once and each branch mesh a part per material. The branch meshes are
+exported with it. GIANT_EXPORT_ASSEMBLY "0" leaves that out.
+
+Each .glb's materials are named after the Unreal material and point at the exported PNGs beside it
+(base colour, normal, occlusion by the parameter's name). Unreal's normal maps have green pointing
+down where glTF's point up; they are written as they are (flip green on import where it shows).
+
+Assets bought on Fab stay on your machine: do not commit what this writes.
+"""
+import json
+import os
+import re
+import struct
+import time
+
+import unreal
+
+
+def content_assets(spec):
+    reg = unreal.AssetRegistryHelpers.get_asset_registry()
+    out = []
+    for item in [s.strip() for s in spec.split(";") if s.strip()]:
+        if item.endswith("/"):
+            for a in reg.get_assets_by_path(item.rstrip("/"), recursive=True):
+                if str(a.asset_class_path.asset_name) == "StaticMesh":
+                    out.append(str(a.package_name))
+        else:
+            out.append(item)
+    seen = set()
+    return [p for p in out if not (p in seen or seen.add(p))]
+
+
+def export_asset(obj, filename, options=None):
+    task = unreal.AssetExportTask()
+    task.object = obj
+    task.filename = filename
+    task.automated = True
+    task.replace_identical = True
+    task.prompt = False
+    if options is not None:
+        task.options = options
+    ok = unreal.Exporter.run_asset_export_task(task)
+    return bool(ok) and os.path.exists(filename)
+
+
+def gltf_options(lod):
+    o = unreal.GLTFExportOptions()
+    for key, value in [("export_uniform_scale", 0.01), ("export_vertex_colors", True),
+                       ("bake_material_inputs", unreal.GLTFMaterialBakeMode.DISABLED),
+                       ("default_level_of_detail", lod), ("export_preview_mesh", False),
+                       ("use_mesh_quantization", False), ("export_unlit_materials", False)]:
+        try:
+            o.set_editor_property(key, value)
+        except Exception:
+            pass
+    return o
+
+
+def material_record(material, textures):
+    """A material instance's parameters by name: what a pack's master material is fed."""
+    rec = {"path": material.get_path_name() if material else None, "name": material.get_name() if material else None,
+           "textures": {}, "scalars": {}, "vectors": {}}
+    if material is None:
+        return rec
+    lib = unreal.MaterialEditingLibrary
+    try:
+        parent = material.get_editor_property("parent") if isinstance(material, unreal.MaterialInstance) else None
+        rec["parent"] = parent.get_path_name() if parent else None
+    except Exception:
+        pass
+    if isinstance(material, unreal.MaterialInstanceConstant):
+        for name in lib.get_texture_parameter_names(material):
+            try:
+                t = lib.get_material_instance_texture_parameter_value(material, name)
+            except Exception:
+                t = None
+            if t is not None:
+                rec["textures"][str(name)] = t.get_name()
+                textures[t.get_path_name()] = t
+        for name in lib.get_scalar_parameter_names(material):
+            try:
+                rec["scalars"][str(name)] = float(lib.get_material_instance_scalar_parameter_value(material, name))
+            except Exception:
+                pass
+        for name in lib.get_vector_parameter_names(material):
+            try:
+                c = lib.get_material_instance_vector_parameter_value(material, name)
+                rec["vectors"][str(name)] = [c.r, c.g, c.b, c.a]
+            except Exception:
+                pass
+    else:
+        try:
+            for t in lib.get_used_textures(material):
+                rec["textures"][t.get_name()] = t.get_name()
+                textures[t.get_path_name()] = t
+        except Exception:
+            pass
+    try:
+        rec["blend_mode"] = str(material.get_blend_mode())
+    except Exception:
+        pass
+    for read in (lambda: material.is_two_sided(),
+                 lambda: material.get_base_material().get_editor_property("two_sided")):
+        try:
+            rec["two_sided"] = bool(read())
+            break
+        except Exception:
+            pass
+    return rec
+
+
+# --- Nanite assemblies ---
+
+def assembly_text(mesh):
+    """The mesh's Nanite assembly as Unreal writes it out (its fields are closed to Python), or ""."""
+    try:
+        data = mesh.get_editor_property("nanite_settings").get_editor_property("nanite_assembly_data")
+        return str(data.export_text())
+    except Exception:
+        return ""
+
+
+def numbers(text, keys, default):
+    out = []
+    for k in keys:
+        m = re.search(r"\b%s=([-+0-9.eE]+)" % k, text or "")
+        out.append(float(m.group(1)) if m else default)
+    return out
+
+
+def parse_assembly(text):
+    """{"parts": [{"asset", "remap"}], "nodes": [{"part", "rotation" xyzw, "translation", "scale"}]} of
+    an exported FNaniteAssemblyData: (Parts=((MeshObjectPath="..",MaterialRemap=(0,1)),..),
+    Nodes=((PartIndex=0,Transform=(Rotation=(..),Translation=(..),Scale3D=(..)),BoneInfluences=..),..))."""
+    cut = text.find("Nodes=(")
+    head = text if cut < 0 else text[:cut]
+    tail = "" if cut < 0 else text[cut:]
+    parts = []
+    for m in re.finditer(r'MeshObjectPath="?([^",)]*)"?(?:,MaterialRemap=\(([^)]*)\))?', head):
+        remap = [int(v) for v in (m.group(2) or "").split(",") if v.strip().lstrip("-").isdigit()]
+        parts.append({"asset": m.group(1).split(".")[0], "remap": remap})
+    nodes = []
+    # A node's text runs from its "PartIndex=" (or its "Transform=" when Unreal left the index out)
+    # to the next node's.
+    starts = [m.start() for m in re.finditer(r"\((?:PartIndex=\d+,)?Transform=\(", tail)]
+    for i, start in enumerate(starts):
+        t = tail[start:starts[i + 1] if i + 1 < len(starts) else len(tail)]
+        index = re.match(r"\(PartIndex=(\d+)", t)
+        def field(name):
+            f = re.search(r"%s=\(([^)]*)\)" % name, t)
+            return f.group(1) if f else ""
+        r = field("Rotation")
+        nodes.append({"part": int(index.group(1)) if index else 0,
+                      "rotation": numbers(r, "XYZ", 0.0) + numbers(r, "W", 1.0),
+                      "translation": numbers(field("Translation"), "XYZ", 0.0),
+                      "scale": numbers(field("Scale3D"), "XYZ", 1.0)})
+    return {"parts": parts, "nodes": nodes}
+
+
+def giant_placement(node):
+    """Unreal (centimetres, +Z up, left-handed) to Giant (metres, +Y up, as the glTF comes out): y and
+    z change places, which mirrors, so a rotation's axis turns over."""
+    x, y, z = node["translation"]
+    qx, qy, qz, qw = node["rotation"]
+    sx, sy, sz = node["scale"]
+    return [x * 0.01, z * 0.01, y * 0.01], [-qx, -qz, -qy, qw], [sx, sz, sy]
+
+
+def token(name):
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", name) or "none"
+
+
+def material_name(record, index):
+    """The name a mesh's glb material and the assembly's part lines share: the Unreal material's."""
+    mats = record.get("glb_materials") or []
+    return mats[index] if index < len(mats) else ""
+
+
+def write_assembly(record, parsed, by_asset, out_dir, report):
+    """<tree>.assembly from the tree's record, its parsed assembly and the exported part meshes."""
+    lines = ["# %s: Unreal Nanite assembly, %d parts, %d placements (tools/unreal/export_meshes.py)"
+             % (record["asset"], len(parsed["parts"]), len(parsed["nodes"])), "assembly 1"]
+    tree_mats = record.get("glb_materials") or []
+    if record.get("ok") and record.get("triangles", 0) > 0:
+        for i, name in enumerate(tree_mats):
+            lines.append("part wood%d %s %s" % (i, record["file"], name))
+    part_lines = []  # per part: the names of the part lines made for it
+    for p, part in enumerate(parsed["parts"]):
+        rec = by_asset.get(part["asset"])
+        names = []
+        if rec is None or not rec.get("ok"):
+            report["errors"].append("%s: part %s was not exported" % (record["asset"], part["asset"]))
+        else:
+            for k, name in enumerate(rec.get("glb_materials") or []):
+                slot = rec["glb_slots"][k] if k < len(rec.get("glb_slots", [])) else k
+                over = part["remap"][slot] if slot < len(part["remap"]) else -1
+                mine = record["materials"][over].get("name") if 0 <= over < len(record["materials"]) else None
+                if mine and mine != name:
+                    report["errors"].append("%s: part %s material %s is drawn with %s in Unreal; kept its own"
+                                            % (record["asset"], rec["file"], name, mine))
+                n = "p%d_%d" % (p, k)
+                lines.append("part %s %s %s" % (n, rec["file"], name))
+                names.append(n)
+        part_lines.append(names)
+    for i in range(len(tree_mats) if record.get("ok") and record.get("triangles", 0) > 0 else 0):
+        lines.append("place wood%d 0 0 0 0 0 0 1 1 1 1" % i)
+    placed = 0
+    for node in parsed["nodes"]:
+        if not 0 <= node["part"] < len(part_lines):
+            continue
+        pos, rot, scale = giant_placement(node)
+        text = " ".join("%.6g" % v for v in pos + rot + scale)
+        for n in part_lines[node["part"]]:
+            lines.append("place %s %s" % (n, text))
+            placed += 1
+    file = os.path.splitext(record["file"])[0] + ".assembly"
+    with open(os.path.join(out_dir, file), "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    record["assembly"] = {"file": file, "parts": len(parsed["parts"]), "nodes": len(parsed["nodes"]), "placements": placed}
+
+
+# --- The glb's materials: named, with the exported textures beside the file ---
+
+BASE_NAMES = ("albedo", "basecolor", "base color", "base_color", "diffuse", "color", "colour")
+NORMAL_NAMES = ("normal",)
+OCCLUSION_NAMES = ("ao", "occlusion", "ambient occlusion")
+
+
+def pick_texture(material, names):
+    found = {k.lower(): v for k, v in material.get("textures", {}).items()}
+    for n in names:
+        if n in found:
+            return found[n]
+    return None
+
+
+def name_glb_materials(path, record):
+    """Rewrites the glb's JSON: each material named after its Unreal material, with base colour, normal
+    and occlusion textures as PNG files beside the glb. Sets record["glb_materials"] (names by glb
+    material) and record["glb_slots"] (the mesh's material slot of each)."""
+    with open(path, "rb") as f:
+        data = f.read()
+    magic, version, _ = struct.unpack_from("<III", data, 0)
+    length, kind = struct.unpack_from("<II", data, 12)
+    if magic != 0x46546C67 or kind != 0x4E4F534A:
+        return False
+    doc = json.loads(data[20:20 + length].decode("utf-8"))
+    rest = data[20 + length:]
+    slots = record.get("section_slots") or []
+    count = len(doc.get("materials", []))
+    # A section with no triangles has no material in the glb: when the counts differ, the glb's are
+    # taken as the mesh's first slots (noted in the record).
+    if len(slots) != count:
+        record["material_guess"] = True
+        slots = list(range(count))
+    images, textures, names = [], [], []
+
+    def texture(name):
+        if not name:
+            return None
+        uri = name + ".png"
+        if uri not in images:
+            images.append(uri)
+            textures.append({"source": len(images) - 1, "sampler": 0})
+        return {"index": images.index(uri)}
+
+    for i, m in enumerate(doc.get("materials", [])):
+        slot = slots[i]
+        src = record["materials"][slot] if slot < len(record["materials"]) else {}
+        name = token(src.get("name") or "material%d" % i)
+        names.append(name)
+        m["name"] = name
+        pbr = m.setdefault("pbrMetallicRoughness", {})
+        scalars = {k.lower(): v for k, v in src.get("scalars", {}).items()}
+        rough = scalars.get("roughness amount", scalars.get("roughness"))
+        if rough is None and "glossiness" in scalars:
+            rough = 1.0 - scalars["glossiness"]
+        pbr["roughnessFactor"] = min(1.0, max(0.05, rough if rough is not None else 0.8))
+        pbr["metallicFactor"] = min(1.0, max(0.0, scalars.get("metalness", 0.0)))
+        t = texture(pick_texture(src, BASE_NAMES))
+        if t:
+            pbr["baseColorTexture"] = t
+        t = texture(pick_texture(src, NORMAL_NAMES))
+        if t:
+            m["normalTexture"] = t
+        t = texture(pick_texture(src, OCCLUSION_NAMES))
+        if t:
+            m["occlusionTexture"] = t
+        blend = src.get("blend_mode", "")
+        if "MASKED" in blend:
+            m["alphaMode"] = "MASK"
+            m["alphaCutoff"] = scalars.get("opacity mask clip value", 0.333)
+        elif "TRANSLUCENT" in blend:
+            m["alphaMode"] = "BLEND"
+        if src.get("two_sided"):
+            m["doubleSided"] = True
+    if images:
+        doc["images"] = [{"uri": u} for u in images]
+        doc["textures"] = textures
+        doc["samplers"] = [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}]
+    record["glb_materials"] = names
+    record["glb_slots"] = slots
+    text = json.dumps(doc, separators=(",", ":")).encode("utf-8")
+    text += b" " * (-len(text) % 4)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<III", magic, version, 12 + 8 + len(text) + len(rest)))
+        f.write(struct.pack("<II", len(text), kind))
+        f.write(text)
+        f.write(rest)
+    return True
+
+
+def section_slots(mesh, lod):
+    """The material slot of each of the mesh's sections, or [] when Unreal will not say."""
+    try:
+        sub = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
+        n = mesh.get_num_sections(lod)
+        return [int(sub.get_lod_material_slot(mesh, lod, s)) for s in range(n)]
+    except Exception:
+        return []
+
+
+def main():
+    spec = os.environ.get("GIANT_EXPORT_ASSETS", "")
+    out_dir = os.environ.get("GIANT_EXPORT_OUT") or os.path.join(unreal.Paths.project_saved_dir(), "giant_export", "out")
+    lod = int(os.environ.get("GIANT_EXPORT_LOD", "0"))
+    with_textures = os.environ.get("GIANT_EXPORT_TEXTURES", "1") != "0"
+    os.makedirs(out_dir, exist_ok=True)
+    report = {"engine": str(unreal.SystemLibrary.get_engine_version()), "meshes": [], "textures": [], "errors": []}
+
+    def save():
+        with open(os.path.join(out_dir, "export.json"), "w", encoding="utf-8") as f:
+            json.dump(report, f, indent=1)
+
+    with_assembly = os.environ.get("GIANT_EXPORT_ASSEMBLY", "1") != "0"
+    textures = {}
+    queue = content_assets(spec)
+    assemblies = []  # (record, parsed) of the meshes that are assemblies: written once their parts are out
+    by_asset = {}
+    at = 0
+    while at < len(queue):
+        path = queue[at]
+        at += 1
+        started = time.time()
+        mesh = unreal.load_asset(path)
+        if mesh is None or not isinstance(mesh, unreal.StaticMesh):
+            report["errors"].append("%s: not a static mesh (or it did not load)" % path)
+            save()
+            continue
+        name = mesh.get_name()
+        record = {"asset": path, "file": name + ".glb", "materials": []}
+        try:
+            record["triangles"] = mesh.get_num_triangles(lod)
+            b = mesh.get_bounds()
+            # Unreal: centimetres, +Z up. Giant: metres, +Y up (as the glTF comes out).
+            record["extent_m"] = [b.box_extent.x * 0.01, b.box_extent.z * 0.01, b.box_extent.y * 0.01]
+            record["nanite"] = bool(mesh.get_editor_property("nanite_settings").enabled)
+            for slot in mesh.static_materials:
+                m = material_record(slot.material_interface, textures)
+                m["slot"] = str(slot.material_slot_name)
+                record["materials"].append(m)
+        except Exception as e:
+            report["errors"].append("%s: %s" % (path, e))
+        ok = False
+        try:
+            ok = export_asset(mesh, os.path.join(out_dir, record["file"]), gltf_options(lod))
+        except Exception as e:
+            report["errors"].append("%s: export failed: %s" % (path, e))
+        record["ok"] = ok
+        record["section_slots"] = section_slots(mesh, lod)
+        if ok:
+            try:
+                name_glb_materials(os.path.join(out_dir, record["file"]), record)
+            except Exception as e:
+                report["errors"].append("%s: naming the glb's materials failed: %s" % (path, e))
+        by_asset[path] = record
+        if with_assembly:
+            parsed = parse_assembly(assembly_text(mesh))
+            if parsed["nodes"]:
+                assemblies.append((record, parsed))
+                for part in parsed["parts"]:
+                    if part["asset"] and part["asset"] not in queue:
+                        queue.append(part["asset"])
+        record["bytes"] = os.path.getsize(os.path.join(out_dir, record["file"])) if ok else 0
+        record["seconds"] = round(time.time() - started, 2)
+        report["meshes"].append(record)
+        unreal.log("giant export: %s ok=%s %.1fs" % (path, ok, record["seconds"]))
+        save()
+    for record, parsed in assemblies:
+        try:
+            write_assembly(record, parsed, by_asset, out_dir, report)
+        except Exception as e:
+            report["errors"].append("%s: writing the assembly failed: %s" % (record["asset"], e))
+    save()
+    if with_textures:
+        for path, texture in sorted(textures.items()):
+            file = texture.get_name() + ".png"
+            ok = False
+            try:
+                ok = export_asset(texture, os.path.join(out_dir, file))
+            except Exception as e:
+                report["errors"].append("%s: %s" % (path, e))
+            rec = {"asset": path, "file": file, "ok": ok}
+            try:
+                rec["size"] = [texture.blueprint_get_size_x(), texture.blueprint_get_size_y()]
+                rec["srgb"] = bool(texture.get_editor_property("srgb"))
+                rec["compression"] = str(texture.get_editor_property("compression_settings"))
+            except Exception:
+                pass
+            report["textures"].append(rec)
+            save()
+    report["done"] = True
+    save()
+
+
+main()

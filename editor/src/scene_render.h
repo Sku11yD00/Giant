@@ -149,6 +149,9 @@ struct SceneFrame {
     const std::unordered_set<world::EntityId>* moving = nullptr;
     // Fallen scatter trees, drawn where they lie (likewise).
     const sim::FallenTrees* fallen = nullptr;
+    // Scatter trees with an axe's notch in them, drawn so (likewise). Those chopped down are
+    // drawn from `fallen` (FallenTree::cut): their stump where they stood, the rest where it lies.
+    const sim::ChoppedTrees* chopped = nullptr;
     // Animated skinned entities' own posed meshes, drawn instead of their
     // files' (likewise).
     const std::unordered_map<world::EntityId, render::MeshId>* skinned = nullptr;
@@ -263,7 +266,8 @@ struct SceneFrame {
         bool fallen_dirty = false;
         u32 fallen_first = 0;
         u32 fallen_decals = 0;          // its decals before the fallen trees'
-        std::vector<u32> fallen_points; // the fallen points drawn, in order
+        // The points drawn there, in order: the fallen, then the notched (k_notched_point set).
+        std::vector<u32> fallen_points;
         // Its entities by id, as last built, and those only moved since
         // (posed or swung: moved again in place, if they can be).
         std::vector<Slot> slots;
@@ -402,7 +406,8 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
                  const std::unordered_map<world::EntityId, std::vector<render::MeshId>>* skinned_parts = nullptr,
                  const FigureDraws* figures = nullptr,
                  const std::unordered_map<world::EntityId, world::Transform>* grown = nullptr,
-                 const std::unordered_set<world::EntityId>* growing = nullptr);
+                 const std::unordered_set<world::EntityId>* growing = nullptr,
+                 const sim::ChoppedTrees* chopped = nullptr);
 
 // A kit piece placed by a kit entity: the piece's transform inside the
 // entity's (exact for uniform scales; a non-uniform entity scale stretches

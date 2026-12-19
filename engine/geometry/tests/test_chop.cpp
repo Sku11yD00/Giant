@@ -1,0 +1,171 @@
+#include "giant/geometry/assembly.h"
+#include "giant/geometry/chop.h"
+
+#include "giant_test.h"
+
+#include <cmath>
+#include <limits>
+
+using namespace giant;
+using namespace giant::geometry;
+
+namespace {
+
+// A tapering tube up the y axis from -0.3 to `top`, its middle at (cx, cz).
+TriangleMesh tube(float r0, float r1, float top, float cx = 0.0f, float cz = 0.0f, u32 sides = 24, u32 rings = 12) {
+    TriangleMesh m;
+    for (u32 j = 0; j <= rings; ++j) {
+        const float t = static_cast<float>(j) / static_cast<float>(rings);
+        const float y = -0.3f + (top + 0.3f) * t;
+        const float r = r0 + (r1 - r0) * t;
+        for (u32 s = 0; s <= sides; ++s) {
+            const float a = 2.0f * k_pi * static_cast<float>(s) / static_cast<float>(sides);
+            Vertex v;
+            v.normal = {std::sin(a), 0.0f, std::cos(a)};
+            v.position = {cx + v.normal.x * r, y, cz + v.normal.z * r};
+            v.uv = {static_cast<float>(s) / static_cast<float>(sides), -y};
+            m.vertices.push_back(v);
+        }
+    }
+    const u32 ring = sides + 1;
+    for (u32 j = 0; j < rings; ++j) {
+        for (u32 s = 0; s < sides; ++s) {
+            const u32 a = j * ring + s, b = a + 1, c = a + ring, d = c + 1;
+            for (const u32 k : {a, b, d, a, d, c}) m.indices.push_back(k);
+        }
+    }
+    return m;
+}
+
+float area(const TriangleMesh& m) {
+    float sum = 0.0f;
+    for (usize t = 0; t + 2 < m.indices.size(); t += 3) {
+        const Vec3& a = m.vertices[m.indices[t]].position;
+        sum += 0.5f * length(cross(m.vertices[m.indices[t + 1]].position - a, m.vertices[m.indices[t + 2]].position - a));
+    }
+    return sum;
+}
+
+// Every triangle's face is on its vertices' normals' side.
+bool faces_out(const TriangleMesh& m) {
+    for (usize t = 0; t + 2 < m.indices.size(); t += 3) {
+        const Vertex& a = m.vertices[m.indices[t]];
+        const Vec3 face = cross(m.vertices[m.indices[t + 1]].position - a.position, m.vertices[m.indices[t + 2]].position - a.position);
+        if (length(face) < 1e-9f) continue;
+        if (dot(face, a.normal) <= 0.0f) return false;
+    }
+    return true;
+}
+
+void heights(const TriangleMesh& m, float& low, float& high) {
+    low = std::numeric_limits<float>::max();
+    high = -low;
+    for (const Vertex& v : m.vertices) {
+        low = std::min(low, v.position.y);
+        high = std::max(high, v.position.y);
+    }
+}
+
+} // namespace
+
+GIANT_TEST("chop: a mesh sliced between two heights ends at them and loses nothing between") {
+    const TriangleMesh t = tube(0.3f, 0.2f, 6.0f);
+    const float inf = std::numeric_limits<float>::infinity();
+    const TriangleMesh below = slice_mesh(t, -inf, 1.1f);
+    const TriangleMesh band = slice_mesh(t, 1.1f, 1.45f);
+    const TriangleMesh above = slice_mesh(t, 1.45f, inf);
+    float lo = 0.0f, hi = 0.0f;
+    heights(below, lo, hi);
+    GIANT_CHECK(std::fabs(lo + 0.3f) < 1e-5f && std::fabs(hi - 1.1f) < 1e-5f);
+    heights(band, lo, hi);
+    GIANT_CHECK(std::fabs(lo - 1.1f) < 1e-5f && std::fabs(hi - 1.45f) < 1e-5f);
+    heights(above, lo, hi);
+    GIANT_CHECK(std::fabs(lo - 1.45f) < 1e-5f && std::fabs(hi - 6.0f) < 1e-5f);
+    GIANT_CHECK(std::fabs(area(below) + area(band) + area(above) - area(t)) < 1e-3f * area(t));
+    GIANT_CHECK(faces_out(below) && faces_out(band) && faces_out(above));
+    // Corners made along a cut are shared: as many new vertices as edges crossed, not two each.
+    GIANT_CHECK(below.vertices.size() < below.indices.size());
+    GIANT_CHECK(slice_mesh(t, 2.0f, 1.0f).indices.empty());
+    GIANT_CHECK(slice_mesh(t, 7.0f, inf).indices.empty());
+    GIANT_CHECK(slice_mesh(t, -inf, inf).indices.size() == t.indices.size());
+}
+
+GIANT_TEST("chop: a trunk's section is found off the axis and beside a branch passing by") {
+    TriangleMesh t = tube(0.3f, 0.2f, 6.0f, 0.1f, -0.05f);
+    const TrunkSection plain = trunk_section(t, 1.1f);
+    GIANT_CHECK(plain.found);
+    const float expect = 0.3f - 0.1f * (1.1f + 0.3f) / 6.3f;
+    GIANT_CHECK(std::fabs(plain.radius - expect) < 0.01f);
+    GIANT_CHECK(std::fabs(plain.center.x - 0.1f) < 0.005f && std::fabs(plain.center.z + 0.05f) < 0.005f && plain.center.y == 1.1f);
+    // A thin tube a metre off crosses the same height: not part of the trunk.
+    const TriangleMesh by = tube(0.05f, 0.05f, 6.0f, 1.0f, 0.3f);
+    const u32 first = static_cast<u32>(t.vertices.size());
+    t.vertices.insert(t.vertices.end(), by.vertices.begin(), by.vertices.end());
+    for (const u32 i : by.indices) t.indices.push_back(first + i);
+    const TrunkSection with = trunk_section(t, 1.1f);
+    GIANT_CHECK(with.found && std::fabs(with.radius - plain.radius) < 1e-3f && std::fabs(with.center.x - plain.center.x) < 1e-3f);
+    GIANT_CHECK(!trunk_section(t, 9.0f).found);
+    GIANT_CHECK(!trunk_section(TriangleMesh{}, 1.0f).found);
+}
+
+GIANT_TEST("chop: a notch deepens stage by stage, opens toward +Z and stays in its band") {
+    const TriangleMesh t = tube(0.3f, 0.2f, 6.0f);
+    const TrunkSection low = trunk_section(t, 1.1f), high = trunk_section(t, 1.45f);
+    float last_wood = 0.0f, last_bark = std::numeric_limits<float>::max();
+    for (u32 stage = 1; stage < k_chop_stages; ++stage) {
+        const NotchMeshes n = make_notch(low, high, stage);
+        GIANT_CHECK(!n.bark.indices.empty() && !n.wood.indices.empty());
+        GIANT_CHECK(faces_out(n.bark) && faces_out(n.wood));
+        const float wood = area(n.wood), bark = area(n.bark);
+        GIANT_CHECK(wood > last_wood && bark < last_bark);
+        last_wood = wood;
+        last_bark = bark;
+        float lo = 0.0f, hi = 0.0f;
+        heights(n.bark, lo, hi);
+        GIANT_CHECK(lo >= 1.1f - 1e-5f && std::fabs(hi - 1.45f) < 1e-5f);
+        heights(n.wood, lo, hi);
+        GIANT_CHECK(std::fabs(lo - 1.1f) < 1e-5f && hi <= 1.45f);
+        // The cut wood is all on the +Z side of the wedge's back, within the trunk.
+        const float back = low.radius * (1.0f - 2.0f * k_chop_deepest * static_cast<float>(stage) / static_cast<float>(k_chop_stages - 1));
+        for (const Vertex& v : n.wood.vertices) {
+            GIANT_CHECK(v.position.z >= back - 0.02f);
+            GIANT_CHECK(std::sqrt(v.position.x * v.position.x + v.position.z * v.position.z) <= low.radius + 1e-4f);
+        }
+        // The bark behind the wedge is whole: a point at -Z on the band's foot.
+        bool behind = false;
+        for (const Vertex& v : n.bark.vertices) behind = behind || (v.position.z < -0.9f * low.radius && v.position.y < 1.1f + 1e-5f);
+        GIANT_CHECK(behind);
+    }
+    // The last stage before it falls is most of the way through.
+    const NotchMeshes deep = make_notch(low, high, k_chop_stages - 1);
+    float least = 1.0f;
+    for (const Vertex& v : deep.wood.vertices) least = std::min(least, v.position.z);
+    GIANT_CHECK(least < -0.6f * low.radius);
+    // Bad numbers make nothing.
+    GIANT_CHECK(make_notch(low, low, 1).bark.indices.empty());
+    GIANT_CHECK(make_notch(TrunkSection{}, high, 1).bark.indices.empty());
+    GIANT_CHECK(make_notch(low, high, 1, 1).bark.indices.empty());
+}
+
+GIANT_TEST("chop: an assembly tree's trunk gives a stump, a top, an open trunk and every notch") {
+    for (const TreeKind kind : {TreeKind::broadleaf, TreeKind::conifer}) {
+        const AssemblyTree tree = make_assembly_tree(kind, 7);
+        const TriangleMesh& trunk = tree.wood.parts[0];
+        const ChopMeshes c = make_chop_meshes(trunk);
+        GIANT_CHECK(c.ok && c.notches.size() == k_chop_stages - 1);
+        GIANT_CHECK(c.cut.radius > 0.5f * tree.trunk_radius && c.cut.radius < 1.2f * tree.trunk_radius);
+        GIANT_CHECK(std::fabs(area(c.stump) + area(c.top) - area(trunk)) < 1e-3f * area(trunk));
+        GIANT_CHECK(area(c.open) < area(trunk) && area(c.open) > area(trunk) - 2.0f * k_pi * c.cut.radius * k_chop_notch * 1.2f);
+        float lo = 0.0f, hi = 0.0f;
+        heights(c.stump, lo, hi);
+        GIANT_CHECK(std::fabs(hi - k_chop_height) < 1e-5f);
+        heights(c.top, lo, hi);
+        GIANT_CHECK(std::fabs(lo - k_chop_height) < 1e-5f);
+        GIANT_CHECK(c.stump_face.indices.size() == 3 * k_chop_sides && c.stump_face.vertices[0].normal.y == 1.0f);
+        GIANT_CHECK(c.top_face.vertices[0].normal.y == -1.0f && faces_out(c.stump_face) && faces_out(c.top_face));
+    }
+    // A mesh the cut misses: nothing made.
+    GIANT_CHECK(!make_chop_meshes(tube(0.3f, 0.2f, 1.2f)).ok);
+    GIANT_CHECK(!make_chop_meshes(tube(0.3f, 0.2f, 6.0f), 1.1f, 0.35f, 1).ok);
+    GIANT_CHECK(!make_chop_meshes(tube(0.3f, 0.2f, 6.0f), std::nanf("")).ok);
+}

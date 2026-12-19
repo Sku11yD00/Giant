@@ -202,6 +202,24 @@ public:
         u32 assembly_placements = 0;
         u64 assembly_stored_triangles = 0;
         u64 assembly_drawn_triangles = 0;
+        // A wood assembly with a trunk an axe can cut (geometry/chop.h): the meshes that draw it
+        // notched and chopped down, made with it (each a mesh of its own in the library, named
+        // "<path>#chop/<what>"). Null: not one.
+        struct Chop {
+            float height = 0.0f; // the cut, metres over its foot (its own space)
+            float radius = 0.0f; // the trunk's there
+            Vec3 center{};       // the trunk's middle there (the notch's band turns about it)
+            const Mesh* open = nullptr;       // the assembly, its trunk without the notch's band
+            const Mesh* top = nullptr;        // the assembly above the cut (what falls)
+            const Mesh* stump = nullptr;      // the trunk below the cut
+            const Mesh* stump_face = nullptr; // its flat top (cut wood)
+            const Mesh* top_face = nullptr;   // the fallen trunk's flat foot (cut wood)
+            const Mesh* log = nullptr;        // a log's side, 1 in radius and length (scaled to each log)
+            const Mesh* log_face = nullptr;   // its two flat ends (cut wood)
+            std::vector<const Mesh*> bark;    // the notch's band by stage (the first stage first)
+            std::vector<const Mesh*> wood;    // and the wood its wedge shows
+        };
+        std::shared_ptr<const Chop> chop;
         // The file's hair curves (its line primitives; geometry::ImportResult::curves:
         // the file's space, at rest), shared with what grows hair from them. Null: none.
         std::shared_ptr<const std::vector<std::vector<Vec3>>> curves;
@@ -225,6 +243,9 @@ public:
     // the file names unless the path ends "|<material>" ("trees/oak.assembly|leaves"); each part
     // a mesh file beside it (drawn whole, one look: its file's busiest material's).
     static constexpr std::string_view k_assembly_extension = ".assembly";
+    // What draws a choppable assembly cut ("<assembly path>#chop/<open, top, stump, stump_face,
+    // top_face, bark<stage> or wood<stage>>"): made with the assembly, never asked for by hand.
+    static constexpr std::string_view k_chop_marker = "#chop/";
 
     // Without a renderer (tests), meshes are imported and measured only.
     explicit MeshLibrary(render::Renderer* renderer) : m_renderer(renderer) {}
@@ -278,6 +299,8 @@ public:
 
 private:
     Loaded import(const std::string& path, Mesh* replace);
+    // A wood assembly's chop meshes imported (again, when it is) and named in its Mesh::chop.
+    void import_chop(Mesh& mesh, bool again);
     // The file as read for its clips: kept, or tried, or read now (and kept aside as tried); null with why.
     const AnimationFile* animation_file(const std::string& file, std::string& error);
     // `skinned`'s own clips, then each of `files`' (read: animation_file), in order. `keep`: files

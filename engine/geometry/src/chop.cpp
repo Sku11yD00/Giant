@@ -1,0 +1,315 @@
+#include "giant/geometry/chop.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <unordered_map>
+
+namespace giant::geometry {
+
+namespace {
+
+constexpr u32 k_none = 0xFFFFFFFFu;
+
+Vertex between(const Vertex& a, const Vertex& b, float t) {
+    Vertex v;
+    v.position = lerp(a.position, b.position, t);
+    const Vec3 n = normalize_or_zero(lerp(a.normal, b.normal, t));
+    v.normal = length_squared(n) > 0.5f ? n : a.normal;
+    v.uv = {a.uv.u + (b.uv.u - a.uv.u) * t, a.uv.v + (b.uv.v - a.uv.v) * t};
+    const Vec3 tg = normalize_or_zero(lerp(a.tangent, b.tangent, t));
+    v.tangent = length_squared(tg) > 0.5f ? tg : a.tangent;
+    v.bitangent_sign = a.bitangent_sign;
+    return v;
+}
+
+// The mesh on one side of a height: at or above it (`above`), or at or below.
+TriangleMesh clip(const TriangleMesh& mesh, float y, bool above) {
+    TriangleMesh out;
+    std::vector<u32> kept(mesh.vertices.size(), k_none);
+    std::unordered_map<u64, u32> cuts; // by the edge cut (its two vertices, low first)
+    const auto side = [&](u32 v) { return above ? mesh.vertices[v].position.y - y : y - mesh.vertices[v].position.y; };
+    const auto keep = [&](u32 v) {
+        if (kept[v] == k_none) {
+            kept[v] = static_cast<u32>(out.vertices.size());
+            out.vertices.push_back(mesh.vertices[v]);
+        }
+        return kept[v];
+    };
+    const auto cut = [&](u32 a, u32 b) { // a inside, b outside
+        const u64 key = (static_cast<u64>(std::min(a, b)) << 32) | std::max(a, b);
+        const auto found = cuts.find(key);
+        if (found != cuts.end()) return found->second;
+        const float da = side(a), db = side(b);
+        Vertex v = between(mesh.vertices[a], mesh.vertices[b], da / (da - db));
+        v.position.y = y;
+        const u32 index = static_cast<u32>(out.vertices.size());
+        out.vertices.push_back(v);
+        cuts.emplace(key, index);
+        return index;
+    };
+    for (usize t = 0; t + 2 < mesh.indices.size(); t += 3) {
+        const u32 tri[3] = {mesh.indices[t], mesh.indices[t + 1], mesh.indices[t + 2]};
+        if (tri[0] >= mesh.vertices.size() || tri[1] >= mesh.vertices.size() || tri[2] >= mesh.vertices.size()) continue;
+        const bool in[3] = {side(tri[0]) >= 0.0f, side(tri[1]) >= 0.0f, side(tri[2]) >= 0.0f};
+        const int count = static_cast<int>(in[0]) + static_cast<int>(in[1]) + static_cast<int>(in[2]);
+        if (count == 0) continue;
+        if (count == 3) {
+            for (const u32 v : tri) out.indices.push_back(keep(v));
+            continue;
+        }
+        u32 polygon[4];
+        u32 n = 0;
+        for (u32 k = 0; k < 3; ++k) {
+            const u32 a = tri[k], b = tri[(k + 1) % 3];
+            if (in[k]) polygon[n++] = keep(a);
+            if (in[k] != in[(k + 1) % 3]) polygon[n++] = in[k] ? cut(a, b) : cut(b, a);
+        }
+        for (u32 k = 1; k + 1 < n; ++k) {
+            if (polygon[0] == polygon[k] || polygon[k] == polygon[k + 1] || polygon[0] == polygon[k + 1]) continue;
+            out.indices.push_back(polygon[0]);
+            out.indices.push_back(polygon[k]);
+            out.indices.push_back(polygon[k + 1]);
+        }
+    }
+    return out;
+}
+
+void append(TriangleMesh& to, const TriangleMesh& more) {
+    const u32 first = static_cast<u32>(to.vertices.size());
+    to.vertices.insert(to.vertices.end(), more.vertices.begin(), more.vertices.end());
+    for (const u32 i : more.indices) to.indices.push_back(first + i);
+}
+
+// A triangle of three new vertices, wound to face along `facing`.
+void add_triangle(TriangleMesh& mesh, Vertex a, Vertex b, Vertex c, const Vec3& facing) {
+    if (dot(cross(b.position - a.position, c.position - a.position), facing) < 0.0f) std::swap(b, c);
+    const u32 first = static_cast<u32>(mesh.vertices.size());
+    mesh.vertices.push_back(a);
+    mesh.vertices.push_back(b);
+    mesh.vertices.push_back(c);
+    for (u32 k = 0; k < 3; ++k) mesh.indices.push_back(first + k);
+}
+
+bool usable(const TrunkSection& s) {
+    return s.found && std::isfinite(s.radius) && s.radius > 1e-4f && std::isfinite(s.center.x) &&
+           std::isfinite(s.center.y) && std::isfinite(s.center.z);
+}
+
+} // namespace
+
+TriangleMesh slice_mesh(const TriangleMesh& mesh, float low, float high) {
+    if (std::isnan(low) || std::isnan(high) || low > high) return {};
+    TriangleMesh out = std::isfinite(low) ? clip(mesh, low, true) : mesh;
+    if (std::isfinite(high)) out = clip(out, high, false);
+    return out;
+}
+
+TrunkSection trunk_section(const TriangleMesh& mesh, float y, float reach) {
+    struct Piece {
+        Vec3 middle;
+        float length;
+    };
+    std::vector<Piece> pieces;
+    for (usize t = 0; t + 2 < mesh.indices.size(); t += 3) {
+        Vec3 ends[2];
+        u32 n = 0;
+        for (u32 k = 0; k < 3 && n < 2; ++k) {
+            const u32 ia = mesh.indices[t + k], ib = mesh.indices[t + (k + 1) % 3];
+            if (ia >= mesh.vertices.size() || ib >= mesh.vertices.size()) break;
+            const Vec3& a = mesh.vertices[ia].position;
+            const Vec3& b = mesh.vertices[ib].position;
+            if ((a.y >= y) == (b.y >= y)) continue;
+            ends[n++] = lerp(a, b, (y - a.y) / (b.y - a.y));
+        }
+        if (n < 2) continue;
+        const Vec3 middle = (ends[0] + ends[1]) * 0.5f;
+        if (middle.x * middle.x + middle.z * middle.z > reach * reach) continue;
+        pieces.push_back({middle, length(ends[1] - ends[0])});
+    }
+    TrunkSection out;
+    const auto measure = [&](float within) {
+        Vec3 sum{};
+        float weight = 0.0f;
+        for (const Piece& p : pieces) {
+            if (within > 0.0f && length(p.middle - out.center) > within) continue;
+            sum = sum + p.middle * p.length;
+            weight += p.length;
+        }
+        if (!(weight > 0.0f)) return false;
+        const Vec3 center = sum * (1.0f / weight);
+        float radius = 0.0f;
+        for (const Piece& p : pieces) {
+            if (within > 0.0f && length(p.middle - out.center) > within) continue;
+            radius += length(p.middle - center) * p.length;
+        }
+        out.center = {center.x, y, center.z};
+        out.radius = radius / weight;
+        return true;
+    };
+    if (!measure(0.0f)) return out;
+    // Again without what passes by: the trunk is what is nearest the axis.
+    float nearest = std::numeric_limits<float>::max();
+    for (const Piece& p : pieces) nearest = std::min(nearest, std::sqrt(p.middle.x * p.middle.x + p.middle.z * p.middle.z));
+    out.center = {0.0f, y, 0.0f};
+    if (!measure(std::max(3.0f * nearest, 0.05f))) return out;
+    for (int pass = 0; pass < 2; ++pass) {
+        if (!measure(2.0f * out.radius)) return out;
+    }
+    out.found = out.radius > 0.0f;
+    return out;
+}
+
+TriangleMesh make_cut_face(const TrunkSection& at, bool up, u32 sides) {
+    TriangleMesh mesh;
+    if (!usable(at)) return mesh;
+    sides = std::clamp(sides, 3u, 256u);
+    const Vec3 normal{0.0f, up ? 1.0f : -1.0f, 0.0f};
+    const auto corner = [&](const Vec3& p) {
+        Vertex v;
+        v.position = p;
+        v.normal = normal;
+        v.uv = {p.x - at.center.x, p.z - at.center.z};
+        return v;
+    };
+    for (u32 s = 0; s < sides; ++s) {
+        const float a0 = 2.0f * k_pi * static_cast<float>(s) / static_cast<float>(sides);
+        const float a1 = 2.0f * k_pi * static_cast<float>(s + 1) / static_cast<float>(sides);
+        add_triangle(mesh, corner(at.center), corner(at.center + Vec3{std::sin(a0), 0.0f, std::cos(a0)} * at.radius),
+                     corner(at.center + Vec3{std::sin(a1), 0.0f, std::cos(a1)} * at.radius), normal);
+    }
+    generate_tangents(mesh);
+    return mesh;
+}
+
+TriangleMesh make_log(u32 sides) {
+    TriangleMesh mesh;
+    sides = std::clamp(sides, 6u, 256u);
+    for (u32 s = 0; s < sides; ++s) {
+        const float u0 = static_cast<float>(s) / static_cast<float>(sides);
+        const float u1 = static_cast<float>(s + 1) / static_cast<float>(sides);
+        const auto corner = [](float u, float y) {
+            Vertex v;
+            v.normal = {std::sin(2.0f * k_pi * u), 0.0f, std::cos(2.0f * k_pi * u)};
+            v.position = v.normal + Vec3{0.0f, y, 0.0f};
+            v.uv = {u, (0.5f - y) * 2.0f}; // (a log is longer than it is round: the bark twice along it)
+            return v;
+        };
+        const Vertex a = corner(u0, -0.5f), b = corner(u1, -0.5f), c = corner(u1, 0.5f), d = corner(u0, 0.5f);
+        const Vec3 out = normalize_or_zero(a.normal + b.normal);
+        // (Each corner keeps its own round normal; `out` only says which way the triangle faces.)
+        add_triangle(mesh, a, b, c, out);
+        add_triangle(mesh, a, c, d, out);
+    }
+    generate_tangents(mesh);
+    return mesh;
+}
+
+TriangleMesh make_log_ends(u32 sides) {
+    TrunkSection top;
+    top.center = {0.0f, 0.5f, 0.0f};
+    top.radius = 1.0f;
+    top.found = true;
+    TrunkSection foot = top;
+    foot.center.y = -0.5f;
+    TriangleMesh mesh = make_cut_face(top, true, sides);
+    const TriangleMesh under = make_cut_face(foot, false, sides);
+    const u32 base = static_cast<u32>(mesh.vertices.size());
+    mesh.vertices.insert(mesh.vertices.end(), under.vertices.begin(), under.vertices.end());
+    for (const u32 i : under.indices) mesh.indices.push_back(base + i);
+    return mesh;
+}
+
+NotchMeshes make_notch(const TrunkSection& low, const TrunkSection& high, u32 stage, u32 stages, u32 sides) {
+    NotchMeshes out;
+    const float tall = high.center.y - low.center.y;
+    if (!usable(low) || !usable(high) || !(tall > 1e-4f) || stages < 2) return out;
+    sides = std::clamp(sides, 6u, 256u);
+    stage = std::clamp(stage, 1u, stages - 1);
+    // How deep: a part of the trunk's width, from its +Z side.
+    const float deep = k_chop_deepest * static_cast<float>(stage) / static_cast<float>(stages - 1);
+    const float back = 1.0f - 2.0f * deep; // cos of the angle where the wedge's back meets the bark
+    const float edge = std::acos(std::clamp(back, -1.0f, 1.0f));
+    // The sloping face rises a metre a metre (an axe's 45 degrees), less where the band is too low for it.
+    const float slope = std::min(1.0f, 0.9f * tall / (2.0f * deep * low.radius));
+    const auto rise = [&](float a) { return std::max(std::cos(a) - back, 0.0f) * low.radius * slope; };
+    const auto place = [&](float a, float up) { // `up`: metres over the low section
+        const float t = std::clamp(up / tall, 0.0f, 1.0f);
+        const Vec3 c = lerp(low.center, high.center, t);
+        const float r = low.radius + (high.radius - low.radius) * t;
+        return Vec3{c.x + std::sin(a) * r, low.center.y + up, c.z + std::cos(a) * r};
+    };
+    // Round the trunk from -pi to pi (0: +Z), with a step at each edge of the wedge.
+    std::vector<float> angles;
+    for (u32 s = 0; s <= sides; ++s) angles.push_back(-k_pi + 2.0f * k_pi * static_cast<float>(s) / static_cast<float>(sides));
+    for (const float e : {-edge, edge}) {
+        usize nearest = 0;
+        for (usize k = 1; k < angles.size(); ++k) {
+            if (std::fabs(angles[k] - e) < std::fabs(angles[nearest] - e)) nearest = k;
+        }
+        if (std::fabs(angles[nearest] - e) < 0.02f) {
+            angles[nearest] = e;
+        } else {
+            angles.push_back(e);
+        }
+    }
+    std::sort(angles.begin(), angles.end());
+    const float around = 2.0f * k_pi * low.radius;
+    const auto bark = [&](float a, float up) {
+        Vertex v;
+        v.position = place(a, up);
+        v.normal = {std::sin(a), 0.0f, std::cos(a)};
+        v.uv = {around * (a + k_pi) / (2.0f * k_pi), -(low.center.y + up)};
+        return v;
+    };
+    const auto wood = [&](float a, float up, const Vec3& normal) {
+        Vertex v;
+        v.position = place(a, up);
+        v.normal = normal;
+        v.uv = {v.position.x - low.center.x, v.position.z - low.center.z};
+        return v;
+    };
+    const Vec3 up{0.0f, 1.0f, 0.0f};
+    const Vec3 under = normalize_or_zero(Vec3{0.0f, -1.0f, slope});
+    for (usize k = 0; k + 1 < angles.size(); ++k) {
+        const float a0 = angles[k], a1 = angles[k + 1];
+        if (!(a1 - a0 > 1e-5f)) continue;
+        const float mid = 0.5f * (a0 + a1);
+        const Vec3 out_dir{std::sin(mid), 0.0f, std::cos(mid)};
+        const bool cut = std::cos(mid) > back;
+        const float u0 = cut ? rise(a0) : 0.0f, u1 = cut ? rise(a1) : 0.0f;
+        // The bark from the wedge's upper lip (or the band's foot) to the band's top.
+        add_triangle(out.bark, bark(a0, u0), bark(a1, u1), bark(a1, tall), out_dir);
+        add_triangle(out.bark, bark(a0, u0), bark(a1, tall), bark(a0, tall), out_dir);
+        if (!cut) continue;
+        // The floor and the sloping face, each a fan from the wedge's -edge corner.
+        if (a0 > -edge + 1e-4f) {
+            add_triangle(out.wood, wood(-edge, 0.0f, up), wood(a0, 0.0f, up), wood(a1, 0.0f, up), up);
+            add_triangle(out.wood, wood(-edge, 0.0f, under), wood(a0, u0, under), wood(a1, u1, under), under);
+        }
+    }
+    generate_tangents(out.bark);
+    generate_tangents(out.wood);
+    return out;
+}
+
+ChopMeshes make_chop_meshes(const TriangleMesh& trunk, float height, float notch, u32 stages) {
+    ChopMeshes out;
+    if (!std::isfinite(height) || !std::isfinite(notch) || !(notch > 0.0f) || stages < 2 || stages > 255) return out;
+    out.cut = trunk_section(trunk, height);
+    out.over = trunk_section(trunk, height + notch);
+    if (!usable(out.cut) || !usable(out.over)) return out;
+    const float inf = std::numeric_limits<float>::infinity();
+    out.stump = slice_mesh(trunk, -inf, height);
+    out.top = slice_mesh(trunk, height, inf);
+    out.open = out.stump;
+    append(out.open, slice_mesh(trunk, height + notch, inf));
+    if (out.stump.indices.empty() || out.top.indices.empty()) return out;
+    out.stump_face = make_cut_face(out.cut, true);
+    out.top_face = make_cut_face(out.cut, false);
+    for (u32 stage = 1; stage < stages; ++stage) out.notches.push_back(make_notch(out.cut, out.over, stage, stages));
+    out.ok = true;
+    return out;
+}
+
+} // namespace giant::geometry

@@ -115,6 +115,18 @@ public:
     // on_impact is told: it is not dropped by it. `points` (0: points_per_impact): the most
     // scatter points given to the forest for this blow.
     Impact impact(const DVec3& point, float radius, float impulse, world::EntityId from = 0, u32 points = 0);
+    // While simulating, an axe's blow along a ray: the first thing within `reach` metres; if
+    // that is a scatter tree's trunk, `damage` deepens its notch (sim::Forest::chop), and the
+    // blow that takes the last of its health fells it toward the notch.
+    struct ChopHit {
+        bool hit = false;  // the ray struck something
+        bool tree = false; // a standing tree's trunk, and the blow counted
+        DVec3 point{};
+        world::CellCoord cell{};
+        u32 tree_point = 0;
+        sim::Forest::ChopResult chop;
+    };
+    ChopHit chop(const DVec3& origin, const Vec3& direction, float reach, float damage);
     world::EntityId blow_from() const { return m_blow_from; }
     u32 points_per_impact = 1u << 16;
     // Told of each blow (impact) and of the shots' hits as they are taken
@@ -264,6 +276,7 @@ public:
     world::Damage game_damage_now(world::Scene& scene);
     // Fallen scatter trees (drawn where they lie), and the cells to draw again (taken by the frame).
     const sim::FallenTrees& fallen_trees() const { return m_forest.fallen(); }
+    const sim::ChoppedTrees& chopped_trees() const { return m_forest.chopped(); }
     std::vector<world::CellCoord> take_tree_redraw() { return m_forest.take_redraw(); }
     const sim::Forest& forest() const { return m_forest; }
 
@@ -358,7 +371,7 @@ private:
     void take_splashes();
     void after_step(u32 steps); // the splashes, what is wet
     u64 m_water_entries = 0;
-    static std::vector<sim::TreeSpot> trees_of(const ScatterPlacer::Cell& placed);
+    static std::vector<sim::TreeSpot> trees_of(const ScatterPlacer::Cell& placed, const world::Scene* scene);
     // The cell's placement given to the forest, with the scene's kept trees there.
     void give(world::CellCoord cell, const ScatterPlacer::Cell& placed);
     // When the scene's kept damage changed: the cells the forest knows whose

@@ -1,0 +1,78 @@
+// Chopping a tree (foliage plan, piece 3): the meshes an axe's work shows.
+// A trunk is cut at one height, the same for every tree drawn from a mesh
+// (k_chop_height in the mesh's space, so each is made once, when the mesh
+// is imported, never while playing, rule 9):
+//
+//   standing, notched   the trunk without the band the notch is in
+//                       (ChopMeshes::open), and the band as a ring with a
+//                       wedge cut out of it (notches[stage - 1]: its bark,
+//                       and the pale wood the cut shows), turned about the
+//                       trunk to where the blows came from;
+//   chopped down        the stump (the trunk below the cut) with its flat
+//                       top, and the trunk above the cut (top) with its
+//                       flat foot, which falls.
+//
+// The wedge opens toward +Z: a level floor at the cut and a face sloping up
+// from the back of the cut to the bark, as an axe leaves it, deeper stage by
+// stage (sim::Forest::chop counts them).
+#pragma once
+
+#include "giant/core/math.h"
+#include "giant/core/types.h"
+#include "giant/geometry/mesh.h"
+
+#include <vector>
+
+namespace giant::geometry {
+
+inline constexpr float k_chop_height = 1.1f; // metres over the mesh's foot: the cut
+inline constexpr float k_chop_notch = 0.35f; // metres above it the notch's mouth reaches at most
+inline constexpr u32 k_chop_stages = 12;     // as sim::ForestSettings::chop_stages
+inline constexpr u32 k_chop_sides = 16;
+inline constexpr float k_chop_deepest = 0.85f; // of the trunk's width, the stage before it falls
+
+// The part of a mesh between two heights (y; an infinite one: no cut that side): triangles
+// crossing a cut end there, their new corners shared along it.
+TriangleMesh slice_mesh(const TriangleMesh& mesh, float low, float high);
+
+// Where a trunk crosses a height: the middle of its outline there and its mean radius, from
+// the triangles crossing within `reach` metres of the y axis (then within twice the radius
+// found, so a branch passing by does not count). `found` false: nothing crosses.
+struct TrunkSection {
+    Vec3 center{};
+    float radius = 0.0f;
+    bool found = false;
+};
+TrunkSection trunk_section(const TriangleMesh& mesh, float y, float reach = 1.5f);
+
+// The notched band between two sections, `stage` of `stages` deep (1 to stages - 1).
+struct NotchMeshes {
+    TriangleMesh bark; // the band's outside, but the wedge's mouth
+    TriangleMesh wood; // the wedge's floor and sloping face
+};
+NotchMeshes make_notch(const TrunkSection& low, const TrunkSection& high, u32 stage, u32 stages = k_chop_stages,
+                       u32 sides = k_chop_sides);
+// A cut trunk's flat end at a section, facing up (a stump's top) or down (a felled trunk's foot).
+TriangleMesh make_cut_face(const TrunkSection& at, bool up, u32 sides = k_chop_sides);
+
+// A log to be scaled to its size (radius, length, radius): a cylinder's side 1 in radius along
+// y from -0.5 to 0.5 (bark: u once around, v along), and its two flat ends (cut wood).
+inline constexpr float k_log_length = 2.0f; // metres: what a felled trunk is cut into
+TriangleMesh make_log(u32 sides = k_chop_sides);
+TriangleMesh make_log_ends(u32 sides = k_chop_sides);
+
+struct ChopMeshes {
+    bool ok = false; // false: the trunk does not cross the cut and the notch's top (nothing made)
+    TrunkSection cut;  // at `height`
+    TrunkSection over; // at the notch's top
+    TriangleMesh open;  // the trunk without the notch's band
+    TriangleMesh stump; // the trunk below the cut
+    TriangleMesh top;   // the trunk above the cut
+    TriangleMesh stump_face;
+    TriangleMesh top_face;
+    std::vector<NotchMeshes> notches; // stage 1 first, stages - 1 of them
+};
+ChopMeshes make_chop_meshes(const TriangleMesh& trunk, float height = k_chop_height, float notch = k_chop_notch,
+                            u32 stages = k_chop_stages);
+
+} // namespace giant::geometry

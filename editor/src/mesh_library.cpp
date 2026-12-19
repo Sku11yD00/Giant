@@ -6,6 +6,7 @@
 #include "giant/anim/motion.h"
 #include "giant/core/log.h"
 #include "giant/geometry/assembly.h"
+#include "giant/geometry/chop.h"
 #include "giant/geometry/clusters.h"
 #include "giant/geometry/fbx.h"
 #include "giant/geometry/gltf.h"
@@ -635,14 +636,32 @@ std::optional<AssemblySource> read_assembly(const std::string& path, std::string
             error = "part \"" + part.name + "\" (" + part.mesh + "): " + (imported.ok() ? std::string("no triangles") : imported.error);
             return std::nullopt;
         }
+        // A mesh file with a material of the part's material's name gives the part only that
+        // material's triangles (a branch of twig and leaves in one file is a part of each); a
+        // file with none so named is the part whole.
+        usize own = 0;
+        if (!part.material.empty()) {
+            for (usize m = 0; m < imported.materials.size(); ++m) {
+                if (imported.materials[m].name != part.material) continue;
+                own = m;
+                if (imported.materials.size() > 1 || imported.default_material_triangles > 0) {
+                    imported.mesh = geometry::part_of(imported.mesh, imported.triangle_materials, static_cast<u16>(m));
+                }
+                break;
+            }
+            if (imported.mesh.indices.empty()) {
+                error = "part \"" + part.name + "\" (" + part.mesh + "): no triangles of material \"" + part.material + "\"";
+                return std::nullopt;
+            }
+        }
         if (!source.look && !imported.materials.empty()) {
-            source.look = file_material(imported.materials[0], to_utf8(mesh), true, source.warnings);
+            source.look = file_material(imported.materials[own], to_utf8(mesh), true, source.warnings);
         } else if (source.look && !imported.materials.empty() && !source.assembly.parts.empty() &&
-                   imported.materials[0].name != first_look_name) {
-            source.warnings.push_back("part \"" + part.name + "\" has its own look (\"" + imported.materials[0].name +
+                   imported.materials[own].name != first_look_name) {
+            source.warnings.push_back("part \"" + part.name + "\" has its own look (\"" + imported.materials[own].name +
                                       "\"); drawn with \"" + first_look_name + "\" (one look a material group)");
         }
-        if (first_look_name.empty() && !imported.materials.empty()) first_look_name = imported.materials[0].name;
+        if (first_look_name.empty() && !imported.materials.empty()) first_look_name = imported.materials[own].name;
         part_of[p] = static_cast<u32>(source.assembly.parts.size());
         source.assembly.parts.push_back(std::move(imported.mesh));
         source.assembly.leaf_triangles.push_back(0);
@@ -661,6 +680,140 @@ std::optional<AssemblySource> read_assembly(const std::string& path, std::string
 }
 
 } // namespace
+
+// "<assembly>#chop/<what>".
+struct ChopName {
+    std::string base;
+    std::string what;
+};
+std::optional<ChopName> chop_name(std::string_view path) {
+    const usize at = path.rfind(MeshLibrary::k_chop_marker);
+    if (at == std::string_view::npos) return std::nullopt;
+    return ChopName{std::string(path.substr(0, at)), std::string(path.substr(at + MeshLibrary::k_chop_marker.size()))};
+}
+
+// An assembly's trunk cut for chopping: the first part placed once that crosses the cut (moved
+// by its placement, so the cut is level in the assembly's space). The last one made is kept:
+// an assembly's chop meshes are imported one after the other, right after it.
+struct ChopSource {
+    std::string base;
+    u32 part = 0;
+    geometry::ChopMeshes meshes;
+};
+std::shared_ptr<const ChopSource> chop_source(const std::string& base, const geometry::Assembly& a, bool fresh) {
+    static std::mutex kept_mutex;
+    static std::shared_ptr<const ChopSource> kept;
+    const std::lock_guard<std::mutex> lock(kept_mutex);
+    if (!fresh && kept && kept->base == base) return kept->meshes.ok ? kept : nullptr;
+    auto made = std::make_shared<ChopSource>();
+    made->base = base;
+    std::vector<u32> placed(a.parts.size(), 0);
+    for (const geometry::AssemblyPlacement& at : a.placements) {
+        if (at.part < placed.size()) ++placed[at.part];
+    }
+    for (u32 p = 0; p < a.parts.size() && !made->meshes.ok; ++p) {
+        if (placed[p] != 1) continue;
+        for (const geometry::AssemblyPlacement& at : a.placements) {
+            if (at.part != p) continue;
+            geometry::TriangleMesh trunk;
+            geometry::place_part(a.parts[p], at, trunk);
+            made->meshes = geometry::make_chop_meshes(trunk);
+            made->part = p;
+        }
+    }
+    kept = made;
+    return made->meshes.ok ? kept : nullptr;
+}
+
+// The assembly last read for a choppable mesh, kept while its chop meshes are made (import_chop:
+// some thirty of them, each from the same parts) so its files are read once, not once a mesh.
+// `set`: keep this one (null: let it go); returns the one kept for `base`, or null.
+std::shared_ptr<const AssemblySource> chop_assembly(const std::string& base, std::shared_ptr<const AssemblySource> set = nullptr,
+                                                    bool change = false) {
+    static std::mutex kept_mutex;
+    static std::string kept_base;
+    static std::shared_ptr<const AssemblySource> kept;
+    const std::lock_guard<std::mutex> lock(kept_mutex);
+    if (change) {
+        kept_base = base;
+        kept = std::move(set);
+    }
+    return kept != nullptr && kept_base == base ? kept : nullptr;
+}
+
+// The pale wood a cut shows.
+world::Material cut_wood_look() {
+    world::Material look;
+    look.base_color = {0.72f, 0.55f, 0.35f};
+    look.roughness = 0.8f;
+    return look;
+}
+
+// Turns an assembly read for "<base>#chop/<what>" into what that draws: for open and top the
+// assembly with its trunk cut (it stays one); else a plain mesh into `mesh` with its look
+// (`assembly` is let go). False with why.
+bool apply_chop(const ChopName& name, std::optional<AssemblySource>& assembly, geometry::TriangleMesh& mesh,
+                std::optional<world::Material>& look, std::string& error) {
+    const std::shared_ptr<const ChopSource> source = chop_source(name.base, assembly->assembly, false);
+    if (source == nullptr) {
+        error = "the assembly has no trunk to chop (a part placed once that stands through " +
+                std::to_string(geometry::k_chop_height) + " m)";
+        return false;
+    }
+    const geometry::ChopMeshes& c = source->meshes;
+    geometry::Assembly& a = assembly->assembly;
+    if (name.what == "open" || name.what == "top") {
+        const bool top = name.what == "top";
+        a.parts[source->part] = top ? c.top : c.open;
+        std::vector<geometry::AssemblyPlacement> kept;
+        for (geometry::AssemblyPlacement at : a.placements) {
+            if (at.part == source->part) {
+                at = geometry::AssemblyPlacement{source->part}; // (the trunk was cut where it stands)
+            } else if (top && at.position.y < c.cut.center.y) {
+                continue; // (what grows under the cut stays with the stump: not drawn)
+            }
+            kept.push_back(at);
+        }
+        a.placements = std::move(kept);
+        return true;
+    }
+    const std::optional<world::Material> bark = assembly->look;
+    const auto stage_of = [&](std::string_view prefix) -> const geometry::NotchMeshes* {
+        if (!name.what.starts_with(prefix)) return nullptr;
+        const std::string_view digits = std::string_view(name.what).substr(prefix.size());
+        u32 stage = 0;
+        const auto [end, ec] = std::from_chars(digits.data(), digits.data() + digits.size(), stage);
+        if (digits.empty() || ec != std::errc{} || end != digits.data() + digits.size()) return nullptr;
+        return stage >= 1 && stage <= c.notches.size() ? &c.notches[stage - 1] : nullptr;
+    };
+    if (name.what == "stump") {
+        mesh = c.stump;
+        look = bark;
+    } else if (name.what == "stump_face") {
+        mesh = c.stump_face;
+        look = cut_wood_look();
+    } else if (name.what == "top_face") {
+        mesh = c.top_face;
+        look = cut_wood_look();
+    } else if (name.what == "log") {
+        mesh = geometry::make_log();
+        look = bark;
+    } else if (name.what == "log_face") {
+        mesh = geometry::make_log_ends();
+        look = cut_wood_look();
+    } else if (const geometry::NotchMeshes* n = stage_of("bark")) {
+        mesh = n->bark;
+        look = bark;
+    } else if (const geometry::NotchMeshes* n2 = stage_of("wood")) {
+        mesh = n2->wood;
+        look = cut_wood_look();
+    } else {
+        error = "no such chop mesh (open, top, stump, stump_face, top_face, log, log_face, bark<stage>, wood<stage>)";
+        return false;
+    }
+    assembly.reset();
+    return true;
+}
 
 std::string MeshLibrary::normalize(std::string_view path) {
     if (tree_name(path) || path.starts_with(k_assembly_prefix)) return std::string(path);
@@ -713,14 +866,30 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
     u32 leaf_triangles = 0;
     geometry::ImportResult imported;
     std::optional<AssemblySource> assembly;
-    if (path.starts_with(k_assembly_prefix) || is_assembly_file(path)) {
+    const std::optional<ChopName> chop = chop_name(path);
+    const std::string& source_path = chop ? chop->base : path;
+    std::optional<world::Material> chop_look;
+    bool choppable = false;
+    if (source_path.starts_with(k_assembly_prefix) || is_assembly_file(source_path)) {
         std::string why;
-        assembly = read_assembly(path, why);
+        if (const std::shared_ptr<const AssemblySource> read = chop ? chop_assembly(source_path) : nullptr) {
+            assembly = *read;
+        } else {
+            assembly = read_assembly(source_path, why);
+        }
         if (!assembly) return {nullptr, path + ": " + why};
-        imported.mesh = geometry::assembly_far_mesh(assembly->assembly);
-        imported.has_uvs = true;
         leaf_triangles = assembly->leaf_triangles;
         imported.warnings.insert(imported.warnings.end(), assembly->warnings.begin(), assembly->warnings.end());
+        if (chop) {
+            if (!apply_chop(*chop, assembly, imported.mesh, chop_look, why)) return {nullptr, path + ": " + why};
+        } else {
+            choppable = leaf_triangles == 0 && chop_source(path, assembly->assembly, true) != nullptr;
+            if (choppable) chop_assembly(path, std::make_shared<const AssemblySource>(*assembly), true);
+        }
+        if (assembly) imported.mesh = geometry::assembly_far_mesh(assembly->assembly);
+        imported.has_uvs = true;
+    } else if (chop) {
+        return {nullptr, path + ": only an assembly has chop meshes"};
     } else if (tree) {
         geometry::TreeMeshes made = geometry::make_tree(tree->kind, tree->seed);
         imported.mesh = std::move(tree->leaves ? made.leaves : made.wood);
@@ -1212,6 +1381,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
             mesh->assembly_drawn_triangles += assembly->assembly.parts[at.part].indices.size() / 3;
         }
     }
+    if (chop_look) mesh->material = chop_look;
     if (mesh->parts.empty()) mesh->whole_material = mesh->material;
     if (m_renderer != nullptr) {
         mesh->id = m_renderer->add_mesh(std::move(clusters));
@@ -1288,8 +1458,11 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
             // (Copies made from them stay: they share the geometry, not the mesh.)
             for (const render::MeshId source : replace->skin_sources) m_renderer->remove_mesh(source);
         }
+        std::shared_ptr<const Mesh::Chop> chopped = std::move(replace->chop);
         *replace = std::move(*mesh);
+        replace->chop = choppable ? std::move(chopped) : nullptr; // (its meshes stay; made again below)
         ++m_version;
+        if (choppable) import_chop(*replace, true);
         // Other characters that use its animation files (read again just now) get their clips anew.
         if (const auto it = m_animations.find(path); it != m_animations.end() && replace->skinned != nullptr) {
             const std::vector<std::string> files = it->second;
@@ -1305,9 +1478,52 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
         return {replace, {}};
     }
     m_meshes.push_back(std::move(mesh));
-    m_by_path[m_meshes.back()->path] = m_meshes.back().get();
+    Mesh* const made = m_meshes.back().get();
+    m_by_path[made->path] = made;
     ++m_version;
-    return {m_meshes.back().get(), {}};
+    if (choppable) import_chop(*made, false);
+    return {made, {}};
+}
+
+void MeshLibrary::import_chop(Mesh& mesh, bool again) {
+    const std::string base = mesh.path; // (the mesh's address holds; the vector of them may grow)
+    Mesh* const of = &mesh;
+    auto set = std::make_shared<Mesh::Chop>();
+    bool whole = true;
+    const auto get = [&](const std::string& what) -> const Mesh* {
+        const std::string path = base + std::string(k_chop_marker) + what;
+        const auto found = m_by_path.find(path);
+        const Loaded loaded = found != m_by_path.end() ? (again ? import(path, found->second) : Loaded{found->second, {}})
+                                                       : import(path, nullptr);
+        if (loaded.mesh == nullptr) {
+            log_warning("editor", loaded.error);
+            whole = false;
+        }
+        return loaded.mesh;
+    };
+    set->open = get("open");
+    set->top = get("top");
+    set->stump = get("stump");
+    set->stump_face = get("stump_face");
+    set->top_face = get("top_face");
+    set->log = get("log");
+    set->log_face = get("log_face");
+    for (u32 stage = 1; stage < geometry::k_chop_stages; ++stage) {
+        set->bark.push_back(get("bark" + std::to_string(stage)));
+        set->wood.push_back(get("wood" + std::to_string(stage)));
+    }
+    set->height = geometry::k_chop_height;
+    if (set->stump_face != nullptr) {
+        set->radius = 0.5f * (set->stump_face->box_max.x - set->stump_face->box_min.x);
+        set->center = (set->stump_face->box_min + set->stump_face->box_max) * 0.5f;
+    }
+    chop_assembly(base, nullptr, true); // (read once for them all: let go)
+    if (!whole) {
+        of->warnings.push_back("its chop meshes could not all be made: it is drawn whole when chopped");
+        of->chop = nullptr;
+        return;
+    }
+    of->chop = std::move(set);
 }
 
 } // namespace giant::editor
