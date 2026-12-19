@@ -31,12 +31,21 @@ inline constexpr usize k_player_actions = static_cast<usize>(PlayerAction::count
 
 std::string_view player_action_name(PlayerAction action); // "forward", "back", ...
 std::optional<PlayerAction> player_action_from_name(std::string_view name);
-std::string_view player_action_shown(PlayerAction action); // in the player's words ("walk forward")
 
 // Keys no move takes: Esc (the menus') and none at all.
 bool key_kept_from_player(platform::Key key);
 // Keys no bind takes by the player's moving it: those, and the modifiers.
 bool key_kept_from_moved_binds(platform::Key key);
+
+// Why set_action or set_bind refused, apart from its English text, for a menu to say it in the
+// player's language: the key pressed, and for bind_cannot_take the bind (`what`) that has it and
+// the key (`other`) it cannot take in its place. `other`: nothing a player's menu can run into.
+enum class KeyRefusalCode : u8 { other, not_for_move, not_for_bind, bind_cannot_take, too_many };
+struct KeyRefusal {
+    KeyRefusalCode code = KeyRefusalCode::other;
+    platform::Key key = platform::Key::unknown, other = platform::Key::unknown;
+    std::string what; // the bind's label (its command when it has none)
+};
 
 struct PlayerKeys {
     static constexpr usize k_slots = 2;    // keys a move may have
@@ -66,9 +75,12 @@ struct PlayerKeys {
 
     // Puts `key` (unknown: none) on `action`'s `slot`; where it was (a move's slot, a bind among
     // `binds`), that one takes this slot's key. Empty: done; else why not (nothing changed).
-    std::string set_action(PlayerAction action, usize slot, platform::Key key, std::span<const world::KeyBind> binds);
+    // `refusal`: why not as a code and its parts, for a menu to say it in the player's language (KeyRefusal).
+    std::string set_action(PlayerAction action, usize slot, platform::Key key, std::span<const world::KeyBind> binds,
+                           KeyRefusal* refusal = nullptr);
     // Puts `key` (unknown: none) on the bind authored on `authored` (one of `binds`), the same way.
-    std::string set_bind(std::string_view authored, platform::Key key, std::span<const world::KeyBind> binds);
+    std::string set_bind(std::string_view authored, platform::Key key, std::span<const world::KeyBind> binds,
+                         KeyRefusal* refusal = nullptr);
 
     // As they can be used: keys no move takes are none, a key on two slots is kept on the first,
     // moved binds past k_most_moved, of no key name, twice, onto a kept key or a key taken are let go.
