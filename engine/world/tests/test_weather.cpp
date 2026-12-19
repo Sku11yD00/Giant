@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <string>
 
 using namespace giant;
@@ -77,9 +78,33 @@ GIANT_TEST("weather: the sun reddens low and in haze; clouds grey the sky") {
     GIANT_CHECK(a.sky_light.z > a.sky_light.x * 2.0f);
     GIANT_CHECK(b.sky_light.z < b.sky_light.x * 1.4f);
     GIANT_CHECK(b.ground_light.y < a.ground_light.y);
+    // The scene's sun colour is the sun's on the ground on a clear day, not reddened a
+    // second time on the way down (noon came out cream): through clean air at 60 degrees
+    // it is the scene's own, above the air bluer, lower down redder.
+    Weather clean = clear;
+    clean.haze = 1.0f;
+    l.sun_elevation_degrees = 60.0f;
+    const Vec3 noon = weather_light(l, clean).sun_light;
+    GIANT_CHECK(std::fabs(noon.x - l.sun_color.x * l.sun_intensity) < 1e-3f);
+    GIANT_CHECK(std::fabs(noon.z - l.sun_color.z * l.sun_intensity) < 1e-3f);
+    const Vec3 top = sun_above_air(l);
+    GIANT_CHECK(top.z / top.x > l.sun_color.z / l.sun_color.x && top.x > l.sun_color.x);
+    l.sun_elevation_degrees = 10.0f;
+    const Vec3 evening = weather_light(l, clean).sun_light;
+    GIANT_CHECK(evening.z / evening.x < noon.z / noon.x * 0.6f);
+    // Gloom: none under a clear or a fair sky, some under an overcast, a storm most
+    // (about a stop), and none at night.
+    l.sun_elevation_degrees = 50.0f;
+    GIANT_CHECK(weather_light(l, clear).gloom == 0.0f);
+    GIANT_CHECK(weather_light(l, *weather_preset("fair")).gloom < 0.03f);
+    const float dull = weather_light(l, overcast).gloom;
+    const float stormy = weather_light(l, *weather_preset("storm")).gloom;
+    GIANT_CHECK(dull > 0.25f && dull < 0.6f);
+    GIANT_CHECK(stormy > 0.9f && stormy <= 1.0f);
     // Night: no sun.
     l.sun_elevation_degrees = -20.0f;
     GIANT_CHECK(weather_light(l, clear).sun_light.y == 0.0f);
+    GIANT_CHECK(weather_light(l, *weather_preset("storm")).gloom < 0.06f);
 }
 
 GIANT_TEST("weather: saved with scenes and worlds, strictly") {
@@ -125,6 +150,8 @@ GIANT_TEST("weather: rain or snow by temperature; the ground wets, dries, is cov
     Ground g;
     g = weather_ground(g, rain, 600.0);
     GIANT_CHECK(g.wetness > 0.8f && g.snow_cover == 0.0f);
+    // (Under a minute of hard rain lays most of the surface's film: wetness a quarter.)
+    GIANT_CHECK(weather_ground({}, rain, 45.0).wetness > 0.25f);
     const Weather sun = *weather_preset("clear");
     const Ground dried = weather_ground(g, sun, 3600.0);
     GIANT_CHECK(dried.wetness < 0.4f * g.wetness);
@@ -132,9 +159,9 @@ GIANT_TEST("weather: rain or snow by temperature; the ground wets, dries, is cov
     Ground steps = g;
     for (int i = 0; i < 3600; ++i) steps = weather_ground(steps, sun, 1.0);
     GIANT_CHECK(std::fabs(steps.wetness - dried.wetness) < 1e-3f);
-    // Snow covers in tens of minutes and stays while cold.
+    // Snow covers in a quarter of an hour (the preset's half-strength snow: 16 minutes) and stays while cold.
     Weather snow = *weather_preset("snow");
-    Ground s = weather_ground({}, snow, 3600.0); // half-strength snow: 40 minutes
+    Ground s = weather_ground({}, snow, 3600.0);
     GIANT_CHECK(s.snow_cover > 0.7f && s.wetness == 0.0f);
     snow.precipitation = 0.0f;
     GIANT_CHECK(weather_ground(s, snow, 7200.0).snow_cover == s.snow_cover);
@@ -234,9 +261,35 @@ GIANT_TEST("weather: thunderstorms stand round the horizon, carried by the wind,
     for (int k = 0; k < 2000; ++k) {
         std::array<StormCell, 12> now{};
         const std::size_t m = storm_cells(many_w, 0.0, 0.0, {}, 2000.0 + k * 0.05, now);
-        for (std::size_t i = 0; i < m; ++i) flashes += now[i].flash > 0.3f ? 1 : 0;
+        for (std::size_t i = 0; i < m; ++i) {
+            flashes += now[i].flash > 0.3f ? 1 : 0;
+            // A strike has a number of its own while it is lit, none when dark.
+            GIANT_CHECK((now[i].strike != 0) == (now[i].flash > 0.0f));
+        }
     }
     GIANT_CHECK(flashes > 0);
+    {
+        // Each strike is named from the step it is first lit (the newest lit is the one
+        // named), keeps its place while it is the newest, and some come down to the ground.
+        std::uint64_t last_strike = 0;
+        Vec3 at{};
+        int strikes = 0, grounded = 0, moved = 0;
+        for (int k = 0; k < 60000; ++k) {
+            std::array<StormCell, 1> now{};
+            if (storm_cells(many_w, 0.0, 0.0, {}, 2000.0 + k * 0.01, now) == 0) break;
+            if (now[0].strike != 0 && now[0].strike != last_strike) {
+                ++strikes;
+                grounded += now[0].to_ground ? 1 : 0;
+                at = now[0].flash_at;
+            } else if (now[0].strike != 0 && (now[0].flash_at.x != at.x || now[0].flash_at.y != at.y)) {
+                ++moved;
+            }
+            last_strike = now[0].strike;
+        }
+        std::printf("    %d strikes in 10 minutes, %d to the ground\n", strikes, grounded);
+        GIANT_CHECK(strikes > 20 && grounded > 0 && grounded < strikes / 2);
+        GIANT_CHECK(moved == 0);
+    }
     // No storm repeats another (a weak hash once gave squares two apart the same storm).
     std::array<StormCell, 12> spread{};
     const std::size_t k = storm_cells(many_w, 0.0, 0.0, {}, 3000.0, spread);
@@ -331,8 +384,13 @@ GIANT_TEST("weather: snow in the air hides the distance, a blizzard most, and a 
     GIANT_CHECK(blizzard.density > 0.015f);                             // under 200 m
     GIANT_CHECK(blizzard.falloff > 0.0f && snowing.falloff > 0.0f);
     GIANT_CHECK(std::log(2.0f) / blizzard.falloff > 100.0f); // the low drift does not squash the falling snow down
-    // Rain is not snow.
-    GIANT_CHECK(snow_haze(*weather_preset("rain"), 0.0f).density == 0.0f);
+    // Rain greys the distance too, thinner than snow: a storm's downpour a kilometre or so
+    // of sight, steady rain several, and none of it counted as blown snow.
+    const SnowHaze pouring = snow_haze(*weather_preset("storm"), 0.0f);
+    const SnowHaze raining = snow_haze(*weather_preset("rain"), 0.0f);
+    GIANT_CHECK(pouring.density > 0.002f && pouring.density < 0.003f);
+    GIANT_CHECK(raining.density > 0.0005f && raining.density < pouring.density);
+    GIANT_CHECK(raining.blown == 0.0f && raining.falloff > 0.0f);
     // A gale over lying snow, nothing falling: a low drift.
     Weather gale = *weather_preset("clear");
     gale.wind_speed = 22.0f;
@@ -388,5 +446,63 @@ GIANT_TEST("weather: a ground level lifts its storms, is checked, blends and is 
         text.erase(comma, end - comma);
         GIANT_CHECK(!load_scene(text, older).has_value());
         GIANT_CHECK(older.weather && older.weather->ground_level == 0.0f);
+    }
+}
+
+GIANT_TEST("weather: light, haze, ground and storms stay numbers in range whatever the weather holds (a fuzz)") {
+    std::uint64_t seed = 0x2545f4914f6cdd1dull;
+    const auto next = [&seed] {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        return seed;
+    };
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    const std::array<float, 9> odd = {0.0f, -1.0f, 1.0f, 1e30f, -1e30f, nan, inf, -inf, 1e-30f};
+    const auto value = [&](float low, float high) {
+        if (next() % 6 == 0) return odd[next() % odd.size()];
+        return low + (high - low) * static_cast<float>(next() >> 40) / 16777216.0f;
+    };
+    const auto fine = [](float v, float low, float high) { return std::isfinite(v) && v >= low && v <= high; };
+    Ground ground;
+    for (int i = 0; i < 20000; ++i) {
+        Weather w;
+        w.cloud_cover = value(0.0f, 1.0f);
+        w.cloud_density = value(0.0f, 1.0f);
+        w.cloud_base = value(100.0f, 10000.0f);
+        w.cloud_thickness = value(100.0f, 10000.0f);
+        w.haze = value(0.0f, 10.0f);
+        w.fog_density = value(0.0f, 1.0f);
+        w.wind_speed = value(0.0f, 200.0f);
+        w.precipitation = value(0.0f, 1.0f);
+        w.temperature = value(-40.0f, 45.0f);
+        w.storms = value(0.0f, 1.0f);
+        w.ground_level = value(-500.0f, 5000.0f);
+        Lighting l;
+        l.sun_elevation_degrees = value(-90.0f, 90.0f);
+        l.sun_intensity = value(0.0f, 10.0f);
+        l.moon = next() % 4 == 0;
+        // (What check_weather passes is what must hold; the rest must at least not crash.)
+        const bool sound = !check_weather(w).has_value() && std::isfinite(l.sun_elevation_degrees) &&
+                           l.sun_intensity >= 0.0f && l.sun_intensity <= 100.0f; // (a scene's limits)
+        const WeatherLight light = weather_light(l, w);
+        const SnowHaze haze = snow_haze(w, value(0.0f, 1.0f));
+        const Falling f = falling(w);
+        ground = weather_ground(ground, w, static_cast<double>(value(0.0f, 600.0f)));
+        GIANT_CHECK(fine(ground.wetness, 0.0f, 1.0f) && fine(ground.snow_cover, 0.0f, 1.0f) && fine(ground.ice, 0.0f, 1.0f));
+        GIANT_CHECK(fine(light.gloom, 0.0f, 1.0f));
+        if (sound) {
+            GIANT_CHECK(fine(light.sun_light.x, 0.0f, 1e3f) && fine(light.sun_light.z, 0.0f, 1e3f));
+            GIANT_CHECK(fine(light.sky_light.y, 0.0f, 1e3f) && fine(light.ground_light.y, 0.0f, 1e3f));
+            GIANT_CHECK(fine(haze.density, 0.0f, 1.0f) && fine(haze.falloff, 0.0f, 1.0f) && fine(haze.blown, 0.0f, 1.0f));
+            GIANT_CHECK(fine(f.rain, 0.0f, 1.0f) && fine(f.snow, 0.0f, 1.0f));
+            std::array<StormCell, k_storm_cells> cells{};
+            const std::size_t n = storm_cells(w, static_cast<double>(value(-1e6f, 1e6f)), 0.0, {}, static_cast<double>(i) * 7.3, cells);
+            for (std::size_t k = 0; k < n; ++k) {
+                GIANT_CHECK(std::isfinite(cells[k].x) && std::isfinite(cells[k].z) && fine(cells[k].flash, 0.0f, 1.0f));
+                GIANT_CHECK(std::isfinite(cells[k].flash_at.x) && std::isfinite(cells[k].flash_at.y));
+            }
+        }
     }
 }

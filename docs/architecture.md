@@ -196,7 +196,13 @@ follow without touching the renderer.
   fails on any validation error.
 - **Shaders** are Slang, compiled at build time by `giant_shaders()`
   (cmake/GiantShaders.cmake) to DXIL and embedded in the module; one Linux
-  CI job compiles them too, to catch errors there.
+  CI job compiles them too, to catch errors there. For tuning a look on a
+  PC with no build tools, the environment variable `GIANT_SHADER_DIR` names
+  a folder whose `<name>.bin` (compiled by hand with the same slangc line)
+  stands in for the built-in shader of that name, read once as pipelines
+  are made at start-up (cmake/embed_file.cmake; a line on stderr for each says so; the build
+  option `GIANT_SHADER_OVERRIDE`, on by default, off for a shipping build,
+  leaves the code out).
 
 The renderer (`render`) sits on top: plain per-frame data in (camera,
 lighting, instances), an image out. Since N1 part 3 it draws clusters
@@ -2733,7 +2739,23 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   (darker by porosity, rougher surfaces most; glossier; puddles from a
   noise that repeats every 4096 m in the hollows of flat ground) and lays
   snow on what faces up, before shading, on meshes and far-field voxels
-  alike (walls judged from the air beside them). Voxel-cone reflections
+  alike (walls judged from the air beside them). The film of water is
+  whole by a quarter of the ground's wetness (`wet_film`: under a minute
+  of hard rain, `world::weather_ground` wetting in 2.5 minutes) at
+  roughness `k_wet_rough` 0.4, walls half; the rest of the way the
+  puddles' level rises from `k_puddle_low` to `k_puddle_high` (a hundredth
+  of flat ground under water to a sixth: separate pools, not one sheet).
+  An overcast's fill of its gaps follows the cloud pattern (`k_deck_fill`,
+  `k_deck_swell`) and its base hangs lower where it is thick
+  (`k_deck_base`), so a deck is mottled from below; what its thin
+  places let through is taken as cloud light (no sun's disc through them). The scene's
+  `sun_color` is the sun's on the ground on a clear day:
+  `world::sun_above_air` puts back what the air takes at 60 degrees for
+  the sky's `sun_top` and `weather_light`, so noon is not reddened twice.
+  `WeatherLight::gloom` (stops, up to 1 under a storm by day) goes to the
+  renderer as `Lighting::gloom`, taken off auto exposure's compensation
+  (within its limits), so a storm is not lifted to a sunny day's brightness, and rain adds a grey haze to the fog
+  (`world::snow_haze`, a downpour about 1.2 km of sight). Voxel-cone reflections
   follow the dry roughness, so rain does not put a cone on every open
   pixel (the wet gloss shows in screen and sky reflections). `apply_falling`
   draws rain streaks or snowflakes on five cylinders round the camera (1.5
@@ -9737,7 +9759,7 @@ place or an entity (where it is drawn, plus an offset). Each frame
 every emitter at the camera: its loudness by `distance_gain` (the air's
 share counted as for plays), faded out over the last fifth of its reach,
 times its `through` when it was last found occluded; the 12 loudest go to
-the mixer's ambience slots 4 to 15 (`Mixer::set_ambience`, eased on the
+the mixer's ambience slots 7 to 18 (4 to 6 are the weather's) (`Mixer::set_ambience`, eased on the
 audio thread), each keeping its slot while it stays among them (a slot
 handed on fades the old sound out first). Occlusion is one ray from the
 listener (`ray_cast`: bodies, then the terrain marched; characters let
@@ -9804,7 +9826,34 @@ room under it) the whole mix is muffled to 400 Hz with the deep's
 rumble. Under is the camera 5 cm below the physics' surface there (the
 swell's crest counted where it is now); the picture's under-water view
 switches on the renderer's own test, so near the surface in a swell the
-two can part by a few centimetres. `stop_sounds` stops what is playing;
+two can part by a few centimetres. The weather is heard the same way
+(`AudioState::set_weather`, slots 4 to 6, made loops `rain`, `rain_roof`
+and `wind` from `synth_rain`, `synth_rain_roof` and `synth_wind`): rain
+falling in the open by the square root of how hard it rains (snow falls
+silent), rain drumming on the roof by how much cover the listener is
+under (main: a physics ray up at the camera and at four places 2 m round
+it, against what stands still only, eased over half a second; the roof
+drums only where the cover is within 6 to 15 m overhead; under cover the
+open rain is a quarter and dulled to 1.5 kHz), and the ground wind from
+2 m/s up to a gale's 20,
+from where it blows, fainter and duller under cover; under water all
+three nearly gone. The shelter is `editor::WeatherShelter` (5 rays up, and
+16 level ways of which 2 are looked along a frame, 4 while catching up
+after coming under cover: a way is open when the sky is over its end, 20 m
+on or just short of what it meets, so a door facing a house across the
+street counts and a room's own wall does not); by the square root of its
+open share the rain and wind come in as outside (an open door: a quarter;
+a porch: all). Thunder (`AudioState::thunder`, the made `thunder` from
+`synth_thunder`) follows each new lightning strike (`StormCell::strike`,
+the newest lit): from where it flashed in the cloud, or for the one in
+four that comes down (`to_ground`) from its foot, late by its distance
+(3 s a kilometre, none past 20 km). Strikes wait in `AudioState` (8 at
+most, the nearest kept, 2 met a frame) and are given to the mixer half a
+second before they are heard, as one voice of four taps (the roll), so a
+far one holds no voice and sets no reverb while it travels; the air takes
+its crack with distance. `get_audio` reports `rain_heard`, `roof_heard`,
+`wind_heard`, `thunders`, `thunders_waiting` and the last `thunder`.
+`stop_sounds` stops what is playing;
 the water carries on (perhaps after a brief dip), set again each frame
 from the water still there.
 `get_audio` reports `ambience`, `muffle` and the `water` heard. Rain on
