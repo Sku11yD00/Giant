@@ -10354,7 +10354,10 @@ and load, settings), which also route the real mouse and keys to screens.
   quit to editor). Controls (`menu.controls`, from the main menu too)
   lists the player's own keys and, beside them, the world's binds that
   have a `label` (world::KeyBind), by key, 24 at most and the rest
-  counted.
+  counted. Its words, the moves' names, the keys' names (`key.<name>`)
+  and what it says (kept as a string key and its parts, PlayerKeys'
+  refusals by `KeyRefusalCode`) are strings of the player's language,
+  said again when the language changes.
 - **Languages** (editor `translations.h`, world::Language): the world
   keeps its text in languages (code, name, strings by key; the game's own
   first; in the file as `[key, text]` pairs, which this JSON reads in
