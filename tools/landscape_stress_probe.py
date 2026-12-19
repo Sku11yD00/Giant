@@ -109,7 +109,8 @@ def main() -> int:
         new = ft["recorded"] - state["recorded"]
         # The slow frames' phases: the slowest since the last row is written with it (where its time went).
         for frame in (ft.get("phases") or {}).get("slow", []):
-            if state.get("slow") is None or frame["ms"] > state["slow"]["ms"]:
+            less = frame["ms"] - frame["phases"].get("mcp", 0.0)
+            if state.get("slow") is None or less > state["slow"]["ms"] - state["slow"]["phases"].get("mcp", 0.0):
                 state["slow"] = frame
         state["recorded"] = ft["recorded"]
         recent = ft["recent_ms"]
@@ -133,7 +134,10 @@ def main() -> int:
         slow, state["slow"] = state.get("slow"), None
         if slow and times:
             top = sorted(slow["phases"].items(), key=lambda kv: -kv[1])[:5]
-            r["slowest"] = {"ms": round(slow["ms"], 1), "phases": {k: round(v, 1) for k, v in top if v >= 0.5}}
+            # (mcp: the command itself, or the editor waiting on this script between two of its
+            # calls: `less_mcp` is the frame without it.)
+            r["slowest"] = {"ms": round(slow["ms"], 1), "less_mcp": round(slow["ms"] - slow["phases"].get("mcp", 0.0), 1),
+                            "phases": {k: round(v, 1) for k, v in top if v >= 0.5}}
         if extra:
             r.update(extra)
         log.write(json.dumps(r) + "\n")
@@ -293,6 +297,11 @@ def main() -> int:
     def stomp_storm():
         x0, z0 = 500.0, 500.0
         cam([x0 - 500, ground(x0, z0) + 300, z0 - 500], [x0, ground(x0, z0), z0])
+        # (The camera was put here in one frame: the editor brings the world in with a loading
+        # screen's shares of a frame until nothing comes for a while (view_jump.h). Stomps in a
+        # game are at play's shares: waited out first, and the slow craters a second apart.)
+        wait_built("C_view_settled")
+        editor.hover(240)
         for k in range(30):
             timed(f"C_crater_same_{k}", "dent_ground",
                   {"point": [x0, 0, z0], "radius": 200, "depth": 100, "rim": 1.0}, hover=4)
