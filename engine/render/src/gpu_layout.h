@@ -1278,9 +1278,9 @@ inline constexpr u32 k_unbuilt = ~1u;   // a slot not built yet: use the next co
 // Water (shaders/water.slang; src/water.h packs them).
 struct WaterVertex {
     float position[3]; // camera-relative
-    u32 look;          // its look; the top bit: rides the swell (k_water_swell_bit)
+    u32 look;          // its look (low nine bits); the top bit: rides the swell (k_water_swell_bit); a fall's sheet: water.h's k_water_fall_*
     float flow[2];
-    float rapids; // 0 to 1
+    float rapids; // 0 to 1 (a fall's sheet: its width in metres)
     u32 slope;    // the surface's slope x, z: snorm16 each (low, high) of k_water_slope_most
 };
 static_assert(sizeof(WaterVertex) == 32);

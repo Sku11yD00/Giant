@@ -1492,7 +1492,9 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   changed since is thrown away. None is built while the camera moves
   faster than 25 m/s over the ground or is more than 120 m above it
   (`max_speed`, `max_height`: ground flown over is not looked at
-  closely, and every tile built costs its voxels and shadows again); a
+  closely, and every tile built costs its voxels and shadows again; a
+  camera put more than 64 m off in one frame, a cut or a respawn, is
+  not flight and does not count towards the speed); a
   loading screen builds whatever. `set_terrain_relief` turns it off or
   sets `detail` and `reach` (a machine's settings, not the world's). A
   relief image keeps its levels of 1024 texels a side and less (finer
@@ -1676,6 +1678,16 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   .raw; square, little-endian) and PGM (P5 or P2, 8 or 16 bit), up to
   16384 a side, sampled bilinearly into tiles at the terrain's spacing; a
   `to` on a cell's edge also sets the first samples of a tile past it.
+  **Memory.** A loaded tile holds about 270 bytes a height sample (1.1 MB a
+  tile of 64: its mesh twice over, as clusters for the voxels and laid
+  out to stream to the GPU, plus heights and physics;
+  `terrain_memory`, `get_terrain`'s `memory_mb`). The commands that add
+  tiles refuse ground that would take over half the machine's RAM
+  (`EditorState::machine_memory`, `platform::physical_memory`) and say
+  how many tiles fit: the 16,384 tiles the limits allow are 18 GB, which
+  ran a 16 GB machine out of memory in the landscape stress test. Ground
+  that size is an open world's, which keeps the tiles within its load
+  radius only (1,536 m: some 1,800 tiles, 2 GB).
 - **Scatter (N3 part 6).** Rules for strewing things over the ground
   (`engine/world/include/giant/world/scatter.h`; the layer types are scene
   data in `scene.h`, saved with scenes and in world.json). A layer's points
@@ -1907,7 +1919,16 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   footfalls): a texel holds the clock tick it stands up again at (ticks
   of 0.25 s, wrapping at 65535; 90 s to stand) and a gone bit where the
   dent lowered the ground 0.12 m or more; `stand` lets tiles go once all
-  is up and none gone; stopping the simulation clears it. The editor's
+  is up and none gone; stopping the simulation clears it. A press works
+  only on the texels within the dent's reach (each row's runs, from the
+  dent's ellipse: bent, bent flat, torn; a new tile's flat and torn runs
+  are filled, no texel read), a tile each on the physics' workers when
+  the dent is big: a giant's crater (200 m: 5.8 million texels in its
+  square) was 65 ms of one frame on the main thread, found by
+  `tools/landscape_stress_probe.py` (which tries to break the ground:
+  the most tiles, flights, stomp storms, the biggest brushes, cliffs,
+  textured layers with relief), and is 7 ms on three workers (20 ms
+  alone). The editor's
   `FoliageGroundSync` sends the tiles within the largest reach (plus a
   tile) of the camera when their version changes, the crushed ones
   (`PhysicsState::take_crushed`) among them, and drops tiles two tiles
@@ -1998,7 +2019,10 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   coloured by their shares; the hidden ground's bumps flatten and a
   clump-sized brightness noise keeps it from one flat sheet. The colour is
   darkened to 0.15 (a meadow from afar shades itself: the blades with
-  their shade read about that on the PC), but only as the
+  their shade read about that on the PC): 0.5 as colour and 0.3 as light,
+  written to the terrain normal's fourth channel, by which shading dims
+  the sun and sky there, so the ground's grey shine dims with it (it was
+  1.7x the blades' on the PC, and no colour's to darken), but only as the
   blades' own ground shade (`grass_shade`, over the reach's last twelfth
   and the shade grid's edge) fades out, so the two never stack. The soil
   still seen between the far blades is in their shade: it keeps as much
@@ -2839,15 +2863,20 @@ moved, turned off or given other numbers, and the ground follows.
 - **Rain (piece 12).** An `erode` step wears the ground inside its outline
   (at most 512 m across each way): `amount` drops a square metre (0.05
   to 4) fall where `seed` puts them on a 1 m grid over the outline's box,
-  and each runs downhill for up to 32 steps (after Beyer 2015: a little
-  inertia, soil taken where it speeds up, at most what it fell and 0.5 m
-  a step, from the samples less than 2 m from the corner it left, and
-  laid down where it slows or climbs;
+  and each runs downhill for up to 64 steps (after Beyer 2015: it keeps
+  0.3 of its way, soil taken where it speeds up, at most what it fell and
+  0.5 m a step, from the samples less than 3 m from the corner it left,
+  and laid down where it slows or climbs;
   what it still carries when it dries out stays where it stopped, and
-  what runs off the grid leaves with it). `prepare_recipe` works it out
+  what it carries as it runs off the grid stays at the grid's edge: no
+  soil is lost, and the edge is not cut into a trench). What the rain did is then
+  smoothed twice (1 2 1 each way): gullies, many drops' work, stay; a
+  lone drop's pit or mound goes (with a twentieth of its way kept, 32
+  steps and no smoothing, a steep slope came out pitted all over, bumpy
+  from afar). `prepare_recipe` works it out
   once from the ground the steps before leave, as a grid of what changed
   (`RecipeChannel::change`), which the step adds, bilinearly, faded in
-  over its falloff; like a river it reads all its area (its grid, 3 m
+  over its falloff; like a river it reads all its area (its grid, 4 m
   past the outline's box: `recipe_step_reads`), so a change anywhere
   there moves all of it. A command works out only the rivers, paths and
   erode steps whose area reaches the tiles it makes again, those a later
@@ -2856,11 +2885,10 @@ moved, turned off or given other numbers, and the ground follows.
   and worked with + - * / and sqrt alone, so the same seed wears the same
   ground everywhere. Its cost, the grid's heights through the steps before
   and every drop's steps, counts in `k_max_recipe_work` (the most rain
-  over the largest outline is about 2.5 s in a release build, and a
+  over the largest outline is about 4.5 s in a release build, and a
   command works it out for the recipe as it was and as it is). At 1 drop a
   square metre a slope of rolling hills loses about 0.15 m on average,
-  gullies up to about 1.7 m, and about four fifths of it is laid down
-  again below.
+  gullies up to about 2.4 m, and all of it is laid down again below.
 - **The ground follows by the difference.** `set_ground_recipe` takes the
   whole list. Each height in reach becomes `height + (recipe as it is -
   recipe as it was)` there, so what was sculpted by hand on top of the
@@ -6070,6 +6098,44 @@ over the ground place, 1.6 and 0.8 m, from two starts half a period apart
 as the waves are, scaled back to one's spread where they cross-fade;
 `white_lumps`): the waves' few crests alone lie in a regular lattice of
 dots.
+A fall itself is a sheet (`WaterMeshes::fall_sheets`: every run of a
+flowing river's stretches dropping 0.35 m a metre or more, 1.5 m or more in
+all, is drawn as one, in place of its flat stretches): the water leaves
+each lip level at 1.3 times the river's speed (1 to 8 m/s) and falls free,
+thrown out in an arc clear of the rock; where the river's own surface is
+higher than the arcs from every lip above (the arcs' upper hull, one pass),
+it runs down that. Its rows follow the river's channel, centred on its path
+and as wide as its banks there (round a bend under a fall too; straight on
+past the river's end, out on the lake or sea it ends in). It lands where
+its arc meets the river below, on its level there however that slopes; a
+river that ends in the air ends its sheet straight down from its end, and
+a sheet that lands past its run's foot starts the next run from where it
+landed (stairs never overlap). A row across it at every path point it
+passes, and through the air every 0.05 s of falling or a 48th of the fall
+so far if that is longer (never on rock: a long chute costs its path's
+points alone), drawn after the river's own stretches (over the pool it
+lands on). `WaterFalls` takes its falls from the same sheets:
+a foot (mist, spray, splash) where the sheet lands at its end, and part way
+down wherever it comes out of the air on to water running at 0.75 a metre
+or less after 1.5 m or more of drop.
+Each corner carries the seconds fallen, the metres across and the fall's
+width (`WaterVertex::fall_*`: the look's spare bits hold the time in
+256ths of a second, up to 512 s, and the place across in fifteenths of the
+width, the rapids' float the width: the vertex stays 32 bytes). water.slang breaks the sheet up
+as it falls: whole and glassy over the lip (0.12 s; the rock behind shows
+through it: a sheet is 0.4 m of water at most, a quarter of that broken up), then
+strands (0.35 m across) gathered in clumps (1.1 m), covering 0.3 of it at a
+slow river's foot to 0.92 of a fast one's (6 m/s) in the air, 0.94 running
+down rock (told by its slope: under 1.2 rock, over 2.4 air), its edges
+drawn in raggedly (up to 0.22 of its width, 0.7 m). The water pass blends a
+sheet over what is drawn behind it by its cover (straight alpha; all other
+water writes alpha 1, as without), from either side; a pixel no water
+covers is left at once. The pattern is the water's own: its place across
+and the moment it left the lip (the surf's clock less the time fallen,
+cross-faded over the clock's last second at one pattern's spread), so
+strands fall with the water and draw out as it speeds up; the cut's edge
+is never finer than a pixel, and past where a pixel holds many strands
+their share covers it evenly (no shimmer).
 Still, slow water never foams but at the shore. A sloping surface is lit
 as it leans (its slope added to the waves'; the bed seen through it
 bent only by the waves, not by its lean), and the caustics under it
@@ -6342,6 +6408,50 @@ stat counts records: each bounce is one more. Built in: sparks, debris_chips and
 embers die. Limits: what moves after a particle is born is not seen (a door
 swung shut, a body falling); water surfaces are not met; nothing is met
 beyond the bodies physics holds near the camera.
+
+## Prefabs
+
+A prefab (`world/prefab.h`, `Scene::prefabs`, saved in the scene and a
+world's world.json) is a named list of whole entities, its parts: each part
+is an `Entity` whose `id` is the part's key and whose transform is relative
+to the prefab's origin. A kit shares meshes and looks between placements; a
+prefab is ordinary entities with every field (lamps, effects, bodies, swing,
+hair), so everything that works on entities works on its instances. An
+instance is the entities placed from it, each carrying a `PrefabLink`
+(prefab name, part key, the instance's id: its first entity's, and the
+instance's origin), saved with the entity, so cells keep them too.
+
+What an instance's entity made its own (an override) is not stored. It is
+whatever field group (name, transform relative to the origin, shape,
+material, decal, cloth, swing, lamp, mirror, effect, hair, visible, body,
+animation) differs from its part placed at its origin, so any command that
+changes an entity makes an override with no bookkeeping, and reverting is
+copying the part's group back. When a prefab changes (`apply_prefab`), each
+instance's entities take the new part's groups where they matched the old
+part, and keep the rest; members of parts the change left alone are not
+looked at. Parts removed are removed from every instance; parts added are
+added to every instance at its own place; a part deleted from one instance
+alone stays deleted there (`revert_prefab` with `instance` brings it back);
+a part's key is never used again (`Prefab::next_key`, saved), so a link
+never finds a different part. Places relative to the origin are worked in
+double (a part 50 km from its origin keeps a tenth of a millimetre); an
+override of place is a tenth of a millimetre, about a hundredth of a degree
+or a hundred-thousandth of the scale. Renaming a file (`rename_asset`)
+renames it in prefab parts too, and their meshes are imported with the
+scene's.
+Copying a whole instance (`duplicate_entities`, each entity listed once)
+makes a new instance; a lone entity copied out of one, or a second copy of
+one, is plain. A prefab change that moves or reshapes a kit placement makes
+it stand whole again, as any such edit does (kept damage). Prefabs do not nest. Cost: one pass
+over the scene's entities and the changed parts' members; a change to a
+64-part prefab placed 300 times (19,200 entities) takes about 65 ms in the
+debug ASan build, undo about 1 ms; undo keeps the prefab list only for
+steps that change it. Limits: no nesting; an open world must have every
+cell loaded to change, rename, delete, move, unpack or wholly revert
+prefabs or instances its unloaded cells may hold (overrides are found by
+comparing with the part, so a cell loaded after a change has nothing to
+compare with: keeping each entity's overrides and the prefab's revision in
+the link would lift this); mods bring no prefabs.
 
 ## Effects (effects plan FX2, FX3, FX4)
 
@@ -9621,7 +9731,51 @@ board it would go through, or a glance off, are not followed; a resolved
 shot is); the far ground past the terrain's tiles is not met; there is no
 Doppler, and wind does not carry sound.
 
-The water's sound (water plan W5d). The mixer plays up to 8 sounds round
+Sound emitters and reverb zones (s&box's sound points and Steam Audio
+reverb, Unity's AudioSource and AudioReverbZone; `world/soundscape.h`,
+kept with the scene and the world index, set by `set_sound_emitter` and
+`set_reverb_zone`). An emitter is a sound played round and round from a
+place or an entity (where it is drawn, plus an offset). Each frame
+`AudioState::set_soundscape` (after the water, before `update`) weighs
+every emitter at the camera: its loudness by `distance_gain` (the air's
+share counted as for plays), faded out over the last fifth of its reach,
+times its `through` when it was last found occluded; the 12 loudest go to
+the mixer's ambience slots 4 to 15 (`Mixer::set_ambience`, eased on the
+audio thread), each keeping its slot while it stays among them (a slot
+handed on fades the old sound out first). Occlusion is one ray from the
+listener (`ray_cast`: bodies, then the terrain marched; characters let
+through, and the emitter's own entity's bodies), stopping `size` (at least
+0.5 m) short of the emitter; blocked, it is heard at `through`
+(default 0.15, about 16 dB) with its highs over 900 Hz gone. Rays a
+frame: the 12 heard, then those never looked at, then the rest in turn
+from where the last frame stopped, 16 in all (1024 emitters among walls
+cost about 22 us a frame in a release build). Within `size` (and from
+1 m to 2 m of any) a slot is spread all round, so walking through one
+does not swing it from ear to ear. Whether one may be heard goes by its
+level in the open (so one found behind a wall is still looked at again,
+and one gone out of hearing is found afresh when it comes back); which
+are heard goes by the level as last found; one whose sound is not loaded
+takes no slot. What is kept for each (slot, occlusion) is matched by
+name, so adding or taking one away does not move the others. A game may
+switch one for its play (`play_sound_emitter`, on the key list; kept in
+a game save, forgotten when play stops).
+
+A reverb zone is a box or a sphere with a tail `seconds` long and `wet`.
+The one the listener is most in (`reverb_zone_weight`: depth over its
+`blend`, ties to the smaller: a room in a hall) shapes every play sent
+meanwhile (`AudioState::send`, through which all of the editor's plays
+go): its send and its tail's length move from the traced ones toward
+`wet` times its loudest tap and the zone's length by the weight. From
+half way in, the mixer's `set_room` holds the tail at the zone's length
+(plays no longer set it; sent only when it changes), and the emitters' slots send `wet` times the
+weight of their level into it (`Ambience::reverb_send`), so a stream heard
+in a cave rings with it. Limits: one ray an emitter (no way round an
+edge, no thickness: one wall or ten muffle alike), emitters of the same
+sound in two slots start their loops together, a zone's tail is the whole
+mix's (no two rooms heard at once), and sounds made inside a zone the
+listener is not in are traced as before.
+
+The water's sound (water plan W5d). The mixer plays up to 16 sounds round
 and round (`Mixer::set_ambience`: a slot's sound, gain, lowpass, the way
 it is heard from and how spread round it is), set each frame by the game
 and eased on the audio thread over about a quarter of a second (a slot
@@ -10027,7 +10181,28 @@ and load, settings), which also route the real mouse and keys to screens.
   quit to editor). Controls (`menu.controls`, from the main menu too)
   lists the player's own keys and, beside them, the world's binds that
   have a `label` (world::KeyBind), by key, 24 at most and the rest
-  counted. While a menu is open over play, `GameMenus::game_seconds` is 0:
+  counted.
+- **Languages** (editor `translations.h`, world::Language): the world
+  keeps its text in languages (code, name, strings by key; the game's own
+  first; in the file as `[key, text]` pairs, which this JSON reads in
+  linear time where an object of thousands of keys took minutes). The
+  game UI shows a string with `{#key}` (ui::Values::set_strings: a
+  template's `{#key}` is the text, its own `{name}`s filled in, a missing
+  key shown as the key) in screens, subtitles and toasts. `Translations`
+  lays the player's pick over the game's own over the engine's English
+  (its menus' words), made again only when a command counts
+  `Scene::languages_revision` up, a new scene comes or the pick changes
+  (a frame otherwise: two comparisons); then every `{#...}` lays out
+  again. The pick is a setting (`language`), the settings menu's Language
+  goes through the world's. Every key there can be rebound (Godot's InputMap): click it,
+  press the new key (Esc leaves it), and what had that key takes the old
+  one (`PlayerKeys` in `player_keys.h`: each move has two slots, a bind
+  takes no modifier, Esc is the menus'). The world keeps the keys its
+  binds were authored with; the player's choice is a setting (`keys`,
+  `moved_keys` in the game's settings file, only when changed), pushed
+  to `PlayState` (held keys per key, so a move with two keys stays held
+  while either is) and `KeyBinds` (a move's key runs no bind; a press
+  looks the bind up in a few dozen comparisons). While a menu is open over play, `GameMenus::game_seconds` is 0:
   the frame loop gives that to the player, physics (bullets and dust
   with it), walkers, animation, cloth, swings, weather, scripts and the
   play clock (audio and the UI's own fades keep real time), the mouse is
@@ -10432,6 +10607,93 @@ and load, settings), which also route the real mouse and keys to screens.
   the keys are or that a press failed, binds by an entity's name (they
   hold ids), time and weather on a key, and sounds a key's `speak` names
   being there in a fresh game (load_sound is not saved with a world).
+- **Trigger zones.** A scene or world may hold zones that run commands
+  as things go in or come out while it is played (`world::TriggerZone`,
+  `Scene::triggers`, Godot's Area3D and s&box's triggers): a box (sides,
+  turned by a yaw about up) or a sphere, what it watches (the player's
+  middle, the bodies physics moves, the people near, or up to 64 listed
+  entities), up to 8 commands on enter and 8 on exit (each a command's
+  name and its args as JSON text, as a key bind's; `"$other"` in the
+  args stands for what went in or came out), `enabled`, `once`, a
+  `cooldown`, and `each` (false: as a group, a door's first in and last
+  out); at most 1024, by name in the order made, in the text
+  as `"triggers": [...]` only when there are some, in a scene's file and
+  a world's `world.json`. `set_trigger` makes or changes one field by
+  field, `remove_trigger` takes one or all away (both undoable),
+  `get_triggers` reads them with what each holds while playing, and
+  `enable_trigger` turns one on or off for a play (game logic: a key or
+  another zone may run it). While playing (`TriggerState::update`,
+  called by main after the physics step and the cutscene, not under a
+  menu), each zone finds what it watches inside it, sorted by id, and
+  merges that with what it held: each one gone runs `on_exit` if its
+  enter fired, each new one runs `on_enter` unless `once` already fired
+  or the cooldown runs. The commands are held to what a key may run
+  but `load_game` (a zone fires with nobody pressing: one at the
+  player's start would load for ever) (`trigger_may_run`, plus no
+  `wait`, `force` or `resolve`), checked again
+  when they run since a world's file is data from anywhere, and run off
+  the undo history, queued and at most 64 a frame (1024 waiting, 32 a
+  zone a frame, more dropped and counted), the rest waiting when one
+  opened a menu or stopped play; a zone turned off drops what it had
+  waiting. Play stopping, a game loaded or another scene forgets what
+  every zone held without exits, so things inside when play starts go
+  in then. Cost:
+  the bodies and the people are sorted once a frame into 16 m columns
+  (only when an enabled zone watches them) and a zone looks at the
+  columns under it (a zone wider than the points are many looks at each
+  point once), with a zone's turn worked out once a frame. All zones
+  together look at no more than 65,536 points a frame: past that the
+  rest keep what they held and go first the next frame, so a hostile
+  world (1024 zones 100 km wide over 5000 bodies) costs about 3 ms a
+  frame in a release build, its zones each seen every 74 frames, rather
+  than a quarter second. The stress test holds 1000 zones over 5000
+  moving bodies to the same answers as looking at every body (0.8 ms a
+  frame, release). Left open: zones drawn in the editor's view, a zone
+  following an entity, filters on what a zone watches (by mesh or tag),
+  saving what zones hold in a game save (a `once` zone fires again after
+  loading), people gaining and losing entities as the camera moves
+  counting as going in and out, and shapes other than boxes and spheres.
+- **Camera rigs.** A scene or world may hold camera rigs
+  (`world::CameraRig`, `Scene::camera_rigs`; Cinemachine's virtual
+  cameras, s&box's camera components): `follow` (an offset turned with
+  what it follows), `orbit` (a distance, a yaw round and a pitch above,
+  turning at a speed) or `fixed` (a place, looking at what it follows or
+  along its own yaw and pitch); what it follows is an entity where it is
+  drawn, or the player; with a look offset, position and look damping,
+  a field of view, a handheld sway, and `collide`. At most 256, by name
+  in the order made, `"camera_rigs": [...]` only when there are some, in
+  a scene's file and a world's `world.json`. `set_camera_rig` and
+  `remove_camera_rig` edit them (undoable); `use_camera_rig` and
+  `shake_camera` are a game's logic (keys and trigger zones may run
+  them). While playing, `CameraRigs::apply` runs after the player's
+  camera is set and before a cutscene's: the rig in use sets where the
+  view stands and looks (exponential lag; a follow rig lags what it
+  follows' place and facing apart, so a quick turn swings it round the
+  player rather than through it; the player is followed where it is
+  drawn, between the physics' steps, so it does not jitter against it;
+  offsets and distance grow with the target's size; a colliding follow
+  or orbit rig casts one ray from what it looks at to itself against the
+  fixed world, not its target's own bodies, and stands short of a hit
+  at once, so it never goes through a wall, easing back out), blended
+  from where the view was over the blend's seconds (smoothstep, the yaw
+  the short way round chosen once for the blend, the sway and the field
+  of view with it, handed back once the view is the player's again). The
+  shake is trauma (0 to 1, fading linearly over its seconds) felt as its
+  square through a few sines at unrelated rates, a phase moved on by its
+  rate: smooth, no jumps, at most 4 degrees and 12 cm; it shakes the player's eyes or the rig in use, never a
+  cutscene's camera (authored shots stay still). The player still walks
+  and looks as ever, and its figure is shown while a rig has the view
+  (`PlayState::seen_from_outside`). Play stopping or a game loaded
+  forgets the rig in use and the shake; a game save keeps where the
+  player looks and its own field of view, not a rig's. Cost: a few microseconds a frame
+  and one ray; the stress test switches 256 rigs every 7 frames over 256
+  entities, blending, colliding and shaking. Left open: rigs in the
+  editor's view (outside play), rails and dolly paths, a rig's
+  priority list or stack (the highest live one wins, as Cinemachine's),
+  a group of targets framed together, look-ahead along velocity, a dead
+  zone, roll (the camera has none), a mouse turning an orbit rig, moving
+  the player along the rig's view rather than its own, a sphere cast
+  (corners), and the rig in use kept in a game save.
 - **A world's player start.** A scene or world may name where a game
   played in it begins (`world::PlayerStart`, `Scene::player_start`: a
   position, where the player's eyes would be, and a yaw; in the text as
@@ -11976,6 +12238,31 @@ foliage too, as grown for the frame's own frustum), the sun and
   meet (coarse further out, and they lose the foot of distant things
   standing on the reflecting plane), miss emissive light and leak through
   thin walls; far voxels (the far field) do not reflect.
+
+## Profiler
+
+The profiler (`editor/src/profiler.h`, Debug > Profiler, `get_profiler`,
+`set_profiler`, `save_profile`; Unity's and Godot's profilers) keeps the last
+600 frames whole in a ring made up front: each frame's main-thread phases
+(the same `FramePhaseMs` the frame times keep: the loop's phases, the
+renderer's CPU sections, the terrain's parts), its GPU passes (the device's
+timestamps, which are of the newest finished frame, a frame or two before;
+pass names interned once, at most 255, the rest counted as "other"), the main thread's
+CPU time and the device's waits. A frame over the hitch line (1.5 times the
+median and 2 ms over it, the median found again every 60 frames; or a line
+set) is a hitch: it is kept apart with the 2 frames before it and the 2
+after it (the GPU's numbers come a frame or two late, so the hitch's own GPU
+work is in those), the newest 16, in room made up front (a hitch allocates
+nothing), so a stutter can be looked at after it scrolled away. Paused, nothing is
+added; the frame times the gates read are not touched. A frame's record
+costs a few microseconds with 48 GPU passes (a pass's name is looked for
+where it was the frame before first). The panel draws the frames as bars
+split six ways (render recording, simulation, world, editor, GPU waits and
+present, the rest), lines at 60 and 30 frames a second, hitches capped red;
+a click shows a frame's phases and passes, longest first. `save_profile`
+writes a Chrome trace: the phases laid end to end in their order inside each
+frame (their times are measured, their order within the frame is the loop's
+order, not measured), GPU passes on a track of their own.
 
 ## Frame budget (1440p, 60 fps, reference GPU, High preset)
 

@@ -20,7 +20,7 @@ namespace giant::rhi {
 
 namespace {
 
-constexpr u32 k_max_descriptors = 1u << 16;
+constexpr u32 k_max_descriptors = 1u << 18; // (as the D3D12 device's shader descriptors)
 
 struct NullBuffer {
     BufferDesc desc;

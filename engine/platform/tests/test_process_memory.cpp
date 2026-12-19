@@ -21,3 +21,9 @@ GIANT_TEST("process memory: known, and grows with memory the program holds") {
     GIANT_CHECK(after.resident >= before.resident + k_bytes / 2);
     GIANT_CHECK(held[k_bytes - 1] == 0x5a);
 }
+
+GIANT_TEST("process memory: the computer's RAM is known, and more than the program holds") {
+    const u64 ram = physical_memory();
+    GIANT_CHECK(ram >= (u64{256} << 20));
+    GIANT_CHECK(ram > process_memory().resident);
+}
