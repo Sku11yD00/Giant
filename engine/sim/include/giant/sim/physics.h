@@ -114,6 +114,18 @@ struct BodyState {
     bool active = false; // simulated this step (a resting body sleeps)
 };
 
+// Where to draw a body this frame (PhysicsWorld::drawn): step_fraction() of
+// the way from where it was before the last fixed step to where that step
+// left it (turned the short way round), so loose things move as smoothly at
+// 144 Hz as at 60 and match the characters, drawn the same way. `still`: the
+// last step did not move it (put somewhere since, or asleep): drawn where it
+// is, and nothing changes until another step moves it.
+struct DrawnPose {
+    DVec3 position{};
+    Quat rotation{};
+    bool still = true;
+};
+
 struct RayHit {
     BodyId body = k_no_body;
     u64 user = 0;
@@ -437,6 +449,12 @@ public:
     // How far time is into the next fixed step (0 to 1): the share of the
     // way from where things were to where they are to draw them at.
     double step_fraction() const;
+    // A body where it is to be drawn now (see DrawnPose); none for no body.
+    // Cheap (no lock: for the game thread between steps). Only bodies awake
+    // as the last fixed step began have their pose from before it kept (one
+    // woken in it is taken back along its speed); one put somewhere with
+    // set_transform since is drawn there.
+    std::optional<DrawnPose> drawn(BodyId id) const;
 
     // Characters (see CharacterDesc). k_no_character when the description
     // has bad numbers (a radius too big for the height) or the world is full.

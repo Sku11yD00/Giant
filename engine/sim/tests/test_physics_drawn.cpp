@@ -1,0 +1,270 @@
+// Bodies drawn between fixed steps (PhysicsWorld::drawn): smooth at any frame
+// rate, snapped where put, still once at rest; and what draws them (scene
+// entities, loose pieces, fallen trees) posed every frame, not every step.
+#include "giant/sim/forest.h"
+#include "giant/sim/physics.h"
+#include "giant/sim/scene_physics.h"
+
+#include "giant_test.h"
+
+#include <cmath>
+
+using namespace giant;
+using namespace giant::sim;
+
+namespace {
+
+constexpr double k_step = PhysicsWorld::k_step_seconds;
+
+BodyDesc ground_box() {
+    BodyDesc d;
+    d.parts.push_back({BoxShape{{50.0f, 0.5f, 50.0f}}, {0.0f, -0.5f, 0.0f}});
+    return d;
+}
+
+BodyDesc crate(DVec3 at) {
+    BodyDesc d;
+    d.motion = Motion::dynamic;
+    d.position = at;
+    d.parts.push_back({BoxShape{{0.5f, 0.5f, 0.5f}}});
+    return d;
+}
+
+bool near(const DVec3& a, const DVec3& b, double within) {
+    return std::fabs(a.x - b.x) <= within && std::fabs(a.y - b.y) <= within && std::fabs(a.z - b.z) <= within;
+}
+
+// The angle between two turns (radians), either sign of the quaternion.
+float angle_between(const Quat& a, const Quat& b) {
+    const float d = std::fabs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w);
+    return 2.0f * std::acos(std::min(d, 1.0f));
+}
+
+} // namespace
+
+GIANT_TEST("physics drawn: a falling crate is drawn the step fraction of the way from its last step's start") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground_box());
+    const BodyId id = physics.add(crate({0.0, 20.0, 0.0}));
+    // Never stepped: drawn where it is, still.
+    const std::optional<DrawnPose> first = physics.drawn(id);
+    GIANT_CHECK(first && first->still && near(first->position, {0.0, 20.0, 0.0}, 1e-9));
+    for (int i = 0; i < 20; ++i) physics.step(k_step);
+    const DVec3 from = physics.state(id)->position;
+    physics.step(k_step);
+    const DVec3 to = physics.state(id)->position;
+    GIANT_CHECK(to.y < from.y - 0.05);
+    // Just stepped: drawn where the step began.
+    std::optional<DrawnPose> d = physics.drawn(id);
+    GIANT_CHECK(d && !d->still && near(d->position, from, 1e-6));
+    // Frames shorter than a step run none: drawn on along the way, at 144 Hz as at 60.
+    double shown = d->position.y;
+    for (int f = 1; f <= 2; ++f) {
+        GIANT_CHECK(physics.step(k_step * 0.4) == 0);
+        d = physics.drawn(id);
+        const double t = 0.4 * f;
+        GIANT_CHECK(d && !d->still && near(d->position, from + (to - from) * t, 1e-6));
+        GIANT_CHECK(d->position.y < shown); // (always on downwards)
+        shown = d->position.y;
+    }
+    // The next step: drawn from where the last one left it.
+    GIANT_CHECK(physics.step(k_step * 0.4) == 1);
+    const DVec3 after = physics.state(id)->position;
+    d = physics.drawn(id);
+    GIANT_CHECK(d && near(d->position, to + (after - to) * physics.step_fraction(), 1e-6));
+    GIANT_CHECK(d->position.y < shown + 1e-9);
+}
+
+GIANT_TEST("physics drawn: a frame of several steps blends over the last step alone, not the whole frame") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    const BodyId id = physics.add(crate({0.0, 50.0, 0.0}));
+    for (int i = 0; i < 10; ++i) physics.step(k_step);
+    const DVec3 start = physics.state(id)->position;
+    GIANT_CHECK(physics.step(3.0 * k_step) == 3);
+    const DVec3 end = physics.state(id)->position;
+    const Vec3 v = physics.state(id)->linear_velocity;
+    const std::optional<DrawnPose> d = physics.drawn(id);
+    // (Its last step began one step's fall above where it ended, not three.)
+    GIANT_CHECK(d && !d->still && std::fabs(d->position.y - (end.y - static_cast<double>(v.y) * k_step)) < 0.01);
+    GIANT_CHECK(d->position.y < start.y - 0.05);
+}
+
+GIANT_TEST("physics drawn: a spinning crate turns the short way between steps at an even speed") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    BodyDesc c = crate({0.0, 0.0, 0.0});
+    c.angular_velocity = {0.0f, 6.0f, 0.0f}; // 0.1 rad a step
+    const BodyId id = physics.add(c);
+    for (int i = 0; i < 5; ++i) physics.step(k_step);
+    const Quat to = physics.state(id)->rotation;
+    physics.step(k_step * 0.5);
+    const std::optional<DrawnPose> d = physics.drawn(id);
+    GIANT_CHECK(d && !d->still);
+    const float step_turn = 6.0f * static_cast<float>(k_step);
+    GIANT_CHECK(std::fabs(angle_between(d->rotation, to) - 0.5f * step_turn) < 2e-3f);
+    const float len = std::sqrt(d->rotation.x * d->rotation.x + d->rotation.y * d->rotation.y +
+                                d->rotation.z * d->rotation.z + d->rotation.w * d->rotation.w);
+    GIANT_CHECK(std::fabs(len - 1.0f) < 1e-4f);
+}
+
+GIANT_TEST("physics drawn: put somewhere it is drawn there at once; added mid-step it is drawn where added") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground_box());
+    const BodyId id = physics.add(crate({0.0, 20.0, 0.0}));
+    for (int i = 0; i < 10; ++i) physics.step(k_step);
+    physics.step(k_step * 0.5);
+    // A teleport is not slid to.
+    physics.set_transform(id, {30.0, 10.0, -5.0}, Quat{});
+    std::optional<DrawnPose> d = physics.drawn(id);
+    GIANT_CHECK(d && d->still && near(d->position, {30.0, 10.0, -5.0}, 1e-9));
+    // A crate thrown in now is where it was thrown from until a step moves it.
+    BodyDesc thrown = crate({-10.0, 5.0, 0.0});
+    thrown.linear_velocity = {20.0f, 5.0f, 0.0f};
+    const BodyId t = physics.add(thrown);
+    d = physics.drawn(t);
+    GIANT_CHECK(d && d->still && near(d->position, {-10.0, 5.0, 0.0}, 1e-9));
+    // Once stepped, it is drawn on its way from there (the step it began in).
+    physics.step(k_step * 0.6);
+    d = physics.drawn(t);
+    GIANT_CHECK(d && !d->still && d->position.x > -10.0 && d->position.x < physics.state(t)->position.x);
+    GIANT_CHECK(near(d->position, {-10.0, 5.0, 0.0}, 0.4));
+    // Gone: nothing to draw; another body in its slot is not it.
+    physics.remove(t);
+    GIANT_CHECK(!physics.drawn(t));
+    GIANT_CHECK(!physics.drawn(k_no_body));
+}
+
+GIANT_TEST("physics drawn: one woken by a blow in a step is drawn from about where it rested; at rest it is still") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    physics.add(ground_box());
+    const BodyId resting = physics.add(crate({0.0, 0.5, 0.0}));
+    for (int i = 0; i < 120; ++i) physics.step(k_step);
+    GIANT_CHECK(!physics.state(resting)->active);
+    std::optional<DrawnPose> d = physics.drawn(resting);
+    GIANT_CHECK(d && d->still && near(d->position, physics.state(resting)->position, 1e-9));
+    // A fast ball into its side: it wakes in the step, moving off.
+    BodyDesc ball;
+    ball.motion = Motion::dynamic;
+    ball.position = {-1.2, 0.5, 0.0};
+    ball.linear_velocity = {40.0f, 0.0f, 0.0f};
+    ball.mass = 50.0f;
+    ball.parts.push_back({SphereShape{0.3f}});
+    physics.add(ball);
+    const DVec3 rest = physics.state(resting)->position;
+    bool woke = false;
+    for (int i = 0; i < 6 && !woke; ++i) {
+        physics.step(k_step);
+        woke = physics.state(resting)->active && physics.state(resting)->position.x > rest.x + 1e-3;
+    }
+    GIANT_CHECK(woke);
+    physics.step(k_step * 0.5);
+    d = physics.drawn(resting);
+    const DVec3 now = physics.state(resting)->position;
+    // Not drawn a whole step ahead: between where it was a step ago (about) and where it is.
+    GIANT_CHECK(d && !d->still && d->position.x < now.x && d->position.x >= rest.x - 0.05);
+    // Left to settle: still again, drawn where it lies.
+    for (int i = 0; i < 400; ++i) physics.step(k_step);
+    physics.step(k_step * 0.5);
+    d = physics.drawn(resting);
+    GIANT_CHECK(d && d->still && near(d->position, physics.state(resting)->position, 1e-9));
+}
+
+GIANT_TEST("physics drawn: a world cleared forgets where its bodies were") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    const BodyId id = physics.add(crate({0.0, 20.0, 0.0}));
+    for (int i = 0; i < 5; ++i) physics.step(k_step);
+    physics.step(k_step * 0.5);
+    physics.clear();
+    const BodyId again = physics.add(crate({5.0, 7.0, 0.0}));
+    const std::optional<DrawnPose> d = physics.drawn(again);
+    GIANT_CHECK(d && d->still && near(d->position, {5.0, 7.0, 0.0}, 1e-9));
+    (void)id;
+}
+
+GIANT_TEST("physics drawn: a falling cube entity is posed every frame at 144 Hz, then where it rests") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ScenePhysics follow(physics);
+    world::Scene scene;
+    world::Entity floor;
+    floor.shape = world::Shape::plane;
+    floor.transform.scale = {100.0f, 1.0f, 100.0f};
+    floor.body = world::BodyKind::fixed;
+    scene.add(floor);
+    world::Entity box;
+    box.shape = world::Shape::cube;
+    box.transform.position = {0.0, 30.0, 0.0};
+    box.body = world::BodyKind::dynamic;
+    const world::EntityId cube = scene.add(box);
+    const world::SceneChanges c = scene.take_changes();
+    follow.flush(scene, c.ids, c.all);
+    // 144 frames a second: most frames run no step, yet each draws it lower.
+    double last = 31.0;
+    int frames_without_step = 0, lower = 0, posed = 0;
+    for (int f = 0; f < 144; ++f) {
+        const u32 ran = physics.step(1.0 / 144.0);
+        follow.update_poses();
+        const auto pose = follow.poses().find(cube);
+        if (pose == follow.poses().end()) continue;
+        ++posed;
+        const DVec3 shown = pose->second.position;
+        if (ran == 0) ++frames_without_step;
+        if (shown.y < last - 1e-6) ++lower;
+        GIANT_CHECK(shown.y <= last + 1e-9); // (never back up while it falls)
+        last = shown.y;
+    }
+    GIANT_CHECK(posed > 100 && frames_without_step > 50 && lower >= posed - 2);
+    // Rested: posed exactly where its body lies, and left alone after.
+    for (int f = 0; f < 600; ++f) {
+        physics.step(1.0 / 144.0);
+        follow.update_poses();
+    }
+    follow.take_redraw();
+    const auto pose = follow.poses().find(cube);
+    GIANT_CHECK(pose != follow.poses().end() && std::fabs(pose->second.position.y - 0.5) < 0.05);
+    physics.step(1.0 / 144.0);
+    follow.update_poses();
+    GIANT_CHECK(follow.take_redraw().empty()); // (asleep: nothing to draw again)
+}
+
+GIANT_TEST("physics drawn: a felled tree is drawn falling every frame, not every step") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    BodyDesc g;
+    g.parts.push_back({BoxShape{{200.0f, 0.5f, 200.0f}}});
+    g.position = {0.0, -0.5, 0.0};
+    physics.add(g);
+    Forest forest(physics);
+    TreeSpot s;
+    s.point = 0;
+    s.at.position = {10.0, 0.0, 10.0};
+    forest.set_cell({0, 0}, 1, {s});
+    forest.flush({0.0, 0.0, 0.0});
+    GIANT_CHECK(forest.impact({9.0, 1.0, 10.0}, 1.5f, 1e5f) == 1);
+    const auto lying = [&]() -> world::Transform {
+        const auto it = forest.fallen().find({0, 0});
+        return it != forest.fallen().end() && !it->second.trees.empty() ? it->second.trees.front().at : world::Transform{};
+    };
+    int changed_without_step = 0;
+    world::Transform was = lying();
+    for (int f = 0; f < 240; ++f) {
+        const u32 ran = physics.step(1.0 / 144.0);
+        forest.after_step();
+        const world::Transform now = lying();
+        if (ran == 0 && !(now == was)) ++changed_without_step;
+        was = now;
+    }
+    GIANT_CHECK(changed_without_step > 30);
+    // Down: drawn where its trunk lies.
+    for (int f = 0; f < 900; ++f) {
+        physics.step(1.0 / 144.0);
+        forest.after_step();
+    }
+    const BodyId body = forest.body_of({0, 0}, 0);
+    GIANT_CHECK(body != k_no_body && near(lying().position, physics.state(body)->position, 1e-9));
+}

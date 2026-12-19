@@ -524,6 +524,59 @@ struct PhysicsWorld::Impl {
     double last_step_ms = 0.0;
     u32 bodies = 0;
 
+    // Where bodies awake as the last fixed step began were then (drawn between
+    // there and where it left them: PhysicsWorld::drawn), by Jolt's body index;
+    // an entry counts only for its own body (`id`, sequence and all) and step.
+    struct Before {
+        BodyId id = k_no_body;
+        u64 step = 0; // `steps` once that step had run
+        JPH::RVec3 position;
+        JPH::Quat rotation;
+    };
+    std::vector<Before> drawn_from;
+
+    void keep_before(JPH::BodyID b, u64 step, JPH::RVec3Arg position, JPH::QuatArg rotation) {
+        const usize i = b.GetIndex();
+        if (i >= drawn_from.size()) drawn_from.resize(std::max<usize>(i + 1, std::min<usize>(2 * drawn_from.size(), settings.max_bodies)));
+        drawn_from[i] = {to_id(b), step, position, rotation};
+    }
+    // Before the last fixed step of a call (numbered `step`): where each body awake now is.
+    void keep_before_step(u64 step) {
+        JPH::BodyIDVector active;
+        system.GetActiveBodies(JPH::EBodyType::RigidBody, active);
+        const JPH::BodyLockInterfaceNoLock& look = system.GetBodyLockInterfaceNoLock();
+        for (const JPH::BodyID id : active) {
+            const JPH::Body* b = look.TryGetBody(id);
+            if (b == nullptr) continue;
+            keep_before(id, step, b->GetPosition(), b->GetRotation());
+        }
+    }
+    // After that step: those it woke (still as it began, so not kept) taken back along their
+    // speed, where they would have been a step ago.
+    void keep_woken(u64 step, const JPH::BodyIDVector& active) {
+        const JPH::BodyLockInterfaceNoLock& look = system.GetBodyLockInterfaceNoLock();
+        const float dt = static_cast<float>(PhysicsWorld::k_step_seconds);
+        for (const JPH::BodyID id : active) {
+            const usize i = id.GetIndex();
+            if (i < drawn_from.size() && drawn_from[i].id == to_id(id) && drawn_from[i].step == step) continue;
+            const JPH::Body* b = look.TryGetBody(id);
+            if (b == nullptr || b->IsStatic()) continue;
+            const JPH::Quat turn = b->GetRotation();
+            const JPH::Vec3 w = b->GetAngularVelocity();
+            const float angle = w.Length() * dt;
+            const JPH::Quat was_turn =
+                angle > 1e-7f && std::isfinite(angle) ? (JPH::Quat::sRotation(w / (angle / dt), -angle) * turn).Normalized() : turn;
+            // (Jolt's speed is its centre of mass's: the body's origin is that far from it, turned as it was.)
+            const JPH::RVec3 centre = b->GetCenterOfMassPosition() - JPH::RVec3(b->GetLinearVelocity() * dt);
+            const JPH::RVec3 was = centre - JPH::RVec3(was_turn * b->GetShape()->GetCenterOfMass());
+            if (!std::isfinite(static_cast<double>(was.GetX())) || !std::isfinite(static_cast<double>(was.GetY())) ||
+                !std::isfinite(static_cast<double>(was.GetZ())) || !was_turn.IsNormalized()) {
+                continue;
+            }
+            keep_before(id, step, was, was_turn);
+        }
+    }
+
     struct Ragdoll {
         std::vector<BodyId> bodies;                              // per bone
         std::vector<JPH::BodyID> jolt_ids;                       // the same, as Jolt has them
@@ -2280,6 +2333,10 @@ void PhysicsWorld::set_transform(BodyId id, const DVec3& position, const Quat& r
     m_impl->bodies_interface().SetPositionAndRotation(from_id(id), to_jolt(position), to_jolt(rotation),
                                                       JPH::EActivation::Activate);
     m_impl->wake_around(from_id(id)); // and what it now touches
+    // Drawn there at once (a teleport is not slid to), until a step moves it on.
+    if (const JPH::Body* b = m_impl->system.GetBodyLockInterfaceNoLock().TryGetBody(from_id(id))) {
+        m_impl->keep_before(from_id(id), m_impl->steps, b->GetPosition(), b->GetRotation());
+    }
 }
 
 void PhysicsWorld::set_velocity(BodyId id, const Vec3& linear, const Vec3& angular) {
@@ -2393,6 +2450,9 @@ u32 PhysicsWorld::step(double seconds) {
             break;
         }
         m_impl->carried -= k_step_seconds;
+        // The last step this call runs: where what is awake was, to draw it on its way from there.
+        const bool last = m_impl->carried < k_step_seconds || run + 1 == m_impl->settings.max_steps_per_call;
+        if (last) m_impl->keep_before_step(m_impl->steps + run + 1);
         const usize step_entries = m_impl->entries.size();
         const usize step_in_water = m_impl->in_water.size();
         m_impl->float_bodies(static_cast<float>(k_step_seconds));
@@ -2466,6 +2526,7 @@ u32 PhysicsWorld::step(double seconds) {
         JPH::BodyIDVector active;
         m_impl->system.GetActiveBodies(JPH::EBodyType::RigidBody, active);
         for (const JPH::BodyID b : active) m_moved.push_back(to_id(b));
+        if (last) m_impl->keep_woken(m_impl->steps + run, active);
     }
     m_impl->steps += run;
     std::sort(m_hits.begin(), m_hits.end(), [](const ContactHit& x, const ContactHit& y) {
@@ -2630,6 +2691,45 @@ void PhysicsWorld::hold_character(CharacterId id, bool held) {
 }
 
 double PhysicsWorld::step_fraction() const { return std::clamp(m_impl->carried / k_step_seconds, 0.0, 1.0); }
+
+std::optional<DrawnPose> PhysicsWorld::drawn(BodyId id) const {
+    if (id == k_no_body) return std::nullopt;
+    const JPH::BodyID jid = from_id(id);
+    const JPH::Body* b = m_impl->system.GetBodyLockInterfaceNoLock().TryGetBody(jid);
+    if (b == nullptr || to_id(b->GetID()) != id || !b->IsInBroadPhase()) return std::nullopt;
+    const JPH::RVec3 now = b->GetPosition();
+    const JPH::Quat turn = b->GetRotation();
+    DrawnPose out{from_jolt_r(now), from_jolt(turn), true};
+    if (m_impl->steps == 0) return out;
+    const usize i = jid.GetIndex();
+    if (i >= m_impl->drawn_from.size() || m_impl->drawn_from[i].id != id || m_impl->drawn_from[i].step != m_impl->steps) return out;
+    const JPH::RVec3 was = m_impl->drawn_from[i].position;
+    const JPH::Quat was_turn = m_impl->drawn_from[i].rotation;
+    if (was == now && was_turn == turn) return out;
+    out.still = false;
+    const double f = step_fraction();
+    const DVec3 from = from_jolt_r(was);
+    out.position = from + (out.position - from) * f;
+    // The short way round, at an even speed (slerp; nearly the same turn: a plain blend).
+    JPH::Quat a = was_turn;
+    JPH::Quat c = turn;
+    float cosine = a.Dot(c);
+    if (cosine < 0.0f) {
+        c = -c;
+        cosine = -cosine;
+    }
+    const float t = static_cast<float>(f);
+    JPH::Quat q;
+    if (cosine > 0.9995f) {
+        q = (a * (1.0f - t) + c * t).Normalized();
+    } else {
+        const float angle = std::acos(std::min(cosine, 1.0f));
+        const float s = std::sin(angle);
+        q = (a * (std::sin((1.0f - t) * angle) / s) + c * (std::sin(t * angle) / s)).Normalized();
+    }
+    out.rotation = from_jolt(q);
+    return out;
+}
 
 std::optional<CharacterDesc> PhysicsWorld::character_desc(CharacterId id) const {
     const auto it = m_impl->characters.find(id);

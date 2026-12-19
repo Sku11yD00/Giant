@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <iterator>
 #include <string>
 #include <cmath>
 #include <limits>
@@ -271,6 +272,7 @@ bool ScenePhysics::clear(usize others) {
     m_poses.clear();
     m_moving.clear();
     m_still.clear();
+    m_blending.clear();
     m_settling.clear();
     m_piece_poses.clear();
     m_piece_bodies.clear();
@@ -721,39 +723,61 @@ void ScenePhysics::flush(world::Scene& scene, std::span<const world::EntityId> c
 usize ScenePhysics::update_poses() {
     settle_poses(); // (first: what moves in this update counts from 0)
     break_from_hits(); // the last step's blows
+    // Those the last step moved join those on their way between steps (both in id order).
+    m_blend_scratch.clear();
+    std::set_union(m_blending.begin(), m_blending.end(), m_physics.moved().begin(), m_physics.moved().end(),
+                   std::back_inserter(m_blend_scratch));
+    m_blending.clear();
     usize moved = 0;
-    for (const BodyId body : m_physics.moved()) {
-        if (const auto piece = m_piece_bodies.find(body); piece != m_piece_bodies.end()) {
+    for (const BodyId body : m_blend_scratch) {
+        DVec3 position;
+        Quat rotation;
+        bool still = true;
+        if (m_settings.smooth) {
+            const std::optional<DrawnPose> d = m_physics.drawn(body);
+            if (!d) continue;
+            position = d->position;
+            rotation = d->rotation;
+            still = d->still;
+        } else {
             const std::optional<BodyState> s = m_physics.state(body);
             if (!s) continue;
-            for (PiecePose& pose : m_piece_poses[piece->second.entity]) {
-                if (pose.piece != piece->second.piece) continue;
-                pose.at.position = s->position;
-                pose.at.rotation = normalize(s->rotation);
-                pose.still = 0;
-            }
-            m_settling.insert(piece->second.entity);
-            m_redraw.push_back(piece->second.entity);
-            continue;
+            position = s->position;
+            rotation = s->rotation;
         }
-        const auto owner = m_by_body.find(body);
-        if (owner == m_by_body.end()) continue;
-        const auto it = m_entities.find(owner->second);
-        if (it == m_entities.end() || !it->second.dynamic) continue;
-        // An edit waiting to be seen: its old body is not where it is drawn.
-        if (m_edited.count(owner->second) != 0) continue;
-        const std::optional<BodyState> s = m_physics.state(body);
-        if (!s) continue;
-        world::Transform& pose = m_poses[owner->second];
-        pose.position = s->position;
-        pose.rotation = normalize(s->rotation);
-        pose.scale = it->second.look.transform.scale;
-        m_redraw.push_back(owner->second);
-        m_moving.insert(owner->second); // kept out of the voxel world until still
-        m_still[owner->second] = 0;
+        if (!pose_body(body, position, normalize(rotation))) continue;
         ++moved;
+        if (!still) m_blending.push_back(body); // (on its way: posed again next update, step or not)
     }
     return moved;
+}
+
+bool ScenePhysics::pose_body(BodyId body, const DVec3& position, const Quat& rotation) {
+    if (const auto piece = m_piece_bodies.find(body); piece != m_piece_bodies.end()) {
+        for (PiecePose& pose : m_piece_poses[piece->second.entity]) {
+            if (pose.piece != piece->second.piece) continue;
+            pose.at.position = position;
+            pose.at.rotation = rotation;
+            pose.still = 0;
+        }
+        m_settling.insert(piece->second.entity);
+        m_redraw.push_back(piece->second.entity);
+        return true;
+    }
+    const auto owner = m_by_body.find(body);
+    if (owner == m_by_body.end()) return false;
+    const auto it = m_entities.find(owner->second);
+    if (it == m_entities.end() || !it->second.dynamic) return false;
+    // An edit waiting to be seen: its old body is not where it is drawn.
+    if (m_edited.count(owner->second) != 0) return false;
+    world::Transform& pose = m_poses[owner->second];
+    pose.position = position;
+    pose.rotation = rotation;
+    pose.scale = it->second.look.transform.scale;
+    m_redraw.push_back(owner->second);
+    m_moving.insert(owner->second); // kept out of the voxel world until still
+    m_still[owner->second] = 0;
+    return true;
 }
 
 void ScenePhysics::settle_poses() {
@@ -858,6 +882,7 @@ void ScenePhysics::reset_poses() {
     m_poses.clear();
     m_moving.clear();
     m_still.clear();
+    m_blending.clear();
 }
 
 std::vector<world::EntityId> ScenePhysics::take_redraw() {

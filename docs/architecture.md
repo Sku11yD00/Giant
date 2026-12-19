@@ -3169,9 +3169,29 @@ camera until no entity waits and the ground under it is in
 then stands it on what is under the camera. It also holds it
 (`hold_character`) while the ground tile under it is still being made
 (`ScenePhysics::ground_waiting`), so streaming in never drops it through.
-Only the camera is drawn between steps: bodies are drawn where the last
-step left them, so a platform it rides can lag the view by up to a step
-(16 ms) until poses are blended too.
+Bodies are drawn between steps too (`PhysicsWorld::drawn`, below), so a
+dynamic platform it rides moves with the view.
+
+### Drawing bodies between steps
+
+Every loose thing is drawn the way the camera and characters are: between
+where it was before the last fixed step and where that step left it,
+`step_fraction()` of the way (its turn by slerp, the short way round), so a
+crate, rubble, a felled tree or a ragdoll moves as smoothly at 144 or 240 Hz
+as at 60, and nothing is guessed ahead or drawn from old frames (no history:
+the world is one step behind at most, as the characters already were).
+`PhysicsWorld::step` keeps, before the last fixed step of each call only,
+the pose of each body awake then (one pass over the active list, by Jolt's
+body index into a flat array: no sorting, no allocation once grown); a body
+that step woke is taken back along its speed, and one put somewhere with
+`set_transform` is drawn there at once (a teleport is not slid to). A body
+added since is drawn where it was added. `drawn(id)` reads it without a lock
+and says `still` once the last step did not move it. `ScenePhysics`
+(entities, loose pieces) and `Forest` (felled trees) pose what they draw
+each update from `drawn` (settings `smooth`, on), keeping a list of bodies
+still on their way so frames without a step pose them too, and dropping
+each once a step leaves it still: a body at rest costs nothing a frame.
+Ragdolls and wet bodies' waterlines follow the same poses.
 Like simulating it is view state: stopping removes the character and puts
 the camera and simulating back as they were.
 

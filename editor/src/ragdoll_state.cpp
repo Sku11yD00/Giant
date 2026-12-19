@@ -856,17 +856,19 @@ void RagdollState::pose(Ragdoll& r) {
     const sim::PhysicsWorld& world = m_physics.world();
     const std::span<const sim::BodyId> bodies = world.ragdoll_bodies(r.id);
     if (bodies.size() != r.bones.size()) return;
-    const std::optional<sim::BodyState> root = world.state(bodies.front());
-    if (!root) return;
-    r.asleep = !root->active;
-    if (r.asleep && r.posed) return; // (its bones sleep together: nothing moved)
+    const std::optional<sim::BodyState> root_state = world.state(bodies.front());
+    const std::optional<sim::DrawnPose> root = world.drawn(bodies.front()); // (between the last two steps)
+    if (!root_state || !root) return;
+    r.asleep = !root_state->active;
+    // (Its bones sleep together: nothing moved, once drawn where the last step left them.)
+    if (r.asleep && r.posed && root->still) return;
     // Drawn where its first bone has carried it.
     world::Transform at = r.start;
     at.position = r.start.position + (root->position - r.root_start);
     const Quat back = conjugate(r.start.rotation);
     const Vec3 shrink{1.0f / r.start.scale.x, 1.0f / r.start.scale.y, 1.0f / r.start.scale.z};
     for (usize b = 0; b < bodies.size(); ++b) {
-        const std::optional<sim::BodyState> s = b == 0 ? root : world.state(bodies[b]);
+        const std::optional<sim::DrawnPose> s = b == 0 ? root : world.drawn(bodies[b]);
         if (!s) return;
         const DVec3 from = s->position - at.position;
         const Vec3 rel = rotate(back, Vec3{static_cast<float>(from.x), static_cast<float>(from.y), static_cast<float>(from.z)});

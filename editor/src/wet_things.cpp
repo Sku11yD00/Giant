@@ -212,7 +212,8 @@ void WetThings::decals(const sim::PhysicsWorld& physics, std::vector<render::Dec
             out.push_back(d);
             continue;
         }
-        const std::optional<sim::BodyState> s = physics.state(w.body);
+        // On the body as drawn (between steps), so it does not slide over it.
+        const std::optional<sim::DrawnPose> s = physics.drawn(w.body);
         const std::optional<sim::LocalBounds> b = physics.local_bounds(w.body);
         if (!s || !b) continue;
         const Quat r = normalize(s->rotation);

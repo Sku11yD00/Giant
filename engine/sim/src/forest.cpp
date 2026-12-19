@@ -1,6 +1,7 @@
 #include "giant/sim/forest.h"
 
 #include <algorithm>
+#include <iterator>
 #include <cmath>
 #include <limits>
 #include <tuple>
@@ -533,20 +534,38 @@ usize Forest::after_step() {
         landed(h.b, h.impulse, h.point);
     }
     const usize felled = topples.empty() ? 0 : topple(topples);
-    // Where the moving ones are now (resting ones woken too: falling again).
-    for (const BodyId body : m_physics.moved()) {
+    // Where the moving ones are now (resting ones woken too: falling again), as drawn this
+    // frame: those the last step moved and those still on their way between two steps.
+    const std::vector<BodyId>& stepped = m_physics.moved();
+    m_blend_scratch.clear();
+    std::set_union(m_blending.begin(), m_blending.end(), stepped.begin(), stepped.end(),
+                   std::back_inserter(m_blend_scratch));
+    m_blending.clear();
+    for (const BodyId body : m_blend_scratch) {
         const auto owner = m_by_body.find(body);
         if (owner == m_by_body.end()) continue;
         const Tree& t = m_cells.at(owner->second.cell).trees[owner->second.index];
         if (!t.fallen) continue;
-        m_falling.try_emplace(body);
-        const std::optional<BodyState> s = m_physics.state(body);
-        if (!s) continue;
+        if (std::binary_search(stepped.begin(), stepped.end(), body)) m_falling.try_emplace(body);
+        DVec3 position;
+        Quat rotation;
+        if (m_settings.smooth) {
+            const std::optional<DrawnPose> d = m_physics.drawn(body);
+            if (!d) continue;
+            position = d->position;
+            rotation = d->rotation;
+            if (!d->still) m_blending.push_back(body);
+        } else {
+            const std::optional<BodyState> s = m_physics.state(body);
+            if (!s) continue;
+            position = s->position;
+            rotation = s->rotation;
+        }
         FallenCell& fc = m_fallen[owner->second.cell];
         const auto at = std::lower_bound(fc.trees.begin(), fc.trees.end(), t.spot.point,
                                          [](const FallenTree& a, u32 p) { return a.point < p; });
         if (at == fc.trees.end() || at->point != t.spot.point) continue;
-        const world::Transform now{s->position, s->rotation, t.spot.at.scale};
+        const world::Transform now{position, rotation, t.spot.at.scale};
         if (now == at->at) continue;
         at->at = now;
         redraw(owner->second.cell);
