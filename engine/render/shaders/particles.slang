@@ -75,9 +75,10 @@ struct Particle {
     float3 velocity;
     float life;
     float3 air;
-    float stop;
+    float stop;  // held from this age (negative: gone at -stop)
     float lift;
     float drag;
+    float start; // the age this record (a bounce's leg) begins at
     float size;
     uint seed_style;
 };
@@ -94,8 +95,9 @@ Particle load_particle(ByteAddressBuffer b, uint at) {
     p.life = c.w;
     p.air = d.xyz;
     p.stop = d.w;
-    p.lift = asfloat(e.x);
-    p.drag = asfloat(e.y);
+    p.lift = f16tof32(e.x & 0xffffu);
+    p.drag = f16tof32(e.x >> 16);
+    p.start = asfloat(e.y);
     p.size = asfloat(e.z);
     p.seed_style = e.w;
     return p;
@@ -233,37 +235,6 @@ float4 to_clip(Frame f, float3 p) {
     return f.view_proj[0] * p.x + f.view_proj[1] * p.y + f.view_proj[2] * p.z + f.view_proj[3];
 }
 
-// The lamps' light on a particle at `p` (camera-relative), seen from the
-// camera along `v`: as a soft ball, lit a little on its far side too.
-float3 lamps_on(Extras e, Frame f, float2 position, float3 p, float view_z, float3 v) {
-    float3 sum = float3(0.0, 0.0, 0.0);
-    if (e.local.count == 0u) {
-        return sum;
-    }
-    ByteAddressBuffer b = read_buffer(e.local.buffer);
-    const uint2 listed = light_cluster(e.local, b, position, f.width, f.height, view_z);
-    [loop] for (uint i = 0; i < listed.y; ++i) {
-        const uint index = b.Load(e.local.entries + (listed.x + i) * 4u);
-        const LocalLight lamp = load_light(b, e.local.lights + index * k_light_bytes);
-        const float3 to_light = lamp.position - p;
-        const float d2 = dot(to_light, to_light);
-        if (d2 >= lamp.range * lamp.range || d2 < 1e-8) {
-            continue;
-        }
-        const float3 l = to_light * rsqrt(d2);
-        float falloff = light_falloff(lamp, to_light, l);
-        if (falloff <= 0.0) {
-            continue;
-        }
-        if (lamp.shadow != 0u && e.local.atlas_on != 0u) {
-            falloff *= light_shadow(e.local, b, lamp, p, l);
-        }
-        const float wrap = 0.25 + 0.75 * saturate(0.5 - 0.5 * dot(v, l));
-        sum += lamp.color * (falloff * wrap / 3.14159265);
-    }
-    return sum;
-}
-
 [numthreads(64, 1, 1)]
 void cs_prepare(uint3 id : SV_DispatchThreadID) {
     const uint i = id.x;
@@ -275,7 +246,9 @@ void cs_prepare(uint3 id : SV_DispatchThreadID) {
     const Particle p = load_particle(read_buffer(push.ring), ((push.first + i) % k_max_particles) * k_particle_bytes);
     const uint style_index = p.seed_style & 0xffu;
     const float age = float(push.now - p.born) * 1e-6; // (wrapping: live ones are under a minute old)
-    if (style_index >= push.style_count || !(age < p.life) || !(p.life > 0.0)) {
+    // (A bounce's later leg not begun, or this one gone where it met the world: not drawn.)
+    const bool gone = p.stop < 0.0 && age >= -p.stop;
+    if (style_index >= push.style_count || !(age < p.life) || !(p.life > 0.0) || age < p.start || gone) {
         store_drawn(out_buffer, out_at, none());
         return;
     }
@@ -286,15 +259,16 @@ void cs_prepare(uint3 id : SV_DispatchThreadID) {
     }
     const Frame f = load_frame(push.frame, push.frame_offset);
     const uint seed = p.seed_style >> 8;
-    // Where it is: the closed form, held at its stop, and its wobble.
-    const float t = clamp(age, 0.0, max(p.stop, 0.0));
+    // Where it is: the closed form from its leg's start, held at its stop, and its wobble (by its
+    // whole age: a bounce does not jump it).
+    const float t = clamp(age, p.start, max(abs(p.stop), p.start)) - p.start;
     float e1;
     float e2;
     float decay;
     fall(p.drag, t, e1, e2, decay);
     float3 center = push.anchor + p.position + p.air * t + (p.velocity - p.air) * e1 + float3(0.0, p.lift, 0.0) * e2 +
-                    wobble(seed, age, s.wobble);
-    const float3 velocity = age < p.stop ? p.air + (p.velocity - p.air) * decay + float3(0.0, p.lift, 0.0) * e1
+                    wobble(seed, p.stop >= 0.0 ? min(age, p.stop) : age, s.wobble); // (held: its wobble too)
+    const float3 velocity = (p.stop < 0.0 || age < p.stop) ? p.air + (p.velocity - p.air) * decay + float3(0.0, p.lift, 0.0) * e1
                                          : float3(0.0, 0.0, 0.0);
     const float a = age / p.life;
     const float size = 0.5 * lerp(s.size_start, s.size_end, a) * p.size;
@@ -357,14 +331,15 @@ void cs_prepare(uint3 id : SV_DispatchThreadID) {
         }
         lit += round_light;
         if (have) {
-            lit += lamps_on(e, f, position, center, view_z, v);
+            lit += lamps_on_ball(e, f, position, center, view_z, v);
         }
         light += color * lit;
     }
     // The air between it and the camera, as over a surface there.
     if (sky_on) {
         float through;
-        light = under_sky(sky, light, v, distance, pixel, through);
+        // (The drops in front lit as round it: the sun's shadow, the lamps.)
+        light = have ? under_sky_lit(sky, e, f, light, v, distance, pixel, through) : under_sky(sky, light, v, distance, pixel, through);
     }
     if (have) {
         float through = 1.0;

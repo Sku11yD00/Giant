@@ -739,6 +739,12 @@ enum class ParticleShape : u32 {
     streak, // stretched along its motion (sparks, rain splashes, chips)
 };
 
+// What a particle does where it meets the world (FrameInput::particle_world): goes through
+// (none), bounces off (`bounce`: the share of its speed into the surface it keeps, out of it;
+// `friction`: the share along the surface it loses; at most `bounces` times, then it rests where
+// it last met it), stays where it hit (stick: leaves, chips at rest) or is gone (die: rain, embers).
+enum class ParticleCollide : u32 { none, bounce, stick, die };
+
 struct ParticleStyle {
     float life_min = 1.0f; // seconds, each particle between (at most k_max_particle_life)
     float life_max = 2.0f;
@@ -758,6 +764,24 @@ struct ParticleStyle {
     ParticleShape shape = ParticleShape::puff;
     bool lit = true;         // lit by the sun, sky and lamps (false: emissive only)
     float soft = 0.3f;       // metres over which it fades into what it meets (no hard edge)
+    ParticleCollide collide = ParticleCollide::none; // with FrameInput::particle_world
+    float bounce = 0.4f;     // 0 to 1: the share of its speed into a surface it keeps, coming off it
+    float friction = 0.3f;   // 0 to 1: the share of its speed along a surface it loses as it bounces
+    u32 bounces = 2;         // 1 to k_max_particle_bounces: then it rests where it met the world last
+};
+
+// The world particles meet (ParticleCollide): the first thing along a straight segment.
+struct ParticleHit {
+    double fraction = 1.0; // along the segment, 0 to 1
+    DVec3 point{};
+    Vec3 normal{0.0f, 1.0f, 0.0f}; // out of what was hit
+};
+class ParticleWorld {
+public:
+    virtual ~ParticleWorld() = default;
+    // The first thing met going from `from` to `to`, if any. Called at birth only (the CPU traces
+    // each colliding particle's path once, k_particle_world_segments segments a leg at most).
+    virtual bool cast(const DVec3& from, const DVec3& to, ParticleHit& hit) const = 0;
 };
 
 // Particles born together: `count` from around `position` (within
@@ -789,6 +813,15 @@ inline constexpr u32 k_max_particles_born = 1u << 14;
 // lands as well, about 0.3 microseconds; past it: left out). The two caps
 // together hold births to about 2 ms of CPU at worst.
 inline constexpr u32 k_max_particles_grounded = 1u << 12;
+// Of those, born a frame that meet the world (a style with `collide`, a particle_world given):
+// each path is traced in segments at birth (a cast each, about 0.4 microseconds against physics).
+// Past k_max_particles_colliding they are left out; once a frame's casts reach
+// k_max_particle_casts the rest are born as if they met nothing (`untraced`: an emitter's flat
+// ground still stops them), so a big burst never holds the frame (about 1 ms at most, measured).
+inline constexpr u32 k_max_particles_colliding = 1u << 11;
+inline constexpr u32 k_max_particle_casts = 1u << 11;
+inline constexpr u32 k_max_particle_bounces = 4;
+inline constexpr u32 k_particle_world_segments = 8; // casts a leg of a path at most (and two a bounce)
 inline constexpr float k_max_particle_life = 60.0f;   // seconds
 
 // Hair (characters plan C6c): a groom (giant/geometry/groom.h) added with
@@ -1594,6 +1627,9 @@ struct FrameInput {
     // particle_seconds (or delta_seconds when that is negative; 0: still).
     std::span<const ParticleBurst> particle_bursts;
     std::span<const ParticleStyle> particle_styles;
+    // What colliding styles' particles meet (null: they go through, as `none`). Asked at birth only,
+    // during render() on the calling thread.
+    const ParticleWorld* particle_world = nullptr;
     // Hair (see HairDraw; the nearest k_max_hair_draws in view).
     std::span<const HairDraw> hair;
     // What swaying materials move in (WindClock::state).
@@ -1792,6 +1828,10 @@ struct RenderStats {
     u32 particles_dropped = 0;  // left out this frame: past the caps a frame, bad numbers or styles, too far
     u32 particles_cut = 0;      // alive ones gone early this frame: made way (past k_max_particles), or the camera went over 4 km from where they were kept
     bool particles_drawn = false; // their passes ran this frame (the lit view, the setting on, some alive)
+    u32 particles_traced = 0;   // born this frame meeting the world (FrameInput::particle_world): paths traced
+    u32 particles_hits = 0;     // where those met it (each a leg more: a bounce, or at rest)
+    u32 particles_casts = 0;    // segments cast tracing them (k_max_particle_casts at most)
+    u32 particles_untraced = 0; // born meeting nothing: the frame's casts were spent
     u32 hair_grooms = 0;          // grooms of hair drawn this frame
     u32 hair_strands = 0;         // their strands drawn (thinned by size on screen)
     u32 hair_segments = 0;        // and those strands' pieces (two triangles each, a pass)
@@ -2837,6 +2877,7 @@ private:
     rhi::PipelineHandle m_cloud_stir_pass;
     rhi::PipelineHandle m_cover_pass;
     rhi::PipelineHandle m_clouds_pass;
+    rhi::PipelineHandle m_cloud_filter_pass; // the march's light over 3x3 texels of like depth (its dither's pattern gone)
     rhi::PipelineHandle m_sky_multi_pass;
     rhi::PipelineHandle m_sky_aerial_pass;
     rhi::PipelineHandle m_sky_ambient_pass;
@@ -2865,6 +2906,11 @@ private:
     // camera's moves turned into the wind's frame: a turning wind pivots the streaks about
     // the camera, not about the world's origin kilometres off.
     double m_drift_place[2] = {0.0, 0.0};
+    // The height what falls is leant from (gpu::SkyParams::fall_lift): follows the camera's
+    // over a second or two, at most 8 m from it.
+    double m_fall_ref = 0.0;
+    double m_fall_camera_y = 0.0; // (last frame's: a move of metres in a frame is a cut)
+    bool m_fall_ref_on = false;
     DVec3 m_drift_camera{};
     bool m_drift_on = false;
     double m_stir_heal_pending = 0.0;
@@ -2874,6 +2920,7 @@ private:
     rhi::TextureHandle m_cover;        // r32_float, camera-relative height of what is on top (rain and snow)
     rhi::TextureHandle m_cover_falling; // the same with big bodies in it (what falls stops at a giant overhead too)
     rhi::TextureHandle m_clouds_a;     // rgba16_float, half resolution: the clouds' light and transmittance
+    rhi::TextureHandle m_clouds_raw;   // rgba16_float, half resolution: m_clouds_a as the march leaves it (before the filter)
     rhi::TextureHandle m_clouds_b;     // rgba16_float, half resolution: their distance and the scene's
     bool m_cloud_map_made = false;
     bool m_sky_ambient_made = false; // filled by a frame before (global illumination reads it before the sky's passes)

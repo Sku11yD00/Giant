@@ -1997,10 +1997,12 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   last third of the reach. Kinds together hide 1 - (1 - w1)(1 - w2)...,
   coloured by their shares; the hidden ground's bumps flatten and a
   clump-sized brightness noise keeps it from one flat sheet. The colour is
-  darkened to 0.3 (a meadow from afar shades itself: the blades with
+  darkened to 0.15 (a meadow from afar shades itself: the blades with
   their shade read about that on the PC), but only as the
   blades' own ground shade (`grass_shade`, over the reach's last twelfth
-  and the shade grid's edge) fades out, so the two never stack. Masks are
+  and the shade grid's edge) fades out, so the two never stack. The soil
+  still seen between the far blades is in their shade: it keeps as much
+  light as it is seen, never under a fifth. Masks are
   read once a pixel (all masked kinds share the texel). A kind held by an
   area, outline or erased dabs fades out over 48 m past its reach (its
   mask tiles end a tile past it); one kept out of water alone counts on to
@@ -2122,9 +2124,28 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   changes wait as one region. Its voxel world builds the bricks under
   a tile again on its workers, each column a block of stand-in voxels
   (`voxel::BrickBuilder::add_block`: a voxel is whole from a cover of
-  `k_wood_whole` (0.35) up, and under it filled when the cover reaches
-  the dithered threshold of its column, the same all the way up it, so
-  a thin wood is a sparse field of whole squares and any other solid;
+  `k_wood_whole` (0.35) up; a thin wood's (from a quarter of that) is
+  filled too and keeps its share of the far field's crowns
+  (`voxel::cut_keep`, quarters in a cut voxel's lowest red and blue
+  bits, its red and blue then 4 bits each, rounded alike whatever is
+  kept): the march carves crowns only in that share of their squares, each
+  narrower by 0.85 times the root of that share (at full width they met
+  as a carpet),
+  and under its crowns' band and between them it is no wood at all, so
+  a thin wood is tree tops with the ground between them, not a field of
+  4 m squares (pale green blocks on the owner's PC, 2026-12-17, where a
+  scene's scatter reach was 600 m), in voxels under `k_thin_voxel`
+  (32 m: some 2 to 2.9 km out, crowns still some 7 pixels wide at 4K;
+  past that, gaps would sparkle: there a thin wood's voxel is a lower
+  slab, by its share kept, coloured towards its ground's, not a whole
+  wood standing nor whole columns), and not where what is over the
+  voxel is not known yet (a brick streaming in: whole meanwhile, not a
+  gap); a thin wood passed through leaves a thick wood behind it its
+  walls of leaves; cones take a thin wood as fog by its share kept
+  (`voxel_opacity`); thinner still,
+  a voxel is filled when the cover reaches a quarter of `k_wood_whole`
+  times the dithered threshold of its column, the same all the way up
+  it, keeping a quarter of its crowns;
   voxels filled and left out one by one, up the wood too, showed from
   afar as a checker of light and dark cubes and steps; its colour taken darker,
   `far_canopy_shade`: 0.83, 15% more or less in patches over 48 m
@@ -2742,6 +2763,22 @@ moved, turned off or given other numbers, and the ground follows.
   river or path reads all its length, a change anywhere under its area
   makes its whole area change (`recipe_changed_area`, and the editor for
   maps that changed).
+- **Trails and roads (roads piece 1).** A path step's `surface` is plain,
+  trail or road (`engine/world/include/giant/world/roads.h`). A trail is
+  worn `dip` metres down in its middle (a parabola to its sides) in place of
+  the crown. A trail or road with a `layer` paints that terrain layer over
+  itself, fading over `edge` metres past its sides (a trail's side wanders
+  by a third of the edge, from recipe_noise): the editor's TerrainPaintSync
+  raises that layer's weight in the tiles it hands the renderer, never in
+  the terrain's stored paint, so moving a path moves its paint and keeps the
+  hand painting. Each path's spline segments are listed by the tiles they
+  reach when the paths change, so a tile's path paint costs the segments
+  over it. Dense scatter layers keep off trails and roads (`keep_off_paths`,
+  default on) through the grass mask, where the cover is over a half; the
+  mask holds the paths as it holds water, and a moved path makes only its
+  old and new boxes' tiles again. The editor's path pen (Terrain panel,
+  "Draw trail" / "Draw road"; `editor/src/path_draw_tool.h`) lays points
+  with clicks on the ground and adds the step with set_ground_recipe.
 - **The water a river carries (piece 11b).** `recipe_waters`
   (`engine/world/include/giant/world/recipe_water.h`) makes, from each
   river step's channel and the ground as the recipe has just left it, a
@@ -5838,7 +5875,7 @@ waves' clock is the game's time (not a screenshot's; paused, it stands
 still; it keeps up with physics stepped by a command). `set_render_settings` `water` turns it
 off; `last_frame.water` counts triangles drawn, dropped and overflow.
 
-Waterfalls throw up mist and spray (W4d, `editor/src/water_falls.h`),
+Waterfalls throw up mist, spray and splash (W4d, `editor/src/water_falls.h`),
 made by themselves from the scene's rivers: a fall is a run of a visible,
 flowing river's stretches whose surface drops at least 0.35 m a metre,
 1.5 m or more in all (a sheer fall, two points a hair apart, too), cut
@@ -5847,17 +5884,25 @@ as steep), what lies on either side of that looked at again (steep rapids
 below a sheer drop, or a cascade above a sheer lip, are falls of their
 own), its
 foot that part's last point. Off each foot, across its width and a little
-downstream, the built-in `mist` (born up to 0.3 of the drop high, rising
-slowly, drifting on the current and the wind, puffs 0.6 plus 0.12 times
+downstream (a quarter of the drop out over its pool), the built-in `mist`
+(born up to 0.45 of the drop high, rising
+slowly, drifting on the current and the wind, puffs 0.6 plus 0.2 times
 the root of drop times width the look's size, at most 10) and `spray`
 (thrown up and out downstream at up to 0.3 of the falling water's speed,
-ending on the lowest water two widths on) are born by the fall's power,
-drop times flow times width: spray 0.6 a second for each, at most 600;
-mist 0.12, at most 160, and never more than keeps 6 puffs over each spot
+ending on the lowest water two widths on) and `splash` (white water
+churned up in billows hanging over its own pool all along its foot, out
+to 0.4 of its half width plus a tenth of the drop, at up to a quarter of
+the falling water's speed, the look's size 0.6 plus 0.08 times the root
+of drop times width, at most 3: the drops alone left a big fall's foot a
+thin flat strip; 3 a second a metre of its width times the root of its
+drop, less on a trickle under 1 m/s, never more than keeps 10 billows over
+each spot of its foot) are born; spray by the fall's power, drop times
+flow times width: 0.6 a second for each, at most 600;
+mist 0.12, at most 160, and never more than keeps 10 puffs over each spot
 of its cloud's ground (so its puffs, and the overdraw of standing in
 them, stay bounded however much power falls). Within 250 m of the camera
 all of it; farther, fewer mist puffs and bigger (down to a tenth), no
-spray past 500 m, nothing past 2.5 km; the nearest first. A river
+spray or splash past 500 m, nothing past 2.5 km; the nearest first. A river
 RiverBelow runs falls with the share of its flow coming down to the
 fall's foot (`RiverBelow::flow_at`: above the window all of it), and its
 centimetre step at the window's side is no fall.
@@ -5980,7 +6025,10 @@ how steeply its surface falls (none under 2 cm a metre, the most from
 neighbour is whiter, the white fades from the neighbour's to its own over
 the point's width (4 m at least, half the stretch at most), cut across
 there, so white water thins out instead of starting at a line (a waterfall
-stays one quad, all its own), and each point its
+stays one quad, all its own); below each fall (stretches 0.35 steep or more dropping
+1.5 m or more in all, as WaterFalls finds them: a recipe's fall is many
+metre-long steps) its plunge pool churns white, all at the foot, none 1.5
+times its drop on (a width, 4 m at least), over every stretch it reaches, and each point its
 stretches' own slopes averaged, so the lighting leans smoothly where the
 geometry folds (a waterfall's corners its own, the steepest: 10). Two
 corners a cut, four cuts at most a stretch: the vertex cap (2^18) holds
@@ -5995,8 +6043,21 @@ the first 0.1 m/s (slower, the two phases come together into still
 water's waves, never seen starting again); the clock is folded on the CPU in double. Faster
 water is rougher (taller, broader-glinting waves, up to 4 m/s, and
 rapids more: running water ripples even with `waves` 0) and foams on its
-crests from 2 m/s; rapids foam on most of their crests (white water),
-the crests mixed with lumps of froth carried with the flow (value noise
+crests from 2 m/s (at the water's edge its surface, mirror, glint and
+shore foam, fades into the bed over the last 8 cm of depth across it, the
+line lapping in and out over 6 s with waves, never on white water or a
+steep face; a lake's or river's shore foam reaches 0.2 m deep, a sea's
+0.6 m); rapids foam on most of their crests (white water),
+the crests mixed with lumps of froth carried with the flow, drawn out
+along it in streaks on fast water (up to 4 times as long as wide by 8 m/s:
+a fall is mostly white with clear water running down between, not one
+solid sheet; on a fall's face, past a 0.35 lean, the place runs on by the
+height fallen downhill, two phases 32 m apart faded across each one's
+wrap, the ground's pattern faded into it by how steep, its noise faded by
+the face's own pixel width, the froth falling at 4 to 12 m/s, streaked: by the ground place alone a
+face's whole height lay over a metre or two of it, its lumps grey smudges
+as tall as the fall; between the froth whole rapids and steep faces are
+aerated, pale and lit through, the bed hidden) (value noise
 over the ground place, 1.6 and 0.8 m, from two starts half a period apart
 as the waves are, scaled back to one's spread where they cross-fade;
 `white_lumps`): the waves' few crests alone lie in a regular lattice of
@@ -6232,6 +6293,92 @@ shadow is lit evenly; a particle whose centre is off the screen while its
 quad reaches onto it takes the lamps of the cluster at the screen's edge
 nearest its centre.
 
+### Particles that meet the world
+
+A style may `collide` (`ParticleCollide`: bounce, stick or die) with
+`FrameInput::particle_world`, an interface the editor gives over the physics
+world (`editor/src/particle_world.h`: a ray cast along a segment against the
+bodies near the camera, characters' left out). Still nothing is simulated:
+each such particle's path is traced once, at birth, on the CPU
+(`ParticleRing::trace`), in at most `k_particle_world_segments` (8) chords of
+the closed form a leg. Where a chord meets something, the age the path itself
+crosses that surface's plane is found by halving within the segment, and the
+path up to there is cast once more (in a corner it may meet another surface
+first). That leg is then gone at that age (a negative `stop`), and the next
+leg is another record born with it, in the same frame's span: the same
+`born`, seed, style and life, its own `start` (the age it begins at, before
+which it is not drawn), from where the last leg was at that age (on the
+surface's plane, a centimetre off it; from the point met itself if that
+would put it past something else) with its speed off the surface (the share
+`bounce` of its speed into it kept, `friction` of its speed along it lost).
+After `bounces` bounces, or slower than 0.3 m/s, or for `stick`, the last leg
+rests there (starting and stopping at once); `die` leaves no next leg. A
+bouncing leg that would rest on a steep surface (facing less than 60 degrees
+up) slides off it once instead. Its look, opacity and wobble go by its whole
+age, so a bounce does not pop; the path traced is the one drawn, wobble and
+all, and a resting leg holds its wobble where it stopped (so a stuck leaf does
+not drift off what it stuck to). A path is cast in chords from 0.1 s growing
+half again each (eight at most, the last to the end of its life), and where a
+chord meets something the curve is halved down to the point met. A hit the
+path is leaving (born on or in a surface, moving off it) is not a hit. Lift
+and drag are kept as two half floats in one word (`lift_drag`), and the CPU
+traces with those same halves, so the GPU draws exactly the traced path. A
+burst's flat `ground` stands only where the path met nothing (beyond what
+physics holds). Costs: a short cast is about 0.4 microseconds against physics (release,
+rolling ground among 400 boxes: the sim physics stress test); a frame
+traces at most `k_max_particles_colliding` (2,048) particles (past them left
+out) and casts at most `k_max_particle_casts` (2,048) segments (past them the
+rest are born meeting nothing, `untraced`, though a burst's ground still
+stops them), so a huge burst cannot hold the frame (about 1 ms with the tracing). The `born`
+stat counts records: each bounce is one more. Built in: sparks, debris_chips and splinters bounce, leaves stick,
+embers die. Limits: what moves after a particle is born is not seen (a door
+swung shut, a body falling); water surfaces are not met; nothing is met
+beyond the bodies physics holds near the camera.
+
+## Prefabs
+
+A prefab (`world/prefab.h`, `Scene::prefabs`, saved in the scene and a
+world's world.json) is a named list of whole entities, its parts: each part
+is an `Entity` whose `id` is the part's key and whose transform is relative
+to the prefab's origin. A kit shares meshes and looks between placements; a
+prefab is ordinary entities with every field (lamps, effects, bodies, swing,
+hair), so everything that works on entities works on its instances. An
+instance is the entities placed from it, each carrying a `PrefabLink`
+(prefab name, part key, the instance's id: its first entity's, and the
+instance's origin), saved with the entity, so cells keep them too.
+
+What an instance's entity made its own (an override) is not stored. It is
+whatever field group (name, transform relative to the origin, shape,
+material, decal, cloth, swing, lamp, mirror, effect, hair, visible, body,
+animation) differs from its part placed at its origin, so any command that
+changes an entity makes an override with no bookkeeping, and reverting is
+copying the part's group back. When a prefab changes (`apply_prefab`), each
+instance's entities take the new part's groups where they matched the old
+part, and keep the rest; members of parts the change left alone are not
+looked at. Parts removed are removed from every instance; parts added are
+added to every instance at its own place; a part deleted from one instance
+alone stays deleted there (`revert_prefab` with `instance` brings it back);
+a part's key is never used again (`Prefab::next_key`, saved), so a link
+never finds a different part. Places relative to the origin are worked in
+double (a part 50 km from its origin keeps a tenth of a millimetre); an
+override of place is a tenth of a millimetre, about a hundredth of a degree
+or a hundred-thousandth of the scale. Renaming a file (`rename_asset`)
+renames it in prefab parts too, and their meshes are imported with the
+scene's.
+Copying a whole instance (`duplicate_entities`, each entity listed once)
+makes a new instance; a lone entity copied out of one, or a second copy of
+one, is plain. A prefab change that moves or reshapes a kit placement makes
+it stand whole again, as any such edit does (kept damage). Prefabs do not nest. Cost: one pass
+over the scene's entities and the changed parts' members; a change to a
+64-part prefab placed 300 times (19,200 entities) takes about 65 ms in the
+debug ASan build, undo about 1 ms; undo keeps the prefab list only for
+steps that change it. Limits: no nesting; an open world must have every
+cell loaded to change, rename, delete, move, unpack or wholly revert
+prefabs or instances its unloaded cells may hold (overrides are found by
+comparing with the part, so a cell loaded after a change has nothing to
+compare with: keeping each entity's overrides and the prefab's revision in
+the link would lift this); mods bring no prefabs.
+
 ## Effects (effects plan FX2, FX3, FX4)
 
 Effects are world data (`world/effects.h`), saved with the scene and the
@@ -6243,7 +6390,7 @@ editor turns one into the other). An `Effect` is a named list of up to 16
 cone round a direction, at a speed, stopping on the ground or not. A spawned
 effect runs its rates for its `duration` after its bursts; an entity's
 `EntityEffect` (on, effect name, rate scale) runs it while on, turned with
-the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, mist,
+the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, mist, splash,
 embers, debris_chips, splinters, leaves, rain_splash, grit: a look and an effect of each name, made once per
 process) is always there; the scene's own of a name stands in for the
 built-in one (`find_particle_look`, `find_effect`), so a world can retune
@@ -6930,32 +7077,46 @@ exported once through, up to `to`.
 ### Tracks that push (kinematic tracks)
 
 A track moves its entity in the view only, but while physics is simulating
-the entity's body follows it: each frame, once the cutscene has posed its
-entities, `PhysicsState::drive_posed` hands their poses to
+the entity's body follows it: each frame the cutscene poses its entities
+before the physics step, and `PhysicsState::drive_posed` hands their poses to
 `sim::ScenePhysics`. An entity driven so has its body made again kinematic
 whatever its own `body` says (fixed or dynamic), so it pushes dynamic bodies
 out of its way and is not pushed, and `move_kinematic` sends it to its pose
-by the end of the next step (a frame behind the drawing, as physics steps
-before the cutscene moves on). Until its kinematic body is made (queued like
-an edit, within the sync budget) nothing is moved. The first time a driven
-body is seen, and on a move faster than 120 m/s over the frame (a cut, a
-loop going round), it is put there at once (`set_transform`), so it never
-sweeps through what lies between. Kits are never driven (they stay fixed:
-their breaking goes by a fixed body, and making one again would mend it);
-neither are entities with body `none` (walkers, ragdolls). The track's scale
-is drawn but the body keeps the entity's.
+by the end of the frame's fixed step (the next one, on a frame that runs
+none): the body is where it is drawn, and a character standing on it (the
+player on a lift) is carried by it. Camera keys looking at entities are aimed
+again after the step, at where it moved them. Until its kinematic body is
+made (queued like an edit, within the sync budget) nothing is moved, but
+where it was last sent is kept and the body is made there and at that scale,
+then moved on (so a rider is never dropped back home for a step). The first
+time a driven body is seen otherwise, and on a move faster than 120 m/s over
+the frame (a cut, a loop going round; also measured while it waited), it is
+put there at once (`set_transform`), so it never sweeps through what lies
+between. Kits are never driven (they stay fixed: their breaking goes by a
+fixed body, and making one again would mend it); neither are entities with
+body `none` (walkers, ragdolls). The track's scale over the scene's (sizes:
+a mirror's sign aside) scales the body's shape
+(`PhysicsWorld::rescale_kinematic`: a scaled copy of the shape it was made
+with, never scaled again over itself, made only when the scale changed: a
+track whose scale moves every frame makes one small shape a frame), waking
+what rested on it or it now meets; a scale the shape cannot take (zero, a
+plain sphere made uneven, or skewing a part turned within it) leaves it as it
+was.
 
 When the cutscene ends, an entity leaves its tracks, or simulating stops,
 the body is let go and made again as the scene has it: a fixed one where the
-scene put it, a dynamic one where it was last driven (at rest, drawn there,
-falling from there; stopping simulating puts everything back where the
-scene has it, as always). Another scene forgets what was driven. The set is
-compared each frame (a hash lookup an entity; nothing queued or allocated
-when it is the same); `get_physics` reports `driven`. Limits: a driven body
-is a new body, so a player riding it (a lift) is dropped when driving starts
-and ends. Stress: a cutscene's 64 tracks each sweeping a wall through four
+scene put it (whoever stood on it falls if it is no longer under them), a
+dynamic one where it was last driven (at rest, drawn there, falling from
+there; stopping simulating puts everything back where the scene has it, as
+always). Another scene forgets what was driven. The set is compared each
+frame (a hash lookup an entity; nothing queued or allocated when it is the
+same); `get_physics` reports `driven`. Limits: a character is drawn where the
+last fixed step left it (smoothed between steps) while the body is drawn at
+the frame's pose, so a rider can show up to a step behind on a fast lift; a
+character standing on one carried sideways lags it by a step's motion as it
+starts. Stress: a cutscene's 64 tracks each sweeping a wall through four
 crates cost 0.9 ms a frame on average in a debug ASan build (letting all 64
-go: 0.45 ms).
+go: 0.45 ms); growing all 64 every frame as they sweep, 1.4-1.9 ms.
 
 ## Where water goes (living-ground plan, piece 1)
 
@@ -9496,7 +9657,51 @@ board it would go through, or a glance off, are not followed; a resolved
 shot is); the far ground past the terrain's tiles is not met; there is no
 Doppler, and wind does not carry sound.
 
-The water's sound (water plan W5d). The mixer plays up to 8 sounds round
+Sound emitters and reverb zones (s&box's sound points and Steam Audio
+reverb, Unity's AudioSource and AudioReverbZone; `world/soundscape.h`,
+kept with the scene and the world index, set by `set_sound_emitter` and
+`set_reverb_zone`). An emitter is a sound played round and round from a
+place or an entity (where it is drawn, plus an offset). Each frame
+`AudioState::set_soundscape` (after the water, before `update`) weighs
+every emitter at the camera: its loudness by `distance_gain` (the air's
+share counted as for plays), faded out over the last fifth of its reach,
+times its `through` when it was last found occluded; the 12 loudest go to
+the mixer's ambience slots 4 to 15 (`Mixer::set_ambience`, eased on the
+audio thread), each keeping its slot while it stays among them (a slot
+handed on fades the old sound out first). Occlusion is one ray from the
+listener (`ray_cast`: bodies, then the terrain marched; characters let
+through, and the emitter's own entity's bodies), stopping `size` (at least
+0.5 m) short of the emitter; blocked, it is heard at `through`
+(default 0.15, about 16 dB) with its highs over 900 Hz gone. Rays a
+frame: the 12 heard, then those never looked at, then the rest in turn
+from where the last frame stopped, 16 in all (1024 emitters among walls
+cost about 22 us a frame in a release build). Within `size` (and from
+1 m to 2 m of any) a slot is spread all round, so walking through one
+does not swing it from ear to ear. Whether one may be heard goes by its
+level in the open (so one found behind a wall is still looked at again,
+and one gone out of hearing is found afresh when it comes back); which
+are heard goes by the level as last found; one whose sound is not loaded
+takes no slot. What is kept for each (slot, occlusion) is matched by
+name, so adding or taking one away does not move the others. A game may
+switch one for its play (`play_sound_emitter`, on the key list; kept in
+a game save, forgotten when play stops).
+
+A reverb zone is a box or a sphere with a tail `seconds` long and `wet`.
+The one the listener is most in (`reverb_zone_weight`: depth over its
+`blend`, ties to the smaller: a room in a hall) shapes every play sent
+meanwhile (`AudioState::send`, through which all of the editor's plays
+go): its send and its tail's length move from the traced ones toward
+`wet` times its loudest tap and the zone's length by the weight. From
+half way in, the mixer's `set_room` holds the tail at the zone's length
+(plays no longer set it; sent only when it changes), and the emitters' slots send `wet` times the
+weight of their level into it (`Ambience::reverb_send`), so a stream heard
+in a cave rings with it. Limits: one ray an emitter (no way round an
+edge, no thickness: one wall or ten muffle alike), emitters of the same
+sound in two slots start their loops together, a zone's tail is the whole
+mix's (no two rooms heard at once), and sounds made inside a zone the
+listener is not in are traced as before.
+
+The water's sound (water plan W5d). The mixer plays up to 16 sounds round
 and round (`Mixer::set_ambience`: a slot's sound, gain, lowpass, the way
 it is heard from and how spread round it is), set each frame by the game
 and eased on the audio thread over about a quarter of a second (a slot
@@ -9817,7 +10022,11 @@ and load, settings), which also route the real mouse and keys to screens.
   distance into coverage over `fwidth` of it (an edge about a pixel wide
   on screen at any size) and lays the outline under the fill.
 - **Editor** (`GameUi`): drawn over the scene, under the panels, while
-  playing (`set_game_ui` "always": in the editor too, for screenshots;
+  playing; its screens, toasts and subtitles laid out in the viewport's
+  free area between the docked panels (`EditorState::view_area`, set by
+  the panels each frame; a game uses the whole window), so a HUD anchored
+  to a corner is not hidden under a panel. The crosshair stays at the
+  window's middle, where the view aims (`set_game_ui` "always": in the editor too, for screenshots;
   "never"). One UI unit is a pixel at 1080 lines high (scaled by height /
   1080). For now: a crosshair while playing (dark-edged), toasts at the
   bottom ("Saved" or "Autosaved" when a save is written; `show_toast`), a
@@ -10303,6 +10512,93 @@ and load, settings), which also route the real mouse and keys to screens.
   the keys are or that a press failed, binds by an entity's name (they
   hold ids), time and weather on a key, and sounds a key's `speak` names
   being there in a fresh game (load_sound is not saved with a world).
+- **Trigger zones.** A scene or world may hold zones that run commands
+  as things go in or come out while it is played (`world::TriggerZone`,
+  `Scene::triggers`, Godot's Area3D and s&box's triggers): a box (sides,
+  turned by a yaw about up) or a sphere, what it watches (the player's
+  middle, the bodies physics moves, the people near, or up to 64 listed
+  entities), up to 8 commands on enter and 8 on exit (each a command's
+  name and its args as JSON text, as a key bind's; `"$other"` in the
+  args stands for what went in or came out), `enabled`, `once`, a
+  `cooldown`, and `each` (false: as a group, a door's first in and last
+  out); at most 1024, by name in the order made, in the text
+  as `"triggers": [...]` only when there are some, in a scene's file and
+  a world's `world.json`. `set_trigger` makes or changes one field by
+  field, `remove_trigger` takes one or all away (both undoable),
+  `get_triggers` reads them with what each holds while playing, and
+  `enable_trigger` turns one on or off for a play (game logic: a key or
+  another zone may run it). While playing (`TriggerState::update`,
+  called by main after the physics step and the cutscene, not under a
+  menu), each zone finds what it watches inside it, sorted by id, and
+  merges that with what it held: each one gone runs `on_exit` if its
+  enter fired, each new one runs `on_enter` unless `once` already fired
+  or the cooldown runs. The commands are held to what a key may run
+  but `load_game` (a zone fires with nobody pressing: one at the
+  player's start would load for ever) (`trigger_may_run`, plus no
+  `wait`, `force` or `resolve`), checked again
+  when they run since a world's file is data from anywhere, and run off
+  the undo history, queued and at most 64 a frame (1024 waiting, 32 a
+  zone a frame, more dropped and counted), the rest waiting when one
+  opened a menu or stopped play; a zone turned off drops what it had
+  waiting. Play stopping, a game loaded or another scene forgets what
+  every zone held without exits, so things inside when play starts go
+  in then. Cost:
+  the bodies and the people are sorted once a frame into 16 m columns
+  (only when an enabled zone watches them) and a zone looks at the
+  columns under it (a zone wider than the points are many looks at each
+  point once), with a zone's turn worked out once a frame. All zones
+  together look at no more than 65,536 points a frame: past that the
+  rest keep what they held and go first the next frame, so a hostile
+  world (1024 zones 100 km wide over 5000 bodies) costs about 3 ms a
+  frame in a release build, its zones each seen every 74 frames, rather
+  than a quarter second. The stress test holds 1000 zones over 5000
+  moving bodies to the same answers as looking at every body (0.8 ms a
+  frame, release). Left open: zones drawn in the editor's view, a zone
+  following an entity, filters on what a zone watches (by mesh or tag),
+  saving what zones hold in a game save (a `once` zone fires again after
+  loading), people gaining and losing entities as the camera moves
+  counting as going in and out, and shapes other than boxes and spheres.
+- **Camera rigs.** A scene or world may hold camera rigs
+  (`world::CameraRig`, `Scene::camera_rigs`; Cinemachine's virtual
+  cameras, s&box's camera components): `follow` (an offset turned with
+  what it follows), `orbit` (a distance, a yaw round and a pitch above,
+  turning at a speed) or `fixed` (a place, looking at what it follows or
+  along its own yaw and pitch); what it follows is an entity where it is
+  drawn, or the player; with a look offset, position and look damping,
+  a field of view, a handheld sway, and `collide`. At most 256, by name
+  in the order made, `"camera_rigs": [...]` only when there are some, in
+  a scene's file and a world's `world.json`. `set_camera_rig` and
+  `remove_camera_rig` edit them (undoable); `use_camera_rig` and
+  `shake_camera` are a game's logic (keys and trigger zones may run
+  them). While playing, `CameraRigs::apply` runs after the player's
+  camera is set and before a cutscene's: the rig in use sets where the
+  view stands and looks (exponential lag; a follow rig lags what it
+  follows' place and facing apart, so a quick turn swings it round the
+  player rather than through it; the player is followed where it is
+  drawn, between the physics' steps, so it does not jitter against it;
+  offsets and distance grow with the target's size; a colliding follow
+  or orbit rig casts one ray from what it looks at to itself against the
+  fixed world, not its target's own bodies, and stands short of a hit
+  at once, so it never goes through a wall, easing back out), blended
+  from where the view was over the blend's seconds (smoothstep, the yaw
+  the short way round chosen once for the blend, the sway and the field
+  of view with it, handed back once the view is the player's again). The
+  shake is trauma (0 to 1, fading linearly over its seconds) felt as its
+  square through a few sines at unrelated rates, a phase moved on by its
+  rate: smooth, no jumps, at most 4 degrees and 12 cm; it shakes the player's eyes or the rig in use, never a
+  cutscene's camera (authored shots stay still). The player still walks
+  and looks as ever, and its figure is shown while a rig has the view
+  (`PlayState::seen_from_outside`). Play stopping or a game loaded
+  forgets the rig in use and the shake; a game save keeps where the
+  player looks and its own field of view, not a rig's. Cost: a few microseconds a frame
+  and one ray; the stress test switches 256 rigs every 7 frames over 256
+  entities, blending, colliding and shaking. Left open: rigs in the
+  editor's view (outside play), rails and dolly paths, a rig's
+  priority list or stack (the highest live one wins, as Cinemachine's),
+  a group of targets framed together, look-ahead along velocity, a dead
+  zone, roll (the camera has none), a mouse turning an orbit rig, moving
+  the player along the rig's view rather than its own, a sphere cast
+  (corners), and the rig in use kept in a game save.
 - **A world's player start.** A scene or world may name where a game
   played in it begins (`world::PlayerStart`, `Scene::player_start`: a
   position, where the player's eyes would be, and a yaw; in the text as

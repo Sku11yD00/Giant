@@ -28,6 +28,7 @@
 #include "giant/render/renderer.h"
 #include "gpu_layout.h"
 
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -49,13 +50,21 @@ struct ParticleMotion {
     Vec3 air{};
     float lift = -k_particle_gravity;
     float drag = 0.0f;
-    float stop = 1.0e30f; // age it stops at
+    float stop = 1.0e30f; // age it stops at (negative: it is gone at -stop, moving till then)
+    float start = 0.0f;   // age its motion begins at (x0 and v0 are where and how fast then)
 };
 
-// At `age` seconds (held at `stop` after it).
+// At `age` seconds (the motion from `start`, held at `stop` after it).
 Vec3 particle_position(const ParticleMotion& m, float age);
 // Zero once stopped.
 Vec3 particle_velocity(const ParticleMotion& m, float age);
+// Its seeded slow wander at `age` (particles.slang's wobble, the same numbers).
+Vec3 particle_wobble(u32 seed, float age, float amount);
+// Lift and drag as a record keeps them (two halves), and back: the CPU traces a path with the
+// numbers the GPU will draw it with.
+u32 pack_lift_drag(float lift, float drag);
+float unpack_lift(u32 packed);
+float unpack_drag(u32 packed);
 // The first age in [0, life] its height (x0.y + the motion) is at or below
 // `ground` (a height in the same frame as x0), or a number above `life`
 // when it never is. Born below it: 0.
@@ -81,6 +90,10 @@ public:
         u32 born = 0;
         u32 dropped = 0;    // bursts' particles left out: past the caps, bad numbers or styles, too far
         u32 cut = 0;        // alive ones that made way (the ring full, or the camera far from the anchor)
+        u32 traced = 0;     // born meeting the world (their paths traced)
+        u32 hits = 0;       // where they met it (each bounce a record more)
+        u32 casts = 0;      // segments cast
+        u32 untraced = 0;   // colliding ones born as if they met nothing (the casts spent)
     };
 
     ParticleRing();
@@ -88,7 +101,8 @@ public:
     // Steps the clock by `delta_seconds` (at most 1; bad or negative: 0),
     // ends spans that died, and gives birth to the bursts' particles.
     const Frame& update(std::span<const ParticleBurst> bursts, std::span<const ParticleStyle> styles,
-                        double delta_seconds, const DVec3& camera, const WindState& wind);
+                        double delta_seconds, const DVec3& camera, const WindState& wind,
+                        const ParticleWorld* world = nullptr);
     const Frame& frame() const { return m_frame; }
     // This update's births, to go to the ring at frame().born_first.
     std::span<const gpu::Particle> born_records() const { return m_born; }
@@ -123,6 +137,9 @@ private:
     std::vector<Span> m_spans; // a ring of them (k_max_particles, made at once), oldest at m_span_first
     usize m_span_first = 0;
     usize m_span_count = 0;
+    // A colliding particle's legs after its first, appended to m_born; false: no room left.
+    // `index`: its first record; `ground`: a burst's flat ground (relative to the anchor), if any.
+    bool trace(usize index, const ParticleStyle& style, const ParticleWorld& world, u32 room, std::optional<float> ground);
     std::vector<gpu::Particle> m_born;
     std::vector<u8> m_style_ok;
 };

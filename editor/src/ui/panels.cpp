@@ -1,6 +1,8 @@
 #include "panels.h"
 
 #include "../mesh_library.h"
+#include "../path_draw_tool.h"
+#include "../terrain_brush_tool.h"
 #include "../viewport_pick.h"
 #include "../physics_state.h"
 #include "../play_state.h"
@@ -219,9 +221,19 @@ void EditorPanels::draw(const FrameInfo& frame) {
         view_max = ImVec2(central->Pos.x + central->Size.x, central->Pos.y + central->Size.y);
         m_viewport.draw(view_min.x, view_min.y, view_max.x, view_max.y);
     }
+    {
+        const ImVec2 all = ImGui::GetIO().DisplaySize;
+        if (all.x > 0.0f && all.y > 0.0f && view_max.x > view_min.x && view_max.y > view_min.y) {
+            m_state.view_area[0] = std::clamp(view_min.x / all.x, 0.0f, 1.0f);
+            m_state.view_area[1] = std::clamp(view_min.y / all.y, 0.0f, 1.0f);
+            m_state.view_area[2] = std::clamp(view_max.x / all.x, 0.0f, 1.0f);
+            m_state.view_area[3] = std::clamp(view_max.y / all.y, 0.0f, 1.0f);
+        }
+    }
     if (!m_state.game_mode) {
         const PanelSpec* graph_panel = layout.find(ScatterGraphPanel::k_name);
         m_scatter_graph.draw_overlay(graph_panel != nullptr && graph_panel->open);
+        draw_path_pen();
     }
 
     // Global shortcuts, unless a text field has the keyboard.
@@ -891,6 +903,9 @@ void EditorPanels::draw_scatter() {
             bool dry = l.keep_out_of_water;
             if (ImGui::Checkbox("Keep out of water", &dry)) set("keep_out_of_water", dry);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Off ground under lakes, rivers and the sea (no cost without water)");
+            bool bare = l.keep_off_paths;
+            if (ImGui::Checkbox("Keep off trails and roads", &bare)) set("keep_off_paths", bare);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Off the ground recipe's trails and roads (no cost without any)");
             const bool outlined = l.outline.size() >= 3;
             if (l.area || outlined || !l.erase.empty()) {
                 ImGui::TextDisabled("%s%s%zu erased dabs", l.area ? "Inside an area; " : "", outlined ? "inside an outline; " : "",
@@ -1062,6 +1077,7 @@ void EditorPanels::draw_terrain_brush() {
     BrushSettings& b = m_state.brush;
     if (ImGui::Checkbox("Sculpt or paint (left mouse in the viewport)", &b.enabled) && b.enabled) {
         m_state.scatter_brush.enabled = false; // (one brush has the mouse)
+        m_state.path_draw.enabled = false;
     }
     static constexpr const char* k_ops[] = {"raise", "lower", "smooth", "flatten", "paint", "erase"};
     constexpr int ops = 6;
@@ -1404,10 +1420,32 @@ void EditorPanels::draw_ground_recipe() {
                 ImGui::Text("Along %u points", static_cast<unsigned>(s.path.size()));
                 number("Water depth (m)", "amount", s.amount, 0.05f, 0.1f, 50.0f, "%.2f");
                 break;
-            case world::RecipeStepKind::path:
+            case world::RecipeStepKind::path: {
                 ImGui::Text("Along %u points", static_cast<unsigned>(s.path.size()));
                 number("Steepest grade", "amount", s.amount, 0.005f, 0.01f, 1.0f, "%.3f");
+                // What lies on it: plain shaped ground, a trail worn in, or a road.
+                int surface = static_cast<int>(s.surface);
+                if (ImGui::Combo("Surface", &surface, "Plain\0Trail\0Road\0")) {
+                    ai::Json list = all();
+                    list[i]["surface"] = world::path_surface_name(static_cast<world::PathSurface>(surface));
+                    set(std::move(list));
+                }
+                if (s.surface != world::PathSurface::plain) {
+                    int layer = static_cast<int>(s.layer);
+                    if (ImGui::Combo("Ground layer", &layer, "none\0layer 1\0layer 2\0layer 3\0layer 4\0layer 5\0layer 6\0layer 7\0") &&
+                        layer != static_cast<int>(s.layer)) {
+                        ai::Json list = all();
+                        list[i]["layer"] = layer;
+                        set(std::move(list));
+                    }
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The terrain layer painted over it (drawn, not stored)");
+                    number("Edge (m)", "edge", s.edge, 0.05f, 0.0f, world::k_max_path_edge, "%.2f");
+                    if (s.surface == world::PathSurface::trail) {
+                        number("Worn dip (m)", "dip", s.dip, 0.01f, 0.0f, world::k_max_path_dip, "%.2f");
+                    }
+                }
                 break;
+            }
             case world::RecipeStepKind::erode:
                 number("Rain (drops a square metre)", "amount", s.amount, 0.01f, 0.05f, 4.0f, "%.2f");
                 if (ImGui::SmallButton("Other drops")) {
@@ -1439,6 +1477,46 @@ void EditorPanels::draw_ground_recipe() {
             ImGui::TreePop();
         }
         ImGui::PopID();
+    }
+    // The path pen: click the ground to lay a new trail or road (path_draw_tool.h).
+    PathDrawSettings& pen = m_state.path_draw;
+    ImGui::BeginDisabled(recipe.steps.size() >= world::k_max_recipe_steps);
+    for (const world::PathSurface surface : {world::PathSurface::trail, world::PathSurface::road}) {
+        const bool on = pen.enabled && pen.surface == surface;
+        const char* label = surface == world::PathSurface::trail ? "Draw trail" : "Draw road";
+        if (ImGui::Selectable(label, on, 0, ImVec2(ImGui::CalcTextSize("Draw trail").x + 8.0f, 0.0f))) {
+            if (on) {
+                pen.enabled = false;
+            } else {
+                if (pen.surface != surface) pen.width = surface == world::PathSurface::road ? 7.0f : 2.5f;
+                pen.enabled = true;
+                pen.surface = surface;
+                m_state.brush.enabled = false; // (one tool has the mouse)
+                m_state.scatter_brush.enabled = false;
+            }
+        }
+        ImGui::SameLine();
+    }
+    ImGui::NewLine();
+    ImGui::EndDisabled();
+    if (pen.enabled) {
+        ImGui::SliderFloat("Width (m)", &pen.width, 0.5f, 40.0f, "%.1f", ImGuiSliderFlags_Logarithmic);
+        int layer = static_cast<int>(pen.layer);
+        if (ImGui::Combo("Paint layer", &layer, "none\0layer 1\0layer 2\0layer 3\0layer 4\0layer 5\0layer 6\0layer 7\0")) {
+            pen.layer = static_cast<u32>(layer);
+        }
+        ImGui::TextDisabled("%zu points: click the ground; Backspace takes one back, Enter finishes, Escape drops it and puts the pen away",
+                            pen.points.size());
+        ImGui::BeginDisabled(pen.points.size() < 2);
+        if (ImGui::SmallButton("Finish")) finish_path_draw(m_state, m_commands);
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(pen.points.empty());
+        if (ImGui::SmallButton("Take a point back")) pen.points.pop_back();
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Drop")) pen.points.clear();
+        ImGui::EndDisabled();
+        if (!pen.error.empty()) ImGui::TextColored({1.0f, 0.45f, 0.4f, 1.0f}, "%s", pen.error.c_str());
     }
     ImGui::BeginDisabled(recipe.steps.size() >= world::k_max_recipe_steps);
     const auto add = [&](ai::Json step) {
@@ -1515,6 +1593,34 @@ void EditorPanels::draw_outliner() {
             run("create_kit", {{"name", name}, {"from_entities", {m_state.selected}}, {"replace_entities", true}});
         }
         ImGui::EndDisabled();
+        // Prefabs: the selected entity made one, or, in an instance, its changes applied to every
+        // instance, undone, or unlinked.
+        const bool linked = selected != nullptr && !selected->prefab.name.empty();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(selected == nullptr || linked || selected->person != 0);
+        if (ImGui::SmallButton("Selected to prefab")) {
+            usize n = m_state.scene.prefabs.size() + 1;
+            const auto used = [&](const std::string& name) {
+                if (m_state.scene.find_prefab(name) != nullptr) return true;
+                // (Nor a name entities are still linked to: a prefab undone away.)
+                return std::any_of(m_state.scene.entities().begin(), m_state.scene.entities().end(),
+                                   [&](const world::Entity& e) { return e.prefab.name == name; });
+            };
+            while (used("prefab " + std::to_string(n))) ++n;
+            run("create_prefab", {{"name", "prefab " + std::to_string(n)}, {"from_entities", {m_state.selected}}});
+        }
+        ImGui::EndDisabled();
+        if (linked) {
+            ImGui::TextDisabled("In prefab \"%s\"", selected->prefab.name.c_str());
+            ImGui::SameLine();
+            const world::EntityId id = m_state.selected;
+            // (This entity's changes alone: another's in the instance stay its own.)
+            if (ImGui::SmallButton("Apply to all")) run("apply_prefab", {{"id", id}, {"ids", {id}}});
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Revert")) run("revert_prefab", {{"id", id}});
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Unpack")) run("unpack_prefab", {{"id", id}});
+        }
     }
 
     const auto& entities = m_state.scene.entities();
@@ -3073,6 +3179,28 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
             }
         }
     }
+}
+
+// The path pen's points and the line to the pointer, on the ground over the viewport.
+void EditorPanels::draw_path_pen() {
+    const PathDrawSettings& pen = m_state.path_draw;
+    if (!pen.enabled) return;
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.DisplaySize.x <= 0.0f || io.DisplaySize.y <= 0.0f) return;
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    const ViewProjector project(m_state.camera, io.DisplaySize.x, io.DisplaySize.y);
+    const world::Terrain& t = m_state.scene.terrain;
+    const ImU32 colour = pen.surface == world::PathSurface::road ? IM_COL32(240, 200, 90, 255) : IM_COL32(150, 220, 120, 255);
+    const auto ground = [&](double x, double z) { return DVec3{x, t.height_at(x, z).value_or(0.0) + 0.1, z}; };
+    std::optional<std::array<float, 2>> last;
+    const auto line_to = [&](const DVec3& p) {
+        const auto at = project(p);
+        if (at && last) dl->AddLine(ImVec2((*last)[0], (*last)[1]), ImVec2((*at)[0], (*at)[1]), colour, 2.0f);
+        if (at) dl->AddCircleFilled(ImVec2((*at)[0], (*at)[1]), 4.0f, colour);
+        last = at;
+    };
+    for (const world::GroundPoint& p : pen.points) line_to(ground(p.x, p.z));
+    if (pen.hover && ImGui::IsMousePosValid() && !io.WantCaptureMouse) line_to(*pen.hover);
 }
 
 } // namespace giant::editor

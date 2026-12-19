@@ -10,6 +10,7 @@ giant_module(world
   src/height_map.cpp
   src/ground_recipe.cpp
   src/recipe_water.cpp
+  src/roads.cpp
   src/scatter.cpp
   src/scatter_graph.cpp
   src/dense_mask.cpp
@@ -20,7 +21,9 @@ giant_module(world
   src/people.cpp
   src/routes.cpp
   src/effects.cpp
+  src/prefab.cpp
   src/cutscene.cpp
+  src/soundscape.cpp
   src/mods.cpp
   DEPENDS core
 )
@@ -34,6 +37,7 @@ giant_module_tests(world
     tests/test_ground_recipe.cpp
     tests/test_scatter.cpp
     tests/test_dense_mask.cpp
+    tests/test_roads.cpp
     tests/test_crush_map.cpp
     tests/test_weather.cpp
     tests/test_clock.cpp
@@ -42,6 +46,7 @@ giant_module_tests(world
     tests/test_people.cpp
     tests/test_routes.cpp
     tests/test_effects.cpp
+    tests/test_prefab.cpp
     tests/test_cutscene.cpp
     tests/test_mods.cpp
     tests/test_mod_worlds.cpp
