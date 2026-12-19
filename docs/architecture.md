@@ -3171,6 +3171,8 @@ then stands it on what is under the camera. It also holds it
 (`ScenePhysics::ground_waiting`), so streaming in never drops it through.
 Bodies are drawn between steps too (`PhysicsWorld::drawn`, below), so a
 dynamic platform it rides moves with the view.
+Like simulating it is view state: stopping removes the character and puts
+the camera and simulating back as they were.
 
 ### Drawing bodies between steps
 
@@ -3181,19 +3183,33 @@ crate, rubble, a felled tree or a ragdoll moves as smoothly at 144 or 240 Hz
 as at 60, and nothing is guessed ahead or drawn from old frames (no history:
 the world is one step behind at most, as the characters already were).
 `PhysicsWorld::step` keeps, before the last fixed step of each call only,
-the pose of each body awake then (one pass over the active list, by Jolt's
-body index into a flat array: no sorting, no allocation once grown); a body
-that step woke is taken back along its speed, and one put somewhere with
-`set_transform` is drawn there at once (a teleport is not slid to). A body
-added since is drawn where it was added. `drawn(id)` reads it without a lock
-and says `still` once the last step did not move it. `ScenePhysics`
-(entities, loose pieces) and `Forest` (felled trees) pose what they draw
-each update from `drawn` (settings `smooth`, on), keeping a list of bodies
-still on their way so frames without a step pose them too, and dropping
-each once a step leaves it still: a body at rest costs nothing a frame.
-Ragdolls and wet bodies' waterlines follow the same poses.
-Like simulating it is view state: stopping removes the character and puts
-the camera and simulating back as they were.
+the pose of each body awake then (the active list copied into a kept vector,
+each pose written by Jolt's body index into a flat array grown as bodies are
+made, never in a step: nothing allocated or sorted a frame once warm); after
+it, a body that step woke is taken back along its speed (a second pass over
+the active list). One put somewhere between steps (`set_transform`,
+`move_ragdoll`, `place_ragdoll`) is drawn there at once (a teleport is not
+slid to), and one added since is drawn where it was added. `drawn(id)` reads
+it without a lock (game thread, between steps) and says `still` once the
+last step did not move it. `ScenePhysics` (entities, loose pieces, found by
+piece in order) and `Forest` (felled trees) pose what they draw each update
+from `drawn` (settings `smooth`, on), keeping a list of bodies still on their
+way so frames without a step pose them too, and dropping each once a step
+leaves it still: a body at rest costs nothing a frame. Ragdolls (posed once
+more where they lie when they fall asleep) and wet bodies' waterlines follow
+the same poses. `ScenePhysics::poses()` is where things are drawn; a game
+save keeps where the bodies are (`body_at`).
+
+Cost (release build, 4 cores, stress probe): 8,000 cubes and spheres falling
+into a pile at 144 Hz took 0.74 ms a frame to pose (0.83 ms before, posed
+only on frames with a step) and the steps no longer; `drawn` costs about
+33 ns a body. Moving things are posed (and moved in place by the scene
+frame) every frame instead of every step, so at 144 Hz that work runs about
+2.4 times as often while things move: a felled tree's cell rebuilds its
+fallen trees in place each frame it has one moving. A drawn free fall's speed
+changed frame to frame by at most 0.09 m/s beyond gravity at 144 Hz (65 m/s
+before: a step drawn every other frame), 0.12 at 240 Hz, and frames of 2 to
+120 ms (steps dropped) drew nothing more than a step behind.
 
 ### Climbing and being carried (N4 part 9)
 

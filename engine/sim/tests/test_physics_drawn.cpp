@@ -268,3 +268,90 @@ GIANT_TEST("physics drawn: a felled tree is drawn falling every frame, not every
     const BodyId body = forest.body_of({0, 0}, 0);
     GIANT_CHECK(body != k_no_body && near(lying().position, physics.state(body)->position, 1e-9));
 }
+
+GIANT_TEST("physics drawn: a long frame's dropped steps still blend over the last step run") {
+    JobSystem jobs(2);
+    PhysicsSettings settings;
+    settings.max_steps_per_call = 2;
+    PhysicsWorld physics(jobs, settings);
+    const BodyId id = physics.add(crate({0.0, 80.0, 0.0}));
+    for (int i = 0; i < 10; ++i) physics.step(k_step);
+    // A 100 ms hitch: two steps run, the rest dropped, a part of a step kept.
+    GIANT_CHECK(physics.step(6.3 * k_step) == 2);
+    const BodyState s = *physics.state(id);
+    const std::optional<DrawnPose> d = physics.drawn(id);
+    const double f = physics.step_fraction();
+    GIANT_CHECK(f > 0.25 && f < 0.35);
+    // (Drawn the fraction of its last step's fall above where it is: no jump of the dropped time.)
+    const double fall = -static_cast<double>(s.linear_velocity.y) * k_step;
+    GIANT_CHECK(d && !d->still && std::fabs((d->position.y - s.position.y) - (1.0 - f) * fall) < 0.01);
+}
+
+GIANT_TEST("physics drawn: a ragdoll moved or placed between steps is drawn there at once") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    RagdollDesc r;
+    RagdollBone root;
+    root.part = {BoxShape{{0.3f, 0.3f, 0.3f}}, {}, {}};
+    root.position = {0.0, 10.0, 0.0};
+    RagdollBone arm;
+    arm.parent = 0;
+    arm.part = {CapsuleShape{0.25f, 0.05f}, {0.0f, 0.35f, 0.0f}, {}};
+    arm.position = {0.35, 10.2, 0.0};
+    r.bones = {root, arm};
+    const RagdollId id = physics.add_ragdoll(r);
+    GIANT_CHECK(id != k_no_ragdoll);
+    for (int i = 0; i < 10; ++i) physics.step(k_step);
+    physics.step(k_step * 0.5);
+    GIANT_CHECK(physics.move_ragdoll(id, {40.0, 20.0, 0.0}, Quat{}));
+    for (const BodyId b : physics.ragdoll_bodies(id)) {
+        const std::optional<DrawnPose> d = physics.drawn(b);
+        GIANT_CHECK(d && d->still && near(d->position, physics.state(b)->position, 1e-9));
+    }
+    physics.step(k_step);
+    physics.step(k_step * 0.5);
+    std::vector<BodyState> lying;
+    for (const BodyId b : physics.ragdoll_bodies(id)) {
+        BodyState s = *physics.state(b);
+        s.position.x -= 80.0;
+        lying.push_back(s);
+    }
+    GIANT_CHECK(physics.place_ragdoll(id, lying, false));
+    for (const BodyId b : physics.ragdoll_bodies(id)) {
+        const std::optional<DrawnPose> d = physics.drawn(b);
+        GIANT_CHECK(d && d->still && d->position.x < -30.0);
+    }
+}
+
+GIANT_TEST("physics drawn: not smooth, entities are posed where the last step left them; a save's body_at is the body") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    for (const bool smooth : {false, true}) {
+        ScenePhysicsSettings settings;
+        settings.smooth = smooth;
+        ScenePhysics follow(physics, settings);
+        world::Scene scene;
+        world::Entity box;
+        box.shape = world::Shape::cube;
+        box.transform.position = {smooth ? 10.0 : 0.0, 30.0, 0.0};
+        box.body = world::BodyKind::dynamic;
+        const world::EntityId cube = scene.add(box);
+        const world::SceneChanges c = scene.take_changes();
+        follow.flush(scene, c.ids, c.all);
+        for (int i = 0; i < 20; ++i) {
+            physics.step(k_step);
+            follow.update_poses();
+        }
+        physics.step(k_step * 0.5);
+        follow.update_poses();
+        const std::optional<world::Transform> body = follow.body_at(cube);
+        const auto pose = follow.poses().find(cube);
+        GIANT_CHECK(body && pose != follow.poses().end());
+        if (smooth) {
+            GIANT_CHECK(pose->second.position.y > body->position.y + 0.01); // (drawn on its way down to it)
+        } else {
+            GIANT_CHECK(near(pose->second.position, body->position, 1e-9));
+        }
+        GIANT_CHECK(!follow.body_at(world::EntityId{999999}));
+    }
+}

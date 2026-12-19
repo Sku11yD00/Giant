@@ -535,14 +535,27 @@ struct PhysicsWorld::Impl {
     };
     std::vector<Before> drawn_from;
 
-    void keep_before(JPH::BodyID b, u64 step, JPH::RVec3Arg position, JPH::QuatArg rotation) {
+    JPH::BodyIDVector awake_before; // (keep_before_step's, grown once)
+
+    // Room for a body made (grown as bodies are made, by doubling: never in a step).
+    void room_for(JPH::BodyID b) {
         const usize i = b.GetIndex();
         if (i >= drawn_from.size()) drawn_from.resize(std::max<usize>(i + 1, std::min<usize>(2 * drawn_from.size(), settings.max_bodies)));
-        drawn_from[i] = {to_id(b), step, position, rotation};
+    }
+    void keep_before(JPH::BodyID b, u64 step, JPH::RVec3Arg position, JPH::QuatArg rotation) {
+        const usize i = b.GetIndex();
+        if (i < drawn_from.size()) drawn_from[i] = {to_id(b), step, position, rotation};
+    }
+    // Put somewhere between steps (a teleport): drawn there at once, until a step moves it on.
+    void snap(JPH::BodyID id) {
+        if (const JPH::Body* b = system.GetBodyLockInterfaceNoLock().TryGetBody(id)) {
+            keep_before(id, steps, b->GetPosition(), b->GetRotation());
+        }
     }
     // Before the last fixed step of a call (numbered `step`): where each body awake now is.
     void keep_before_step(u64 step) {
-        JPH::BodyIDVector active;
+        JPH::BodyIDVector& active = awake_before;
+        active.clear();
         system.GetActiveBodies(JPH::EBodyType::RigidBody, active);
         const JPH::BodyLockInterfaceNoLock& look = system.GetBodyLockInterfaceNoLock();
         for (const JPH::BodyID id : active) {
@@ -1201,7 +1214,9 @@ struct PhysicsWorld::Impl {
             // A giantess's foot pushes sleeping buildings awake.
             s.mCollideKinematicVsNonDynamic = false;
         }
-        return bodies_interface().CreateBody(s);
+        JPH::Body* made = bodies_interface().CreateBody(s);
+        if (made != nullptr) room_for(made->GetID());
+        return made;
     }
 
     // Wakes the sleeping moving bodies in or touching a box (what rested on
@@ -2114,6 +2129,7 @@ bool PhysicsWorld::move_ragdoll(RagdollId id, const DVec3& position, const Quat&
         bi.SetPositionAndRotation(b, to + turn * JPH::Vec3(at - root_at), (turn * q).Normalized(),
                                   JPH::EActivation::Activate);
         bi.SetLinearAndAngularVelocity(b, turn * linear, turn * angular);
+        m_impl->snap(b); // (drawn there at once)
     }
     for (const BodyId bone : bones) m_impl->wake_around(from_id(bone)); // and what it now touches
     return true;
@@ -2139,6 +2155,7 @@ bool PhysicsWorld::place_ragdoll(RagdollId id, std::span<const BodyState> states
         const BodyState& s = states[i];
         bi.SetPositionAndRotation(b, to_jolt(s.position), to_jolt(s.rotation).Normalized(),
                                   awake ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+        m_impl->snap(b); // (drawn there at once)
         if (awake) {
             bi.SetLinearAndAngularVelocity(b, to_jolt(s.linear_velocity), to_jolt(s.angular_velocity));
         } else {
@@ -2333,10 +2350,7 @@ void PhysicsWorld::set_transform(BodyId id, const DVec3& position, const Quat& r
     m_impl->bodies_interface().SetPositionAndRotation(from_id(id), to_jolt(position), to_jolt(rotation),
                                                       JPH::EActivation::Activate);
     m_impl->wake_around(from_id(id)); // and what it now touches
-    // Drawn there at once (a teleport is not slid to), until a step moves it on.
-    if (const JPH::Body* b = m_impl->system.GetBodyLockInterfaceNoLock().TryGetBody(from_id(id))) {
-        m_impl->keep_before(from_id(id), m_impl->steps, b->GetPosition(), b->GetRotation());
-    }
+    m_impl->snap(from_id(id)); // (drawn there at once: a teleport is not slid to)
 }
 
 void PhysicsWorld::set_velocity(BodyId id, const Vec3& linear, const Vec3& angular) {

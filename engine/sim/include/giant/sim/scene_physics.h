@@ -187,6 +187,9 @@ public:
     // Where the scene had the entity when its body was last brought in line
     // (null: not tracked). A pose is stale while the scene's transform differs.
     const world::Transform* placed(world::EntityId entity) const;
+    // Where a dynamic entity's body is now: where the last step left it (poses() has it as
+    // drawn, up to a step behind: a save keeps this). None: not a dynamic entity with a body.
+    std::optional<world::Transform> body_at(world::EntityId entity) const;
     world::EntityId entity_of(BodyId body) const;
     BodyId body_of(world::EntityId entity) const;
 

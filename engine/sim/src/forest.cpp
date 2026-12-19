@@ -648,6 +648,7 @@ void Forest::reset() {
         }
     }
     m_falling.clear();
+    m_blending.clear();
     std::sort(moving.begin(), moving.end());
     m_physics.remove_many(moving);
 }
@@ -659,6 +660,7 @@ usize Forest::forget() {
     m_cells.clear();
     m_by_body.clear();
     m_falling.clear();
+    m_blending.clear();
     m_doomed.clear();
     m_trunks = 0;
     m_fallen_count = 0;

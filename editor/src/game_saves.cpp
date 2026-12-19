@@ -400,7 +400,9 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
                 const world::Transform* placed = state.physics->bodies().placed(id);
                 const world::Entity* e = state.scene.find(id);
                 if (placed == nullptr || e == nullptr || !(e->transform == *placed)) continue; // stale
-                const world::Transform& pose = state.physics->bodies().poses().at(id);
+                // (Where its body is, not where it is drawn a step behind: loaded, it goes on from there.)
+                const std::optional<world::Transform> body = state.physics->bodies().body_at(id);
+                const world::Transform& pose = body ? *body : state.physics->bodies().poses().at(id);
                 add(id, pose.position, pose.rotation, placed->position, placed->rotation);
             }
             for (const auto& [id, p] : m_poses_waiting) {

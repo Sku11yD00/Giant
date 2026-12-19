@@ -861,7 +861,8 @@ void RagdollState::pose(Ragdoll& r) {
     if (!root_state || !root) return;
     r.asleep = !root_state->active;
     // (Its bones sleep together: nothing moved, once drawn where the last step left them.)
-    if (r.asleep && r.posed && root->still) return;
+    if (r.asleep && r.posed && root->still && !r.blending) return;
+    r.blending = !root->still;
     // Drawn where its first bone has carried it.
     world::Transform at = r.start;
     at.position = r.start.position + (root->position - r.root_start);
@@ -878,7 +879,7 @@ void RagdollState::pose(Ragdoll& r) {
     m_animation.set_held_pose(r.entity, r.model, &at.position);
     r.posed = true;
     world::Transform& drawn = m_poses[r.entity];
-    if (!(drawn.position == at.position)) {
+    if (!(drawn.position == at.position) || r.blending) {
         drawn = at;
         m_moved.push_back(r.entity);
     }

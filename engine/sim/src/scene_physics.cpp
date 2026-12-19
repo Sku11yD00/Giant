@@ -754,11 +754,15 @@ usize ScenePhysics::update_poses() {
 
 bool ScenePhysics::pose_body(BodyId body, const DVec3& position, const Quat& rotation) {
     if (const auto piece = m_piece_bodies.find(body); piece != m_piece_bodies.end()) {
-        for (PiecePose& pose : m_piece_poses[piece->second.entity]) {
-            if (pose.piece != piece->second.piece) continue;
-            pose.at.position = position;
-            pose.at.rotation = rotation;
-            pose.still = 0;
+        // (In piece order: found, not looked through; a building of 500 loose pieces poses each frame.)
+        std::vector<PiecePose>& poses = m_piece_poses[piece->second.entity];
+        const u32 want = piece->second.piece;
+        for (auto it = std::lower_bound(poses.begin(), poses.end(), want,
+                                        [](const PiecePose& p, u32 k) { return p.piece < k; });
+             it != poses.end() && it->piece == want; ++it) {
+            it->at.position = position;
+            it->at.rotation = rotation;
+            it->still = 0;
         }
         m_settling.insert(piece->second.entity);
         m_redraw.push_back(piece->second.entity);
@@ -896,6 +900,14 @@ std::vector<world::EntityId> ScenePhysics::take_redraw() {
 const world::Transform* ScenePhysics::placed(world::EntityId entity) const {
     const auto it = m_entities.find(entity);
     return it == m_entities.end() ? nullptr : &it->second.look.transform;
+}
+
+std::optional<world::Transform> ScenePhysics::body_at(world::EntityId entity) const {
+    const auto it = m_entities.find(entity);
+    if (it == m_entities.end() || !it->second.dynamic || it->second.body == k_no_body) return std::nullopt;
+    const std::optional<BodyState> s = m_physics.state(it->second.body);
+    if (!s) return std::nullopt;
+    return world::Transform{s->position, normalize(s->rotation), it->second.look.transform.scale};
 }
 
 world::EntityId ScenePhysics::entity_of(BodyId body) const {
