@@ -230,6 +230,11 @@ Json mesh_json(const MeshLibrary::Mesh& m) {
               {"materials", m.file_materials},
               {"warnings", m.warnings}};
     if (!m.character_creator.empty()) j["character_creator"] = m.character_creator;
+    if (!m.assembly_parts.empty()) {
+        // An assembly: `triangles` is its merged far mesh's; these are its parts'.
+        j["assembly"] = {{"parts", m.assembly_parts.size()}, {"placements", m.assembly_placements},
+                         {"stored_triangles", m.assembly_stored_triangles}, {"drawn_triangles", m.assembly_drawn_triangles}};
+    }
     if (m.skinned != nullptr && m.skinned->wrinkles != nullptr) {
         // A face's expression wrinkles: the part they are on, and how many rules (crease families) came in.
         j["wrinkles"] = {{"part", m.skinned->wrinkles->part}, {"rules", m.skinned->wrinkles->rules.size()}};
@@ -979,6 +984,8 @@ Json render_settings_json(const EditorState& state) {
             {"shadow_softness", state.render_settings.shadow_softness},
             {"foliage", state.render_settings.foliage},
             {"foliage_distance", state.render_settings.foliage_distance},
+            {"assemblies", state.render_settings.assemblies},
+            {"assembly_reach", state.render_settings.assembly_reach},
             {"grass_shade", state.render_settings.grass_shade},
             {"far_grass", state.render_settings.far_grass},
             {"character_occlusion", state.render_settings.character_occlusion},
@@ -1098,6 +1105,7 @@ Json render_settings_json(const EditorState& state) {
               {"foliage", {{"kinds", s.foliage_kinds}, {"grown", s.foliage_grown}, {"wanted", s.foliage_wanted},
                            {"room", s.foliage_room},
                            {"ground_waiting", s.foliage_ground_waiting}, {"thin", s.foliage_thin}}},
+              {"assemblies", {{"plants", s.assembly_plants}, {"parts", s.assembly_parts}, {"wanted", s.assembly_wanted}}},
               {"water", {{"triangles", s.water_triangles}, {"dropped", s.water_dropped}, {"overflow", s.water_overflow},
                          {"broken_lakes", state.water_broken_lakes}, {"underwater", s.underwater},
                          {"swell", state.water_swell},
@@ -2678,6 +2686,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"shadow_softness", number(0, 4, "How soft the sun's shadows get with distance from what casts them. 1: the real sun; 0.5: the default; 0: hard.")},
                 {"foliage", {{"type", "boolean"}, {"description", "Dense scatter layers (grass, twigs, pebbles) grown by the GPU about the camera. Default on."}}},
                 {"foliage_distance", number(0.25, 2, "Times each dense layer's reach it grows out to. Default 1.")},
+                {"assemblies", {{"type", "boolean"}, {"description", "Plants made as assemblies (a trunk and parts placed many times) drawn near as their parts, far as one merged mesh. Default on; off: always the merged mesh."}}},
+                {"assembly_reach", number(0, 100000, "Metres out to which assemblies may be drawn as their parts (where their merged mesh would show). Default 400.")},
                 {"far_grass", number(0, 1, "Past where dense grass grows (the last third of its reach, and on), the ground takes its colour by how thick it stands there, times this. Default 1; 0: bare ground past the grass.")},
                 {"grass_shade", number(0, 4, "How dark dense grass makes the ground and its own lower blades (the sun and sky through its leaf). Default 1; 0: none.")},
                 {"character_occlusion", {{"type", "boolean"}}},
@@ -2825,6 +2835,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.shadow_softness = args.value("shadow_softness", r.shadow_softness);
              r.foliage = args.value("foliage", r.foliage);
              r.foliage_distance = args.value("foliage_distance", r.foliage_distance);
+             r.assemblies = args.value("assemblies", r.assemblies);
+             r.assembly_reach = args.value("assembly_reach", r.assembly_reach);
              r.grass_shade = args.value("grass_shade", r.grass_shade);
              r.far_grass = args.value("far_grass", r.far_grass);
              r.character_occlusion = args.value("character_occlusion", r.character_occlusion);

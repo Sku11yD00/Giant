@@ -135,6 +135,7 @@ giant_shaders(render
     shaders/terrain.slang:cs_terrain:compute:terrain_cs
     shaders/foliage.slang:cs_grow:compute:foliage_grow_cs
     shaders/foliage.slang:cs_shade:compute:foliage_shade_cs
+    shaders/assembly.slang:cs_emit:compute:assembly_emit_cs
     shaders/subsurface.slang:cs_spread:compute:subsurface_cs
     shaders/post.slang:cs_histogram_clear:compute:histogram_clear_cs
     shaders/post.slang:cs_histogram:compute:histogram_cs
