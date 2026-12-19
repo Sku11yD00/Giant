@@ -1,0 +1,61 @@
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on wasapi
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] editor: first frame drawn
+[info] editor: frame time 19.276096 ms
+[info] editor: frame time 10.882557 ms
+[info] editor: frame time 8.475854 ms
+[info] editor: frame time 8.681014 ms
+[info] editor: frame time 8.575637 ms
+[info] editor: frame time 8.833955 ms
+[info] editor: frame time 8.800636 ms
+[info] editor: frame time 8.504364 ms
+[info] editor: frame time 8.445393 ms
+[info] editor: frame time 8.575560 ms
+[info] editor: frame time 8.712295 ms
+[info] editor: frame time 9.235103 ms
+[info] editor: frame time 9.332653 ms
+[info] editor: frame time 9.402776 ms
+[info] editor: frame time 8.602307 ms
+[info] editor: frame time 8.927275 ms
+[info] editor: frame time 8.333649 ms
+[info] editor: frame time 8.333465 ms
+[info] editor: frame time 8.333123 ms
+[info] editor: frame time 8.361615 ms
+[info] editor: rendered 11442 frames
+ws_pictures: built in 3 s
+ws_pictures: 2 falls, 7 boulders, water: beck, beck pool 1, beck 2, sea, pond
+ws_pictures: ws_1_the_great_fall.png GPU 3.62 ms (gi 0.56, culling 0.12, raster 0.07, HZB 0.07, shadows 0.16, sky 0.07, ambient occlusion 0.07, bounce light 0.20, sun shadows 0.22, air light 0.13, edge surfaces 0.06, shading 1.02, screen reflections 0.06, water 0.45, particles 0.09, post 0.09)
+ws_pictures: ws_2_the_lower_fall.png GPU 3.51 ms (gi 0.62, culling 0.10, raster 0.07, HZB 0.07, shadows 0.09, sky 0.07, ambient occlusion 0.06, bounce light 0.19, sun shadows 0.19, air light 0.13, edge surfaces 0.06, shading 0.94, screen reflections 0.06, water 0.48, particles 0.09, post 0.09)
+ws_pictures: ws_3_the_rivers_mouth_into_the_lake.png GPU 4.40 ms (gi 0.57, culling 0.13, raster 0.12, HZB 0.07, mirror 0.35, shadows 0.07, sky 0.06, clouds 0.09, ambient occlusion 0.05, bounce light 0.20, sun shadows 0.17, air light 0.12, edge surfaces 0.10, shading 0.87, screen reflections 0.05, water 1.15, post 0.08)
+ws_pictures: ws_4_the_lakes_shore.png GPU 4.59 ms (gi 0.54, culling 0.13, raster 0.09, HZB 0.07, mirror 0.39, shadows 0.09, sky 0.06, clouds 0.07, ambient occlusion 0.05, bounce light 0.17, sun shadows 0.17, air light 0.12, edge surfaces 0.08, shading 0.88, screen reflections 0.05, water 1.38, particles 0.05, post 0.08)
+ws_pictures: ws_5_the_boulders_in_the_current.png GPU 4.29 ms (gi 0.63, culling 0.09, raster 0.08, HZB 0.07, mirror 0.45, shadows 0.17, sky 0.07, clouds 0.09, ambient occlusion 0.06, bounce light 0.20, sun shadows 0.19, air light 0.13, edge surfaces 0.09, shading 0.95, screen reflections 0.06, water 0.69, post 0.09)
+ws_pictures: ws_6_the_river_into_the_sea.png GPU 4.28 ms (gi 0.56, culling 0.09, raster 0.07, HZB 0.07, mirror 0.39, shadows 0.14, sky 0.06, clouds 0.08, ambient occlusion 0.05, bounce light 0.18, sun shadows 0.17, air light 0.12, edge surfaces 0.09, shading 0.85, screen reflections 0.05, water 1.10, post 0.08)
+ws_pictures: ws_7_the_open_sea.png GPU 4.60 ms (gi 0.67, culling 0.10, raster 0.07, HZB 0.07, mirror 0.40, shadows 0.15, sky 0.07, clouds 0.06, ambient occlusion 0.08, bounce light 0.24, sun shadows 0.24, air light 0.13, edge surfaces 0.06, shading 1.04, screen reflections 0.05, water 0.91, post 0.09)
+ws_pictures: ws_8_the_pond.png GPU 3.57 ms (gi 0.65, culling 0.13, raster 0.07, HZB 0.07, shadows 0.21, sky 0.07, clouds 0.05, ambient occlusion 0.09, bounce light 0.21, sun shadows 0.27, air light 0.13, edge surfaces 0.06, shading 1.06, screen reflections 0.06, water 0.13, particles 0.06, post 0.09)
+ws_pictures: ws_1_close.png GPU 4.27 ms (gi 0.82, culling 0.10, raster 0.05, HZB 0.07, shadows 0.21, sky 0.07, ambient occlusion 0.05, bounce light 0.17, sun shadows 0.18, air light 0.13, edge surfaces 0.06, shading 0.93, screen reflections 0.06, water 1.00, particles 0.13, post 0.09)
+ws_pictures: ws_1_far.png GPU 3.54 ms (gi 0.63, culling 0.11, raster 0.07, HZB 0.07, shadows 0.23, sky 0.07, clouds 0.06, ambient occlusion 0.06, bounce light 0.18, sun shadows 0.19, air light 0.13, edge surfaces 0.06, shading 0.95, screen reflections 0.06, water 0.34, particles 0.09, post 0.09)
+ws_pictures: ws_2_close.png GPU 4.18 ms (gi 0.67, culling 0.10, raster 0.07, HZB 0.07, shadows 0.09, sky 0.07, ambient occlusion 0.05, bounce light 0.18, sun shadows 0.17, air light 0.13, edge surfaces 0.06, shading 0.91, screen reflections 0.06, water 1.14, particles 0.13, post 0.09)
+ws_pictures: ws_2_far.png GPU 3.45 ms (gi 0.61, culling 0.10, raster 0.07, HZB 0.07, shadows 0.09, sky 0.07, ambient occlusion 0.07, bounce light 0.20, sun shadows 0.20, air light 0.13, edge surfaces 0.06, shading 0.97, screen reflections 0.06, water 0.40, particles 0.08, post 0.09)
+ws_pictures: 8 crates dropped in beck 2 upstream: they float down with it
+ws_pictures: ws_5_crates.png GPU 4.85 ms (gi 0.59, culling 0.09, raster 0.08, HZB 0.07, mirror 0.45, shadows 0.82, sky 0.07, clouds 0.08, ambient occlusion 0.06, bounce light 0.20, sun shadows 0.19, air light 0.13, edge surfaces 0.09, shading 0.94, screen reflections 0.05, water 0.70, post 0.08)
+ws_pictures: falls' mist: 2 times
+ws_pictures: falls' mist: 4 times
+ws_pictures: ws_1_mist_x4.png GPU 3.73 ms (gi 0.77, culling 0.10, raster 0.06, HZB 0.07, shadows 0.16, sky 0.07, clouds 0.06, ambient occlusion 0.06, bounce light 0.18, sun shadows 0.19, air light 0.13, edge surfaces 0.06, shading 0.97, screen reflections 0.06, water 0.45, particles 0.10, post 0.10)
+ws_pictures: a crater stamped ahead: by water, the water runs into it
+ws_pictures: ws_4_crater.png GPU 4.53 ms (gi 0.59, culling 0.13, raster 0.09, HZB 0.07, mirror 0.40, shadows 0.38, sky 0.07, clouds 0.08, ambient occlusion 0.05, bounce light 0.18, sun shadows 0.17, air light 0.12, edge surfaces 0.08, shading 0.93, screen reflections 0.05, water 0.84, particles 0.06, post 0.08)
+ws_pictures: weather: rain
+ws_pictures: weather: a storm
+ws_pictures: ws_4_storm.png GPU 4.86 ms (gi 0.51, culling 0.13, raster 0.09, HZB 0.07, mirror 0.40, shadows 0.34, sky 0.10, clouds 0.06, ambient occlusion 0.06, bounce light 0.17, sun shadows 0.16, air light 0.12, edge surfaces 0.10, shading 1.23, screen reflections 0.05, water 0.99, particles 0.07, post 0.08)
+ws_pictures: weather: snow, the lake frozen
+ws_pictures: ws_4_snow_ice.png GPU 4.67 ms (gi 0.53, culling 0.13, raster 0.09, HZB 0.06, mirror 0.40, shadows 0.26, sky 0.10, ambient occlusion 0.06, bounce light 0.17, sun shadows 0.16, air light 0.12, edge surfaces 0.09, shading 1.16, screen reflections 0.05, water 0.96, particles 0.06, post 0.08)
+ws_pictures: weather: clear
+ws_pictures: live water: the pond raised 1.5 m over its rim, settled and baked, then lowered back and baked
+ws_pictures: live water: woken 1 -> 3, baked 0 -> 2 in 26 s
+ws_pictures: ws_8_pond_after_live.png GPU 3.58 ms (gi 0.66, culling 0.13, raster 0.07, HZB 0.07, shadows 0.13, sky 0.10, ambient occlusion 0.09, bounce light 0.21, sun shadows 0.27, air light 0.12, edge surfaces 0.06, shading 1.07, screen reflections 0.06, water 0.23, particles 0.07, post 0.09)
+exit 0
