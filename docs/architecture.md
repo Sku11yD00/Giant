@@ -1998,7 +1998,10 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   coloured by their shares; the hidden ground's bumps flatten and a
   clump-sized brightness noise keeps it from one flat sheet. The colour is
   darkened to 0.15 (a meadow from afar shades itself: the blades with
-  their shade read about that on the PC), but only as the
+  their shade read about that on the PC): 0.5 as colour and 0.3 as light,
+  written to the terrain normal's fourth channel, by which shading dims
+  the sun and sky there, so the ground's grey shine dims with it (it was
+  1.7x the blades' on the PC, and no colour's to darken), but only as the
   blades' own ground shade (`grass_shade`, over the reach's last twelfth
   and the shade grid's edge) fades out, so the two never stack. The soil
   still seen between the far blades is in their shade: it keeps as much
