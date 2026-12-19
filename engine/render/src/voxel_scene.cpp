@@ -591,10 +591,23 @@ float stand_in_radius_of(const geometry::ClusterMesh& mesh, const Vec3& scale) {
     return mesh.bounds.radius * s;
 }
 
+void VoxelScene::stands_for(MeshId with, MeshId old) {
+    // (`old` itself stood for one no instance had left yet: `with` stands for that one.)
+    if (const auto was = m_stands_for.find(old); was != m_stands_for.end()) {
+        old = was->second;
+        m_stands_for.erase(was);
+    }
+    m_stands_for[with] = old;
+}
+
 void VoxelScene::forget_mesh(MeshId mesh) {
     { // (nothing of the scene's: the workers are not held for it)
         const std::lock_guard lock(m_mesh_mutex);
         m_meshes.erase(mesh);
+        if (const auto was = m_stands_for.find(mesh); was != m_stands_for.end()) {
+            m_meshes.erase(was->second); // (never taken up by an instance)
+            m_stands_for.erase(was);
+        }
     }
     m_missing.erase(mesh);
     m_forgotten.push_back(mesh);
@@ -1543,6 +1556,23 @@ void VoxelScene::queue_changed(u32 index) {
 void VoxelScene::change(u32 index, const Instance& in, std::span<const Material> materials,
                         const MeshLookup& meshes) {
     if (index < m_copies.size()) {
+        // The same surface under another mesh id (stands_for: a far terrain tile built from
+        // fewer or more of its samples): its bricks stay as they are.
+        if (const auto same = m_stands_for.find(in.mesh);
+            same != m_stands_for.end() && same->second == m_copies[index].instance.mesh) {
+            Instance as_was = in;
+            as_was.mesh = same->second;
+            if (!differs(as_was, materials, m_copies[index])) {
+                const MeshId old = same->second;
+                m_stands_for.erase(same);
+                grid_erase(index);
+                set_copy(index, in, materials, meshes);
+                grid_insert(index);
+                const std::lock_guard lock(m_mesh_mutex);
+                m_meshes.erase(old);
+                return;
+            }
+        }
         grid_erase(index);
         queue_old(m_copies[index].box); // its bricks there are built again
     } else {

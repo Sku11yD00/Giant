@@ -849,6 +849,7 @@ ShadowPages::Caster ShadowPages::caster_of(const Instance& in, const MeshLookup&
 }
 
 void ShadowPages::forget_mesh(MeshId mesh) {
+    m_stands_for.erase(mesh);
     if (mesh < m_mesh_seen.size() && m_mesh_seen[mesh].known) {
         m_mesh_seen[mesh].remade = true;
     }
@@ -1092,6 +1093,16 @@ void ShadowPages::track(std::span<const Instance> instances, std::span<const Cel
         const bool moved = !(in.position == was.position && in.rotation == was.rotation && in.scale == was.scale &&
                              in.mesh == was.mesh);
         const bool cast = casting(i);
+        if (moved && !m_stands_for.empty() && in.mesh != was.mesh && in.position == was.position &&
+            in.rotation == was.rotation && in.scale == was.scale && cast == c.casts) {
+            // The same surface under another mesh id (stands_for): nothing is drawn again.
+            if (const auto same = m_stands_for.find(in.mesh); same != m_stands_for.end() && same->second == was.mesh) {
+                m_stands_for.erase(same);
+                c = caster(in);
+                c.casts = cast;
+                continue;
+            }
+        }
         if (!moved && stale_any && in.mesh < m_mesh_stale.size() && m_mesh_stale[in.mesh] == 3) {
             c.instance = in;
             if (cast != c.casts) {

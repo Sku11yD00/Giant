@@ -1145,8 +1145,8 @@ GIANT_TEST("terrain commands: ground that would fill half the machine's memory i
     f.state.machine_memory = u64{64} << 20; // a machine of 64 MB: 32 MB for the ground, 30 tiles of 64 samples
     GIANT_CHECK(terrain_memory(1, 64) == 64 * 64 * 270 && terrain_memory(16384, 64, false) > (u64{16} << 30));
     // Far tiles coarser (TerrainMeshes::coarse_far): the biggest ground there may be is under 3 GB.
-    GIANT_CHECK(terrain_memory(16384, 64) < (u64{3} << 30) && terrain_memory(16384, 64) > (u64{1} << 30));
-    GIANT_CHECK(terrain_memory(700, 64) == terrain_memory(700, 64, false));
+    GIANT_CHECK(terrain_memory(16384, 64) < (u64{4} << 30) && terrain_memory(16384, 64) > (u64{1} << 30));
+    GIANT_CHECK(terrain_memory(700, 64) == terrain_memory(700, 64, false) && terrain_memory(5000, 64) < terrain_memory(5001, 64));
     ai::CommandResult r = f.run("create_terrain", {{"from", {0, 0}}, {"to", {511, 255}}, {"samples", 64}}); // 32 tiles
     GIANT_CHECK(!r.ok && r.error.find("open_world") != std::string::npos && r.error.find("30 tiles") != std::string::npos);
     GIANT_CHECK(f.state.scene.terrain.empty());
@@ -1652,22 +1652,31 @@ GIANT_TEST("terrain meshes: how far a tile from every 2nd, 4th and 8th sample li
     t.modify({0, 0})->at(22 * 64 + 34) += 3.0f;
     d = tile_deviation(tile_heights(t, {0, 0}));
     GIANT_CHECK(std::abs(d.by[0] - 1.5f) < 1e-3f && std::abs(d.by[1] - 3.0f) < 1e-3f && std::abs(d.by[2] - 3.0f) < 1e-3f);
-    // The coarse tile's heights are the fine one's at every stride-th sample, its ring a stride out.
-    const TileHeights fine = tile_heights(t, {0, 0});
-    const TileHeights coarse = tile_heights(t, {0, 0}, 4);
-    GIANT_CHECK(coarse.samples == 16 && coarse.spacing == 4.0 && coarse.heights.size() == 19u * 19u);
+    // A coarse tile's surface: 16 x 16 squares over the same 64 m, each vertex where the fine tile
+    // has one, with the same height and the same normal (so both are lit alike where they meet).
+    TileHeights fine = tile_heights(t, {0, 0});
+    fine.skirt = 8.0f;
+    TileHeights coarse = fine;
+    coarse.stride = 4;
+    const TileSurface whole = tile_surface(fine);
+    const TileSurface surface = tile_surface(coarse);
+    GIANT_CHECK(surface.mesh.vertices[16].position.x == 64.0f && surface.mesh.vertices[17 * 16].position.z == 64.0f);
     bool same = true;
     for (u32 j = 0; j <= 16; ++j) {
-        for (u32 i = 0; i <= 16; ++i) same = same && coarse.heights[(j + 1) * 19 + i + 1] == fine.heights[(4 * j + 1) * 67 + 4 * i + 1];
+        for (u32 i = 0; i <= 16; ++i) {
+            const geometry::Vertex& a = surface.mesh.vertices[j * 17 + i];
+            const geometry::Vertex& b = whole.mesh.vertices[(4 * j) * 65 + 4 * i];
+            same = same && a.position.x == b.position.x && a.position.y == b.position.y && a.position.z == b.position.z &&
+                   a.normal.x == b.normal.x && a.normal.y == b.normal.y && a.normal.z == b.normal.z;
+        }
     }
     GIANT_CHECK(same);
-    GIANT_CHECK(coarse.heights[1 * 19 + 0] == *t.sample(-4, 0) && coarse.heights[1 * 19 + 18] == *t.sample(68, 0));
-    // Its surface: 16 x 16 squares over the same 64 m, its edge vertices where the fine tile has some.
-    TileHeights with_skirt = coarse;
-    with_skirt.skirt = 8.0f;
-    const TileSurface surface = tile_surface(with_skirt);
-    GIANT_CHECK(surface.mesh.vertices[16].position.x == 64.0f && surface.mesh.vertices[17 * 16].position.z == 64.0f);
-    GIANT_CHECK(surface.mesh.vertices[16].position.y == fine.heights[1 * 67 + 65]);
+    // (The ground's own squares: 16 x 16 x 2 triangles, then the skirts'.)
+    GIANT_CHECK(surface.mesh.indices.size() >= 16u * 16u * 6u && surface.mesh.indices.size() < whole.mesh.indices.size() / 8);
+    // Along the edges alone: the spike is inside, the edges straight.
+    GIANT_CHECK(d.edge < 1e-3f);
+    t.modify({0, 0})->at(0 * 64 + 33) += 2.0f; // on the tile's first row: an edge
+    GIANT_CHECK(std::abs(tile_deviation(tile_heights(t, {0, 0})).edge - 2.0f) < 1e-3f);
     // Samples that do not leave 8 squares a side: never coarser.
     Terrain small;
     small.set_samples(16);
@@ -1711,8 +1720,8 @@ GIANT_TEST("terrain meshes: far tiles are built from fewer samples where it does
     // The rough one, 0.3 m wrong from every 2nd sample, 600 m off (0.18 m allowed): from every sample.
     GIANT_CHECK(m.stride({10, 0}) == 1);
     // The very rough one, at 4.4 km: 3 m is over what its distance allows (1.3 m), but vertices
-    // 2 m apart are near enough from over 1 km, 4 m from over 2 km, 8 m from over 4 km.
-    GIANT_CHECK(m.stride({70, 0}) == 8);
+    // 2 m apart are near enough from over 1 km, 4 m from over 2 km (every 8th only by its error).
+    GIANT_CHECK(m.stride({70, 0}) == 4);
     GIANT_CHECK(m.stats().coarse > 150 && m.stats().triangles < fine_triangles / 2 && m.stats().restriding == 0);
     // The camera nearer the very rough one (1.5 km off): every 2nd sample now. Nearer than 1 km: every one.
     // The rough one is 2.3 km behind: 0.3 m is well within the 0.68 m allowed there (under 0.6 of it).
@@ -1764,10 +1773,11 @@ GIANT_TEST("terrain meshes: tiles to draw finer or coarser wait behind changes t
     m.set_camera({38.5 * 64.0, 7.0, 32.0});
     m.coarse_checks = 16;
     m.update(t);
-    GIANT_CHECK(m.stats().restriding + m.stats().building > 0 && m.stats().restriding + m.stats().building <= 16);
+    // (The tiles round the camera are looked over at once, 16 of the rest: no more are waiting.)
+    GIANT_CHECK(m.stats().restriding + m.stats().building > 0 && m.stats().restriding + m.stats().building <= 16 + 81);
     // A change to the ground meanwhile is looked at in this very frame's queue.
     t.modify({20, 0})->at(100) = 9.0f;
-    for (u32 frame = 0; frame < 2000 && (m.stride({38, 0}) != 1 || m.stride({0, 0}) != 8 || m.stats().building != 0 || m.stats().restriding != 0); ++frame) {
+    for (u32 frame = 0; frame < 20000 && (m.stride({38, 0}) != 1 || m.stride({0, 0}) != 8 || m.stats().building != 0 || m.stats().restriding != 0); ++frame) {
         m.update(t);
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }

@@ -1630,18 +1630,18 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
          [&state](const Json& args, CommandContext&) {
              if (state.ground_relief == nullptr) return CommandResult::failure("the ground has no relief here");
              GroundRelief& g = *state.ground_relief;
-             g.on = args.value("on", g.on);
-             g.detail = args.value("detail", g.detail);
-             g.reach = args.value("reach", g.reach);
              if (state.terrain_meshes != nullptr && args.contains("coarse_far")) {
                  const bool coarse = args["coarse_far"].get<bool>();
                  const world::Terrain& t = state.scene.terrain;
-                 // (Every tile from every sample: the memory far tiles were spared.)
+                 // (Every tile of every sample: the memory far tiles were spared. Before anything is set.)
                  if (!coarse && state.machine_memory != 0 && terrain_memory(t.size(), t.samples(), false) > state.machine_memory / 2) {
                      return CommandResult::failure("coarse_far: every tile of this ground from every sample would take over half this machine's memory");
                  }
                  state.terrain_meshes->coarse_far = coarse;
              }
+             g.on = args.value("on", g.on);
+             g.detail = args.value("detail", g.detail);
+             g.reach = args.value("reach", g.reach);
              return CommandResult::success(Json{{"on", g.on}, {"detail", g.detail}, {"reach", g.reach}});
          }});
     GIANT_ASSERT(relief_added, "terrain command could not be registered");
