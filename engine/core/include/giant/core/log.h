@@ -30,6 +30,18 @@ void remove_log_sink(LogSinkId id);
 // Turns the built-in stderr sink on or off (on by default).
 void set_console_logging(bool enabled);
 
+// The console's lines are written by a thread of their own, so that a console nobody reads
+// (a window with text selected, a slow pipe) never holds the thread that logs: trace and
+// info lines are queued; a warning or an error writes all that is queued and itself before
+// it returns. flush_console_log() writes what is queued now (a normal exit does it by
+// itself). Sinks are still run by the thread that logs, in order, as before.
+void flush_console_log();
+
+namespace detail {
+// Tests: the console's lines go to `output` instead of stderr (null: stderr again).
+void set_console_output(void (*output)(std::string_view));
+} // namespace detail
+
 void log_message(LogLevel level, std::string_view channel, std::string_view text);
 
 inline void log_info(std::string_view channel, std::string_view text) {
