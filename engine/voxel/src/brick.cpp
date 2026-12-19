@@ -511,7 +511,7 @@ bool BrickBuilder::fills(const Part& part, u32 index) const {
 }
 
 bool BrickBuilder::fills_wood(const Part& part, u32 index, bool blocks) const {
-    // A far wood (blocks alone): whole wherever its cover is over k_wood_whole; a thin one from a
+    // A far wood (blocks alone): filled wherever its cover is over k_wood_whole (whole from k_wood_closed, wood_keep); a thin one from a
     // quarter of that whole too (the march keeps its share of crowns, wood_keep: so a thin wood is
     // crowns with the ground between, not a field of 4 m squares standing as pale blocks, the
     // owner's PC 2026-12-17); thinner, a sparse field by squares (the threshold of the voxel's
@@ -525,8 +525,11 @@ bool BrickBuilder::fills_wood(const Part& part, u32 index, bool blocks) const {
 }
 
 float BrickBuilder::wood_keep(const Part& part) {
-    // (Quarters, rounded: from 7/8 of k_wood_whole up, all.)
-    return part.solid ? 1.0f : std::clamp(part.cover / k_wood_whole, 0.25f, 1.0f);
+    // (Quarters, rounded. All only from k_wood_closed: under it a square of a thin wood with two
+    // trees on it stood whole among its neighbours' crowns, a pale flat panel, the owner's PC
+    // 2026-12-18.)
+    if (part.solid || part.cover >= k_wood_closed) return 1.0f;
+    return std::clamp(part.cover / k_wood_whole, 0.25f, 0.75f);
 }
 
 Brick BrickBuilder::build() const {

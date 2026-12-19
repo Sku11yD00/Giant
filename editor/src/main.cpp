@@ -43,6 +43,7 @@
 #include "cutscene_export.h"
 #include "cutscene_state.h"
 #include "effects_state.h"
+#include "particle_world.h"
 #include "event_effects.h"
 #include "water_falls.h"
 #include "water_rocks.h"
@@ -67,12 +68,16 @@
 #include "ragdoll_state.h"
 #include "walker_state.h"
 #include "audio_state.h"
+#include "profiler.h"
 #include "growth_pulse.h"
 #include "growth_state.h"
 #include "follower_state.h"
 #include "hand_state.h"
 #include "limb_state.h"
 #include "key_binds.h"
+#include "translations.h"
+#include "camera_rigs.h"
+#include "trigger_state.h"
 #include "order_state.h"
 #include "ride_state.h"
 #include "footfall_state.h"
@@ -695,6 +700,7 @@ int run(const Options& options) {
     editor::SwingState swing(renderer.get(), &meshes);
     state.swing = &swing;
     editor::EffectsState effects; // entities' effects and spawned ones, born as particles
+    const editor::PhysicsParticleWorld particle_world(physics.world()); // what their particles meet
     state.effects = &effects;
     editor::CutsceneState cutscenes; // the cutscene playing: the view, its entities, its events
     state.cutscenes = &cutscenes;
@@ -745,6 +751,12 @@ int run(const Options& options) {
     editor::connect_orders(state);
     editor::KeyBinds key_binds;
     state.key_binds = &key_binds;
+    editor::Translations translations;
+    state.translations = &translations;
+    editor::CameraRigs camera_rigs; // rigs and shake over the player's view (set_camera_rig)
+    state.camera_rigs = &camera_rigs;
+    editor::TriggerState triggers; // trigger zones while playing (set_trigger)
+    state.triggers = &triggers;
     animation.grown = &growth.poses();
     // One grown walks at its size, and moves as slowly as its size asks.
     walkers.size_of = [&growth](world::EntityId id) { return growth.size(id); };
@@ -790,6 +802,8 @@ int run(const Options& options) {
             cutscenes.meshes = nullptr;
         }
     } looks_gone{cutscenes};
+    editor::Profiler profiler; // frames kept whole, hitches caught (Debug > Profiler, get_profiler)
+    state.profiler = &profiler;
     editor::AudioState audio("giant_cache/lipsync"); // the speakers when shown (hidden runs: tests, gates, stay silent)
     editor::WaterHearing water_hearing; // the water heard round the camera, a few ways a frame
     if (!options.hidden) audio.open_device();
@@ -1232,6 +1246,7 @@ int run(const Options& options) {
         input.occluders = occluder_frame;
         input.wind = weather.wind();
         input.particle_styles = effects.styles();
+        input.particle_world = &particle_world; // (what colliding styles' particles meet: traced at birth)
         hair.place(&animation, &physics.poses(), &walkers.poses(), &swing.poses(), &ragdolls.poses(), &growth.poses()); // where each is drawn this frame
         input.hair = hair.draws();
         const bool drawn = scene_target.valid();
@@ -1404,6 +1419,8 @@ int run(const Options& options) {
                                                    frame_wait_ms, frame_release_ms};
             state.frame_times.add(frame_info.frame_ms, phase_ms, static_cast<float>(cpu_now - cpu_mark), frame_device,
                                   window_handled);
+            profiler.record(frame_info.frame_ms, phase_ms, static_cast<float>(cpu_now - cpu_mark), frame_device,
+                            window_handled, device->gpu_frame_ms(), device->gpu_timings());
             device_mark = counts;
             frame_wait_ms = 0.0f;
             frame_release_ms = 0.0f;
@@ -1623,12 +1640,11 @@ int run(const Options& options) {
         // What floats rides the water that moves, as the GPU last finished it.
         const bool water_surface_read = water_wake.awake() && renderer->water_sim_surface(water_sim_surface);
         water_wake.float_on(physics.world(), water_surface_read ? &water_sim_surface : nullptr);
-        physics.update(state.scene, scene_frame.take_for_followers(), game_delta);
-        walkers.after_step(); // drawn where they walked
-        ragdolls.after_step(); // posed by their bones (handed to the animation below)
-        if (playing) play.after_step(state.camera, game_delta); // the camera at its eyes
-        // The cutscene playing: its time on, the view where it puts it (over play's eyes and the
-        // editor's camera), its entities posed, and its events passed run as their commands.
+        // The cutscene playing: its time on, its entities posed, and its events passed put by (run
+        // as their commands below). Before the step, so its tracks' bodies are where they are drawn
+        // by the frame's end: they push what is in the way and carry what stands on them in the
+        // same frame, not one behind (kinematic; let go when it ends). The view goes where it puts
+        // it after play's eyes (apply_camera below).
         // (One being exported moves by the export's exact step, not the frame's seconds.)
         // (Started this frame by a command or the panels: no step yet, so it stays at `from`.)
         if (export_frames) {
@@ -1637,12 +1653,43 @@ int run(const Options& options) {
         } else {
             cutscenes.update(state.scene, game_delta);
         }
-        cutscenes.apply_camera(state.camera);
         cutscenes.follow(state.scene); // (a key or menu swapped the scene this frame: old events dropped)
-        // Its tracks' entities drive their bodies while simulating (kinematic: they push what is in
-        // the way, there by the next step); let go when it ends.
         physics.drive_posed(state.scene, cutscenes.poses(), game_delta);
+        physics.update(state.scene, scene_frame.take_for_followers(), game_delta);
+        walkers.after_step(); // drawn where they walked
+        ragdolls.after_step(); // posed by their bones (handed to the animation below)
+        if (playing) play.after_step(state.camera, game_delta); // the camera at its eyes
+        // A camera rig in use (and shake) over the player's eyes; a cutscene's camera below goes over both.
+        if (play.playing()) {
+            editor::RigTargets rig_targets;
+            if (play.player()) rig_targets.player_feet = play.feet(); // (as drawn: a rig on the player does not jitter against it)
+            rig_targets.player_yaw = play.yaw();
+            rig_targets.drawn = {&growth.poses(), &cutscenes.poses(), &physics.poses(), &ragdolls.poses(), &walkers.poses(), &swing.poses()};
+            rig_targets.physics = &physics.world();
+            camera_rigs.apply(state.scene, rig_targets, state.camera, game_delta);
+            play.seen_from_outside = camera_rigs.drives();
+        } else {
+            camera_rigs.stop();
+            play.seen_from_outside = false;
+        }
+        // (Posed before the step, above; aimed again now at what the step moved: physics, ragdolls,
+        // walkers. Over play's eyes and the editor's camera.)
+        cutscenes.aim(state.scene);
+        cutscenes.apply_camera(state.camera);
         if (!menus.paused() || export_frames) (void)cutscenes.run_fired(commands); // (a menu over play: events wait)
+        // Trigger zones: what each watches found in it or not, and the commands of those that went in or
+        // came out run (a menu over play: they wait; play stopped: forgotten, no exits).
+        if (!play.playing()) {
+            triggers.stop();
+        } else if (!menus.paused()) {
+            editor::TriggerWatch watch;
+            if (const auto p = play.player()) {
+                watch.player = p->position + DVec3{0.0, 0.5 * static_cast<double>(play.settings().body.height), 0.0};
+            }
+            watch.bodies = &physics.poses();
+            watch.drawn = {&growth.poses(), &cutscenes.poses(), &physics.poses(), &ragdolls.poses(), &walkers.poses(), &swing.poses()};
+            (void)triggers.update(state.scene, watch, commands, game_delta, keys_may_run);
+        }
         play.place_figure(state.scene, walkers); // the player's body, where it stands (third person)
         // (And walking as the player does, if its clips are matched.)
         if (const auto body = play.figure_pose(); body && (body->velocity.x != 0.0f || body->velocity.z != 0.0f)) {
@@ -1754,8 +1801,17 @@ int run(const Options& options) {
             }
             audio.set_water(heard);
         }
+        // The scene's sound emitters (heard through walls) and the reverb zone the camera is in.
+        if (!play.playing()) audio.clear_emitter_overrides(); // (a game's play_sound_emitter lasts its play)
+        audio.set_soundscape(state.scene, &physics, state.camera.position, [&](u64 id) -> std::optional<DVec3> {
+            if (const world::Transform* t = editor::drawn_pose(cutscenes.drawn_poses, id)) return t->position;
+            if (const world::Entity* e = state.scene.find(id)) return e->transform.position;
+            return std::nullopt;
+        });
         audio.update(state.camera, delta); // heard from the camera (where the player's eyes are in play)
         mark(editor::FramePhase::audio);
+        // The game's text in the player's language (made again only when the languages or the pick change).
+        translations.update(state.scene, state.scene_generation, menus.settings().language, game_ui.values);
         // The game's UI from this frame's camera (the player's eyes, in play): markers meet the scene drawn.
         game_ui.update(state, delta, static_cast<float>(window->pixel_width()),
                        static_cast<float>(window->pixel_height())); // (counted with the panels)

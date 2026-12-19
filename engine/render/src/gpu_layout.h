@@ -1364,16 +1364,19 @@ struct WaterPush {
 static_assert(sizeof(WaterPush) == 128); // (all push constants hold)
 
 // One particle in the ring (effects plan FX1, particles.h): where and how
-// it was born, all the closed form needs (particles.slang's Particle).
+// it was born, all the closed form needs (particles.slang's Particle). A
+// particle that bounces is one record a leg: each from where the last met
+// the world, at the age it did (`start`), all with the first's `born`, seed
+// and life (so its look and wobble go on by its whole age).
 struct Particle {
     float position[3]; // at birth, relative to the ring's anchor (metres)
     u32 born;          // the particle clock at birth (microseconds, wrapping)
     float velocity[3]; // at birth (m/s)
     float life;        // seconds
     float air[3];      // the air it takes the speed of (m/s, the wind at birth)
-    float stop;        // age it stops at, on the ground (>= life: never)
-    float lift;        // m/s^2 up (gravity down, buoyancy up)
-    float drag;        // 1/s
+    float stop;        // age it stops at, on the ground (>= life: never; negative: it is gone at -stop)
+    u32 lift_drag;     // halves: lift (m/s^2 up: gravity down, buoyancy up) low, drag (1/s) high
+    float start;       // age this record begins at (a bounce's leg: its motion from there; before: not drawn)
     float size;        // its style's sizes are scaled by
     u32 seed_style;    // seed << 8 | style
 };

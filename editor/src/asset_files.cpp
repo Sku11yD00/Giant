@@ -89,6 +89,14 @@ usize rename_asset_paths(world::Scene& scene, const std::string& from, const std
             n += rename_material(p.material, from, to);
         }
     }
+    for (world::Prefab& prefab : scene.prefabs) {
+        for (world::Entity& part : prefab.parts) {
+            n += rename_one(part.mesh, from, to);
+            n += rename_material(part.material, from, to);
+            n += rename_parts(part.parts, from, to);
+            n += rename_one(part.hair.file, from, to);
+        }
+    }
     for (world::ScatterLayer& layer : scene.scatter) {
         for (world::ScatterItem& item : layer.items) {
             n += rename_one(item.mesh, from, to);

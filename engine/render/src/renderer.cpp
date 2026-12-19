@@ -5058,7 +5058,7 @@ bool Renderer::shade_mirror(rhi::CommandList& cmd, const FrameData& data, const 
 void Renderer::update_particles(rhi::CommandList& cmd, const FrameInput& frame) {
     const double seconds = frame.particle_seconds >= 0.0f ? frame.particle_seconds : frame.delta_seconds;
     const ParticleRing::Frame& f = m_particles->update(frame.particle_bursts, frame.particle_styles, seconds,
-                                                       frame.view.position, frame.wind);
+                                                       frame.view.position, frame.wind, frame.particle_world);
     const std::span<const gpu::Particle> born = m_particles->born_records();
     if (born.empty()) {
         return;
@@ -5170,6 +5170,10 @@ void Renderer::particle_stats() {
     m_stats.particles_born = p.born;
     m_stats.particles_dropped = p.dropped;
     m_stats.particles_cut = p.cut;
+    m_stats.particles_traced = p.traced;
+    m_stats.particles_hits = p.hits;
+    m_stats.particles_casts = p.casts;
+    m_stats.particles_untraced = p.untraced;
 }
 
 void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const FrameInput& frame) {
