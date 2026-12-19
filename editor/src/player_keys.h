@@ -31,18 +31,18 @@ inline constexpr usize k_player_actions = static_cast<usize>(PlayerAction::count
 
 std::string_view player_action_name(PlayerAction action); // "forward", "back", ...
 std::optional<PlayerAction> player_action_from_name(std::string_view name);
-std::string_view player_action_shown(PlayerAction action); // in the player's words ("walk forward")
 
 // Keys no move takes: Esc (the menus') and none at all.
 bool key_kept_from_player(platform::Key key);
 // Keys no bind takes by the player's moving it: those, and the modifiers.
 bool key_kept_from_moved_binds(platform::Key key);
 
-// Why set_action or set_bind refused, apart from its English text: `code` one of `not_for_move`,
-// `not_for_bind`, `bind_cannot_take` (the bind `what` on `key` cannot take `other`), `too_many`,
-// `other` (nothing a player's menu can run into).
+// Why set_action or set_bind refused, apart from its English text, for a menu to say it in the
+// player's language: the key pressed, and for bind_cannot_take the bind (`what`) that has it and
+// the key (`other`) it cannot take in its place. `other`: nothing a player's menu can run into.
+enum class KeyRefusalCode : u8 { other, not_for_move, not_for_bind, bind_cannot_take, too_many };
 struct KeyRefusal {
-    std::string code;
+    KeyRefusalCode code = KeyRefusalCode::other;
     platform::Key key = platform::Key::unknown, other = platform::Key::unknown;
     std::string what; // the bind's label (its command when it has none)
 };

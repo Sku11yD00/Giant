@@ -24,19 +24,29 @@ ui::Values::Strings make_engine_strings() {
         {"menu.change", "Change"},
         {"menu.on", "On"},
         {"menu.off", "Off"},
+        {"menu.saved", "Saved"},
+        {"menu.autosaved", "Autosaved"},
+        {"menu.no_ground", "The game could not start here: there is no ground to stand on."},
+        {"menu.not_loaded", "That game could not be loaded: {why}"},
         {"saves.none", "No saves yet"},
         {"saves.new", "New save"},
         {"saves.reading", "Reading saves..."},
         {"saves.no_world", "No world open: games are saved beside an open world."},
         {"saves.unreadable", "That save cannot be read."},
         {"saves.older", "That save is of an older version of this world."},
+        // A save's line: when it was saved, then how long it was played ({n}: minutes; {h}, {m}: hours and minutes).
+        {"saves.cannot_read", "cannot be read"},
+        {"saves.older_world", "(older world)"},
+        {"saves.played_min", "{n} min"},
+        {"saves.played_h", "{h} h {m} min"},
         {"settings.ui_scale_label", "UI scale"},
         {"settings.fov_label", "Field of view"},
         {"settings.look_label", "Mouse speed"},
         {"settings.fullscreen_label", "Fullscreen"},
         {"settings.vsync_label", "Vsync (next start)"},
         {"settings.language_label", "Language"},
-        // The Controls page ({what}: a move's or a bind's words; {key}, {other}: keys; {n}: a count).
+        // The Controls page ({what}: a move's or a bind's words; {key}, {other}: keys; {n}: a count). (Strings, apart
+        // from the UI's values of like names: controls.title, controls.message.)
         {"controls.moving", "Moving"},
         {"controls.this_game", "This game"},
         {"controls.reset", "Reset keys"},
@@ -60,9 +70,10 @@ ui::Values::Strings make_engine_strings() {
         {"controls.reset_done", "Every key is back as the game made it."},
         {"controls.set", "\"{what}\": {key}"},
         {"controls.not_for_move", "'{key}' is not for a move (Esc is the menus')"},
-        {"controls.not_for_bind", "'{key}' is not for this (Esc is the menus'; these do not run with Shift, Ctrl or Alt held)"},
+        {"controls.not_for_bind", "'{key}' cannot be the key for \"{what}\" (Esc is the menus'; Shift, Ctrl and Alt are held with other keys)"},
         {"controls.bind_cannot_take", "'{key}' is the key of '{what}', which cannot take '{other}' in its place: give that one another key first"},
-        {"controls.too_many", "Too many of this game's keys are moved: put one back first"},
+        {"controls.too_many", "Too many of this game's keys are moved: Reset keys puts them back"},
+        {"controls.not_set", "That key could not be set."},
     };
 }
 

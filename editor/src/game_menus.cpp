@@ -275,6 +275,34 @@ Json controls_screen() {
                          {"children", {button("reset", "{#controls.reset}", 260.0f), button("back", "{#menu.back}", 260.0f)}}}});
 }
 
+// A string with its parts put in ({what}, {key}, {other}, {n}...), in one pass: what a part puts in is not looked
+// through again. At most 4096 bytes, cut at a character's start.
+std::string with_parts(std::string_view text, std::initializer_list<std::pair<std::string_view, std::string>> parts) {
+    constexpr usize k_most = 4096;
+    std::string out;
+    usize at = 0;
+    while (at < text.size() && out.size() < k_most) {
+        bool put = false;
+        if (text[at] == '{') {
+            for (const auto& [name, value] : parts) {
+                if (text.size() - at >= name.size() + 2 && text.substr(at + 1, name.size()) == name && text[at + 1 + name.size()] == '}') {
+                    out += value;
+                    at += name.size() + 2;
+                    put = true;
+                    break;
+                }
+            }
+        }
+        if (!put) out += text[at++];
+    }
+    if (out.size() > k_most) {
+        usize cut = k_most;
+        while (cut > 0 && (static_cast<unsigned char>(out[cut]) & 0xC0u) == 0x80u) --cut;
+        out.resize(cut);
+    }
+    return out;
+}
+
 std::string when(i64 unix_seconds) {
     if (unix_seconds <= 0) return "?";
     const std::time_t t = static_cast<std::time_t>(unix_seconds);
@@ -289,17 +317,13 @@ std::string when(i64 unix_seconds) {
     return buffer;
 }
 
-std::string played(double seconds) {
+// How long a game was played, in the language's words.
+std::string played(const ui::Values* values, double seconds) {
     if (!std::isfinite(seconds) || seconds < 0.0) seconds = 0.0;
-    const i64 minutes = static_cast<i64>(seconds / 60.0);
-    char buffer[32];
-    if (minutes < 60) {
-        std::snprintf(buffer, sizeof(buffer), "%lld min", static_cast<long long>(minutes));
-    } else {
-        std::snprintf(buffer, sizeof(buffer), "%lld h %02lld min", static_cast<long long>(minutes / 60),
-                      static_cast<long long>(minutes % 60));
-    }
-    return buffer;
+    const i64 minutes = static_cast<i64>(std::min(seconds / 60.0, 1e15));
+    if (minutes < 60) return with_parts(said(values, "saves.played_min"), {{"n", std::to_string(minutes)}});
+    const i64 m = minutes % 60;
+    return with_parts(said(values, "saves.played_h"), {{"h", std::to_string(minutes / 60)}, {"m", (m < 10 ? "0" : "") + std::to_string(m)}});
 }
 
 // N of "save-N" (1 to 999999999), else 0.
@@ -356,16 +380,6 @@ std::string label_text(const ui::Values* values, const std::string& label) {
     return values != nullptr && label.find("{#") != std::string::npos ? ui::fill_text(label, *values) : label;
 }
 
-// A string of the Controls page with its parts put in ({what}, {key}, {other}, {n}).
-std::string with_parts(std::string text, std::initializer_list<std::pair<std::string_view, std::string>> parts) {
-    for (const auto& [name, value] : parts) {
-        const std::string mark = "{" + std::string(name) + "}";
-        for (usize at = text.find(mark); at != std::string::npos; at = text.find(mark, at + value.size()))
-            text.replace(at, mark.size(), value);
-    }
-    return text;
-}
-
 } // namespace
 
 std::vector<GameMenus::Control> GameMenus::player_controls() const {
@@ -400,6 +414,7 @@ std::string GameMenus::key_shown(std::string_view name) {
 
 std::vector<GameMenus::Control> GameMenus::bound_controls() const {
     std::vector<Control> out;
+    const ui::Values* values = ui_values();
     for (const world::KeyBind& b : m_state.scene.key_binds) {
         // (Not one a file had that does not run: key_bind_refusal.)
         if (b.label.empty() || !key_bind_refusal(b).empty()) continue;
@@ -407,7 +422,7 @@ std::vector<GameMenus::Control> GameMenus::bound_controls() const {
         const platform::Key k = m_settings.keys.bind_of(m_settings.keys.bind_key(b.key), m_state.scene.key_binds) == &b
                                     ? m_settings.keys.bind_key(b.key)
                                     : platform::Key::unknown;
-        out.push_back({keys_shown(ui_values(), {k}), label_text(ui_values(), b.label), b.key});
+        out.push_back({keys_shown(values, {k}), label_text(values, b.label), b.key});
     }
     return out;
 }
@@ -687,6 +702,8 @@ void GameMenus::open(Menu menu, bool saving) {
     m_controls_message.clear();
     m_controls_said.reset();
     m_notice.clear();
+    m_notice_says.clear();
+    m_notice_why.clear();
     m_reading = false;
     ++m_read_id; // (a read still under way for an earlier opening is dropped)
     // No focus kept from the last time (Enter must not press what was left focused).
@@ -727,13 +744,13 @@ void GameMenus::read_slots() {
             Row r;
             r.slot.name = l.name;
             if (!l.opened.error.empty()) {
-                r.slot.info = "cannot be read";
                 r.slot.readable = false;
             } else {
                 const save::Manifest& m = l.opened.manifest;
                 r.saved = m.saved_unix;
                 r.slot.of_this_world = m.world_hash == hash && m.world_name == world_name; // (what a load asks of it)
-                r.slot.info = when(m.saved_unix) + "   " + played(m.play_seconds) + (r.slot.of_this_world ? "" : "   (older world)");
+                r.slot.saved_unix = m.saved_unix; // (its line is made where the language is known: slot_info)
+                r.slot.play_seconds = m.play_seconds;
             }
             rows.push_back(std::move(r));
         }
@@ -756,6 +773,7 @@ void GameMenus::take_read() {
     if (!read || !m_reading || read->id != m_read_id) return;
     m_reading = false;
     m_slots = std::move(read->slots);
+    for (Slot& slot : m_slots) slot.info = slot_info(ui_values(), slot);
     m_names = std::move(read->names);
     m_newest = std::move(read->newest);
     m_message_key.clear();
@@ -835,6 +853,7 @@ void GameMenus::show_values() {
     const std::string world = m_state.world != nullptr ? path_to_utf8(m_state.world->folder().filename()) : std::string();
     v.set("menu.title", world.empty() ? std::string("Giant") : world);
     v.set("menu.continue", !m_reading && !m_newest.empty());
+    if (!m_notice_says.empty()) m_notice = with_parts(said(&v, m_notice_says), {{"why", m_notice_why}}); // (in the language as it is now)
     v.set("menu.message", m_notice);
     v.set("menu.quit", said(&v, m_state.game_mode ? "menu.quit_to_menu" : "menu.quit_to_editor"));
     v.set("menu.open", m_menu != Menu::none);
@@ -842,6 +861,7 @@ void GameMenus::show_values() {
     v.set("saves.message", m_message);
     v.set("saves.empty", m_menu == Menu::saves && m_slots.empty() && m_message.empty());
     v.set("saves.new", m_saving && m_message.empty() && m_state.world != nullptr);
+    for (Slot& slot : m_slots) slot.info = slot_info(&v, slot); // (in the language as it is now)
     for (usize i = 0; i < k_rows; ++i) {
         const std::string n = "slot." + std::to_string(i);
         const bool shown = i < m_slots.size();
@@ -879,9 +899,11 @@ bool GameMenus::load(const std::string& slot) {
     return true;
 }
 
-void GameMenus::lead(std::string notice) {
+void GameMenus::lead(std::string notice, std::string says, std::string why) {
     open(Menu::main);
-    m_notice = std::move(notice);
+    m_notice_says = std::move(says);
+    m_notice_why = std::move(why);
+    m_notice = m_notice_says.empty() ? std::move(notice) : with_parts(said(ui_values(), m_notice_says), {{"why", m_notice_why}});
     show_values();
 }
 
@@ -940,7 +962,7 @@ bool GameMenus::start_play() {
         close();
         return true;
     }
-    lead("The game could not start here: there is no ground to stand on.");
+    lead({}, "menu.no_ground");
     return false;
 }
 
@@ -1088,17 +1110,34 @@ void GameMenus::arrive() {
     }
 }
 
-std::string GameMenus::bind_label(const std::string& authored) const {
-    for (const world::KeyBind& b : m_state.scene.key_binds)
-        if (b.key == authored) return b.label;
-    return {};
+void GameMenus::say_controls(std::optional<ControlsSaid> said_now) {
+    m_controls_said = std::move(said_now);
+    m_controls_message = controls_text(ui_values()); // (at once: show_values says it again, in the language as it is then)
+    show_values();
 }
 
 std::string GameMenus::controls_text(const ui::Values* values) const {
     if (!m_controls_said) return {};
     const ControlsSaid& c = *m_controls_said;
-    const std::string what = !c.move.empty() ? said(values, "controls.move." + c.move) : label_text(values, c.label);
-    return with_parts(said(values, c.key), {{"what", what}, {"key", key_text(values, c.pressed)}, {"other", key_text(values, c.other)}});
+    std::string what;
+    if (!c.move.empty()) {
+        what = said(values, "controls.move." + c.move);
+    } else if (!c.bind.empty()) {
+        // (The bind as the page lists it, by its words as they are now.)
+        for (const world::KeyBind& b : m_state.scene.key_binds) {
+            if (b.key != c.bind || b.label.empty() || !key_bind_refusal(b).empty()) continue;
+            what = label_text(values, b.label);
+            break;
+        }
+    } else {
+        what = label_text(values, c.label);
+    }
+    return with_parts(said(values, c.says), {{"what", what}, {"key", key_text(values, c.pressed)}, {"other", key_text(values, c.other)}});
+}
+
+std::string GameMenus::slot_info(const ui::Values* values, const Slot& slot) const {
+    if (!slot.readable) return said(values, "saves.cannot_read");
+    return when(slot.saved_unix) + "   " + played(values, slot.play_seconds) + (slot.of_this_world ? std::string() : "   " + said(values, "saves.older_world"));
 }
 
 std::string GameMenus::gpu_left() const {
@@ -1109,15 +1148,13 @@ std::string GameMenus::gpu_left() const {
 void GameMenus::take_key(platform::Key key) {
     if (!m_listening) return;
     if (key == platform::Key::unknown) { // (one the engine has no name for: numpad, caps lock... still waiting)
-        m_controls_said = ControlsSaid{"controls.cannot_use", {}, {}};
-        show_values();
+        say_controls(ControlsSaid{"controls.cannot_use", {}, {}, {}});
         return;
     }
     const Listening l = std::move(*m_listening);
     m_listening.reset();
     if (key == platform::Key::escape) {
-        m_controls_said.reset();
-        show_values();
+        say_controls(std::nullopt);
         return;
     }
     Settings s = m_settings;
@@ -1125,14 +1162,24 @@ void GameMenus::take_key(platform::Key key) {
     const std::string why = l.action ? s.keys.set_action(*l.action, l.slot, key, m_state.scene.key_binds, &refusal)
                                      : s.keys.set_bind(l.bind, key, m_state.scene.key_binds, &refusal);
     if (!why.empty()) {
-        // (What it cannot take the place of: the bind that has the key, by its label.)
-        m_controls_said = ControlsSaid{"controls." + (refusal.code.empty() || refusal.code == "other" ? std::string("cannot_use") : refusal.code),
-                                       {}, refusal.what, refusal.key, refusal.other};
-        show_values();
+        // (About the move or bind being set; bind_cannot_take: about the bind that has the key, by its words.)
+        ControlsSaid c{{}, l.action ? std::string(player_action_name(*l.action)) : std::string(), l.bind, {}, refusal.key, refusal.other};
+        switch (refusal.code) {
+        case KeyRefusalCode::not_for_move: c.says = "controls.not_for_move"; break;
+        case KeyRefusalCode::not_for_bind: c.says = "controls.not_for_bind"; break;
+        case KeyRefusalCode::too_many: c.says = "controls.too_many"; break;
+        case KeyRefusalCode::bind_cannot_take:
+            c.says = "controls.bind_cannot_take";
+            c.move.clear();
+            c.bind.clear();
+            c.label = refusal.what;
+            break;
+        case KeyRefusalCode::other: c.says = "controls.not_set"; break;
+        }
+        say_controls(std::move(c));
         return;
     }
-    m_controls_said = ControlsSaid{"controls.set", l.action ? std::string(player_action_name(*l.action)) : std::string(),
-                                   l.action ? std::string() : bind_label(l.bind), key};
+    m_controls_said = ControlsSaid{"controls.set", l.action ? std::string(player_action_name(*l.action)) : std::string(), l.bind, {}, key};
     set_settings(s); // (shows the values)
 }
 
@@ -1210,7 +1257,7 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
             Settings s = m_settings;
             s.keys = PlayerKeys::defaults();
             m_listening.reset();
-            m_controls_said = ControlsSaid{"controls.reset_done", {}, {}};
+            m_controls_said = ControlsSaid{"controls.reset_done", {}, {}, {}};
             set_settings(s);
         } else if (id.starts_with("key.") && id.size() > 6) {
             // key.<move>.<slot>
@@ -1219,9 +1266,8 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
             const std::optional<PlayerAction> a = player_action_from_name(std::string_view(id).substr(4, dot - 4));
             const usize slot = id[dot + 1] == '1' ? 1 : 0;
             if (!a) return;
-            m_listening = Listening{a, slot, {}, std::string(player_action_shown(*a))};
-            m_controls_said = ControlsSaid{"controls.press_for", std::string(player_action_name(*a)), {}};
-            show_values();
+            m_listening = Listening{a, slot, {}};
+            say_controls(ControlsSaid{"controls.press_for", std::string(player_action_name(*a)), {}, {}});
         } else if (id.starts_with("bind.")) {
             const std::vector<Control> bound = bound_controls();
             usize i = 0;
@@ -1230,9 +1276,8 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
                 i = i * 10 + static_cast<usize>(ch - '0');
             }
             if (id.size() == 5 || i >= bound.size() || i >= k_control_rows) return;
-            m_listening = Listening{std::nullopt, 0, bound[i].id, bound[i].what};
-            m_controls_said = ControlsSaid{"controls.press_for", {}, bind_label(bound[i].id)};
-            show_values();
+            m_listening = Listening{std::nullopt, 0, bound[i].id};
+            say_controls(ControlsSaid{"controls.press_for", {}, bound[i].id, {}});
         }
     } else if (screen == "menu.settings") {
         Settings s = m_settings;
@@ -1295,7 +1340,7 @@ bool GameMenus::update(const std::vector<platform::InputEvent>& events, float pi
         if (m_state.game_mode) {
             // (In play the game there was goes on, and the saves' own toast says what failed.)
             if (failed && playing) close();
-            else if (failed) lead("That game could not be loaded: " + (m_state.saves != nullptr ? m_state.saves->status().error : std::string()));
+            else if (failed) lead({}, "menu.not_loaded", m_state.saves != nullptr ? m_state.saves->status().error : std::string());
             else {
                 // (The loading screen stands on, now for the game's world: then it is played, or goes on. Over
                 // another menu a command opened meanwhile too: the game that is in is to be played.)

@@ -124,7 +124,9 @@ public:
 
     // The saves menu's rows (as last read) and what it last said.
     struct Slot {
-        std::string name, info;
+        std::string name, info; // `info`: when it was saved and how long played, in the game's language
+        i64 saved_unix = 0;
+        double play_seconds = 0.0;
         bool of_this_world = true;
         bool readable = true; // (else not loaded)
     };
@@ -201,7 +203,6 @@ public:
         std::optional<PlayerAction> action; // a move's slot
         usize slot = 0;
         std::string bind; // else a bind's key as authored
-        std::string what;
     };
     const std::optional<Listening>& listening() const { return m_listening; }
     // That key pressed (Esc: left as it was). The page says what was done, or why not (controls_message).
@@ -224,7 +225,8 @@ private:
     // Starts loading `slot` (not `force`d); false with `m_message` saying why not.
     bool load(const std::string& slot);
     // A game: the main menu, saying `notice`.
-    void lead(std::string notice);
+    // (`says`: a string's key to say instead, with `why` in it; said again when the language changes.)
+    void lead(std::string notice, std::string says = {}, std::string why = {});
     ui::Values* ui_values() const;
     std::string language_shown() const; // the language in use, by name
     std::string next_language() const;  // the one after it among the world's
@@ -279,21 +281,24 @@ private:
     std::optional<Listening> m_listening;
     std::string m_controls_message;
     // What it says, kept as its parts so it follows the language: a string's key (controls.*), the
-    // move's name or the bind's label it is about, and the keys it names.
+    // move's name or the bind's key as authored it is about (`label`: else, words as they are), and
+    // the keys it names.
     struct ControlsSaid {
-        std::string key;
-        std::string move, label;
+        std::string says;
+        std::string move, bind, label;
         platform::Key pressed = platform::Key::unknown, other = platform::Key::unknown;
     };
     std::optional<ControlsSaid> m_controls_said;
+    void say_controls(std::optional<ControlsSaid> said); // (and shows the values)
     std::string controls_text(const ui::Values* values) const;
-    std::string bind_label(const std::string& authored) const; // as the world wrote it ("{#key}" and all)
+    std::string slot_info(const ui::Values* values, const Slot& slot) const;
     std::string m_message;
     bool m_was_playing = false;
     // A load begun from the menus, until it is in or has failed (a game then plays it, or says why not).
     bool m_loading = false;
     u64 m_failures_before = 0; // GameSaves::Status::failures when it began
     std::string m_notice;
+    std::string m_notice_says, m_notice_why; // (as a string's key and its {why}: lead)
     std::string m_newest;   // the slot Continue loads (the newest of this world that can be read); empty: none
     std::unique_ptr<EditorCamera> m_start; // a game: the view it opened with (a new game starts there, in a world that names no player start)
 
