@@ -1079,4 +1079,10 @@ GIANT_TEST("game menus: behind the loading screen the voxel world and its light 
     settings.gi_bricks_per_frame = 8000;
     GameMenus::loading_budgets(settings);
     GIANT_CHECK(settings.voxel_ms_per_frame == 50.0f && settings.gi_ms_per_frame == 0.0f && settings.gi_bricks_per_frame == 8000);
+    // A software device: the voxel world's budget only.
+    giant::render::RenderSettings slow;
+    const giant::render::RenderSettings plain;
+    GameMenus::loading_budgets(slow, true);
+    GIANT_CHECK(slow.voxel_ms_per_frame == GameMenus::k_loading_voxel_ms);
+    GIANT_CHECK(slow.gi_bricks_per_frame == plain.gi_bricks_per_frame && slow.gi_ms_per_frame == plain.gi_ms_per_frame);
 }

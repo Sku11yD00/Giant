@@ -166,9 +166,12 @@ public:
     // The render settings as they are while the screen stands (or the world comes in as fast as
     // it can for another reason: a view that jumped, an export's frame): the voxel world and its
     // light given their loading budgets, never less than the settings' own (a light budget of 0,
-    // no limit, stays 0).
-    static void loading_budgets(render::RenderSettings& settings) {
+    // no limit, stays 0). On a software device the light keeps play's: a frame of thousands of
+    // bricks takes over a second there, a timing the light's budget does not take, so it would
+    // never come down again.
+    static void loading_budgets(render::RenderSettings& settings, bool software = false) {
         settings.voxel_ms_per_frame = std::max(settings.voxel_ms_per_frame, k_loading_voxel_ms);
+        if (software) return;
         settings.gi_bricks_per_frame = std::max(settings.gi_bricks_per_frame, k_loading_gi_bricks);
         if (settings.gi_ms_per_frame > 0.0f) settings.gi_ms_per_frame = std::max(settings.gi_ms_per_frame, k_loading_gi_ms);
     }
