@@ -140,6 +140,7 @@ giant_shaders(render
     shaders/post.slang:cs_histogram_clear:compute:histogram_clear_cs
     shaders/post.slang:cs_histogram:compute:histogram_cs
     shaders/post.slang:cs_bloom_down:compute:bloom_down_cs
+    shaders/post.slang:cs_dof:compute:dof_cs
     shaders/post.slang:cs_bloom_up:compute:bloom_up_cs
     shaders/post.slang:vs_main:vertex:post_vs
     shaders/post.slang:ps_main:pixel:post_ps

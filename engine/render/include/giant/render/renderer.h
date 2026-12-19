@@ -1308,6 +1308,20 @@ struct RenderSettings {
     // place (no texture, nothing kept between frames), a grain a screen
     // pixel whatever supersampling draws at.
     float film_grain = 0.0f;
+    // Depth of field (lit views; off by default, for cutscenes, photo mode
+    // and close-ups): what is `dof_range` metres either side of
+    // `dof_focus` metres from the camera stays sharp; beyond that it
+    // blurs, reaching full blur `dof_falloff` metres further on (nearer
+    // than the focus: over the same distance, or what room there is). The
+    // blur at full is `dof_blur` (0 to 1) of 1.5% of the picture's height
+    // in radius. One pass at half size from this frame's light and depth
+    // (24 taps a pixel), mixed in by the image's last pass: nothing from
+    // frames before, and off it costs nothing but its half-size target.
+    bool depth_of_field = false;
+    float dof_focus = 10.0f;   // metres, 0.05 to 100000
+    float dof_range = 1.0f;    // metres, 0 to 100000
+    float dof_falloff = 10.0f; // metres, 0.01 to 100000
+    float dof_blur = 0.5f;     // 0 to 1
     // HDR output. hdr_output: asks the window for HDR10 back buffers where
     // the screen is in HDR mode (the editor's swap chain follows it; the
     // renderer draws HDR whenever its target is rgb10a2_unorm). Its
@@ -2083,6 +2097,20 @@ struct PictureLook {
 };
 PictureLook picture_look(const RenderSettings& settings);
 
+// Depth of field as its pass takes it (RenderSettings' dof_*, kept in
+// range): the sharp band's near and far edge, the metres over which the
+// blur comes in on each side, and its most as a radius in the picture's
+// heights. `on`: there is something to blur.
+struct FocusLook {
+    float near_edge = 0.0f, far_edge = 0.0f; // metres from the camera
+    float near_falloff = 1.0f, far_falloff = 1.0f;
+    float radius = 0.0f; // of the picture's height
+    bool on = false;
+};
+FocusLook focus_look(const RenderSettings& settings);
+// How blurred a point `distance` metres off is: 0 sharp to 1 the most (as the pass works it out).
+float focus_blur(const FocusLook& look, float distance);
+
 class Renderer {
     struct ConstructKey {
         explicit ConstructKey() = default;
@@ -2714,6 +2742,7 @@ private:
     rhi::PipelineHandle m_histogram_clear;
     rhi::PipelineHandle m_histogram;
     rhi::PipelineHandle m_bloom_down;
+    rhi::PipelineHandle m_dof_pass;
     rhi::PipelineHandle m_ao_gtao;
     rhi::PipelineHandle m_ao_denoise;
     rhi::TextureHandle m_ao_raw; // half size: cs_gtao's, then cs_denoise's into m_ao
@@ -2888,6 +2917,9 @@ private:
     static constexpr u32 k_bloom_levels = 6;
     rhi::TextureHandle m_bloom_downs[k_bloom_levels];
     rhi::TextureHandle m_bloom_ups[k_bloom_levels - 1];
+    // Depth of field's blurred light at half size (a: how blurred, 0 to 1); made with the frame's
+    // targets whether it is on or not, so turning it on makes nothing.
+    rhi::TextureHandle m_dof;
     u32 m_bloom_width[k_bloom_levels] = {};
     u32 m_bloom_height[k_bloom_levels] = {};
     // (Blurry reflections make their levels in m_bloom_downs too, before

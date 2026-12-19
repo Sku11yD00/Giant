@@ -2753,7 +2753,17 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
     pass in its push constants behind one flag bit, so the defaults cost
     nothing and give the same image to the bit; an HDR screen's
     highlights over the paper white keep their range (only gain and the
-    vignette scale them). The curve and look go in the
+    vignette scale them). Depth of field (`focus_look`, post.slang
+    `cs_dof`; off by default): one compute pass at half size reads the
+    light and the depth, works out each pixel's blur from its distance
+    (a sharp band round the focus, then a linear falloff each side) and
+    gathers 24 taps on a spiral turned pixel to pixel; a tap behind the
+    pixel spreads no further than the pixel's own blur (a sharp thing
+    keeps its edge), a tap in front spreads by its own. The image's last
+    pass mixes the result in by its alpha before bloom and exposure. It
+    uses this frame only; its target is made with the frame's others, so
+    turning it on makes nothing. Its numbers ride PostPush's look fields
+    in its own dispatch (the push stays 112 bytes). The curve and look go in the
     frame constants (`FrameConstants::tone_mapper`, `tone`), and every
     place that tone maps (post, the dust over a flat background, hair and
     particles over what is shown as it is) calls `tone_map_frame`, a

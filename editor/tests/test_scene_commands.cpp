@@ -299,6 +299,13 @@ GIANT_TEST("editor: render settings are view state") {
     GIANT_CHECK(!f.run("set_render_settings", {{"grade_temperature", 2}}).ok && !f.run("set_render_settings", {{"vignette", -0.1}}).ok);
     GIANT_CHECK(!f.run("set_render_settings", {{"grade_gamma", Json::array({1.0, 0.0, 1.0})}}).ok);
     GIANT_CHECK(!f.run("set_render_settings", {{"grade_gain", Json::array({1.0, 1.0})}}).ok && rs.grade_gain.x == 0.5f);
+    // Depth of field: off by default, set, held to its ranges.
+    GIANT_CHECK(shown.value["depth_of_field"] == false && shown.value["dof_focus"] == 10.0 && !render::focus_look(rs).on);
+    const auto focused = f.run("set_render_settings", {{"depth_of_field", true}, {"dof_focus", 2.5}, {"dof_range", 0.25}, {"dof_falloff", 4.0}, {"dof_blur", 1.0}});
+    GIANT_CHECK(focused.ok && focused.value["depth_of_field"] == true && rs.dof_focus == 2.5f && rs.dof_range == 0.25f && rs.dof_falloff == 4.0f &&
+                rs.dof_blur == 1.0f && render::focus_look(rs).on);
+    GIANT_CHECK(!f.run("set_render_settings", {{"dof_focus", 0}}).ok && !f.run("set_render_settings", {{"dof_blur", 2}}).ok && rs.dof_focus == 2.5f);
+    GIANT_CHECK(f.run("set_render_settings", {{"depth_of_field", false}}).ok && !render::focus_look(rs).on);
     GIANT_CHECK(f.run("set_render_settings", {{"grade_temperature", 0}, {"grade_tint", 0}, {"grade_lift", Json::array({0.0, 0.0, 0.0})},
                                               {"grade_gamma", Json::array({1.0, 1.0, 1.0})}, {"grade_gain", Json::array({1.0, 1.0, 1.0})},
                                               {"vignette", 0}, {"vignette_start", 0.4}, {"film_grain", 0}}).ok &&
