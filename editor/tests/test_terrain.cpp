@@ -1113,6 +1113,32 @@ GIANT_TEST("terrain commands: a height map ending on a cell's edge meets the til
     std::filesystem::remove(file);
 }
 
+GIANT_TEST("terrain commands: a height map over the most ground a command takes, ending on a cell's edge, is taken") {
+    // (The stress probe's 4 km map over 4 km of ground was refused: the tiles past the edge, which
+    // take only a column or row of it, were counted against the limit.)
+    Fixture f;
+    const std::filesystem::path file =
+        std::filesystem::temp_directory_path() /
+        ("giant_height_most_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".r16");
+    {
+        std::ofstream out(file, std::ios::binary);
+        const char bytes[] = {'\xFF', '\xFF', '\xFF', '\xFF', '\xFF', '\xFF', '\xFF', '\xFF'}; // all white
+        out.write(bytes, sizeof(bytes));
+    }
+    // 128 samples a side: 1,024 tiles is the most a command takes (32 x 32 cells, 2 km).
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {2048, 2048}}, {"samples", 128}, {"height", 3}}).ok);
+    GIANT_CHECK(f.run("create_terrain", {{"from", {2048, 0}}, {"to", {2111, 2111}}, {"height", 3}}).ok);
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 2048}}, {"to", {2047, 2111}}, {"height", 3}}).ok);
+    ai::CommandResult r = f.run("import_height_map", {{"file", file.generic_string()}, {"from", {0, 0}},
+                                                      {"to", {2048, 2048}}, {"low", 0}, {"high", 20}});
+    GIANT_CHECK(r.ok && r.value["tiles"] == 33 * 33);
+    const Terrain& t = f.state.scene.terrain;
+    GIANT_CHECK(t.height_at(2048.0, 2048.0).value() == 20.0 && t.height_at(2050.0, 10.0).value() == 3.0);
+    // One more cell of area is over the limit.
+    GIANT_CHECK(!f.run("import_height_map", {{"file", file.generic_string()}, {"from", {0, 0}}, {"to", {2049, 2048}}}).ok);
+    std::filesystem::remove(file);
+}
+
 GIANT_TEST("terrain commands: a height map makes ground over an area, black at low and white at high") {
     Fixture f;
     const std::filesystem::path file =

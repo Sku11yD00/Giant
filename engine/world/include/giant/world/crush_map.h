@@ -15,6 +15,7 @@
 // nothing gone is let go). The work of a press is the texels in its reach.
 #pragma once
 
+#include "giant/core/jobs.h"
 #include "giant/world/cell.h"
 #include "giant/world/terrain_brush.h"
 
@@ -63,8 +64,10 @@ public:
     // Presses `dent` at (x, z): foliage within its reach is bent (flat to
     // 1.25 of its radius, then less to its edge), and gone where the dent
     // lowers the ground k_crush_gone_depth or more. Tiles changed go into
-    // `changed` (each once). Nothing for a dent with no reach.
-    void press(const Dent& dent, double x, double z, std::vector<CellCoord>& changed);
+    // `changed` (each once). Nothing for a dent with no reach. The work is
+    // the texels within its reach (a giant's 200 m crater: some six million),
+    // spread over `jobs` a tile each when given.
+    void press(const Dent& dent, double x, double z, std::vector<CellCoord>& changed, JobSystem* jobs = nullptr);
     // Seconds pass: bent foliage rises. Tiles all up again go into `changed`.
     void stand(float seconds, std::vector<CellCoord>& changed);
     // The clock's tick now (1 to k_crush_ticks), as the texels count it.

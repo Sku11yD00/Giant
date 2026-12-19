@@ -869,8 +869,10 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              const usize n = t.samples();
              usize added = 0;
              for (const CellCoord c : cells) added += t.find(c) == nullptr ? usize{1} : usize{0};
-             if (cells.size() * n * n > k_max_samples_per_command) {
-                 return CommandResult::failure("the area needs " + std::to_string(cells.size() * n * n) +
+             // (The tiles past a `to` on a cell's edge take only their first row or column: the
+             // area's own cells are what the limit counts, so a 4 km map over 4 km is taken.)
+             if (area->count() * n * n > k_max_samples_per_command) {
+                 return CommandResult::failure("the area needs " + std::to_string(area->count() * n * n) +
                                                " heights; at most " + std::to_string(k_max_samples_per_command) +
                                                " a command: split it");
              }

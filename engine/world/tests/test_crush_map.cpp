@@ -135,3 +135,52 @@ GIANT_TEST("crush map: a tile pressed again and again for hours never reads old 
     }
     GIANT_CHECK(crush.bent_at(50.0, 50.0) > 0.0f);
 }
+
+GIANT_TEST("crush map: a giant's crater on workers marks every texel as worked out one by one, and only the tiles it reaches") {
+    // The reference: each texel of the dent's square, as dent_offset and the bend's fade say.
+    const auto expect = [](const Dent& d, double x, double z, double tx, double tz, u32& bend, bool& torn) {
+        const double cu = std::cos(static_cast<double>(d.yaw)), su = std::sin(static_cast<double>(d.yaw));
+        const double stretch = std::max(1.0, static_cast<double>(d.stretch));
+        const double du = (tx - x) * cu + (tz - z) * su, dv = (tz - z) * cu - (tx - x) * su;
+        const double ea = du / (d.radius * stretch), eb = dv / d.radius;
+        const double e = std::sqrt(ea * ea + eb * eb);
+        bend = 0;
+        torn = false;
+        if (e >= 1.5) return;
+        bend = static_cast<u32>(std::lround(k_stand_ticks * (e <= 1.25 ? 1.0 : (1.5 - e) / 0.25)));
+        torn = -dent_offset(d, du, dv) >= k_crush_gone_depth;
+    };
+    JobSystem jobs(3);
+    const Dent dents[] = {foot(200.0, 100.0f), foot(20.0, 2.0f, 3.0f, 0.7f), foot(3.0, 0.3f, 2.4f, -2.1f),
+                          foot(57.0, 0.5f, 1.5f, 1.2f)};
+    const double at[][2] = {{10.0, 10.0}, {-70.3, 31.9}, {63.9, -0.1}, {-1.0, -128.0}};
+    for (usize k = 0; k < 4; ++k) {
+        const Dent& d = dents[k];
+        CrushMap on_workers, alone;
+        std::vector<CellCoord> a, b;
+        on_workers.press(d, at[k][0], at[k][1], a, &jobs);
+        alone.press(d, at[k][0], at[k][1], b);
+        GIANT_CHECK(a == b && on_workers.tiles() == alone.tiles() && !a.empty());
+        usize wrong = 0, checked = 0, missed = 0;
+        const double reach = dent_reach(d) + 2.0 * k_crush_texel;
+        for (double tz = std::floor((at[k][1] - reach) / k_crush_texel) + 0.5;
+             tz * k_crush_texel <= at[k][1] + reach; tz += 1.0) {
+            for (double tx = std::floor((at[k][0] - reach) / k_crush_texel) + 0.5;
+                 tx * k_crush_texel <= at[k][0] + reach; tx += 1.0) {
+                const double px = tx * k_crush_texel, pz = tz * k_crush_texel;
+                u32 bend = 0;
+                bool torn = false;
+                expect(d, at[k][0], at[k][1], px, pz, bend, torn);
+                const float bent = on_workers.bent_at(px, pz);
+                const bool gone = on_workers.gone_at(px, pz);
+                GIANT_CHECK(bent == alone.bent_at(px, pz) && gone == alone.gone_at(px, pz));
+                const float want = static_cast<float>(bend) / static_cast<float>(k_stand_ticks);
+                if (std::fabs(bent - want) > 1e-6f || gone != torn) ++wrong;
+                if (bend > 0 && on_workers.find(world::cell_of({px, 0.0, pz})) == nullptr) ++missed;
+                ++checked;
+            }
+        }
+        // (A texel right on a boundary may round the other way: e squared, not e, decides it.)
+        GIANT_CHECK(missed == 0 && wrong * 100000 <= checked);
+    }
+}

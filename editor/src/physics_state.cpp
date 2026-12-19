@@ -540,7 +540,7 @@ usize PhysicsState::dent(world::Scene& scene, const world::Dent& dent, const DVe
     restore_ground(scene); // (stopped and started again since: that first)
     std::vector<world::CellCoord> changed;
     m_ground.dent(scene.terrain, dent, at.x, at.z, changed);
-    m_crush.press(dent, at.x, at.z, m_crushed); // (foliage bends where the ground did not change too)
+    m_crush.press(dent, at.x, at.z, m_crushed, &m_jobs); // (foliage bends where the ground did not change too)
     if (m_crushed.size() > 4 * world::k_max_crush_tiles) sort_cells(m_crushed); // (nobody taking them: kept short)
     if (!changed.empty()) {
         if (m_dents.size() == k_dents_kept) {
