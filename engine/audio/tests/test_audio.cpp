@@ -316,6 +316,39 @@ GIANT_TEST("audio mixer: the reverb send rings on after the sound, longer for a 
     GIANT_CHECK(short_tail > 0.0 && long_tail > short_tail * 10.0);
 }
 
+GIANT_TEST("audio mixer: muted, nothing reaches the speakers but the mix keeps its time; ramped, no click") {
+    Mixer m;
+    const SoundId tone = m.add_sound(synth_tone(440.0f, 2.0f));
+    const SoundId click = m.add_sound(synth_click());
+    m.play({tone, {Tap{0.0, 1.0f, 20000.0f, {0, 0, 1}}}, 0.0f, 1.0f}); // from the front: both ears alike
+    std::vector<float> out = render(m, 0.05 + 1.0 / 1760.0);           // (to near a crest of the tone)
+    GIANT_CHECK(first_over(out, 0, 0.1f) >= 0);
+    m.muted = true;
+    out = render(m, 0.1);
+    // Ramped down over k_gain_ease (240 frames): not cut (a cut at the crest would step by about 0.35), then silent.
+    GIANT_CHECK(std::fabs(out[0]) > 0.2f);
+    float step = 0.0f;
+    for (usize f = 1; f < out.size() / 2; ++f) step = std::max(step, std::fabs(out[f * 2] - out[(f - 1) * 2]));
+    GIANT_CHECK(step < 0.05f);
+    const usize ramp = static_cast<usize>(Mixer::k_gain_ease * k_sample_rate);
+    for (usize f = ramp + 1; f < out.size() / 2; ++f) GIANT_CHECK(out[f * 2] == 0.0f && out[f * 2 + 1] == 0.0f);
+    GIANT_CHECK(m.stats().gain == 0.0f && m.stats().voices == 1 && m.stats().peak > 0.1f); // still mixed
+    // A click from the right due while muted: it plays, unheard, in its time, and is not heard later.
+    m.play({click, {Tap{0.05, 1.0f, 20000.0f, {1, 0, 0}}}, 0.0f, 1.0f});
+    out = render(m, 0.2);
+    GIANT_CHECK(first_over(out, 1, 1e-9f) == -1);
+    // Let go: ramped in, the tone where it is by now, and the right ear no louder than the left (no click).
+    m.muted = false;
+    out = render(m, 0.05);
+    GIANT_CHECK(std::fabs(out[0]) < 0.01f && std::fabs(out[1]) < 0.01f);
+    GIANT_CHECK(first_over(out, 0, 0.1f) > 0);
+    for (usize f = 0; f < out.size() / 2; ++f) GIANT_CHECK(std::fabs(out[f * 2 + 1] - out[f * 2]) < 1e-5f);
+    GIANT_CHECK(m.stats().gain == 1.0f);
+    // The tone ends at its time (2 s), not as late as it was muted.
+    out = render(m, 2.0 - 0.4 + 0.01);
+    GIANT_CHECK(m.stats().voices == 0);
+}
+
 GIANT_TEST("audio mixer: played from one thread, rendered on another") {
     Mixer m;
     const SoundId click = m.add_sound(synth_click());
