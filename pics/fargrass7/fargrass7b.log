@@ -1,0 +1,38 @@
+﻿[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on wasapi
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] editor: first frame drawn
+[info] editor: imported @tree/broadleaf/1/wood: 23427 triangles, 489 clusters in 9 levels (0.11 s)
+[info] editor: imported @tree/broadleaf/1/leaves: 175896 triangles, 4641 clusters in 10 levels (0.20 s)
+[info] editor: imported @tree/broadleaf/2/wood: 25686 triangles, 526 clusters in 9 levels (0.12 s)
+[info] editor: imported @tree/broadleaf/2/leaves: 176208 triangles, 4684 clusters in 10 levels (0.19 s)
+[info] editor: imported @tree/broadleaf/3/wood: 24030 triangles, 481 clusters in 9 levels (0.11 s)
+[info] editor: imported @tree/broadleaf/3/leaves: 176064 triangles, 4688 clusters in 10 levels (0.19 s)
+[info] editor: imported @tree/conifer/1/wood: 28328 triangles, 679 clusters in 9 levels (0.17 s)
+[info] editor: imported @tree/conifer/1/leaves: 197584 triangles, 8322 clusters in 11 levels (0.34 s)
+[info] editor: imported @tree/conifer/2/wood: 35502 triangles, 862 clusters in 10 levels (0.18 s)
+[info] editor: imported @tree/conifer/2/leaves: 197000 triangles, 8305 clusters in 11 levels (0.34 s)
+[info] editor: imported C:/Users/gagem/AppData/Local/Temp/tmp5xgz4hr1/clump.glb: 54 triangles, 1 clusters in 1 levels (0.00 s)
+[info] editor: frame time 19.738799 ms
+[info] editor: frame time 14.019363 ms
+[info] editor: frame time 16.611932 ms
+[info] editor: frame time 15.191168 ms
+[info] editor: frame time 15.171182 ms
+[info] editor: frame time 14.516705 ms
+[info] editor: frame time 14.412633 ms
+[info] editor: frame time 14.414801 ms
+[info] editor: rendered 2861 frames
+(the window is a background one: never focused, so Windows may give it less time than a window in front; the budgets were set in front)
+fargrass7b_shot {"n": 0, "what": "baseline", "file": "fargrass7b_00_baseline", "exposure": {"auto": true, "bloom": true, "measured": true, "multiplier": 3.3792033195495605, "scene_stops": -4.230614185333252}}
+fargrass7b_shot {"n": 1, "what": "baseline_repeat", "file": "fargrass7b_01_baseline_repeat", "exposure": {"auto": true, "bloom": true, "measured": true, "multiplier": 3.383786678314209, "scene_stops": -4.232569694519043}}
+fargrass7b_shot {"n": 2, "what": "far_grass_0", "file": "fargrass7b_02_far_grass_0", "exposure": {"auto": true, "bloom": true, "measured": true, "multiplier": 1.9629950523376465, "scene_stops": -3.4469876289367676}}
+fargrass7b_shot {"n": 3, "what": "grass_shade_0", "file": "fargrass7b_03_grass_shade_0", "exposure": {"auto": true, "bloom": true, "measured": true, "multiplier": 3.010427713394165, "scene_stops": -4.063899517059326}}
+fargrass7b_shot {"n": 4, "what": "debug_lighting", "file": "fargrass7b_04_debug_lighting", "exposure": {"auto": true, "bloom": true, "measured": true, "multiplier": 1.4387578964233398, "scene_stops": -2.9987549781799316}}
+fargrass7b_shot {"n": 5, "what": "debug_diffuse_light", "file": "fargrass7b_05_debug_diffuse_light", "exposure": {"auto": true, "bloom": true, "measured": true, "multiplier": 3.8390183448791504, "scene_stops": -4.414668560028076}}
+fargrass7b_shot {"n": 6, "what": "debug_specular_light", "file": "fargrass7b_06_debug_specular_light", "exposure": {"auto": true, "bloom": true, "measured": true, "multiplier": 7.001533031463623, "scene_stops": -5.281601905822754}}
+fargrass7b_shot {"n": 7, "what": "baseline_again", "file": "fargrass7b_07_baseline_again", "exposure": {"auto": true, "bloom": true, "measured": true, "multiplier": 3.3771677017211914, "scene_stops": -4.229744911193848}}
