@@ -156,6 +156,7 @@ class HandState;
 class LimbState;
 class OrderState;
 class KeyBinds;
+class CameraRigs;
 class TriggerState;
 class RideState;
 class FootfallState;
@@ -166,6 +167,7 @@ class PeopleFigures;
 class PeopleRoutines;
 class PeopleSenses;
 class PeopleTravel;
+class Profiler;
 class RagdollState;
 class GameUi;
 class GameMenus;
@@ -462,6 +464,7 @@ struct EditorState {
     RideState* rides = nullptr;   // the player on a giant's shoulder (ride_state.h); set by main
     OrderState* orders = nullptr; // what giants are told to do (order_state.h); set by main
     KeyBinds* key_binds = nullptr; // what the last bound key did (key_binds.h); set by main
+    CameraRigs* camera_rigs = nullptr; // camera rigs and shake while playing (camera_rigs.h); set by main
     TriggerState* triggers = nullptr; // trigger zones while playing (trigger_state.h); set by main
     // The people near the camera, given entities (people_state.h); set by
     // main (and tests). Null: people stay records.
@@ -518,6 +521,8 @@ struct EditorState {
     u32 water_broken_lakes = 0; // lakes not drawn: their shore crosses itself (WaterMeshes)
     float water_swell = 0.0f;   // the most the sea's swell rises now (world::swell_most, before a sea's waves)
     FrameTimes frame_times; // updated by the main loop
+    // The profiler (profiler.h: frames kept whole, hitches caught); set by main (and tests). Null: none.
+    Profiler* profiler = nullptr;
     bool quit_requested = false;
     // The program runs as a game (--game <world>): the game's menus lead (game_menus.h), its UI
     // always shows, and no editor panel is drawn. Set by main (and tests).
@@ -672,6 +677,8 @@ void register_ride_commands(ai::CommandRegistry& registry, EditorState& state);
 void connect_orders(EditorState& state);
 // bind_key, unbind_key, press_key, get_key_binds: keys that run commands while playing (key_binds.h).
 void register_key_bind_commands(ai::CommandRegistry& registry, EditorState& state);
+// set_camera_rig, remove_camera_rig, get_camera_rigs, use_camera_rig, shake_camera (camera_rigs.h).
+void register_camera_rig_commands(ai::CommandRegistry& registry, EditorState& state);
 // set_trigger, remove_trigger, get_triggers, enable_trigger: zones that run commands as things go in
 // or come out while playing (trigger_state.h; kept with the scene as world::TriggerZone).
 void register_trigger_commands(ai::CommandRegistry& registry, EditorState& state);
@@ -697,6 +704,11 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state);
 void register_asset_file_commands(ai::CommandRegistry& registry, EditorState& state);
 // find_anything, show_find_anything, show_asset_drawer (find_commands.cpp); adds the default find sources.
 void register_find_commands(ai::CommandRegistry& registry, EditorState& state);
+// get_profiler, set_profiler, save_profile (profiler_commands.cpp).
+void register_profiler_commands(ai::CommandRegistry& registry, EditorState& state);
+// set_sound_emitter, remove_sound_emitter, get_sound_emitters, play_sound_emitter, set_reverb_zone,
+// remove_reverb_zone, get_reverb_zones (sound_commands.cpp).
+void register_sound_commands(ai::CommandRegistry& registry, EditorState& state);
 // Once a frame (main): finished copies said in the log, looked at again and picked in the Assets panel.
 void take_imports(EditorState& state);
 // The person's answer to EditorState::mods_scripts_request, given in the editor's window (the panels'

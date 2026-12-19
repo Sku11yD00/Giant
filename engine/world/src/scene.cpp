@@ -267,11 +267,12 @@ Scene::Identity& Scene::Identity::operator=(const Identity&) {
 Scene::Scene(const Scene& other)
     : lighting(other.lighting), kits(other.kits), prefabs(other.prefabs), terrain(other.terrain), scatter(other.scatter), scatter_graphs(other.scatter_graphs),
       recipe(other.recipe),
-      weather(other.weather), clock(other.clock), player_start(other.player_start), key_binds(other.key_binds), triggers(other.triggers),
+      weather(other.weather), clock(other.clock), player_start(other.player_start), camera_rigs(other.camera_rigs), key_binds(other.key_binds), triggers(other.triggers),
       water(other.water), places(other.places),
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
       routines(other.routines), behaviours(other.behaviours), routes(other.routes),
       particle_looks(other.particle_looks), effects(other.effects), cutscenes(other.cutscenes),
+      sound_emitters(other.sound_emitters), reverb_zones(other.reverb_zones),
       m_character_animations(other.m_character_animations),
       m_character_animations_stamp(other.m_character_animations_stamp), m_entities(other.m_entities),
       m_index(other.m_index),
@@ -281,12 +282,13 @@ Scene::Scene(const Scene& other)
 Scene::Scene(Scene&& other) noexcept
     : lighting(other.lighting), kits(std::move(other.kits)), prefabs(std::move(other.prefabs)), terrain(std::move(other.terrain)),
       scatter(std::move(other.scatter)), scatter_graphs(std::move(other.scatter_graphs)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start),
-      key_binds(std::move(other.key_binds)), triggers(std::move(other.triggers)),
+      camera_rigs(std::move(other.camera_rigs)), key_binds(std::move(other.key_binds)), triggers(std::move(other.triggers)),
       water(std::move(other.water)), places(std::move(other.places)), person_looks(std::move(other.person_looks)),
       people(std::move(other.people)), next_person_id(other.next_person_id),
       routines(std::move(other.routines)), behaviours(std::move(other.behaviours)), routes(std::move(other.routes)),
       particle_looks(std::move(other.particle_looks)),
-      effects(std::move(other.effects)), cutscenes(std::move(other.cutscenes)), m_character_animations(std::move(other.m_character_animations)),
+      effects(std::move(other.effects)), cutscenes(std::move(other.cutscenes)),
+      sound_emitters(std::move(other.sound_emitters)), reverb_zones(std::move(other.reverb_zones)), m_character_animations(std::move(other.m_character_animations)),
       m_character_animations_stamp(other.m_character_animations_stamp), m_entities(std::move(other.m_entities)),
       m_index(std::move(other.m_index)), m_next_id(other.m_next_id), m_damage(std::move(other.m_damage)),
       m_kept_kits(std::move(other.m_kept_kits)), m_game(std::move(other.m_game)),
@@ -326,6 +328,7 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         weather = other.weather;
         clock = other.clock;
         player_start = other.player_start;
+        camera_rigs = std::move(other.camera_rigs);
         key_binds = std::move(other.key_binds);
         triggers = std::move(other.triggers);
         m_character_animations = std::move(other.m_character_animations);
@@ -343,6 +346,8 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         particle_looks = std::move(other.particle_looks);
         effects = std::move(other.effects);
         cutscenes = std::move(other.cutscenes);
+        sound_emitters = std::move(other.sound_emitters);
+        reverb_zones = std::move(other.reverb_zones);
         m_entities = std::move(other.m_entities);
         m_index = std::move(other.m_index);
         m_next_id = other.m_next_id;
@@ -1062,8 +1067,70 @@ Json cutscenes_json(std::span<const Cutscene> cutscenes) {
     return list;
 }
 
+Json sound_emitters_json(std::span<const SoundEmitter> emitters) {
+    Json list = Json::array();
+    const SoundEmitter d;
+    for (const SoundEmitter& e : emitters) {
+        Json one{{"name", e.name}, {"sound", e.sound}, {"position", dvec3_json(e.position)}};
+        if (e.entity != 0) one["entity"] = e.entity;
+        if (e.loudness != d.loudness) one["loudness"] = e.loudness;
+        if (e.reach != d.reach) one["reach"] = e.reach;
+        if (e.size != d.size) one["size"] = e.size;
+        if (e.occlude != d.occlude) one["occlude"] = e.occlude;
+        if (e.through != d.through) one["through"] = e.through;
+        if (e.playing != d.playing) one["playing"] = e.playing;
+        list.push_back(std::move(one));
+    }
+    return list;
+}
+
+Json reverb_zones_json(std::span<const ReverbZone> zones) {
+    Json list = Json::array();
+    const ReverbZone d;
+    for (const ReverbZone& z : zones) {
+        Json one{{"name", z.name},
+                 {"shape", to_string(z.shape)},
+                 {"position", dvec3_json(z.position)},
+                 {"size", Json::array({z.size.x, z.size.y, z.size.z})},
+                 {"seconds", z.seconds},
+                 {"wet", z.wet}};
+        if (z.yaw_degrees != 0.0f) one["yaw"] = z.yaw_degrees;
+        if (z.blend != d.blend) one["blend"] = z.blend;
+        if (!z.enabled) one["enabled"] = false;
+        list.push_back(std::move(one));
+    }
+    return list;
+}
+
 Json player_start_json(const PlayerStart& s) {
     return {{"position", dvec3_json(s.position)}, {"yaw", s.yaw_degrees}};
+}
+
+Json camera_rigs_json(const std::vector<CameraRig>& rigs) {
+    Json list = Json::array();
+    const CameraRig d;
+    const auto vec = [](const Vec3& v) { return Json::array({v.x, v.y, v.z}); };
+    for (const CameraRig& r : rigs) {
+        // (Every field not at its default, whatever the kind: one changed later finds its own again.)
+        Json one{{"name", r.name}, {"kind", to_string(r.kind)}};
+        if (r.target != 0) one["target"] = r.target;
+        if (!(r.offset == d.offset)) one["offset"] = vec(r.offset);
+        if (r.distance != d.distance) one["distance"] = r.distance;
+        if (r.yaw_degrees != d.yaw_degrees) one["yaw"] = r.yaw_degrees;
+        if (r.pitch_degrees != d.pitch_degrees) one["pitch"] = r.pitch_degrees;
+        if (r.orbit_speed != d.orbit_speed) one["orbit_speed"] = r.orbit_speed;
+        if (!(r.position == d.position)) one["position"] = dvec3_json(r.position);
+        if (r.look_at != d.look_at) one["look_at"] = r.look_at;
+        if (!(r.look_offset == d.look_offset)) one["look_offset"] = vec(r.look_offset);
+        if (r.damping != d.damping) one["damping"] = r.damping;
+        if (r.look_damping != d.look_damping) one["look_damping"] = r.look_damping;
+        if (r.collide != d.collide) one["collide"] = r.collide;
+        if (r.scale_with_target != d.scale_with_target) one["scale_with_target"] = r.scale_with_target;
+        if (r.fov_degrees != d.fov_degrees) one["fov"] = r.fov_degrees;
+        if (r.sway != d.sway) one["sway"] = r.sway;
+        list.push_back(std::move(one));
+    }
+    return list;
 }
 
 Json trigger_actions_json(const std::vector<TriggerAction>& actions) {
@@ -1752,6 +1819,42 @@ std::string character_animations_problem(const std::vector<CharacterAnimations>&
     return {};
 }
 
+const char* to_string(CameraRigKind kind) {
+    switch (kind) {
+    case CameraRigKind::follow: return "follow";
+    case CameraRigKind::orbit: return "orbit";
+    case CameraRigKind::fixed: return "fixed";
+    }
+    return "follow";
+}
+
+std::optional<CameraRigKind> camera_rig_kind_from_string(std::string_view name) {
+    for (const CameraRigKind k : {CameraRigKind::follow, CameraRigKind::orbit, CameraRigKind::fixed}) {
+        if (name == to_string(k)) return k;
+    }
+    return std::nullopt;
+}
+
+std::string camera_rig_problem(const CameraRig& r) {
+    if (r.name.empty() || r.name.size() > k_max_name_bytes) return "a name of 1 to " + std::to_string(k_max_name_bytes) + " bytes is needed";
+    if (std::any_of(r.name.begin(), r.name.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7f; })) {
+        return "its name must be one line, without control characters";
+    }
+    const auto in = [](double v, double lo, double hi) { return std::isfinite(v) && v >= lo && v <= hi; };
+    for (const float v : {r.offset.x, r.offset.y, r.offset.z, r.look_offset.x, r.look_offset.y, r.look_offset.z}) {
+        if (!in(v, -10000.0, 10000.0)) return "its offsets must be -10000 to 10000 m";
+    }
+    if (!in(r.position.x, -1e8, 1e8) || !in(r.position.y, -1e8, 1e8) || !in(r.position.z, -1e8, 1e8)) return "its position must be finite, within 1e8 m";
+    if (!in(r.distance, 0.5, 10000.0)) return "its distance must be 0.5 to 10000 m";
+    if (!in(r.yaw_degrees, -360.0, 360.0)) return "its yaw must be -360 to 360 degrees";
+    if (!in(r.pitch_degrees, -89.0, 89.0)) return "its pitch must be -89 to 89 degrees";
+    if (!in(r.orbit_speed, -720.0, 720.0)) return "its orbit speed must be -720 to 720 degrees a second";
+    if (!in(r.damping, 0.0, 10.0) || !in(r.look_damping, 0.0, 10.0)) return "its damping must be 0 to 10 seconds";
+    if (!(r.fov_degrees == 0.0f || in(r.fov_degrees, 10.0, 150.0))) return "its fov must be 0 (the view's own) or 10 to 150 degrees";
+    if (!in(r.sway, 0.0, 10.0)) return "its sway must be 0 to 10 degrees";
+    return {};
+}
+
 std::string key_bind_problem(const KeyBind& bind) {
     const auto word = [](char ch) { return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_'; };
     if (bind.key.empty() || bind.key.size() > 16 || !std::all_of(bind.key.begin(), bind.key.end(), word)) {
@@ -1875,6 +1978,7 @@ std::string save_scene(const Scene& scene) {
     if (scene.player_start) {
         out["player_start"] = player_start_json(*scene.player_start);
     }
+    if (!scene.camera_rigs.empty()) out["camera_rigs"] = camera_rigs_json(scene.camera_rigs);
     if (!scene.triggers.empty()) out["triggers"] = triggers_json(scene.triggers);
     if (!scene.key_binds.empty()) {
         out["key_binds"] = key_binds_json(scene.key_binds);
@@ -1895,6 +1999,8 @@ std::string save_scene(const Scene& scene) {
         out["effects"] = effects_json(scene.effects);
     }
     if (!scene.cutscenes.empty()) out["cutscenes"] = cutscenes_json(scene.cutscenes);
+    if (!scene.sound_emitters.empty()) out["sound_emitters"] = sound_emitters_json(scene.sound_emitters);
+    if (!scene.reverb_zones.empty()) out["reverb_zones"] = reverb_zones_json(scene.reverb_zones);
     if (const Terrain& t = scene.terrain;
         !t.empty() || t.samples() != k_default_terrain_samples || !(t.material == TerrainMaterial{})) {
         out["terrain"] = terrain_json(t);
@@ -2172,6 +2278,57 @@ void read_player_start(const Json& json, std::optional<PlayerStart>& out, std::s
     r.number("yaw", s.yaw_degrees, -180, 180);
     r.finish();
     if (r.ok()) out = s;
+}
+
+void read_camera_rigs(Reader& root, std::vector<CameraRig>& out, std::string& error) {
+    const Json* list = root.get("camera_rigs", false);
+    if (list == nullptr || !root.ok()) return;
+    if (!list->is_array() || list->size() > k_max_camera_rigs) {
+        root.fail("camera_rigs", "must be an array of at most " + std::to_string(k_max_camera_rigs) + " rigs");
+        return;
+    }
+    std::vector<CameraRig> rigs;
+    for (usize i = 0; i < list->size() && error.empty(); ++i) {
+        Reader r((*list)[i], "camera_rigs[" + std::to_string(i) + "]", error);
+        CameraRig c;
+        r.string("name", c.name, true, k_max_name_bytes);
+        std::string kind = to_string(c.kind);
+        r.string("kind", kind);
+        if (r.ok()) {
+            if (const auto parsed = camera_rig_kind_from_string(kind)) c.kind = *parsed;
+            else r.fail("kind", "must be follow, orbit or fixed");
+        }
+        if (const Json* t = r.get("target", false); t != nullptr && r.ok()) {
+            if (!t->is_number_unsigned()) r.fail("target", "must be an entity id (0: the player)");
+            else c.target = t->get<u64>();
+        }
+        r.vec3("offset", c.offset, -10000, 10000);
+        r.number("distance", c.distance, 0.5, 10000);
+        r.number("yaw", c.yaw_degrees, -360, 360);
+        r.number("pitch", c.pitch_degrees, -89, 89);
+        r.number("orbit_speed", c.orbit_speed, -720, 720);
+        r.vec3("position", c.position, -1e8, 1e8);
+        r.boolean("look_at", c.look_at);
+        r.vec3("look_offset", c.look_offset, -10000, 10000);
+        r.number("damping", c.damping, 0, 10);
+        r.number("look_damping", c.look_damping, 0, 10);
+        r.boolean("collide", c.collide);
+        r.boolean("scale_with_target", c.scale_with_target);
+        r.number("fov", c.fov_degrees, 0, 150);
+        r.number("sway", c.sway, 0, 10);
+        r.finish();
+        if (!r.ok()) return;
+        if (const std::string problem = camera_rig_problem(c); !problem.empty()) {
+            r.fail("", problem);
+            return;
+        }
+        if (std::any_of(rigs.begin(), rigs.end(), [&](const CameraRig& o) { return o.name == c.name; })) {
+            r.fail("name", "is used twice");
+            return;
+        }
+        rigs.push_back(std::move(c));
+    }
+    if (error.empty()) out = std::move(rigs);
 }
 
 void read_trigger_actions(Reader& r, const char* key, std::vector<TriggerAction>& out) {
@@ -2719,6 +2876,48 @@ void read_one_cutscene(Reader& r, Cutscene& c, std::string& error) {
     std::stable_sort(c.clips.begin(), c.clips.end(), [](const ClipEvent& a, const ClipEvent& b) { return a.t < b.t; });
     std::stable_sort(c.sounds.begin(), c.sounds.end(), [](const SoundEvent& a, const SoundEvent& b) { return a.t < b.t; });
     if (const auto bad = check_cutscene(c)) r.fail("", *bad);
+}
+
+void read_sound_emitters(Reader& root, std::vector<SoundEmitter>& out, std::string& error) {
+    read_named_list(root, "sound_emitters", k_max_sound_emitters, out, error, [&](Reader& r, const std::string&, SoundEmitter& e) {
+        r.string("name", e.name, true, k_max_name_bytes);
+        r.string("sound", e.sound, true, k_max_sound_name_bytes);
+        r.get("position", true);
+        r.vec3("position", e.position, -1e8, 1e8);
+        r.id("entity", e.entity, false, k_max_any_entity_id);
+        r.number("loudness", e.loudness, 0, k_max_sound_loudness);
+        r.number("reach", e.reach, 1, k_max_sound_reach);
+        r.number("size", e.size, 0, 100);
+        r.boolean("occlude", e.occlude);
+        r.number("through", e.through, 0, 1);
+        r.boolean("playing", e.playing);
+        if (r.ok()) {
+            if (const std::string bad = sound_emitter_problem(e); !bad.empty()) r.fail("", bad);
+        }
+    });
+}
+
+void read_reverb_zones(Reader& root, std::vector<ReverbZone>& out, std::string& error) {
+    read_named_list(root, "reverb_zones", k_max_reverb_zones, out, error, [&](Reader& r, const std::string&, ReverbZone& z) {
+        r.string("name", z.name, true, k_max_name_bytes);
+        std::string shape = to_string(z.shape);
+        r.string("shape", shape, false, 16);
+        if (r.ok()) {
+            if (const auto parsed = reverb_shape_from_string(shape)) z.shape = *parsed;
+            else r.fail("shape", "must be box or sphere");
+        }
+        r.get("position", true);
+        r.vec3("position", z.position, -1e8, 1e8);
+        r.vec3("size", z.size, 0.01, k_max_reverb_zone_size);
+        r.number("yaw", z.yaw_degrees, -360, 360);
+        r.number("seconds", z.seconds, 0.1, k_max_reverb_seconds);
+        r.number("wet", z.wet, 0, 2);
+        r.number("blend", z.blend, 0, 100);
+        r.boolean("enabled", z.enabled);
+        if (r.ok()) {
+            if (const std::string bad = reverb_zone_problem(z); !bad.empty()) r.fail("", bad);
+        }
+    });
 }
 
 void read_cutscenes(Reader& root, std::vector<Cutscene>& out, std::string& error) {
@@ -4758,6 +4957,7 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
         read_player_start(*start, scene.player_start, error);
     }
     read_key_binds(root, scene.key_binds, error);
+    read_camera_rigs(root, scene.camera_rigs, error);
     read_triggers(root, scene.triggers, error);
     std::vector<CharacterAnimations> animated;
     read_character_animations(root, animated, error);
@@ -4774,6 +4974,8 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     read_particle_looks(root, scene.particle_looks, error);
     read_effects(root, scene.effects, error);
     read_cutscenes(root, scene.cutscenes, error);
+    read_sound_emitters(root, scene.sound_emitters, error);
+    read_reverb_zones(root, scene.reverb_zones, error);
     if (const Json* terrain = root.get("terrain", false); terrain != nullptr && root.ok()) {
         read_terrain(*terrain, scene.terrain, error);
     }
@@ -4909,6 +5111,7 @@ std::string save_world_index(const WorldIndex& world) {
     if (world.player_start) {
         out["player_start"] = player_start_json(*world.player_start);
     }
+    if (!world.camera_rigs.empty()) out["camera_rigs"] = camera_rigs_json(world.camera_rigs);
     if (!world.triggers.empty()) out["triggers"] = triggers_json(world.triggers);
     if (!world.key_binds.empty()) {
         out["key_binds"] = key_binds_json(world.key_binds);
@@ -4929,6 +5132,8 @@ std::string save_world_index(const WorldIndex& world) {
         out["effects"] = effects_json(world.effects);
     }
     if (!world.cutscenes.empty()) out["cutscenes"] = cutscenes_json(world.cutscenes);
+    if (!world.sound_emitters.empty()) out["sound_emitters"] = sound_emitters_json(world.sound_emitters);
+    if (!world.reverb_zones.empty()) out["reverb_zones"] = reverb_zones_json(world.reverb_zones);
     std::vector<std::string> meshes = world.meshes;
     std::sort(meshes.begin(), meshes.end());
     meshes.erase(std::unique(meshes.begin(), meshes.end()), meshes.end());
@@ -4997,6 +5202,7 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
         read_player_start(*start, world.player_start, error);
     }
     read_key_binds(root, world.key_binds, error);
+    read_camera_rigs(root, world.camera_rigs, error);
     read_triggers(root, world.triggers, error);
     read_character_animations(root, world.character_animations, error);
     read_kits(root, world.kits, error);
@@ -5011,6 +5217,8 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
     read_particle_looks(root, world.particle_looks, error);
     read_effects(root, world.effects, error);
     read_cutscenes(root, world.cutscenes, error);
+    read_sound_emitters(root, world.sound_emitters, error);
+    read_reverb_zones(root, world.reverb_zones, error);
     if (const Json* meshes = root.get("meshes", false); meshes != nullptr && root.ok()) {
         if (!meshes->is_array()) {
             root.fail("meshes", "must be an array of paths");

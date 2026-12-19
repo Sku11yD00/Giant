@@ -91,7 +91,8 @@ bool contains_ignoring_case(const std::string& text, const std::string& needle) 
 } // namespace
 
 EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, const LogHistory& log)
-    : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_timeline(commands, state), m_assets(commands, state), m_quick(commands, state) {
+    : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_timeline(commands, state), m_assets(commands, state), m_quick(commands, state),
+      m_profiler(commands, state) {
     // Every panel, in one list (editor_layout.h): a new one is one more line here (or an add_panel from
     // its own file), and it is in the Window menu, the layouts and list_panels/show_panel by itself.
     EditorLayout& layout = m_state.layout;
@@ -135,6 +136,9 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
         [this] { m_assets.draw(); });
     add(k_log, "Debug", DockSlot::bottom, "Messages, warnings and errors.", [this] { draw_log(); });
     add(k_engine, "Debug", DockSlot::bottom, "Frame times, GPU passes and counts.", [this] { draw_engine(m_frame); });
+    add(ProfilerPanel::k_name, "Debug", DockSlot::bottom,
+        "The last 600 frames as bars split by what each was spent on, hitches caught, a frame's phases and GPU passes.",
+        [this] { m_profiler.draw(); }, false);
     // (Not every frame: whenever it is next looked at, the chat's box takes the keys only when asked.)
     layout.find(k_chat)->hidden = [this] { m_chat_focus = false; };
     layout.find(ScatterGraphPanel::k_name)->hidden = [this] { m_scatter_graph.hidden(); };

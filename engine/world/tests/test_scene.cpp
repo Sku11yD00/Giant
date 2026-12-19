@@ -1849,6 +1849,167 @@ GIANT_TEST("scene: list_edits goes up when the entity list changes, not when an 
     GIANT_CHECK(scene.list_edits() == start + 6);
 }
 
+GIANT_TEST("world: sound emitters and reverb zones are saved and read back; bad ones refused; a zone's weight by depth") {
+    using namespace giant::world;
+    Scene scene;
+    SoundEmitter radio;
+    radio.name = "radio";
+    radio.sound = "tone";
+    radio.position = {1.0, 2.0, 3.0};
+    radio.entity = 7;
+    radio.loudness = 2.5f;
+    radio.reach = 60.0f;
+    radio.size = 1.0f;
+    radio.occlude = false;
+    radio.through = 0.3f;
+    radio.playing = false;
+    SoundEmitter plain;
+    plain.name = "stream";
+    plain.sound = "river";
+    scene.sound_emitters = {radio, plain};
+    ReverbZone cave;
+    cave.name = "cave";
+    cave.shape = ReverbShape::sphere;
+    cave.position = {10.0, 0.0, -5.0};
+    cave.size = {30.0f, 30.0f, 30.0f};
+    cave.seconds = 6.0f;
+    cave.wet = 0.8f;
+    cave.blend = 3.0f;
+    cave.enabled = false;
+    ReverbZone room;
+    room.name = "room";
+    room.yaw_degrees = 30.0f;
+    scene.reverb_zones = {cave, room};
+    Scene back;
+    GIANT_CHECK(!load_scene(save_scene(scene), back));
+    GIANT_CHECK(back.sound_emitters == scene.sound_emitters && back.reverb_zones == scene.reverb_zones);
+    WorldIndex index;
+    index.sound_emitters = scene.sound_emitters;
+    index.reverb_zones = scene.reverb_zones;
+    WorldIndex index_back;
+    GIANT_CHECK(!load_world_index(save_world_index(index), index_back));
+    GIANT_CHECK(index_back.sound_emitters == index.sound_emitters && index_back.reverb_zones == index.reverb_zones);
+    // Refused: no sound, a reach under 1, a second of the same name, a zone of no size, a tail past 12 s.
+    const auto refused = [](const std::string& text) {
+        Scene s;
+        return load_scene(text, s).has_value();
+    };
+    SoundEmitter bad = plain;
+    bad.sound.clear();
+    GIANT_CHECK(!sound_emitter_problem(bad).empty());
+    bad = plain;
+    bad.reach = 0.5f;
+    GIANT_CHECK(!sound_emitter_problem(bad).empty());
+    bad = plain;
+    bad.name = "two\nlines";
+    GIANT_CHECK(!sound_emitter_problem(bad).empty());
+    ReverbZone bad_zone = room;
+    bad_zone.size = {0.0f, 1.0f, 1.0f};
+    GIANT_CHECK(!reverb_zone_problem(bad_zone).empty());
+    bad_zone = room;
+    bad_zone.seconds = 13.0f;
+    GIANT_CHECK(!reverb_zone_problem(bad_zone).empty());
+    Scene twice = scene;
+    twice.sound_emitters.push_back(plain);
+    GIANT_CHECK(refused(save_scene(twice)));
+    // Read from text: a bad shape, a key not known, a short reach, a size of two numbers, no position.
+    std::string good;
+    for (const char c : save_scene(scene)) // (compact: none of its strings hold spaces)
+        if (c != ' ' && c != '\n') good += c;
+    GIANT_CHECK(!refused(good));
+    const auto with = [&](const std::string& from, const std::string& to) {
+        std::string t = good;
+        const usize at = t.find(from);
+        GIANT_CHECK(at != std::string::npos);
+        if (at != std::string::npos) t.replace(at, from.size(), to);
+        return t;
+    };
+    GIANT_CHECK(refused(with("\"shape\":\"sphere\"", "\"shape\":\"cone\"")));
+    GIANT_CHECK(refused(with("\"name\":\"stream\"", "\"name\":\"stream\",\"pitch\":2")));
+    GIANT_CHECK(refused(with("\"reach\":60.0", "\"reach\":0.5")));
+    GIANT_CHECK(refused(with("\"size\":[30.0,30.0,30.0]", "\"size\":[30.0,30.0]")));
+    GIANT_CHECK(refused(with("\"sound\":\"river\"", "\"sound\":\"riv\\ner\"")));
+    // Weight: 0 outside, rising over the blend, 1 deeper; a box turned by its yaw.
+    ReverbZone box;
+    box.size = {10.0f, 4.0f, 2.0f};
+    box.blend = 1.0f;
+    GIANT_CHECK(reverb_zone_weight(box, {6.0, 0.0, 0.0}) == 0.0f);
+    GIANT_CHECK(std::fabs(reverb_zone_weight(box, {4.5, 0.0, 0.0}) - 0.5f) < 1e-5f);
+    GIANT_CHECK(reverb_zone_weight(box, {0.0, 0.0, 0.0}) == 1.0f);
+    box.yaw_degrees = 90.0f; // its long side now along z
+    GIANT_CHECK(reverb_zone_weight(box, {0.0, 0.0, 4.5}) > 0.4f && reverb_zone_weight(box, {4.5, 0.0, 0.0}) == 0.0f);
+    // The way it turns, as a camera's (+yaw turns -Z towards -X): a box 10 long along its own -Z end,
+    // turned 30 degrees, reaches towards -X.
+    ReverbZone arm;
+    arm.size = {1.0f, 1.0f, 10.0f};
+    arm.position = {0.0, 0.0, 0.0};
+    arm.yaw_degrees = 30.0f;
+    arm.blend = 0.0f;
+    const double s30 = 0.5, c30 = 0.8660254;
+    GIANT_CHECK(reverb_zone_weight(arm, {-4.0 * s30, 0.0, -4.0 * c30}) == 1.0f);
+    GIANT_CHECK(reverb_zone_weight(arm, {4.0 * s30, 0.0, -4.0 * c30}) == 0.0f);
+    // A blend past half the smallest side: full at the middle.
+    ReverbZone small;
+    small.size = {1.0f, 1.0f, 1.0f};
+    small.blend = 1.0f;
+    GIANT_CHECK(reverb_zone_weight(small, {0.0, 0.0, 0.0}) == 1.0f);
+    ReverbZone ball;
+    ball.shape = ReverbShape::sphere;
+    ball.size = {10.0f, 10.0f, 10.0f};
+    ball.blend = 0.0f;
+    GIANT_CHECK(reverb_zone_weight(ball, {0.0, 4.9, 0.0}) == 1.0f && reverb_zone_weight(ball, {0.0, 5.1, 0.0}) == 0.0f);
+}
+
+GIANT_TEST("world: camera rigs save and load with a scene and a world, only when there are some, and are checked") {
+    Scene scene;
+    GIANT_CHECK(!contains(save_scene(scene), "camera_rigs"));
+    CameraRig a;
+    a.name = "behind her";
+    a.target = 42;
+    a.offset = {1.0f, 3.0f, -9.0f};
+    a.damping = 0.4f;
+    a.fov_degrees = 50.0f;
+    CameraRig b;
+    b.name = "round";
+    b.kind = CameraRigKind::orbit;
+    b.distance = 30.0f;
+    b.orbit_speed = -15.0f;
+    b.collide = false;
+    b.sway = 1.5f;
+    CameraRig c;
+    c.name = "tower";
+    c.kind = CameraRigKind::fixed;
+    c.position = {12.5, 40.0, -3e6};
+    c.look_at = false;
+    c.yaw_degrees = 30.0f;
+    c.pitch_degrees = -45.0f;
+    scene.camera_rigs = {a, b, c};
+    const std::string text = save_scene(scene);
+    GIANT_CHECK(contains(text, "\"camera_rigs\"") && contains(text, "behind her") && contains(text, "\"orbit_speed\": -15"));
+    Scene loaded;
+    GIANT_CHECK(!load_scene(text, loaded).has_value() && loaded.camera_rigs == scene.camera_rigs);
+    GIANT_CHECK(save_scene(loaded) == text);
+    const Scene copy = scene;
+    GIANT_CHECK(copy.camera_rigs == scene.camera_rigs);
+    Scene moved = std::move(loaded);
+    GIANT_CHECK(moved.camera_rigs == scene.camera_rigs);
+    Scene assigned;
+    assigned = std::move(moved);
+    GIANT_CHECK(assigned.camera_rigs == scene.camera_rigs);
+    WorldIndex world;
+    GIANT_CHECK(!contains(save_world_index(world), "camera_rigs"));
+    world.camera_rigs = scene.camera_rigs;
+    WorldIndex back;
+    GIANT_CHECK(!load_world_index(save_world_index(world), back).has_value() && back.camera_rigs == world.camera_rigs);
+    for (const char* bad : {R"({})", R"([{}])", R"([{"name": "x", "kind": "crane"}])", R"([{"name": "x", "distance": 0.1}])",
+                            R"([{"name": "x", "pitch": 90}])", R"([{"name": "x", "fov": 5}])", R"([{"name": "x", "target": -1}])",
+                            R"([{"name": "x"}, {"name": "x"}])", R"([{"name": "x", "zoom": 1}])", R"([{"name": "a\nb"}])"}) {
+        Scene refused;
+        const auto error = load_scene(std::string(R"({"format": "giant-scene", "version": 1, "camera_rigs": )") + bad + "}", refused);
+        GIANT_CHECK(error.has_value() && contains(error->message, "camera_rigs"));
+    }
+}
+
 GIANT_TEST("world: trigger zones hold what is inside them, turned by their yaw; a sphere by its size across") {
     TriggerZone box;
     box.name = "door";

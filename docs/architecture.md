@@ -9728,7 +9728,51 @@ board it would go through, or a glance off, are not followed; a resolved
 shot is); the far ground past the terrain's tiles is not met; there is no
 Doppler, and wind does not carry sound.
 
-The water's sound (water plan W5d). The mixer plays up to 8 sounds round
+Sound emitters and reverb zones (s&box's sound points and Steam Audio
+reverb, Unity's AudioSource and AudioReverbZone; `world/soundscape.h`,
+kept with the scene and the world index, set by `set_sound_emitter` and
+`set_reverb_zone`). An emitter is a sound played round and round from a
+place or an entity (where it is drawn, plus an offset). Each frame
+`AudioState::set_soundscape` (after the water, before `update`) weighs
+every emitter at the camera: its loudness by `distance_gain` (the air's
+share counted as for plays), faded out over the last fifth of its reach,
+times its `through` when it was last found occluded; the 12 loudest go to
+the mixer's ambience slots 4 to 15 (`Mixer::set_ambience`, eased on the
+audio thread), each keeping its slot while it stays among them (a slot
+handed on fades the old sound out first). Occlusion is one ray from the
+listener (`ray_cast`: bodies, then the terrain marched; characters let
+through, and the emitter's own entity's bodies), stopping `size` (at least
+0.5 m) short of the emitter; blocked, it is heard at `through`
+(default 0.15, about 16 dB) with its highs over 900 Hz gone. Rays a
+frame: the 12 heard, then those never looked at, then the rest in turn
+from where the last frame stopped, 16 in all (1024 emitters among walls
+cost about 22 us a frame in a release build). Within `size` (and from
+1 m to 2 m of any) a slot is spread all round, so walking through one
+does not swing it from ear to ear. Whether one may be heard goes by its
+level in the open (so one found behind a wall is still looked at again,
+and one gone out of hearing is found afresh when it comes back); which
+are heard goes by the level as last found; one whose sound is not loaded
+takes no slot. What is kept for each (slot, occlusion) is matched by
+name, so adding or taking one away does not move the others. A game may
+switch one for its play (`play_sound_emitter`, on the key list; kept in
+a game save, forgotten when play stops).
+
+A reverb zone is a box or a sphere with a tail `seconds` long and `wet`.
+The one the listener is most in (`reverb_zone_weight`: depth over its
+`blend`, ties to the smaller: a room in a hall) shapes every play sent
+meanwhile (`AudioState::send`, through which all of the editor's plays
+go): its send and its tail's length move from the traced ones toward
+`wet` times its loudest tap and the zone's length by the weight. From
+half way in, the mixer's `set_room` holds the tail at the zone's length
+(plays no longer set it; sent only when it changes), and the emitters' slots send `wet` times the
+weight of their level into it (`Ambience::reverb_send`), so a stream heard
+in a cave rings with it. Limits: one ray an emitter (no way round an
+edge, no thickness: one wall or ten muffle alike), emitters of the same
+sound in two slots start their loops together, a zone's tail is the whole
+mix's (no two rooms heard at once), and sounds made inside a zone the
+listener is not in are traced as before.
+
+The water's sound (water plan W5d). The mixer plays up to 16 sounds round
 and round (`Mixer::set_ambience`: a slot's sound, gain, lowpass, the way
 it is heard from and how spread round it is), set each frame by the game
 and eased on the audio thread over about a quarter of a second (a slot
@@ -10585,6 +10629,47 @@ and load, settings), which also route the real mouse and keys to screens.
   saving what zones hold in a game save (a `once` zone fires again after
   loading), people gaining and losing entities as the camera moves
   counting as going in and out, and shapes other than boxes and spheres.
+- **Camera rigs.** A scene or world may hold camera rigs
+  (`world::CameraRig`, `Scene::camera_rigs`; Cinemachine's virtual
+  cameras, s&box's camera components): `follow` (an offset turned with
+  what it follows), `orbit` (a distance, a yaw round and a pitch above,
+  turning at a speed) or `fixed` (a place, looking at what it follows or
+  along its own yaw and pitch); what it follows is an entity where it is
+  drawn, or the player; with a look offset, position and look damping,
+  a field of view, a handheld sway, and `collide`. At most 256, by name
+  in the order made, `"camera_rigs": [...]` only when there are some, in
+  a scene's file and a world's `world.json`. `set_camera_rig` and
+  `remove_camera_rig` edit them (undoable); `use_camera_rig` and
+  `shake_camera` are a game's logic (keys and trigger zones may run
+  them). While playing, `CameraRigs::apply` runs after the player's
+  camera is set and before a cutscene's: the rig in use sets where the
+  view stands and looks (exponential lag; a follow rig lags what it
+  follows' place and facing apart, so a quick turn swings it round the
+  player rather than through it; the player is followed where it is
+  drawn, between the physics' steps, so it does not jitter against it;
+  offsets and distance grow with the target's size; a colliding follow
+  or orbit rig casts one ray from what it looks at to itself against the
+  fixed world, not its target's own bodies, and stands short of a hit
+  at once, so it never goes through a wall, easing back out), blended
+  from where the view was over the blend's seconds (smoothstep, the yaw
+  the short way round chosen once for the blend, the sway and the field
+  of view with it, handed back once the view is the player's again). The
+  shake is trauma (0 to 1, fading linearly over its seconds) felt as its
+  square through a few sines at unrelated rates, a phase moved on by its
+  rate: smooth, no jumps, at most 4 degrees and 12 cm; it shakes the player's eyes or the rig in use, never a
+  cutscene's camera (authored shots stay still). The player still walks
+  and looks as ever, and its figure is shown while a rig has the view
+  (`PlayState::seen_from_outside`). Play stopping or a game loaded
+  forgets the rig in use and the shake; a game save keeps where the
+  player looks and its own field of view, not a rig's. Cost: a few microseconds a frame
+  and one ray; the stress test switches 256 rigs every 7 frames over 256
+  entities, blending, colliding and shaking. Left open: rigs in the
+  editor's view (outside play), rails and dolly paths, a rig's
+  priority list or stack (the highest live one wins, as Cinemachine's),
+  a group of targets framed together, look-ahead along velocity, a dead
+  zone, roll (the camera has none), a mouse turning an orbit rig, moving
+  the player along the rig's view rather than its own, a sphere cast
+  (corners), and the rig in use kept in a game save.
 - **A world's player start.** A scene or world may name where a game
   played in it begins (`world::PlayerStart`, `Scene::player_start`: a
   position, where the player's eyes would be, and a yaw; in the text as
@@ -12129,6 +12214,31 @@ foliage too, as grown for the frame's own frustum), the sun and
   meet (coarse further out, and they lose the foot of distant things
   standing on the reflecting plane), miss emissive light and leak through
   thin walls; far voxels (the far field) do not reflect.
+
+## Profiler
+
+The profiler (`editor/src/profiler.h`, Debug > Profiler, `get_profiler`,
+`set_profiler`, `save_profile`; Unity's and Godot's profilers) keeps the last
+600 frames whole in a ring made up front: each frame's main-thread phases
+(the same `FramePhaseMs` the frame times keep: the loop's phases, the
+renderer's CPU sections, the terrain's parts), its GPU passes (the device's
+timestamps, which are of the newest finished frame, a frame or two before;
+pass names interned once, at most 255, the rest counted as "other"), the main thread's
+CPU time and the device's waits. A frame over the hitch line (1.5 times the
+median and 2 ms over it, the median found again every 60 frames; or a line
+set) is a hitch: it is kept apart with the 2 frames before it and the 2
+after it (the GPU's numbers come a frame or two late, so the hitch's own GPU
+work is in those), the newest 16, in room made up front (a hitch allocates
+nothing), so a stutter can be looked at after it scrolled away. Paused, nothing is
+added; the frame times the gates read are not touched. A frame's record
+costs a few microseconds with 48 GPU passes (a pass's name is looked for
+where it was the frame before first). The panel draws the frames as bars
+split six ways (render recording, simulation, world, editor, GPU waits and
+present, the rest), lines at 60 and 30 frames a second, hitches capped red;
+a click shows a frame's phases and passes, longest first. `save_profile`
+writes a Chrome trace: the phases laid end to end in their order inside each
+frame (their times are measured, their order within the frame is the loop's
+order, not measured), GPU passes on a track of their own.
 
 ## Frame budget (1440p, 60 fps, reference GPU, High preset)
 

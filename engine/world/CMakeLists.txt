@@ -23,6 +23,7 @@ giant_module(world
   src/effects.cpp
   src/prefab.cpp
   src/cutscene.cpp
+  src/soundscape.cpp
   src/mods.cpp
   DEPENDS core
 )
