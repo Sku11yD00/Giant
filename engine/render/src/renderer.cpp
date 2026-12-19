@@ -7802,9 +7802,10 @@ PictureLook picture_look(const RenderSettings& settings) {
     const float lift[3] = {settings.grade_lift.x, settings.grade_lift.y, settings.grade_lift.z};
     const float gamma[3] = {settings.grade_gamma.x, settings.grade_gamma.y, settings.grade_gamma.z};
     const float gain[3] = {settings.grade_gain.x, settings.grade_gain.y, settings.grade_gain.z};
-    bool graded = warm != 0.0f || tint != 0.0f;
+    const bool balanced = warm != 0.0f || tint != 0.0f;
+    bool graded = balanced;
     for (usize i = 0; i < 3; ++i) {
-        look.balance[i] = graded ? balance[i] / luminance : 1.0f;
+        look.balance[i] = balanced ? balance[i] / luminance : 1.0f;
         look.lift[i] = in_range(lift[i], -0.5f, 0.5f, 0.0f);
         look.inverse_gamma[i] = 1.0f / in_range(gamma[i], 0.25f, 4.0f, 1.0f);
         look.gain[i] = in_range(gain[i], 0.0f, 4.0f, 1.0f);

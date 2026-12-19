@@ -32,10 +32,16 @@ void lay_zone_look(render::RenderSettings& s, const world::ZoneLook& look) {
         const float share = had / (had + look.vignette);
         s.vignette_start = held(look.vignette_start + (s.vignette_start - look.vignette_start) * share, 0.0f, 0.95f, 0.4f);
     }
-    s.film_grain = held(1.0f - (1.0f - held(s.film_grain, 0.0f, 1.0f, 0.0f)) * (1.0f - look.film_grain), 0.0f, 1.0f, 0.0f);
-    s.exposure_compensation = held(s.exposure_compensation + look.exposure, -10.0f, 10.0f, 0.0f);
+    if (look.film_grain > 0.0f) {
+        s.film_grain = held(1.0f - (1.0f - held(s.film_grain, 0.0f, 1.0f, 0.0f)) * (1.0f - look.film_grain), 0.0f, 1.0f, 0.0f);
+    }
+    // (Its exposure is not a setting's: zone_exposure, on the frame's light.)
     s.tone_saturation = held(s.tone_saturation * look.saturation, 0.0f, 2.0f, 1.0f);
     s.tone_contrast = held(s.tone_contrast * look.contrast, 0.5f, 2.0f, 1.0f);
+}
+
+float zone_exposure(const world::ZoneLook& look) {
+    return std::isfinite(look.exposure) ? std::exp2(std::clamp(look.exposure, -8.0f, 8.0f)) : 1.0f;
 }
 
 namespace {
@@ -129,9 +135,10 @@ void register_look_zone_commands(ai::CommandRegistry& registry, EditorState& sta
          "(set_render_settings; never written into them), each nothing by default: `temperature` (-1 cool to 1 warm) "
          "and `tint` (-1 green to 1 magenta) added to the white balance; `lift` [r, g, b] (-0.5 to 0.5) added to the "
          "darks; `gamma` [r, g, b] (0.25 to 4) and `gain` [r, g, b] (0 to 4) times the middle and all; `vignette` (0 to "
-         "1) from `vignette_start` (0 to 0.95, default 0.4); `film_grain` (0 to 1); `exposure` stops added (-8 to 8: "
-         "to exposure_compensation); `saturation` (0 to 2) and `contrast` (0.5 to 2) times the tone mapper's. Zones the "
-         "view is in together all apply, one over the other. It costs a few numbers a frame, no pass and no texture. "
+         "1) from `vignette_start` (0 to 0.95, default 0.4); `film_grain` (0 to 1); `exposure` stops added (-8 to 8: the "
+         "frame's light times 2 to that, at once and whatever auto exposure does or its limits are); `saturation` (0 to 2) and `contrast` (0.5 to 2) times the tone mapper's. Zones the "
+         "view is in together all apply, one over the other, in any order the same (sums and products; together held to what "
+         "one zone may ask). It costs a few numbers a frame, no pass and no texture. "
          "At most 256. Saved with the scene or world. Undoable. Returns the zone as get_look_zones shows it.",
          Json{{"type", "object"},
               {"additionalProperties", false},

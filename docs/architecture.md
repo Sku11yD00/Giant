@@ -9750,9 +9750,15 @@ Each frame main asks `world::look_at` for the looks at the camera: every
 zone's weight (0 outside, rising over `blend` metres in, `strength` at
 most; a reach test first, so far zones cost a few multiplies) and the
 looks laid one over the other as sums and products, so their order does
-not matter and vignettes and grain never pass 1. `lay_zone_look` puts the
-result over a copy of the view's render settings for the frame, held to
-their ranges; `render_settings` itself is never written. Nothing is made
+not matter and vignettes and grain never pass 1 (a vignette begins at
+the zones' starts weighed by their vignettes; the whole is held to what
+one zone may ask). `lay_zone_look` puts the result over a copy of the
+view's render settings for the frame, held to their ranges;
+`render_settings` itself is never written. A look's exposure stops are
+not a setting: `zone_exposure` multiplies the frame's
+`Lighting::exposure`, so they apply at once, with auto exposure on or
+off and past its limits (it measures the light before exposure, so it
+does not fight them). Nothing is made
 or kept: 256 zones all round the camera cost a few microseconds.
 
 Sound emitters and reverb zones (s&box's sound points and Steam Audio

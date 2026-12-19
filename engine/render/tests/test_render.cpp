@@ -6969,7 +6969,7 @@ GIANT_TEST("render: d3d12 bloom spreads a bright light round it; AgX keeps grey 
     GIANT_CHECK(moved >= 16 && differ >= 16 && std::abs(sum) <= 32 * 8);
     // Bad numbers: as the neutral values.
     frame.settings.grade_temperature = NAN;
-    frame.settings.grade_gamma = {NAN, 0.0f, -1.0f};
+    frame.settings.grade_gamma = {NAN, 100.0f, 100.0f};
     frame.settings.grade_gain = {NAN, NAN, NAN};
     frame.settings.vignette = NAN;
     frame.settings.film_grain = NAN;

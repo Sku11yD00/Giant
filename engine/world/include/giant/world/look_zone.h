@@ -29,7 +29,7 @@ struct ZoneLook {
     float vignette = 0.0f;        // 0 to 1, laid over the view's
     float vignette_start = 0.4f;  // 0 to 0.95 (taken as the zone's vignette comes in)
     float film_grain = 0.0f;      // 0 to 1, laid over the view's
-    float exposure = 0.0f;        // stops added, -8 to 8
+    float exposure = 0.0f;        // stops added, -8 to 8: at once, whatever auto exposure does
     float saturation = 1.0f;      // times, 0 to 2
     float contrast = 1.0f;        // times, 0.5 to 2
     bool operator==(const ZoneLook&) const = default;
@@ -55,10 +55,11 @@ struct LookZone {
 std::string look_zone_problem(const LookZone& zone);
 // How much it has a camera at `point`: 0 outside to its strength at `blend` in or deeper.
 float look_zone_weight(const LookZone& zone, const DVec3& point);
-// `look` with `weight` (0 to 1) of `zone` laid over it.
-void lay_look(ZoneLook& look, const ZoneLook& zone, float weight);
 // The zones' looks at `point`, laid one over the other (none there: the
-// default, which changes nothing). `inside`: how many had the point.
+// default, which changes nothing) and held to a zone's own ranges (so many
+// together never ask for more than one could). `inside`: how many had the
+// point. The vignette begins at the zones' starts weighed by their
+// vignettes; whatever the order, the same look.
 ZoneLook look_at(std::span<const LookZone> zones, const DVec3& point, usize* inside = nullptr);
 
 } // namespace giant::world

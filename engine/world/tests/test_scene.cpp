@@ -1923,14 +1923,41 @@ GIANT_TEST("world: look zones are saved and read back, bad ones refused; their l
     GIANT_CHECK(std::abs(one.vignette - 0.625f) < 1e-6f && one.vignette_start > 0.2f && one.vignette_start < 0.6f);
     GIANT_CHECK(std::abs(one.vignette - other.vignette) < 1e-6f && std::abs(one.vignette_start - other.vignette_start) < 1e-5f &&
                 one.temperature == other.temperature && one.gain == other.gain);
-    ZoneLook heavy;
-    ZoneLook dark;
-    dark.vignette = 1.0f;
-    dark.film_grain = 1.0f;
-    lay_look(heavy, dark, 1.0f);
-    lay_look(heavy, dark, 1.0f);
-    lay_look(heavy, dark, NAN); // (not a number: nothing)
-    GIANT_CHECK(heavy.vignette == 1.0f && heavy.film_grain == 1.0f);
+    GIANT_CHECK(std::abs(one.vignette_start - (0.25f * 0.2f + 0.5f * 0.6f) / 0.75f) < 1e-5f); // (by their vignettes' shares)
+    // Three, in every order: the same look, the vignette's start too.
+    LookZone third = room;
+    third.name = "third";
+    third.look = ZoneLook{};
+    third.look.vignette = 0.25f;
+    third.look.vignette_start = 0.9f;
+    third.look.exposure = 1.5f;
+    const LookZone* const each[3] = {&cave, &room, &third};
+    const int orders[6][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+    ZoneLook first;
+    for (int o = 0; o < 6; ++o) {
+        const std::vector<LookZone> in_order{*each[orders[o][0]], *each[orders[o][1]], *each[orders[o][2]]};
+        const ZoneLook got = look_at(in_order, {10.0, 0.0, -5.0});
+        if (o == 0) first = got;
+        GIANT_CHECK(std::abs(got.vignette - first.vignette) < 1e-6f && std::abs(got.vignette_start - first.vignette_start) < 1e-5f &&
+                    std::abs(got.exposure - first.exposure) < 1e-6f && std::abs(got.gain.z - first.gain.z) < 1e-6f);
+    }
+    // Many together: held to what one zone may ask; vignettes and grain never pass 1.
+    LookZone heavy = room;
+    heavy.look = ZoneLook{};
+    heavy.look.vignette = 1.0f;
+    heavy.look.film_grain = 1.0f;
+    heavy.look.exposure = -8.0f;
+    heavy.look.temperature = 1.0f;
+    heavy.look.gain = {4.0f, 0.0f, 1.0f};
+    heavy.look.gamma = {4.0f, 0.25f, 1.0f};
+    heavy.look.saturation = 2.0f;
+    heavy.look.contrast = 2.0f;
+    heavy.look.lift = {0.5f, -0.5f, 0.0f};
+    const std::vector<LookZone> many(8, heavy);
+    const ZoneLook most = look_at(many, {10.0, 0.0, -5.0}, &inside);
+    GIANT_CHECK(inside == 8 && most.vignette == 1.0f && most.film_grain == 1.0f && most.exposure == -8.0f && most.temperature == 1.0f &&
+                most.gain.x == 4.0f && most.gain.y == 0.0f && most.gamma.x == 4.0f && most.gamma.y == 0.25f && most.saturation == 2.0f &&
+                most.contrast == 2.0f && most.lift.x == 0.5f && most.lift.y == -0.5f);
 }
 
 GIANT_TEST("world: sound emitters and reverb zones are saved and read back; bad ones refused; a zone's weight by depth") {

@@ -216,8 +216,12 @@ float3 look_of(float3 shown, float2 position) {
     if (push.grain > 0.0) {
         const float n = grain_of(uint2(position / max(push.grain_cell, 1.0)), push.grain_seed);
         const float luminance = dot(saturate(c), k_luminance);
-        // (Most in the middle greys and the darks, fading out in the brights as film's does.)
-        c = max(c + n * push.grain * 0.08 * (1.0 - 0.75 * luminance), float3(0.0, 0.0, 0.0));
+        // (As the eye sees it, so on the colour's square root: even over the
+        // darks and the middle greys, fading out in the brights as film's
+        // does, and black stays black: nothing lifts it on average.)
+        const float3 seen = sqrt(c) + n * push.grain * 0.04 * (1.0 - 0.75 * luminance);
+        const float3 held = max(seen, float3(0.0, 0.0, 0.0));
+        c = held * held;
     }
     return c;
 }

@@ -102,12 +102,19 @@ GIANT_TEST("look zones: a look is laid over the render settings, held to their r
     lay_zone_look(s, look);
     GIANT_CHECK(s.grade_temperature == 0.75f && s.grade_tint == -0.25f && s.grade_lift.z == 0.25f && s.grade_gamma.x == 2.0f &&
                 s.grade_gain.x == 0.5f && s.vignette == 0.75f && std::abs(s.vignette_start - 0.4f) < 1e-6f && s.film_grain == 0.25f &&
-                s.exposure_compensation == -1.0f && s.tone_saturation == 0.75f && s.tone_contrast == 1.5f);
+                s.exposure_compensation == 1.0f && s.tone_saturation == 0.75f && s.tone_contrast == 1.5f);
+    // Its exposure is on the frame's light, not a setting: two stops down a quarter, at once; held to 8 stops; never not a number.
+    world::ZoneLook wild = look;
+    GIANT_CHECK(zone_exposure(look) == 0.25f && zone_exposure(world::ZoneLook{}) == 1.0f);
+    wild.exposure = 50.0f;
+    GIANT_CHECK(zone_exposure(wild) == 256.0f);
+    wild.exposure = NAN;
+    GIANT_CHECK(zone_exposure(wild) == 1.0f);
     GIANT_CHECK(!render::picture_look(s).neutral);
     // Laid on again and again, and over bad numbers: held in range, never not a number.
     for (int i = 0; i < 20; ++i) lay_zone_look(s, look);
     GIANT_CHECK(s.grade_temperature == 1.0f && s.grade_gamma.x == 4.0f && s.grade_gain.x >= 0.0f && s.vignette <= 1.0f &&
-                s.film_grain <= 1.0f && s.exposure_compensation == -10.0f && s.tone_contrast == 2.0f && s.tone_saturation >= 0.0f);
+                s.film_grain <= 1.0f && s.exposure_compensation == 1.0f && s.tone_contrast == 2.0f && s.tone_saturation >= 0.0f);
     render::RenderSettings bad;
     bad.grade_temperature = NAN;
     bad.vignette = NAN;
@@ -146,7 +153,11 @@ GIANT_TEST("look zones: 256 overlapping zones are looked through each frame for 
     }
     const double each_us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - began).count() / rounds;
     std::printf("[info] look zones: 256 overlapping looked through and laid in %.2f us a frame\n", each_us);
-    GIANT_CHECK(inside == 256 && look.vignette > 0.9f && look.vignette <= 1.0f && std::isfinite(look.gain.x) && look.gain.x > 1.0f);
+    GIANT_CHECK(inside == 256 && look.vignette > 0.9f && look.vignette <= 1.0f && look.gain.x == 4.0f && look.gain.y > 0.0f);
+    // (What get_look_zones says they lay is what is laid: held to a zone's ranges.)
+    f.state.camera.position = {8.0, 0.0, 8.0};
+    const auto said = f.run("get_look_zones", {{"limit", 1}});
+    GIANT_CHECK(said.ok && said.value["view_in"] == 256 && said.value["look"]["gain"][0] == 4.0 && said.value["zones"].size() == 1);
     GIANT_CHECK(settings.vignette <= 1.0f && settings.film_grain <= 1.0f && settings.grade_gain.x <= 4.0f);
     GIANT_CHECK(each_us < 2000.0); // (a debug build with sanitizers: far under a frame even so)
     // (And from far outside them all, as most zones are from most places: less still.)

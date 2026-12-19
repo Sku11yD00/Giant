@@ -1085,6 +1085,8 @@ struct PostPush {
     float aspect;      // width over height
 };
 static_assert(sizeof(PostPush) == 112);
+static_assert(offsetof(PostPush, balance) == 48 && offsetof(PostPush, lift) == 64 && offsetof(PostPush, inverse_gamma) == 80 &&
+              offsetof(PostPush, gain) == 96); // (each three a register's start, as post.slang's float3s)
 
 // occluders.slang's capsule: view space (camera at the origin looking down -Z); albedo rgb8 (r in the low byte).
 struct GpuOccluder {

@@ -722,6 +722,9 @@ void register_look_zone_commands(ai::CommandRegistry& registry, EditorState& sta
 // The frame's render settings with the zones' look laid over them (added, multiplied and held to
 // the settings' own ranges; a default look changes nothing).
 void lay_zone_look(render::RenderSettings& settings, const world::ZoneLook& look);
+// What a look's exposure stops multiply the frame's light by (Lighting::exposure): at once, in
+// every exposure mode, past auto exposure's limits.
+float zone_exposure(const world::ZoneLook& look);
 // Once a frame (main): finished copies said in the log, looked at again and picked in the Assets panel.
 void take_imports(EditorState& state);
 // The person's answer to EditorState::mods_scripts_request, given in the editor's window (the panels'

@@ -2288,7 +2288,7 @@ void EditorPanels::draw_look() {
     const auto grade = [&](const char* label, const char* key, const Vec3& now, float lo, float hi) {
         float v[3] = {now.x, now.y, now.z};
         if (ImGui::SliderFloat3(label, v, lo, hi, "%.2f")) {
-            run("set_render_settings", {{key, Json::array({std::clamp(v[0], lo, hi), std::clamp(v[1], lo, hi), std::clamp(v[2], lo, hi)})}});
+            run("set_render_settings", {{key, ai::Json::array({std::clamp(v[0], lo, hi), std::clamp(v[1], lo, hi), std::clamp(v[2], lo, hi)})}});
         }
     };
     grade("Lift (darks)", "grade_lift", r.grade_lift, -0.5f, 0.5f);
@@ -2306,6 +2306,11 @@ void EditorPanels::draw_look() {
     if (ImGui::SliderFloat("Film grain", &grain, 0.0f, 1.0f, "%.2f")) {
         run("set_render_settings", {{"film_grain", std::clamp(grain, 0.0f, 1.0f)}});
     }
+    if (m_state.look_zones_in > 0) {
+        // (The picture shown has their look over these settings: said, so the sliders are not a puzzle.)
+        ImGui::TextDisabled("%zu look zone%s here lay%s a look over these (get_look_zones).", m_state.look_zones_in,
+                            m_state.look_zones_in == 1 ? "" : "s", m_state.look_zones_in == 1 ? "s" : "");
+    }
     ImGui::TextDisabled("The look is a view setting: Reset look, not Ctrl+Z, undoes it.");
     if (ImGui::Button("Reset look")) {
         run("set_render_settings", {{"tone_mapper", "pbr_neutral"},
@@ -2317,9 +2322,9 @@ void EditorPanels::draw_look() {
                                     {"bloom_strength", 0.04},
                                     {"grade_temperature", 0.0},
                                     {"grade_tint", 0.0},
-                                    {"grade_lift", Json::array({0.0, 0.0, 0.0})},
-                                    {"grade_gamma", Json::array({1.0, 1.0, 1.0})},
-                                    {"grade_gain", Json::array({1.0, 1.0, 1.0})},
+                                    {"grade_lift", ai::Json::array({0.0, 0.0, 0.0})},
+                                    {"grade_gamma", ai::Json::array({1.0, 1.0, 1.0})},
+                                    {"grade_gain", ai::Json::array({1.0, 1.0, 1.0})},
                                     {"vignette", 0.0},
                                     {"vignette_start", 0.4},
                                     {"film_grain", 0.0}});
