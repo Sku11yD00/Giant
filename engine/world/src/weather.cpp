@@ -302,6 +302,8 @@ WeatherLight weather_light(const Lighting& l, const Weather& w, std::optional<fl
     const float shut = std::clamp(w.cloud_cover, 0.0f, 1.0f);
     const float deep = std::clamp(w.cloud_density, 0.0f, 1.0f) * std::clamp(w.cloud_thickness, 0.0f, 10000.0f) / 7000.0f;
     out.gloom = std::isfinite(deep) && std::isfinite(shut) ? shut * shut * shut * (0.3f + 0.7f * std::min(deep, 1.0f)) * day : 0.0f;
+    if (!std::isfinite(out.gloom)) out.gloom = 0.0f; // (a sun or a deck that is no number)
+    out.gloom = std::clamp(out.gloom, 0.0f, 1.0f);
     return out;
 }
 
@@ -360,6 +362,8 @@ std::size_t storm_cells(const Weather& w, double x, double z, const DVec3& cloud
     // In the clouds' frame.
     const double cx = x - ox;
     const double cz = z - oz;
+    // (A place past any world: its square's number would not fit; the fuzz, a camera at 1e30.)
+    if (!(std::fabs(cx) < 1e12) || !(std::fabs(cz) < 1e12) || !(std::fabs(seconds) < 1e15)) return 0;
     const i64 reach = static_cast<i64>(std::ceil(k_storm_reach / k_storm_square)) + 1;
     const i64 ci = static_cast<i64>(std::floor(cx / k_storm_square));
     const i64 cj = static_cast<i64>(std::floor(cz / k_storm_square));
