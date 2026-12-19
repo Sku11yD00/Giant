@@ -85,6 +85,10 @@ public:
     // layer by name). False (and `error` set) if it is not a screen, or there
     // would be more than k_max_screens or k_max_widgets in all.
     bool load_screen(const std::string& name, std::string_view json, int layer, std::string& error);
+    // A screen (loaded) laid out smaller when what it shows would not fit in the window at the UI's
+    // scale (a menu at UI scale 2 on a small window): its scale times what makes it fit, never more
+    // than 1, found again only when its size changes. False: no such screen.
+    bool fit_to_window(std::string_view name);
     bool remove_screen(const std::string& name);
     void clear_screens(); // (all but the reserved ones)
     // Names starting "menu." are the editor's own menus (game_menus.h):
@@ -161,6 +165,8 @@ private:
     struct Loaded {
         std::unique_ptr<ui::Screen> screen;
         int layer = 0;
+        bool fit = false;   // fit_to_window
+        float shrink = 1.0f; // (what fits it: times the UI's scale)
     };
     void reorder(); // m_order from m_screens
     ui::Screen* find_screen(std::string_view name);

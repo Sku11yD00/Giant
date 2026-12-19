@@ -26,6 +26,13 @@ enum class ParticleForm : u8 { puff, streak };
 const char* to_string(ParticleForm form);
 std::optional<ParticleForm> particle_form_from_string(std::string_view name);
 
+// What a particle does where it meets the world: goes through (none), bounces off, stays where it
+// hit (stick: leaves, chips at rest) or is gone (die: rain, embers). (render::ParticleCollide.)
+enum class ParticleCollision : u8 { none, bounce, stick, die };
+const char* to_string(ParticleCollision collide);
+std::optional<ParticleCollision> particle_collision_from_string(std::string_view name);
+constexpr u32 k_max_look_bounces = 4; // render::k_max_particle_bounces
+
 constexpr usize k_max_particle_looks = 192; // a scene's own (with the built-ins, within the renderer's 256 styles)
 constexpr usize k_max_effects = 1024;
 constexpr usize k_max_emitters = 16;        // an effect's
@@ -66,6 +73,10 @@ struct ParticleLook {
     ParticleForm form = ParticleForm::puff;
     bool lit = true;            // lit by sun, sky and lamps (false: its emissive only)
     float soft = 0.3f;          // metres it fades into what it meets
+    ParticleCollision collide = ParticleCollision::none; // where it meets the world (ground, walls, bodies)
+    float bounce = 0.4f;        // 0 to 1: the share of its speed into a surface it keeps, coming off it
+    float friction = 0.3f;      // 0 to 1: the share of its speed along a surface it loses as it bounces
+    u32 bounces = 2;            // 1 to k_max_look_bounces: then it rests where it met the world last
     bool operator==(const ParticleLook&) const = default;
 };
 

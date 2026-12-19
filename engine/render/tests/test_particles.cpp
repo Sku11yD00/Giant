@@ -7,6 +7,8 @@
 #include "giant_test.h"
 
 #include <algorithm>
+#include <chrono>
+#include <optional>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -185,7 +187,7 @@ GIANT_TEST("particles: births are the same for the same seed, inside the burst's
         GIANT_CHECK(length(Vec3{p.position[0], p.position[1], p.position[2]} - centre) <= 0.5f + 1e-4f);
         GIANT_CHECK(p.life >= 2.0f && p.life <= 3.0f);
         GIANT_CHECK((p.seed_style & 0xffu) == 0 && p.size == 2.0f);
-        GIANT_CHECK(near(p.lift, 1.5f, 1e-6f) && p.drag == 2.0f && p.stop >= 1e29f);
+        GIANT_CHECK(near(unpack_lift(p.lift_drag), 1.5f, 1e-6f) && unpack_drag(p.lift_drag) == 2.0f && p.stop >= 1e29f && p.start == 0.0f);
     }
     // Another seed: other particles.
     b.seed = 8;
@@ -225,6 +227,382 @@ GIANT_TEST("particles: sparks falling to the ground given stop on it") {
         const double y = ring.frame().anchor.y + static_cast<double>(rest.y);
         GIANT_CHECK(std::abs(y - 100.0) < 2e-3);
     }
+}
+
+namespace {
+
+// A floor at y = `floor` and a wall at x = `wall` (its face towards -x), counting casts.
+struct Room final : ParticleWorld {
+    double floor = 100.0;
+    double wall = 1.0e9;
+    mutable u32 casts = 0;
+    bool cast(const DVec3& from, const DVec3& to, ParticleHit& hit) const override {
+        ++casts;
+        double best = 2.0;
+        if (from.y > floor && to.y <= floor) {
+            best = (from.y - floor) / (from.y - to.y);
+            hit.normal = {0.0f, 1.0f, 0.0f};
+        }
+        if (from.x < wall && to.x >= wall) {
+            const double f = (wall - from.x) / (to.x - from.x);
+            if (f < best) {
+                best = f;
+                hit.normal = {-1.0f, 0.0f, 0.0f};
+            }
+        }
+        if (best > 1.0) return false;
+        hit.fraction = best;
+        hit.point = from + (to - from) * best;
+        return true;
+    }
+};
+
+// A particle's place at `age` from its legs (the one drawn then), in world metres.
+std::optional<DVec3> drawn_at(std::span<const gpu::Particle> legs, const DVec3& anchor, float age) {
+    for (const gpu::Particle& p : legs) {
+        const bool gone = p.stop < 0.0f && age >= -p.stop;
+        if (age < p.start || gone || age >= p.life) continue;
+        const Vec3 x = particle_position(ParticleRing::motion(p), age);
+        return anchor + DVec3{x.x, x.y, x.z};
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+GIANT_TEST("particles: half lift and drag go and come back as the GPU reads them") {
+    for (const float v : {0.0f, -9.81f, 1.5f, 2.0f, 100.0f, -1962.0f, 0.001f}) {
+        const u32 packed = pack_lift_drag(v, std::abs(v));
+        GIANT_CHECK(std::abs(unpack_lift(packed) - v) <= std::abs(v) * 1e-3f + 1e-6f);
+        GIANT_CHECK(std::abs(unpack_drag(packed) - std::abs(v)) <= std::abs(v) * 1e-3f + 1e-6f);
+    }
+    GIANT_CHECK(unpack_lift(pack_lift_drag(-9.81f, 0.0f)) == -9.8125f && unpack_drag(pack_lift_drag(0.0f, 0.5f)) == 0.5f);
+}
+
+GIANT_TEST("particles: sparks meeting the world bounce off the floor and a wall, then rest; never under the floor") {
+    ParticleStyle spark;
+    spark.life_min = 4.0f;
+    spark.life_max = 4.0f;
+    spark.shape = ParticleShape::streak;
+    spark.collide = ParticleCollide::bounce;
+    spark.bounce = 0.5f;
+    spark.friction = 0.2f;
+    spark.bounces = 2;
+    std::vector<ParticleStyle> styles{spark};
+    ParticleBurst b = burst_at({0.0, 101.0, 0.0}, 100);
+    b.direction = {1.0f, 0.3f, 0.0f};
+    b.cone_degrees = 20.0f;
+    b.speed_min = 3.0f;
+    b.speed_max = 6.0f;
+    Room room;
+    room.wall = 2.0;
+    ParticleRing ring;
+    ring.update({&b, 1}, styles, 0.0, {0.0, 101.0, 5.0}, {}, &room);
+    const ParticleRing::Frame& f = ring.frame();
+    GIANT_CHECK(f.traced == 100 && f.hits >= 200 && f.casts == room.casts && f.dropped == 0);
+    // Each particle: its first record, then a leg a bounce (two at most) and one at rest.
+    const std::span<const gpu::Particle> all = ring.born_records();
+    usize i = 0;
+    u32 particles = 0;
+    while (i < all.size()) {
+        usize n = 1;
+        while (i + n < all.size() && all[i + n].start > 0.0f) ++n;
+        const std::span<const gpu::Particle> legs = all.subspan(i, n);
+        ++particles;
+        GIANT_CHECK(n >= 2 && n <= 4); // (2 bounces and a rest at most)
+        // The legs follow on: each the age the last was gone at, from where it was then (the chord's point).
+        for (usize k = 1; k < n; ++k) {
+            GIANT_CHECK(legs[k - 1].stop < 0.0f && legs[k].start == -legs[k - 1].stop);
+            GIANT_CHECK(legs[k].born == legs[0].born && legs[k].seed_style == legs[0].seed_style && legs[k].life == legs[0].life);
+            const Vec3 end = particle_position(ParticleRing::motion(legs[k - 1]), legs[k].start);
+            const Vec3 begin{legs[k].position[0], legs[k].position[1], legs[k].position[2]};
+            GIANT_CHECK(length(end - begin) < 0.02f); // (where it was drawn, a centimetre off the surface)
+        }
+        // The last rests: still from where it began.
+        const gpu::Particle& last = legs[n - 1];
+        GIANT_CHECK(last.stop == last.start && last.velocity[0] == 0.0f && last.velocity[1] == 0.0f);
+        // Never under the floor or through the wall, at any age (a little give for the chords).
+        for (float age = 0.0f; age < 4.0f; age += 0.01f) {
+            const std::optional<DVec3> at = drawn_at(legs, f.anchor, age);
+            GIANT_CHECK(at.has_value());
+            GIANT_CHECK(at->y > 100.0 - 0.02 && at->x < 2.0 + 0.02);
+        }
+        i += n;
+    }
+    GIANT_CHECK(particles == 100);
+}
+
+GIANT_TEST("particles: stick rests where it hits, die is gone there, none goes through; no world, nothing traced") {
+    ParticleStyle leaf;
+    leaf.life_min = 3.0f;
+    leaf.life_max = 3.0f;
+    leaf.collide = ParticleCollide::stick;
+    ParticleStyle drop = leaf;
+    drop.collide = ParticleCollide::die;
+    ParticleStyle ghost = leaf;
+    ghost.collide = ParticleCollide::none;
+    std::vector<ParticleStyle> styles{leaf, drop, ghost};
+    ParticleBurst b = burst_at({0.0, 101.0, 0.0}, 10);
+    b.direction = {0.0f, -1.0f, 0.0f};
+    b.cone_degrees = 10.0f;
+    Room room;
+    ParticleRing ring;
+    ring.update({&b, 1}, styles, 0.0, {0.0, 101.0, 5.0}, {}, &room);
+    GIANT_CHECK(ring.born_records().size() == 20 && ring.frame().hits == 10);
+    for (usize i = 0; i < 20; i += 2) {
+        const gpu::Particle& fall = ring.born_records()[i];
+        const gpu::Particle& rest = ring.born_records()[i + 1];
+        GIANT_CHECK(fall.stop < 0.0f && rest.start == -fall.stop && rest.stop == rest.start);
+        GIANT_CHECK(std::abs(ring.frame().anchor.y + rest.position[1] - 100.01) < 1e-3);
+    }
+    b.style = 1;
+    ring.update({&b, 1}, styles, 0.0, {0.0, 101.0, 5.0}, {}, &room);
+    GIANT_CHECK(ring.born_records().size() == 10 && ring.frame().hits == 10);
+    for (const gpu::Particle& p : ring.born_records()) GIANT_CHECK(p.stop < 0.0f && -p.stop < 1.0f);
+    b.style = 2;
+    ring.update({&b, 1}, styles, 0.0, {0.0, 101.0, 5.0}, {}, &room);
+    GIANT_CHECK(ring.born_records().size() == 10 && ring.frame().traced == 0 && ring.frame().casts == 0);
+    b.style = 0;
+    ring.update({&b, 1}, styles, 0.0, {0.0, 101.0, 5.0}, {}, nullptr);
+    GIANT_CHECK(ring.born_records().size() == 10 && ring.frame().traced == 0);
+    for (const gpu::Particle& p : ring.born_records()) GIANT_CHECK(p.stop >= 1e29f);
+}
+
+namespace {
+
+// A solid floor at y = 100 as physics' convex shapes can be: a segment starting on or in it meets it at once.
+struct Solid final : ParticleWorld {
+    bool cast(const DVec3& from, const DVec3& to, ParticleHit& hit) const override {
+        double f = 2.0;
+        if (from.y <= 100.0) f = 0.0;
+        else if (to.y <= 100.0) f = (from.y - 100.0) / (from.y - to.y);
+        if (f > 1.0) return false;
+        hit.fraction = f;
+        hit.point = from + (to - from) * f;
+        hit.normal = {0.0f, 1.0f, 0.0f};
+        return true;
+    }
+};
+
+// How many of a particle's legs are drawn at `age` (one at most, or it is drawn twice).
+u32 legs_drawn(std::span<const gpu::Particle> legs, float age) {
+    u32 n = 0;
+    for (const gpu::Particle& p : legs) {
+        const bool gone = p.stop < 0.0f && age >= -p.stop;
+        if (age >= p.start && !gone && age < p.life) ++n;
+    }
+    return n;
+}
+
+} // namespace
+
+GIANT_TEST("particles: born on or in a surface and leaving it, they fly off it in every mode, drawn once") {
+    ParticleStyle spark;
+    spark.life_min = 2.0f;
+    spark.life_max = 2.0f;
+    spark.collide = ParticleCollide::bounce;
+    ParticleStyle leaf = spark;
+    leaf.collide = ParticleCollide::stick;
+    ParticleStyle ember = spark;
+    ember.collide = ParticleCollide::die;
+    std::vector<ParticleStyle> styles{spark, leaf, ember};
+    const Solid solid;
+    for (const double y : {100.0, 99.95}) {
+        for (u32 style = 0; style < 3; ++style) {
+            ParticleBurst b = burst_at({0.0, y, 0.0}, 20, 3 + style);
+            b.direction = {0.0f, 1.0f, 0.0f};
+            b.cone_degrees = 30.0f;
+            b.speed_min = 4.0f;
+            b.speed_max = 6.0f;
+            b.style = style;
+            ParticleRing ring;
+            ring.update({&b, 1}, styles, 0.0, {0.0, 101.0, 5.0}, {}, &solid);
+            const auto all = ring.born_records();
+            usize i = 0;
+            while (i < all.size()) {
+                usize n = 1;
+                while (i + n < all.size() && all[i + n].start > 0.0f) ++n;
+                const std::span<const gpu::Particle> legs = all.subspan(i, n);
+                // Leaving the floor is no hit: the first leg is drawn at once and rises.
+                GIANT_CHECK(std::abs(legs[0].stop) > 0.1f);
+                for (float age = 0.0f; age < 2.0f; age += 0.01f) GIANT_CHECK(legs_drawn(legs, age) <= 1);
+                const std::optional<DVec3> up = drawn_at(legs, ring.frame().anchor, 0.2f);
+                GIANT_CHECK(up.has_value() && up->y > y + 0.3);
+                i += n;
+            }
+        }
+    }
+}
+
+GIANT_TEST("particles: a wobbling leaf sticks where it is drawn meeting the floor, and its wobble holds there") {
+    ParticleStyle leaf;
+    leaf.life_min = 4.0f;
+    leaf.life_max = 4.0f;
+    leaf.wobble = 0.3f;
+    leaf.collide = ParticleCollide::stick;
+    std::vector<ParticleStyle> styles{leaf};
+    ParticleBurst b = burst_at({0.0, 101.0, 0.0}, 50, 11);
+    b.direction = {0.0f, -1.0f, 0.0f};
+    b.cone_degrees = 20.0f;
+    b.speed_min = 1.0f;
+    b.speed_max = 2.0f;
+    Room room;
+    ParticleRing ring;
+    ring.update({&b, 1}, styles, 0.0, {0.0, 101.0, 5.0}, {}, &room);
+    const auto all = ring.born_records();
+    GIANT_CHECK(all.size() == 100 && ring.frame().hits == 50);
+    const DVec3& anchor = ring.frame().anchor;
+    for (usize i = 0; i + 1 < all.size(); i += 2) {
+        const gpu::Particle& fall = all[i];
+        const gpu::Particle& rest = all[i + 1];
+        GIANT_CHECK(rest.stop == rest.start && rest.start == -fall.stop);
+        const u32 seed = rest.seed_style >> 8;
+        // As the shader draws it: its wobble at the age it stopped, held.
+        const auto drawn = [&](const gpu::Particle& p, float age) {
+            const float held = p.stop >= 0.0f ? std::min(age, p.stop) : age;
+            const Vec3 x = particle_position(ParticleRing::motion(p), age) + particle_wobble(seed, held, leaf.wobble);
+            return anchor + DVec3{x.x, x.y, x.z};
+        };
+        const DVec3 at = drawn(rest, rest.start);
+        GIANT_CHECK(at.y >= 100.0 && at.y < 100.02);
+        for (const float later : {0.5f, 1.0f, 2.0f}) {
+            const DVec3 there = drawn(rest, std::min(rest.start + later, 3.99f));
+            GIANT_CHECK(std::abs(there.x - at.x) < 1e-5 && std::abs(there.y - at.y) < 1e-5 && std::abs(there.z - at.z) < 1e-5);
+        }
+        // No jump where it lands: the falling leg's last place is where it rests.
+        const DVec3 before = drawn(fall, rest.start - 1e-4f);
+        GIANT_CHECK(std::abs(before.x - at.x) < 0.02 && std::abs(before.y - at.y) < 0.02 && std::abs(before.z - at.z) < 0.02);
+        // And no leg of it drawn under the floor on the way down.
+        for (float age = 0.0f; age < rest.start; age += 0.01f) GIANT_CHECK(drawn(fall, age).y > 99.99);
+    }
+}
+
+GIANT_TEST("particles: once the frame's casts are spent, bounces still stop on the burst's ground") {
+    ParticleStyle spark;
+    spark.life_min = 3.0f;
+    spark.life_max = 3.0f;
+    spark.collide = ParticleCollide::bounce;
+    spark.bounce = 0.9f;
+    spark.friction = 0.0f;
+    spark.bounces = 4;
+    std::vector<ParticleStyle> styles{spark};
+    std::vector<ParticleBurst> bursts;
+    for (u32 k = 0; k < 4; ++k) {
+        ParticleBurst b = burst_at({0.0, 101.0, static_cast<double>(k)}, 500, 20 + k);
+        b.direction = {0.0f, 1.0f, 0.0f};
+        b.cone_degrees = 40.0f;
+        b.speed_min = 3.0f;
+        b.speed_max = 6.0f;
+        b.ground = 100.0;
+        bursts.push_back(b);
+    }
+    Room room;
+    ParticleRing ring;
+    ring.update(bursts, styles, 0.0, {0.0, 101.0, 5.0}, {}, &room);
+    const ParticleRing::Frame& f = ring.frame();
+    GIANT_CHECK(f.untraced > 0 && f.casts <= k_max_particle_casts);
+    // Whatever was cut short, no particle is ever drawn under the ground.
+    const auto all = ring.born_records();
+    usize i = 0;
+    while (i < all.size()) {
+        usize n = 1;
+        while (i + n < all.size() && all[i + n].start > 0.0f) ++n;
+        const std::span<const gpu::Particle> legs = all.subspan(i, n);
+        for (float age = 0.0f; age < 3.0f; age += 0.02f) {
+            const std::optional<DVec3> x = drawn_at(legs, f.anchor, age);
+            if (x) GIANT_CHECK(x->y > 99.98);
+        }
+        i += n;
+    }
+}
+
+GIANT_TEST("particles: off a wall the world has no floor for, a bounce stops on the burst's ground") {
+    ParticleStyle spark;
+    spark.life_min = 3.0f;
+    spark.life_max = 3.0f;
+    spark.collide = ParticleCollide::bounce;
+    spark.bounces = 2;
+    std::vector<ParticleStyle> styles{spark};
+    ParticleBurst b = burst_at({0.0, 101.0, 0.0}, 20, 5);
+    b.direction = {1.0f, 0.0f, 0.0f};
+    b.cone_degrees = 5.0f;
+    b.speed_min = 8.0f;
+    b.speed_max = 9.0f;
+    b.ground = 100.0;
+    Room room;
+    room.floor = -1.0e9; // (the world holds the wall alone)
+    room.wall = 2.0;
+    ParticleRing ring;
+    ring.update({&b, 1}, styles, 0.0, {0.0, 101.0, 5.0}, {}, &room);
+    const auto all = ring.born_records();
+    GIANT_CHECK(all.size() == 40 && ring.frame().hits == 20);
+    for (usize i = 0; i < all.size(); i += 2) {
+        const gpu::Particle& back = all[i + 1];
+        GIANT_CHECK(all[i].stop < 0.0f && back.start == -all[i].stop);
+        GIANT_CHECK(back.stop > back.start && back.stop < back.life); // on the ground, not falling forever
+        const std::optional<DVec3> rest = drawn_at(all.subspan(i, 2), ring.frame().anchor, 2.9f);
+        GIANT_CHECK(rest.has_value() && std::abs(rest->y - 100.0) < 2e-3 && rest->x < 2.0);
+    }
+}
+
+GIANT_TEST("particles: a bounce that would rest on a wall slides off it, then rests on the floor") {
+    ParticleStyle spark;
+    spark.life_min = 4.0f;
+    spark.life_max = 4.0f;
+    spark.collide = ParticleCollide::bounce;
+    spark.bounces = 1;
+    spark.bounce = 0.0f; // (straight into the wall: nothing comes off it, so it would rest there)
+    spark.friction = 0.0f;
+    std::vector<ParticleStyle> styles{spark};
+    ParticleBurst b = burst_at({0.9, 101.5, 0.0}, 20, 9); // (meets the wall at once, hardly falling yet)
+    b.direction = {1.0f, 0.0f, 0.0f};
+    b.cone_degrees = 1.0f;
+    b.speed_min = 6.0f;
+    b.speed_max = 7.0f;
+    Room room;
+    room.wall = 1.0;
+    ParticleRing ring;
+    ring.update({&b, 1}, styles, 0.0, {0.0, 101.0, 5.0}, {}, &room);
+    const auto all = ring.born_records();
+    GIANT_CHECK(all.size() == 60 && ring.frame().hits == 40);
+    for (usize i = 0; i < all.size(); i += 3) {
+        const gpu::Particle& slide = all[i + 1];
+        const gpu::Particle& rest = all[i + 2];
+        // Off the wall: moving (down it), not held there.
+        GIANT_CHECK(slide.stop < 0.0f && -slide.stop > slide.start && slide.position[0] + ring.frame().anchor.x < 1.0);
+        GIANT_CHECK(rest.stop == rest.start && std::abs(ring.frame().anchor.y + rest.position[1] - 100.01) < 1e-3);
+    }
+}
+
+GIANT_TEST("particles stress: colliding births are capped a frame; the legs fit the births' cap") {
+    ParticleStyle spark;
+    spark.life_min = 2.0f;
+    spark.life_max = 2.0f;
+    spark.collide = ParticleCollide::bounce;
+    spark.bounce = 0.8f;
+    spark.friction = 0.0f;
+    spark.bounces = 4;
+    std::vector<ParticleStyle> styles{spark};
+    std::vector<ParticleBurst> bursts;
+    for (u32 k = 0; k < 8; ++k) {
+        ParticleBurst b = burst_at({0.0, 102.0, static_cast<double>(k)}, 1000);
+        b.direction = {0.0f, -1.0f, 0.0f};
+        b.cone_degrees = 60.0f;
+        b.speed_min = 5.0f;
+        b.speed_max = 10.0f;
+        b.seed = k;
+        bursts.push_back(b);
+    }
+    Room room;
+    ParticleRing ring;
+    const auto start = std::chrono::steady_clock::now();
+    ring.update(bursts, styles, 0.0, {0.0, 101.0, 5.0}, {}, &room);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    const ParticleRing::Frame& f = ring.frame();
+    std::printf("[stress] %u colliding traced, %u untraced (%u records, %u hits, %u casts): %.2f ms\n", f.traced, f.untraced, f.born, f.hits, f.casts, ms);
+    // Past the colliding cap left out; past the frame's casts born meeting nothing.
+    GIANT_CHECK(f.dropped == 8000 - k_max_particles_colliding && f.traced + f.untraced == k_max_particles_colliding);
+    GIANT_CHECK(f.untraced > 0 && f.casts <= k_max_particle_casts && f.born <= k_max_particles_born && f.born > f.traced);
 }
 
 GIANT_TEST("particles: the alive range ends when its particles die") {

@@ -77,7 +77,7 @@ constexpr std::string_view k_key_commands[] = {
     "blend_animations", "set_morphs", "set_footfalls", "set_limbs", "ragdoll_entity", "get_up", "stop_ragdoll",
     "impact", "fire", "dent_ground", "spawn_effect", "push_cloth", "push_swing", "make_noise", "carry_player",
     "show_toast", "ui_set_values", "ui_fade", "save_game", "load_game", "open_menu", "set_player_view",
-    "play_cutscene", "stop_cutscene",
+    "play_cutscene", "stop_cutscene", "play_sound_emitter", "use_camera_rig", "shake_camera", "enable_trigger",
 };
 
 // (With the args read already.)
@@ -110,17 +110,10 @@ std::string key_bind_refusal(const world::KeyBind& bind) {
 }
 
 void KeyBinds::answer(Key key, const world::Scene& scene, ai::CommandRegistry& commands, u32& answered) {
-    const std::string_view name = key_name(key);
-    if (name.empty()) return;
-    // (A copy: the command may change the scene.)
-    std::optional<world::KeyBind> bind;
-    for (const world::KeyBind& b : scene.key_binds) {
-        if (b.key == name) {
-            bind = b;
-            break;
-        }
-    }
-    if (!bind) return;
+    // (A copy: the command may change the scene. Pressed with the key the player moved it to.)
+    const world::KeyBind* found = keys.bind_of(key, scene.key_binds);
+    if (found == nullptr) return;
+    const std::optional<world::KeyBind> bind = *found;
     Pressed pressed{bind->key, bind->command, false, {}};
     const ai::Json args = ai::Json::parse(bind->args, nullptr, false);
     if (std::string why = refusal(*bind, args); !why.empty()) {

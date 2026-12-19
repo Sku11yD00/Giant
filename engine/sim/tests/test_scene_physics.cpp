@@ -451,3 +451,118 @@ GIANT_TEST("scene physics: driving waits for the kinematic body; kits are never 
     (void)follow.clear();
     GIANT_CHECK(follow.driven_count() == 0 && !follow.driven(crate));
 }
+
+GIANT_TEST("scene physics: a driven body is made where it was sent and carries who stands on it; its track's scale reaches its shape") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ScenePhysics follow(physics);
+    Scene scene;
+    const EntityId plane = scene.add(make(world::Shape::plane, {0.0, 0.0, 0.0}, {100.0f, 1.0f, 100.0f}));
+    // A fixed deck 4 m square, its top at y 1.25, and a character standing on it.
+    const EntityId deck = scene.add(make(world::Shape::cube, {0.0, 1.0, 0.0}, {4.0f, 0.5f, 4.0f}));
+    follow.flush(scene);
+    CharacterDesc d;
+    d.position = {0.0, 1.3, 0.0};
+    const CharacterId rider = physics.add_character(d);
+    run(physics, follow, scene, 30);
+    GIANT_CHECK(physics.character_state(rider)->on_ground && physics.character_state(rider)->ground == follow.body_of(deck));
+    // Driven from the first frame, as the editor does (set_driven, drive, then the frame's sync and
+    // step): the drive before its kinematic body is made is where it is made, so no frame back home.
+    const EntityId driven[] = {deck};
+    world::Transform to = scene.find(deck)->transform;
+    double lowest_gap = 1.0;
+    for (int i = 0; i < 120; ++i) {
+        to.position.x = 3.0 * (i + 1) / 120.0;
+        to.position.y = 1.0 + 2.0 * (i + 1) / 120.0; // up 2 m and along 3 m over 2 s
+        follow.set_driven(scene, driven);
+        const bool moved = follow.drive(deck, to, false);
+        GIANT_CHECK(moved == (i > 0)); // (the first: its kinematic body still to be made, made there)
+        run(physics, follow, scene, 1);
+        const std::optional<BodyState> b = physics.state(follow.body_of(deck));
+        // There by the frame's end: drawn where it is (not a frame behind).
+        GIANT_CHECK(b && std::fabs(b->position.y - to.position.y) < 1e-4 && std::fabs(b->position.x - to.position.x) < 1e-4);
+        const CharacterState s = *physics.character_state(rider);
+        lowest_gap = std::min(lowest_gap, s.position.y - (b->position.y + 0.25));
+        GIANT_CHECK(s.on_ground && s.ground == follow.body_of(deck)); // never dropped
+    }
+    GIANT_CHECK(lowest_gap > -0.02); // (stood on its top all the way up, never sunk into it)
+    const CharacterState carried = *physics.character_state(rider);
+    GIANT_CHECK(std::fabs(carried.position.x - 3.0) < 0.1 && std::fabs(carried.position.y - 3.25) < 0.03);
+    // The track's scale over the scene's: the deck twice as thick (its top 0.25 m higher); a ray finds it.
+    to.scale = {4.0f, 1.0f, 4.0f};
+    GIANT_CHECK(follow.drive(deck, to, false));
+    run(physics, follow, scene, 1);
+    auto top = [&] {
+        const auto hit = physics.raycast({1.0, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}, 20.0);
+        return hit && hit->body == follow.body_of(deck) ? hit->point.y : -1.0;
+    };
+    GIANT_CHECK(std::fabs(top() - 3.5) < 0.01);
+    // Driven again at the same scale: not scaled again over the last (never compounded).
+    GIANT_CHECK(follow.drive(deck, to, false));
+    run(physics, follow, scene, 1);
+    GIANT_CHECK(std::fabs(top() - 3.5) < 0.01);
+    // Another scale: from the shape it was made with, not over the last (three times as thick: top 3.5 + 0.25).
+    to.scale = {4.0f, 1.5f, 4.0f};
+    GIANT_CHECK(follow.drive(deck, to, false));
+    run(physics, follow, scene, 1);
+    GIANT_CHECK(std::fabs(top() - 3.75) < 0.01);
+    // Mirrored: its size (the shape is made from sizes), not turned inside out.
+    to.scale = {4.0f, -1.0f, 4.0f};
+    GIANT_CHECK(follow.drive(deck, to, false));
+    run(physics, follow, scene, 1);
+    GIANT_CHECK(std::fabs(top() - 3.5) < 0.01);
+    to.scale = {4.0f, 1.0f, 4.0f};
+    // A scale its shape cannot take (zero): kept as it was; back to the scene's: as made.
+    to.scale = {4.0f, 0.0f, 4.0f};
+    GIANT_CHECK(follow.drive(deck, to, false));
+    run(physics, follow, scene, 1);
+    GIANT_CHECK(std::fabs(top() - 3.5) < 0.01);
+    to.scale = {4.0f, 0.5f, 4.0f};
+    GIANT_CHECK(follow.drive(deck, to, false));
+    run(physics, follow, scene, 30);
+    GIANT_CHECK(std::fabs(top() - 3.25) < 0.01);
+    // rescale_kinematic leaves a body that is not kinematic be.
+    GIANT_CHECK(!physics.rescale_kinematic(follow.body_of(plane), {2.0f, 2.0f, 2.0f}));
+}
+
+GIANT_TEST("scene physics: a driven body shrunk at once wakes what slept on it; one first moved by a cut is put there") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ScenePhysics follow(physics);
+    Scene scene;
+    scene.add(make(world::Shape::plane, {0.0, 0.0, 0.0}, {100.0f, 1.0f, 100.0f}));
+    const EntityId deck = scene.add(make(world::Shape::cube, {0.0, 1.0, 0.0}, {4.0f, 2.0f, 4.0f})); // top at 2
+    const EntityId crate = scene.add(make(world::Shape::cube, {0.0, 2.6, 0.0}, {1.0f, 1.0f, 1.0f}, world::BodyKind::dynamic));
+    follow.flush(scene);
+    const EntityId driven[] = {deck};
+    follow.set_driven(scene, driven);
+    world::Transform to = scene.find(deck)->transform;
+    (void)follow.drive(deck, to, false);
+    follow.flush(scene);
+    run(physics, follow, scene, 240); // (the crate comes to rest on it, and sleeps)
+    GIANT_CHECK(std::fabs(at(follow, scene, crate).y - 2.5) < 0.05 && physics.stats().active == 0);
+    // Shrunk to a quarter as tall at once (top 1.25): the crate falls onto it, not left asleep in the air.
+    to.scale = {4.0f, 0.5f, 4.0f};
+    GIANT_CHECK(follow.drive(deck, to, false));
+    run(physics, follow, scene, 120);
+    GIANT_CHECK(std::fabs(at(follow, scene, crate).y - 1.75) < 0.05);
+    // A uniform sphere made uneven: refused (Jolt's sphere takes even scales only), kept as it was.
+    const EntityId ball = scene.add(make(world::Shape::sphere, {10.0, 1.0, 0.0}, {1.0f, 1.0f, 1.0f}));
+    const EntityId both[] = {deck, ball};
+    follow.set_driven(scene, both);
+    world::Transform ball_to = scene.find(ball)->transform;
+    (void)follow.drive(ball, ball_to, false);
+    follow.flush(scene);
+    ball_to.scale = {1.0f, 2.0f, 1.0f};
+    GIANT_CHECK(follow.drive(ball, ball_to, false));
+    GIANT_CHECK(!physics.rescale_kinematic(follow.body_of(ball), {1.0f, 2.0f, 1.0f}));
+    // Let go and driven again, sent far off (a cut) while its kinematic body is made: made there.
+    follow.set_driven(scene, {});
+    follow.flush(scene);
+    follow.set_driven(scene, driven);
+    to.position = {30.0, 1.0, 0.0};
+    GIANT_CHECK(!follow.drive(deck, to, true));
+    follow.flush(scene);
+    const std::optional<BodyState> made = physics.state(follow.body_of(deck));
+    GIANT_CHECK(made && std::fabs(made->position.x - 30.0) < 1e-6);
+}

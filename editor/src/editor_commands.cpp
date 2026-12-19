@@ -78,6 +78,7 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
     register_people_commands(registry, state);
     register_route_commands(registry, state);
     register_effects_commands(registry, state);
+    register_prefab_commands(registry, state);
     register_cutscene_commands(registry, state);
     register_physics_commands(registry, state);
     register_animation_commands(registry, state);
@@ -95,6 +96,8 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
     register_ride_commands(registry, state);
     register_key_bind_commands(registry, state);
     register_language_commands(registry, state);
+    register_camera_rig_commands(registry, state);
+    register_trigger_commands(registry, state);
     register_ragdoll_commands(registry, state);
     register_audio_commands(registry, state);
     register_save_commands(registry, state);
@@ -109,6 +112,8 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
     register_snapshot_commands(registry, state);
     register_asset_file_commands(registry, state);
     register_find_commands(registry, state);
+    register_profiler_commands(registry, state);
+    register_sound_commands(registry, state);
     add(registry,
         {"get_engine_info",
          "Describes the running editor: version, graphics backend and adapter, whether the GPU "
