@@ -211,13 +211,14 @@ GIANT_TEST("water render: d3d12 shallow water shows its bed, deep water its own 
     instances[1].position = DVec3{600.0, -29.7, 0.0};
     instances[1].scale = {100.0f, 1.0f, 100.0f};
     // A glowing post standing in the deep water ahead and to the left of the
-    // flat view (reflected), and a dark bed 0.15 m under the surface (foam).
+    // flat view (reflected), and a dark bed 0.06 m under the surface (foam: a lake's or river's
+    // shore foam fades out by k_foam_still_depth, 0.2 m).
     instances[2].mesh = renderer->builtin(BuiltinMesh::cube);
     instances[2].position = DVec3{588.0, 3.0, -40.0};
     instances[2].scale = {4.0f, 6.0f, 1.0f};
     instances[2].material = 1;
     instances[3].mesh = renderer->builtin(BuiltinMesh::plane);
-    instances[3].position = DVec3{200.0, 0.15, 0.0};
+    instances[3].position = DVec3{200.0, 0.24, 0.0};
     instances[3].scale = {100.0f, 1.0f, 100.0f};
     instances[3].material = 2;
     std::vector<Material> materials(3);
@@ -325,7 +326,7 @@ GIANT_TEST("water render: d3d12 shallow water shows its bed, deep water its own 
     std::printf("    post reflected %d, without screen reflections %d, other side %d\n", post_with, post_without,
                 other_side);
     GIANT_CHECK(post_with > post_without + 40 && post_with > other_side + 40);
-    // Straight down over the dark bed 0.15 m under: still water shows it
+    // Straight down over the dark bed 0.06 m under: still water shows it
     // dark; with waves, foam (bright patches) breaks out.
     looks[0].waves = 0.0f;
     frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);

@@ -2,7 +2,8 @@
 // by the GPU about the camera) may grow. A layer is held by its area, its
 // outline, its erased dabs (brush_scatter) and, with keep_out_of_water,
 // kept off ground under a lake, a river or the sea (water_at's water with
-// its surface over the ground). The GPU cannot afford those tests a point,
+// its surface over the ground), and with keep_off_paths kept off the ground
+// recipe's trails and roads (world/roads.h: where their cover is over a half). The GPU cannot afford those tests a point,
 // so they are baked into a mask on each ground tile: k_dense_mask_side
 // texels a side (0.5 m on 64 m tiles), a u16 each, bit b set where the
 // layer holding bit b may grow (a texel's centre stands for it). Layers
@@ -14,6 +15,7 @@
 
 #include "giant/core/types.h"
 #include "giant/world/cell.h"
+#include "giant/world/roads.h"
 #include "giant/world/scene.h"
 #include "giant/world/terrain.h"
 
@@ -35,9 +37,10 @@ inline constexpr u32 k_max_dense_masks = 16;  // bits a texel: masked dense laye
 bool has_water(std::span<const Water> water);
 // Whether a layer is held by a mask: dense, with an area, an outline or erased dabs, or kept out of
 // water while there is some (`water`: has_water). Kept out of water with none, it grows unmasked.
-bool dense_layer_masked(const ScatterLayer& layer, bool water);
+// Likewise kept off paths while there are some (`paths`: surfaced paths in the scene).
+bool dense_layer_masked(const ScatterLayer& layer, bool water, bool paths = false);
 // And drawn: visible, with items (the layers a mask bit is for).
-bool dense_layer_mask_drawn(const ScatterLayer& layer, bool water);
+bool dense_layer_mask_drawn(const ScatterLayer& layer, bool water, bool paths = false);
 
 // Each drawn masked layer's bit, by its name, kept while it stays one: a layer keeps its bit when an
 // earlier one is hidden or emptied, so the tiles' texels made before stay right for it. A bit let
@@ -47,7 +50,7 @@ class DenseMaskBits {
 public:
     // The layers now (allocates nothing when no layer comes or goes). True when a bit was given or
     // let go.
-    bool update(std::span<const ScatterLayer> layers, bool water);
+    bool update(std::span<const ScatterLayer> layers, bool water, bool paths = false);
     i32 bit_of(std::string_view layer) const; // -1: none
     usize size() const { return m_bits.size(); }
     u32 held() const { return m_held; } // the bits let go and held, one bit each
@@ -65,31 +68,41 @@ struct DenseMaskRule {
     std::vector<GroundPoint> outline; // none, or 3 or more points
     std::vector<ScatterDab> erase;
     bool keep_out_of_water = false;
+    bool keep_off_paths = false;
     bool operator==(const DenseMaskRule&) const = default;
 };
 // Every masked layer with a bit, its rules, and the water they keep out of (the visible bodies,
 // shared between masks: none when no rule keeps out of water).
+// The trails and roads they keep off are held the same way (none when no rule keeps off them).
 struct DenseMask {
     std::vector<DenseMaskRule> rules;
     std::shared_ptr<const std::vector<Water>> water_held;
+    std::shared_ptr<const std::vector<SurfacedPath>> paths_held;
     std::span<const Water> water() const { return water_held ? std::span<const Water>(*water_held) : std::span<const Water>(); }
+    std::span<const SurfacedPath> paths() const {
+        return paths_held ? std::span<const SurfacedPath>(*paths_held) : std::span<const SurfacedPath>();
+    }
     bool operator==(const DenseMask& o) const {
-        return rules == o.rules && std::ranges::equal(water(), o.water());
+        return rules == o.rules && std::ranges::equal(water(), o.water()) && std::ranges::equal(paths(), o.paths());
     }
     bool empty() const { return rules.empty(); }
 };
-DenseMask dense_mask(std::span<const ScatterLayer> layers, std::span<const Water> water, const DenseMaskBits& bits);
+// `paths`: the scene's trails and roads (surfaced_paths of its recipe).
+DenseMask dense_mask(std::span<const ScatterLayer> layers, std::span<const Water> water, const DenseMaskBits& bits,
+                     std::span<const SurfacedPath> paths = {});
 // With bits given in order (DenseMaskBits fresh: the first k_max_dense_masks drawn masked layers).
-DenseMask dense_mask(std::span<const ScatterLayer> layers, std::span<const Water> water);
+DenseMask dense_mask(std::span<const ScatterLayer> layers, std::span<const Water> water,
+                     std::span<const SurfacedPath> paths = {});
 // Whether dense_mask(layers, water, bits) would be `mask` (water by shape and level alone):
 // allocates nothing, cheap to ask each frame.
 bool same_dense_mask(const DenseMask& mask, std::span<const ScatterLayer> layers, std::span<const Water> water,
-                     const DenseMaskBits& bits);
+                     const DenseMaskBits& bits, std::span<const SurfacedPath> paths = {});
 // When the layers differ from `mask` only by dabs added at the end of their erase lists (a brush
 // stroke going on): adds them to `mask` and their areas to `added` (true). False, `mask` untouched,
 // otherwise.
 bool extend_dense_mask(DenseMask& mask, std::span<const ScatterLayer> layers, std::span<const Water> water,
-                       const DenseMaskBits& bits, std::vector<ScatterArea>& added);
+                       const DenseMaskBits& bits, std::vector<ScatterArea>& added,
+                       std::span<const SurfacedPath> paths = {});
 // A place where the mask changed: its tiles are made again, unless only a lake's level changed
 // (`lake`, its index in the new mask's water, and its level before) and dense_mask_keeps_tile says
 // the tile stays as it was.
@@ -100,7 +113,7 @@ struct DenseMaskChange {
     bool operator==(const DenseMaskChange&) const = default;
 };
 // Where the mask differs from `before` (an erased dab's circle, a body of water's old and new
-// bounds), or none when everywhere (bits, areas, outlines, keep_out_of_water or the sea changed).
+// bounds, a trail's or road's old and new boxes), or none when everywhere (bits, areas, outlines, keep_out_of_water or the sea changed).
 std::optional<std::vector<DenseMaskChange>> dense_mask_changes(const DenseMask& before, const DenseMask& after);
 // Whether `change` leaves tile `tile`'s mask as it was: a lake's level moved, and the tile's ground
 // is over both levels everywhere, or under both everywhere and the tile wholly inside its shore.
@@ -114,7 +127,7 @@ bool under_water(std::span<const Water> water, double x, double z, double ground
 // Whether `rule` lets its layer grow at (x, z), the ground `ground` high there (none: not known,
 // not under water). The reference dense_mask_tile is tested against.
 bool dense_mask_allows(const DenseMaskRule& rule, std::span<const Water> water, double x, double z,
-                       std::optional<double> ground);
+                       std::optional<double> ground, std::span<const SurfacedPath> paths = {});
 // The centre of texel `i` (or j) of a tile `tile` along x (or z), tiles `tile_size` metres.
 double dense_mask_texel(i32 tile, u32 i, double tile_size);
 // Tile `tile`'s mask: k_dense_mask_side^2 texels, texel (i, j) at [j * side + i], bit b set where the

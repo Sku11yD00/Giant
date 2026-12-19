@@ -790,6 +790,7 @@ float4 march_storm(Sky s, Storm c, float3 dir, float scene, float jitter, float3
     // (`near_left`: shorter clear steps within its envelope, a budget the pixel's storms share.)
     bool met = false;
     float last_clear = t0; // the last sample found clear
+    float3 last_in = float3(0.0, 0.0, 0.0); // the light scattered in at the last cloudy sample
     for (uint i = 0; i < uint(k_storm_steps) + k_storm_fine_steps + k_storm_near_steps && t < t1 && transmittance > 0.01; ++i) {
         const float3 p = dir * t;
         const float y = height_at(s.cam_alt, p);
@@ -834,6 +835,7 @@ float4 march_storm(Sky s, Storm c, float3 dir, float scene, float jitter, float3
             const float step_t = exp(-sigma * step);
             light += transmittance * in_light * (1.0 - step_t);
             transmittance *= step_t;
+            last_in = in_light;
             end = t;
             t += step;
         } else if (fine_left > 0u) {
@@ -849,6 +851,13 @@ float4 march_storm(Sky s, Storm c, float3 dir, float scene, float jitter, float3
             last_clear = t;
             t += ds * 2.0;
         }
+    }
+    if (transmittance <= 0.01) {
+        // Shut: the march stops at a hundredth, but the cloud goes on far
+        // deeper (the sun's disc, 2000 times the sky, showed through that
+        // hundredth as a crisp bright ball). The rest is the cloud's own light.
+        light += transmittance * last_in;
+        transmittance = 0.0;
     }
     return float4(light, transmittance);
 }
@@ -954,6 +963,7 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
         const bool stirring = (s.flags & 4u) != 0u;
         uint fine_left = k_stir_fine_steps;
         bool fine_begun = false;
+        float3 last_in = float3(0.0, 0.0, 0.0); // the light scattered in at the last cloudy sample
         for (uint i = 0; i < steps + k_stir_fine_steps && t < leave && transmittance > 0.01; ++i) {
             if (!split_seen && t >= split) {
                 split_seen = true;
@@ -1025,6 +1035,7 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
                 // Energy-conserving: the light scattered in over the step, as it is attenuated.
                 light += transmittance * in_light * (1.0 - step_t);
                 transmittance *= step_t;
+                last_in = in_light;
             } else {
                 clear_until = t;
             }
@@ -1032,6 +1043,11 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
         }
         if (transmittance <= 0.01) {
             opaque = t;
+            // Shut: the march stops at a hundredth, but a deck goes on far
+            // deeper (the sun's disc, 2000 times the sky, showed through
+            // that hundredth crisp under overcast). The rest is the cloud's own light.
+            light += transmittance * last_in;
+            transmittance = 0.0;
         }
         if (!split_seen) {
             light_before = light;
@@ -1106,6 +1122,46 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
     // .z: where the march ended (km), so a pixel nearer than that (the far
     // field's voxels, not in depth) takes only the clouds in front of it.
     write_texture(push.target_b)[id.xy] = float4(first, scene_km, end_km, 0.0);
+}
+
+// The clouds' light and transmittance averaged over the 3x3 texels round
+// each (push.bodies: the march's own target), only those whose scene is as
+// far as its own (within a tenth of a doubling, as clouds_at blends: the
+// sky's never mixed with a near hill's). The march starts each texel's
+// steps at a fixed dither, even over every 3x3 texels: over thin cloud,
+// stepped hundreds of metres at a time, that pattern itself showed, as
+// diagonal hatching that crawled as the clouds drifted (no frames blended).
+[numthreads(8, 8, 1)]
+void cs_cloud_filter(uint3 id : SV_DispatchThreadID) {
+    const Sky s = load_sky(push.params, push.params_offset);
+    if (float(id.x) >= s.half_size.x || float(id.y) >= s.half_size.y) {
+        return;
+    }
+    Texture2D<float4> raw = read_texture(push.bodies);
+    Texture2D<float4> tb = read_texture(s.clouds_b);
+    const int2 hsize = int2(s.half_size);
+    const int2 at = int2(id.xy);
+    const float4 own = raw.Load(int3(at, 0));
+    // (Clear sky stays exactly clear: no cloud's light spread from a neighbour into a ring
+    // round its outline, there taken as far off as nothing met, and fogged so.)
+    if (own.a >= 0.9999) {
+        write_texture(push.target)[id.xy] = own;
+        return;
+    }
+    const float want = log2(tb.Load(int3(at, 0)).y + 1.0);
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    float total = 0.0;
+    [unroll] for (int y = -1; y <= 1; ++y) {
+        [unroll] for (int x = -1; x <= 1; ++x) {
+            const int2 q = clamp(at + int2(x, y), int2(0, 0), hsize - 1);
+            const float4 a = raw.Load(int3(q, 0));
+            const float d = log2(tb.Load(int3(q, 0)).y + 1.0);
+            const float w = abs(d - want) <= 0.1 ? 1.0 : 0.0;
+            sum += a * w;
+            total += w;
+        }
+    }
+    write_texture(push.target)[id.xy] = total <= 0.0 ? own : sum / total;
 }
 
 // --- The cloud stir map: where big bodies push the clouds aside ---------------

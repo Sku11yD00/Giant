@@ -1997,7 +1997,7 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   last third of the reach. Kinds together hide 1 - (1 - w1)(1 - w2)...,
   coloured by their shares; the hidden ground's bumps flatten and a
   clump-sized brightness noise keeps it from one flat sheet. The colour is
-  darkened to 0.3 (a meadow from afar shades itself: the blades with
+  darkened to 0.15 (a meadow from afar shades itself: the blades with
   their shade read about that on the PC), but only as the
   blades' own ground shade (`grass_shade`, over the reach's last twelfth
   and the shade grid's edge) fades out, so the two never stack. Masks are
@@ -2122,9 +2122,28 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   changes wait as one region. Its voxel world builds the bricks under
   a tile again on its workers, each column a block of stand-in voxels
   (`voxel::BrickBuilder::add_block`: a voxel is whole from a cover of
-  `k_wood_whole` (0.35) up, and under it filled when the cover reaches
-  the dithered threshold of its column, the same all the way up it, so
-  a thin wood is a sparse field of whole squares and any other solid;
+  `k_wood_whole` (0.35) up; a thin wood's (from a quarter of that) is
+  filled too and keeps its share of the far field's crowns
+  (`voxel::cut_keep`, quarters in a cut voxel's lowest red and blue
+  bits, its red and blue then 4 bits each, rounded alike whatever is
+  kept): the march carves crowns only in that share of their squares, each
+  narrower by 0.85 times the root of that share (at full width they met
+  as a carpet),
+  and under its crowns' band and between them it is no wood at all, so
+  a thin wood is tree tops with the ground between them, not a field of
+  4 m squares (pale green blocks on the owner's PC, 2026-12-17, where a
+  scene's scatter reach was 600 m), in voxels under `k_thin_voxel`
+  (32 m: some 2 to 2.9 km out, crowns still some 7 pixels wide at 4K;
+  past that, gaps would sparkle: there a thin wood's voxel is a lower
+  slab, by its share kept, coloured towards its ground's, not a whole
+  wood standing nor whole columns), and not where what is over the
+  voxel is not known yet (a brick streaming in: whole meanwhile, not a
+  gap); a thin wood passed through leaves a thick wood behind it its
+  walls of leaves; cones take a thin wood as fog by its share kept
+  (`voxel_opacity`); thinner still,
+  a voxel is filled when the cover reaches a quarter of `k_wood_whole`
+  times the dithered threshold of its column, the same all the way up
+  it, keeping a quarter of its crowns;
   voxels filled and left out one by one, up the wood too, showed from
   afar as a checker of light and dark cubes and steps; its colour taken darker,
   `far_canopy_shade`: 0.83, 15% more or less in patches over 48 m
@@ -2742,6 +2761,22 @@ moved, turned off or given other numbers, and the ground follows.
   river or path reads all its length, a change anywhere under its area
   makes its whole area change (`recipe_changed_area`, and the editor for
   maps that changed).
+- **Trails and roads (roads piece 1).** A path step's `surface` is plain,
+  trail or road (`engine/world/include/giant/world/roads.h`). A trail is
+  worn `dip` metres down in its middle (a parabola to its sides) in place of
+  the crown. A trail or road with a `layer` paints that terrain layer over
+  itself, fading over `edge` metres past its sides (a trail's side wanders
+  by a third of the edge, from recipe_noise): the editor's TerrainPaintSync
+  raises that layer's weight in the tiles it hands the renderer, never in
+  the terrain's stored paint, so moving a path moves its paint and keeps the
+  hand painting. Each path's spline segments are listed by the tiles they
+  reach when the paths change, so a tile's path paint costs the segments
+  over it. Dense scatter layers keep off trails and roads (`keep_off_paths`,
+  default on) through the grass mask, where the cover is over a half; the
+  mask holds the paths as it holds water, and a moved path makes only its
+  old and new boxes' tiles again. The editor's path pen (Terrain panel,
+  "Draw trail" / "Draw road"; `editor/src/path_draw_tool.h`) lays points
+  with clicks on the ground and adds the step with set_ground_recipe.
 - **The water a river carries (piece 11b).** `recipe_waters`
   (`engine/world/include/giant/world/recipe_water.h`) makes, from each
   river step's channel and the ground as the recipe has just left it, a
@@ -5838,7 +5873,7 @@ waves' clock is the game's time (not a screenshot's; paused, it stands
 still; it keeps up with physics stepped by a command). `set_render_settings` `water` turns it
 off; `last_frame.water` counts triangles drawn, dropped and overflow.
 
-Waterfalls throw up mist and spray (W4d, `editor/src/water_falls.h`),
+Waterfalls throw up mist, spray and splash (W4d, `editor/src/water_falls.h`),
 made by themselves from the scene's rivers: a fall is a run of a visible,
 flowing river's stretches whose surface drops at least 0.35 m a metre,
 1.5 m or more in all (a sheer fall, two points a hair apart, too), cut
@@ -5847,17 +5882,25 @@ as steep), what lies on either side of that looked at again (steep rapids
 below a sheer drop, or a cascade above a sheer lip, are falls of their
 own), its
 foot that part's last point. Off each foot, across its width and a little
-downstream, the built-in `mist` (born up to 0.3 of the drop high, rising
-slowly, drifting on the current and the wind, puffs 0.6 plus 0.12 times
+downstream (a quarter of the drop out over its pool), the built-in `mist`
+(born up to 0.45 of the drop high, rising
+slowly, drifting on the current and the wind, puffs 0.6 plus 0.2 times
 the root of drop times width the look's size, at most 10) and `spray`
 (thrown up and out downstream at up to 0.3 of the falling water's speed,
-ending on the lowest water two widths on) are born by the fall's power,
-drop times flow times width: spray 0.6 a second for each, at most 600;
-mist 0.12, at most 160, and never more than keeps 6 puffs over each spot
+ending on the lowest water two widths on) and `splash` (white water
+churned up in billows hanging over its own pool all along its foot, out
+to 0.4 of its half width plus a tenth of the drop, at up to a quarter of
+the falling water's speed, the look's size 0.6 plus 0.08 times the root
+of drop times width, at most 3: the drops alone left a big fall's foot a
+thin flat strip; 3 a second a metre of its width times the root of its
+drop, less on a trickle under 1 m/s, never more than keeps 10 billows over
+each spot of its foot) are born; spray by the fall's power, drop times
+flow times width: 0.6 a second for each, at most 600;
+mist 0.12, at most 160, and never more than keeps 10 puffs over each spot
 of its cloud's ground (so its puffs, and the overdraw of standing in
 them, stay bounded however much power falls). Within 250 m of the camera
 all of it; farther, fewer mist puffs and bigger (down to a tenth), no
-spray past 500 m, nothing past 2.5 km; the nearest first. A river
+spray or splash past 500 m, nothing past 2.5 km; the nearest first. A river
 RiverBelow runs falls with the share of its flow coming down to the
 fall's foot (`RiverBelow::flow_at`: above the window all of it), and its
 centimetre step at the window's side is no fall.
@@ -5980,7 +6023,10 @@ how steeply its surface falls (none under 2 cm a metre, the most from
 neighbour is whiter, the white fades from the neighbour's to its own over
 the point's width (4 m at least, half the stretch at most), cut across
 there, so white water thins out instead of starting at a line (a waterfall
-stays one quad, all its own), and each point its
+stays one quad, all its own); below each fall (stretches 0.35 steep or more dropping
+1.5 m or more in all, as WaterFalls finds them: a recipe's fall is many
+metre-long steps) its plunge pool churns white, all at the foot, none 1.5
+times its drop on (a width, 4 m at least), over every stretch it reaches, and each point its
 stretches' own slopes averaged, so the lighting leans smoothly where the
 geometry folds (a waterfall's corners its own, the steepest: 10). Two
 corners a cut, four cuts at most a stretch: the vertex cap (2^18) holds
@@ -5995,8 +6041,21 @@ the first 0.1 m/s (slower, the two phases come together into still
 water's waves, never seen starting again); the clock is folded on the CPU in double. Faster
 water is rougher (taller, broader-glinting waves, up to 4 m/s, and
 rapids more: running water ripples even with `waves` 0) and foams on its
-crests from 2 m/s; rapids foam on most of their crests (white water),
-the crests mixed with lumps of froth carried with the flow (value noise
+crests from 2 m/s (at the water's edge its surface, mirror, glint and
+shore foam, fades into the bed over the last 8 cm of depth across it, the
+line lapping in and out over 6 s with waves, never on white water or a
+steep face; a lake's or river's shore foam reaches 0.2 m deep, a sea's
+0.6 m); rapids foam on most of their crests (white water),
+the crests mixed with lumps of froth carried with the flow, drawn out
+along it in streaks on fast water (up to 4 times as long as wide by 8 m/s:
+a fall is mostly white with clear water running down between, not one
+solid sheet; on a fall's face, past a 0.35 lean, the place runs on by the
+height fallen downhill, two phases 32 m apart faded across each one's
+wrap, the ground's pattern faded into it by how steep, its noise faded by
+the face's own pixel width, the froth falling at 4 to 12 m/s, streaked: by the ground place alone a
+face's whole height lay over a metre or two of it, its lumps grey smudges
+as tall as the fall; between the froth whole rapids and steep faces are
+aerated, pale and lit through, the bed hidden) (value noise
 over the ground place, 1.6 and 0.8 m, from two starts half a period apart
 as the waves are, scaled back to one's spread where they cross-fade;
 `white_lumps`): the waves' few crests alone lie in a regular lattice of
@@ -6243,7 +6302,7 @@ editor turns one into the other). An `Effect` is a named list of up to 16
 cone round a direction, at a speed, stopping on the ground or not. A spawned
 effect runs its rates for its `duration` after its bursts; an entity's
 `EntityEffect` (on, effect name, rate scale) runs it while on, turned with
-the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, mist,
+the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, mist, splash,
 embers, debris_chips, splinters, leaves, rain_splash, grit: a look and an effect of each name, made once per
 process) is always there; the scene's own of a name stands in for the
 built-in one (`find_particle_look`, `find_effect`), so a world can retune
@@ -9817,7 +9876,11 @@ and load, settings), which also route the real mouse and keys to screens.
   distance into coverage over `fwidth` of it (an edge about a pixel wide
   on screen at any size) and lays the outline under the fill.
 - **Editor** (`GameUi`): drawn over the scene, under the panels, while
-  playing (`set_game_ui` "always": in the editor too, for screenshots;
+  playing; its screens, toasts and subtitles laid out in the viewport's
+  free area between the docked panels (`EditorState::view_area`, set by
+  the panels each frame; a game uses the whole window), so a HUD anchored
+  to a corner is not hidden under a panel. The crosshair stays at the
+  window's middle, where the view aims (`set_game_ui` "always": in the editor too, for screenshots;
   "never"). One UI unit is a pixel at 1080 lines high (scaled by height /
   1080). For now: a crosshair while playing (dark-edged), toasts at the
   bottom ("Saved" or "Autosaved" when a save is written; `show_toast`), a

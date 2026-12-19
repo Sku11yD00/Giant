@@ -144,6 +144,7 @@ void WaterFalls::update(EffectsState& effects, std::span<const world::Water> wat
         if (found.size() != m_falls.size()) { // (else each keeps its carry: the same falls, moved a little)
             m_mist_carry.assign(found.size(), 0.0);
             m_spray_carry.assign(found.size(), 0.0);
+            m_splash_carry.assign(found.size(), 0.0);
         }
         m_falls = std::move(found);
         m_version = version;
@@ -164,6 +165,7 @@ void WaterFalls::update(EffectsState& effects, std::span<const world::Water> wat
         } else {
             m_mist_carry[k] = 0.0;
             m_spray_carry[k] = 0.0;
+            m_splash_carry[k] = 0.0;
         }
     }
     std::sort(m_order.begin(), m_order.end());
@@ -196,7 +198,7 @@ void WaterFalls::update(EffectsState& effects, std::span<const world::Water> wat
         const float size = std::min(
             k_mist_size_from + k_mist_size_per * static_cast<float>(std::sqrt(static_cast<double>(f.drop * f.width))),
             k_mist_size_most);
-        const double ahead = half + 0.1 * static_cast<double>(f.drop);
+        const double ahead = half + 0.25 * static_cast<double>(f.drop); // (a big fall's cloud rolls well out over its pool)
         const double ground = static_cast<double>(f.width) * (ahead + static_cast<double>(size)); // (its cloud's)
         const double puff = 7.07 * static_cast<double>(size * size); // (one puff's, 3 sizes across on average)
         const double thick = k_mist_layers * ground / puff / k_mist_life; // (a second, to keep that many)
@@ -228,7 +230,47 @@ void WaterFalls::update(EffectsState& effects, std::span<const world::Water> wat
         // Spray: drops thrown up and out downstream, falling back onto the water.
         if (distance > k_spray_reach) {
             m_spray_carry[k] = 0.0;
+            m_splash_carry[k] = 0.0;
             continue;
+        }
+        // Splash: the white water churned up where it lands, in thick billows all along its foot (the drops
+        // alone, a few centimetres each, left a big fall's foot a thin flat strip).
+        // (Along its foot by its width and the root of its drop, a trickle less, and never thicker than
+        // k_splash_layers billows over the foot's water: the overdraw of standing in it bounded, as the mist's.)
+        const double churn_speed = std::min(0.25 * fall_speed, 10.0);
+        const float churn = static_cast<float>(churn_speed);
+        const float billow = std::min(0.6f + 0.08f * static_cast<float>(std::sqrt(static_cast<double>(f.drop * f.width))), 3.0f);
+        const double foot_ground = static_cast<double>(f.width) * (0.4 * half + 0.1 * static_cast<double>(f.drop) + billow);
+        const double billow_area = 3.7 * static_cast<double>(billow * billow); // (its look 0.6 to 3 across: size squared over its life)
+        const double splash_thick = k_splash_layers * foot_ground / billow_area / k_splash_life;
+        const double splash_rate =
+            std::min(k_splash_per_width * static_cast<double>(f.width) * std::sqrt(std::max(static_cast<double>(f.drop), 1.0)) *
+                         std::min(static_cast<double>(f.flow) * flowing, 1.0) * amount,
+                     splash_thick * std::min(amount, 1.0)) *
+            share / 2.0; // (bursts of two)
+        const u32 splashes = owed(m_splash_carry[k], splash_rate, seconds, k_most_bursts);
+        for (u32 m = 0; m < splashes; ++m) {
+            const u32 seed = seed_of(m_count++, 9);
+            render::ParticleBurst b;
+            b.count = 2;
+            b.spread = 0.3f * billow;
+            // (Born over the pool, its spread with it: none under the water.)
+            b.position = across(seed, 0.4 * half + 0.1 * static_cast<double>(f.drop), 0.3 * static_cast<double>(billow));
+            b.position.y += static_cast<double>(b.spread);
+            const float lean = 0.4f; // (up, and rolling out downstream)
+            const float len = std::sqrt(1.0f + lean * lean);
+            b.direction = {f.dir_x * lean / len, 1.0f / len, f.dir_z * lean / len};
+            b.cone_degrees = 55.0f;
+            b.speed_min = 0.4f * churn;
+            b.speed_max = churn;
+            b.size_scale = static_cast<float>(billow / std::sqrt(share));
+            b.ground = f.at.y - 0.02; // (its own pool: the spray's landing, two widths on, may lie metres lower)
+            b.seed = seed;
+            if (effects.add_burst("splash", b, EffectsState::Share::water)) {
+                m_stats.splash += b.count;
+            } else {
+                m_stats.cut += b.count;
+            }
         }
         const u32 sprays = owed(m_spray_carry[k], std::min(k_spray_per_power * power, k_spray_most) * amount * share,
                                 seconds, k_most_bursts);
