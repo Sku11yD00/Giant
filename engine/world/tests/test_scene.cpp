@@ -1849,6 +1849,90 @@ GIANT_TEST("scene: list_edits goes up when the entity list changes, not when an 
     GIANT_CHECK(scene.list_edits() == start + 6);
 }
 
+GIANT_TEST("world: look zones are saved and read back, bad ones refused; their looks fade in by depth and lay one over the other") {
+    Scene scene;
+    LookZone cave;
+    cave.name = "cave";
+    cave.shape = ReverbShape::sphere;
+    cave.position = {10.0, 0.0, -5.0};
+    cave.size = {30.0f, 30.0f, 30.0f};
+    cave.blend = 5.0f;
+    cave.strength = 0.5f;
+    cave.look.temperature = -0.5f;
+    cave.look.exposure = -2.0f;
+    cave.look.gain = {0.5f, 1.0f, 2.0f};
+    cave.look.vignette = 0.5f;
+    cave.look.vignette_start = 0.2f;
+    LookZone room;
+    room.name = "room";
+    room.yaw_degrees = 30.0f;
+    room.enabled = false;
+    room.look.saturation = 0.5f;
+    room.look.lift = {0.0f, 0.0f, 0.25f};
+    room.look.film_grain = 0.5f;
+    scene.look_zones = {cave, room};
+    Scene back;
+    GIANT_CHECK(!load_scene(save_scene(scene), back));
+    GIANT_CHECK(back.look_zones == scene.look_zones);
+    // (Only what is not a default is written.)
+    GIANT_CHECK(save_scene(scene).find("contrast") == std::string::npos && save_scene(scene).find("saturation") != std::string::npos);
+    WorldIndex index;
+    index.look_zones = scene.look_zones;
+    WorldIndex index_back;
+    GIANT_CHECK(!load_world_index(save_world_index(index), index_back));
+    GIANT_CHECK(index_back.look_zones == index.look_zones);
+    // Refused: values out of range, not a number, a second of the same name.
+    LookZone bad = cave;
+    bad.look.gamma = {1.0f, 0.0f, 1.0f};
+    GIANT_CHECK(!look_zone_problem(bad).empty());
+    bad = cave;
+    bad.look.temperature = NAN;
+    GIANT_CHECK(!look_zone_problem(bad).empty());
+    bad = cave;
+    bad.strength = 1.5f;
+    GIANT_CHECK(!look_zone_problem(bad).empty() && look_zone_problem(cave).empty());
+    bad = cave;
+    bad.size = {0.0f, 1.0f, 1.0f};
+    GIANT_CHECK(!look_zone_problem(bad).empty());
+    Scene twice;
+    twice.look_zones = {cave, cave};
+    Scene none;
+    GIANT_CHECK(load_scene(save_scene(twice), none).has_value());
+    // The weight: 0 outside, by depth over the blend, its strength at most; not enabled: none.
+    GIANT_CHECK(look_zone_weight(cave, {40.0, 0.0, -5.0}) == 0.0f);
+    GIANT_CHECK(std::abs(look_zone_weight(cave, {22.5, 0.0, -5.0}) - 0.25f) < 1e-4f); // (2.5 m in of 5: half of its half)
+    GIANT_CHECK(look_zone_weight(cave, {10.0, 0.0, -5.0}) == 0.5f);
+    GIANT_CHECK(look_zone_weight(room, {0.0, 0.0, 0.0}) == 0.0f);
+    GIANT_CHECK(look_zone_weight(cave, {NAN, 0.0, 0.0}) == 0.0f);
+    // The looks at a point: none there, the default (which changes nothing); in one, its share.
+    usize inside = 9;
+    GIANT_CHECK(look_at(scene.look_zones, {100.0, 0.0, 0.0}, &inside) == ZoneLook{} && inside == 0);
+    ZoneLook in_cave = look_at(scene.look_zones, {10.0, 0.0, -5.0}, &inside);
+    GIANT_CHECK(inside == 1 && in_cave.temperature == -0.25f && in_cave.exposure == -1.0f && in_cave.gain.x == 0.75f &&
+                in_cave.gain.z == 1.5f && in_cave.vignette == 0.25f && in_cave.vignette_start == 0.2f && in_cave.saturation == 1.0f);
+    // Two together: sums and products, whichever comes first; vignettes and grain never pass 1.
+    room.enabled = true;
+    room.position = {10.0, 0.0, -5.0};
+    room.blend = 0.0f;
+    room.look.vignette = 0.5f;
+    room.look.vignette_start = 0.6f;
+    room.look.temperature = 0.75f;
+    const std::vector<LookZone> ab{cave, room}, ba{room, cave};
+    const ZoneLook one = look_at(ab, {10.0, 0.0, -5.0}, &inside), other = look_at(ba, {10.0, 0.0, -5.0});
+    GIANT_CHECK(inside == 2 && one.temperature == 0.5f && one.saturation == 0.5f && one.lift.z == 0.25f && one.film_grain == 0.5f);
+    GIANT_CHECK(std::abs(one.vignette - 0.625f) < 1e-6f && one.vignette_start > 0.2f && one.vignette_start < 0.6f);
+    GIANT_CHECK(std::abs(one.vignette - other.vignette) < 1e-6f && std::abs(one.vignette_start - other.vignette_start) < 1e-5f &&
+                one.temperature == other.temperature && one.gain == other.gain);
+    ZoneLook heavy;
+    ZoneLook dark;
+    dark.vignette = 1.0f;
+    dark.film_grain = 1.0f;
+    lay_look(heavy, dark, 1.0f);
+    lay_look(heavy, dark, 1.0f);
+    lay_look(heavy, dark, NAN); // (not a number: nothing)
+    GIANT_CHECK(heavy.vignette == 1.0f && heavy.film_grain == 1.0f);
+}
+
 GIANT_TEST("world: sound emitters and reverb zones are saved and read back; bad ones refused; a zone's weight by depth") {
     using namespace giant::world;
     Scene scene;

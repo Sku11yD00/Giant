@@ -9741,6 +9741,20 @@ board it would go through, or a glance off, are not followed; a resolved
 shot is); the far ground past the terrain's tiles is not met; there is no
 Doppler, and wind does not carry sound.
 
+Look zones (Unity's local Volumes; `world/look_zone.h`, editor
+`look_zone_commands.cpp`): a box or sphere with a picture look of its own
+(`ZoneLook`: white balance, lift, gamma, gain, vignette, grain, exposure
+stops, saturation, contrast, each "nothing" by default), kept with the
+scene or the world's index as text (only what is not a default written).
+Each frame main asks `world::look_at` for the looks at the camera: every
+zone's weight (0 outside, rising over `blend` metres in, `strength` at
+most; a reach test first, so far zones cost a few multiplies) and the
+looks laid one over the other as sums and products, so their order does
+not matter and vignettes and grain never pass 1. `lay_zone_look` puts the
+result over a copy of the view's render settings for the frame, held to
+their ranges; `render_settings` itself is never written. Nothing is made
+or kept: 256 zones all round the camera cost a few microseconds.
+
 Sound emitters and reverb zones (s&box's sound points and Steam Audio
 reverb, Unity's AudioSource and AudioReverbZone; `world/soundscape.h`,
 kept with the scene and the world index, set by `set_sound_emitter` and
