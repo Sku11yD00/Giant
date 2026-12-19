@@ -1,6 +1,7 @@
 giant_module(core
   SOURCES
     src/assert.cpp
+    src/free_later.cpp
     src/jobs.cpp
     src/log.cpp
     src/log_history.cpp

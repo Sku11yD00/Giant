@@ -801,6 +801,9 @@ private:
     u64 m_meshes_version = ~u64{0};
     // (Shared: a worker looking at an entry keeps it though the mesh is forgotten meanwhile.)
     std::unordered_map<MeshId, std::shared_ptr<MeshCache>> m_meshes;
+    // Takes `mesh` out of m_meshes (m_mesh_mutex held). What is cached of a detailed mesh
+    // takes milliseconds to free: left to free_later (giant/core/free_later.h).
+    void let_go_of_cache(MeshId mesh);
     std::vector<MeshId> m_forgotten; // by forget_mesh, for the next see_changes
     // Cached as missing: looked up again when the meshes change (the rest stay as they are until
     // forget_mesh: a mesh never changes once added, so the cache is not walked every time one is

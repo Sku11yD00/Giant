@@ -67,7 +67,11 @@ follow without touching the renderer.
 - **Frames.** `begin_frame(swap_chain or null)` returns the frame's command
   list; `end_frame` submits (and presents). Two frames in flight live on the
   device. Destroying anything is deferred until the GPU is done with it, so it
-  is safe mid-frame. Per-frame transient memory (`allocate`, `upload`) holds
+  is safe mid-frame. (The CPU side of a removed mesh, its vertices, streaming
+  bytes and voxel cache, hundreds of megabytes for a detailed one, is let go
+  of by `free_later` (`giant/core/free_later.h`) on one deferred thread:
+  freed on the frame's thread, two dozen relief tiles dropped at once were a
+  140 ms frame.) Per-frame transient memory (`allocate`, `upload`) holds
   constants, instance lists, streamed geometry and UI geometry; each slot
   makes 32 MiB of it at init (the default streaming budget), so a streaming
   burst does not create upload buffers mid-frame.
