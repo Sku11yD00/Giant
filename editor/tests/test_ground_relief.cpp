@@ -223,6 +223,14 @@ GIANT_TEST("ground relief: none is built while flying fast or high, nor when off
     // Stopped: the speed falls away and the tile under the camera is built.
     frames({x, 2.0, 10.0}, [&] { return relief.stats().built == 3; });
     GIANT_CHECK(relief.stats().built == 3);
+    GIANT_CHECK(!relief.stats().held);
+    // A cut (the camera put kilometres off in one frame, and back): not flight. The tile, let go
+    // while away, is built again at once and not seconds later.
+    relief.update(t, {x + 5000.0, 2.0, 10.0});
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    GIANT_CHECK(relief.stats().tiles == 0);
+    frames({x, 2.0, 10.0}, [&] { return relief.stats().built == 4; }, 60);
+    GIANT_CHECK(relief.stats().built == 4 && !relief.stats().held);
     std::filesystem::remove_all(dir);
 }
 

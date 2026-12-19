@@ -107,6 +107,7 @@
 #include "giant/core/thread_time.h"
 #include "giant/platform/crash_report.h"
 #include "giant/platform/line_reader.h"
+#include "giant/platform/process_memory.h"
 #include "giant/platform/window.h"
 #include "giant/render/renderer.h"
 #include "giant/rhi/rhi.h"
@@ -659,6 +660,7 @@ int run(const Options& options) {
     state.world = &world_streaming;
     editor::TerrainMeshes terrain_meshes(renderer.get()); // after the renderer: released first
     state.terrain_meshes = &terrain_meshes;
+    state.machine_memory = platform::physical_memory();
     editor::TerrainPaintSync terrain_paint; // the tiles' paint, handed to the renderer
     editor::FoliageGroundSync foliage_ground; // the ground (and stomps) GPU foliage grows on
     editor::FoliageMaskSync foliage_mask;     // where its masked layers may grow (areas, erased, water)

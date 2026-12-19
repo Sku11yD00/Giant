@@ -18,4 +18,8 @@ struct ProcessMemory {
 
 ProcessMemory process_memory();
 
+// The computer's RAM in bytes (0 where the OS would not say): what the
+// program's memory must stay well under.
+u64 physical_memory();
+
 } // namespace giant::platform

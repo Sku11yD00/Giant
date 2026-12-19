@@ -1871,7 +1871,7 @@ bool Renderer::set_foliage_heights(i32 tile_x, i32 tile_z, std::vector<float> he
     return m_foliage_heights->set(tile_x, tile_z, std::move(bytes));
 }
 
-bool Renderer::set_foliage_crush(i32 tile_x, i32 tile_z, std::vector<u32> texels) {
+bool Renderer::set_foliage_crush(i32 tile_x, i32 tile_z, std::span<const u32> texels) {
     std::vector<u8> bytes(texels.size() * 4);
     if (!texels.empty()) std::memcpy(bytes.data(), texels.data(), bytes.size());
     return m_foliage_crush->set(tile_x, tile_z, std::move(bytes));

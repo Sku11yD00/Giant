@@ -1492,7 +1492,9 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   changed since is thrown away. None is built while the camera moves
   faster than 25 m/s over the ground or is more than 120 m above it
   (`max_speed`, `max_height`: ground flown over is not looked at
-  closely, and every tile built costs its voxels and shadows again); a
+  closely, and every tile built costs its voxels and shadows again; a
+  camera put more than 64 m off in one frame, a cut or a respawn, is
+  not flight and does not count towards the speed); a
   loading screen builds whatever. `set_terrain_relief` turns it off or
   sets `detail` and `reach` (a machine's settings, not the world's). A
   relief image keeps its levels of 1024 texels a side and less (finer
@@ -1676,6 +1678,16 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   .raw; square, little-endian) and PGM (P5 or P2, 8 or 16 bit), up to
   16384 a side, sampled bilinearly into tiles at the terrain's spacing; a
   `to` on a cell's edge also sets the first samples of a tile past it.
+  **Memory.** A loaded tile holds about 270 bytes a height sample (1.1 MB a
+  tile of 64: its mesh twice over, as clusters for the voxels and laid
+  out to stream to the GPU, plus heights and physics;
+  `terrain_memory`, `get_terrain`'s `memory_mb`). The commands that add
+  tiles refuse ground that would take over half the machine's RAM
+  (`EditorState::machine_memory`, `platform::physical_memory`) and say
+  how many tiles fit: the 16,384 tiles the limits allow are 18 GB, which
+  ran a 16 GB machine out of memory in the landscape stress test. Ground
+  that size is an open world's, which keeps the tiles within its load
+  radius only (1,536 m: some 1,800 tiles, 2 GB).
 - **Scatter (N3 part 6).** Rules for strewing things over the ground
   (`engine/world/include/giant/world/scatter.h`; the layer types are scene
   data in `scene.h`, saved with scenes and in world.json). A layer's points
@@ -1907,7 +1919,16 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   footfalls): a texel holds the clock tick it stands up again at (ticks
   of 0.25 s, wrapping at 65535; 90 s to stand) and a gone bit where the
   dent lowered the ground 0.12 m or more; `stand` lets tiles go once all
-  is up and none gone; stopping the simulation clears it. The editor's
+  is up and none gone; stopping the simulation clears it. A press works
+  only on the texels within the dent's reach (each row's runs, from the
+  dent's ellipse: bent, bent flat, torn; a new tile's flat and torn runs
+  are filled, no texel read), a tile each on the physics' workers when
+  the dent is big: a giant's crater (200 m: 5.8 million texels in its
+  square) was 65 ms of one frame on the main thread, found by
+  `tools/landscape_stress_probe.py` (which tries to break the ground:
+  the most tiles, flights, stomp storms, the biggest brushes, cliffs,
+  textured layers with relief), and is 7 ms on three workers (20 ms
+  alone). The editor's
   `FoliageGroundSync` sends the tiles within the largest reach (plus a
   tile) of the camera when their version changes, the crushed ones
   (`PhysicsState::take_crushed`) among them, and drops tiles two tiles
