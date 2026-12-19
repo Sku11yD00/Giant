@@ -74,6 +74,7 @@
 #include "hand_state.h"
 #include "limb_state.h"
 #include "key_binds.h"
+#include "trigger_state.h"
 #include "order_state.h"
 #include "ride_state.h"
 #include "footfall_state.h"
@@ -749,6 +750,8 @@ int run(const Options& options) {
     editor::connect_orders(state);
     editor::KeyBinds key_binds;
     state.key_binds = &key_binds;
+    editor::TriggerState triggers; // trigger zones while playing (set_trigger)
+    state.triggers = &triggers;
     animation.grown = &growth.poses();
     // One grown walks at its size, and moves as slowly as its size asks.
     walkers.size_of = [&growth](world::EntityId id) { return growth.size(id); };
@@ -1652,6 +1655,19 @@ int run(const Options& options) {
         cutscenes.aim(state.scene);
         cutscenes.apply_camera(state.camera);
         if (!menus.paused() || export_frames) (void)cutscenes.run_fired(commands); // (a menu over play: events wait)
+        // Trigger zones: what each watches found in it or not, and the commands of those that went in or
+        // came out run (a menu over play: they wait; play stopped: forgotten, no exits).
+        if (!play.playing()) {
+            triggers.stop();
+        } else if (!menus.paused()) {
+            editor::TriggerWatch watch;
+            if (const auto p = play.player()) {
+                watch.player = p->position + DVec3{0.0, 0.5 * static_cast<double>(play.settings().body.height), 0.0};
+            }
+            watch.bodies = &physics.poses();
+            watch.drawn = {&growth.poses(), &cutscenes.poses(), &physics.poses(), &ragdolls.poses(), &walkers.poses(), &swing.poses()};
+            (void)triggers.update(state.scene, watch, commands, game_delta, keys_may_run);
+        }
         play.place_figure(state.scene, walkers); // the player's body, where it stands (third person)
         // (And walking as the player does, if its clips are matched.)
         if (const auto body = play.figure_pose(); body && (body->velocity.x != 0.0f || body->velocity.z != 0.0f)) {

@@ -227,15 +227,22 @@ std::optional<std::string> WorldStreaming::open(const std::filesystem::path& fol
         }
     }
     for (world::PersonLook& look : index.person_looks) look.mesh = MeshLibrary::normalize(look.mesh);
+    for (world::Prefab& prefab : index.prefabs) {
+        for (world::Entity& part : prefab.parts) {
+            if (!part.mesh.empty()) part.mesh = MeshLibrary::normalize(part.mesh);
+        }
+    }
     world::Scene base;
     base.lighting = index.lighting;
     base.kits = index.kits;
+    base.prefabs = index.prefabs;
     base.scatter = index.scatter;
     base.scatter_graphs = index.scatter_graphs;
     base.weather = index.weather;
     base.clock = index.clock;
     base.player_start = index.player_start;
     base.key_binds = index.key_binds;
+    base.triggers = index.triggers;
     base.set_character_animations(index.character_animations);
     base.water = index.water;
     base.recipe = index.recipe;
@@ -796,12 +803,14 @@ WorldStreaming::Saved WorldStreaming::create(const std::filesystem::path& folder
     m_scene = scene.identity();
     m_index.lighting = scene.lighting;
     m_index.kits = scene.kits;
+    m_index.prefabs = scene.prefabs;
     m_index.scatter = scene.scatter;
     m_index.scatter_graphs = scene.scatter_graphs;
     m_index.weather = scene.weather;
     m_index.clock = scene.clock;
     m_index.player_start = scene.player_start;
     m_index.key_binds = scene.key_binds;
+    m_index.triggers = scene.triggers;
     m_index.character_animations = scene.character_animations();
     m_index.water = scene.water;
     m_index.recipe = scene.recipe;
@@ -855,6 +864,13 @@ std::optional<std::string> places_mods_kit(const world::Scene& scene, const std:
     for (const Entity& e : scene.entities()) {
         if (e.person == 0 && e.shape == world::Shape::kit && names.contains(e.kit)) {
             return "entity " + std::to_string(e.id) + " places the kit \"" + e.kit + "\"";
+        }
+    }
+    for (const world::Prefab& prefab : scene.prefabs) {
+        for (const Entity& part : prefab.parts) {
+            if (part.shape == world::Shape::kit && names.contains(part.kit)) {
+                return "prefab \"" + prefab.name + "\" places the kit \"" + part.kit + "\"";
+            }
         }
     }
     for (const world::ScatterLayer& layer : scene.scatter) {
@@ -1163,12 +1179,14 @@ WorldStreaming::Saved WorldStreaming::write(const world::Scene& scene, std::vect
     if (!write_far(scene, kept_heights, saved)) return saved;
     m_index.lighting = scene.lighting;
     m_index.kits = std::move(owned.kits);
+    m_index.prefabs = scene.prefabs;
     m_index.scatter = scene.scatter;
     m_index.scatter_graphs = scene.scatter_graphs;
     m_index.weather = scene.weather;
     m_index.clock = scene.clock;
     m_index.player_start = scene.player_start;
     m_index.key_binds = scene.key_binds;
+    m_index.triggers = scene.triggers;
     m_index.character_animations = scene.character_animations();
     m_index.water = scene.water;
     m_index.recipe = scene.recipe;
@@ -1390,9 +1408,9 @@ bool WorldStreaming::unsaved_settings(const world::Scene& scene) const {
                              scene.routines == m_index.routines && scene.behaviours == m_index.behaviours &&
                              scene.people == m_index.people && scene.kits == m_index.kits;
     }
-    return !(scene.lighting == m_index.lighting) ||
+    return !(scene.lighting == m_index.lighting) || !(scene.prefabs == m_index.prefabs) ||
            !(scene.scatter == m_index.scatter) || !(scene.scatter_graphs == m_index.scatter_graphs) || !(scene.recipe == m_index.recipe) || !(scene.weather == m_index.weather) ||
-           !(scene.clock == m_index.clock) || !(scene.player_start == m_index.player_start) || !(scene.key_binds == m_index.key_binds) || !(scene.character_animations() == m_index.character_animations) || !(scene.water == m_index.water) || !same_people_things ||
+           !(scene.clock == m_index.clock) || !(scene.player_start == m_index.player_start) || !(scene.key_binds == m_index.key_binds) || !(scene.triggers == m_index.triggers) || !(scene.character_animations() == m_index.character_animations) || !(scene.water == m_index.water) || !same_people_things ||
            scene.next_person_id != m_index.next_person_id ||
            !(scene.routes == m_index.routes) ||
            !(scene.particle_looks == m_index.particle_looks) || !(scene.effects == m_index.effects) ||

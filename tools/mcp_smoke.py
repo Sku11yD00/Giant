@@ -890,6 +890,20 @@ def player_gate(tool, call, check):
     check(tool("get_key_binds")["presses"] == 1, "a key pressed under a menu does nothing")
     tool("open_menu", {"menu": "none"})
     tool("unbind_key", {"all": True})
+    # A trigger zone round the player: in play, the frame after, it goes in and its command runs.
+    eye = tool("get_player")["eye"]
+    tool("set_trigger", {"name": "smoke", "shape": "sphere", "position": eye, "size": 20,
+                         "on_enter": [{"command": "show_toast", "args": {"text": "A zone", "seconds": 30}}]})
+    started = time.monotonic()
+    while time.monotonic() - started < 30:
+        call("ping")
+        zones = tool("get_triggers")
+        if zones["playing"]["runs"] >= 1:
+            break
+    check(zones["zones"][0]["playing"]["inside"] == 1 and zones["zones"][0]["playing"]["enters"] == 1
+          and zones["playing"]["last"] == {"zone": "smoke", "command": "show_toast", "enter": True, "ok": True},
+          f"a trigger zone round the player runs its command in play, got {zones}")
+    tool("remove_trigger", {"all": True})
     screen = {"type": "panel", "stretch": [True, True], "children": [
         {"type": "text", "id": "ammo", "text": "Ammo {ammo}", "anchor": [1, 1], "offset": [-40, -40]},
         {"type": "button", "id": "go", "text": "Go", "size": [200, 50], "anchor": [0.5, 0.5]}]}
@@ -1378,7 +1392,7 @@ def main() -> int:
 
         names = {t["name"] for t in call("tools/list")["tools"]}
         for expected in ("get_engine_info", "set_clear_color", "undo", "get_log", "quit_editor", "get_animation",
-                         "get_swing", "find_path", "get_nav", "walk_to", "get_walker", "grow", "stop_growth", "get_growth", "growth_pulse", "set_growth_pulse", "get_growth_pulses", "set_footfalls", "follow", "stop_following", "get_followers", "offer_hand", "pick_up", "put_down", "withdraw_hand", "get_hands", "set_limbs", "get_limbs", "ride", "dismount", "get_ride", "order", "get_orders", "bind_key", "unbind_key", "press_key", "get_key_binds", "get_footfalls", "play_sound", "speak",
+                         "get_swing", "find_path", "get_nav", "walk_to", "get_walker", "grow", "stop_growth", "get_growth", "growth_pulse", "set_growth_pulse", "get_growth_pulses", "set_footfalls", "follow", "stop_following", "get_followers", "offer_hand", "pick_up", "put_down", "withdraw_hand", "get_hands", "set_limbs", "get_limbs", "ride", "dismount", "get_ride", "order", "get_orders", "bind_key", "unbind_key", "press_key", "get_key_binds", "set_trigger", "remove_trigger", "get_triggers", "enable_trigger", "get_footfalls", "play_sound", "speak",
                          "record_audio", "get_audio", "save_game", "load_game", "list_saves", "get_save",
                          "set_autosave", "travel_player", "set_player_view", "set_player_start", "get_player_start", "get_game_ui", "set_game_ui", "show_toast", "ui_load_screen",
                          "ui_remove_screen", "ui_set_values", "ui_click", "ui_key", "get_ui_events",

@@ -6406,6 +6406,50 @@ embers die. Limits: what moves after a particle is born is not seen (a door
 swung shut, a body falling); water surfaces are not met; nothing is met
 beyond the bodies physics holds near the camera.
 
+## Prefabs
+
+A prefab (`world/prefab.h`, `Scene::prefabs`, saved in the scene and a
+world's world.json) is a named list of whole entities, its parts: each part
+is an `Entity` whose `id` is the part's key and whose transform is relative
+to the prefab's origin. A kit shares meshes and looks between placements; a
+prefab is ordinary entities with every field (lamps, effects, bodies, swing,
+hair), so everything that works on entities works on its instances. An
+instance is the entities placed from it, each carrying a `PrefabLink`
+(prefab name, part key, the instance's id: its first entity's, and the
+instance's origin), saved with the entity, so cells keep them too.
+
+What an instance's entity made its own (an override) is not stored. It is
+whatever field group (name, transform relative to the origin, shape,
+material, decal, cloth, swing, lamp, mirror, effect, hair, visible, body,
+animation) differs from its part placed at its origin, so any command that
+changes an entity makes an override with no bookkeeping, and reverting is
+copying the part's group back. When a prefab changes (`apply_prefab`), each
+instance's entities take the new part's groups where they matched the old
+part, and keep the rest; members of parts the change left alone are not
+looked at. Parts removed are removed from every instance; parts added are
+added to every instance at its own place; a part deleted from one instance
+alone stays deleted there (`revert_prefab` with `instance` brings it back);
+a part's key is never used again (`Prefab::next_key`, saved), so a link
+never finds a different part. Places relative to the origin are worked in
+double (a part 50 km from its origin keeps a tenth of a millimetre); an
+override of place is a tenth of a millimetre, about a hundredth of a degree
+or a hundred-thousandth of the scale. Renaming a file (`rename_asset`)
+renames it in prefab parts too, and their meshes are imported with the
+scene's.
+Copying a whole instance (`duplicate_entities`, each entity listed once)
+makes a new instance; a lone entity copied out of one, or a second copy of
+one, is plain. A prefab change that moves or reshapes a kit placement makes
+it stand whole again, as any such edit does (kept damage). Prefabs do not nest. Cost: one pass
+over the scene's entities and the changed parts' members; a change to a
+64-part prefab placed 300 times (19,200 entities) takes about 65 ms in the
+debug ASan build, undo about 1 ms; undo keeps the prefab list only for
+steps that change it. Limits: no nesting; an open world must have every
+cell loaded to change, rename, delete, move, unpack or wholly revert
+prefabs or instances its unloaded cells may hold (overrides are found by
+comparing with the part, so a cell loaded after a change has nothing to
+compare with: keeping each entity's overrides and the prefab's revision in
+the link would lift this); mods bring no prefabs.
+
 ## Effects (effects plan FX2, FX3, FX4)
 
 Effects are world data (`world/effects.h`), saved with the scene and the
@@ -10495,6 +10539,52 @@ and load, settings), which also route the real mouse and keys to screens.
   the keys are or that a press failed, binds by an entity's name (they
   hold ids), time and weather on a key, and sounds a key's `speak` names
   being there in a fresh game (load_sound is not saved with a world).
+- **Trigger zones.** A scene or world may hold zones that run commands
+  as things go in or come out while it is played (`world::TriggerZone`,
+  `Scene::triggers`, Godot's Area3D and s&box's triggers): a box (sides,
+  turned by a yaw about up) or a sphere, what it watches (the player's
+  middle, the bodies physics moves, the people near, or up to 64 listed
+  entities), up to 8 commands on enter and 8 on exit (each a command's
+  name and its args as JSON text, as a key bind's; `"$other"` in the
+  args stands for what went in or came out), `enabled`, `once`, a
+  `cooldown`, and `each` (false: as a group, a door's first in and last
+  out); at most 1024, by name in the order made, in the text
+  as `"triggers": [...]` only when there are some, in a scene's file and
+  a world's `world.json`. `set_trigger` makes or changes one field by
+  field, `remove_trigger` takes one or all away (both undoable),
+  `get_triggers` reads them with what each holds while playing, and
+  `enable_trigger` turns one on or off for a play (game logic: a key or
+  another zone may run it). While playing (`TriggerState::update`,
+  called by main after the physics step and the cutscene, not under a
+  menu), each zone finds what it watches inside it, sorted by id, and
+  merges that with what it held: each one gone runs `on_exit` if its
+  enter fired, each new one runs `on_enter` unless `once` already fired
+  or the cooldown runs. The commands are held to what a key may run
+  but `load_game` (a zone fires with nobody pressing: one at the
+  player's start would load for ever) (`trigger_may_run`, plus no
+  `wait`, `force` or `resolve`), checked again
+  when they run since a world's file is data from anywhere, and run off
+  the undo history, queued and at most 64 a frame (1024 waiting, 32 a
+  zone a frame, more dropped and counted), the rest waiting when one
+  opened a menu or stopped play; a zone turned off drops what it had
+  waiting. Play stopping, a game loaded or another scene forgets what
+  every zone held without exits, so things inside when play starts go
+  in then. Cost:
+  the bodies and the people are sorted once a frame into 16 m columns
+  (only when an enabled zone watches them) and a zone looks at the
+  columns under it (a zone wider than the points are many looks at each
+  point once), with a zone's turn worked out once a frame. All zones
+  together look at no more than 65,536 points a frame: past that the
+  rest keep what they held and go first the next frame, so a hostile
+  world (1024 zones 100 km wide over 5000 bodies) costs about 3 ms a
+  frame in a release build, its zones each seen every 74 frames, rather
+  than a quarter second. The stress test holds 1000 zones over 5000
+  moving bodies to the same answers as looking at every body (0.8 ms a
+  frame, release). Left open: zones drawn in the editor's view, a zone
+  following an entity, filters on what a zone watches (by mesh or tag),
+  saving what zones hold in a game save (a `once` zone fires again after
+  loading), people gaining and losing entities as the camera moves
+  counting as going in and out, and shapes other than boxes and spheres.
 - **A world's player start.** A scene or world may name where a game
   played in it begins (`world::PlayerStart`, `Scene::player_start`: a
   position, where the player's eyes would be, and a yaw; in the text as
