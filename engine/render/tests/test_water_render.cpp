@@ -211,13 +211,14 @@ GIANT_TEST("water render: d3d12 shallow water shows its bed, deep water its own 
     instances[1].position = DVec3{600.0, -29.7, 0.0};
     instances[1].scale = {100.0f, 1.0f, 100.0f};
     // A glowing post standing in the deep water ahead and to the left of the
-    // flat view (reflected), and a dark bed 0.15 m under the surface (foam).
+    // flat view (reflected), and a dark bed 0.06 m under the surface (foam: a lake's or river's
+    // shore foam fades out by k_foam_still_depth, 0.2 m).
     instances[2].mesh = renderer->builtin(BuiltinMesh::cube);
     instances[2].position = DVec3{588.0, 3.0, -40.0};
     instances[2].scale = {4.0f, 6.0f, 1.0f};
     instances[2].material = 1;
     instances[3].mesh = renderer->builtin(BuiltinMesh::plane);
-    instances[3].position = DVec3{200.0, 0.15, 0.0};
+    instances[3].position = DVec3{200.0, 0.24, 0.0};
     instances[3].scale = {100.0f, 1.0f, 100.0f};
     instances[3].material = 2;
     std::vector<Material> materials(3);
@@ -325,7 +326,7 @@ GIANT_TEST("water render: d3d12 shallow water shows its bed, deep water its own 
     std::printf("    post reflected %d, without screen reflections %d, other side %d\n", post_with, post_without,
                 other_side);
     GIANT_CHECK(post_with > post_without + 40 && post_with > other_side + 40);
-    // Straight down over the dark bed 0.15 m under: still water shows it
+    // Straight down over the dark bed 0.06 m under: still water shows it
     // dark; with waves, foam (bright patches) breaks out.
     looks[0].waves = 0.0f;
     frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
@@ -454,6 +455,50 @@ GIANT_TEST("water render: rapids packed in range; running water's clock cycles")
     GIANT_CHECK(std::fabs(unpack(s.vertices[0].slope) - 0.5f) < 1e-3f && unpack(s.vertices[0].slope >> 16) == -10.0f);
     GIANT_CHECK(s.vertices[1].slope == 0u && s.vertices[2].slope == 0u);
     GIANT_CHECK(b.indices.size() == 3);
+    // A fall's sheet: marked, where across it (fifteenths of its width) and how long fallen (256ths of a second)
+    // in its look's spare bits, its width for its rapids; the look's index and the swell's bit kept; numbers
+    // out of range kept in it; one that is no sheet (its time under 0, or none) left as it was.
+    v[0] = {};
+    v[0].look = 0;
+    v[0].swell = true;
+    v[0].fall_time = 1.5f;
+    v[0].fall_across = 3.2f;
+    v[0].fall_width = 8.0f;
+    v[1] = {};
+    v[1].fall_time = 1.0e6f;
+    v[1].fall_across = 5000.0f;
+    v[1].fall_width = 5000.0f;
+    v[2] = {};
+    v[2].rapids = 0.5f;
+    v[2].fall_time = std::nanf("");
+    v[2].fall_width = 8.0f;
+    const WaterBatch sheet = pack_water(v, idx, {}, {});
+    const auto across = [](u32 look) {
+        return static_cast<float>((look >> k_water_fall_across_shift) & k_water_fall_across_most) / static_cast<float>(k_water_fall_across_most);
+    };
+    const auto fallen = [](u32 look) { return static_cast<float>((look >> k_water_fall_time_shift) & k_water_fall_time_mask) / 256.0f; };
+    GIANT_CHECK((sheet.vertices[0].look & k_water_fall_bit) != 0u && (sheet.vertices[0].look & k_water_swell_bit) != 0u);
+    GIANT_CHECK((sheet.vertices[0].look & k_water_look_mask) == 0u && sheet.vertices[0].rapids == 8.0f);
+    GIANT_CHECK(std::fabs(across(sheet.vertices[0].look) - 0.4f) < 1e-3f && fallen(sheet.vertices[0].look) == 1.5f);
+    GIANT_CHECK((sheet.vertices[1].look & k_water_fall_bit) != 0u && (sheet.vertices[1].look & k_water_swell_bit) == 0u);
+    GIANT_CHECK(sheet.vertices[1].rapids == k_water_fall_width_most && fallen(sheet.vertices[1].look) == k_water_fall_time_most);
+    GIANT_CHECK(across(sheet.vertices[1].look) == 1.0f);
+    GIANT_CHECK(sheet.vertices[2].look == 0u && sheet.vertices[2].rapids == 0.5f);
+    // (Half a minute down a long chute: still counted, to a 256th of a second.)
+    v[0].fall_time = 30.75f;
+    GIANT_CHECK(fallen(pack_water(v, idx, {}, {}).vertices[0].look) == 30.75f);
+    // (One of no width, or none: the river's white water, not a sheet; its far edge the whole way across.)
+    v[0].fall_width = 0.0f;
+    v[1].fall_width = std::nanf("");
+    v[2] = {};
+    v[2].fall_time = 0.0f;
+    v[2].fall_across = 6.0f;
+    v[2].fall_width = 6.0f;
+    const WaterBatch none = pack_water(v, idx, {}, {});
+    GIANT_CHECK((none.vertices[0].look & k_water_fall_bit) == 0u && none.vertices[0].rapids == 1.0f);
+    GIANT_CHECK((none.vertices[1].look & k_water_fall_bit) == 0u && none.vertices[1].rapids == 1.0f);
+    GIANT_CHECK(across(none.vertices[2].look) == 1.0f && fallen(none.vertices[2].look) == 0.0f && none.vertices[2].rapids == 6.0f);
+    for (WaterVertex& w : v) w = {};
     GIANT_CHECK(std::fabs(water_flow_clock(5.5) - 1.5f) < 1e-6f);
     GIANT_CHECK(std::fabs(water_flow_clock(1.0e9 + 0.25) - 0.25f) < 1e-4f);
     GIANT_CHECK(water_flow_clock(std::numeric_limits<double>::infinity()) == 0.0f);
@@ -807,6 +852,137 @@ GIANT_TEST("water render: d3d12 running water carries its waves; rapids foam; a 
     std::printf("    in a tenth of a second still water differs at %zu pixels, running at %zu; rapids foam at %zu, "
                 "leaning differs at %zu\n", still_moved, moved, bright, leaned);
     GIANT_CHECK(moved > still_moved + 100 && bright > 64 && leaned > 256);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("water render: d3d12 a fall's sheet goes over its lip whole and breaks into strands lower down, what is behind showing between them, falling with the clock") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 128, k_h = 128;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A dark floor far below; the sheet a wall 8 m wide and 6 m high, falling towards the camera 7 m off.
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = {0.0, -30.0, 0.0};
+    instances[0].scale = {500.0f, 1.0f, 500.0f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.05f, 0.05f, 0.05f};
+    materials[0].roughness = 0.9f;
+    std::vector<WaterVertex> v;
+    std::vector<u32> idx;
+    constexpr u32 k_rows = 12;
+    const double whole = std::sqrt(2.0 * 6.0 / 9.81);
+    for (u32 k = 0; k <= k_rows; ++k) {
+        const double time = whole * k / k_rows;
+        for (const bool left : {true, false}) {
+            WaterVertex w;
+            w.position = {left ? -4.0 : 4.0, 6.0 - 0.5 * 9.81 * time * time, 0.02 * k};
+            w.rapids = 1.0f;
+            w.slope_z = -10.0f;
+            w.fall_time = static_cast<float>(time);
+            w.fall_across = left ? 0.0f : 8.0f;
+            w.fall_width = 8.0f;
+            v.push_back(w);
+        }
+    }
+    for (u32 k = 0; k < k_rows; ++k) {
+        const u32 at = 2 * k;
+        idx.insert(idx.end(), {at, at + 2, at + 1, at + 1, at + 2, at + 3});
+    }
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.background = {0.5f, 0.5f, 0.5f};
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.8f, 0.5f});
+    frame.lighting.sun_light = {2.0f, 2.0f, 2.0f};
+    frame.lighting.sky_light = {0.5f, 0.5f, 0.5f};
+    frame.lighting.ground_light = {0.02f, 0.02f, 0.02f};
+    frame.water_seconds = 10.3;
+    frame.view.position = {0.0, 3.03, 7.0}; // (the lip between two rows of pixels, not on one's middle)
+    const auto draw = [&] {
+        for (int i = 0; i < 6; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto differs = [](const std::vector<u8>& a, const std::vector<u8>& b, u32 x, u32 y) {
+        const usize i = (static_cast<usize>(y) * k_w + x) * 4;
+        if (i + 2 >= a.size() || i + 2 >= b.size()) return false;
+        return std::abs(a[i] - b[i]) > 2 || std::abs(a[i + 1] - b[i + 1]) > 2 || std::abs(a[i + 2] - b[i + 2]) > 2;
+    };
+    const auto bare = draw(); // (no water)
+    frame.water_vertices = v;
+    frame.water_indices = idx;
+    const auto fall = draw();
+    frame.water_seconds = 10.5;
+    const auto later = draw();
+    // Where the sheet shows at all: its box on the screen.
+    u32 x0 = k_w, x1 = 0, y0 = k_h, y1 = 0;
+    for (u32 y = 0; y < k_h; ++y) {
+        for (u32 x = 0; x < k_w; ++x) {
+            if (!differs(fall, bare, x, y)) continue;
+            x0 = std::min(x0, x);
+            x1 = std::max(x1, x);
+            y0 = std::min(y0, y);
+            y1 = std::max(y1, y);
+        }
+    }
+    GIANT_CHECK(x1 > x0 + 40 && y1 > y0 + 30);
+    if (!(x1 > x0 + 40 && y1 > y0 + 30)) {
+        device->destroy(target);
+        return;
+    }
+    // At the lip (its first whole row of pixels: some 0.14 s fallen, hardly broken yet) all of its
+    // width is water; over its lower half strands and gaps, the bare view showing between them; and a
+    // fifth of a second on the strands have fallen (the lower half differs). (The box's outermost
+    // columns left out: the sheet's foot, nearer the camera, is drawn wider than its lip.)
+    const auto share = [&](const std::vector<u8>& a, const std::vector<u8>& b, u32 from, u32 to) {
+        usize n = 0, of = 0;
+        for (u32 y = from; y <= to; ++y) {
+            for (u32 x = x0 + 3; x + 3 <= x1; ++x) {
+                ++of;
+                n += differs(a, b, x, y) ? usize{1} : usize{0};
+            }
+        }
+        return of > 0 ? static_cast<double>(n) / static_cast<double>(of) : 0.0;
+    };
+    const u32 half = (y0 + y1) / 2;
+    const double lip = share(fall, bare, y0 + 1, y0 + 1);
+    const double low = share(fall, bare, half, y1);
+    const double moved = share(fall, later, half, y1);
+    std::printf("    the sheet's box %u..%u x %u..%u: water over %.2f of it under the lip, %.2f of its lower half; "
+                "0.2 s on %.2f of the lower half differs\n", x0, x1, y0, y1, lip, low, moved);
+    GIANT_CHECK(lip > 0.85 && low > 0.1 && low < 0.9 && moved > 0.08);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }

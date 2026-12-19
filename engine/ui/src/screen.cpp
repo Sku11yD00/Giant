@@ -592,7 +592,21 @@ void Values::clear() {
     m_generation = next_generation();
 }
 
+void Values::set_strings(std::shared_ptr<const Strings> strings) {
+    if (strings == m_strings) return;
+    m_strings = std::move(strings);
+    m_strings_generation = next_generation();
+    m_generation = m_strings_generation;
+}
+
+const std::string* Values::string(std::string_view key) const {
+    if (m_strings == nullptr) return nullptr;
+    const auto it = m_strings->find(key);
+    return it != m_strings->end() ? &it->second : nullptr;
+}
+
 u64 Values::generation(std::string_view name) const {
+    if (!name.empty() && name[0] == '#') return m_strings_generation; // (a string: changes with the language)
     const auto it = m_generations.find(name);
     return it != m_generations.end() ? it->second : 0;
 }
@@ -672,7 +686,37 @@ std::string fill_text(std::string_view text, const Values& values, std::vector<s
             if (ec == std::errc() && p == d.data() + d.size() && n >= 0 && n <= 9) decimals = n;
             name = name.substr(0, colon);
         }
-        out += values.text(name, decimals);
+        if (!name.empty() && name[0] == '#') {
+            // The game's language's text, its own values filled in (its "{#...}" not again: no loops).
+            const std::string_view key = name.substr(1);
+            const std::string* found = values.string(key);
+            if (found == nullptr) {
+                out += key;
+            } else if (found->find('{') == std::string::npos) {
+                out += *found;
+            } else {
+                for (usize j = 0; j < found->size(); ++j) {
+                    const char d = (*found)[j];
+                    if (d == '{' && j + 1 < found->size() && (*found)[j + 1] != '#' && (*found)[j + 1] != '{') {
+                        const usize close = found->find('}', j + 1);
+                        if (close == std::string::npos) {
+                            out.append(*found, j);
+                            break;
+                        }
+                        out += fill_text(std::string_view(*found).substr(j, close - j + 1), values, read);
+                        j = close;
+                    } else if ((d == '{' || d == '}') && j + 1 < found->size() && (*found)[j + 1] == d) {
+                        out.push_back(d);
+                        ++j;
+                    } else {
+                        out.push_back(d);
+                    }
+                    if (out.size() >= k_max_text) break;
+                }
+            }
+        } else {
+            out += values.text(name, decimals);
+        }
         if (read != nullptr) read->emplace_back(name);
         i = end;
         if (out.size() >= k_max_text) break; // (a pathological template)
@@ -712,21 +756,22 @@ std::unique_ptr<Screen> Screen::load(std::string_view json, std::string& error) 
     return screen;
 }
 
-void Screen::lay_out(const Font& font, const Values& values, Vec2 size, float scale, usize* text_budget) {
+void Screen::lay_out(const Font& font, const Values& values, Vec2 size, float scale, usize* text_budget, Vec2 origin) {
     if (!finite(size.x) || !finite(size.y) || !finite(scale) || scale <= 0.0f) return;
+    if (!finite(origin.x) || !finite(origin.y)) origin = {};
     size = {std::max(size.x, 0.0f), std::max(size.y, 0.0f)};
     const usize budget = std::min(text_budget != nullptr ? *text_budget : k_max_text_bytes, k_max_text_bytes);
     // Nothing changed: as it was (its text still counted).
     const bool same_reads = std::all_of(m_reads.begin(), m_reads.end(),
                                         [&](const auto& r) { return values.generation(r.first) == r.second; });
     if (!m_dirty && m_font == &font && m_values == &values && same_reads && m_size.x == size.x && m_size.y == size.y &&
-        m_scale == scale && m_budget == budget) {
+        m_origin.x == origin.x && m_origin.y == origin.y && m_scale == scale && m_budget == budget) {
         if (text_budget != nullptr) *text_budget -= std::min(*text_budget, m_text_bytes);
         return;
     }
     Layouter l{font, values, scale, budget, 0, {}};
     l.natural(m_root, size.x);
-    l.place(m_root, {0.0f, 0.0f, size.x, size.y}, size, false, {}); // (the root fills the screen)
+    l.place(m_root, {origin.x, origin.y, size.x, size.y}, size, false, {}); // (the root fills its area)
     m_text_bytes = l.used;
     if (text_budget != nullptr) *text_budget -= std::min(*text_budget, m_text_bytes);
     m_font = &font;
@@ -741,6 +786,7 @@ void Screen::lay_out(const Font& font, const Values& values, Vec2 size, float sc
         m_reads.emplace_back(std::move(name), g);
     }
     m_size = size;
+    m_origin = origin;
     m_scale = scale;
     m_budget = budget;
     // The focus on a button no longer shown moves on.

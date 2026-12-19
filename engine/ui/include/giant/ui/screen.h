@@ -78,14 +78,26 @@ public:
     usize size() const { return m_values.size(); }
     static constexpr usize k_max_values = 4096;
 
+    // The text of the game's language, by key: "{#key}" in a template is it (filled in from these
+    // values itself, once: "and {n} more"), a key it has not shown as the key. Shared, not copied:
+    // setting them makes every "{#...}" lay out again. (Null: none.)
+    using Strings = std::map<std::string, std::string, std::less<>>;
+    void set_strings(std::shared_ptr<const Strings> strings);
+    const Strings* strings() const { return m_strings.get(); }
+    // The string `key` names (null: none).
+    const std::string* string(std::string_view key) const;
+
 private:
+    std::shared_ptr<const Strings> m_strings;
+    u64 m_strings_generation = 0;
     std::map<std::string, Value, std::less<>> m_values;
     std::map<std::string, u64, std::less<>> m_generations;
     u64 m_generation = 0;
 };
 
 // "{name}" and "{name:2}" filled in from `values` ("{{" is a brace); an
-// unknown name as empty.
+// unknown name as empty; "{#key}" the string of the game's language
+// (Values::set_strings), its own "{name}"s filled in.
 std::string fill_text(std::string_view text, const Values& values);
 // As fill_text, the names it read added to `read`.
 std::string fill_text(std::string_view text, const Values& values, std::vector<std::string>* read);
@@ -141,12 +153,13 @@ public:
     // Null (and `error` set, saying where) if the JSON is not a screen.
     static std::unique_ptr<Screen> load(std::string_view json, std::string& error);
 
-    // Laid out over `size` pixels (a frame's: the values read, text filled
+    // Laid out over `size` pixels from `origin` (a frame's area: the values read, text filled
     // in and measured), only if the values, size or scale changed since it
     // last was (or `font`). Its text, filled in, is cut to `text_budget`
     // bytes in all (counted down by each text's template or what it made,
     // the larger: share one budget across screens a frame).
-    void lay_out(const Font& font, const Values& values, Vec2 size, float scale, usize* text_budget = nullptr);
+    void lay_out(const Font& font, const Values& values, Vec2 size, float scale, usize* text_budget = nullptr,
+                 Vec2 origin = {});
     // Bytes of text work as last laid out (each text's template or what it made, the larger).
     usize text_bytes() const { return m_text_bytes; }
     // At most this much text, filled in, a screen (or all a frame shares).
@@ -194,6 +207,7 @@ private:
     bool m_dirty = false; // a fade out ended: laid out again
     std::vector<std::pair<std::string, u64>> m_reads; // the values its layout read, and their generations
     Vec2 m_size{-1.0f, -1.0f};
+    Vec2 m_origin{};
     float m_scale = 0.0f;
     usize m_budget = 0;
     std::string m_focus; // a button's id

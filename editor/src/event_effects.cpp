@@ -78,9 +78,12 @@ void connect_event_effects(EditorState& state) {
             const HitEffect fx = hit_effect(h.character ? world::Surface::flesh : h.hit.surface, h.hit.energy);
             if (fx.effect == nullptr) continue;
             ++state.effects->events.hits;
-            const Quat turn = turn_up_to(normalize_or_zero(h.hit.normal));
-            spawn(state, fx.effect, h.hit.point, turn, fx.bursts);
-            spawn(state, fx.second, h.hit.point, turn, fx.second_bursts);
+            const Vec3 n = normalize_or_zero(h.hit.normal);
+            const Quat turn = turn_up_to(n);
+            // (A little off the surface, so what is born there and meets the world starts in front of it.)
+            const DVec3 at = h.hit.point + DVec3{n.x, n.y, n.z} * 0.02;
+            spawn(state, fx.effect, at, turn, fx.bursts);
+            spawn(state, fx.second, at, turn, fx.second_bursts);
         }
     };
     std::function<void(std::span<const sim::WaterEntry>)> before_splash = state.physics->on_splashes;

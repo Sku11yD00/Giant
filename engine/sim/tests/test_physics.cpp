@@ -5,6 +5,8 @@
 #include "giant_test.h"
 
 #include <cmath>
+#include <chrono>
+#include <cstdio>
 
 using namespace giant;
 using namespace giant::sim;
@@ -65,6 +67,39 @@ GIANT_TEST("physics: fixed steps: one long call or many short ones run the same 
     GIANT_CHECK(std::fabs(sa.position.y - sb.position.y) < 1e-3);
     // A very long frame runs at most four steps and drops the rest.
     GIANT_CHECK(a.step(10.0) == 4 && a.stats().dropped > 500);
+}
+
+GIANT_TEST("physics: with a step budget, slow steps run fewer a call (the world slows down, frames do not grow)") {
+    JobSystem jobs(2);
+    PhysicsSettings settings;
+    settings.step_budget_ms = 1e-9; // (every step over it: one a call)
+    settings.step_budget_share = 0.0f; // (and no share of the call's time: the budget alone)
+    PhysicsWorld w(jobs, settings);
+    w.add(ground_box());
+    w.add(crate({0.0, 3.0, 0.0}));
+    // The first call knows no step's cost yet: as many as max_steps_per_call.
+    GIANT_CHECK(w.step(4.0 / 60.0) == 4);
+    // Then one a call, the rest dropped (not owed to the next).
+    GIANT_CHECK(w.step(4.0 / 60.0) == 1);
+    GIANT_CHECK(w.stats().dropped == 3);
+    GIANT_CHECK(w.step(1.0 / 60.0) == 1);
+    GIANT_CHECK(w.stats().dropped == 3);
+    // A budget far over the steps' cost: four a call as without one.
+    PhysicsSettings roomy;
+    roomy.step_budget_ms = 1e6;
+    PhysicsWorld r(jobs, roomy);
+    r.add(ground_box());
+    r.add(crate({0.0, 3.0, 0.0}));
+    GIANT_CHECK(r.step(4.0 / 60.0) == 4 && r.step(4.0 / 60.0) == 4 && r.stats().dropped == 0);
+    // A long frame keeps its steps when they are a small share of it (a slow machine, a debug
+    // build: the world must not go into slow motion because drawing is slow): with a quarter of
+    // a one second call for the steps, four cheap ones run, whatever the budget.
+    PhysicsSettings slow_frames;
+    slow_frames.step_budget_ms = 1e-9;
+    PhysicsWorld l(jobs, slow_frames);
+    l.add(ground_box());
+    l.add(crate({0.0, 3.0, 0.0}));
+    GIANT_CHECK(l.step(1.0) == 4 && l.step(1.0) == 4 && l.step(1.0) == 4);
 }
 
 GIANT_TEST("physics: double precision: a crate 30 km out rests as at the origin") {
@@ -172,4 +207,49 @@ GIANT_TEST("physics: a convex hull made once is scaled and mirrored without bein
     GIANT_CHECK(std::fabs(hit_at({0.0, 0.0, 0.0}, {1.0f, 0.0f, 0.0f}) - 9.0) < 0.01);
     GIANT_CHECK(std::fabs(hit_at({10.0, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}) - 8.5) < 0.01);
     GIANT_CHECK(std::fabs(hit_at({10.0, 0.0, 10.0}, {0.0f, 0.0f, -1.0f}) - 8.0) < 0.01);
+}
+
+GIANT_TEST("physics stress: short surface-only casts over rolling ground among boxes, as particles' chords") {
+    // What a particle's chord costs: 2,048 short segments over a 256 x 256 height grid at 0.5 m
+    // with 400 boxes standing on it (printed; the particles' cast budget is set from it).
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    BodyDesc ground;
+    HeightShape h;
+    h.samples = 256;
+    h.spacing = 0.5f;
+    h.heights.resize(256u * 256u);
+    for (u32 j = 0; j < 256; ++j) {
+        for (u32 i = 0; i < 256; ++i) {
+            h.heights[j * 256 + i] = 2.0f * std::sin(0.07f * static_cast<float>(i)) * std::cos(0.05f * static_cast<float>(j));
+        }
+    }
+    ground.position = {-64.0, 0.0, -64.0};
+    ground.parts.push_back({h});
+    GIANT_CHECK(physics.add(ground) != k_no_body);
+    for (u32 k = 0; k < 400; ++k) {
+        BodyDesc box;
+        box.position = {-50.0 + 5.0 * static_cast<double>(k % 20), 2.5, -50.0 + 5.0 * static_cast<double>(k / 20)};
+        box.parts.push_back({BoxShape{{0.5f, 1.0f, 0.5f}}});
+        GIANT_CHECK(physics.add(box) != k_no_body);
+    }
+    physics.step(1.0 / 60.0);
+    PhysicsWorld::RayFilter surfaces;
+    surfaces.surfaces_only = true;
+    u32 met = 0;
+    u32 state = 12345;
+    const auto next = [&] {
+        state = state * 1664525u + 1013904223u;
+        return static_cast<float>(state >> 8) / 16777216.0f;
+    };
+    constexpr u32 k_casts = 2048;
+    const auto start = std::chrono::steady_clock::now();
+    for (u32 c = 0; c < k_casts; ++c) {
+        const DVec3 from{-40.0 + 80.0 * next(), 1.0 + 3.0 * next(), -40.0 + 80.0 * next()};
+        const Vec3 way = normalize_or_zero(Vec3{next() - 0.5f, next() - 0.8f, next() - 0.5f});
+        if (physics.raycast(from, way, 0.3 + 1.7 * static_cast<double>(next()), surfaces)) ++met;
+    }
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    std::printf("[stress] %u surface-only casts, %u met: %.2f ms (%.2f us a cast)\n", k_casts, met, ms, 1000.0 * ms / k_casts);
+    GIANT_CHECK(met > 0 && met < k_casts);
 }

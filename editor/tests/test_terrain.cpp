@@ -1113,6 +1113,50 @@ GIANT_TEST("terrain commands: a height map ending on a cell's edge meets the til
     std::filesystem::remove(file);
 }
 
+GIANT_TEST("terrain commands: a height map over the most ground a command takes, ending on a cell's edge, is taken") {
+    // (The stress probe's 4 km map over 4 km of ground was refused: the tiles past the edge, which
+    // take only a column or row of it, were counted against the limit.)
+    Fixture f;
+    const std::filesystem::path file =
+        std::filesystem::temp_directory_path() /
+        ("giant_height_most_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".r16");
+    {
+        std::ofstream out(file, std::ios::binary);
+        const char bytes[] = {'\xFF', '\xFF', '\xFF', '\xFF', '\xFF', '\xFF', '\xFF', '\xFF'}; // all white
+        out.write(bytes, sizeof(bytes));
+    }
+    // 128 samples a side: 1,024 tiles is the most a command takes (32 x 32 cells, 2 km).
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {2048, 2048}}, {"samples", 128}, {"height", 3}}).ok);
+    GIANT_CHECK(f.run("create_terrain", {{"from", {2048, 0}}, {"to", {2111, 2111}}, {"height", 3}}).ok);
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 2048}}, {"to", {2047, 2111}}, {"height", 3}}).ok);
+    ai::CommandResult r = f.run("import_height_map", {{"file", file.generic_string()}, {"from", {0, 0}},
+                                                      {"to", {2048, 2048}}, {"low", 0}, {"high", 20}});
+    GIANT_CHECK(r.ok && r.value["tiles"] == 33 * 33);
+    const Terrain& t = f.state.scene.terrain;
+    GIANT_CHECK(t.height_at(2048.0, 2048.0).value() == 20.0 && t.height_at(2050.0, 10.0).value() == 3.0);
+    // One more cell of area is over the limit.
+    GIANT_CHECK(!f.run("import_height_map", {{"file", file.generic_string()}, {"from", {0, 0}}, {"to", {2049, 2048}}}).ok);
+    std::filesystem::remove(file);
+}
+
+GIANT_TEST("terrain commands: ground that would fill half the machine's memory is refused, and says how much fits") {
+    // (The landscape stress test: the 16,384 tiles the limits allow were 20 GB and rising.)
+    Fixture f;
+    f.state.machine_memory = u64{64} << 20; // a machine of 64 MB: 32 MB for the ground, 30 tiles of 64 samples
+    GIANT_CHECK(terrain_memory(1, 64) == 64 * 64 * 270 && terrain_memory(16384, 64) > (u64{16} << 30));
+    ai::CommandResult r = f.run("create_terrain", {{"from", {0, 0}}, {"to", {511, 255}}, {"samples", 64}}); // 32 tiles
+    GIANT_CHECK(!r.ok && r.error.find("open_world") != std::string::npos && r.error.find("30 tiles") != std::string::npos);
+    GIANT_CHECK(f.state.scene.terrain.empty());
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {383, 319}}, {"samples", 64}}).ok); // 30 tiles
+    GIANT_CHECK(f.run("get_terrain").value["memory_mb"] == 31);
+    // One more, by any command that adds tiles.
+    std::vector<float> heights(64 * 64, 1.0f);
+    GIANT_CHECK(!f.run("set_terrain_heights", {{"cell", {40, 40}}, {"heights", heights}}).ok);
+    GIANT_CHECK(f.run("set_terrain_heights", {{"cell", {0, 0}}, {"heights", heights}}).ok); // one there already: taken
+    f.state.machine_memory = 0; // not known: no limit but the terrain's own
+    GIANT_CHECK(f.run("set_terrain_heights", {{"cell", {40, 40}}, {"heights", heights}}).ok);
+}
+
 GIANT_TEST("terrain commands: a height map makes ground over an area, black at low and white at high") {
     Fixture f;
     const std::filesystem::path file =

@@ -1,4 +1,5 @@
 #include "game_ui.h"
+#include "translations.h"
 
 #include "editor_commands.h"
 #include "game_saves.h"
@@ -28,7 +29,12 @@ const char* GameUi::to_string(Show show) {
     return "playing";
 }
 
+std::string GameUi::localized(const std::string& text) const {
+    return text.find("{#") == std::string::npos ? text : ui::fill_text(text, values);
+}
+
 GameUi::GameUi(rhi::Device* device) : m_device(device) {
+    values.set_strings(Translations::engine_strings_shared()); // (the engine's English, until a game's language is put on)
     m_font = ui::Font::load_default(m_error);
     if (m_font == nullptr) {
         log_error("editor", "the game UI's font: " + m_error);
@@ -71,7 +77,7 @@ std::vector<GameUi::ShownLine> GameUi::subtitle_lines() const {
     std::vector<ShownLine> out;
     for (const Spoken& s : m_spoken) {
         if (const audio::SubtitleLine* line = audio::subtitle_at(*s.sync, s.seconds)) {
-            out.push_back({s.speaker.empty() ? s.sync->speaker : s.speaker, line->text});
+            out.push_back({localized(s.speaker.empty() ? s.sync->speaker : s.speaker), localized(line->text)});
         }
     }
     return out;
@@ -88,6 +94,13 @@ void GameUi::toast(std::string text, double seconds) {
     if (!std::isfinite(seconds)) seconds = 3.0;
     while (m_toasts.size() >= k_max_toasts) m_toasts.pop_front();
     m_toasts.push_back({std::move(text), std::clamp(seconds, 0.1, 30.0)});
+}
+
+bool GameUi::fit_to_window(std::string_view name) {
+    const auto it = m_screens.find(std::string(name));
+    if (it == m_screens.end()) return false;
+    it->second.fit = true;
+    return true;
 }
 
 bool GameUi::load_screen(const std::string& name, std::string_view json, int layer, std::string& error) {
@@ -113,13 +126,15 @@ bool GameUi::load_screen(const std::string& name, std::string_view json, int lay
         return false;
     }
     // Laid out now for the last frame's size, so it is clicked (and hidden) as it will be drawn.
-    if (m_font != nullptr && m_width > 0.0f && m_height > 0.0f) loaded->lay_out(*m_font, values, {m_width, m_height}, m_scale);
+    if (m_font != nullptr && m_area.w > 0.0f && m_area.h > 0.0f)
+        loaded->lay_out(*m_font, values, {m_area.w, m_area.h}, m_scale, nullptr, {m_area.x, m_area.y});
     if (it != m_screens.end()) {
         // Replaced: the focus kept where its button still is and is shown (none before the first frame).
         const std::string focus = it->second.screen->focused();
         if (!focus.empty() && loaded->find(focus) != nullptr && loaded->find(focus)->type == ui::WidgetType::button)
             loaded->focus(focus);
-        it->second = {std::move(loaded), layer};
+        it->second.screen = std::move(loaded); // (fit_to_window kept)
+        it->second.layer = layer;
     } else {
         m_screens.emplace(name, Loaded{std::move(loaded), layer});
     }
@@ -324,6 +339,14 @@ void GameUi::update(const EditorState& state, double seconds, float width, float
     m_shown = showing(state);
     m_width = std::isfinite(width) ? width : 0.0f;
     m_height = std::isfinite(height) ? height : 0.0f;
+    // In the editor, the free view between its docked panels (a game shows all of the window).
+    m_area = {0.0f, 0.0f, m_width, m_height};
+    if (!state.game_mode) {
+        const float* a = state.view_area;
+        const float x0 = std::round(std::clamp(a[0], 0.0f, 1.0f) * m_width), y0 = std::round(std::clamp(a[1], 0.0f, 1.0f) * m_height);
+        const float x1 = std::round(std::clamp(a[2], 0.0f, 1.0f) * m_width), y1 = std::round(std::clamp(a[3], 0.0f, 1.0f) * m_height);
+        if (x1 - x0 >= 64.0f && y1 - y0 >= 64.0f) m_area = {x0, y0, x1 - x0, y1 - y0};
+    }
     if (!m_shown) {
         markers.clear_placed();
         m_build_ms = 0.0;
@@ -358,20 +381,50 @@ void GameUi::update(const EditorState& state, double seconds, float width, float
     usize text = ui::Screen::k_max_text_bytes; // shown in all, a frame
     for (auto& [name, loaded] : m_order) {
         (void)name;
-        loaded->screen->lay_out(*m_font, values, {width, height}, s, &text);
+        const usize text_before = text;
+        loaded->screen->lay_out(*m_font, values, {m_area.w, m_area.h}, s * loaded->shrink, &text, {m_area.x, m_area.y});
+        if (loaded->fit) {
+            // What it shows (all but its own box), against its area less a margin: smaller to fit, back up when it has room.
+            ui::Rect box{};
+            bool any = false;
+            const auto grow = [&](const auto& self, const ui::Widget& w) -> void {
+                for (const ui::Widget& c : w.children) {
+                    if (!c.shown) continue;
+                    if (c.rect.w > 0.0f && c.rect.h > 0.0f) {
+                        if (!any) box = c.rect;
+                        const float x0 = std::min(box.x, c.rect.x), y0 = std::min(box.y, c.rect.y);
+                        const float x1 = std::max(box.x + box.w, c.rect.x + c.rect.w), y1 = std::max(box.y + box.h, c.rect.y + c.rect.h);
+                        box = {x0, y0, x1 - x0, y1 - y0};
+                        any = true;
+                    }
+                    self(self, c);
+                }
+            };
+            grow(grow, loaded->screen->root());
+            if (any && box.w > 0.0f && box.h > 0.0f) {
+                const float room = 0.96f;
+                const float want = std::max(std::min({1.0f, loaded->shrink * room * m_area.w / box.w, loaded->shrink * room * m_area.h / box.h}), 0.1f);
+                if (std::isfinite(want) && std::fabs(want - loaded->shrink) > 0.01f * loaded->shrink) {
+                    loaded->shrink = want;
+                    text = text_before;
+                    loaded->screen->lay_out(*m_font, values, {m_area.w, m_area.h}, s * loaded->shrink, &text, {m_area.x, m_area.y});
+                }
+            }
+        }
         loaded->screen->advance(seconds);
-        loaded->screen->draw(m_canvas, *m_font, values, s, image, markers.compass_marks());
+        loaded->screen->draw(m_canvas, *m_font, values, s * loaded->shrink, image, markers.compass_marks());
     }
 
     // Subtitles: bottom centre, under the toasts, newest lowest: "Speaker: line"
     // (wrapped at 1400 units) on a dark band.
-    float bottom = height - 70.0f * s;
+    const float area_cx = std::round(m_area.x + 0.5f * m_area.w), area_bottom = m_area.y + m_area.h;
+    float bottom = area_bottom - 70.0f * s;
     if (subtitles.on) {
         const float size = std::isfinite(subtitles.size) ? std::clamp(subtitles.size, 0.5f, 2.0f) : 1.0f;
         ui::TextStyle line_style;
         line_style.size = 30.0f * s * size;
         line_style.align = ui::Align::center;
-        line_style.wrap = std::max(1.0f, std::min(1400.0f * s, width - 64.0f * s)); // (never past the screen's sides)
+        line_style.wrap = std::max(1.0f, std::min(1400.0f * s, m_area.w - 64.0f * s)); // (never past the screen's sides)
         line_style.shadow = std::max(1.0f, 2.0f * s);
         const std::vector<ShownLine> lines = subtitle_lines();
         const float pad_x = 16.0f * s, pad_y = 6.0f * s, gap = 8.0f * s;
@@ -379,30 +432,31 @@ void GameUi::update(const EditorState& state, double seconds, float width, float
             const std::string shown = subtitles.speaker_names && !it->speaker.empty() ? it->speaker + ": " + it->text : it->text;
             const ui::Vec2 size_px = ui::measure(*m_font, shown, line_style);
             const float y = bottom - size_px.y;
-            m_canvas.rect({cx - 0.5f * size_px.x - pad_x, y - pad_y, size_px.x + 2.0f * pad_x, size_px.y + 2.0f * pad_y},
+            m_canvas.rect({area_cx - 0.5f * size_px.x - pad_x, y - pad_y, size_px.x + 2.0f * pad_x, size_px.y + 2.0f * pad_y},
                           ui::rgba(8, 10, 12, 150));
             line_style.color = ui::rgba(255, 255, 255, 255);
-            m_canvas.text({cx - 0.5f * line_style.wrap, y}, shown, line_style);
+            m_canvas.text({area_cx - 0.5f * line_style.wrap, y}, shown, line_style);
             bottom = y - 2.0f * pad_y - gap;
         }
     }
-    bottom = std::min(bottom, height - 130.0f * s);
+    bottom = std::min(bottom, area_bottom - 130.0f * s);
 
     // Toasts: bottom centre over the subtitles, newest lowest, on a dark band (wrapped at 1200 units).
     ui::TextStyle style;
     style.size = 26.0f * s;
     style.align = ui::Align::center;
-    style.wrap = std::max(1.0f, std::min(1200.0f * s, width - 64.0f * s));
+    style.wrap = std::max(1.0f, std::min(1200.0f * s, m_area.w - 64.0f * s));
     const float pad_x = 18.0f * s, pad_y = 8.0f * s, gap = 16.0f * s;
     for (auto it = m_toasts.rbegin(); it != m_toasts.rend(); ++it) {
         const float fade = static_cast<float>(std::clamp(it->left / 0.5, 0.0, 1.0));
-        const ui::Vec2 size = ui::measure(*m_font, it->text, style);
+        const std::string toast_text = localized(it->text);
+        const ui::Vec2 size = ui::measure(*m_font, toast_text, style);
         const auto alpha = [&](float a) { return static_cast<u8>(std::lround(a * fade)); };
         const float y = bottom - size.y;
-        m_canvas.rect({cx - 0.5f * size.x - pad_x, y - pad_y, size.x + 2.0f * pad_x, size.y + 2.0f * pad_y},
+        m_canvas.rect({area_cx - 0.5f * size.x - pad_x, y - pad_y, size.x + 2.0f * pad_x, size.y + 2.0f * pad_y},
                       ui::rgba(10, 12, 14, alpha(170.0f)));
         style.color = ui::rgba(255, 255, 255, alpha(255.0f));
-        m_canvas.text({cx - 0.5f * style.wrap, y}, it->text, style); // (centred within the wrap's width)
+        m_canvas.text({area_cx - 0.5f * style.wrap, y}, toast_text, style); // (centred within the wrap's width)
         bottom = y - 2.0f * pad_y - gap;
     }
     // The fade, over everything.
@@ -417,7 +471,7 @@ void GameUi::update(const EditorState& state, double seconds, float width, float
         mark.align = ui::Align::right;
         mark.color = ui::rgba(255, 255, 255, 200);
         mark.shadow = std::max(1.0f, 2.0f * s);
-        m_canvas.text({width - 32.0f * s, height - 56.0f * s}, doing == "saving" ? "Saving…" : "Loading…", mark);
+        m_canvas.text({m_area.x + m_area.w - 32.0f * s, m_area.y + m_area.h - 56.0f * s}, said(&values, doing == "saving" ? "menu.saving" : "menu.loading_mark"), mark);
     }
     m_build_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
 }

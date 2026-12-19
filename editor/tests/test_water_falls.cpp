@@ -1,6 +1,7 @@
 // Waterfalls throw up mist and spray at their foot (W4d), made by
 // themselves from the scene's rivers, as much as the fall's power gives.
 #include "../src/water_falls.h"
+#include "../src/water_meshes.h"
 
 #include "giant_test.h"
 
@@ -31,6 +32,9 @@ const EffectsState::Ground k_flat = [](double, double) { return std::optional<do
 struct Born {
     u32 mist = 0;
     u32 spray = 0;
+    u32 splash = 0;
+    double splash_size = 0.0; // the largest
+    bool splash_on_water = true;
     double mist_size = 0.0; // the largest
     bool spray_on_water = true;
     bool all_near_foot = true;
@@ -46,13 +50,14 @@ Born run(WaterFalls& falls, std::span<const world::Water> water, const DVec3& ca
         fx.update(scene, camera, seconds, k_flat);
         const u32 mist = fx.style_index("mist").value_or(~0u);
         const u32 spray = fx.style_index("spray").value_or(~0u);
+        const u32 splash = fx.style_index("splash").value_or(~0u);
         falls.update(fx, water, version, camera, seconds, running);
         for (const render::ParticleBurst& b : fx.take()) {
             if (falls.falls().empty()) continue;
             const WaterFalls::Fall& at = falls.falls()[0];
             const double dx = b.position.x - at.at.x, dz = b.position.z - at.at.z;
             if (std::fabs(dz) > 0.5 * at.width + 1e-6 || dx < -1e-6 || dx > at.width + at.drop || b.position.y < at.at.y - 1e-9 ||
-                b.position.y > at.at.y + 0.1 + 0.3 * (at.drop + 10.0) + 1e-6) {
+                b.position.y > at.at.y + 0.1 + WaterFalls::k_mist_climb * at.drop + 0.3 * WaterFalls::k_mist_size_most + 1e-6) {
                 out.all_near_foot = false;
             }
             if (b.style == mist) {
@@ -61,6 +66,10 @@ Born run(WaterFalls& falls, std::span<const world::Water> water, const DVec3& ca
             } else if (b.style == spray) {
                 out.spray += b.count;
                 if (std::fabs(b.ground - at.land) > 1e-9) out.spray_on_water = false;
+            } else if (b.style == splash) {
+                out.splash += b.count;
+                out.splash_size = std::max(out.splash_size, static_cast<double>(b.size_scale));
+                if (std::fabs(b.ground - (at.at.y - 0.02)) > 1e-9 || b.position.y - b.spread < at.at.y - 1e-9) out.splash_on_water = false;
             }
         }
     }
@@ -75,29 +84,37 @@ GIANT_TEST("water falls: found where a river drops steeply, at its foot, with it
     GIANT_CHECK(f.size() == 1);
     if (f.size() != 1) return;
     GIANT_CHECK(f[0].top == 1 && f[0].foot == 2);
-    GIANT_CHECK(std::fabs(f[0].at.x - 104.0) < 1e-9 && std::fabs(f[0].at.y - 30.0) < 1e-6);
-    GIANT_CHECK(std::fabs(f[0].drop - 20.0f) < 1e-5f && f[0].width == 10.0f && f[0].flow == 2.0f);
+    // (Where its sheet lands: thrown off the lip at 100, past the rock's foot at 104.)
+    const double thrown = 100.0 + WaterMeshes::fall_lip_speed(2.0) * std::sqrt(2.0 * 20.0 / 9.81);
+    // (The river below falls 5 mm a metre: it lands a hair further on and lower, on its level there.)
+    GIANT_CHECK(thrown > 104.0 && f[0].at.x >= thrown && f[0].at.x < thrown + 0.01);
+    GIANT_CHECK(std::fabs(f[0].at.y - (30.0 - 0.005 * (f[0].at.x - 104.0))) < 1e-3);
+    GIANT_CHECK(std::fabs(f[0].drop - (50.0 - f[0].at.y)) < 1e-4 && f[0].width == 10.0f && f[0].flow == 2.0f);
     GIANT_CHECK(std::fabs(f[0].dir_x - 1.0f) < 1e-5f && std::fabs(f[0].dir_z) < 1e-5f);
 
     // A sheer fall (two points a hair apart) too.
     const world::Water sheer = falling_river(8.0f, 0.01);
     GIANT_CHECK(WaterFalls::find(std::span(&sheer, 1)).size() == 1);
-    // Steep rapids below a sheer drop: a fall of their own, the sheer one's foot under it.
+    // A long chute (0.4 a metre) below a sheer drop: the sheer one's foot where its sheet lands on the
+    // chute, the chute's own at its end.
     world::Water below = falling_river(20.0f, 0.5);
     below.path.insert(below.path.begin() + 3, world::RiverPoint{200.5, 0.0, 10.0f, -10.0f});
     below.path.back() = {300.5, 0.0, 10.0f, -10.5f};
     const std::vector<WaterFalls::Fall> two = WaterFalls::find(std::span(&below, 1));
     GIANT_CHECK(two.size() == 2);
     if (two.size() != 2) return;
-    GIANT_CHECK(two[0].foot == 2 && std::fabs(two[0].drop - 20.0f) < 1e-5f && std::fabs(two[0].at.x - 100.5) < 1e-9);
-    GIANT_CHECK(two[1].top == 2 && two[1].foot == 3 && std::fabs(two[1].drop - 40.0f) < 1e-5f);
-    // A fall above the steepest part of a steep run is found too (a cascade, then a sheer lip).
+    GIANT_CHECK(two[0].top == 1 && two[0].foot == 3 && two[0].at.x > 105.0 && two[0].at.x < 108.0);
+    GIANT_CHECK(std::fabs(two[0].at.y - (30.0 - 0.4 * (two[0].at.x - 100.5))) < 1e-3 && std::fabs(two[0].drop - (50.0 - two[0].at.y)) < 1e-4);
+    GIANT_CHECK(two[1].top == 2 && two[1].foot == 3 && std::fabs(two[1].drop - (two[0].at.y + 10.0)) < 1e-3);
+    GIANT_CHECK(std::fabs(two[1].at.x - 200.5) < 1e-6 && std::fabs(two[1].at.y + 10.0) < 1e-6);
+    // A cascade, then a sheer lip: one fall, down all of it (the cascade too steep to be a foot).
     world::Water lip = falling_river(20.0f, 20.0); // (slope 1)
     lip.path.insert(lip.path.begin() + 3, world::RiverPoint{120.01, 0.0, 10.0f, 29.5f});
     lip.path.back() = {220.01, 0.0, 10.0f, 29.0f};
     const std::vector<WaterFalls::Fall> cascade = WaterFalls::find(std::span(&lip, 1));
-    GIANT_CHECK(cascade.size() == 1 && cascade[0].top == 1 && cascade[0].foot == 2);
-    // A fall, steep rapids, a steeper fall: all one run, three falls, in order down the river.
+    GIANT_CHECK(cascade.size() == 1 && cascade[0].top == 1 && cascade[0].foot == 3 && std::fabs(cascade[0].drop - 20.5f) < 0.01f);
+    // A fall, a chute, a steeper fall, all one run of rock: where the water comes down off the first
+    // on to the chute (if it drops enough before), and at the end.
     world::Water three;
     three.name = "steps";
     three.kind = world::WaterKind::river;
@@ -108,11 +125,13 @@ GIANT_TEST("water falls: found where a river drops steeply, at its foot, with it
                   {25.0, 0.0, 10.0f, 39.0f},  // 2: 4 m
                   {125.0, 0.0, 10.0f, 38.5f}};
     const std::vector<WaterFalls::Fall> t = WaterFalls::find(std::span(&three, 1));
-    GIANT_CHECK(t.size() == 3);
-    if (t.size() == 3) GIANT_CHECK(t[0].foot == 2 && t[1].foot == 3 && t[2].foot == 4);
+    GIANT_CHECK(!t.empty() && t.size() <= 2 && t.back().foot == 4);
+    double all = 0.0;
+    for (const WaterFalls::Fall& part : t) all += static_cast<double>(part.drop);
+    GIANT_CHECK(std::fabs(all - (50.0 - t.back().at.y)) < 1e-3 && t.back().at.y <= 39.0 && t.back().at.y > 38.9);
     // Its spray lands on the lowest water a little downstream.
-    // (20 m on along 100 m falling 40: 8 m lower.)
-    GIANT_CHECK(std::fabs(two[0].land - (30.0 - 8.0 - 0.02)) < 1e-6);
+    // (20 m on from where it lands, down the chute falling 40 in 100: 8 m lower.)
+    GIANT_CHECK(std::fabs(two[0].land - (two[0].at.y - 8.0 - 0.02)) < 1e-6);
     // A steep run of stretches is one fall, its drop all of theirs.
     world::Water steps = falling_river(6.0f, 4.0);
     steps.path.insert(steps.path.begin() + 3, world::RiverPoint{108.0, 0.0, 10.0f, 38.0f});
@@ -137,7 +156,7 @@ GIANT_TEST("water falls: found where a river drops steeply, at its foot, with it
     }
 }
 
-GIANT_TEST("water falls: mist and spray off the foot; spray by its power, mist as thick as its foot is big") {
+GIANT_TEST("water falls: mist, spray and splash off the foot; spray and splash by its power, mist as thick as its foot is big") {
     const DVec3 camera{150.0, 40.0, 60.0}; // (near)
     const world::Water small = falling_river(4.0f, 2.0, 4.0f, 1.0f);
     const world::Water big = falling_river(40.0f, 8.0, 30.0f, 3.0f);
@@ -149,6 +168,9 @@ GIANT_TEST("water falls: mist and spray off the foot; spray by its power, mist a
     GIANT_CHECK(lots.mist_size > little.mist_size * 2.0); // (a great fall stands in a cloud of its own)
     GIANT_CHECK(lots.all_near_foot && little.all_near_foot);
     GIANT_CHECK(lots.spray_on_water && little.spray_on_water);
+    // White billows churned up all along the foot, by its power, bigger under a great fall.
+    GIANT_CHECK(little.splash > 0 && lots.splash > little.splash * 4);
+    GIANT_CHECK(lots.splash_size > little.splash_size * 1.5 && lots.splash_on_water && little.splash_on_water);
     GIANT_CHECK(b.stats().falls == 1 && b.stats().near == 1);
 
     // Ten times the flow over the same foot: ten times the spray (to its most), the same mist
@@ -161,7 +183,7 @@ GIANT_TEST("water falls: mist and spray off the foot; spray by its power, mist a
     GIANT_CHECK(faster.spray > slower.spray * 2 && std::abs(static_cast<int>(faster.mist) - static_cast<int>(slower.mist)) <= 1);
     // Puffs over its cloud's ground at most k_mist_layers deep, as alive (6 s of them).
     const double size = static_cast<double>(lots.mist_size);
-    const double ground = 30.0 * (15.0 + 4.0 + size);
+    const double ground = 30.0 * (15.0 + 10.0 + size); // (half its width, a quarter of its drop out, and a puff)
     GIANT_CHECK(static_cast<double>(lots.mist) / 3.0 * WaterFalls::k_mist_life <=
                 WaterFalls::k_mist_layers * ground / (7.07 * size * size) + 1.0);
 
@@ -169,7 +191,8 @@ GIANT_TEST("water falls: mist and spray off the foot; spray by its power, mist a
     WaterFalls off, twice;
     off.set_settings({false, 1.0f});
     twice.set_settings({true, 2.0f});
-    GIANT_CHECK(run(off, std::span(&big, 1), camera, 90).spray == 0 && off.stats().falls == 1);
+    const Born none = run(off, std::span(&big, 1), camera, 90);
+    GIANT_CHECK(none.spray == 0 && none.splash == 0 && off.stats().falls == 1);
     const Born doubled = run(twice, std::span(&slow, 1), camera, 90);
     GIANT_CHECK(doubled.spray > slower.spray * 3 / 2 && doubled.mist >= slower.mist);
     // (Never past the most its foot holds, whatever the amount: as the check above.)
@@ -224,10 +247,10 @@ GIANT_TEST("water falls: none paused or far off; fewer, bigger mist far, no spra
     (void)run(near_f, std::span(&higher, 1), {150.0, 40.0, 0.0}, 1, 1.0 / 30.0, 2);
     GIANT_CHECK(near_f.falls().size() == 1);
     if (near_f.falls().size() != 1) return;
-    GIANT_CHECK(std::fabs(near_f.falls()[0].drop - 30.0f) < 1e-5f);
+    GIANT_CHECK(std::fabs(near_f.falls()[0].drop - 30.0f) < 0.05f);
     // Same version: kept as found (the water is not looked at again).
     (void)run(near_f, std::span(&w, 1), {150.0, 40.0, 0.0}, 1, 1.0 / 30.0, 2);
-    GIANT_CHECK(std::fabs(near_f.falls()[0].drop - 30.0f) < 1e-5f);
+    GIANT_CHECK(std::fabs(near_f.falls()[0].drop - 30.0f) < 0.05f);
 }
 
 GIANT_TEST("water falls: the same frames give the same bursts (deterministic)") {

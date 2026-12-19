@@ -994,6 +994,14 @@ static const float k_crown_relief = 0.6; // of a far wood's crowns' slopes kept 
 static const float k_wood_sheen = 0.5; // of the sky and sun mirrored off a far wood's voxels, kept
 static const float k_crown_mean = 0.5; // a far wood's crowns' height on the whole (of the tallest's top)
 static const float k_crown_foot = 0.75; // a far wood's colour at its crowns' foot (shaded leaves), of its top's
+// A thin far wood's crowns (voxel_march.slang's cut_keep under 1) stand apart, their sides seen as a
+// drawn tree's are, most of each in its own shade or its neighbours': with a thick wood's shading
+// they were all lit tops, 1.6 times as light on the whole as the trees drawn beside them and
+// paler (the owner's PC, 2026-12-18: green 0.20 against 0.13, the darkest tenth 0.12 against 0.045).
+static const float k_thin_foot = 0.5;   // its colour at a crown's foot, of its top's
+static const float k_thin_shade = 0.3;  // the sun left at a crown's foot (to all of it from k_thin_lit up it)
+static const float k_thin_lit = 0.7;
+static const float k_thin_sheen = 0.25; // of the mirrored sky and sun, kept (k_wood_sheen's for it)
 // The lighting view's surfaces: plain white-grey, the light alone.
 static const float3 k_lighting_albedo = float3(0.75, 0.75, 0.75);
 static const uint k_view_lighting = 5;
@@ -1821,6 +1829,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 // standing out of it, lit a little less than a top's).
                 const bool on_wall = wood && woods.w < -2.0;
                 const bool on_crown = wood && (woods.w >= 0.0 || on_wall);
+                const bool thin = wood && cut_keep(packed) < 1.0;
                 // (Crowns smaller than a few pixels are taken as their mean, their normal as the
                 // wood's: no sparkle of light and dark crowns far out.)
                 const float crown_detail = saturate(k_crown_size / (4.0 * far_pixel) - 0.5);
@@ -1842,13 +1851,17 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 }
                 float3 albedo = lighting_view ? k_lighting_albedo : unpack_color(packed);
                 if (on_crown && !lighting_view) {
-                    albedo *= lerp(k_crown_foot, 1.0, crown_h);
+                    albedo *= lerp(thin ? k_thin_foot : k_crown_foot, 1.0, crown_h);
+                }
+                if (thin && on_crown) {
+                    sun *= lerp(k_thin_shade, 1.0, smoothstep(0.0, k_thin_lit, crown_h));
                 }
                 float far_rough = k_far_roughness;
                 float far_metal = 0.0;
                 float3 far_n = !on_crown ? vn : normalize(lerp(vn, woods.xyz, on_wall ? max(slope_detail, 0.5) : slope_detail));
                 if (sky_on && !lighting_view) {
-                    weather_surface(sky, world, 0.0, albedo, far_rough, far_metal, far_n);
+                    float far_puddle;
+                    weather_surface(sky, world, 0.0, albedo, far_rough, far_metal, far_n, vn, far_pixel, far_puddle);
                 }
                 float3 spec_weight;
                 float3 spec_light;
@@ -1862,11 +1875,11 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 // (k_wood_sheen of it: with all of it a dark wood's far tiles were grey and pale
                 // beside its trees drawn, with none dark and flat).
                 if (wood) {
-                    color = lerp(far_diffuse, color, k_wood_sheen);
+                    color = lerp(far_diffuse, color, thin ? k_thin_sheen : k_wood_sheen);
                 }
                 float far_through = 1.0;
                 if (sky_on) {
-                    color = under_sky(sky, color, dir, t, pixel, far_through);
+                    color = under_sky_lit(sky, extras, f, color, dir, t, pixel, far_through);
                 }
                 if (far_woods_view) {
                     const float3 tint = !wood ? float3(1.0, 0.0, 1.0) : on_wall ? float3(1.0, 0.5, 0.0)
@@ -1881,7 +1894,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (!hit) {
         if (sky_on) {
             float through;
-            const float3 behind = under_sky(sky, sky_background(sky, view_dir), view_dir, 3.0e38, pixel, through);
+            const float3 behind = under_sky_lit(sky, extras, f, sky_background(sky, view_dir), view_dir, 3.0e38, pixel, through);
             return lit_output(apply_dust(extras, f, behind, view_dir, 3.0e38, through));
         }
         if (lit_path && extras.dust_count != 0u) {
@@ -2018,7 +2031,12 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // not (the wet gloss shows in the screen's reflections and the sky's).
     const float dry_rough = rough;
     if (sky_on && !lighting_view) {
-        weather_surface(sky, world, decal_wet, base, rough, metal, n); // wet (the rain's or a wet decal's), puddles, snow
+        // wet (the rain's or a wet decal's), puddles, snow
+        const float across_ground = pixel_size / max(abs(dot(surface_n, from_eye)) / max(eye_distance, 1e-6), 0.1);
+        float puddle;
+        weather_surface(sky, world, decal_wet, base, rough, metal, n, surface_n, across_ground, puddle);
+        // (Standing water is flat however bumpy what is under it: its highlights as sharp as its mirror.)
+        variance *= 1.0 - puddle;
     } else if (!lighting_view) {
         wet_surface(decal_wet, base, rough, metal);
     }
@@ -2294,7 +2312,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     }
     float through = 1.0; // of the reflection, which reflect.slang adds over the fog and clouds
     if (sky_on) {
-        color = under_sky(sky, color, view_dir, eye_distance, pixel, through);
+        color = under_sky_lit(sky, extras, f, color, view_dir, eye_distance, pixel, through);
     }
     color = apply_dust(extras, f, color, view_dir, eye_distance, through);
     Shaded o = lit_output(color);
@@ -2680,7 +2698,7 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     if (extras.sky_on != 0u) {
         const Sky sky = load_sky(extras.sky_params, extras.sky_params_offset);
         float unused;
-        air = under_sky(sky, air, v, distance, uint2(pixel), unused);
+        air = under_sky_lit(sky, extras, f, air, v, distance, uint2(pixel), unused); // (as `through` has it)
     }
     {
         float unused = 1.0;

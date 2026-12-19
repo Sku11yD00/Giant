@@ -146,8 +146,12 @@ render::Sky weather_sky(const world::Lighting& lighting, const std::optional<wor
     sky.fog_floor = level;
     sky.cloud_tile = static_cast<float>(cloud_tile_metres(w));
     sky.cloud_offset = cloud_offset;
-    // fog_density 1: things 150 m away mostly hidden (a few optical depths).
-    const float fog = w.fog_density * 0.02f;
+    // fog_density 1: a dense fog, things 15 m away mostly hidden (three optical depths, 0.2/m); the
+    // fog preset's 0.6 about 85 m; the haze of the other presets (0.02 to 0.05) about as before.
+    // (It went no further than 150 m: no setting gave a thick fog. At 30 m (0.1/m) the PC still
+    // showed houses 40 m off: doubled at the top.)
+    const float fog_unit = std::clamp(w.fog_density, 0.0f, 1.0f);
+    const float fog = fog_unit * 0.02f * (1.0f + 9.0f * fog_unit * fog_unit * fog_unit);
     const float fog_falloff = std::log(2.0f) / std::max(w.fog_height, 1.0f);
     const world::Falling f = world::falling(w);
     // Snow in the air hides what is far (world::snow_haze: falling snow,

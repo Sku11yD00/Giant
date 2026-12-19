@@ -76,6 +76,8 @@ public:
     };
     // The lines showing now, oldest first (whether or not the UI is drawn).
     std::vector<ShownLine> subtitle_lines() const;
+    // `text` in the game's language: its "{#key}"s (and values) filled in when it has one (subtitles, toasts).
+    std::string localized(const std::string& text) const;
     void stop_speech(); // every line said stops (a new scene, stop_sounds)
 
     // Screens: loaded from JSON under `name` (1 to 64 bytes; the same name
@@ -83,6 +85,10 @@ public:
     // layer by name). False (and `error` set) if it is not a screen, or there
     // would be more than k_max_screens or k_max_widgets in all.
     bool load_screen(const std::string& name, std::string_view json, int layer, std::string& error);
+    // A screen (loaded) laid out smaller when what it shows would not fit in the window at the UI's
+    // scale (a menu at UI scale 2 on a small window): its scale times what makes it fit, never more
+    // than 1, found again only when its size changes. False: no such screen.
+    bool fit_to_window(std::string_view name);
     bool remove_screen(const std::string& name);
     void clear_screens(); // (all but the reserved ones)
     // Names starting "menu." are the editor's own menus (game_menus.h):
@@ -159,6 +165,8 @@ private:
     struct Loaded {
         std::unique_ptr<ui::Screen> screen;
         int layer = 0;
+        bool fit = false;   // fit_to_window
+        float shrink = 1.0f; // (what fits it: times the UI's scale)
     };
     void reorder(); // m_order from m_screens
     ui::Screen* find_screen(std::string_view name);
@@ -188,6 +196,7 @@ private:
     bool m_shown = false;
     float m_scale = 1.0f;
     float m_width = 0.0f, m_height = 0.0f; // the last frame's (0: none yet)
+    ui::Rect m_area{};                     // where its screens, toasts and subtitles go: the viewport between the panels
     u32 m_fade_color = 0;
     float m_fade_alpha = 0.0f, m_fade_target = 0.0f, m_fade_rate = 0.0f; // alpha a second
     double m_build_ms = 0.0;
