@@ -3472,7 +3472,10 @@ void VoxelScene::update(rhi::CommandList& cmd, const DVec3& camera, std::span<co
     // bricks wait to be built (at least one step a frame), then building
     // the rest.
     const double seen = elapsed();
-    const double jobs_budget = m_pending.empty() ? budget : seen + std::max(0.0, budget - seen) * 0.5;
+    // (Changes still waiting to be jobs will mark bricks this frame, if the jobs have the time:
+    // as with bricks waiting, half of it is the bricks'.)
+    const double jobs_budget =
+        m_pending.empty() && m_region_order.empty() ? budget : seen + std::max(0.0, budget - seen) * 0.5;
     const auto jobs_out_of_time = [&] { return elapsed() >= jobs_budget; };
     // (The queue emptied with time left: more of the waiting changes become jobs, and those are
     // run too. A queue's worth a frame only, a world put in at once, a loading screen's, waited

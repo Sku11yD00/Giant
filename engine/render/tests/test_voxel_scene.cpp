@@ -2233,6 +2233,32 @@ GIANT_TEST("voxel scene: far tiles become stand-in voxels with no instance, rebu
     GIANT_CHECK(b.voxel_at({20.0, 8.4, 30.0}, packed) && std::fabs(voxel::unpack_color(packed).y - green) < 0.03f);
 }
 
+GIANT_TEST("voxel scene: a frame with the time for it takes in every waiting change, not a queue's worth") {
+    // 196 cubes a region (64 m) apart inside the windows (voxels of 16 m: 1 km across), each changed
+    // in one frame: 196 regions, a job a level each.
+    Bench b(4096, VoxelScene::k_auto, 16.0f);
+    GIANT_CHECK(b.voxels->init());
+    for (int i = 0; i < 196; ++i) {
+        Instance cube;
+        cube.mesh = 0;
+        cube.position = {static_cast<double>(i % 14 - 7) * 64.0 + 33.0, 1.1, static_cast<double>(i / 14 - 7) * 64.0 + 33.0};
+        b.instances.push_back(cube);
+    }
+    for (int i = 0; i < 400 && (i == 0 || b.voxels->stats().pending > 0); ++i) b.step();
+    GIANT_CHECK(b.voxels->stats().pending == 0);
+    const u32 rebuilds = b.voxels->stats().rebuilds;
+    for (Instance& cube : b.instances) cube.position.y += 0.5;
+    ++b.version;
+    // One frame of a loading screen's budget: all of them looked at and their bricks marked (which
+    // wait to be built).
+    b.step(1000.0f);
+    GIANT_CHECK(b.voxels->stats().rebuilds == rebuilds); // (taken in as changes, not as a world made anew)
+    GIANT_CHECK(b.voxels->stats().changes == 0);
+    for (int i = 0; i < 400 && b.voxels->stats().pending > 0; ++i) b.step();
+    GIANT_CHECK(b.voxels->stats().pending == 0);
+    GIANT_CHECK(b.voxels->stats().bricks > 0); // (the cube by the camera, where it now is)
+}
+
 GIANT_TEST("voxel scene: far tiles are kept by group, and a voxel as wide as a tile takes each as one block") {
     Bench b(1024, VoxelScene::k_auto, 64.0f); // (voxels of 64 m and 128 m: a tile is one voxel of level 0)
     GIANT_CHECK(b.voxels->init());
