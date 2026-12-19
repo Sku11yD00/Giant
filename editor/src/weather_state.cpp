@@ -121,6 +121,7 @@ render::Lighting weather_lighting(const world::Lighting& lighting, const std::op
         out.sun_light = w.sun_light;
         out.sky_light = w.sky_light;
         out.ground_light = w.ground_light;
+        out.gloom = w.gloom;
     }
     return out;
 }
@@ -135,7 +136,7 @@ render::Sky weather_sky(const world::Lighting& lighting, const std::optional<wor
     sky.on = true;
     // (Above the air the sun shines on after it has set for the ground: the dusk's sky.)
     const float sun = lighting.sun_intensity * world::twilight_share(lighting.sun_elevation_degrees);
-    sky.sun_top = lighting.sun_color * sun;
+    sky.sun_top = world::sun_above_air(lighting) * sun;
     sky.haze = w.haze;
     sky.cloud_cover = w.cloud_cover;
     sky.cloud_density = w.cloud_density;

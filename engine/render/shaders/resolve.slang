@@ -1019,7 +1019,12 @@ static const uint k_view_far_woods = 6; // (lit, the far field tinted by what it
 // mirror, fade out sooner.
 static const float k_voxel_reflection_rough = 0.6;
 static const float k_screen_reflection_rough = 0.4; // mirror sharp only: none past it
-static const float k_glossy_reflection_rough = 0.5; // blurred by roughness (reflect_on bit 2): none past it
+// Blurred by roughness (reflect_on bit 2): whole to 0.3, none from 0.4. (One ray stands for
+// the whole cone, so past that, where the cone is tens of pixels wide, a ray that meets
+// something and its neighbour that does not gave a wet road a blocky, speckled copy of the
+// tree line and a pale band between the house fronts: the voxel cone has it from there.)
+static const float k_glossy_reflection_rough = 0.4;
+static const float k_glossy_reflection_fade = 0.1;
 static const float k_reflection_fade = 0.15;
 // A mirror's view (planar reflections, src/mirror.h) shows on the frame's
 // reflector where the surface is smooth enough to show a sharp image: all of
@@ -1862,6 +1867,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 if (sky_on && !lighting_view) {
                     float far_puddle;
                     weather_surface(sky, world, 0.0, albedo, far_rough, far_metal, far_n, vn, far_pixel, far_puddle);
+                    // (No normal map's spread out here to widen a wet film's highlight: on the
+                    // voxels' stepped tops it would be a hard glint that crawls.)
+                    far_rough = max(far_rough, 0.3);
                 }
                 float3 spec_weight;
                 float3 spec_light;
@@ -2327,8 +2335,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     }
     const float screen_weight =
         (extras.reflect_on & 2u) != 0u && !lobes.hair && !blade // (blades: wet grass shows no images, a ray a blade a pixel)
-            ? saturate((((extras.reflect_on & 4u) != 0u ? k_glossy_reflection_rough : k_screen_reflection_rough) - rough) /
-                       k_reflection_fade) *
+            ? ((extras.reflect_on & 4u) != 0u ? saturate((k_glossy_reflection_rough - rough) / k_glossy_reflection_fade)
+                                              : saturate((k_screen_reflection_rough - rough) / k_reflection_fade)) *
                   (1.0 - planar) // (a mirror has its image)
             : 0.0;
     // (Under a fiftieth it is not worth a ray: rough plastics and stone seen face on.)
