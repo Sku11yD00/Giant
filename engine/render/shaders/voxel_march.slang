@@ -172,6 +172,12 @@ static const float k_crown_size = 8.0; // metres between crowns, at every level 
 static const float k_crown_dip = 4.0;  // metres down between them (a voxel's height at most)
 static const uint k_crown_samples = 12; // along the ray through the crowns' band, at most
 static const uint k_crown_halves = 2;   // halvings of the last step to where the view meets a crown (to a quarter of it)
+// A view ray that has passed between the crowns of this many of a thin wood's voxels meets the next
+// ones' crowns as a whole wood's (enter_woods' `full`): seen low across a thin wood, the gaps
+// behind the first rows of crowns are closed by the crowns behind them anyway, and a ray skimming
+// the band crossed every voxel of the wood to its far edge, up to k_crown_samples lookups in each
+// (0.2 ms of a 1440p frame's shading on an RTX 5090 where woods of cover 0.35 to 0.5 turned thin).
+static const uint k_thin_through = 2u;
 static const float k_thin_voxel = 32.0; // metres: a thin wood's gaps in voxels finer than this (some 2 to 2.9 km out; voxel::k_thin_voxel: coarser, a lower slab)
 
 // A far wood's side face as a wall of leaves, met at `world` (metres), `off` from the voxel's
@@ -207,11 +213,14 @@ float4 wall_of_leaves(float3 world, float3 off) {
 // wood under the band or between crowns: crowns on unseen trunks, the ground showing between
 // them, whichever way the ray comes (no walls, no solid floor: a thin wood's voxels stood as pale
 // green blocks, the owner's PC 2026-12-17).
+// `full`: a thin wood's crowns as a whole wood's, one in every square and full size (the march's
+// k_thin_through): thin still in all else (no walls, no floor).
 float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bool carved, float top, float band_dip,
-                  float3 shift, bool walls, bool outside, float keep, out float4 woods) {
+                  float3 shift, bool walls, bool outside, float keep, bool full, out float4 woods) {
     float t_in = enter_distance(p, inv_dir, lo, hi);
     float3 at = p + dir * max(t_in, 0.0);
     const bool thin = keep < 1.0;
+    const float shape_keep = full ? 1.0 : keep;
     if (thin && t_in >= 0.0) {
         // (Only the band: come in under it, the ray goes on to where it rises into it, if it does.)
         const float band_floor = top - band_dip;
@@ -275,7 +284,7 @@ float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bo
         const float3 q = p + dir * t;
         const float2 xz = q.xz + shift.xz;
         float2 slope;
-        const float h = crown_shape(xz, k_crown_size, keep, slope);
+        const float h = crown_shape(xz, k_crown_size, shape_keep, slope);
         if (q.y <= top - dip * (1.0 - h) && (!thin || h > 0.0)) {
             if (side && s == 0u && !walls) {
                 return t; // (woods: a side)
@@ -294,7 +303,7 @@ float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bo
                     const float t_mid = 0.5 * (t_out + t_hit);
                     const float3 m = p + dir * t_mid;
                     float2 slope_mid;
-                    const float h_mid = crown_shape(m.xz + shift.xz, k_crown_size, keep, slope_mid);
+                    const float h_mid = crown_shape(m.xz + shift.xz, k_crown_size, shape_keep, slope_mid);
                     if (m.y <= top - dip * (1.0 - h_mid) && (!thin || h_mid > 0.0)) {
                         t_hit = t_mid;
                         h_hit = h_mid;
@@ -386,6 +395,7 @@ bool march_voxels_carved(VoxelWorld w, float3 origin, float3 dir, uint first_lev
 
     float t = t_start;
     bool outside = true; // no wood's voxel met yet (enter_woods)
+    uint thin_passed = 0u; // a thin wood's voxels passed in their crowns' band (k_thin_through)
     // A ray leaves each window (a box) once for good, so once past a
     // level's window it only goes up. (One from far off may yet enter a
     // finer window, nearer the camera: it stays on the coarser level,
@@ -570,7 +580,11 @@ bool march_voxels_carved(VoxelWorld w, float3 origin, float3 dir, uint first_lev
                 const float keep = crowns && voxel < k_thin_voxel && (carved || known) ? cut_keep(found) : 1.0;
                 into = enter_woods(p, dir, inv_dir, cell_min + float3(0.0, cut_bottom(found) * voxel, 0.0),
                                    cell_min + float3(voxel, cut_top(found) * voxel, voxel), carved, top,
-                                   top - max(top - dip, lowest), shift, walls, outside, keep, woods);
+                                   top - max(top - dip, lowest), shift, walls, outside, keep,
+                                   thin_passed >= k_thin_through, woods);
+                if (keep < 1.0 && into < 0.0 && woods.w == 0.0) {
+                    ++thin_passed; // (woods.w 0 on a miss: its band was looked through, sample by sample)
+                }
                 // (A wood's voxel passed: what comes next is among its crowns. Not a thin wood's
                 // passed through: a thick wood's edge behind its fringe keeps its walls of leaves.)
                 outside = outside && keep < 1.0 && into < 0.0;
