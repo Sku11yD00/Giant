@@ -929,7 +929,7 @@ GIANT_TEST("ground recipe: erode steps are checked, saved, alike by their rain, 
     GIANT_CHECK(reads.x0 < 0.0 && reads.x1 > 160.0 && reads.z1 > 160.0);
     // Its cost: the grid it reads and its drops' steps.
     GIANT_CHECK(recipe_step_samples(recipe.steps[1]) >= 161 * 161);
-    GIANT_CHECK(recipe_step_rain(recipe.steps[1]) >= 161 * 161 * 32);
+    GIANT_CHECK(recipe_step_rain(recipe.steps[1]) >= 161 * 161 * 64);
 }
 
 GIANT_TEST("ground recipe: rain wears the same ground on every machine") {
@@ -937,12 +937,33 @@ GIANT_TEST("ground recipe: rain wears the same ground on every machine") {
     // otherwise would make other ground from the same recipe.
     const RecipePrepared p = prepare_recipe(rained_hills(), {});
     const RecipeChannel::Change& c = p.channels[1].change;
-    GIANT_CHECK(c.width == 167 && c.height == 167);
+    GIANT_CHECK(c.width == 169 && c.height == 169);
     double sum = 0.0, abs_sum = 0.0;
     for (const float v : c.metres) sum += static_cast<double>(v), abs_sum += std::abs(static_cast<double>(v));
-    GIANT_CHECK_NEAR(sum, -697.284860, 1.0e-2);
-    GIANT_CHECK_NEAR(abs_sum, 7938.817235, 1.0e-2);
-    GIANT_CHECK_NEAR(static_cast<double>(c.metres[5000]), -0.384838, 1.0e-4);
-    GIANT_CHECK_NEAR(static_cast<double>(c.metres[12345]), -0.052105, 1.0e-4);
-    GIANT_CHECK_NEAR(static_cast<double>(c.metres[20000]), 1.051329, 1.0e-4);
+    GIANT_CHECK_NEAR(sum, -2140.952364, 1.0e-2);
+    GIANT_CHECK_NEAR(abs_sum, 11164.657278, 1.0e-2);
+    GIANT_CHECK_NEAR(static_cast<double>(c.metres[5000]), 1.640813, 1.0e-4);
+    GIANT_CHECK_NEAR(static_cast<double>(c.metres[12345]), -0.028978, 1.0e-4);
+    GIANT_CHECK_NEAR(static_cast<double>(c.metres[20000]), -0.205544, 1.0e-4);
+}
+
+GIANT_TEST("ground recipe: rain leaves gullies, not a slope pitted all over") {
+    // What the rain did, against the mean of its four neighbours a metre off: a gully is metres
+    // wide and smooth across a sample; lone drops' pits and mounds are not (0.13 m when drops
+    // kept a twentieth of their way and what they did was not smoothed: a steep slope bumpy all
+    // over from afar, the owner's PC 2026-12-18).
+    const RecipePrepared p = prepare_recipe(rained_hills(), {});
+    const RecipeChannel::Change& c = p.channels[1].change;
+    const auto m = [&](u32 i, u32 j) { return static_cast<double>(c.metres[static_cast<usize>(j) * c.width + i]); };
+    double rough = 0.0, deepest = 0.0;
+    usize n = 0;
+    for (u32 j = 20; j + 20 < c.height; ++j) {
+        for (u32 i = 20; i + 20 < c.width; ++i, ++n) {
+            const double lone = m(i, j) - 0.25 * (m(i - 1, j) + m(i + 1, j) + m(i, j - 1) + m(i, j + 1));
+            rough += lone * lone;
+            deepest = std::max(deepest, -m(i, j));
+        }
+    }
+    GIANT_CHECK(std::sqrt(rough / static_cast<double>(n)) < 0.03);
+    GIANT_CHECK(deepest > 0.5); // (the gullies are still there)
 }

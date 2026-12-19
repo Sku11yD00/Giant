@@ -764,9 +764,12 @@ float channel_height(const RecipeStep& step, const RecipeChannel& c, double x, d
 // (2015). Every number is worked with + - * / and sqrt alone, the drops placed by a counter hash,
 // so the same ground comes out on every machine.
 constexpr double k_erode_spacing = 1.0;   // metres between the grid's samples
-constexpr int k_drop_steps = 32;          // the most steps a drop runs
-constexpr int k_drop_radius = 2;          // samples round a drop it wears
-constexpr double k_drop_inertia = 0.05;   // how much a drop keeps its way
+constexpr int k_drop_steps = 64;          // the most steps a drop runs
+constexpr int k_drop_radius = 3;          // samples round a drop it wears
+// (Drops that kept a twentieth of their way, ran 32 steps and wore two samples round them left
+// no gullies at a drop a square metre: pits and mounds a few metres across, a steep slope
+// bumpy all over from afar, the owner's PC 2026-12-18.)
+constexpr double k_drop_inertia = 0.3;    // how much a drop keeps its way
 constexpr double k_drop_capacity = 1.0;   // soil a drop can carry, for its fall, speed and water
 constexpr double k_drop_least_capacity = 0.01;
 constexpr double k_drop_erode = 0.1;      // of what it could still carry, taken a step
@@ -774,6 +777,7 @@ constexpr double k_drop_deposit = 0.3;    // of what it carries over that, laid 
 constexpr double k_drop_evaporate = 0.02; // of its water lost a step
 constexpr double k_drop_gravity = 4.0;
 constexpr double k_drop_most_cut = 0.5;   // metres a drop takes a step at most (so it never digs a pit)
+constexpr int k_worn_smooth = 2;          // times what the rain did is smoothed (1 2 1 each way: the lone drops' marks)
 
 u32 drop_hash(u32 seed, u32 n) {
     u32 h = seed * 0x9E3779B9u ^ (n + 0x7F4A7C15u) * 0x85EBCA6Bu;
@@ -923,12 +927,32 @@ RecipeChannel::Change worn_ground(const RecipeStep& step, const Before& before) 
     }
     const std::vector<double> was = h;
     rain_on(h, g.width, g.height, inside, erode_drops(step, inside.size()), step.seed);
+    // What the rain did, smoothed: a gully is many drops' work and wider than the smoothing, a
+    // lone drop's pit or the mound it left is not, and goes. (Sums and halves alone: the same
+    // on every machine. At the grid's edge, the edge's own sample again.)
+    std::vector<double> did(g.size()), across(g.size());
+    for (usize k = 0; k < g.size(); ++k) did[k] = h[k] - was[k];
+    for (int pass = 0; pass < k_worn_smooth; ++pass) {
+        for (u32 j = 0; j < g.height; ++j) {
+            const usize row = static_cast<usize>(j) * g.width;
+            for (u32 i = 0; i < g.width; ++i) {
+                across[row + i] = 0.25 * did[row + (i > 0 ? i - 1 : i)] + 0.5 * did[row + i] +
+                                  0.25 * did[row + (i + 1 < g.width ? i + 1 : i)];
+            }
+        }
+        for (u32 j = 0; j < g.height; ++j) {
+            const usize row = static_cast<usize>(j) * g.width;
+            const usize up = static_cast<usize>(j > 0 ? j - 1 : j) * g.width;
+            const usize down = static_cast<usize>(j + 1 < g.height ? j + 1 : j) * g.width;
+            for (u32 i = 0; i < g.width; ++i) did[row + i] = 0.25 * across[up + i] + 0.5 * across[row + i] + 0.25 * across[down + i];
+        }
+    }
     out.x0 = g.x0;
     out.z0 = g.z0;
     out.width = g.width;
     out.height = g.height;
     out.metres.resize(g.size());
-    for (usize k = 0; k < g.size(); ++k) out.metres[k] = static_cast<float>(h[k] - was[k]);
+    for (usize k = 0; k < g.size(); ++k) out.metres[k] = static_cast<float>(did[k]);
     return out;
 }
 

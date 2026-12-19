@@ -2839,15 +2839,19 @@ moved, turned off or given other numbers, and the ground follows.
 - **Rain (piece 12).** An `erode` step wears the ground inside its outline
   (at most 512 m across each way): `amount` drops a square metre (0.05
   to 4) fall where `seed` puts them on a 1 m grid over the outline's box,
-  and each runs downhill for up to 32 steps (after Beyer 2015: a little
-  inertia, soil taken where it speeds up, at most what it fell and 0.5 m
-  a step, from the samples less than 2 m from the corner it left, and
-  laid down where it slows or climbs;
+  and each runs downhill for up to 64 steps (after Beyer 2015: it keeps
+  0.3 of its way, soil taken where it speeds up, at most what it fell and
+  0.5 m a step, from the samples less than 3 m from the corner it left,
+  and laid down where it slows or climbs;
   what it still carries when it dries out stays where it stopped, and
-  what runs off the grid leaves with it). `prepare_recipe` works it out
+  what runs off the grid leaves with it). What the rain did is then
+  smoothed twice (1 2 1 each way): gullies, many drops' work, stay; a
+  lone drop's pit or mound goes (with a twentieth of its way kept, 32
+  steps and no smoothing, a steep slope came out pitted all over, bumpy
+  from afar). `prepare_recipe` works it out
   once from the ground the steps before leave, as a grid of what changed
   (`RecipeChannel::change`), which the step adds, bilinearly, faded in
-  over its falloff; like a river it reads all its area (its grid, 3 m
+  over its falloff; like a river it reads all its area (its grid, 4 m
   past the outline's box: `recipe_step_reads`), so a change anywhere
   there moves all of it. A command works out only the rivers, paths and
   erode steps whose area reaches the tiles it makes again, those a later
