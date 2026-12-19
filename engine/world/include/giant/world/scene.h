@@ -749,6 +749,8 @@ struct ScatterLayer {
     float draw_distance = 0.0f;
     // Dense only: none grows on ground under water (lakes, rivers, the sea).
     bool keep_out_of_water = true;
+    // Dense only: none grows on the ground recipe's trails and roads (world/roads.h).
+    bool keep_off_paths = true;
     u32 seed = 1;
     bool visible = true;
     bool operator==(const ScatterLayer&) const = default;
@@ -896,7 +898,7 @@ struct Weather {
     float cloud_scale = 1.0f;       // 0.25 to 4: the clouds' size (1: about 3 km across)
     float wind_direction_degrees = 90.0f; // where it blows to, compass (0 = north = -Z, 90 = east = +X)
     float wind_speed = 10.0f;       // metres a second, 0 to 200 (moves the clouds)
-    float fog_density = 0.0f;       // 0 to 1: at 1 the ground fog hides things about 150 m away
+    float fog_density = 0.0f;       // 0 to 1: at 1 a dense ground fog hides things about 15 m away (0.6: about 85 m)
     float fog_height = 200.0f;      // metres, 1 to 10000: the fog thins by half each this much higher
     float haze = 1.0f;              // 0 to 10: dust and moisture in the air (paler sky, redder sun)
     float precipitation = 0.0f;     // 0 to 1: how hard it rains or snows

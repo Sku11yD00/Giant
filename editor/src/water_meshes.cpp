@@ -537,6 +537,40 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                     stretch_rapids[p] =
                         static_cast<float>(std::clamp((fall - k_rapids_from) / (k_rapids_full - k_rapids_from), 0.0, 1.0));
                 }
+                // Below each fall (stretches k_plunge_slope steep or more, k_plunge_least of drop or more
+                // in all, as WaterFalls finds them: a recipe's fall is many metre-long steps), its plunge
+                // pool's churn: all white at its foot, none k_plunge times its drop (a width, 4 m at
+                // least) downstream, carried over the stretches it reaches; a foot thinned to calm in a
+                // width looked thin (PC 12-17). `plunge_rate`: the white it loses a metre from a point.
+                std::vector<float> plunge(n, 0.0f);
+                std::vector<double> plunge_rate(n, 0.0);
+                for (usize a = 0; a + 1 < n;) {
+                    const auto steep = [&](usize q) {
+                        const double run = std::hypot(w.path[q + 1].x - w.path[q].x, w.path[q + 1].z - w.path[q].z);
+                        const double drop = static_cast<double>(w.path[q].level) - w.path[q + 1].level;
+                        return drop > 0.0 && (run < 1e-6 || drop / run >= k_plunge_slope);
+                    };
+                    if (!steep(a)) {
+                        ++a;
+                        continue;
+                    }
+                    usize foot = a;
+                    while (foot + 1 < n && steep(foot)) ++foot;
+                    const double fell = static_cast<double>(w.path[a].level) - w.path[foot].level;
+                    if (fell >= k_plunge_least) {
+                        const double reach = std::max({4.0, static_cast<double>(w.path[foot].width), k_plunge * fell});
+                        double d = 0.0;
+                        for (usize q = foot; q < n && d < reach; ++q) {
+                            const float white = static_cast<float>(1.0 - d / reach);
+                            if (white > plunge[q]) {
+                                plunge[q] = white;
+                                plunge_rate[q] = 1.0 / reach;
+                            }
+                            if (q + 1 < n) d += std::hypot(w.path[q + 1].x - w.path[q].x, w.path[q + 1].z - w.path[q].z);
+                        }
+                    }
+                    a = foot;
+                }
                 // At a point, the whiter of the stretches either side: a stretch
                 // calmer than its neighbour fades from that white to its own over
                 // its point's width (4 m at least, half its run at most), so the
@@ -703,6 +737,24 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                         }
                     }
                     if (cuts.back().t < 1.0) cuts.push_back({1.0, last});
+                    // Below a fall, its plunge pool's churn over all it reaches (cut where it ends).
+                    if (!sheer && plunge[p] > 0.0f && run > 1e-6) {
+                        const double fall_off = plunge_rate[p] * run; // (its white lost over the stretch)
+                        const double white_ends = static_cast<double>(plunge[p]) / fall_off;
+                        if (white_ends < 1.0) {
+                            usize k = 1;
+                            while (k < cuts.size() && cuts[k].t < white_ends) ++k;
+                            const Across& a = cuts[k - 1];
+                            const Across& c = cuts[std::min(k, cuts.size() - 1)];
+                            const double f = c.t > a.t ? (white_ends - a.t) / (c.t - a.t) : 0.0;
+                            if (white_ends > a.t + 1e-6 && white_ends < c.t - 1e-6)
+                                cuts.insert(cuts.begin() + static_cast<std::ptrdiff_t>(k),
+                                            {white_ends, a.rapids + (c.rapids - a.rapids) * static_cast<float>(f)});
+                        }
+                        for (Across& c : cuts)
+                            c.rapids = std::max(c.rapids, static_cast<float>(std::max(
+                                                              static_cast<double>(plunge[p]) - fall_off * c.t, 0.0)));
+                    }
                     // Two corners across at each cut, shared by the quads either side of it.
                     const u32 first = static_cast<u32>(b.vertices.size());
                     for (const Across& cut : cuts) {

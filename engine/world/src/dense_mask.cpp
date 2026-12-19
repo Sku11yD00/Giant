@@ -21,12 +21,13 @@ bool has_water(std::span<const Water> water) {
     return std::any_of(water.begin(), water.end(), [](const Water& w) { return w.visible; });
 }
 
-bool dense_layer_masked(const ScatterLayer& l, bool water) {
-    return l.dense && (l.area.has_value() || l.outline.size() >= 3 || !l.erase.empty() || (l.keep_out_of_water && water));
+bool dense_layer_masked(const ScatterLayer& l, bool water, bool paths) {
+    return l.dense && (l.area.has_value() || l.outline.size() >= 3 || !l.erase.empty() || (l.keep_out_of_water && water) ||
+                       (l.keep_off_paths && paths));
 }
 
-bool dense_layer_mask_drawn(const ScatterLayer& l, bool water) {
-    return l.visible && !l.items.empty() && dense_layer_masked(l, water);
+bool dense_layer_mask_drawn(const ScatterLayer& l, bool water, bool paths) {
+    return l.visible && !l.items.empty() && dense_layer_masked(l, water, paths);
 }
 
 namespace {
@@ -40,6 +41,10 @@ bool keeps_dry(std::span<const DenseMaskRule> rules) {
     return std::any_of(rules.begin(), rules.end(), [](const DenseMaskRule& r) { return r.keep_out_of_water; });
 }
 
+bool keeps_bare(std::span<const DenseMaskRule> rules) {
+    return std::any_of(rules.begin(), rules.end(), [](const DenseMaskRule& r) { return r.keep_off_paths; });
+}
+
 usize visible_count(std::span<const Water> water) {
     return static_cast<usize>(std::count_if(water.begin(), water.end(), [](const Water& w) { return w.visible; }));
 }
@@ -47,8 +52,8 @@ usize visible_count(std::span<const Water> water) {
 // Whether the rule is the layer's (its bit aside).
 bool same_rule(const DenseMaskRule& r, const ScatterLayer& l) {
     const bool outlined = l.outline.size() >= 3;
-    return r.area == l.area && r.keep_out_of_water == l.keep_out_of_water && r.erase == l.erase &&
-           (outlined ? r.outline == l.outline : r.outline.empty());
+    return r.area == l.area && r.keep_out_of_water == l.keep_out_of_water && r.keep_off_paths == l.keep_off_paths &&
+           r.erase == l.erase && (outlined ? r.outline == l.outline : r.outline.empty());
 }
 
 // The water a mask keeps out of: the same as `mask`'s (by shape and level), or not.
@@ -69,13 +74,13 @@ ScatterArea water_area(const Water& w) {
     return {x0, z0, x1, z1};
 }
 
-bool DenseMaskBits::update(std::span<const ScatterLayer> layers, bool water) {
+bool DenseMaskBits::update(std::span<const ScatterLayer> layers, bool water, bool paths) {
     bool changed = false;
     // Those no longer drawn masked let their bits go (held).
     for (usize k = 0; k < m_bits.size();) {
         const std::string& name = m_bits[k].first;
         const auto it = std::find_if(layers.begin(), layers.end(), [&](const ScatterLayer& l) { return l.name == name; });
-        if (it != layers.end() && dense_layer_mask_drawn(*it, water)) {
+        if (it != layers.end() && dense_layer_mask_drawn(*it, water, paths)) {
             ++k;
             continue;
         }
@@ -85,7 +90,7 @@ bool DenseMaskBits::update(std::span<const ScatterLayer> layers, bool water) {
     }
     // New ones take the lowest bit free.
     for (const ScatterLayer& l : layers) {
-        if (!dense_layer_mask_drawn(l, water) || bit_of(l.name) >= 0) continue;
+        if (!dense_layer_mask_drawn(l, water, paths) || bit_of(l.name) >= 0) continue;
         u32 used = m_held;
         for (const auto& [name, bit] : m_bits) used |= 1u << bit;
         const auto bit = static_cast<u32>(std::countr_one(used));
@@ -103,11 +108,13 @@ i32 DenseMaskBits::bit_of(std::string_view layer) const {
     return -1;
 }
 
-DenseMask dense_mask(std::span<const ScatterLayer> layers, std::span<const Water> water, const DenseMaskBits& bits) {
+DenseMask dense_mask(std::span<const ScatterLayer> layers, std::span<const Water> water, const DenseMaskBits& bits,
+                     std::span<const SurfacedPath> paths) {
     DenseMask out;
     const bool wet = has_water(water);
+    const bool pathed = !paths.empty();
     for (const ScatterLayer& l : layers) {
-        if (!dense_layer_mask_drawn(l, wet)) continue;
+        if (!dense_layer_mask_drawn(l, wet, pathed)) continue;
         const i32 bit = bits.bit_of(l.name);
         if (bit < 0) continue;
         DenseMaskRule r;
@@ -116,7 +123,11 @@ DenseMask dense_mask(std::span<const ScatterLayer> layers, std::span<const Water
         if (l.outline.size() >= 3) r.outline = l.outline;
         r.erase = l.erase;
         r.keep_out_of_water = l.keep_out_of_water;
+        r.keep_off_paths = l.keep_off_paths;
         out.rules.push_back(std::move(r));
+    }
+    if (pathed && keeps_bare(out.rules)) {
+        out.paths_held = std::make_shared<const std::vector<SurfacedPath>>(paths.begin(), paths.end());
     }
     if (wet && keeps_dry(out.rules)) {
         auto held = std::make_shared<std::vector<Water>>();
@@ -128,61 +139,70 @@ DenseMask dense_mask(std::span<const ScatterLayer> layers, std::span<const Water
     return out;
 }
 
-DenseMask dense_mask(std::span<const ScatterLayer> layers, std::span<const Water> water) {
+DenseMask dense_mask(std::span<const ScatterLayer> layers, std::span<const Water> water,
+                     std::span<const SurfacedPath> paths) {
     DenseMaskBits bits;
-    bits.update(layers, has_water(water));
-    return dense_mask(layers, water, bits);
+    bits.update(layers, has_water(water), !paths.empty());
+    return dense_mask(layers, water, bits, paths);
 }
 
 namespace {
 
 // Walks the layers as dense_mask(layers, water, bits) takes them beside `mask`'s rules: `same` for
-// each pair (false stops), false when they are not as many. `dry`: some rule keeps out of water.
+// each pair (false stops), false when they are not as many. `dry`: some rule keeps out of water;
+// `bare`: some rule keeps off paths, and there are some.
 template <typename Same>
 bool walk_rules(const DenseMask& mask, std::span<const ScatterLayer> layers, std::span<const Water> water,
-                const DenseMaskBits& bits, bool& dry, Same&& same) {
+                std::span<const SurfacedPath> paths, const DenseMaskBits& bits, bool& dry, bool& bare, Same&& same) {
     usize k = 0;
     dry = false;
+    bare = false;
     const bool wet = has_water(water);
+    const bool pathed = !paths.empty();
     for (const ScatterLayer& l : layers) {
-        if (!dense_layer_mask_drawn(l, wet)) continue;
+        if (!dense_layer_mask_drawn(l, wet, pathed)) continue;
         const i32 bit = bits.bit_of(l.name);
         if (bit < 0) continue;
         if (k >= mask.rules.size()) return false;
         const DenseMaskRule& r = mask.rules[k++];
         if (r.bit != static_cast<u32>(bit) || !same(r, l)) return false;
         dry = dry || l.keep_out_of_water;
+        bare = bare || l.keep_off_paths;
     }
     dry = dry && wet;
+    bare = bare && pathed;
     return k == mask.rules.size();
 }
 
 } // namespace
 
 bool same_dense_mask(const DenseMask& mask, std::span<const ScatterLayer> layers, std::span<const Water> water,
-                     const DenseMaskBits& bits) {
-    bool dry = false;
-    if (!walk_rules(mask, layers, water, bits, dry, same_rule)) return false;
+                     const DenseMaskBits& bits, std::span<const SurfacedPath> paths) {
+    bool dry = false, bare = false;
+    if (!walk_rules(mask, layers, water, paths, bits, dry, bare, same_rule)) return false;
+    if (bare ? !std::ranges::equal(mask.paths(), paths) : !mask.paths().empty()) return false;
     if (!dry) return mask.water().empty();
     return same_water(mask.water(), water);
 }
 
 bool extend_dense_mask(DenseMask& mask, std::span<const ScatterLayer> layers, std::span<const Water> water,
-                       const DenseMaskBits& bits, std::vector<ScatterArea>& added) {
+                       const DenseMaskBits& bits, std::vector<ScatterArea>& added, std::span<const SurfacedPath> paths) {
     // Every rule the same but for dabs added after its own.
     const auto grown = [](const DenseMaskRule& r, const ScatterLayer& l) {
         const bool outlined = l.outline.size() >= 3;
-        return r.area == l.area && r.keep_out_of_water == l.keep_out_of_water &&
+        return r.area == l.area && r.keep_out_of_water == l.keep_out_of_water && r.keep_off_paths == l.keep_off_paths &&
                (outlined ? r.outline == l.outline : r.outline.empty()) && r.erase.size() <= l.erase.size() &&
                std::equal(r.erase.begin(), r.erase.end(), l.erase.begin());
     };
-    bool dry = false;
-    if (!walk_rules(mask, layers, water, bits, dry, grown)) return false;
+    bool dry = false, bare = false;
+    if (!walk_rules(mask, layers, water, paths, bits, dry, bare, grown)) return false;
     if (dry ? !same_water(mask.water(), water) : !mask.water().empty()) return false;
+    if (bare ? !std::ranges::equal(mask.paths(), paths) : !mask.paths().empty()) return false;
     usize k = 0;
     const bool wet = has_water(water);
+    const bool pathed = !paths.empty();
     for (const ScatterLayer& l : layers) {
-        if (!dense_layer_mask_drawn(l, wet) || bits.bit_of(l.name) < 0) continue;
+        if (!dense_layer_mask_drawn(l, wet, pathed) || bits.bit_of(l.name) < 0) continue;
         DenseMaskRule& r = mask.rules[k++];
         for (usize d = r.erase.size(); d < l.erase.size(); ++d) {
             const ScatterDab& dab = l.erase[d];
@@ -206,7 +226,8 @@ std::optional<std::vector<DenseMaskChange>> dense_mask_changes(const DenseMask& 
     };
     for (usize k = 0; k < after.rules.size(); ++k) {
         const DenseMaskRule &a = before.rules[k], &b = after.rules[k];
-        if (a.bit != b.bit || a.area != b.area || a.outline != b.outline || a.keep_out_of_water != b.keep_out_of_water) {
+        if (a.bit != b.bit || a.area != b.area || a.outline != b.outline || a.keep_out_of_water != b.keep_out_of_water ||
+            a.keep_off_paths != b.keep_off_paths) {
             return std::nullopt;
         }
         if (a.erase == b.erase) continue;
@@ -215,6 +236,15 @@ std::optional<std::vector<DenseMaskChange>> dense_mask_changes(const DenseMask& 
         std::sort(y.begin(), y.end(), dab_before);
         std::set_symmetric_difference(x.begin(), x.end(), y.begin(), y.end(), std::back_inserter(changed), dab_before);
         for (const ScatterDab& d : changed) out.push_back({dab_area(d), std::nullopt, 0.0f});
+    }
+    // Paths: the cells (k_cell_size squares) where what covers them changed, so a path moved in
+    // one place makes the masks near there alone again.
+    if (!std::ranges::equal(before.paths(), after.paths())) {
+        const PathTiles was = path_tiles(before.paths(), k_cell_size), now = path_tiles(after.paths(), k_cell_size);
+        for (const CellCoord c : changed_path_tiles(was, now)) {
+            out.push_back({{c.x * k_cell_size, c.z * k_cell_size, (c.x + 1) * k_cell_size, (c.z + 1) * k_cell_size},
+                           std::nullopt, 0.0f});
+        }
     }
     // Water: each body changed, added or gone, its old and new bounds (one taken from the middle
     // moves the rest: they count as changed); a lake's level alone, once, marked so. The sea:
@@ -244,7 +274,7 @@ bool under_water(std::span<const Water> water, double x, double z, double ground
 }
 
 bool dense_mask_allows(const DenseMaskRule& rule, std::span<const Water> water, double x, double z,
-                       std::optional<double> ground) {
+                       std::optional<double> ground, std::span<const SurfacedPath> paths) {
     if (rule.area && (x < rule.area->from_x || x > rule.area->to_x || z < rule.area->from_z || z > rule.area->to_z)) {
         return false;
     }
@@ -252,6 +282,11 @@ bool dense_mask_allows(const DenseMaskRule& rule, std::span<const Water> water, 
     for (const ScatterDab& d : rule.erase) {
         const double dx = x - d.x, dz = z - d.z, r = d.radius;
         if (dx * dx + dz * dz <= r * r) return false;
+    }
+    if (rule.keep_off_paths) {
+        for (const SurfacedPath& p : paths) {
+            if (path_cover(p, x, z) > k_path_bare_cover) return false;
+        }
     }
     return !(rule.keep_out_of_water && ground && under_water(water, x, z, *ground));
 }
@@ -522,6 +557,20 @@ std::vector<u16> dense_mask_tile(const DenseMask& mask, const Terrain& terrain, 
     const Box box = tile_box(tile, size);
     std::vector<u8> wet;
     if (keeps_dry(mask.rules)) wet = wet_texels(mask.water(), terrain, tile);
+    // Texels on a trail or road (cover over a half; none: no path reaches the tile).
+    std::vector<u8> bare;
+    if (keeps_bare(mask.rules) && !mask.paths().empty()) {
+        std::vector<float> cover(k_texels, 0.0f);
+        const double texel = size / k_side;
+        path_cover_grid(mask.paths(), dense_mask_texel(tile.x, 0, size), dense_mask_texel(tile.z, 0, size), texel, k_side,
+                        cover);
+        for (usize k = 0; k < k_texels; ++k) {
+            if (cover[k] > k_path_bare_cover) {
+                if (bare.empty()) bare.assign(k_texels, 0);
+                bare[k] = 1;
+            }
+        }
+    }
     std::vector<double> xs(k_side), zs(k_side);
     for (u32 i = 0; i < k_side; ++i) {
         xs[i] = dense_mask_texel(tile.x, i, size);
@@ -543,6 +592,7 @@ std::vector<u16> dense_mask_tile(const DenseMask& mask, const Terrain& terrain, 
         }
         const DabsNear erased(r.erase, box);
         const bool dry = r.keep_out_of_water && !wet.empty();
+        const bool off = r.keep_off_paths && !bare.empty();
         for (u32 j = 0; j < k_side; ++j) {
             const double z = zs[j];
             if (r.area && (z < r.area->from_z || z > r.area->to_z)) continue;
@@ -552,6 +602,7 @@ std::vector<u16> dense_mask_tile(const DenseMask& mask, const Terrain& terrain, 
                 const double x = xs[i];
                 if (r.area && (x < r.area->from_x || x > r.area->to_x)) continue;
                 if (dry && wet[usize{j} * k_side + i] != 0) continue;
+                if (off && bare[usize{j} * k_side + i] != 0) continue;
                 if (outlined && (x < ob.x0 || x > ob.x1 || !inside_outline(r.outline, x, z))) continue;
                 if (!erased.empty() && erased.holds(x, z)) continue;
                 row[i] = static_cast<u16>(row[i] | bit);
