@@ -940,9 +940,9 @@ GIANT_TEST("ground recipe: rain wears the same ground on every machine") {
     GIANT_CHECK(c.width == 169 && c.height == 169);
     double sum = 0.0, abs_sum = 0.0;
     for (const float v : c.metres) sum += static_cast<double>(v), abs_sum += std::abs(static_cast<double>(v));
-    GIANT_CHECK_NEAR(sum, -2140.952364, 1.0e-2);
-    GIANT_CHECK_NEAR(abs_sum, 11164.657278, 1.0e-2);
-    GIANT_CHECK_NEAR(static_cast<double>(c.metres[5000]), 1.640813, 1.0e-4);
+    GIANT_CHECK_NEAR(sum, 0.0, 1.0e-2); // (no soil lost: what a drop carries off the grid stays at its edge)
+    GIANT_CHECK_NEAR(abs_sum, 12786.142773, 1.0e-2);
+    GIANT_CHECK_NEAR(static_cast<double>(c.metres[5000]), 1.718897, 1.0e-4);
     GIANT_CHECK_NEAR(static_cast<double>(c.metres[12345]), -0.028978, 1.0e-4);
     GIANT_CHECK_NEAR(static_cast<double>(c.metres[20000]), -0.205544, 1.0e-4);
 }
@@ -966,4 +966,11 @@ GIANT_TEST("ground recipe: rain leaves gullies, not a slope pitted all over") {
     }
     GIANT_CHECK(std::sqrt(rough / static_cast<double>(n)) < 0.03);
     GIANT_CHECK(deepest > 0.5); // (the gullies are still there)
+    // The most rain: no trench where the drops leave the grid (their soil stays at its edge;
+    // carried off, the edge was cut 14 m deep here, hills 31 m from foot to top), and no soil made.
+    const RecipePrepared heavy = prepare_recipe(rained_hills(4.0f), {});
+    double trench = 0.0, sum = 0.0;
+    for (const float v : heavy.channels[1].change.metres) trench = std::max(trench, -static_cast<double>(v)), sum += static_cast<double>(v);
+    GIANT_CHECK(trench > 1.0 && trench < 6.0);
+    GIANT_CHECK(std::abs(sum) < 1.0);
 }

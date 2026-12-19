@@ -877,7 +877,11 @@ void rain_on(std::vector<double>& h, u32 width, u32 height, const std::vector<u3
             x += dx;
             z += dz;
             if (!(x >= 0.0 && x < right && z >= 0.0 && z < far)) {
-                gone = true; // (its soil leaves the grid with it)
+                // Its soil stays at the grid's edge, where it left. (Carried off with it, the
+                // edge was only ever cut: under heavy rain a trench tens of metres deep that
+                // ate back into the outline.)
+                lay(i, j, u, v, soil);
+                gone = true;
                 break;
             }
             double nx = 0.0, nz = 0.0;

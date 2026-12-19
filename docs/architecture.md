@@ -2844,7 +2844,8 @@ moved, turned off or given other numbers, and the ground follows.
   0.5 m a step, from the samples less than 3 m from the corner it left,
   and laid down where it slows or climbs;
   what it still carries when it dries out stays where it stopped, and
-  what runs off the grid leaves with it). What the rain did is then
+  what it carries as it runs off the grid stays at the grid's edge: no
+  soil is lost, and the edge is not cut into a trench). What the rain did is then
   smoothed twice (1 2 1 each way): gullies, many drops' work, stay; a
   lone drop's pit or mound goes (with a twentieth of its way kept, 32
   steps and no smoothing, a steep slope came out pitted all over, bumpy
@@ -2860,11 +2861,10 @@ moved, turned off or given other numbers, and the ground follows.
   and worked with + - * / and sqrt alone, so the same seed wears the same
   ground everywhere. Its cost, the grid's heights through the steps before
   and every drop's steps, counts in `k_max_recipe_work` (the most rain
-  over the largest outline is about 2.5 s in a release build, and a
+  over the largest outline is about 4.5 s in a release build, and a
   command works it out for the recipe as it was and as it is). At 1 drop a
   square metre a slope of rolling hills loses about 0.15 m on average,
-  gullies up to about 1.7 m, and about four fifths of it is laid down
-  again below.
+  gullies up to about 2.4 m, and all of it is laid down again below.
 - **The ground follows by the difference.** `set_ground_recipe` takes the
   whole list. Each height in reach becomes `height + (recipe as it is -
   recipe as it was)` there, so what was sculpted by hand on top of the
