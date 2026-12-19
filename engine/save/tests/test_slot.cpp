@@ -2,6 +2,8 @@
 // crash safety, cleaning, the one before, and bad slots refused.
 #include "giant/save/slot.h"
 
+#include "giant/core/jobs.h"
+
 #include "giant_test.h"
 
 #include <filesystem>
@@ -309,12 +311,13 @@ GIANT_TEST("save slot: a commit from the one before keeps the one before's chunk
 
 GIANT_TEST("save slot: a save of many chunks (written several at a time) reads back whole; one that cannot be written fails the save") {
     const fs::path slot = fresh_dir("many");
+    JobSystem writers{3};
     Changes all;
     for (i32 x = -10; x < 10; ++x) {
         for (i32 z = -10; z < 10; ++z) all.cells[{x, z}] = "cell " + std::to_string(x) + "," + std::to_string(z) + std::string(2000, 'c');
     }
     for (int k = 0; k < 20; ++k) all.sections["part" + std::to_string(k)] = "section " + std::to_string(k);
-    const Committed a = commit(slot, {}, all, meta());
+    const Committed a = commit(slot, {}, all, meta(), &writers);
     GIANT_CHECK(a.error.empty());
     GIANT_CHECK(a.written == 420u);
     const Opened o = open_slot(slot);
@@ -332,10 +335,11 @@ GIANT_TEST("save slot: a save of many chunks (written several at a time) reads b
     Changes next;
     for (i32 x = 0; x < 40; ++x) next.cells[{x, 50}] = "new";
     fs::create_directories(slot / ("cells/7_50." + std::to_string(a.manifest.generation + 1) + ".json.partial"));
-    const Committed b = commit(slot, a.manifest, next, meta());
+    const Committed b = commit(slot, a.manifest, next, meta(), &writers);
     GIANT_CHECK(b.error.find("cannot write cells/7_50.") == 0);
     const Opened still = open_slot(slot);
     GIANT_CHECK(still.error.empty());
     GIANT_CHECK(still.manifest.generation == a.manifest.generation);
     GIANT_CHECK(still.manifest.cells.size() == usize{400});
+    fs::remove_all(slot);
 }

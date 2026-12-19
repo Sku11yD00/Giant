@@ -1,6 +1,8 @@
 // Game save slots: the manifest, its commit and its cleaning.
 #include "giant/save/slot.h"
 
+#include "giant/core/jobs.h"
+
 #include <nlohmann/json.hpp>
 
 #if defined(_WIN32)
@@ -26,7 +28,6 @@
 #include <set>
 #include <sstream>
 #include <system_error>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -109,15 +110,14 @@ void sync_folder([[maybe_unused]] const fs::path& dir) {
 #endif
 }
 
-// Each (file, text) written under the slot, on up to k_writers threads; the first in the list that
-// could not be written, or null.
-constexpr usize k_writers = 8;
+// Each (file, text) written under the slot, on `writers` when given (several at a time); one in the
+// list that could not be written (the first of them when written one by one), or null.
 const std::string* write_chunks(const fs::path& slot,
-                                const std::vector<std::pair<const std::string*, const std::string*>>& chunks) {
-    std::atomic<usize> next{0};
+                                const std::vector<std::pair<const std::string*, const std::string*>>& chunks,
+                                JobSystem* writers) {
     std::atomic<usize> failed{chunks.size()};
-    const auto work = [&] {
-        for (usize k = next.fetch_add(1); k < chunks.size(); k = next.fetch_add(1)) {
+    const auto write = [&](usize begin, usize end) {
+        for (usize k = begin; k < end; ++k) {
             if (failed.load() < chunks.size()) return; // (the save is lost already)
             if (write_text(slot / *chunks[k].first, *chunks[k].second)) continue;
             usize was = failed.load();
@@ -125,13 +125,11 @@ const std::string* write_chunks(const fs::path& slot,
             }
         }
     };
-    const usize cores = std::max<usize>(1, std::thread::hardware_concurrency());
-    const usize threads = std::min({k_writers, cores, chunks.size()});
-    std::vector<std::thread> others;
-    others.reserve(threads);
-    for (usize t = 1; t < threads; ++t) others.emplace_back(work);
-    work();
-    for (std::thread& t : others) t.join();
+    if (writers != nullptr && chunks.size() > 1) {
+        writers->parallel_for(chunks.size(), 1, write);
+    } else {
+        write(0, chunks.size());
+    }
     const usize at = failed.load();
     return at < chunks.size() ? chunks[at].first : nullptr;
 }
@@ -380,7 +378,7 @@ std::optional<std::string> read_chunk(const fs::path& slot, std::string_view fil
     return read_text(slot / fs::path(std::string(file)), k_max_chunk_bytes);
 }
 
-Committed commit(const fs::path& slot, const Manifest& base, const Changes& changes, const Meta& meta) {
+Committed commit(const fs::path& slot, const Manifest& base, const Changes& changes, const Meta& meta, JobSystem* writers) {
     Committed out;
     out.manifest = base;
     std::error_code error;
@@ -487,7 +485,7 @@ Committed commit(const fs::path& slot, const Manifest& base, const Changes& chan
         }
         next = std::move(back); // (a world name not UTF-8 is as it reads)
     }
-    // The chunk files, several at a time: each is flushed to the disk before its name is given it, and
+    // The chunk files, several at a time on `writers`: each is flushed to the disk before its name is given it, and
     // on some machines one flush takes tens of milliseconds (a save of 26 files took seconds). Their
     // names are this generation's own, so no two touch the same file, and nothing names them until
     // the manifest below does.
@@ -496,7 +494,7 @@ Committed commit(const fs::path& slot, const Manifest& base, const Changes& chan
     for (const auto& [key, text] : changes.cells) {
         if (text) chunks.emplace_back(&next.cells.at(key), &*text);
     }
-    if (const std::string* failed = write_chunks(slot, chunks)) {
+    if (const std::string* failed = write_chunks(slot, chunks, writers)) {
         out.error = "cannot write " + *failed;
         return out;
     }

@@ -209,6 +209,9 @@ private:
     std::string save_to(EditorState& state, const std::string& slot, bool autosave);
 
     JobSystem m_jobs{1};
+    // A save's chunk files, written several at a time (each is flushed to the disk: one after
+    // another a save of 26 files took seconds on a PC). A step behind the frame's threads.
+    JobSystem m_writers{3, JobSystem::Pace::deferred};
     WaitGroup m_group;
     std::mutex m_mutex;
     std::unique_ptr<Pending> m_done; // set by the job

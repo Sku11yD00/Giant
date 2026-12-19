@@ -761,7 +761,7 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
         for (const auto& [k, d] : *was) {
             if (cells->count(k) == 0) changes.cells[k] = std::nullopt;
         }
-        p->committed = save::commit(path, base, changes, meta);
+        p->committed = save::commit(path, base, changes, meta, &m_writers);
         p->error = p->committed.error;
         p->cells = std::move(cells);
         std::lock_guard lock(m_mutex);
