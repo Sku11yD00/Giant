@@ -93,6 +93,7 @@ struct GroundReliefStats {
     u32 building = 0;  // being built, or built and waiting for the renderer
     u32 images = 0;    // relief images read
     u32 failed = 0;    // that could not be read
+    bool held = false; // none is built now: the camera flies fast or high (max_speed, max_height)
     u64 built = 0;     // ever
     u64 triangles = 0; // in the drawn relief meshes, at full detail
     float last_build_ms = 0.0f; // the last build's time on its worker
@@ -134,6 +135,10 @@ public:
     // over is not looked at closely, and each tile built costs its voxels and shadows too.
     double max_speed = 25.0;
     double max_height = 120.0;
+    // A move in one frame of more than this many metres, at more than this speed, is a cut (the
+    // camera was put elsewhere), not flight: it does not count towards the speed.
+    static constexpr double k_cut_metres = 64.0;
+    static constexpr double k_cut_speed = 1500.0;
     float skirt_depth = 0.0f; // as TerrainMeshes::skirt_depth
 
 private:
@@ -178,6 +183,7 @@ private:
     bool m_settled = true;
     bool m_finishing = false; // finish(): whatever the camera's speed
     bool m_seen = false;
+    bool m_held = false;
     DVec3 m_last_camera{};
     std::chrono::steady_clock::time_point m_last_time{};
     double m_speed = 0.0;

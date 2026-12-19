@@ -455,7 +455,7 @@ def main() -> int:
             timed(f"G_paint_l{layer}", "paint_terrain",
                   {"layer": layer, "points": [[-40 + 12 * layer, -30], [40 - 12 * layer, 30]], "radius": 25, "strength": 0.6})
 
-        def relief_state(step, limit_s=180):
+        def relief_state(step, limit_s=180, want_tiles=False):
             t0 = time.monotonic()
             frames_since()
             times = []
@@ -468,7 +468,10 @@ def main() -> int:
                     failures.append(f"{step}: the ground has no relief here")
                     r = {}
                     break
-                if not r.get("building") or time.monotonic() - t0 > limit_s:
+                if time.monotonic() - t0 > limit_s:
+                    break
+                # (Held: the camera flew here fast, so nothing is built until its speed has fallen away.)
+                if not r.get("building") and not r.get("held") and (r.get("tiles") or not want_tiles):
                     break
             row(step, None, times, False, {"relief": r, "wait_s": round(time.monotonic() - t0, 1)})
             return r
@@ -479,7 +482,7 @@ def main() -> int:
                                ("most", {"on": True, "detail": 16, "reach": 2}),
                                ("weak", {"on": True, "detail": 4, "reach": 1})]:
             timed(f"G_relief_{name}", "set_terrain_relief", settings, hover=10)
-            built = relief_state(f"G_relief_{name}_built")
+            built = relief_state(f"G_relief_{name}_built", 60, want_tiles=real)
             if real and not built.get("triangles"):
                 failures.append(f"G_relief_{name}: no relief was built by the camera")
             if built.get("failed_images"):

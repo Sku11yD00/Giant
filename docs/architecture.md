@@ -1492,7 +1492,9 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   changed since is thrown away. None is built while the camera moves
   faster than 25 m/s over the ground or is more than 120 m above it
   (`max_speed`, `max_height`: ground flown over is not looked at
-  closely, and every tile built costs its voxels and shadows again); a
+  closely, and every tile built costs its voxels and shadows again; a
+  camera put more than 64 m off in one frame, a cut or a respawn, is
+  not flight and does not count towards the speed); a
   loading screen builds whatever. `set_terrain_relief` turns it off or
   sets `detail` and `reach` (a machine's settings, not the world's). A
   relief image keeps its levels of 1024 texels a side and less (finer

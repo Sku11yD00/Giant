@@ -1672,6 +1672,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                                   {"detail", state.ground_relief->detail},
                                   {"reach", state.ground_relief->reach},
                                   {"tiles", s.tiles},         {"building", s.building},
+                                  {"held", s.held},
                                   {"images", s.images},       {"failed_images", s.failed},
                                   {"built", s.built},         {"triangles", s.triangles},
                                   {"last_build_ms", s.last_build_ms}};
