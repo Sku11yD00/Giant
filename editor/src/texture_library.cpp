@@ -262,8 +262,14 @@ usize TextureLibrary::KeyHash::operator()(const Key& k) const {
     return static_cast<usize>(h);
 }
 
+namespace {
+// Half the machine's threads, 2 to 16: the frame's own workers keep theirs.
+u32 encoder_workers() { return std::clamp(std::thread::hardware_concurrency() / 2, 2u, 16u); }
+} // namespace
+
 TextureLibrary::TextureLibrary(render::Renderer* renderer, std::filesystem::path cache, u32 workers)
     : m_renderer(renderer), m_cache(std::move(cache)), m_workers(std::max(workers, 1u)),
+      m_encoders(std::make_unique<JobSystem>(encoder_workers(), true)),
       m_jobs(std::make_unique<JobSystem>(m_workers)) {
     // Files of another .gtex version are never read again (their names hash the version): they go,
     // on a worker, so an engine update does not leave the old cache behind.
@@ -523,9 +529,9 @@ void TextureLibrary::cook_into(const Key& key, u32 max_side, Done& result) {
             options.flip_green = key.green_down;
             options.mask_channel = 0; // glTF occlusion is R
             options.max_size = max_side;
-            // Encoded on this worker: handing the library's own workers to
-            // the encoder would let them start other cooks inside this one.
-            options.jobs = nullptr;
+            // Encoded on the encoders' workers and this one (the library's own
+            // would start other cooks inside this one).
+            options.jobs = m_encoders.get();
             if (!load_image(key.path, image, done->error)) {
                 done->error = key.path + ": " + done->error;
             } else {

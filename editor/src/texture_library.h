@@ -253,6 +253,10 @@ private:
     usize m_reading = 0;    // level reads submitted, not taken back
     bool m_whole = false;   // finish(): uploads whole
     WaitGroup m_group;
+    // The block encoders' own workers, a step behind the frame's threads: a cook's rows of blocks
+    // are encoded on all of them (a 4K image in a second or two, not twenty on one core). Not
+    // m_jobs: its workers would start other cooks inside this one.
+    std::unique_ptr<JobSystem> m_encoders;
     std::unique_ptr<JobSystem> m_jobs; // last: destroyed first, running what is queued
 };
 

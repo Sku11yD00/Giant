@@ -43,7 +43,9 @@ private:
 class JobSystem {
 public:
     // worker_count 0 means "hardware threads minus one" (at least one).
-    explicit JobSystem(u32 worker_count = 0);
+    // `deferred`: its workers run one step behind the engine's other threads
+    // (defer_this_thread): for long background work that must not take a core from a frame.
+    explicit JobSystem(u32 worker_count = 0, bool deferred = false);
     ~JobSystem();
 
     JobSystem(const JobSystem&) = delete;
@@ -94,6 +96,7 @@ private:
     // wait or parallel_for), for a few pointers' work; never to submit one.
     std::mutex m_mutex;
     Posted* m_first = nullptr; // the queue: the oldest taken in and not yet run
+    bool m_deferred = false; // its workers a step behind the others
     std::vector<std::thread> m_workers;
 };
 

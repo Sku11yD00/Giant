@@ -8,7 +8,7 @@
 
 namespace giant {
 
-JobSystem::JobSystem(u32 worker_count) {
+JobSystem::JobSystem(u32 worker_count, bool deferred) : m_deferred(deferred) {
     if (worker_count == 0) {
         const u32 hardware = std::thread::hardware_concurrency();
         worker_count = hardware > 1 ? hardware - 1 : 1;
@@ -112,6 +112,7 @@ void JobSystem::worker_loop() {
     // (A thread woken from a wait is boosted for a moment on Windows: not these, or with every
     // core busy the one just woken takes the core of the thread that woke it, the frame's.)
     no_wake_boost_for_this_thread();
+    if (m_deferred) (void)defer_this_thread();
     for (;;) {
         // The signal is read before looking: a job posted after the look changes it, and the
         // wait returns at once. (A look that finds nothing found nothing posted either.)
