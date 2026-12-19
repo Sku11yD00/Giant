@@ -890,6 +890,9 @@ bool Renderer::init() {
     water.vertex = shaders::water_vs();
     water.pixel = shaders::water_ps();
     water.name = "water";
+    // (A fall's sheet covers part of its pixels, water.slang's veil: blended over what is drawn behind it;
+    // all other water writes its pixels whole, as without.)
+    water.blend = rhi::BlendMode::alpha;
     m_water = m_device.create_pipeline(water);
     rhi::GraphicsPipelineDesc particles;
     particles.vertex = shaders::particles_vs();

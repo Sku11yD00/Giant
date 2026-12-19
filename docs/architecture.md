@@ -6062,6 +6062,44 @@ over the ground place, 1.6 and 0.8 m, from two starts half a period apart
 as the waves are, scaled back to one's spread where they cross-fade;
 `white_lumps`): the waves' few crests alone lie in a regular lattice of
 dots.
+A fall itself is a sheet (`WaterMeshes::fall_sheets`: every run of a
+flowing river's stretches dropping 0.35 m a metre or more, 1.5 m or more in
+all, is drawn as one, in place of its flat stretches): the water leaves
+each lip level at 1.3 times the river's speed (1 to 8 m/s) and falls free,
+thrown out in an arc clear of the rock; where the river's own surface is
+higher than the arcs from every lip above (the arcs' upper hull, one pass),
+it runs down that. Its rows follow the river's channel, centred on its path
+and as wide as its banks there (round a bend under a fall too; straight on
+past the river's end, out on the lake or sea it ends in). It lands where
+its arc meets the river below, on its level there however that slopes; a
+river that ends in the air ends its sheet straight down from its end, and
+a sheet that lands past its run's foot starts the next run from where it
+landed (stairs never overlap). A row across it at every path point it
+passes, and through the air every 0.05 s of falling or a 48th of the fall
+so far if that is longer (never on rock: a long chute costs its path's
+points alone), drawn after the river's own stretches (over the pool it
+lands on). `WaterFalls` takes its falls from the same sheets:
+a foot (mist, spray, splash) where the sheet lands at its end, and part way
+down wherever it comes out of the air on to water running at 0.75 a metre
+or less after 1.5 m or more of drop.
+Each corner carries the seconds fallen, the metres across and the fall's
+width (`WaterVertex::fall_*`: the look's spare bits hold the time in
+256ths of a second, up to 512 s, and the place across in fifteenths of the
+width, the rapids' float the width: the vertex stays 32 bytes). water.slang breaks the sheet up
+as it falls: whole and glassy over the lip (0.12 s; the rock behind shows
+through it: a sheet is 0.4 m of water at most, a quarter of that broken up), then
+strands (0.35 m across) gathered in clumps (1.1 m), covering 0.3 of it at a
+slow river's foot to 0.92 of a fast one's (6 m/s) in the air, 0.94 running
+down rock (told by its slope: under 1.2 rock, over 2.4 air), its edges
+drawn in raggedly (up to 0.22 of its width, 0.7 m). The water pass blends a
+sheet over what is drawn behind it by its cover (straight alpha; all other
+water writes alpha 1, as without), from either side; a pixel no water
+covers is left at once. The pattern is the water's own: its place across
+and the moment it left the lip (the surf's clock less the time fallen,
+cross-faded over the clock's last second at one pattern's spread), so
+strands fall with the water and draw out as it speeds up; the cut's edge
+is never finer than a pixel, and past where a pixel holds many strands
+their share covers it evenly (no shimmer).
 Still, slow water never foams but at the shore. A sloping surface is lit
 as it leans (its slope added to the waves'; the bed seen through it
 bent only by the waves, not by its lean), and the caustics under it

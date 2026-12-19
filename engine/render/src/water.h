@@ -29,6 +29,20 @@ inline constexpr float k_water_surf_period = 6.0f;
 inline constexpr float k_water_rain_period = 64.0f;
 // gpu::WaterVertex::look's top bit: the vertex rides the swell.
 inline constexpr u32 k_water_swell_bit = 0x80000000u;
+// gpu::WaterVertex::look's other bits: the look's index in the low nine;
+// a waterfall's sheet (WaterVertex::fall_time): bit 30, with how far across
+// it is in fifteenths of its width (bits 9 to 12: its corners are at one
+// side or the other; only cut ones lie between) and the seconds fallen in
+// 256ths (bits 13 to 29: down a chute hundreds of metres long it goes on
+// counting); its width goes in gpu::WaterVertex::rapids.
+inline constexpr u32 k_water_look_mask = 0x1ffu;
+inline constexpr u32 k_water_fall_bit = 0x40000000u;
+inline constexpr u32 k_water_fall_across_shift = 9;
+inline constexpr u32 k_water_fall_across_most = 15;
+inline constexpr u32 k_water_fall_time_shift = 13;
+inline constexpr u32 k_water_fall_time_mask = 0x1ffffu;
+inline constexpr float k_water_fall_width_most = 1000.0f; // metres
+inline constexpr float k_water_fall_time_most = 131071.0f / 256.0f; // seconds
 // The sea's rings (SeaSurface): from k_sea_first out to k_sea_fine each
 // k_sea_fine_step times the last (water.slang's k_swell_mesh and
 // k_swell_reach fade the swell by them), then half again each to
