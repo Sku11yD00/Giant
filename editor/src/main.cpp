@@ -720,6 +720,7 @@ int run(const Options& options) {
     editor::WaterRocks water_rocks; // what stands in running water, parting it
     state.water_rocks = &water_rocks;
     editor::NavState nav(renderer.get(), &meshes, &scatter); // after what it reads
+    nav.set_loose(&physics.bodies().piece_poses()); // (buildings knocked down while simulating: walked through)
     state.nav = &nav;
     editor::WalkerState walkers(physics, nav); // after both: its characters and searches go first
     state.walkers = &walkers;
@@ -1009,6 +1010,7 @@ int run(const Options& options) {
             terrain_meshes.more_workers = loading ? editor::MoreWorkers::for_loading() : 0u;
             ground_relief.builds = loading ? 4u : 1u; // (its four workers: a build is most of a second of one)
         }
+        terrain_meshes.set_camera(state.camera.position); // (far tiles coarser: TerrainMeshes::coarse_far)
         terrain_meshes.update(state.scene.terrain);
         ground_relief.update(state.scene.terrain, state.camera.position);
         {

@@ -1678,16 +1678,50 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   .raw; square, little-endian) and PGM (P5 or P2, 8 or 16 bit), up to
   16384 a side, sampled bilinearly into tiles at the terrain's spacing; a
   `to` on a cell's edge also sets the first samples of a tile past it.
-  **Memory.** A loaded tile holds about 270 bytes a height sample (1.1 MB a
-  tile of 64: its mesh twice over, as clusters for the voxels and laid
-  out to stream to the GPU, plus heights and physics;
-  `terrain_memory`, `get_terrain`'s `memory_mb`). The commands that add
-  tiles refuse ground that would take over half the machine's RAM
-  (`EditorState::machine_memory`, `platform::physical_memory`) and say
-  how many tiles fit: the 16,384 tiles the limits allow are 18 GB, which
-  ran a 16 GB machine out of memory in the landscape stress test. Ground
-  that size is an open world's, which keeps the tiles within its load
-  radius only (1,536 m: some 1,800 tiles, 2 GB).
+  **Memory, and far tiles from fewer samples.** A tile built from every
+  sample holds about 270 bytes a height sample (1.1 MB a tile of 64: its
+  mesh twice over, as clusters for the voxels and laid out to stream to
+  the GPU, plus heights and physics), so the 16,384 tiles the limits
+  allow were 18 GB, which ran a 16 GB machine out of memory in the
+  landscape stress test. `TerrainMeshes::coarse_far` (on; the editor
+  tells it the camera each frame) gives a tile over 128 m from the
+  camera a vertex at every 2nd, 4th or 8th sample only
+  (`TileHeights::stride`): the coarsest whose surface stays within
+  0.0003 of its distance of the samples it skips (`tile_deviation`,
+  measured when a tile's heights are looked at: 0.6 of a pixel at 4K,
+  0.3 at 1080p), so level ground far off is 128 triangles and a stomped
+  tile stays fine until its crater is under a pixel deep; and every 2nd
+  or 4th, however rough, once its vertices would be closer than 0.002
+  of the distance (`k_coarse_spacing`: 1 m ground from 1 km and 2 km),
+  which bounds any ground at under 4 GB (`terrain_memory`,
+  `get_terrain`'s `memory_mb`; the full 8 km of hills measured 1.3 GB
+  and 10 s to build). Normals are each sample's own at any stride, so
+  tiles of different strides are lit alike and a tile built again does
+  not change its shading. Each frame the tiles round the camera and 256
+  of the rest are looked over; one to build finer or coarser waits in a
+  list of its own (`m_finer`, `m_coarser`), two a frame into the build
+  queue while that is short (every fourth a coarser one, so memory is
+  given back even in flight), and its upload waits behind those of
+  changed ground: a stomp or a brush is never behind more than a few.
+  A tile gets coarser only at 0.6 of the error bound, 0.9 of the
+  spacing's distance and 1.25 of the 128 m, so one on a line is not
+  built back and forth. The new mesh is handed over with
+  `Renderer::replace_mesh`: the same surface under another id, so the
+  voxel world keeps its bricks (`VoxelScene::stands_for`) and the sun's
+  shadow pages are not drawn again (`ShadowPages::stands_for`); what
+  either builds next is from the new mesh. Tiles of different strides
+  share every vertex the coarser has along their edge and meet on their
+  skirts, as tiles drawn at different levels of detail do; a tile's
+  skirt is as deep as its edges are steep (`TileDeviation::edge`, 8 m
+  at least; without skirts all stay fine). A tile with a hole keeps
+  every sample. Meshes are made ready for the renderer on the workers
+  (`Renderer::prepare_mesh`), not in the frame that takes them. Relief,
+  physics, scatter and foliage read the heights, not the meshes. The
+  commands that add tiles refuse ground whose bound would take over
+  half the machine's RAM (`EditorState::machine_memory`,
+  `platform::physical_memory`) and say how many tiles fit. An open
+  world keeps the tiles within its load radius only (1,536 m: some
+  1,800 tiles), its far ones coarse too.
 - **Scatter (N3 part 6).** Rules for strewing things over the ground
   (`engine/world/include/giant/world/scatter.h`; the layer types are scene
   data in `scene.h`, saved with scenes and in world.json). A layer's points

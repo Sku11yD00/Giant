@@ -38,6 +38,13 @@ struct Fixture {
         GIANT_CHECK(r.ok);
         return r.ok ? r.value["id"].get<world::EntityId>() : 0;
     }
+    // Frames enough for loose pieces to be followed (NavState::k_loose_quiet and more).
+    void quiet() {
+        for (int k = 0; k < 12; ++k) {
+            nav.follow(state.scene, state.scene.take_changes());
+            nav.update(state.scene);
+        }
+    }
     // Frames until the map has nothing to build (at most `frames`).
     void settle(int frames = 2000) {
         for (int k = 0; k < frames; ++k) {
@@ -255,4 +262,47 @@ GIANT_TEST("editor nav: a lake left on the ground is deep water once its tile is
     scene.water.clear();
     f.settle();
     GIANT_CHECK(f.nav.map().at(107.0, 20.0).walkable && !f.nav.map().at(107.0, 20.0).deep);
+}
+
+GIANT_TEST("editor nav: a kit's pieces knocked loose while simulating are walked through; whole again, in the way") {
+    Fixture f;
+    LoosePieces loose;
+    f.nav.set_loose(&loose);
+    f.create({{"shape", "plane"}, {"position", {32.0, 0.0, 32.0}}, {"scale", {40.0, 1.0, 40.0}}});
+    // A breakable wall kit of two pieces across the way.
+    GIANT_CHECK(f.run("create_kit", {{"name", "wall"},
+                                     {"breakable", true},
+                                     {"pieces",
+                                      {{{"name", "a"}, {"shape", "cube"}, {"position", {0.0, 1.5, -3.0}}, {"scale", {0.5, 3.0, 6.0}}},
+                                       {{"name", "b"}, {"shape", "cube"}, {"position", {0.0, 1.5, 3.0}}, {"scale", {0.5, 3.0, 6.0}}}}}})
+                    .ok);
+    const world::EntityId wall = f.create({{"kit", "wall"}, {"position", {32.0, 0.0, 32.0}}});
+    const Json ends = {{"from", {24.0, 0.0, 32.0}}, {"to", {40.0, 0.0, 32.0}}};
+    ai::CommandResult r = f.run("find_path", ends);
+    GIANT_CHECK(r.value["state"] == "found" && r.value["path"].size() >= 3); // round it
+    // Both pieces knocked loose (lying elsewhere): straight across once the tile is built again.
+    sim::PiecePose p0;
+    p0.piece = 0;
+    sim::PiecePose p1;
+    p1.piece = 1;
+    loose[wall] = {p0, p1};
+    f.quiet(); // (loose pieces followed once they stop coming loose a while)
+    f.settle();
+    r = f.run("find_path", ends);
+    GIANT_CHECK(r.value["state"] == "found");
+    GIANT_CHECK(r.value["path"].size() == 2);
+    // One put back (a count changed: looked at again): round it on that side.
+    loose[wall] = {p1};
+    f.quiet(); // (loose pieces followed once they stop coming loose a while)
+    f.settle();
+    r = f.run("find_path", ends);
+    GIANT_CHECK(r.value["state"] == "found");
+    GIANT_CHECK(!crosses(r.value["path"], 32.0, 29.0, 0.25, 3.0, 0.3));
+    // Simulating stopped (none loose): in the way again.
+    loose.clear();
+    f.quiet(); // (loose pieces followed once they stop coming loose a while)
+    f.settle();
+    r = f.run("find_path", ends);
+    GIANT_CHECK(r.value["state"] == "found" && r.value["path"].size() >= 3);
+    GIANT_CHECK(!crosses(r.value["path"], 32.0, 32.0, 0.25, 6.0, 0.3));
 }

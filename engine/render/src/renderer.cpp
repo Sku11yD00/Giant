@@ -1271,6 +1271,7 @@ MeshId Renderer::add_mesh(std::shared_ptr<PreparedMesh> prepared) {
         m_meshes.push_back(std::move(mesh));
     } else {
         m_free_meshes.pop_back();
+        m_voxels->id_reused(id); // (one replace_mesh removed, its copies not yet seen with the other)
         m_meshes[id] = std::move(mesh);
     }
     ++m_meshes_version;
@@ -1405,6 +1406,7 @@ MeshId Renderer::add_skinned_copy(MeshId of) {
         m_meshes.push_back(std::move(mesh));
     } else {
         m_free_meshes.pop_back();
+        m_voxels->id_reused(id); // (one replace_mesh removed, its copies not yet seen with the other)
         m_meshes[id] = std::move(mesh);
     }
     ++m_meshes_version;
@@ -1692,6 +1694,7 @@ MeshId Renderer::add(geometry::ClusterMesh data, const std::vector<geometry::Ski
         m_meshes.push_back(std::move(mesh));
     } else {
         m_free_meshes.pop_back();
+        m_voxels->id_reused(id); // (one replace_mesh removed, its copies not yet seen with the other)
         m_meshes[id] = std::move(mesh);
     }
     ++m_meshes_version;
@@ -1743,10 +1746,25 @@ void Renderer::remove_mesh(MeshId id) {
     }
     destroy(m_meshes[id]); // the slot stays, empty, until a new mesh takes it
     m_streamer->remove(id);
-    m_voxels->forget_mesh(id);
+    if (!m_replacing) m_voxels->forget_mesh(id); // (replace_mesh: its copy's cuts go when the instance takes the other)
     m_shadows->forget_mesh(id); // (what takes the id next may have its bounds: its casters are redrawn)
     m_free_meshes.push_back(id);
     ++m_meshes_version;
+}
+
+void Renderer::replace_mesh(MeshId mesh, MeshId with) {
+    const auto live = [&](MeshId id) {
+        return id < m_meshes.size() && m_meshes[id].live && std::find(m_builtin.begin(), m_builtin.end(), id) == m_builtin.end();
+    };
+    if (mesh == with || !live(mesh) || !live(with) || m_meshes[mesh].skin != nullptr || m_meshes[with].skin != nullptr) {
+        remove_mesh(mesh);
+        return;
+    }
+    m_voxels->stands_for(with, mesh);
+    m_shadows->stands_for(with, mesh);
+    m_replacing = true;
+    remove_mesh(mesh);
+    m_replacing = false;
 }
 
 TextureId Renderer::add_texture(const rhi::TextureDesc& desc, std::span<const u8> contents) {
