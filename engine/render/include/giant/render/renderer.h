@@ -1051,7 +1051,7 @@ struct RenderSettings {
     // surface's screen reflection is taken from this frame's light blurred
     // as wide as its highlight where the ray lands (the light halved six
     // times, each frame: nothing from earlier frames), and screen
-    // reflections reach rougher surfaces (roughness 0.5 instead of 0.4).
+    // reflections reach rougher surfaces (whole to roughness 0.3, none from 0.4).
     // Off: every screen reflection mirror sharp.
     bool glossy_reflections = true;
     // Ambient occlusion (lit views): creases, corners and contact darken
