@@ -3487,53 +3487,56 @@ void VoxelScene::update(rhi::CommandList& cmd, const DVec3& camera, std::span<co
                     [&] { return elapsed() >= until; });
     }
     // Waiting changes become jobs while the queue is short.
-    while (m_jobs.size() < k_max_jobs && !m_region_order.empty()) {
-        const u64 key = m_region_order.front();
-        m_region_order.pop_front();
-        const auto it = m_regions.find(key);
-        if (it == m_regions.end()) {
-            continue;
-        }
-        auto region = std::make_shared<Region>(std::move(it->second));
-        m_regions.erase(it);
-        Box around; // the old and fresh boxes and where the changed instances are now
-        for (const Box& b : region->fresh) {
-            around.min = lower(around.min, b.min);
-            around.max = upper(around.max, b.max);
-        }
-        for (const Box& b : region->old) {
-            around.min = lower(around.min, b.min);
-            around.max = upper(around.max, b.max);
-        }
-        for (const u32 i : region->taken) {
-            if (i < m_changed.size() && m_changed[i] > 0 && --m_changed[i] == 0) {
-                --m_changed_count;
+    const auto jobs_of_changes = [&] {
+        while (m_jobs.size() < k_max_jobs && !m_region_order.empty()) {
+            const u64 key = m_region_order.front();
+            m_region_order.pop_front();
+            const auto it = m_regions.find(key);
+            if (it == m_regions.end()) {
+                continue;
+            }
+            auto region = std::make_shared<Region>(std::move(it->second));
+            m_regions.erase(it);
+            Box around; // the old and fresh boxes and where the changed instances are now
+            for (const Box& b : region->fresh) {
+                around.min = lower(around.min, b.min);
+                around.max = upper(around.max, b.max);
+            }
+            for (const Box& b : region->old) {
+                around.min = lower(around.min, b.min);
+                around.max = upper(around.max, b.max);
+            }
+            for (const u32 i : region->taken) {
+                if (i < m_changed.size() && m_changed[i] > 0 && --m_changed[i] == 0) {
+                    --m_changed_count;
+                }
+            }
+            for (const u32 i : region->changed) {
+                if (i < m_changed.size() && m_changed[i] > 0 && --m_changed[i] == 0) {
+                    --m_changed_count;
+                }
+                if (i < m_copies.size() && !m_copies[i].box.empty()) {
+                    around.min = lower(around.min, m_copies[i].box.min);
+                    around.max = upper(around.max, m_copies[i].box.max);
+                }
+            }
+            if (around.empty()) {
+                continue;
+            }
+            const std::shared_ptr<const Region> shared = std::move(region);
+            for (u32 level = m_clipmap.levels(); level-- > 0;) {
+                const voxel::BrickBox bricks = m_clipmap.bricks_touching(level, around.min, around.max);
+                if (bricks.count() > 0) {
+                    Job job;
+                    job.box = bricks;
+                    job.kind = JobKind::region;
+                    job.region = shared;
+                    m_jobs.push_back(std::move(job));
+                }
             }
         }
-        for (const u32 i : region->changed) {
-            if (i < m_changed.size() && m_changed[i] > 0 && --m_changed[i] == 0) {
-                --m_changed_count;
-            }
-            if (i < m_copies.size() && !m_copies[i].box.empty()) {
-                around.min = lower(around.min, m_copies[i].box.min);
-                around.max = upper(around.max, m_copies[i].box.max);
-            }
-        }
-        if (around.empty()) {
-            continue;
-        }
-        const std::shared_ptr<const Region> shared = std::move(region);
-        for (u32 level = m_clipmap.levels(); level-- > 0;) {
-            const voxel::BrickBox bricks = m_clipmap.bricks_touching(level, around.min, around.max);
-            if (bricks.count() > 0) {
-                Job job;
-                job.box = bricks;
-                job.kind = JobKind::region;
-                job.region = shared;
-                m_jobs.push_back(std::move(job));
-            }
-        }
-    }
+    };
+    jobs_of_changes();
     // Bricks that did not fit, as room frees up (dropping those nothing is
     // over any more, a few hundred looks a frame at most).
     if (!m_retry.empty() && !m_free.empty()) {
@@ -3569,8 +3572,14 @@ void VoxelScene::update(rhi::CommandList& cmd, const DVec3& camera, std::span<co
     // bricks wait to be built (at least one step a frame), then building
     // the rest.
     const double seen = elapsed();
-    const double jobs_budget = m_pending.empty() ? budget : seen + std::max(0.0, budget - seen) * 0.5;
+    // (Changes still waiting to be jobs will mark bricks this frame, if the jobs have the time:
+    // as with bricks waiting, half of it is the bricks'.)
+    const double jobs_budget =
+        m_pending.empty() && m_region_order.empty() ? budget : seen + std::max(0.0, budget - seen) * 0.5;
     const auto jobs_out_of_time = [&] { return elapsed() >= jobs_budget; };
+    // (The queue emptied with time left: more of the waiting changes become jobs, and those are
+    // run too. A queue's worth a frame only, a world put in at once, a loading screen's, waited
+    // frame after frame for changes the frame had the time for, its workers idle meanwhile.)
     for (bool first = true; !m_jobs.empty() && (first || !jobs_out_of_time()); first = false) {
         if (!run_job(m_jobs.front(), jobs_out_of_time)) {
             break;
@@ -3578,6 +3587,9 @@ void VoxelScene::update(rhi::CommandList& cmd, const DVec3& camera, std::span<co
         const Job done = std::move(m_jobs.front());
         m_jobs.pop_front();
         job_done(done);
+        if (m_jobs.empty() && !jobs_out_of_time()) {
+            jobs_of_changes();
+        }
     }
     part(m_stats.find_ms);
     // Bricks: those built copied to the pool, and more started (coarsest waiting first) while
