@@ -419,7 +419,10 @@ void WaterMeshes::river_plume(const Plume& plume, const PlumeEnd& a, const Plume
         const double carry = 1.0 - smooth01(into / reach);
         const double side_carry = 1.0 - smooth01(into / side_reach);
         const double white = smooth01(into / rise) * (1.0 - smooth01((into - rise) / (churn_reach - rise)));
-        const float side_rapids = plume.rapids * static_cast<float>(side_carry);
+        // (A fall's pool out here: white right across, and gone by the plume's end whatever its own reach.)
+        const float pool_white =
+            static_cast<float>(plume.pool.white(std::max(into, 0.0)) * std::clamp((reach - into) / (0.25 * reach), 0.0, 1.0));
+        const float side_rapids = std::max(plume.rapids * static_cast<float>(side_carry), pool_white);
         const float middle_rapids = std::max(side_rapids, plume.churn * static_cast<float>(white));
         const float flow_mid = static_cast<float>(plume.speed * carry);
         const float flow_side = static_cast<float>(plume.speed * side_carry);
@@ -770,13 +773,15 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                     stretch_rapids[p] =
                         static_cast<float>(std::clamp((fall - k_rapids_from) / (k_rapids_full - k_rapids_from), 0.0, 1.0));
                 }
-                // Below each fall (stretches k_plunge_slope steep or more, k_plunge_least of drop or more
-                // in all, as WaterFalls finds them: a recipe's fall is many metre-long steps), its plunge
-                // pool's churn: all white at its foot, none k_plunge times its drop (a width, 4 m at
-                // least) downstream, carried over the stretches it reaches; a foot thinned to calm in a
-                // width looked thin (PC 12-17). `plunge_rate`: the white it loses a metre from a point.
-                std::vector<float> plunge(n, 0.0f);
-                std::vector<double> plunge_rate(n, 0.0);
+                // Below each fall (fall_sheets), its plunge pool, measured from the fall's foot along the
+                // river: all white where the sheet lands and boils (as far as it is thrown, and k_plunge_boil
+                // of its width on, 2 m at least); thinning to k_plunge_patchy over k_plunge times its drop (a
+                // width, 4 m at least: a foot thinned to calm in a width looked thin, PC 12-17); then patches
+                // of foam carried on down the river, fewer and fewer, for k_plunge_trail times as far again
+                // (real falls trail foam far downstream; ended at the pool, the river below ran bare).
+                // (As many as k_pools_most at a point, the whitest there: a small fall below a great one
+                // never ends the great one's trail.)
+                std::vector<std::vector<Pool>> pools(n);
                 // The falls themselves (their top and foot points), and the stretches they are made of:
                 // drawn as sheets thrown off their lips (below), not as the river's flat stretches.
                 const std::vector<FallSheet> falls =
@@ -785,32 +790,31 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                 for (const FallSheet& f : falls) {
                     for (usize q = f.top; q < f.foot; ++q) in_fall[q] = 1;
                 }
-                for (usize a = 0; a + 1 < n;) {
-                    const auto steep = [&](usize q) {
-                        const double run = std::hypot(w.path[q + 1].x - w.path[q].x, w.path[q + 1].z - w.path[q].z);
-                        const double drop = static_cast<double>(w.path[q].level) - w.path[q + 1].level;
-                        return drop > 0.0 && (run < 1e-6 || drop / run >= k_plunge_slope);
-                    };
-                    if (!steep(a)) {
-                        ++a;
-                        continue;
-                    }
-                    usize foot = a;
-                    while (foot + 1 < n && steep(foot)) ++foot;
-                    const double fell = static_cast<double>(w.path[a].level) - w.path[foot].level;
-                    if (fell >= k_plunge_least) {
-                        const double reach = std::max({4.0, static_cast<double>(w.path[foot].width), k_plunge * fell});
-                        double d = 0.0;
-                        for (usize q = foot; q < n && d < reach; ++q) {
-                            const float white = static_cast<float>(1.0 - d / reach);
-                            if (white > plunge[q]) {
-                                plunge[q] = white;
-                                plunge_rate[q] = 1.0 / reach;
-                            }
-                            if (q + 1 < n) d += std::hypot(w.path[q + 1].x - w.path[q].x, w.path[q + 1].z - w.path[q].z);
+                for (const FallSheet& f : falls) {
+                    if (f.rows.empty() || f.foot >= n) continue;
+                    const double fell = f.rows.front().y - f.rows.back().y;
+                    if (!(fell >= k_plunge_least)) continue;
+                    double face = 0.0; // (its run along, top to foot)
+                    for (usize q = f.top; q < f.foot; ++q)
+                        face += std::hypot(w.path[q + 1].x - w.path[q].x, w.path[q + 1].z - w.path[q].z);
+                    const double width = static_cast<double>(w.path[f.foot].width);
+                    Pool pool;
+                    pool.flat = std::max(f.rows.back().along - face, 0.0) + std::max(k_plunge_boil * width, 2.0);
+                    pool.reach = std::max({4.0, width, k_plunge * fell});
+                    pool.trail = k_plunge_trail * pool.reach;
+                    if (!std::isfinite(pool.flat + pool.reach + pool.trail)) continue;
+                    for (usize q = f.foot; q < n && pool.from < pool.flat + pool.reach + pool.trail; ++q) {
+                        std::vector<Pool>& here = pools[q];
+                        if (here.size() < k_pools_most) {
+                            here.push_back(pool);
+                        } else {
+                            const auto least = std::min_element(here.begin(), here.end(), [](const Pool& x, const Pool& y) {
+                                return x.white(0.0) < y.white(0.0);
+                            });
+                            if (pool.white(0.0) > least->white(0.0)) *least = pool;
                         }
+                        if (q + 1 < n) pool.from += std::hypot(w.path[q + 1].x - w.path[q].x, w.path[q + 1].z - w.path[q].z);
                     }
-                    a = foot;
                 }
                 // At a point, the whiter of the stretches either side: a stretch
                 // calmer than its neighbour fades from that white to its own over
@@ -881,6 +885,10 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                     pl.speed = std::max(w.flow, 0.0f);
                     pl.churn = downstream ? std::min(k_churn_most, pl.speed * k_churn_per_speed) : 0.0f;
                     pl.rapids = point_rapids(mouth);
+                    // (A fall that comes down at the mouth, or just above it: its pool goes on out over the still water.)
+                    if (downstream)
+                        for (const Pool& pool : pools[mouth])
+                            if (pool.white(0.0) > pl.pool.white(0.0)) pl.pool = pool;
                     return pl;
                 };
                 const auto plume_end = [&](usize q) {
@@ -979,23 +987,25 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                         }
                     }
                     if (cuts.back().t < 1.0) cuts.push_back({1.0, last});
-                    // Below a fall, its plunge pool's churn over all it reaches (cut where it ends).
-                    if (!sheer && plunge[p] > 0.0f && run > 1e-6) {
-                        const double fall_off = plunge_rate[p] * run; // (its white lost over the stretch)
-                        const double white_ends = static_cast<double>(plunge[p]) / fall_off;
-                        if (white_ends < 1.0) {
-                            usize k = 1;
-                            while (k < cuts.size() && cuts[k].t < white_ends) ++k;
-                            const Across& a = cuts[k - 1];
-                            const Across& c = cuts[std::min(k, cuts.size() - 1)];
-                            const double f = c.t > a.t ? (white_ends - a.t) / (c.t - a.t) : 0.0;
-                            if (white_ends > a.t + 1e-6 && white_ends < c.t - 1e-6)
-                                cuts.insert(cuts.begin() + static_cast<std::ptrdiff_t>(k),
-                                            {white_ends, a.rapids + (c.rapids - a.rapids) * static_cast<float>(f)});
+                    // Below a fall, its plunge pool's white over all it reaches (a cut wherever its fade
+                    // turns: where the boil ends, where the patches begin, where they end).
+                    if (!sheer && !pools[p].empty() && run > 1e-6) {
+                        for (const Pool& pool : pools[p]) {
+                            for (const double turn : {pool.flat, pool.flat + pool.reach, pool.flat + pool.reach + pool.trail}) {
+                                const double t = (turn - pool.from) / run;
+                                if (!(t > 1e-6 && t < 1.0 - 1e-6)) continue;
+                                usize k = 1;
+                                while (k < cuts.size() && cuts[k].t < t) ++k;
+                                const Across& a = cuts[k - 1];
+                                const Across& c = cuts[std::min(k, cuts.size() - 1)];
+                                const double f = c.t > a.t ? (t - a.t) / (c.t - a.t) : 0.0;
+                                if (t > a.t + 1e-6 && t < c.t - 1e-6)
+                                    cuts.insert(cuts.begin() + static_cast<std::ptrdiff_t>(k),
+                                                {t, a.rapids + (c.rapids - a.rapids) * static_cast<float>(f)});
+                            }
                         }
                         for (Across& c : cuts)
-                            c.rapids = std::max(c.rapids, static_cast<float>(std::max(
-                                                              static_cast<double>(plunge[p]) - fall_off * c.t, 0.0)));
+                            for (const Pool& pool : pools[p]) c.rapids = std::max(c.rapids, static_cast<float>(pool.white(run * c.t)));
                     }
                     // Two corners across at each cut, shared by the quads either side of it.
                     const u32 first = static_cast<u32>(b.vertices.size());
@@ -1032,8 +1042,15 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                         const double lx = bank.lx + r.tx * r.past, lz = bank.lz + r.tz * r.past;
                         const double rx = bank.rx + r.tx * r.past, rz = bank.rz + r.tz * r.past;
                         // How it slopes there: over the rows either side (sheer: the steepest kept).
-                        const FallRow& up = f.rows[k > 0 ? k - 1 : k];
-                        const FallRow& down = f.rows[k + 1 < rows ? k + 1 : k];
+                        // (Over k_fall_slope_span of the sheet each way, not the next row alone: down a
+                        // recipe's metre-long steps the rows' own slopes go steep, flat, steep, and the
+                        // sheet was lit and broken up in bands across it, PC water_sandbox5.)
+                        usize above = k, below = k;
+                        const auto apart = [&](usize q) { return std::hypot(f.rows[q].along - r.along, f.rows[q].y - r.y); };
+                        while (above > 0 && apart(above) < k_fall_slope_span) --above;
+                        while (below + 1 < rows && apart(below) < k_fall_slope_span) ++below;
+                        const FallRow& up = f.rows[above];
+                        const FallRow& down = f.rows[below];
                         const double run = down.along - up.along, drop = up.y - down.y;
                         const double slope =
                             run > 1e-6 ? std::clamp(drop / run, 0.0, k_slope_most) : (drop > 0.0 ? k_slope_most : 0.0);
