@@ -2430,3 +2430,55 @@ GIANT_TEST("voxel scene: stress: a camera moving tens of metres a frame, then th
     GIANT_CHECK(solid > 500);
     std::printf("    (the worst frame's voxel work in the flight, the windows following, finding and bricks: %.2f ms of a 1 ms budget)\n", static_cast<double>(worst));
 }
+
+GIANT_TEST("voxel scene: an instance given a mesh that stands for its removed one keeps its bricks; another mesh builds them again") {
+    Bench b;
+    GIANT_CHECK(b.voxels->init());
+    b.cubes_below = 6; // meshes 2 to 5 are the cube too
+    Instance in;
+    in.mesh = 2;
+    in.position = {0.0, 1.1, 0.0};
+    b.instances.push_back(in);
+    const auto settle = [&] {
+        u32 built = 0;
+        for (int frame = 0; frame < 400; ++frame) {
+            b.step();
+            built += b.voxels->stats().built;
+            if (frame > 4 && b.voxels->stats().pending == 0) break;
+        }
+        return built;
+    };
+    GIANT_CHECK(settle() > 0);
+    GIANT_CHECK(settle() == 0);
+    const DVec3 face{0.5, 1.0, 0.0};
+    GIANT_CHECK(b.voxels->probe(0, face) == VoxelProbe::solid);
+    // Mesh 3 takes mesh 2's place, the same surface (Renderer::replace_mesh): nothing is built.
+    b.voxels->stands_for(3, 2);
+    b.instances[0].mesh = 3;
+    ++b.version;
+    GIANT_CHECK(settle() == 0);
+    GIANT_CHECK(b.voxels->probe(0, face) == VoxelProbe::solid);
+    // Twice before the instance is seen again (3 to 4, 4 to 5): still the surface it had.
+    b.voxels->stands_for(4, 3);
+    b.voxels->stands_for(5, 4);
+    b.instances[0].mesh = 5;
+    ++b.version;
+    GIANT_CHECK(settle() == 0);
+    // What is built there next is built from the mesh it has now: moved, its bricks are made
+    // at the new place and cleared at the old.
+    b.instances[0].position = {4.0, 1.1, 0.0};
+    GIANT_CHECK(settle() > 0);
+    GIANT_CHECK(b.voxels->probe(0, face) != VoxelProbe::solid && b.voxels->probe(0, {4.5, 1.0, 0.0}) == VoxelProbe::solid);
+    // Another mesh without the word (removed, and one made in its place): built again.
+    b.voxels->forget_mesh(5);
+    b.instances[0].mesh = 2;
+    ++b.version;
+    GIANT_CHECK(settle() > 0);
+    // The word given, but the instance moved too: not the same surface there, built again.
+    b.voxels->stands_for(3, 2);
+    b.instances[0].mesh = 3;
+    b.instances[0].position = {0.0, 1.1, 0.0};
+    ++b.version;
+    GIANT_CHECK(settle() > 0);
+    GIANT_CHECK(b.voxels->probe(0, face) == VoxelProbe::solid);
+}
