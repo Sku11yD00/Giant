@@ -195,6 +195,7 @@ struct RecipeChannel {
         float bed = 0.0f;     // river: its bed at the middle; path: its surface
         ChannelType type = ChannelType::plane_bed;
         float pool = 0.0f;    // river: how much it is a pool here (0 to 1, blended over a width)
+        bool operator==(const Sample&) const = default;
     };
     std::vector<Sample> samples;
     // erode: what the rain did to the ground the steps before left, metres up (down where
@@ -203,8 +204,14 @@ struct RecipeChannel {
         double x0 = 0.0, z0 = 0.0;
         u32 width = 0, height = 0;
         std::vector<float> metres;
+        bool operator==(const Change&) const = default;
     };
     Change change;
+    // Whether two channels shape the ground alike (their steps alike too: the same height from
+    // the same height at every place).
+    bool shapes_as(const RecipeChannel& other) const {
+        return reach == other.reach && samples == other.samples && change == other.change;
+    }
     // Nothing worked out (a step turned off, or not a river, path or erode).
     bool empty() const { return samples.empty() && change.metres.empty(); }
     // Stretches of one type: [from, to) sample indices.
@@ -220,6 +227,11 @@ struct RecipeChannel {
     double bin = 1.0;
     std::vector<std::pair<u64, u32>> squares;
 };
+
+// Whether a river's or path's channel may change the ground at (x, z): false only where no part
+// of its spline lies within its reach (recipe_step_height then gives back the height it was
+// given, exactly).
+bool recipe_channel_near(const RecipeChannel& channel, double x, double z);
 
 // A river's running samples that stand level with a pool's lake (its water within
 // k_level_with_lake of the pool's last, lowest level), next to the pool and within
