@@ -1041,6 +1041,16 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
             }
             t += step;
         }
+        // Under a shut deck its thin places are still cloud (a mottled overcast lets up to
+        // a third through at a high sun: the disc there was a crisp ball with no sunlight
+        // on the ground, the shadow map's deck being shut). What little comes through is
+        // taken as the cloud's own light: a bright patch where the sun stands, no ball.
+        const float shut_deck = smoothstep(0.75, 1.0, saturate(s.cloud_cover * 1.2 + 0.03));
+        if (shut_deck > 0.0 && transmittance > 0.01 && transmittance < 0.6) {
+            const float shut = shut_deck * (1.0 - smoothstep(0.3, 0.6, transmittance));
+            light += transmittance * shut * last_in;
+            transmittance *= 1.0 - shut;
+        }
         if (transmittance <= 0.01) {
             opaque = t;
             // Shut: the march stops at a hundredth, but a deck goes on far

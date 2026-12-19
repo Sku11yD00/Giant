@@ -196,7 +196,13 @@ follow without touching the renderer.
   fails on any validation error.
 - **Shaders** are Slang, compiled at build time by `giant_shaders()`
   (cmake/GiantShaders.cmake) to DXIL and embedded in the module; one Linux
-  CI job compiles them too, to catch errors there.
+  CI job compiles them too, to catch errors there. For tuning a look on a
+  PC with no build tools, the environment variable `GIANT_SHADER_DIR` names
+  a folder whose `<name>.bin` (compiled by hand with the same slangc line)
+  stands in for the built-in shader of that name, read once as pipelines
+  are made at start-up (cmake/embed_file.cmake; a line on stderr for each says so; the build
+  option `GIANT_SHADER_OVERRIDE`, on by default, off for a shipping build,
+  leaves the code out).
 
 The renderer (`render`) sits on top: plain per-frame data in (camera,
 lighting, instances), an image out. Since N1 part 3 it draws clusters
@@ -2771,7 +2777,23 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   (darker by porosity, rougher surfaces most; glossier; puddles from a
   noise that repeats every 4096 m in the hollows of flat ground) and lays
   snow on what faces up, before shading, on meshes and far-field voxels
-  alike (walls judged from the air beside them). Voxel-cone reflections
+  alike (walls judged from the air beside them). The film of water is
+  whole by a quarter of the ground's wetness (`wet_film`: under a minute
+  of hard rain, `world::weather_ground` wetting in 2.5 minutes) at
+  roughness `k_wet_rough` 0.4, walls half; the rest of the way the
+  puddles' level rises from `k_puddle_low` to `k_puddle_high` (a hundredth
+  of flat ground under water to a sixth: separate pools, not one sheet).
+  An overcast's fill of its gaps follows the cloud pattern (`k_deck_fill`,
+  `k_deck_swell`) and its base hangs lower where it is thick
+  (`k_deck_base`), so a deck is mottled from below; what its thin
+  places let through is taken as cloud light (no sun's disc through them). The scene's
+  `sun_color` is the sun's on the ground on a clear day:
+  `world::sun_above_air` puts back what the air takes at 60 degrees for
+  the sky's `sun_top` and `weather_light`, so noon is not reddened twice.
+  `WeatherLight::gloom` (stops, up to 1 under a storm by day) goes to the
+  renderer as `Lighting::gloom`, taken off auto exposure's compensation
+  (within its limits), so a storm is not lifted to a sunny day's brightness, and rain adds a grey haze to the fog
+  (`world::snow_haze`, a downpour about 1.2 km of sight). Voxel-cone reflections
   follow the dry roughness, so rain does not put a cone on every open
   pixel (the wet gloss shows in screen and sky reflections). `apply_falling`
   draws rain streaks or snowflakes on five cylinders round the camera (1.5
@@ -6178,12 +6200,19 @@ the point's width (4 m at least, half the stretch at most), cut across
 there, so white water thins out instead of starting at a line (a waterfall
 stays one quad, all its own); below each fall (stretches 0.35 steep or more dropping
 1.5 m or more in all, as WaterFalls finds them: a recipe's fall is many
-metre-long steps) its plunge pool churns white, all at the foot, none 1.5
-times its drop on (a width, 4 m at least), over every stretch it reaches, and each point its
+metre-long steps) its plunge pool churns white from its foot: all white as
+far as its sheet is thrown and half its width on (2 m at least), thinning to
+patches (0.45) over 1.5 times its drop (a width, 4 m at least), the patches
+carried on down the river four times as far again, fewer and fewer, drawn
+out in lines along the current (3 to 1, on level water: sloping rapids keep
+their round lumps), over every stretch it reaches (a cut where each fade
+turns; the whitest four pools at a point, so a small fall below a great one
+never ends its trail), and out over the lake or sea a fall comes down into
+(white right across the mouth's plume, gone by its end), and each point its
 stretches' own slopes averaged, so the lighting leans smoothly where the
 geometry folds (a waterfall's corners its own, the steepest: 10). Two
-corners a cut, four cuts at most a stretch: the vertex cap (2^18) holds
-32,768 stretches at worst (65,536 where none fades). The waves on running water are carried downstream as a
+corners a cut, four cuts a stretch and three more for each pool on it (sixteen at most): the vertex cap (2^18) holds
+8,192 stretches at worst (65,536 where none fades). The waves on running water are carried downstream as a
 flow map's two phases would carry a texture: the wave sum taken where
 the water was up to a second ago and a second ahead, from two starts
 half of `k_water_flow_period` (2 s) apart, each faded out as it starts
@@ -6230,7 +6259,9 @@ passes, and through the air every 0.05 s of falling or a 48th of the fall
 so far if that is longer (never on rock: a long chute costs its path's
 points alone), drawn after the river's own stretches (over the pool it
 lands on). `WaterFalls` takes its falls from the same sheets:
-a foot (mist, spray, splash) where the sheet lands at its end, and part way
+a foot (mist, spray, splash; the mist's cloud born evenly from three quarters of a
+puff out past the fall's sides and back over its foot as far as its sheet was thrown, hiding it) where
+the sheet lands at its end, and part way
 down wherever it comes out of the air on to water running at 0.75 a metre
 or less after 1.5 m or more of drop.
 Each corner carries the seconds fallen, the metres across and the fall's
@@ -6242,7 +6273,7 @@ through it: a sheet is 0.4 m of water at most, a quarter of that broken up), the
 strands (0.35 m across) gathered in clumps (1.1 m), covering 0.3 of it at a
 slow river's foot to 0.92 of a fast one's (6 m/s) in the air, 0.94 running
 down rock (told by its slope: under 1.2 rock, over 2.4 air), its edges
-drawn in raggedly (up to 0.22 of its width, 0.7 m). The water pass blends a
+drawn in raggedly (up to 0.3 of its width, 1.2 m; its slope at a row taken over 1.5 m of the sheet each way). The water pass blends a
 sheet over what is drawn behind it by its cover (straight alpha; all other
 water writes alpha 1, as without), from either side; a pixel no water
 covers is left at once. The pattern is the water's own: its place across
@@ -9855,7 +9886,7 @@ place or an entity (where it is drawn, plus an offset). Each frame
 every emitter at the camera: its loudness by `distance_gain` (the air's
 share counted as for plays), faded out over the last fifth of its reach,
 times its `through` when it was last found occluded; the 12 loudest go to
-the mixer's ambience slots 4 to 15 (`Mixer::set_ambience`, eased on the
+the mixer's ambience slots 7 to 18 (4 to 6 are the weather's) (`Mixer::set_ambience`, eased on the
 audio thread), each keeping its slot while it stays among them (a slot
 handed on fades the old sound out first). Occlusion is one ray from the
 listener (`ray_cast`: bodies, then the terrain marched; characters let
@@ -9922,7 +9953,34 @@ room under it) the whole mix is muffled to 400 Hz with the deep's
 rumble. Under is the camera 5 cm below the physics' surface there (the
 swell's crest counted where it is now); the picture's under-water view
 switches on the renderer's own test, so near the surface in a swell the
-two can part by a few centimetres. `stop_sounds` stops what is playing;
+two can part by a few centimetres. The weather is heard the same way
+(`AudioState::set_weather`, slots 4 to 6, made loops `rain`, `rain_roof`
+and `wind` from `synth_rain`, `synth_rain_roof` and `synth_wind`): rain
+falling in the open by the square root of how hard it rains (snow falls
+silent), rain drumming on the roof by how much cover the listener is
+under (main: a physics ray up at the camera and at four places 2 m round
+it, against what stands still only, eased over half a second; the roof
+drums only where the cover is within 6 to 15 m overhead; under cover the
+open rain is a quarter and dulled to 1.5 kHz), and the ground wind from
+2 m/s up to a gale's 20,
+from where it blows, fainter and duller under cover; under water all
+three nearly gone. The shelter is `editor::WeatherShelter` (5 rays up, and
+16 level ways of which 2 are looked along a frame, 4 while catching up
+after coming under cover: a way is open when the sky is over its end, 20 m
+on or just short of what it meets, so a door facing a house across the
+street counts and a room's own wall does not); by the square root of its
+open share the rain and wind come in as outside (an open door: a quarter;
+a porch: all). Thunder (`AudioState::thunder`, the made `thunder` from
+`synth_thunder`) follows each new lightning strike (`StormCell::strike`,
+the newest lit): from where it flashed in the cloud, or for the one in
+four that comes down (`to_ground`) from its foot, late by its distance
+(3 s a kilometre, none past 20 km). Strikes wait in `AudioState` (8 at
+most, the nearest kept, 2 met a frame) and are given to the mixer half a
+second before they are heard, as one voice of four taps (the roll), so a
+far one holds no voice and sets no reverb while it travels; the air takes
+its crack with distance. `get_audio` reports `rain_heard`, `roof_heard`,
+`wind_heard`, `thunders`, `thunders_waiting` and the last `thunder`.
+`stop_sounds` stops what is playing;
 the water carries on (perhaps after a brief dip), set again each frame
 from the water still there.
 `get_audio` reports `ambience`, `muffle` and the `water` heard. Rain on
@@ -10296,7 +10354,10 @@ and load, settings), which also route the real mouse and keys to screens.
   quit to editor). Controls (`menu.controls`, from the main menu too)
   lists the player's own keys and, beside them, the world's binds that
   have a `label` (world::KeyBind), by key, 24 at most and the rest
-  counted.
+  counted. Its words, the moves' names, the keys' names (`key.<name>`)
+  and what it says (kept as a string key and its parts, PlayerKeys'
+  refusals by `KeyRefusalCode`) are strings of the player's language,
+  said again when the language changes.
 - **Languages** (editor `translations.h`, world::Language): the world
   keeps its text in languages (code, name, strings by key; the game's own
   first; in the file as `[key, text]` pairs, which this JSON reads in

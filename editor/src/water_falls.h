@@ -64,6 +64,7 @@ public:
     static constexpr double k_mist_layers = 10.0;  // puffs over each spot of its cloud's ground, at most
     static constexpr double k_mist_life = 6.0;    // seconds, the mist look's (4 to 8)
     static constexpr double k_mist_climb = 0.45;   // of the drop: as high as mist is born
+    static constexpr double k_mist_wide = 0.75;    // of a puff's size: its cloud born out past the fall's sides (and as far back over its foot as its sheet was thrown)
     static constexpr double k_spray_per_power = 0.6;
     static constexpr double k_spray_most = 600.0;
     static constexpr double k_splash_per_width = 3.0; // white billows a second at its foot, a metre of its width, by the root of its drop
@@ -86,6 +87,7 @@ public:
         float drop = 0.0f;  // metres
         float width = 0.0f; // metres, at its foot
         float flow = 0.0f;  // metres a second
+        float thrown = 0.0f; // metres: how far out from the rock its sheet lands
         double land = 0.0;  // where its spray ends: the water's level a little downstream (the lowest)
         double shortest = 0.0; // metres: its shortest stretch along
         float power() const { return drop * flow * width; }

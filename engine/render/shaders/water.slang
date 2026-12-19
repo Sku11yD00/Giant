@@ -130,6 +130,7 @@ static const float k_planar_ray_sky = 400.0;  // and the farthest (the sky, or w
 static const float k_planar_ray = 20.0;      // metres along the mirror direction at which the mirrored view is looked up (what a wave's lean moves the image by)
 static const float k_flow_period = 2.0;      // seconds running water carries its waves before they start again (water.h's k_water_flow_period)
 static const float k_streak = 4.0;           // fast water's froth this many times as long (along the flow) as wide
+static const float k_trail_streak = 3.0; // a fall's foam trail's lumps: this many times as long as wide
 static const float k_run_rough = 4.0;        // m/s at which running water is as rough as it gets of itself (rapids roughen it more)
 static const float k_slope_most = 10.0;      // a vertex's slope: snorm16 of this (water.h's k_water_slope_most)
 static const float k_surf_period = 6.0;      // seconds between waves running in (water.h's k_water_surf_period)
@@ -156,8 +157,8 @@ static const float k_strand_across = 0.35;   // metres across a strand
 static const float k_strand_long = 0.9;      // seconds of falling water a strand runs on for
 static const float k_clump_across = 1.1;     // metres across the clumps that gather and part the strands
 static const float k_clump_long = 0.45;      // seconds
-static const float k_sheet_ragged = 0.22;    // of its width its broken edges draw in, at most (k_sheet_ragged_most metres)
-static const float k_sheet_ragged_most = 0.7;
+static const float k_sheet_ragged = 0.3;     // of its width its broken edges draw in, at most (k_sheet_ragged_most metres)
+static const float k_sheet_ragged_most = 1.2;
 static const float k_sheet_rock = 1.2;       // metres a metre it slopes running down rock, at most (twice it: all in the air)
 static const float k_sheet_on_rock = 0.94;   // of it left covering where it runs down rock
 static const float k_sheet_thick = 0.4;      // metres of water it is at the lip (a quarter of it broken up)
@@ -1035,7 +1036,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float soft = max(0.07, wide * (1.05 * strand_seen / k_strand_across + 1.2 * clump_seen / k_clump_across));
         // (Past where a pixel holds many strands: their share of it, even.)
         veil = lerp(cover, smoothstep(cut - soft, cut + soft, mixed), clump_seen);
-        const float ragged = min(k_sheet_ragged * i.fall.z, k_sheet_ragged_most) * broken * lerp(0.3, 1.0, air);
+        const float ragged = min(k_sheet_ragged * i.fall.z, k_sheet_ragged_most) * broken * lerp(0.6, 1.0, air);
         const float inset = ragged * saturate(pattern.z * 1.2 + (pattern.x - 0.5) * 0.8);
         const float from_edge = min(i.fall.x, i.fall.z - i.fall.x);
         // (At its own side the sheet ends as its triangles do; drawn in, it fades over a pixel or so.)
@@ -1227,7 +1228,13 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     if (sheet) {
         lumps = sheet_lumps;
     } else if (lumpy) {
-        const float stretch = 1.0 + (k_streak - 1.0) * saturate((speed - 2.0) / 6.0);
+        // (And below a fall, past its pool: the foam left is carried off in lines along the current, not round
+        // lumps: where the white is part, on water that runs.)
+        // (On level water only: a pool's trail lies on the level stretches below its fall; rapids, white by
+        // their slope, 0.02 a metre or more, keep their round lumps and their one tap.)
+        const float trail = saturate(rapids * 5.0) * saturate((0.9 - rapids) * 5.0) * saturate(speed / 0.5) *
+                            saturate(1.0 - length(i.slope) / 0.02);
+        const float stretch = 1.0 + max((k_streak - 1.0) * saturate((speed - 2.0) / 6.0), (k_trail_streak - 1.0) * trail);
         const float face_lean = length(i.slope);
         const float face = weather ? saturate((face_lean - 0.35) / 0.3) : 0.0;
         if (face < 1.0) {

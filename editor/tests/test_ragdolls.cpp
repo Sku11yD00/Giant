@@ -96,6 +96,8 @@ struct Fixture {
     // A frame as main runs one.
     void frame(double seconds = 1.0 / 60.0) {
         const world::SceneChanges changed = state.scene.take_changes();
+        nav.follow(state.scene, changed);
+        nav.update(state.scene); // (its searches move on, the frame's share of searching at once is new)
         walkers.before_step(state.scene, seconds);
         ragdolls.before_step(state.scene, meshes, seconds);
         physics.update(state.scene, changed, seconds);

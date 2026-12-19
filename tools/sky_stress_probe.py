@@ -17,6 +17,8 @@ clouds, storms, fog, rain and snow. Sections (each can be run alone: python sky_
   M  odd movement: jumps (frames at 0, 0.4, 0.9, 0.4, 0 m) in a blizzard and rain, a climb at 40 m/s
      through a deck, a 300 m/s flight, 5 km teleports, spins, straight up / down, under the ground,
      at the cloud base and top, 10,000 km out, and the weather changed every frame
+  S  sounds and ground: every preset's rain, roof and wind beds, heights from under the ground to space,
+     300 random weathers and teleports, ten minutes of thunder, bad values (no pictures; PROBLEM lines)
   O  fog: six densities (0 to 1) at noon, sunset and night by the lamps, thin (5 m) to tall (500 m)
      layers, from above it, looking up through it, with snow, walking into a bank
 Shots to screenshots/ (sky_*), per-shot weather + GPU passes to sky_stress_out/frames.jsonl.
@@ -435,6 +437,105 @@ def main() -> int:
                     cam([0, h + y, 200], [0, h + y * 0.8, -400])
                     shot(f"O_into_bank_{k}", settle=0.8)
             safe("O_snow", o_snow)
+
+        if "S" in sections:
+            # Sounds and the ground under the weather: no pictures, every reading checked.
+            import math
+            import random
+            problems = []
+
+            def heard(label):
+                # (Commands are answered a frame each: the third reading is of frames after the last change,
+                # however slow the frames are.)
+                tool("get_audio")
+                tool("get_audio")
+                a = tool("get_audio")
+                for key in ("rain_heard", "roof_heard", "wind_heard", "peak"):
+                    v = a.get(key)
+                    if not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0.0 or v > 1.5:
+                        problems.append(f"{label}: {key} = {v}")
+                if a.get("peak", 0.0) > 0.99:
+                    problems.append(f"{label}: the mix clips (peak {a.get('peak')})")
+                if a.get("dropped", 0) or a.get("voices", 0) > 64 or a.get("thunders_waiting", 0) > 8:
+                    problems.append(f"{label}: voices {a.get('voices')}, dropped {a.get('dropped')}, "
+                                    f"thunder waiting {a.get('thunders_waiting')}")
+                log.write(json.dumps({"shot": label, "audio": {k: a.get(k) for k in (
+                    "rain_heard", "roof_heard", "wind_heard", "thunders", "thunders_waiting", "voices", "stolen",
+                    "dropped", "peak")}}) + "\n")
+                return a
+
+            def s_presets():
+                time_at(12.0)
+                cam(*street)
+                for preset in PRESETS:
+                    tool("set_weather", {"preset": preset, "weather_seconds": 1000})
+                    time.sleep(1.5)
+                    a = heard(f"S_preset_{preset}")
+                    f = tool("get_weather").get("falling") or {}
+                    if (f.get("rain", 0.0) > 0.05) != (a.get("rain_heard", 0.0) > 0.0):
+                        problems.append(f"S_preset_{preset}: rain falling {f.get('rain')} but heard {a.get('rain_heard')}")
+            safe("S_presets", s_presets)
+
+            def s_heights():
+                tool("set_weather", {"preset": "storm", "weather_seconds": 1000})
+                for y in (-5.0, 1.7, 300.0, 5000.0, 20000.0, 150000.0):
+                    cam([0, h + y, 0], [0, h + y, -100])
+                    time.sleep(1.5)
+                    a = heard(f"S_height_{int(y)}")
+                    if y >= 20000.0 and a.get("rain_heard", 0.0) > 0.0:
+                        problems.append(f"S_height_{int(y)}: rain heard {a.get('rain_heard')} above the clouds")
+                    if y >= 150000.0 and a.get("wind_heard", 0.0) > 0.01:
+                        problems.append(f"S_height_{int(y)}: wind heard {a.get('wind_heard')} above the air")
+            safe("S_heights", s_heights)
+
+            def s_churn():
+                rng = random.Random(7)
+                for k in range(300):
+                    args = {"preset": rng.choice(PRESETS), "weather_seconds": rng.uniform(0.0, 1e6),
+                            "wind_speed": rng.choice((0.0, 3.0, 30.0, 200.0)),
+                            "precipitation": rng.choice((0.0, 0.2, 1.0)), "temperature": rng.uniform(-30.0, 40.0)}
+                    tool("set_weather", args)
+                    x, z = rng.uniform(-5000, 5000), rng.uniform(-5000, 5000)
+                    y = h + rng.choice((-3.0, 1.7, 1.7, 1.7, 40.0, 900.0, 12000.0))
+                    cam([x, y, z], [x + 1, y, z - 30])
+                    if k % 25 == 0:
+                        heard(f"S_churn_{k:03d}")
+                cam(*street)
+                time.sleep(1.0)
+                heard("S_churn_end")
+            safe("S_churn", s_churn)
+
+            def s_thunder():
+                # Ten minutes of a thunderstorm in half-second steps of the weather's clock.
+                cam(*street)
+                before = tool("get_audio").get("thunders", 0)
+                for k in range(1200):
+                    tool("set_weather", {"preset": "thunderheads", "storms": 1.0, "weather_seconds": 5000.0 + k * 0.5})
+                    if k % 100 == 0:
+                        heard(f"S_thunder_{k:04d}")
+                after = heard("S_thunder_end").get("thunders", 0)
+                if after <= before:
+                    problems.append(f"S_thunder: no thunder in ten minutes of storms ({before} -> {after})")
+            safe("S_thunder", s_thunder)
+
+            def s_bad():
+                for bad in ({"wind_speed": -1e30}, {"precipitation": 1e30}, {"temperature": "hot"},
+                            {"cloud_cover": None}, {"preset": "no such weather"}, {"weather_seconds": -5},
+                            {"fog_density": 1e309}, {"storms": -3}, {"ground_level": 1e12}):
+                    try:
+                        tool("set_weather", dict({"preset": "rain"}, **bad) if "preset" not in bad else bad)
+                    except Exception:  # noqa: BLE001 (refused: as it should be)
+                        pass
+                    heard("S_bad_" + next(iter(bad)))
+                g = tool("get_weather").get("ground") or {}
+                for key, v in g.items():
+                    if isinstance(v, (int, float)) and not (0.0 <= v <= 1.0):
+                        problems.append(f"S_bad: ground {key} = {v}")
+            safe("S_bad", s_bad)
+
+            for line in problems:
+                print("sky_stress: PROBLEM", line, flush=True)
+            print(f"sky_stress: S found {len(problems)} problems", flush=True)
 
         print("sky_stress: done", flush=True)
         return 0

@@ -12,10 +12,6 @@ using platform::Key;
 namespace {
 
 constexpr std::array<std::string_view, k_player_actions> k_action_names = {"forward", "back", "left", "right", "run", "jump", "down"};
-constexpr std::array<std::string_view, k_player_actions> k_action_shown = {
-    "walk forward (held into what can be climbed: climb)", "walk back", "step left", "step right", "run",
-    "jump (held in water: swim up)", "held in water: swim down"};
-
 bool real(Key key) { return key != Key::unknown && static_cast<usize>(key) < static_cast<usize>(Key::count); }
 
 std::string shown(Key key) {
@@ -34,11 +30,6 @@ std::optional<PlayerAction> player_action_from_name(std::string_view name) {
     for (usize i = 0; i < k_player_actions; ++i)
         if (k_action_names[i] == name) return static_cast<PlayerAction>(i);
     return std::nullopt;
-}
-
-std::string_view player_action_shown(PlayerAction action) {
-    const usize i = static_cast<usize>(action);
-    return i < k_player_actions ? k_action_shown[i] : std::string_view{};
 }
 
 bool key_kept_from_player(Key key) { return !real(key) || key == Key::escape; }
@@ -121,10 +112,15 @@ void PlayerKeys::move_bind(std::string_view authored, Key to) {
     else moved.push_back({std::string(authored), to});
 }
 
-std::string PlayerKeys::set_action(PlayerAction action, usize slot, Key key, std::span<const world::KeyBind> binds) {
+std::string PlayerKeys::set_action(PlayerAction action, usize slot, Key key, std::span<const world::KeyBind> binds, KeyRefusal* refusal) {
+    const auto refuse = [&](KeyRefusalCode code, Key other, std::string what, std::string text) {
+        if (refusal != nullptr) *refusal = {code, key, other, std::move(what)};
+        return text;
+    };
     const usize a = static_cast<usize>(action);
-    if (a >= k_player_actions || slot >= k_slots) return "no such move or slot";
-    if (key != Key::unknown && key_kept_from_player(key)) return "'" + shown(key) + "' is not for a move (Esc is the menus')";
+    if (a >= k_player_actions || slot >= k_slots) return refuse(KeyRefusalCode::other, Key::unknown, {}, "no such move or slot");
+    if (key != Key::unknown && key_kept_from_player(key))
+        return refuse(KeyRefusalCode::not_for_move, Key::unknown, {}, "'" + shown(key) + "' is not for a move (Esc is the menus')");
     const Key old = actions[a][slot];
     if (key == old) return {};
     if (key != Key::unknown) {
@@ -140,11 +136,14 @@ std::string PlayerKeys::set_action(PlayerAction action, usize slot, Key key, std
         // A bind's: it takes this slot's key (if a bind can be pressed with it).
         if (const world::KeyBind* b = bind_of(key, binds)) {
             if (old != Key::unknown && key_kept_from_moved_binds(old)) {
-                return "'" + shown(key) + "' is the key of '" + (b->label.empty() ? b->command : b->label) + "', which cannot take '" +
-                       shown(old) + "' in its place (a bind takes no modifier): give that one another key first";
+                const std::string& what = b->label.empty() ? b->command : b->label;
+                return refuse(KeyRefusalCode::bind_cannot_take, old, what,
+                              "'" + shown(key) + "' is the key of '" + what + "', which cannot take '" + shown(old) +
+                                  "' in its place (a bind takes no modifier): give that one another key first");
             }
             const auto it = std::find_if(moved.begin(), moved.end(), [&](const Moved& m) { return m.from == b->key; });
-            if (it == moved.end() && moved.size() >= k_most_moved && key_from_name(b->key) != old) return "too many binds moved";
+            if (it == moved.end() && moved.size() >= k_most_moved && key_from_name(b->key) != old)
+                return refuse(KeyRefusalCode::too_many, Key::unknown, {}, "too many binds moved");
             move_bind(b->key, old);
         }
     }
@@ -154,17 +153,21 @@ std::string PlayerKeys::set_action(PlayerAction action, usize slot, Key key, std
     return {};
 }
 
-std::string PlayerKeys::set_bind(std::string_view authored, Key key, std::span<const world::KeyBind> binds) {
+std::string PlayerKeys::set_bind(std::string_view authored, Key key, std::span<const world::KeyBind> binds, KeyRefusal* refusal) {
+    const auto refuse = [&](KeyRefusalCode code, std::string text) {
+        if (refusal != nullptr) *refusal = {code, key, Key::unknown, {}};
+        return text;
+    };
     const auto bind = std::find_if(binds.begin(), binds.end(), [&](const world::KeyBind& b) { return b.key == authored; });
-    if (bind == binds.end()) return "no key is bound as '" + std::string(authored) + "' (get_key_binds lists them)";
+    if (bind == binds.end()) return refuse(KeyRefusalCode::other, "no key is bound as '" + std::string(authored) + "' (get_key_binds lists them)");
     if (key != Key::unknown && key_kept_from_moved_binds(key)) {
-        return "'" + shown(key) + "' is not for a bind (Esc is the menus'; binds do not run with a modifier held)";
+        return refuse(KeyRefusalCode::not_for_bind, "'" + shown(key) + "' is not for a bind (Esc is the menus'; binds do not run with a modifier held)");
     }
     Key old = bind_key(authored);
     if (key == old) return {};
     if (action_of(old)) old = Key::unknown; // (a move took it since, in another world: the bind had none to give)
     const bool kept = std::any_of(moved.begin(), moved.end(), [&](const Moved& m) { return m.from == authored; });
-    if (!kept && moved.size() >= k_most_moved && key_from_name(authored) != key) return "too many binds moved";
+    if (!kept && moved.size() >= k_most_moved && key_from_name(authored) != key) return refuse(KeyRefusalCode::too_many, "too many binds moved");
     if (key != Key::unknown) {
         if (action_of(key)) {
             // A move's: it takes the key the bind had (and a bind of another world moved there lets it go).
@@ -177,7 +180,7 @@ std::string PlayerKeys::set_bind(std::string_view authored, Key key, std::span<c
                 if (o.key == authored || bind_key(o.key) != key) continue;
                 const bool o_kept = std::any_of(moved.begin(), moved.end(), [&](const Moved& m) { return m.from == o.key; });
                 const usize adds = (!o_kept && key_from_name(o.key) != old ? 1u : 0u) + (!kept && key_from_name(authored) != key ? 1u : 0u);
-                if (moved.size() + adds > k_most_moved) return "too many binds moved";
+                if (moved.size() + adds > k_most_moved) return refuse(KeyRefusalCode::too_many, "too many binds moved");
                 move_bind(o.key, old);
                 break;
             }
