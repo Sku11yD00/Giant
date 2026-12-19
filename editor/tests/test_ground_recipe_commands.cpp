@@ -511,3 +511,61 @@ GIANT_TEST("ground recipe commands: hand sculpting under rain is kept when the r
     GIANT_CHECK(!r.ok && r.error.find("heights through steps") != std::string::npos);
     GIANT_CHECK(f.state.scene.recipe == now);
 }
+
+GIANT_TEST("ground recipe commands: a trail's point moved reworks the corridors that change, and leaves the ground a fresh recipe would") {
+    // Hills over 6 x 6 tiles, three trails that cross (one on the diagonal: its box is the map),
+    // a river and a mound. Each edit's ground must be the ground the same list makes from nothing
+    // (only the corridors that change are gone through: the rest of each box must come out as it
+    // was, exactly), below zero too.
+    const auto trail = [](double z, double bend, double dip) {
+        Json path = Json::array();
+        for (int i = 0; i < 30; ++i) {
+            path.push_back({{"x", -180.0 + 12.0 * i}, {"z", z + 18.0 * std::sin(i * 0.5) + (i == 15 ? bend : 0.0)}, {"width", 3.0}});
+        }
+        return Json{{"kind", "path"}, {"surface", "trail"}, {"falloff", 4}, {"dip", dip}, {"path", path}};
+    };
+    const auto diagonal = [](double x) {
+        return Json{{"kind", "path"}, {"surface", "trail"}, {"falloff", 3},
+                    {"path", {{{"x", x}, {"z", -185.0}, {"width", 4.0}}, {{"x", x + 150.0}, {"z", 10.0}, {"width", 4.0}},
+                              {{"x", x + 330.0}, {"z", 180.0}, {"width", 2.0}}}}};
+    };
+    const Json river = {{"kind", "river"}, {"falloff", 8}, {"amount", 1.0}, {"water", false},
+                        {"path", {{{"x", 150.0}, {"z", -150.0}, {"width", 6.0}}, {{"x", 120.0}, {"z", 0.0}, {"width", 6.0}},
+                                  {{"x", 160.0}, {"z", 150.0}, {"width", 6.0}}}}};
+    const Json mound = {{"kind", "raise"}, {"amount", 1.5}, {"falloff", 6}, {"outline", {{70, 70}, {110, 70}, {110, 110}, {70, 110}}}};
+    const Json hills = {{"base", 5}, {"amplitude", 6}, {"size", 60}, {"octaves", 3}, {"seed", 3}};
+    const Json ground = {{"from", {-192, -192}}, {"to", {191, 191}}, {"samples", 16}, {"hills", hills}};
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", ground).ok);
+    Fixture plain;
+    GIANT_CHECK(plain.run("create_terrain", ground).ok);
+    const auto apart = [](const Fixture& a, const Fixture& b) {
+        double worst = 0.0;
+        for (double z = -192.0; z < 192.0; z += 4.0) {
+            for (double x = -192.0; x < 192.0; x += 4.0) worst = std::max(worst, std::fabs(a.at(x, z) - b.at(x, z)));
+        }
+        return worst;
+    };
+    const std::vector<Json> lists = {
+        Json::array({trail(-100, 0, 0.12), trail(80, 0, 0.12), diagonal(-170), river, mound}),
+        Json::array({trail(-100, 9, 0.12), trail(80, 0, 0.12), diagonal(-170), river, mound}),   // the first one's point moved
+        Json::array({trail(-100, 9, 0.12), trail(80, -7, 0.12), diagonal(-170), river, mound}),  // the second's
+        Json::array({trail(-100, 9, 0.12), trail(80, -7, 0.6), diagonal(-170), river, mound}),   // its dip
+        Json::array({trail(-100, 9, 0.12), trail(80, -7, 0.6), diagonal(-150), river, mound}),   // the diagonal moved
+        Json::array({trail(80, -7, 0.6), diagonal(-150), river, mound}),                         // the first taken out
+        Json::array({trail(80, -7, 0.6), diagonal(-150), river, mound, trail(-100, 0, 0.3)}),    // one after the mound
+        Json::array({trail(80, -7, 0.6), river, diagonal(-150), mound, trail(-100, 0, 0.3)}),    // two swapped
+    };
+    for (usize k = 0; k < lists.size(); ++k) {
+        const ai::CommandResult r = f.run("set_ground_recipe", {{"steps", lists[k]}});
+        GIANT_CHECK(r.ok);
+        Fixture fresh;
+        GIANT_CHECK(fresh.run("create_terrain", ground).ok && fresh.run("set_ground_recipe", {{"steps", lists[k]}}).ok);
+        GIANT_CHECK(apart(f, fresh) < 1e-4);
+        // The first trail's point at (0, -100): far fewer tiles than its box's 6 rows of 6 move.
+        if (k == 1) GIANT_CHECK(r.value["tiles_changed"].get<int>() >= 1 && r.value["tiles_changed"].get<int>() < 12);
+    }
+    // Undone all the way: the hills.
+    for (usize k = 0; k < lists.size(); ++k) GIANT_CHECK(f.run("undo").ok);
+    GIANT_CHECK(apart(f, plain) < 1e-4);
+}

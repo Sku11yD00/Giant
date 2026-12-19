@@ -1281,13 +1281,131 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              const auto channel = [](const world::RecipePrepared& p, usize i) {
                  return i < p.channels.size() && !p.channels[i].empty() ? &p.channels[i] : nullptr;
              };
+             // Where each step can move the ground at all. A river or path acts only within its
+             // reach of its spline: the rest of its box (a long trail's is most of the map) gets
+             // its heights back exactly (recipe_step_height), so the tiles and heights there are
+             // not gone through for it: a trail's point dragged is its corridor's work, not its
+             // box's, however many trails lie over the map. (The caps above still count boxes.)
+             struct Lies {
+                 const world::RecipeArea* area = nullptr; // null: nowhere (off, or a spline not worked out)
+                 const world::RecipeChannel* spline = nullptr; // null: all over its area
+                 std::unordered_set<CellCoord, world::CellCoordHash> tiles; // a spline's: those it reaches, of `cells`
+                 bool on(CellCoord c, double size, double spacing) const {
+                     if (area == nullptr) return false;
+                     if (spline != nullptr) return tiles.contains(c);
+                     return area->touches(c.x * size, c.z * size, c.x * size + size - spacing, c.z * size + size - spacing);
+                 }
+             };
+             // (Only the tiles of `cells` are asked about: a wide falloff's reach is clipped to their box.)
+             CellCoord cells_low{0, 0}, cells_high{-1, -1};
+             if (!cells.empty()) {
+                 cells_low = cells_high = cells[0];
+                 for (const CellCoord c : cells) {
+                     cells_low = {std::min(cells_low.x, c.x), std::min(cells_low.z, c.z)};
+                     cells_high = {std::max(cells_high.x, c.x), std::max(cells_high.z, c.z)};
+                 }
+             }
+             const auto lie = [&](const world::GroundRecipe& r, const world::RecipePrepared& prepared,
+                                  const std::vector<world::RecipeArea>& areas) {
+                 std::vector<Lies> out(r.steps.size());
+                 for (usize i = 0; i < r.steps.size(); ++i) {
+                     const world::RecipeStep& s = r.steps[i];
+                     if (areas[i].nowhere()) continue;
+                     Lies& l = out[i];
+                     if (s.kind != world::RecipeStepKind::river && s.kind != world::RecipeStepKind::path) {
+                         l.area = &areas[i];
+                         continue;
+                     }
+                     // (Not worked out: recipe_step_height leaves the height as it is.)
+                     const world::RecipeChannel* ch = channel(prepared, i);
+                     if (ch == nullptr || ch->samples.size() < 2) continue;
+                     l.area = &areas[i];
+                     l.spline = ch;
+                     // Each stretch's box grown by the reach holds every place within reach of it.
+                     const auto tile = [size](double v, i32 low, i32 high) {
+                         return static_cast<i32>(std::clamp(std::floor(v / size), static_cast<double>(low) - 1.0,
+                                                            static_cast<double>(high) + 1.0));
+                     };
+                     i32 px0 = 0, px1 = -1, pz0 = 0, pz1 = -1;
+                     for (usize k = 0; k + 1 < ch->samples.size(); ++k) {
+                         const world::RecipeChannel::Sample &p = ch->samples[k], &q = ch->samples[k + 1];
+                         const i32 x0 = std::max(tile(std::min(p.x, q.x) - ch->reach, cells_low.x, cells_high.x), cells_low.x);
+                         const i32 x1 = std::min(tile(std::max(p.x, q.x) + ch->reach, cells_low.x, cells_high.x), cells_high.x);
+                         const i32 z0 = std::max(tile(std::min(p.z, q.z) - ch->reach, cells_low.z, cells_high.z), cells_low.z);
+                         const i32 z1 = std::min(tile(std::max(p.z, q.z) + ch->reach, cells_low.z, cells_high.z), cells_high.z);
+                         if (x0 == px0 && x1 == px1 && z0 == pz0 && z1 == pz1) continue;
+                         px0 = x0, px1 = x1, pz0 = z0, pz1 = z1;
+                         for (i32 cz = z0; cz <= z1; ++cz) {
+                             for (i32 cx = x0; cx <= x1; ++cx) l.tiles.insert(CellCoord{cx, cz});
+                         }
+                     }
+                 }
+                 return out;
+             };
+             const std::vector<Lies> new_lies = lie(recipe, new_prepared, new_areas);
+             const std::vector<Lies> old_lies = cells.empty() ? std::vector<Lies>(old.steps.size()) : lie(old, old_prepared, old_areas);
+             // The steps both lists end with alike (maps too), counted from the end: the same rule
+             // of the place and the height under it in both, unless it is a river, path or erode
+             // step that read other ground (what its channel was worked out from). Those that are
+             // the same rule move nothing by themselves: where only they lie, both lists leave the
+             // same height (a trail edited before ten others reworks its own corridor and those
+             // of the trails it crosses, not all ten).
+             usize last = 0;
+             {
+                 const usize shared = std::min(old.steps.size(), recipe.steps.size()) - first;
+                 while (last < shared) {
+                     const usize io = old.steps.size() - 1 - last, in = recipe.steps.size() - 1 - last;
+                     if (!world::recipe_steps_alike(old.steps[io], recipe.steps[in]) || !same_map(old_maps[io], new_maps[in])) break;
+                     ++last;
+                 }
+             }
+             const auto same_rule = [&](usize from_end) {
+                 if (from_end >= last) return false;
+                 const world::RecipeChannel* was_channel = channel(old_prepared, old.steps.size() - 1 - from_end);
+                 const world::RecipeChannel* now_channel = channel(new_prepared, recipe.steps.size() - 1 - from_end);
+                 if (was_channel == nullptr || now_channel == nullptr) return was_channel == now_channel;
+                 return was_channel->shapes_as(*now_channel);
+             };
+             // The steps that can make the lists differ: those from `first` on that are not the same rule.
+             std::vector<u8> new_acts(recipe.steps.size(), 0), old_acts(old.steps.size(), 0);
+             for (usize i = first; i < recipe.steps.size(); ++i) new_acts[i] = same_rule(recipe.steps.size() - 1 - i) ? 0 : 1;
+             for (usize i = first; i < old.steps.size(); ++i) old_acts[i] = same_rule(old.steps.size() - 1 - i) ? 0 : 1;
+             // A tile's steps: those lying on it, in order (a height there goes through these alone).
+             const auto on_tile = [&](const std::vector<Lies>& lies, CellCoord c, usize from) {
+                 std::vector<u32> here;
+                 for (usize i = from; i < lies.size(); ++i) {
+                     if (lies[i].on(c, size, spacing)) here.push_back(static_cast<u32>(i));
+                 }
+                 return here;
+             };
+             const auto acting = [](const std::vector<u32>& here, const std::vector<u8>& acts) {
+                 return std::any_of(here.begin(), here.end(), [&acts](u32 i) { return acts[i] != 0; });
+             };
+             std::erase_if(cells, [&](CellCoord c) {
+                 return t.find(c) != nullptr && !acting(on_tile(new_lies, c, first), new_acts) &&
+                        !acting(on_tile(old_lies, c, first), old_acts);
+             });
              std::sort(cells.begin(), cells.end(), [](CellCoord a, CellCoord b) { return a.z != b.z ? a.z < b.z : a.x < b.x; });
              std::shared_ptr<const TileStates> before = std::make_shared<const TileStates>(snapshot(t, cells));
-             // The steps both lists start with give one height; from it, each list's own.
-             const auto rest = [first, &channel](const world::GroundRecipe& r, const std::vector<const world::HeightMap*>& maps,
-                                                 const world::RecipePrepared& prepared,
-                                                 const std::vector<world::RecipeArea>& areas, double x, double z, float h) {
-                 for (usize i = first; i < r.steps.size(); ++i) {
+             // (A wide falloff's reach is most of its box: asking where it ends costs more than it saves.)
+             constexpr double k_wide_reach = 48.0;
+             const auto acts_at = [](const std::vector<Lies>& lies, const std::vector<u32>& here, const std::vector<u8>& acts,
+                                     double x, double z) {
+                 for (const u32 i : here) {
+                     if (acts[i] != 0 && lies[i].area->touches(x, z, x, z) &&
+                         (lies[i].spline == nullptr || lies[i].spline->reach > k_wide_reach ||
+                          world::recipe_channel_near(*lies[i].spline, x, z))) {
+                         return true;
+                     }
+                 }
+                 return false;
+             };
+             const auto through = [&channel](const world::GroundRecipe& r, const std::vector<const world::HeightMap*>& maps,
+                                             const world::RecipePrepared& prepared, const std::vector<world::RecipeArea>& areas,
+                                             const std::vector<u32>& here, usize from, usize to, double x, double z, float h) {
+                 for (const u32 i : here) {
+                     if (i < from) continue;
+                     if (i >= to) break;
                      if (areas[i].touches(x, z, x, z)) {
                          h = world::recipe_step_height(r.steps[i], maps[i], x, z, h, channel(prepared, i));
                      }
@@ -1299,22 +1417,22 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  const Terrain::Heights* was = t.find(c);
                  Terrain::Heights heights = was != nullptr ? *was : Terrain::Heights(n * n, 0.0f);
                  bool moved = was == nullptr;
+                 const std::vector<u32> new_here = on_tile(new_lies, c, 0), old_here = on_tile(old_lies, c, first);
                  for (usize j = 0; j < n; ++j) {
                      for (usize i = 0; i < n; ++i) {
                          const double x = c.x * size + static_cast<double>(i) * spacing;
                          const double z = c.z * size + static_cast<double>(j) * spacing;
-                         if (was != nullptr && !area.touches(x, z, x, z)) continue;
-                         float under = 0.0f;
-                         for (usize k = 0; k < first; ++k) {
-                             if (new_areas[k].touches(x, z, x, z)) {
-                                 under = world::recipe_step_height(recipe.steps[k], new_maps[k], x, z, under,
-                                                                   channel(new_prepared, k));
-                             }
+                         if (was != nullptr && (!area.touches(x, z, x, z) || (!acts_at(new_lies, new_here, new_acts, x, z) &&
+                                                                              !acts_at(old_lies, old_here, old_acts, x, z)))) {
+                             continue;
                          }
-                         const float to = rest(recipe, new_maps, new_prepared, new_areas, x, z, under);
+                         // The steps both lists start with give one height; from it, each list's own.
+                         const float under = through(recipe, new_maps, new_prepared, new_areas, new_here, 0, first, x, z, 0.0f);
+                         const float to = through(recipe, new_maps, new_prepared, new_areas, new_here, first, recipe.steps.size(), x, z, under);
                          float& h = heights[j * n + i];
-                         const float next =
-                             was == nullptr ? to : h + (to - rest(old, old_maps, old_prepared, old_areas, x, z, under));
+                         const float next = was == nullptr ? to
+                                                           : h + (to - through(old, old_maps, old_prepared, old_areas, old_here, first,
+                                                                               old.steps.size(), x, z, under));
                          const float held = std::clamp(next, -world::k_max_terrain_height, world::k_max_terrain_height);
                          if (held != h) {
                              h = held;

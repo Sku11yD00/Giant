@@ -946,3 +946,57 @@ GIANT_TEST("ground recipe: rain wears the same ground on every machine") {
     GIANT_CHECK_NEAR(static_cast<double>(c.metres[12345]), -0.052105, 1.0e-4);
     GIANT_CHECK_NEAR(static_cast<double>(c.metres[20000]), 1.051329, 1.0e-4);
 }
+
+GIANT_TEST("ground recipe: a channel is near only where it can move the ground; channels worked out alike shape alike") {
+    GroundRecipe r;
+    RecipeStep trail = river_step({{0.0, 0.0, 4.0f}, {60.0, 20.0, 4.0f}, {120.0, -30.0, 9.0f}, {125.0, -30.0, 9.0f}});
+    trail.kind = RecipeStepKind::path;
+    trail.amount = 0.1f;
+    trail.surface = PathSurface::trail;
+    trail.dip = 0.5f;
+    trail.falloff = 6.0f;
+    RecipeStep river = river_step({{-40.0, -50.0, 6.0f}, {30.0, 40.0, 6.0f}, {90.0, 45.0, 6.0f}});
+    r.steps = {trail, river};
+    const RecipePrepared p = prepare_recipe(r, {});
+    // Against every stretch tried in turn, below zero too (the squares' keys sort as their
+    // places do), on a grid finer than the squares.
+    usize within_count = 0, moved = 0;
+    for (usize k = 0; k < 2; ++k) {
+        const RecipeChannel& c = p.channels[k];
+        for (double z = -90.0; z <= 90.0; z += 0.7) {
+            for (double x = -80.0; x <= 160.0; x += 0.7) {
+                bool by_hand = false;
+                for (usize a = 0; a + 1 < c.samples.size() && !by_hand; ++a) {
+                    const double ex = c.samples[a + 1].x - c.samples[a].x, ez = c.samples[a + 1].z - c.samples[a].z;
+                    const double length = ex * ex + ez * ez;
+                    const double t = length > 0.0 ? std::clamp(((x - c.samples[a].x) * ex + (z - c.samples[a].z) * ez) / length, 0.0, 1.0) : 0.0;
+                    const double dx = x - (c.samples[a].x + t * ex), dz = z - (c.samples[a].z + t * ez);
+                    by_hand = dx * dx + dz * dz <= c.reach * c.reach;
+                }
+                const float h = 3.0f + static_cast<float>(std::sin(x * 0.1) * 2.0);
+                const bool within = recipe_channel_near(c, x, z);
+                const bool changed = recipe_step_height(r.steps[k], nullptr, x, z, h, &c) != h;
+                GIANT_CHECK(within == by_hand);
+                GIANT_CHECK(by_hand || !changed);
+                within_count += within ? 1 : 0;
+                moved += changed ? 1 : 0;
+            }
+        }
+    }
+    // (Near is not much more than where it moves: the corridor, not the box.)
+    GIANT_CHECK(moved > 2000 && within_count < moved * 2);
+    GIANT_CHECK(!recipe_channel_near(RecipeChannel{}, 0.0, 0.0));
+    // The same steps over the same ground: the same channels; the trail's ground raised under
+    // one end: not the same.
+    const RecipePrepared again = prepare_recipe(r, {});
+    GIANT_CHECK(p.channels[0].shapes_as(again.channels[0]) && p.channels[1].shapes_as(again.channels[1]));
+    GroundRecipe raised = r;
+    RecipeStep mound;
+    mound.kind = RecipeStepKind::raise;
+    mound.amount = 2.0f;
+    mound.outline = {{100.0, -50.0}, {140.0, -50.0}, {140.0, -10.0}, {100.0, -10.0}};
+    raised.steps.insert(raised.steps.begin(), mound);
+    const RecipePrepared other = prepare_recipe(raised, {});
+    GIANT_CHECK(!p.channels[0].shapes_as(other.channels[1]));
+    GIANT_CHECK(p.channels[1].shapes_as(other.channels[2])); // (the river is nowhere near the mound)
+}
