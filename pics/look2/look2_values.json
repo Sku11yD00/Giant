@@ -1,0 +1,1149 @@
+{
+ "build": "artifact 17279620648 (look1 folder)",
+ "source": "87d28d5",
+ "slang": "v2026.19 + DXC 1.9.2609.5 (the build's pinned versions)",
+ "compile": {
+  "command": "slangc <file> -target dxil -profile sm_6_6 -entry <e> -stage <s> -O3 -I engine/rhi/shaders",
+  "shaders_per_variant": 25,
+  "failures": 0
+ },
+ "variants": {
+  "base": {},
+  "wr26": {
+   "k_wet_rough": 0.26
+  },
+  "wr34": {
+   "k_wet_rough": 0.34
+  },
+  "wr42": {
+   "k_wet_rough": 0.42
+  },
+  "d0": {
+   "note": "base shaders (k_wet_rough 0.14, swell 0.2, base 0.15, 250 m)"
+  },
+  "d1": {
+   "k_wet_rough": 0.34,
+   "k_deck_swell": 0.4,
+   "k_deck_base": 0.25,
+   "k_deck_base_metres": 400
+  },
+  "d2": {
+   "k_wet_rough": 0.34,
+   "k_deck_swell": 0.6,
+   "k_deck_base": 0.35,
+   "k_deck_base_metres": 600
+  }
+ },
+ "runs": {
+  "base_off": {
+   "tag": "base_off",
+   "mode": "sanity",
+   "shader_dir": null,
+   "errors": [],
+   "shots": {
+    "street": {
+     "gpu_ms": 4.9021759033203125,
+     "screen_reflections_ms": 0.1245,
+     "shading_ms": 1.9259,
+     "clouds_ms": 0.0668,
+     "wetness": 0.999539852142334,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.999539852142334
+     }
+    }
+   },
+   "adapter": "NVIDIA GeForce RTX 5090",
+   "ground_h": 20.33,
+   "replaced_shaders": 0
+  },
+  "base_on": {
+   "tag": "base_on",
+   "mode": "sanity",
+   "shader_dir": "C:\\Users\\gagem\\Downloads\\giant-editor-windows\\look1\\shaders_base",
+   "errors": [],
+   "shots": {
+    "street": {
+     "gpu_ms": 5.068416118621826,
+     "screen_reflections_ms": 0.123,
+     "shading_ms": 1.9125,
+     "clouds_ms": 0.0658,
+     "wetness": 0.9995415210723877,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.9995415210723877
+     }
+    }
+   },
+   "adapter": "NVIDIA GeForce RTX 5090",
+   "ground_h": 20.33,
+   "replaced_shaders": 0
+  },
+  "d0": {
+   "tag": "d0",
+   "mode": "deck0",
+   "shader_dir": "C:\\Users\\gagem\\Downloads\\giant-editor-windows\\look1\\shaders_base",
+   "errors": [],
+   "shots": {
+    "overcast_sky": {
+     "gpu_ms": 8.226431846618652,
+     "screen_reflections_ms": 0.0503,
+     "shading_ms": 1.1743,
+     "clouds_ms": 0.0741,
+     "wetness": 0.01324074249714613,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.01324074249714613
+     }
+    },
+    "overcast_up": {
+     "gpu_ms": 2.7624640464782715,
+     "screen_reflections_ms": 0.0394,
+     "shading_ms": 0.4193,
+     "clouds_ms": 0.1463,
+     "wetness": 0.013234822079539299,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.013234822079539299
+     }
+    },
+    "overcast_air": {
+     "gpu_ms": 3.424799919128418,
+     "screen_reflections_ms": 0.0398,
+     "shading_ms": 1.443,
+     "clouds_ms": 0.066,
+     "wetness": 0.013228923082351685,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.013228923082351685
+     }
+    },
+    "overcast_sun": {
+     "gpu_ms": 2.697119951248169,
+     "screen_reflections_ms": 0.0392,
+     "shading_ms": 0.4178,
+     "clouds_ms": 0.1436,
+     "wetness": 0.0132079366594553,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.0132079366594553
+     }
+    }
+   },
+   "adapter": "NVIDIA GeForce RTX 5090",
+   "ground_h": 20.33,
+   "sun_lat20_noon": {
+    "azimuth_degrees": 8.294768002884215e-14,
+    "direction": [
+     8.673617379884035e-17,
+     0.9982036352157593,
+     -0.05991266667842865
+    ],
+    "elevation_degrees": 86.5652084350586
+   },
+   "replaced_shaders": 25
+  },
+  "d1": {
+   "tag": "d1",
+   "mode": "deck",
+   "shader_dir": "C:\\Users\\gagem\\Downloads\\giant-editor-windows\\look1\\shaders_d1",
+   "errors": [],
+   "shots": {
+    "overcast_sky": {
+     "gpu_ms": 7.0602240562438965,
+     "screen_reflections_ms": 0.0389,
+     "shading_ms": 1.1694,
+     "clouds_ms": 0.0764,
+     "wetness": 0.013238226063549519,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.013238226063549519
+     }
+    },
+    "overcast_up": {
+     "gpu_ms": 3.27455997467041,
+     "screen_reflections_ms": 0.0394,
+     "shading_ms": 0.4548,
+     "clouds_ms": 0.1676,
+     "wetness": 0.013232305645942688,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.013232305645942688
+     }
+    },
+    "overcast_air": {
+     "gpu_ms": 3.090303897857666,
+     "screen_reflections_ms": 0.0377,
+     "shading_ms": 1.5154,
+     "clouds_ms": 0.0651,
+     "wetness": 0.013226374052464962,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.013226374052464962
+     }
+    },
+    "rain_sky": {
+     "gpu_ms": 4.456831932067871,
+     "screen_reflections_ms": 0.051,
+     "shading_ms": 1.4786,
+     "clouds_ms": 0.0981,
+     "wetness": 0.029406018555164337,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.029406018555164337
+     }
+    },
+    "rain_up": {
+     "gpu_ms": 2.5899839401245117,
+     "screen_reflections_ms": 0.0394,
+     "shading_ms": 0.7013,
+     "clouds_ms": 0.1356,
+     "wetness": 0.03394545987248421,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.03394545987248421
+     }
+    },
+    "rain_air": {
+     "gpu_ms": 4.404736042022705,
+     "screen_reflections_ms": 0.4507,
+     "shading_ms": 2.0468,
+     "clouds_ms": 0.1283,
+     "wetness": 0.03846984729170799,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.03846984729170799
+     }
+    },
+    "storm_sky": {
+     "gpu_ms": 3.5585598945617676,
+     "screen_reflections_ms": 0.0544,
+     "shading_ms": 1.4324,
+     "clouds_ms": 0.1313,
+     "wetness": 0.07335438579320908,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.07335438579320908
+     }
+    },
+    "storm_up": {
+     "gpu_ms": 2.577440023422241,
+     "screen_reflections_ms": 0.039,
+     "shading_ms": 0.7351,
+     "clouds_ms": 0.0768,
+     "wetness": 0.08302221447229385,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.08302221447229385
+     }
+    },
+    "storm_air": {
+     "gpu_ms": 4.99235200881958,
+     "screen_reflections_ms": 0.0429,
+     "shading_ms": 2.2422,
+     "clouds_ms": 0.1849,
+     "wetness": 0.09261107444763184,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.09261107444763184
+     }
+    },
+    "snow_sky": {
+     "gpu_ms": 3.7707200050354004,
+     "screen_reflections_ms": 0.0554,
+     "shading_ms": 1.4712,
+     "clouds_ms": 0.0779,
+     "wetness": 0.09293515235185623,
+     "ground": {
+      "ice": 0.0006125118816271424,
+      "snow_cover": 0.0057258447632193565,
+      "wetness": 0.09293515235185623
+     }
+    },
+    "snow_up": {
+     "gpu_ms": 2.6925439834594727,
+     "screen_reflections_ms": 0.0391,
+     "shading_ms": 0.6413,
+     "clouds_ms": 0.175,
+     "wetness": 0.092921182513237,
+     "ground": {
+      "ice": 0.000786455872002989,
+      "snow_cover": 0.007345909718424082,
+      "wetness": 0.092921182513237
+     }
+    },
+    "snow_air": {
+     "gpu_ms": 4.108255863189697,
+     "screen_reflections_ms": 0.0395,
+     "shading_ms": 2.0146,
+     "clouds_ms": 0.4929,
+     "wetness": 0.09290730953216553,
+     "ground": {
+      "ice": 0.0009606812382116914,
+      "snow_cover": 0.008965952321887016,
+      "wetness": 0.09290730953216553
+     }
+    },
+    "overcast_sun": {
+     "gpu_ms": 2.5130560398101807,
+     "screen_reflections_ms": 0.0393,
+     "shading_ms": 0.4241,
+     "clouds_ms": 0.1641,
+     "wetness": 0.09292784333229065,
+     "ground": {
+      "ice": 0.00020197172125335783,
+      "snow_cover": 0.008951668627560139,
+      "wetness": 0.09292784333229065
+     }
+    },
+    "rain_sun": {
+     "gpu_ms": 3.498016119003296,
+     "screen_reflections_ms": 0.0391,
+     "shading_ms": 0.6778,
+     "clouds_ms": 0.1493,
+     "wetness": 0.10792114585638046,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.008860604837536812,
+      "wetness": 0.10792114585638046
+     }
+    },
+    "snow_sun": {
+     "gpu_ms": 2.8496320247650146,
+     "screen_reflections_ms": 0.0375,
+     "shading_ms": 0.6451,
+     "clouds_ms": 0.1664,
+     "wetness": 0.10803213715553284,
+     "ground": {
+      "ice": 0.0006126211956143379,
+      "snow_cover": 0.014535712078213692,
+      "wetness": 0.10803213715553284
+     }
+    }
+   },
+   "adapter": "NVIDIA GeForce RTX 5090",
+   "ground_h": 20.33,
+   "sun_lat20_noon": {
+    "azimuth_degrees": 8.294768002884215e-14,
+    "direction": [
+     8.673617379884035e-17,
+     0.9982036352157593,
+     -0.05991266667842865
+    ],
+    "elevation_degrees": 86.5652084350586
+   },
+   "replaced_shaders": 25
+  },
+  "d2": {
+   "tag": "d2",
+   "mode": "deck",
+   "shader_dir": "C:\\Users\\gagem\\Downloads\\giant-editor-windows\\look1\\shaders_d2",
+   "errors": [],
+   "shots": {
+    "overcast_sky": {
+     "gpu_ms": 8.426560401916504,
+     "screen_reflections_ms": 0.0393,
+     "shading_ms": 1.2474,
+     "clouds_ms": 0.0826,
+     "wetness": 0.013238833285868168,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.013238833285868168
+     }
+    },
+    "overcast_up": {
+     "gpu_ms": 2.012063980102539,
+     "screen_reflections_ms": 0.0376,
+     "shading_ms": 0.4147,
+     "clouds_ms": 0.17,
+     "wetness": 0.013232906349003315,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.013232906349003315
+     }
+    },
+    "overcast_air": {
+     "gpu_ms": 3.557215929031372,
+     "screen_reflections_ms": 0.0434,
+     "shading_ms": 1.3826,
+     "clouds_ms": 0.0747,
+     "wetness": 0.013226971961557865,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.013226971961557865
+     }
+    },
+    "rain_sky": {
+     "gpu_ms": 4.021952152252197,
+     "screen_reflections_ms": 0.0499,
+     "shading_ms": 1.4175,
+     "clouds_ms": 0.0975,
+     "wetness": 0.029399976134300232,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.029399976134300232
+     }
+    },
+    "rain_up": {
+     "gpu_ms": 2.403712034225464,
+     "screen_reflections_ms": 0.0377,
+     "shading_ms": 0.6691,
+     "clouds_ms": 0.1577,
+     "wetness": 0.033941637724637985,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.033941637724637985
+     }
+    },
+    "rain_air": {
+     "gpu_ms": 3.781503915786743,
+     "screen_reflections_ms": 0.0384,
+     "shading_ms": 2.0324,
+     "clouds_ms": 0.1294,
+     "wetness": 0.038465533405542374,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.038465533405542374
+     }
+    },
+    "storm_sky": {
+     "gpu_ms": 3.902048110961914,
+     "screen_reflections_ms": 0.0553,
+     "shading_ms": 1.4283,
+     "clouds_ms": 0.1293,
+     "wetness": 0.07334685325622559,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.07334685325622559
+     }
+    },
+    "storm_up": {
+     "gpu_ms": 2.22544002532959,
+     "screen_reflections_ms": 0.0373,
+     "shading_ms": 0.7056,
+     "clouds_ms": 0.0772,
+     "wetness": 0.08302274346351624,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.08302274346351624
+     }
+    },
+    "storm_air": {
+     "gpu_ms": 4.3592000007629395,
+     "screen_reflections_ms": 0.0393,
+     "shading_ms": 2.1446,
+     "clouds_ms": 0.1906,
+     "wetness": 0.0926022082567215,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.0926022082567215
+     }
+    },
+    "snow_sky": {
+     "gpu_ms": 3.235327959060669,
+     "screen_reflections_ms": 0.0546,
+     "shading_ms": 1.354,
+     "clouds_ms": 0.0805,
+     "wetness": 0.09294458478689194,
+     "ground": {
+      "ice": 0.0006123220082372427,
+      "snow_cover": 0.005724075250327587,
+      "wetness": 0.09294458478689194
+     }
+    },
+    "snow_up": {
+     "gpu_ms": 2.518143892288208,
+     "screen_reflections_ms": 0.0376,
+     "shading_ms": 0.6162,
+     "clouds_ms": 0.1732,
+     "wetness": 0.09293065965175629,
+     "ground": {
+      "ice": 0.000786257500294596,
+      "snow_cover": 0.007344063837081194,
+      "wetness": 0.09293065965175629
+     }
+    },
+    "snow_air": {
+     "gpu_ms": 4.053023815155029,
+     "screen_reflections_ms": 0.0395,
+     "shading_ms": 1.9462,
+     "clouds_ms": 0.0789,
+     "wetness": 0.09291672706604004,
+     "ground": {
+      "ice": 0.0009613183210603893,
+      "snow_cover": 0.008971871808171272,
+      "wetness": 0.09291672706604004
+     }
+    },
+    "overcast_sun": {
+     "gpu_ms": 3.224224090576172,
+     "screen_reflections_ms": 0.0394,
+     "shading_ms": 0.4184,
+     "clouds_ms": 0.1652,
+     "wetness": 0.09293712675571442,
+     "ground": {
+      "ice": 0.0002022139960899949,
+      "snow_cover": 0.008955639787018299,
+      "wetness": 0.09293712675571442
+     }
+    },
+    "rain_sun": {
+     "gpu_ms": 3.4596800804138184,
+     "screen_reflections_ms": 0.0393,
+     "shading_ms": 0.6882,
+     "clouds_ms": 0.1567,
+     "wetness": 0.10791995376348495,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.008864520117640495,
+      "wetness": 0.10791995376348495
+     }
+    },
+    "snow_sun": {
+     "gpu_ms": 3.182271957397461,
+     "screen_reflections_ms": 0.0392,
+     "shading_ms": 0.6146,
+     "clouds_ms": 0.3969,
+     "wetness": 0.10803529620170593,
+     "ground": {
+      "ice": 0.0006132860435172915,
+      "snow_cover": 0.014545734040439129,
+      "wetness": 0.10803529620170593
+     }
+    }
+   },
+   "adapter": "NVIDIA GeForce RTX 5090",
+   "ground_h": 20.33,
+   "sun_lat20_noon": {
+    "azimuth_degrees": 8.294768002884215e-14,
+    "direction": [
+     8.673617379884035e-17,
+     0.9982036352157593,
+     -0.05991266667842865
+    ],
+    "elevation_degrees": 86.5652084350586
+   },
+   "replaced_shaders": 25
+  },
+  "wr26": {
+   "tag": "wr26",
+   "mode": "wet",
+   "shader_dir": "C:\\Users\\gagem\\Downloads\\giant-editor-windows\\look1\\shaders_wr26",
+   "errors": [],
+   "shots": {
+    "storm_street": {
+     "gpu_ms": 8.68950366973877,
+     "screen_reflections_ms": 0.1267,
+     "shading_ms": 1.9072,
+     "clouds_ms": 0.1178,
+     "wetness": 1.0,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 1.0
+     }
+    },
+    "storm_low": {
+     "gpu_ms": 5.467520236968994,
+     "screen_reflections_ms": 0.1087,
+     "shading_ms": 1.851,
+     "clouds_ms": 0.1176,
+     "wetness": 1.0,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 1.0
+     }
+    },
+    "film_street": {
+     "gpu_ms": 4.887807846069336,
+     "screen_reflections_ms": 0.1234,
+     "shading_ms": 1.9225,
+     "clouds_ms": 0.1218,
+     "wetness": 0.3070453405380249,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.3070453405380249
+     }
+    },
+    "after_street": {
+     "gpu_ms": 4.353087902069092,
+     "screen_reflections_ms": 0.1221,
+     "shading_ms": 1.6782,
+     "clouds_ms": 0.0679,
+     "wetness": 0.9992974996566772,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.9992974996566772
+     }
+    },
+    "after_low": {
+     "gpu_ms": 3.6798079013824463,
+     "screen_reflections_ms": 0.1096,
+     "shading_ms": 1.6135,
+     "clouds_ms": 0.0684,
+     "wetness": 0.9985697865486145,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.9985697865486145
+     }
+    },
+    "night_street": {
+     "gpu_ms": 4.898943901062012,
+     "screen_reflections_ms": 0.1224,
+     "shading_ms": 1.9624,
+     "clouds_ms": 0.0672,
+     "wetness": 0.9997674822807312,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.9997674822807312
+     }
+    },
+    "night_low": {
+     "gpu_ms": 5.99894380569458,
+     "screen_reflections_ms": 0.1084,
+     "shading_ms": 1.8574,
+     "clouds_ms": 0.0705,
+     "wetness": 0.9995269179344177,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.9995269179344177
+     }
+    }
+   },
+   "adapter": "NVIDIA GeForce RTX 5090",
+   "ground_h": 20.33,
+   "replaced_shaders": 25
+  },
+  "wr34": {
+   "tag": "wr34",
+   "mode": "wet",
+   "shader_dir": "C:\\Users\\gagem\\Downloads\\giant-editor-windows\\look1\\shaders_wr34",
+   "errors": [],
+   "shots": {
+    "storm_street": {
+     "gpu_ms": 8.456992149353027,
+     "screen_reflections_ms": 0.0999,
+     "shading_ms": 1.9069,
+     "clouds_ms": 0.1183,
+     "wetness": 1.0,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 1.0
+     }
+    },
+    "storm_low": {
+     "gpu_ms": 5.1975998878479,
+     "screen_reflections_ms": 0.0902,
+     "shading_ms": 1.8498,
+     "clouds_ms": 0.1168,
+     "wetness": 1.0,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 1.0
+     }
+    },
+    "film_street": {
+     "gpu_ms": 5.179135799407959,
+     "screen_reflections_ms": 0.0855,
+     "shading_ms": 1.8918,
+     "clouds_ms": 0.1208,
+     "wetness": 0.30704715847969055,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.30704715847969055
+     }
+    },
+    "after_street": {
+     "gpu_ms": 3.662623882293701,
+     "screen_reflections_ms": 0.1035,
+     "shading_ms": 1.6729,
+     "clouds_ms": 0.0701,
+     "wetness": 0.9992979168891907,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.9992979168891907
+     }
+    },
+    "after_low": {
+     "gpu_ms": 3.8205759525299072,
+     "screen_reflections_ms": 0.0914,
+     "shading_ms": 1.5728,
+     "clouds_ms": 0.0682,
+     "wetness": 0.9985697865486145,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.9985697865486145
+     }
+    },
+    "night_street": {
+     "gpu_ms": 4.726111888885498,
+     "screen_reflections_ms": 0.1004,
+     "shading_ms": 1.9388,
+     "clouds_ms": 0.0691,
+     "wetness": 0.9997677803039551,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.9997677803039551
+     }
+    },
+    "night_low": {
+     "gpu_ms": 4.925248146057129,
+     "screen_reflections_ms": 0.0919,
+     "shading_ms": 1.8339,
+     "clouds_ms": 0.0708,
+     "wetness": 0.9995270371437073,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.9995270371437073
+     }
+    }
+   },
+   "adapter": "NVIDIA GeForce RTX 5090",
+   "ground_h": 20.33,
+   "replaced_shaders": 25
+  },
+  "wr42": {
+   "tag": "wr42",
+   "mode": "wet",
+   "shader_dir": "C:\\Users\\gagem\\Downloads\\giant-editor-windows\\look1\\shaders_wr42",
+   "errors": [],
+   "shots": {
+    "storm_street": {
+     "gpu_ms": 7.481791973114014,
+     "screen_reflections_ms": 0.0936,
+     "shading_ms": 1.9044,
+     "clouds_ms": 0.121,
+     "wetness": 1.0,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 1.0
+     }
+    },
+    "storm_low": {
+     "gpu_ms": 4.1154561042785645,
+     "screen_reflections_ms": 0.0882,
+     "shading_ms": 1.8485,
+     "clouds_ms": 0.1202,
+     "wetness": 1.0,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 1.0
+     }
+    },
+    "film_street": {
+     "gpu_ms": 4.097536087036133,
+     "screen_reflections_ms": 0.0825,
+     "shading_ms": 1.8989,
+     "clouds_ms": 0.1215,
+     "wetness": 0.3070814907550812,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.3070814907550812
+     }
+    },
+    "after_street": {
+     "gpu_ms": 3.7529919147491455,
+     "screen_reflections_ms": 0.0954,
+     "shading_ms": 1.6547,
+     "clouds_ms": 0.0684,
+     "wetness": 0.9992983341217041,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.9992983341217041
+     }
+    },
+    "after_low": {
+     "gpu_ms": 3.8737919330596924,
+     "screen_reflections_ms": 0.0869,
+     "shading_ms": 1.6078,
+     "clouds_ms": 0.0686,
+     "wetness": 0.9985700845718384,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.9985700845718384
+     }
+    },
+    "night_street": {
+     "gpu_ms": 5.198016166687012,
+     "screen_reflections_ms": 0.0946,
+     "shading_ms": 1.8908,
+     "clouds_ms": 0.0681,
+     "wetness": 0.9997677206993103,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.9997677206993103
+     }
+    },
+    "night_low": {
+     "gpu_ms": 4.051360130310059,
+     "screen_reflections_ms": 0.0916,
+     "shading_ms": 1.8415,
+     "clouds_ms": 0.0692,
+     "wetness": 0.9995274543762207,
+     "ground": {
+      "ice": 0.0,
+      "snow_cover": 0.0,
+      "wetness": 0.9995274543762207
+     }
+    }
+   },
+   "adapter": "NVIDIA GeForce RTX 5090",
+   "ground_h": 20.33,
+   "replaced_shaders": 25
+  }
+ },
+ "stress_M": {
+  "shots": 75,
+  "gpu_ms_min": 1.1252800226211548,
+  "gpu_ms_avg": 4.277532591819763,
+  "gpu_ms_max": 8.572768211364746,
+  "max_shot": "M_jump_rain_2",
+  "errors": 0,
+  "crash": false,
+  "per_shot": [
+   {
+    "shot": "M_jump_blizzard_0",
+    "gpu_ms": 7.71999979019165
+   },
+   {
+    "shot": "M_jump_blizzard_1",
+    "gpu_ms": 7.78169584274292
+   },
+   {
+    "shot": "M_jump_blizzard_2",
+    "gpu_ms": 8.079360008239746
+   },
+   {
+    "shot": "M_jump_blizzard_3",
+    "gpu_ms": 7.831744194030762
+   },
+   {
+    "shot": "M_jump_blizzard_4",
+    "gpu_ms": 7.149759769439697
+   },
+   {
+    "shot": "M_jump_rain_0",
+    "gpu_ms": 6.849696159362793
+   },
+   {
+    "shot": "M_jump_rain_1",
+    "gpu_ms": 8.142175674438477
+   },
+   {
+    "shot": "M_jump_rain_2",
+    "gpu_ms": 8.572768211364746
+   },
+   {
+    "shot": "M_jump_rain_3",
+    "gpu_ms": 7.902112007141113
+   },
+   {
+    "shot": "M_jump_rain_4",
+    "gpu_ms": 7.401631832122803
+   },
+   {
+    "shot": "M_climb_00",
+    "gpu_ms": 7.655424118041992
+   },
+   {
+    "shot": "M_climb_01",
+    "gpu_ms": 5.9495038986206055
+   },
+   {
+    "shot": "M_climb_02",
+    "gpu_ms": 3.5367679595947266
+   },
+   {
+    "shot": "M_climb_03",
+    "gpu_ms": 2.955615997314453
+   },
+   {
+    "shot": "M_climb_04",
+    "gpu_ms": 1.7270400524139404
+   },
+   {
+    "shot": "M_climb_05",
+    "gpu_ms": 2.236799955368042
+   },
+   {
+    "shot": "M_climb_06",
+    "gpu_ms": 1.6117759943008423
+   },
+   {
+    "shot": "M_climb_07",
+    "gpu_ms": 1.5931199789047241
+   },
+   {
+    "shot": "M_climb_08",
+    "gpu_ms": 2.0897600650787354
+   },
+   {
+    "shot": "M_climb_09",
+    "gpu_ms": 1.6026240587234497
+   },
+   {
+    "shot": "M_climb_10",
+    "gpu_ms": 1.6117759943008423
+   },
+   {
+    "shot": "M_climb_11",
+    "gpu_ms": 2.22160005569458
+   },
+   {
+    "shot": "M_climb_12",
+    "gpu_ms": 1.6760640144348145
+   },
+   {
+    "shot": "M_climb_13",
+    "gpu_ms": 1.646880030632019
+   },
+   {
+    "shot": "M_climb_14",
+    "gpu_ms": 1.9521280527114868
+   },
+   {
+    "shot": "M_climb_15",
+    "gpu_ms": 1.2702080011367798
+   },
+   {
+    "shot": "M_fly_0",
+    "gpu_ms": 3.8289599418640137
+   },
+   {
+    "shot": "M_fly_1",
+    "gpu_ms": 4.637824058532715
+   },
+   {
+    "shot": "M_fly_2",
+    "gpu_ms": 5.462528228759766
+   },
+   {
+    "shot": "M_fly_3",
+    "gpu_ms": 6.207295894622803
+   },
+   {
+    "shot": "M_fly_4",
+    "gpu_ms": 5.066080093383789
+   },
+   {
+    "shot": "M_fly_5",
+    "gpu_ms": 5.060480117797852
+   },
+   {
+    "shot": "M_fly_6",
+    "gpu_ms": 4.643904209136963
+   },
+   {
+    "shot": "M_fly_7",
+    "gpu_ms": 4.690688133239746
+   },
+   {
+    "shot": "M_fly_8",
+    "gpu_ms": 4.20143985748291
+   },
+   {
+    "shot": "M_fly_9",
+    "gpu_ms": 4.682432174682617
+   },
+   {
+    "shot": "M_teleport_0",
+    "gpu_ms": 1.3975679874420166
+   },
+   {
+    "shot": "M_teleport_1",
+    "gpu_ms": 1.679360032081604
+   },
+   {
+    "shot": "M_teleport_2",
+    "gpu_ms": 1.3538559675216675
+   },
+   {
+    "shot": "M_teleport_3",
+    "gpu_ms": 4.223999977111816
+   },
+   {
+    "shot": "M_spin_0",
+    "gpu_ms": 4.073023796081543
+   },
+   {
+    "shot": "M_spin_1",
+    "gpu_ms": 4.09881591796875
+   },
+   {
+    "shot": "M_spin_2",
+    "gpu_ms": 4.507584095001221
+   },
+   {
+    "shot": "M_spin_3",
+    "gpu_ms": 5.424479961395264
+   },
+   {
+    "shot": "M_spin_4",
+    "gpu_ms": 4.440192222595215
+   },
+   {
+    "shot": "M_spin_5",
+    "gpu_ms": 4.412896156311035
+   },
+   {
+    "shot": "M_spin_6",
+    "gpu_ms": 5.098911762237549
+   },
+   {
+    "shot": "M_spin_7",
+    "gpu_ms": 4.922848224639893
+   },
+   {
+    "shot": "M_straight_up_blizzard",
+    "gpu_ms": 3.001055955886841
+   },
+   {
+    "shot": "M_straight_down_blizzard",
+    "gpu_ms": 3.9268479347229004
+   },
+   {
+    "shot": "M_under_ground",
+    "gpu_ms": 4.614816188812256
+   },
+   {
+    "shot": "M_at_cloud_base",
+    "gpu_ms": 3.3228800296783447
+   },
+   {
+    "shot": "M_at_cloud_top",
+    "gpu_ms": 1.3323520421981812
+   },
+   {
+    "shot": "M_far_out_10000km",
+    "gpu_ms": 1.1252800226211548
+   },
+   {
+    "shot": "M_flip_00_clear",
+    "gpu_ms": 4.061376094818115
+   },
+   {
+    "shot": "M_flip_01_fair",
+    "gpu_ms": 4.268864154815674
+   },
+   {
+    "shot": "M_flip_02_cloudy",
+    "gpu_ms": 4.033760070800781
+   },
+   {
+    "shot": "M_flip_03_overcast",
+    "gpu_ms": 3.968575954437256
+   },
+   {
+    "shot": "M_flip_04_rain",
+    "gpu_ms": 3.8429439067840576
+   },
+   {
+    "shot": "M_flip_05_storm",
+    "gpu_ms": 5.662816047668457
+   },
+   {
+    "shot": "M_flip_06_thunderheads",
+    "gpu_ms": 4.583456039428711
+   },
+   {
+    "shot": "M_flip_07_snow",
+    "gpu_ms": 4.8667521476745605
+   },
+   {
+    "shot": "M_flip_08_blizzard",
+    "gpu_ms": 4.626719951629639
+   },
+   {
+    "shot": "M_flip_09_fog",
+    "gpu_ms": 4.027103900909424
+   },
+   {
+    "shot": "M_flip_10_clear",
+    "gpu_ms": 3.650912046432495
+   },
+   {
+    "shot": "M_flip_11_fair",
+    "gpu_ms": 4.097055912017822
+   },
+   {
+    "shot": "M_flip_12_cloudy",
+    "gpu_ms": 4.111167907714844
+   },
+   {
+    "shot": "M_flip_13_overcast",
+    "gpu_ms": 4.244703769683838
+   },
+   {
+    "shot": "M_flip_14_rain",
+    "gpu_ms": 4.4863362312316895
+   },
+   {
+    "shot": "M_flip_15_storm",
+    "gpu_ms": 4.522816181182861
+   },
+   {
+    "shot": "M_flip_16_thunderheads",
+    "gpu_ms": 4.441055774688721
+   },
+   {
+    "shot": "M_flip_17_snow",
+    "gpu_ms": 3.954655885696411
+   },
+   {
+    "shot": "M_flip_18_blizzard",
+    "gpu_ms": 4.262911796569824
+   },
+   {
+    "shot": "M_flip_19_fog",
+    "gpu_ms": 4.191648006439209
+   },
+   {
+    "shot": "M_flip_end",
+    "gpu_ms": 4.702879905700684
+   }
+  ]
+ }
+}
