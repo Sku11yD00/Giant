@@ -251,6 +251,10 @@ static const uint k_max_far_kinds = 16;
 // blades' and no colour's to dim, on ground lit over twice as much as they are (fargrass6b).)
 static const float k_far_grass_shade = 0.5;
 static const float k_far_grass_light = 0.3;
+// With the blades' own shade off (grass_shade 0) the blades near by stand brighter: the far ground
+// takes this much light instead, between by the setting. (fargrass7: at 0.3 with the shade off the
+// far ground read 0.87x the blades' brightness on screen, about three quarters of their light.)
+static const float k_far_grass_light_unshaded = 0.42;
 static const float k_far_grass_roughness = 0.85;
 // The ground still seen between far blades lies in their shade: it keeps as much of its light as it
 // is seen (the sun comes through the same leaf the eye does), never less than this (the sky's share).
@@ -403,11 +407,13 @@ float far_grass(float3 world, float3 geo, float height, inout float3 color, inou
         }
         // The blades' own shade of the ground (shading's grass_through) fades out over the reach's
         // last twelfth: the far look's darkening takes over as it goes (bits 8 to 15: its strength).
-        const float near_shade = saturate((1.0 - ramp) * 4.0) * grid * float((bits >> 8) & 0xFFu) * (1.0 / 255.0);
+        const float shade_set = float((bits >> 8) & 0xFFu) * (1.0 / 255.0);
+        const float near_shade = saturate((1.0 - ramp) * 4.0) * grid * shade_set;
+        const float far_light = lerp(k_far_grass_light_unshaded, k_far_grass_light, shade_set);
         const float3 kc = asfloat(uint3(t.Load(at + 244u), t.Load(at + 248u), t.Load(at + 252u)));
         // (Its colour as lit: the shade and the light together; the light's share is taken back below.)
-        sum += w * kc * lerp(k_far_grass_shade * k_far_grass_light, 1.0, near_shade);
-        lit += w * lerp(k_far_grass_light, 1.0, near_shade);
+        sum += w * kc * lerp(k_far_grass_shade * far_light, 1.0, near_shade);
+        lit += w * lerp(far_light, 1.0, near_shade);
         weight += w;
         bare *= 1.0 - w;
     }
