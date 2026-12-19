@@ -493,6 +493,26 @@ GIANT_TEST("editor audio: rain and wind are heard with the weather; under cover 
     // Under a cliff high overhead: sheltered the same, no drumming.
     f.audio.set_weather(&w, world::Ground{}, Vec3{0.0f, 0.0f, 25.0f}, 1.0f, 0.0f);
     GIANT_CHECK(f.audio.weather_heard().roof == 0.0f && f.audio.weather_heard().rain == indoors.rain);
+    // Up through the clouds: the rain fades out by their base (it falls from there), the wind
+    // thins with the air and is gone in space; back on the ground both are as they were.
+    w.ground_level = 100.0f;
+    w.cloud_base = 1000.0f;
+    const auto on_ground = f.state.camera;
+    const auto at_height = [&](double y) {
+        f.state.camera.position.y = y;
+        f.audio.update(f.state.camera, 0.0);
+        f.audio.set_weather(&w, world::Ground{}, Vec3{0.0f, 0.0f, 25.0f});
+        return f.audio.weather_heard();
+    };
+    GIANT_CHECK(at_height(100.0 + 800.0).rain == heavy.rain);
+    const float in_base = at_height(100.0 + 925.0).rain;
+    GIANT_CHECK(in_base > heavy.rain * 0.6f && in_base < heavy.rain * 0.8f);
+    GIANT_CHECK(at_height(100.0 + 1000.0).rain == 0.0f && at_height(20000.0).rain == 0.0f);
+    GIANT_CHECK(at_height(5600.0).wind < heavy.wind * 0.55f && at_height(5600.0).wind > heavy.wind * 0.45f);
+    GIANT_CHECK(at_height(150000.0).wind < 1e-6f);
+    f.state.camera = on_ground;
+    f.audio.update(f.state.camera, 0.0);
+    w.ground_level = 0.0f;
     // Snow falls silent (the wind still blows); bad numbers are no sound.
     w.temperature = -10.0f;
     f.audio.set_weather(&w, world::Ground{}, Vec3{0.0f, 0.0f, 25.0f});

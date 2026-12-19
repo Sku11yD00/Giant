@@ -948,11 +948,20 @@ void AudioState::set_weather(const world::Weather* shown, const world::Ground& g
     float air = 1.0f;
     const auto unit = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f; };
     float rain = 0.0f;
+    float thin = 1.0f;
     if (shown != nullptr) {
         const world::Falling f = world::falling(*shown);
         // Wet air and what falls through it take the highs: rain a little, snow more, thick fog too.
         air += 1.0f * unit(f.rain) + 2.0f * unit(f.snow) + 1.0f * unit(shown->fog_density);
         rain = unit(f.rain);
+        // Rain falls from the clouds' base down: none heard in the deck or over it (a flight up
+        // through a storm kept the downpour's hiss to space; the stress probe's heights).
+        const double level = std::isfinite(shown->ground_level) ? static_cast<double>(shown->ground_level) : 0.0;
+        const double base = std::isfinite(shown->cloud_base) ? static_cast<double>(shown->cloud_base) : 1500.0;
+        const double height = std::isfinite(m_listener.y) ? m_listener.y - level : 0.0;
+        rain *= static_cast<float>(std::clamp((base - height) / 150.0, 0.0, 1.0));
+        // The wind's rush thins with the air (half by 5.5 km, nothing left to hear in space).
+        thin = static_cast<float>(std::exp(-std::max(height, 0.0) / 8000.0));
     }
     m_air = air;
     m_snow = std::isfinite(ground.snow_cover) ? std::clamp(ground.snow_cover, 0.0f, 1.0f) : 0.0f;
@@ -971,7 +980,7 @@ void AudioState::set_weather(const world::Weather* shown, const world::Ground& g
     WeatherHeard heard;
     heard.rain = 0.5f * std::sqrt(rain) * (1.0f - 0.75f * walled) * under;
     heard.roof = 0.42f * std::sqrt(rain) * cover * unit(roof_near) * under;
-    heard.wind = 0.45f * blowing * (1.0f - 0.85f * walled) * under;
+    heard.wind = 0.45f * blowing * (1.0f - 0.85f * walled) * under * thin;
     m_weather_heard = heard;
     std::array<audio::Ambience, 3> slots{};
     const auto slot = [this, &slots](u32 index, const char* name, float gain, float lowpass) {
