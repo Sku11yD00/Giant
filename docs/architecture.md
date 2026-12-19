@@ -64,6 +64,13 @@ follow without touching the renderer.
   never touch the heaps directly.
 - **Vertex pulling.** No vertex buffers or input layouts: vertex shaders read
   what they need from buffers by `SV_VertexID`. Index buffers stay (32-bit).
+- **The log's console.** `log_message` runs its sinks on the thread that logs
+  and queues the line for stderr; one thread of the log's own writes them
+  (`core/src/log.cpp`). A console nobody reads (a window with text selected,
+  a shell's redirect) once held the frame for 85 to 2500 ms behind a single
+  info line; now only an error waits for its line to be written, by itself.
+  Past 4096 lines or 1 MiB waiting, lines are counted and left out. A crash
+  writes what is queued if the writer is not in the way.
 - **Frames.** `begin_frame(swap_chain or null)` returns the frame's command
   list; `end_frame` submits (and presents). Two frames in flight live on the
   device. Destroying anything is deferred until the GPU is done with it, so it

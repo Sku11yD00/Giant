@@ -31,11 +31,14 @@ void remove_log_sink(LogSinkId id);
 void set_console_logging(bool enabled);
 
 // The console's lines are written by a thread of their own, so that a console nobody reads
-// (a window with text selected, a slow pipe) never holds the thread that logs: trace and
-// info lines are queued; a warning or an error writes all that is queued and itself before
-// it returns. flush_console_log() writes what is queued now (a normal exit does it by
-// itself). Sinks are still run by the thread that logs, in order, as before.
+// (a window with text selected, a slow pipe) never holds the log: every line is queued, and
+// only an error waits, by itself, until all that is queued and its own line are written.
+// flush_console_log() writes what is queued now (a normal exit does it by itself).
+// try_flush_console_log(): the same without waiting for anything, for a crash handler
+// (false: the writer was busy, nothing written). Sinks are still run by the thread that
+// logs, in order, as before.
 void flush_console_log();
+bool try_flush_console_log() noexcept;
 
 namespace detail {
 // Tests: the console's lines go to `output` instead of stderr (null: stderr again).
