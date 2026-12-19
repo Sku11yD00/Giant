@@ -37,7 +37,19 @@ struct TileHeights {
     std::vector<float> heights; // (samples + 3)^2, row by row along +z
     float skirt = 0.0f;         // metres the edge walls hang down (0: none)
 };
-TileHeights tile_heights(const world::Terrain& terrain, world::CellCoord cell);
+// `stride` over 1 (the samples divide by it): every stride-th sample alone, a coarser tile of
+// samples / stride a side, stride * spacing apart, its ring a stride out too (a far tile:
+// TerrainMeshes::coarse_far).
+TileHeights tile_heights(const world::Terrain& terrain, world::CellCoord cell, u32 stride = 1);
+
+// How far (metres, straight up or down) the tile's surface made from every 2nd, 4th and 8th
+// sample lies from its samples at the most: what a coarser tile would show wrong. `heights` at
+// every sample (stride 1). Infinite where a vertex of the tile has no ground (a hole's outline,
+// and the ground's own on its far sides, are kept as they are) or the samples do not divide (by 8, with 8 squares a side left).
+struct TileDeviation {
+    float by[3] = {0.0f, 0.0f, 0.0f}; // strides 2, 4, 8
+};
+TileDeviation tile_deviation(const TileHeights& heights);
 
 // The tile's surface, in metres from its cell's corner: (samples + 1)^2
 // vertices with normals from the heights around them, two triangles a
@@ -54,14 +66,37 @@ struct TileSurface {
 };
 TileSurface tile_surface(const TileHeights& heights);
 
+// A tile is built from every stride-th sample, however rough it is, once its vertices would
+// still be nearer than this to each other as seen from the camera (radians: 2 m at 1 km, 8 m
+// at 4 km; the renderer's own levels of detail are coarser than that there): TerrainMeshes::
+// coarse_far. It bounds the memory of any ground (terrain_memory).
+inline constexpr double k_coarse_spacing = 0.002;
+
 // About the memory (bytes) `tiles` loaded tiles of `samples` a side hold: mostly their meshes
 // (each as the renderer keeps it, its clusters for the voxels and its geometry laid out to
-// stream to the GPU: some 270 bytes a height sample, 1.1 MB a tile of 64), their heights and
-// their physics. Measured, not exact (tools/landscape_stress_probe.py): for telling a ground
-// that cannot fit before the machine runs out.
+// stream to the GPU: some 270 bytes a height sample of a tile built from every sample, 1.1 MB
+// a tile of 64), their heights and their physics. Measured, not exact
+// (tools/landscape_stress_probe.py): for telling a ground that cannot fit before the machine
+// runs out. `coarse` (TerrainMeshes::coarse_far, as the editor runs): the most it can be, the
+// camera in the middle of it and every tile as fine as its distance lets it be (k_coarse_spacing:
+// about 800 tiles of 64 from every sample, the next 2,400 from every 2nd, the next 9,600 from
+// every 4th, the rest from every 8th); without, every tile from every sample.
 inline constexpr u64 k_tile_bytes_a_sample = 270;
-inline u64 terrain_memory(usize tiles, u32 samples) {
-    return static_cast<u64>(tiles) * samples * samples * k_tile_bytes_a_sample;
+inline u64 terrain_memory(usize tiles, u32 samples, bool coarse = true) {
+    const u64 fine = u64{samples} * samples * k_tile_bytes_a_sample;
+    if (!coarse || samples % 8 != 0 || samples < 64) return static_cast<u64>(tiles) * fine;
+    const double spacing = world::k_cell_size / samples;
+    u64 bytes = 0;
+    usize left = tiles;
+    for (u32 stride = 1; stride <= 8 && left > 0; stride *= 2) {
+        // (Tiles within reach of the next stride's distance, a tile's width to spare.)
+        const double reach = 2.0 * stride * spacing / k_coarse_spacing + world::k_cell_size;
+        const double within = 3.14159265358979 * reach * reach / (world::k_cell_size * world::k_cell_size);
+        const usize here = stride == 8 ? left : std::min(left, static_cast<usize>(within) - (tiles - left));
+        bytes += static_cast<u64>(here) * (fine / (u64{stride} * stride));
+        left -= here;
+    }
+    return bytes;
 }
 
 struct TerrainMeshStats {
@@ -73,6 +108,8 @@ struct TerrainMeshStats {
     u32 gone = 0;      // tiles gone (no longer drawn, nor counted in `tiles`) whose meshes wait their turn to be freed
     u64 built = 0;     // ever
     u64 triangles = 0; // in the drawn meshes, at full detail
+    u32 coarse = 0;    // of `tiles`: drawn from every 2nd sample or fewer (TerrainMeshes::coarse_far)
+    u32 restriding = 0; // tiles waiting to be built finer or coarser for the camera's place
 };
 
 class TerrainMeshes {
@@ -94,6 +131,31 @@ public:
     // uploads_per_frame, and for at most upload_ms_per_frame after the
     // first) and swaps each in once the renderer can draw it.
     void update(world::Terrain& terrain);
+    // Far tiles coarser. With a camera told (set_camera) and this on, a tile further than
+    // coarse_from metres from it (over the ground) is built from every 2nd, 4th or 8th sample,
+    // the coarsest whose surface stays within coarse_error * its distance of its samples
+    // (tile_deviation): level ground far off is a few hundred triangles and some 20 KB in place
+    // of 8,192 and 1.1 MB, a stomped or rough tile stays fine until that shows less than
+    // a pixel. A tile is built finer again as the camera nears (before its error passes
+    // the bound: finer builds come first) and coarser as it leaves (once under 0.6 of it, so
+    // one on the line is not built back and forth); these builds wait behind every change to
+    // the ground itself. However rough, a tile is coarser once its vertices would still be
+    // closer than k_coarse_spacing as seen from the camera (every 2nd sample of 1 m ground from
+    // 1 km, every 8th from 4 km), so the biggest ground there may be holds some 2 GB of meshes
+    // in place of 18 (terrain_memory). Tiles of different strides meet on their skirts, as tiles drawn at
+    // different levels do: skirt_depth over 0 is needed (without one, all stay fine).
+    // Up to coarse_checks tiles a frame are looked over for it.
+    void set_camera(const DVec3& camera) {
+        m_camera = camera;
+        m_has_camera = true;
+    }
+    bool coarse_far = true;
+    double coarse_from = 2.0 * world::k_cell_size;
+    // (Radians: six tenths of a pixel at 4K and 60 degrees up and down, three tenths at 1080p.)
+    double coarse_error = 0.0003;
+    u32 coarse_checks = 256;
+    // The stride of the tile's drawn mesh (0: none drawn).
+    u32 stride(world::CellCoord cell) const;
     // The tile's mesh drawn now (k_no_mesh: none yet, or no renderer).
     render::MeshId mesh(world::CellCoord cell) const;
     // Draws `mesh` (the caller's own, kept while set) in the tile's place wherever the tile
@@ -193,6 +255,11 @@ private:
         render::MeshId pending = render::k_no_mesh;
         u32 pending_triangles = 0;
         u64 pending_hash = 0;
+        u32 stride = 0;         // of the drawn mesh (0: none)
+        u32 pending_stride = 0;
+        u64 seen = 0;           // the heights `deviation` was measured from (their hash; 0: none)
+        TileDeviation deviation;
+        bool restride = false;  // in m_restride
     };
     struct Result {
         world::CellCoord cell;
@@ -200,10 +267,14 @@ private:
         u64 hash = 0;
         geometry::ClusterMesh mesh;
         u32 triangles = 0;
+        u32 stride = 1;
     };
 
     void want(world::CellCoord cell, u64 not_before = 0);
-    void start(world::CellCoord cell, Tile& tile, TileHeights heights, u64 hash);
+    void start(world::CellCoord cell, Tile& tile, TileHeights heights, u64 hash, u32 stride);
+    // The stride the tile should be drawn at from the camera's place (1 with none, or coarse_far off).
+    u32 stride_for(world::CellCoord cell, const Tile& tile) const;
+    void check_strides(); // a frame's share of the tiles looked over (update)
     void commit(world::CellCoord cell, Tile& tile);
     void drop(world::CellCoord cell, Tile& tile);
     void let_go(world::CellCoord cell, Tile& tile);
@@ -229,6 +300,13 @@ private:
     std::deque<Result> m_arrived;            // finished builds waiting for the upload budget
     std::vector<world::CellCoord> m_waiting; // tiles with an uploaded mesh not loaded yet
     u32 m_in_flight = 0;                     // builds started and not taken back
+    DVec3 m_camera{};
+    bool m_has_camera = false;
+    double m_spacing = 1.0; // metres between the terrain's samples
+    // Tiles to build at another stride, those to make finer first: taken into the queue only
+    // while it is short, so they never hold up a change to the ground.
+    std::deque<world::CellCoord> m_restride;
+    std::vector<world::CellCoord> m_to_check; // tiles check_strides has yet to look over this round
 
     std::mutex m_mutex; // protects m_done
     std::vector<Result> m_done;

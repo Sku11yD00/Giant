@@ -1678,16 +1678,37 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   .raw; square, little-endian) and PGM (P5 or P2, 8 or 16 bit), up to
   16384 a side, sampled bilinearly into tiles at the terrain's spacing; a
   `to` on a cell's edge also sets the first samples of a tile past it.
-  **Memory.** A loaded tile holds about 270 bytes a height sample (1.1 MB a
-  tile of 64: its mesh twice over, as clusters for the voxels and laid
-  out to stream to the GPU, plus heights and physics;
-  `terrain_memory`, `get_terrain`'s `memory_mb`). The commands that add
-  tiles refuse ground that would take over half the machine's RAM
+  **Memory, and far tiles from fewer samples.** A tile built from every
+  sample holds about 270 bytes a height sample (1.1 MB a tile of 64: its
+  mesh twice over, as clusters for the voxels and laid out to stream to
+  the GPU, plus heights and physics), so the 16,384 tiles the limits
+  allow were 18 GB, which ran a 16 GB machine out of memory in the
+  landscape stress test. `TerrainMeshes::coarse_far` (on; the editor
+  tells it the camera each frame) builds a tile over 128 m from the
+  camera from every 2nd, 4th or 8th sample: the coarsest whose surface
+  stays within 0.0003 of its distance of the samples it skips
+  (`tile_deviation`, measured when a tile's heights are looked at: 0.6
+  of a pixel at 4K, 0.3 at 1080p), so level ground far off is 128
+  triangles and a stomped tile stays fine until its crater is under a
+  pixel deep; and however rough once its vertices would be closer than
+  0.002 of the distance (`k_coarse_spacing`: every 2nd sample of 1 m
+  ground from 1 km, every 8th from 4 km), which bounds any ground at
+  about 2 GB (`terrain_memory`, `get_terrain`'s `memory_mb`). Each frame
+  256 tiles are looked over for the camera's place; one to build finer
+  or coarser waits in a queue of its own (the finer first) that joins
+  the build queue only while that is short, so a stomp or a brush is
+  never behind them, and their uploads share the frame's 0.5 ms. A tile
+  gets coarser only at 0.6 of the bound (0.9 of the distance), so one
+  on the line is not built back and forth. Tiles of different strides
+  share every vertex the coarser has along their edge and meet on their
+  skirts, as tiles drawn at different levels of detail do (the editor's
+  tiles always have skirts; without, all stay fine). A tile with a hole
+  keeps every sample. Relief, physics, scatter and foliage read the
+  heights, not the meshes. The commands that add tiles refuse ground
+  whose bound would take over half the machine's RAM
   (`EditorState::machine_memory`, `platform::physical_memory`) and say
-  how many tiles fit: the 16,384 tiles the limits allow are 18 GB, which
-  ran a 16 GB machine out of memory in the landscape stress test. Ground
-  that size is an open world's, which keeps the tiles within its load
-  radius only (1,536 m: some 1,800 tiles, 2 GB).
+  how many tiles fit. An open world keeps the tiles within its load
+  radius only (1,536 m: some 1,800 tiles), its far ones coarse too.
 - **Scatter (N3 part 6).** Rules for strewing things over the ground
   (`engine/world/include/giant/world/scatter.h`; the layer types are scene
   data in `scene.h`, saved with scenes and in world.json). A layer's points

@@ -120,7 +120,8 @@ def main() -> int:
         t = tool("get_terrain")
         m = t.get("meshes", {})
         return {"tiles": t["tiles"], "drawn": m.get("tiles"), "building": m.get("building"),
-                "triangles": m.get("triangles")}
+                "triangles": m.get("triangles"), "coarse": m.get("coarse"), "restriding": m.get("restriding"),
+                "memory_mb": t.get("memory_mb")}
 
     def row(step, cmd_ms=None, times=None, lost=False, extra=None):
         r = {"step": step, "cmd_ms": None if cmd_ms is None else round(cmd_ms, 2)}
