@@ -1070,12 +1070,23 @@ struct PostPush {
     u32 target; // write descriptor: the level made, or the histogram's bins
     u32 width;  // of what is made (the histogram: the image)
     u32 height;
-    u32 flags;  // bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped
+    u32 flags;  // bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look
     float strength;
     float levels;
-    u32 pad[2];
+    float grain;       // the image, with flags bit 4: film grain's strength
+    u32 grain_seed;    // the frame's
+    float balance[3];  // the white balance: times the light before the tone mapper
+    float vignette;    // how dark the corners
+    float lift[3];
+    float vignette_start;
+    float inverse_gamma[3];
+    float grain_cell;  // frame pixels a grain (supersampling's scale)
+    float gain[3];
+    float aspect;      // width over height
 };
-static_assert(sizeof(PostPush) == 48);
+static_assert(sizeof(PostPush) == 112);
+static_assert(offsetof(PostPush, balance) == 48 && offsetof(PostPush, lift) == 64 && offsetof(PostPush, inverse_gamma) == 80 &&
+              offsetof(PostPush, gain) == 96); // (each three a register's start, as post.slang's float3s)
 
 // occluders.slang's capsule: view space (camera at the origin looking down -Z); albedo rgb8 (r in the low byte).
 struct GpuOccluder {

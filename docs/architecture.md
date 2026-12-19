@@ -2677,7 +2677,17 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
     it moves saturation a little too, as a film's does. Light is held
     under 65504 before any curve, so a blazing highlight never makes
     inf / inf. Bad values (NaN, out of range)
-    are clamped or fall back on the CPU. The curve and look go in the
+    are clamped or fall back on the CPU. The picture's look
+    (`picture_look`, post.slang `look_of`): white balance
+    (`grade_temperature`, `grade_tint`: a multiplier on the light before
+    the curve, a white's brightness kept), then on the tone mapped colour
+    lift, gamma and gain a channel, a vignette and film grain (a hash of
+    the pixel and the frame: no texture, nothing kept between frames, a
+    grain a screen pixel under supersampling). It rides the image's last
+    pass in its push constants behind one flag bit, so the defaults cost
+    nothing and give the same image to the bit; an HDR screen's
+    highlights over the paper white keep their range (only gain and the
+    vignette scale them). The curve and look go in the
     frame constants (`FrameConstants::tone_mapper`, `tone`), and every
     place that tone maps (post, the dust over a flat background, hair and
     particles over what is shown as it is) calls `tone_map_frame`, a
@@ -9764,6 +9774,26 @@ flying shot's flight is cut at the first thing its aim meets (a thin
 board it would go through, or a glance off, are not followed; a resolved
 shot is); the far ground past the terrain's tiles is not met; there is no
 Doppler, and wind does not carry sound.
+
+Look zones (Unity's local Volumes; `world/look_zone.h`, editor
+`look_zone_commands.cpp`): a box or sphere with a picture look of its own
+(`ZoneLook`: white balance, lift, gamma, gain, vignette, grain, exposure
+stops, saturation, contrast, each "nothing" by default), kept with the
+scene or the world's index as text (only what is not a default written).
+Each frame main asks `world::look_at` for the looks at the camera: every
+zone's weight (0 outside, rising over `blend` metres in, `strength` at
+most; a reach test first, so far zones cost a few multiplies) and the
+looks laid one over the other as sums and products, so their order does
+not matter and vignettes and grain never pass 1 (a vignette begins at
+the zones' starts weighed by their vignettes; the whole is held to what
+one zone may ask). `lay_zone_look` puts the result over a copy of the
+view's render settings for the frame, held to their ranges;
+`render_settings` itself is never written. A look's exposure stops are
+not a setting: `zone_exposure` multiplies the frame's
+`Lighting::exposure`, so they apply at once, with auto exposure on or
+off and past its limits (it measures the light before exposure, so it
+does not fight them). Nothing is made
+or kept: 256 zones all round the camera cost a few microseconds.
 
 Sound emitters and reverb zones (s&box's sound points and Steam Audio
 reverb, Unity's AudioSource and AudioReverbZone; `world/soundscape.h`,
