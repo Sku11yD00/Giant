@@ -84,7 +84,7 @@ i64 cell_floor(double metres) { return static_cast<i64>(std::floor(metres / worl
 } // namespace
 
 void nav_obstacles(const world::Scene& scene, const world::Entity& e, const render::Renderer* renderer,
-                   const MeshLibrary* meshes, std::vector<nav::Obstacle>& out) {
+                   const MeshLibrary* meshes, std::vector<nav::Obstacle>& out, const LoosePieces* live) {
     if (e.body != world::BodyKind::fixed || e.swing.on) return; // (hidden ones collide too)
     if (e.shape == world::Shape::mesh && (!e.animation.clip.empty() || !e.animation.matched.empty())) return; // a character, moving
     const world::Transform& t = e.transform;
@@ -102,6 +102,14 @@ void nav_obstacles(const world::Scene& scene, const world::Entity& e, const rend
         loose.assign(kit->pieces.size(), 0);
         for (const world::KeptPiece& p : kept->pieces) {
             if (p.piece < loose.size()) loose[p.piece] = 1;
+        }
+    }
+    if (live != nullptr) {
+        if (const auto it = live->find(e.id); it != live->end()) {
+            if (loose.empty()) loose.assign(kit->pieces.size(), 0);
+            for (const sim::PiecePose& p : it->second) {
+                if (p.piece < loose.size()) loose[p.piece] = 1;
+            }
         }
     }
     for (u32 i = 0; i < kit->pieces.size(); ++i) {
@@ -152,7 +160,7 @@ void NavState::unplace(world::EntityId id) {
 void NavState::follow_one(const world::Scene& scene, world::EntityId id) {
     const world::Entity* e = scene.find(id);
     Placed now;
-    if (e != nullptr) nav_obstacles(scene, *e, m_renderer, m_meshes, now.boxes);
+    if (e != nullptr) nav_obstacles(scene, *e, m_renderer, m_meshes, now.boxes, m_loose);
     const auto it = m_placed.find(id);
     if (it != m_placed.end() && same(it->second.boxes, now.boxes)) return; // as it was (moved nothing that matters)
     unplace(id);
@@ -445,9 +453,32 @@ void NavState::refollow(const world::Scene& scene, usize count) {
     }
 }
 
+void NavState::follow_loose(const world::Scene& scene) {
+    if (m_loose == nullptr && m_loose_seen.empty()) return;
+    // (Only the broken placements: a wrecked town's few hundred, looked at by count each frame.)
+    if (m_loose != nullptr) {
+        for (const auto& [id, poses] : *m_loose) {
+            usize& seen = m_loose_seen[id];
+            if (seen == poses.size()) continue;
+            seen = poses.size();
+            follow_one(scene, id);
+        }
+    }
+    for (auto it = m_loose_seen.begin(); it != m_loose_seen.end();) {
+        if (m_loose != nullptr && m_loose->contains(it->first)) {
+            ++it;
+            continue;
+        }
+        const world::EntityId id = it->first; // whole again (simulating stopped): in the way again
+        it = m_loose_seen.erase(it);
+        follow_one(scene, id);
+    }
+}
+
 void NavState::update(const world::Scene& scene) {
     ++m_frame;
     follow_water(scene);
+    follow_loose(scene);
     refollow(scene, refollows_per_frame);
     // Tiles finished: kept (a tile whose inputs changed meanwhile is kept
     // for now and built again).

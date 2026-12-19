@@ -31,6 +31,7 @@
 #include "giant/core/jobs.h"
 #include "giant/nav/nav.h"
 #include "giant/render/renderer.h"
+#include "giant/sim/scene_physics.h"
 #include "giant/world/scene.h"
 
 #include <deque>
@@ -45,9 +46,13 @@ namespace giant::editor {
 
 class LiveReport;
 
-// The boxes an entity stands in the way with (none for those that do not).
+// Kit placements' pieces knocked loose while simulating, by placement (ScenePhysics::piece_poses).
+using LoosePieces = std::unordered_map<world::EntityId, std::vector<sim::PiecePose>>;
+
+// The boxes an entity stands in the way with (none for those that do not). `loose`: pieces knocked
+// loose while simulating (left out, as the scene's kept damage's are).
 void nav_obstacles(const world::Scene& scene, const world::Entity& e, const render::Renderer* renderer,
-                   const MeshLibrary* meshes, std::vector<nav::Obstacle>& out);
+                   const MeshLibrary* meshes, std::vector<nav::Obstacle>& out, const LoosePieces* loose = nullptr);
 
 // More cells than this under an entity's footprint: kept apart (m_large).
 inline constexpr usize k_large_cells = 64;
@@ -66,6 +71,11 @@ public:
     // Each frame: finished tiles taken, tiles checked and started, searches
     // moved on (at most nodes_per_frame samples between them).
     void update(const world::Scene& scene);
+    // The pieces knocked loose while simulating (not owned; null: none): a building brought down
+    // while playing is walked through, not round, once its tiles are built again (each update
+    // looks over the broken placements for those whose loose pieces changed). Stopping (no loose
+    // pieces) puts it back in the way.
+    void set_loose(const LoosePieces* loose) { m_loose = loose; }
     u32 nodes_per_frame = 1536;  // about 0.7 ms
     u32 tiles_in_flight = 2;
     u32 checks_per_frame = 32;   // built tiles looked at for changed inputs
@@ -144,6 +154,9 @@ private:
         std::vector<world::CellCoord> cells;
     };
     std::unordered_map<world::EntityId, Placed> m_placed;
+    const LoosePieces* m_loose = nullptr;
+    std::unordered_map<world::EntityId, usize> m_loose_seen; // placements with loose pieces, how many last followed
+    void follow_loose(const world::Scene& scene);
     std::unordered_map<world::CellCoord, std::vector<world::EntityId>, world::CellCoordHash> m_in_cell;
     std::unordered_map<world::CellCoord, u64, world::CellCoordHash> m_stamp; // the cell's entities changed
     std::unordered_set<world::EntityId> m_large; // placed with no cells: looked at for every tile
