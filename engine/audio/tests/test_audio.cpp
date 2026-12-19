@@ -936,3 +936,32 @@ GIANT_TEST("audio pan: equal power left to right by where it is heard from; shar
     }
     GIANT_CHECK(kept->samples.size() == 4800);
 }
+
+GIANT_TEST("audio mixer: an ambience sends into the tail (it rings on after it stops); a room sets the tail's length") {
+    // A short click looped, sent into the tail or not: after it is turned off the tail rings on only when sent.
+    const auto ring_after = [](float send, float room) {
+        Mixer m;
+        Sound click;
+        click.samples.assign(k_sample_rate / 10, 0.0f);
+        click.samples[0] = 1.0f;
+        const SoundId id = m.add_sound(std::move(click));
+        if (room > 0.0f) m.set_room(room);
+        Ambience a;
+        a.sound = id;
+        a.gain = 1.0f;
+        a.reverb_send = send;
+        m.set_ambience(0, a);
+        render(m, 1.0);
+        a.gain = 0.0f; // (eased off over about a quarter second: then only the tail)
+        m.set_ambience(0, a);
+        const auto after = render(m, 2.0);
+        return std::pair{rms_of(after, 0, k_sample_rate * 3 / 2, k_sample_rate * 2), m.stats().reverb_seconds};
+    };
+    const auto dry = ring_after(0.0f, 8.0f);
+    const auto wet = ring_after(1.0f, 0.0f);
+    const auto hall = ring_after(1.0f, 8.0f);
+    std::printf("    tail 1.5-2 s after: unsent %.6f, sent %.6f (%.1f s), in an 8 s room %.6f (%.1f s)\n", dry.first, wet.first,
+                wet.second, hall.first, hall.second);
+    GIANT_CHECK(hall.first > 4.0f * dry.first && hall.first > wet.first);
+    GIANT_CHECK(hall.second > 7.0f && wet.second < 1.5f);
+}

@@ -890,6 +890,32 @@ def player_gate(tool, call, check):
     check(tool("get_key_binds")["presses"] == 1, "a key pressed under a menu does nothing")
     tool("open_menu", {"menu": "none"})
     tool("unbind_key", {"all": True})
+    # A camera rig: the view put 10 m over the player's eyes at once, then back to them.
+    eye = tool("get_player")["eye"]
+    tool("set_camera_rig", {"name": "smoke", "kind": "fixed", "position": [eye[0], eye[1] + 10, eye[2] + 0.5], "collide": False})
+    tool("use_camera_rig", {"name": "smoke", "blend": 0})
+    call("ping")
+    call("ping")
+    rigs = tool("get_camera_rigs")
+    seen = tool("get_player")["camera"]
+    check(rigs["playing"]["active"] == "smoke" and rigs["playing"]["drives"] and abs(seen[1] - (eye[1] + 10)) < 0.5,
+          f"a camera rig sets the view in play, got {rigs}, camera {seen}")
+    tool("use_camera_rig", {"blend": 0})
+    tool("remove_camera_rig", {"all": True})
+    # A trigger zone round the player: in play, the frame after, it goes in and its command runs.
+    eye = tool("get_player")["eye"]
+    tool("set_trigger", {"name": "smoke", "shape": "sphere", "position": eye, "size": 20,
+                         "on_enter": [{"command": "show_toast", "args": {"text": "A zone", "seconds": 30}}]})
+    started = time.monotonic()
+    while time.monotonic() - started < 30:
+        call("ping")
+        zones = tool("get_triggers")
+        if zones["playing"]["runs"] >= 1:
+            break
+    check(zones["zones"][0]["playing"]["inside"] == 1 and zones["zones"][0]["playing"]["enters"] == 1
+          and zones["playing"]["last"] == {"zone": "smoke", "command": "show_toast", "enter": True, "ok": True},
+          f"a trigger zone round the player runs its command in play, got {zones}")
+    tool("remove_trigger", {"all": True})
     screen = {"type": "panel", "stretch": [True, True], "children": [
         {"type": "text", "id": "ammo", "text": "Ammo {ammo}", "anchor": [1, 1], "offset": [-40, -40]},
         {"type": "button", "id": "go", "text": "Go", "size": [200, 50], "anchor": [0.5, 0.5]}]}
@@ -1377,9 +1403,10 @@ def main() -> int:
         editor.stdin.flush()
 
         names = {t["name"] for t in call("tools/list")["tools"]}
-        for expected in ("get_engine_info", "set_clear_color", "undo", "get_log", "quit_editor", "get_animation",
-                         "get_swing", "find_path", "get_nav", "walk_to", "get_walker", "grow", "stop_growth", "get_growth", "growth_pulse", "set_growth_pulse", "get_growth_pulses", "set_footfalls", "follow", "stop_following", "get_followers", "offer_hand", "pick_up", "put_down", "withdraw_hand", "get_hands", "set_limbs", "get_limbs", "ride", "dismount", "get_ride", "order", "get_orders", "bind_key", "unbind_key", "press_key", "get_key_binds", "get_footfalls", "play_sound", "speak",
-                         "record_audio", "get_audio", "save_game", "load_game", "list_saves", "get_save",
+        for expected in ("get_engine_info", "get_profiler", "set_profiler", "save_profile", "set_clear_color", "undo", "get_log", "quit_editor", "get_animation",
+                         "get_swing", "find_path", "get_nav", "walk_to", "get_walker", "grow", "stop_growth", "get_growth", "growth_pulse", "set_growth_pulse", "get_growth_pulses", "set_footfalls", "follow", "stop_following", "get_followers", "offer_hand", "pick_up", "put_down", "withdraw_hand", "get_hands", "set_limbs", "get_limbs", "ride", "dismount", "get_ride", "order", "get_orders", "bind_key", "unbind_key", "press_key", "get_key_binds", "set_camera_rig", "remove_camera_rig", "get_camera_rigs", "use_camera_rig", "shake_camera", "set_trigger", "remove_trigger", "get_triggers", "enable_trigger", "get_footfalls", "play_sound", "speak",
+                         "record_audio", "get_audio", "set_sound_emitter", "remove_sound_emitter", "get_sound_emitters", "play_sound_emitter",
+                         "set_reverb_zone", "remove_reverb_zone", "get_reverb_zones", "save_game", "load_game", "list_saves", "get_save",
                          "set_autosave", "travel_player", "set_player_view", "set_player_start", "get_player_start", "get_game_ui", "set_game_ui", "show_toast", "ui_load_screen",
                          "ui_remove_screen", "ui_set_values", "ui_click", "ui_key", "get_ui_events",
                          "get_ui_screen", "ui_set_marker", "ui_remove_marker", "get_ui_markers", "ui_fade", "get_menu", "open_menu",
@@ -1388,6 +1415,15 @@ def main() -> int:
 
         info = tool("get_engine_info")
         check(info["frames_completed"] >= 0, "engine info")
+        profile = tool("get_profiler", {"frames": 1})
+        check(profile["kept"] >= 1 and len(profile["frames"]) == 1 and profile["frames"][0]["ms"] >= 0,
+              f"the profiler keeps frames, got {profile}")
+        tool("show_panel", {"name": "Profiler"})  # (drawn a few frames: its bars, with frames kept)
+        for _ in range(3):
+            call("ping")
+        check(tool("set_profiler", {"paused": True})["paused"] and not tool("set_profiler", {"paused": False})["paused"],
+              "the profiler pauses and resumes")
+        tool("show_panel", {"name": "Profiler", "open": False})
         late_reader_gate(editor, tool, call, check)
 
         way = tool("find_path", {"from": [0, 0, 0], "to": [5, 0, 0]})
@@ -1398,6 +1434,21 @@ def main() -> int:
         check(len(heard["taps"]) >= 1 and abs(heard["taps"][0]["delay"] - heard["distance"] / 343.0) < 1e-6,
               "play_sound is heard late by its distance")
         check(tool("get_audio")["played"] == 1, "get_audio answers")
+        # A sound emitter and a reverb zone where the camera is: heard, and the camera in the room, a frame later.
+        here = tool("get_camera")["position"]
+        tool("set_sound_emitter", {"name": "smoke", "sound": "tone", "position": [here[0] + 5, here[1], here[2]]})
+        tool("set_reverb_zone", {"name": "smoke", "position": here, "size": 50, "seconds": 4})
+        started = time.monotonic()
+        while time.monotonic() - started < 30:
+            call("ping")
+            emitter = tool("get_sound_emitters", {"name": "smoke"})["emitters"][0]
+            room = tool("get_reverb_zones")["room"]
+            if "heard" in emitter and room is not None:
+                break
+        check(emitter.get("heard", {}).get("distance", 99) < 5.5 and (room or {}).get("zone") == "smoke",
+              f"a sound emitter is heard and the camera is in its reverb zone, got {emitter} {room}")
+        tool("remove_sound_emitter", {"all": True})
+        tool("remove_reverb_zone", {"all": True})
         shot = tool("fire", {"origin": [0, 2, -200], "direction": [0, 0, 1], "resolve": True})
         check("heard" in shot and len(shot["heard"]["report"]["taps"]) >= 1, "a shot is heard")
 

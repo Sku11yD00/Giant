@@ -85,8 +85,11 @@ struct Ambience {
     float lowpass = 20000.0f;
     Vec3 direction{0, 0, 1};
     float spread = 1.0f;
+    // Of its level, sent into the reverb tail (0 to 4): a place's sound rings in the room it is heard in.
+    float reverb_send = 0.0f;
 };
-inline constexpr usize k_max_ambience = 8;
+// (The editor's: 0 to 3 the water heard, 4 on the scene's sound emitters.)
+inline constexpr usize k_max_ambience = 19; // (the editor: 4 the water's, 3 the weather's, 12 sound emitters)
 
 struct MixerStats {
     u32 voices = 0;      // playing now (or waiting for their first tap)
@@ -126,6 +129,9 @@ public:
     // The whole mix heard through a lowpass at `hz` (under water: a few
     // hundred; 20000: none), eased over about a tenth of a second.
     void set_muffle(float hz);
+    // The tail's length where the listener is (a reverb zone's, seconds), eased as a play's is; while
+    // set, plays no longer change it. 0: none (each play that feeds the tail sets it, as made).
+    void set_room(float seconds);
     // (The ambience too: every slot set to none, faded out in a moment, not
     // cut; set again, it comes back. The muffle is kept.)
     void stop_all();
@@ -158,6 +164,7 @@ private:
     std::unique_ptr<Reverb> m_reverb;
     std::unique_ptr<std::array<Bed, k_max_ambience>> m_beds;
     float m_muffle_hz = 20000.0f, m_muffle_target = 20000.0f;
+    float m_room = 0.0f; // set_room's (audio thread's copy)
     std::array<float, 2> m_muffle_z{};
     std::vector<float> m_send; // scratch: the reverb's input, per frame
     // Stats, written by the audio thread.

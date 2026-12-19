@@ -27,6 +27,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace giant::editor {
@@ -252,9 +253,66 @@ public:
     const WaterHeard& water_heard() const { return m_water_heard; }
     static constexpr float k_under_muffle = 400.0f;
 
+    // The scene's sound emitters and reverb zones (world/soundscape.h), each frame after set_water,
+    // with the listener at `listener` (the camera now) and an entity's place by `where` (none: gone,
+    // its emitter silent):
+    // - emitters: the k_emitter_slots loudest heard there (each its loudness by distance, the air
+    //   taking its highs, faded out over the last fifth of its reach) are played round and round
+    //   (audio::Ambience slots 7 on, after the weather's), each keeping its slot while it stays among them. One that
+    //   something stands in front of (a ray from the listener stopping `size`, at least 0.5 m,
+    //   short of it, as a shot's report is traced: bodies and the terrain, not characters) is heard
+    //   at `through` of its level with its highs over 900 Hz gone. Rays a frame: those heard, then
+    //   the others in turn, k_emitter_casts in all; the rest keep what they last found.
+    // - the reverb zone the listener is most in (world::reverb_zone_weight; ties: the smaller) sets
+    //   the tail's length (Mixer::set_room) and how much of each sound played meanwhile goes into
+    //   it (its wet, faded in over the zone's blend), the emitters' too; none: as traced.
+    // About a microsecond an emitter and a zone, and a ray each of those heard.
+    using EntityPlace = std::function<std::optional<DVec3>(u64 id)>;
+    void set_soundscape(const world::Scene& scene, const PhysicsState* physics, const DVec3& listener,
+                        const EntityPlace& where);
+    static constexpr u32 k_first_emitter_slot = k_weather_slot + 3; // (after the weather's three)
+    static constexpr u32 k_emitter_slots = static_cast<u32>(audio::k_max_ambience) - k_first_emitter_slot;
+    // (The water's four, the weather's three and the emitters' each have slots of their own:
+    // two that shared one would each silence the other's sound every frame.)
+    static constexpr u32 k_weather_slots = 3;
+    static_assert(k_weather_slot >= 4 && k_first_emitter_slot >= k_weather_slot + k_weather_slots && k_emitter_slots == 12);
+    static constexpr u32 k_emitter_casts = 16;
+    static constexpr float k_occluded_lowpass = 900.0f;
+    struct EmitterHeard {
+        std::string name;
+        u32 slot = 0;          // the ambience slot
+        float gain = 0.0f;     // as played
+        float lowpass = 20000.0f;
+        double distance = 0.0;
+        bool occluded = false;
+    };
+    const std::vector<EmitterHeard>& emitters_heard() const { return m_emitters_heard; }
+    u64 emitter_casts() const { return m_emitter_casts; } // rays cast for emitters, ever
+    // A game turning an emitter on or off for this play (play_sound_emitter); forgotten by
+    // clear_emitter_overrides (play stopping). The scene's own `playing` stays as it is.
+    void set_emitter_playing(const std::string& name, bool playing);
+    void clear_emitter_overrides();
+    // Those of emitters the scene no longer has let go (a removed one's switch is not a new one's of its name).
+    void keep_emitter_overrides(const world::Scene& scene);
+    std::optional<bool> emitter_playing_override(const std::string& name) const;
+    const std::map<std::string, bool>& emitter_overrides() const { return m_emitter_overrides; } // (saved with a game)
+    struct Room {
+        std::string zone;
+        float weight = 0.0f; // 0 to 1
+        float seconds = 1.0f, wet = 0.0f;
+    };
+    const std::optional<Room>& room() const { return m_room; } // none: in no zone
+    // A play as heard in the room (the reverb zone the listener is in): sent to the mixer.
+    void send(audio::Play play);
+    struct Sent {
+        float reverb_send = 0.0f, reverb_seconds = 0.0f;
+    };
+    const Sent& last_sent() const { return m_last_sent; } // the last play's tail, as sent (tests, tools)
+
     // The scene as a sound meets it: the physics' ray (null: none) within
     // physics_reach, the terrain marched past it, the nearer hit taken.
-    audio::RayCast ray_cast(const world::Scene& scene, const PhysicsState* physics) const;
+    // `skip_entity` (read at each cast; null or 0: none): that entity's bodies are let through too.
+    audio::RayCast ray_cast(const world::Scene& scene, const PhysicsState* physics, const u64* skip_entity = nullptr) const;
     double physics_reach = 1000.0;
 
     // `sound` made at `at`, `loudness` its level at 1 m, heard at the listener now; `rate`: how fast it
@@ -426,6 +484,35 @@ private:
     WaterHeard m_water_heard;
     std::optional<audio::Heard> m_last;
     std::vector<float> m_scratch; // headless renders
+
+    // set_soundscape's: per scene emitter (by index; its name to tell it is the same one).
+    struct EmitterKept {
+        std::string name;
+        bool looked = false, occluded = false;
+        bool top = false; // (set_soundscape's, while it runs: among those heard)
+        std::string sound_name;                   // what `sound` was found for
+        audio::SoundId sound = audio::k_no_sound; // (sounds are never taken away: kept once found)
+        u32 slot = 0;     // 0: none (else the slot + 1)
+    };
+    std::vector<EmitterKept> m_emitters;
+    struct Candidate {
+        u32 index = 0;
+        audio::SoundId sound = audio::k_no_sound;
+        float level = 0.0f; // heard, occlusion as last found
+        float open = 0.0f;  // heard with nothing between
+        double distance = 0.0;
+        DVec3 at{};
+    };
+    std::vector<Candidate> m_candidates; // in the scene's order
+    std::vector<Candidate> m_top;        // the loudest, loudest first
+    std::vector<EmitterHeard> m_emitters_heard;
+    std::map<std::string, bool> m_emitter_overrides;
+    u32 m_cast_cursor = 0;
+    u64 m_emitter_casts = 0;
+    bool m_emitters_sounding = false; // a slot was given last frame (else none to clear)
+    std::optional<Room> m_room;
+    float m_room_sent = 0.0f; // the tail's length last given the mixer (set_room)
+    Sent m_last_sent;
 
     // Drop-in lip sync (load): the bakes' results, handed over from the worker under m_lip_mutex
     // (m_lips_landed counts them, so a frame with none takes no lock).

@@ -68,6 +68,22 @@ WaterBatch pack_water(std::span<const WaterVertex> vertices, std::span<const u32
         g.rapids = std::isfinite(v.rapids) ? std::clamp(v.rapids, 0.0f, 1.0f) : 0.0f;
         g.slope = pack_slope(v.slope_x) | (pack_slope(v.slope_z) << 16);
         g.look = (v.look < fallback_look ? v.look : fallback_look) | (v.swell ? k_water_swell_bit : 0u);
+        if (v.fall_time >= 0.0f && std::isfinite(v.fall_time)) {
+            // A fall's sheet: where on it (the look's spare bits), its width for the rapids (all white).
+            // (One of no width is drawn as the river's white water: the shader knows a sheet by its width.)
+            const float width = clamp_or(v.fall_width, 0.0f, k_water_fall_width_most, 0.0f);
+            const float across = width > 0.0f ? clamp_or(v.fall_across / width, 0.0f, 1.0f, 0.0f) : 0.0f;
+            const float time = std::min(v.fall_time, k_water_fall_time_most);
+            if (width > 0.0f) {
+                g.look |= k_water_fall_bit |
+                          (static_cast<u32>(std::lround(across * static_cast<float>(k_water_fall_across_most)))
+                           << k_water_fall_across_shift) |
+                          (static_cast<u32>(std::lround(time * 256.0f)) << k_water_fall_time_shift);
+                g.rapids = width;
+            } else {
+                g.rapids = 1.0f;
+            }
+        }
     }
     const usize triangles = indices.size() / 3;
     if (triangles > k_max_water_triangles) out.overflow = true;

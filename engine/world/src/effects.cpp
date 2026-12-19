@@ -99,6 +99,9 @@ std::vector<ParticleLook> make_looks() {
         l.form = ParticleForm::streak;
         l.lit = false;
         l.soft = 0.05f;
+        l.collide = ParticleCollision::bounce; // (skitter off floors and walls, then lie glowing out)
+        l.bounce = 0.35f;
+        l.friction = 0.4f;
         out.push_back(l);
     }
     {
@@ -143,21 +146,21 @@ std::vector<ParticleLook> make_looks() {
         l.opacity_start = 0.25f;
         l.opacity_end = 0.0f;
         l.gravity = 0.0f;
-        l.buoyancy = 0.25f; // (rising off the pool in billows; at 0.1 it lay in a low band)
+        l.buoyancy = 0.45f; // (rising off the pool in billows; at 0.1, and 0.25, it lay in a low band: PC sandbox3)
         l.drag = 1.0f;
         l.wobble = 0.8f;
         l.soft = 1.5f;
         out.push_back(l);
     }
     {
-        ParticleLook l = look("splash"); // white water churned up at a fall's foot: thick billows, short-lived
-        l.life_min = 0.8f;
-        l.life_max = 1.6f;
-        l.size_start = 0.5f;
-        l.size_end = 2.5f;
-        l.color_start = {0.92f, 0.94f, 0.96f};
-        l.color_end = {0.9f, 0.92f, 0.95f};
-        l.opacity_start = 0.75f;
+        ParticleLook l = look("splash"); // white water churned up at a fall's foot: thick billows rolling off it
+        l.life_min = 1.5f;
+        l.life_max = 3.0f;
+        l.size_start = 0.6f;
+        l.size_end = 3.0f;
+        l.color_start = {0.97f, 0.98f, 1.0f};
+        l.color_end = {0.95f, 0.97f, 1.0f};
+        l.opacity_start = 1.0f; // (at 0.75 the ground showed through: beige, like dust, PC water_sandbox4)
         l.opacity_end = 0.0f;
         l.gravity = 0.15f; // (hanging and rolling over the pool: at 0.5 they landed in half a second and sat still)
         l.buoyancy = 0.1f;
@@ -185,6 +188,7 @@ std::vector<ParticleLook> make_looks() {
         l.wobble = 0.4f;
         l.lit = false;
         l.soft = 0.05f;
+        l.collide = ParticleCollision::die; // (gone against a ceiling or wall)
         out.push_back(l);
     }
     {
@@ -242,6 +246,9 @@ std::vector<ParticleLook> make_looks() {
         l.wind = 0.1f;
         l.form = ParticleForm::streak;
         l.soft = 0.02f;
+        l.collide = ParticleCollision::bounce;
+        l.bounce = 0.3f;
+        l.friction = 0.5f;
         out.push_back(l);
     }
     {
@@ -258,6 +265,9 @@ std::vector<ParticleLook> make_looks() {
         l.wind = 0.1f;
         l.form = ParticleForm::streak;
         l.soft = 0.02f;
+        l.collide = ParticleCollision::bounce;
+        l.bounce = 0.25f;
+        l.friction = 0.5f;
         out.push_back(l);
     }
     {
@@ -274,6 +284,7 @@ std::vector<ParticleLook> make_looks() {
         l.drag = 2.0f;
         l.wobble = 0.5f;
         l.soft = 0.02f;
+        l.collide = ParticleCollision::stick; // (settle on roofs, branches and the ground)
         out.push_back(l);
     }
     {
@@ -424,6 +435,24 @@ std::optional<ParticleForm> particle_form_from_string(std::string_view name) {
     return std::nullopt;
 }
 
+const char* to_string(ParticleCollision collide) {
+    switch (collide) {
+    case ParticleCollision::bounce: return "bounce";
+    case ParticleCollision::stick: return "stick";
+    case ParticleCollision::die: return "die";
+    case ParticleCollision::none: break;
+    }
+    return "none";
+}
+
+std::optional<ParticleCollision> particle_collision_from_string(std::string_view name) {
+    if (name == "none") return ParticleCollision::none;
+    if (name == "bounce") return ParticleCollision::bounce;
+    if (name == "stick") return ParticleCollision::stick;
+    if (name == "die") return ParticleCollision::die;
+    return std::nullopt;
+}
+
 const char* to_string(EmitterShape shape) {
     switch (shape) {
     case EmitterShape::point: return "point";
@@ -464,6 +493,15 @@ std::optional<std::string> check_particle_look(const ParticleLook& l) {
                   number("wind", l.wind, -k_max_look_pull, k_max_look_pull),
                   number("wobble", l.wobble, 0.0f, k_max_look_size),
                   number("soft", l.soft, 0.0f, k_max_look_size),
+                  number("bounce", l.bounce, 0.0f, 1.0f),
+                  number("friction", l.friction, 0.0f, 1.0f),
+                  l.bounces >= 1 && l.bounces <= k_max_look_bounces
+                      ? std::string{}
+                      : "bounces must be from 1 to " + std::to_string(k_max_look_bounces),
+                  (l.collide == ParticleCollision::none || l.collide == ParticleCollision::bounce ||
+                   l.collide == ParticleCollision::stick || l.collide == ParticleCollision::die)
+                      ? std::string{}
+                      : std::string("collide must be none, bounce, stick or die"),
                   (l.form == ParticleForm::puff || l.form == ParticleForm::streak) ? std::string{}
                                                                                      : std::string("form must be puff or streak")});
 }

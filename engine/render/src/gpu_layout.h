@@ -1002,7 +1002,8 @@ struct SkyParams {
     // slowly, so a jump moves the eye through the rain's slant and never bends it (sky_common.slang
     // falling_kind).
     float fall_lift;
-    float pad_sky[2];
+    float place_y; // the camera's height wrapped at k_weather_wrap metres (a fall's face patterned down it: water.slang)
+    float pad_sky;
     GpuStormCell storms[12]; // render::k_max_storms
 };
 static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell));
@@ -1277,9 +1278,9 @@ inline constexpr u32 k_unbuilt = ~1u;   // a slot not built yet: use the next co
 // Water (shaders/water.slang; src/water.h packs them).
 struct WaterVertex {
     float position[3]; // camera-relative
-    u32 look;          // its look; the top bit: rides the swell (k_water_swell_bit)
+    u32 look;          // its look (low nine bits); the top bit: rides the swell (k_water_swell_bit); a fall's sheet: water.h's k_water_fall_*
     float flow[2];
-    float rapids; // 0 to 1
+    float rapids; // 0 to 1 (a fall's sheet: its width in metres)
     u32 slope;    // the surface's slope x, z: snorm16 each (low, high) of k_water_slope_most
 };
 static_assert(sizeof(WaterVertex) == 32);
@@ -1363,16 +1364,19 @@ struct WaterPush {
 static_assert(sizeof(WaterPush) == 128); // (all push constants hold)
 
 // One particle in the ring (effects plan FX1, particles.h): where and how
-// it was born, all the closed form needs (particles.slang's Particle).
+// it was born, all the closed form needs (particles.slang's Particle). A
+// particle that bounces is one record a leg: each from where the last met
+// the world, at the age it did (`start`), all with the first's `born`, seed
+// and life (so its look and wobble go on by its whole age).
 struct Particle {
     float position[3]; // at birth, relative to the ring's anchor (metres)
     u32 born;          // the particle clock at birth (microseconds, wrapping)
     float velocity[3]; // at birth (m/s)
     float life;        // seconds
     float air[3];      // the air it takes the speed of (m/s, the wind at birth)
-    float stop;        // age it stops at, on the ground (>= life: never)
-    float lift;        // m/s^2 up (gravity down, buoyancy up)
-    float drag;        // 1/s
+    float stop;        // age it stops at, on the ground (>= life: never; negative: it is gone at -stop)
+    u32 lift_drag;     // halves: lift (m/s^2 up: gravity down, buoyancy up) low, drag (1/s) high
+    float start;       // age this record begins at (a bounce's leg: its motion from there; before: not drawn)
     float size;        // its style's sizes are scaled by
     u32 seed_style;    // seed << 8 | style
 };

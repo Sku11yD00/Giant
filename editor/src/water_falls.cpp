@@ -1,5 +1,7 @@
 #include "water_falls.h"
 
+#include "water_meshes.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -26,6 +28,7 @@ u32 seed_of(u64 count, u32 kind) {
 // Owed a whole number this frame: the fraction carried, at most `most` (the rest dropped, not owed).
 u32 owed(double& carry, double rate, double seconds, u32 most) {
     carry += rate * seconds;
+    if (!(carry >= 0.0)) carry = 0.0; // (a rate gone wrong: none owed)
     const double whole = std::floor(carry);
     carry -= whole;
     return static_cast<u32>(std::min(whole, static_cast<double>(most)));
@@ -51,67 +54,55 @@ std::vector<WaterFalls::Fall> WaterFalls::find(std::span<const world::Water> wat
         const auto drop_of = [&](usize p) {
             return static_cast<double>(path[p].level) - static_cast<double>(path[p + 1].level);
         };
-        // Stretch p's slope (point p to p + 1): its drop a metre along (a drop over none: as steep as can be).
-        const auto slope = [&](usize p) {
-            const double d = drop_of(p);
-            if (!(d > 0.0)) return 0.0;
-            const double a = along(p);
-            return a > 1e-9 ? d / a : std::numeric_limits<double>::infinity();
-        };
-        const auto steep = [&](usize p) { return slope(p) >= k_fall_slope; };
-        // Downstream at point q: along the stretches beside it with any length (level, unit).
-        const auto downstream = [&](usize q, float& dx, float& dz) {
-            const usize from = q > 0 ? q - 1 : q, to = q + 1 < n ? q + 1 : q;
-            double x = path[to].x - path[from].x, z = path[to].z - path[from].z;
-            double len = std::hypot(x, z);
-            if (!(len > 1e-6)) { // (both sides a hair: the whole river's way)
-                x = path[n - 1].x - path[0].x;
-                z = path[n - 1].z - path[0].z;
-                len = std::hypot(x, z);
-            }
-            if (!(len > 1e-6)) {
-                dx = 1.0f;
-                dz = 0.0f;
-                return;
-            }
-            dx = static_cast<float>(x / len);
-            dz = static_cast<float>(z / len);
-        };
-        // The falls among stretches lo .. hi - 1 (all steep), in order down the river: the steepest
-        // part, and what is on either side of it looked at again (a fall of its own, or none).
-        const auto split = [&](auto& self, usize lo, usize hi) -> void {
-            if (lo >= hi) return;
-            usize most = lo;
-            for (usize q = lo; q < hi; ++q) {
-                if (slope(q) > slope(most)) most = q;
-            }
-            const double core = k_fall_core * slope(most);
-            usize top = most, foot = most + 1;
-            while (top > lo && slope(top - 1) >= core) --top;
-            while (foot < hi && slope(foot) >= core) ++foot;
-            self(self, lo, top);
-            const double drop = static_cast<double>(path[top].level) - static_cast<double>(path[foot].level);
-            if (drop >= k_fall_least) {
+        // Where each fall's sheet comes down (WaterMeshes::fall_sheets: thrown off its lips, running
+        // down the rock between): a fall of its own wherever it lands after k_fall_least or more of
+        // drop (a shorter landing's drop goes on to the next), and at its end what is left.
+        for (const WaterMeshes::FallSheet& sheet : WaterMeshes::fall_sheets(water, w)) {
+            if (sheet.rows.size() < 2) continue;
+            double from = sheet.rows.front().y;
+            usize from_point = sheet.top;
+            bool any = false;
+            for (usize k = 1; k < sheet.rows.size(); ++k) {
+                const WaterMeshes::FallRow& r = sheet.rows[k];
+                const bool last = k + 1 == sheet.rows.size();
+                if (!last) {
+                    // Part way down: only where it comes down out of the air on to water running
+                    // gently enough to be a foot (steeper, it is the same fall going on down the rock).
+                    if (!(sheet.rows[k - 1].air && !r.air) || r.stretch + 1 >= n) continue;
+                    const double run = along(r.stretch);
+                    if (!(run > 1e-6) || drop_of(r.stretch) / run > k_fall_foot_slope) continue;
+                }
+                const double drop = from - r.y;
+                if (!(drop >= k_fall_least) && !(last && !any)) continue;
+                if (!(drop > 0.0)) continue;
                 Fall f;
                 f.water = static_cast<u32>(i);
+                const usize top = std::min(from_point, n - 2);
                 f.top = static_cast<u32>(top);
-                f.foot = static_cast<u32>(foot);
-                f.at = {path[foot].x, static_cast<double>(path[foot].level), path[foot].z};
-                downstream(foot, f.dir_x, f.dir_z);
+                // (Its foot: the path point at or after where it lands, within the fall's own.)
+                const usize under = std::min(r.stretch, n - 2);
+                f.foot = static_cast<u32>(std::clamp(std::min(under + 1, sheet.foot), top + 1, n - 1));
+                f.at = {r.x, r.y, r.z};
+                f.dir_x = static_cast<float>(r.tx);
+                f.dir_z = static_cast<float>(r.tz);
                 f.drop = static_cast<float>(drop);
-                f.width = std::max(path[foot].width, 0.1f);
+                f.width = std::max(static_cast<float>(2.0 * r.half), 0.1f);
                 f.flow = w.flow;
-                f.shortest = along(top);
-                for (usize q = top; q < foot; ++q) f.shortest = std::min(f.shortest, along(q));
-                // Where its spray falls back: the lowest water within two widths downstream.
+                f.shortest = along(f.top);
+                for (usize q = f.top; q < f.foot; ++q) f.shortest = std::min(f.shortest, along(q));
+                // Where its spray falls back: the lowest water within two widths downstream of where it lands.
                 f.land = f.at.y;
                 const double limit = 2.0 * static_cast<double>(f.width);
                 double gone = 0.0;
-                for (usize q = foot; q + 1 < n; ++q) {
-                    const double a = along(q);
+                for (usize q = under; q + 1 < n; ++q) {
+                    // (Its first stretch: what is left of it past the landing.)
+                    const double share = q == under ? 1.0 - std::clamp(r.part, 0.0, 1.0) : 1.0;
+                    const double a = along(q) * share;
+                    const double falls_by = std::max(drop_of(q), 0.0) * share;
+                    const double level = static_cast<double>(path[q + 1].level) + falls_by;
                     if (gone + a >= limit) { // (the level part way along this stretch)
                         const double t = a > 1e-9 ? (limit - gone) / a : 1.0;
-                        f.land = std::min(f.land, static_cast<double>(path[q].level) - t * drop_of(q));
+                        f.land = std::min(f.land, std::min(level, f.at.y) - t * falls_by);
                         break;
                     }
                     gone += a;
@@ -119,19 +110,10 @@ std::vector<WaterFalls::Fall> WaterFalls::find(std::span<const world::Water> wat
                 }
                 f.land -= 0.02;
                 out.push_back(f);
+                any = true;
+                from = r.y;
+                from_point = under;
             }
-            self(self, foot, hi);
-        };
-        usize p = 0;
-        while (p + 1 < n) {
-            if (!steep(p)) {
-                ++p;
-                continue;
-            }
-            usize end = p; // (the run's stretches p .. end - 1)
-            while (end + 1 < n && steep(end)) ++end;
-            split(split, p, end);
-            p = end;
         }
     }
     return out;
@@ -241,7 +223,7 @@ void WaterFalls::update(EffectsState& effects, std::span<const world::Water> wat
         const float churn = static_cast<float>(churn_speed);
         const float billow = std::min(0.6f + 0.08f * static_cast<float>(std::sqrt(static_cast<double>(f.drop * f.width))), 3.0f);
         const double foot_ground = static_cast<double>(f.width) * (0.4 * half + 0.1 * static_cast<double>(f.drop) + billow);
-        const double billow_area = 2.25 * static_cast<double>(billow * billow); // (its look 0.5 to 2.5 across)
+        const double billow_area = 3.7 * static_cast<double>(billow * billow); // (its look 0.6 to 3 across: size squared over its life)
         const double splash_thick = k_splash_layers * foot_ground / billow_area / k_splash_life;
         const double splash_rate =
             std::min(k_splash_per_width * static_cast<double>(f.width) * std::sqrt(std::max(static_cast<double>(f.drop), 1.0)) *

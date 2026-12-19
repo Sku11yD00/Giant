@@ -890,6 +890,9 @@ bool Renderer::init() {
     water.vertex = shaders::water_vs();
     water.pixel = shaders::water_ps();
     water.name = "water";
+    // (A fall's sheet covers part of its pixels, water.slang's veil: blended over what is drawn behind it;
+    // all other water writes its pixels whole, as without.)
+    water.blend = rhi::BlendMode::alpha;
     m_water = m_device.create_pipeline(water);
     rhi::GraphicsPipelineDesc particles;
     particles.vertex = shaders::particles_vs();
@@ -1868,7 +1871,7 @@ bool Renderer::set_foliage_heights(i32 tile_x, i32 tile_z, std::vector<float> he
     return m_foliage_heights->set(tile_x, tile_z, std::move(bytes));
 }
 
-bool Renderer::set_foliage_crush(i32 tile_x, i32 tile_z, std::vector<u32> texels) {
+bool Renderer::set_foliage_crush(i32 tile_x, i32 tile_z, std::span<const u32> texels) {
     std::vector<u8> bytes(texels.size() * 4);
     if (!texels.empty()) std::memcpy(bytes.data(), texels.data(), bytes.size());
     return m_foliage_crush->set(tile_x, tile_z, std::move(bytes));
@@ -4806,7 +4809,7 @@ bool Renderer::shade_mirror(rhi::CommandList& cmd, const FrameData& data, const 
 void Renderer::update_particles(rhi::CommandList& cmd, const FrameInput& frame) {
     const double seconds = frame.particle_seconds >= 0.0f ? frame.particle_seconds : frame.delta_seconds;
     const ParticleRing::Frame& f = m_particles->update(frame.particle_bursts, frame.particle_styles, seconds,
-                                                       frame.view.position, frame.wind);
+                                                       frame.view.position, frame.wind, frame.particle_world);
     const std::span<const gpu::Particle> born = m_particles->born_records();
     if (born.empty()) {
         return;
@@ -4918,6 +4921,10 @@ void Renderer::particle_stats() {
     m_stats.particles_born = p.born;
     m_stats.particles_dropped = p.dropped;
     m_stats.particles_cut = p.cut;
+    m_stats.particles_traced = p.traced;
+    m_stats.particles_hits = p.hits;
+    m_stats.particles_casts = p.casts;
+    m_stats.particles_untraced = p.untraced;
 }
 
 void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const FrameInput& frame) {
@@ -8621,6 +8628,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     };
     p.place[0] = wrap_place(cam.x);
     p.place[1] = wrap_place(cam.z);
+    p.place_y = wrap_place(cam.y);
     // (A pixel of the target's: supersampling draws the streaks no thinner.)
     p.pixel_angle = 2.0f * std::tan(degrees_to_radians(std::clamp(frame.view.vertical_fov_degrees, 1.0f, 170.0f)) * 0.5f) /
                     static_cast<float>(std::max(m_height, 1u)) * m_super_scale;

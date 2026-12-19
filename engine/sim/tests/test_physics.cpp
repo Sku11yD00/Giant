@@ -5,6 +5,8 @@
 #include "giant_test.h"
 
 #include <cmath>
+#include <chrono>
+#include <cstdio>
 
 using namespace giant;
 using namespace giant::sim;
@@ -172,4 +174,49 @@ GIANT_TEST("physics: a convex hull made once is scaled and mirrored without bein
     GIANT_CHECK(std::fabs(hit_at({0.0, 0.0, 0.0}, {1.0f, 0.0f, 0.0f}) - 9.0) < 0.01);
     GIANT_CHECK(std::fabs(hit_at({10.0, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}) - 8.5) < 0.01);
     GIANT_CHECK(std::fabs(hit_at({10.0, 0.0, 10.0}, {0.0f, 0.0f, -1.0f}) - 8.0) < 0.01);
+}
+
+GIANT_TEST("physics stress: short surface-only casts over rolling ground among boxes, as particles' chords") {
+    // What a particle's chord costs: 2,048 short segments over a 256 x 256 height grid at 0.5 m
+    // with 400 boxes standing on it (printed; the particles' cast budget is set from it).
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    BodyDesc ground;
+    HeightShape h;
+    h.samples = 256;
+    h.spacing = 0.5f;
+    h.heights.resize(256u * 256u);
+    for (u32 j = 0; j < 256; ++j) {
+        for (u32 i = 0; i < 256; ++i) {
+            h.heights[j * 256 + i] = 2.0f * std::sin(0.07f * static_cast<float>(i)) * std::cos(0.05f * static_cast<float>(j));
+        }
+    }
+    ground.position = {-64.0, 0.0, -64.0};
+    ground.parts.push_back({h});
+    GIANT_CHECK(physics.add(ground) != k_no_body);
+    for (u32 k = 0; k < 400; ++k) {
+        BodyDesc box;
+        box.position = {-50.0 + 5.0 * static_cast<double>(k % 20), 2.5, -50.0 + 5.0 * static_cast<double>(k / 20)};
+        box.parts.push_back({BoxShape{{0.5f, 1.0f, 0.5f}}});
+        GIANT_CHECK(physics.add(box) != k_no_body);
+    }
+    physics.step(1.0 / 60.0);
+    PhysicsWorld::RayFilter surfaces;
+    surfaces.surfaces_only = true;
+    u32 met = 0;
+    u32 state = 12345;
+    const auto next = [&] {
+        state = state * 1664525u + 1013904223u;
+        return static_cast<float>(state >> 8) / 16777216.0f;
+    };
+    constexpr u32 k_casts = 2048;
+    const auto start = std::chrono::steady_clock::now();
+    for (u32 c = 0; c < k_casts; ++c) {
+        const DVec3 from{-40.0 + 80.0 * next(), 1.0 + 3.0 * next(), -40.0 + 80.0 * next()};
+        const Vec3 way = normalize_or_zero(Vec3{next() - 0.5f, next() - 0.8f, next() - 0.5f});
+        if (physics.raycast(from, way, 0.3 + 1.7 * static_cast<double>(next()), surfaces)) ++met;
+    }
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    std::printf("[stress] %u surface-only casts, %u met: %.2f ms (%.2f us a cast)\n", k_casts, met, ms, 1000.0 * ms / k_casts);
+    GIANT_CHECK(met > 0 && met < k_casts);
 }

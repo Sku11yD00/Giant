@@ -302,7 +302,9 @@ void PhysicsState::drive_posed(const world::Scene& scene, const std::unordered_m
         // Faster than k_drive_jump_speed over the frame (a cut, a loop going round): there at once.
         const bool jump = last != m_drive_last.end() &&
                           length(pose.position - last->second) > std::max(k_drive_jump_least, k_drive_jump_speed * std::max(seconds, 0.0));
-        if (m_bodies.drive(id, pose, jump)) m_drive_last[id] = pose.position;
+        (void)m_bodies.drive(id, pose, jump);
+        // (Also while its kinematic body waits to be made: a cut on the frame it is first moved is seen.)
+        m_drive_last[id] = pose.position;
     }
 }
 
@@ -540,7 +542,7 @@ usize PhysicsState::dent(world::Scene& scene, const world::Dent& dent, const DVe
     restore_ground(scene); // (stopped and started again since: that first)
     std::vector<world::CellCoord> changed;
     m_ground.dent(scene.terrain, dent, at.x, at.z, changed);
-    m_crush.press(dent, at.x, at.z, m_crushed); // (foliage bends where the ground did not change too)
+    m_crush.press(dent, at.x, at.z, m_crushed, &m_jobs); // (foliage bends where the ground did not change too)
     if (m_crushed.size() > 4 * world::k_max_crush_tiles) sort_cells(m_crushed); // (nobody taking them: kept short)
     if (!changed.empty()) {
         if (m_dents.size() == k_dents_kept) {

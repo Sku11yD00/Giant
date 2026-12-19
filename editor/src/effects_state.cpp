@@ -50,6 +50,8 @@ DVec3 plus(const DVec3& a, const Vec3& b) {
 
 } // namespace
 
+static_assert(world::k_max_look_bounces == render::k_max_particle_bounces);
+
 render::ParticleStyle to_style(const world::ParticleLook& l) {
     render::ParticleStyle s;
     s.life_min = l.life_min;
@@ -70,6 +72,15 @@ render::ParticleStyle to_style(const world::ParticleLook& l) {
     s.shape = l.form == world::ParticleForm::streak ? render::ParticleShape::streak : render::ParticleShape::puff;
     s.lit = l.lit;
     s.soft = l.soft;
+    switch (l.collide) {
+    case world::ParticleCollision::bounce: s.collide = render::ParticleCollide::bounce; break;
+    case world::ParticleCollision::stick: s.collide = render::ParticleCollide::stick; break;
+    case world::ParticleCollision::die: s.collide = render::ParticleCollide::die; break;
+    case world::ParticleCollision::none: s.collide = render::ParticleCollide::none; break;
+    }
+    s.bounce = l.bounce;
+    s.friction = l.friction;
+    s.bounces = l.bounces;
     return s;
 }
 

@@ -406,6 +406,13 @@ public:
     // Sent twice before then, it goes where it was last sent; put
     // somewhere with set_transform meanwhile, it stays there.
     void move_kinematic(BodyId id, const DVec3& position, const Quat& rotation);
+    // A kinematic body's shape scaled by `by` along its own axes from the shape it was made with
+    // (rescaled again: from that same shape, never compounded; `by` all 1: as made). What rested on
+    // it or it now reaches into is woken (pushed out, or falling, by the next step). Each new scale
+    // is a small shape made (Jolt's scaled shapes are fixed). False (left as it is): not a
+    // kinematic body, a character's or a bone, or a scale its shape cannot take (zero, not finite,
+    // a sphere made uneven, or skewing a part turned within it).
+    bool rescale_kinematic(BodyId id, Vec3 by);
 
     // Moves time on by `seconds` (see the top of this file); returns the
     // fixed steps run.
@@ -618,8 +625,14 @@ public:
     // and with fixed_only only fixed ones: what something can rest on for good.
     // With `body`, only that body; and with `part` too, only that part of
     // it (a compound's: RayHit::part), the others passed through.
+    // With surfaces_only, a ray starting inside a convex body meets nothing there (not a hit at its
+    // start) and back faces are passed through: only surfaces met from outside (what a particle
+    // leaving one meets next). A ray starting exactly on a convex face and going in passes
+    // through that body (Jolt meets a face only past the start); a particle is born off the
+    // surface for that.
     struct RayFilter {
         bool fixed_only = false;
+        bool surfaces_only = false;
         std::function<bool(BodyId, u64)> accept;
         BodyId body = k_no_body;
         std::optional<u32> part;

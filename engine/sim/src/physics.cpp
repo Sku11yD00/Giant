@@ -2308,6 +2308,43 @@ void PhysicsWorld::move_kinematic(BodyId id, const DVec3& position, const Quat& 
     }
 }
 
+namespace {
+// Marks a ScaledShape made by rescale_kinematic (its inner shape: the one the body was made with).
+constexpr JPH::uint64 k_rescaled_shape = 0x6769616e74726573ull; // "giantres"
+} // namespace
+
+bool PhysicsWorld::rescale_kinematic(BodyId id, Vec3 by) {
+    if (!contains(id) || !finite(by) || m_impl->is_character_body(from_id(id))) return false;
+    if (m_impl->ragdoll_bones.contains(id)) return false;
+    JPH::BodyInterface& bodies = m_impl->bodies_interface();
+    if (bodies.GetMotionType(from_id(id)) != JPH::EMotionType::Kinematic) return false;
+    JPH::RefConst<JPH::Shape> base = bodies.GetShape(from_id(id));
+    if (base == nullptr) return false;
+    if (base->GetSubType() == JPH::EShapeSubType::Scaled && base->GetUserData() == k_rescaled_shape) {
+        base = static_cast<const JPH::ScaledShape*>(base.GetPtr())->GetInnerShape();
+    }
+    const bool plain = std::fabs(by.x - 1.0f) < 1e-6f && std::fabs(by.y - 1.0f) < 1e-6f && std::fabs(by.z - 1.0f) < 1e-6f;
+    JPH::RefConst<JPH::Shape> made = base;
+    if (!plain) {
+        const JPH::Vec3 scale = to_jolt(by);
+        if (by.x == 0.0f || by.y == 0.0f || by.z == 0.0f || !base->IsValidScale(scale)) return false;
+        JPH::Ref<JPH::Shape> scaled = new JPH::ScaledShape(base, scale);
+        scaled->SetUserData(k_rescaled_shape);
+        made = scaled;
+    }
+    // (Kinematic: no mass to bring in line.) What rested on it or now meets it is woken, over where
+    // it was and where it now reaches: a shrink leaves nothing asleep in the air.
+    const auto bounds = [&] {
+        const JPH::BodyLockRead lock(m_impl->system.GetBodyLockInterfaceNoLock(), from_id(id));
+        return lock.Succeeded() ? lock.GetBody().GetWorldSpaceBounds() : JPH::AABox();
+    };
+    JPH::AABox around = bounds();
+    bodies.SetShape(from_id(id), made, false, JPH::EActivation::Activate);
+    around.Encapsulate(bounds());
+    if (around.IsValid()) m_impl->wake_in(around);
+    return true;
+}
+
 u32 PhysicsWorld::step(double seconds) {
     const auto start = std::chrono::steady_clock::now();
     m_moved.clear();
@@ -2764,9 +2801,26 @@ std::optional<RayHit> PhysicsWorld::raycast(const DVec3& origin, const Vec3& dir
         } part_filter;
         part_filter.compound = static_cast<const JPH::CompoundShape*>(root.GetPtr());
         part_filter.part = *filter.part;
+        JPH::RayCastSettings settings;
+        if (filter.surfaces_only) {
+            settings.SetBackFaceMode(JPH::EBackFaceMode::IgnoreBackFaces);
+            settings.mTreatConvexAsSolid = false;
+        }
         JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> closest;
-        m_impl->system.GetNarrowPhaseQuery().CastRay(ray, JPH::RayCastSettings{}, closest, {}, {}, body_filter,
-                                                     part_filter);
+        m_impl->system.GetNarrowPhaseQuery().CastRay(ray, settings, closest, {}, {}, body_filter, part_filter);
+        if (!closest.HadHit()) return std::nullopt;
+        result = closest.mHit;
+    } else if (filter.surfaces_only) {
+        JPH::RayCastSettings settings;
+        settings.SetBackFaceMode(JPH::EBackFaceMode::IgnoreBackFaces);
+        settings.mTreatConvexAsSolid = false;
+        JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> closest;
+        if (filter.fixed_only) {
+            const JPH::SpecifiedBroadPhaseLayerFilter broad{JPH::BroadPhaseLayer(layers::fixed)};
+            m_impl->system.GetNarrowPhaseQuery().CastRay(ray, settings, closest, broad, {}, body_filter);
+        } else {
+            m_impl->system.GetNarrowPhaseQuery().CastRay(ray, settings, closest, {}, {}, body_filter);
+        }
         if (!closest.HadHit()) return std::nullopt;
         result = closest.mHit;
     } else if (filter.fixed_only) {

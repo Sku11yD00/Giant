@@ -994,6 +994,14 @@ static const float k_crown_relief = 0.6; // of a far wood's crowns' slopes kept 
 static const float k_wood_sheen = 0.5; // of the sky and sun mirrored off a far wood's voxels, kept
 static const float k_crown_mean = 0.5; // a far wood's crowns' height on the whole (of the tallest's top)
 static const float k_crown_foot = 0.75; // a far wood's colour at its crowns' foot (shaded leaves), of its top's
+// A thin far wood's crowns (voxel_march.slang's cut_keep under 1) stand apart, their sides seen as a
+// drawn tree's are, most of each in its own shade or its neighbours': with a thick wood's shading
+// they were all lit tops, 1.6 times as light on the whole as the trees drawn beside them and
+// paler (the owner's PC, 2026-12-18: green 0.20 against 0.13, the darkest tenth 0.12 against 0.045).
+static const float k_thin_foot = 0.5;   // its colour at a crown's foot, of its top's
+static const float k_thin_shade = 0.3;  // the sun left at a crown's foot (to all of it from k_thin_lit up it)
+static const float k_thin_lit = 0.7;
+static const float k_thin_sheen = 0.25; // of the mirrored sky and sun, kept (k_wood_sheen's for it)
 // The lighting view's surfaces: plain white-grey, the light alone.
 static const float3 k_lighting_albedo = float3(0.75, 0.75, 0.75);
 static const uint k_view_lighting = 5;
@@ -1826,6 +1834,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 // standing out of it, lit a little less than a top's).
                 const bool on_wall = wood && woods.w < -2.0;
                 const bool on_crown = wood && (woods.w >= 0.0 || on_wall);
+                const bool thin = wood && cut_keep(packed) < 1.0;
                 // (Crowns smaller than a few pixels are taken as their mean, their normal as the
                 // wood's: no sparkle of light and dark crowns far out.)
                 const float crown_detail = saturate(k_crown_size / (4.0 * far_pixel) - 0.5);
@@ -1847,7 +1856,10 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 }
                 float3 albedo = lighting_view ? k_lighting_albedo : unpack_color(packed);
                 if (on_crown && !lighting_view) {
-                    albedo *= lerp(k_crown_foot, 1.0, crown_h);
+                    albedo *= lerp(thin ? k_thin_foot : k_crown_foot, 1.0, crown_h);
+                }
+                if (thin && on_crown) {
+                    sun *= lerp(k_thin_shade, 1.0, smoothstep(0.0, k_thin_lit, crown_h));
                 }
                 float far_rough = k_far_roughness;
                 float far_metal = 0.0;
@@ -1871,7 +1883,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 // (k_wood_sheen of it: with all of it a dark wood's far tiles were grey and pale
                 // beside its trees drawn, with none dark and flat).
                 if (wood) {
-                    color = lerp(far_diffuse, color, k_wood_sheen);
+                    color = lerp(far_diffuse, color, thin ? k_thin_sheen : k_wood_sheen);
                 }
                 float far_through = 1.0;
                 if (sky_on) {
