@@ -10,6 +10,7 @@ giant_module(world
   src/height_map.cpp
   src/ground_recipe.cpp
   src/recipe_water.cpp
+  src/roads.cpp
   src/scatter.cpp
   src/scatter_graph.cpp
   src/dense_mask.cpp
@@ -34,6 +35,7 @@ giant_module_tests(world
     tests/test_ground_recipe.cpp
     tests/test_scatter.cpp
     tests/test_dense_mask.cpp
+    tests/test_roads.cpp
     tests/test_crush_map.cpp
     tests/test_weather.cpp
     tests/test_clock.cpp

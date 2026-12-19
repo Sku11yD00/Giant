@@ -57,15 +57,18 @@ public:
     // A second, for each cubic metre a second of power (drop x flow x width), and at most.
     static constexpr double k_mist_per_power = 0.12;
     static constexpr double k_mist_most = 160.0;
-    static constexpr double k_mist_layers = 6.0;  // puffs over each spot of its cloud's ground, at most
+    static constexpr double k_mist_layers = 10.0;  // puffs over each spot of its cloud's ground, at most
     static constexpr double k_mist_life = 6.0;    // seconds, the mist look's (4 to 8)
-    static constexpr double k_mist_climb = 0.3;   // of the drop: as high as mist is born
+    static constexpr double k_mist_climb = 0.45;   // of the drop: as high as mist is born
     static constexpr double k_spray_per_power = 0.6;
     static constexpr double k_spray_most = 600.0;
+    static constexpr double k_splash_per_width = 3.0; // white billows a second at its foot, a metre of its width, by the root of its drop
+    static constexpr double k_splash_layers = 10.0;    // billows over each spot of its foot's water, at most
+    static constexpr double k_splash_life = 2.25;     // seconds, the splash look's (1.5 to 3)
     // Mist puffs' size (times the mist look's): from, plus this times the
     // root of drop x width, at most.
     static constexpr float k_mist_size_from = 0.6f;
-    static constexpr float k_mist_size_per = 0.12f;
+    static constexpr float k_mist_size_per = 0.2f;
     static constexpr float k_mist_size_most = 10.0f;
     static constexpr u32 k_most_bursts = 24; // a fall's a frame, of each
 
@@ -106,6 +109,7 @@ public:
         u32 near = 0;    // giving this frame (within k_reach)
         u32 mist = 0;    // particles given this frame
         u32 spray = 0;
+        u32 splash = 0;  // white billows churned up at its foot
         u32 cut = 0;     // left out by the budgets
     };
 
@@ -131,6 +135,7 @@ private:
     std::vector<std::pair<double, u32>> m_order; // this frame's near ones: (distance, fall), nearest first
     std::vector<double> m_mist_carry;  // by fall
     std::vector<double> m_spray_carry;
+    std::vector<double> m_splash_carry;
     u64 m_version = 0;
     bool m_found = false;
     u64 m_count = 0; // bursts given, all told (each one's seed)

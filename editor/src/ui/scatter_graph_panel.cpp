@@ -137,6 +137,7 @@ void ScatterGraphPanel::brush_layer(const std::string& name) {
     b.enabled = true;
     b.ring_at.reset(); // (show_scatter_graph's circle: the pointer shows it now)
     m_state.brush.enabled = false; // (one brush has the mouse)
+    m_state.path_draw.enabled = false;
     m_hidden_frames = 0;           // (the panel is brought up: a few frames to show)
 }
 
@@ -927,7 +928,7 @@ void ScatterGraphPanel::draw_brush() {
     if (ImGui::Checkbox("Brush (left mouse in the viewport)", &on)) {
         b.enabled = on;
         b.ring_at.reset(); // (show_scatter_graph's circle: the pointer shows it now)
-        if (on) m_state.brush.enabled = false; // (one brush has the mouse)
+        if (on) m_state.brush.enabled = m_state.path_draw.enabled = false; // (one tool has the mouse)
     }
     if (ImGui::BeginCombo("Brushes", b.layer.empty() ? "(pick a layer)" : b.layer.c_str())) {
         for (const world::ScatterLayer& l : m_state.scene.scatter) {
