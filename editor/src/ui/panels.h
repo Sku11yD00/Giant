@@ -59,6 +59,7 @@ private:
     void draw_terrain_brush(); // the viewport brush's settings (EditorState::brush)
     void draw_terrain_layers(); // the ground's layers (set_terrain_layers)
     void draw_ground_recipe();  // the ground recipe's steps (set_ground_recipe)
+    void draw_path_pen();       // the path pen's points over the viewport
     void draw_scatter();       // the scatter layers' main settings
     void draw_water();         // the lakes, rivers and sea: level, waves, shown
     void draw_effects();       // effects running, and buttons playing each once

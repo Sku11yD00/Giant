@@ -188,6 +188,7 @@ private:
     bool m_shown = false;
     float m_scale = 1.0f;
     float m_width = 0.0f, m_height = 0.0f; // the last frame's (0: none yet)
+    ui::Rect m_area{};                     // where its screens, toasts and subtitles go: the viewport between the panels
     u32 m_fade_color = 0;
     float m_fade_alpha = 0.0f, m_fade_target = 0.0f, m_fade_rate = 0.0f; // alpha a second
     double m_build_ms = 0.0;

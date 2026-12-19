@@ -89,3 +89,28 @@ GIANT_TEST("exposure: easing moves at most the speed given, faster brightening t
     GIANT_CHECK(ease_exposure(std::nanf(""), 4.0f, 3.0f, 1.0f, 0.5f) == 4.0f);
     GIANT_CHECK(ease_exposure(0.0f, 10.0f, std::nanf(""), -1.0f, std::nanf("")) == 0.0f);
 }
+
+GIANT_TEST("exposure: by day, the black of space far under the lit planet is not metered") {
+    std::array<u32, k_exposure_bins> bins{};
+    bins[10] = 600; // space: most of the view, about 13 stops under the planet
+    bins[45] = 400; // the lit planet and its limb
+    float stops = 0.0f;
+    GIANT_CHECK(histogram_stops(bins, 0.1f, 0.9f, stops));
+    const float both = stops;
+    GIANT_CHECK(both < exposure_bin_stops(40)); // metered with space: the planet burns
+    GIANT_CHECK(histogram_stops(bins, 0.1f, 0.9f, stops, 9.0f));
+    GIANT_CHECK(std::abs(stops - exposure_bin_stops(45)) < 1e-3f);
+    // A view whose dark is within 9 stops of its bright part is metered as it was.
+    std::array<u32, k_exposure_bins> day{};
+    day[30] = 500; // shade
+    day[45] = 500; // sunlit
+    float plain = 0.0f;
+    GIANT_CHECK(histogram_stops(day, 0.1f, 0.9f, plain));
+    GIANT_CHECK(histogram_stops(day, 0.1f, 0.9f, stops, 9.0f));
+    GIANT_CHECK(std::abs(stops - plain) < 1e-4f);
+    // Nonsense is kept sane: no drop, or a reference out of range.
+    GIANT_CHECK(histogram_stops(bins, 0.1f, 0.9f, stops, std::nanf("")));
+    GIANT_CHECK(std::abs(stops - both) < 1e-4f);
+    GIANT_CHECK(histogram_stops(bins, 0.1f, 0.9f, stops, 9.0f, 7.0f));
+    GIANT_CHECK(std::isfinite(stops));
+}

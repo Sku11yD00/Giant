@@ -946,7 +946,11 @@ Json particle_looks_json(std::span<const ParticleLook> looks) {
                         {"wobble", l.wobble},
                         {"form", to_string(l.form)},
                         {"lit", l.lit},
-                        {"soft", l.soft}});
+                        {"soft", l.soft},
+                        {"collide", to_string(l.collide)},
+                        {"bounce", l.bounce},
+                        {"friction", l.friction},
+                        {"bounces", l.bounces}});
     }
     return list;
 }
@@ -1176,6 +1180,12 @@ Json recipe_json(const GroundRecipe& recipe) {
             step["amount"] = s.amount;
             if (s.kind == RecipeStepKind::river) step["seed"] = s.seed;
             if (s.kind == RecipeStepKind::river && !s.water) step["water"] = false;
+            if (s.kind == RecipeStepKind::path) {
+                if (s.surface != none.surface) step["surface"] = path_surface_name(s.surface);
+                if (s.layer != none.layer) step["layer"] = s.layer;
+                if (s.edge != none.edge) step["edge"] = s.edge;
+                if (s.dip != none.dip) step["dip"] = s.dip;
+            }
             break;
         }
         case RecipeStepKind::erode:
@@ -1337,6 +1347,7 @@ Json scatter_json(std::span<const ScatterLayer> layers) {
         if (l.dense) layer["dense"] = true;
         if (l.dense || l.reach != none.reach) layer["reach"] = l.reach;
         if (l.keep_out_of_water != none.keep_out_of_water) layer["keep_out_of_water"] = l.keep_out_of_water;
+        if (l.keep_off_paths != none.keep_off_paths) layer["keep_off_paths"] = l.keep_off_paths;
         if (l.draw_distance != none.draw_distance) layer["draw_distance"] = l.draw_distance;
         Json items = Json::array();
         for (const ScatterItem& i : l.items) {
@@ -2272,6 +2283,21 @@ void read_particle_looks(Reader& root, std::vector<ParticleLook>& out, std::stri
         }
         r.boolean("lit", l.lit);
         r.number("soft", l.soft, 0, k_max_look_size);
+        // (Older scenes have none of these: they go through, as before.)
+        std::string collide = to_string(l.collide);
+        r.string("collide", collide, false, 16);
+        if (r.ok()) {
+            if (const auto c = particle_collision_from_string(collide)) {
+                l.collide = *c;
+            } else {
+                r.fail("collide", "must be none, bounce, stick or die");
+            }
+        }
+        r.number("bounce", l.bounce, 0, 1);
+        r.number("friction", l.friction, 0, 1);
+        i32 bounces = static_cast<i32>(l.bounces);
+        r.integer("bounces", bounces, 1, static_cast<i32>(k_max_look_bounces));
+        l.bounces = static_cast<u32>(std::max(bounces, 1));
         if (r.ok()) {
             if (const auto bad = check_particle_look(l)) r.fail("", *bad);
         }
@@ -4116,6 +4142,7 @@ void read_scatter_layer(const Json& json, const std::string& path, ScatterLayer&
     r.boolean("dense", l.dense);
     r.number("reach", l.reach, k_min_dense_reach, k_max_dense_reach);
     r.boolean("keep_out_of_water", l.keep_out_of_water);
+    r.boolean("keep_off_paths", l.keep_off_paths);
     r.number("draw_distance", l.draw_distance, 0, k_max_scatter_draw_distance);
     if (const Json* v = r.get("seed", false); v != nullptr && r.ok()) {
         if (!v->is_number_unsigned() || v->get<u64>() > 0xFFFF'FFFFull) {
@@ -4350,6 +4377,22 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
                 r.boolean("water", s.water);
             }
             r.number("amount", s.amount, -10000.0, 10000.0);
+            if (s.kind == RecipeStepKind::path) {
+                std::string surface = path_surface_name(s.surface);
+                r.string("surface", surface, false, 16);
+                if (!r.ok()) return;
+                const std::optional<PathSurface> known_surface = path_surface_of(surface);
+                if (!known_surface) {
+                    r.fail("surface", "must be plain, trail or road");
+                    return;
+                }
+                s.surface = *known_surface;
+                i32 layer = static_cast<i32>(s.layer);
+                r.integer("layer", layer, 0, 7);
+                s.layer = static_cast<u32>(layer);
+                r.number("edge", s.edge, 0.0, k_max_path_edge);
+                r.number("dip", s.dip, 0.0, k_max_path_dip);
+            }
             const Json* points = r.get("path", true);
             if (points == nullptr || !r.ok()) return;
             if (!points->is_array() || points->size() > k_max_recipe_path) {

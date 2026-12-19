@@ -497,7 +497,7 @@ Json entity_properties() {
             {"effect", {{"type", "string"},
                         {"maxLength", world::k_max_effect_name_bytes},
                         {"description", "The effect, by name: the scene's (create_effect), else a built-in one "
-                                        "(smoke, fire, sparks, dust_kick, spray, mist, embers, debris_chips, splinters, leaves, rain_splash, grit)."}}},
+                                        "(smoke, fire, sparks, dust_kick, spray, mist, splash, embers, debris_chips, splinters, leaves, rain_splash, grit)."}}},
             {"rate", number(0, world::k_max_effect_rate_scale,
                             "Times its emitters' rates (2: twice the smoke). Default 1.")}}},
           {"description", "An effect it runs where it stands while on (chimney smoke, a torch's fire, mist at a "
@@ -1045,7 +1045,8 @@ Json render_settings_json(const EditorState& state) {
               {"air_light", s.air_light},
               {"particles",
                {{"alive", s.particles}, {"born", s.particles_born}, {"dropped", s.particles_dropped},
-                {"cut", s.particles_cut}, {"drawn", s.particles_drawn}}},
+                {"cut", s.particles_cut}, {"drawn", s.particles_drawn}, {"traced", s.particles_traced},
+                {"hits", s.particles_hits}, {"casts", s.particles_casts}, {"untraced", s.particles_untraced}}},
               {"lamp_shadows",
                {{"lights", s.local_shadows}, {"drawn", s.local_shadow_drawn}, {"culls", s.local_shadow_culls},
                 {"waiting", s.local_shadow_waiting},

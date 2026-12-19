@@ -20,6 +20,8 @@ constexpr const char* k_kind_names[] = {"import", "stamp", "noise", "terrace", "
 constexpr const char* k_channel_names[] = {"pool", "pool_riffle", "plane_bed", "step_pool", "cascade", "falls"};
 
 bool takes_map(RecipeStepKind kind) { return kind == RecipeStepKind::import || kind == RecipeStepKind::stamp; }
+constexpr const char* k_surface_names[] = {"plain", "trail", "road"};
+
 bool takes_path(RecipeStepKind kind) { return kind == RecipeStepKind::river || kind == RecipeStepKind::path; }
 // Steps that read the ground the steps before leave over all their area (so a change anywhere under
 // them may move all of it).
@@ -160,6 +162,15 @@ std::optional<RecipeStepKind> recipe_step_kind_of(std::string_view name) {
     return std::nullopt;
 }
 
+const char* path_surface_name(PathSurface surface) { return k_surface_names[static_cast<usize>(surface)]; }
+
+std::optional<PathSurface> path_surface_of(std::string_view name) {
+    for (usize i = 0; i < std::size(k_surface_names); ++i) {
+        if (name == k_surface_names[i]) return static_cast<PathSurface>(i);
+    }
+    return std::nullopt;
+}
+
 std::optional<std::string> check_recipe_step(const RecipeStep& step) {
     if (static_cast<usize>(step.kind) >= std::size(k_kind_names)) return "kind is not a step's";
     if (step.name.size() > k_max_recipe_name) return "name must be at most " + std::to_string(k_max_recipe_name) + " bytes";
@@ -224,6 +235,24 @@ std::optional<std::string> check_recipe_step(const RecipeStep& step) {
         }
         if (step.kind == RecipeStepKind::path && !(step.amount >= 0.01f && step.amount <= 1.0f)) {
             return "a path's amount (its steepest grade, rise over run) must be 0.01 to 1";
+        }
+        if (step.kind == RecipeStepKind::path) {
+            if (static_cast<usize>(step.surface) >= std::size(k_surface_names)) return "surface is not a path's";
+            if (step.layer > 7) return "a path's layer must be 0 (none) to 7";
+            if (!(step.edge >= 0.0f && step.edge <= k_max_path_edge)) {
+                return "a path's edge must be 0 to " + std::to_string(static_cast<int>(k_max_path_edge)) + " metres";
+            }
+            if (!(step.dip >= 0.0f && step.dip <= k_max_path_dip)) {
+                return "a path's dip must be 0 to " + std::to_string(static_cast<int>(k_max_path_dip)) + " metres";
+            }
+            if (step.surface != PathSurface::plain) {
+                for (const RecipePathPoint& p : step.path) {
+                    if (p.width > k_max_surfaced_path_width) {
+                        return "a trail's or road's width must be at most " +
+                               std::to_string(static_cast<int>(k_max_surfaced_path_width)) + " metres";
+                    }
+                }
+            }
         }
     } else if (!step.path.empty()) {
         return "only a river or a path takes a path";
@@ -335,7 +364,10 @@ bool recipe_steps_alike(const RecipeStep& a, const RecipeStep& b) {
     case RecipeStepKind::river:
         return a.amount == b.amount && a.path == b.path && a.seed == b.seed;
     case RecipeStepKind::path:
-        return a.amount == b.amount && a.path == b.path;
+        // (A trail's dip is its ground; a road's ground is a plain path's; layer and edge are paint.)
+        return a.amount == b.amount && a.path == b.path &&
+               (a.surface == PathSurface::trail) == (b.surface == PathSurface::trail) &&
+               (a.surface != PathSurface::trail || a.dip == b.dip);
     case RecipeStepKind::erode:
         return a.amount == b.amount && a.seed == b.seed;
     }
@@ -344,6 +376,8 @@ bool recipe_steps_alike(const RecipeStep& a, const RecipeStep& b) {
 
 bool RecipeStep::operator==(const RecipeStep& other) const {
     return name == other.name && (!takes_map(kind) || made_with == other.made_with) && water == other.water &&
+           (kind != RecipeStepKind::path ||
+            (surface == other.surface && layer == other.layer && edge == other.edge && dip == other.dip)) &&
            recipe_steps_alike(*this, other);
 }
 
@@ -661,9 +695,14 @@ float channel_height(const RecipeStep& step, const RecipeChannel& c, double x, d
         const double level = mid(a.level, b.level), bed = mid(a.bed, b.bed);
         const double r = std::sqrt(d2);
         if (step.kind == RecipeStepKind::path) {
-            // Flat across but for a slight crown; cut into the ground beside it and built over dips,
-            // both fading out over the falloff.
-            const double surface = level - 0.02 * std::min(r, half);
+            // Flat across but for a slight crown (a trail: worn down in its middle, rising to its
+            // sides); cut into the ground beside it and built over dips, both fading out over the
+            // falloff.
+            double surface = level - 0.02 * std::min(r, half);
+            if (step.surface == PathSurface::trail) {
+                const double u = half > 0.0 ? std::min(r / half, 1.0) : 1.0;
+                surface = level - static_cast<double>(step.dip) * (1.0 - u * u);
+            }
             if (r <= half) return surface;
             if (falloff > 0.0 && r < half + falloff) return surface + (here - surface) * smooth01((r - half) / falloff);
             return here;

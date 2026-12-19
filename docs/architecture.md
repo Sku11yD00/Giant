@@ -1997,9 +1997,12 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   last third of the reach. Kinds together hide 1 - (1 - w1)(1 - w2)...,
   coloured by their shares; the hidden ground's bumps flatten and a
   clump-sized brightness noise keeps it from one flat sheet. The colour is
-  darkened a quarter (a meadow from afar shades itself), but only as the
+  darkened to 0.15 (a meadow from afar shades itself: the blades with
+  their shade read about that on the PC), but only as the
   blades' own ground shade (`grass_shade`, over the reach's last twelfth
-  and the shade grid's edge) fades out, so the two never stack. Masks are
+  and the shade grid's edge) fades out, so the two never stack. The soil
+  still seen between the far blades is in their shade: it keeps as much
+  light as it is seen, never under a fifth. Masks are
   read once a pixel (all masked kinds share the texel). A kind held by an
   area, outline or erased dabs fades out over 48 m past its reach (its
   mask tiles end a tile past it); one kept out of water alone counts on to
@@ -2121,9 +2124,28 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   changes wait as one region. Its voxel world builds the bricks under
   a tile again on its workers, each column a block of stand-in voxels
   (`voxel::BrickBuilder::add_block`: a voxel is whole from a cover of
-  `k_wood_whole` (0.35) up, and under it filled when the cover reaches
-  the dithered threshold of its column, the same all the way up it, so
-  a thin wood is a sparse field of whole squares and any other solid;
+  `k_wood_whole` (0.35) up; a thin wood's (from a quarter of that) is
+  filled too and keeps its share of the far field's crowns
+  (`voxel::cut_keep`, quarters in a cut voxel's lowest red and blue
+  bits, its red and blue then 4 bits each, rounded alike whatever is
+  kept): the march carves crowns only in that share of their squares, each
+  narrower by 0.85 times the root of that share (at full width they met
+  as a carpet),
+  and under its crowns' band and between them it is no wood at all, so
+  a thin wood is tree tops with the ground between them, not a field of
+  4 m squares (pale green blocks on the owner's PC, 2026-12-17, where a
+  scene's scatter reach was 600 m), in voxels under `k_thin_voxel`
+  (32 m: some 2 to 2.9 km out, crowns still some 7 pixels wide at 4K;
+  past that, gaps would sparkle: there a thin wood's voxel is a lower
+  slab, by its share kept, coloured towards its ground's, not a whole
+  wood standing nor whole columns), and not where what is over the
+  voxel is not known yet (a brick streaming in: whole meanwhile, not a
+  gap); a thin wood passed through leaves a thick wood behind it its
+  walls of leaves; cones take a thin wood as fog by its share kept
+  (`voxel_opacity`); thinner still,
+  a voxel is filled when the cover reaches a quarter of `k_wood_whole`
+  times the dithered threshold of its column, the same all the way up
+  it, keeping a quarter of its crowns;
   voxels filled and left out one by one, up the wood too, showed from
   afar as a checker of light and dark cubes and steps; its colour taken darker,
   `far_canopy_shade`: 0.83, 15% more or less in patches over 48 m
@@ -2741,6 +2763,22 @@ moved, turned off or given other numbers, and the ground follows.
   river or path reads all its length, a change anywhere under its area
   makes its whole area change (`recipe_changed_area`, and the editor for
   maps that changed).
+- **Trails and roads (roads piece 1).** A path step's `surface` is plain,
+  trail or road (`engine/world/include/giant/world/roads.h`). A trail is
+  worn `dip` metres down in its middle (a parabola to its sides) in place of
+  the crown. A trail or road with a `layer` paints that terrain layer over
+  itself, fading over `edge` metres past its sides (a trail's side wanders
+  by a third of the edge, from recipe_noise): the editor's TerrainPaintSync
+  raises that layer's weight in the tiles it hands the renderer, never in
+  the terrain's stored paint, so moving a path moves its paint and keeps the
+  hand painting. Each path's spline segments are listed by the tiles they
+  reach when the paths change, so a tile's path paint costs the segments
+  over it. Dense scatter layers keep off trails and roads (`keep_off_paths`,
+  default on) through the grass mask, where the cover is over a half; the
+  mask holds the paths as it holds water, and a moved path makes only its
+  old and new boxes' tiles again. The editor's path pen (Terrain panel,
+  "Draw trail" / "Draw road"; `editor/src/path_draw_tool.h`) lays points
+  with clicks on the ground and adds the step with set_ground_recipe.
 - **The water a river carries (piece 11b).** `recipe_waters`
   (`engine/world/include/giant/world/recipe_water.h`) makes, from each
   river step's channel and the ground as the recipe has just left it, a
@@ -5837,7 +5875,7 @@ waves' clock is the game's time (not a screenshot's; paused, it stands
 still; it keeps up with physics stepped by a command). `set_render_settings` `water` turns it
 off; `last_frame.water` counts triangles drawn, dropped and overflow.
 
-Waterfalls throw up mist and spray (W4d, `editor/src/water_falls.h`),
+Waterfalls throw up mist, spray and splash (W4d, `editor/src/water_falls.h`),
 made by themselves from the scene's rivers: a fall is a run of a visible,
 flowing river's stretches whose surface drops at least 0.35 m a metre,
 1.5 m or more in all (a sheer fall, two points a hair apart, too), cut
@@ -5846,17 +5884,25 @@ as steep), what lies on either side of that looked at again (steep rapids
 below a sheer drop, or a cascade above a sheer lip, are falls of their
 own), its
 foot that part's last point. Off each foot, across its width and a little
-downstream, the built-in `mist` (born up to 0.3 of the drop high, rising
-slowly, drifting on the current and the wind, puffs 0.6 plus 0.12 times
+downstream (a quarter of the drop out over its pool), the built-in `mist`
+(born up to 0.45 of the drop high, rising
+slowly, drifting on the current and the wind, puffs 0.6 plus 0.2 times
 the root of drop times width the look's size, at most 10) and `spray`
 (thrown up and out downstream at up to 0.3 of the falling water's speed,
-ending on the lowest water two widths on) are born by the fall's power,
-drop times flow times width: spray 0.6 a second for each, at most 600;
-mist 0.12, at most 160, and never more than keeps 6 puffs over each spot
+ending on the lowest water two widths on) and `splash` (white water
+churned up in billows hanging over its own pool all along its foot, out
+to 0.4 of its half width plus a tenth of the drop, at up to a quarter of
+the falling water's speed, the look's size 0.6 plus 0.08 times the root
+of drop times width, at most 3: the drops alone left a big fall's foot a
+thin flat strip; 3 a second a metre of its width times the root of its
+drop, less on a trickle under 1 m/s, never more than keeps 10 billows over
+each spot of its foot) are born; spray by the fall's power, drop times
+flow times width: 0.6 a second for each, at most 600;
+mist 0.12, at most 160, and never more than keeps 10 puffs over each spot
 of its cloud's ground (so its puffs, and the overdraw of standing in
 them, stay bounded however much power falls). Within 250 m of the camera
 all of it; farther, fewer mist puffs and bigger (down to a tenth), no
-spray past 500 m, nothing past 2.5 km; the nearest first. A river
+spray or splash past 500 m, nothing past 2.5 km; the nearest first. A river
 RiverBelow runs falls with the share of its flow coming down to the
 fall's foot (`RiverBelow::flow_at`: above the window all of it), and its
 centimetre step at the window's side is no fall.
@@ -5979,7 +6025,10 @@ how steeply its surface falls (none under 2 cm a metre, the most from
 neighbour is whiter, the white fades from the neighbour's to its own over
 the point's width (4 m at least, half the stretch at most), cut across
 there, so white water thins out instead of starting at a line (a waterfall
-stays one quad, all its own), and each point its
+stays one quad, all its own); below each fall (stretches 0.35 steep or more dropping
+1.5 m or more in all, as WaterFalls finds them: a recipe's fall is many
+metre-long steps) its plunge pool churns white, all at the foot, none 1.5
+times its drop on (a width, 4 m at least), over every stretch it reaches, and each point its
 stretches' own slopes averaged, so the lighting leans smoothly where the
 geometry folds (a waterfall's corners its own, the steepest: 10). Two
 corners a cut, four cuts at most a stretch: the vertex cap (2^18) holds
@@ -5994,8 +6043,21 @@ the first 0.1 m/s (slower, the two phases come together into still
 water's waves, never seen starting again); the clock is folded on the CPU in double. Faster
 water is rougher (taller, broader-glinting waves, up to 4 m/s, and
 rapids more: running water ripples even with `waves` 0) and foams on its
-crests from 2 m/s; rapids foam on most of their crests (white water),
-the crests mixed with lumps of froth carried with the flow (value noise
+crests from 2 m/s (at the water's edge its surface, mirror, glint and
+shore foam, fades into the bed over the last 8 cm of depth across it, the
+line lapping in and out over 6 s with waves, never on white water or a
+steep face; a lake's or river's shore foam reaches 0.2 m deep, a sea's
+0.6 m); rapids foam on most of their crests (white water),
+the crests mixed with lumps of froth carried with the flow, drawn out
+along it in streaks on fast water (up to 4 times as long as wide by 8 m/s:
+a fall is mostly white with clear water running down between, not one
+solid sheet; on a fall's face, past a 0.35 lean, the place runs on by the
+height fallen downhill, two phases 32 m apart faded across each one's
+wrap, the ground's pattern faded into it by how steep, its noise faded by
+the face's own pixel width, the froth falling at 4 to 12 m/s, streaked: by the ground place alone a
+face's whole height lay over a metre or two of it, its lumps grey smudges
+as tall as the fall; between the froth whole rapids and steep faces are
+aerated, pale and lit through, the bed hidden) (value noise
 over the ground place, 1.6 and 0.8 m, from two starts half a period apart
 as the waves are, scaled back to one's spread where they cross-fade;
 `white_lumps`): the waves' few crests alone lie in a regular lattice of
@@ -6231,6 +6293,48 @@ shadow is lit evenly; a particle whose centre is off the screen while its
 quad reaches onto it takes the lamps of the cluster at the screen's edge
 nearest its centre.
 
+### Particles that meet the world
+
+A style may `collide` (`ParticleCollide`: bounce, stick or die) with
+`FrameInput::particle_world`, an interface the editor gives over the physics
+world (`editor/src/particle_world.h`: a ray cast along a segment against the
+bodies near the camera, characters' left out). Still nothing is simulated:
+each such particle's path is traced once, at birth, on the CPU
+(`ParticleRing::trace`), in at most `k_particle_world_segments` (8) chords of
+the closed form a leg. Where a chord meets something, the age the path itself
+crosses that surface's plane is found by halving within the segment, and the
+path up to there is cast once more (in a corner it may meet another surface
+first). That leg is then gone at that age (a negative `stop`), and the next
+leg is another record born with it, in the same frame's span: the same
+`born`, seed, style and life, its own `start` (the age it begins at, before
+which it is not drawn), from where the last leg was at that age (on the
+surface's plane, a centimetre off it; from the point met itself if that
+would put it past something else) with its speed off the surface (the share
+`bounce` of its speed into it kept, `friction` of its speed along it lost).
+After `bounces` bounces, or slower than 0.3 m/s, or for `stick`, the last leg
+rests there (starting and stopping at once); `die` leaves no next leg. A
+bouncing leg that would rest on a steep surface (facing less than 60 degrees
+up) slides off it once instead. Its look, opacity and wobble go by its whole
+age, so a bounce does not pop; the path traced is the one drawn, wobble and
+all, and a resting leg holds its wobble where it stopped (so a stuck leaf does
+not drift off what it stuck to). A path is cast in chords from 0.1 s growing
+half again each (eight at most, the last to the end of its life), and where a
+chord meets something the curve is halved down to the point met. A hit the
+path is leaving (born on or in a surface, moving off it) is not a hit. Lift
+and drag are kept as two half floats in one word (`lift_drag`), and the CPU
+traces with those same halves, so the GPU draws exactly the traced path. A
+burst's flat `ground` stands only where the path met nothing (beyond what
+physics holds). Costs: a short cast is about 0.4 microseconds against physics (release,
+rolling ground among 400 boxes: the sim physics stress test); a frame
+traces at most `k_max_particles_colliding` (2,048) particles (past them left
+out) and casts at most `k_max_particle_casts` (2,048) segments (past them the
+rest are born meeting nothing, `untraced`, though a burst's ground still
+stops them), so a huge burst cannot hold the frame (about 1 ms with the tracing). The `born`
+stat counts records: each bounce is one more. Built in: sparks, debris_chips and splinters bounce, leaves stick,
+embers die. Limits: what moves after a particle is born is not seen (a door
+swung shut, a body falling); water surfaces are not met; nothing is met
+beyond the bodies physics holds near the camera.
+
 ## Prefabs
 
 A prefab (`world/prefab.h`, `Scene::prefabs`, saved in the scene and a
@@ -6286,7 +6390,7 @@ editor turns one into the other). An `Effect` is a named list of up to 16
 cone round a direction, at a speed, stopping on the ground or not. A spawned
 effect runs its rates for its `duration` after its bursts; an entity's
 `EntityEffect` (on, effect name, rate scale) runs it while on, turned with
-the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, mist,
+the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, mist, splash,
 embers, debris_chips, splinters, leaves, rain_splash, grit: a look and an effect of each name, made once per
 process) is always there; the scene's own of a name stands in for the
 built-in one (`find_particle_look`, `find_effect`), so a world can retune
@@ -6973,32 +7077,46 @@ exported once through, up to `to`.
 ### Tracks that push (kinematic tracks)
 
 A track moves its entity in the view only, but while physics is simulating
-the entity's body follows it: each frame, once the cutscene has posed its
-entities, `PhysicsState::drive_posed` hands their poses to
+the entity's body follows it: each frame the cutscene poses its entities
+before the physics step, and `PhysicsState::drive_posed` hands their poses to
 `sim::ScenePhysics`. An entity driven so has its body made again kinematic
 whatever its own `body` says (fixed or dynamic), so it pushes dynamic bodies
 out of its way and is not pushed, and `move_kinematic` sends it to its pose
-by the end of the next step (a frame behind the drawing, as physics steps
-before the cutscene moves on). Until its kinematic body is made (queued like
-an edit, within the sync budget) nothing is moved. The first time a driven
-body is seen, and on a move faster than 120 m/s over the frame (a cut, a
-loop going round), it is put there at once (`set_transform`), so it never
-sweeps through what lies between. Kits are never driven (they stay fixed:
-their breaking goes by a fixed body, and making one again would mend it);
-neither are entities with body `none` (walkers, ragdolls). The track's scale
-is drawn but the body keeps the entity's.
+by the end of the frame's fixed step (the next one, on a frame that runs
+none): the body is where it is drawn, and a character standing on it (the
+player on a lift) is carried by it. Camera keys looking at entities are aimed
+again after the step, at where it moved them. Until its kinematic body is
+made (queued like an edit, within the sync budget) nothing is moved, but
+where it was last sent is kept and the body is made there and at that scale,
+then moved on (so a rider is never dropped back home for a step). The first
+time a driven body is seen otherwise, and on a move faster than 120 m/s over
+the frame (a cut, a loop going round; also measured while it waited), it is
+put there at once (`set_transform`), so it never sweeps through what lies
+between. Kits are never driven (they stay fixed: their breaking goes by a
+fixed body, and making one again would mend it); neither are entities with
+body `none` (walkers, ragdolls). The track's scale over the scene's (sizes:
+a mirror's sign aside) scales the body's shape
+(`PhysicsWorld::rescale_kinematic`: a scaled copy of the shape it was made
+with, never scaled again over itself, made only when the scale changed: a
+track whose scale moves every frame makes one small shape a frame), waking
+what rested on it or it now meets; a scale the shape cannot take (zero, a
+plain sphere made uneven, or skewing a part turned within it) leaves it as it
+was.
 
 When the cutscene ends, an entity leaves its tracks, or simulating stops,
 the body is let go and made again as the scene has it: a fixed one where the
-scene put it, a dynamic one where it was last driven (at rest, drawn there,
-falling from there; stopping simulating puts everything back where the
-scene has it, as always). Another scene forgets what was driven. The set is
-compared each frame (a hash lookup an entity; nothing queued or allocated
-when it is the same); `get_physics` reports `driven`. Limits: a driven body
-is a new body, so a player riding it (a lift) is dropped when driving starts
-and ends. Stress: a cutscene's 64 tracks each sweeping a wall through four
+scene put it (whoever stood on it falls if it is no longer under them), a
+dynamic one where it was last driven (at rest, drawn there, falling from
+there; stopping simulating puts everything back where the scene has it, as
+always). Another scene forgets what was driven. The set is compared each
+frame (a hash lookup an entity; nothing queued or allocated when it is the
+same); `get_physics` reports `driven`. Limits: a character is drawn where the
+last fixed step left it (smoothed between steps) while the body is drawn at
+the frame's pose, so a rider can show up to a step behind on a fast lift; a
+character standing on one carried sideways lags it by a step's motion as it
+starts. Stress: a cutscene's 64 tracks each sweeping a wall through four
 crates cost 0.9 ms a frame on average in a debug ASan build (letting all 64
-go: 0.45 ms).
+go: 0.45 ms); growing all 64 every frame as they sweep, 1.4-1.9 ms.
 
 ## Where water goes (living-ground plan, piece 1)
 
@@ -9860,7 +9978,11 @@ and load, settings), which also route the real mouse and keys to screens.
   distance into coverage over `fwidth` of it (an edge about a pixel wide
   on screen at any size) and lays the outline under the fill.
 - **Editor** (`GameUi`): drawn over the scene, under the panels, while
-  playing (`set_game_ui` "always": in the editor too, for screenshots;
+  playing; its screens, toasts and subtitles laid out in the viewport's
+  free area between the docked panels (`EditorState::view_area`, set by
+  the panels each frame; a game uses the whole window), so a HUD anchored
+  to a corner is not hidden under a panel. The crosshair stays at the
+  window's middle, where the view aims (`set_game_ui` "always": in the editor too, for screenshots;
   "never"). One UI unit is a pixel at 1080 lines high (scaled by height /
   1080). For now: a crosshair while playing (dark-edged), toasts at the
   bottom ("Saved" or "Autosaved" when a save is written; `show_toast`), a

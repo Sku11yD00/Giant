@@ -429,7 +429,7 @@ Renderer::~Renderer() {
           m_cull_traverse, m_cull_retest, m_hzb_first, m_hzb_down, m_smaa_edges, m_smaa_weights,
           m_smaa_blend, m_shrink, m_voxel_view, m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr, m_reflect, m_resolve_direct, m_shadow_mesh, m_shadow_vertex,
           m_shadow_clear_pages, m_shadow_clear_words, m_light_clear, m_light_voxels, m_sky_view_pass,
-          m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
+          m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_sky_ambient_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_bloom_up, m_post,
           m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_particle_prepare, m_particle_draw, m_particle_composite,
           m_resolve_spread, m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
@@ -478,7 +478,7 @@ Renderer::~Renderer() {
                                       m_histogram_readback[2]}) {
         m_device.destroy(b);
     }
-    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_b, m_cover, m_cover_falling, m_sky_multi,
+    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_b, m_cover, m_cover_falling, m_sky_multi,
                                        m_sky_aerial, m_sky_aerial_through, m_sky_ambient, m_air_light}) {
         m_device.destroy(t);
     }
@@ -655,6 +655,7 @@ bool Renderer::init() {
     m_cloud_shadow_pass = compute(shaders::cloud_shadow_cs(), "sky: cloud shadows");
     m_cloud_stir_pass = compute(shaders::cloud_stir_cs(), "sky: cloud stir");
     m_clouds_pass = compute(shaders::clouds_cs(), "sky: clouds");
+    m_cloud_filter_pass = compute(shaders::cloud_filter_cs(), "sky: clouds filtered");
     m_cover_pass = compute(shaders::weather_cover_cs(), "weather: cover from above");
     m_sky_multi_pass = compute(shaders::sky_multi_cs(), "sky: light scattered many times");
     m_sky_aerial_pass = compute(shaders::sky_aerial_cs(), "sky: the air over the view");
@@ -1014,7 +1015,7 @@ bool Renderer::init() {
           m_shadow_vertex_cut, m_resolve, m_smaa_edges, m_smaa_weights, m_smaa_blend, m_shrink, m_voxel_view,
           m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr,
           m_reflect, m_resolve_direct, m_shadow_vertex, m_shadow_clear_pages, m_shadow_clear_words, m_light_clear,
-          m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cover_pass,
+          m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass,
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_sky_ambient_pass, m_skin, m_histogram_clear, m_histogram,
           m_bloom_down, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
           m_water, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
@@ -2258,8 +2259,10 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
     m_bloom_ready = false;
     m_device.destroy(m_clouds_a); // half the frame's size: made again with the sky's
     m_device.destroy(m_clouds_b);
+    m_device.destroy(m_clouds_raw);
     m_clouds_a = {};
     m_clouds_b = {};
+    m_clouds_raw = {};
     rhi::TextureDesc desc;
     desc.width = width;
     desc.height = height;
@@ -4803,7 +4806,7 @@ bool Renderer::shade_mirror(rhi::CommandList& cmd, const FrameData& data, const 
 void Renderer::update_particles(rhi::CommandList& cmd, const FrameInput& frame) {
     const double seconds = frame.particle_seconds >= 0.0f ? frame.particle_seconds : frame.delta_seconds;
     const ParticleRing::Frame& f = m_particles->update(frame.particle_bursts, frame.particle_styles, seconds,
-                                                       frame.view.position, frame.wind);
+                                                       frame.view.position, frame.wind, frame.particle_world);
     const std::span<const gpu::Particle> born = m_particles->born_records();
     if (born.empty()) {
         return;
@@ -4915,6 +4918,10 @@ void Renderer::particle_stats() {
     m_stats.particles_born = p.born;
     m_stats.particles_dropped = p.dropped;
     m_stats.particles_cut = p.cut;
+    m_stats.particles_traced = p.traced;
+    m_stats.particles_hits = p.hits;
+    m_stats.particles_casts = p.casts;
+    m_stats.particles_untraced = p.untraced;
 }
 
 void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const FrameInput& frame) {
@@ -7749,7 +7756,10 @@ float Renderer::update_exposure(const FrameInput& frame, bool lit_view) {
             std::array<u32, k_exposure_bins> bins{};
             std::memcpy(bins.data(), bytes, sizeof(bins));
             float stops = 0.0f;
-            if (histogram_stops(bins, 0.1f, 0.9f, stops)) {
+            // By day, what is 9 stops and more under the bright part of the view (the 85th of a hundred
+            // pixels) is not metered: the black of space from high up. By night the dark is the view.
+            const bool day = !frame.sky.moon && frame.lighting.sun_direction.y > 0.05f;
+            if (histogram_stops(bins, 0.1f, 0.9f, stops, day ? 9.0f : 0.0f)) {
                 m_scene_stops = stops;
                 m_scene_measured = true;
             }
@@ -8324,6 +8334,7 @@ bool Renderer::ensure_sky_targets() {
     const u32 hh = std::max((m_height + 1) / 2, 1u);
     make(m_clouds_a, hw, hh, rhi::Format::rgba16_float, "clouds: light");
     make(m_clouds_b, hw, hh, rhi::Format::rgba16_float, "clouds: distances");
+    make(m_clouds_raw, hw, hh, rhi::Format::rgba16_float, "clouds: light as marched");
     make(m_sky_multi, k_multi_size, k_multi_size, rhi::Format::rgba16_float, "sky: light scattered many times");
     make(m_sky_aerial, k_aerial_size * k_aerial_size, k_aerial_size, rhi::Format::rgba16_float, "sky: the air over the view");
     make(m_sky_aerial_through, k_aerial_size * k_aerial_size, k_aerial_size, rhi::Format::rgba16_float,
@@ -8338,7 +8349,7 @@ bool Renderer::ensure_sky_targets() {
     }
     make(m_sky_ambient, 9, 1, rhi::Format::rgba16_float, "sky: its light from all round");
     if (!m_sky_view.valid() || !m_cloud_map.valid() || !m_cloud_noise.valid() || !m_cloud_shadow.valid() || !m_cover.valid() || !m_cover_falling.valid() || !m_clouds_a.valid() ||
-        !m_clouds_b.valid() || !m_sky_multi.valid() || !m_sky_aerial.valid() || !m_sky_aerial_through.valid() ||
+        !m_clouds_b.valid() || !m_clouds_raw.valid() || !m_sky_multi.valid() || !m_sky_aerial.valid() || !m_sky_aerial_through.valid() ||
         !m_sky_ambient.valid() || !m_air_light.valid()) {
         m_sky_failed = true;
         log_error("render", "could not create the sky's textures (out of GPU memory?); the flat sky stays");
@@ -8422,6 +8433,27 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         m_drift_on = true;
         p.drift_place[0] = static_cast<float>(m_drift_place[0]);
         p.drift_place[1] = static_cast<float>(m_drift_place[1]);
+    }
+    {
+        // The wind leans what falls as a slant through the world's heights, taken from a
+        // height that follows the camera's over a second or two: a jump moves the eye through
+        // the slant (the drops keep their places), where measured from the eye itself the
+        // drops at its height slid sideways and the slant bent round them.
+        const double dt = std::clamp(static_cast<double>(finite(frame.delta_seconds, 0.0f)), 0.0, 0.25);
+        // (A cut to a new view, or a move of over 3 m in a frame: placed afresh; the shader
+        // keeps the lift within a third of each cylinder's radius, so a steady climb or fall
+        // never takes the slant's band off the eye.)
+        const double lift = cam.y - m_fall_ref;
+        const double moved = cam.y - m_fall_camera_y;
+        if (!m_fall_ref_on || !std::isfinite(lift) || !std::isfinite(moved) || std::abs(moved) > 3.0) {
+            m_fall_ref = cam.y;
+        } else {
+            m_fall_ref += lift * (1.0 - std::exp(-dt / 1.5));
+            m_fall_ref = cam.y - std::clamp(cam.y - m_fall_ref, -8.0, 8.0);
+        }
+        m_fall_camera_y = cam.y;
+        m_fall_ref_on = std::isfinite(m_fall_ref);
+        p.fall_lift = m_fall_ref_on ? static_cast<float>(cam.y - m_fall_ref) : 0.0f;
     }
     p.fog_density = std::clamp(finite(sky.fog_density, 0.0f), 0.0f, 1.0f);
     p.fog_falloff = std::clamp(finite(sky.fog_falloff, 0.005f), 1e-5f, 10.0f);
@@ -8592,6 +8624,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     };
     p.place[0] = wrap_place(cam.x);
     p.place[1] = wrap_place(cam.z);
+    p.place_y = wrap_place(cam.y);
     // (A pixel of the target's: supersampling draws the streaks no thinner.)
     p.pixel_angle = 2.0f * std::tan(degrees_to_radians(std::clamp(frame.view.vertical_fov_degrees, 1.0f, 170.0f)) * 0.5f) /
                     static_cast<float>(std::max(m_height, 1u)) * m_super_scale;
@@ -8761,15 +8794,25 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     if (clouds) {
         cmd.begin_timing("clouds");
         cmd.barrier(m_depth, rhi::ResourceState::shader_read);
-        cmd.barrier(m_clouds_a, rhi::ResourceState::shader_write);
+        cmd.barrier(m_clouds_raw, rhi::ResourceState::shader_write);
         cmd.barrier(m_clouds_b, rhi::ResourceState::shader_write);
         cmd.set_pipeline(m_clouds_pass);
-        push.target = m_device.write_descriptor(m_clouds_a);
+        push.target = m_device.write_descriptor(m_clouds_raw);
         push.target_b = m_device.write_descriptor(m_clouds_b);
         cmd.push(push);
         cmd.dispatch(groups(hw), groups(hh));
-        cmd.barrier(m_clouds_a, rhi::ResourceState::shader_read);
+        cmd.barrier(m_clouds_raw, rhi::ResourceState::shader_read);
         cmd.barrier(m_clouds_b, rhi::ResourceState::shader_read);
+        // The march's dither (a fixed pattern over each 3x3 texels, stepping
+        // over thin cloud by up to most of a kilometre) averaged out over
+        // the texels of like depth: thin cloud was hatched with its diagonals.
+        cmd.barrier(m_clouds_a, rhi::ResourceState::shader_write);
+        cmd.set_pipeline(m_cloud_filter_pass);
+        push.target = m_device.write_descriptor(m_clouds_a);
+        push.bodies = m_device.read_descriptor(m_clouds_raw);
+        cmd.push(push);
+        cmd.dispatch(groups(hw), groups(hh));
+        cmd.barrier(m_clouds_a, rhi::ResourceState::shader_read);
         cmd.end_timing();
     }
     m_stats.sky = true;
