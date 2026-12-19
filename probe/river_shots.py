@@ -1,6 +1,8 @@
 ﻿"""River foam pictures in the water sandbox: a level stretch looked down on from 2.5 m above the water (close,
 along, from the bank), the close view again 0.7 s and 1.4 s later, the fastest water that is no fall from 4 m
-and 15 m, and the level stretch again with the river's flow set to 4 m/s. Run from the folder with
+and 15 m, and the level stretch again with the river's flow set to 4 m/s. Round 2 adds a burst of 6 close views
+0.25 s apart (rv_close_b0..b5), the rapids spot straight down from 6 m (rv_seam_top) and in a wireframe/cluster
+debug view if one is offered (rv_seam_debug), and the level stretch at 1.5 m/s (rv_slow_*). Run from the folder with
 water_sandbox.py:
     python river_shots.py <full path>\\giant_editor.exe [--background]
 Pictures: screenshots/rv_*.png; camera, GPU and water pass times in rv_shots.txt."""
@@ -39,11 +41,12 @@ def main():
         tool("set_camera", {"position": [round(v, 2) for v in eye], "look_at": [round(v, 2) for v in look]})
 
     def capture(name):
+        # The picture first (so its time is the one asked for), then the GPU times of the frames just drawn.
+        t = time.monotonic()
+        editor.call("tools/call", {"name": "capture_screenshot", "arguments": {"max_width": 1920, "file_name": f"rv_{name}"}})
         info = tool("get_engine_info")
         gpu = info.get("gpu", {})
         cam = tool("get_camera") if has_get_camera else {}
-        t = time.monotonic()
-        editor.call("tools/call", {"name": "capture_screenshot", "arguments": {"max_width": 1920, "file_name": f"rv_{name}"}})
         passes = gpu.get("passes", [])
         water_ms = sum(p["ms"] for p in passes if "water" in p["name"].lower())
         listed = ", ".join(f"{p['name']} {p['ms']:.2f}" for p in passes if p["ms"] >= 0.05)
@@ -73,7 +76,8 @@ def main():
 
     try:
         set_resolution(editor, 1920, 1080)
-        tools = {t["name"] for t in editor.call("tools/list").get("tools", [])}
+        tool_list = editor.call("tools/list").get("tools", [])
+        tools = {t["name"] for t in tool_list}
         has_get_camera = "get_camera" in tools
         with tempfile.TemporaryDirectory() as folder:
             ws.build(tool, folder)
@@ -181,10 +185,77 @@ def main():
             t0 = shot("close", *level_views["close"])
             t1 = later("close_t1", t0, 0.7)
             later("close_t2", t0, 1.4)
+            # Round 2: a burst of 6 of the close view 0.25 s apart, to judge motion.
+            tb = shot("close_b0", *level_views["close"])
+            for i in range(1, 6):
+                later(f"close_b{i}", tb, 0.25 * i)
             shot("along", *level_views["along"])
             shot("bank", *level_views["bank"])
             for name, (eye, look) in fast_views.items():
                 shot(name, eye, look)
+
+            # Round 2: the seam at the rapids, straight down from 6 m (a hair off vertical so the camera has an up).
+            sx, sz, sl = fq["x"], fq["z"], fq["level"]
+            seam_eye, seam_look = (sx, sl + 6.0, sz), (sx + fdx * 0.05, sl, sz + fdz * 0.05)
+            shot("seam_top", seam_eye, seam_look)
+            settings = tool("get_render_settings")
+            say(f"get_render_settings: {settings}")
+            choices = []
+
+            def collect(value):
+                if isinstance(value, dict):
+                    for k, v in value.items():
+                        if "debug" in k.lower() and isinstance(v, list):
+                            choices.extend(str(c) for c in v)
+                        collect(v)
+                elif isinstance(value, list):
+                    for v in value:
+                        collect(v)
+            collect(settings)
+            if not choices:  # the tool's own schema may list them
+                for t in tool_list:
+                    if t["name"] == "set_render_settings":
+                        dv = t.get("inputSchema", {}).get("properties", {}).get("debug_view", {})
+                        choices = [str(c) for c in dv.get("enum", [])]
+                        say(f"set_render_settings debug_view schema: {dv}")
+            say(f"debug views offered: {choices}")
+            pick = None
+            for word in ("wire", "triangle", "cluster", "mesh", "lod"):
+                pick = pick or next((c for c in choices if word in c.lower()), None)
+            if pick is None:
+                say("no wireframe/cluster/triangle debug view offered: rv_seam_debug skipped")
+            else:
+                try:
+                    tool("set_render_settings", {"debug_view": pick})
+                    say(f"debug_view -> {pick}")
+                    shot("seam_debug", seam_eye, seam_look)
+                except Exception as error:
+                    say(f"debug view {pick} FAILED: {error!r}")
+                finally:
+                    tool("set_render_settings", {"debug_view": "lit"})
+                    say("debug_view -> lit")
+
+            flow = level_river.get("flow")
+            try:
+                tool("set_water", {"name": level_river["name"], "flow": 1.5})
+                say(f"set {level_river['name']} flow {flow} -> 1.5: get_water says "
+                    f"{next(b for b in tool('get_water')['water'] if b['name'] == level_river['name']).get('flow')}")
+                lx, lz = lq["x"], lq["z"]
+                say(f"  current at the spot now {math.hypot(*(at_points([[lx, lz]])[0].get('flow') or [0, 0])):.2f} m/s")
+                ts = shot("slow_close", *level_views["close"])
+                later("slow_close_t1", ts, 0.7)
+                later("slow_close_t2", ts, 1.4)
+                shot("slow_along", *level_views["along"])
+                shot("slow_bank", *level_views["bank"])
+            except Exception as error:
+                say(f"flow 1.5 m/s FAILED: {error!r}")
+            finally:
+                if flow is not None:
+                    try:
+                        tool("set_water", {"name": level_river["name"], "flow": flow})
+                        say(f"flow set back to {flow}")
+                    except Exception as error:
+                        say(f"setting the flow back FAILED: {error!r}")
 
             flow = level_river.get("flow")
             try:
