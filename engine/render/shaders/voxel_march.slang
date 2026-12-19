@@ -267,7 +267,9 @@ float enter_woods(float3 p, float3 dir, float3 inv_dir, float3 lo, float3 hi, bo
     // Samples a third of a crown's spacing apart across the ground (or as many as allowed: the
     // narrowest crown is two of them wide).
     const float run = length(dir.xz) * (t_end - t_in);
-    const uint samples = clamp(uint(ceil(run * 3.0 / k_crown_size)), 1u, k_crown_samples);
+    // (A thin wood met by a ray not the view's, a shadow's or the sky's: a third as many at most.
+    // Most of those go on through it, between its crowns, voxel after voxel.)
+    const uint samples = clamp(uint(ceil(run * 3.0 / k_crown_size)), 1u, thin && !walls ? max(k_crown_samples / 3u, 1u) : k_crown_samples);
     for (uint s = 0; s <= samples; ++s) {
         const float t = t_in + (t_end - t_in) * float(s) / float(samples);
         const float3 q = p + dir * t;
@@ -489,8 +491,18 @@ bool march_voxels_carved(VoxelWorld w, float3 origin, float3 dir, uint first_lev
             // A cut voxel: hit only where the ray meets its slab.
             float into = 0.0;
             float4 woods = float4(0.0, 1.0, 0.0, -1.0);
-            if (cut_voxel(found)) {
-                const float3 cell_min = sample_min + float3(v) * voxel;
+            // A thin wood's voxel come into under its crowns' band, going down: missed whatever is
+            // over it (its top is at the slab's top or higher, so the band's floor no lower than
+            // a band under that), with none of the lookups over and under it (most rays that cross
+            // a thin wood low, towards the ground under it, cross many such voxels). (Not the
+            // brick's top row: what is over it may not be built yet, and it is whole till known.)
+            const float3 cell_min = sample_min + float3(v) * voxel;
+            const bool under_thin = cut_voxel(found) && crowns && voxel < k_thin_voxel && cut_keep(found) < 1.0 &&
+                                    dir.y <= 0.0 && (v.y < 7 || cut_top(found) < 1.0) &&
+                                    p.y < cell_min.y + cut_top(found) * voxel - min(k_crown_dip, voxel);
+            if (under_thin) {
+                into = -1.0;
+            } else if (cut_voxel(found)) {
                 // The woods' top: in this voxel (its slab ends under its top), at its top (nothing
                 // over it), or in the slab of a cut voxel over it from that one's floor; else
                 // more woods (or something else) are over it, and it is not carved.
