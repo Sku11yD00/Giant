@@ -1676,6 +1676,16 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   .raw; square, little-endian) and PGM (P5 or P2, 8 or 16 bit), up to
   16384 a side, sampled bilinearly into tiles at the terrain's spacing; a
   `to` on a cell's edge also sets the first samples of a tile past it.
+  **Memory.** A loaded tile holds about 270 bytes a height sample (1.1 MB a
+  tile of 64: its mesh twice over, as clusters for the voxels and laid
+  out to stream to the GPU, plus heights and physics;
+  `terrain_memory`, `get_terrain`'s `memory_mb`). The commands that add
+  tiles refuse ground that would take over half the machine's RAM
+  (`EditorState::machine_memory`, `platform::physical_memory`) and say
+  how many tiles fit: the 16,384 tiles the limits allow are 18 GB, which
+  ran a 16 GB machine out of memory in the landscape stress test. Ground
+  that size is an open world's, which keeps the tiles within its load
+  radius only (1,536 m: some 1,800 tiles, 2 GB).
 - **Scatter (N3 part 6).** Rules for strewing things over the ground
   (`engine/world/include/giant/world/scatter.h`; the layer types are scene
   data in `scene.h`, saved with scenes and in world.json). A layer's points

@@ -133,7 +133,7 @@ def main() -> int:
         print("land:", json.dumps(r), flush=True)
         return r
 
-    def timed(step, name, arguments=None, hover=20, expect_fail=False):
+    def timed(step, name, arguments=None, hover=20, expect_fail=False, may_fail=False):
         """Runs a command, times it, then hovers `hover` frames and reads their times."""
         frames_since()
         t0 = time.perf_counter()
@@ -147,7 +147,7 @@ def main() -> int:
         editor.hover(hover)
         times, lost = frames_since()
         extra = {"error": error[:300]} if error else {}
-        if error and not expect_fail:
+        if error and not expect_fail and not may_fail:
             failures.append(f"{step}: {error[:300]}")
         if not error and expect_fail:
             failures.append(f"{step}: was taken (expected a refusal)")
@@ -229,9 +229,19 @@ def main() -> int:
 
     def biggest_ground():
         # LAND_QUARTERS=1: a quarter of it (4 km x 4 km), for machines with under 32 GB.
+        nonlocal small, half, S
         quarters = [((-2048.0, -2048.0), (2048.0, 2048.0))] if small else QUARTERS
         for k, (a, b) in enumerate(quarters):
-            timed(f"A_create_q{k}", "create_terrain", {"from": list(a), "to": list(b), "hills": HILLS, "samples": 64})
+            made = timed(f"A_create_q{k}", "create_terrain",
+                         {"from": list(a), "to": list(b), "hills": HILLS, "samples": 64}, may_fail=not small)
+            if made is None and not small:
+                # Refused: more than half this machine's memory (the editor says so). 4 km in its place.
+                print("land: the biggest ground does not fit this machine's memory: 4 km x 4 km in its place", flush=True)
+                small, half, S = True, 2048.0, 0.5
+                timed("A_clear_refused", "remove_terrain", {"all": True})
+                timed("A_create_4km", "create_terrain",
+                      {"from": [-2048, -2048], "to": [2048, 2048], "hills": HILLS, "samples": 64})
+                break
         if not small:
             timed("A_create_17th_refused", "create_terrain",
                   {"from": [HALF, 0], "to": [HALF + 64, 64], "hills": HILLS}, expect_fail=True)
