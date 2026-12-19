@@ -2711,7 +2711,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   alike (walls judged from the air beside them). The film of water is
   whole by a quarter of the ground's wetness (`wet_film`: under a minute
   of hard rain, `world::weather_ground` wetting in 2.5 minutes) at
-  roughness `k_wet_rough` 0.14, walls half; the rest of the way the
+  roughness `k_wet_rough` 0.4, walls half; the rest of the way the
   puddles' level rises from `k_puddle_low` to `k_puddle_high` (a hundredth
   of flat ground under water to a sixth: separate pools, not one sheet).
   An overcast's fill of its gaps follows the cloud pattern (`k_deck_fill`,
