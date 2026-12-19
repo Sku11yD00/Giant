@@ -464,6 +464,19 @@ struct PartLook {
 
 
 
+// An entity that is part of a prefab's placement (an instance; prefab.h):
+// the prefab by name, which of its parts (the part's key), the instance (its
+// members share it: the id of the first entity made for it) and the
+// instance's own place, which the part's place is relative to. Empty name:
+// none. Kept by the prefab commands; saved with the entity.
+struct PrefabLink {
+    std::string name;
+    u64 part = 0;
+    EntityId instance = 0;
+    Transform origin;
+    bool operator==(const PrefabLink&) const = default;
+};
+
 struct Entity {
     EntityId id = 0;
     std::string name;
@@ -494,7 +507,26 @@ struct Entity {
     // is person_entity_id(person), and the scene keeps such entities after
     // all others in its list (so the others' places never depend on them).
     PersonId person = 0;
+    PrefabLink prefab; // in a prefab's instance (prefab.h); never on one standing for a person
     bool operator==(const Entity&) const = default;
+};
+
+// A reusable group of whole entities (a lamp post with its lamp and its
+// sign, a camp: Unity's and Godot's prefabs): placed any number of times as
+// instances, each a set of ordinary entities linked to it (PrefabLink).
+// Changing the prefab changes every instance, but for what an instance's
+// entity has made its own (an override: a field group that differs from the
+// part's; prefab.h). Its parts are entities whose `id` is the part's key
+// (1 up, unique in the prefab, never an entity's id) and whose transform is
+// relative to the prefab's origin; they carry no link and stand for no one.
+constexpr usize k_max_prefab_parts = 256;
+constexpr usize k_max_prefabs = 256;
+constexpr u64 k_max_prefab_part_key = u64{1} << 32;
+struct Prefab {
+    std::string name; // unique in the scene
+    std::vector<Entity> parts;
+    u64 next_key = 1; // the key the next new part takes (keys are never used again: links in unloaded cells)
+    bool operator==(const Prefab&) const = default;
 };
 
 // One part of a kit, placed relative to the kit entity's transform.
@@ -868,6 +900,58 @@ inline constexpr usize k_max_key_bind_label = 80;  // bytes of `label`
 // command is one a key may run and takes the args, is for who runs it.)
 std::string key_bind_problem(const KeyBind& bind);
 
+// A trigger zone (Godot's Area3D, s&box's trigger): a box or a sphere in the
+// world that runs commands when something goes in (`on_enter`) or comes out
+// (`on_exit`) while the world is played: a door that opens as the player
+// nears, a toast in a cave, a cutscene at a ridge. What it watches (`who`):
+// the player; bodies physics moves (dynamic entities); people; or the
+// entities listed in `entities` (a giant, a cart). `once`: it fires its enter
+// once a play; `cooldown`: seconds before it may enter again. A command is as
+// a key's (KeyBind): a command's name and its args as JSON text; who runs it
+// holds it to what a game may run.
+enum class TriggerShape : u8 { box, sphere };
+enum class TriggerWho : u8 { player, bodies, people, entities };
+const char* to_string(TriggerShape shape);
+const char* to_string(TriggerWho who);
+std::optional<TriggerShape> trigger_shape_from_string(std::string_view name);
+std::optional<TriggerWho> trigger_who_from_string(std::string_view name);
+struct TriggerAction {
+    std::string command;
+    std::string args = "{}";
+    bool operator==(const TriggerAction&) const = default;
+};
+inline constexpr usize k_max_triggers = 1024;
+inline constexpr usize k_max_trigger_actions = 8;      // each of on_enter and on_exit
+inline constexpr usize k_max_trigger_entities = 64;
+inline constexpr float k_max_trigger_size = 100000.0f; // metres across
+struct TriggerZone {
+    std::string name; // unique in the scene
+    TriggerShape shape = TriggerShape::box;
+    DVec3 position{};
+    float yaw_degrees = 0.0f;           // a box turned about up
+    Vec3 size{2.0f, 2.0f, 2.0f};        // a box's sides, metres (a sphere: size.x across)
+    TriggerWho who = TriggerWho::player;
+    std::vector<u64> entities;          // with who = entities: their ids
+    std::vector<TriggerAction> on_enter;
+    std::vector<TriggerAction> on_exit;
+    bool enabled = true;
+    bool once = false;
+    float cooldown = 0.0f; // seconds, 0 to 3600
+    // True: its commands run for each thing that goes in and comes out.
+    // False: as a group (a door): on_enter as the first goes in, on_exit
+    // as the last comes out.
+    bool each = true;
+    bool operator==(const TriggerZone&) const = default;
+};
+// What is wrong with one (empty: nothing): a name of 1 to k_max_name_bytes
+// on one line, a size of at least 0.001 and at most k_max_trigger_size, a finite place, actions'
+// commands and args as a key's, at most k_max_trigger_actions each, at most
+// k_max_trigger_entities ids (each once; some when it watches entities),
+// a cooldown of 0 to 3600.
+std::string trigger_problem(const TriggerZone& zone);
+// Whether `point` is inside the zone.
+bool trigger_contains(const TriggerZone& zone, const DVec3& point);
+
 // A character's animations made after it, in files of their own (Character
 // Creator's "Motion" export, a walk from elsewhere): each file's clips are
 // added to the character's, joint by joint by name (the editor's
@@ -1220,6 +1304,10 @@ public:
     // load_scene keep them so).
     std::vector<Kit> kits;
     const Kit* find_kit(std::string_view name) const;
+    // By name, in creation order; names unique (prefab.h).
+    std::vector<Prefab> prefabs;
+    const Prefab* find_prefab(std::string_view name) const;
+    Prefab* find_prefab(std::string_view name);
     Kit* find_kit(std::string_view name);
     // The ground (terrain.h): it tracks its own changes (Terrain::take_changes).
     Terrain terrain;
@@ -1242,6 +1330,8 @@ public:
     // Keys that run commands while playing, by key (sorted), one a key, at
     // most k_max_key_binds (not tracked: compare).
     std::vector<KeyBind> key_binds;
+    // Trigger zones, by name in creation order (not tracked: compare).
+    std::vector<TriggerZone> triggers;
     // Characters' animations in files of their own, by mesh (sorted), each
     // once. Changed only by set_character_animations, which gives the list
     // a stamp no list has had before (copies keep theirs; an empty list
@@ -1387,6 +1477,7 @@ struct WorldIndex {
     EntityId next_id = 1; // one past the last id any cell holds
     Lighting lighting;
     std::vector<Kit> kits;
+    std::vector<Prefab> prefabs; // (a world's own: mods bring none)
     std::vector<ScatterLayer> scatter;
     std::vector<ScatterSubgraph> scatter_graphs;
     GroundRecipe recipe;
@@ -1395,6 +1486,7 @@ struct WorldIndex {
     std::optional<PlayerStart> player_start;
     std::vector<CameraRig> camera_rigs;
     std::vector<KeyBind> key_binds;
+    std::vector<TriggerZone> triggers;
     std::vector<CharacterAnimations> character_animations;
     std::vector<Water> water;
     std::vector<Place> places;

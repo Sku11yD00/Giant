@@ -78,6 +78,7 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
     register_people_commands(registry, state);
     register_route_commands(registry, state);
     register_effects_commands(registry, state);
+    register_prefab_commands(registry, state);
     register_cutscene_commands(registry, state);
     register_physics_commands(registry, state);
     register_animation_commands(registry, state);
@@ -95,6 +96,7 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
     register_ride_commands(registry, state);
     register_key_bind_commands(registry, state);
     register_camera_rig_commands(registry, state);
+    register_trigger_commands(registry, state);
     register_ragdoll_commands(registry, state);
     register_audio_commands(registry, state);
     register_save_commands(registry, state);

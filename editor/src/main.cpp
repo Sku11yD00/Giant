@@ -43,6 +43,7 @@
 #include "cutscene_export.h"
 #include "cutscene_state.h"
 #include "effects_state.h"
+#include "particle_world.h"
 #include "event_effects.h"
 #include "water_falls.h"
 #include "water_rocks.h"
@@ -74,6 +75,7 @@
 #include "limb_state.h"
 #include "key_binds.h"
 #include "camera_rigs.h"
+#include "trigger_state.h"
 #include "order_state.h"
 #include "ride_state.h"
 #include "footfall_state.h"
@@ -696,6 +698,7 @@ int run(const Options& options) {
     editor::SwingState swing(renderer.get(), &meshes);
     state.swing = &swing;
     editor::EffectsState effects; // entities' effects and spawned ones, born as particles
+    const editor::PhysicsParticleWorld particle_world(physics.world()); // what their particles meet
     state.effects = &effects;
     editor::CutsceneState cutscenes; // the cutscene playing: the view, its entities, its events
     state.cutscenes = &cutscenes;
@@ -748,6 +751,8 @@ int run(const Options& options) {
     state.key_binds = &key_binds;
     editor::CameraRigs camera_rigs; // rigs and shake over the player's view (set_camera_rig)
     state.camera_rigs = &camera_rigs;
+    editor::TriggerState triggers; // trigger zones while playing (set_trigger)
+    state.triggers = &triggers;
     animation.grown = &growth.poses();
     // One grown walks at its size, and moves as slowly as its size asks.
     walkers.size_of = [&growth](world::EntityId id) { return growth.size(id); };
@@ -1235,6 +1240,7 @@ int run(const Options& options) {
         input.occluders = occluder_frame;
         input.wind = weather.wind();
         input.particle_styles = effects.styles();
+        input.particle_world = &particle_world; // (what colliding styles' particles meet: traced at birth)
         hair.place(&animation, &physics.poses(), &walkers.poses(), &swing.poses(), &ragdolls.poses(), &growth.poses()); // where each is drawn this frame
         input.hair = hair.draws();
         const bool drawn = scene_target.valid();
@@ -1626,6 +1632,21 @@ int run(const Options& options) {
         // What floats rides the water that moves, as the GPU last finished it.
         const bool water_surface_read = water_wake.awake() && renderer->water_sim_surface(water_sim_surface);
         water_wake.float_on(physics.world(), water_surface_read ? &water_sim_surface : nullptr);
+        // The cutscene playing: its time on, its entities posed, and its events passed put by (run
+        // as their commands below). Before the step, so its tracks' bodies are where they are drawn
+        // by the frame's end: they push what is in the way and carry what stands on them in the
+        // same frame, not one behind (kinematic; let go when it ends). The view goes where it puts
+        // it after play's eyes (apply_camera below).
+        // (One being exported moves by the export's exact step, not the frame's seconds.)
+        // (Started this frame by a command or the panels: no step yet, so it stays at `from`.)
+        if (export_frames) {
+            // (A pre-roll frame: the game steps, the cutscene stays at `from`.)
+            cutscenes.advance(state.scene, cutscene_export.preroll_frame() ? 0.0 : export_step.value_or(0.0));
+        } else {
+            cutscenes.update(state.scene, game_delta);
+        }
+        cutscenes.follow(state.scene); // (a key or menu swapped the scene this frame: old events dropped)
+        physics.drive_posed(state.scene, cutscenes.poses(), game_delta);
         physics.update(state.scene, scene_frame.take_for_followers(), game_delta);
         walkers.after_step(); // drawn where they walked
         ragdolls.after_step(); // posed by their bones (handed to the animation below)
@@ -1643,22 +1664,24 @@ int run(const Options& options) {
             camera_rigs.stop();
             play.seen_from_outside = false;
         }
-        // The cutscene playing: its time on, the view where it puts it (over play's eyes and the
-        // editor's camera), its entities posed, and its events passed run as their commands.
-        // (One being exported moves by the export's exact step, not the frame's seconds.)
-        // (Started this frame by a command or the panels: no step yet, so it stays at `from`.)
-        if (export_frames) {
-            // (A pre-roll frame: the game steps, the cutscene stays at `from`.)
-            cutscenes.advance(state.scene, cutscene_export.preroll_frame() ? 0.0 : export_step.value_or(0.0));
-        } else {
-            cutscenes.update(state.scene, game_delta);
-        }
+        // (Posed before the step, above; aimed again now at what the step moved: physics, ragdolls,
+        // walkers. Over play's eyes and the editor's camera.)
+        cutscenes.aim(state.scene);
         cutscenes.apply_camera(state.camera);
-        cutscenes.follow(state.scene); // (a key or menu swapped the scene this frame: old events dropped)
-        // Its tracks' entities drive their bodies while simulating (kinematic: they push what is in
-        // the way, there by the next step); let go when it ends.
-        physics.drive_posed(state.scene, cutscenes.poses(), game_delta);
         if (!menus.paused() || export_frames) (void)cutscenes.run_fired(commands); // (a menu over play: events wait)
+        // Trigger zones: what each watches found in it or not, and the commands of those that went in or
+        // came out run (a menu over play: they wait; play stopped: forgotten, no exits).
+        if (!play.playing()) {
+            triggers.stop();
+        } else if (!menus.paused()) {
+            editor::TriggerWatch watch;
+            if (const auto p = play.player()) {
+                watch.player = p->position + DVec3{0.0, 0.5 * static_cast<double>(play.settings().body.height), 0.0};
+            }
+            watch.bodies = &physics.poses();
+            watch.drawn = {&growth.poses(), &cutscenes.poses(), &physics.poses(), &ragdolls.poses(), &walkers.poses(), &swing.poses()};
+            (void)triggers.update(state.scene, watch, commands, game_delta, keys_may_run);
+        }
         play.place_figure(state.scene, walkers); // the player's body, where it stands (third person)
         // (And walking as the player does, if its clips are matched.)
         if (const auto body = play.figure_pose(); body && (body->velocity.x != 0.0f || body->velocity.z != 0.0f)) {
