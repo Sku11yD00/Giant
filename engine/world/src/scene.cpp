@@ -216,6 +216,17 @@ Kit* Scene::find_kit(std::string_view name) {
     return const_cast<Kit*>(static_cast<const Scene*>(this)->find_kit(name));
 }
 
+const Prefab* Scene::find_prefab(std::string_view name) const {
+    for (const Prefab& p : prefabs) {
+        if (p.name == name) return &p;
+    }
+    return nullptr;
+}
+
+Prefab* Scene::find_prefab(std::string_view name) {
+    return const_cast<Prefab*>(static_cast<const Scene*>(this)->find_prefab(name));
+}
+
 Vec3 sun_direction(const Lighting& lighting) {
     const float elevation = degrees_to_radians(lighting.sun_elevation_degrees);
     const float azimuth = degrees_to_radians(lighting.sun_azimuth_degrees);
@@ -254,7 +265,7 @@ Scene::Identity& Scene::Identity::operator=(const Identity&) {
 }
 
 Scene::Scene(const Scene& other)
-    : lighting(other.lighting), kits(other.kits), terrain(other.terrain), scatter(other.scatter), scatter_graphs(other.scatter_graphs),
+    : lighting(other.lighting), kits(other.kits), prefabs(other.prefabs), terrain(other.terrain), scatter(other.scatter), scatter_graphs(other.scatter_graphs),
       recipe(other.recipe),
       weather(other.weather), clock(other.clock), player_start(other.player_start), key_binds(other.key_binds), triggers(other.triggers),
       water(other.water), places(other.places),
@@ -268,7 +279,7 @@ Scene::Scene(const Scene& other)
       m_game(other.m_game), m_game_kits(other.m_game_kits), m_damage_edits(other.m_damage_edits) {}
 
 Scene::Scene(Scene&& other) noexcept
-    : lighting(other.lighting), kits(std::move(other.kits)), terrain(std::move(other.terrain)),
+    : lighting(other.lighting), kits(std::move(other.kits)), prefabs(std::move(other.prefabs)), terrain(std::move(other.terrain)),
       scatter(std::move(other.scatter)), scatter_graphs(std::move(other.scatter_graphs)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start),
       key_binds(std::move(other.key_binds)), triggers(std::move(other.triggers)),
       water(std::move(other.water)), places(std::move(other.places)), person_looks(std::move(other.person_looks)),
@@ -307,6 +318,7 @@ Scene& Scene::operator=(Scene&& other) noexcept {
     if (this != &other) {
         lighting = other.lighting;
         kits = std::move(other.kits);
+        prefabs = std::move(other.prefabs);
         terrain = std::move(other.terrain);
         scatter = std::move(other.scatter);
         scatter_graphs = std::move(other.scatter_graphs);
@@ -935,7 +947,11 @@ Json particle_looks_json(std::span<const ParticleLook> looks) {
                         {"wobble", l.wobble},
                         {"form", to_string(l.form)},
                         {"lit", l.lit},
-                        {"soft", l.soft}});
+                        {"soft", l.soft},
+                        {"collide", to_string(l.collide)},
+                        {"bounce", l.bounce},
+                        {"friction", l.friction},
+                        {"bounces", l.bounces}});
     }
     return list;
 }
@@ -1647,7 +1663,27 @@ Json entity_json(const Entity& e) {
         entity["animation"] = {{"clip", e.animation.clip}, {"speed", e.animation.speed}, {"loop", e.animation.loop}};
         if (!e.animation.matched.empty()) entity["animation"]["matched"] = e.animation.matched;
     }
+    if (!e.prefab.name.empty()) {
+        const Transform& o = e.prefab.origin;
+        const Quat& q = o.rotation;
+        entity["prefab"] = {{"name", e.prefab.name},
+                            {"part", e.prefab.part},
+                            {"instance", e.prefab.instance},
+                            {"position", dvec3_json(o.position)},
+                            {"rotation", Json::array({q.x, q.y, q.z, q.w})},
+                            {"scale", vec3_json(o.scale)}};
+    }
     return entity;
+}
+
+Json prefabs_json(std::span<const Prefab> prefabs) {
+    Json out = Json::array();
+    for (const Prefab& p : prefabs) {
+        Json parts = Json::array();
+        for (const Entity& e : p.parts) parts.push_back(entity_json(e)); // (its id: the part's key)
+        out.push_back({{"name", p.name}, {"parts", std::move(parts)}, {"next_key", p.next_key}});
+    }
+    return out;
 }
 
 Json transform_json(Json& out, const DVec3& position, const Quat& q, const Vec3& scale) {
@@ -1820,6 +1856,7 @@ std::string save_scene(const Scene& scene) {
     if (!scene.kits.empty()) {
         out["kits"] = kits_json(scene.kits);
     }
+    if (!scene.prefabs.empty()) out["prefabs"] = prefabs_json(scene.prefabs);
     if (!scene.scatter.empty()) {
         out["scatter"] = scatter_json(scene.scatter);
     }
@@ -2433,6 +2470,21 @@ void read_particle_looks(Reader& root, std::vector<ParticleLook>& out, std::stri
         }
         r.boolean("lit", l.lit);
         r.number("soft", l.soft, 0, k_max_look_size);
+        // (Older scenes have none of these: they go through, as before.)
+        std::string collide = to_string(l.collide);
+        r.string("collide", collide, false, 16);
+        if (r.ok()) {
+            if (const auto c = particle_collision_from_string(collide)) {
+                l.collide = *c;
+            } else {
+                r.fail("collide", "must be none, bounce, stick or die");
+            }
+        }
+        r.number("bounce", l.bounce, 0, 1);
+        r.number("friction", l.friction, 0, 1);
+        i32 bounces = static_cast<i32>(l.bounces);
+        r.integer("bounces", bounces, 1, static_cast<i32>(k_max_look_bounces));
+        l.bounces = static_cast<u32>(std::max(bounces, 1));
         if (r.ok()) {
             if (const auto bad = check_particle_look(l)) r.fail("", *bad);
         }
@@ -3150,6 +3202,17 @@ void read_entity(const Json& json, const std::string& path, Entity& e, std::stri
         if (fr.ok()) {
             if (const auto bad = check_entity_effect(e.effect)) fr.fail("", *bad);
         }
+    }
+    if (const Json* f = r.get("prefab", false); f != nullptr && r.ok()) {
+        Reader pr(*f, path + ".prefab", error);
+        pr.string("name", e.prefab.name, true, k_max_name_bytes);
+        if (pr.ok() && e.prefab.name.empty()) pr.fail("name", "must not be empty");
+        pr.id("part", e.prefab.part, true, k_max_prefab_part_key);
+        pr.id("instance", e.prefab.instance, true);
+        pr.vec3("position", e.prefab.origin.position, -1e8, 1e8);
+        pr.quat("rotation", e.prefab.origin.rotation);
+        pr.vec3("scale", e.prefab.origin.scale, 0.0001, 1e6);
+        pr.finish();
     }
     r.finish();
 }
@@ -3940,6 +4003,50 @@ void read_kits(Reader& root, std::vector<Kit>& out, std::string& error) {
     }
 }
 
+// Prefabs (prefabs_json's): names unique, parts' keys unique within each, no part linked to a prefab,
+// nor standing for a person.
+void read_prefabs(Reader& root, std::vector<Prefab>& out, std::string& error) {
+    const Json* list = root.get("prefabs", false);
+    if (list == nullptr || !root.ok()) return;
+    if (!list->is_array() || list->size() > k_max_prefabs) {
+        root.fail("prefabs", "must be an array of at most " + std::to_string(k_max_prefabs) + " prefabs");
+        return;
+    }
+    for (usize i = 0; i < list->size() && error.empty(); ++i) {
+        const std::string path = "prefabs[" + std::to_string(i) + "]";
+        Prefab p;
+        Reader r((*list)[i], path, error);
+        r.string("name", p.name, true, k_max_name_bytes);
+        if (r.ok() && p.name.empty()) r.fail("name", "must not be empty");
+        const Json* parts = r.get("parts", true);
+        if (parts != nullptr && r.ok() && (!parts->is_array() || parts->empty() || parts->size() > k_max_prefab_parts)) {
+            r.fail("parts", "must be an array of 1 to " + std::to_string(k_max_prefab_parts) + " entities");
+        }
+        for (usize k = 0; parts != nullptr && r.ok() && k < parts->size(); ++k) {
+            const std::string at = path + ".parts[" + std::to_string(k) + "]";
+            Entity e;
+            read_entity((*parts)[k], at, e, error);
+            if (!error.empty()) break;
+            if (e.id > k_max_prefab_part_key) {
+                error = at + ".id must be a whole number from 1 to " + std::to_string(k_max_prefab_part_key);
+            } else if (!e.prefab.name.empty()) {
+                error = at + ": prefabs do not nest";
+            } else if (std::any_of(p.parts.begin(), p.parts.end(), [&](const Entity& o) { return o.id == e.id; })) {
+                error = at + ".id " + std::to_string(e.id) + " is used twice";
+            }
+            if (!error.empty()) break;
+            p.parts.push_back(std::move(e));
+        }
+        r.id("next_key", p.next_key, false, k_max_prefab_part_key + 1);
+        r.finish();
+        for (const Entity& part : p.parts) p.next_key = std::max(p.next_key, part.id + 1);
+        if (error.empty() && std::any_of(out.begin(), out.end(), [&](const Prefab& o) { return o.name == p.name; })) {
+            error = path + ".name \"" + p.name + "\" is used twice";
+        }
+        if (error.empty()) out.push_back(std::move(p));
+    }
+}
+
 // Brush dabs from JSON ([x, z, radius] each, at most k_max_scatter_dabs): false when not so.
 bool read_dabs(const Json& v, std::vector<ScatterDab>& out) {
     if (!v.is_array() || v.size() > k_max_scatter_dabs) return false;
@@ -4656,6 +4763,7 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     read_character_animations(root, animated, error);
     if (!animated.empty()) scene.set_character_animations(std::move(animated));
     read_kits(root, scene.kits, error);
+    read_prefabs(root, scene.prefabs, error);
     read_scatter_graphs(root, scene.scatter_graphs, error);
     read_scatter(root, scene.kits, scene.scatter_graphs, scene.scatter, error);
     read_recipe(root, scene.recipe, error);
@@ -4782,6 +4890,7 @@ std::string save_world_index(const WorldIndex& world) {
     if (!world.kits.empty()) {
         out["kits"] = kits_json(world.kits);
     }
+    if (!world.prefabs.empty()) out["prefabs"] = prefabs_json(world.prefabs);
     if (!world.scatter.empty()) {
         out["scatter"] = scatter_json(world.scatter);
     }
@@ -4891,6 +5000,7 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
     read_triggers(root, world.triggers, error);
     read_character_animations(root, world.character_animations, error);
     read_kits(root, world.kits, error);
+    read_prefabs(root, world.prefabs, error);
     read_scatter_graphs(root, world.scatter_graphs, error);
     read_scatter(root, world.kits, world.scatter_graphs, world.scatter, error);
     read_recipe(root, world.recipe, error);

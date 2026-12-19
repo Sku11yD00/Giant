@@ -2000,7 +2000,9 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   darkened to 0.15 (a meadow from afar shades itself: the blades with
   their shade read about that on the PC), but only as the
   blades' own ground shade (`grass_shade`, over the reach's last twelfth
-  and the shade grid's edge) fades out, so the two never stack. Masks are
+  and the shade grid's edge) fades out, so the two never stack. The soil
+  still seen between the far blades is in their shade: it keeps as much
+  light as it is seen, never under a fifth. Masks are
   read once a pixel (all masked kinds share the texel). A kind held by an
   area, outline or erased dabs fades out over 48 m past its reach (its
   mask tiles end a tile past it); one kept out of water alone counts on to
@@ -6291,6 +6293,92 @@ shadow is lit evenly; a particle whose centre is off the screen while its
 quad reaches onto it takes the lamps of the cluster at the screen's edge
 nearest its centre.
 
+### Particles that meet the world
+
+A style may `collide` (`ParticleCollide`: bounce, stick or die) with
+`FrameInput::particle_world`, an interface the editor gives over the physics
+world (`editor/src/particle_world.h`: a ray cast along a segment against the
+bodies near the camera, characters' left out). Still nothing is simulated:
+each such particle's path is traced once, at birth, on the CPU
+(`ParticleRing::trace`), in at most `k_particle_world_segments` (8) chords of
+the closed form a leg. Where a chord meets something, the age the path itself
+crosses that surface's plane is found by halving within the segment, and the
+path up to there is cast once more (in a corner it may meet another surface
+first). That leg is then gone at that age (a negative `stop`), and the next
+leg is another record born with it, in the same frame's span: the same
+`born`, seed, style and life, its own `start` (the age it begins at, before
+which it is not drawn), from where the last leg was at that age (on the
+surface's plane, a centimetre off it; from the point met itself if that
+would put it past something else) with its speed off the surface (the share
+`bounce` of its speed into it kept, `friction` of its speed along it lost).
+After `bounces` bounces, or slower than 0.3 m/s, or for `stick`, the last leg
+rests there (starting and stopping at once); `die` leaves no next leg. A
+bouncing leg that would rest on a steep surface (facing less than 60 degrees
+up) slides off it once instead. Its look, opacity and wobble go by its whole
+age, so a bounce does not pop; the path traced is the one drawn, wobble and
+all, and a resting leg holds its wobble where it stopped (so a stuck leaf does
+not drift off what it stuck to). A path is cast in chords from 0.1 s growing
+half again each (eight at most, the last to the end of its life), and where a
+chord meets something the curve is halved down to the point met. A hit the
+path is leaving (born on or in a surface, moving off it) is not a hit. Lift
+and drag are kept as two half floats in one word (`lift_drag`), and the CPU
+traces with those same halves, so the GPU draws exactly the traced path. A
+burst's flat `ground` stands only where the path met nothing (beyond what
+physics holds). Costs: a short cast is about 0.4 microseconds against physics (release,
+rolling ground among 400 boxes: the sim physics stress test); a frame
+traces at most `k_max_particles_colliding` (2,048) particles (past them left
+out) and casts at most `k_max_particle_casts` (2,048) segments (past them the
+rest are born meeting nothing, `untraced`, though a burst's ground still
+stops them), so a huge burst cannot hold the frame (about 1 ms with the tracing). The `born`
+stat counts records: each bounce is one more. Built in: sparks, debris_chips and splinters bounce, leaves stick,
+embers die. Limits: what moves after a particle is born is not seen (a door
+swung shut, a body falling); water surfaces are not met; nothing is met
+beyond the bodies physics holds near the camera.
+
+## Prefabs
+
+A prefab (`world/prefab.h`, `Scene::prefabs`, saved in the scene and a
+world's world.json) is a named list of whole entities, its parts: each part
+is an `Entity` whose `id` is the part's key and whose transform is relative
+to the prefab's origin. A kit shares meshes and looks between placements; a
+prefab is ordinary entities with every field (lamps, effects, bodies, swing,
+hair), so everything that works on entities works on its instances. An
+instance is the entities placed from it, each carrying a `PrefabLink`
+(prefab name, part key, the instance's id: its first entity's, and the
+instance's origin), saved with the entity, so cells keep them too.
+
+What an instance's entity made its own (an override) is not stored. It is
+whatever field group (name, transform relative to the origin, shape,
+material, decal, cloth, swing, lamp, mirror, effect, hair, visible, body,
+animation) differs from its part placed at its origin, so any command that
+changes an entity makes an override with no bookkeeping, and reverting is
+copying the part's group back. When a prefab changes (`apply_prefab`), each
+instance's entities take the new part's groups where they matched the old
+part, and keep the rest; members of parts the change left alone are not
+looked at. Parts removed are removed from every instance; parts added are
+added to every instance at its own place; a part deleted from one instance
+alone stays deleted there (`revert_prefab` with `instance` brings it back);
+a part's key is never used again (`Prefab::next_key`, saved), so a link
+never finds a different part. Places relative to the origin are worked in
+double (a part 50 km from its origin keeps a tenth of a millimetre); an
+override of place is a tenth of a millimetre, about a hundredth of a degree
+or a hundred-thousandth of the scale. Renaming a file (`rename_asset`)
+renames it in prefab parts too, and their meshes are imported with the
+scene's.
+Copying a whole instance (`duplicate_entities`, each entity listed once)
+makes a new instance; a lone entity copied out of one, or a second copy of
+one, is plain. A prefab change that moves or reshapes a kit placement makes
+it stand whole again, as any such edit does (kept damage). Prefabs do not nest. Cost: one pass
+over the scene's entities and the changed parts' members; a change to a
+64-part prefab placed 300 times (19,200 entities) takes about 65 ms in the
+debug ASan build, undo about 1 ms; undo keeps the prefab list only for
+steps that change it. Limits: no nesting; an open world must have every
+cell loaded to change, rename, delete, move, unpack or wholly revert
+prefabs or instances its unloaded cells may hold (overrides are found by
+comparing with the part, so a cell loaded after a change has nothing to
+compare with: keeping each entity's overrides and the prefab's revision in
+the link would lift this); mods bring no prefabs.
+
 ## Effects (effects plan FX2, FX3, FX4)
 
 Effects are world data (`world/effects.h`), saved with the scene and the
@@ -6989,32 +7077,46 @@ exported once through, up to `to`.
 ### Tracks that push (kinematic tracks)
 
 A track moves its entity in the view only, but while physics is simulating
-the entity's body follows it: each frame, once the cutscene has posed its
-entities, `PhysicsState::drive_posed` hands their poses to
+the entity's body follows it: each frame the cutscene poses its entities
+before the physics step, and `PhysicsState::drive_posed` hands their poses to
 `sim::ScenePhysics`. An entity driven so has its body made again kinematic
 whatever its own `body` says (fixed or dynamic), so it pushes dynamic bodies
 out of its way and is not pushed, and `move_kinematic` sends it to its pose
-by the end of the next step (a frame behind the drawing, as physics steps
-before the cutscene moves on). Until its kinematic body is made (queued like
-an edit, within the sync budget) nothing is moved. The first time a driven
-body is seen, and on a move faster than 120 m/s over the frame (a cut, a
-loop going round), it is put there at once (`set_transform`), so it never
-sweeps through what lies between. Kits are never driven (they stay fixed:
-their breaking goes by a fixed body, and making one again would mend it);
-neither are entities with body `none` (walkers, ragdolls). The track's scale
-is drawn but the body keeps the entity's.
+by the end of the frame's fixed step (the next one, on a frame that runs
+none): the body is where it is drawn, and a character standing on it (the
+player on a lift) is carried by it. Camera keys looking at entities are aimed
+again after the step, at where it moved them. Until its kinematic body is
+made (queued like an edit, within the sync budget) nothing is moved, but
+where it was last sent is kept and the body is made there and at that scale,
+then moved on (so a rider is never dropped back home for a step). The first
+time a driven body is seen otherwise, and on a move faster than 120 m/s over
+the frame (a cut, a loop going round; also measured while it waited), it is
+put there at once (`set_transform`), so it never sweeps through what lies
+between. Kits are never driven (they stay fixed: their breaking goes by a
+fixed body, and making one again would mend it); neither are entities with
+body `none` (walkers, ragdolls). The track's scale over the scene's (sizes:
+a mirror's sign aside) scales the body's shape
+(`PhysicsWorld::rescale_kinematic`: a scaled copy of the shape it was made
+with, never scaled again over itself, made only when the scale changed: a
+track whose scale moves every frame makes one small shape a frame), waking
+what rested on it or it now meets; a scale the shape cannot take (zero, a
+plain sphere made uneven, or skewing a part turned within it) leaves it as it
+was.
 
 When the cutscene ends, an entity leaves its tracks, or simulating stops,
 the body is let go and made again as the scene has it: a fixed one where the
-scene put it, a dynamic one where it was last driven (at rest, drawn there,
-falling from there; stopping simulating puts everything back where the
-scene has it, as always). Another scene forgets what was driven. The set is
-compared each frame (a hash lookup an entity; nothing queued or allocated
-when it is the same); `get_physics` reports `driven`. Limits: a driven body
-is a new body, so a player riding it (a lift) is dropped when driving starts
-and ends. Stress: a cutscene's 64 tracks each sweeping a wall through four
+scene put it (whoever stood on it falls if it is no longer under them), a
+dynamic one where it was last driven (at rest, drawn there, falling from
+there; stopping simulating puts everything back where the scene has it, as
+always). Another scene forgets what was driven. The set is compared each
+frame (a hash lookup an entity; nothing queued or allocated when it is the
+same); `get_physics` reports `driven`. Limits: a character is drawn where the
+last fixed step left it (smoothed between steps) while the body is drawn at
+the frame's pose, so a rider can show up to a step behind on a fast lift; a
+character standing on one carried sideways lags it by a step's motion as it
+starts. Stress: a cutscene's 64 tracks each sweeping a wall through four
 crates cost 0.9 ms a frame on average in a debug ASan build (letting all 64
-go: 0.45 ms).
+go: 0.45 ms); growing all 64 every frame as they sweep, 1.4-1.9 ms.
 
 ## Where water goes (living-ground plan, piece 1)
 

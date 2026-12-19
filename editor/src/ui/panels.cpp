@@ -1589,6 +1589,34 @@ void EditorPanels::draw_outliner() {
             run("create_kit", {{"name", name}, {"from_entities", {m_state.selected}}, {"replace_entities", true}});
         }
         ImGui::EndDisabled();
+        // Prefabs: the selected entity made one, or, in an instance, its changes applied to every
+        // instance, undone, or unlinked.
+        const bool linked = selected != nullptr && !selected->prefab.name.empty();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(selected == nullptr || linked || selected->person != 0);
+        if (ImGui::SmallButton("Selected to prefab")) {
+            usize n = m_state.scene.prefabs.size() + 1;
+            const auto used = [&](const std::string& name) {
+                if (m_state.scene.find_prefab(name) != nullptr) return true;
+                // (Nor a name entities are still linked to: a prefab undone away.)
+                return std::any_of(m_state.scene.entities().begin(), m_state.scene.entities().end(),
+                                   [&](const world::Entity& e) { return e.prefab.name == name; });
+            };
+            while (used("prefab " + std::to_string(n))) ++n;
+            run("create_prefab", {{"name", "prefab " + std::to_string(n)}, {"from_entities", {m_state.selected}}});
+        }
+        ImGui::EndDisabled();
+        if (linked) {
+            ImGui::TextDisabled("In prefab \"%s\"", selected->prefab.name.c_str());
+            ImGui::SameLine();
+            const world::EntityId id = m_state.selected;
+            // (This entity's changes alone: another's in the instance stay its own.)
+            if (ImGui::SmallButton("Apply to all")) run("apply_prefab", {{"id", id}, {"ids", {id}}});
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Revert")) run("revert_prefab", {{"id", id}});
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Unpack")) run("unpack_prefab", {{"id", id}});
+        }
     }
 
     const auto& entities = m_state.scene.entities();
