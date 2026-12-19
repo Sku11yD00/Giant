@@ -15,6 +15,10 @@ bool surfaced(const RecipeStep& s) {
 
 // How far a trail's side wanders, as a share of its edge.
 constexpr double k_wander = 1.0 / 3.0;
+// The wander's bumps: this many to a metre, for edges up to k_wander_edge metres; wider edges get
+// bumps as much wider, so the side's slope across the ground stays the same.
+constexpr double k_wander_pitch = 0.35;
+constexpr double k_wander_edge = 3.0;
 // A piece of a line is at most this share of its reach long (see SurfacedPath::line).
 constexpr double k_piece_of_reach = 1.0 / 6.0;
 constexpr usize k_most_stride = 16;
@@ -33,7 +37,10 @@ float cover_of(const SurfacedPath& p, double x, double z, double excess) {
     if (excess > edge * (trail ? 1.0 + k_wander : 1.0)) return 0.0f;
     if (trail) {
         // A worn side, wandering over a few metres (the same everywhere for the same place).
-        excess -= edge * k_wander * static_cast<double>(recipe_noise(x * 0.35, z * 0.35, 7919u));
+        // The wander's bumps grow with a wide edge: bumps a few metres across pushed a wide edge so
+        // far that patches came loose from the side (grass islands in the trail, bare ones outside).
+        const double pitch = k_wander_pitch * std::min(1.0, k_wander_edge / edge);
+        excess -= edge * k_wander * static_cast<double>(recipe_noise(x * pitch, z * pitch, 7919u));
     }
     if (edge <= 0.0) return excess <= 0.0 ? 1.0f : 0.0f;
     return static_cast<float>(1.0 - smooth01(excess / edge));

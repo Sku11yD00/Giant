@@ -238,3 +238,47 @@ GIANT_TEST("roads: dense grass is kept off trails and roads through its mask; on
     Scene back;
     GIANT_CHECK(!load_scene(save_scene(scene), back).has_value() && !back.scatter[0].keep_off_paths);
 }
+
+GIANT_TEST("roads: a wide trail's wandering edge stays one side, with no patches come loose from it") {
+    // A 64 m trail with a 16 m edge: its sides wander by metres, but the bare ground stays one
+    // piece and the grass one piece a side (bumps a few metres across left grass islands in it).
+    GroundRecipe recipe;
+    RecipeStep s = trail_step(0.0, 64.0f);
+    s.edge = 16.0f;
+    s.path = {{-200.0, 0.0, 64.0f}, {400.0, 0.0, 64.0f}};
+    recipe.steps = {s};
+    const std::vector<SurfacedPath> paths = surfaced_paths(recipe);
+    const u32 n = 400;
+    std::vector<float> cover(usize{n} * n, 0.0f);
+    path_cover_grid(paths, 0.0, -100.0, 0.5, n, cover);
+    std::vector<u8> seen(cover.size(), 0);
+    u32 bare_pieces = 0, grown_pieces = 0;
+    std::vector<u32> open;
+    for (u32 start = 0; start < n * n; ++start) {
+        if (seen[start] != 0) continue;
+        const bool bare = cover[start] > k_path_bare_cover;
+        (bare ? bare_pieces : grown_pieces) += 1;
+        seen[start] = 1;
+        open.assign(1, start);
+        while (!open.empty()) {
+            const u32 at = open.back();
+            open.pop_back();
+            const u32 i = at % n, j = at / n;
+            const auto visit = [&](u32 to) {
+                if (seen[to] == 0 && (cover[to] > k_path_bare_cover) == bare) {
+                    seen[to] = 1;
+                    open.push_back(to);
+                }
+            };
+            if (i > 0) visit(at - 1);
+            if (i + 1 < n) visit(at + 1);
+            if (j > 0) visit(at - n);
+            if (j + 1 < n) visit(at + n);
+        }
+    }
+    GIANT_CHECK(bare_pieces == 1);
+    GIANT_CHECK(grown_pieces == 2);
+    // A narrow edge wanders as it did.
+    const SurfacedPath narrow = surfaced_paths({{trail_step(32.0, 4.0f)}})[0];
+    GIANT_CHECK(path_cover(narrow, 30.0, 32.0) == 1.0f && path_cover(narrow, 30.0, 36.0) == 0.0f);
+}
