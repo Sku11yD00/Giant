@@ -18,6 +18,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <cmath>
 #include <fstream>
@@ -25,6 +26,9 @@
 #include <set>
 #include <sstream>
 #include <system_error>
+#include <thread>
+#include <utility>
+#include <vector>
 
 namespace giant::save {
 
@@ -103,6 +107,33 @@ void sync_folder([[maybe_unused]] const fs::path& dir) {
         (void)::close(d);
     }
 #endif
+}
+
+// Each (file, text) written under the slot, on up to k_writers threads; the first in the list that
+// could not be written, or null.
+constexpr usize k_writers = 8;
+const std::string* write_chunks(const fs::path& slot,
+                                const std::vector<std::pair<const std::string*, const std::string*>>& chunks) {
+    std::atomic<usize> next{0};
+    std::atomic<usize> failed{chunks.size()};
+    const auto work = [&] {
+        for (usize k = next.fetch_add(1); k < chunks.size(); k = next.fetch_add(1)) {
+            if (failed.load() < chunks.size()) return; // (the save is lost already)
+            if (write_text(slot / *chunks[k].first, *chunks[k].second)) continue;
+            usize was = failed.load();
+            while (k < was && !failed.compare_exchange_weak(was, k)) {
+            }
+        }
+    };
+    const usize cores = std::max<usize>(1, std::thread::hardware_concurrency());
+    const usize threads = std::min({k_writers, cores, chunks.size()});
+    std::vector<std::thread> others;
+    others.reserve(threads);
+    for (usize t = 1; t < threads; ++t) others.emplace_back(work);
+    work();
+    for (std::thread& t : others) t.join();
+    const usize at = failed.load();
+    return at < chunks.size() ? chunks[at].first : nullptr;
 }
 
 template <typename T>
@@ -456,23 +487,20 @@ Committed commit(const fs::path& slot, const Manifest& base, const Changes& chan
         }
         next = std::move(back); // (a world name not UTF-8 is as it reads)
     }
-    for (const auto& [name, text] : changes.sections) {
-        const std::string& file = next.sections.at(name);
-        if (!write_text(slot / file, text)) {
-            out.error = "cannot write " + file;
-            return out;
-        }
-        ++out.written;
-    }
+    // The chunk files, several at a time: each is flushed to the disk before its name is given it, and
+    // on some machines one flush takes tens of milliseconds (a save of 26 files took seconds). Their
+    // names are this generation's own, so no two touch the same file, and nothing names them until
+    // the manifest below does.
+    std::vector<std::pair<const std::string*, const std::string*>> chunks; // (file, text)
+    for (const auto& [name, text] : changes.sections) chunks.emplace_back(&next.sections.at(name), &text);
     for (const auto& [key, text] : changes.cells) {
-        if (!text) continue;
-        const std::string& file = next.cells.at(key);
-        if (!write_text(slot / file, *text)) {
-            out.error = "cannot write " + file;
-            return out;
-        }
-        ++out.written;
+        if (text) chunks.emplace_back(&next.cells.at(key), &*text);
     }
+    if (const std::string* failed = write_chunks(slot, chunks)) {
+        out.error = "cannot write " + *failed;
+        return out;
+    }
+    out.written += static_cast<u32>(chunks.size());
     sync_folder(slot / "cells");
     sync_folder(slot / "sections");
     // The old manifest kept as the one before (unless it is bad: then the one before stays).

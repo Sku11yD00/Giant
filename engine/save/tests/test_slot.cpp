@@ -306,3 +306,36 @@ GIANT_TEST("save slot: a commit from the one before keeps the one before's chunk
     GIANT_CHECK(open_slot(slot).manifest == f.manifest);
     fs::remove_all(slot);
 }
+
+GIANT_TEST("save slot: a save of many chunks (written several at a time) reads back whole; one that cannot be written fails the save") {
+    const fs::path slot = fresh_dir("many");
+    Changes all;
+    for (i32 x = -10; x < 10; ++x) {
+        for (i32 z = -10; z < 10; ++z) all.cells[{x, z}] = "cell " + std::to_string(x) + "," + std::to_string(z) + std::string(2000, 'c');
+    }
+    for (int k = 0; k < 20; ++k) all.sections["part" + std::to_string(k)] = "section " + std::to_string(k);
+    const Committed a = commit(slot, {}, all, meta());
+    GIANT_CHECK(a.error.empty());
+    GIANT_CHECK(a.written == 420u);
+    const Opened o = open_slot(slot);
+    GIANT_CHECK(o.error.empty());
+    GIANT_CHECK(o.manifest.cells.size() == usize{400});
+    for (const auto& [key, file] : o.manifest.cells) {
+        const auto text = read_chunk(slot, file);
+        GIANT_CHECK(text && *text == *all.cells.at(key));
+    }
+    for (const auto& [name, file] : o.manifest.sections) {
+        const auto text = read_chunk(slot, file);
+        GIANT_CHECK(text && *text == all.sections.at(name));
+    }
+    // A folder where one cell's file is first written: that save fails, and the slot still opens as it was.
+    Changes next;
+    for (i32 x = 0; x < 40; ++x) next.cells[{x, 50}] = "new";
+    fs::create_directories(slot / ("cells/7_50." + std::to_string(a.manifest.generation + 1) + ".json.partial"));
+    const Committed b = commit(slot, a.manifest, next, meta());
+    GIANT_CHECK(b.error.find("cannot write cells/7_50.") == 0);
+    const Opened still = open_slot(slot);
+    GIANT_CHECK(still.error.empty());
+    GIANT_CHECK(still.manifest.generation == a.manifest.generation);
+    GIANT_CHECK(still.manifest.cells.size() == usize{400});
+}
