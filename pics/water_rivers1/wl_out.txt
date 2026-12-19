@@ -1,0 +1,39 @@
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on dummy
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] editor: first frame drawn
+(the window is a background one: never focused, so Windows may give it less time than a window in front; the budgets were set in front)
+[info] editor: frame time 14.774982 ms
+wl_probe: wl_4_base.png GPU 4.73 ms
+wl_probe: wl_4_noplanar.png GPU 4.32 ms
+[info] editor: frame time 9.118941 ms
+wl_probe: wl_4_noscreen.png GPU 4.36 ms
+wl_probe: wl_4_nomirror.png GPU 3.61 ms
+[info] editor: frame time 8.831793 ms
+wl_probe: wl_3_base.png GPU 4.38 ms
+wl_probe: wl_3_noplanar.png GPU 4.30 ms
+wl_probe: wl_3_noscreen.png GPU 3.99 ms
+wl_probe: wl_3_nomirror.png GPU 3.43 ms
+[info] editor: frame time 9.138808 ms
+wl_probe: wl_5_base.png GPU 3.96 ms
+wl_probe: wl_5_noplanar.png GPU 3.51 ms
+wl_probe: wl_5_noscreen.png GPU 4.04 ms
+wl_probe: wl_5_nomirror.png GPU 3.04 ms
+[info] editor: frame time 8.928273 ms
+wl_probe: wl_1_base.png GPU 3.42 ms
+wl_probe: wl_1_noplanar.png GPU 3.47 ms
+[info] editor: frame time 8.814903 ms
+wl_probe: wl_1_noscreen.png GPU 3.42 ms
+wl_probe: wl_1_nomirror.png GPU 3.04 ms
+[info] editor: frame time 8.726551 ms
+wl_probe: wl_2_base.png GPU 3.33 ms
+wl_probe: wl_2_noplanar.png GPU 3.31 ms
+wl_probe: wl_2_noscreen.png GPU 3.10 ms
+wl_probe: wl_2_nomirror.png GPU 3.01 ms
+wl_probe: player at [290.5, 27.6, 43.5] yaw 83.36847686767578
+[info] editor: rendered 4104 frames
