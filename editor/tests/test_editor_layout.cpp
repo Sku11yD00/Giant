@@ -125,6 +125,29 @@ GIANT_TEST("editor layout: open panels, the preset and the UI's size are kept an
     GIANT_CHECK(!Fixture().state.layout.settings_read());
 }
 
+GIANT_TEST("editor layout: muting is kept between runs; a run started muted is not kept") {
+    Fixture f;
+    GIANT_CHECK(!f.state.layout.muted());
+    f.state.layout.set_muted(true);
+    Fixture g;
+    for (const std::string& line : f.state.layout.settings_lines()) g.state.layout.read_setting_line(line);
+    GIANT_CHECK(g.state.layout.muted());
+    g.state.layout.read_setting_line("Muted=banana");
+    GIANT_CHECK(g.state.layout.muted());
+
+    // --muted: muted for the run alone, what is kept unchanged.
+    Fixture h;
+    h.state.layout.mute_for_run();
+    GIANT_CHECK(h.state.layout.muted() && !h.state.layout.muted_setting());
+    Fixture i;
+    for (const std::string& line : h.state.layout.settings_lines()) i.state.layout.read_setting_line(line);
+    GIANT_CHECK(!i.state.layout.muted());
+    // Set by the person or a command: that is what holds, and is kept.
+    h.state.layout.set_muted(false);
+    GIANT_CHECK(!h.state.layout.muted());
+    GIANT_CHECK(f.state.layout.to_json()["muted"] == true);
+}
+
 GIANT_TEST("editor layout: a panel added since the kept settings were written keeps its own default") {
     Fixture f;
     (void)f.state.layout.apply_preset("Big viewport");

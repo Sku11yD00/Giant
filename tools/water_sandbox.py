@@ -520,7 +520,7 @@ def main():
     exe, rest = sys.argv[1], sys.argv[2:]
     checking = "--check" in rest
     options = [o for o in rest if o != "--check"]
-    editor = Editor(exe, options, "water_sandbox", timeout=7 * 24 * 3600)
+    editor = Editor(exe, options, "water_sandbox", timeout=7 * 24 * 3600, muted=False)
     try:
         with tempfile.TemporaryDirectory() as folder:
             tool = editor.tool

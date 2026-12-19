@@ -3,7 +3,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gate_common import (Editor, slow_over, frame_stats, held_by_window, hitch_limit, leg_slow_frames,  # noqa: E402
+from gate_common import (Editor, muted_options, slow_over, frame_stats, held_by_window, hitch_limit, leg_slow_frames,  # noqa: E402
                          slow_frames, without_held, worst_frame)
 
 
@@ -186,6 +186,18 @@ def main():
             check(False, f"GIANT_GATE_SLOW_MS={wrong} raises")
         except RuntimeError:
             pass
+    # Gates and probes run muted (--muted first) unless asked to be heard or told not to.
+    saved = os.environ.pop("GIANT_GATE_SOUND", None)
+    try:
+        check(muted_options(["--background"], True) == ["--muted", "--background"], "muted by default")
+        check(muted_options(("--background",), False) == ["--background"], "a sandbox played: heard")
+        check(muted_options(["--muted"], True) == ["--muted"], "--muted given once only")
+        os.environ["GIANT_GATE_SOUND"] = "1"
+        check(muted_options(["--background"], True) == ["--background"], "GIANT_GATE_SOUND=1: heard")
+    finally:
+        os.environ.pop("GIANT_GATE_SOUND", None)
+        if saved is not None:
+            os.environ["GIANT_GATE_SOUND"] = saved
     for f in failures:
         print(f"FAIL: {f}")
     print("test_gate_common: " + ("FAILED" if failures else "ok"))

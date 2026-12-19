@@ -564,7 +564,7 @@ def main():
     exe = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "giant_editor.exe")
     checking = "--check" in sys.argv[2:]
     options = [a for a in sys.argv[2:] if a != "--check"]
-    editor = Editor(exe, options, "weather_sandbox", timeout=7 * 24 * 3600)
+    editor = Editor(exe, options, "weather_sandbox", timeout=7 * 24 * 3600, muted=False)
     try:
         box, plan = build(editor.tool)
         if checking:
