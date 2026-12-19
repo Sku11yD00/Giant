@@ -5,6 +5,7 @@
 
 #include "giant/anim/motion.h"
 #include "giant/core/log.h"
+#include "giant/geometry/assembly.h"
 #include "giant/geometry/clusters.h"
 #include "giant/geometry/fbx.h"
 #include "giant/geometry/gltf.h"
@@ -16,8 +17,11 @@
 #include <cstdio>
 #include <charconv>
 #include <filesystem>
+#include <fstream>
 #include <optional>
 #include <set>
+#include <mutex>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -491,6 +495,7 @@ MeshLibrary::~MeshLibrary() {
             m_renderer->remove_mesh(mesh->id);
             for (const Part& part : mesh->parts) m_renderer->remove_mesh(part.id);
             for (const render::MeshId source : mesh->skin_sources) m_renderer->remove_mesh(source);
+            for (const render::MeshId part : mesh->assembly_parts) m_renderer->remove_mesh(part);
         }
     }
 }
@@ -548,10 +553,117 @@ world::Material tree_look(const TreeName& name) {
     return look;
 }
 
+
+// An assembly to import: its parts and placements (one material's), the look, its leaves.
+struct AssemblySource {
+    geometry::Assembly assembly;
+    std::optional<world::Material> look;
+    u32 leaf_triangles = 0; // every part's, when all are leaves alike (the far mesh merges leaves then)
+    std::vector<std::string> warnings;
+};
+
+// "@assembly/<kind>/<seed>/<wood|leaves>": as a tree's name, its own prefix.
+std::optional<TreeName> assembly_tree_name(std::string_view path) {
+    if (!path.starts_with(MeshLibrary::k_assembly_prefix)) return std::nullopt;
+    const std::string as_tree = std::string(MeshLibrary::k_tree_prefix) + std::string(path.substr(MeshLibrary::k_assembly_prefix.size()));
+    return tree_name(as_tree);
+}
+
+bool is_assembly_file(std::string_view path) {
+    const std::string_view file = path.substr(0, path.find('|'));
+    return file.size() > MeshLibrary::k_assembly_extension.size() && file.ends_with(MeshLibrary::k_assembly_extension);
+}
+
+std::optional<AssemblySource> read_assembly(const std::string& path, std::string& error) {
+    if (const std::optional<TreeName> tree = assembly_tree_name(path)) {
+        // The last tree grown kept: its wood and leaves are asked for one after the other, and
+        // growing one is most of their cost.
+        static std::mutex kept_mutex;
+        static std::optional<std::pair<std::pair<geometry::TreeKind, u32>, geometry::AssemblyTree>> kept;
+        AssemblySource source;
+        {
+            const std::lock_guard<std::mutex> lock(kept_mutex);
+            const std::pair<geometry::TreeKind, u32> key{tree->kind, tree->seed};
+            if (!kept || kept->first != key) kept.emplace(key, geometry::make_assembly_tree(tree->kind, tree->seed));
+            source.assembly = tree->leaves ? kept->second.leaves : kept->second.wood;
+        }
+        source.look = tree_look(*tree);
+        if (tree->leaves && !source.assembly.leaf_triangles.empty()) source.leaf_triangles = source.assembly.leaf_triangles[0];
+        return source;
+    }
+    if (path.starts_with(MeshLibrary::k_assembly_prefix)) {
+        error = "not an assembly tree's name (\"@assembly/<broadleaf or conifer>/<seed>/<wood or leaves>\")";
+        return std::nullopt;
+    }
+    const usize bar = path.find('|');
+    const std::string file = path.substr(0, bar);
+    std::ifstream in(from_utf8(file), std::ios::binary);
+    if (!in) {
+        error = "could not open the file";
+        return std::nullopt;
+    }
+    std::stringstream text;
+    text << in.rdbuf();
+    const geometry::AssemblyFileResult read = geometry::parse_assembly_file(text.str());
+    if (!read.error.empty()) {
+        error = read.error;
+        return std::nullopt;
+    }
+    const std::vector<std::string> materials = geometry::assembly_materials(read.file);
+    const std::string wanted = bar == std::string::npos ? (materials.empty() ? std::string() : materials.front()) : path.substr(bar + 1);
+    if (std::find(materials.begin(), materials.end(), wanted) == materials.end()) {
+        error = "it has no parts of material \"" + wanted + "\"";
+        return std::nullopt;
+    }
+    AssemblySource source;
+    source.assembly.far_error = read.file.far_error;
+    const std::filesystem::path folder = from_utf8(file).parent_path();
+    std::vector<u32> part_of(read.file.parts.size(), ~0u);
+    std::string first_look_name;
+    for (usize p = 0; p < read.file.parts.size(); ++p) {
+        const geometry::AssemblyFilePart& part = read.file.parts[p];
+        if (part.material != wanted) continue;
+        // (Beside the file or under its folder only: no absolute paths, nothing up and out of it.)
+        const std::filesystem::path relative = from_utf8(part.mesh).lexically_normal();
+        if (relative.empty() || relative.is_absolute() || relative.has_root_path() || *relative.begin() == "..") {
+            error = "part \"" + part.name + "\" (" + part.mesh + "): meshes must be beside the assembly file or in a folder under it";
+            return std::nullopt;
+        }
+        const std::filesystem::path mesh = folder / relative;
+        geometry::ImportResult imported = geometry::is_fbx_path(mesh) ? geometry::import_fbx_file(mesh) : geometry::import_gltf_file(mesh);
+        if (!imported.ok() || imported.mesh.indices.empty()) {
+            error = "part \"" + part.name + "\" (" + part.mesh + "): " + (imported.ok() ? std::string("no triangles") : imported.error);
+            return std::nullopt;
+        }
+        if (!source.look && !imported.materials.empty()) {
+            source.look = file_material(imported.materials[0], to_utf8(mesh), true, source.warnings);
+        } else if (source.look && !imported.materials.empty() && !source.assembly.parts.empty() &&
+                   imported.materials[0].name != first_look_name) {
+            source.warnings.push_back("part \"" + part.name + "\" has its own look (\"" + imported.materials[0].name +
+                                      "\"); drawn with \"" + first_look_name + "\" (one look a material group)");
+        }
+        if (first_look_name.empty() && !imported.materials.empty()) first_look_name = imported.materials[0].name;
+        part_of[p] = static_cast<u32>(source.assembly.parts.size());
+        source.assembly.parts.push_back(std::move(imported.mesh));
+        source.assembly.leaf_triangles.push_back(0);
+    }
+    for (const geometry::AssemblyPlacement& at : read.file.placements) {
+        if (part_of[at.part] == ~0u) continue;
+        geometry::AssemblyPlacement mine = at;
+        mine.part = part_of[at.part];
+        source.assembly.placements.push_back(mine);
+    }
+    if (source.assembly.placements.empty()) {
+        error = "nothing of material \"" + wanted + "\" is placed";
+        return std::nullopt;
+    }
+    return source;
+}
+
 } // namespace
 
 std::string MeshLibrary::normalize(std::string_view path) {
-    if (tree_name(path)) return std::string(path);
+    if (tree_name(path) || path.starts_with(k_assembly_prefix)) return std::string(path);
     std::string slashes(path);
     std::replace(slashes.begin(), slashes.end(), '\\', '/');
     return to_utf8(from_utf8(slashes).lexically_normal());
@@ -600,7 +712,16 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
     const std::optional<TreeName> tree = tree_name(path);
     u32 leaf_triangles = 0;
     geometry::ImportResult imported;
-    if (tree) {
+    std::optional<AssemblySource> assembly;
+    if (path.starts_with(k_assembly_prefix) || is_assembly_file(path)) {
+        std::string why;
+        assembly = read_assembly(path, why);
+        if (!assembly) return {nullptr, path + ": " + why};
+        imported.mesh = geometry::assembly_far_mesh(assembly->assembly);
+        imported.has_uvs = true;
+        leaf_triangles = assembly->leaf_triangles;
+        imported.warnings.insert(imported.warnings.end(), assembly->warnings.begin(), assembly->warnings.end());
+    } else if (tree) {
         geometry::TreeMeshes made = geometry::make_tree(tree->kind, tree->seed);
         imported.mesh = std::move(tree->leaves ? made.leaves : made.wood);
         imported.has_uvs = true;
@@ -1083,6 +1204,14 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
         }
     }
     if (tree) mesh->material = tree_look(*tree);
+    if (assembly) {
+        mesh->material = assembly->look;
+        mesh->assembly_placements = static_cast<u32>(assembly->assembly.placements.size());
+        for (const geometry::TriangleMesh& part : assembly->assembly.parts) mesh->assembly_stored_triangles += part.indices.size() / 3;
+        for (const geometry::AssemblyPlacement& at : assembly->assembly.placements) {
+            mesh->assembly_drawn_triangles += assembly->assembly.parts[at.part].indices.size() / 3;
+        }
+    }
     if (mesh->parts.empty()) mesh->whole_material = mesh->material;
     if (m_renderer != nullptr) {
         mesh->id = m_renderer->add_mesh(std::move(clusters));
@@ -1095,6 +1224,29 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
                 m_renderer->remove_mesh(mesh->id);
                 for (usize made = 0; made < p; ++made) m_renderer->remove_mesh(mesh->parts[made].id);
                 return {nullptr, path + ": could not upload the mesh's parts to the GPU"};
+            }
+        }
+        if (assembly) {
+            // Its parts, each a mesh, then the far mesh set as the assembly of them.
+            const geometry::Assembly& a = assembly->assembly;
+            for (usize p = 0; p < a.parts.size(); ++p) {
+                const u32 leaf = p < a.leaf_triangles.size() ? a.leaf_triangles[p] : 0u;
+                geometry::ClusterMesh part = leaf > 0 ? geometry::build_piece_clusters(a.parts[p], leaf) : geometry::build_clusters(a.parts[p]);
+                const render::MeshId id = part.empty() ? render::k_no_mesh : m_renderer->add_mesh(std::move(part));
+                if (id == render::k_no_mesh) {
+                    m_renderer->remove_mesh(mesh->id);
+                    for (const render::MeshId made : mesh->assembly_parts) m_renderer->remove_mesh(made);
+                    return {nullptr, path + ": could not upload the assembly's parts to the GPU"};
+                }
+                mesh->assembly_parts.push_back(id);
+            }
+            std::vector<render::AssemblyPart> placed;
+            placed.reserve(a.placements.size());
+            for (const geometry::AssemblyPlacement& at : a.placements) {
+                placed.push_back({mesh->assembly_parts[at.part], at.position, at.rotation, at.scale});
+            }
+            if (!m_renderer->set_assembly(mesh->id, placed, a.far_error)) {
+                mesh->warnings.push_back("the renderer refused its parts: drawn as its far mesh at every distance");
             }
         }
         if (mesh->skinned != nullptr) {
@@ -1132,6 +1284,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
         if (m_renderer != nullptr) {
             m_renderer->remove_mesh(replace->id);
             for (const Part& part : replace->parts) m_renderer->remove_mesh(part.id);
+            for (const render::MeshId part : replace->assembly_parts) m_renderer->remove_mesh(part);
             // (Copies made from them stay: they share the geometry, not the mesh.)
             for (const render::MeshId source : replace->skin_sources) m_renderer->remove_mesh(source);
         }

@@ -2,6 +2,7 @@
 
 #include "giant/core/assert.h"
 #include "giant/core/log.h"
+#include "giant/geometry/assembly.h"
 #include "giant/geometry/mesh.h"
 #include "cells.h"
 #include "decals.h"
@@ -465,6 +466,9 @@ Renderer::~Renderer() {
     m_device.destroy(m_terrain_surface);
     m_device.destroy(m_terrain_normal);
     m_device.destroy(m_foliage_counter);
+    m_device.destroy(m_assembly_placements);
+    m_device.destroy(m_assembly_entries);
+    m_device.destroy(m_assembly_emit);
     m_device.destroy(m_grass_shade);
     m_device.destroy(m_far_grass);
     for (const rhi::TextureHandle t : m_bloom_downs) {
@@ -677,6 +681,7 @@ bool Renderer::init() {
     m_particle_prepare = compute(shaders::particles_prepare_cs(), "particles: light each");
     m_terrain_pass = compute(shaders::terrain_cs(), "terrain layers");
     m_foliage_grow = compute(shaders::foliage_grow_cs(), "foliage: grow");
+    m_assembly_emit = compute(shaders::assembly_emit_cs(), "assemblies: parts written"); // (none: plants draw as their far meshes)
     m_foliage_shade = compute(shaders::foliage_shade_cs(), "foliage: the grass's shade");
     m_subsurface_pass = compute(shaders::subsurface_cs(), "subsurface scattering");
     {
@@ -1741,6 +1746,12 @@ void Renderer::remove_mesh(MeshId id) {
             m_shadows->invalidate(skin->shadow_min - past, skin->shadow_max + past);
         }
     }
+    // An assembly it is the far mesh or a part of is a plain mesh no more (the id is handed out again).
+    remove_assembly(id);
+    for (usize k = m_assemblies.size(); k-- > 0;) {
+        const std::vector<MeshId>& parts = m_assemblies[k].parts;
+        if (std::find(parts.begin(), parts.end(), id) != parts.end()) remove_assembly(m_assemblies[k].far);
+    }
     destroy(m_meshes[id]); // the slot stays, empty, until a new mesh takes it
     m_streamer->remove(id);
     m_voxels->forget_mesh(id);
@@ -2567,6 +2578,9 @@ void Renderer::read_stats_slot(u32 slot) {
     s.relief_clusters = counters[gpu::k_slot_relief_clusters];
     s.foliage_wanted = counters[gpu::k_slot_foliage];
     s.foliage_grown = std::min(s.foliage_wanted, m_desc.foliage_instances);
+    s.assembly_parts = m_assembly_stats[0]; // (the CPU's pick, the latest frame's)
+    s.assembly_wanted = m_assembly_stats[1];
+    s.assembly_plants = m_assembly_stats[2];
     s.relief_plain = counters[gpu::k_slot_relief_plain];
     s.relief_step = s.relief_clusters + s.relief_plain > 0 ? std::min(counters[gpu::k_slot_relief_step], k_relief_no_step)
                                                            : k_relief_no_step;
@@ -3488,7 +3502,7 @@ void Renderer::grow_foliage(rhi::CommandList& cmd, const FrameData& data, const 
         g.frame = data.frame.descriptor;
         g.frame_offset = data.frame.offset;
         g.instances = m_device.write_descriptor(data.instances.buffer);
-        g.first = m_store->generated_first();
+        g.first = m_store->generated_first() + m_assembly_room; // (after the assemblies' parts)
         g.capacity = m_foliage_grown;
         g.anchor = m_store->generated_anchor();
         g.counter = m_device.write_descriptor(m_foliage_counter);
@@ -3598,6 +3612,244 @@ void Renderer::grow_foliage(rhi::CommandList& cmd, const FrameData& data, const 
     }
     cmd.end_timing();
     m_stats.foliage_kinds = static_cast<u32>(table.size());
+}
+
+// --- Assemblies (assembly.slang) ---
+
+bool Renderer::is_assembly(MeshId far) const { return far < m_assembly_of.size() && m_assembly_of[far] != 0; }
+
+bool Renderer::set_assembly(MeshId far, std::span<const AssemblyPart> parts, float far_error) {
+    if (parts.empty()) {
+        remove_assembly(far);
+        return true;
+    }
+    const auto plain = [this](MeshId id) {
+        return id < m_meshes.size() && m_meshes[id].live && m_meshes[id].skin == nullptr &&
+               std::find(m_builtin.begin(), m_builtin.end(), id) == m_builtin.end();
+    };
+    if (!plain(far) || parts.size() > geometry::k_max_assembly_placements || !std::isfinite(far_error) || !(far_error > 0.0f)) {
+        return false;
+    }
+    AssemblySlot slot;
+    slot.far = far;
+    slot.far_error = far_error;
+    slot.placements.reserve(parts.size());
+    for (const AssemblyPart& p : parts) {
+        const bool finite = std::isfinite(p.position.x) && std::isfinite(p.position.y) && std::isfinite(p.position.z) &&
+                            std::isfinite(p.scale.x) && std::isfinite(p.scale.y) && std::isfinite(p.scale.z) &&
+                            std::isfinite(p.rotation.x) && std::isfinite(p.rotation.y) && std::isfinite(p.rotation.z) &&
+                            std::isfinite(p.rotation.w);
+        if (!finite || !plain(p.mesh) || p.mesh == far) return false;
+        const Mat4 m = mat4_from_transform(p.position, normalize(p.rotation), p.scale);
+        gpu::AssemblyPlacement g{};
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 4; ++c) g.rows[r * 4 + c] = m.at(r, c);
+        }
+        g.mesh = p.mesh;
+        g.max_scale = std::max({std::fabs(p.scale.x), std::fabs(p.scale.y), std::fabs(p.scale.z)});
+        slot.placements.push_back(g);
+        if (std::find(slot.parts.begin(), slot.parts.end(), p.mesh) == slot.parts.end()) slot.parts.push_back(p.mesh);
+    }
+    if (m_assembly_of.size() <= far) m_assembly_of.resize(far + 1, 0);
+    if (m_assembly_of[far] != 0) {
+        m_assemblies[m_assembly_of[far] - 1] = std::move(slot);
+    } else {
+        m_assemblies.push_back(std::move(slot));
+        m_assembly_of[far] = static_cast<u32>(m_assemblies.size());
+    }
+    m_assemblies_changed = true;
+    return true;
+}
+
+void Renderer::remove_assembly(MeshId far) {
+    if (!is_assembly(far)) return;
+    const u32 k = m_assembly_of[far] - 1;
+    m_assembly_of[far] = 0;
+    if (k + 1 != m_assemblies.size()) {
+        m_assemblies[k] = std::move(m_assemblies.back());
+        m_assembly_of[m_assemblies[k].far] = k + 1;
+    }
+    m_assemblies.pop_back();
+    m_assemblies_changed = true;
+}
+
+bool Renderer::upload_assemblies(rhi::CommandList& cmd) {
+    if (!m_assemblies_changed && m_assembly_placements.valid()) return true;
+    u32 total = 0;
+    for (const AssemblySlot& a : m_assemblies) total += static_cast<u32>(a.placements.size());
+    // (Made a size up, and kept: a plant set again costs its copy, not a buffer.)
+    const auto grow = [this](rhi::BufferHandle& b, u64& room, u64 bytes, const char* name) {
+        if (b.valid() && room >= bytes) return true;
+        m_device.destroy(b);
+        rhi::BufferDesc desc;
+        desc.size = std::max<u64>(std::bit_ceil(bytes), 256);
+        room = desc.size;
+        desc.usage = rhi::BufferUsage::shader_read;
+        desc.name = name;
+        b = m_device.create_buffer(desc);
+        return b.valid();
+    };
+    if (!grow(m_assembly_placements, m_assembly_placement_bytes, u64{std::max(total, 1u)} * sizeof(gpu::AssemblyPlacement),
+              "assembly placements") ||
+        !grow(m_assembly_entries, m_assembly_entry_bytes, u64{std::max<usize>(m_assemblies.size(), 1)} * sizeof(gpu::AssemblyEntry),
+              "assembly entries")) {
+        return false;
+    }
+    std::vector<gpu::AssemblyEntry> entries;
+    entries.reserve(m_assemblies.size());
+    std::vector<gpu::AssemblyPlacement> all;
+    all.reserve(total);
+    for (const AssemblySlot& a : m_assemblies) {
+        entries.push_back({static_cast<u32>(all.size()), static_cast<u32>(a.placements.size()), a.far_error});
+        all.insert(all.end(), a.placements.begin(), a.placements.end());
+    }
+    if (!all.empty()) {
+        // (In pieces a transient allocation holds.)
+        constexpr usize k_piece = rhi::k_max_transient_allocation / sizeof(gpu::AssemblyPlacement);
+        for (usize at = 0; at < all.size(); at += k_piece) {
+            const std::span<const gpu::AssemblyPlacement> piece(all.data() + at, std::min(k_piece, all.size() - at));
+            const rhi::TransientMemory up = cmd.upload_array(piece);
+            if (up.data == nullptr) return false;
+            cmd.barrier(m_assembly_placements, rhi::ResourceState::copy_dest);
+            cmd.copy_buffer(m_assembly_placements, at * sizeof(gpu::AssemblyPlacement), up.buffer, up.offset,
+                            piece.size() * sizeof(gpu::AssemblyPlacement));
+        }
+        const rhi::TransientMemory up = cmd.upload_array<gpu::AssemblyEntry>(entries);
+        if (up.data == nullptr) return false;
+        cmd.barrier(m_assembly_entries, rhi::ResourceState::copy_dest);
+        cmd.copy_buffer(m_assembly_entries, 0, up.buffer, up.offset, entries.size() * sizeof(gpu::AssemblyEntry));
+    }
+    cmd.barrier(m_assembly_placements, rhi::ResourceState::shader_read);
+    cmd.barrier(m_assembly_entries, rhi::ResourceState::shader_read);
+    m_assembly_placement_count = total;
+    m_assemblies_changed = false;
+    return true;
+}
+
+void Renderer::pick_assemblies(const FrameInput& frame, u32 height, bool on) {
+    // A plant goes to parts where its far mesh would show its error: more than the frame's LOD
+    // threshold in pixels, from its sphere's nearest point (projected_error's measure), within the
+    // reach. Once in parts it stays so until that falls under 0.8 of the threshold (no flicker of
+    // shadows at the edge). The view's frustum is left aside: a plant behind the camera casts the
+    // same shadow as one in front, and turning round changes nothing. The nearest win the room.
+    const RenderSettings& settings = frame.settings;
+    const float reach = std::isfinite(settings.assembly_reach) ? std::clamp(settings.assembly_reach, 0.0f, 100000.0f) : 0.0f;
+    const float fov = degrees_to_radians(std::clamp(frame.view.vertical_fov_degrees, 1.0f, 170.0f));
+    const double pixels_per_unit = 0.5 / std::tan(fov * 0.5) * static_cast<double>(std::max(height, 1u));
+    const double threshold = double(lod_error_of(settings)) * m_super_scale;
+    const double near_plane = std::max(double(frame.view.near_plane), 1e-4);
+    struct Wanted {
+        double d;
+        u32 instance;
+        u32 assembly;
+        u32 count;
+        DVec3 min, max;
+    };
+    static thread_local std::vector<Wanted> wanted;
+    wanted.clear();
+    u64 parts_wanted = 0;
+    if (on && reach > 0.0f) {
+        for (const u32 i : m_valid) {
+            if (i >= frame.instances.size()) continue;
+            const Instance& in = frame.instances[i];
+            if (in.mesh >= m_assembly_of.size() || m_assembly_of[in.mesh] == 0) continue;
+            const geometry::ClusterMesh* m = mesh(in.mesh);
+            if (m == nullptr) continue;
+            const u32 a = m_assembly_of[in.mesh] - 1;
+            const double big = std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)});
+            const double r = (length(m->bounds.center) + m->bounds.radius) * big;
+            const DVec3 to = in.position - frame.view.position;
+            const double d = std::max(std::sqrt(dot(to, to)) - r, 0.0);
+            if (!(d <= reach)) continue;
+            const auto was = std::lower_bound(m_assembly_near.begin(), m_assembly_near.end(), i,
+                                              [](const AssemblyNear& n, u32 k) { return n.instance < k; });
+            const bool near_before = was != m_assembly_near.end() && was->instance == i;
+            const double pixels = double(m_assemblies[a].far_error) * big / std::max(d, near_plane) * pixels_per_unit;
+            if (!(pixels > threshold * (near_before ? 0.8 : 1.0))) continue;
+            const u32 count = static_cast<u32>(m_assemblies[a].placements.size());
+            parts_wanted += count;
+            const DVec3 half{r, r, r};
+            wanted.push_back({d, i, a, count, in.position - half, in.position + half});
+        }
+    }
+    // The room: the most parts asked for so far, in powers of two (made as more plants come near,
+    // not every frame), within the setting.
+    const u32 cap = std::min(m_desc.assembly_instances, 1u << 22);
+    if (parts_wanted > m_assembly_kept && m_assembly_kept < cap) {
+        u32 room = std::max(m_assembly_kept, 4096u);
+        while (room < parts_wanted && room < cap) room *= 2;
+        m_assembly_kept = std::min(room, cap);
+    }
+    const u32 room = std::min(m_assembly_kept, cap);
+    std::sort(wanted.begin(), wanted.end(), [](const Wanted& x, const Wanted& y) {
+        return x.d < y.d || (x.d == y.d && x.instance < y.instance);
+    });
+    m_assembly_near_next.clear();
+    u32 written = 0;
+    for (const Wanted& w : wanted) {
+        if (w.count > room - written) break; // (the nearest first; past the first that won't fit, far meshes)
+        m_assembly_items.insert(m_assembly_items.end(), {w.instance, w.assembly, written, 0u});
+        written += w.count;
+        m_assembly_near_next.push_back({w.instance, w.min, w.max});
+    }
+    m_assembly_room = m_assembly_items.empty() ? 0u : room;
+    m_assembly_stats = {written, static_cast<u32>(std::min<u64>(parts_wanted, ~0u)),
+                        static_cast<u32>(m_assembly_near_next.size())};
+    // Shadows: what changed between parts and far mesh drawn again there (both within its far
+    // error of each other, but a cached page would keep the other's leaves).
+    std::sort(m_assembly_near_next.begin(), m_assembly_near_next.end(),
+              [](const AssemblyNear& x, const AssemblyNear& y) { return x.instance < y.instance; });
+    m_assembly_dirty.clear();
+    const auto dirty = [this](const AssemblyNear& n) {
+        if (m_shadows != nullptr) m_shadows->invalidate(n.min, n.max);
+        m_assembly_dirty.emplace_back(n.min, n.max); // (the lamps' tiles: render adds them to m_local_changed)
+    };
+    usize x = 0, y = 0;
+    while (x < m_assembly_near.size() || y < m_assembly_near_next.size()) {
+        if (y == m_assembly_near_next.size() ||
+            (x < m_assembly_near.size() && m_assembly_near[x].instance < m_assembly_near_next[y].instance)) {
+            dirty(m_assembly_near[x++]);
+        } else if (x == m_assembly_near.size() || m_assembly_near_next[y].instance < m_assembly_near[x].instance) {
+            dirty(m_assembly_near_next[y++]);
+        } else {
+            ++x;
+            ++y;
+        }
+    }
+    std::swap(m_assembly_near, m_assembly_near_next);
+}
+
+void Renderer::expand_assemblies(rhi::CommandList& cmd, const FrameData& data) {
+    if (m_assembly_room == 0 || m_assembly_items.empty() || !data.instances.buffer.valid() || !m_assembly_emit.valid()) return;
+    if (!upload_assemblies(cmd)) {
+        if (!m_assembly_logged) {
+            m_assembly_logged = true;
+            log_error("render", "could not upload the assemblies' parts (out of GPU memory?); plants drawn as their far meshes");
+        }
+        return;
+    }
+    const rhi::TransientMemory items = cmd.upload_array<u32>(m_assembly_items);
+    if (items.data == nullptr) return;
+    const u32 count = static_cast<u32>(m_assembly_items.size() / gpu::k_assembly_item_words);
+    gpu::AssemblyPush p;
+    p.frame = data.frame.descriptor;
+    p.frame_offset = data.frame.offset;
+    p.instances = m_device.write_descriptor(data.instances.buffer);
+    p.placements = m_device.read_descriptor(m_assembly_placements);
+    p.entries = m_device.read_descriptor(m_assembly_entries);
+    p.items = items.descriptor;
+    p.items_offset = static_cast<u32>(items.offset);
+    p.item_count = count;
+    p.first = m_store->generated_first();
+    p.capacity = m_assembly_room;
+    p.anchor = m_store->generated_anchor();
+    cmd.begin_timing("assemblies");
+    cmd.barrier(data.instances.buffer, rhi::ResourceState::shader_write);
+    cmd.set_pipeline(m_assembly_emit);
+    cmd.push(p);
+    cmd.dispatch(std::min(count, 65535u), groups_of(count, 65535u));
+    cmd.barrier(data.instances.buffer, rhi::ResourceState::shader_read);
+    cmd.end_timing();
 }
 
 // The leaf a square metre of ground a kind stands for, unthinned (the ground past it stands for all
@@ -5436,7 +5688,14 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // buffers sized for it (store, cull queues) are made then, while the scene comes in, not in play.
     const u32 foliage_room = gpu && lit_view && settings.foliage && (!frame.foliage.empty() || frame.foliage_coming) ? m_desc.foliage_instances : 0u;
     const u32 foliage_kept = std::max(m_foliage_grown, foliage_room);
-    if (gpu && !ensure_cull_buffers(m_cull, static_cast<u32>(m_valid.size()) + foliage_kept)) {
+    // Assemblies: room for the parts of plants drawn near, after the scene's instances and before
+    // the foliage's.
+    m_assembly_items.clear();
+    m_assembly_room = 0;
+    // (Off: none near, and the shadows of those that were back to their far meshes.)
+    pick_assemblies(frame, height, gpu && lit_view && settings.assemblies && !m_assemblies.empty() && m_assembly_emit.valid());
+    if (m_assemblies.empty()) m_assembly_kept = 0;
+    if (gpu && !ensure_cull_buffers(m_cull, static_cast<u32>(m_valid.size()) + m_assembly_room + foliage_kept)) {
         m_valid.clear(); // out of memory: draw nothing
         m_drawn_cells.clear();
         m_valid_alone.clear();
@@ -5444,7 +5703,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     mark(CpuSection::instances);
     // Sun shadows: the lit view, with GPU culling (pages are drawn with it).
     plan_shadows(frame, settings.shadows && gpu && lit_view &&
-                            ensure_shadow_buffers(static_cast<u32>(m_valid.size()))); // (the scene's: SceneInstancesOnly)
+                            ensure_shadow_buffers(static_cast<u32>(m_valid.size()) + m_assembly_room)); // (the scene's: SceneInstancesOnly)
     track_skin_shadows(frame);
     mark(CpuSection::shadow_plan);
 
@@ -5456,14 +5715,16 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         stored = m_store->update(cmd, frame.instances.first(instance_count),
                                  instance_count == frame.instances.size() ? frame.cells
                                                                           : std::span<const CellRange>{},
-                                 material_count, frame.view.position, m_valid, foliage_kept);
+                                 material_count, frame.view.position, m_valid, m_assembly_room + foliage_kept);
         if (!stored) {
             m_foliage_grown = 0;
+            m_assembly_room = 0;
             m_valid.clear(); // out of memory: draw nothing
             m_drawn_cells.clear();
             m_valid_alone.clear();
         }
     }
+    if (m_assembly_room == 0) m_assembly_items.clear(); // (the store refused: none)
     mark(CpuSection::store);
 
     // Frame constants.
@@ -5570,7 +5831,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     k.hzb_height = m_hzb_height;
     k.hzb_mips = m_hzb_mips;
     // Culling walks every instance, skipping those not drawn (InstanceStore).
-    k.instance_count = stored ? instance_count + m_foliage_grown : 0; // (the GPU's own after the scene's)
+    k.instance_count = stored ? instance_count + m_assembly_room + m_foliage_grown : 0; // (the GPU's own after the scene's)
     k.skip_offset = m_store->skip_offset();
     k.occlusion = occlusion ? 1u : 0u;
     k.pool = m_device.read_descriptor(m_streamer->pool());
@@ -5616,7 +5877,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     FrameData data;
     data.frame = cmd.upload(bytes_of_one(k));
     data.instance_count = k.instance_count;
-    data.scene_instance_count = stored ? instance_count : 0;
+    data.scene_instance_count = stored ? instance_count + m_assembly_room : 0; // (assemblies' parts with the scene's: shadows see them)
     if (stored) {
         data.instances.buffer = m_store->buffer();
         data.instances.descriptor = m_device.read_descriptor(m_store->buffer());
@@ -5897,7 +6158,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         const bool waters = water_mirrors &&
                             ensure_mirror_targets(1, std::isfinite(settings.planar_water_scale) ? settings.planar_water_scale : 0.5f);
         const bool lists = (!m_valid.empty() || m_foliage_grown > 0) &&
-                           ensure_cull_buffers(m_mirror_cull, static_cast<u32>(m_valid.size()) + m_foliage_grown);
+                           ensure_cull_buffers(m_mirror_cull, static_cast<u32>(m_valid.size()) + m_assembly_room + m_foliage_grown);
         if (lists && (mirrors || waters)) {
             // What the water pass saw of the seas and of the other water a frame or two
             // ago: a water's rectangle says little of what shows of it (a sea's is
@@ -6022,6 +6283,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             }
             // Casters changed: the sun pages' boxes and posed skinned meshes'.
             for (const auto& [key, box] : m_shadows->changed_boxes()) m_local_changed.push_back(box);
+            m_local_changed.insert(m_local_changed.end(), m_assembly_dirty.begin(), m_assembly_dirty.end()); // (plants to parts or back)
             // (A pixel's angle: small tiles for lamps whose texels are no larger.)
             const float view_fov = degrees_to_radians(std::clamp(frame.view.vertical_fov_degrees, 1.0f, 170.0f));
             m_local_shadows->pixel_angle = 2.0f * std::tan(view_fov * 0.5f) / static_cast<float>(m_frame_height);
@@ -6174,6 +6436,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             }
             data.relief_reach = cmd.upload(bytes_of(m_gpu_relief_reach));
         }
+        expand_assemblies(cmd, data);
         grow_foliage(cmd, data, frame, std::clamp(settings.foliage_distance, 0.25f, 2.0f));
         cull_on_gpu(cmd, data); // counts its raster passes in m_stats.draws
         // A mirror's view: culled and drawn here, so what it asks of streaming goes with the

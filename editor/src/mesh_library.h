@@ -196,6 +196,12 @@ public:
         // skinned, no renderer, or the renderer refused it (the animation
         // then sends it itself, the first time it is wanted).
         std::vector<render::MeshId> skin_sources;
+        // An assembly: its parts' meshes in the renderer (`id` is its merged far mesh, set as the
+        // assembly), its placements and parts, and the parts' triangles stored and drawn near.
+        std::vector<render::MeshId> assembly_parts;
+        u32 assembly_placements = 0;
+        u64 assembly_stored_triangles = 0;
+        u64 assembly_drawn_triangles = 0;
         // The file's hair curves (its line primitives; geometry::ImportResult::curves:
         // the file's space, at rest), shared with what grows hair from them. Null: none.
         std::shared_ptr<const std::vector<std::vector<Vec3>>> curves;
@@ -211,6 +217,14 @@ public:
     // The same name gives the same tree on every machine; its look is bark,
     // or leaves (two-sided, lit as a crown, translucent, fluttering).
     static constexpr std::string_view k_tree_prefix = "@tree/";
+    // A tree made from rules as an assembly (geometry::make_assembly_tree): a trunk part once and
+    // a few branch parts placed many times, drawn near as its parts and far as one merged mesh
+    // (Renderer::set_assembly): "@assembly/<broadleaf or conifer>/<seed>/<wood or leaves>".
+    static constexpr std::string_view k_assembly_prefix = "@assembly/";
+    // An assembly file (geometry/assembly.h, ".assembly"): its parts of one material, the first
+    // the file names unless the path ends "|<material>" ("trees/oak.assembly|leaves"); each part
+    // a mesh file beside it (drawn whole, one look: its file's busiest material's).
+    static constexpr std::string_view k_assembly_extension = ".assembly";
 
     // Without a renderer (tests), meshes are imported and measured only.
     explicit MeshLibrary(render::Renderer* renderer) : m_renderer(renderer) {}
