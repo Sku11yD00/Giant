@@ -7,15 +7,19 @@
 // nothing more happens than a count going down there.
 //
 // Only for plain data: what is freed must not, in its destructor, touch anything that could
-// be gone or busy by then (a device, a job system, the caller's own state).
+// be gone or busy by then (a device, a job system, the caller's own state), and nothing with
+// static lifetime may call it from its destructor. Its thread is one of the few not the job
+// system's (docs/coding-rules.md): a job system of its own would be made per renderer, and
+// the editor's, the tests' and the tools' callers share this one.
 #pragma once
 
 #include <memory>
 
 namespace giant {
 
-// Null: nothing. Never waits for the thread that frees.
-void free_later(std::shared_ptr<const void> held);
+// Null: nothing. Never waits for the thread that frees, and never throws: where the thread
+// cannot take it (64 already waiting, the program ending), it is freed by the caller as before.
+void free_later(std::shared_ptr<const void> held) noexcept;
 
 // Returns once everything handed over before the call has been let go of (tests, and code
 // that counts memory right after).

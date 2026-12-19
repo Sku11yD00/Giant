@@ -636,19 +636,19 @@ void VoxelScene::id_reused(MeshId id) {
     if (stale) forget_mesh(id);
 }
 
+void VoxelScene::let_go_of_cache(MeshId mesh) {
+    if (const auto it = m_meshes.find(mesh); it != m_meshes.end()) {
+        free_later(std::move(it->second));
+        m_meshes.erase(it);
+    }
+}
+
 void VoxelScene::forget_mesh(MeshId mesh) {
     { // (nothing of the scene's: the workers are not held for it)
         const std::lock_guard lock(m_mesh_mutex);
-        // (What is cached of a detailed mesh takes milliseconds to free: free_later.h.)
-        const auto let_go = [&](MeshId id) {
-            if (const auto it = m_meshes.find(id); it != m_meshes.end()) {
-                free_later(std::move(it->second));
-                m_meshes.erase(it);
-            }
-        };
-        let_go(mesh);
+        let_go_of_cache(mesh);
         if (const auto was = m_stands_for.find(mesh); was != m_stands_for.end()) {
-            let_go(was->second); // (never taken up by an instance)
+            let_go_of_cache(was->second); // (never taken up by an instance)
             m_stands_for.erase(was);
         }
     }
@@ -1610,7 +1610,7 @@ void VoxelScene::change(u32 index, const Instance& in, std::span<const Material>
                 m_stands_for.erase(same);
                 stand_in_copy(index, in, materials, meshes);
                 const std::lock_guard lock(m_mesh_mutex);
-                m_meshes.erase(old);
+                let_go_of_cache(old);
                 return;
             }
         }
@@ -1781,7 +1781,7 @@ void VoxelScene::see_changes(std::span<const Instance> instances, std::span<cons
             const std::lock_guard lock(m_mesh_mutex);
             for (MeshId old = 0; old <= top; ++old) {
                 if (now[old] == k_no_mesh) continue;
-                m_meshes.erase(old);
+                let_go_of_cache(old);
                 m_stands_for.erase(now[old]);
             }
         }

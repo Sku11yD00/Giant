@@ -1,5 +1,6 @@
 // The voxel world on its own (src/voxel_scene.h), on the null device: LOD
 // cuts, which bricks get built, rebuilt and dropped, budgets and the pool.
+#include "giant/core/free_later.h"
 #include "giant/geometry/clusters.h"
 #include "giant/geometry/mesh.h"
 #include "giant/render/renderer.h"
@@ -399,6 +400,7 @@ GIANT_TEST("voxel scene: a mesh removed while bricks are built from it is kept u
         b.step();
     }
     GIANT_CHECK(b.voxels->stats().pending == 0);
+    wait_for_freed(); // (the cache's hold goes on free_later's thread)
     GIANT_CHECK(watch.expired());
     GIANT_CHECK(b.voxels->probe(0, {-8.0, 1.0, 0.75}) != VoxelProbe::solid);
     GIANT_CHECK(b.voxels->stats().bricks == 0);

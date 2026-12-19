@@ -1,5 +1,7 @@
 #include "terrain_meshes.h"
 
+#include "giant/core/free_later.h"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -625,6 +627,11 @@ void TerrainMeshes::update(world::Terrain& terrain) {
            (taken == 0 || now_ms() - uploads_began < static_cast<double>(upload_ms_per_frame))) {
         Result r = std::move(m_arrived.front());
         m_arrived.pop_front();
+        // (One not handed to the renderer below is a mesh to free: free_later.h.)
+        const struct Unused {
+            Result& result;
+            ~Unused() { free_later(std::move(result.mesh)); }
+        } unused{r};
         if (m_arrived_changes > 0) --m_arrived_changes;
         --m_in_flight;
         const auto t = m_tiles.find(r.cell);

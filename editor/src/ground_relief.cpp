@@ -1,5 +1,6 @@
 #include "ground_relief.h"
 
+#include "giant/core/free_later.h"
 #include "giant/core/log.h"
 #include "giant/core/text.h"
 #include "giant/core/text_files.h"
@@ -430,6 +431,12 @@ void GroundRelief::take_results(const world::Terrain& terrain) {
         entry.done = true;
     }
     for (Result& r : done) {
+        // (One not handed to the renderer below, made from ground changed since or for a tile
+        // let go, is megabytes to free: free_later.h.)
+        const struct Unused {
+            Result& result;
+            ~Unused() { free_later(std::move(result.mesh)); }
+        } unused{r};
         --m_in_flight;
         ++m_built;
         m_last_build_ms = r.ms;

@@ -1243,7 +1243,10 @@ MeshId Renderer::add_mesh(std::shared_ptr<PreparedMesh> prepared) {
     if (!prepared || m_meshes.size() >= k_no_mesh) return k_no_mesh;
     // A removed mesh's slot first (as add).
     const u32 id = m_free_meshes.empty() ? static_cast<u32>(m_meshes.size()) : m_free_meshes.back();
-    if (!m_streamer->add(id, prepared->lay, false)) return k_no_mesh;
+    if (!m_streamer->add(id, prepared->lay, false)) {
+        free_later(std::move(prepared)); // (as any big mesh let go of: free_later.h)
+        return k_no_mesh;
+    }
     const auto upload = [this](std::span<const u8> bytes, const char* name) {
         rhi::BufferDesc desc;
         desc.usage = rhi::BufferUsage::shader_read;
