@@ -567,8 +567,12 @@ def terrain_gate(tool, call, check):
     # Two triangles a square, and the edge walls, facing out of the tile: each edge's 16 steps
     # in spans of 2 (every 16 / 8th edge vertex locked), a span's outline (its 3 tops and 2
     # bottoms) cut into 3 triangles.
-    check(meshes == {"tiles": 5, "building": 0, "triangles": 5 * (16 * 16 * 2 + 4 * (16 // 2) * 3)},
-          f"every tile's mesh is built, got {info['meshes']}")
+    # The lone tile a kilometre out is level: built from every 8th sample (coarse_far), its
+    # edges still at every vertex (no neighbours: locked) with skirts. The four near ones whole.
+    whole = 16 * 16 * 2 + 4 * (16 // 2) * 3
+    check(meshes == {"tiles": 5, "building": 0, "restriding": 0, "coarse": 1, "coarse_far": True,
+                     "triangles": 4 * whole + 192},
+          f"every tile's mesh is built, the far one from fewer samples, got {info['meshes']}")
     height = tool("get_terrain", {"points": [[0, 0], [500, 500]]})["heights"]
     check(height[1] is None and abs(height[0]) <= 6, f"the ground's height is sampled, got {height}")
     # N3 part 5: a brush stroke raises the ground and is undone in one step.
