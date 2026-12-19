@@ -34,7 +34,8 @@ u32 physics_workers() {
 } // namespace
 
 PhysicsState::PhysicsState()
-    : m_jobs(physics_workers()), m_physics(m_jobs), m_bodies(m_physics), m_forest(m_physics),
+    : m_jobs(physics_workers()), m_physics(m_jobs, sim::PhysicsSettings{.step_budget_ms = 10.0}), m_bodies(m_physics),
+      m_forest(m_physics),
       m_ballistics(m_physics) {
     m_bodies.set_dust(&m_dust);
     m_forest.set_dust(&m_dust);
