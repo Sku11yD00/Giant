@@ -14,6 +14,11 @@ where it stalls a frame. Sections (each can be run alone: python landscape_stres
   F  extremes: a tile of +-10 km spikes (cliffs 20 km tall), a 10 km cliff edge, ground 90,000 km out
      (precision), 8 and 128 samples a side, a 8192 x 8192 16-bit height map imported over 4 km,
      removing and undoing everything
+  G  textured ground: eight layers with colour, normal and roughness images and relief (displacement)
+     images at the most relief (2 m), overlapping slope and height bands, painted blends; relief at its
+     default, its most detail and reach (16 vertices a sample, 25 tiles) and off; flights at walking pace,
+     90 m/s and 300 m/s over it (relief building behind), close-ups; odd images (8192 a side, 3 x 5,
+     the smallest tiling), a missing file
 Pictures to screenshots/ (land_*), one row a step to landscape_stress_out/steps.jsonl: the command's
 time (ms, on the main thread: a frame waits on it), the frames after it (count, worst, p99, over 25 ms)
 and the terrain's state (tiles, meshes building).
@@ -26,6 +31,7 @@ import random
 import struct
 import sys
 import time
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gate_common import Editor, frame_stats  # noqa: E402
@@ -34,6 +40,42 @@ HALF = 4096.0      # the biggest ground: 8,192 m a side (4 x 4096 tiles at 64 sa
 QUARTERS = [((-HALF, -HALF), (0.0, 0.0)), ((0.0, -HALF), (HALF, 0.0)),
             ((-HALF, 0.0), (0.0, HALF)), ((0.0, 0.0), (HALF, HALF))]
 HILLS = {"base": 0, "amplitude": 150, "size": 1500, "octaves": 6, "seed": 7}
+
+
+def write_png(path, width, height, channels, pixel):
+    """An 8-bit PNG (grey or RGB) of pixel(i, j) -> tuple of `channels` bytes."""
+    raw = bytearray()
+    for j in range(height):
+        raw.append(0)
+        for i in range(width):
+            raw.extend(pixel(i, j))
+    def chunk(kind, data):
+        c = struct.pack(">I", len(data)) + kind + data
+        return c + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    colour = {1: 0, 3: 2}[channels]
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, colour, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b""))
+
+
+def stones(side, seed):
+    """A stony relief: round-topped stones on a low ground (grey levels, `side` a side, wrapping)."""
+    rng = random.Random(seed)
+    h = [[40] * side for _ in range(side)]
+    for _ in range(side * side // 900):
+        cx, cz, r = rng.randrange(side), rng.randrange(side), rng.uniform(side / 60, side / 14)
+        top = rng.uniform(140, 255)
+        ri = int(r) + 1
+        for dz in range(-ri, ri + 1):
+            for dx in range(-ri, ri + 1):
+                d2 = (dx * dx + dz * dz) / (r * r)
+                if d2 < 1.0:
+                    v = top * math.sqrt(1.0 - d2)
+                    row = h[(cz + dz) % side]
+                    x = (cx + dx) % side
+                    if v > row[x]:
+                        row[x] = int(v)
+    return h
 
 
 def main() -> int:
@@ -46,7 +88,7 @@ def main() -> int:
             options.append(a)
         else:
             letters.append(a)
-    sections = set("".join(letters).upper()) or set("ABCDEF")
+    sections = set("".join(letters).upper()) or set("ABCDEFG")
     here = os.path.dirname(os.path.abspath(__file__))
     out = os.path.join(here, "landscape_stress_out")
     os.makedirs(out, exist_ok=True)
@@ -330,7 +372,113 @@ def main() -> int:
             shot(f"F_samples_{s}_close")
             timed(f"F_samples_{s}_remove", "remove_terrain", {"all": True})
 
-    plan = [("A", biggest_ground), ("B", flights), ("C", stomps), ("D", sculpting), ("E", painting), ("F", extremes)]
+    def textured():
+        # Images in the editor's folder (the probe's), written once.
+        side = 512
+        files = {}
+        for k in range(8):
+            rel = os.path.join(here, f"land_relief_{k}.png")
+            col = os.path.join(here, f"land_color_{k}.png")
+            nor = os.path.join(here, f"land_normal_{k}.png")
+            rgh = os.path.join(here, f"land_rough_{k}.png")
+            if not os.path.exists(rel):
+                h = stones(side, k)
+                write_png(rel, side, side, 1, lambda i, j: (h[j][i],))
+                tint = [(120, 110, 90), (90, 120, 60), (130, 130, 130), (70, 60, 50),
+                        (200, 190, 160), (110, 80, 60), (230, 230, 240), (40, 40, 40)][k]
+                write_png(col, side, side, 3, lambda i, j: tuple(min(255, int(c * (0.6 + h[j][i] / 640))) for c in tint))
+                def normal(i, j):
+                    dx = h[j][(i + 1) % side] - h[j][i - 1]
+                    dz = h[(j + 1) % side][i] - h[j - 1][i]
+                    n = (-dx / 64.0, -dz / 64.0, 1.0)
+                    m = math.sqrt(sum(c * c for c in n))
+                    return tuple(int(127.5 + 127.5 * c / m) for c in n)
+                write_png(nor, side, side, 3, normal)
+                write_png(rgh, side, side, 3, lambda i, j: (255, 255 - h[j][i] // 2, 0))
+            files[k] = (rel, col, nor, rgh)
+        bands = [(0, 90, 0, 0), (0, 25, 0, 0), (30, 90, 0, 0), (0, 90, 80, 10000), (0, 40, -10000, 20),
+                 (45, 90, 100, 10000), (0, 90, 140, 10000), (60, 90, -10000, 10000)]
+        layers = []
+        for k in range(8):
+            lo, hi, hlo, hhi = bands[k]
+            rel, col, nor, rgh = files[k]
+            layer = {"base_color": [1, 1, 1], "tiling": 3.0 + k, "relief": 2.0, "relief_map": os.path.basename(rel),
+                     "maps": {"base_color": os.path.basename(col), "normal": os.path.basename(nor),
+                              "roughness_metal": os.path.basename(rgh)},
+                     "min_slope": lo, "max_slope": hi, "slope_blend": 8}
+            if hhi:
+                layer.update({"min_height": hlo, "max_height": hhi, "height_blend": 15})
+            layers.append(layer)
+        if terrain_state()["tiles"] == 0:
+            timed("G_ground", "create_terrain", {"from": [-2048, -2048], "to": [2048, 2048], "hills": HILLS})
+            wait_built("G_ground_built")
+        timed("G_layers_8_relief", "set_terrain_layers", {"layers": layers}, hover=60)
+        for layer in range(1, 8):
+            timed(f"G_paint_l{layer}", "paint_terrain",
+                  {"layer": layer, "points": [[-40 + 12 * layer, -30], [40 - 12 * layer, 30]], "radius": 25, "strength": 0.6})
+
+        def relief_state(step, limit_s=180):
+            t0 = time.monotonic()
+            frames_since()
+            times = []
+            while True:
+                editor.hover(30)
+                more, _ = frames_since()
+                times += more
+                r = tool("get_terrain").get("relief", {})
+                if not r.get("building") or time.monotonic() - t0 > limit_s:
+                    break
+            row(step, None, times, False, {"relief": r, "wait_s": round(time.monotonic() - t0, 1)})
+            return r
+
+        gy = ground(0, 0)
+        cam([0, gy + 1.7, -6], [0, gy, 4])
+        for name, settings in [("default", {"on": True, "detail": 6, "reach": 1}),
+                               ("most", {"on": True, "detail": 16, "reach": 2}),
+                               ("weak", {"on": True, "detail": 4, "reach": 1})]:
+            timed(f"G_relief_{name}", "set_terrain_relief", settings, hover=10)
+            relief_state(f"G_relief_{name}_built")
+            cam([0, gy + 1.7, -6], [0, gy, 4])
+            shot(f"G_close_{name}")
+            cam([3, gy + 0.4, -2], [0, gy + 0.1, 3])
+            shot(f"G_grazing_{name}")
+            for speed, step_m in (("walk", 0.05), ("run90", 1.5), ("fly300", 5.0)):
+                path = []
+                for k in range(600):
+                    x = -1500 + step_m * k
+                    path.append((x, None))
+                hs = tool("get_terrain", {"points": [[p[0], 0.0] for p in path]})["heights"]
+                legs = [([x, (h or 0) + 2.0, 0.0], [x + 30, (h or 0), 0.0]) for (x, _), h in zip(path, hs)]
+                fly(f"G_{name}_{speed}", legs)
+                relief_state(f"G_{name}_{speed}_caught_up", 60)
+        timed("G_relief_off", "set_terrain_relief", {"on": False}, hover=30)
+        cam([0, gy + 1.7, -6], [0, gy, 4])
+        shot("G_close_off")
+        timed("G_relief_on_again", "set_terrain_relief", {"on": True, "detail": 6, "reach": 1}, hover=10)
+        relief_state("G_relief_on_again_built")
+        # Odd images: an 8192 x 8192 relief (cut to its 1024 level), a 3 x 5 one, the smallest tiling.
+        big = os.path.join(here, "land_relief_8k.png")
+        if not os.path.exists(big):
+            row_bytes = bytes([0] + [((i * 37) ^ (i >> 3)) & 255 for i in range(8192)])
+            with open(big, "wb") as f:
+                def chunk(kind, data):
+                    c = struct.pack(">I", len(data)) + kind + data
+                    return c + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+                f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 8192, 8192, 8, 0, 0, 0, 0))
+                        + chunk(b"IDAT", zlib.compress(row_bytes * 8192, 6)) + chunk(b"IEND", b""))
+        tiny = os.path.join(here, "land_relief_tiny.png")
+        write_png(tiny, 3, 5, 1, lambda i, j: (255 if (i + j) % 2 else 0,))
+        odd = [dict(layers[0], relief_map=os.path.basename(big)),
+               dict(layers[1], relief_map=os.path.basename(tiny), min_slope=0, max_slope=90, tiling=0.05)]
+        timed("G_odd_images", "set_terrain_layers", {"layers": odd}, hover=10)
+        relief_state("G_odd_built")
+        cam([0, gy + 1.7, -6], [0, gy, 4])
+        shot("G_odd_close")
+        timed("G_missing_file_refused", "set_terrain_layers",
+              {"layers": [dict(layers[0], relief_map="no_such_relief.png")]}, expect_fail=True)
+        timed("G_layers_back", "set_terrain_layers", {"layers": layers}, hover=10)
+
+    plan = [("A", biggest_ground), ("B", flights), ("C", stomps), ("D", sculpting), ("E", painting), ("F", extremes), ("G", textured)]
     for letter, fn in plan:
         if letter in sections:
             safe(letter, fn)
