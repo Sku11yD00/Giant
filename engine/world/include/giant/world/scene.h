@@ -981,6 +981,39 @@ std::string trigger_problem(const TriggerZone& zone);
 // Whether `point` is inside the zone.
 bool trigger_contains(const TriggerZone& zone, const DVec3& point);
 
+// A use point (s&box's use, Godot's interaction area): a spot in the world
+// the player can use while the world is played. Within `reach` of the
+// player's eyes and (with `look`) looked at, the game shows its `label`
+// beside the player's use key ("[E] open the gate"); the key pressed runs
+// its `actions` (each as a trigger zone's: what a game may run). With
+// `entity`, `position` is in that entity's own space (a handle on a door
+// that swings, a lever on a cart) and the point goes with the entity where
+// it is drawn; an action's "$other" is that entity. `label` may hold keys of
+// the game's languages ("{#use.gate}"). `once`: used once a play;
+// `cooldown`: seconds before it may be used again. `through_walls` false:
+// not while something solid stands between the eyes and it.
+inline constexpr usize k_max_uses = 1024;
+inline constexpr usize k_max_use_label = 80; // bytes
+struct UsePoint {
+    std::string name; // unique in the scene
+    DVec3 position{};
+    u64 entity = 0;   // 0: none (position is the world's)
+    float reach = 2.0f; // metres from the eyes, 0.1 to 1000
+    std::string label;
+    std::vector<TriggerAction> actions;
+    bool enabled = true;
+    bool once = false;
+    float cooldown = 0.0f; // seconds, 0 to 3600
+    bool look = true;
+    bool through_walls = false;
+    bool operator==(const UsePoint&) const = default;
+};
+// What is wrong with one (empty: nothing): a name as a zone's, a finite
+// place, a reach of 0.1 to 1000, a label of at most k_max_use_label bytes on
+// one line, at most k_max_trigger_actions actions as a key's, a cooldown of
+// 0 to 3600.
+std::string use_problem(const UsePoint& point);
+
 // A character's animations made after it, in files of their own (Character
 // Creator's "Motion" export, a walk from elsewhere): each file's clips are
 // added to the character's, joint by joint by name (the editor's
@@ -1366,6 +1399,8 @@ public:
     u64 languages_revision = 0; // (not saved)
     // Trigger zones, by name in creation order (not tracked: compare).
     std::vector<TriggerZone> triggers;
+    // Use points, by name in creation order (not tracked: compare).
+    std::vector<UsePoint> uses;
     // Characters' animations in files of their own, by mesh (sorted), each
     // once. Changed only by set_character_animations, which gives the list
     // a stamp no list has had before (copies keep theirs; an empty list
@@ -1529,6 +1564,7 @@ struct WorldIndex {
     std::vector<KeyBind> key_binds;
     std::vector<Language> languages;
     std::vector<TriggerZone> triggers;
+    std::vector<UsePoint> uses;
     std::vector<CharacterAnimations> character_animations;
     std::vector<Water> water;
     std::vector<Place> places;

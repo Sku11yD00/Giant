@@ -55,6 +55,15 @@ public:
     static constexpr usize k_max_toasts = 4;
     static constexpr usize k_max_toast_bytes = 256;
 
+    // The use prompt (use_state.h): "[E] open the gate", below the middle of
+    // the view, while a use point can be used. `key` by its name (the
+    // language's `key.<name>` when it has one), `label` with its "{#key}"s
+    // said in the game's language (empty: the key alone). Made into text
+    // only when it changes.
+    void set_prompt(std::string_view key, const std::string& label);
+    void clear_prompt();
+    const std::string& prompt() const { return m_prompt_text; } // as shown ("": none)
+
     // Subtitles: the lines of what is being said (audio::LipSync's, each
     // shown while its part is spoken), bottom centre over the toasts,
     // "Speaker: text", the newest line lowest (at most k_max_spoken at once).
@@ -186,6 +195,7 @@ private:
     std::string m_error;
     ui::Canvas m_canvas;
     std::deque<Toast> m_toasts;
+    std::string m_prompt_key, m_prompt_label, m_prompt_text;
     struct Spoken {
         std::string speaker;
         std::shared_ptr<const audio::LipSync> sync;

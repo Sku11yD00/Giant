@@ -80,7 +80,8 @@ PhotoMode::Asked PhotoMode::handle_input(const std::vector<platform::InputEvent>
         case InputEvent::Type::key: {
             const auto hold = [&](usize i) { m_held[i] = e.down; };
             // The player's own moves first: a key they put a move on flies the view with it.
-            if (const std::optional<PlayerAction> move = keys.action_of(e.key)) {
+            // (Use is not one of them: its key is whatever it is here, E up or a pad's X.)
+            if (const std::optional<PlayerAction> move = keys.action_of(e.key); move && *move != PlayerAction::use) {
                 switch (*move) {
                 case PlayerAction::forward: hold(0); break;
                 case PlayerAction::back: hold(1); break;
@@ -89,6 +90,7 @@ PhotoMode::Asked PhotoMode::handle_input(const std::vector<platform::InputEvent>
                 case PlayerAction::down: hold(4); break;
                 case PlayerAction::jump: hold(5); break;
                 case PlayerAction::run: m_fast = e.down; break;
+                case PlayerAction::use:
                 case PlayerAction::count: break;
                 }
                 break;

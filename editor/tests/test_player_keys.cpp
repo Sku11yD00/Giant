@@ -30,6 +30,10 @@ bool sound(const PlayerKeys& k, const std::vector<world::KeyBind>& binds) {
             seen.set(static_cast<usize>(key));
         }
     }
+    // (Use's key is no other move's, but a bind may share it: it runs while no use point is shown.)
+    for (const Key key : k.actions[static_cast<usize>(PlayerAction::use)]) {
+        if (key != Key::unknown) seen.reset(static_cast<usize>(key));
+    }
     for (const world::KeyBind& b : binds) {
         const Key key = k.bind_key(b.key);
         if (key == Key::unknown) continue;
