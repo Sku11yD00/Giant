@@ -923,6 +923,31 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
             cell.instances.push_back(i);
         }
     }
+    if (out.road_scars != nullptr && cell.ground) {
+        // Stomps' cracks, mud and thrown chunks on the tile's roads and trails.
+        std::vector<const RoadScar*>& scars = out.scar_scratch;
+        scars.clear();
+        out.road_scars->on(coord, scars);
+        for (const RoadScar* s : scars) {
+            cell.decals.insert(cell.decals.end(), s->decals.begin(), s->decals.end());
+            if (out.road_scars->chunk_mesh == render::k_no_mesh || s->chunks.empty()) continue;
+            world::Material look;
+            look.base_color = s->look;
+            look.roughness = s->roughness;
+            const u32 material = material_index(look, out);
+            for (const RoadChunk& c : s->chunks) {
+                render::Instance i;
+                i.position = c.position;
+                i.rotation = c.rotation;
+                i.scale = c.size;
+                i.mesh = out.road_scars->chunk_mesh;
+                i.material = material;
+                cell.instances.push_back(i);
+                if (i.material < out.users.size()) ++out.users[i.material];
+            }
+            if (material < out.users.size()) --out.users[material]; // (counted once a use above)
+        }
+    }
     if (far == nullptr) return;
     std::vector<FarGround::Piece> pieces;
     far->pieces(coord, pieces);
@@ -972,6 +997,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
     cell.reflectors.clear();
     emit_ground(scene, terrain, far, coord, out, cell);
     cell.ground_count = static_cast<u32>(cell.instances.size());
+    cell.ground_decals = static_cast<u32>(cell.decals.size());
     cell.ground_dirty = false;
     cell.prev_version = 0;
     cell.slots.clear();
@@ -1081,12 +1107,15 @@ bool rebuild_ground(const world::Scene& scene, const TerrainMeshes* terrain, con
     }
     SceneFrame::Cell fresh;
     emit_ground(scene, terrain, far, coord, out, fresh); // counts its materials' users
-    if (fresh.instances.size() != cell.ground_count || !fresh.decals.empty()) {
+    if (fresh.instances.size() != cell.ground_count || fresh.decals.size() != cell.ground_decals ||
+        cell.ground_decals > cell.decals.size()) {
         for (const render::Instance& i : fresh.instances) {
             if (i.material < out.users.size()) --out.users[i.material]; // not used after all
         }
         return false;
     }
+    // (The same number of scars' decals: theirs made again in place, as the instances.)
+    std::copy(fresh.decals.begin(), fresh.decals.end(), cell.decals.begin());
     for (u32 k = 0; k < cell.ground_count; ++k) {
         const u32 m = cell.instances[k].material;
         if (m < out.users.size() && --out.users[m] == 0) compact = true;
@@ -1808,8 +1837,14 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     const std::vector<world::CellCoord> ground = far != nullptr       ? far->take_changed()
                                                  : terrain != nullptr ? terrain->take_changed()
                                                                       : std::vector<world::CellCoord>{};
-    const std::vector<world::CellCoord> roads =
+    std::vector<world::CellCoord> roads =
         out.roads != nullptr ? out.roads->take_changed() : std::vector<world::CellCoord>{};
+    if (out.road_scars != nullptr) {
+        // (Only cells there are: a scar dropped from a cell gone needs none made.)
+        for (const world::CellCoord c : out.road_scars->take_changed()) {
+            if (out.grid.count(c) != 0) roads.push_back(c);
+        }
+    }
     if (changes.all || scene.identity() != out.scene_identity || meshes.version() != out.meshes_version) {
         out.scene_identity = scene.identity();
         out.meshes_version = meshes.version();

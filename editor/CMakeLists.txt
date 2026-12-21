@@ -85,6 +85,7 @@ add_executable(giant_editor
   src/scatter_brush_tool.cpp
   src/path_draw_tool.cpp
   src/road_meshes.cpp
+  src/road_scars.cpp
   src/scatter_graph_edit.cpp
   src/scatter_preview.cpp
   src/far_ground.cpp
@@ -341,7 +342,7 @@ if(GIANT_BUILD_TESTS)
     tests/test_profiler.cpp
     tests/test_soundscape.cpp tests/test_look_zones.cpp
                  src/scene_commands.cpp src/terrain_commands.cpp src/terrain_meshes.cpp src/ground_relief.cpp src/far_ground.cpp src/terrain_brush_tool.cpp src/viewport_camera.cpp
-                 src/scatter_brush_tool.cpp src/path_draw_tool.cpp src/road_meshes.cpp src/scatter_graph_edit.cpp src/scatter_preview.cpp
+                 src/scatter_brush_tool.cpp src/path_draw_tool.cpp src/road_meshes.cpp src/road_scars.cpp src/scatter_graph_edit.cpp src/scatter_preview.cpp
                  src/scatter_placer.cpp
   src/scatter_world.cpp src/foliage_mask_sync.cpp src/far_scatter.cpp src/scatter_commands.cpp src/scatter_biomes.cpp src/weather_state.cpp src/weather_commands.cpp src/clock_state.cpp src/clock_commands.cpp src/water_commands.cpp src/people_commands.cpp src/people_state.cpp src/people_figures.cpp src/people_routines.cpp src/people_senses.cpp src/people_list.cpp src/people_travel.cpp src/route_commands.cpp src/effects_commands.cpp src/prefab_commands.cpp src/effects_state.cpp src/particle_world.cpp src/cutscene_commands.cpp src/cutscene_state.cpp src/cutscene_export.cpp src/cutscene_export_commands.cpp src/timeline_rows.cpp src/event_effects.cpp src/weather_effects.cpp src/water_falls.cpp src/water_rocks.cpp src/water_meshes.cpp src/water_wake.cpp src/river_below.cpp src/lakes_filling.cpp src/physics_state.cpp src/wet_things.cpp src/physics_commands.cpp src/play_state.cpp
                  src/mesh_library.cpp src/cc_character.cpp src/face_wrinkles.cpp src/texture_library.cpp src/scene_render.cpp src/world_streaming.cpp src/frame_times.cpp

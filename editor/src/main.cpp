@@ -669,6 +669,10 @@ int run(const Options& options) {
     state.world = &world_streaming;
     editor::TerrainMeshes terrain_meshes(renderer.get()); // after the renderer: released first
     editor::RoadMeshes road_meshes(renderer.get());
+    editor::RoadScars road_scars; // what stomps leave on roads and trails
+    road_scars.chunk_mesh = renderer->builtin(render::BuiltinMesh::cube);
+    state.road_meshes = &road_meshes;
+    state.road_scars = &road_scars;
     state.terrain_meshes = &terrain_meshes;
     state.machine_memory = platform::physical_memory();
     editor::TerrainPaintSync terrain_paint; // the tiles' paint, handed to the renderer
@@ -887,6 +891,7 @@ int run(const Options& options) {
     scene_frame.mask_bits = &foliage_mask.bits(); // (the bits its tiles are made with)
     scene_frame.textures = &textures;
     scene_frame.roads = &road_meshes;
+    scene_frame.road_scars = &road_scars;
     physics.take_frame_changes = [&scene_frame] { return scene_frame.take_for_followers(); };
     editor::EditorPanels panels(commands, state, log_history);
     // After the registry, so scripts' OnStop can still run commands.
@@ -1751,8 +1756,12 @@ int run(const Options& options) {
         growth.update(state.scene, physics.simulating(), physics.runs(), game_delta); // drawn at its new size next frame
         pulses.update(state.scene, physics.simulating(), physics.runs(), game_delta);
         footfalls.update(state.scene, physics, growth, &walkers, &animation, game_delta); // what its steps do to the world
-        water_wake.update(state.scene, physics.take_dents(), footfalls.feet_now(), game_delta, physics.simulating(),
-                          physics.runs());
+        {
+            const std::vector<editor::PhysicsState::DentMark> dents = physics.take_dents();
+            road_scars.update(dents, state.scene.recipe, state.scene.terrain, physics.simulating(), physics.runs(),
+                              state.scene.identity());
+            water_wake.update(state.scene, dents, footfalls.feet_now(), game_delta, physics.simulating(), physics.runs());
+        }
         // Live water in the editor: an edit to a lake or a river moves its water to the new shape, on
         // the editor's clock (the game's stands still while not simulating), then bakes when still.
         water_wake.follow_edits(state.scene, static_cast<double>(delta), physics.simulating(),
