@@ -1,5 +1,7 @@
 #include "giant/platform/crash_report.h"
 
+#include "giant/core/log.h"
+
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -48,6 +50,7 @@ LONG WINAPI report(EXCEPTION_POINTERS* info) {
         std::snprintf(text, sizeof(text), "[error] crash: exception 0x%08lX at %s+0x%llX, touching 0x%llX%s\n",
                       static_cast<unsigned long>(record->ExceptionCode), module, offset, touched,
                       record->ExceptionCode == EXCEPTION_STACK_OVERFLOW ? " (the stack ran out)" : "");
+    try_flush_console_log(); // (the lines that led here, where the console's writer is not in the way)
     if (length > 0) {
         DWORD written = 0;
         WriteFile(GetStdHandle(STD_ERROR_HANDLE), text, static_cast<DWORD>(length < 767 ? length : 767), &written, nullptr);
