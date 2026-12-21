@@ -460,7 +460,7 @@ struct TerrainLayer {
     TextureId normal_texture = k_no_texture;
     TextureId roughness_metal_texture = k_no_texture;
     float tiling = 4.0f;    // metres (0.05 to 1000)
-    // Where a repeat of the images gets small on screen (from some 48 pixels across at 1080p,
+    // Where a repeat of the images gets small on screen (from some 128 pixels across at 1080p,
     // sooner on ground seen at a grazing angle), they are mapped this many times larger and
     // turned, and that many times again where those repeats are that small: the images' grid
     // does not show over far ground. One size fades into the next, so most pixels take one

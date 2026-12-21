@@ -485,9 +485,9 @@ an offline cooker can use it without a device.
   sizes up with distance (`far_tiling`, 5 times by default, 2 to 16; 1,
   or under 1.5: off): the next size (`far_tiling` times larger, and that
   many times again after it: two sizes up at most) fades in from where
-  a repeat is 48 pixels across to where it is 24, counted in the pixels
+  a repeat is 128 pixels across to where it is 64, counted in the pixels
   of a picture 1080 high (the same ground at 1080p and 4K: with a 4 m
-  tiling and a 60 degree view from about 90 m to 180 m), a pixel
+  tiling and a 60 degree view from about 34 m to 68 m), a pixel
   counting up to twice as large where the ground is seen at a grazing
   angle (the root of its footprint's stretch: level ground squeezes the
   repeats into rows well before a hillside shows them). From above a
