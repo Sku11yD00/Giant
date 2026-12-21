@@ -405,7 +405,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         if (out.textures != nullptr) set_textures(r, refs, *out.textures, w.alpha_cutoff);
         out.materials.push_back(r);
         out.material_textures.push_back(refs);
-        out.material_kind.push_back({w.two_sided, w.alpha_cutoff, r.skin_look, r.eye_look, r.hair_card_look, r.glass});
+        out.material_kind.push_back({w.two_sided, w.alpha_cutoff, w.casts_shadow, r.skin_look, r.eye_look, r.hair_card_look, r.glass});
         out.users.push_back(0);
     }
     ++out.users[it->second];
@@ -1627,7 +1627,7 @@ bool same_kit(const world::Kit& a, const world::Kit& b) {
             p.material.glass != q.material.glass || p.material.refraction != q.material.refraction ||
             p.material.alpha_cutoff != q.material.alpha_cutoff || p.material.canopy != q.material.canopy ||
             !(p.material.maps == q.material.maps) || !(p.material.skin == q.material.skin) ||
-            !(p.material.eye == q.material.eye) ||
+            !(p.material.eye == q.material.eye) || p.material.casts_shadow != q.material.casts_shadow ||
             !(p.material.hair_cards == q.material.hair_cards) ||
             p.decal.shape != q.decal.shape || p.decal.opacity != q.decal.opacity ||
             p.decal.softness != q.decal.softness || p.decal.seed != q.decal.seed || !(p.lamp == q.lamp)) {
@@ -2124,6 +2124,8 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     for (usize i = 0; i < out.materials.size(); ++i) {
         const bool used = out.users[i] > 0;
         out.materials[i].two_sided = used && out.material_kind[i].two_sided;
+        // (one left out of shadows makes shadow passes read every caster's material)
+        out.materials[i].casts_shadow = !used || out.material_kind[i].casts_shadow;
         // (nor is one cut out whose map, now here, has no texel under its cutoff: files often
         // mark solid surfaces as blended, and a cut-out gives up early depth)
         const bool holes = out.materials[i].base_color_texture == render::k_no_texture || out.materials[i].coverage < 1.0f;

@@ -103,6 +103,7 @@ Json entity_json(const Entity& e) {
             {"sway", e.material.sway},
             {"flutter", e.material.flutter},
             {"two_sided", e.material.two_sided},
+            {"casts_shadow", e.material.casts_shadow},
             {"translucency", e.material.translucency},
             {"glass", e.material.glass},
             {"refraction", e.material.refraction},
@@ -544,6 +545,9 @@ Json entity_properties() {
         {"two_sided", {{"type", "boolean"},
                        {"description", "Drawn from both sides, the back lit as the side facing the viewer (leaves, "
                                        "grass, cloth, thin sheets). Default false."}}},
+        {"casts_shadow", {{"type", "boolean"},
+                          {"description", "In the sun's and lamps' shadows. Default true; false for what should "
+                                          "shade nothing (eyelashes over the eye)."}}},
         {"translucency", number(0, 1, "How much sun shines through it to the side away from the sun, tinted by its "
                                       "colour (leaves 0.3 to 0.6). Default 0.")},
         {"glass", {{"type", "boolean"},
@@ -807,6 +811,7 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
     if (args.contains("sway")) e.material.sway = args["sway"].get<float>();
     if (args.contains("flutter")) e.material.flutter = args["flutter"].get<float>();
     if (args.contains("two_sided")) e.material.two_sided = args["two_sided"].get<bool>();
+    if (args.contains("casts_shadow")) e.material.casts_shadow = args["casts_shadow"].get<bool>();
     if (args.contains("translucency")) e.material.translucency = args["translucency"].get<float>();
     if (args.contains("glass")) e.material.glass = args["glass"].get<bool>();
     if (args.contains("refraction")) e.material.refraction = args["refraction"].get<float>();

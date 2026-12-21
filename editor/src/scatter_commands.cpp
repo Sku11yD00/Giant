@@ -73,6 +73,7 @@ Json item_schema() {
                                     "Default 0.")},
               {"flutter", number(0, 4, "How its tips shake in the wind (set_entity's flutter). Default 0.")},
               {"two_sided", {{"type", "boolean"}, {"description", "Drawn from both sides (set_entity's two_sided)."}}},
+              {"casts_shadow", {{"type", "boolean"}, {"description", "In the sun's and lamps' shadows (set_entity's casts_shadow). Default true."}}},
               {"translucency", number(0, 1, "Sun shining through it (set_entity's translucency). Default 0.")},
               {"glass", {{"type", "boolean"}, {"description", "Glass: seen through (set_entity's glass). Default false."}}},
               {"refraction", number(0, 1, "Glass: how far it bends what is behind it. Default 0.05.")},
@@ -299,6 +300,7 @@ std::string apply_layer(const Json& args, ScatterLayer& l, EditorState& state) {
             i.material.sway = j.value("sway", i.material.sway);
             i.material.flutter = j.value("flutter", i.material.flutter);
             i.material.two_sided = j.value("two_sided", i.material.two_sided);
+            i.material.casts_shadow = j.value("casts_shadow", i.material.casts_shadow);
             i.material.translucency = j.value("translucency", i.material.translucency);
             i.material.glass = j.value("glass", i.material.glass);
             i.material.refraction = j.value("refraction", i.material.refraction);
@@ -401,6 +403,7 @@ Json layer_json(const ScatterLayer& l) {
         if (i.material.sway != 0.0f) j["sway"] = i.material.sway;
         if (i.material.flutter != 0.0f) j["flutter"] = i.material.flutter;
         if (i.material.two_sided) j["two_sided"] = true;
+        if (!i.material.casts_shadow) j["casts_shadow"] = false;
         if (i.material.translucency != 0.0f) j["translucency"] = i.material.translucency;
         if (i.material.glass) j["glass"] = true;
         if (i.material.refraction != 0.05f) j["refraction"] = i.material.refraction;

@@ -201,6 +201,7 @@ struct SceneFrame {
     struct MaterialKind {
         bool two_sided = false;
         float alpha_cutoff = 0.0f;
+        bool casts_shadow = true;
         u32 skin_look = render::k_no_skin_look; // (materials[i] has it only while used)
         u32 eye_look = render::k_no_eye_look;   // (the same)
         u32 hair_card_look = render::k_no_hair_card_look; // (the same)
