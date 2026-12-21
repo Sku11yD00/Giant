@@ -93,7 +93,9 @@ void RoadWear::follow(const world::GroundRecipe& recipe) {
         st.roughness = s.road_roughness;
         // Where it starts and which way it first goes (two roads branching from one point wear
         // apart).
+        // (And where it ends: two paths sharing their first points wear apart too.)
         st.seed = mix(bits_of(s.path[0].x) ^ mix(bits_of(s.path[0].z) ^ mix(bits_of(s.path[1].x) ^ mix(bits_of(s.path[1].z)))));
+        st.seed = mix(st.seed ^ bits_of(s.path.back().x) ^ mix(bits_of(s.path.back().z) + s.path.size()));
         st.key = mix(st.seed ^ mix(bits_of(st.wear) ^ (bits_of(st.roughness) << 32))) ^
                  mix(bits_of(st.color.x) ^ (bits_of(st.color.y) << 21) ^ (bits_of(st.color.z) << 42));
     }
@@ -486,8 +488,12 @@ void RoadWear::update(const world::GroundRecipe& recipe, const world::Terrain& t
             m_making.ids.clear();
             // The run's dents whose bowls may hold some of its wear.
             m_tile_dents.clear();
-            const double x0 = c.x * world::k_cell_size - 8.0, z0 = c.z * world::k_cell_size - 8.0;
-            const double x1 = x0 + world::k_cell_size + 16.0, z1 = z0 + world::k_cell_size + 16.0;
+            // (A decal's middle lies up to the widest path's half width out of its tile, its stamp
+            // 4 m past that.)
+            double margin = 4.0;
+            for (const world::SurfacedPath& p : m_paths) margin = std::max(margin, p.reach + 4.0);
+            const double x0 = c.x * world::k_cell_size - margin, z0 = c.z * world::k_cell_size - margin;
+            const double x1 = x0 + world::k_cell_size + 2.0 * margin, z1 = z0 + world::k_cell_size + 2.0 * margin;
             for (const PhysicsState::DentMark& d : m_dents) {
                 const double r = d.dent.radius * static_cast<double>(std::max(1.0f, d.dent.stretch));
                 if (d.x + r >= x0 && d.x - r <= x1 && d.z + r >= z0 && d.z - r <= z1) m_tile_dents.push_back(d);
