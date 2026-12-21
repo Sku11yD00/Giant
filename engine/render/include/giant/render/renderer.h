@@ -382,6 +382,8 @@ struct Material {
     // back's normal is turned to the viewer). Each kind of material
     // in a frame (one- or two-sided, solid or cut out) is a visibility pass.
     bool two_sided = false;
+    // In the sun's and lamps' shadow pages (false: eyelashes; contact shadows still see it).
+    bool casts_shadow = true;
     // Thin surfaces (leaves): how much of the sun shines through to the
     // side away from it (0 to 1), tinted by the base colour.
     float translucency = 0.0f;

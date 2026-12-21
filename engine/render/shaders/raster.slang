@@ -57,6 +57,8 @@ static const uint k_material_bytes = 64; // gpu::Material; textures at +32, flag
 static const uint k_material_two_sided = 2u;
 static const uint k_material_cut_out = 4u;
 static const uint k_material_glass = 64u; // gpu::k_material_glass: kind 4, its own pass (never the solid world's or a shadow's)
+static const uint k_material_no_shadow = 1u << 17; // gpu::k_material_no_shadow: left out of shadow passes
+static const uint k_kinds_shadow = 1u << 8;        // gpu::k_kinds_shadow: push.kinds of a shadow's pass
 
 uint material_at(Instance inst) {
     return push.material_offset + min(inst.material, push.material_count) * k_material_bytes;
@@ -68,6 +70,9 @@ bool drawn_kind(Instance inst) {
         return true;
     }
     const uint flags = read_buffer(push.materials).Load(material_at(inst) + 48);
+    if ((push.kinds & k_kinds_shadow) != 0u && (flags & k_material_no_shadow) != 0u) {
+        return false;
+    }
     const uint kind = (flags & k_material_glass) != 0u
                           ? 4u
                           : ((flags & k_material_two_sided) != 0u ? 1u : 0u) + ((flags & k_material_cut_out) != 0u ? 2u : 0u);

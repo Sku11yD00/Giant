@@ -111,6 +111,24 @@ bool clear_shell(const geometry::ImportedMaterial& m) {
     return m.blended && m.alpha < 0.4f;
 }
 
+// A material named as eyelashes: one of its name's words (parted as hair's are) is "lash",
+// "lashes", "eyelash" or "eyelashes" ("Std_Eyelash", "Lash_Very_Thick", "EyeLashes").
+bool named_as_lashes(std::string_view name) {
+    const auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+    const auto capital = [](char c) { return c >= 'A' && c <= 'Z'; };
+    std::string word;
+    const auto lash = [&] { return word == "lash" || word == "lashes" || word == "eyelash" || word == "eyelashes"; };
+    for (usize i = 0; i < name.size(); ++i) {
+        const char c = name[i];
+        if (!letter(c) || (capital(c) && i > 0 && letter(name[i - 1]) && !capital(name[i - 1]))) {
+            if (lash()) return true;
+            word.clear();
+        }
+        if (letter(c)) word.push_back(capital(c) ? static_cast<char>(c - 'A' + 'a') : c);
+    }
+    return lash();
+}
+
 // A clear shell named as glass (one of its name's words, parted as hair's
 // are, is one of these: "Window_Glass", "carWindshield", "Bottle"; not
 // "eyeglasses" frames, a cornea or "Glassdoor"): drawn as see-through glass.
@@ -204,6 +222,8 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
                 out.hair_cards = world::HairCardLook{};
                 out.two_sided = true;
                 out.metallic = 0.0f;
+                // (Eyelashes cast no shadow: world::Material::casts_shadow.)
+                out.casts_shadow = !named_as_lashes(m.name);
             } else if (m.blended) {
                 warnings.push_back("\"" + m.name + "\" is blended in its file: drawn cut out where its colour map's alpha "
                                    "is under 0.4, solid elsewhere (nothing is blended); give the part an alpha_cutoff to move it");
@@ -1289,6 +1309,8 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
                     part.material->alpha_cutoff = 0.0f;
                     part.material->hair_cards.reset();
                 }
+                // Eyelashes cast no shadow (world::Material::casts_shadow); drawn solid they keep theirs.
+                part.material->casts_shadow = !(part.cut_out && (material->lash_node || named_as_lashes(name)));
                 if (was_hidden && !part.hidden) {
                     // (Said of it as a clear shell before the JSON was read: drawn after all.)
                     std::erase_if(mesh->warnings, [&](const std::string& w) { return w.starts_with("\"" + part.name + "\" is a clear shell"); });

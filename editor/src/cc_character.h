@@ -72,6 +72,7 @@ struct CcMaterial {
     bool two_sided = false;
     std::optional<CcWrinkles> wrinkles; // a head's ("Wrinkle"), when it has rules and a map
     bool hair_node = false; // "Node Type" says hair, a lash, a brow or a beard (their scalp and base layers too)
+    bool lash_node = false; // "Node Type" says a lash
     double number(std::string_view name, double otherwise) const;
     std::array<double, 3> triple(std::string_view name, std::array<double, 3> otherwise) const;
 };

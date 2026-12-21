@@ -694,6 +694,7 @@ void write_wind(Json& material, const Material& m) {
     if (m.sway != 0.0f) material["sway"] = m.sway;
     if (m.flutter != 0.0f) material["flutter"] = m.flutter;
     if (m.two_sided) material["two_sided"] = true;
+    if (!m.casts_shadow) material["casts_shadow"] = false;
     if (m.translucency != 0.0f) material["translucency"] = m.translucency;
     if (m.glass) material["glass"] = true;
     if (m.refraction != 0.05f) material["refraction"] = m.refraction;
@@ -3305,6 +3306,7 @@ void read_material(const Json& json, const std::string& path, Material& material
     mr.number("sway", material.sway, 0, 4);
     mr.number("flutter", material.flutter, 0, 4);
     mr.boolean("two_sided", material.two_sided);
+    mr.boolean("casts_shadow", material.casts_shadow);
     mr.number("translucency", material.translucency, 0, 1);
     mr.boolean("glass", material.glass);
     mr.number("refraction", material.refraction, 0, 1);
@@ -4807,6 +4809,7 @@ void read_scatter_layer(const Json& json, const std::string& path, ScatterLayer&
                 mr.number("sway", item.material.sway, 0, 4);
                 mr.number("flutter", item.material.flutter, 0, 4);
                 mr.boolean("two_sided", item.material.two_sided);
+                mr.boolean("casts_shadow", item.material.casts_shadow);
                 mr.number("translucency", item.material.translucency, 0, 1);
                 mr.boolean("glass", item.material.glass);
                 mr.number("refraction", item.material.refraction, 0, 1);

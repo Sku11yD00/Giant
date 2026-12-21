@@ -1544,6 +1544,89 @@ GIANT_TEST("render: d3d12 casts sun shadows from shadow pages") {
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 a material that casts no shadow (eyelashes) leaves none; made to cast, it does") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // As the test above: ground, a cube over it (its own material), the sun to +X.
+    const DVec3 origin{-40'000.0, 120.0, 70'000.0};
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = origin;
+    instances[0].scale = {40.0f, 1.0f, 40.0f};
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = origin + DVec3{0.0, 1.5, 0.0};
+    instances[1].material = 1;
+    std::vector<Material> materials(2);
+    for (Material& m : materials) {
+        m.base_color = {0.7f, 0.7f, 0.7f};
+        m.roughness = 0.9f;
+    }
+    materials[1].casts_shadow = false;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.gi = false;
+    frame.settings.contact_shadows = false; // (the sun's shadow pages alone)
+    frame.view.position = origin + DVec3{0.0, 6.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    frame.instances = instances;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.6f, 0.8f, 0.0f});
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    const auto draw = [&](bool shadows) {
+        frame.settings.shadows = shadows;
+        frame.materials = materials;
+        for (int i = 0; i < 16; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto plain = draw(false);
+    const auto none = draw(true);
+    materials[1].casts_shadow = true; // (its pages drawn again)
+    const auto cast = draw(true);
+    GIANT_CHECK(plain.size() == k_w * k_h * 4 && none.size() == plain.size() && cast.size() == plain.size());
+    if (plain.size() == k_w * k_h * 4 && none.size() == plain.size() && cast.size() == plain.size()) {
+        const auto at = [](const std::vector<u8>& p, u32 x, u32 y) { return int{p[(static_cast<usize>(y) * k_w + x) * 4]}; };
+        const u32 shade_x = k_w / 2 - 13; // x = -1.4 m: where the cube's shadow falls
+        std::printf("no-shadow cube: ground %d (no shadows %d), casting %d\n", at(none, shade_x, k_h / 2), at(plain, shade_x, k_h / 2),
+                    at(cast, shade_x, k_h / 2));
+        GIANT_CHECK(std::abs(at(none, shade_x, k_h / 2) - at(plain, shade_x, k_h / 2)) <= 3);
+        GIANT_CHECK(at(cast, shade_x, k_h / 2) < at(plain, shade_x, k_h / 2) / 2);
+        // Its own lit top is drawn either way.
+        GIANT_CHECK(std::abs(at(none, k_w / 2, k_h / 2) - at(plain, k_w / 2, k_h / 2)) <= 3);
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 a shadow's edge is soft far from what casts it and sharp by it; softness 0 is hard") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

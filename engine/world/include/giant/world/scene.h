@@ -398,6 +398,11 @@ struct Material {
     // tinted by the base colour) to the side away from it.
     bool two_sided = false;
     float translucency = 0.0f;
+    // Casts the sun's and lamps' shadows (true). Eyelashes do not: their cards' shadow pages
+    // texels wide lay a hard dark comb over the eye's white (her eyes navy and shard-striped in
+    // the sun when grown), where a real lash's thin strands cast almost nothing. Contact shadows
+    // still darken near them.
+    bool casts_shadow = true;
     // Glass (windows, bottles, visors, ice): seen through, tinted by the
     // base colour (white: clear), blurred by its roughness, bending what is
     // behind it by `refraction` (0 to 1: a pane 0.05, a bottle 0.5). It
