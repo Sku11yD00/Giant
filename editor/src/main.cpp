@@ -1119,7 +1119,7 @@ int run(const Options& options) {
                             &physics.poses(), redraw, &physics.piece_poses(), &physics.fallen_trees(), tree_redraw,
                             &animation.copies(), &cloth.meshes(), moved, &swing.poses(), &walkers.poses(),
                             &physics.moving(), &ragdolls.poses(), &animation.part_copies(), &figures.draws(),
-                            &growth.poses(), &growth.changing());
+                            &growth.poses(), &growth.changing(), &physics.chopped_trees());
         mark(editor::FramePhase::scene);
         render::FrameInput input;
         input.view = editor::to_view(state.camera);

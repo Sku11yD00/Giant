@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""Tree chopping under load, to look at, time and try to break: not a gate (it fails nothing, but
+says what looks wrong).
+
+    python chop_probe.py giant_editor.exe [spacing metres, default 5] [half the wood's side, default 120]
+
+A dense wood of assembly trees (kits of wood and leaves) as falling trees. CHOP_ASSEMBLY=<file.assembly>
+with CHOP_MATERIALS=<wood material>,<leaf material> plants a tree exported from elsewhere among them
+(tools/unreal/export_meshes.py; such files stay on your machine), CHOP_HEIGHT and CHOP_RADIUS its
+size in metres (default 12 and 0.25).
+
+  one    an axe at one tree, blow by blow: each blow's command time and the slowest frame after it,
+         pictures of the notch at stages 4 and 8, the stump and top, then the top cut into logs
+  many   a line of blows fells every tree across the wood at once, then blows from above cut the
+         fallen tops into logs: frame times while they fall and roll, what the forest counts
+  keep   the damage kept with the scene and the simulation stopped: stumps and tops must stay
+
+CHOP_STEPS: the steps to run (default one,many,keep). CHOP_EDITOR_OPTIONS: more options for the editor ("--backend null --hidden" to run with no GPU).
+
+Pictures go to screenshots/chop_<step>.png next to the editor.
+"""
+import math
+import os
+import sys
+import time
+
+from gate_common import Editor, describe, frame_stats
+from n2_gate import ALL_ON, set_resolution, settle
+
+RESOLUTION = (3840, 2160)
+TREES = [("broadleaf", 1), ("broadleaf", 2), ("conifer", 1)]
+
+
+def plant(tool, spacing, half):
+    items = []
+    for kind, seed in TREES:
+        name = f"chop_{kind}{seed}"
+        began = time.perf_counter()
+        for part in ("wood", "leaves"):
+            tool("import_mesh", {"path": f"@assembly/{kind}/{seed}/{part}"})
+        print(f"chop_probe: {name} made in {time.perf_counter() - began:.1f} s (with its chop meshes)")
+        tool("create_kit", {"name": name, "pieces": [
+            {"name": "wood", "mesh": f"@assembly/{kind}/{seed}/wood", "sway": 0.15},
+            {"name": "leaves", "mesh": f"@assembly/{kind}/{seed}/leaves", "sway": 0.15},
+        ]})
+        items.append({"kit": name, "scale": [0.8, 1.25], "tree": {"trunk_radius": 0.25, "height": 12}})
+    own = os.environ.get("CHOP_ASSEMBLY")
+    if own:
+        materials = [m for m in os.environ.get("CHOP_MATERIALS", "").split(",") if m]
+        pieces = []
+        began = time.perf_counter()
+        for k, material in enumerate(materials or [""]):
+            path = own + ("|" + material if material else "")
+            mesh = tool("import_mesh", {"path": path})
+            a = mesh.get("assembly") or {}
+            print(f"chop_probe: {path}: {mesh.get('triangles', '?')} triangles far, placed {a.get('placements', '?')}, "
+                  f"stored {a.get('stored_triangles', '?')}, drawn near {a.get('drawn_triangles', '?')}")
+            pieces.append({"name": f"part{k}", "mesh": path, "sway": 0.1})
+        print(f"chop_probe: the file's tree made in {time.perf_counter() - began:.1f} s")
+        tool("create_kit", {"name": "chop_own", "pieces": pieces})
+        items.append({"kit": "chop_own", "weight": 2.0, "scale": [0.9, 1.1],
+                      "tree": {"trunk_radius": float(os.environ.get("CHOP_RADIUS", "0.25")),
+                               "height": float(os.environ.get("CHOP_HEIGHT", "12"))}})
+    tool("add_scatter_layer", {"name": "wood", "items": items, "spacing": spacing, "density": 1, "jitter": 0.3,
+                               "area": {"from": [-half, -half], "to": [half, half]}, "seed": 3})
+
+
+def frames(editor, count=6):
+    recorded = editor.begin_frames()
+    times = []
+    for _ in range(count):
+        editor.hover(20)
+        times, recorded = editor.read_frames(times, recorded)
+    editor.end_frames(times)
+    return frame_stats(times)
+
+
+def forest(tool):
+    try:
+        return tool("get_physics").get("trees", {})
+    except RuntimeError:
+        return {}
+
+
+def timed(tool, name, arguments):
+    began = time.perf_counter()
+    result = tool(name, arguments)
+    return result, (time.perf_counter() - began) * 1000.0
+
+
+def main() -> int:
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    if not args:
+        print(__doc__)
+        return 2
+    spacing = float(args[1]) if len(args) > 1 else 5.0
+    half = float(args[2]) if len(args) > 2 else 120.0
+    editor = Editor(args[0], os.environ.get("CHOP_EDITOR_OPTIONS", "").split(), "chop_probe", timeout=2400)
+    try:
+        tool = editor.tool
+        info = tool("get_engine_info")
+        print(f"chop_probe: {info['adapter']} ({info['backend']})")
+        width, height = set_resolution(editor, *RESOLUTION)
+        print(f"chop_probe: {width}x{height} pixels")
+        tool("new_scene")
+        ground = half + 200.0
+        tool("create_terrain", {"from": [-ground, -ground], "to": [ground - 1, ground - 1], "samples": 32,
+                                "hills": {"base": 10, "amplitude": 0.0, "size": 500, "octaves": 1, "seed": 5}})
+        tool("set_terrain_material", {"base_color": [0.22, 0.26, 0.14], "roughness": 0.9})
+        plant(tool, spacing, half)
+        tool("set_render_settings", ALL_ON)
+        y = tool("get_terrain", {"points": [[0.0, 0.0]]})["heights"][0]
+        tool("set_camera", {"position": [0.0, y + 1.7, 0.0], "look_at": [10.0, y + 1.7, 0.0]})
+        settle(editor, 6000)
+        scatter = tool("get_scatter")
+        print(f"chop_probe: the scatter placed {scatter['points']} trees ({scatter['instances']} instances)")
+        print(f"chop_probe: standing: {describe(frames(editor))}")
+        tool("simulate", {"on": True})
+        settle(editor, 600)
+
+        # --- one: find a trunk ahead by turning, then chop it blow by blow.
+        aim = None
+        for k in range(72):
+            a = 2.0 * math.pi * k / 72.0
+            d = [math.cos(a), 0.0, math.sin(a)]
+            hit = tool("chop_tree", {"origin": [0.0, y + 1.1, 0.0], "direction": d, "reach": 12.0, "damage": 0.001})
+            if hit.get("tree"):
+                aim = d
+                break
+        if "one" not in os.environ.get("CHOP_STEPS", "one").split(","):
+            pass
+        elif aim is None:
+            print("chop_probe: WRONG: no trunk within 12 m of the camera to chop")
+        else:
+            at = hit["at"]
+            tool("set_camera", {"position": [at[0] - aim[0] * 3.0 - aim[2] * 1.5, y + 1.7, at[2] - aim[2] * 3.0 + aim[0] * 1.5],
+                                "look_at": [at[0], y + 1.1, at[2]]})
+            blows, slow_command, slow_frame, felled = 0, 0.0, 0.0, False
+            shots = {4: "stage4", 8: "stage8"}
+            while blows < 200 and not felled:
+                hit, ms = timed(tool, "chop_tree", {"origin": [0.0, y + 1.1, 0.0], "direction": aim, "reach": 12.0})
+                blows += 1
+                stats = frames(editor, 1)
+                slow_command = max(slow_command, ms)
+                slow_frame = max(slow_frame, stats["worst_ms"])
+                if not hit.get("tree"):
+                    print(f"chop_probe: WRONG: blow {blows} missed the tree it was notching")
+                    break
+                felled = hit.get("felled", False)
+                if hit.get("stage") in shots:
+                    tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_" + shots.pop(hit["stage"])})
+                if felled:
+                    print(f"chop_probe: one: the felling blow took {ms:.1f} ms, the frames after {describe(stats)}")
+            print(f"chop_probe: one: {blows} blows to fell it; slowest blow {slow_command:.1f} ms, "
+                  f"slowest frame after a blow {slow_frame:.1f} ms")
+            print(f"chop_probe: one: falling: {describe(frames(editor, 8))}")
+            tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_felled"})
+            # The top lies toward the first blow: strike down along where it fell.
+            logged = False
+            # (Where it lies is the simulation's business: looked for all round the stump.)
+            misses = []
+            where = None
+            spots = [(r, 2.0 * math.pi * k / 24.0) for r in range(2, 12) for k in range(24)]
+            for r, turn in spots:
+                origin = [at[0] + r * math.cos(turn), y + 6.0, at[2] + r * math.sin(turn)]
+                where = [round(origin[0] - at[0], 1), round(origin[2] - at[2], 1)]
+                for _ in range(4):
+                    hit, ms = timed(tool, "chop_tree", {"origin": origin, "direction": [0.0, -1.0, 0.0], "reach": 8.0})
+                    if not hit.get("tree"):
+                        if hit.get("hit") and abs(hit["at"][1] - y) > 0.05:
+                            misses.append([round(v, 2) for v in hit["at"]])
+                        break
+                    if hit.get("logged"):
+                        logged = True
+                        stats = frames(editor, 1)
+                        print(f"chop_probe: one: the blow that cut it into logs took {ms:.1f} ms, the frames after "
+                              f"{describe(stats)}; struck {where} m from the stump (the blows came along "
+                              f"{[round(aim[0], 2), round(aim[2], 2)]})")
+                        break
+                if logged:
+                    break
+            if not logged:
+                print("chop_probe: WRONG: the fallen top was not cut into logs (not found by the blows from above?); "
+                      f"struck above the ground but no tree: {misses[:8]}")
+            print(f"chop_probe: one: logs rolling: {describe(frames(editor, 8))}; forest {forest(tool)}")
+            tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_logs"})
+
+        # --- many: lines of blows across the wood fell every tree they meet.
+        steps = os.environ.get("CHOP_STEPS", "one,many,keep").split(",")
+        if "many" in steps:
+            tool("set_camera", {"position": [-half * 0.5, y + 40.0, -half * 0.5], "look_at": [0.0, y, 0.0]})
+            settle(editor, 1500)
+            began = time.perf_counter()
+            felled, blows, slowest = 0, 0, 0.0
+            recorded = editor.begin_frames()
+            times = []
+            reach = min(half, 60.0)
+            z = -reach
+            while z <= reach:
+                x = -reach
+                while x < reach:
+                    hit, ms = timed(tool, "chop_tree", {"origin": [x, y + 1.1, z], "direction": [1.0, 0.0, 0.0],
+                                                        "reach": 8.0, "damage": 1.0e6})
+                    blows += 1
+                    slowest = max(slowest, ms)
+                    if hit.get("tree") and hit.get("felled"):
+                        felled += 1
+                        x = hit["at"][0] + 0.6
+                    elif hit.get("hit"):
+                        x = hit["at"][0] + 0.6
+                    else:
+                        x += 8.0
+                times, recorded = editor.read_frames(times, recorded)
+                z += 1.0
+            editor.end_frames(times)
+            print(f"chop_probe: many: {felled} trees chopped down by {blows} blows in {time.perf_counter() - began:.0f} s; "
+                  f"slowest blow {slowest:.1f} ms; frames meanwhile {describe(frame_stats(times))}")
+            print(f"chop_probe: many: falling: {describe(frames(editor, 12))}; forest {forest(tool)}")
+            tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_many_felled"})
+            began = time.perf_counter()
+            logged, slowest = 0, 0.0
+            recorded = editor.begin_frames()
+            times = []
+            z = -reach
+            while z <= reach:
+                x = -reach
+                while x <= reach:
+                    hit, ms = timed(tool, "chop_tree", {"origin": [x, y + 6.0, z], "direction": [0.0, -1.0, 0.0],
+                                                        "reach": 8.0, "damage": 1000.0})
+                    slowest = max(slowest, ms)
+                    logged += 1 if hit.get("logged") else 0
+                    x += 1.5
+                times, recorded = editor.read_frames(times, recorded)
+                z += 1.5
+            editor.end_frames(times)
+            print(f"chop_probe: many: {logged} tops cut into logs in {time.perf_counter() - began:.0f} s; slowest blow "
+                  f"{slowest:.1f} ms; frames meanwhile {describe(frame_stats(times))}")
+            print(f"chop_probe: many: logs rolling: {describe(frames(editor, 12))}; forest {forest(tool)}")
+            tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_many_logs"})
+            tool("set_camera", {"position": [0.0, y + 1.7, 0.0], "look_at": [10.0, y + 1.0, 4.0]})
+            settle(editor, 600)
+            print(f"chop_probe: many: among the stumps: {describe(frames(editor, 8))}")
+            tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_many_ground"})
+
+        # --- keep: the damage kept, the simulation stopped: stumps and tops stay.
+        before = forest(tool)
+        kept, ms = timed(tool, "keep_damage", {})
+        tool("simulate", {"on": False})
+        settle(editor, 600)
+        after = forest(tool)
+        print(f"chop_probe: keep: keep_damage took {ms:.0f} ms; chopped before {before.get('chopped')}, "
+              f"after stopping {after.get('chopped')}, fallen {after.get('fallen')}")
+        if before.get("chopped") and not after.get("chopped"):
+            print("chop_probe: WRONG: kept damage lost the chopped trees' stumps")
+        tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_kept"})
+        log = tool("get_log")
+        lines = [entry for entry in log.get("entries", []) if entry.get("level") in ("warning", "error")]
+        for entry in lines[-12:]:
+            print(f"chop_probe: log {entry.get('level')}: {entry.get('text')}")
+    finally:
+        editor.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

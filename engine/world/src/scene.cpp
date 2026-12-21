@@ -1840,6 +1840,8 @@ Json damage_json(CellDamage damage) {
         Json trees = Json::array();
         for (const KeptTree& t : damage.trees) {
             Json tree = {{"x", t.x}, {"z", t.z}, {"height", t.height}, {"trunk_radius", t.trunk_radius}};
+            if (t.cut > 0.0f) tree["cut"] = t.cut;
+            if (t.logged) tree["logged"] = true;
             trees.push_back(transform_json(tree, t.position, t.rotation, t.scale));
         }
         out["trees"] = std::move(trees);
@@ -4152,6 +4154,8 @@ void read_damage(Reader& r, const std::string& path, CellCoord cell, CellDamage&
             // (A layer's sizes times a point's scale, at their limits.)
             if (tr.get("height", true) != nullptr) tr.number("height", t.height, 1e-8, 1e8);
             if (tr.get("trunk_radius", true) != nullptr) tr.number("trunk_radius", t.trunk_radius, 1e-8, 1e8);
+            if (tr.get("cut", false) != nullptr) tr.number("cut", t.cut, 0, 1e8);
+            if (tr.get("logged", false) != nullptr) tr.boolean("logged", t.logged);
             read_transform(tr, t.position, t.rotation, t.scale);
             if (tr.ok() && !(cell_of({t.x, 0.0, t.z}) == cell)) tr.fail("x", where);
             tr.finish();

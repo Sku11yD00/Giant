@@ -11,6 +11,7 @@
 
 #include "giant_test.h"
 
+#include "giant/geometry/chop.h"
 #include "giant/rhi/rhi.h"
 
 #include <algorithm>
@@ -396,6 +397,188 @@ GIANT_TEST("scatter: placements draw with their cell, as their items, and follow
     live = 0;
     for (const render::Instance& i : frame.instances) live += i.mesh != render::k_no_mesh ? 1 : 0;
     GIANT_CHECK(live == 0);
+}
+
+GIANT_TEST("scatter trees: an axe notches an assembly tree stage by stage, then fells it: stump, top and cut wood drawn") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    if (renderer == nullptr) return;
+    MeshLibrary meshes(renderer.get());
+    const MeshLibrary::Loaded wood = meshes.load("@assembly/broadleaf/5/wood");
+    const MeshLibrary::Loaded leaves = meshes.load("@assembly/broadleaf/5/leaves");
+    GIANT_CHECK(wood.mesh != nullptr && leaves.mesh != nullptr && wood.mesh->chop != nullptr);
+    if (wood.mesh == nullptr || leaves.mesh == nullptr || wood.mesh->chop == nullptr) return;
+    const MeshLibrary::Mesh::Chop& chop = *wood.mesh->chop;
+    world::Scene scene;
+    flat(scene.terrain, 0, 0, 1, 0, 2.0f);
+    world::Kit maple;
+    maple.name = "maple";
+    world::KitPiece piece;
+    piece.shape = world::Shape::mesh;
+    piece.mesh = wood.mesh->path;
+    maple.pieces.push_back(piece);
+    piece.mesh = leaves.mesh->path;
+    maple.pieces.push_back(piece);
+    scene.kits.push_back(maple);
+    world::ScatterLayer l = stones(16.0f);
+    l.name = "maples";
+    l.jitter = 0.0f;
+    l.items[0].shape = world::Shape::kit;
+    l.items[0].kit = "maple";
+    l.items[0].tree = world::ScatterTree{};
+    scene.scatter.push_back(l);
+    ScatterPlacer p;
+    place(p, scene);
+    PhysicsState physics;
+    const DVec3 camera{64.0, 10.0, 32.0};
+    physics.feed_forest(scene, p, camera);
+    physics.flush(scene);
+    // The first tree of the first cell that has one.
+    CellCoord cell{};
+    u32 point = 0;
+    world::Transform foot;
+    bool found = false;
+    for (const CellCoord c : p.cells()) {
+        const ScatterPlacer::Cell* placed = p.find(c);
+        if (found || placed == nullptr || placed->points.empty()) continue;
+        cell = c;
+        point = 0;
+        foot = placed->points[0].transform;
+        found = true;
+    }
+    GIANT_CHECK(found);
+    if (!found) return;
+    SceneFrame frame;
+    const auto count = [&](const MeshLibrary::Mesh* m) {
+        usize n = 0;
+        for (const render::Instance& i : frame.instances) n += i.mesh == m->id ? 1 : 0;
+        return n;
+    };
+    const auto draw = [&](std::span<const CellCoord> redraw) {
+        scene_frame(scene, *renderer, meshes, frame, nullptr, nullptr, &p, nullptr, {}, nullptr, &physics.fallen_trees(),
+                    redraw, nullptr, nullptr, {}, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                    &physics.chopped_trees());
+    };
+    draw({});
+    const usize trees = count(wood.mesh);
+    GIANT_CHECK(trees > 2 && count(leaves.mesh) == trees && count(chop.open) == 0 && count(chop.stump) == 0);
+    const auto live = [&] {
+        usize n = 0;
+        for (const render::Instance& i : frame.instances) n += i.mesh != render::k_no_mesh ? 1 : 0;
+        return n;
+    };
+    const usize whole = live();
+    // Not simulating: no blow.
+    const float scale = foot.scale.x;
+    const DVec3 eye = foot.position + DVec3{0.0, 1.1 * scale, 3.0};
+    const Vec3 aim{0.0f, 0.0f, -1.0f};
+    GIANT_CHECK(!physics.chop(eye, aim, 5.0f, 25.0f).tree);
+    physics.set_simulating(true);
+    // Out of reach, and at nothing.
+    GIANT_CHECK(!physics.chop(eye, aim, 1.0f, 25.0f).hit);
+    GIANT_CHECK(!physics.chop(eye, Vec3{0.0f, 1.0f, 0.0f}, 5.0f, 25.0f).hit);
+    // The first blow: a notch, the tree drawn after the rest as its open trunk and the band.
+    PhysicsState::ChopHit hit = physics.chop(eye, aim, 5.0f, 25.0f);
+    GIANT_CHECK(hit.hit && hit.tree && hit.cell == cell && hit.tree_point == point && hit.chop.stage == 1 && !hit.chop.felled);
+    std::vector<CellCoord> redraw = physics.take_tree_redraw();
+    GIANT_CHECK(redraw.size() == 1 && redraw[0] == cell);
+    draw(redraw);
+    GIANT_CHECK(frame.cells_rebuilt == 1);
+    GIANT_CHECK(count(wood.mesh) == trees - 1 && count(leaves.mesh) == trees && count(chop.open) == 1);
+    GIANT_CHECK(count(chop.bark[0]) == 1 && count(chop.wood[0]) == 1 && live() == whole + 2);
+    // The band is turned to face the blow (it came from +Z) about the trunk's middle at the cut,
+    // which stays where the whole trunk has it.
+    for (const render::Instance& i : frame.instances) {
+        if (i.mesh != chop.bark[0]->id) continue;
+        const Vec3 middle = chop.center * foot.scale.x;
+        const Vec3 on_band = rotate(i.rotation, middle);
+        const Vec3 on_tree = rotate(foot.rotation, middle);
+        GIANT_CHECK(std::fabs(i.position.x + on_band.x - foot.position.x - on_tree.x) < 1e-3);
+        GIANT_CHECK(std::fabs(i.position.z + on_band.z - foot.position.z - on_tree.z) < 1e-3);
+        GIANT_CHECK(rotate(i.rotation, Vec3{0.0f, 0.0f, 1.0f}).z > 0.99f); // the wedge's mouth toward +Z
+    }
+    // Deeper: made again in place (the same instances, only the band's meshes other).
+    u32 blows = 1;
+    u8 stage = 1;
+    while (stage < 4 && blows < 100) {
+        hit = physics.chop(eye, aim, 5.0f, 25.0f);
+        ++blows;
+        GIANT_CHECK(hit.tree && !hit.chop.felled);
+        stage = hit.chop.stage;
+    }
+    GIANT_CHECK(stage == 4);
+    redraw = physics.take_tree_redraw();
+    draw(redraw);
+    GIANT_CHECK(frame.cells_rebuilt == 1 && live() == whole + 2);
+    usize in_place = 0;
+    for (const render::CellRange& c : frame.cells) {
+        if (c.prev_version != 0 && c.changed_count == 4) ++in_place;
+    }
+    GIANT_CHECK(in_place == 1);
+    GIANT_CHECK(count(chop.bark[0]) == 0 && count(chop.bark[3]) == 1 && count(chop.wood[3]) == 1 && count(chop.open) == 1);
+    // Through: it falls, its stump stays where it stood with its cut face, the top lies with its own.
+    while (!hit.chop.felled && blows < 100) {
+        hit = physics.chop(eye, aim, 5.0f, 25.0f);
+        ++blows;
+    }
+    GIANT_CHECK(hit.chop.felled && blows >= 10 && blows <= 30);
+    physics.run_steps(240);
+    redraw = physics.take_tree_redraw();
+    draw(redraw);
+    GIANT_CHECK(count(chop.open) == 0 && count(chop.stump) == 1 && count(chop.stump_face) == 1);
+    GIANT_CHECK(count(chop.top) == 1 && count(chop.top_face) == 1 && count(wood.mesh) == trees - 1 && count(leaves.mesh) == trees);
+    for (const render::Instance& i : frame.instances) {
+        if (i.mesh == chop.stump->id) GIANT_CHECK(i.position == foot.position);
+        if (i.mesh == chop.top->id) {
+            // Lying: its trunk's axis near level, fallen toward the notch (+Z).
+            const Vec3 axis = rotate(i.rotation, Vec3{0.0f, 1.0f, 0.0f});
+            GIANT_CHECK(std::fabs(axis.y) < 0.5f && axis.z > 0.5f);
+        }
+    }
+    // The stump takes no more blows.
+    GIANT_CHECK(!physics.chop(eye, aim, 5.0f, 25.0f).tree);
+    // The top, struck where it lies, is cut into logs: three blows. Its crown goes; the logs are
+    // the wood's log mesh scaled to each one's size, with their cut ends.
+    DVec3 above{};
+    for (const render::Instance& i : frame.instances) {
+        if (i.mesh != chop.top->id) continue;
+        const Vec3 along = rotate(i.rotation, Vec3{0.0f, 3.0f * scale, 0.0f});
+        above = i.position + DVec3{along.x, along.y + 2.0, along.z};
+    }
+    const Vec3 down{0.0f, -1.0f, 0.0f};
+    hit = physics.chop(above, down, 5.0f, 25.0f);
+    GIANT_CHECK(hit.tree && hit.chop.felled && !hit.chop.logged);
+    physics.chop(above, down, 5.0f, 25.0f);
+    hit = physics.chop(above, down, 5.0f, 25.0f);
+    GIANT_CHECK(hit.tree && hit.chop.logged);
+    redraw = physics.take_tree_redraw();
+    draw(redraw);
+    const usize logs = count(chop.log);
+    GIANT_CHECK(logs >= 1 && logs <= 6 && count(chop.log_face) == logs && count(chop.top) == 0 && count(chop.top_face) == 0);
+    GIANT_CHECK(count(chop.stump) == 1 && count(leaves.mesh) == trees - 1);
+    GIANT_CHECK(physics.forest().stats().logs == logs);
+    for (const render::Instance& i : frame.instances) {
+        if (i.mesh != chop.log->id) continue;
+        GIANT_CHECK(i.scale.y == geometry::k_log_length && i.scale.x == i.scale.z && i.scale.x >= 0.06f && i.scale.x < 0.5f);
+    }
+    // Rolling to rest they are drawn again in place.
+    physics.run_steps(30);
+    redraw = physics.take_tree_redraw();
+    if (!redraw.empty()) {
+        draw(redraw);
+        GIANT_CHECK(frame.cells_rebuilt == 1 && count(chop.log) == logs);
+        usize moved_in_place = 0;
+        for (const render::CellRange& c : frame.cells) moved_in_place += c.prev_version != 0 && c.changed_count > 0 ? 1 : 0;
+        GIANT_CHECK(moved_in_place == 1);
+    }
+    // Stopping: every tree whole again.
+    physics.set_simulating(false);
+    redraw = physics.take_tree_redraw();
+    draw(redraw);
+    GIANT_CHECK(count(wood.mesh) == trees && count(chop.stump) == 0 && count(chop.top) == 0 && live() == whole);
+    GIANT_CHECK(count(chop.log) == 0 && physics.forest().stats().logs == 0);
 }
 
 GIANT_TEST("scatter trees: trunks stand near the camera, an impact fells one, drawn where it lies; stopping stands it up") {

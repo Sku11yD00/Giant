@@ -20,10 +20,13 @@
 //
 //   assembly 1
 //   far_error 0.05                      (optional: metres, default k_default_far_error)
-//   part <name> <mesh file> [material]  (material: a name, "" when left out; files beside this one)
+//   part <name> <mesh file> [material]  (material: a name, "" when left out; files beside this one.
+//                                        A mesh file with a material of that name gives the part
+//                                        only that material's triangles, so a branch file of twig
+//                                        and leaves is named by two parts, one of each)
 //   place <part name> <x y z> <qx qy qz qw> <sx sy sz>
 //
-// The Unreal exporter (tools/unreal/export_assembly.py) writes it from a
+// The Unreal exporter (tools/unreal/export_meshes.py) writes it from a
 // Nanite assembly's parts and their transforms.
 #pragma once
 

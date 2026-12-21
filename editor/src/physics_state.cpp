@@ -2,6 +2,7 @@
 
 #include "live_snapshot.h"
 
+#include "giant/geometry/chop.h"
 #include "giant/core/assert.h"
 #include "giant/world/water.h"
 
@@ -165,9 +166,36 @@ std::vector<PhysicsState::ShotHit> PhysicsState::resolve(const sim::Shot& shot) 
     return take(m_ballistics.resolve(shot), m_on);
 }
 
-std::vector<sim::TreeSpot> PhysicsState::trees_of(const ScatterPlacer::Cell& placed) {
+namespace {
+// Whether a mesh path names wood that can be drawn cut (MeshLibrary::Mesh::chop: an assembly
+// with a trunk): by its name alone, so the simulation need not wait for the mesh to be read.
+bool cuttable_wood(std::string_view mesh) {
+    if (mesh.starts_with("@assembly/")) return mesh.ends_with("/wood");
+    return mesh.find(".assembly") != std::string_view::npos;
+}
+} // namespace
+
+std::vector<sim::TreeSpot> PhysicsState::trees_of(const ScatterPlacer::Cell& placed, const world::Scene* scene) {
     std::vector<sim::TreeSpot> out;
     const ScatterPlacer::Layers& layers = *placed.layers;
+    // Per item: can it be drawn cut (a mesh, or a piece of its kit)?
+    std::vector<std::vector<i8>> cuttable(layers.size());
+    const auto cut = [&](u32 layer, u32 index, const world::ScatterItem& item) {
+        std::vector<i8>& known = cuttable[layer];
+        if (known.size() < layers[layer].items.size()) known.resize(layers[layer].items.size(), -1);
+        if (known[index] < 0) {
+            bool yes = item.shape == world::Shape::mesh && cuttable_wood(item.mesh);
+            if (item.shape == world::Shape::kit && scene != nullptr) {
+                if (const world::Kit* kit = scene->find_kit(item.kit)) {
+                    for (const world::KitPiece& piece : kit->pieces) {
+                        yes = yes || (piece.shape == world::Shape::mesh && cuttable_wood(piece.mesh));
+                    }
+                }
+            }
+            known[index] = yes ? 1 : 0;
+        }
+        return known[index] == 1;
+    };
     for (u32 k = 0; k < placed.points.size(); ++k) {
         const world::ScatterPoint& p = placed.points[k];
         if (p.layer >= layers.size() || p.item >= layers[p.layer].items.size()) continue;
@@ -182,13 +210,19 @@ std::vector<sim::TreeSpot> PhysicsState::trees_of(const ScatterPlacer::Cell& pla
         s.buried = item.sink * scale;
         const float strength = item.tree->strength > 0.0f ? item.tree->strength : world::k_default_tree_strength;
         s.strength = strength * scale * scale;
+        if (cut(p.layer, p.item, item)) {
+            s.chop_at = geometry::k_chop_height * scale; // (where its chop meshes are cut: MeshLibrary::Mesh::chop)
+            s.log_length = geometry::k_log_length;
+        } else {
+            s.chop_at = -1.0f; // drawn whole: an axe fells it whole
+        }
     }
     return out;
 }
 
 void PhysicsState::give(world::CellCoord cell, const ScatterPlacer::Cell& placed) {
     const world::CellDamage* kept = m_scene_at != nullptr ? m_scene_at->shown_damage_in(cell) : nullptr;
-    m_forest.set_cell(cell, placed.serial, trees_of(placed), kept != nullptr ? kept->trees : std::vector<world::KeptTree>{});
+    m_forest.set_cell(cell, placed.serial, trees_of(placed, m_scene_at), kept != nullptr ? kept->trees : std::vector<world::KeptTree>{});
 }
 
 void PhysicsState::follow_kept(const world::Scene& scene, u64* looked) {
@@ -842,6 +876,22 @@ void PhysicsState::update(world::Scene& scene, const world::SceneChanges& change
     m_ballistics.step(seconds);
     take_hits();
     m_dust.step(static_cast<float>(seconds), wind);
+}
+
+PhysicsState::ChopHit PhysicsState::chop(const DVec3& origin, const Vec3& direction, float reach, float damage) {
+    ChopHit out;
+    if (!m_on || !std::isfinite(reach) || !(reach > 0.0f)) return out;
+    const auto hit = m_physics.raycast(origin, direction, static_cast<double>(reach));
+    if (!hit) return out;
+    out.hit = true;
+    out.point = hit->point;
+    const auto tree = m_forest.tree_of(hit->body);
+    if (!tree) return out;
+    out.cell = tree->cell;
+    out.tree_point = tree->point;
+    out.chop = m_forest.chop(tree->cell, tree->point, hit->point, direction, damage);
+    out.tree = out.chop.hit;
+    return out;
 }
 
 PhysicsState::Impact PhysicsState::impact(const DVec3& point, float radius, float impulse, world::EntityId from,

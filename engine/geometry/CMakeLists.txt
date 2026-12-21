@@ -2,6 +2,7 @@ giant_module(geometry
   SOURCES
     src/alembic.cpp
     src/assembly.cpp
+    src/chop.cpp
     src/clusters.cpp
     src/fbx.cpp
     src/gltf.cpp
@@ -20,6 +21,7 @@ giant_module_tests(geometry
   SOURCES
     tests/test_alembic.cpp
     tests/test_assembly.cpp
+    tests/test_chop.cpp
     tests/test_fbx.cpp
     tests/test_geometry.cpp
     tests/test_groom.cpp
