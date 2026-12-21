@@ -1223,6 +1223,10 @@ int run(const Options& options) {
             editor::lay_shot_focus(input.settings, focused);
         }
         if (cutscene_export.taking_frames()) input.settings.supersampling = cutscene_export.job().supersampling; // (export_cutscene's)
+        // The player's colour-blind filter: over the game as it is played, not over the editor's own
+        // view, a photo taken or a cutscene's exported frames (pictures others will look at).
+        if ((state.game_mode || play.playing()) && !state.picture_only && !cutscene_export.taking_frames())
+            editor::GameMenus::lay_colour_filter(input.settings, menus.settings());
         input.display_peak_nits = state.display.peak_nits;
         // (The far field begins where the far scatter's tiles do, if nearer: they have no mesh to show before it.)
         input.settings.far_field_distance =

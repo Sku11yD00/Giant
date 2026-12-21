@@ -8185,6 +8185,50 @@ PictureLook picture_look(const RenderSettings& settings) {
     return look;
 }
 
+namespace {
+
+// Linear RGB to the eye's long, middle and short cones and back (post.slang's k_to_lms, k_from_lms).
+Vec3 to_lms(const Vec3& c) {
+    return {17.8824f * c.x + 43.5161f * c.y + 4.11935f * c.z, 3.45565f * c.x + 27.1554f * c.y + 3.86714f * c.z,
+            0.0299566f * c.x + 0.184309f * c.y + 1.46709f * c.z};
+}
+Vec3 from_lms(const Vec3& l) {
+    return {0.0809444479f * l.x - 0.130504409f * l.y + 0.116721066f * l.z,
+            -0.0102485335f * l.x + 0.0540193266f * l.y - 0.113614708f * l.z,
+            -0.000365296938f * l.x - 0.00412161469f * l.y + 0.693511405f * l.z};
+}
+
+} // namespace
+
+Vec3 colour_seen_by(const Vec3& shown, ColourFilter kind) {
+    Vec3 l = to_lms(shown);
+    switch (kind) {
+    case ColourFilter::protanopia: l.x = 2.02344f * l.y - 2.52581f * l.z; break;
+    case ColourFilter::deuteranopia: l.y = 0.494207f * l.x + 1.24827f * l.z; break;
+    case ColourFilter::tritanopia: l.z = -0.395913f * l.x + 0.801109f * l.y; break;
+    case ColourFilter::none: return shown;
+    }
+    return from_lms(l);
+}
+
+Vec3 colour_filtered(const Vec3& shown, ColourFilter kind, float strength) {
+    if (kind == ColourFilter::none || !(strength > 0.0f)) return shown;
+    const Vec3 seen = colour_seen_by(shown, kind);
+    const Vec3 lost{shown.x - seen.x, shown.y - seen.y, shown.z - seen.z};
+    // What is lost goes where it can be seen: red's into green and blue, or (tritanopia) blue's into red and green.
+    const Vec3 moved = kind == ColourFilter::tritanopia ? Vec3{0.7f * lost.z, 0.7f * lost.z, 0.0f} : Vec3{0.0f, 0.7f * lost.x, 0.7f * lost.x};
+    const float s = std::min(strength, 1.0f);
+    return {std::max(shown.x + s * moved.x, 0.0f), std::max(shown.y + s * moved.y, 0.0f), std::max(shown.z + s * moved.z, 0.0f)};
+}
+
+u32 colour_filter_bits(const RenderSettings& settings) {
+    const u32 kind = static_cast<u32>(settings.colour_filter);
+    if (kind == 0 || kind >= k_colour_filter_count) return 0;
+    const float strength = std::isfinite(settings.colour_filter_strength) ? std::clamp(settings.colour_filter_strength, 0.0f, 1.0f) : 1.0f;
+    const u32 amount = static_cast<u32>(std::lround(strength * 255.0f));
+    return amount == 0 ? 0u : (kind << 6) | (amount << 8);
+}
+
 void Renderer::post(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame, rhi::TextureHandle light,
                     rhi::TextureHandle shaded, bool lit_view) {
     const RenderSettings& settings = frame.settings;
@@ -8305,6 +8349,7 @@ void Renderer::post(rhi::CommandList& cmd, const FrameData& data, const FrameInp
         push.grain_cell = std::max(m_super_scale, 1.0f);
         push.aspect = static_cast<float>(m_width) / static_cast<float>(std::max(m_height, 1u));
     }
+    if (lit_view) push.flags |= colour_filter_bits(settings); // (a colour-blind filter: bits alone)
     cmd.push(push);
     cmd.draw(3);
     ++m_stats.post_draws;

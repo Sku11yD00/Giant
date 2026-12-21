@@ -4,6 +4,7 @@
 #include "animation_state.h"
 #include "audio_state.h"
 #include "cutscene_state.h"
+#include "game_menus.h"
 #include "game_ui.h"
 #include "lip_shapes.h"
 #include "footfall_state.h"
@@ -186,6 +187,7 @@ Json subtitles_json(const GameUi& ui) {
     for (const GameUi::ShownLine& l : ui.subtitle_lines()) lines.push_back({{"speaker", l.speaker}, {"text", l.text}});
     return {{"on", ui.subtitles.on},
             {"size", ui.subtitles.size},
+            {"background", ui.subtitles.background},
             {"speaker_names", ui.subtitles.speaker_names},
             {"lines", lines}};
 }
@@ -395,14 +397,16 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
     add(registry,
         {"set_subtitles",
          "The player's subtitle settings: `on` (default on), `size` (0.5 to 2 times the UI's, default 1), "
-         "`speaker_names` (\"Name: line\", default on). Shown in the game's UI (while it shows: get_game_ui). "
-         "View state: not saved or undone. Returns them and the lines showing now.",
+         "`speaker_names` (\"Name: line\", default on), `background` (the dark band behind them, 0 none to 1 solid, default 0.6). "
+         "Shown in the game's UI (while it shows: get_game_ui). They are the player's settings (set_game_settings' subtitles, "
+         "subtitle_size, subtitle_names, subtitle_background; the Accessibility page): kept with those, not undone. Returns them and the lines showing now.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties",
                {{"on", {{"type", "boolean"}}},
                 {"size", {{"type", "number"}, {"minimum", 0.5}, {"maximum", 2}}},
-                {"speaker_names", {{"type", "boolean"}}}}}},
+                {"speaker_names", {{"type", "boolean"}}},
+                {"background", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}}}}},
          false,
          [&state](const Json& args, CommandContext&) {
              if (state.game_ui == nullptr) return CommandResult::failure("the game's UI is not available");
@@ -410,6 +414,12 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
              s.on = args.value("on", s.on);
              s.size = args.value("size", s.size);
              s.speaker_names = args.value("speaker_names", s.speaker_names);
+             s.background = args.value("background", s.background);
+             if (state.menus != nullptr) { // (the player's settings say the same: the page shows it, the file keeps it)
+                 GameMenus::Settings kept = state.menus->settings();
+                 kept.subtitles = s.on, kept.subtitle_size = s.size, kept.subtitle_names = s.speaker_names, kept.subtitle_background = s.background;
+                 state.menus->set_settings(kept);
+             }
              return CommandResult::success(subtitles_json(*state.game_ui));
          }});
 
