@@ -10935,6 +10935,16 @@ and load, settings), which also route the real mouse and keys to screens.
   saving what zones hold in a game save (a `once` zone fires again after
   loading), people gaining and losing entities as the camera moves
   counting as going in and out, and shapes other than boxes and spheres.
+- **Photo mode.** While the world is played, `set_photo_mode` (a game's
+  key may run it) stops the game the way a menu does and hands the view to
+  `PhotoMode` (`editor/src/photo_mode.h`): flown with the keys and mouse
+  within a reach of where it began, zoomed, tilted (a roll laid on the
+  frame's view only), given depth of field through `lay_shot_focus` (the
+  same lens a cutscene's focus keys use), the game's UI hidden on request.
+  The camera it moves is the frame's alone: leaving puts the view back as
+  it was. `take_photo` draws the frame again without the editor's panels
+  and writes it as a PNG under `photos/`; a picture asked for by key is
+  taken between frames. Nothing is allocated a frame.
 - **Camera rigs.** A scene or world may hold camera rigs
   (`world::CameraRig`, `Scene::camera_rigs`; Cinemachine's virtual
   cameras, s&box's camera components): `follow` (an offset turned with

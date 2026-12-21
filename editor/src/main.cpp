@@ -77,6 +77,7 @@
 #include "key_binds.h"
 #include "translations.h"
 #include "camera_rigs.h"
+#include "photo_mode.h"
 #include "trigger_state.h"
 #include "order_state.h"
 #include "ride_state.h"
@@ -760,6 +761,8 @@ int run(const Options& options) {
     state.translations = &translations;
     editor::CameraRigs camera_rigs; // rigs and shake over the player's view (set_camera_rig)
     state.camera_rigs = &camera_rigs;
+    editor::PhotoMode photo; // the view flown round a stopped game (set_photo_mode)
+    state.photo = &photo;
     editor::TriggerState triggers; // trigger zones while playing (set_trigger)
     state.triggers = &triggers;
     animation.grown = &growth.poses();
@@ -866,7 +869,7 @@ int run(const Options& options) {
     state.game_ui = &game_ui;
     editor::GameMenus menus(state); // the pause, saves and settings menus, on the game UI
     // (Made once: asked before each bound key's command, see key_binds.handle_input below.)
-    const std::function<bool()> keys_may_run = [&play, &menus] { return play.playing() && !menus.paused(); };
+    const std::function<bool()> keys_may_run = [&play, &menus, &photo] { return play.playing() && !menus.paused() && !photo.on(); };
     state.menus = &menus;
     if (!options.game.empty()) {
         menus.set_settings(kept);
@@ -1116,6 +1119,7 @@ int run(const Options& options) {
         mark(editor::FramePhase::scene);
         render::FrameInput input;
         input.view = editor::to_view(state.camera);
+        input.view.orientation = photo.tilted(input.view.orientation); // (photo mode's tilt: the picture's alone)
         // The sun (or at night the moon) where the clock puts it.
         const editor::ClockLight lit = editor::clock_light(state.scene.lighting, time_of_day.shown());
         input.lighting = editor::weather_lighting(lit.lighting, weather.shown(), lit.daylight);
@@ -1140,6 +1144,13 @@ int run(const Options& options) {
         // (Flown away from, held: the shot's focus is no longer the view's.)
         state.shot_focus = cutscenes.drives_camera() ? cutscenes.camera_pose().focus : 0.0f;
         if (state.shot_focus > 0.0f) editor::lay_shot_focus(input.settings, cutscenes.camera_pose());
+        // Photo mode's own depth of field, as a shot's.
+        if (photo.on() && photo.shot().focus > 0.0f) {
+            world::CameraPose focused;
+            focused.focus = photo.shot().focus;
+            focused.focus_blur = photo.shot().focus_blur;
+            editor::lay_shot_focus(input.settings, focused);
+        }
         if (cutscene_export.taking_frames()) input.settings.supersampling = cutscene_export.job().supersampling; // (export_cutscene's)
         input.display_peak_nits = state.display.peak_nits;
         // (The far field begins where the far scatter's tiles do, if nearer: they have no mesh to show before it.)
@@ -1299,8 +1310,11 @@ int run(const Options& options) {
         thumbnails.upload();   // pictures finished on its worker, a few a frame
         ui->upload_textures(); // the font's new glyphs, before they are drawn
         ui_lists.clear();
-        if (game_ui.shown()) ui_lists.push_back(game_ui.list()); // under the panels
-        for (const rhi::UiDrawList& l : ui->frame().lists) ui_lists.push_back(l);
+        // (Photo mode may hide the game's UI; a picture being taken leaves the editor's panels out.)
+        if (game_ui.shown() && !(photo.on() && photo.shot().hide_ui)) ui_lists.push_back(game_ui.list()); // under the panels
+        if (!state.picture_only) {
+            for (const rhi::UiDrawList& l : ui->frame().lists) ui_lists.push_back(l);
+        }
         cmd.draw_ui(ui_target, rhi::UiFrame{ui_lists, state.render_settings.hdr_paper_white_nits});
         ui->after_draw(cmd);
         thumbnails.after_draw(cmd);
@@ -1405,6 +1419,14 @@ int run(const Options& options) {
                 (void)commands.execute("show_assets", ai::Json::object(), {});
             }
         }
+        // A picture asked for by key in photo mode last frame: taken here, between frames.
+        if (photo.take_waiting()) {
+            const ai::CommandResult took = commands.execute("take_photo", ai::Json::object(), {});
+            if (!took.ok) {
+                log_warning("editor", "take_photo: " + took.error);
+                photo.forget_take();
+            }
+        }
         if (window->minimized()) {
             // Nothing to show: idle instead of spinning a CPU core.
             window->wait_events(100);
@@ -1449,7 +1471,7 @@ int run(const Options& options) {
         cpu_mark = cpu_now;
         phase_ms = {};
 
-        scripts.update(menus.paused() ? 0.0f : delta); // (a menu over play: scripts stand still too)
+        scripts.update(menus.paused() || photo.on() ? 0.0f : delta); // (a menu over play, photo mode: scripts stand still too)
         chat.update(); // (a command Claude asked for, if one waits)
         state.chat_stamp = chat.stamp();
         state.chat_busy = chat.busy();
@@ -1508,9 +1530,25 @@ int run(const Options& options) {
                 menu_input.push_back(e);
             }
         }
-        const bool menu_took = menus.update(panels_free ? menu_input : *play_input, pixels_per_point);
-        // While a menu is open over play, the game stands still.
-        float game_delta = static_cast<float>(menus.game_seconds(delta));
+        // Photo mode: the keys and mouse fly its view (the menus and play get none of them; Esc leaves
+        // it, not opening the pause menu). Ended by what takes the view or the game from it.
+        bool photo_took = false;
+        if (photo.on()) {
+            if (!play.playing() || menus.menu() != editor::GameMenus::Menu::none || cutscenes.drives_camera() || export_step) {
+                photo.end(state.camera);
+            } else {
+                photo_took = true;
+                const editor::PhotoMode::Asked asked = photo.handle_input(*play_input);
+                photo.update(delta);
+                if (asked.leave) photo.end(state.camera);
+            }
+        }
+        static const std::vector<platform::InputEvent> no_input;
+        const bool menu_took =
+            menus.update(photo_took ? no_input : (panels_free ? menu_input : *play_input), pixels_per_point) || photo_took;
+        // While a menu is open over play, or photo mode is on, the game stands still.
+        float game_delta = photo.on() ? 0.0f : static_cast<float>(menus.game_seconds(delta));
+        if (photo_took) play.release_keys(); // (nothing the player held moves them when it ends)
         if (!play.playing()) key_binds.drop_waiting();
         if (play.playing() && export_step) {
             play.release_keys(); // (an export under way: the player held still, no key binds run)
@@ -1560,7 +1598,7 @@ int run(const Options& options) {
         saves.update(state, game_delta); // a save or load's result, a load's cells a share a frame (before play)
         // (A game loaded behind the loading screen that was saved in play plays from here: held still
         // from this, its first frame, as it is by a menu over play.)
-        if (menus.paused()) game_delta = 0.0f;
+        if (menus.paused() || photo.on()) game_delta = 0.0f;
         // An export taking its frames, also one a command or the panels started in this frame (after
         // begin_frame: its step none, so 0): the game's time is the export's, under a pause menu too.
         const bool export_frames = cutscene_export.taking_frames();
@@ -1697,12 +1735,17 @@ int run(const Options& options) {
         // walkers. Over play's eyes and the editor's camera.)
         cutscenes.aim(state.scene);
         cutscenes.apply_camera(state.camera);
-        if (!menus.paused() || export_frames) (void)cutscenes.run_fired(commands); // (a menu over play: events wait)
+        // Photo mode's view over all of them (the player's figure shown: the view has left its eyes).
+        if (photo.on()) {
+            photo.apply(state.camera);
+            play.seen_from_outside = true;
+        }
+        if (!(menus.paused() || photo.on()) || export_frames) (void)cutscenes.run_fired(commands); // (a menu over play: events wait)
         // Trigger zones: what each watches found in it or not, and the commands of those that went in or
         // came out run (a menu over play: they wait; play stopped: forgotten, no exits).
         if (!play.playing()) {
             triggers.stop();
-        } else if (!menus.paused()) {
+        } else if (!menus.paused() && !photo.on()) {
             editor::TriggerWatch watch;
             if (const auto p = play.player()) {
                 watch.player = p->position + DVec3{0.0, 0.5 * static_cast<double>(play.settings().body.height), 0.0};
