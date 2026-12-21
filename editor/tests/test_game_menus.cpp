@@ -1266,6 +1266,21 @@ GIANT_TEST("game menus: the Accessibility page sets the colour-blind filter, the
         GIANT_CHECK(got["colour_filter"] == "tritanopia" && got["subtitle_size"] == 2.0 && got["run_toggle"] == false && got["subtitles"] == true);
         GIANT_CHECK(ui.subtitles.on && ui.subtitles.size == 2.0f && ui.subtitles.speaker_names && !st.play.run_toggles);
         GIANT_CHECK(!st.run("set_game_settings", {{"colour_filter", "sepia"}}).ok && !st.run("set_game_settings", {{"subtitle_size", 3.0}}).ok);
+        // A value off the page's steps (a command's, a file's) is left alone by the page's other buttons.
+        problems.clear();
+        GIANT_CHECK(st.run("set_game_settings", {{"colour_filter_strength", 0.55}, {"subtitle_background", 0.5}}).ok);
+        click("names.toggle");
+        click("names.toggle");
+        GIANT_CHECK(menus.settings().subtitle_background == 0.5f && menus.settings().colour_filter_strength == 0.55f && ui.subtitles.background == 0.5f);
+        GIANT_CHECK(settings_text(menus.settings()).find("\"subtitle_background\": 0.5") != std::string::npos);
+        // Every step of the page as text and back; 0.6 reached again by its buttons is the 0.6 left out.
+        for (int i = 0; i < 6; ++i) click("subtitle_back.down");
+        for (int i = 0; i <= 5; ++i) {
+            if (i > 0) click("subtitle_back.up");
+            const std::string stepped = settings_text(menus.settings());
+            GIANT_CHECK(settings_from_text(stepped, problems) == menus.settings() && problems.empty());
+            GIANT_CHECK((stepped.find("subtitle_background") == std::string::npos) == (i == 3));
+        }
         // Back, and Esc, go to the settings it was opened from (then Esc to the pause menu).
         click("back");
         GIANT_CHECK(menus.menu() == GameMenus::Menu::settings);

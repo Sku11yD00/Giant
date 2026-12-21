@@ -183,9 +183,11 @@ GIANT_TEST("gamepad play: the left stick walks as far as it is pushed, the right
     GIANT_CHECK(!play.playing());
 }
 
-GIANT_TEST("play: run pressed once (a player's setting) runs until the walk stops or it is pressed again; held as ever without it") {
+GIANT_TEST("play: run pressed once (a player's setting) runs the walk, or the next one, until pressed again or stood still; held as ever without it") {
     Fixture f;
     PlayState& play = f.play;
+    const auto step = [&](double seconds) { (void)play.before_step(f.state.scene, f.state.camera, f.state.scene_generation, seconds); };
+    const auto tap = [&](Key k) { play.handle_input({key(k, true), key(k, false)}, false); };
     // Without the setting: run is held.
     play.handle_input({key(Key::w, true), key(Key::left_shift, true)}, false);
     GIANT_CHECK(play.input().forward == 1.0f && play.input().sprint);
@@ -193,42 +195,77 @@ GIANT_TEST("play: run pressed once (a player's setting) runs until the walk stop
     GIANT_CHECK(!play.input().sprint);
     // With it: a press and release runs on.
     play.run_toggles = true;
-    play.handle_input({key(Key::left_shift, true)}, false);
-    play.handle_input({key(Key::left_shift, false)}, false);
+    tap(Key::left_shift);
     play.handle_input({}, false);
+    step(0.016);
     GIANT_CHECK(play.input().forward == 1.0f && play.input().sprint);
     // The key repeating while held is no second press; a second press walks again.
     InputEvent again = key(Key::left_shift, true);
     again.repeat = true;
     play.handle_input({again}, false);
     GIANT_CHECK(play.input().sprint);
-    play.handle_input({key(Key::left_shift, false), key(Key::left_shift, true), key(Key::left_shift, false)}, false);
+    play.handle_input({key(Key::left_shift, false)}, false);
+    tap(Key::left_shift);
     GIANT_CHECK(!play.input().sprint);
-    // Running, then standing still: the next walk is a walk.
-    play.handle_input({key(Key::left_shift, true), key(Key::left_shift, false)}, false);
-    GIANT_CHECK(play.input().sprint);
+    // One finger changing direction (W let go, then A): the moment between keeps the run.
+    tap(Key::left_shift);
+    step(0.016);
     play.handle_input({key(Key::w, false)}, false);
-    GIANT_CHECK(play.input().forward == 0.0f && !play.input().sprint);
+    for (int i = 0; i < 12; ++i) step(0.016); // (0.19 s with no key)
+    play.handle_input({key(Key::a, true)}, false);
+    step(0.016);
+    GIANT_CHECK(play.input().right == -1.0f && play.input().sprint);
+    // Stood still for longer than the rest: the next walk is a walk.
+    play.handle_input({key(Key::a, false)}, false);
+    for (int i = 0; i < 30; ++i) step(0.016);
     play.handle_input({key(Key::w, true)}, false);
+    step(0.016);
     GIANT_CHECK(play.input().forward == 1.0f && !play.input().sprint);
-    // Pressed while standing: nothing waits for the next walk.
     play.handle_input({key(Key::w, false)}, false);
-    play.handle_input({key(Key::left_shift, true), key(Key::left_shift, false)}, false);
+    // Pressed while standing (a hand that presses one key at a time): it waits, however long, for the walk and runs it.
+    tap(Key::left_shift);
+    for (int i = 0; i < 200; ++i) step(0.016);
     play.handle_input({key(Key::w, true)}, false);
+    step(0.016);
+    GIANT_CHECK(play.input().sprint);
+    // ...and a second press while it waited would have taken it back.
+    play.handle_input({key(Key::w, false)}, false);
+    for (int i = 0; i < 30; ++i) step(0.016);
+    tap(Key::left_shift);
+    tap(Key::left_shift);
+    play.handle_input({key(Key::w, true)}, false);
+    step(0.016);
+    GIANT_CHECK(!play.input().sprint);
+    // A pad's run button while the keys walk is a press as the keyboard's is.
+    tap(Key::pad_left_stick);
+    step(0.016);
+    GIANT_CHECK(play.input().sprint);
+    tap(Key::pad_left_stick);
     GIANT_CHECK(!play.input().sprint);
     play.handle_input({key(Key::w, false)}, false);
-    // The stick's walk takes the keyboard's run press too, until it rests.
+    // The stick's walk takes the keyboard's run press too, until it has rested.
     play.handle_sticks(0.0f, 1.0f, 0.0f, 0.0f, 0.016f);
-    play.handle_input({key(Key::left_shift, true), key(Key::left_shift, false)}, false);
+    tap(Key::left_shift);
     play.handle_sticks(0.0f, 1.0f, 0.0f, 0.0f, 0.016f);
+    step(0.016);
     GIANT_CHECK(play.input().sprint);
     play.handle_sticks(0.0f, 0.0f, 0.0f, 0.0f, 0.016f);
-    play.handle_input({}, false);
+    for (int i = 0; i < 30; ++i) {
+        play.handle_input({}, false);
+        play.handle_sticks(0.0f, 0.0f, 0.0f, 0.0f, 0.016f);
+        step(0.016);
+    }
     play.handle_sticks(0.0f, 1.0f, 0.0f, 0.0f, 0.016f);
     GIANT_CHECK(!play.input().sprint);
     play.handle_sticks(0.0f, 0.0f, 0.0f, 0.0f, 0.016f);
-    // The setting turned off mid-run: held again at once.
-    play.handle_input({key(Key::w, true), key(Key::left_shift, true), key(Key::left_shift, false)}, false);
+    // A menu opening (the keys let go) ends it; the setting turned off mid-run means held again at once.
+    play.handle_input({key(Key::w, true)}, false);
+    tap(Key::left_shift);
+    GIANT_CHECK(play.input().sprint);
+    play.release_keys();
+    play.handle_input({key(Key::w, true)}, false);
+    GIANT_CHECK(!play.input().sprint);
+    tap(Key::left_shift);
     GIANT_CHECK(play.input().sprint);
     play.run_toggles = false;
     play.handle_input({}, false);

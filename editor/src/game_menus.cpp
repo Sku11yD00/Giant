@@ -1430,18 +1430,16 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
         }
         if (id == "filter.toggle")
             s.colour_filter = static_cast<render::ColourFilter>((static_cast<u32>(s.colour_filter) + 1) % render::k_colour_filter_count);
-        if (id == "strength.down") s.colour_filter_strength -= 0.1f;
-        if (id == "strength.up") s.colour_filter_strength += 0.1f;
+        // (Steps of a tenth and a fifth land on them: 0.6 stays the 0.6 the file leaves out.)
+        if (id == "strength.down") s.colour_filter_strength = std::round((s.colour_filter_strength - 0.1f) * 10.0f) / 10.0f;
+        if (id == "strength.up") s.colour_filter_strength = std::round((s.colour_filter_strength + 0.1f) * 10.0f) / 10.0f;
         if (id == "subtitles.toggle") s.subtitles = !s.subtitles;
         if (id == "subtitle_size.down") s.subtitle_size -= 0.25f;
         if (id == "subtitle_size.up") s.subtitle_size += 0.25f;
-        if (id == "subtitle_back.down") s.subtitle_background -= 0.2f;
-        if (id == "subtitle_back.up") s.subtitle_background += 0.2f;
+        if (id == "subtitle_back.down") s.subtitle_background = std::round((s.subtitle_background - 0.2f) * 5.0f) / 5.0f;
+        if (id == "subtitle_back.up") s.subtitle_background = std::round((s.subtitle_background + 0.2f) * 5.0f) / 5.0f;
         if (id == "names.toggle") s.subtitle_names = !s.subtitle_names;
         if (id == "run.toggle") s.run_toggle = !s.run_toggle;
-        // (Steps of a tenth and a fifth land on them: 0.6 stays the 0.6 the file leaves out.)
-        s.colour_filter_strength = std::round(s.colour_filter_strength * 10.0f) / 10.0f;
-        s.subtitle_background = std::round(s.subtitle_background * 5.0f) / 5.0f;
         set_settings(s);
     }
 }

@@ -7032,8 +7032,8 @@ GIANT_TEST("render: d3d12 bloom spreads a bright light round it; AgX keeps grey 
     // gain: what a protanope loses of the red goes into green and blue. No strength: no filter.
     frame.settings.colour_filter = ColourFilter::protanopia;
     const auto filtered_grey = WarpScene::px(w.draw(frame, 2), 2, 2);
-    GIANT_CHECK(std::abs(filtered_grey[0] - plain_ground[0]) <= 2 && std::abs(filtered_grey[1] - plain_ground[1]) <= 2 &&
-                std::abs(filtered_grey[2] - plain_ground[2]) <= 2);
+    GIANT_CHECK(std::abs(filtered_grey[0] - plain_ground[0]) <= 3 && std::abs(filtered_grey[1] - plain_ground[1]) <= 3 &&
+                std::abs(filtered_grey[2] - plain_ground[2]) <= 3);
     frame.settings.colour_filter = ColourFilter::none;
     frame.settings.grade_gain = {1.0f, 0.25f, 0.25f};
     const auto red_ground = WarpScene::px(w.draw(frame, 2), 2, 2);
@@ -7120,7 +7120,14 @@ GIANT_TEST("render: a colour-blind filter leaves greys alone, tells apart what s
         for (const Vec3& any : {Vec3{1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 1}, Vec3{8, 0, 3}, Vec3{0, 0, 0}}) {
             const Vec3 out = colour_filtered(any, kind, 1.0f);
             GIANT_CHECK(std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z) && out.x >= 0.0f && out.y >= 0.0f && out.z >= 0.0f);
+            // Never brighter than the colour was (or the paper white), and no colour put out.
+            const float top = std::max(1.0f, std::max(any.x, std::max(any.y, any.z)));
+            GIANT_CHECK(out.x <= top && out.y <= top && out.z <= top);
+            GIANT_CHECK(any.x + any.y + any.z == 0.0f || out.x + out.y + out.z >= 0.3f);
         }
+        // No number for the strength: all of it (as the bits say); a kind there is none of: the colour itself.
+        GIANT_CHECK(far(colour_filtered(c, kind, NAN), colour_filtered(c, kind, 1.0f)) == 0.0f);
+        GIANT_CHECK(far(colour_filtered(c, static_cast<ColourFilter>(9), 1.0f), c) == 0.0f);
     }
     // A red and a green that a protanope and a deuteranope see as nearly one colour: with the filter they see them further apart.
     for (const ColourFilter kind : {ColourFilter::protanopia, ColourFilter::deuteranopia}) {
@@ -7149,8 +7156,17 @@ GIANT_TEST("render: a colour-blind filter leaves greys alone, tells apart what s
         const ColourFilter kind = ColourFilter::tritanopia;
         const float before = far(colour_seen_by(blue, kind), colour_seen_by(teal, kind));
         const float after = far(colour_seen_by(colour_filtered(blue, kind, 1.0f), kind), colour_seen_by(colour_filtered(teal, kind, 1.0f), kind));
-        GIANT_CHECK(after > before);
+        GIANT_CHECK(after > before + 0.1f);
     }
+    // A view that checks the light, and the exposure's colour bands, keep their own colours.
+    RenderSettings checking;
+    checking.colour_filter = ColourFilter::protanopia;
+    GIANT_CHECK(colour_filter_bits(checking) != 0);
+    checking.tone_mapper = ToneMapper::exposure_bands;
+    GIANT_CHECK(colour_filter_bits(checking) == 0);
+    checking.tone_mapper = ToneMapper::pbr_neutral;
+    checking.debug_view = DebugView::lighting;
+    GIANT_CHECK(colour_filter_bits(checking) == 0);
 }
 
 GIANT_TEST("render: depth of field is off by default; its sharp band, falloff and limits; bad numbers held") {

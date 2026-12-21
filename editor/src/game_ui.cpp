@@ -460,7 +460,8 @@ void GameUi::update(const EditorState& state, double seconds, float width, float
         const std::vector<ShownLine> lines = subtitle_lines();
         const float pad_x = 16.0f * s, pad_y = 6.0f * s, gap = 8.0f * s;
         const float band = std::isfinite(subtitles.background) ? std::clamp(subtitles.background, 0.0f, 1.0f) : 0.6f;
-        const u8 band_alpha = static_cast<u8>(std::lround(band * 250.0f));
+        // (0.6, the default: the 150 of 255 it always was; 1: solid.)
+        const u8 band_alpha = static_cast<u8>(std::lround(band <= 0.6f ? band * 250.0f : 150.0f + (band - 0.6f) * 262.5f));
         for (auto it = lines.rbegin(); it != lines.rend(); ++it) {
             const std::string shown = subtitles.speaker_names && !it->speaker.empty() ? it->speaker + ": " + it->text : it->text;
             const ui::Vec2 size_px = ui::measure(*m_font, shown, line_style);

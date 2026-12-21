@@ -108,9 +108,11 @@ public:
     // How far the mouse turns the view (1: 0.15 degrees a point).
     float look_sensitivity = 1.0f;
     float stick_sensitivity = 1.0f; // a gamepad's look stick (GameMenus::Settings)
-    // Run is pressed once, not held: the keys' walk runs from the press until it stops or run is pressed
-    // again (a player's setting: hands that cannot hold a key down while pressing others).
+    // Run is pressed once, not held (a player's setting: hands that cannot hold a key down while pressing
+    // others). A press runs the walk, or the next walk when standing, until run is pressed again or the
+    // player has stood still for k_run_rest seconds (letting go to change direction keeps the run).
     bool run_toggles = false;
+    static constexpr double k_run_rest = 0.4;
     bool stick_inverted = false;    // pushed forward looks down
     // What the player's moves are pressed with (the game's settings: player_keys.h). Changed while
     // a key is held: let the keys go (release_keys), as a menu opening does.
@@ -282,7 +284,9 @@ private:
     bool m_from_keys = false; // the keys, not set_input, give the input
     bool m_from_stick = false; // the pad's left stick gave the walk last frame
     bool m_stick_runs = false; // run's pad button clicked while it walks (until it rests)
-    bool m_run_latched = false; // run pressed while run_toggles (until the keys' walk stops, or pressed again)
+    bool m_run_latched = false; // run pressed while run_toggles (until pressed again, or the walk it ran has rested)
+    bool m_run_walked = false;  // that run has walked (one pressed while standing waits for its walk)
+    double m_run_still = 0.0;   // how long it has stood still since
     PlayerInput m_before_stick; // what was said before the stick walked
     bool m_up_from_keys = false; // jump and down give `up` (pressed since set_input)
     double m_eye = 0.0; // the camera's height shown (eased up steps)
