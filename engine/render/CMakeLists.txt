@@ -149,6 +149,7 @@ giant_shaders(render
 target_link_libraries(giant_render PRIVATE third_party::smaa third_party::ltc)
 
 giant_module_tests(render
+  SHARDS 4
   SOURCES
     tests/test_render.cpp
     tests/test_water_render.cpp
@@ -191,7 +192,12 @@ if(GIANT_BUILD_TESTS)
   # far woods' march grew the shading shader again), and on a slow runner (the unchanged sim
   # suite took 709 s for its usual 352) it was cut off at 2400 s two thirds through, every test
   # passing. Still a hang limit: twice clear of a slow runner's time.
-  set_tests_properties(render PROPERTIES TIMEOUT 6000)
+  # 2026-12-19: every test passing, the suite was cut off at 6000 s there three quarters through
+  # (the D3D12 tests 90 to 140 s each). It runs as four shares now (render_1 to render_4, every
+  # fourth test each: about 2200 s a share), each under the limit, in a CI job of their own.
+  foreach(shard RANGE 1 4)
+    set_tests_properties(render_${shard} PROPERTIES TIMEOUT 6000)
+  endforeach()
   # The main thread's stack: 8 MB, as the editor has (editor/CMakeLists.txt), not Windows' 1 MB.
   # The software adapter compiles a shader on the calling thread, recursing deep under
   # Renderer::create: with 1 MB the first D3D12 test died there (a fault, no message) when the

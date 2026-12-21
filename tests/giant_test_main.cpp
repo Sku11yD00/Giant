@@ -2,6 +2,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace giant::test {
@@ -41,11 +43,34 @@ extern "C" const char* __tsan_default_suppressions() {
 
 int main(int argc, char** argv) {
     using namespace giant::test;
-    const char* filter = argc > 1 ? argv[1] : nullptr;
+    // Arguments: a filter (tests whose name holds it), and --shard=K/N, the Kth (from 1) of N
+    // shares of the tests, dealt out in turn as registered: a long suite run as N ctest tests,
+    // each under its own time limit, together running every test once.
+    const char* filter = nullptr;
+    int shard = 1;
+    int shards = 1;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strncmp(argv[i], "--shard=", 8) == 0) {
+            char* end = nullptr;
+            shard = static_cast<int>(std::strtol(argv[i] + 8, &end, 10));
+            const bool split = *end == '/';
+            shards = split ? static_cast<int>(std::strtol(end + 1, &end, 10)) : 0;
+            if (!split || *end != '\0' || shards < 1 || shard < 1 || shard > shards) {
+                std::fprintf(stderr, "bad %s: --shard=K/N with 1 <= K <= N\n", argv[i]);
+                return 2;
+            }
+        } else {
+            filter = argv[i];
+        }
+    }
 
     int run = 0;
     int failed = 0;
+    int index = 0;
     for (const TestCase& test : registry()) {
+        if (index++ % shards != shard - 1) {
+            continue;
+        }
         if (filter != nullptr && std::strstr(test.name, filter) == nullptr) {
             continue;
         }

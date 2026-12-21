@@ -62,10 +62,12 @@ function(giant_d3d12_app target)
     VERBATIM)
 endfunction()
 
-# giant_module_tests(<name> SOURCES ...)
-# Builds one test executable per module and registers it with CTest.
+# giant_module_tests(<name> SOURCES ... [SHARDS <n>])
+# Builds one test executable per module and registers it with CTest. SHARDS: as <n> tests,
+# <name>_1 to <name>_<n>, each running every nth of the executable's tests (--shard=K/N), so a
+# long suite has a time limit a share and its shares can run side by side.
 function(giant_module_tests name)
-  cmake_parse_arguments(ARG "" "" "SOURCES" ${ARGN})
+  cmake_parse_arguments(ARG "" "SHARDS" "SOURCES" ${ARGN})
   if(NOT GIANT_BUILD_TESTS)
     return()
   endif()
@@ -75,7 +77,14 @@ function(giant_module_tests name)
   giant_apply_warnings(${target})
   giant_apply_sanitizers(${target})
   giant_d3d12_app(${target}) # any test may open a GPU device
-  add_test(NAME ${name} COMMAND ${target})
   # A hung test fails instead of stalling CI for hours.
-  set_tests_properties(${name} PROPERTIES TIMEOUT 120)
+  if(ARG_SHARDS)
+    foreach(shard RANGE 1 ${ARG_SHARDS})
+      add_test(NAME ${name}_${shard} COMMAND ${target} --shard=${shard}/${ARG_SHARDS})
+      set_tests_properties(${name}_${shard} PROPERTIES TIMEOUT 120)
+    endforeach()
+  else()
+    add_test(NAME ${name} COMMAND ${target})
+    set_tests_properties(${name} PROPERTIES TIMEOUT 120)
+  endif()
 endfunction()
