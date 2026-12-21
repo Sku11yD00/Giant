@@ -588,6 +588,11 @@ void NavState::update(const world::Scene& scene) {
                 m_used[world::cell_of(end)] = m_frame;
             }
         }
+        // And the tiles it goes by, every so often (a long way's coarse search
+        // and corridor cross a hundred: dropped under it, it would start again).
+        if ((m_frame + id) % k_keep_every == 0) {
+            for (const auto& [c, version] : entry.search->tiles_read()) m_used[c] = m_frame;
+        }
         const u64 work = entry.search->work();
         const bool long_one = work >= long_search_work;
         moving.emplace_back(long_one, long_one ? work : u64{id}, id);

@@ -8023,12 +8023,36 @@ wider than the tile for the slopes at its edges.
 step higher than `step_height`, no corner cut past a blocked sample), in
 slices of `advance(nodes)` (rule 9: about 0.45 us a sample, so a frame's
 1536 cost about 0.7 ms), from and to the nearest walkable samples within
-`snap_distance`. What it knows of each sample is kept densely per tile.
+`snap_distance`. What it knows of each sample is kept densely, per 8 m block of a tile reached.
 Reaching a tile not built it stops in `missing` (that cell): build it and
 advance again. A path found is pulled straight where the way is clear
 (corners only where it turns). It gives up at `max_nodes` samples (about
-0.8 km of open ground across); a hierarchy of tiles for longer ways is
-planned.
+0.8 km of open ground across, far less among hills and trees).
+
+A long way (`SearchLimits::long_trip`, 128 m, or more between its ends) is
+searched in two layers. Every tile carries a coarse map of itself
+(`build_coarse`, made by `build_tile` on the worker, about 0.1 ms): its
+samples in blocks of 16 a side (8 m), each block's walkable samples in
+regions one can walk through without leaving the block (about 60 a tile on
+open ground). The search first asks whether the regions round the end close
+without the start's (256 of them at most: an end in a pen fails at once),
+then runs A* over the regions, a region's neighbours found by looking along
+its block's edge (counted as 16 samples' work each, about 8 us), kept near
+the straight line between the ends; then A* over the samples of the
+`corridor` only: the blocks that way passes and the eight round each, with
+the estimate to the end counted double there (the corridor bounds how far
+off the shortest way it can go, so it runs along it and does not look over
+all of it). Measured on 2 km of hills with 4,000 boxes on them: the samples
+alone give up after a million samples and half a second; the layers find
+the 3.1 km way in 2,000 regions and 4,800 samples, 24 ms, no call over
+about 1 ms at a frame's 1536. Regions join wherever a sample's move either
+way does, so where they do not join there is no way, known without a sample
+searched; where the samples then find no way in the corridor (a diagonal
+move taken one way only), the search starts again over all the samples, as
+a short way's. The coarse search reads at most `max_long_tiles` (384)
+tiles; once the corridor is made only its tiles are watched for changes.
+What a search knows of each sample is kept per coarse block reached, so a
+way along a corridor across a hundred tiles keeps a few megabytes.
 
 The editor's `NavState` (editor/src/nav_state.h) keeps the map for the
 scene: it follows the scene's changes (each fixed entity's boxes, shown or
@@ -8041,7 +8065,9 @@ frame: tiles whose inputs changed are built again, two at a time on its own
 two workers, from copies, so the scene changes freely meanwhile. Searches
 (`find_path`) move on within `nodes_per_frame` a frame, asking for the
 tiles they wait for first; the oldest unused tiles go past `max_tiles`
-(512, about 40 MB; a rebuild is not a use). A search found over a tile
+(512, about 50 MB; a rebuild is not a use; the tiles a running search has
+read are marked used every 32 frames, so a long way's are not dropped under
+it). A search found over a tile
 older than what it is built from is searched again once that tile is
 built. A search that read a tile since rebuilt or dropped starts again
 (`PathSearch` checks the versions of the tiles it read; at most 16

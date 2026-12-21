@@ -306,3 +306,34 @@ GIANT_TEST("editor nav: a kit's pieces knocked loose while simulating are walked
     GIANT_CHECK(r.value["state"] == "found" && r.value["path"].size() >= 3);
     GIANT_CHECK(!crosses(r.value["path"], 32.0, 32.0, 0.25, 6.0, 0.3));
 }
+
+GIANT_TEST("editor nav: a long way is searched over the coarse maps; its tiles are kept while it is searched, "
+           "however few the map may keep") {
+    Fixture f;
+    // A floor 1 km long and 40 m wide (no terrain).
+    f.create({{"shape", "plane"}, {"position", {512.0, 0.0, 32.0}}, {"scale", {1000.0, 1.0, 40.0}}});
+    ai::CommandResult r = f.run("find_path", {{"from", {20.0, 0.0, 32.0}}, {"to", {1000.0, 0.0, 32.0}}, {"max_tiles", 128}});
+    GIANT_CHECK(r.ok && r.value["state"] == "found" && r.value["long"] == true && r.value["regions"].get<u32>() > 100);
+    GIANT_CHECK(std::fabs(r.value["length"].get<double>() - 980.0) < 1.0);
+    GIANT_CHECK(r.value["nodes"].get<u32>() < 4000); // (the samples along it, not a million)
+    r = f.run("find_path", {{"from", {20.0, 0.0, 32.0}}, {"to", {60.0, 0.0, 32.0}}});
+    GIANT_CHECK(r.ok && r.value["state"] == "found" && r.value["long"] == false && r.value["regions"] == 0);
+
+    // Over frames, a few samples' worth a frame, with a map that keeps 6 tiles: the search takes hundreds of
+    // frames, and the tiles it has read stay under it (dropped, it would start again each time).
+    GIANT_CHECK(f.run("new_scene").ok);
+    f.create({{"shape", "plane"}, {"position", {512.0, 0.0, 32.0}}, {"scale", {1000.0, 1.0, 40.0}}});
+    f.nav.max_tiles = 6;
+    f.nav.nodes_per_frame = 16;
+    const NavState::SearchId id = f.nav.find_path({20.0, 0.0, 32.0}, {1000.0, 0.0, 32.0});
+    int frames = 0;
+    for (; frames < 20000 && !f.nav.settled(id); ++frames) {
+        f.nav.follow(f.state.scene, f.state.scene.take_changes());
+        f.nav.update(f.state.scene);
+        if (f.nav.building() > 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const nav::PathSearch* s = f.nav.search(id);
+    GIANT_CHECK(s != nullptr && s->state() == nav::SearchState::found && s->long_trip());
+    GIANT_CHECK(frames > 400 && s != nullptr && s->restarts() == 0);
+    GIANT_CHECK(f.nav.map().size() > 6); // (kept past max_tiles while it ran)
+}

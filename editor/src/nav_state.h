@@ -83,7 +83,7 @@ public:
     u64 long_search_work = 1u << 16;
     u32 tiles_in_flight = 2;
     u32 checks_per_frame = 32;   // built tiles looked at for changed inputs
-    usize max_tiles = 512;       // about 40 MB
+    usize max_tiles = 512;       // about 50 MB (a tile's samples and its coarse map)
 
     // A search, run over frames; its handle. One found over a tile older
     // than what it is built from is searched again once that tile is built
@@ -227,6 +227,7 @@ private:
     u64 m_frame = 0;
     u64 m_built = 0;
     u64 m_now_spent = 0; // search_now_left: spent this frame
+    static constexpr u64 k_keep_every = 32; // frames between a running search's tiles marked used (well under evict's k_recent)
     struct Search {
         std::unique_ptr<nav::PathSearch> search;
         DVec3 from{}, to{};
