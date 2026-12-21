@@ -2,6 +2,7 @@ giant_module(platform
   SOURCES
     src/audio_sdl.cpp
     src/crash_report.cpp
+    src/gamepad_sdl.cpp
     src/line_reader.cpp
     src/line_writer.cpp
     src/process.cpp
@@ -14,6 +15,7 @@ target_link_libraries(giant_platform PRIVATE SDL3::SDL3-static)
 giant_module_tests(platform
   SOURCES
     tests/test_audio_output.cpp
+    tests/test_gamepad.cpp
     tests/test_line_reader.cpp
     tests/test_line_writer.cpp
     tests/test_process.cpp
