@@ -183,6 +183,58 @@ GIANT_TEST("gamepad play: the left stick walks as far as it is pushed, the right
     GIANT_CHECK(!play.playing());
 }
 
+GIANT_TEST("play: run pressed once (a player's setting) runs until the walk stops or it is pressed again; held as ever without it") {
+    Fixture f;
+    PlayState& play = f.play;
+    // Without the setting: run is held.
+    play.handle_input({key(Key::w, true), key(Key::left_shift, true)}, false);
+    GIANT_CHECK(play.input().forward == 1.0f && play.input().sprint);
+    play.handle_input({key(Key::left_shift, false)}, false);
+    GIANT_CHECK(!play.input().sprint);
+    // With it: a press and release runs on.
+    play.run_toggles = true;
+    play.handle_input({key(Key::left_shift, true)}, false);
+    play.handle_input({key(Key::left_shift, false)}, false);
+    play.handle_input({}, false);
+    GIANT_CHECK(play.input().forward == 1.0f && play.input().sprint);
+    // The key repeating while held is no second press; a second press walks again.
+    InputEvent again = key(Key::left_shift, true);
+    again.repeat = true;
+    play.handle_input({again}, false);
+    GIANT_CHECK(play.input().sprint);
+    play.handle_input({key(Key::left_shift, false), key(Key::left_shift, true), key(Key::left_shift, false)}, false);
+    GIANT_CHECK(!play.input().sprint);
+    // Running, then standing still: the next walk is a walk.
+    play.handle_input({key(Key::left_shift, true), key(Key::left_shift, false)}, false);
+    GIANT_CHECK(play.input().sprint);
+    play.handle_input({key(Key::w, false)}, false);
+    GIANT_CHECK(play.input().forward == 0.0f && !play.input().sprint);
+    play.handle_input({key(Key::w, true)}, false);
+    GIANT_CHECK(play.input().forward == 1.0f && !play.input().sprint);
+    // Pressed while standing: nothing waits for the next walk.
+    play.handle_input({key(Key::w, false)}, false);
+    play.handle_input({key(Key::left_shift, true), key(Key::left_shift, false)}, false);
+    play.handle_input({key(Key::w, true)}, false);
+    GIANT_CHECK(!play.input().sprint);
+    play.handle_input({key(Key::w, false)}, false);
+    // The stick's walk takes the keyboard's run press too, until it rests.
+    play.handle_sticks(0.0f, 1.0f, 0.0f, 0.0f, 0.016f);
+    play.handle_input({key(Key::left_shift, true), key(Key::left_shift, false)}, false);
+    play.handle_sticks(0.0f, 1.0f, 0.0f, 0.0f, 0.016f);
+    GIANT_CHECK(play.input().sprint);
+    play.handle_sticks(0.0f, 0.0f, 0.0f, 0.0f, 0.016f);
+    play.handle_input({}, false);
+    play.handle_sticks(0.0f, 1.0f, 0.0f, 0.0f, 0.016f);
+    GIANT_CHECK(!play.input().sprint);
+    play.handle_sticks(0.0f, 0.0f, 0.0f, 0.0f, 0.016f);
+    // The setting turned off mid-run: held again at once.
+    play.handle_input({key(Key::w, true), key(Key::left_shift, true), key(Key::left_shift, false)}, false);
+    GIANT_CHECK(play.input().sprint);
+    play.run_toggles = false;
+    play.handle_input({}, false);
+    GIANT_CHECK(!play.input().sprint);
+}
+
 GIANT_TEST("gamepad photo mode: the sticks fly and turn it, the triggers rise and sink, within its reach") {
     PhotoMode photo;
     EditorCamera camera;

@@ -1015,6 +1015,8 @@ Json render_settings_json(const EditorState& state) {
             {"bloom_strength", state.render_settings.bloom_strength},
             {"night_vision", state.render_settings.night_vision},
             {"tone_mapper", render::k_tone_mapper_names[static_cast<u32>(state.render_settings.tone_mapper) % render::k_tone_mapper_count]},
+            {"colour_filter", render::k_colour_filter_names[static_cast<u32>(state.render_settings.colour_filter) % render::k_colour_filter_count]},
+            {"colour_filter_strength", state.render_settings.colour_filter_strength},
             {"tone_white", state.render_settings.tone_white},
             {"tone_contrast", state.render_settings.tone_contrast},
             {"tone_saturation", state.render_settings.tone_saturation},
@@ -2743,6 +2745,10 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"night_vision", number(0, 1, "How much light too dim for colour (moon, stars) goes a cool grey, as eyes see in the dark. Default 1; 0 off.")},
                 {"tone_mapper", {{"enum", std::vector<std::string>(std::begin(render::k_tone_mapper_names),
                                                                   std::end(render::k_tone_mapper_names))}}},
+                {"colour_filter", {{"enum", std::vector<std::string>(std::begin(render::k_colour_filter_names),
+                                                                    std::end(render::k_colour_filter_names))},
+                                   {"description", "A colour-blind filter over the shown picture: colours such eyes confuse pushed apart, greys untouched, in the last pass (no extra one). Default none. A player's own is set_game_settings'."}}},
+                {"colour_filter_strength", number(0, 1, "How much of the filter. Default 1.")},
                 {"tone_white", number(0.5, 64, "Exposed light that comes out white with aces, filmic, lottes and both reinhards. Default 6.")},
                 {"tone_contrast", number(0.5, 2, "Contrast around middle grey before the tone mapper. Default 1: none.")},
                 {"tone_saturation", number(0, 2, "Colour after the tone mapper. Default 1; 0 grey.")},
@@ -2827,6 +2833,11 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                            args["tone_mapper"].get<std::string>()) == std::end(render::k_tone_mapper_names)) {
                  return CommandResult::failure("unknown tone_mapper: " + args["tone_mapper"].get<std::string>());
              }
+             if (args.contains("colour_filter") &&
+                 std::find(std::begin(render::k_colour_filter_names), std::end(render::k_colour_filter_names),
+                           args["colour_filter"].get<std::string>()) == std::end(render::k_colour_filter_names)) {
+                 return CommandResult::failure("unknown colour_filter: " + args["colour_filter"].get<std::string>());
+             }
              render::RenderSettings& r = state.render_settings;
              r.lod_error_pixels = args.value("lod_error_pixels", r.lod_error_pixels);
              if (args.contains("debug_view")) {
@@ -2907,6 +2918,12 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  r.tone_mapper = static_cast<render::ToneMapper>(
                      std::find(names, std::end(render::k_tone_mapper_names), args["tone_mapper"].get<std::string>()) - names);
              }
+             if (args.contains("colour_filter")) {
+                 const auto* const names = std::begin(render::k_colour_filter_names);
+                 r.colour_filter = static_cast<render::ColourFilter>(
+                     std::find(names, std::end(render::k_colour_filter_names), args["colour_filter"].get<std::string>()) - names);
+             }
+             r.colour_filter_strength = args.value("colour_filter_strength", r.colour_filter_strength);
              r.tone_white = args.value("tone_white", r.tone_white);
              r.tone_contrast = args.value("tone_contrast", r.tone_contrast);
              r.tone_saturation = args.value("tone_saturation", r.tone_saturation);

@@ -7028,6 +7028,30 @@ GIANT_TEST("render: d3d12 bloom spreads a bright light round it; AgX keeps grey 
     frame.settings.dof_range = 1.0f;
     w.draw(frame, 1);
     GIANT_CHECK(w.renderer->last_stats().post_draws == draws_before);
+    // A colour-blind filter. The grey ground: as it was (greys lose nothing). The ground made red by a
+    // gain: what a protanope loses of the red goes into green and blue. No strength: no filter.
+    frame.settings.colour_filter = ColourFilter::protanopia;
+    const auto filtered_grey = WarpScene::px(w.draw(frame, 2), 2, 2);
+    GIANT_CHECK(std::abs(filtered_grey[0] - plain_ground[0]) <= 2 && std::abs(filtered_grey[1] - plain_ground[1]) <= 2 &&
+                std::abs(filtered_grey[2] - plain_ground[2]) <= 2);
+    frame.settings.colour_filter = ColourFilter::none;
+    frame.settings.grade_gain = {1.0f, 0.25f, 0.25f};
+    const auto red_ground = WarpScene::px(w.draw(frame, 2), 2, 2);
+    frame.settings.colour_filter = ColourFilter::protanopia;
+    const auto red_filtered = WarpScene::px(w.draw(frame, 2), 2, 2);
+    frame.settings.colour_filter_strength = 0.0f;
+    const auto red_no_strength = WarpScene::px(w.draw(frame, 2), 2, 2);
+    frame.settings.colour_filter_strength = NAN; // (as 1)
+    const auto red_bad_strength = WarpScene::px(w.draw(frame, 2), 2, 2);
+    frame.settings.colour_filter = static_cast<ColourFilter>(9); // (no such filter: none)
+    const auto red_bad_kind = WarpScene::px(w.draw(frame, 2), 2, 2);
+    frame.settings.colour_filter = ColourFilter::none;
+    frame.settings.colour_filter_strength = 1.0f;
+    frame.settings.grade_gain = {1.0f, 1.0f, 1.0f};
+    std::printf("colour filter: red %d %d %d, for a protanope %d %d %d\n", red_ground[0], red_ground[1], red_ground[2], red_filtered[0],
+                red_filtered[1], red_filtered[2]);
+    GIANT_CHECK(red_filtered[1] > red_ground[1] + 4 && red_filtered[2] > red_ground[2] + 4 && std::abs(red_filtered[0] - red_ground[0]) <= 1);
+    GIANT_CHECK(red_no_strength == red_ground && red_bad_kind == red_ground && red_bad_strength == red_filtered);
     // Bad numbers: as the neutral values.
     frame.settings.grade_temperature = NAN;
     frame.settings.grade_gamma = {NAN, 100.0f, 100.0f};
@@ -7067,6 +7091,66 @@ GIANT_TEST("render: the picture's look is neutral by default, keeps a white's br
     s = RenderSettings{};
     s.film_grain = 0.2f;
     GIANT_CHECK(!picture_look(s).neutral);
+}
+
+GIANT_TEST("render: a colour-blind filter leaves greys alone, tells apart what such eyes confuse, and is bits in the last pass") {
+    RenderSettings s;
+    GIANT_CHECK(colour_filter_bits(s) == 0);
+    s.colour_filter = ColourFilter::deuteranopia;
+    GIANT_CHECK(colour_filter_bits(s) == ((2u << 6) | (255u << 8)));
+    s.colour_filter_strength = 0.5f;
+    GIANT_CHECK(colour_filter_bits(s) == ((2u << 6) | (128u << 8)));
+    s.colour_filter_strength = 0.0f;
+    GIANT_CHECK(colour_filter_bits(s) == 0);
+    s.colour_filter_strength = NAN;
+    s.colour_filter = ColourFilter::tritanopia;
+    GIANT_CHECK(colour_filter_bits(s) == ((3u << 6) | (255u << 8)));
+    s.colour_filter = static_cast<ColourFilter>(7);
+    GIANT_CHECK(colour_filter_bits(s) == 0 && (colour_filter_bits(RenderSettings{}) & 0x3fu) == 0); // (never the other passes' bits)
+    const auto far = [](const Vec3& a, const Vec3& b) { return std::abs(a.x - b.x) + std::abs(a.y - b.y) + std::abs(a.z - b.z); };
+    for (const ColourFilter kind : {ColourFilter::protanopia, ColourFilter::deuteranopia, ColourFilter::tritanopia}) {
+        // Greys: seen as they are, so nothing is moved (white, a middle grey, an HDR highlight, black).
+        for (const float g : {0.0f, 0.18f, 1.0f, 4.0f}) {
+            const Vec3 out = colour_filtered({g, g, g}, kind, 1.0f);
+            GIANT_CHECK(far(out, {g, g, g}) <= 0.01f * std::max(g, 1.0f));
+        }
+        // No strength, or no filter: the colour itself. Never a negative or a number that is none.
+        const Vec3 c{0.8f, 0.2f, 0.1f};
+        GIANT_CHECK(far(colour_filtered(c, kind, 0.0f), c) == 0.0f && far(colour_filtered(c, ColourFilter::none, 1.0f), c) == 0.0f);
+        for (const Vec3& any : {Vec3{1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 1}, Vec3{8, 0, 3}, Vec3{0, 0, 0}}) {
+            const Vec3 out = colour_filtered(any, kind, 1.0f);
+            GIANT_CHECK(std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z) && out.x >= 0.0f && out.y >= 0.0f && out.z >= 0.0f);
+        }
+    }
+    // A red and a green that a protanope and a deuteranope see as nearly one colour: with the filter they see them further apart.
+    for (const ColourFilter kind : {ColourFilter::protanopia, ColourFilter::deuteranopia}) {
+        const Vec3 red{0.6f, 0.15f, 0.05f};
+        // (The green such eyes take for that red: the same seen colour, found by what they see of a green ramp.)
+        Vec3 green{0.0f, 0.3f, 0.05f};
+        float best = 1e9f;
+        for (float g = 0.05f; g < 1.0f; g += 0.01f) {
+            const Vec3 candidate{0.05f, g, 0.05f};
+            const float d = far(colour_seen_by(candidate, kind), colour_seen_by(red, kind));
+            if (d < best) {
+                best = d;
+                green = candidate;
+            }
+        }
+        const float before = far(colour_seen_by(red, kind), colour_seen_by(green, kind));
+        const float after = far(colour_seen_by(colour_filtered(red, kind, 1.0f), kind), colour_seen_by(colour_filtered(green, kind, 1.0f), kind));
+        std::printf("    %s: a red and a green %.3f apart as seen, %.3f with the filter\n", k_colour_filter_names[static_cast<u32>(kind)],
+                    static_cast<double>(before), static_cast<double>(after));
+        GIANT_CHECK(after > before + 0.1f);
+    }
+    // A blue and a green-yellow for a tritanope, the same way.
+    {
+        const Vec3 blue{0.05f, 0.1f, 0.7f};
+        const Vec3 teal{0.05f, 0.25f, 0.05f};
+        const ColourFilter kind = ColourFilter::tritanopia;
+        const float before = far(colour_seen_by(blue, kind), colour_seen_by(teal, kind));
+        const float after = far(colour_seen_by(colour_filtered(blue, kind, 1.0f), kind), colour_seen_by(colour_filtered(teal, kind, 1.0f), kind));
+        GIANT_CHECK(after > before);
+    }
 }
 
 GIANT_TEST("render: depth of field is off by default; its sharp band, falloff and limits; bad numbers held") {

@@ -928,6 +928,18 @@ struct View {
     float near_plane = 0.1f; // metres; there is no far plane (reverse-Z)
 };
 
+// A filter for a player who is colour-blind (lit views; a player's setting
+// more than a world's): the shown colour's part that such eyes cannot tell
+// apart is moved into the colours they can (daltonization: Fidaner, Lin
+// and Ozguven's, on the shown colour after the tone mapper). Reds and
+// greens that would look one colour to a protanope or a deuteranope come
+// apart in brightness and blue; a tritanope's blues and yellows in red and
+// green. Greys stay as they are. One matrix a pixel in the image's last
+// pass: no pass, no pipeline made. The numbers are post.slang's.
+enum class ColourFilter : u32 { none, protanopia, deuteranopia, tritanopia };
+inline constexpr u32 k_colour_filter_count = 4;
+inline constexpr const char* k_colour_filter_names[k_colour_filter_count] = {"none", "protanopia", "deuteranopia", "tritanopia"};
+
 // How the exposed light is brought into the screen's 0 to 1 (lit views).
 // Any of them can be changed while the game runs: the shaders pick the
 // curve by a number in the frame's constants, so no pipeline is made.
@@ -1308,6 +1320,10 @@ struct RenderSettings {
     // place (no texture, nothing kept between frames), a grain a screen
     // pixel whatever supersampling draws at.
     float film_grain = 0.0f;
+    // A colour-blind filter over the shown picture (ColourFilter; none by
+    // default) and how much of it (0 to 1).
+    ColourFilter colour_filter = ColourFilter::none;
+    float colour_filter_strength = 1.0f;
     // Depth of field (lit views; off by default, for cutscenes, photo mode
     // and close-ups): what is `dof_range` metres either side of
     // `dof_focus` metres from the camera stays sharp; beyond that it
@@ -2096,6 +2112,15 @@ struct PictureLook {
     bool neutral = true; // nothing to do: the pass is as without it
 };
 PictureLook picture_look(const RenderSettings& settings);
+
+// The colour-blind filter as the image's last pass takes it: bits 6 and 7
+// of its flags the kind, bits 8 to 15 the strength in 255ths (0: no filter).
+u32 colour_filter_bits(const RenderSettings& settings);
+// A shown colour (linear, 1 the paper white) as that pass's filter leaves
+// it, and as eyes with `kind`'s deficiency see one: post.slang's numbers,
+// for tests and tools.
+Vec3 colour_filtered(const Vec3& shown, ColourFilter kind, float strength);
+Vec3 colour_seen_by(const Vec3& shown, ColourFilter kind);
 
 // Depth of field as its pass takes it (RenderSettings' dof_*, kept in
 // range): the sharp band's near and far edge, the metres over which the

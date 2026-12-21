@@ -2335,6 +2335,19 @@ void EditorPanels::draw_look() {
     if (ImGui::SliderFloat("Film grain", &grain, 0.0f, 1.0f, "%.2f")) {
         run("set_render_settings", {{"film_grain", std::clamp(grain, 0.0f, 1.0f)}});
     }
+    // (The view's own: a player's is the game's Accessibility page.)
+    static const char* const filters[] = {"None", "Protanopia (red-weak)", "Deuteranopia (green-weak)", "Tritanopia (blue-weak)"};
+    static_assert(IM_ARRAYSIZE(filters) == render::k_colour_filter_count);
+    int filter = static_cast<int>(static_cast<u32>(r.colour_filter) % render::k_colour_filter_count);
+    if (ImGui::Combo("Colour-blind filter", &filter, filters, IM_ARRAYSIZE(filters))) {
+        run("set_render_settings", {{"colour_filter", render::k_colour_filter_names[filter]}});
+    }
+    if (r.colour_filter != render::ColourFilter::none) {
+        float filter_strength = r.colour_filter_strength;
+        if (ImGui::SliderFloat("Filter strength", &filter_strength, 0.0f, 1.0f, "%.2f")) {
+            run("set_render_settings", {{"colour_filter_strength", std::clamp(filter_strength, 0.0f, 1.0f)}});
+        }
+    }
     ImGui::SeparatorText("Depth of field");
     if (m_state.shot_focus > 0.0f) {
         ImGui::TextDisabled("The cutscene's shot is focused at %.2f m: its depth of field is shown, not these.",
