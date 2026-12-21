@@ -155,7 +155,10 @@ public:
         if (m_pad == nullptr) return false;
         const auto strength = [](float v) { return static_cast<Uint16>(std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) * 65535.0f : 0.0f); };
         const float time = std::isfinite(seconds) ? std::clamp(seconds, 0.0f, 5.0f) : 0.0f;
-        return SDL_RumbleGamepad(m_pad, strength(low), strength(high), static_cast<Uint32>(time * 1000.0f));
+        const Uint32 ms = static_cast<Uint32>(time * 1000.0f);
+        // (SDL: no time is for ever. Here no time stops it.)
+        if (ms == 0) return SDL_RumbleGamepad(m_pad, 0, 0, 0);
+        return SDL_RumbleGamepad(m_pad, strength(low), strength(high), ms);
     }
 
 private:

@@ -193,6 +193,8 @@ Json settings_screen() {
                                          setting_row("ui_scale", "{#settings.ui_scale_label}", "{settings.ui_scale:2}"),
                                          setting_row("fov", "{#settings.fov_label}", "{settings.fov:0}"),
                                          setting_row("look", "{#settings.look_label}", "{settings.look:2}"),
+                                         setting_row("stick", "{#settings.stick_label}", "{settings.stick:2}"),
+                                         toggle_row("invert", "{#settings.invert_label}", "{settings.invert}"),
                                          toggle_row("fullscreen", "{#settings.fullscreen_label}", "{settings.fullscreen}"),
                                          toggle_row("vsync", "{#settings.vsync_label}", "{settings.vsync}"),
                                          toggle_row("vibration", "{#settings.vibration_label}", "{settings.vibration}"),
@@ -465,6 +467,7 @@ GameMenus::Settings GameMenus::clamped(const Settings& s) {
     out.ui_scale = pick(s.ui_scale, 0.5f, 2.0f, 1.0f);
     out.fov_degrees = pick(s.fov_degrees, 40.0f, 110.0f, 70.0f);
     out.look_sensitivity = pick(s.look_sensitivity, 0.25f, 4.0f, 1.0f);
+    out.stick_sensitivity = pick(s.stick_sensitivity, 0.25f, 4.0f, 1.0f);
     if (!out.language.empty() && !world::language_code_problem(out.language).empty()) out.language.clear();
     out.keys = s.keys.cleaned();
     if (s.window_width == 0 || s.window_height == 0) { // (none kept: as the program makes it)
@@ -486,7 +489,11 @@ void GameMenus::set_settings(const Settings& s) {
         !m_state.window->request_fullscreen(m_settings.fullscreen))
         m_settings.fullscreen = was_fullscreen; // (the OS would not: the setting says what the window is)
     if (m_state.game_ui != nullptr) m_state.game_ui->ui_scale = m_settings.ui_scale;
-    if (m_state.play != nullptr) m_state.play->look_sensitivity = m_settings.look_sensitivity;
+    if (m_state.play != nullptr) {
+        m_state.play->look_sensitivity = m_settings.look_sensitivity;
+        m_state.play->stick_sensitivity = m_settings.stick_sensitivity;
+        m_state.play->stick_inverted = m_settings.invert_stick_y;
+    }
     if (m_state.play != nullptr && !(m_settings.keys == m_state.play->keys)) {
         m_state.play->keys = m_settings.keys;
         if (!(keys_were == m_settings.keys)) m_state.play->release_keys(); // (none held by a key it no longer is)
@@ -587,6 +594,8 @@ std::string settings_text(const GameMenus::Settings& s) {
     const auto flag = [](bool v) { return std::string(v ? "true" : "false"); };
     return "{\n  \"ui_scale\": " + number(s.ui_scale) + ",\n  \"fov\": " + number(s.fov_degrees) + ",\n  \"look_sensitivity\": " +
            number(s.look_sensitivity) + ",\n  \"fullscreen\": " + flag(s.fullscreen) + ",\n  \"vsync\": " + flag(s.vsync) + ",\n  \"vibration\": " + flag(s.vibration) +
+           (s.stick_sensitivity == 1.0f ? std::string() : ",\n  \"stick_sensitivity\": " + number(s.stick_sensitivity)) +
+           (s.invert_stick_y ? std::string(",\n  \"invert_stick_y\": true") : std::string()) +
            ",\n  \"window\": [" + std::to_string(s.window_width) + ", " + std::to_string(s.window_height) + "]" +
            (s.language.empty() ? std::string() : ",\n  \"language\": " + Json(s.language).dump()) +
            // (The keys only when the player changed them: a file of a game whose keys are as it made them says nothing of them.)
@@ -626,6 +635,8 @@ GameMenus::Settings settings_from_text(std::string_view text, std::vector<std::s
     boolean("fullscreen", s.fullscreen);
     boolean("vsync", s.vsync);
     boolean("vibration", s.vibration);
+    boolean("invert_stick_y", s.invert_stick_y);
+    number("stick_sensitivity", s.stick_sensitivity);
     if (const auto language = json.find("language"); language != json.end()) {
         if (language->is_string() && (language->get<std::string>().empty() || world::language_code_problem(language->get<std::string>()).empty()))
             s.language = language->get<std::string>();
@@ -664,11 +675,14 @@ GameMenus::Settings settings_from_text(std::string_view text, std::vector<std::s
                     continue;
                 }
                 if (!list.is_array() || list.empty() || list.size() > PlayerKeys::k_slots) {
-                    problems.emplace_back("keys." + name + " is not a list of 1 or 2 keys");
+                    problems.emplace_back("keys." + name + " is not a list of 1 to 3 keys");
                     continue;
                 }
+                // (A list of one or two: a file from before gamepads. Its third key, the pad's, stays as the game makes it.)
                 auto& slots = s.keys.actions[static_cast<usize>(*a)];
+                const platform::Key pad = slots[PlayerKeys::k_slots - 1];
                 slots = {};
+                if (list.size() < PlayerKeys::k_slots) slots[PlayerKeys::k_slots - 1] = pad;
                 for (usize i = 0; i < list.size(); ++i) slots[i] = key_of(list[i], "keys." + name);
             }
         }
@@ -877,6 +891,8 @@ void GameMenus::show_values() {
     v.set("settings.ui_scale", static_cast<double>(m_settings.ui_scale));
     v.set("settings.fov", static_cast<double>(m_settings.fov_degrees));
     v.set("settings.look", static_cast<double>(m_settings.look_sensitivity));
+    v.set("settings.stick", static_cast<double>(m_settings.stick_sensitivity));
+    v.set("settings.invert", said(&v, m_settings.invert_stick_y ? "menu.on" : "menu.off"));
     v.set("settings.fullscreen", said(&v, m_settings.fullscreen ? "menu.on" : "menu.off"));
     v.set("settings.vsync", said(&v, m_settings.vsync ? "menu.on" : "menu.off"));
     v.set("settings.vibration", said(&v, m_settings.vibration ? "menu.on" : "menu.off"));
@@ -1273,9 +1289,9 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
         } else if (id.starts_with("key.") && id.size() > 6) {
             // key.<move>.<slot>
             const usize dot = id.rfind('.');
-            if (dot <= 4 || dot + 2 != id.size() || (id[dot + 1] != '0' && id[dot + 1] != '1')) return;
+            if (dot <= 4 || dot + 2 != id.size() || id[dot + 1] < '0' || id[dot + 1] >= static_cast<char>('0' + PlayerKeys::k_slots)) return;
             const std::optional<PlayerAction> a = player_action_from_name(std::string_view(id).substr(4, dot - 4));
-            const usize slot = id[dot + 1] == '1' ? 1 : 0;
+            const usize slot = static_cast<usize>(id[dot + 1] - '0');
             if (!a) return;
             m_listening = Listening{a, slot, {}};
             say_controls(ControlsSaid{"controls.press_for", std::string(player_action_name(*a)), {}, {}});
@@ -1302,6 +1318,9 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
         if (id == "fov.up") s.fov_degrees += 5.0f;
         if (id == "look.down") s.look_sensitivity -= 0.25f;
         if (id == "look.up") s.look_sensitivity += 0.25f;
+        if (id == "stick.down") s.stick_sensitivity -= 0.25f;
+        if (id == "stick.up") s.stick_sensitivity += 0.25f;
+        if (id == "invert.toggle") s.invert_stick_y = !s.invert_stick_y;
         if (id == "fullscreen.toggle") s.fullscreen = !s.fullscreen;
         if (id == "vsync.toggle") s.vsync = !s.vsync;
         if (id == "vibration.toggle") s.vibration = !s.vibration;
@@ -1405,8 +1424,14 @@ bool GameMenus::update(const std::vector<platform::InputEvent>& events, float pi
                 case platform::Key::pad_down:
                 case platform::Key::s: ui->move_focus(screen, +1); break;
                 case platform::Key::tab: ui->move_focus(screen, shift ? -1 : +1); break;
-                case platform::Key::enter:
                 case platform::Key::pad_a:
+                    // (A pad has no pointer: its first press takes the menu's first button into focus.)
+                    if (const ui::Screen* shown = ui->screen(screen); shown != nullptr && shown->focused().empty()) {
+                        ui->move_focus(screen, +1);
+                        break;
+                    }
+                    [[fallthrough]];
+                case platform::Key::enter:
                 case platform::Key::space: ui->activate(screen); break;
                 case platform::Key::pad_b:
                 case platform::Key::escape:

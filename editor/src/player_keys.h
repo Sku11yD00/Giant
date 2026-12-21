@@ -48,7 +48,7 @@ struct KeyRefusal {
 };
 
 struct PlayerKeys {
-    static constexpr usize k_slots = 2;    // keys a move may have
+    static constexpr usize k_slots = 3;    // keys a move may have (as the game makes them: two for the keyboard, the third a gamepad's button)
     static constexpr usize k_most_moved = 64; // binds moved (world::k_max_key_binds)
 
     // Each move's keys (Key::unknown: none in that slot).
@@ -61,7 +61,7 @@ struct PlayerKeys {
     };
     std::vector<Moved> moved;
 
-    static PlayerKeys defaults(); // W S A D, left Shift (right runs too, by the modifier), Space, C; a pad: its left stick pressed, A, B
+    static PlayerKeys defaults(); // W S A D, Shift (either), Space, C; a gamepad: its left stick pressed, A, B
     bool operator==(const PlayerKeys&) const = default;
 
     // The move `key` presses (none: no move's).

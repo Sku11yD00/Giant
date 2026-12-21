@@ -62,6 +62,9 @@ bool key_kept_from_binds(Key key) {
     case Key::c:
     case Key::space:
     case Key::escape:
+    case Key::pad_a:          // (a gamepad's own: jump, down, run)
+    case Key::pad_b:
+    case Key::pad_left_stick:
     case Key::left_ctrl:
     case Key::left_shift:
     case Key::left_alt:
@@ -89,8 +92,8 @@ constexpr std::string_view k_key_commands[] = {
 // (With the args read already.)
 std::string refusal(const world::KeyBind& bind, const ai::Json& args) {
     const std::optional<Key> key = key_from_name(bind.key);
-    if (!key) return "no key is named '" + bind.key + "' (a letter, a digit, f1 to f12, tab, enter, left, right, up, down, ...)";
-    if (key_kept_from_binds(*key)) return "'" + bind.key + "' is the player's own key (w a s d, space, c, shift, escape) or a modifier";
+    if (!key) return "no key is named '" + bind.key + "' (a letter, a digit, f1 to f12, tab, enter, left, right, up, down, a gamepad's pad_x, pad_y, pad_lb, pad_rt, pad_up, ...)";
+    if (key_kept_from_binds(*key)) return "'" + bind.key + "' is the player's own key (w a s d, space, c, shift, escape; a gamepad's pad_a, pad_b, pad_ls) or a modifier";
     if (!key_may_run(bind.command)) {
         return bind.command + " is not for a key (a key runs what a game does as it is played: grow, order, ride, speak, show_toast, save_game, ...)";
     }

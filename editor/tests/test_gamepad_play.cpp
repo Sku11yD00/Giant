@@ -73,6 +73,7 @@ GIANT_TEST("gamepad keys: every pad button has a name a bind can use, read back 
     const PlayerKeys keys = PlayerKeys::defaults();
     GIANT_CHECK(keys.action_of(Key::pad_a) == PlayerAction::jump && keys.action_of(Key::pad_b) == PlayerAction::down &&
                 keys.action_of(Key::pad_left_stick) == PlayerAction::run && keys.action_of(Key::left_shift) == PlayerAction::run &&
+                keys.action_of(Key::right_shift) == PlayerAction::run && keys.actions[static_cast<usize>(PlayerAction::jump)][2] == Key::pad_a &&
                 !keys.action_of(Key::pad_x) && keys == keys.cleaned());
     // A world's bind on a pad button, and the player moving a move onto another.
     std::vector<world::KeyBind> binds(1);
@@ -80,8 +81,11 @@ GIANT_TEST("gamepad keys: every pad button has a name a bind can use, read back 
     binds[0].command = "grow";
     GIANT_CHECK(keys.bind_of(Key::pad_x, binds) == &binds[0]);
     PlayerKeys moved = keys;
-    GIANT_CHECK(moved.set_action(PlayerAction::jump, 1, Key::pad_y, binds).empty() && moved.action_of(Key::pad_y) == PlayerAction::jump &&
+    GIANT_CHECK(moved.set_action(PlayerAction::jump, 2, Key::pad_y, binds).empty() && moved.action_of(Key::pad_y) == PlayerAction::jump &&
                 !moved.action_of(Key::pad_a));
+    // The pad's own buttons are not a world's to bind (the move would win): refused as the player's keys are.
+    GIANT_CHECK(key_kept_from_binds(Key::pad_a) && key_kept_from_binds(Key::pad_b) && key_kept_from_binds(Key::pad_left_stick) &&
+                !key_kept_from_binds(Key::pad_x) && !key_kept_from_binds(Key::pad_up));
 }
 
 GIANT_TEST("gamepad play: the left stick walks as far as it is pushed, the right looks by its square; at rest the keys are left alone") {
@@ -93,26 +97,56 @@ GIANT_TEST("gamepad play: the left stick walks as far as it is pushed, the right
     // Half forward, a little right.
     play.handle_sticks(0.25f, 0.5f, 0.0f, 0.0f, 0.016f);
     GIANT_CHECK(play.input().forward == 0.5f && play.input().right == 0.25f && !play.input().sprint);
-    // Run's pad button held (the left stick pressed): runs.
+    // Run's pad button clicked while it walks (the left stick pressed): runs until the stick rests.
     play.handle_input({key(Key::pad_left_stick, true)}, false);
     play.handle_sticks(0.0f, 1.0f, 0.0f, 0.0f, 0.016f);
     GIANT_CHECK(play.input().forward == 1.0f && play.input().sprint);
     play.handle_input({key(Key::pad_left_stick, false)}, false);
-    // Let go: stands still.
+    play.handle_sticks(0.0f, 0.6f, 0.0f, 0.0f, 0.016f);
+    GIANT_CHECK(play.input().sprint); // (let go of: still running)
+    // Let go: stands still, and walks next time.
     play.handle_sticks(0.0f, 0.0f, 0.0f, 0.0f, 0.016f);
     GIANT_CHECK(play.input().forward == 0.0f && play.input().right == 0.0f && !play.input().sprint);
+    play.handle_sticks(0.0f, 1.0f, 0.0f, 0.0f, 0.016f);
+    GIANT_CHECK(!play.input().sprint);
+    // The keyboard's shift runs the stick too; a pad button pressed meanwhile does not drop a held right shift.
+    InputEvent shift = key(Key::right_shift, true);
+    shift.modifiers = platform::modifier::shift;
+    play.handle_input({shift}, false);
+    play.handle_input({key(Key::pad_x, true)}, false);
+    play.handle_sticks(0.0f, 1.0f, 0.0f, 0.0f, 0.016f);
+    GIANT_CHECK(play.input().sprint);
+    play.handle_input({key(Key::right_shift, false), key(Key::pad_x, false)}, false);
+    // A cutscene that locks the player lets the keys go: a stick held as it began walks nobody through it.
+    play.handle_sticks(1.0f, 1.0f, 0.0f, 0.0f, 0.016f);
+    play.release_keys();
+    GIANT_CHECK(play.input().forward == 0.0f && play.input().right == 0.0f && !play.input().sprint);
+    play.handle_sticks(0.0f, 0.0f, 0.0f, 0.0f, 0.016f);
+    GIANT_CHECK(play.input().forward == 0.0f);
     // The keys walk while the stick rests, and the stick at rest does not stop them.
     play.handle_input({key(Key::w, true)}, false);
     play.handle_sticks(0.0f, 0.0f, 0.0f, 0.0f, 0.016f);
     GIANT_CHECK(play.input().forward == 1.0f);
     play.handle_input({key(Key::w, false)}, false);
     GIANT_CHECK(play.input().forward == 0.0f);
-    // set_input's walk is not stopped by a stick that never moved.
+    // The keys held while the stick walks and rests again: the keys walk on, with no frame stood still.
+    play.handle_input({key(Key::w, true)}, false);
+    play.handle_sticks(-1.0f, 0.0f, 0.0f, 0.0f, 0.016f);
+    GIANT_CHECK(play.input().right == -1.0f);
+    play.handle_input({}, false);
+    play.handle_sticks(0.0f, 0.0f, 0.0f, 0.0f, 0.016f);
+    GIANT_CHECK(play.input().forward == 1.0f && play.input().right == 0.0f);
+    play.handle_input({key(Key::w, false)}, false);
+    // set_input's walk is not stopped by a stick that never moved, and comes back after one that did.
     PlayerInput told;
     told.forward = 0.7f;
     play.set_input(told);
     play.handle_sticks(0.0f, 0.0f, 0.0f, 0.0f, 0.016f);
     GIANT_CHECK(near(play.input().forward, 0.7));
+    play.handle_sticks(1.0f, 0.0f, 0.0f, 0.0f, 0.016f);
+    GIANT_CHECK(play.input().forward == 0.0f && play.input().right == 1.0f);
+    play.handle_sticks(0.0f, 0.0f, 0.0f, 0.0f, 0.016f);
+    GIANT_CHECK(near(play.input().forward, 0.7) && play.input().right == 0.0f);
     play.set_input({});
     // Look: right turns right (yaw down), pushed home a second turns k_stick_degrees_per_second; half pushed a quarter.
     play.handle_sticks(0.0f, 0.0f, 1.0f, 0.0f, 0.1f);
@@ -122,9 +156,14 @@ GIANT_TEST("gamepad play: the left stick walks as far as it is pushed, the right
     GIANT_CHECK(near(std::remainder(play.yaw() - yaw1, 360.0f), 0.25 * 0.1 * PlayState::k_stick_degrees_per_second, 1e-3));
     // Up looks up, held at the top; the player's look speed scales it.
     const float pitch0 = play.pitch();
-    play.look_sensitivity = 2.0f;
+    play.stick_sensitivity = 2.0f;
+    play.look_sensitivity = 0.25f; // (the mouse's: not the stick's)
     play.handle_sticks(0.0f, 0.0f, 0.0f, 1.0f, 0.05f);
     GIANT_CHECK(near(play.pitch() - pitch0, 2.0 * 0.05 * PlayState::k_stick_degrees_per_second, 1e-3));
+    play.stick_inverted = true;
+    play.handle_sticks(0.0f, 0.0f, 0.0f, 1.0f, 0.05f);
+    GIANT_CHECK(near(play.pitch(), pitch0, 1e-3));
+    play.stick_inverted = false;
     for (int i = 0; i < 100; ++i) play.handle_sticks(0.0f, 0.0f, 0.0f, 1.0f, 0.25f);
     GIANT_CHECK(play.pitch() == 89.0f);
     // Bad numbers and bad times: nothing moves, nothing breaks.
@@ -167,6 +206,28 @@ GIANT_TEST("gamepad photo mode: the sticks fly and turn it, the triggers rise an
     const PhotoShot was = photo.shot();
     photo.fly_by_sticks(nan, nan, nan, nan, nan, nan, nan);
     GIANT_CHECK(photo.shot() == was);
+}
+
+GIANT_TEST("gamepad photo mode: its buttons tilt, zoom, focus, hide the UI and take the picture") {
+    PhotoMode photo;
+    EditorCamera camera;
+    camera.vertical_fov_degrees = 60.0f;
+    photo.begin(camera);
+    GIANT_CHECK(photo.handle_input({key(Key::pad_y, true)}).take && photo.take_waiting());
+    (void)photo.handle_input({key(Key::pad_x, true), key(Key::pad_right_shoulder, true), key(Key::pad_up, true)});
+    photo.update(0.25f);
+    GIANT_CHECK(photo.shot().hide_ui && photo.shot().tilt > 10.0f && near(photo.shot().fov, 60.0 / std::pow(2.0, 0.25), 1e-2));
+    (void)photo.handle_input({key(Key::pad_right_shoulder, false), key(Key::pad_up, false), key(Key::pad_down, true), key(Key::pad_back, true)});
+    photo.update(0.25f);
+    GIANT_CHECK(photo.shot().tilt == 0.0f && near(photo.shot().fov, 60.0, 1e-2));
+    (void)photo.handle_input({key(Key::pad_down, false), key(Key::pad_right_stick, true), key(Key::pad_right, true)});
+    photo.update(0.5f); // (clamped to a quarter second a frame)
+    GIANT_CHECK(near(photo.shot().focus, PhotoMode::k_first_focus * std::pow(2.0, 0.25), 1e-3));
+    // A and B (jump and down as the game makes them) rise and sink; the left stick pressed flies fast.
+    const double y0 = photo.shot().position.y;
+    (void)photo.handle_input({key(Key::pad_right, false), key(Key::pad_a, true)});
+    photo.update(0.1f);
+    GIANT_CHECK(photo.shot().position.y > y0);
 }
 
 GIANT_TEST("gamepad commands: get_gamepad says what is held; rumble is felt only with a pad and the player's leave") {
