@@ -485,9 +485,9 @@ an offline cooker can use it without a device.
   sizes up with distance (`far_tiling`, 5 times by default, 2 to 16; 1,
   or under 1.5: off): the next size (`far_tiling` times larger, and that
   many times again after it: two sizes up at most) fades in from where
-  a repeat is 128 pixels across to where it is 64, counted in the pixels
+  a repeat is 64 pixels across to where it is 32, counted in the pixels
   of a picture 1080 high (the same ground at 1080p and 4K: with a 4 m
-  tiling and a 60 degree view from about 34 m to 68 m), a pixel
+  tiling and a 60 degree view from about 68 m to 135 m), a pixel
   counting up to twice as large where the ground is seen at a grazing
   angle (the root of its footprint's stretch: level ground squeezes the
   repeats into rows well before a hillside shows them). From above a
@@ -498,8 +498,9 @@ an offline cooker can use it without a device.
   fading bands two (a facing hillside can be a third in a band: coarse
   mip levels). The CPU passes frac(camera / size) for the two larger
   sizes, plain and turned (gpu::TerrainLayer is 144 bytes). A layer with
-  relief keeps its own size to 256 m (`render::TerrainLayer::far_from`),
-  past the relief's reach; layers' height-blended edges keep the layer's
+  relief keeps its own size to 64 m (`render::TerrainLayer::far_from`:
+  the tiles by the camera, where its stones are more than a pixel or two;
+  all in by 80 m); layers' height-blended edges keep the layer's
   own tiling. Fixed loops,
   unrolled. Layer textures have no streaming feedback yet: they are
   always wanted at their finest. Shadows, AO and probes keep the surface

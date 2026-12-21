@@ -75,7 +75,7 @@ static const uint k_terrain_layer_bytes = 144; // gpu::TerrainLayer
 // fades in from where a repeat is k_far_repeat_pixels across down to k_far_gone of that, counted
 // in pixels of a picture k_far_reference_height high (so the ground looks the same at 1080p and
 // 4K). Most pixels: one size, one sample a texture.
-static const float k_far_repeat_pixels = 128.0;
+static const float k_far_repeat_pixels = 64.0;
 static const float k_far_gone = 0.5;
 static const float k_far_reference_height = 1080.0;
 // Ground seen at a grazing angle squeezes the repeats into rows: the pick counts a pixel as up
