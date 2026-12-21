@@ -2436,6 +2436,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                                {"status", TextureLibrary::to_string(e.status)}};
                      if (e.key.green_down) j["normal_green_down"] = true;
                      if (!e.key.normal.empty()) j["normal"] = e.key.normal;
+                     // (A ground layer's: occlusion beside the roughness, or alone.)
+                     if (!e.key.occlusion.empty()) j["occlusion"] = e.key.occlusion;
+                     if (e.key.slot == TextureLibrary::Slot::roughness_metal && e.key.grey == 3) j["occlusion"] = e.key.path;
                      if (e.status == TextureLibrary::Status::ready) {
                          j["width"] = e.width;
                          j["height"] = e.height;

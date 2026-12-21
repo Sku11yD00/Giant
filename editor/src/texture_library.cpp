@@ -677,7 +677,9 @@ void TextureLibrary::cook_into(const Key& key, u32 max_side, u32 preview_side, D
                     texture::Image occlusion;
                     std::string why;
                     const bool has = load_image(key.occlusion, occlusion, why);
-                    if (!has) done->warning = "occlusion map " + key.occlusion + " left out: " + why;
+                    if (!has) {
+                        done->warning += (done->warning.empty() ? "" : "; ") + ("occlusion map " + key.occlusion + " left out: " + why);
+                    }
                     pack_occlusion(image, has ? &occlusion : nullptr, true);
                 }
                 if (key.slot == Slot::roughness_metal && !key.normal.empty()) {
@@ -685,7 +687,7 @@ void TextureLibrary::cook_into(const Key& key, u32 max_side, u32 preview_side, D
                     if (load_image(key.normal, normal, why)) {
                         options.normal = &normal;
                     } else {
-                        done->warning = "normal map " + key.normal + " left out: " + why;
+                        done->warning += (done->warning.empty() ? "" : "; ") + ("normal map " + key.normal + " left out: " + why);
                     }
                 }
                 // A cook from the image (not the cache) takes a while for a big map: a small

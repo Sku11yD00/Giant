@@ -514,13 +514,16 @@ an offline cooker can use it without a device.
   roughness_metal texture (BC5: roughness, and occlusion where the metal
   would be: the ground is not metal), so terrain.slang reads both with
   the sample it took for roughness (`gpu::TerrainLayer::textures[3]` bit
-  0 says the second channel is occlusion). The layers' occlusion goes to
-  resolve in the normal target's fourth beside the far grass's light
-  (light in 64 steps times 32 plus occlusion in 32 steps: whole numbers
-  under 2048, exact in a half float) and multiplies the material
-  occlusion there: less of the sky's, bounced and reflected light in the
-  hollows between a scan's stones, the sun's untouched; far grass covers
-  it as it covers the bumps. The editor's `scene_frame` makes the
+  0 says the second channel is occlusion). The pass's normal target now
+  holds the normal folded onto a square (octahedral about +y, two
+  channels), the layers' occlusion and the far grass's light. In resolve
+  the occlusion joins the material occlusion as the darker of it and the
+  screen's ambient occlusion (where relief stands both know the same
+  hollows): less of the sky's, bounced and reflected light between a
+  scan's stones; and it shades the sun where it comes in low over a
+  hollow (micro shadows from occlusion, Chan 2018, at 0.7; the darker of
+  it and the contact shadow). Far grass, snow and standing water cover
+  it; the larger far tiling sizes count it less (0.5, 0.25). The editor's `scene_frame` makes the
   ground's material a terrain one when there are layers (terrain tiles and
   far ground chunks alike, so the layers reach the horizon) and hands the
   layers to the renderer each frame, their images cooked and streamed by

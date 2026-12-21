@@ -497,7 +497,10 @@ def main() -> int:
                 maps = {"base_color": col}
                 if nor:
                     maps["normal"] = nor
-                rgh = find(folder, ("roughness",))
+                    # LAND_FAB_GREEN_DOWN=1: the scans' normal maps are DirectX ones (green down).
+                    if os.environ.get("LAND_FAB_GREEN_DOWN", "") == "1":
+                        maps["normal_green_down"] = True
+                rgh = find(folder, ("_roughness.",))  # (not a packed ...MetallicRoughness image)
                 amb = find(folder, ("_ao", "occlusion"))
                 if orm:
                     maps["roughness_metal"] = orm

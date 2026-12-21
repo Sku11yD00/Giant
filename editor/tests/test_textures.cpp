@@ -202,6 +202,53 @@ GIANT_TEST("textures: an opacity map finer than its colour keeps its detail (the
     GIANT_CHECK(tall.rgba.size() == 4 * 32 * 4 && tall.rgba[3] == 200); // (its own alpha carried, times the mask's 1)
 }
 
+GIANT_TEST("textures: a ground layer's roughness and occlusion images cook into one texture of their own") {
+    const std::filesystem::path dir = fresh_dir("giant_texture_ground");
+    const std::filesystem::path cache = dir / "cache";
+    world::MaterialMaps maps;
+    maps.roughness = write_png(dir / "dirt_Roughness.png", 32, 32, 180, 180, 180);
+    maps.occlusion = write_png(dir / "dirt_AO.png", 16, 16, 90, 90, 90); // (another size: resampled)
+    TextureLibrary textures(nullptr, cache);
+    bool packed = false;
+    const std::array<TextureLibrary::Ref, 4> ground = textures.request_ground(maps, packed);
+    GIANT_CHECK(packed && ground[2] != TextureLibrary::k_no_ref && ground[3] == TextureLibrary::k_no_ref &&
+                ground[0] == TextureLibrary::k_no_ref && ground[1] == TextureLibrary::k_no_ref);
+    // An entity's texture from the same roughness image is another (metal beside it, not occlusion).
+    const std::array<TextureLibrary::Ref, 4> entity = textures.request(maps);
+    GIANT_CHECK(entity[2] != TextureLibrary::k_no_ref && entity[2] != ground[2]);
+    // Asked again, and by another spelling of the occlusion image: the same one.
+    world::MaterialMaps again = maps;
+    again.occlusion = (dir / "." / "dirt_AO.png").generic_string();
+    bool packed_again = false;
+    GIANT_CHECK(textures.request_ground(again, packed_again)[2] == ground[2] && packed_again);
+    // Without occlusion the ground shares the entity's.
+    world::MaterialMaps plain = maps;
+    plain.occlusion.clear();
+    bool packed_plain = true;
+    GIANT_CHECK(textures.request_ground(plain, packed_plain)[2] == entity[2] && !packed_plain);
+    // Occlusion alone: a texture of its own, packed.
+    world::MaterialMaps alone;
+    alone.occlusion = maps.occlusion;
+    bool packed_alone = false;
+    const TextureLibrary::Ref only = textures.request_ground(alone, packed_alone)[2];
+    GIANT_CHECK(packed_alone && only != TextureLibrary::k_no_ref && only != ground[2]);
+    textures.finish();
+    const TextureLibrary::Entry* e = textures.entry(ground[2]);
+    GIANT_CHECK(e != nullptr && e->status == TextureLibrary::Status::ready && e->width == 32 && e->warning.empty());
+    GIANT_CHECK(textures.entry(only)->status == TextureLibrary::Status::ready);
+    // The occlusion image edited: the ground's texture is another version (cooks again), the entity's is not.
+    const std::filesystem::path before = textures.cache_file(e->key);
+    const std::filesystem::path entity_before = textures.cache_file(textures.entry(entity[2])->key);
+    write_png(dir / "dirt_AO.png", 64, 16, 10, 10, 10);
+    GIANT_CHECK(!before.empty() && textures.cache_file(e->key) != before);
+    GIANT_CHECK(textures.cache_file(textures.entry(entity[2])->key) == entity_before);
+    // The occlusion image gone: cooked as open ground, with a warning saying so.
+    std::filesystem::remove(dir / "dirt_AO.png");
+    textures.reload();
+    textures.finish();
+    GIANT_CHECK(e->status == TextureLibrary::Status::ready && e->warning.find("occlusion map") != std::string::npos);
+}
+
 GIANT_TEST("textures: a missing or bad file fails with why; a texture that was good keeps drawing") {
     const std::filesystem::path dir = fresh_dir("giant_texture_failures");
     TextureLibrary textures(nullptr, {}); // no cache: always cooked

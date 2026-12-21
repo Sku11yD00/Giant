@@ -84,11 +84,18 @@ static const float k_far_graze = 2.0;
 // A larger size's normal map bends the light this much (lumps metres wide have no shadows to match).
 static const float k_far_bump_1 = 0.6;
 static const float k_far_bump_2 = 0.35;
-static const uint k_layer_occlusion = 1u; // TerrainLayer::textures.w: the roughness texture's green is occlusion
-// The normal target's fourth holds two things: the light through far grass in 64 steps times 32,
-// plus the layers' ambient occlusion in 32 steps (whole numbers under 2048: exact in a half float).
-static const float k_light_steps = 63.0;
-static const float k_occlusion_steps = 31.0;
+static const uint k_layer_occlusion = 1u; // TerrainLayer::textures.w: the roughness texture's second channel is occlusion
+// A larger size's occlusion counts this much (hollows metres wide have no stones to match).
+static const float k_far_occlusion_1 = 0.5;
+static const float k_far_occlusion_2 = 0.25;
+
+// A normal folded onto a square (octahedral, about +y: ground normals point up, away from the
+// fold's seam), so the normal target's third and fourth are free for the layers' occlusion and
+// the far grass's light. resolve.slang unfolds it (ao_octahedral, y and z swapped).
+float2 terrain_fold(float3 n) {
+    n /= max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6);
+    return n.y >= 0.0 ? n.xz : (1.0 - abs(n.zx)) * float2(n.x >= 0.0 ? 1.0 : -1.0, n.z >= 0.0 ? 1.0 : -1.0);
+}
 static const float k_macro_period = 4096.0;   // metres: camera_xz's (renderer.cpp)
 static const float k_terrain_min_weight = 0.004;
 
@@ -642,6 +649,7 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                     // From above a larger size is turned: (cosine, sine), and its own offset.
                     const float4 top = at == 0u ? float4(l.uv_offset.xz, 1.0, 0.0) : terrain_far_top(i, at);
                     const float bend = at == 0u ? 1.0 : (at == 1u ? k_far_bump_1 : k_far_bump_2);
+                    const float hollow = at == 0u ? 1.0 : (at == 1u ? k_far_occlusion_1 : k_far_occlusion_2);
                     const float3 p = world * inv + offset;
                     const float3 gx = dpdx * inv;
                     const float3 gy = dpdy * inv;
@@ -661,7 +669,7 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                             if (l.textures.z != k_no_texture) {
                                 const float2 ra = terrain_sample(l.textures.z, uv, ux, uy).rg;
                                 rk *= ra.x;
-                                if (has_ao) ak = ra.y;
+                                if (has_ao) ak = lerp(1.0, ra.y, hollow);
                             }
                             if (l.textures.y != k_no_texture) {
                                 // Green up: +y is up the texture (-v). Turned into the world along the plane's axes
@@ -694,7 +702,5 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
     const float2 xz = world.xz + push.camera_xz;
     const float macro = terrain_noise(xz, 128.0) * 0.6 + terrain_noise(xz, 32.0) * 0.4; // 32 m and 128 m cells
     write_texture(push.surface)[id.xy] = float4(color * lerp(0.82, 1.18, macro), saturate(roughness));
-    const float light_and_occlusion = floor(saturate(light) * k_light_steps + 0.5) * (k_occlusion_steps + 1.0) +
-                                      floor(saturate(1.0 - shade) * k_occlusion_steps + 0.5);
-    write_texture(push.normal)[id.xy] = float4(safe_normalize(geo + bump, geo), light_and_occlusion);
+    write_texture(push.normal)[id.xy] = float4(terrain_fold(safe_normalize(geo + bump, geo)), saturate(1.0 - shade), light);
 }
