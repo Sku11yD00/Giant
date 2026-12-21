@@ -8205,25 +8205,34 @@ Vec3 colour_seen_by(const Vec3& shown, ColourFilter kind) {
     switch (kind) {
     case ColourFilter::protanopia: l.x = 2.02344f * l.y - 2.52581f * l.z; break;
     case ColourFilter::deuteranopia: l.y = 0.494207f * l.x + 1.24827f * l.z; break;
-    case ColourFilter::tritanopia: l.z = -0.395913f * l.x + 0.801109f * l.y; break;
+    // (The plane through white and red: a green and a blue of one brightness become one colour.)
+    case ColourFilter::tritanopia: l.z = -0.0122449719f * l.x + 0.0720345190f * l.y; break;
     case ColourFilter::none: return shown;
+    default: return shown; // (a kind there is none of)
     }
     return from_lms(l);
 }
 
 Vec3 colour_filtered(const Vec3& shown, ColourFilter kind, float strength) {
-    if (kind == ColourFilter::none || !(strength > 0.0f)) return shown;
+    const u32 k = static_cast<u32>(kind);
+    if (k == 0 || k >= k_colour_filter_count || strength <= 0.0f) return shown;
     const Vec3 seen = colour_seen_by(shown, kind);
     const Vec3 lost{shown.x - seen.x, shown.y - seen.y, shown.z - seen.z};
-    // What is lost goes where it can be seen: red's into green and blue, or (tritanopia) blue's into red and green.
-    const Vec3 moved = kind == ColourFilter::tritanopia ? Vec3{0.7f * lost.z, 0.7f * lost.z, 0.0f} : Vec3{0.0f, 0.7f * lost.x, 0.7f * lost.x};
-    const float s = std::min(strength, 1.0f);
-    return {std::max(shown.x + s * moved.x, 0.0f), std::max(shown.y + s * moved.y, 0.0f), std::max(shown.z + s * moved.z, 0.0f)};
+    // What is lost goes where it can be seen (Fidaner's daltonization): red's into green and blue with what
+    // those lost themselves, or (tritanopia) blue's into red.
+    const Vec3 moved = kind == ColourFilter::tritanopia ? Vec3{0.7f * lost.z, 0.0f, 0.0f}
+                                                        : Vec3{0.0f, 0.7f * lost.x + lost.y, 0.7f * lost.x + lost.z};
+    const float s = std::isfinite(strength) ? std::min(strength, 1.0f) : 1.0f; // (no number: all of it, as the bits say)
+    // Never brighter than the colour's own brightest channel (or the paper white): no highlight made of a hue.
+    const float top = std::max(1.0f, std::max(shown.x, std::max(shown.y, shown.z)));
+    return {std::clamp(shown.x + s * moved.x, 0.0f, top), std::clamp(shown.y + s * moved.y, 0.0f, top), std::clamp(shown.z + s * moved.z, 0.0f, top)};
 }
 
 u32 colour_filter_bits(const RenderSettings& settings) {
     const u32 kind = static_cast<u32>(settings.colour_filter);
     if (kind == 0 || kind >= k_colour_filter_count) return 0;
+    // (The picture alone: a view that checks the light, or the exposure's colour bands, keeps its own colours.)
+    if (settings.debug_view != DebugView::lit || settings.tone_mapper == ToneMapper::exposure_bands) return 0;
     const float strength = std::isfinite(settings.colour_filter_strength) ? std::clamp(settings.colour_filter_strength, 0.0f, 1.0f) : 1.0f;
     const u32 amount = static_cast<u32>(std::lround(strength * 255.0f));
     return amount == 0 ? 0u : (kind << 6) | (amount << 8);

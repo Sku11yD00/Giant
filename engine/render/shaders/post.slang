@@ -26,7 +26,7 @@ struct PostPush {
     uint target; // write: the level made, or the histogram's bins
     uint width;  // of what is made (the histogram: the image)
     uint height;
-    uint flags;  // bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read)
+    uint flags;  // bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read); bits 6-7: a colour-blind filter's kind, bits 8-15: how much of it in 255ths
     float strength; // bloom
     float levels;   // bloom: how many levels make its top
     // ps_main, with flags bit 4 (RenderSettings' grade_*, vignette, film_grain; all neutral: the bit is clear).
@@ -300,14 +300,15 @@ float3 colour_filter(float3 shown) {
     } else if (kind == 2u) {
         lms.y = 0.494207 * lms.x + 1.24827 * lms.z;
     } else {
-        lms.z = -0.395913 * lms.x + 0.801109 * lms.y;
+        lms.z = -0.0122449719 * lms.x + 0.0720345190 * lms.y;
     }
     const float3 seen = float3(0.0809444479 * lms.x - 0.130504409 * lms.y + 0.116721066 * lms.z,
                                -0.0102485335 * lms.x + 0.0540193266 * lms.y - 0.113614708 * lms.z,
                                -0.000365296938 * lms.x - 0.00412161469 * lms.y + 0.693511405 * lms.z);
     const float3 lost = shown - seen;
-    const float3 moved = kind == 3u ? float3(0.7 * lost.b, 0.7 * lost.b, 0.0) : float3(0.0, 0.7 * lost.r, 0.7 * lost.r);
-    return max(shown + amount * moved, float3(0.0, 0.0, 0.0));
+    const float3 moved = kind == 3u ? float3(0.7 * lost.b, 0.0, 0.0) : float3(0.0, 0.7 * lost.r + lost.g, 0.7 * lost.r + lost.b);
+    const float top = max(1.0, max(shown.r, max(shown.g, shown.b)));
+    return clamp(shown + amount * moved, float3(0.0, 0.0, 0.0), float3(top, top, top));
 }
 
 // The picture's look on the tone mapped colour (1: the paper white; an HDR

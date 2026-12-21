@@ -399,7 +399,7 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
          "The player's subtitle settings: `on` (default on), `size` (0.5 to 2 times the UI's, default 1), "
          "`speaker_names` (\"Name: line\", default on), `background` (the dark band behind them, 0 none to 1 solid, default 0.6). "
          "Shown in the game's UI (while it shows: get_game_ui). They are the player's settings (set_game_settings' subtitles, "
-         "subtitle_size, subtitle_names, subtitle_background; the Accessibility page): kept with those, not undone. Returns them and the lines showing now.",
+         "subtitle_size, subtitle_names, subtitle_background; the Accessibility page): kept with those (a game's settings file too: for a scene's own moment leave them be), not undone. Returns them and the lines showing now.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties",

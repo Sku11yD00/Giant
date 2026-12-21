@@ -557,7 +557,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
 
     add(registry,
         {"get_menu",
-         "The game's menus over play: `menu` open (none, pause, saves, settings, main, loading, controls; Esc in play opens pause), "
+         "The game's menus over play: `menu` open (none, pause, saves, settings, main, loading, controls, access; Esc in play opens pause), "
          "`controls` (what the Controls page lists: the player's own keys, then the world's binds with a label, each `keys` and "
          "`what`, `move` the move's name for the player's moves, `bound` true and `bind` its key as authored for a bind's), "
          "`keys` (each move's keys, \"\" none: forward, back, left, right, run, jump, down), `moved_keys` (the binds the player moved: "
@@ -577,11 +577,13 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
          "could not be loaded), `saving` (the saves menu saves, else loads), `paused` (a menu over play: the game stands still), the "
          "saves menu's `slots` (newest first: `name`, `info` date and play time, `of_this_world`) and "
          "`message`, and `settings` (`ui_scale`, `fov`, `look_sensitivity`, `fullscreen`, `vsync`, the `window`'s "
-         "[width, height] in points as last seen while a plain window, `language` the picked one (get_languages), `kept_in` the file a game keeps them in, "
+         "[width, height] in points as last seen while a plain window, `language` the picked one (get_languages), the Accessibility page's "
+         "`colour_filter`, `colour_filter_strength`, `subtitles`, `subtitle_size`, `subtitle_background`, `subtitle_names` and `run_toggle`, `kept_in` the file a game keeps them in, "
          "empty in the editor, and what the program has now: `fullscreen_now` its window's, `vsync_now` as it "
          "started). Its buttons are on the screens "
          "menu.pause (resume, save, load, controls, settings, quit), menu.controls (key.<move>.0 and .1, bind.0 to bind.23, reset, back), menu.saves (slot.0 to slot.7, new, back) and "
-         "menu.settings (ui_scale.down/up, fov.down/up, look.down/up, fullscreen.toggle, vsync.toggle, language.toggle, back): press them with ui_click.",
+         "menu.settings (ui_scale.down/up, fov.down/up, look.down/up, fullscreen.toggle, vsync.toggle, language.toggle, access, back) and "
+         "menu.access (filter.toggle, strength.down/up, subtitles.toggle, subtitle_size.down/up, subtitle_back.down/up, names.toggle, run.toggle, back): press them with ui_click.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,
          [&state, menu_json](const Json&, CommandContext&) {
@@ -625,10 +627,10 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
          "whole screen, at once), `vsync` (taken up when the program next starts) and `language` (a code of "
          "get_languages: the game's text in it; \"\" or one the world has not: the game's own). "
          "The Accessibility page's: `colour_filter` (none, protanopia, deuteranopia, tritanopia: colours such eyes confuse are pushed apart "
-         "in the game's picture, greys untouched, at no extra pass; not in photos or exported cutscenes; a filter the world's own "
+         "in the game's picture (the world as drawn: the game's UI over it keeps its colours), greys untouched, at no extra pass; not in photos or exported cutscenes; a filter the world's own "
          "set_render_settings asks for stays when this is none), `colour_filter_strength` (0.1 to 1), `subtitles`, `subtitle_size` (0.5 to 2), "
          "`subtitle_background` (the band behind them, 0 none to 1 solid, default 0.6), `subtitle_names` and `run_toggle` (run is pressed "
-         "once, not held: it lasts until the walk stops or it is pressed again). Returns get_menu.",
+         "once, not held: it runs the walk, or the next one when standing, until pressed again or the player has stood still a moment). Returns get_menu.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties",
