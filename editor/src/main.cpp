@@ -773,6 +773,10 @@ int run(const Options& options) {
     state.translations = &translations;
     editor::CameraRigs camera_rigs; // rigs and shake over the player's view (set_camera_rig)
     state.camera_rigs = &camera_rigs;
+    const std::unique_ptr<platform::Gamepad> gamepad = platform::Gamepad::create(); // sticks, buttons as keys, rumble
+    state.gamepad = gamepad.get();
+    double pad_seconds = 1.0 / 60.0; // the last frame's time (a pad is looked for by it)
+    double shake_felt_in = 0.0; // seconds until a shaken view is next sent to the pad
     editor::PhotoMode photo; // the view flown round a stopped game (set_photo_mode)
     state.photo = &photo;
     editor::PhotoWriter photo_writer; // its pictures encoded and written off this thread
@@ -1434,7 +1438,10 @@ int run(const Options& options) {
             }
         }
         mark(editor::FramePhase::mcp);
-        const auto input = window->take_input_events();
+        auto input = window->take_input_events();
+        // The gamepad's buttons among them, as keys (in a menu its left stick is the d-pad too, but
+        // not while the Controls page waits for a key to bind).
+        gamepad->poll(input, pad_seconds, menus.menu() != editor::GameMenus::Menu::none && !menus.listening());
         // Files dropped on the window from Explorer: copied into the folder the Assets panel shows (import_assets).
         {
             ai::Json dropped = ai::Json::array();
@@ -1479,6 +1486,7 @@ int run(const Options& options) {
         }
         const auto frame_start = std::chrono::steady_clock::now();
         float delta = std::chrono::duration<float>(frame_start - last_frame).count();
+        pad_seconds = static_cast<double>(delta);
         last_frame = frame_start;
         frame_info.frame_ms = 1000.0f * delta;
         // A cutscene being exported: this frame's time is the export's (exactly a frame's step, or 0
@@ -1577,6 +1585,9 @@ int run(const Options& options) {
                 photo_took = true;
                 const editor::PhotoMode::Asked asked = photo.handle_input(*play_input, menus.settings().keys, state.scene.key_binds);
                 photo.update(delta, menus.settings().look_sensitivity);
+                const platform::GamepadState& pad = gamepad->state();
+                photo.fly_by_sticks(pad.left_x, pad.left_y, pad.right_x, pad.right_y, pad.right_trigger - pad.left_trigger, delta,
+                                    menus.settings().look_sensitivity);
                 if (asked.leave) photo.end();
             }
         }
@@ -1602,6 +1613,8 @@ int run(const Options& options) {
                 if (!escapes.empty()) play.handle_input(escapes, ui->wants_keyboard());
             } else if (!menu_took) {
                 play.handle_input(*play_input, ui->wants_keyboard());
+                const platform::GamepadState& pad = gamepad->state();
+                play.handle_sticks(pad.left_x, pad.left_y, pad.right_x, pad.right_y, delta);
             }
             // Keys the world binds to commands (bind_key): not under a menu,
             // and none after one whose command stopped play or opened one.
@@ -1765,6 +1778,13 @@ int run(const Options& options) {
             rig_targets.physics = &physics.world();
             camera_rigs.apply(state.scene, rig_targets, state.camera, game_delta);
             play.seen_from_outside = camera_rigs.drives();
+            // A shaken view is felt in the hands too (felt as it is seen: trauma squared), sent a few
+            // times a second while it lasts.
+            shake_felt_in -= static_cast<double>(delta);
+            if (const float felt = camera_rigs.trauma() * camera_rigs.trauma(); felt > 0.01f && game_delta > 0.0f && shake_felt_in <= 0.0) {
+                shake_felt_in = 0.05;
+                (void)editor::rumble_gamepad(state, felt, 0.6f * felt, 0.12f);
+            }
         } else {
             camera_rigs.stop();
             play.seen_from_outside = false;

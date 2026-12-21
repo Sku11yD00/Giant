@@ -11162,6 +11162,18 @@ and load, settings), which also route the real mouse and keys to screens.
   saving what zones hold in a game save (a `once` zone fires again after
   loading), people gaining and losing entities as the camera moves
   counting as going in and out, and shapes other than boxes and spheres.
+- **Gamepad.** `platform::Gamepad` (`engine/platform`, SDL's gamepad
+  layer, so every common pad reads as one layout) is polled once a frame
+  after the window's events. Its buttons are put among them as key events
+  (`Key::pad_*`; the triggers past half way; Start as Esc), so the player's
+  moves, the world's binds, the Controls page and the menus take a pad with
+  no code of their own; in a menu the left stick's flicks count as the
+  d-pad. The sticks are read as numbers past a round dead zone: in play the
+  left walks (`PlayState::handle_sticks`, analog) and the right looks; in
+  photo mode they fly the view. `rumble_gamepad` and a shaken view shake
+  the pad unless the player's vibration setting is off. A pad plugged in or
+  pulled out while the program runs is taken up or let go (what it held is
+  released); none is looked for more than twice a second.
 - **Photo mode.** While the world is played, `set_photo_mode` (a game's
   key may run it; the pause menu has an entry) stops the game the way a
   menu does and gives the picture a view of its own, held by `PhotoMode`

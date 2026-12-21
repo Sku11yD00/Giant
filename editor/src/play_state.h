@@ -115,6 +115,12 @@ public:
     // `ui_has_keyboard`: a panel's text field has the keys.
     void handle_input(const std::vector<platform::InputEvent>& events, bool ui_has_keyboard);
     void set_input(const PlayerInput& input);
+    // A gamepad's sticks this frame (after handle_input; each -1 to 1, past their dead zones, y up):
+    // the left walks (as far as it is pushed; run's key held: runs), the right looks, faster the
+    // further it is pushed (its square: fine near the middle), at look_sensitivity. A stick at rest
+    // leaves what the keys or set_input said.
+    void handle_sticks(float move_x, float move_y, float look_x, float look_y, float seconds);
+    static constexpr float k_stick_degrees_per_second = 220.0f; // the look stick pushed home
     void jump();
     // Where the player looks, in degrees (as EditorCamera's).
     void look(float yaw_degrees, float pitch_degrees);
@@ -268,6 +274,7 @@ private:
     bool m_escape = false; // Esc pressed, for the menus
     bool m_stop = false; // Esc pressed
     bool m_from_keys = false; // the keys, not set_input, give the input
+    bool m_from_stick = false; // the pad's left stick gave the walk last frame
     bool m_up_from_keys = false; // jump and down give `up` (pressed since set_input)
     double m_eye = 0.0; // the camera's height shown (eased up steps)
     DVec3 m_drawn_feet{}; // where the feet were drawn (after_step or follow_ride)

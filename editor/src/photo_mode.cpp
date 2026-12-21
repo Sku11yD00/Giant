@@ -183,6 +183,29 @@ void PhotoMode::update(float seconds, float look) {
     m_shot = clamped(s);
 }
 
+void PhotoMode::fly_by_sticks(float move_x, float move_y, float look_x, float look_y, float rise, float seconds, float look) {
+    if (!m_on) return;
+    const auto stick = [](float v) { return std::isfinite(v) ? std::clamp(v, -1.0f, 1.0f) : 0.0f; };
+    move_x = stick(move_x), move_y = stick(move_y), look_x = stick(look_x), look_y = stick(look_y), rise = stick(rise);
+    if (move_x == 0.0f && move_y == 0.0f && look_x == 0.0f && look_y == 0.0f && rise == 0.0f) return; // (at rest)
+    const float dt = std::isfinite(seconds) ? std::clamp(seconds, 0.0f, 0.25f) : 0.0f;
+    PhotoShot s = m_shot;
+    const float turn = k_stick_degrees_per_second * dt * s.fov / 60.0f * (std::isfinite(look) ? std::clamp(look, 0.05f, 10.0f) : 1.0f);
+    s.yaw -= look_x * std::abs(look_x) * turn;
+    s.pitch += look_y * std::abs(look_y) * turn;
+    s = clamped(s);
+    EditorCamera facing;
+    facing.yaw_degrees = s.yaw;
+    facing.pitch_degrees = s.pitch;
+    const Quat q = to_view(facing).orientation;
+    const Vec3 forward = rotate(q, {0.0f, 0.0f, -1.0f});
+    const Vec3 right = rotate(q, {1.0f, 0.0f, 0.0f});
+    const Vec3 move = forward * move_y + right * move_x + Vec3{0.0f, rise, 0.0f};
+    const double step = static_cast<double>(speed() * (m_fast ? k_fast : 1.0f) * dt);
+    s.position += DVec3{move.x * step, move.y * step, move.z * step};
+    m_shot = clamped(s);
+}
+
 EditorCamera PhotoMode::view(const EditorCamera& camera) const {
     EditorCamera seen = camera;
     if (!m_on) return seen;
