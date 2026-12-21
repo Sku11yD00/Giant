@@ -1921,6 +1921,17 @@ GIANT_TEST("textures: grey roughness and metalness images cook as one; an opacit
     packed = rough;
     TextureLibrary::pack_grey(packed, false, nullptr, true);
     GIANT_CHECK(packed.rgba[2] == 0);
+    // A ground layer's occlusion: beside the roughness (in metal's place), or alone with full roughness;
+    // one named that could not be had: open.
+    packed = rough;
+    TextureLibrary::pack_grey(packed, false, nullptr, false);
+    TextureLibrary::pack_occlusion(packed, &metal, true);
+    GIANT_CHECK(packed.rgba[0] == 255 && packed.rgba[5 * 4 + 1] == 150 && packed.rgba[2] == 0 && packed.rgba[3 * 4 + 2] == 200);
+    TextureLibrary::pack_occlusion(packed, nullptr, true);
+    GIANT_CHECK(packed.rgba[2] == 255 && packed.rgba[5 * 4 + 1] == 150);
+    packed = rough;
+    TextureLibrary::pack_occlusion(packed, nullptr);
+    GIANT_CHECK(packed.rgba[3 * 4] == 255 && packed.rgba[3 * 4 + 1] == 255 && packed.rgba[3 * 4 + 2] == 90);
     // A metalness image alone: roughness all 1.
     packed = rough;
     TextureLibrary::pack_grey(packed, true, nullptr, false);

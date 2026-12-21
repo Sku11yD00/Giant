@@ -2071,6 +2071,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         n = safe_normalize(n + to_eye * max(0.0, 0.05 - dot(n, to_eye)), n);
     }
     float far_grass_light = 1.0; // (the sun and sky through far grass, terrain.slang's far_grass)
+    float layer_occlusion = 1.0; // (the ground layers' occlusion images: the sky's light in the hollows)
     if (extras.terrain_on != 0u && (material_flags & k_material_terrain) != 0u) {
         // The ground's layers, from terrain.slang's pass.
         const float4 sr = read_texture(extras.terrain_surface).Load(int3(int2(pixel), 0));
@@ -2078,7 +2079,11 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         rough = sr.a;
         const float4 tn = read_texture(extras.terrain_normal).Load(int3(int2(pixel), 0));
         n = safe_normalize(tn.xyz, surface_n);
-        far_grass_light = saturate(tn.a);
+        // (The fourth: the light through far grass in 64 steps times 32, plus the layers' ambient
+        // occlusion in 32 steps: terrain.slang's k_light_steps and k_occlusion_steps.)
+        const float light_steps = floor(tn.a / 32.0);
+        far_grass_light = saturate(light_steps / 63.0);
+        layer_occlusion = saturate((tn.a - light_steps * 32.0) / 31.0);
         n = from_behind ? -n : n;
         metal = 0.0;
     }
@@ -2317,7 +2322,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         ambient_occlusion(extras, f, pixel, world, surface_n, ao, bend);
         occlusion *= ao;
     }
-    occlusion *= grass.y * far_grass_light;
+    occlusion *= grass.y * far_grass_light * layer_occlusion;
     float3 bounced = float3(0.0, 0.0, 0.0);
     if (screen && extras.occlusion_on != 0u) {
         // Characters near: the light their bodies shut out, and give back.

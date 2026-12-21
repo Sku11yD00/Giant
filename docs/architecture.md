@@ -507,8 +507,20 @@ an offline cooker can use it without a device.
   normal. Painted splats and height-blended edges come in 5c.
 - **Terrain layers in worlds (photoreal part 5b).** `world::TerrainMaterial::layers`
   (`world::TerrainLayer`: colour, roughness, `MaterialMaps` without
-  occlusion, tiling, slope and height bands) save with scenes and in
-  world.json's terrain settings. The editor's `scene_frame` makes the
+  metallic and opacity, tiling, slope and height bands) save with scenes
+  and in world.json's terrain settings. A scan's separate grey
+  `roughness` and `occlusion` images are taken as they ship:
+  `TextureLibrary::request_ground` cooks them into the one
+  roughness_metal texture (BC5: roughness, and occlusion where the metal
+  would be: the ground is not metal), so terrain.slang reads both with
+  the sample it took for roughness (`gpu::TerrainLayer::textures[3]` bit
+  0 says the second channel is occlusion). The layers' occlusion goes to
+  resolve in the normal target's fourth beside the far grass's light
+  (light in 64 steps times 32 plus occlusion in 32 steps: whole numbers
+  under 2048, exact in a half float) and multiplies the material
+  occlusion there: less of the sky's, bounced and reflected light in the
+  hollows between a scan's stones, the sun's untouched; far grass covers
+  it as it covers the bumps. The editor's `scene_frame` makes the
   ground's material a terrain one when there are layers (terrain tiles and
   far ground chunks alike, so the layers reach the horizon) and hands the
   layers to the renderer each frame, their images cooked and streamed by

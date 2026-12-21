@@ -258,6 +258,8 @@ Json maps_json(const world::MaterialMaps& maps) {
     if (!maps.base_color.empty()) out["base_color"] = maps.base_color;
     if (!maps.normal.empty()) out["normal"] = maps.normal;
     if (!maps.roughness_metal.empty()) out["roughness_metal"] = maps.roughness_metal;
+    if (!maps.roughness.empty()) out["roughness"] = maps.roughness;
+    if (!maps.occlusion.empty()) out["occlusion"] = maps.occlusion;
     if (maps.normal_green_down) out["normal_green_down"] = true;
     return out;
 }
@@ -287,16 +289,21 @@ Json material_json(const world::TerrainMaterial& m) {
 }
 
 Json layer_schema() {
-    // The maps a layer uses (an occlusion map has no place on the ground).
+    // The maps a layer uses (the ground is not metal, and has no holes).
     Json maps = maps_schema();
-    maps["properties"].erase("occlusion");
-    maps["properties"].erase("roughness");
     maps["properties"].erase("metallic");
     maps["properties"].erase("opacity");
+    maps["properties"]["roughness"]["description"] =
+        "A grey roughness image of its own (as ground scans ship: ..._Roughness.jpg), multiplying roughness. Read "
+        "where there is no roughness_metal.";
+    maps["properties"]["occlusion"]["description"] =
+        "A grey ambient occlusion image (as ground scans ship: ..._AO.jpg): the hollows between the stones take less "
+        "of the sky's and bounced light, not the sun's. Cooked into the roughness texture (no extra texture read).";
     maps["description"] = "Image files mapped by world position every `tiling` metres (from above, and "
                           "from the sides where steep). Paths from the editor's working folder; \"\" "
                           "removes one. roughness_metal's green (roughness) multiplies roughness; its "
-                          "metal is ignored (the ground is not metal).";
+                          "metal is ignored (the ground is not metal). A scan's separate roughness and "
+                          "occlusion images go in `roughness` and `occlusion`.";
     const Json colour{{"type", "array"},
                       {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
                       {"minItems", 3},
@@ -1706,20 +1713,28 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                      // (read back and sent again, even if a file has gone
                      // since); new ones must exist.
                      Json given = j["maps"];
-                     for (const char* key : {"base_color", "normal", "roughness_metal"}) {
+                     for (const auto& [key, out] :
+                          {std::pair<const char*, std::string*>{"base_color", &l.maps.base_color},
+                           {"normal", &l.maps.normal},
+                           {"roughness_metal", &l.maps.roughness_metal},
+                           {"roughness", &l.maps.roughness},
+                           {"occlusion", &l.maps.occlusion}}) {
                          if (!given.contains(key)) continue;
                          const std::string path = given[key].get<std::string>();
                          const auto named = [&](const world::TerrainLayer& o) {
-                             return !path.empty() && (o.maps.base_color == path || o.maps.normal == path ||
-                                                      o.maps.roughness_metal == path);
+                             return !path.empty() &&
+                                    (o.maps.base_color == path || o.maps.normal == path || o.maps.roughness_metal == path ||
+                                     o.maps.roughness == path || o.maps.occlusion == path);
                          };
                          const std::vector<world::TerrainLayer>& now = state.scene.terrain.material.layers;
                          if (std::any_of(now.begin(), now.end(), named)) {
-                             (std::string_view(key) == "base_color" ? l.maps.base_color
-                              : std::string_view(key) == "normal"   ? l.maps.normal
-                                                                    : l.maps.roughness_metal) = path;
+                             *out = path;
                              given.erase(key);
                          }
+                     }
+                     if (given.contains("metallic") || given.contains("opacity")) {
+                         return CommandResult::failure("layers[" + std::to_string(layers.size()) +
+                                                       "].maps: metallic and opacity images have no place on the ground");
                      }
                      if (std::string bad = apply_maps(given, l.maps); !bad.empty()) {
                          return CommandResult::failure("layers[" + std::to_string(layers.size()) + "]." + bad);

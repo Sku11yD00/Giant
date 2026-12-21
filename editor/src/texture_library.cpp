@@ -235,6 +235,26 @@ void TextureLibrary::pack_grey(texture::Image& image, bool is_metal, const textu
     }
 }
 
+void TextureLibrary::pack_occlusion(texture::Image& image, const texture::Image* occlusion, bool beside) {
+    if (!whole(image)) return;
+    const bool has = occlusion != nullptr && whole(*occlusion);
+    for (u32 y = 0; y < image.height; ++y) {
+        for (u32 x = 0; x < image.width; ++x) {
+            u8* texel = &image.rgba[(static_cast<usize>(y) * image.width + x) * 4];
+            if (beside) {
+                // Roughness stays in green; the occlusion image's red goes where metal was.
+                texel[2] = has ? grey_at(*occlusion, x, y, image.width, image.height) : u8{255};
+            } else {
+                // The image is the occlusion itself: full roughness beside it.
+                texel[2] = texel[0];
+                texel[1] = 255;
+            }
+            texel[0] = 255;
+            texel[3] = 255;
+        }
+    }
+}
+
 namespace {
 constexpr u32 k_opacity_fine_enough = 1024;
 } // namespace
@@ -307,6 +327,7 @@ usize TextureLibrary::KeyHash::operator()(const Key& k) const {
         h = hash_text(h, k.second);
         h = (h ^ static_cast<u64>(k.grey)) * k_fnv_prime;
     }
+    if (!k.occlusion.empty()) h = hash_text(h ^ 0x6f63636cu, k.occlusion);
     h = (h ^ static_cast<u64>(k.slot)) * k_fnv_prime;
     h = (h ^ (k.green_down ? 1u : 0u)) * k_fnv_prime;
     return static_cast<usize>(h);
@@ -378,6 +399,11 @@ std::filesystem::path TextureLibrary::cache_file(const Key& key, u32 max_side) c
         // (Colour drawn up to a finer opacity map's size since: cooked again.)
         if (key.slot == Slot::base_color) state = hash_u64(state, 6u);
     }
+    if (!key.occlusion.empty()) {
+        bool occlusion_ok = true;
+        state = hash_file_state(state, key.occlusion, occlusion_ok);
+        state = hash_u64(state, occlusion_ok ? 7u : 8u); // (a missing one cooks as open ground, and says so)
+    }
     if (!ok) return {};
     return m_cache / (hex(named) + "-" + hex(state) + ".gtex");
 }
@@ -391,6 +417,7 @@ TextureLibrary::Ref TextureLibrary::request(const Key& given) {
         key.path = MeshLibrary::normalize(given.path);
         if (!key.normal.empty()) key.normal = MeshLibrary::normalize(given.normal);
         if (!key.second.empty()) key.second = MeshLibrary::normalize(given.second);
+        if (!key.occlusion.empty()) key.occlusion = MeshLibrary::normalize(given.occlusion);
         auto known = m_lookup.find(key);
         if (known == m_lookup.end()) {
             known = m_lookup.emplace(key, static_cast<Ref>(m_entries.size())).first;
@@ -470,6 +497,26 @@ std::array<TextureLibrary::Ref, 4> TextureLibrary::request(const world::Material
     if (!maps.base_color.empty() && maps.opacity != maps.base_color) color.second = maps.opacity; // (the same file: its own alpha)
     return {request(color), request(key(maps.normal, Slot::normal, green_down)),
             request(surface), request(key(maps.occlusion, Slot::occlusion, false))};
+}
+
+std::array<TextureLibrary::Ref, 4> TextureLibrary::request_ground(const world::MaterialMaps& maps, bool& occlusion_packed) {
+    const bool green_down = maps.normal_green_down && !maps.normal.empty();
+    Key surface(maps.roughness_metal, Slot::roughness_metal, green_down, maps.normal);
+    if (maps.roughness_metal.empty() && !maps.roughness.empty()) {
+        surface.path = maps.roughness;
+        surface.grey = 1;
+    }
+    if (!maps.occlusion.empty()) {
+        if (surface.path.empty()) {
+            surface.path = maps.occlusion; // (alone: full roughness beside it)
+            surface.grey = 3;
+        } else {
+            surface.occlusion = maps.occlusion;
+        }
+    }
+    occlusion_packed = !maps.occlusion.empty();
+    return {request(Key(maps.base_color, Slot::base_color)), request(Key(maps.normal, Slot::normal, green_down)),
+            request(surface), k_no_ref};
 }
 
 render::TextureId TextureLibrary::id(Ref ref) const {
@@ -613,7 +660,9 @@ void TextureLibrary::cook_into(const Key& key, u32 max_side, u32 preview_side, D
                         done->warning = "strands' coverage " + key.second + " left out (the flow averaged everywhere): " + why;
                     }
                 }
-                if (key.slot == Slot::roughness_metal && key.grey != 0) {
+                if (key.slot == Slot::roughness_metal && key.grey == 3) {
+                    pack_occlusion(image, nullptr);
+                } else if (key.slot == Slot::roughness_metal && key.grey != 0) {
                     texture::Image metal;
                     bool has_metal = false;
                     if (!key.second.empty()) {
@@ -623,6 +672,13 @@ void TextureLibrary::cook_into(const Key& key, u32 max_side, u32 preview_side, D
                     }
                     pack_grey(image, key.grey == 2, key.second.empty() ? nullptr : (has_metal ? &metal : nullptr),
                               !key.second.empty());
+                }
+                if (key.slot == Slot::roughness_metal && !key.occlusion.empty()) {
+                    texture::Image occlusion;
+                    std::string why;
+                    const bool has = load_image(key.occlusion, occlusion, why);
+                    if (!has) done->warning = "occlusion map " + key.occlusion + " left out: " + why;
+                    pack_occlusion(image, has ? &occlusion : nullptr, true);
                 }
                 if (key.slot == Slot::roughness_metal && !key.normal.empty()) {
                     std::string why;

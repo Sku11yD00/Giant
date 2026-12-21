@@ -472,8 +472,8 @@ def main() -> int:
             layers.append(layer)
         # Real scans in place of the made-up images: LAND_FAB names a folder beside the probe
         # with one folder a surface (unpacked texture sets; local test files, never committed).
-        # Maps are found by name. A separate roughness image is not the engine's packed
-        # roughness_metal map, so those layers keep a plain roughness unless an ORM map is there.
+        # Maps are found by name: a packed ORM image, or the separate roughness and occlusion
+        # images scans ship with.
         fab = os.environ.get("LAND_FAB", "")
         if fab:
             def find(folder, words):
@@ -497,8 +497,14 @@ def main() -> int:
                 maps = {"base_color": col}
                 if nor:
                     maps["normal"] = nor
+                rgh = find(folder, ("roughness",))
+                amb = find(folder, ("_ao", "occlusion"))
                 if orm:
                     maps["roughness_metal"] = orm
+                elif rgh:
+                    maps["roughness"] = rgh
+                if amb:
+                    maps["occlusion"] = amb
                 layers[k]["maps"] = maps
                 layers[k]["tiling"] = 2.0  # (2 m scans)
                 layers[k]["relief"] = 0.3  # (a scan's stones, not the made-up boulders)
@@ -507,7 +513,8 @@ def main() -> int:
                 else:
                     layers[k].pop("relief_map", None)
                     layers[k]["relief"] = 0.0
-                used.append({"layer": k, "surface": name, "relief": bool(rel), "normal": bool(nor), "orm": bool(orm)})
+                used.append({"layer": k, "surface": name, "relief": bool(rel), "normal": bool(nor), "orm": bool(orm),
+                             "roughness": bool(rgh), "occlusion": bool(amb)})
             row("G_fab_surfaces", extra={"used": used})
         if terrain_state()["tiles"] == 0:  # (after F: 2 km is plenty here)
             timed("G_ground", "create_terrain", {"from": [-1024, -1024], "to": [1024, 1024], "hills": HILLS, "samples": 64})

@@ -84,6 +84,11 @@ static const float k_far_graze = 2.0;
 // A larger size's normal map bends the light this much (lumps metres wide have no shadows to match).
 static const float k_far_bump_1 = 0.6;
 static const float k_far_bump_2 = 0.35;
+static const uint k_layer_occlusion = 1u; // TerrainLayer::textures.w: the roughness texture's green is occlusion
+// The normal target's fourth holds two things: the light through far grass in 64 steps times 32,
+// plus the layers' ambient occlusion in 32 steps (whole numbers under 2048: exact in a half float).
+static const float k_light_steps = 63.0;
+static const float k_occlusion_steps = 31.0;
 static const float k_macro_period = 4096.0;   // metres: camera_xz's (renderer.cpp)
 static const float k_terrain_min_weight = 0.004;
 
@@ -613,6 +618,7 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
     float3 color = float3(0.0, 0.0, 0.0);
     float roughness = 0.0;
     float3 bump = float3(0.0, 0.0, 0.0);
+    float shade = 0.0; // (one less the layers' ambient occlusion)
     [unroll]
     for (uint i = 0; i < k_max_terrain_layers; ++i) {
         if (w[i] > k_terrain_min_weight) {
@@ -623,6 +629,8 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
             float3 c = float3(0.0, 0.0, 0.0);
             float r = 0.0;
             float3 nb = float3(0.0, 0.0, 0.0);
+            float ao = 0.0;
+            const bool has_ao = (l.textures.w & k_layer_occlusion) != 0u;
             // (One size for most pixels; the next one too where it is fading in.)
             [unroll]
             for (uint s = 0; s < 2; ++s) {
@@ -649,7 +657,12 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                             float3 ck = l.color;
                             if (l.textures.x != k_no_texture) ck *= terrain_sample(l.textures.x, uv, ux, uy).rgb;
                             float rk = l.rough;
-                            if (l.textures.z != k_no_texture) rk *= terrain_sample(l.textures.z, uv, ux, uy).r;
+                            float ak = 1.0;
+                            if (l.textures.z != k_no_texture) {
+                                const float2 ra = terrain_sample(l.textures.z, uv, ux, uy).rg;
+                                rk *= ra.x;
+                                if (has_ao) ak = ra.y;
+                            }
                             if (l.textures.y != k_no_texture) {
                                 // Green up: +y is up the texture (-v). Turned into the world along the plane's axes
                                 // (above: u runs along (cosine, -sine) on x and z, v along (sine, cosine)).
@@ -659,6 +672,7 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                             }
                             c += bw * ck;
                             r += bw * rk;
+                            ao += bw * ak;
                         }
                     }
                 }
@@ -666,16 +680,21 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
             color += w[i] * c;
             roughness += w[i] * r;
             bump += w[i] * nb;
+            shade += w[i] * (1.0 - ao);
         }
     }
     // Far grass: past where each dense kind grows, the ground takes its colour (its own look from afar).
     float light = 1.0; // (how much of the sun and sky reach it through far grass: the normal's fourth)
     if (push.foliage != k_no_texture) {
-        bump *= 1.0 - far_grass(world, geo, height, color, roughness, light); // (grass hides the ground's bumps)
+        const float open = 1.0 - far_grass(world, geo, height, color, roughness, light);
+        bump *= open; // (grass hides the ground's bumps, and the hollows between its stones)
+        shade *= open;
     }
     // Brightness drifting slowly over tens and hundreds of metres.
     const float2 xz = world.xz + push.camera_xz;
     const float macro = terrain_noise(xz, 128.0) * 0.6 + terrain_noise(xz, 32.0) * 0.4; // 32 m and 128 m cells
     write_texture(push.surface)[id.xy] = float4(color * lerp(0.82, 1.18, macro), saturate(roughness));
-    write_texture(push.normal)[id.xy] = float4(safe_normalize(geo + bump, geo), light);
+    const float light_and_occlusion = floor(saturate(light) * k_light_steps + 0.5) * (k_occlusion_steps + 1.0) +
+                                      floor(saturate(1.0 - shade) * k_occlusion_steps + 0.5);
+    write_texture(push.normal)[id.xy] = float4(safe_normalize(geo + bump, geo), light_and_occlusion);
 }
