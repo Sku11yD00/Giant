@@ -31,6 +31,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -87,10 +88,18 @@ struct TileState {
 };
 using TileStates = std::vector<TileState>;
 
-// The workers big edits are spread over (with the calling thread): the
-// terrain meshes'. None without them (tests of the commands alone).
+// The workers big edits are spread over (with the calling thread): their
+// own, made at the first big edit, all the machine's threads but two (the
+// terrain meshes' two are busy building, oldest first, and a waiting
+// thread would be handed their builds). None without the meshes (tests of
+// the commands alone run on one thread).
 JobSystem* edit_jobs(EditorState& state) {
-    return state.terrain_meshes != nullptr ? &state.terrain_meshes->jobs() : nullptr;
+    if (state.terrain_meshes == nullptr) return nullptr;
+    if (state.edit_jobs == nullptr) {
+        const u32 threads = std::thread::hardware_concurrency();
+        state.edit_jobs = std::make_shared<JobSystem>(std::clamp<u32>(threads > 2 ? threads - 2 : 1, 2, 14));
+    }
+    return state.edit_jobs.get();
 }
 
 // Work over many tiles (64 and more) is spread over `jobs`; fewer are done here.
@@ -675,20 +684,20 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  for (usize k = begin; k < end; ++k) {
                      const CellCoord c = cells[k];
                      Terrain::Heights& heights = made[k];
-                     heights.assign(n * n, flat);
-                     if (!hills) continue;
+                     if (!hills) {
+                         heights.assign(n * n, flat);
+                         continue;
+                     }
+                     heights.resize(n * n);
                      for (usize j = 0; j < n; ++j) {
                          const double z = c.z * world::k_cell_size + static_cast<double>(j) * spacing;
                          world::hills_row(*hills, c.x * world::k_cell_size, spacing, z, {heights.data() + j * n, n});
                      }
                  }
              };
-             if (state.terrain_meshes != nullptr && hills) {
-                 state.terrain_meshes->jobs().parallel_for(cells.size(), 16, make);
-             } else {
-                 make(0, cells.size());
-             }
-             for (usize k = 0; k < cells.size(); ++k) t.set(cells[k], std::move(made[k]));
+             for_tiles(edit_jobs(state), cells.size(), make);
+             // (Hills are clamped and `height` is within the schema's range: not checked again.)
+             for (usize k = 0; k < cells.size(); ++k) t.set_valid(cells[k], std::move(made[k]));
              auto after = std::make_shared<const TileStates>(snapshot(t, cells, edit_jobs(state)));
              record(state, context, std::move(before), std::move(after), samples_before, t.samples());
              Json out = {{"tiles", cells.size()},

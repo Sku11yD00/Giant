@@ -3,6 +3,7 @@
 #pragma once
 
 #include "giant/ai/commands.h"
+#include "giant/core/jobs.h"
 #include "giant/core/log_history.h"
 #include "giant/platform/gamepad.h"
 #include "giant/platform/window.h"
@@ -403,6 +404,8 @@ struct EditorState {
     WorldStreaming* world = nullptr;
     // The terrain's tile meshes (get_terrain reports them); set by main.
     TerrainMeshes* terrain_meshes = nullptr;
+    // The workers big ground edits are spread over (terrain_commands.cpp: made at the first one).
+    std::shared_ptr<JobSystem> edit_jobs;
     // The ground's relief near the camera (get_terrain reports it); set by main.
     GroundRelief* ground_relief = nullptr;
     // The recipe's road meshes and what stomps left on roads and trails (get_terrain reports them); set by main.

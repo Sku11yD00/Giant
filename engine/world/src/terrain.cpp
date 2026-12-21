@@ -120,13 +120,19 @@ void Terrain::set(CellCoord cell, Heights heights) {
                                         (std::isfinite(h) && std::fabs(h) <= k_max_terrain_height);
                              }),
                  "terrain heights are finite and within k_max_terrain_height");
+    set_valid(cell, std::move(heights));
+}
+
+void Terrain::set_valid(CellCoord cell, Heights heights) {
+    GIANT_ASSERT(heights.size() == usize{m_samples} * m_samples, "a terrain tile has samples() squared heights");
     m_tiles[cell] = std::move(heights);
     m_versions[cell] = next_version();
     changed(cell);
 }
 
 void Terrain::restore(CellCoord cell, Heights heights, u64 version) {
-    set(cell, std::move(heights));
+    // (What a tile held: checked when it was set.)
+    set_valid(cell, std::move(heights));
     if (version != 0) m_versions[cell] = version;
 }
 
@@ -368,8 +374,13 @@ void hills_row(const HillsSettings& hills, double x0, double step, double z, std
             for (usize i = 0; i < count; ++i) {
                 const double x = x0 + static_cast<double>(first + i) * step;
                 const double xs = x * scale / size;
-                const double fx = std::floor(xs);
-                const i64 ix = static_cast<i64>(fx);
+                // (floor(xs), without the library's call: cut towards zero, a step down below it.)
+                i64 ix = static_cast<i64>(xs);
+                double fx = static_cast<double>(ix);
+                if (fx > xs) {
+                    fx -= 1.0;
+                    --ix;
+                }
                 if (!known || ix != at) {
                     v00 = lattice(ix, iz, seed);
                     v10 = lattice(ix + 1, iz, seed);
