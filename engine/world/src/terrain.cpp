@@ -337,42 +337,69 @@ double lattice(i64 x, i64 z, u32 seed) {
     return static_cast<double>(h >> 11) * (2.0 / 9007199254740992.0) - 1.0;
 }
 
-// Smooth value noise, -1 to 1, one lattice square per unit.
-double value_noise(double x, double z, u32 seed) {
-    const double fx = std::floor(x);
-    const double fz = std::floor(z);
-    const i64 ix = static_cast<i64>(fx);
-    const i64 iz = static_cast<i64>(fz);
-    const auto fade = [](double t) { return t * t * t * (t * (t * 6.0 - 15.0) + 10.0); };
-    const double a = fade(x - fx);
-    const double b = fade(z - fz);
-    const double v00 = lattice(ix, iz, seed);
-    const double v10 = lattice(ix + 1, iz, seed);
-    const double v01 = lattice(ix, iz + 1, seed);
-    const double v11 = lattice(ix + 1, iz + 1, seed);
-    const double low = v00 + (v10 - v00) * a;
-    const double high = v01 + (v11 - v01) * a;
-    return low + (high - low) * b;
-}
-
 } // namespace
 
-float hills_height(const HillsSettings& hills, double x, double z) {
+void hills_row(const HillsSettings& hills, double x0, double step, double z, std::span<float> out) {
     const u32 octaves = std::clamp<u32>(hills.octaves, 1, 8);
     const double size = std::max(static_cast<double>(hills.size), 1.0);
-    double sum = 0.0;
-    double weight = 0.0;
-    double scale = 1.0;
-    double amplitude = 1.0;
-    for (u32 o = 0; o < octaves; ++o) {
-        sum += amplitude * value_noise(x * scale / size, z * scale / size, hills.seed + o * 7919u);
-        weight += amplitude;
-        scale *= 2.0;
-        amplitude *= 0.5;
+    const auto fade = [](double t) { return t * t * t * (t * (t * 6.0 - 15.0) + 10.0); };
+    // An octave at a time over a stretch of the row: along it the lattice
+    // row and z's share are the octave's own, and the four lattice values
+    // change only where x crosses a lattice line (smooth value noise, -1 to
+    // 1, one lattice square per unit). Each sample's sum is added up in the
+    // octaves' order, so a row is, bit for bit, its samples one at a time.
+    constexpr usize k_stretch = 128;
+    double sums[k_stretch];
+    for (usize first = 0; first < out.size(); first += k_stretch) {
+        const usize count = std::min(k_stretch, out.size() - first);
+        std::fill(sums, sums + count, 0.0);
+        double weight = 0.0;
+        double scale = 1.0;
+        double amplitude = 1.0;
+        for (u32 o = 0; o < octaves; ++o) {
+            const u32 seed = hills.seed + o * 7919u;
+            const double zs = z * scale / size;
+            const double fz = std::floor(zs);
+            const i64 iz = static_cast<i64>(fz);
+            const double b = fade(zs - fz);
+            bool known = false;
+            i64 at = 0;
+            double v00 = 0.0, v10 = 0.0, v01 = 0.0, v11 = 0.0;
+            for (usize i = 0; i < count; ++i) {
+                const double x = x0 + static_cast<double>(first + i) * step;
+                const double xs = x * scale / size;
+                const double fx = std::floor(xs);
+                const i64 ix = static_cast<i64>(fx);
+                if (!known || ix != at) {
+                    v00 = lattice(ix, iz, seed);
+                    v10 = lattice(ix + 1, iz, seed);
+                    v01 = lattice(ix, iz + 1, seed);
+                    v11 = lattice(ix + 1, iz + 1, seed);
+                    at = ix;
+                    known = true;
+                }
+                const double a = fade(xs - fx);
+                const double low = v00 + (v10 - v00) * a;
+                const double high = v01 + (v11 - v01) * a;
+                const double value = low + (high - low) * b;
+                sums[i] += amplitude * value;
+            }
+            weight += amplitude;
+            scale *= 2.0;
+            amplitude *= 0.5;
+        }
+        for (usize i = 0; i < count; ++i) {
+            const double h = static_cast<double>(hills.base) + static_cast<double>(hills.amplitude) * sums[i] / weight;
+            out[first + i] = static_cast<float>(std::clamp(h, -static_cast<double>(k_max_terrain_height),
+                                                           static_cast<double>(k_max_terrain_height)));
+        }
     }
-    const double h = static_cast<double>(hills.base) + static_cast<double>(hills.amplitude) * sum / weight;
-    return static_cast<float>(std::clamp(h, -static_cast<double>(k_max_terrain_height),
-                                         static_cast<double>(k_max_terrain_height)));
+}
+
+float hills_height(const HillsSettings& hills, double x, double z) {
+    float h = 0.0f;
+    hills_row(hills, x, 0.0, z, {&h, 1});
+    return h;
 }
 
 } // namespace giant::world

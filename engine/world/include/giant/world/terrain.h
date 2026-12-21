@@ -16,6 +16,7 @@
 #include "giant/world/material_maps.h"
 
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -246,5 +247,8 @@ struct HillsSettings {
     u32 seed = 0;
 };
 float hills_height(const HillsSettings& hills, double x, double z);
+// A row of them along +x: out[i] is hills_height(hills, x0 + i * step, z), exactly, for a
+// fraction of the work (the lattice is looked up once a lattice square, not once a sample).
+void hills_row(const HillsSettings& hills, double x0, double step, double z, std::span<float> out);
 
 } // namespace giant::world
