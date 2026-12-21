@@ -1142,6 +1142,9 @@ int run(const Options& options) {
             editor::lay_zone_look(input.settings, state.look_now);
             input.lighting.exposure *= editor::zone_exposure(state.look_now);
         }
+        // A cutscene's shot with a focus of its own: its depth of field for as long as it drives the
+        // view (an exported frame too), the view's settings untouched.
+        if (cutscenes.drives_camera()) editor::lay_shot_focus(input.settings, cutscenes.camera_pose());
         if (cutscene_export.taking_frames()) input.settings.supersampling = cutscene_export.job().supersampling; // (export_cutscene's)
         input.display_peak_nits = state.display.peak_nits;
         // (The far field begins where the far scatter's tiles do, if nearer: they have no mesh to show before it.)

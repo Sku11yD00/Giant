@@ -236,6 +236,12 @@ GIANT_TEST("cutscenes: hostile text refused with what is wrong and where") {
                         "camera[0].pitch must be from -89 to 89"));
     GIANT_CHECK(refused(R"({"name": "a", "seconds": 5, "camera": [{"t": 0, "position": [0,0,0], "vertical_fov_degrees": 0}]})",
                         "vertical_fov_degrees must be from 10 to 120"));
+    GIANT_CHECK(refused(R"({"name": "a", "seconds": 5, "camera": [{"t": 0, "position": [0,0,0], "focus": 0.01}]})",
+                        "camera[0].focus must be from 0.05 to 100000"));
+    GIANT_CHECK(refused(R"({"name": "a", "seconds": 5, "camera": [{"t": 0, "position": [0,0,0], "focus": 2, "focus_blur": 1.5}]})",
+                        "camera[0].focus_blur"));
+    GIANT_CHECK(refused(R"({"name": "a", "seconds": 5, "camera": [{"t": 0, "position": [0,0,0], "focus": 2},
+        {"t": 1, "position": [0,0,0]}]})", "camera[1].focus must be given on every camera key or none"));
     GIANT_CHECK(refused(R"({"name": "a", "seconds": 5, "camera": [{"t": 0, "position": [0,0,0], "yaw_degrees": 9}]})",
                         "yaw_degrees is not a known key"));
     GIANT_CHECK(refused(R"({"name": "a", "seconds": 5, "clips": [{"t": 0, "entity": 3, "clip": "w", "speed": 101}]})",
@@ -279,6 +285,39 @@ GIANT_TEST("cutscenes: written as the commands beside them have it: set_camera's
                 text.find("yaw_degrees") == std::string::npos);
     Cutscene back;
     GIANT_CHECK(!load_cutscene(text, back) && back == c);
+}
+
+GIANT_TEST("cutscenes: a camera's focus is pulled from key to key by ratio, its blur evenly; saved and read back; none without it") {
+    Cutscene c;
+    GIANT_CHECK(!load_cutscene(R"({"name": "pull", "seconds": 4,
+        "camera": [{"t": 0, "position": [0, 0, 0], "focus": 1, "focus_blur": 0.2},
+                   {"t": 2, "position": [0, 0, 0], "focus": 100, "focus_blur": 1},
+                   {"t": 4, "position": [0, 0, 0], "focus": 100}]})", c));
+    GIANT_CHECK(c.camera[0].focus == 1.0f && c.camera[1].focus_blur == 1.0f && c.camera[2].focus_blur == 0.5f);
+    CameraPose p = sample_camera(c, 0.0, nullptr);
+    GIANT_CHECK(p.focus == 1.0f && near(p.focus_blur, 0.2, 1e-6));
+    p = sample_camera(c, 1.0, nullptr); // half way: 10 m, not 50.5
+    GIANT_CHECK(near(p.focus, 10.0, 1e-3) && near(p.focus_blur, 0.6, 1e-5));
+    p = sample_camera(c, 3.0, nullptr);
+    GIANT_CHECK(near(p.focus, 100.0, 1e-3) && near(p.focus_blur, 0.75, 1e-5));
+    p = sample_camera(c, 9.0, nullptr); // past the last key: held
+    GIANT_CHECK(p.focus == 100.0f && p.focus_blur == 0.5f);
+    for (int i = 0; i <= 400; ++i) { // never out of its keys' span, never a bad number
+        const CameraPose q = sample_camera(c, i * 0.01, nullptr);
+        GIANT_CHECK(q.focus >= 1.0f - 1e-4f && q.focus <= 100.0f + 1e-2f && q.focus_blur >= 0.2f - 1e-5f && q.focus_blur <= 1.0f);
+    }
+    const std::string text = save_cutscene(c);
+    Cutscene back;
+    GIANT_CHECK(text.find("\"focus\"") != std::string::npos && !load_cutscene(text, back) && back == c);
+    // The widest pull there can be stays finite.
+    c.camera[0].focus = k_min_cutscene_focus;
+    c.camera[1].focus = k_max_cutscene_focus;
+    for (int i = 0; i <= 200; ++i) GIANT_CHECK(std::isfinite(sample_camera(c, i * 0.01, nullptr).focus));
+    // A cutscene without focus: none in its pose, none in its text.
+    Cutscene plain;
+    GIANT_CHECK(!load_cutscene(R"({"name": "a", "seconds": 5, "camera": [{"t": 0, "position": [0, 1, 2]}]})", plain));
+    p = sample_camera(plain, 1.0, nullptr);
+    GIANT_CHECK(p.focus == 0.0f && p.focus_blur == 0.0f && save_cutscene(plain).find("focus") == std::string::npos);
 }
 
 GIANT_TEST("cutscenes: a scene's cutscenes are held within their totals") {

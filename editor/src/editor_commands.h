@@ -725,6 +725,10 @@ void lay_zone_look(render::RenderSettings& settings, const world::ZoneLook& look
 // What a look's exposure stops multiply the frame's light by (Lighting::exposure): at once, in
 // every exposure mode, past auto exposure's limits.
 float zone_exposure(const world::ZoneLook& look);
+// A cutscene shot's own depth of field (its camera keys' `focus`) laid over one frame's settings:
+// sharp at pose.focus metres, the sharp band and its falloff in proportion to it (near focus, a thin
+// band), blurred as much as pose.focus_blur. A pose without focus leaves the settings as they are.
+void lay_shot_focus(render::RenderSettings& settings, const world::CameraPose& pose);
 // Once a frame (main): finished copies said in the log, looked at again and picked in the Assets panel.
 void take_imports(EditorState& state);
 // The person's answer to EditorState::mods_scripts_request, given in the editor's window (the panels'
