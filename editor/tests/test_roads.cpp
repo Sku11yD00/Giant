@@ -790,7 +790,7 @@ GIANT_TEST("road wear: a long footprint clears only the wear wholly inside its b
     PhysicsState::DentMark d;
     d.dent.radius = 2.5;
     d.dent.depth = 0.3f;
-    d.dent.stretch = 4.0f; // (10 m long, 5 m wide, along the road)
+    d.dent.stretch = 8.0f; // (40 m long, 5 m wide, along the road: holds some wear whatever the seed)
     d.x = 100.0;
     d.z = 40.0;
     std::vector<CellCoord> dented;
@@ -802,7 +802,7 @@ GIANT_TEST("road wear: a long footprint clears only the wear wholly inside its b
     // (As the bowl test has it: the stamp's box's outline.)
     const auto in_bowl = [&](const render::Decal& w) {
         for (const DVec3& p : outline(w, true)) {
-            const double a = (p.x - d.x) / 10.0, b = (p.z - d.z) / 2.5;
+            const double a = (p.x - d.x) / 20.0, b = (p.z - d.z) / 2.5;
             if (a * a + b * b > 1.0 + 1e-6) return false;
         }
         return true;
