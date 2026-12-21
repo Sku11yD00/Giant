@@ -5,7 +5,7 @@
 //   giant_editor [--frames N] [--backend null|d3d12] [--software] [--hidden] [--background]
 //                [--debug-layer] [--require-validation] [--no-vsync] [--mcp]
 //                [--scripts path/to/Scripts.dll] [--allow-mods-scripts-by-command]
-//                [--allow-scripts-by-command] [--chat-asks]
+//                [--allow-scripts-by-command] [--chat-asks] [--muted]
 //                [--game path/to/world [--player-settings file]] [--foliage-instances N]
 //
 // With game.json beside it (a folder made by package_game) the program is
@@ -29,6 +29,8 @@
 // --foliage-instances N: room for N instances of GPU foliage a frame (RendererDesc::
 // foliage_instances; 4096 to 4194304, 64 bytes each; default 524288): dense grass grown past
 // it is thinned alike. Set at start-up, never mid-game (stress tests of denser fields).
+// --muted starts the run with every sound muted (the gates and probes, beside someone's own
+// work): the toolbar's speaker button, Ctrl+M or mute_sounds lets them be heard again. Not kept.
 #include "chat_bridge.h"
 #include "editor_commands.h"
 #include "lakes_filling.h"
@@ -168,6 +170,7 @@ struct Options {
     bool allow_mods_scripts_by_command = false; // automated runs: enable_mod allows a mod's scripts without asking the person
     bool allow_scripts_by_command = false;      // automated runs: load_scripts loads a file without asking the person
     bool chat_asks = false;                     // Claude's changes from the chat wait for the person even with --hidden
+    bool muted = false;                         // every sound muted for this run (EditorLayout::mute_for_run)
     std::string game_name;       // a packaged game's (game.json beside the program): its window's title, its settings' folder
     std::string player_settings; // a game: the file its settings are kept in (empty: in the person's settings folder)
     std::string game; // a world folder to run as a game (its menus lead, no editor panels); empty: the editor
@@ -240,6 +243,8 @@ bool parse_options(const std::vector<std::string>& argv, Options& out) {
             out.allow_scripts_by_command = true;
         } else if (arg == "--chat-asks") {
             out.chat_asks = true;
+        } else if (arg == "--muted") {
+            out.muted = true;
         } else if (arg == "--foliage-instances" && i + 1 < argc) {
             const u64 n = std::strtoull(argv[++i].c_str(), nullptr, 10);
             if (n < 4096 || n > (u64{1} << 22)) {
@@ -814,6 +819,8 @@ int run(const Options& options) {
     editor::WeatherShelter weather_shelter; // how much cover the listener is under (the rain, wind and thunder heard by it)
     if (!options.hidden) audio.open_device();
     state.audio = &audio;
+    if (options.muted) state.layout.mute_for_run();
+    audio.mixer().muted.store(state.layout.muted(), std::memory_order_relaxed); // (before the first frame; again each frame)
     editor::GameSaves saves; // beside the open world; its job waited for before what it reads goes
     state.saves = &saves;
     editor::connect_blows(state); // shots and blasts reach the swings and the cloth
@@ -1129,6 +1136,12 @@ int run(const Options& options) {
             input.sky.ground_color = state.scene.terrain.material.base_color;
         }
         input.settings = state.render_settings;
+        // The look of the places the view stands in (look zones), over the view's own settings.
+        state.look_now = world::look_at(state.scene.look_zones, input.view.position, &state.look_zones_in);
+        if (state.look_zones_in > 0) {
+            editor::lay_zone_look(input.settings, state.look_now);
+            input.lighting.exposure *= editor::zone_exposure(state.look_now);
+        }
         if (cutscene_export.taking_frames()) input.settings.supersampling = cutscene_export.job().supersampling; // (export_cutscene's)
         input.display_peak_nits = state.display.peak_nits;
         // (The far field begins where the far scatter's tiles do, if nearer: they have no mesh to show before it.)
@@ -1564,6 +1577,7 @@ int run(const Options& options) {
                 audio.mixer().volume.store(volume_before_export);
             }
         }
+        audio.mixer().muted.store(state.layout.muted(), std::memory_order_relaxed); // (the toolbar's speaker button)
         // A view that jumped (view_jump.h): the world round it comes in with a loading screen's
         // shares until it is in. Not in a game being played, where heavier frames are hitches (its
         // fast travel raises the loading screen itself). What is counted as coming is what the

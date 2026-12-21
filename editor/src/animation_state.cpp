@@ -1099,6 +1099,41 @@ void AnimationState::pose(Timed timed) {
                 if (!a.held_pose && a.speech != nullptr && a.rig == LipRig::jaw) {
                     open_jaw(a.jaw, jaw_openness(audio::sample_visemes(*a.speech, a.speech_seconds)), a.local);
                 }
+                // The mouth shapes (and the rest) set before the bones: a Character Creator jaw turns by them.
+                if (!a.morphs.empty()) {
+                    a.player.evaluate_morphs(s.clips, a.scratch, a.morphs);
+                    // Within what the renderer takes (a file's weight or a
+                    // cubic key's overshoot past it would lose the whole pose).
+                    for (usize t = 0; t < a.morphs.size(); ++t) {
+                        if (a.holding[t] != 0) a.morphs[t] = a.held[t];
+                        a.morphs[t] = !std::isnan(a.morphs[t]) ? std::clamp(a.morphs[t], -render::k_max_morph_weight,
+                                                                               render::k_max_morph_weight)
+                                                                 : 0.0f;
+                    }
+                    // Swelled by a growth pulse (set_swell): its swell morphs over the clip's (not those held).
+                    if (!a.held_pose) {
+                        for (const auto& [t, w] : a.swell_morphs) {
+                            if (t < a.morphs.size() && a.holding[t] == 0) {
+                                a.morphs[t] = std::clamp(a.morphs[t] + w, -render::k_max_morph_weight, render::k_max_morph_weight);
+                            }
+                        }
+                    }
+                    if (a.speech != nullptr) apply_lips(a.lips, audio::sample_visemes(*a.speech, a.speech_seconds), a.morphs);
+                }
+                // A Character Creator face's mouth shapes open its lips; its jaw joint opens the
+                // jaw itself (teeth, tongue and chin): turned by how far they are set.
+                if (!a.cc_jaw_found) {
+                    a.cc_jaw_found = true;
+                    a.cc_jaw = find_jaw(s.skeleton);
+                    a.cc_jaw_morphs = cc_jaw_morphs(s.clusters().morphs, s.skeleton, a.cc_jaw);
+                }
+                if (!a.held_pose && !a.cc_jaw_morphs.empty()) {
+                    float open = 0.0f;
+                    for (const auto& [t, share] : a.cc_jaw_morphs) {
+                        if (t < a.morphs.size() && a.morphs[t] > 0.0f) open += a.morphs[t] * share;
+                    }
+                    open_jaw(a.cc_jaw, std::isfinite(open) ? std::clamp(open, 0.0f, 1.0f) : 0.0f, a.local, k_cc_jaw_open_degrees);
+                }
                 if (!a.held_pose) {
                     if (a.reaching) {
                         anim::apply_reach(s.skeleton, a.reach_joints, a.reach, a.local, a.model);
@@ -1135,30 +1170,12 @@ void AnimationState::pose(Timed timed) {
                 const anim::Bounds b = anim::pose_bounds(a.model, a.skin, s.joint_radius);
                 a.bounds = {b.center, b.radius};
                 if (!a.morphs.empty()) {
-                    a.player.evaluate_morphs(s.clips, a.scratch, a.morphs);
-                    // Within what the renderer takes (a file's weight or a
-                    // cubic key's overshoot past it would lose the whole pose).
-                    for (usize t = 0; t < a.morphs.size(); ++t) {
-                        if (a.holding[t] != 0) a.morphs[t] = a.held[t];
-                        a.morphs[t] = !std::isnan(a.morphs[t]) ? std::clamp(a.morphs[t], -render::k_max_morph_weight,
-                                                                               render::k_max_morph_weight)
-                                                                 : 0.0f;
-                    }
-                    // Swelled by a growth pulse (set_swell): its swell morphs over the clip's (not those held).
-                    if (!a.held_pose) {
-                        for (const auto& [t, w] : a.swell_morphs) {
-                            if (t < a.morphs.size() && a.holding[t] == 0) {
-                                a.morphs[t] = std::clamp(a.morphs[t] + w, -render::k_max_morph_weight, render::k_max_morph_weight);
-                            }
-                        }
-                    }
                     // Its soft parts without bones spring by their morphs (jiggle.h), over the clip's.
                     if (jiggles && !s.soft_parts.empty()) {
                         jiggle_soft_parts(jiggle_settings, s.skeleton, s.soft_parts, a.soft, a.at, a.model, a.morphs, a.holding, sprung,
                                           kick);
                     }
                     if (jiggles && jiggle_out(a.soft)) a.jiggling = true; // (kicked or swinging now: posed again)
-                    if (a.speech != nullptr) apply_lips(a.lips, audio::sample_visemes(*a.speech, a.speech_seconds), a.morphs);
                 }
             }
         });

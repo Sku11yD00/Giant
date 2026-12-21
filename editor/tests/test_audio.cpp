@@ -230,6 +230,27 @@ GIANT_TEST("editor audio: record_audio writes what arrives when; load_sound read
     GIANT_CHECK(!commands.execute("get_audio", Json::object(), ai::ExecuteOptions{}).ok);
 }
 
+GIANT_TEST("editor audio: mute_sounds mutes the mixer and says so; with no audio it still keeps the setting") {
+    Fixture f;
+    ai::CommandResult r = f.run("mute_sounds");
+    GIANT_CHECK(r.ok && r.value["muted"] == true && f.state.layout.muted() && f.audio.mixer().muted.load());
+    r = f.run("get_audio");
+    GIANT_CHECK(r.ok && r.value["muted"] == true && r.value.contains("gain"));
+    r = f.run("mute_sounds", {{"on", false}});
+    GIANT_CHECK(r.ok && r.value["muted"] == false && !f.state.layout.muted() && !f.audio.mixer().muted.load());
+    // A run started muted (--muted) is let go by the command.
+    f.state.layout.mute_for_run();
+    r = f.run("mute_sounds", {{"on", false}});
+    GIANT_CHECK(r.ok && !f.state.layout.muted());
+    GIANT_CHECK(!f.run("mute_sounds", {{"on", "yes"}}).ok);
+    GIANT_CHECK(!f.commands.can_undo()); // view state
+
+    EditorState none;
+    ai::CommandRegistry commands;
+    register_audio_commands(commands, none);
+    GIANT_CHECK(commands.execute("mute_sounds", Json::object(), ai::ExecuteOptions{}).ok && none.layout.muted());
+}
+
 namespace {
 
 // A voice-like line, `seconds` long: a 140 Hz buzz swelling and fading as syllables do.

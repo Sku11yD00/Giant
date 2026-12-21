@@ -64,10 +64,21 @@ follow without touching the renderer.
   never touch the heaps directly.
 - **Vertex pulling.** No vertex buffers or input layouts: vertex shaders read
   what they need from buffers by `SV_VertexID`. Index buffers stay (32-bit).
+- **The log's console.** `log_message` runs its sinks on the thread that logs
+  and queues the line for stderr; one thread of the log's own writes them
+  (`core/src/log.cpp`). A console nobody reads (a window with text selected,
+  a shell's redirect) once held the frame for 85 to 2500 ms behind a single
+  info line; now only an error waits for its line to be written, by itself.
+  Past 4096 lines or 1 MiB waiting, lines are counted and left out. A crash
+  writes what is queued if the writer is not in the way.
 - **Frames.** `begin_frame(swap_chain or null)` returns the frame's command
   list; `end_frame` submits (and presents). Two frames in flight live on the
   device. Destroying anything is deferred until the GPU is done with it, so it
-  is safe mid-frame. Per-frame transient memory (`allocate`, `upload`) holds
+  is safe mid-frame. (The CPU side of a removed mesh, its vertices, streaming
+  bytes and voxel cache, hundreds of megabytes for a detailed one, is let go
+  of by `free_later` (`giant/core/free_later.h`) on one deferred thread:
+  freed on the frame's thread, two dozen relief tiles dropped at once were a
+  140 ms frame.) Per-frame transient memory (`allocate`, `upload`) holds
   constants, instance lists, streamed geometry and UI geometry; each slot
   makes 32 MiB of it at init (the default streaming budget), so a streaming
   burst does not create upload buffers mid-frame.
@@ -1182,6 +1193,54 @@ and some 225,000 to 235,000. The same kind and seed give the same tree on every 
   five such trees as kits at a spacing given, looks from four places
   (under, at the edge, over, far) and prints the frame's times and the
   GPU's passes for each, with a screenshot.
+
+### Plant assemblies (like Unreal's Nanite assemblies)
+
+A tree made whole stores every leaf once per tree kind and seed. An
+**assembly** (`geometry/assembly.h`) stores a plant as a few part meshes
+(a trunk, three branchlet variants with their twigs and leaves) and a
+list of placements (part, position, rotation, scale) that repeat them,
+up to 65,536 placements and 256 parts. A broadleaf stores ~12,000 leaf
+triangles but draws ~245,000; a conifer ~500,000.
+
+- **Far mesh.** `assembly_far_mesh` places every part, then simplifies
+  wood with meshoptimizer and merges leaves pairwise along a Morton
+  curve with the same error measure as `build_piece_clusters`, under
+  `far_error` (default 5 cm: parts swap in about 90 m off at 4K). The far
+  mesh is a normal cluster mesh: culling, LOD, shadows and the voxel
+  world see it like any other.
+- **Parts near the camera.** `Renderer::set_assembly(far, parts,
+  far_error)` ties placements to the far mesh. Each frame the CPU
+  (`pick_assemblies`) takes the drawn plants whose far mesh would show
+  its error (more than the LOD threshold in pixels, within
+  `assembly_reach`; once in parts, until under 0.8 of it), nearest first
+  within the room, and `assembly.slang` writes their parts as instances
+  into the generated room of the instance store, ahead of GPU foliage.
+  Their far instance gets its not-drawn bit. The view's frustum is left
+  out of the choice, so turning round changes nothing; shadows and
+  mirrors see the parts, and a plant that changes between parts and far
+  mesh dirties the sun pages and lamp tiles under it. The room
+  (`RendererDesc::assembly_instances`, 2^18 at most) grows in powers of
+  two to the most parts asked for. Stats: `assemblies.{plants, parts,
+  wanted}`; past the room the farthest stay far meshes.
+- **Far error and scale.** Each part is simplified within `far_error`
+  over its largest placement's scale, so centimetre parts placed at
+  0.01 or parts placed at 100x stay within it once placed.
+- **Files.** `.assembly` text: `assembly 1`, `far_error x`, `part <name>
+  <mesh.glb|fbx> [material]`, `place <part> x y z qx qy qz qw sx sy sz`.
+  The editor loads `plant.assembly` (or `plant.assembly|material`) and
+  `@assembly/<broadleaf|conifer>/<seed>/<wood|leaves>` procedural ones.
+  Plants exported from Unreal packs stay on the user's machine.
+- **Files' parts** must sit beside the `.assembly` file or in a folder
+  under it (no absolute paths, nothing up out of it).
+- **Frame budget.** Importing an assembly builds its far mesh on the
+  thread that asks (~1 s for a procedural broadleaf's leaves in a dev
+  build): load them while the scene comes in, and use a few seeds per
+  kind (each seed is its own meshes). The last tree grown is kept for
+  its wood and leaves.
+- **Limits.** Parts sway about their own base; the voxel world holds
+  only the far mesh; a file's material group draws with its first
+  part's look.
 
 ## World cells (N3 part 1)
 
@@ -2684,7 +2743,27 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
     it moves saturation a little too, as a film's does. Light is held
     under 65504 before any curve, so a blazing highlight never makes
     inf / inf. Bad values (NaN, out of range)
-    are clamped or fall back on the CPU. The curve and look go in the
+    are clamped or fall back on the CPU. The picture's look
+    (`picture_look`, post.slang `look_of`): white balance
+    (`grade_temperature`, `grade_tint`: a multiplier on the light before
+    the curve, a white's brightness kept), then on the tone mapped colour
+    lift, gamma and gain a channel, a vignette and film grain (a hash of
+    the pixel and the frame: no texture, nothing kept between frames, a
+    grain a screen pixel under supersampling). It rides the image's last
+    pass in its push constants behind one flag bit, so the defaults cost
+    nothing and give the same image to the bit; an HDR screen's
+    highlights over the paper white keep their range (only gain and the
+    vignette scale them). Depth of field (`focus_look`, post.slang
+    `cs_dof`; off by default): one compute pass at half size reads the
+    light and the depth, works out each pixel's blur from its distance
+    (a sharp band round the focus, then a linear falloff each side) and
+    gathers 24 taps on a spiral turned pixel to pixel; a tap behind the
+    pixel spreads no further than the pixel's own blur (a sharp thing
+    keeps its edge), a tap in front spreads by its own. The image's last
+    pass mixes the result in by its alpha before bloom and exposure. It
+    uses this frame only; its target is made with the frame's others, so
+    turning it on makes nothing. Its numbers ride PostPush's look fields
+    in its own dispatch (the push stays 112 bytes). The curve and look go in the
     frame constants (`FrameConstants::tone_mapper`, `tone`), and every
     place that tone maps (post, the dust over a flat background, hair and
     particles over what is shown as it is) calls `tone_map_frame`, a
@@ -9917,6 +9996,26 @@ flying shot's flight is cut at the first thing its aim meets (a thin
 board it would go through, or a glance off, are not followed; a resolved
 shot is); the far ground past the terrain's tiles is not met; there is no
 Doppler, and wind does not carry sound.
+
+Look zones (Unity's local Volumes; `world/look_zone.h`, editor
+`look_zone_commands.cpp`): a box or sphere with a picture look of its own
+(`ZoneLook`: white balance, lift, gamma, gain, vignette, grain, exposure
+stops, saturation, contrast, each "nothing" by default), kept with the
+scene or the world's index as text (only what is not a default written).
+Each frame main asks `world::look_at` for the looks at the camera: every
+zone's weight (0 outside, rising over `blend` metres in, `strength` at
+most; a reach test first, so far zones cost a few multiplies) and the
+looks laid one over the other as sums and products, so their order does
+not matter and vignettes and grain never pass 1 (a vignette begins at
+the zones' starts weighed by their vignettes; the whole is held to what
+one zone may ask). `lay_zone_look` puts the result over a copy of the
+view's render settings for the frame, held to their ranges;
+`render_settings` itself is never written. A look's exposure stops are
+not a setting: `zone_exposure` multiplies the frame's
+`Lighting::exposure`, so they apply at once, with auto exposure on or
+off and past its limits (it measures the light before exposure, so it
+does not fight them). Nothing is made
+or kept: 256 zones all round the camera cost a few microseconds.
 
 Sound emitters and reverb zones (s&box's sound points and Steam Audio
 reverb, Unity's AudioSource and AudioReverbZone; `world/soundscape.h`,

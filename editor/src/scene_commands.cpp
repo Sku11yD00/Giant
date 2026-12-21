@@ -230,6 +230,11 @@ Json mesh_json(const MeshLibrary::Mesh& m) {
               {"materials", m.file_materials},
               {"warnings", m.warnings}};
     if (!m.character_creator.empty()) j["character_creator"] = m.character_creator;
+    if (!m.assembly_parts.empty()) {
+        // An assembly: `triangles` is its merged far mesh's; these are its parts'.
+        j["assembly"] = {{"parts", m.assembly_parts.size()}, {"placements", m.assembly_placements},
+                         {"stored_triangles", m.assembly_stored_triangles}, {"drawn_triangles", m.assembly_drawn_triangles}};
+    }
     if (m.skinned != nullptr && m.skinned->wrinkles != nullptr) {
         // A face's expression wrinkles: the part they are on, and how many rules (crease families) came in.
         j["wrinkles"] = {{"part", m.skinned->wrinkles->part}, {"rules", m.skinned->wrinkles->rules.size()}};
@@ -979,6 +984,8 @@ Json render_settings_json(const EditorState& state) {
             {"shadow_softness", state.render_settings.shadow_softness},
             {"foliage", state.render_settings.foliage},
             {"foliage_distance", state.render_settings.foliage_distance},
+            {"assemblies", state.render_settings.assemblies},
+            {"assembly_reach", state.render_settings.assembly_reach},
             {"grass_shade", state.render_settings.grass_shade},
             {"far_grass", state.render_settings.far_grass},
             {"character_occlusion", state.render_settings.character_occlusion},
@@ -1011,6 +1018,19 @@ Json render_settings_json(const EditorState& state) {
             {"tone_white", state.render_settings.tone_white},
             {"tone_contrast", state.render_settings.tone_contrast},
             {"tone_saturation", state.render_settings.tone_saturation},
+            {"grade_temperature", state.render_settings.grade_temperature},
+            {"grade_tint", state.render_settings.grade_tint},
+            {"grade_lift", vec3_json(state.render_settings.grade_lift)},
+            {"grade_gamma", vec3_json(state.render_settings.grade_gamma)},
+            {"grade_gain", vec3_json(state.render_settings.grade_gain)},
+            {"vignette", state.render_settings.vignette},
+            {"vignette_start", state.render_settings.vignette_start},
+            {"film_grain", state.render_settings.film_grain},
+            {"depth_of_field", state.render_settings.depth_of_field},
+            {"dof_focus", state.render_settings.dof_focus},
+            {"dof_range", state.render_settings.dof_range},
+            {"dof_falloff", state.render_settings.dof_falloff},
+            {"dof_blur", state.render_settings.dof_blur},
             {"hdr_output", state.render_settings.hdr_output},
             {"hdr_paper_white_nits", state.render_settings.hdr_paper_white_nits},
             {"hdr_peak_nits", state.render_settings.hdr_peak_nits},
@@ -1098,6 +1118,7 @@ Json render_settings_json(const EditorState& state) {
               {"foliage", {{"kinds", s.foliage_kinds}, {"grown", s.foliage_grown}, {"wanted", s.foliage_wanted},
                            {"room", s.foliage_room},
                            {"ground_waiting", s.foliage_ground_waiting}, {"thin", s.foliage_thin}}},
+              {"assemblies", {{"plants", s.assembly_plants}, {"parts", s.assembly_parts}, {"wanted", s.assembly_wanted}}},
               {"water", {{"triangles", s.water_triangles}, {"dropped", s.water_dropped}, {"overflow", s.water_overflow},
                          {"broken_lakes", state.water_broken_lakes}, {"underwater", s.underwater},
                          {"swell", state.water_swell},
@@ -2615,7 +2636,18 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "(Uchimura's), lottes (AMD's), reinhard, reinhard_luminance (hue kept), unreal_classic (Unreal Engine 3's), linear "
          "(none, clipped) or exposure_bands (an exposure check: one-stop colour bands, cyan middle grey). tone_white: the "
          "exposed light that comes out white with aces, filmic, lottes and both reinhards (default 6). tone_contrast: stops from middle "
-         "grey scaled before the curve (default 1: none). tone_saturation: colour after it (default 1; 0 grey). hdr_output (default on): HDR10 output where the window's screen is in "
+         "grey scaled before the curve (default 1: none). tone_saturation: colour after it (default 1; 0 grey). "
+         "The picture's look (Unity's and Godot's colour adjustments; in the image's last pass, free when all are their "
+         "defaults): grade_temperature (-1 cool to 1 warm) and grade_tint (-1 green to 1 magenta), the white balance before the "
+         "tone mapper; grade_lift ([r, g, b], -0.5 to 0.5: added to the darks), grade_gamma ([r, g, b], 0.25 to 4: the "
+         "middle, over 1 brighter) and grade_gain ([r, g, b], 0 to 4: times all) after it; vignette (0 to 1: the corners "
+         "darkened) from vignette_start of the way out to the corner (0 to 0.95, default 0.4); film_grain (0 to 1: fine "
+         "noise anew each frame, nothing blended between frames). depth_of_field (default off; for cutscenes, photos and "
+         "close-ups): what is dof_range metres either side of dof_focus metres from the camera stays sharp (defaults 1 and "
+         "10); past that it blurs, fully so dof_falloff metres further on (default 10; nearer than the focus over the same "
+         "or what room there is), by dof_blur at most (0 to 1, default 0.5: of 1.5% of the picture's height in radius). One "
+         "pass at half size from this frame alone; off, it costs nothing. Particles and other see-through things blur as "
+         "what is behind them. hdr_output (default on): HDR10 output where the window's screen is in "
          "HDR mode (Windows' Use HDR): the picture as on an SDR screen up to the middle of the curve, highlights carried on to "
          "the screen's peak; hdr_paper_white_nits how bright white paper and the UI are (80 to 1000, default 200), "
          "hdr_peak_nits the brightest shown (400 to 10000; 0, the default: the screen's own). last_frame.hdr says if it is on "
@@ -2678,6 +2710,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"shadow_softness", number(0, 4, "How soft the sun's shadows get with distance from what casts them. 1: the real sun; 0.5: the default; 0: hard.")},
                 {"foliage", {{"type", "boolean"}, {"description", "Dense scatter layers (grass, twigs, pebbles) grown by the GPU about the camera. Default on."}}},
                 {"foliage_distance", number(0.25, 2, "Times each dense layer's reach it grows out to. Default 1.")},
+                {"assemblies", {{"type", "boolean"}, {"description", "Plants made as assemblies (a trunk and parts placed many times) drawn near as their parts, far as one merged mesh. Default on; off: always the merged mesh."}}},
+                {"assembly_reach", number(0, 100000, "Metres out to which assemblies may be drawn as their parts (where their merged mesh would show). Default 400.")},
                 {"far_grass", number(0, 1, "Past where dense grass grows (the last third of its reach, and on), the ground takes its colour by how thick it stands there, times this. Default 1; 0: bare ground past the grass.")},
                 {"grass_shade", number(0, 4, "How dark dense grass makes the ground and its own lower blades (the sun and sky through its leaf). Default 1; 0: none.")},
                 {"character_occlusion", {{"type", "boolean"}}},
@@ -2712,6 +2746,19 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"tone_white", number(0.5, 64, "Exposed light that comes out white with aces, filmic, lottes and both reinhards. Default 6.")},
                 {"tone_contrast", number(0.5, 2, "Contrast around middle grey before the tone mapper. Default 1: none.")},
                 {"tone_saturation", number(0, 2, "Colour after the tone mapper. Default 1; 0 grey.")},
+                {"grade_temperature", number(-1, 1, "White balance: -1 cool (blue) to 1 warm (orange). Default 0.")},
+                {"grade_tint", number(-1, 1, "White balance: -1 green to 1 magenta. Default 0.")},
+                {"grade_lift", triple(-0.5, 0.5, "[r, g, b] added to the darks of the tone mapped image, none at white. Default 0.")},
+                {"grade_gamma", triple(0.25, 4, "[r, g, b] the middle of the tone mapped image; over 1 brighter. Default 1.")},
+                {"grade_gain", triple(0, 4, "[r, g, b] times the tone mapped image. Default 1.")},
+                {"vignette", number(0, 1, "How dark the picture's corners go. Default 0: none.")},
+                {"vignette_start", number(0, 0.95, "Where the vignette begins, of the way from the middle to a corner. Default 0.4.")},
+                {"film_grain", number(0, 1, "Fine noise over the picture, anew each frame. Default 0: none.")},
+                {"depth_of_field", {{"type", "boolean"}}},
+                {"dof_focus", number(0.05, 100000, "Depth of field: metres from the camera to what is sharp. Default 10.")},
+                {"dof_range", number(0, 100000, "Depth of field: metres either side of the focus that stay sharp. Default 1.")},
+                {"dof_falloff", number(0.01, 100000, "Depth of field: metres past the sharp band to full blur. Default 10.")},
+                {"dof_blur", number(0, 1, "Depth of field: the most blur. Default 0.5.")},
                 {"hdr_output", {{"type", "boolean"}}},
                 {"hdr_paper_white_nits", number(80, 1000, "HDR: how bright white paper (SDR white, the UI) is, nits. Default 200.")},
                 {"hdr_peak_nits", number(0, 10000, "HDR: the brightest shown, nits (400 to 10000); 0, the default: the screen's own.")},
@@ -2825,6 +2872,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.shadow_softness = args.value("shadow_softness", r.shadow_softness);
              r.foliage = args.value("foliage", r.foliage);
              r.foliage_distance = args.value("foliage_distance", r.foliage_distance);
+             r.assemblies = args.value("assemblies", r.assemblies);
+             r.assembly_reach = args.value("assembly_reach", r.assembly_reach);
              r.grass_shade = args.value("grass_shade", r.grass_shade);
              r.far_grass = args.value("far_grass", r.far_grass);
              r.character_occlusion = args.value("character_occlusion", r.character_occlusion);
@@ -2861,6 +2910,19 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.tone_white = args.value("tone_white", r.tone_white);
              r.tone_contrast = args.value("tone_contrast", r.tone_contrast);
              r.tone_saturation = args.value("tone_saturation", r.tone_saturation);
+             r.grade_temperature = args.value("grade_temperature", r.grade_temperature);
+             r.grade_tint = args.value("grade_tint", r.grade_tint);
+             if (args.contains("grade_lift")) r.grade_lift = vec3_from(args["grade_lift"]);
+             if (args.contains("grade_gamma")) r.grade_gamma = vec3_from(args["grade_gamma"]);
+             if (args.contains("grade_gain")) r.grade_gain = vec3_from(args["grade_gain"]);
+             r.vignette = args.value("vignette", r.vignette);
+             r.vignette_start = args.value("vignette_start", r.vignette_start);
+             r.film_grain = args.value("film_grain", r.film_grain);
+             r.depth_of_field = args.value("depth_of_field", r.depth_of_field);
+             r.dof_focus = args.value("dof_focus", r.dof_focus);
+             r.dof_range = args.value("dof_range", r.dof_range);
+             r.dof_falloff = args.value("dof_falloff", r.dof_falloff);
+             r.dof_blur = args.value("dof_blur", r.dof_blur);
              r.hdr_output = args.value("hdr_output", r.hdr_output);
              r.hdr_paper_white_nits = args.value("hdr_paper_white_nits", r.hdr_paper_white_nits);
              r.hdr_peak_nits = args.value("hdr_peak_nits", r.hdr_peak_nits);

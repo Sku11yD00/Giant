@@ -49,6 +49,7 @@ namespace giant::render {
 namespace gpu {
 struct MeshEntry; // src/gpu_layout.h
 struct FoliageGrow;
+struct AssemblyPlacement;
 struct Material;
 struct MaterialWind;
 struct GpuOccluder;
@@ -488,6 +489,15 @@ struct Instance {
     // nothing, and so drawn as a mesh at every distance (the far field
     // never stands in for it). It bounces no light.
     bool moves = false;
+};
+
+// A placement of an assembly's part (Renderer::set_assembly; geometry/assembly.h): the part's
+// mesh, and its transform in the plant's space (scale, then rotation, then position).
+struct AssemblyPart {
+    MeshId mesh = k_no_mesh;
+    Vec3 position{};
+    Quat rotation{};
+    Vec3 scale{1.0f, 1.0f, 1.0f};
 };
 
 // Small foliage the GPU grows round the camera each frame (PCG piece 3):
@@ -1145,6 +1155,11 @@ struct RenderSettings {
     // kind's reach times this, 0.25 to 2).
     bool foliage = true;
     float foliage_distance = 1.0f;
+    // Assemblies (set_assembly; GPU culling only, the lit view): plants near the camera drawn as
+    // their parts, where their merged far mesh would show its error, out to this many metres at
+    // most (0: always the far mesh).
+    bool assemblies = true;
+    float assembly_reach = 400.0f;
     // The grass's shade (lit views): GPU foliage's blades cast no shadows,
     // so the sun and sky a field of them takes from the ground and its own
     // lower blades go by how much leaf it holds there, times this (0 to 4;
@@ -1268,6 +1283,45 @@ struct RenderSettings {
     float tone_white = 6.0f;
     float tone_contrast = 1.0f;
     float tone_saturation = 1.0f;
+    // The picture's look (lit views; Unity's and Godot's colour
+    // adjustments), all of it in the image's last pass, on the pixel it
+    // already shades: no pass, no texture, and nothing at all when every
+    // value is its default (the image is then the same to the bit).
+    // grade_temperature: the white balance, -1 cool (blue) to 1 warm
+    // (orange); grade_tint: -1 green to 1 magenta; both on the light
+    // before the tone mapper, the brightness kept. Then on the tone mapped
+    // image, a channel each: grade_lift (-0.5 to 0.5: added to the darks,
+    // fading out to none at white), grade_gamma (0.25 to 4: the middle;
+    // over 1 brighter) and grade_gain (0 to 4: times all).
+    float grade_temperature = 0.0f;
+    float grade_tint = 0.0f;
+    Vec3 grade_lift{0.0f, 0.0f, 0.0f};
+    Vec3 grade_gamma{1.0f, 1.0f, 1.0f};
+    Vec3 grade_gain{1.0f, 1.0f, 1.0f};
+    // vignette: the corners darkened as a lens does (0 none to 1 black
+    // corners), from vignette_start of the way out from the middle to the
+    // corner (0 to 0.95), smoothly.
+    float vignette = 0.0f;
+    float vignette_start = 0.4f;
+    // film_grain: fine noise a frame alike over the picture (0 none to 1
+    // heavy), less in the brights; made anew each frame from the pixel's
+    // place (no texture, nothing kept between frames), a grain a screen
+    // pixel whatever supersampling draws at.
+    float film_grain = 0.0f;
+    // Depth of field (lit views; off by default, for cutscenes, photo mode
+    // and close-ups): what is `dof_range` metres either side of
+    // `dof_focus` metres from the camera stays sharp; beyond that it
+    // blurs, reaching full blur `dof_falloff` metres further on (nearer
+    // than the focus: over the same distance, or what room there is). The
+    // blur at full is `dof_blur` (0 to 1) of 1.5% of the picture's height
+    // in radius. One pass at half size from this frame's light and depth
+    // (24 taps a pixel), mixed in by the image's last pass: nothing from
+    // frames before, and off it costs nothing but its half-size target.
+    bool depth_of_field = false;
+    float dof_focus = 10.0f;   // metres, 0.05 to 100000
+    float dof_range = 1.0f;    // metres, 0 to 100000
+    float dof_falloff = 10.0f; // metres, 0.01 to 100000
+    float dof_blur = 0.5f;     // 0 to 1
     // HDR output. hdr_output: asks the window for HDR10 back buffers where
     // the screen is in HDR mode (the editor's swap chain follows it; the
     // renderer draws HDR whenever its target is rgb10a2_unorm). Its
@@ -1844,6 +1898,9 @@ struct RenderStats {
     u32 foliage_room = 0;       // RendererDesc::foliage_instances: the most it may grow a frame
     u32 foliage_grown = 0;      // instances grown (from the GPU a frame or two late; at most RendererDesc::foliage_instances)
     u32 foliage_wanted = 0;     // instances the kinds asked for: past foliage_grown, the rest were left out
+    u32 assembly_plants = 0;    // plants drawn as their parts (from the GPU a frame or two late)
+    u32 assembly_parts = 0;     // their parts drawn as instances (at most RendererDesc::assembly_instances)
+    u32 assembly_wanted = 0;    // parts the plants near enough asked for: past assembly_parts, the farthest stayed far meshes
     float foliage_thin = 1.0f;  // the share of each kind's density grown: under 1 while it asks for more than there is room for
     u32 particles = 0;          // alive (the ring's span from the oldest alive to the newest)
     u32 particles_born = 0;     // born this frame
@@ -1925,6 +1982,10 @@ struct RendererDesc {
     // little over half; with 24- to 48-blade clumps that is millions of
     // blades for about a millisecond on a fast GPU.
     u32 foliage_instances = 1u << 19;
+    // Assemblies: room for the parts of plants drawn near as theirs (64 bytes each, after the
+    // scene's instances; 0: always far meshes). 2^18 (16 MiB): about 130 broadleaf trees of the
+    // sandbox's assembly kind as parts (wood and leaves), the nearest first.
+    u32 assembly_instances = 1u << 18;
     u64 foliage_ground_bytes_per_frame = 2ull << 20;
     // The voxel world: its levels, and GPU memory for its bricks (2176
     // bytes each; the default is 68 MiB).
@@ -2032,6 +2093,33 @@ inline constexpr double k_skin_ball_slack_texels = 0.5;
 inline constexpr u32 k_skin_ball_boxes = 256;
 inline constexpr u32 k_skin_ball_lamp_boxes = 32;
 
+// The picture's look as the image's last pass takes it (RenderSettings'
+// grade_*, vignette and film_grain, kept in range): for the renderer, and
+// for tests and tools that want the numbers.
+struct PictureLook {
+    float balance[3] = {1.0f, 1.0f, 1.0f}; // times the light before the tone mapper
+    float lift[3] = {0.0f, 0.0f, 0.0f};
+    float inverse_gamma[3] = {1.0f, 1.0f, 1.0f};
+    float gain[3] = {1.0f, 1.0f, 1.0f};
+    float vignette = 0.0f, vignette_start = 0.4f, grain = 0.0f;
+    bool neutral = true; // nothing to do: the pass is as without it
+};
+PictureLook picture_look(const RenderSettings& settings);
+
+// Depth of field as its pass takes it (RenderSettings' dof_*, kept in
+// range): the sharp band's near and far edge, the metres over which the
+// blur comes in on each side, and its most as a radius in the picture's
+// heights. `on`: there is something to blur.
+struct FocusLook {
+    float near_edge = 0.0f, far_edge = 0.0f; // metres from the camera
+    float near_falloff = 1.0f, far_falloff = 1.0f;
+    float radius = 0.0f; // of the picture's height
+    bool on = false;
+};
+FocusLook focus_look(const RenderSettings& settings);
+// How blurred a point `distance` metres off is: 0 sharp to 1 the most (as the pass works it out).
+float focus_blur(const FocusLook& look, float distance);
+
 class Renderer {
     struct ConstructKey {
         explicit ConstructKey() = default;
@@ -2104,6 +2192,18 @@ public:
     bool skinned(MeshId mesh) const;
     // Built-in meshes stay. Unknown or removed ids are ignored.
     void remove_mesh(MeshId mesh);
+    // Assemblies (geometry/assembly.h): `far`, a mesh added already (the plant's merged far mesh,
+    // geometry::assembly_far_mesh, made with `far_error` metres), is drawn near the camera as
+    // `parts` instead, each an instance of its mesh placed in the plant's space, with the plant's
+    // material: on the GPU each frame (RenderSettings::assemblies), where the far mesh would show
+    // more than the LOD threshold in pixels and the plant is in view, the nearest first while
+    // RendererDesc::assembly_instances lasts. Shadows and mirrors see what the frame drew. False
+    // (nothing changed) for an unknown, removed or skinned `far`, a part mesh that is not a plain
+    // mesh, more than geometry::k_max_assembly_placements parts, or a bad number. Set again to
+    // change; an empty `parts` or remove_assembly (and removing `far`) makes it a mesh again.
+    bool set_assembly(MeshId far, std::span<const AssemblyPart> parts, float far_error);
+    void remove_assembly(MeshId far);
+    bool is_assembly(MeshId far) const;
     // Removes `mesh`, whose instances draw `with` from this frame on: the same surface to well
     // within what shows from where it is seen (a far terrain tile built from fewer or more of
     // its height samples). The voxel world and the sun's shadow pages keep what they made of
@@ -2405,6 +2505,12 @@ private:
                      const Vec3& background); // the voxel debug view, in place of shading
     void select_on_cpu(const FrameInput& frame, const Mat4& view_proj, u32 height, u32 frame_number);
     void cull_on_gpu(rhi::CommandList& cmd, const FrameData& data);
+    // Assemblies near the camera expanded into their parts (assembly.slang), before culling.
+    void expand_assemblies(rhi::CommandList& cmd, const FrameData& data);
+    // This frame's plants to expand (m_assembly_items, m_assembly_room), their shadows dirtied
+    // where a plant changed between parts and far mesh.
+    void pick_assemblies(const FrameInput& frame, u32 height, bool on);
+    bool upload_assemblies(rhi::CommandList& cmd); // the placements and entries, when they changed
     // GPU foliage: its ground uploaded (every frame, within the budget), and this frame's grown
     // into the instance buffer's room after the scene's (m_foliage_kinds, m_foliage_grown).
     void grow_foliage(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame, float distance);
@@ -2645,6 +2751,7 @@ private:
     rhi::PipelineHandle m_histogram_clear;
     rhi::PipelineHandle m_histogram;
     rhi::PipelineHandle m_bloom_down;
+    rhi::PipelineHandle m_dof_pass;
     rhi::PipelineHandle m_ao_gtao;
     rhi::PipelineHandle m_ao_denoise;
     rhi::TextureHandle m_ao_raw; // half size: cs_gtao's, then cs_denoise's into m_ao
@@ -2700,6 +2807,37 @@ private:
     std::vector<std::pair<float, u32>> m_occluder_order;    // (scratch)
     rhi::PipelineHandle m_terrain_pass;   // terrain layers (terrain.slang's cs_terrain)
     rhi::PipelineHandle m_foliage_grow;   // GPU foliage (foliage.slang's cs_grow)
+    // Assemblies (set_assembly): per assembly its far mesh, error and placements (GPU form); per
+    // mesh id its assembly + 1 (0: none); the GPU's copies (remade when they change); this frame's
+    // (instance, assembly) items and room.
+    struct AssemblySlot {
+        MeshId far = k_no_mesh;
+        float far_error = 0.0f;
+        std::vector<gpu::AssemblyPlacement> placements;
+        std::vector<MeshId> parts; // the distinct part meshes (remove_mesh of one removes the assembly)
+    };
+    std::vector<AssemblySlot> m_assemblies;
+    std::vector<u32> m_assembly_of;
+    bool m_assemblies_changed = false;
+    u32 m_assembly_placement_count = 0;   // in the GPU's copy
+    rhi::BufferHandle m_assembly_placements;
+    rhi::BufferHandle m_assembly_entries;
+    u64 m_assembly_placement_bytes = 0; // their sizes
+    u64 m_assembly_entry_bytes = 0;
+    rhi::PipelineHandle m_assembly_emit;
+    std::vector<u32> m_assembly_items;     // gpu::k_assembly_item_words a plant expanded this frame
+    // Plants expanded last frame (instance, its box), by instance: hysteresis, and the shadows
+    // dirtied where one changes.
+    struct AssemblyNear {
+        u32 instance = 0;
+        DVec3 min{}, max{};
+    };
+    std::vector<AssemblyNear> m_assembly_near, m_assembly_near_next;
+    std::vector<std::pair<DVec3, DVec3>> m_assembly_dirty; // this frame's boxes of plants changed
+    std::array<u32, 3> m_assembly_stats{}; // parts, wanted, plants (RenderStats)
+    u32 m_assembly_room = 0;               // room for parts this frame, after the scene's instances
+    u32 m_assembly_kept = 0;               // the most room asked for so far (powers of two; 0 with no assemblies)
+    bool m_assembly_logged = false;
     rhi::BufferHandle m_foliage_counter;  // its instances written this frame (a uint)
     rhi::PipelineHandle m_foliage_shade;  // the grass's shade (foliage.slang's cs_shade)
     rhi::BufferHandle m_grass_shade;      // its grid (float4 a texel)
@@ -2788,6 +2926,9 @@ private:
     static constexpr u32 k_bloom_levels = 6;
     rhi::TextureHandle m_bloom_downs[k_bloom_levels];
     rhi::TextureHandle m_bloom_ups[k_bloom_levels - 1];
+    // Depth of field's blurred light at half size (a: how blurred, 0 to 1); made with the frame's
+    // targets whether it is on or not, so turning it on makes nothing.
+    rhi::TextureHandle m_dof;
     u32 m_bloom_width[k_bloom_levels] = {};
     u32 m_bloom_height[k_bloom_levels] = {};
     // (Blurry reflections make their levels in m_bloom_downs too, before

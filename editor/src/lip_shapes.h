@@ -64,6 +64,14 @@ LipJaw find_jaw(const anim::Skeleton& skeleton);
 float jaw_openness(const std::array<float, audio::k_viseme_count>& visemes);
 // The jaw in `local` (a whole pose, before its model matrices) turned open by `openness` (0 to
 // 1) of k_jaw_open_degrees, over what the clip gives it.
-void open_jaw(const LipJaw& jaw, float openness, std::span<anim::JointTransform> local);
+void open_jaw(const LipJaw& jaw, float openness, std::span<anim::JointTransform> local, float degrees = k_jaw_open_degrees);
+// Character Creator's mouth-opening morphs, which open its lips and leave its jaw to its jaw joint
+// (CC_Base_JawRoot: the teeth, tongue and chin go with that): each target's index among `targets`
+// with the share of k_cc_jaw_open_degrees its whole weight turns the jaw. Empty when the targets
+// are not Character Creator's or `jaw` is no CC_Base_JawRoot. Alone, its Jaw_Open stretched the
+// chin down with the lips shut (the owner's PC, 2026-12-19).
+inline constexpr float k_cc_jaw_open_degrees = 24.0f;
+std::vector<std::pair<u32, float>> cc_jaw_morphs(std::span<const geometry::MorphTarget> targets,
+                                                 const anim::Skeleton& skeleton, const LipJaw& jaw);
 
 } // namespace giant::editor

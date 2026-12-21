@@ -304,6 +304,11 @@ public:
         float speech_rate = 1.0f;
         std::vector<LipShape> lips;
         LipJaw jaw; // (rig jaw: no mouth shapes)
+        // Character Creator's mouth-opening morphs (cc_jaw_morphs), found at its first pose, and
+        // its jaw joint they turn (by this pose's weights).
+        bool cc_jaw_found = false;
+        LipJaw cc_jaw;
+        std::vector<std::pair<u32, float>> cc_jaw_morphs;
         LipRig rig = LipRig::none;
         bool lips_found = false;
         // Matching: its clips' database (building, or built), the matcher

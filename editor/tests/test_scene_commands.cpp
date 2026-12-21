@@ -287,6 +287,29 @@ GIANT_TEST("editor: render settings are view state") {
     GIANT_CHECK(!f.run("set_render_settings", {{"tone_contrast", 3}}).ok);
     GIANT_CHECK(!f.run("set_render_settings", {{"tone_saturation", -1}}).ok && rs.tone_saturation == 0.5f);
     GIANT_CHECK(f.run("set_render_settings", {{"tone_white", 6}, {"tone_contrast", 1}, {"tone_saturation", 1}}).ok);
+    // The picture's look: neutral by default, set, read back, and held to its ranges.
+    GIANT_CHECK(shown.value["grade_temperature"] == 0.0 && shown.value["vignette"] == 0.0 && shown.value["film_grain"] == 0.0 &&
+                shown.value["grade_gain"] == Json::array({1.0, 1.0, 1.0}) && render::picture_look(rs).neutral);
+    const auto graded = f.run("set_render_settings", {{"grade_temperature", 0.5}, {"grade_tint", -0.25}, {"grade_lift", Json::array({0.0, 0.0, 0.25})},
+                                                      {"grade_gamma", Json::array({1.0, 2.0, 1.0})}, {"grade_gain", Json::array({0.5, 1.0, 1.0})},
+                                                      {"vignette", 0.5}, {"vignette_start", 0.25}, {"film_grain", 0.25}});
+    GIANT_CHECK(graded.ok && rs.grade_temperature == 0.5f && rs.grade_tint == -0.25f && rs.grade_lift.z == 0.25f && rs.grade_gamma.y == 2.0f &&
+                rs.grade_gain.x == 0.5f && rs.vignette == 0.5f && rs.vignette_start == 0.25f && rs.film_grain == 0.25f);
+    GIANT_CHECK(graded.value["grade_lift"] == Json::array({0.0, 0.0, 0.25}) && !render::picture_look(rs).neutral);
+    GIANT_CHECK(!f.run("set_render_settings", {{"grade_temperature", 2}}).ok && !f.run("set_render_settings", {{"vignette", -0.1}}).ok);
+    GIANT_CHECK(!f.run("set_render_settings", {{"grade_gamma", Json::array({1.0, 0.0, 1.0})}}).ok);
+    GIANT_CHECK(!f.run("set_render_settings", {{"grade_gain", Json::array({1.0, 1.0})}}).ok && rs.grade_gain.x == 0.5f);
+    // Depth of field: off by default, set, held to its ranges.
+    GIANT_CHECK(shown.value["depth_of_field"] == false && shown.value["dof_focus"] == 10.0 && !render::focus_look(rs).on);
+    const auto focused = f.run("set_render_settings", {{"depth_of_field", true}, {"dof_focus", 2.5}, {"dof_range", 0.25}, {"dof_falloff", 4.0}, {"dof_blur", 1.0}});
+    GIANT_CHECK(focused.ok && focused.value["depth_of_field"] == true && rs.dof_focus == 2.5f && rs.dof_range == 0.25f && rs.dof_falloff == 4.0f &&
+                rs.dof_blur == 1.0f && render::focus_look(rs).on);
+    GIANT_CHECK(!f.run("set_render_settings", {{"dof_focus", 0}}).ok && !f.run("set_render_settings", {{"dof_blur", 2}}).ok && rs.dof_focus == 2.5f);
+    GIANT_CHECK(f.run("set_render_settings", {{"depth_of_field", false}}).ok && !render::focus_look(rs).on);
+    GIANT_CHECK(f.run("set_render_settings", {{"grade_temperature", 0}, {"grade_tint", 0}, {"grade_lift", Json::array({0.0, 0.0, 0.0})},
+                                              {"grade_gamma", Json::array({1.0, 1.0, 1.0})}, {"grade_gain", Json::array({1.0, 1.0, 1.0})},
+                                              {"vignette", 0}, {"vignette_start", 0.4}, {"film_grain", 0}}).ok &&
+                render::picture_look(rs).neutral);
     // HDR output's settings, and what the last frame says of it.
     GIANT_CHECK(shown.value["hdr_output"] == true && shown.value["hdr_paper_white_nits"] == 200.0 &&
                 shown.value["hdr_peak_nits"] == 0.0 && shown.value["last_frame"].contains("hdr"));

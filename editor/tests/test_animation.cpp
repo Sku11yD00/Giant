@@ -1169,6 +1169,42 @@ GIANT_TEST("animation: a jaw joint opens downward whichever way the face looks")
     }
 }
 
+GIANT_TEST("animation: a Character Creator face's mouth-opening shapes turn its jaw root") {
+    anim::Skeleton s;
+    s.names = {"CC_Base_Head", "CC_Base_JawRoot"};
+    s.parents = {-1, 0};
+    s.rest.resize(2);
+    s.rest[1].translation = {0.0f, -0.03f, 0.02f};
+    s.inverse_bind.assign(s.size(), Mat4{});
+    s.root = Mat4{};
+    std::vector<geometry::MorphTarget> targets(4);
+    targets[0].name = "Eye_Blink_L";
+    targets[1].name = "Jaw_Open";
+    targets[2].name = "V_Open";
+    targets[3].name = "Mouth_Smile_L";
+    const LipJaw jaw = find_jaw(s);
+    GIANT_CHECK(jaw.joint == 1);
+    const auto opening = cc_jaw_morphs(targets, s, jaw);
+    GIANT_CHECK(opening.size() == 2);
+    if (opening.size() == 2) {
+        GIANT_CHECK(opening[0].first == 1 && opening[0].second == 1.0f); // Jaw_Open: the whole way
+        GIANT_CHECK(opening[1].first == 2 && opening[1].second > 0.0f && opening[1].second < 1.0f);
+    }
+    // Another rig's jaw (not CC's root) is left to its own shapes: nothing turned.
+    s.names[1] = "jaw";
+    GIANT_CHECK(cc_jaw_morphs(targets, s, find_jaw(s)).empty());
+    // Opened further than a speaking jaw.
+    std::vector<anim::JointTransform> local = s.rest, wide = s.rest;
+    open_jaw(jaw, 1.0f, local);
+    open_jaw(jaw, 1.0f, wide, k_cc_jaw_open_degrees);
+    const auto from_rest = [&](const Quat& q) {
+        const Quat& r = s.rest[1].rotation;
+        return std::abs(q.x * r.x + q.y * r.y + q.z * r.z + q.w * r.w);
+    };
+    static_assert(k_cc_jaw_open_degrees > k_jaw_open_degrees);
+    GIANT_CHECK(from_rest(wide[1].rotation) < from_rest(local[1].rotation) && from_rest(local[1].rotation) < 0.99999f);
+}
+
 GIANT_TEST("animation: a face with no mouth shapes speaks with its jaw joint") {
     GIANT_CHECK(jaw_joint_name("CC_Base_JawRoot") && jaw_joint_name("jaw") && jaw_joint_name("mixamorig:Jaw") &&
                 jaw_joint_name("DEF-jaw") && jaw_joint_name("Armature|jaw_bone") && jaw_joint_name("head_jaw"));

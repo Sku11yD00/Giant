@@ -164,7 +164,8 @@ std::vector<std::string> EditorLayout::settings_lines() const {
         if (!closed.empty()) closed += ',';
         closed += p.name;
     }
-    return {"Open=" + open, "Closed=" + closed, "Preset=" + m_preset, "UiScale=" + std::string(scale, end)};
+    return {"Open=" + open, "Closed=" + closed, "Preset=" + m_preset, "UiScale=" + std::string(scale, end),
+            std::string("Muted=") + (m_muted ? "1" : "0")};
 }
 
 void EditorLayout::read_setting_line(std::string_view line) {
@@ -190,6 +191,8 @@ void EditorLayout::read_setting_line(std::string_view line) {
         float scale = 0.0f;
         const auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), scale);
         if (ec == std::errc() && ptr == value.data() + value.size()) (void)set_ui_scale_setting(scale);
+    } else if (key == "Muted") {
+        if (value == "1" || value == "0") m_muted = value == "1";
     }
 }
 
@@ -208,7 +211,8 @@ ai::Json EditorLayout::to_json() const {
             {"presets", presets},
             {"preset", m_preset},
             {"placeables", placeables},
-            {"ui_scale", m_ui_scale}};
+            {"ui_scale", m_ui_scale},
+            {"muted", muted()}};
 }
 
 std::vector<Placeable> default_placeables() {

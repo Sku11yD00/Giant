@@ -1070,12 +1070,23 @@ struct PostPush {
     u32 target; // write descriptor: the level made, or the histogram's bins
     u32 width;  // of what is made (the histogram: the image)
     u32 height;
-    u32 flags;  // bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped
+    u32 flags;  // bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read)
     float strength;
     float levels;
-    u32 pad[2];
+    float grain;       // the image, with flags bit 4: film grain's strength
+    u32 grain_seed;    // the frame's
+    float balance[3];  // the white balance: times the light before the tone mapper
+    float vignette;    // how dark the corners
+    float lift[3];
+    float vignette_start;
+    float inverse_gamma[3];
+    float grain_cell;  // frame pixels a grain (supersampling's scale)
+    float gain[3];
+    float aspect;      // width over height
 };
-static_assert(sizeof(PostPush) == 48);
+static_assert(sizeof(PostPush) == 112);
+static_assert(offsetof(PostPush, balance) == 48 && offsetof(PostPush, lift) == 64 && offsetof(PostPush, inverse_gamma) == 80 &&
+              offsetof(PostPush, gain) == 96); // (each three a register's start, as post.slang's float3s)
 
 // occluders.slang's capsule: view space (camera at the origin looking down -Z); albedo rgb8 (r in the low byte).
 struct GpuOccluder {
@@ -1658,5 +1669,40 @@ struct FoliagePush {
     u32 pad[2] = {};
 };
 static_assert(sizeof(FoliagePush) == 48);
+
+// Assemblies (assembly.slang; Renderer::set_assembly). A placement: rows of its 3x4 transform in
+// its plant's space, its part's mesh and largest scale. An entry per assembly: its placements'
+// first and count, its far mesh's error (metres). An item per plant expanded: (instance, assembly,
+// its first slot in the room, -).
+inline constexpr u32 k_assembly_item_words = 4;
+struct AssemblyPlacement {
+    float rows[12];
+    u32 mesh;
+    float max_scale;
+    u32 pad[2] = {};
+};
+static_assert(sizeof(AssemblyPlacement) == 64);
+struct AssemblyEntry {
+    u32 first;
+    u32 count;
+    float far_error;
+    u32 pad = 0;
+};
+static_assert(sizeof(AssemblyEntry) == 16);
+struct AssemblyPush {
+    u32 frame = 0;
+    u32 frame_offset = 0;
+    u32 instances = 0;
+    u32 placements = 0;
+    u32 entries = 0;
+    u32 items = 0;
+    u32 items_offset = 0;
+    u32 item_count = 0;
+    u32 first = 0;
+    u32 capacity = 0;
+    u32 anchor = 0;
+    u32 pad[5] = {};
+};
+static_assert(sizeof(AssemblyPush) == 64);
 
 } // namespace giant::render::gpu

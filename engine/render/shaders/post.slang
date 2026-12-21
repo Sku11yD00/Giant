@@ -26,10 +26,20 @@ struct PostPush {
     uint target; // write: the level made, or the histogram's bins
     uint width;  // of what is made (the histogram: the image)
     uint height;
-    uint flags;  // bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped
+    uint flags;  // bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read)
     float strength; // bloom
     float levels;   // bloom: how many levels make its top
-    uint pad[2];
+    // ps_main, with flags bit 4 (RenderSettings' grade_*, vignette, film_grain; all neutral: the bit is clear).
+    float grain;
+    uint grain_seed;
+    float3 balance;
+    float vignette;
+    float3 lift;
+    float vignette_start;
+    float3 inverse_gamma;
+    float grain_cell;
+    float3 gain;
+    float aspect;
 };
 ConstantBuffer<PostPush> push : register(b0);
 
@@ -168,22 +178,160 @@ void cs_bloom_up(uint3 id : SV_DispatchThreadID) {
     write_texture(push.target)[id.xy] = here + tent(push.source, uv);
 }
 
+// Depth of field (RenderSettings::depth_of_field; renderer.cpp focus_look):
+// the light blurred at half size by how far each pixel is from the focus.
+// Its numbers ride the look's fields: balance.x and .y the sharp band's
+// near and far edge (metres), balance.z and vignette one over the metres
+// the blur comes in over (near, far), lift.x its most as a radius in the
+// frame's pixels. source: the light; add: the depth; target: the blur times
+// how much of it the image's pass takes (a: that share, 0 to 1). A flat
+// background shown as it is (the light's a: 0) is neither blurred nor
+// gathered.
+float dof_blur_at(float depth, float near_plane) {
+    // (No depth: the sky, as far as can be.)
+    const float distance = depth > 0.0 ? near_plane / depth : 1e30;
+    if (distance < push.balance.x) {
+        return saturate((push.balance.x - distance) * push.balance.z);
+    }
+    return saturate((distance - push.balance.y) * push.vignette);
+}
+
+static const uint k_dof_taps = 24;
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_dof(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= push.width || id.y >= push.height) {
+        return;
+    }
+    Texture2D<float4> light = read_texture(push.source);
+    Texture2D<float> depths = read_texture_float(push.add);
+    uint full_w, full_h;
+    light.GetDimensions(full_w, full_h);
+    const int2 most = int2(int(full_w) - 1, int(full_h) - 1);
+    const SamplerState clamped = get_sampler(k_sampler_linear_clamp);
+    const float2 texel = 1.0 / float2(full_w, full_h);
+    const float2 centre = (float2(id.xy) * 2.0 + 1.0); // (the middle of its four pixels, in the frame's)
+    const int2 at = min(int2(id.xy) * 2, most);
+    const float near_plane = load_frame(push.frame, push.frame_offset).near_plane;
+    const float depth_here = depths.Load(int3(at, 0));
+    const float blur_here = dof_blur_at(depth_here, near_plane);
+    const float radius = max(push.lift.x, 0.0);
+    const float4 lit_here = light.SampleLevel(clamped, centre * texel, 0.0);
+    const float3 here = min(max(lit_here.rgb, float3(0.0, 0.0, 0.0)), k_bloom_most);
+    // (Every tap counts 1: by its weight its own light, the rest this pixel's, so a few blurred
+    // taps over a sharp pixel tint it by their share and no more.)
+    float3 sum = here;
+    float in_front = 0.0;
+    // (A spiral turned a pixel to the next, so its pattern does not show as rings.)
+    const float turn = float((id.x * 7u + id.y * 13u) & 15u) * 0.3927;
+    for (uint i = 0; i < k_dof_taps; ++i) {
+        const float r = radius * sqrt((float(i) + 0.5) / float(k_dof_taps));
+        const float a = float(i) * 2.39996323 + turn;
+        const float2 p = centre + float2(cos(a), sin(a)) * r;
+        const int2 q = clamp(int2(p), int2(0, 0), most);
+        const float d = depths.Load(int3(q, 0));
+        float blur = dof_blur_at(d, near_plane);
+        // (What is behind this pixel does not spread over it past this pixel's own blur: a sharp
+        // thing keeps its edge against a blurred background. What is in front spreads by its own.)
+        const bool nearer = d > depth_here;
+        if (!nearer) {
+            blur = min(blur, blur_here);
+        }
+        // (Its blur's disc reaches this pixel, and it is blurred at all: what is sharp spreads nowhere,
+        // so a picture all in focus comes out untouched, to the bit.)
+        const float disc = blur * radius;
+        float w = saturate(disc - r + 1.0) * saturate(disc);
+        float3 c = here;
+        if (w > 0.0) {
+            const float4 lit = light.SampleLevel(clamped, p * texel, 0.0);
+            // (What is not lit light, a flat background shown as it is, is not gathered.)
+            w *= saturate(lit.a);
+            c = min(max(lit.rgb, float3(0.0, 0.0, 0.0)), k_bloom_most);
+        }
+        sum += c * w + here * (1.0 - w);
+        if (nearer) {
+            in_front += w;
+        }
+    }
+    // How much of it the image's pass takes: all from two pixels of the pixel's own blur, or by
+    // what blurred things in front spread over it. Kept times that share (premultiplied), so the
+    // image's pass, reading between texels, never mixes one texel's light with another's share.
+    const float spread = saturate(in_front * (4.0 / float(k_dof_taps)));
+    const float share = saturate(max(blur_here * radius * 0.5, spread)) * saturate(lit_here.a);
+    RWTexture2D<float4> target = write_texture(push.target);
+    target[id.xy] = float4(sum / float(k_dof_taps + 1) * share, share);
+}
+
 [shader("vertex")]
 float4 vs_main(uint vertex_id : SV_VertexID) : SV_Position {
     const float2 p = float2(vertex_id == 1 ? 3.0 : -1.0, vertex_id == 2 ? 3.0 : -1.0);
     return float4(p, 0.0, 1.0);
 }
 
+// A pixel's grain: -1 to 1, even, from its place and the frame (a hash: no
+// texture, nothing kept).
+float grain_of(uint2 cell, uint seed) {
+    uint h = cell.x * 0x9e3779b1u ^ (cell.y * 0x85ebca77u + seed * 0xc2b2ae3du);
+    h ^= h >> 15;
+    h *= 0x2c1b3c6du;
+    h ^= h >> 12;
+    h *= 0x297a2d39u;
+    h ^= h >> 15;
+    return float(h >> 8) * (2.0 / 16777216.0) - 1.0;
+}
+
+// The picture's look on the tone mapped colour (1: the paper white; an HDR
+// screen's highlights above it keep their range): lift, gamma and gain a
+// channel, the corners darkened, the grain.
+float3 look_of(float3 shown, float2 position) {
+    const float3 under = saturate(shown);
+    const float3 over = max(shown - under, float3(0.0, 0.0, 0.0));
+    float3 c = max(under + push.lift * (1.0 - under), float3(0.0, 0.0, 0.0));
+    c = pow(c, push.inverse_gamma) * push.gain + over * push.gain;
+    if (push.vignette > 0.0) {
+        // (From the middle to a corner: 1; round on a wide screen up to the frame's own shape.)
+        float2 d = position / float2(max(float(push.width), 1.0), max(float(push.height), 1.0)) * 2.0 - 1.0;
+        d.x *= lerp(1.0, push.aspect, 0.5);
+        const float corner = length(float2(lerp(1.0, push.aspect, 0.5), 1.0));
+        const float r = length(d) / corner;
+        const float t = smoothstep(push.vignette_start, 1.0, r);
+        c *= 1.0 - push.vignette * t * t;
+    }
+    if (push.grain > 0.0) {
+        const float n = grain_of(uint2(position / max(push.grain_cell, 1.0)), push.grain_seed);
+        const float luminance = dot(saturate(c), k_luminance);
+        // (As the eye sees it, so on the colour's square root: even over the
+        // darks and the middle greys, fading out in the brights as film's
+        // does, and black stays black: nothing lifts it on average.)
+        const float3 seen = sqrt(c) + n * push.grain * 0.04 * (1.0 - 0.75 * luminance);
+        const float3 held = max(seen, float3(0.0, 0.0, 0.0));
+        c = held * held;
+    }
+    return c;
+}
+
 [shader("pixel")]
 float4 ps_main(float4 position : SV_Position) : SV_Target {
     const int2 pixel = int2(position.xy);
     const float4 c = read_texture(push.source).Load(int3(pixel, 0));
+    const bool look = (push.flags & 16u) != 0u;
     if (c.a <= 0.0) {
-        // The background and debug views, as they are (encoded for an HDR screen).
-        return float4(display_output(load_frame(push.frame, push.frame_offset), c.rgb), 1.0);
+        // The background and debug views, as they are (encoded for an HDR
+        // screen); what was tone mapped where it was drawn (hair, particles,
+        // dust over a flat background) takes the look after its curve here,
+        // the white balance too (on the shown colour: close, and one picture).
+        const float3 as_is = look ? look_of(c.rgb * push.balance, position.xy) : c.rgb;
+        return float4(display_output(load_frame(push.frame, push.frame_offset), as_is), 1.0);
     }
     const Frame f = load_frame(push.frame, push.frame_offset);
     float3 light = max(c.rgb, float3(0.0, 0.0, 0.0));
+    if ((push.flags & 32u) != 0u) {
+        // Depth of field: the blurred light where the pixel is out of focus (all of it from two pixels of blur).
+        const float2 uv = position.xy / float2(max(f.width, 1.0), max(f.height, 1.0));
+        const float4 blurred = read_texture(push.target).SampleLevel(get_sampler(k_sampler_linear_clamp), uv, 0.0);
+        light = light * (1.0 - saturate(blurred.a)) + max(blurred.rgb, float3(0.0, 0.0, 0.0));
+    }
     if ((push.flags & 4u) != 0u) {
         // The lit light round the pixel, averaged over the levels and over
         // what of them was lit (so the background beside it takes nothing away).
@@ -194,6 +342,12 @@ float4 ps_main(float4 position : SV_Position) : SV_Target {
         }
     }
     light *= f.exposure;
-    const float3 shown = display_output(f, tone_map_screen(f, light));
-    return float4(shown, 1.0);
+    if (look) {
+        light *= push.balance;
+    }
+    float3 shown = tone_map_screen(f, light);
+    if (look) {
+        shown = look_of(shown, position.xy);
+    }
+    return float4(display_output(f, shown), 1.0);
 }

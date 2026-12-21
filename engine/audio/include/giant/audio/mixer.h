@@ -101,6 +101,7 @@ struct MixerStats {
     float reverb_seconds = 0.0f;
     u32 ambience = 0;    // slots heard (eased gain over 1e-4)
     float muffle = 20000.0f; // Hz: the whole mix's lowpass now (20000: none)
+    float gain = 1.0f;       // what reaches the speakers now, of the mix (volume, 0 muted; eased)
 };
 
 class Mixer {
@@ -136,6 +137,11 @@ public:
     // cut; set again, it comes back. The muffle is kept.)
     void stop_all();
     std::atomic<float> volume{1.0f}; // any thread
+    // Nothing reaches the speakers (any thread): the mix still runs, so what
+    // plays keeps its time and is heard where it is by then when let go.
+    // Volume and muting are ramped over k_gain_ease seconds (a change of 1; no click).
+    std::atomic<bool> muted{false};
+    static constexpr float k_gain_ease = 0.005f;
 
     // Audio thread: `frames` stereo frames into `out` (interleaved, 2 x frames).
     void render(float* out, u32 frames);
@@ -166,11 +172,12 @@ private:
     float m_muffle_hz = 20000.0f, m_muffle_target = 20000.0f;
     float m_room = 0.0f; // set_room's (audio thread's copy)
     std::array<float, 2> m_muffle_z{};
+    float m_gain = 1.0f; // volume and muting as heard now (eased towards them)
     std::vector<float> m_send; // scratch: the reverb's input, per frame
     // Stats, written by the audio thread.
     std::atomic<u32> m_stat_voices{0}, m_stat_taps{0};
     std::atomic<u64> m_stat_frames{0}, m_stat_dropped{0}, m_stat_stolen{0};
-    std::atomic<float> m_stat_peak{0.0f}, m_stat_reverb{0.0f}, m_stat_muffle{20000.0f};
+    std::atomic<float> m_stat_peak{0.0f}, m_stat_reverb{0.0f}, m_stat_muffle{20000.0f}, m_stat_gain{1.0f};
     std::atomic<u32> m_stat_ambience{0};
 };
 

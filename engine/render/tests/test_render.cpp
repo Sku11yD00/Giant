@@ -6941,8 +6941,160 @@ GIANT_TEST("render: d3d12 bloom spreads a bright light round it; AgX keeps grey 
     frame.settings.tone_contrast = 1.0f;
     frame.settings.tone_white = 6.0f;
     frame.settings.tone_saturation = 1.0f;
+    // The picture's look. Neutral: the image as it was. Warm: red over blue on the grey ground; a tint
+    // the other way: green under both. Gain and lift a channel; a vignette darkens the corner and
+    // not the middle; grain moves pixels a little, differently each frame, about their own value.
+    const auto plain = w.draw(frame, 2);
+    const auto plain_ground = WarpScene::px(plain, 2, 2);
+    GIANT_CHECK(std::abs(plain_ground[1] - aces_ground[1]) <= 1);
+    frame.settings.grade_temperature = 0.6f;
+    const auto warm = WarpScene::px(w.draw(frame, 2), 2, 2);
+    frame.settings.grade_temperature = -0.6f;
+    const auto cool = WarpScene::px(w.draw(frame, 2), 2, 2);
+    frame.settings.grade_temperature = 0.0f;
+    frame.settings.grade_tint = 0.6f;
+    const auto magenta = WarpScene::px(w.draw(frame, 2), 2, 2);
+    frame.settings.grade_tint = 0.0f;
+    std::printf("look: plain %d %d %d, warm %d %d %d, cool %d %d %d, magenta %d %d %d\n", plain_ground[0], plain_ground[1],
+                plain_ground[2], warm[0], warm[1], warm[2], cool[0], cool[1], cool[2], magenta[0], magenta[1], magenta[2]);
+    GIANT_CHECK(warm[0] > warm[2] + 6 && cool[2] > cool[0] + 6);
+    GIANT_CHECK(magenta[1] + 4 < magenta[0] && magenta[1] + 4 < magenta[2]);
+    frame.settings.grade_gain = {1.0f, 0.5f, 1.0f};
+    const auto less_green = WarpScene::px(w.draw(frame, 2), 2, 2);
+    frame.settings.grade_gain = {1.0f, 1.0f, 1.0f};
+    frame.settings.grade_lift = {0.0f, 0.0f, 0.3f};
+    const auto blue_darks = WarpScene::px(w.draw(frame, 2), 2, 2);
+    frame.settings.grade_lift = {0.0f, 0.0f, 0.0f};
+    frame.settings.grade_gamma = {2.0f, 2.0f, 2.0f};
+    const auto brighter_middle = WarpScene::px(w.draw(frame, 2), 2, 2);
+    frame.settings.grade_gamma = {1.0f, 1.0f, 1.0f};
+    GIANT_CHECK(less_green[1] + 8 < plain_ground[1] && std::abs(less_green[0] - plain_ground[0]) <= 1);
+    GIANT_CHECK(blue_darks[2] > plain_ground[2] + 8 && std::abs(blue_darks[0] - plain_ground[0]) <= 1);
+    GIANT_CHECK(brighter_middle[1] > plain_ground[1] + 4);
+    frame.settings.vignette = 0.8f;
+    frame.settings.vignette_start = 0.3f;
+    const auto dark_corners = w.draw(frame, 2);
+    frame.settings.vignette = 0.0f;
+    GIANT_CHECK(WarpScene::px(dark_corners, 2, 2)[1] + 8 < plain_ground[1]);
+    GIANT_CHECK(std::abs(WarpScene::px(dark_corners, cx, cy)[1] - WarpScene::px(plain, cx, cy)[1]) <= 1);
+    frame.settings.film_grain = 1.0f;
+    const auto grain_a = w.draw(frame, 1);
+    const auto grain_b = w.draw(frame, 1);
+    frame.settings.film_grain = 0.0f;
+    int moved = 0, differ = 0, sum = 0;
+    for (u32 x = 2; x < 34; ++x) {
+        const int a = WarpScene::px(grain_a, x, 2)[1], b = WarpScene::px(grain_b, x, 2)[1], was = WarpScene::px(plain, x, 2)[1];
+        moved += a != was ? 1 : 0;
+        differ += a != b ? 1 : 0;
+        sum += a - was;
+        GIANT_CHECK(std::abs(a - was) <= 40);
+    }
+    std::printf("grain: %d of 32 moved, %d differ frame to frame, mean %+.2f\n", moved, differ, sum / 32.0);
+    GIANT_CHECK(moved >= 16 && differ >= 16 && std::abs(sum) <= 32 * 8);
+    // Depth of field. Everything in its sharp band: the image as without it. The focus right at the
+    // camera: the blazing ball's light spreads over the ground beside it, the flat ground far from
+    // it stays as it was (a blur of one colour is that colour), and the pass is drawn.
+    frame.settings.depth_of_field = true;
+    frame.settings.dof_range = 100000.0f;
+    const u32 draws_before = w.renderer->last_stats().post_draws;
+    const auto all_sharp = w.draw(frame, 2);
+    int sharp_differ = 0;
+    for (u32 x = 0; x < WarpScene::k_w; ++x) sharp_differ += WarpScene::px(all_sharp, x, cy) != WarpScene::px(plain, x, cy) ? 1 : 0;
+    GIANT_CHECK(sharp_differ == 0);
+    frame.settings.dof_focus = 0.05f;
+    frame.settings.dof_range = 0.0f;
+    frame.settings.dof_falloff = 0.01f;
+    frame.settings.dof_blur = 1.0f;
+    const auto blurred = w.draw(frame, 2);
+    int blur_differ = 0;
+    for (u32 x = 0; x < WarpScene::k_w; ++x) blur_differ += std::abs(WarpScene::px(blurred, x, cy)[1] - WarpScene::px(plain, x, cy)[1]) > 1 ? 1 : 0;
+    std::printf("depth of field: %d of %u pixels on the ball's row changed, %u draws against %u\n", blur_differ, WarpScene::k_w,
+                w.renderer->last_stats().post_draws, draws_before);
+    GIANT_CHECK(blur_differ >= 2 && w.renderer->last_stats().post_draws == draws_before + 1);
+    GIANT_CHECK(std::abs(WarpScene::px(blurred, 2, 2)[1] - plain_ground[1]) <= 1);
+    // (Bad numbers: as their defaults; off again: the draw gone.)
+    frame.settings.dof_focus = NAN;
+    frame.settings.dof_falloff = NAN;
+    frame.settings.dof_range = NAN;
+    w.draw(frame, 1);
+    GIANT_CHECK(w.renderer->last_stats().post_draws == draws_before + 1);
+    frame.settings.dof_blur = NAN; // (no blur: off)
+    w.draw(frame, 1);
+    GIANT_CHECK(w.renderer->last_stats().post_draws == draws_before);
+    frame.settings.depth_of_field = false;
+    frame.settings.dof_focus = 10.0f;
+    frame.settings.dof_falloff = 10.0f;
+    frame.settings.dof_blur = 0.5f;
+    frame.settings.dof_range = 1.0f;
+    w.draw(frame, 1);
+    GIANT_CHECK(w.renderer->last_stats().post_draws == draws_before);
+    // Bad numbers: as the neutral values.
+    frame.settings.grade_temperature = NAN;
+    frame.settings.grade_gamma = {NAN, 100.0f, 100.0f};
+    frame.settings.grade_gain = {NAN, NAN, NAN};
+    frame.settings.vignette = NAN;
+    frame.settings.film_grain = NAN;
+    const auto bad = WarpScene::px(w.draw(frame, 2), 2, 2);
+    GIANT_CHECK(bad[0] > 0 && bad[1] > 0 && bad[2] > 0);
     GIANT_CHECK(!w.device->device_lost());
     GIANT_CHECK(w.device->validation_errors() == 0);
+}
+
+GIANT_TEST("render: the picture's look is neutral by default, keeps a white's brightness, and holds bad numbers in range") {
+    RenderSettings s;
+    PictureLook look = picture_look(s);
+    GIANT_CHECK(look.neutral && look.balance[0] == 1.0f && look.gain[1] == 1.0f && look.inverse_gamma[2] == 1.0f);
+    s.grade_temperature = 1.0f;
+    s.grade_tint = -0.5f;
+    look = picture_look(s);
+    GIANT_CHECK(!look.neutral && look.balance[0] > look.balance[1] && look.balance[1] > look.balance[2]);
+    GIANT_CHECK(std::abs(0.2126f * look.balance[0] + 0.7152f * look.balance[1] + 0.0722f * look.balance[2] - 1.0f) < 1e-5f);
+    s = RenderSettings{};
+    s.grade_gamma = {NAN, 100.0f, 0.0f};
+    s.grade_gain = {-1.0f, 9.0f, NAN};
+    s.grade_lift = {NAN, 2.0f, -2.0f};
+    s.vignette = 7.0f;
+    s.vignette_start = 2.0f;
+    s.film_grain = -3.0f;
+    s.grade_temperature = NAN;
+    s.grade_tint = 5.0f;
+    look = picture_look(s);
+    GIANT_CHECK(look.inverse_gamma[0] == 1.0f && look.inverse_gamma[1] == 0.25f && look.inverse_gamma[2] == 4.0f);
+    GIANT_CHECK(look.gain[0] == 0.0f && look.gain[1] == 4.0f && look.gain[2] == 1.0f);
+    GIANT_CHECK(look.lift[0] == 0.0f && look.lift[1] == 0.5f && look.lift[2] == -0.5f);
+    GIANT_CHECK(look.vignette == 1.0f && look.vignette_start == 0.95f && look.grain == 0.0f && !look.neutral);
+    for (const float b : look.balance) GIANT_CHECK(std::isfinite(b) && b > 0.0f);
+    s = RenderSettings{};
+    s.film_grain = 0.2f;
+    GIANT_CHECK(!picture_look(s).neutral);
+}
+
+GIANT_TEST("render: depth of field is off by default; its sharp band, falloff and limits; bad numbers held") {
+    RenderSettings s;
+    GIANT_CHECK(!focus_look(s).on);
+    s.depth_of_field = true;
+    FocusLook look = focus_look(s); // focus 10, range 1, falloff 10, blur 0.5
+    GIANT_CHECK(look.on && look.near_edge == 9.0f && look.far_edge == 11.0f && look.near_falloff == 9.0f && look.far_falloff == 10.0f);
+    GIANT_CHECK(std::abs(look.radius - 0.0075f) < 1e-7f);
+    GIANT_CHECK(focus_blur(look, 10.0f) == 0.0f && focus_blur(look, 9.0f) == 0.0f && focus_blur(look, 11.0f) == 0.0f);
+    GIANT_CHECK(std::abs(focus_blur(look, 16.0f) - 0.5f) < 1e-6f && focus_blur(look, 21.0f) == 1.0f && focus_blur(look, 1e30f) == 1.0f);
+    GIANT_CHECK(std::abs(focus_blur(look, 4.5f) - 0.5f) < 1e-6f && focus_blur(look, 0.0f) == 1.0f && focus_blur(look, NAN) == 0.0f);
+    // No blur: off. A range past the focus: sharp from the camera on. Bad numbers: their defaults or limits.
+    s.dof_blur = 0.0f;
+    GIANT_CHECK(!focus_look(s).on);
+    s.dof_blur = 1.0f;
+    s.dof_range = 50.0f;
+    look = focus_look(s);
+    GIANT_CHECK(look.on && look.near_edge == 0.0f && look.near_falloff == 0.01f && focus_blur(look, 0.0f) == 0.0f);
+    s.dof_focus = NAN;
+    s.dof_range = -4.0f;
+    s.dof_falloff = 0.0f;
+    s.dof_blur = 9.0f;
+    look = focus_look(s);
+    GIANT_CHECK(look.on && look.near_edge == 10.0f && look.far_edge == 10.0f && look.far_falloff == 0.01f &&
+                std::abs(look.radius - 0.015f) < 1e-7f);
+    s.dof_blur = NAN;
+    GIANT_CHECK(!focus_look(s).on);
 }
 
 namespace {
@@ -9954,4 +10106,113 @@ GIANT_TEST("render: d3d12 a thunderstorm far off stands grey against a clear sky
         std::printf("storm at night: middle %d without lightning, %d with\n", at(dark, mx, my, 1), at(lit, mx, my, 1));
         GIANT_CHECK(at(lit, mx, my, 1) > at(dark, mx, my, 1) + 8);
     }
+}
+
+GIANT_TEST("render: an assembly takes only plain live meshes and sane placements, and goes with its meshes") {
+    NullScene s;
+    if (s.renderer == nullptr) return;
+    const MeshId far = s.renderer->add_mesh(geometry::build_clusters(geometry::make_cube()));
+    const MeshId part = s.renderer->add_mesh(geometry::build_clusters(geometry::make_sphere(16, 8)));
+    std::vector<AssemblyPart> parts(3);
+    for (usize i = 0; i < parts.size(); ++i) {
+        parts[i].mesh = part;
+        parts[i].position = {float(i), 0.0f, 0.0f};
+    }
+    GIANT_CHECK(s.renderer->set_assembly(far, parts, 0.05f));
+    GIANT_CHECK(s.renderer->is_assembly(far));
+    // Refused: no error, a dead or built-in part, a part that isn't finite, a dead far mesh.
+    GIANT_CHECK(!s.renderer->set_assembly(far, parts, 0.0f));
+    std::vector<AssemblyPart> bad = parts;
+    bad[1].mesh = MeshId{9999};
+    GIANT_CHECK(!s.renderer->set_assembly(far, bad, 0.05f));
+    bad = parts;
+    bad[1].mesh = s.renderer->builtin(BuiltinMesh::sphere);
+    GIANT_CHECK(!s.renderer->set_assembly(far, bad, 0.05f));
+    bad = parts;
+    bad[2].position.x = std::numeric_limits<float>::infinity();
+    GIANT_CHECK(!s.renderer->set_assembly(far, bad, 0.05f));
+    GIANT_CHECK(!s.renderer->set_assembly(MeshId{9999}, parts, 0.05f));
+    // A refusal leaves the earlier assembly in place; frames draw (the null device runs no shaders).
+    GIANT_CHECK(s.renderer->is_assembly(far));
+    std::vector<Instance> instances(1);
+    instances[0].mesh = far;
+    instances[0].position = {0.0, 0.0, -10.0};
+    FrameInput frame;
+    frame.instances = instances;
+    const auto plants = [&] {
+        s.settle(frame);
+        return s.draw(frame).assembly_plants;
+    };
+    GIANT_CHECK(plants() == 1); // 10 m off: its 5 cm shows (~5 pixels at 1080)
+    instances[0].position = {0.0, 0.0, -5000.0};
+    GIANT_CHECK(plants() == 0); // past the reach
+    instances[0].position = {0.0, 0.0, -10.0};
+    frame.settings.assembly_reach = 0.0f;
+    GIANT_CHECK(plants() == 0); // reach 0: always the far mesh
+    frame.settings.assembly_reach = 400.0f;
+    frame.settings.assemblies = false;
+    GIANT_CHECK(plants() == 0);
+    frame.settings.assemblies = true;
+    GIANT_CHECK(plants() == 1);
+    // Removing a part removes the assembly; the far mesh stays a plain mesh.
+    s.renderer->remove_mesh(part);
+    GIANT_CHECK(!s.renderer->is_assembly(far));
+    s.draw(frame);
+    s.renderer->remove_assembly(far); // nothing left: no-op
+}
+
+GIANT_TEST("render: d3d12 a near assembly draws its parts, a far one or one switched off its far mesh") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    rhi::TextureDesc target_desc;
+    target_desc.width = 64;
+    target_desc.height = 64;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    const MeshId far = renderer->add_mesh(geometry::build_clusters(geometry::make_cube()));
+    const MeshId part = renderer->add_mesh(geometry::build_clusters(geometry::make_sphere(16, 8)));
+    std::vector<AssemblyPart> parts(40);
+    for (usize i = 0; i < parts.size(); ++i) {
+        parts[i].mesh = part;
+        parts[i].position = {float(i % 8) * 0.2f - 0.8f, float(i / 8) * 0.2f - 0.4f, 0.0f};
+        parts[i].scale = {0.1f, 0.1f, 0.1f};
+    }
+    GIANT_CHECK(renderer->set_assembly(far, parts, 0.05f));
+    FrameInput frame;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_far_field = false;
+    std::vector<Instance> instances(1);
+    instances[0].mesh = far;
+    std::vector<Material> materials(1);
+    frame.materials = materials;
+    const auto parts_drawn = [&](double distance) {
+        instances[0].position = {0.0, 0.0, -distance};
+        frame.instances = instances;
+        for (int i = 0; i < 8; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd == nullptr) break;
+            renderer->render(*cmd, target, frame);
+            device->end_frame();
+        }
+        device->wait_idle();
+        return renderer->last_stats();
+    };
+    // (At 2 m the far mesh's 5 cm shows ~2.4 pixels on 64; at 50 m a tenth of one.)
+    const RenderStats near = parts_drawn(2.0);
+    GIANT_CHECK(near.assembly_plants == 1 && near.assembly_parts == 40 && near.assembly_wanted == 40);
+    GIANT_CHECK(near.instances > 1); // the parts drawn (and culled) as instances
+    GIANT_CHECK(parts_drawn(50.0).assembly_parts == 0); // its error too small to see: the far mesh
+    frame.settings.assemblies = false;
+    GIANT_CHECK(parts_drawn(2.0).assembly_parts == 0);
+    device->destroy(target);
 }
