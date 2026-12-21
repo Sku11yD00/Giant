@@ -162,6 +162,8 @@ std::string PlayerKeys::set_action(PlayerAction action, usize slot, Key key, std
                     actions[a2][s2] = Key::unknown; // (so the bind's move sees K free of a keeping move)
                     move_bind(authored, key);
                 }
+                // (A bind of another world moved onto the key the move now has lets it go.)
+                if (is_use && a2 != a && old != Key::unknown) std::erase_if(moved, [&](const Moved& m) { return m.to == old; });
                 actions[a2][s2] = old;
                 actions[a][slot] = key;
                 return {};

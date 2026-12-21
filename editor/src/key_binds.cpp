@@ -164,7 +164,10 @@ u32 KeyBinds::handle_input(const std::vector<platform::InputEvent>& events, cons
         }
     }
     // What press_key put by (told, not typed: a text field with the keys does not hold it).
-    for (usize i = 0; i < m_waiting.size() && may(); ++i) answer(m_waiting[i], scene, commands, answered);
+    for (usize i = 0; i < m_waiting.size() && may(); ++i) {
+        if (use_shown && keys.held(PlayerAction::use, m_waiting[i])) continue; // (as a real press: the use point has it)
+        answer(m_waiting[i], scene, commands, answered);
+    }
     m_waiting.clear();
     return answered;
 }

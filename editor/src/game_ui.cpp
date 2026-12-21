@@ -99,6 +99,16 @@ void GameUi::set_prompt(std::string_view key, const std::string& label) {
         if (!shown.empty()) shown += ' ';
         shown += localized(label);
     }
+    // (A language's string may be long and of many lines: the prompt is one short line.)
+    constexpr usize k_most = 160;
+    if (shown.size() > k_most) {
+        usize n = k_most;
+        while (n > 0 && (static_cast<unsigned char>(shown[n]) & 0xC0) == 0x80) --n; // (not through a character)
+        shown.resize(n);
+    }
+    for (char& ch : shown) {
+        if (static_cast<unsigned char>(ch) < 0x20 || ch == 0x7f) ch = ' ';
+    }
     m_prompt_text = shown.empty() ? std::string("[ ]") : std::move(shown);
 }
 
@@ -489,7 +499,8 @@ void GameUi::update(const EditorState& state, double seconds, float width, float
         prompt_style.shadow = std::max(1.0f, 2.0f * s);
         prompt_style.color = ui::rgba(255, 255, 255, 255);
         const ui::Vec2 size = ui::measure(*m_font, m_prompt_text, prompt_style);
-        const float y = std::round(m_area.y + 0.62f * m_area.h);
+        // (Above the subtitles and toasts when they reach that high; never off the top.)
+        const float y = std::max(m_area.y + pad_y, std::min(std::round(m_area.y + 0.62f * m_area.h), bottom - size.y - pad_y));
         m_canvas.rect({area_cx - 0.5f * size.x - pad_x, y - pad_y, size.x + 2.0f * pad_x, size.y + 2.0f * pad_y}, ui::rgba(10, 12, 14, 170));
         m_canvas.text({area_cx - 0.5f * prompt_style.wrap, y}, m_prompt_text, prompt_style);
     }

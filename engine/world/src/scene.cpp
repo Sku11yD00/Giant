@@ -2622,6 +2622,9 @@ void read_uses(Reader& root, std::vector<UsePoint>& out, std::string& error) {
         Reader r((*list)[i], "uses[" + std::to_string(i) + "]", error);
         UsePoint u;
         r.string("name", u.name, true, k_max_name_bytes);
+        if (r.ok() && r.get("position", false) == nullptr && r.get("entity", false) == nullptr) {
+            r.fail("position", "is needed (or an entity it is on)");
+        }
         r.vec3("position", u.position, -1e8, 1e8);
         if (const Json* id = r.get("entity", false); id != nullptr && r.ok()) {
             if (!id->is_number_unsigned() || id->get<u64>() == 0) r.fail("entity", "must be an entity's id");

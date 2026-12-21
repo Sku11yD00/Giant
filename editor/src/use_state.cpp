@@ -15,6 +15,15 @@ bool finite(const DVec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) &&
 
 } // namespace
 
+UseState::UseState() {
+    // (Room made once: a frame of play allocates nothing.)
+    m_candidates.reserve(world::k_max_uses);
+    m_hidden_until.reserve(world::k_max_uses);
+    m_shown.reserve(world::k_max_name_bytes);
+    m_shown_label.reserve(world::k_max_use_label);
+    m_points.reserve(64);
+}
+
 std::optional<DVec3> UseState::place(const world::Scene& scene, const DrawnPoseMaps& drawn, const world::UsePoint& point) {
     if (point.entity == 0) return point.position;
     const world::Transform* t = drawn_pose(drawn, point.entity);
@@ -39,6 +48,7 @@ void UseState::follow(const world::Scene& scene) {
 
 void UseState::stop() {
     m_points.clear();
+    m_hidden_until.clear();
     m_shown.clear();
     m_shown_label.clear();
     m_seconds = 0.0;
@@ -47,7 +57,8 @@ void UseState::stop() {
     m_asked = false;
 }
 
-void UseState::hide() {
+void UseState::hide(double seconds) {
+    if (m_scene != 0 && std::isfinite(seconds)) m_seconds += std::max(0.0, seconds);
     if (!m_shown.empty()) {
         m_shown.clear();
         m_shown_label.clear();
@@ -80,6 +91,8 @@ void UseState::update(const world::Scene& scene, const UseWatch& watch, double s
     m_seconds += std::max(0.0, seconds);
     m_sight_checks = 0;
     m_candidates.clear();
+    // (Points added or taken away: what was found hidden was of other points.)
+    if (m_hidden_until.size() != scene.uses.size()) m_hidden_until.assign(scene.uses.size(), 0.0);
     const bool can_look = finite(watch.eyes) && std::isfinite(watch.forward.x) && std::isfinite(watch.forward.y) &&
                           std::isfinite(watch.forward.z);
     if (can_look) {
@@ -106,10 +119,12 @@ void UseState::update(const world::Scene& scene, const UseWatch& watch, double s
                 // (Looked at: within the cone, or within arm's reach of the line of sight and not behind.)
                 const double allowed = std::max(static_cast<double>(k_near_metres), along * tan_look);
                 if (along < -static_cast<double>(k_near_metres) || off > allowed) continue;
-                score = static_cast<float>(off / std::max(0.05, std::sqrt(far2))); // the sine of its angle off the middle
+                // (How far off the middle of the view it is, 0 dead ahead to 2 right behind: one behind
+                // the eyes never goes before one in front.)
+                score = static_cast<float>(1.0 - along / std::max(1e-6, std::sqrt(far2)));
             } else {
                 // (Not needing a look: after every looked-at point, nearest first.)
-                score = 2.0f + static_cast<float>(std::sqrt(far2));
+                score = 3.0f + static_cast<float>(std::sqrt(far2));
             }
             if (!enabled(u)) continue;
             if (const auto it = m_points.find(u.name); it != m_points.end()) {
@@ -126,9 +141,13 @@ void UseState::update(const world::Scene& scene, const UseWatch& watch, double s
     for (const Candidate& c : m_candidates) {
         const world::UsePoint& u = scene.uses[c.index];
         if (!u.through_walls && watch.blocked) {
-            if (m_sight_checks >= k_most_sight_checks) break; // (the rest wait for a frame they are nearer the middle)
+            if (m_seconds < m_hidden_until[c.index]) continue;     // (found hidden a moment ago)
+            if (m_sight_checks >= k_most_sight_checks) continue;   // (no rays left this frame: one that needs none may still be found)
             ++m_sight_checks;
-            if (watch.blocked(watch.eyes, c.at, u.entity)) continue;
+            if (watch.blocked(watch.eyes, c.at, u.entity)) {
+                m_hidden_until[c.index] = m_seconds + k_hidden_for;
+                continue;
+            }
         }
         found = &u;
         found_at = c.at;
@@ -147,7 +166,7 @@ void UseState::update(const world::Scene& scene, const UseWatch& watch, double s
 }
 
 bool UseState::press(const world::Scene& scene, ai::CommandRegistry& commands, const std::function<bool()>& may_run) {
-    if (m_shown.empty()) return false;
+    if (m_shown.empty() || m_scene == 0 || scene.identity() != m_scene) return false; // (another scene since it was found)
     const auto it = std::find_if(scene.uses.begin(), scene.uses.end(), [&](const world::UsePoint& u) { return u.name == m_shown; });
     if (it == scene.uses.end()) return false;
     // (A copy: an action may change the scene.)
@@ -175,9 +194,9 @@ bool UseState::press(const world::Scene& scene, ai::CommandRegistry& commands, c
         }
         if (!ran.ok) {
             // (Said once a play for each point. Looked up again: an action may have stopped play.)
-            Point& now = m_points[used.name];
-            if (!now.warned) {
-                now.warned = true;
+            const auto now = m_points.find(used.name);
+            if (now != m_points.end() && !now->second.warned) {
+                now->second.warned = true;
                 log_warning("editor", "use point " + ran.point + " (" + ran.command + "): " + ran.error);
             }
         }

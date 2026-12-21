@@ -39,6 +39,11 @@ struct UseWatch {
 class UseState {
 public:
     static constexpr usize k_most_sight_checks = 4; // rays a frame
+    // A point found hidden is not looked for again for this long (play seconds): the rays go to the
+    // candidates after it, so a point in plain sight is found though many nearer the middle are hidden.
+    static constexpr double k_hidden_for = 0.25;
+
+    UseState();
     // How far off the middle of the view a point may be and still be looked
     // at: this many degrees, more when it is within arm's reach (its
     // k_near_metres across counts as looked at from any distance).
@@ -74,7 +79,8 @@ public:
     // Play stopped (or a game loaded): everything forgotten.
     void stop();
     // Nothing can be used for now (a cutscene has the player): no point is shown until the next update.
-    void hide();
+    // `seconds` of play pass all the same (cooldowns run on).
+    void hide(double seconds = 0.0);
 
     bool set_enabled(const world::Scene& scene, const std::string& name, bool enabled);
     bool enabled(const world::UsePoint& point) const;
@@ -102,6 +108,7 @@ private:
     };
     std::unordered_map<std::string, Point> m_points;
     std::vector<Candidate> m_candidates; // (reused)
+    std::vector<double> m_hidden_until;  // by the point's place in scene.uses: found hidden until then
     std::string m_shown;
     std::string m_shown_label;
     DVec3 m_shown_at{};

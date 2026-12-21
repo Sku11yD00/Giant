@@ -2215,14 +2215,24 @@ GIANT_TEST("world: use points save and load with a scene and a world, only when 
     world.uses = scene.uses;
     WorldIndex back;
     GIANT_CHECK(!load_world_index(save_world_index(world), back).has_value() && back.uses == world.uses);
-    for (const char* bad : {R"({})", R"([{}])", R"([{"name": "x"}, {"name": "x"}])", R"([{"name": "x", "reach": 0}])",
-                            R"([{"name": "x", "reach": 5000}])", R"([{"name": "x", "entity": 0}])", R"([{"name": "x", "entity": -3}])",
-                            R"([{"name": "x", "label": "a\nb"}])", R"([{"name": "x", "actions": [{"args": {}}]}])",
-                            R"([{"name": "x", "actions": [{"command": "grow", "when": 1}]}])", R"([{"name": "x", "cooldown": -1}])",
-                            R"([{"name": "x", "colour": 1}])", R"([{"name": ""}])"}) {
+    const std::string p = R"("position": [0, 0, 0])";
+    // (An empty scene's text with `uses` put in: all else about it is right.)
+    const std::string empty_text = save_scene(Scene{});
+    const auto with_uses = [&](const std::string& uses) { return "{\"uses\": " + uses + "," + empty_text.substr(empty_text.find('{') + 1); };
+    for (const std::string& bad :
+         {std::string(R"({})"), std::string(R"([{}])"), std::string(R"([{"name": "x"}])"), "[{\"name\": \"x\", " + p + "}, {\"name\": \"x\", " + p + "}]",
+          "[{\"name\": \"x\", \"reach\": 0, " + p + "}]", "[{\"name\": \"x\", \"reach\": 5000, " + p + "}]",
+          std::string(R"([{"name": "x", "entity": 0}])"), std::string(R"([{"name": "x", "entity": -3}])"),
+          "[{\"name\": \"x\", \"label\": \"a\\nb\", " + p + "}]", "[{\"name\": \"x\", \"actions\": [{\"args\": {}}], " + p + "}]",
+          "[{\"name\": \"x\", \"actions\": [{\"command\": \"grow\", \"when\": 1}], " + p + "}]",
+          "[{\"name\": \"x\", \"cooldown\": -1, " + p + "}]", "[{\"name\": \"x\", \"colour\": 1, " + p + "}]", "[{\"name\": \"\", " + p + "}]"}) {
         Scene refused;
-        const std::string doc = std::string(R"({"version": 1, "entities": [], "uses": )") + bad + "}";
-        GIANT_CHECK(load_scene(doc, refused).has_value());
+        GIANT_CHECK(load_scene(with_uses(bad), refused).has_value());
+    }
+    {
+        Scene fine; // (the least a point needs: a name and a place, or an entity it is on)
+        GIANT_CHECK(!load_scene(with_uses(R"([{"name": "x", "position": [0, 0, 0]}, {"name": "y", "entity": 4}])"), fine).has_value() &&
+                    fine.uses.size() == 2);
     }
     UsePoint odd;
     odd.name = "x";
