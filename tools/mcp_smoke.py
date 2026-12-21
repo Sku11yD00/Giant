@@ -1000,7 +1000,7 @@ def player_gate(tool, call, check):
     tool("remove_language", {"code": "fr"})
     tool("remove_language", {"code": "en"})
     menu = tool("set_player_keys", {"move": "jump", "slot": 1, "key": "j"})
-    check(menu["keys"]["jump"] == ["space", "j"], f"a move gets a second key, got {menu['keys']}")
+    check(menu["keys"]["jump"] == ["space", "j", "pad_a"], f"a move gets a second key, got {menu['keys']}")
     menu = tool("set_player_keys", {"reset": True})
     check(menu["keys"]["jump"] == ["space", "", "pad_a"] and menu["moved_keys"] == {}, f"the keys go back as the game made them, got {menu['keys']}")
     check(tool("open_menu", {"menu": "none"})["menu"] == "none", "the menu closes")
