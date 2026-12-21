@@ -235,7 +235,51 @@ void TextureLibrary::pack_grey(texture::Image& image, bool is_metal, const textu
     }
 }
 
-void TextureLibrary::take_opacity(texture::Image& image, const texture::Image& opacity) {
+void TextureLibrary::take_opacity(texture::Image& image, const texture::Image& opacity, u32 max_side) {
+    // An opacity map finer than its colour (Character Creator's eyelashes: a 128-texel brown under
+    // a 512-texel strand mask) keeps its own detail: the colour is drawn up to its size first (no
+    // finer than twice what the cook keeps), else the strands were averaged into the colour's few
+    // texels and cut out as blobs and walls.
+    if (whole(image) && whole(opacity)) {
+        const u32 cap = std::max(max_side, 1u) * 2u;
+        const u32 width = std::max(image.width, std::min(opacity.width, cap));
+        const u32 height = std::max(image.height, std::min(opacity.height, cap));
+        if (width > image.width || height > image.height) {
+            texture::Image wide;
+            wide.width = width;
+            wide.height = height;
+            wide.rgba.resize(static_cast<usize>(width) * height * 4);
+            // (Bilinear, each column's and row's weights worked out once.)
+            struct Tap {
+                u32 a, b;
+                float t;
+            };
+            const auto taps = [](u32 to, u32 from) {
+                std::vector<Tap> out(to);
+                for (u32 i = 0; i < to; ++i) {
+                    const float f = std::clamp((static_cast<float>(i) + 0.5f) / static_cast<float>(to) * static_cast<float>(from) - 0.5f,
+                                               0.0f, static_cast<float>(from - 1));
+                    const u32 a = static_cast<u32>(f);
+                    out[i] = {a, std::min(a + 1, from - 1), f - static_cast<float>(a)};
+                }
+                return out;
+            };
+            const std::vector<Tap> xs = taps(width, image.width), ys = taps(height, image.height);
+            for (u32 y = 0; y < height; ++y) {
+                const u8* row0 = &image.rgba[static_cast<usize>(ys[y].a) * image.width * 4];
+                const u8* row1 = &image.rgba[static_cast<usize>(ys[y].b) * image.width * 4];
+                for (u32 x = 0; x < width; ++x) {
+                    u8* texel = &wide.rgba[(static_cast<usize>(y) * width + x) * 4];
+                    for (u32 c = 0; c < 4; ++c) {
+                        const float top = row0[xs[x].a * 4 + c] * (1.0f - xs[x].t) + row0[xs[x].b * 4 + c] * xs[x].t;
+                        const float bottom = row1[xs[x].a * 4 + c] * (1.0f - xs[x].t) + row1[xs[x].b * 4 + c] * xs[x].t;
+                        texel[c] = static_cast<u8>(std::clamp(top + (bottom - top) * ys[y].t + 0.5f, 0.0f, 255.0f));
+                    }
+                }
+            }
+            image = std::move(wide);
+        }
+    }
     take_coverage(image, opacity, false);
 }
 
@@ -326,6 +370,8 @@ std::filesystem::path TextureLibrary::cache_file(const Key& key, u32 max_side) c
         bool metallic_ok = true;
         state = hash_file_state(state, key.second, metallic_ok);
         state = hash_u64(state, metallic_ok ? 3u : 4u); // (a missing one cooks as no metal, and says so)
+        // (Colour drawn up to a finer opacity map's size since: cooked again.)
+        if (key.slot == Slot::base_color) state = hash_u64(state, 5u);
     }
     if (!ok) return {};
     return m_cache / (hex(named) + "-" + hex(state) + ".gtex");
@@ -548,7 +594,7 @@ void TextureLibrary::cook_into(const Key& key, u32 max_side, u32 preview_side, D
                     texture::Image opacity;
                     std::string why;
                     if (load_image(key.second, opacity, why)) {
-                        take_opacity(image, opacity);
+                        take_opacity(image, opacity, max_side);
                     } else {
                         done->warning = "opacity map " + key.second + " left out: " + why;
                     }

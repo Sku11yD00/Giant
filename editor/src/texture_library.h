@@ -212,7 +212,7 @@ public:
     // where `named` says one was to be there: no metal; none at all: all 1.
     static void pack_grey(texture::Image& image, bool is_metal, const texture::Image* metal, bool named);
     // A colour image's alpha made its own times a grey opacity image's (white: there; any size).
-    static void take_opacity(texture::Image& image, const texture::Image& opacity);
+    static void take_opacity(texture::Image& image, const texture::Image& opacity, u32 max_side = 16384);
     // The same with another image's alpha (`of_alpha`) or red.
     static void take_coverage(texture::Image& image, const texture::Image& cover, bool of_alpha);
 

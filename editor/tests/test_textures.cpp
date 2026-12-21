@@ -153,6 +153,55 @@ GIANT_TEST("textures: cooked in the background, cached on disk, read back from t
     }
 }
 
+GIANT_TEST("textures: an opacity map finer than its colour keeps its detail (the colour drawn up to it)") {
+    texture::Image colour;
+    colour.width = 2;
+    colour.height = 2;
+    colour.rgba.assign(2 * 2 * 4, 0);
+    for (usize i = 0; i < colour.rgba.size(); i += 4) {
+        colour.rgba[i] = 90;
+        colour.rgba[i + 1] = 60;
+        colour.rgba[i + 2] = 40;
+        colour.rgba[i + 3] = 255;
+    }
+    // One-texel strands every other column, 8 x 8: averaged into 2 x 2 they were a grey half.
+    texture::Image strands;
+    strands.width = 8;
+    strands.height = 8;
+    strands.rgba.assign(8 * 8 * 4, 0);
+    for (u32 y = 0; y < 8; ++y) {
+        for (u32 x = 0; x < 8; x += 2) strands.rgba[(y * 8 + x) * 4] = 255;
+    }
+    TextureLibrary::take_opacity(colour, strands);
+    GIANT_CHECK(colour.width == 8 && colour.height == 8 && colour.rgba.size() == 8 * 8 * 4);
+    if (colour.rgba.size() != 8 * 8 * 4) return;
+    for (u32 x = 0; x < 8; ++x) {
+        const u8* t = &colour.rgba[(3 * 8 + x) * 4];
+        GIANT_CHECK(t[3] == (x % 2 == 0 ? 255 : 0)); // each strand cut as drawn
+        GIANT_CHECK(t[0] == 90 && t[1] == 60 && t[2] == 40);
+    }
+    // A coarser opacity map leaves the colour's size alone.
+    texture::Image coarse;
+    coarse.width = 2;
+    coarse.height = 2;
+    coarse.rgba.assign(2 * 2 * 4, 255);
+    texture::Image fine = strands;
+    TextureLibrary::take_opacity(fine, coarse);
+    GIANT_CHECK(fine.width == 8 && fine.height == 8);
+    // Not square, and no finer than twice what the cook keeps.
+    texture::Image tall;
+    tall.width = 4;
+    tall.height = 2;
+    tall.rgba.assign(4 * 2 * 4, 200);
+    texture::Image mask;
+    mask.width = 2;
+    mask.height = 64;
+    mask.rgba.assign(2 * 64 * 4, 255);
+    TextureLibrary::take_opacity(tall, mask, 16);
+    GIANT_CHECK(tall.width == 4 && tall.height == 32);
+    GIANT_CHECK(tall.rgba.size() == 4 * 32 * 4 && tall.rgba[3] == 200); // (its own alpha carried, times the mask's 1)
+}
+
 GIANT_TEST("textures: a missing or bad file fails with why; a texture that was good keeps drawing") {
     const std::filesystem::path dir = fresh_dir("giant_texture_failures");
     TextureLibrary textures(nullptr, {}); // no cache: always cooked
