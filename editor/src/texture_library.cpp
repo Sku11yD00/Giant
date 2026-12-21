@@ -235,12 +235,17 @@ void TextureLibrary::pack_grey(texture::Image& image, bool is_metal, const textu
     }
 }
 
+namespace {
+constexpr u32 k_opacity_fine_enough = 1024;
+} // namespace
+
 void TextureLibrary::take_opacity(texture::Image& image, const texture::Image& opacity, u32 max_side) {
     // An opacity map finer than its colour (Character Creator's eyelashes: a 128-texel brown under
     // a 512-texel strand mask) keeps its own detail: the colour is drawn up to its size first (no
     // finer than twice what the cook keeps), else the strands were averaged into the colour's few
-    // texels and cut out as blobs and walls.
-    if (whole(image) && whole(opacity)) {
+    // texels and cut out as blobs. A colour already k_opacity_fine_enough a side keeps its size (a
+    // 2048 lash colour under a 4096 mask looked the same drawn up, at four times the memory).
+    if (whole(image) && whole(opacity) && std::max(image.width, image.height) < k_opacity_fine_enough) {
         const u32 cap = std::max(max_side, 1u) * 2u;
         const u32 width = std::max(image.width, std::min(opacity.width, cap));
         const u32 height = std::max(image.height, std::min(opacity.height, cap));
@@ -371,7 +376,7 @@ std::filesystem::path TextureLibrary::cache_file(const Key& key, u32 max_side) c
         state = hash_file_state(state, key.second, metallic_ok);
         state = hash_u64(state, metallic_ok ? 3u : 4u); // (a missing one cooks as no metal, and says so)
         // (Colour drawn up to a finer opacity map's size since: cooked again.)
-        if (key.slot == Slot::base_color) state = hash_u64(state, 5u);
+        if (key.slot == Slot::base_color) state = hash_u64(state, 6u);
     }
     if (!ok) return {};
     return m_cache / (hex(named) + "-" + hex(state) + ".gtex");
