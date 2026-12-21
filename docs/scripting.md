@@ -205,14 +205,28 @@ their state:
 
 `load_scripts` with `"fresh": true` (Restart in the Engine panel) instead
 gives every old script `OnStop`, unloads, and starts the new ones fresh.
-Another file than the loaded one always loads fresh. The file is read
+Another file than the loaded one always loads fresh, once it has loaded:
+a file that cannot load (not an assembly, a name mistyped) leaves the
+running scripts as they are. The file is read
 into memory, so it can be rebuilt while it runs. If something still holds
 on to the old scripts (a static field in another assembly, an event
 handler, a running thread), the log warns that they could not be
 unloaded; their memory stays in use until that reference goes.
 
 A script that throws is logged with its stack trace and stopped; the other
-scripts and the editor keep running.
+scripts and the editor keep running. One whose constructor throws is
+logged and left out; the others of its file run. An exception that
+nothing catches on a thread a script started itself (or in `Task.Run` code
+nobody awaits) is logged too, and only that thread ends.
+
+A script that holds a frame for more than 50 ms is named in the log with
+the time it took (at most once a second): scripts run on the main thread,
+so the frame waits for each. `await` long work, or spread it over frames.
+
+What the host cannot stop, because .NET cannot: a script that recurses
+without end (a stack overflow ends the process), one that never returns
+from `OnUpdate` (the editor waits for it for good), and `Environment.Exit`.
+Save before trying a script you do not trust to end.
 
 ## How it works
 

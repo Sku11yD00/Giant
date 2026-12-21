@@ -85,6 +85,8 @@ std::string answer_scripts_request(EditorState& state, bool allow) {
     return "the scripts of " + file + " are allowed until the editor is closed, and are loading";
 }
 
+bool not_for_scripts(std::string_view command) { return command == "load_scripts" || command == "unload_scripts"; }
+
 void register_script_commands(ai::CommandRegistry& registry, EditorState& state) {
     // (Claude's load_scripts is not asked about twice: where the command will only ask, the chat's gate lets it. Where
     // it would load at once, a file allowed before or an editor that loads by command, the gate asks as for any change.)
@@ -94,7 +96,8 @@ void register_script_commands(ai::CommandRegistry& registry, EditorState& state)
     add(registry,
         {"load_scripts",
          "Loads a compiled C# script assembly (.dll built against Giant.Scripting) and starts its "
-         "scripts; replaces the assembly loaded before (its scripts get OnStop first; the open world's mods' scripts run on). Rebuild the .dll and call "
+         "scripts; replaces the assembly loaded before (its scripts get OnStop first; the open world's mods' scripts run on; a file that "
+         "cannot load leaves the scripts loaded before running, and get_scripts `loaded` still names them). Rebuild the .dll and call "
          "this again to reload: the same file reloads KEEPING STATE (each script of the same class keeps its fields of plain kinds and gets "
          "OnReload instead of OnStart; classes gone get OnStop, new ones OnStart; a build that cannot load leaves the running scripts as they are); "
          "`fresh`: true restarts them all instead. Scripts change the scene through commands, but as game logic: "

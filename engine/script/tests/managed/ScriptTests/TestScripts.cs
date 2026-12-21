@@ -92,6 +92,10 @@ public sealed class ThreadProbe : Script
         thread.Start();
         thread.Join();
         Engine.Execute("record", new { what = "thread", result = _result });
+        // One that throws with nothing to catch it: logged, and the editor lives.
+        var doomed = new System.Threading.Thread(() => throw new InvalidOperationException("thread threw on purpose"));
+        doomed.Start();
+        doomed.Join();
     }
 }
 
@@ -307,4 +311,15 @@ public static class FastCaller
         }
         Engine.Execute("record", new { what = "fast", allocated, sum, all, failed, stale, twice, part, again, walked });
     }
+}
+
+/// <summary>Never made: its constructor throws. The others of the file run all the same.</summary>
+public sealed class Stillborn : Script
+{
+    public Stillborn()
+    {
+        throw new InvalidOperationException("stillborn broke on purpose");
+    }
+
+    public override void OnStart() => Engine.Execute("record", new { what = "stillborn started" });
 }

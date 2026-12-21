@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Diagnostics;
 using System.Reflection;
 using System.Runtime;
 using System.Runtime.CompilerServices;
@@ -85,6 +86,13 @@ public static unsafe class NativeHost
         }
         s_api = *(NativeApi*)api;
         s_mainThread = Environment.CurrentManagedThreadId;
+        // An exception nobody caught on a thread a script started (or in its Task.Run code with nobody
+        // awaiting) would end the whole editor, unsaved work and all: it is logged and that thread ends.
+        System.Runtime.ExceptionServices.ExceptionHandling.SetUnhandledExceptionHandler(static e =>
+        {
+            Log(3, "a thread a script started threw, and nothing caught it (the thread ended): " + e);
+            return true;
+        });
         // Fewer garbage collector pauses: full collections run in the
         // background instead of blocking (unless memory runs short). Young
         // collections still pause, which is why scripts must not allocate
@@ -93,7 +101,7 @@ public static unsafe class NativeHost
         return 0;
     }
 
-    /// <summary>Loads a script assembly; 0 on success, otherwise logged.</summary>
+    /// <summary>Loads a script assembly; 0 on success, otherwise logged (2: the scripts loaded before run on; 1: none is loaded).</summary>
     [UnmanagedCallersOnly]
     public static int LoadScripts(byte* pathUtf8)
     {
@@ -102,17 +110,39 @@ public static unsafe class NativeHost
             Log(3, "scripts cannot load scripts while they run");
             return 1;
         }
+        return LoadInPlaceOfCurrent(Marshal.PtrToStringUTF8((IntPtr)pathUtf8) ?? "");
+    }
+
+    // The file's scripts in place of those loaded (stopped and unloaded once the new file has loaded:
+    // a file that cannot load, noise or a mistyped name, leaves them running). 0: loaded and started;
+    // 2: it could not load and the scripts loaded before run on; 1: it could not, and none is loaded.
+    private static int LoadInPlaceOfCurrent(string path)
+    {
+        ScriptSet fresh;
+        try
+        {
+            fresh = ScriptSet.Load(path);
+        }
+        catch (Exception e)
+        {
+            bool kept = s_scripts != null;
+            Log(3, "could not load scripts: " + e + (kept ? "\n(the scripts loaded before run on)" : ""));
+            return kept ? 2 : 1;
+        }
         try
         {
             UnloadCurrent();
-            string path = Marshal.PtrToStringUTF8((IntPtr)pathUtf8) ?? "";
-            s_scripts = ScriptSet.Load(path);
-            RunScripts(s_scripts, static (scripts, _) => scripts.Start(), 0f);
+            s_scripts = fresh;
+            RunScripts(fresh, static (scripts, _) => scripts.Start(), 0f);
             return 0;
         }
         catch (Exception e)
         {
             Log(3, "could not load scripts: " + e);
+            if (!ReferenceEquals(s_scripts, fresh))
+            {
+                LetGo(fresh.Unload(), null); // (never took the others' place)
+            }
             TryUnloadCurrent();
             return 1;
         }
@@ -120,8 +150,8 @@ public static unsafe class NativeHost
 
     /// <summary>
     /// Loads the assembly again keeping its scripts' state (see ScriptHost::reload_scripts);
-    /// another file than the loaded one loads as LoadScripts. 0 on success, otherwise logged
-    /// (a build that cannot load leaves the running scripts as they are).
+    /// another file than the loaded one loads as LoadScripts. 0 on success, otherwise logged:
+    /// 2 when the running scripts run on as they were (a build that cannot load), 1 when none is loaded.
     /// </summary>
     [UnmanagedCallersOnly]
     public static int ReloadScripts(byte* pathUtf8)
@@ -138,10 +168,7 @@ public static unsafe class NativeHost
             string full = Path.GetFullPath(path);
             if (s_scripts == null || !ScriptSet.SamePath(s_scripts.FullPath, full))
             {
-                UnloadCurrent();
-                s_scripts = ScriptSet.Load(path);
-                RunScripts(s_scripts, static (scripts, _) => scripts.Start(), 0f);
-                return 0;
+                return LoadInPlaceOfCurrent(path);
             }
             // The new build first: if it cannot load, the running scripts run on.
             fresh = ScriptSet.Load(full);
@@ -149,7 +176,7 @@ public static unsafe class NativeHost
         catch (Exception e)
         {
             Log(3, "could not load scripts: " + e);
-            return 1;
+            return 2; // (the running ones run on)
         }
         CarriedState carried;
         try
@@ -160,7 +187,7 @@ public static unsafe class NativeHost
         {
             Log(3, "could not reload scripts (the running ones run on): " + e);
             Drop(fresh);
-            return 1;
+            return 2;
         }
         try
         {
@@ -726,7 +753,16 @@ internal sealed class ScriptSet
             if (type.IsSubclassOf(typeof(Script)) && !type.IsAbstract &&
                 type.GetConstructor(Type.EmptyTypes) != null)
             {
-                _scripts.Add((Script)Activator.CreateInstance(type)!);
+                // (One whose constructor throws is left out and logged, as one that throws later is
+                // stopped: the others of the file run.)
+                try
+                {
+                    _scripts.Add((Script)Activator.CreateInstance(type)!);
+                }
+                catch (TargetInvocationException e)
+                {
+                    NativeHost.Log(3, $"{type.Name}'s constructor threw, script left out: {e.InnerException ?? e}");
+                }
             }
         }
         NativeHost.Log(1, $"loaded {_scripts.Count} script(s) from {Path.GetFileName(full)}");
@@ -833,6 +869,7 @@ internal sealed class ScriptSet
 
     private void Run(string what, Script script, Action<Script, float> action, float value)
     {
+        long began = Stopwatch.GetTimestamp();
         try
         {
             action(script, value);
@@ -843,6 +880,28 @@ internal sealed class ScriptSet
             _stopped.Add(script);
             NativeHost.Log(3, $"{script.GetType().FullName}.{what} threw, script stopped: {e}");
         }
+        long took = Stopwatch.GetTimestamp() - began;
+        if (took > s_slow)
+        {
+            ToldSlow(what, script, took);
+        }
+    }
+
+    // A script that held the frame is named in the log (scripts run on the main thread: the frame
+    // waits for each), at most once a second for a file's scripts.
+    private static readonly long s_slow = Stopwatch.Frequency / 20; // 50 ms
+    private long _slowTold = long.MinValue;
+
+    private void ToldSlow(string what, Script script, long took)
+    {
+        long now = Stopwatch.GetTimestamp();
+        if (_slowTold != long.MinValue && now - _slowTold < Stopwatch.Frequency)
+        {
+            return;
+        }
+        _slowTold = now;
+        double ms = took * 1000.0 / Stopwatch.Frequency;
+        NativeHost.Log(2, $"{script.GetType().FullName}.{what} took {ms:F0} ms: the frame waited for it (scripts run on the main thread; await long work, or spread it over frames)");
     }
 }
 

@@ -194,3 +194,8 @@ GIANT_TEST("scripts: loading the loaded file again keeps state unless asked fres
     GIANT_CHECK(!f.commands.execute("load_scripts", {{"path", a}, {"fresh", "yes"}}).ok);
     GIANT_CHECK(f.commands.find("load_scripts")->description.find("KEEPING STATE") != std::string::npos);
 }
+
+GIANT_TEST("scripts: loading and unloading scripts is not for scripts; the rest is") {
+    GIANT_CHECK(not_for_scripts("load_scripts") && not_for_scripts("unload_scripts"));
+    GIANT_CHECK(!not_for_scripts("get_scripts") && !not_for_scripts("create_entity") && !not_for_scripts(""));
+}
