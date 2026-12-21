@@ -3,6 +3,7 @@
 #include "giant/geometry/clusters.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -222,8 +223,9 @@ void RoadMeshes::follow(const world::GroundRecipe& recipe) {
             st.x0 = st.z0 = std::numeric_limits<double>::max();
             st.x1 = st.z1 = std::numeric_limits<double>::lowest();
             for (const auto& [first, last] : st.runs) {
-                // The rows read their direction from the samples either side.
-                for (u32 i = first > 0 ? first - 1 : 0; i <= std::min(last + 2, n - 1); ++i) {
+                // The rows read their direction from the samples either side, and a row past each
+                // end is read for the raise of the rows shared with the next tiles (strips_of).
+                for (u32 i = first > 1 ? first - 2 : 0; i <= std::min(last + 3, n - 1); ++i) {
                     const world::RecipePathSample& q = sp[i];
                     key = mix(mix(mix(mix(key, bits_of(q.x)), bits_of(q.z)), bits_of(q.width)), bits_of(q.along));
                 }
@@ -314,31 +316,72 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
     strip.across = across;
     // The ground between a strip's points is not the strip's own triangles: its squares lie another
     // way, and where it bends sharply (a footprint, a crater's wall and rim) it stood centimetres
-    // over them, more than the lift: ground showed through the road in patches. Each square of
-    // the strip is read at a few points inside it, and its corners raised until it clears them.
+    // over them, more than the lift: ground showed through the road in patches. The ground is flat
+    // inside each of its own triangles, so it is highest over a road triangle at one of: the
+    // road's own points (on the ground already), where a road edge crosses a line of the ground's
+    // squares (x, z, or their (0, 0)-(1, 1) diagonal: world::Terrain::height_at), or a ground
+    // sample inside the triangle. Those are read, and the road's points raised to clear them: by
+    // no more than k_most_raise (a deeper crease shows through a road already cracked there,
+    // sooner than the road floats over its walls).
+    std::vector<std::array<double, 2>> at; // each of `strip`'s points in the world (metres)
+    const double step = terrain.spacing();
     const auto clear_ground = [&](RoadStrip& made) {
         const usize rows = made.along.size();
-        if (rows < 2) return;
-        std::vector<float> raise(made.points.size(), 0.0f);
-        static constexpr float k_inside[3] = {0.25f, 0.5f, 0.75f};
-        for (usize r = 0; r + 1 < rows; ++r) {
-            for (u32 c = 0; c + 1 < across; ++c) {
-                const usize ia = r * across + c, ib = ia + 1, id = ia + across, ie = id + 1;
-                const Vec3 a = made.points[ia], b = made.points[ib], d = made.points[id], e = made.points[ie];
-                float most = 0.0f;
-                for (const float s : k_inside) {
-                    for (const float t : k_inside) {
-                        // (road_mesh's triangles: a, d, b and b, d, e.)
-                        const Vec3 p = s + t <= 1.0f ? a + (b - a) * s + (d - a) * t : e + (d - e) * (1.0f - s) + (b - e) * (1.0f - t);
-                        const std::optional<double> h = terrain.height_at(ox + static_cast<double>(p.x), oz + static_cast<double>(p.z));
-                        if (h) most = std::max(most, static_cast<float>(*h) + k_lift - p.y);
-                    }
+        if (rows < 2 || !(step > 0.0)) return;
+        std::vector<double> raise(made.points.size(), 0.0);
+        const auto height = [&](usize k) { return static_cast<double>(made.points[k].y); };
+        const auto over = [&](double x, double z, double top) {
+            const std::optional<double> h = terrain.height_at(x, z);
+            return h ? *h + static_cast<double>(k_lift) - top : 0.0;
+        };
+        const auto edge = [&](usize i0, usize i1) {
+            const double x0 = at[i0][0], z0 = at[i0][1], x1 = at[i1][0], z1 = at[i1][1];
+            const double f0[3] = {x0, z0, x0 - z0}, f1[3] = {x1, z1, x1 - z1};
+            double most = 0.0;
+            for (int f = 0; f < 3; ++f) {
+                const double lo = std::min(f0[f], f1[f]), hi = std::max(f0[f], f1[f]);
+                if (!(hi - lo > 1e-9)) continue;
+                for (double k = std::ceil(lo / step); k * step <= hi; k += 1.0) {
+                    const double t = std::clamp((k * step - f0[f]) / (f1[f] - f0[f]), 0.0, 1.0);
+                    most = std::max(most, over(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, height(i0) + (height(i1) - height(i0)) * t));
                 }
-                if (!(most > 0.0f)) continue;
-                for (const usize k : {ia, ib, id, ie}) raise[k] = std::max(raise[k], most);
+            }
+            if (most > 0.0) {
+                raise[i0] = std::max(raise[i0], most);
+                raise[i1] = std::max(raise[i1], most);
+            }
+        };
+        const auto inside = [&](usize i0, usize i1, usize i2) { // the ground's samples in a triangle
+            const double x0 = at[i0][0], z0 = at[i0][1], x1 = at[i1][0], z1 = at[i1][1], x2 = at[i2][0], z2 = at[i2][1];
+            const double area = (x1 - x0) * (z2 - z0) - (x2 - x0) * (z1 - z0);
+            if (!(std::fabs(area) > 1e-9)) return;
+            const double gx0 = std::ceil(std::min({x0, x1, x2}) / step), gx1 = std::floor(std::max({x0, x1, x2}) / step);
+            const double gz0 = std::ceil(std::min({z0, z1, z2}) / step), gz1 = std::floor(std::max({z0, z1, z2}) / step);
+            for (double gz = gz0; gz <= gz1; gz += 1.0) {
+                for (double gx = gx0; gx <= gx1; gx += 1.0) {
+                    const double x = gx * step, z = gz * step;
+                    const double u = ((x - x0) * (z2 - z0) - (x2 - x0) * (z - z0)) / area;
+                    const double v = ((x1 - x0) * (z - z0) - (x - x0) * (z1 - z0)) / area;
+                    if (u < 0.0 || v < 0.0 || u + v > 1.0) continue;
+                    const double most = over(x, z, height(i0) + (height(i1) - height(i0)) * u + (height(i2) - height(i0)) * v);
+                    if (!(most > 0.0)) continue;
+                    for (const usize k : {i0, i1, i2}) raise[k] = std::max(raise[k], most);
+                }
+            }
+        };
+        for (usize r = 0; r < rows; ++r) {
+            for (u32 c = 0; c < across; ++c) {
+                const usize ia = r * across + c, ib = ia + 1, id = ia + across, ie = id + 1;
+                if (c + 1 < across) edge(ia, ib);
+                if (r + 1 < rows) edge(ia, id);
+                if (c + 1 < across && r + 1 < rows) {
+                    edge(ib, id); // (road_mesh's triangles: a, d, b and b, d, e)
+                    inside(ia, id, ib);
+                    inside(ib, id, ie);
+                }
             }
         }
-        for (usize k = 0; k < raise.size(); ++k) made.points[k].y += raise[k];
+        for (usize k = 0; k < raise.size(); ++k) made.points[k].y += static_cast<float>(std::min(raise[k], static_cast<double>(k_most_raise)));
     };
     // (A row past each end of the run is read too, then dropped: a row's raise comes from the
     // squares either side of it, so the next tile's strip, which shares the row, raises it the same.)
@@ -351,6 +394,7 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
         strip.along.erase(strip.along.begin() + static_cast<std::ptrdiff_t>(r));
         strip.half.erase(strip.half.begin() + static_cast<std::ptrdiff_t>(r));
         strip.side.erase(strip.side.begin() + static_cast<std::ptrdiff_t>(r));
+        at.erase(at.begin() + static_cast<std::ptrdiff_t>(r * across), at.begin() + static_cast<std::ptrdiff_t>((r + 1) * across));
         which.erase(which.begin() + static_cast<std::ptrdiff_t>(r));
     };
     const auto close = [&] {
@@ -361,8 +405,10 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
         strip = RoadStrip{};
         strip.across = across;
         which.clear();
+        at.clear();
     };
     std::vector<Vec3> row(across);
+    std::vector<std::array<double, 2>> row_at(across);
     for (u32 i = from; i <= to; ++i) {
         // The way along at the sample (from its neighbours), and across it.
         const u32 a = i > 0 ? i - 1 : i, b = i + 1 < sp.size() ? i + 1 : i;
@@ -386,12 +432,14 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
                 break;
             }
             row[c] = {static_cast<float>(x - ox), static_cast<float>(*h + k_lift), static_cast<float>(z - oz)};
+            row_at[c] = {x, z};
         }
         if (!whole) {
             close(); // (no ground under it: the road breaks there)
             continue;
         }
         strip.points.insert(strip.points.end(), row.begin(), row.end());
+        at.insert(at.end(), row_at.begin(), row_at.end());
         which.push_back(i);
         strip.along.push_back(static_cast<float>(sp[i].along));
         strip.half.push_back(static_cast<float>(half));

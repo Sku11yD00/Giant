@@ -328,10 +328,10 @@ GIANT_TEST("road meshes: a road clears the ground anywhere under it, in a footpr
             for (usize r = 0; r + 1 < rows; ++r) {
                 for (usize c = 0; c + 1 < n; ++c) {
                     const Vec3 a = s.points[r * n + c], b = s.points[r * n + c + 1], d = s.points[(r + 1) * n + c], e = s.points[(r + 1) * n + c + 1];
-                    // (Read where the builder does not: sevenths of the square.)
-                    for (int i = 1; i < 7; ++i) {
-                        for (int j = 1; j < 7; ++j) {
-                            const float u = static_cast<float>(i) / 7.0f, v = static_cast<float>(j) / 7.0f;
+                    // (Read all over the square, its edges too.)
+                    for (int i = 0; i <= 16; ++i) {
+                        for (int j = 0; j <= 16; ++j) {
+                            const float u = static_cast<float>(i) / 16.0f, v = static_cast<float>(j) / 16.0f;
                             const Vec3 p = u + v <= 1.0f ? a + (b - a) * u + (d - a) * v : e + (d - e) * (1.0f - u) + (b - e) * (1.0f - v);
                             const std::optional<double> h = terrain.height_at(tile * 64.0 + static_cast<double>(p.x), static_cast<double>(p.z));
                             if (!h) continue;
@@ -352,14 +352,16 @@ GIANT_TEST("road meshes: a road clears the ground anywhere under it, in a footpr
             }
         }
     }
-    GIANT_CHECK(read > 5000);
-    // Nowhere under the ground (a centimetre of the lift may go between the builder's reads), and
-    // raised no more than the dents' bends need.
-    GIANT_CHECK(least > 0.01);
-    GIANT_CHECK(most_lift > static_cast<double>(RoadMeshes::k_lift) + 0.01 && most_lift < 0.5);
+    GIANT_CHECK(read > 50000);
+    std::printf("road over dents: least %.4f m over the ground, most %.4f m at a point\n", least, most_lift);
+    // Nowhere under the ground: the whole lift over it but for the points' rounding. Raised only
+    // as the dents' bends need, never past the limit.
+    GIANT_CHECK(least > static_cast<double>(RoadMeshes::k_lift) - 0.002);
+    GIANT_CHECK(most_lift > static_cast<double>(RoadMeshes::k_lift) + 0.01);
+    GIANT_CHECK(most_lift <= static_cast<double>(RoadMeshes::k_lift + RoadMeshes::k_most_raise) + 1e-4);
     GIANT_CHECK(seam[0].size() == seam[1].size() && !seam[0].empty());
     for (usize k = 0; k < seam[0].size() && k < seam[1].size(); ++k) {
-        GIANT_CHECK(std::fabs(seam[0][k].x - seam[1][k].x) < 1e-3f && std::fabs(seam[0][k].y - seam[1][k].y) < 1e-4f);
+        GIANT_CHECK(std::fabs(seam[0][k].x - seam[1][k].x) < 1e-3f && seam[0][k].y == seam[1][k].y);
     }
 }
 

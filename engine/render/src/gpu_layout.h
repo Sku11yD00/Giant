@@ -82,8 +82,7 @@ struct Instance {
 static_assert(sizeof(Instance) == 64);
 // In Instance::material: render::Instance::always_mesh.
 inline constexpr u32 k_always_mesh_bit = 0x8000'0000u;
-inline constexpr u32 k_laid_bit = 0x4000'0000u;            // Instance::material: SceneInstance::laid
-inline constexpr u32 k_instance_material_mask = 0x3FFF'FFFFu; // its index (common.slang's load_instance)
+inline constexpr u32 k_laid_bit = 0x4000'0000u; // Instance::material: Instance::laid (the index is the 30 bits under it)
 
 struct Material {
     float base_roughness[4];

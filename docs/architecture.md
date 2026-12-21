@@ -2975,8 +2975,10 @@ moved, turned off or given other numbers, and the ground follows.
   between its points; a tile reads one row past its ends, so two tiles
   agree on the row they share), and its instances are `laid`
   (`render::Instance::laid`): in the eye's and mirrors' views the raster
-  takes its depth from itself a detail error and a pixel higher
-  (FrameConstants::grow w, raster.slang's clip_position), since past where
+  takes its depth, at each pixel, from itself a detail error and a pixel
+  higher (FrameConstants::grow w, raster.slang's clip_position: the vertex's
+  depth as if slid towards the eye by that height over the eye's height
+  above it, a quarter of the way at most), since past where
   its lift is a pixel the ground's far triangles would otherwise show
   through. Where it is drawn does not move; shadows take its own depth.
 - **Stomped roads and trails (roads piece 3).** While simulating, each
