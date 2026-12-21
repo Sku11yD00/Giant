@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -257,6 +258,13 @@ GIANT_TEST("cutscene focus: a shot's depth of field follows its keys in the fram
     lay_shot_focus(frame, f.cutscenes.camera_pose());
     GIANT_CHECK(frame.depth_of_field && near(frame.dof_focus, 10, 1e-3) && near(frame.dof_blur, 0.6, 1e-5) &&
                 near(frame.dof_range, 1.5, 1e-3) && near(frame.dof_falloff, 15, 1e-2));
+    // Focused 100 m off: the blur a fifth of the key's (a far focus is sharp nearly everywhere).
+    world::CameraPose far_pose;
+    far_pose.focus = 100.0f;
+    far_pose.focus_blur = 1.0f;
+    render::RenderSettings far_frame;
+    lay_shot_focus(far_frame, far_pose);
+    GIANT_CHECK(far_frame.depth_of_field && far_frame.dof_focus == 100.0f && near(far_frame.dof_blur, 0.2, 1e-5));
     const render::FocusLook look = render::focus_look(frame);
     GIANT_CHECK(look.on && render::focus_blur(look, 10.0f) == 0.0f && render::focus_blur(look, 1000.0f) > 0.9f);
     GIANT_CHECK(!f.state.render_settings.depth_of_field); // (the view's own settings as they were)
@@ -276,12 +284,36 @@ GIANT_TEST("cutscene focus: a shot's depth of field follows its keys in the fram
     const world::EntityId id = f.entity({0, 0, 0});
     GIANT_CHECK(!f.run("set_cutscene_key", {{"name", "pull"}, {"t", 1}, {"entity", id}, {"position", {0, 0, 0}}, {"focus", 2}}).ok);
     GIANT_CHECK(f.run("set_cutscene", walk(id)).ok);
-    GIANT_CHECK(!f.run("set_cutscene_key", {{"name", "walk"}, {"t", 5}, {"focus", 2}}).ok);
+    // A cutscene whose keys had no focus: one key given it gives it to them all; undone in one; null takes it off all.
+    const auto keys_of = [&](const char* name) -> const std::vector<world::CameraKey>& {
+        for (const world::Cutscene& c : f.state.scene.cutscenes) {
+            if (c.name == name) return c.camera;
+        }
+        GIANT_CHECK(false);
+        return f.state.scene.cutscenes[0].camera;
+    };
+    GIANT_CHECK(!f.run("set_cutscene_key", {{"name", "walk"}, {"t", 0}, {"focus_blur", 0.9}}).ok && keys_of("walk")[0].focus_blur == 0.5f);
+    GIANT_CHECK(f.run("set_cutscene_key", {{"name", "walk"}, {"t", 5}, {"focus", 2}, {"focus_blur", 0.8}}).ok && keys_of("walk").size() == 3);
+    for (const world::CameraKey& k : keys_of("walk")) GIANT_CHECK(k.focus == 2.0f && k.focus_blur == 0.8f);
+    GIANT_CHECK(f.run("undo").ok && keys_of("walk").size() == 2 && keys_of("walk")[0].focus == 0.0f);
+    GIANT_CHECK(f.run("redo").ok && keys_of("walk")[2].focus == 2.0f);
+    GIANT_CHECK(!f.run("set_cutscene_key", {{"name", "walk"}, {"t", 5}, {"focus", nullptr}, {"focus_blur", 0.3}}).ok);
+    GIANT_CHECK(f.run("set_cutscene_key", {{"name", "walk"}, {"t", 5}, {"focus", nullptr}}).ok);
+    for (const world::CameraKey& k : keys_of("walk")) GIANT_CHECK(k.focus == 0.0f && k.focus_blur == 0.5f);
+    // A first key made with a focus.
+    GIANT_CHECK(f.run("set_cutscene", {{"name", "one"}, {"seconds", 2}}).ok);
+    GIANT_CHECK(f.run("set_cutscene_key", {{"name", "one"}, {"t", 0}, {"position", {0, 0, 0}}, {"focus", 4}}).ok &&
+                keys_of("one")[0].focus == 4.0f);
     // A pose without focus, or a bad one, leaves a frame's settings alone.
     render::RenderSettings plain;
     lay_shot_focus(plain, world::CameraPose{});
     world::CameraPose bad;
     bad.focus = std::nanf("");
+    lay_shot_focus(plain, bad);
+    bad.focus = std::numeric_limits<float>::infinity();
+    lay_shot_focus(plain, bad);
+    bad.focus = 5.0f;
+    bad.focus_blur = std::nanf("");
     lay_shot_focus(plain, bad);
     GIANT_CHECK(!plain.depth_of_field && plain.dof_focus == render::RenderSettings{}.dof_focus);
 }

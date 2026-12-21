@@ -56,6 +56,12 @@ constexpr float k_min_cutscene_fov = 10.0f;        // degrees, vertical (as set_
 constexpr float k_max_cutscene_fov = 120.0f;
 constexpr float k_min_cutscene_focus = 0.05f;      // metres
 constexpr float k_max_cutscene_focus = 100000.0f;
+// A shot's depth of field from its focus (as a lens's, roughly): what is sharp reaches this share of
+// the focus either side of it, the blur is whole this share of the focus past that, and focused
+// beyond k_cutscene_focus_far metres the blur fades (a far focus is sharp nearly everywhere).
+constexpr float k_cutscene_focus_band = 0.15f;
+constexpr float k_cutscene_focus_falloff = 1.5f;
+constexpr float k_cutscene_focus_far = 20.0f;
 constexpr float k_max_cutscene_clip_speed = 100.0f; // (as play_animation's: world::k_max_animation_speed)
 constexpr float k_min_cutscene_sound_rate = 0.125f; // (as play_sound's and speak's)
 constexpr float k_max_cutscene_sound_rate = 4.0f;

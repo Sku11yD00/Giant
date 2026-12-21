@@ -167,6 +167,7 @@ std::optional<std::string> check_cutscene(const Cutscene& c) {
             bad = ".focus must be given on every camera key or none";
         }
         if (bad.empty()) bad = number(".focus_blur", k.focus_blur, 0, 1);
+        if (bad.empty() && k.focus == 0.0f && k.focus_blur != CameraKey{}.focus_blur) bad = ".focus_blur needs focus";
         if (bad.empty()) bad = look(k.look_at);
         if (!bad.empty()) return where("camera", i) + bad;
     }
