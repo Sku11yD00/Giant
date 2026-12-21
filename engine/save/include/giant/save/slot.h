@@ -33,6 +33,10 @@
 #include <string_view>
 #include <vector>
 
+namespace giant {
+class JobSystem;
+}
+
 namespace giant::save {
 
 // The manifest format this engine writes (and the newest it reads).
@@ -97,8 +101,11 @@ struct Committed {
 // Commits `changes` over `base` into the slot folder (made if missing).
 // `base` must be the manifest the slot holds now (from open_slot or the
 // last commit), or an empty one: then the slot's old chunks are left out
-// (the changes are the whole save). Blocking.
-Committed commit(const std::filesystem::path& slot, const Manifest& base, const Changes& changes, const Meta& meta);
+// (the changes are the whole save). Blocking. With `writers` the chunk files are written
+// several at a time on it (each is flushed to the disk, which is slow one after another); it
+// must not be the job system this call runs on a worker of.
+Committed commit(const std::filesystem::path& slot, const Manifest& base, const Changes& changes, const Meta& meta,
+                 JobSystem* writers = nullptr);
 
 struct Opened {
     std::string error;          // empty: opened

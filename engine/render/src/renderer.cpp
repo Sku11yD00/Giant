@@ -8079,6 +8079,37 @@ float Renderer::update_exposure(const FrameInput& frame, bool lit_view) {
     return m_frame_exposure;
 }
 
+PictureLook picture_look(const RenderSettings& settings) {
+    // (Kept in range, NaN to the neutral value: a bad number never blacks the image out.)
+    const auto in_range = [](float v, float lo, float hi, float neutral) {
+        return v >= lo && v <= hi ? v : (v < lo ? lo : (v > hi ? hi : neutral));
+    };
+    PictureLook look;
+    const float warm = in_range(settings.grade_temperature, -1.0f, 1.0f, 0.0f);
+    const float tint = in_range(settings.grade_tint, -1.0f, 1.0f, 0.0f);
+    // The white balance: red against blue for the temperature, green against both for the tint, the
+    // brightness (Rec. 709's) of a white kept as it was.
+    float balance[3] = {std::exp2(0.5f * warm + 0.25f * tint), std::exp2(-0.5f * tint), std::exp2(-0.5f * warm + 0.25f * tint)};
+    const float luminance = 0.2126f * balance[0] + 0.7152f * balance[1] + 0.0722f * balance[2];
+    const float lift[3] = {settings.grade_lift.x, settings.grade_lift.y, settings.grade_lift.z};
+    const float gamma[3] = {settings.grade_gamma.x, settings.grade_gamma.y, settings.grade_gamma.z};
+    const float gain[3] = {settings.grade_gain.x, settings.grade_gain.y, settings.grade_gain.z};
+    const bool balanced = warm != 0.0f || tint != 0.0f;
+    bool graded = balanced;
+    for (usize i = 0; i < 3; ++i) {
+        look.balance[i] = balanced ? balance[i] / luminance : 1.0f;
+        look.lift[i] = in_range(lift[i], -0.5f, 0.5f, 0.0f);
+        look.inverse_gamma[i] = 1.0f / in_range(gamma[i], 0.25f, 4.0f, 1.0f);
+        look.gain[i] = in_range(gain[i], 0.0f, 4.0f, 1.0f);
+        graded = graded || look.lift[i] != 0.0f || look.inverse_gamma[i] != 1.0f || look.gain[i] != 1.0f;
+    }
+    look.vignette = in_range(settings.vignette, 0.0f, 1.0f, 0.0f);
+    look.vignette_start = in_range(settings.vignette_start, 0.0f, 0.95f, 0.4f);
+    look.grain = in_range(settings.film_grain, 0.0f, 1.0f, 0.0f);
+    look.neutral = !graded && look.vignette == 0.0f && look.grain == 0.0f;
+    return look;
+}
+
 void Renderer::post(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame, rhi::TextureHandle light,
                     rhi::TextureHandle shaded, bool lit_view) {
     const RenderSettings& settings = frame.settings;
@@ -8156,6 +8187,23 @@ void Renderer::post(rhi::CommandList& cmd, const FrameData& data, const FrameInp
     push.flags = bloom ? 4u : 0u; // (the tone mapper and its look: from the frame's constants)
     push.strength = strength;
     push.levels = static_cast<float>(k_bloom_levels);
+    // The picture's look (lit views): a bit and a few numbers; all neutral, the bit is clear and the image as it was.
+    const PictureLook picture = picture_look(settings);
+    if (lit_view && !picture.neutral) {
+        push.flags |= 16u;
+        for (usize i = 0; i < 3; ++i) {
+            push.balance[i] = picture.balance[i];
+            push.lift[i] = picture.lift[i];
+            push.inverse_gamma[i] = picture.inverse_gamma[i];
+            push.gain[i] = picture.gain[i];
+        }
+        push.vignette = picture.vignette;
+        push.vignette_start = picture.vignette_start;
+        push.grain = picture.grain;
+        push.grain_seed = static_cast<u32>(m_device.frames_completed() & 0xffffffu);
+        push.grain_cell = std::max(m_super_scale, 1.0f);
+        push.aspect = static_cast<float>(m_width) / static_cast<float>(std::max(m_height, 1u));
+    }
     cmd.push(push);
     cmd.draw(3);
     ++m_stats.post_draws;

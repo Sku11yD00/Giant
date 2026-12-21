@@ -1300,6 +1300,31 @@ struct RenderSettings {
     float tone_white = 6.0f;
     float tone_contrast = 1.0f;
     float tone_saturation = 1.0f;
+    // The picture's look (lit views; Unity's and Godot's colour
+    // adjustments), all of it in the image's last pass, on the pixel it
+    // already shades: no pass, no texture, and nothing at all when every
+    // value is its default (the image is then the same to the bit).
+    // grade_temperature: the white balance, -1 cool (blue) to 1 warm
+    // (orange); grade_tint: -1 green to 1 magenta; both on the light
+    // before the tone mapper, the brightness kept. Then on the tone mapped
+    // image, a channel each: grade_lift (-0.5 to 0.5: added to the darks,
+    // fading out to none at white), grade_gamma (0.25 to 4: the middle;
+    // over 1 brighter) and grade_gain (0 to 4: times all).
+    float grade_temperature = 0.0f;
+    float grade_tint = 0.0f;
+    Vec3 grade_lift{0.0f, 0.0f, 0.0f};
+    Vec3 grade_gamma{1.0f, 1.0f, 1.0f};
+    Vec3 grade_gain{1.0f, 1.0f, 1.0f};
+    // vignette: the corners darkened as a lens does (0 none to 1 black
+    // corners), from vignette_start of the way out from the middle to the
+    // corner (0 to 0.95), smoothly.
+    float vignette = 0.0f;
+    float vignette_start = 0.4f;
+    // film_grain: fine noise a frame alike over the picture (0 none to 1
+    // heavy), less in the brights; made anew each frame from the pixel's
+    // place (no texture, nothing kept between frames), a grain a screen
+    // pixel whatever supersampling draws at.
+    float film_grain = 0.0f;
     // HDR output. hdr_output: asks the window for HDR10 back buffers where
     // the screen is in HDR mode (the editor's swap chain follows it; the
     // renderer draws HDR whenever its target is rgb10a2_unorm). Its
@@ -2065,6 +2090,19 @@ inline constexpr double k_skin_ball_slack_texels = 0.5;
 // for lamps' tiles (each lamp is tried against each box), more than k_skin_ball_lamp_boxes.
 inline constexpr u32 k_skin_ball_boxes = 256;
 inline constexpr u32 k_skin_ball_lamp_boxes = 32;
+
+// The picture's look as the image's last pass takes it (RenderSettings'
+// grade_*, vignette and film_grain, kept in range): for the renderer, and
+// for tests and tools that want the numbers.
+struct PictureLook {
+    float balance[3] = {1.0f, 1.0f, 1.0f}; // times the light before the tone mapper
+    float lift[3] = {0.0f, 0.0f, 0.0f};
+    float inverse_gamma[3] = {1.0f, 1.0f, 1.0f};
+    float gain[3] = {1.0f, 1.0f, 1.0f};
+    float vignette = 0.0f, vignette_start = 0.4f, grain = 0.0f;
+    bool neutral = true; // nothing to do: the pass is as without it
+};
+PictureLook picture_look(const RenderSettings& settings);
 
 class Renderer {
     struct ConstructKey {

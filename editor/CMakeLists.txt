@@ -113,6 +113,7 @@ add_executable(giant_editor
   src/profiler.cpp
   src/profiler_commands.cpp
   src/sound_commands.cpp
+  src/look_zone_commands.cpp
   src/cutscene_state.cpp
   src/cutscene_export.cpp
   src/cutscene_export_commands.cpp
@@ -338,7 +339,7 @@ if(GIANT_BUILD_TESTS)
     tests/test_translations.cpp
     tests/test_player_keys.cpp
     tests/test_profiler.cpp
-    tests/test_soundscape.cpp
+    tests/test_soundscape.cpp tests/test_look_zones.cpp
                  src/scene_commands.cpp src/terrain_commands.cpp src/terrain_meshes.cpp src/ground_relief.cpp src/far_ground.cpp src/terrain_brush_tool.cpp src/viewport_camera.cpp
                  src/scatter_brush_tool.cpp src/path_draw_tool.cpp src/road_meshes.cpp src/scatter_graph_edit.cpp src/scatter_preview.cpp
                  src/scatter_placer.cpp
@@ -349,6 +350,7 @@ if(GIANT_BUILD_TESTS)
                  src/game_saves.cpp src/save_commands.cpp src/game_ui.cpp src/game_ui_commands.cpp src/game_menus.cpp src/game_package.cpp src/chat_commands.cpp src/script_commands.cpp src/mods.cpp src/mods_commands.cpp src/editor_layout.cpp src/layout_commands.cpp src/viewport_commands.cpp src/viewport_pick.cpp src/asset_index.cpp src/asset_commands.cpp src/asset_file_commands.cpp src/find_anything.cpp src/find_commands.cpp src/asset_files.cpp src/asset_notes.cpp src/asset_thumbnails.cpp src/growth_pulse.cpp
                  src/live_snapshot.cpp src/snapshot_commands.cpp
                  src/sound_commands.cpp
+                 src/look_zone_commands.cpp
                  src/profiler.cpp src/profiler_commands.cpp)
   target_link_libraries(giant_editor_tests PRIVATE giant::core giant::platform giant::rhi giant::geometry giant::texture
                         giant::render giant::world giant::sim giant::nav giant::audio giant::save giant::ui giant::ai giant::test_main)

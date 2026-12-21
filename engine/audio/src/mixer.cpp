@@ -565,6 +565,10 @@ void Mixer::render(float* out, u32 frames) {
     const u64 render_from = m_clock;
     const float volume_read = volume.load(std::memory_order_relaxed);
     const float volume_now = std::isfinite(volume_read) ? std::clamp(volume_read, 0.0f, 4.0f) : 0.0f;
+    const float gain_target = muted.load(std::memory_order_relaxed) ? 0.0f : volume_now;
+    // A straight ramp: it lands on the target exactly (silent, no denormals) within k_gain_ease (a
+    // whole volume of 1 at most; more than that takes as many times longer, at the same slope).
+    const float gain_step = 1.0f / (k_gain_ease * static_cast<float>(k_sample_rate));
     float peak = 0.0f;
     for (u32 done = 0; done < frames;) {
         const u32 n = std::min(k_chunk, frames - done);
@@ -596,8 +600,11 @@ void Mixer::render(float* out, u32 frames) {
                 m_muffle_z = {l, r}; // (followed while open, so closing it does not click)
             }
             peak = std::max({peak, std::fabs(l), std::fabs(r)});
-            l = soft_limit(l * volume_now);
-            r = soft_limit(r * volume_now);
+            if (m_gain != gain_target) {
+                m_gain = m_gain < gain_target ? std::min(gain_target, m_gain + gain_step) : std::max(gain_target, m_gain - gain_step);
+            }
+            l = soft_limit(l * m_gain);
+            r = soft_limit(r * m_gain);
         }
         m_clock = to;
         done += n;
@@ -614,6 +621,7 @@ void Mixer::render(float* out, u32 frames) {
     m_stat_peak.store(peak, std::memory_order_relaxed);
     m_stat_reverb.store(m_reverb->seconds, std::memory_order_relaxed);
     m_stat_muffle.store(m_muffle_hz, std::memory_order_relaxed);
+    m_stat_gain.store(m_gain, std::memory_order_relaxed);
     u32 beds = 0;
     for (const Bed& b : *m_beds) beds += b.sound != nullptr && std::max(b.left, b.right) > 1e-4f ? 1u : 0u;
     m_stat_ambience.store(beds, std::memory_order_relaxed);
@@ -630,6 +638,7 @@ MixerStats Mixer::stats() const {
     s.reverb_seconds = m_stat_reverb.load(std::memory_order_relaxed);
     s.ambience = m_stat_ambience.load(std::memory_order_relaxed);
     s.muffle = m_stat_muffle.load(std::memory_order_relaxed);
+    s.gain = m_stat_gain.load(std::memory_order_relaxed);
     return s;
 }
 

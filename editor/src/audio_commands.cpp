@@ -498,10 +498,26 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
          }});
 
     add(registry,
+        {"mute_sounds",
+         "Mutes every sound (on true, the default; false: heard again), as the toolbar's speaker button and Ctrl+M do: "
+         "the mix still runs, so what plays keeps its time and only none of it reaches the speakers (eased over a few "
+         "milliseconds, no click). Kept between runs; a run started with the --muted launch option (the gates and "
+         "probes) is muted until this sets it. View state: not undoable.",
+         Json::parse(R"({"type": "object", "additionalProperties": false,
+             "properties": {"on": {"type": "boolean", "description": "Default true."}}})"),
+         false,
+         [&state](const Json& args, CommandContext&) {
+             state.layout.set_muted(args.value("on", true));
+             if (state.audio != nullptr) state.audio->mixer().muted.store(state.layout.muted(), std::memory_order_relaxed);
+             return CommandResult::success({{"muted", state.layout.muted()}});
+         }});
+
+    add(registry,
         {"get_audio",
          "The sound: `device` (the speakers' driver; empty: none, the mix runs silent), the sounds by name, "
          "the listener (the camera), the mixer (`voices` playing, `taps` in them, `frames` rendered, "
          "`dropped` plays, voices `stolen` (cut short for a play no quieter than what they had left), `peak` of the last render before the limiter, `reverb_seconds`), sounds `played`, `shots` heard (fire), bullet `impacts` heard, `footfalls` heard (a grown foot put down: set_footfalls) and the last one's `footfall_loudness` (at 1 m), `footfall_rate` (how slowed for its size) and `footfall_heard` (its loudest tap as played, 1 at most), `splashes` heard (things gone into water) and the last one's `splash_loudness` and `splash_plop` (a small thing's plop, not a splash), the weather's `air` (1 dry; rain, snow and fog take the highs sooner) and `snow_cover` (deadening echoes off the ground), the weather heard: `rain_heard` (falling in the open), `roof_heard` (rain on the roof under cover) and `wind_heard` (their loudness, 0 none), `thunders` heard (one for each lightning strike within 20 km, late by its distance; `thunders_waiting`: seen, their sound still on its way) and the last one's `thunder` (`distance` metres, `delay` seconds, `gain`, `lowpass` Hz), "
+         "`muted` (mute_sounds) and `gain` (what reaches the speakers now, of the mix: 0 muted, ramped), "
          "`ambience` (sounds played round and round heard now), `muffle` (Hz: the whole mix's lowpass; under water a few hundred), "
          "the `water` heard round the listener (`shore`, `sea` and `river` loudness about 0 to 1.5, `under` the surface, `depth` metres), "
          "the last one's `heard` (as play_sound returns), and the loaded sounds' lip sync (`lip_sync` {name: \"ready\", "
@@ -544,6 +560,8 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
                                       {"lowpass", a.last_thunder().lowpass}}},
                          {"ambience", s.ambience},
                          {"muffle", s.muffle},
+                         {"muted", state.layout.muted()},
+                         {"gain", s.gain},
                          {"water", {{"shore", a.water_heard().shore},
                                     {"sea", a.water_heard().sea},
                                     {"river", a.water_heard().river},

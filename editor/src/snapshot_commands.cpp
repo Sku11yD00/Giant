@@ -98,6 +98,7 @@ LiveSnapshot gather(EditorState& state, const ai::CommandRegistry& registry, std
         scene.container("cutscenes", state.scene.cutscenes);
         scene.container("sound emitters", state.scene.sound_emitters);
         scene.container("reverb zones", state.scene.reverb_zones);
+        scene.container("look zones", state.scene.look_zones);
         scene.container("scatter layers", state.scene.scatter);
         scene.container("places", state.scene.places);
         scene.container("kits", state.scene.kits);
