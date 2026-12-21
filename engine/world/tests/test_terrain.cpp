@@ -207,6 +207,7 @@ GIANT_TEST("terrain: layers save and load with their images, bands and tiling; b
     grass.maps.normal = "ground/grass_n.png";
     grass.maps.normal_green_down = true;
     grass.tiling = 2.5f;
+    grass.far_tiling = 3.0f;
     TerrainLayer rock;
     rock.min_slope = 35.0f;
     rock.slope_blend = 8.0f;
@@ -238,6 +239,14 @@ GIANT_TEST("terrain: layers save and load with their images, bands and tiling; b
     };
     GIANT_CHECK(refused(R"([{"max_slope": 95}])", "max_slope"));
     GIANT_CHECK(refused(R"([{"tiling": 0}])", "tiling"));
+    GIANT_CHECK(refused(R"([{"far_tiling": 0.5}])", "far_tiling"));
+    GIANT_CHECK(refused(R"([{"far_tiling": 17}])", "far_tiling"));
+    GIANT_CHECK(back.terrain.material.layers[0].far_tiling == 3.0f && back.terrain.material.layers[1].far_tiling == 5.0f);
+    // A file from before far tiling: 5 times.
+    Scene old;
+    GIANT_CHECK(!load_scene(R"({"format": "giant-scene", "version": 1, "terrain": {"samples": 8,
+        "material": {"base_color": [0.2, 0.2, 0.2], "roughness": 0.9, "layers": [{"tiling": 2}]}}})", old).has_value());
+    GIANT_CHECK(old.terrain.material.layers.size() == 1 && old.terrain.material.layers[0].far_tiling == 5.0f);
     GIANT_CHECK(refused(R"([{"colour": [1, 1, 1]}])", "colour"));
     GIANT_CHECK(refused(R"({"a": 1})", "at most 8"));
     GIANT_CHECK(refused("[{}, {}, {}, {}, {}, {}, {}, {}, {}]", "at most 8"));

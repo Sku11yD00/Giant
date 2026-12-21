@@ -1580,7 +1580,7 @@ Json terrain_material_json(const TerrainMaterial& m) {
         Json layers = Json::array();
         for (const TerrainLayer& l : m.layers) {
             Json j{{"base_color", vec3_json(l.base_color)}, {"roughness", l.roughness},
-                   {"tiling", l.tiling},
+                   {"tiling", l.tiling}, {"far_tiling", l.far_tiling},
                    {"min_slope", l.min_slope}, {"max_slope", l.max_slope}, {"slope_blend", l.slope_blend},
                    {"min_height", l.min_height}, {"max_height", l.max_height}, {"height_blend", l.height_blend}};
             write_maps(j, l.maps);
@@ -4167,6 +4167,7 @@ void read_terrain_layer(Reader& r, const std::string& path, TerrainLayer& l, std
     r.vec3("base_color", l.base_color, 0, 1);
     r.number("roughness", l.roughness, 0, 1);
     r.number("tiling", l.tiling, k_min_terrain_tiling, k_max_terrain_tiling);
+    r.number("far_tiling", l.far_tiling, 1, k_max_terrain_far_tiling);
     r.number("min_slope", l.min_slope, 0, 90);
     r.number("max_slope", l.max_slope, 0, 90);
     r.number("slope_blend", l.slope_blend, 0, 90);

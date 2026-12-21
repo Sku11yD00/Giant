@@ -265,6 +265,7 @@ Json layer_json(const world::TerrainLayer& l) {
             {"roughness", l.roughness},
             {"maps", maps_json(l.maps)},
             {"tiling", l.tiling},
+            {"far_tiling", l.far_tiling},
             {"min_slope", l.min_slope},
             {"max_slope", l.max_slope},
             {"slope_blend", l.slope_blend},
@@ -308,6 +309,11 @@ Json layer_schema() {
               {"maps", std::move(maps)},
               {"tiling", number(0.05, 1000, // world::k_min_terrain_tiling, k_max_terrain_tiling (as typed)
                                 "Metres one repeat of the images covers. Default 4.")},
+              {"far_tiling", number(1, world::k_max_terrain_far_tiling,
+                                    "Far off, where a repeat of the images is only a few dozen pixels across and their grid "
+                                    "would show over a hillside, they are mapped this many times larger and turned (and that many "
+                                    "times again farther still), one size fading into the next. 2 at least; 1 (or under 1.5): "
+                                    "never. Default 5.")},
               {"min_slope", number(0, 90, "Lies where the ground is at least this steep, degrees from level. Default 0.")},
               {"max_slope", number(0, 90, "And at most this steep. Default 90.")},
               {"slope_blend", number(0, 90, "Degrees over which it fades in at the slope band's edges. Default 5.")},
@@ -1671,6 +1677,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  }
                  l.roughness = j.value("roughness", l.roughness);
                  l.tiling = j.value("tiling", l.tiling);
+                 l.far_tiling = j.value("far_tiling", l.far_tiling);
                  l.min_slope = j.value("min_slope", l.min_slope);
                  l.max_slope = j.value("max_slope", l.max_slope);
                  l.slope_blend = j.value("slope_blend", l.slope_blend);

@@ -70,7 +70,20 @@ static const uint k_material_bytes = 64; // gpu::Material; flags at +48
 static const uint k_material_terrain = 1u;
 static const uint k_no_texture = 0xFFFFFFFFu; // rhi::k_no_descriptor
 static const uint k_max_terrain_layers = 8;
-static const uint k_terrain_layer_bytes = 80; // gpu::TerrainLayer
+static const uint k_terrain_layer_bytes = 144; // gpu::TerrainLayer
+// Far tiling: a layer's images go a size up where a repeat gets small on screen: the next size
+// fades in from where a repeat is k_far_repeat_pixels across down to k_far_gone of that, counted
+// in pixels of a picture k_far_reference_height high (so the ground looks the same at 1080p and
+// 4K). Most pixels: one size, one sample a texture.
+static const float k_far_repeat_pixels = 48.0;
+static const float k_far_gone = 0.5;
+static const float k_far_reference_height = 1080.0;
+// Ground seen at a grazing angle squeezes the repeats into rows: the pick counts a pixel as up
+// to this many times larger there (the root of how stretched its footprint is).
+static const float k_far_graze = 2.0;
+// A larger size's normal map bends the light this much (lumps metres wide have no shadows to match).
+static const float k_far_bump_1 = 0.6;
+static const float k_far_bump_2 = 0.35;
 static const float k_macro_period = 4096.0;   // metres: camera_xz's (renderer.cpp)
 static const float k_terrain_min_weight = 0.004;
 
@@ -85,7 +98,9 @@ struct TerrainLayer {
     float min_height;
     float max_height;
     float height_blend;
+    float far_tiling;
     float3 uv_offset;
+    float far_from;
 };
 
 TerrainLayer load_terrain_layer(uint i) {
@@ -105,8 +120,56 @@ TerrainLayer load_terrain_layer(uint i) {
     l.min_height = h.x;
     l.max_height = h.y;
     l.height_blend = h.z;
-    l.uv_offset = asfloat(b.Load3(at + 64));
+    l.far_tiling = h.w;
+    const float4 o = asfloat(b.Load4(at + 64));
+    l.uv_offset = o.xyz;
+    l.far_from = o.w;
     return l;
+}
+
+// A layer's uv offsets at a size up (1 or 2: tiling * far_tiling, and * far_tiling again):
+// x, y, z as uv_offset, and from above (turned): the offset's u and v, the turn's cosine and sine.
+float3 terrain_far_offset(uint i, uint size) {
+    return asfloat(read_buffer(push.layers).Load3(push.layers_offset + i * k_terrain_layer_bytes + 64 + size * 16));
+}
+float4 terrain_far_top(uint i, uint size) {
+    return asfloat(read_buffer(push.layers).Load4(push.layers_offset + i * k_terrain_layer_bytes + 96 + size * 16));
+}
+
+// Which sizes of a layer's images show where a pixel counts as `pick_size` metres, `distance`
+// metres off: `size` (0: its own tiling, 1 and 2: far_tiling times larger each) and how much of
+// the next one (0: none). far_tiling is 1 (off) or 2 and more, so a size is gone before the one
+// after the next begins.
+void terrain_far_sizes(TerrainLayer l, float pick_size, float distance, out uint size, out float next) {
+    size = 0u;
+    next = 0.0;
+    if (l.far_tiling > 1.01) {
+        float repeat_pixels = l.tiling / max(pick_size, 1e-6);
+        const float gone = k_far_repeat_pixels * k_far_gone;
+        if (repeat_pixels <= gone) {
+            size = 1u;
+            repeat_pixels *= l.far_tiling;
+            if (repeat_pixels <= gone) {
+                size = 2u;
+                repeat_pixels = k_far_repeat_pixels; // (the last size: stays)
+            }
+        }
+        next = size < 2u ? 1.0 - smoothstep(gone, k_far_repeat_pixels, repeat_pixels) : 0.0;
+        if (l.far_from > 0.0) {
+            // Not before far_from metres (a quarter of it to come in).
+            const float open = saturate((distance - l.far_from) / (0.25 * l.far_from));
+            if (open < 1.0) {
+                next = size > 0u ? open : min(next, open);
+                size = 0u;
+            }
+        }
+        next = next < 0.004 ? 0.0 : (next > 0.996 ? 1.0 : next);
+    }
+}
+
+// A point on x and z turned by (cosine, sine): the uvs of a size seen from above.
+float2 terrain_turn(float2 xz, float2 turn) {
+    return float2(turn.x * xz.x - turn.y * xz.y, turn.y * xz.x + turn.x * xz.y);
 }
 
 static const uint k_paint_empty = 0xFFFFFFFFu;
@@ -493,8 +556,13 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
     float3 dpdy = abs(ddy_n) > 1e-6 ? dir_dy * (plane / ddy_n) - world : float3(0.0, 0.0, pixel_size);
     // (Grazing: no longer than a few hundred pixels' worth.)
     const float longest = pixel_size * 256.0;
+    // What far tiling picks a layer's size by: the pixel at the reference height, larger where the
+    // ground is seen at a grazing angle (set below, once the footprint is known).
+    const float distance = length(world);
+    float pick_size = distance * 2.0 / max(f.p11 * k_far_reference_height, 1e-6);
     if (dot(dpdx, dpdx) > longest * longest) dpdx = normalize(dpdx) * longest;
     if (dot(dpdy, dpdy) > longest * longest) dpdy = normalize(dpdy) * longest;
+    pick_size *= clamp(sqrt(max(length(dpdx), length(dpdy)) / max(pixel_size, 1e-6)), 1.0, k_far_graze);
     // Painted weights here (layers 1 to 7).
     float4 paint_lo;
     float4 paint_hi;
@@ -549,32 +617,50 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
     for (uint i = 0; i < k_max_terrain_layers; ++i) {
         if (w[i] > k_terrain_min_weight) {
             const TerrainLayer l = load_terrain_layer(i);
-            const float inv = 1.0 / l.tiling;
-            const float3 p = world * inv + l.uv_offset;
-            const float3 gx = dpdx * inv;
-            const float3 gy = dpdy * inv;
+            uint size;
+            float next;
+            terrain_far_sizes(l, pick_size, distance, size, next);
             float3 c = float3(0.0, 0.0, 0.0);
             float r = 0.0;
             float3 nb = float3(0.0, 0.0, 0.0);
+            // (One size for most pixels; the next one too where it is fading in.)
             [unroll]
-            for (uint k = 0; k < 3; ++k) {
-                const float bw = k == 0u ? b.y : (k == 1u ? b.x : b.z);
-                if (bw > 0.0) {
-                    // Above: u along +x, v along +z. The sides: v down the slope.
-                    const float2 uv = k == 0u ? p.xz : (k == 1u ? float2(p.z, -p.y) : float2(p.x, -p.y));
-                    const float2 ux = k == 0u ? gx.xz : (k == 1u ? float2(gx.z, -gx.y) : float2(gx.x, -gx.y));
-                    const float2 uy = k == 0u ? gy.xz : (k == 1u ? float2(gy.z, -gy.y) : float2(gy.x, -gy.y));
-                    float3 ck = l.color;
-                    if (l.textures.x != k_no_texture) ck *= terrain_sample(l.textures.x, uv, ux, uy).rgb;
-                    float rk = l.rough;
-                    if (l.textures.z != k_no_texture) rk *= terrain_sample(l.textures.z, uv, ux, uy).r;
-                    if (l.textures.y != k_no_texture) {
-                        // Green up: +y is up the texture (-v). Turned into the world along the plane's axes.
-                        const float2 t = terrain_sample(l.textures.y, uv, ux, uy).rg * 2.0 - 1.0;
-                        nb += bw * (k == 0u ? float3(t.x, 0.0, -t.y) : (k == 1u ? float3(0.0, t.y, t.x) : float3(t.x, t.y, 0.0)));
+            for (uint s = 0; s < 2; ++s) {
+                const float share = s == 0u ? 1.0 - next : next;
+                if (share > 0.0) {
+                    const uint at = size + s;
+                    const float inv = 1.0 / (l.tiling * (at == 0u ? 1.0 : (at == 1u ? l.far_tiling : l.far_tiling * l.far_tiling)));
+                    const float3 offset = at == 0u ? l.uv_offset : terrain_far_offset(i, at);
+                    // From above a larger size is turned: (cosine, sine), and its own offset.
+                    const float4 top = at == 0u ? float4(l.uv_offset.xz, 1.0, 0.0) : terrain_far_top(i, at);
+                    const float bend = at == 0u ? 1.0 : (at == 1u ? k_far_bump_1 : k_far_bump_2);
+                    const float3 p = world * inv + offset;
+                    const float3 gx = dpdx * inv;
+                    const float3 gy = dpdy * inv;
+                    [unroll]
+                    for (uint k = 0; k < 3; ++k) {
+                        const float bw = share * (k == 0u ? b.y : (k == 1u ? b.x : b.z));
+                        if (bw > 0.0) {
+                            // Above: u along +x, v along +z (turned for a larger size). The sides: v down the slope.
+                            const float2 uv = k == 0u ? terrain_turn(world.xz, top.zw) * inv + top.xy
+                                                      : (k == 1u ? float2(p.z, -p.y) : float2(p.x, -p.y));
+                            const float2 ux = k == 0u ? terrain_turn(gx.xz, top.zw) : (k == 1u ? float2(gx.z, -gx.y) : float2(gx.x, -gx.y));
+                            const float2 uy = k == 0u ? terrain_turn(gy.xz, top.zw) : (k == 1u ? float2(gy.z, -gy.y) : float2(gy.x, -gy.y));
+                            float3 ck = l.color;
+                            if (l.textures.x != k_no_texture) ck *= terrain_sample(l.textures.x, uv, ux, uy).rgb;
+                            float rk = l.rough;
+                            if (l.textures.z != k_no_texture) rk *= terrain_sample(l.textures.z, uv, ux, uy).r;
+                            if (l.textures.y != k_no_texture) {
+                                // Green up: +y is up the texture (-v). Turned into the world along the plane's axes
+                                // (above: u runs along (cosine, -sine) on x and z, v along (sine, cosine)).
+                                const float2 t = (terrain_sample(l.textures.y, uv, ux, uy).rg * 2.0 - 1.0) * bend;
+                                nb += bw * (k == 0u ? float3(t.x * top.z - t.y * top.w, 0.0, -t.x * top.w - t.y * top.z)
+                                                    : (k == 1u ? float3(0.0, t.y, t.x) : float3(t.x, t.y, 0.0)));
+                            }
+                            c += bw * ck;
+                            r += bw * rk;
+                        }
                     }
-                    c += bw * ck;
-                    r += bw * rk;
                 }
             }
             color += w[i] * c;

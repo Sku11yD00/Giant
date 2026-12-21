@@ -740,6 +740,9 @@ GIANT_TEST("render: terrain layers stack by slope and height") {
     materials[0].base_color_texture = 12345; // ignored: the layers map their own
     std::vector<TerrainLayer> layers(k_max_terrain_layers + 3); // the rest left out
     layers[1].tiling = NAN;
+    layers[1].far_tiling = NAN;
+    layers[2].far_tiling = 1000.0f;
+    layers[3].far_tiling = 1.0f; // off
     layers[1].min_slope = -INFINITY;
     layers[2].height_blend = NAN;
     FrameInput frame;

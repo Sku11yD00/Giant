@@ -441,6 +441,10 @@ bool terrain_layers(const world::Scene& scene, SceneFrame& out) {
         r.base_color = l.base_color;
         r.roughness = l.roughness;
         r.tiling = l.tiling;
+        r.far_tiling = l.far_tiling;
+        // Relief (stones pushed out of the ground at the layer's own tiling) reaches some tiles
+        // from the camera: the larger sizes start past it.
+        if (l.relief > 0.0f && !l.relief_map.empty()) r.far_from = 4.0f * static_cast<float>(world::k_cell_size);
         r.min_slope = l.min_slope;
         r.max_slope = l.max_slope;
         r.slope_blend = l.slope_blend;
