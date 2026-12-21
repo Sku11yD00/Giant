@@ -98,6 +98,7 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
     register_language_commands(registry, state);
     register_camera_rig_commands(registry, state);
     register_photo_commands(registry, state);
+    register_gamepad_commands(registry, state);
     register_trigger_commands(registry, state);
     register_ragdoll_commands(registry, state);
     register_audio_commands(registry, state);

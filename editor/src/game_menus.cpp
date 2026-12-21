@@ -195,6 +195,7 @@ Json settings_screen() {
                                          setting_row("look", "{#settings.look_label}", "{settings.look:2}"),
                                          toggle_row("fullscreen", "{#settings.fullscreen_label}", "{settings.fullscreen}"),
                                          toggle_row("vsync", "{#settings.vsync_label}", "{settings.vsync}"),
+                                         toggle_row("vibration", "{#settings.vibration_label}", "{settings.vibration}"),
                                          toggle_row("language", "{#settings.language_label}", "{settings.language}"),
                                          {{"type", "panel"}, {"size", {0, 8}}},
                                          button("back", "{#menu.back}")});
@@ -585,7 +586,7 @@ std::string settings_text(const GameMenus::Settings& s) {
     const auto number = [](float v) { return Json(std::round(static_cast<double>(v) * 1000.0) / 1000.0).dump(); };
     const auto flag = [](bool v) { return std::string(v ? "true" : "false"); };
     return "{\n  \"ui_scale\": " + number(s.ui_scale) + ",\n  \"fov\": " + number(s.fov_degrees) + ",\n  \"look_sensitivity\": " +
-           number(s.look_sensitivity) + ",\n  \"fullscreen\": " + flag(s.fullscreen) + ",\n  \"vsync\": " + flag(s.vsync) +
+           number(s.look_sensitivity) + ",\n  \"fullscreen\": " + flag(s.fullscreen) + ",\n  \"vsync\": " + flag(s.vsync) + ",\n  \"vibration\": " + flag(s.vibration) +
            ",\n  \"window\": [" + std::to_string(s.window_width) + ", " + std::to_string(s.window_height) + "]" +
            (s.language.empty() ? std::string() : ",\n  \"language\": " + Json(s.language).dump()) +
            // (The keys only when the player changed them: a file of a game whose keys are as it made them says nothing of them.)
@@ -624,6 +625,7 @@ GameMenus::Settings settings_from_text(std::string_view text, std::vector<std::s
     number("look_sensitivity", s.look_sensitivity);
     boolean("fullscreen", s.fullscreen);
     boolean("vsync", s.vsync);
+    boolean("vibration", s.vibration);
     if (const auto language = json.find("language"); language != json.end()) {
         if (language->is_string() && (language->get<std::string>().empty() || world::language_code_problem(language->get<std::string>()).empty()))
             s.language = language->get<std::string>();
@@ -877,6 +879,7 @@ void GameMenus::show_values() {
     v.set("settings.look", static_cast<double>(m_settings.look_sensitivity));
     v.set("settings.fullscreen", said(&v, m_settings.fullscreen ? "menu.on" : "menu.off"));
     v.set("settings.vsync", said(&v, m_settings.vsync ? "menu.on" : "menu.off"));
+    v.set("settings.vibration", said(&v, m_settings.vibration ? "menu.on" : "menu.off"));
     v.set("settings.language", language_shown());
 }
 
@@ -1301,6 +1304,7 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
         if (id == "look.up") s.look_sensitivity += 0.25f;
         if (id == "fullscreen.toggle") s.fullscreen = !s.fullscreen;
         if (id == "vsync.toggle") s.vsync = !s.vsync;
+        if (id == "vibration.toggle") s.vibration = !s.vibration;
         if (id == "language.toggle") s.language = next_language();
         s.ui_scale = std::round(s.ui_scale * 20.0f) / 20.0f;
         set_settings(s);

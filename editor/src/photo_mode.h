@@ -82,6 +82,10 @@ public:
     // The view moved by what is held, over `seconds` of the real clock (the game's stands still);
     // `look` the player's mouse speed (GameMenus::Settings::look_sensitivity).
     void update(float seconds, float look = 1.0f);
+    // A gamepad in photo mode (each -1 to 1, past dead zones): the left stick flies, the right
+    // turns, `rise` (the right trigger less the left) goes up and down.
+    void fly_by_sticks(float move_x, float move_y, float look_x, float look_y, float rise, float seconds, float look = 1.0f);
+    static constexpr float k_stick_degrees_per_second = 120.0f;
     // `camera` as the picture sees it (off: as it is).
     EditorCamera view(const EditorCamera& camera) const;
     // Metres a second it flies (Shift: k_fast times): by its reach, a room and a valley both at a fair pace.

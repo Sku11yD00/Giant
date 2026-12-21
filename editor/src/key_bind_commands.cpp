@@ -74,7 +74,7 @@ void register_key_bind_commands(ai::CommandRegistry& registry, EditorState& stat
          "withdraw_hand, speak, play_sound, stop_sounds, walk_to, stop_walker, play_animation, blend_animations, "
          "set_morphs, set_footfalls, set_limbs, ragdoll_entity, get_up, stop_ragdoll, impact, fire, dent_ground, "
          "spawn_effect, push_cloth, push_swing, make_noise, carry_player, show_toast, ui_set_values, ui_fade, "
-         "save_game, load_game, open_menu, set_player_view, play_cutscene, stop_cutscene (`skip` true: a skip key), play_sound_emitter, use_camera_rig, shake_camera, enable_trigger, set_photo_mode (get_key_binds `commands`; never one that writes files where it is "
+         "save_game, load_game, open_menu, set_player_view, play_cutscene, stop_cutscene (`skip` true: a skip key), play_sound_emitter, use_camera_rig, shake_camera, enable_trigger, set_photo_mode, rumble_gamepad (get_key_binds `commands`; never one that writes files where it is "
          "told, swaps or edits the scene, ends the program or talks to Claude: a world's file is data from "
          "anywhere, and a bind in one that bind_key would refuse does not run: get_key_binds `refused`). "
          "`args` are its arguments, without `wait`, `force` or `resolve` (checked now against what the command takes; what they name, an entity "

@@ -538,6 +538,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
                       {"look_sensitivity", s.look_sensitivity},
                       {"fullscreen", s.fullscreen},
                       {"vsync", s.vsync},
+                      {"vibration", s.vibration},
                       {"fullscreen_now", state.window != nullptr && state.window->fullscreen()},
                       {"vsync_now", state.vsync_now},
                       {"window", {s.window_width, s.window_height}},
@@ -620,6 +621,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
                 {"look_sensitivity", {{"type", "number"}, {"minimum", 0.25}, {"maximum", 4}}},
                 {"fullscreen", {{"type", "boolean"}}},
                 {"vsync", {{"type", "boolean"}}},
+                {"vibration", {{"type", "boolean"}, {"description", "A gamepad shakes with what the game wants felt."}}},
                 {"language", {{"type", "string"}, {"maxLength", 16}}}}}},
          false,
          [&state, menu_json](const Json& args, CommandContext&) {
@@ -636,6 +638,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
              s.look_sensitivity = args.value("look_sensitivity", s.look_sensitivity);
              s.fullscreen = args.value("fullscreen", s.fullscreen);
              s.vsync = args.value("vsync", s.vsync);
+             s.vibration = args.value("vibration", s.vibration);
              state.menus->set_settings(s);
              return CommandResult::success(menu_json());
          }});

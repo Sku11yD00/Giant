@@ -1,0 +1,211 @@
+// A gamepad in the game: its sticks walk and look in play (and fly photo
+// mode), its buttons are keys for moves, binds and menus, and its rumble
+// follows the player's setting.
+#include "../src/editor_commands.h"
+#include "../src/key_binds.h"
+#include "../src/photo_mode.h"
+#include "../src/physics_state.h"
+#include "../src/play_state.h"
+#include "../src/player_keys.h"
+
+#include "giant_test.h"
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+using namespace giant;
+using namespace giant::editor;
+using ai::Json;
+using platform::InputEvent;
+using platform::Key;
+
+namespace {
+
+bool near(double a, double b, double within = 1e-4) { return std::abs(a - b) <= within; }
+
+InputEvent key(Key k, bool down) {
+    InputEvent e;
+    e.type = InputEvent::Type::key;
+    e.key = k;
+    e.down = down;
+    return e;
+}
+
+struct Fixture {
+    PhysicsState physics;
+    PlayState play{physics};
+    EditorState state;
+    Fixture() { GIANT_CHECK(play.start(state.scene, state.camera, state.scene_generation)); }
+};
+
+// A pad that remembers what it was last told to shake with.
+class FakePad final : public platform::Gamepad {
+public:
+    platform::GamepadState now;
+    float low = -1.0f, high = -1.0f, seconds = -1.0f;
+    int rumbles = 0;
+    void poll(std::vector<InputEvent>&, double, bool) override {}
+    const platform::GamepadState& state() const override { return now; }
+    bool rumble(float l, float h, float s) override {
+        low = l, high = h, seconds = s;
+        ++rumbles;
+        return now.connected;
+    }
+};
+
+} // namespace
+
+GIANT_TEST("gamepad keys: every pad button has a name a bind can use, read back to the same key; the defaults give the pad its moves") {
+    for (u32 i = 0; i < platform::k_pad_buttons; ++i) {
+        const Key k = platform::pad_button_key(i);
+        const std::string_view name = key_name(k);
+        GIANT_CHECK(platform::is_pad_key(k) && !name.empty() && name.size() <= 16 && name.starts_with("pad_"));
+        world::KeyBind bind;
+        bind.key = std::string(name);
+        bind.command = "grow";
+        GIANT_CHECK(world::key_bind_problem(bind).empty());
+        GIANT_CHECK(key_from_name(name) == k);
+    }
+    GIANT_CHECK(!platform::is_pad_key(Key::right_super) && !platform::is_pad_key(Key::a) && !platform::is_pad_key(Key::count));
+    const PlayerKeys keys = PlayerKeys::defaults();
+    GIANT_CHECK(keys.action_of(Key::pad_a) == PlayerAction::jump && keys.action_of(Key::pad_b) == PlayerAction::down &&
+                keys.action_of(Key::pad_left_stick) == PlayerAction::run && keys.action_of(Key::left_shift) == PlayerAction::run &&
+                !keys.action_of(Key::pad_x) && keys == keys.cleaned());
+    // A world's bind on a pad button, and the player moving a move onto another.
+    std::vector<world::KeyBind> binds(1);
+    binds[0].key = "pad_x";
+    binds[0].command = "grow";
+    GIANT_CHECK(keys.bind_of(Key::pad_x, binds) == &binds[0]);
+    PlayerKeys moved = keys;
+    GIANT_CHECK(moved.set_action(PlayerAction::jump, 1, Key::pad_y, binds).empty() && moved.action_of(Key::pad_y) == PlayerAction::jump &&
+                !moved.action_of(Key::pad_a));
+}
+
+GIANT_TEST("gamepad play: the left stick walks as far as it is pushed, the right looks by its square; at rest the keys are left alone") {
+    Fixture f;
+    PlayState& play = f.play;
+    const float yaw0 = play.yaw();
+    play.handle_sticks(0.0f, 0.0f, 0.0f, 0.0f, 0.1f);
+    GIANT_CHECK(play.input().forward == 0.0f && play.yaw() == yaw0);
+    // Half forward, a little right.
+    play.handle_sticks(0.25f, 0.5f, 0.0f, 0.0f, 0.016f);
+    GIANT_CHECK(play.input().forward == 0.5f && play.input().right == 0.25f && !play.input().sprint);
+    // Run's pad button held (the left stick pressed): runs.
+    play.handle_input({key(Key::pad_left_stick, true)}, false);
+    play.handle_sticks(0.0f, 1.0f, 0.0f, 0.0f, 0.016f);
+    GIANT_CHECK(play.input().forward == 1.0f && play.input().sprint);
+    play.handle_input({key(Key::pad_left_stick, false)}, false);
+    // Let go: stands still.
+    play.handle_sticks(0.0f, 0.0f, 0.0f, 0.0f, 0.016f);
+    GIANT_CHECK(play.input().forward == 0.0f && play.input().right == 0.0f && !play.input().sprint);
+    // The keys walk while the stick rests, and the stick at rest does not stop them.
+    play.handle_input({key(Key::w, true)}, false);
+    play.handle_sticks(0.0f, 0.0f, 0.0f, 0.0f, 0.016f);
+    GIANT_CHECK(play.input().forward == 1.0f);
+    play.handle_input({key(Key::w, false)}, false);
+    GIANT_CHECK(play.input().forward == 0.0f);
+    // set_input's walk is not stopped by a stick that never moved.
+    PlayerInput told;
+    told.forward = 0.7f;
+    play.set_input(told);
+    play.handle_sticks(0.0f, 0.0f, 0.0f, 0.0f, 0.016f);
+    GIANT_CHECK(near(play.input().forward, 0.7));
+    play.set_input({});
+    // Look: right turns right (yaw down), pushed home a second turns k_stick_degrees_per_second; half pushed a quarter.
+    play.handle_sticks(0.0f, 0.0f, 1.0f, 0.0f, 0.1f);
+    GIANT_CHECK(near(std::remainder(play.yaw() - yaw0, 360.0f), -0.1 * PlayState::k_stick_degrees_per_second, 1e-3));
+    const float yaw1 = play.yaw();
+    play.handle_sticks(0.0f, 0.0f, -0.5f, 0.0f, 0.1f);
+    GIANT_CHECK(near(std::remainder(play.yaw() - yaw1, 360.0f), 0.25 * 0.1 * PlayState::k_stick_degrees_per_second, 1e-3));
+    // Up looks up, held at the top; the player's look speed scales it.
+    const float pitch0 = play.pitch();
+    play.look_sensitivity = 2.0f;
+    play.handle_sticks(0.0f, 0.0f, 0.0f, 1.0f, 0.05f);
+    GIANT_CHECK(near(play.pitch() - pitch0, 2.0 * 0.05 * PlayState::k_stick_degrees_per_second, 1e-3));
+    for (int i = 0; i < 100; ++i) play.handle_sticks(0.0f, 0.0f, 0.0f, 1.0f, 0.25f);
+    GIANT_CHECK(play.pitch() == 89.0f);
+    // Bad numbers and bad times: nothing moves, nothing breaks.
+    const float nan = std::nanf("");
+    const float yaw2 = play.yaw();
+    play.handle_sticks(nan, nan, nan, nan, 0.1f);
+    play.handle_sticks(0.0f, 0.0f, 1.0f, 1.0f, nan);
+    play.handle_sticks(0.0f, 0.0f, 1.0f, 1.0f, -5.0f);
+    GIANT_CHECK(play.yaw() == yaw2 && std::isfinite(play.pitch()) && play.input().forward == 0.0f);
+    play.handle_sticks(50.0f, -50.0f, 0.0f, 0.0f, 0.016f);
+    GIANT_CHECK(play.input().right == 1.0f && play.input().forward == -1.0f);
+    // The jump button is a key like any other (no crash without ground; it is the press that counts).
+    play.handle_input({key(Key::pad_a, true), key(Key::pad_a, false)}, false);
+    // Not playing: nothing.
+    play.stop(f.state.camera);
+    play.handle_sticks(1.0f, 1.0f, 1.0f, 1.0f, 0.1f);
+    GIANT_CHECK(!play.playing());
+}
+
+GIANT_TEST("gamepad photo mode: the sticks fly and turn it, the triggers rise and sink, within its reach") {
+    PhotoMode photo;
+    EditorCamera camera;
+    camera.position = {0.0, 2.0, 0.0};
+    camera.yaw_degrees = 0.0f;
+    camera.pitch_degrees = 0.0f;
+    photo.fly_by_sticks(1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.1f); // (off: nothing)
+    photo.begin(camera, 10.0f);
+    const double speed = static_cast<double>(photo.speed());
+    photo.fly_by_sticks(0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.1f);
+    GIANT_CHECK(near(photo.shot().position.z, -0.1 * speed) && near(photo.shot().position.x, 0.0));
+    photo.fly_by_sticks(0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 0.1f);
+    GIANT_CHECK(near(photo.shot().position.x, 0.05 * speed) && near(photo.shot().position.y, 2.0 + 0.1 * speed));
+    photo.fly_by_sticks(0.0f, 0.0f, 1.0f, -1.0f, 0.0f, 0.1f);
+    GIANT_CHECK(near(photo.shot().yaw, -0.1 * PhotoMode::k_stick_degrees_per_second, 1e-3) &&
+                near(photo.shot().pitch, -0.1 * PhotoMode::k_stick_degrees_per_second, 1e-3));
+    for (int i = 0; i < 1000; ++i) photo.fly_by_sticks(1.0f, 1.0f, 0.3f, 0.0f, 1.0f, 0.25f);
+    const DVec3 off = photo.shot().position - photo.anchor();
+    GIANT_CHECK(std::sqrt(off.x * off.x + off.y * off.y + off.z * off.z) <= 10.0 + 1e-6);
+    const float nan = std::nanf("");
+    const PhotoShot was = photo.shot();
+    photo.fly_by_sticks(nan, nan, nan, nan, nan, nan, nan);
+    GIANT_CHECK(photo.shot() == was);
+}
+
+GIANT_TEST("gamepad commands: get_gamepad says what is held; rumble is felt only with a pad and the player's leave") {
+    ai::CommandRegistry commands;
+    EditorState state;
+    register_gamepad_commands(commands, state);
+    const auto run = [&](const char* name, const Json& args = Json::object()) { return commands.execute(name, args, {}); };
+    GIANT_CHECK(!run("get_gamepad").ok && !run("rumble_gamepad").ok); // (no pad support here)
+    FakePad pad;
+    state.gamepad = &pad;
+    ai::CommandResult r = run("get_gamepad");
+    GIANT_CHECK(r.ok && r.value["connected"] == false && r.value["buttons"] == Json::array() && r.value["vibration"] == true);
+    r = run("rumble_gamepad");
+    GIANT_CHECK(r.ok && r.value["felt"] == false && pad.rumbles == 1); // (none connected: asked, not felt)
+    pad.now.connected = true;
+    pad.now.name = "Test pad";
+    pad.now.left_x = 0.5f;
+    pad.now.right_trigger = 1.0f;
+    pad.now.buttons = platform::pad_button_bit(Key::pad_a) | platform::pad_button_bit(Key::pad_right_trigger);
+    r = run("get_gamepad");
+    GIANT_CHECK(r.ok && r.value["connected"] == true && r.value["name"] == "Test pad" && r.value["left"][0] == 0.5 &&
+                r.value["triggers"][1] == 1.0 && r.value["buttons"] == Json::array({"pad_a", "pad_rt"}));
+    r = run("rumble_gamepad", {{"low", 1.0}, {"high", 0.25}, {"seconds", 2}});
+    GIANT_CHECK(r.ok && r.value["felt"] == true && pad.low == 1.0f && pad.high == 0.25f && pad.seconds == 2.0f);
+    r = run("rumble_gamepad");
+    GIANT_CHECK(r.ok && pad.low == 0.5f && pad.seconds == 0.25f);
+    GIANT_CHECK(!run("rumble_gamepad", {{"low", 2}}).ok && !run("rumble_gamepad", {{"seconds", 60}}).ok && !run("rumble_gamepad", {{"x", 1}}).ok);
+    GIANT_CHECK(rumble_gamepad(state, 0.3f, 0.3f, 0.1f) && pad.low == 0.3f);
+}
+
+GIANT_TEST("gamepad stress: a frame of stick walking and looking stays tiny") {
+    Fixture f;
+    const auto start = std::chrono::steady_clock::now();
+    const int frames = 200000;
+    for (int i = 0; i < frames; ++i) {
+        const float a = static_cast<float>(i % 200) / 100.0f - 1.0f;
+        f.play.handle_sticks(a, -a, a * 0.5f, a * 0.25f, 1.0f / 240.0f);
+    }
+    const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / frames;
+    std::printf("gamepad sticks: %.3f us a frame\n", us);
+    GIANT_CHECK(std::isfinite(f.play.yaw()) && us < 50.0);
+}

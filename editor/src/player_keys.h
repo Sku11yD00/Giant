@@ -61,7 +61,7 @@ struct PlayerKeys {
     };
     std::vector<Moved> moved;
 
-    static PlayerKeys defaults(); // W S A D, Shift (either), Space, C
+    static PlayerKeys defaults(); // W S A D, left Shift (right runs too, by the modifier), Space, C; a pad: its left stick pressed, A, B
     bool operator==(const PlayerKeys&) const = default;
 
     // The move `key` presses (none: no move's).

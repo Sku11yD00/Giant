@@ -56,9 +56,11 @@ PlayerKeys PlayerKeys::defaults() {
     set(PlayerAction::back, Key::s);
     set(PlayerAction::left, Key::a);
     set(PlayerAction::right, Key::d);
-    set(PlayerAction::run, Key::left_shift, Key::right_shift);
-    set(PlayerAction::jump, Key::space);
-    set(PlayerAction::down, Key::c);
+    // (A gamepad walks and looks with its sticks; its buttons take each move's second key. Either
+    // shift still runs: play reads the modifier while right shift is no other move's.)
+    set(PlayerAction::run, Key::left_shift, Key::pad_left_stick);
+    set(PlayerAction::jump, Key::space, Key::pad_a);
+    set(PlayerAction::down, Key::c, Key::pad_b);
     return k;
 }
 

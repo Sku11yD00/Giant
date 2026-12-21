@@ -1206,7 +1206,7 @@ GIANT_TEST("game menus: a game's settings as text and back; what is wrong in the
     stepped.window_width = 1280;
     stepped.window_height = 720;
     GIANT_CHECK(settings_text(stepped) == "{\n  \"ui_scale\": 1.1,\n  \"fov\": 70.0,\n  \"look_sensitivity\": 0.35,\n"
-                                          "  \"fullscreen\": false,\n  \"vsync\": true,\n  \"window\": [1280, 720]\n}\n");
+                                          "  \"fullscreen\": false,\n  \"vsync\": true,\n  \"vibration\": true,\n  \"window\": [1280, 720]\n}\n");
     // The keys only when changed: moves' as lists of names, the binds moved by their keys as authored.
     GameMenus::Settings rebound;
     GIANT_CHECK(rebound.keys.set_action(PlayerAction::jump, 1, platform::Key::j, {}).empty());

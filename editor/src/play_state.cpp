@@ -68,7 +68,7 @@ bool PlayState::start(world::Scene& scene, EditorCamera& camera, u64 scene_gener
     m_input = {};
     m_keys = {};
     m_held.reset();
-    m_shift_mod = m_stop = m_escape = m_from_keys = m_up_from_keys = false;
+    m_shift_mod = m_stop = m_escape = m_from_keys = m_up_from_keys = m_from_stick = false;
     m_waiting = false;
     m_travelled = false;
     m_placing = placing_waits(scene, m_place_eye);
@@ -225,6 +225,28 @@ void PlayState::set_input(const PlayerInput& input) {
     m_input.climb = input.climb;
     m_from_keys = false; // until a key is pressed
     m_up_from_keys = false;
+}
+
+void PlayState::handle_sticks(float move_x, float move_y, float look_x, float look_y, float seconds) {
+    if (!playing()) return;
+    const auto stick = [](float v) { return std::isfinite(v) ? std::clamp(v, -1.0f, 1.0f) : 0.0f; };
+    move_x = stick(move_x), move_y = stick(move_y), look_x = stick(look_x), look_y = stick(look_y);
+    if (move_x != 0.0f || move_y != 0.0f) {
+        m_input.forward = move_y;
+        m_input.right = move_x;
+        m_input.climb = true;
+        m_input.sprint = action_held(PlayerAction::run);
+        m_from_stick = true;
+    } else if (m_from_stick) {
+        // Let go: stood still, unless the keys walk (they say so again next frame).
+        m_from_stick = false;
+        m_input.forward = m_input.right = 0.0f;
+        m_input.sprint = false;
+    }
+    const float dt = std::isfinite(seconds) ? std::clamp(seconds, 0.0f, 0.25f) : 0.0f;
+    const float k = k_stick_degrees_per_second * dt * (std::isfinite(look_sensitivity) ? std::clamp(look_sensitivity, 0.05f, 10.0f) : 1.0f);
+    m_yaw = std::remainder(m_yaw - look_x * std::abs(look_x) * k, 360.0f);
+    m_pitch = std::clamp(m_pitch + look_y * std::abs(look_y) * k, -89.0f, 89.0f);
 }
 
 void PlayState::jump() {
