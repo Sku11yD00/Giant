@@ -87,6 +87,12 @@ float relief_at(const ReliefInput& in, double x, double z, float height, float s
 // normal maps shade the stones, as before; the mesh gives their outline
 // and shadows).
 TileSurface relief_surface(const ReliefInput& in);
+// The surface's cluster hierarchy. A big one (k_relief_cut_triangles and over) is cut into four
+// quarters built at the same time on `jobs`' threads and the calling one (the vertices on the
+// cuts locked, so the quarters meet at every detail), then joined as one mesh: the build is
+// single-threaded and takes about two seconds a million triangles.
+inline constexpr usize k_relief_cut_triangles = 100'000;
+geometry::ClusterMesh relief_clusters(const TileSurface& surface, JobSystem& jobs);
 
 struct GroundReliefStats {
     u32 tiles = 0;     // drawn with relief
@@ -192,7 +198,9 @@ private:
     std::vector<Result> m_done;
     std::vector<std::pair<std::string, std::shared_ptr<const ReliefImage>>> m_read;
     WaitGroup m_work;
-    JobSystem m_jobs{4}; // (one busy in play: `builds`); last: destroyed (finishing its jobs) first
+    // (One tile at a time in play: `builds`; a big tile's four quarters take all four. A step behind
+    // the frame's own threads: nobody waits a frame for relief.) Last: destroyed (finishing its jobs) first.
+    JobSystem m_jobs{4, JobSystem::Pace::deferred};
 };
 
 } // namespace giant::editor

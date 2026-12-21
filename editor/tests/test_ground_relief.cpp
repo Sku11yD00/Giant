@@ -425,3 +425,87 @@ GIANT_TEST("ground relief: a built tile is drawn in its tile's place once the re
     GIANT_CHECK(ground.mesh({0, 0}) != lifted && ground.mesh({0, 0}) != render::k_no_mesh && ground.take_changed().size() == 1);
     std::filesystem::remove_all(dir);
 }
+
+GIANT_TEST("ground relief: a big tile's hierarchy is built as four quarters at once and joined, whole at every level") {
+    ReliefInput in = flat_input(32, 4, 1.0f); // 128 squares a side: 32,768 triangles and the skirts
+    in.heights.skirt = 0.5f;
+    ReliefInput::Layer rocks;
+    rocks.layer.relief = 0.3f;
+    rocks.layer.tiling = 2.0f;
+    rocks.image = shared(image_of(64, 64, [](u32 x, u32 y) { return static_cast<u8>((x * 2654435761u ^ y * 40503u) >> 13); }));
+    in.layers.push_back(rocks);
+    const TileSurface s = relief_surface(in);
+    GIANT_CHECK(s.mesh.indices.size() / 3 < k_relief_cut_triangles);
+    JobSystem jobs(3);
+    // Under the cut size: the plain build.
+    const geometry::ClusterMesh plain = relief_clusters(s, jobs);
+    const geometry::ClusterMesh whole = geometry::build_clusters(s.mesh, s.edge, geometry::Growing{false, {}});
+    GIANT_CHECK(plain.indices == whole.indices && plain.groups.size() == whole.groups.size());
+    // Cut (the four quarters as relief_clusters makes them, by hand here: each built, then joined).
+    std::vector<geometry::ClusterMesh> quarters;
+    std::vector<u8> owner(s.mesh.vertices.size(), 0xFF);
+    std::vector<u8> locked = s.edge;
+    locked.resize(s.mesh.vertices.size(), 0);
+    const usize triangles = s.mesh.indices.size() / 3;
+    std::vector<u8> part_of(triangles);
+    for (usize t = 0; t < triangles; ++t) {
+        const u32* tri = &s.mesh.indices[t * 3];
+        const Vec3 sum = s.mesh.vertices[tri[0]].position + s.mesh.vertices[tri[1]].position + s.mesh.vertices[tri[2]].position;
+        part_of[t] = static_cast<u8>((sum.x >= 48.0f ? 1 : 0) + (sum.z >= 48.0f ? 2 : 0)); // the tile is 32 m: 16 x 3
+        for (u32 k = 0; k < 3; ++k) {
+            if (owner[tri[k]] == 0xFF) owner[tri[k]] = part_of[t];
+            else if (owner[tri[k]] != part_of[t]) locked[tri[k]] = geometry::k_vertex_locked;
+        }
+    }
+    usize source = 0;
+    for (u8 part = 0; part < 4; ++part) {
+        geometry::TriangleMesh own;
+        std::vector<u8> own_locked;
+        std::vector<u32> place(s.mesh.vertices.size(), ~0u);
+        for (usize t = 0; t < triangles; ++t) {
+            if (part_of[t] != part) continue;
+            for (u32 k = 0; k < 3; ++k) {
+                const u32 v = s.mesh.indices[t * 3 + k];
+                if (place[v] == ~0u) {
+                    place[v] = static_cast<u32>(own.vertices.size());
+                    own.vertices.push_back(s.mesh.vertices[v]);
+                    own_locked.push_back(locked[v]);
+                }
+                own.indices.push_back(place[v]);
+            }
+        }
+        GIANT_CHECK(!own.indices.empty());
+        source += own.indices.size() / 3;
+        quarters.push_back(geometry::build_clusters(own, own_locked, geometry::Growing{false, {}}));
+    }
+    GIANT_CHECK(source == triangles);
+    const geometry::ClusterMesh joined = geometry::merge_clusters(std::move(quarters));
+    GIANT_CHECK(!joined.empty() && joined.source_triangles == triangles && joined.grow.empty());
+    // Groups in increasing depth, their clusters following one another; every cluster's numbers in range.
+    usize next_cluster = 0, depth0 = 0;
+    bool ordered = true, in_range = true;
+    for (usize g = 0; g < joined.groups.size(); ++g) {
+        const geometry::ClusterGroup& group = joined.groups[g];
+        ordered = ordered && (g == 0 || joined.groups[g - 1].depth <= group.depth) && group.first_cluster == next_cluster;
+        next_cluster += group.cluster_count;
+        for (u32 c = 0; c < group.cluster_count; ++c) {
+            const geometry::Cluster& cluster = joined.clusters[group.first_cluster + c];
+            in_range = in_range && cluster.group == g && cluster.refined < static_cast<i32>(g) &&
+                       (cluster.refined >= 0) == (group.depth > 0) &&
+                       usize{cluster.first_index} + cluster.triangle_count * 3 <= joined.indices.size();
+            if (cluster.refined >= 0) in_range = in_range && joined.groups[static_cast<usize>(cluster.refined)].depth < group.depth;
+            if (group.depth == 0) depth0 += cluster.triangle_count;
+            for (u32 i = 0; i < cluster.triangle_count * 3; ++i) {
+                in_range = in_range && joined.indices[cluster.first_index + i] < joined.vertices.size();
+            }
+        }
+    }
+    GIANT_CHECK(ordered && in_range && next_cluster == joined.clusters.size());
+    GIANT_CHECK(depth0 == triangles); // the finest level is every triangle of the surface
+    GIANT_CHECK(joined.levels == joined.groups.back().depth + 1 && joined.nodes.size() >= joined.levels);
+    // Nothing to join, and one part: as they are.
+    GIANT_CHECK(geometry::merge_clusters({}).empty());
+    std::vector<geometry::ClusterMesh> one;
+    one.push_back(whole);
+    GIANT_CHECK(geometry::merge_clusters(std::move(one)).indices == whole.indices);
+}

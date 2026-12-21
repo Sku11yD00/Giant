@@ -1599,12 +1599,22 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   meets one without behind the skirts. Normals stay the smooth ground's:
   the layers' normal maps shade the stones as before, and the mesh gives
   their outline, their shadows and their parallax (relief shaded twice
-  would be too strong). A build is `build_clusters` and
+  would be too strong). A build is `relief_clusters` and
   `Renderer::prepare_mesh` (the clusters packed and the mesh's tables
   made: all that handing a mesh to the renderer costs but the
-  bookkeeping, which `add_mesh(prepared)` does in the frame) on one of
-  four workers (0.6 s a tile here; one at a time in play, four behind a
-  loading screen, which waits for them), handed to the renderer one a
+  bookkeeping, which `add_mesh(prepared)` does in the frame) on four
+  workers a step behind the frame's threads (`JobSystem::Pace::deferred`).
+  The cluster build is single-threaded and about two seconds a million
+  triangles (a tile at detail 6 took 0.57 s of one worker, at detail 16,
+  2.1 million triangles, 4.2 s), so `relief_clusters` cuts a surface of
+  100,000 triangles and more into four quarters, builds them at once
+  (the vertices on the cuts locked, as the tile's edges are, so the
+  quarters meet at every level) and joins them with
+  `geometry::merge_clusters` (vertices, clusters and groups one after
+  another, groups in increasing depth again, one tree over all): 0.17 s
+  and 1.15 s on four cores, for a coarsest level of some thousand
+  triangles more a tile. One tile at a time in play, four behind a
+  loading screen, which waits for them; handed to the renderer one a
   frame and drawn in the tile's place (`TerrainMeshes::draw_instead`)
   once it can draw, so nothing blinks. A tile comes into reach a whole
   tile away (64 m), where 0.2 m of relief is a pixel or two; one built

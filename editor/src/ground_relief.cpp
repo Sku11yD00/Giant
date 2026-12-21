@@ -307,6 +307,74 @@ TileSurface relief_surface(const ReliefInput& in) {
     return out;
 }
 
+geometry::ClusterMesh relief_clusters(const TileSurface& surface, JobSystem& jobs) {
+    const geometry::TriangleMesh& mesh = surface.mesh;
+    const usize triangles = mesh.indices.size() / 3;
+    // (A small tile: one build is quick, and a cut would only hold triangles along it.)
+    if (triangles < k_relief_cut_triangles || mesh.vertices.empty()) {
+        return geometry::build_clusters(mesh, surface.edge, geometry::Growing{false, {}});
+    }
+    // Four quarters about the middle of the surface's box, each triangle by where its middle lies.
+    float lo_x = mesh.vertices[0].position.x, hi_x = lo_x, lo_z = mesh.vertices[0].position.z, hi_z = lo_z;
+    for (const geometry::Vertex& v : mesh.vertices) {
+        lo_x = std::min(lo_x, v.position.x);
+        hi_x = std::max(hi_x, v.position.x);
+        lo_z = std::min(lo_z, v.position.z);
+        hi_z = std::max(hi_z, v.position.z);
+    }
+    const float mid_x = (lo_x + hi_x) * 0.5f * 3.0f; // (against the three corners' sum)
+    const float mid_z = (lo_z + hi_z) * 0.5f * 3.0f;
+    constexpr u32 parts = 4;
+    std::vector<u8> part_of(triangles);
+    // A vertex two quarters use lies on the cut: locked in both, so they meet at every detail.
+    std::vector<u8> owner(mesh.vertices.size(), 0xFF);
+    std::vector<u8> locked(surface.edge.begin(), surface.edge.end());
+    locked.resize(mesh.vertices.size(), 0);
+    usize counts[parts] = {};
+    for (usize t = 0; t < triangles; ++t) {
+        const u32* tri = &mesh.indices[t * 3];
+        const Vec3& a = mesh.vertices[tri[0]].position;
+        const Vec3& b = mesh.vertices[tri[1]].position;
+        const Vec3& c = mesh.vertices[tri[2]].position;
+        const u8 part = static_cast<u8>((a.x + b.x + c.x >= mid_x ? 1 : 0) + (a.z + b.z + c.z >= mid_z ? 2 : 0));
+        part_of[t] = part;
+        ++counts[part];
+        for (u32 k = 0; k < 3; ++k) {
+            u8& o = owner[tri[k]];
+            if (o == 0xFF) {
+                o = part;
+            } else if (o != part) {
+                locked[tri[k]] = geometry::k_vertex_locked;
+            }
+        }
+    }
+    std::vector<geometry::ClusterMesh> built(parts);
+    jobs.parallel_for(parts, 1, [&](usize begin, usize end) {
+        for (usize part = begin; part < end; ++part) {
+            if (counts[part] == 0) continue;
+            geometry::TriangleMesh own;
+            std::vector<u8> own_locked;
+            std::vector<u32> place(mesh.vertices.size(), ~0u);
+            own.indices.reserve(counts[part] * 3);
+            for (usize t = 0; t < triangles; ++t) {
+                if (part_of[t] != part) continue;
+                for (u32 k = 0; k < 3; ++k) {
+                    const u32 v = mesh.indices[t * 3 + k];
+                    if (place[v] == ~0u) {
+                        place[v] = static_cast<u32>(own.vertices.size());
+                        own.vertices.push_back(mesh.vertices[v]);
+                        own_locked.push_back(locked[v]);
+                    }
+                    own.indices.push_back(place[v]);
+                }
+            }
+            place = {};
+            built[part] = geometry::build_clusters(own, own_locked, geometry::Growing{false, {}});
+        }
+    });
+    return geometry::merge_clusters(std::move(built));
+}
+
 GroundRelief::GroundRelief(render::Renderer* renderer, TerrainMeshes& ground) : m_renderer(renderer), m_ground(ground) {}
 
 GroundRelief::~GroundRelief() {
@@ -404,7 +472,7 @@ void GroundRelief::start(const world::Terrain& terrain, world::CellCoord cell, T
         r.key = key;
         r.triangles = static_cast<u32>(surface.mesh.indices.size() / 3);
         // (The ground does not grow: terrain_meshes.cpp.)
-        geometry::ClusterMesh mesh = geometry::build_clusters(surface.mesh, surface.edge, geometry::Growing{false, {}});
+        geometry::ClusterMesh mesh = relief_clusters(surface, m_jobs);
         // (And what handing it to the renderer would cost a frame: its clusters packed, its tables.)
         if (m_renderer != nullptr) r.mesh = render::Renderer::prepare_mesh(std::move(mesh));
         r.ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - began).count();
