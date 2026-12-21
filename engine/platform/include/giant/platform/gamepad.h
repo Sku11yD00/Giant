@@ -63,7 +63,7 @@ void stick_past_dead_zone(i32 raw_x, i32 raw_y, float& x, float& y);
 // caller between frames (false and 0 at first).
 void read_pad(const RawPad& raw, bool stick_as_dpad, GamepadState& state, bool& start_held, u32& flick,
               std::vector<InputEvent>& events);
-// Every button the state holds let go (the pad pulled out, the window's focus lost): key-up events.
+// Every button the state holds let go (the pad pulled out): key-up events.
 void release_pad(GamepadState& state, bool& start_held, u32& flick, std::vector<InputEvent>& events);
 
 class Gamepad {

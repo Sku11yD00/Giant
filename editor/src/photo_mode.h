@@ -7,7 +7,11 @@
 // V; X level again), given depth of field (F on and off; [ and ] focus
 // nearer and farther, - and = blur less and more), the game's UI hidden or
 // shown (H), a picture taken (Enter) and left again (Esc, or the key the
-// world binds to set_photo_mode). A key the player has put a move on is
+// world binds to set_photo_mode). A gamepad: the sticks fly and turn, the
+// triggers sink and rise, the shoulders tilt, the d-pad zooms (up, down)
+// and pulls the focus (left, right), the right stick pressed turns depth
+// of field on and off, Back levels, X hides the UI, Y takes a picture and
+// Start leaves. A key the player has put a move on is
 // that move's, not one of these. The view stays within `reach` metres of
 // where it was when the mode began (a game says how far a player may look
 // round); it is not kept out of the ground or walls.
@@ -56,6 +60,7 @@ public:
     static constexpr float k_focus_per_second = 2.0f;   // times nearer or farther
     static constexpr float k_blur_per_second = 0.5f;
     static constexpr float k_wheel_zoom = 0.9f;         // the field of view times this a notch
+    static constexpr float k_zoom_per_second = 2.0f;    // a pad's d-pad held: times nearer or wider
     static constexpr float k_first_focus = 5.0f;        // metres, when F first turns depth of field on
 
     bool on() const { return m_on; }
@@ -109,7 +114,7 @@ private:
     float m_last_focus = k_first_focus; // what F turns back on
     DVec3 m_anchor{};
     float m_reach = k_default_reach;
-    bool m_held[12] = {}; // forward, back, left, right, down, up, tilt left, tilt right, focus near, far, blur less, more
+    bool m_held[14] = {}; // forward, back, left, right, down, up, tilt left, tilt right, focus near, far, blur less, more, zoom in, out
     bool m_fast = false;
     float m_look_x = 0.0f, m_look_y = 0.0f, m_wheel = 0.0f;
     bool m_take = false;

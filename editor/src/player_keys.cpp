@@ -51,16 +51,17 @@ bool key_kept_from_moved_binds(Key key) {
 
 PlayerKeys PlayerKeys::defaults() {
     PlayerKeys k;
-    const auto set = [&](PlayerAction a, Key first, Key second = Key::unknown) { k.actions[static_cast<usize>(a)] = {first, second}; };
+    const auto set = [&](PlayerAction a, Key first, Key second = Key::unknown, Key pad = Key::unknown) {
+        k.actions[static_cast<usize>(a)] = {first, second, pad};
+    };
     set(PlayerAction::forward, Key::w);
     set(PlayerAction::back, Key::s);
     set(PlayerAction::left, Key::a);
     set(PlayerAction::right, Key::d);
-    // (A gamepad walks and looks with its sticks; its buttons take each move's second key. Either
-    // shift still runs: play reads the modifier while right shift is no other move's.)
-    set(PlayerAction::run, Key::left_shift, Key::pad_left_stick);
-    set(PlayerAction::jump, Key::space, Key::pad_a);
-    set(PlayerAction::down, Key::c, Key::pad_b);
+    // (A gamepad walks and looks with its sticks; its buttons are each move's third key.)
+    set(PlayerAction::run, Key::left_shift, Key::right_shift, Key::pad_left_stick);
+    set(PlayerAction::jump, Key::space, Key::unknown, Key::pad_a);
+    set(PlayerAction::down, Key::c, Key::unknown, Key::pad_b);
     return k;
 }
 

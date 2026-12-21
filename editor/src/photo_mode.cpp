@@ -96,10 +96,16 @@ PhotoMode::Asked PhotoMode::handle_input(const std::vector<platform::InputEvent>
             switch (e.key) {
             case Key::q: hold(4); break;
             case Key::e: hold(5); break;
+            case Key::pad_left_shoulder:
             case Key::z: hold(6); break;
+            case Key::pad_right_shoulder:
             case Key::v: hold(7); break;
+            case Key::pad_left:
             case Key::left_bracket: hold(8); break;
+            case Key::pad_right:
             case Key::right_bracket: hold(9); break;
+            case Key::pad_up: hold(12); break;
+            case Key::pad_down: hold(13); break;
             case Key::minus: hold(10); break;
             case Key::equals: hold(11); break;
             default: break;
@@ -112,9 +118,13 @@ PhotoMode::Asked PhotoMode::handle_input(const std::vector<platform::InputEvent>
             }
             switch (e.key) {
             case Key::escape: asked.leave = true; break;
+            case Key::pad_y:
             case Key::enter: asked.take = true; break;
+            case Key::pad_back:
             case Key::x: m_shot.tilt = 0.0f; break;
+            case Key::pad_x:
             case Key::h: m_shot.hide_ui = !m_shot.hide_ui; break;
+            case Key::pad_right_stick:
             case Key::f:
                 if (m_shot.focus > 0.0f) {
                     m_last_focus = m_shot.focus;
@@ -154,6 +164,7 @@ void PhotoMode::update(float seconds, float look) {
     s.yaw -= m_look_x * turn;
     s.pitch -= m_look_y * turn;
     if (m_wheel != 0.0f) s.fov *= std::pow(k_wheel_zoom, std::clamp(m_wheel, -20.0f, 20.0f));
+    if (m_held[12] != m_held[13]) s.fov *= std::pow(k_zoom_per_second, m_held[12] ? -dt : dt);
     m_look_x = m_look_y = m_wheel = 0.0f;
     s.tilt += (m_held[7] ? 1.0f : 0.0f) * k_tilt_per_second * dt - (m_held[6] ? 1.0f : 0.0f) * k_tilt_per_second * dt;
     if (s.focus > 0.0f) {
