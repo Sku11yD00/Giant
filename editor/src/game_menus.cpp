@@ -1,5 +1,7 @@
 #include "game_menus.h"
 
+#include "photo_mode.h"
+
 #include "editor_commands.h"
 #include "far_ground.h"
 #include "game_saves.h"
@@ -68,6 +70,7 @@ Json pause_screen() {
                                       button("resume", "{#menu.resume}"),
                                       button("save", "{#menu.save_game}"),
                                       button("load", "{#menu.load_game}"),
+                                      button("photo", "{#menu.photo}"),
                                       button("controls", "{#menu.controls}"),
                                       button("settings", "{#menu.settings}"),
                                       button("quit", "{menu.quit}")});
@@ -1204,6 +1207,11 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
         else if (id == "quit") m_state.quit_requested = true;
     } else if (screen == "menu.pause") {
         if (id == "resume") close();
+        else if (id == "photo") {
+            // (The game stays stopped: photo mode holds it from here.)
+            close();
+            if (const std::string why = begin_photo_mode(m_state, PhotoMode::k_default_reach); !why.empty()) open(Menu::pause);
+        }
         else if (id == "save") open(Menu::saves, true);
         else if (id == "load") open(Menu::saves, false);
         else if (id == "controls") open(Menu::controls);

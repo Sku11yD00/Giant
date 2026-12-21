@@ -159,6 +159,7 @@ class KeyBinds;
 class Translations;
 class CameraRigs;
 class PhotoMode;
+class PhotoWriter;
 class TriggerState;
 class RideState;
 class FootfallState;
@@ -468,8 +469,13 @@ struct EditorState {
     KeyBinds* key_binds = nullptr; // what the last bound key did (key_binds.h); set by main
     Translations* translations = nullptr; // the game's text in the player's language (translations.h); set by main
     PhotoMode* photo = nullptr; // photo mode while playing (photo_mode.h); set by main
-    // A picture being taken (take_photo): the frame drawn without the editor's panels.
+    // A picture being taken (take_photo): the frame drawn without the editor's panels, and
+    // (`picture_ui` false) without the game's UI.
     bool picture_only = false;
+    bool picture_ui = true;
+    // Where take_photo writes (a game: beside the person's settings; else `photos` in the working folder).
+    std::filesystem::path photo_folder = "photos";
+    PhotoWriter* photo_writer = nullptr; // pictures encoded and written off the main thread; set by main (none: at once)
     CameraRigs* camera_rigs = nullptr; // camera rigs and shake while playing (camera_rigs.h); set by main
     TriggerState* triggers = nullptr; // trigger zones while playing (trigger_state.h); set by main
     // The people near the camera, given entities (people_state.h); set by
@@ -694,6 +700,27 @@ void register_key_bind_commands(ai::CommandRegistry& registry, EditorState& stat
 void register_language_commands(ai::CommandRegistry& registry, EditorState& state);
 // set_photo_mode, get_photo_mode, take_photo (photo_mode.h).
 void register_photo_commands(ai::CommandRegistry& registry, EditorState& state);
+// Photo mode begun from where the view is (the pause menu's entry, set_photo_mode), with what a
+// player is told on beginning. Empty: begun; else why not (not playing, a menu open, a cutscene has
+// the view).
+std::string begin_photo_mode(EditorState& state, float reach);
+// Encodes and writes pictures on a thread of its own, one at a time; the program's end waits for
+// the last. What could not be written is logged.
+class PhotoWriter {
+public:
+    PhotoWriter();
+    ~PhotoWriter();
+    PhotoWriter(const PhotoWriter&) = delete;
+    PhotoWriter& operator=(const PhotoWriter&) = delete;
+    void write(std::filesystem::path path, u32 width, u32 height, std::vector<u8> pixels);
+    void wait(); // (tests, and before the file is read back)
+    // Pictures handed over and not written yet.
+    u32 waiting() const;
+
+private:
+    struct Inner;
+    std::unique_ptr<Inner> m;
+};
 // set_camera_rig, remove_camera_rig, get_camera_rigs, use_camera_rig, shake_camera (camera_rigs.h).
 void register_camera_rig_commands(ai::CommandRegistry& registry, EditorState& state);
 // set_trigger, remove_trigger, get_triggers, enable_trigger: zones that run commands as things go in

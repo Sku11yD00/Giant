@@ -906,8 +906,8 @@ def player_gate(tool, call, check):
           f"a camera rig sets the view in play, got {rigs}, camera {seen}")
     tool("use_camera_rig", {"blend": 0})
     tool("remove_camera_rig", {"all": True})
-    # Photo mode: the game stands still, the view leaves the player's eyes, a picture is saved, and
-    # the view comes back as it was.
+    # Photo mode: the game stands still, the picture's view leaves the player's eyes (the game's
+    # camera stays with them), a picture is saved, and leaving goes on as before.
     call("ping")
     eye = tool("get_player")["eye"]
     photo = tool("set_photo_mode", {"on": True, "position": [eye[0], eye[1] + 3, eye[2]], "tilt": 10, "focus": 4,
@@ -915,17 +915,30 @@ def player_gate(tool, call, check):
     call("ping")
     call("ping")
     seen = tool("get_player")["camera"]
-    check(photo["on"] and photo["tilt"] == 10 and abs(seen[1] - (eye[1] + 3)) < 0.2 and tool("get_player")["eye"] == eye,
-          f"photo mode flies the view over a game standing still, got {photo}, camera {seen}")
+    check(photo["on"] and photo["tilt"] == 10 and abs(photo["position"][1] - (eye[1] + 3)) < 1e-3 and
+          abs(seen[1] - eye[1]) < 0.2 and tool("get_player")["eye"] == eye,
+          f"photo mode flies the picture's view over a game standing still, got {photo}, camera {seen}")
     taken = tool("take_photo", {"max_width": 128})
-    check(os.path.isfile(taken["saved_to"]) and taken["width"] > 0 and tool("get_photo_mode")["pictures"] == 1,
+    for _ in range(200):
+        if tool("get_photo_mode")["writing"] == 0:
+            break
+        time.sleep(0.05)
+    check(os.path.getsize(taken["saved_to"]) > 8 and taken["width"] > 0 and tool("get_photo_mode")["pictures"] == 1,
           f"take_photo saves a picture, got {taken}")
     os.remove(taken["saved_to"])
     left = tool("set_photo_mode", {"toggle": True})
     call("ping")
+    check(not left["on"], f"photo mode left, got {left}")
+    # The pause menu's Photo mode: the menu closes and photo mode holds the game from there.
+    tool("open_menu", {"menu": "pause"})
     call("ping")
-    seen = tool("get_player")["camera"]
-    check(not left["on"] and abs(seen[1] - eye[1]) < 0.2, f"leaving photo mode hands the view back, got {left}, camera {seen}")
+    tool("ui_click", {"screen": "menu.pause", "id": "photo"})
+    call("ping")
+    call("ping")
+    photo = tool("get_photo_mode")
+    check(photo["on"] and tool("get_menu")["menu"] == "none", f"the pause menu begins photo mode, got {photo}")
+    tool("set_photo_mode", {"on": False})
+    call("ping")
     # A trigger zone round the player: in play, the frame after, it goes in and its command runs.
     eye = tool("get_player")["eye"]
     tool("set_trigger", {"name": "smoke", "shape": "sphere", "position": eye, "size": 20,
