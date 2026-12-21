@@ -360,13 +360,52 @@ uint2 ps_main(PsIn i) : SV_Target {
     return i.vis;
 }
 
+// A cut-out's alpha at `uv` over the pixel's footprint, but where its texels are wider than a
+// pixel through a cubic B-spline of its largest level (four reads; fully from two pixels a texel,
+// bilinear down to one), so the cut's edge up close curves smoothly in place of bilinear
+// filtering's straight steps (a grown character's eyelashes cut into blocky leaves at their
+// roots; the owner's PC, 2026-12-19).
+float cut_alpha(Texture2D<float4> map, float2 uv, float2 dx, float2 dy) {
+    const SamplerState aniso = get_sampler(k_sampler_anisotropic_wrap);
+    uint w;
+    uint h;
+    map.GetDimensions(w, h);
+    const float2 size = float2(max(w, 1u), max(h, 1u));
+    const float texels = max(length(dx * size), length(dy * size));
+    const float smooth = saturate(2.0 * (1.0 - texels));
+    float alpha = 0.0;
+    if (smooth < 1.0) {
+        alpha = map.SampleGrad(aniso, uv, dx, dy).a;
+    }
+    if (smooth > 0.0) {
+        const SamplerState wrap = get_sampler(k_sampler_linear_wrap);
+        const float2 p = uv * size - 0.5;
+        const float2 i = floor(p);
+        const float2 f = p - i;
+        const float2 f2 = f * f;
+        const float2 f3 = f2 * f;
+        const float2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0;
+        const float2 w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+        const float2 w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0;
+        const float2 w3 = f3 / 6.0;
+        const float2 g0 = w0 + w1;
+        const float2 g1 = w2 + w3;
+        const float2 a = (i - 0.5 + w1 / g0) / size;
+        const float2 b = (i + 1.5 + w3 / g1) / size;
+        const float cubic = g0.y * (g0.x * map.SampleLevel(wrap, float2(a.x, a.y), 0.0).a + g1.x * map.SampleLevel(wrap, float2(b.x, a.y), 0.0).a) +
+                            g1.y * (g0.x * map.SampleLevel(wrap, float2(a.x, b.y), 0.0).a + g1.x * map.SampleLevel(wrap, float2(b.x, b.y), 0.0).a);
+        alpha = lerp(alpha, cubic, smooth);
+    }
+    return alpha;
+}
+
 // Whether a cut-out pixel is cut away: its base colour's alpha under the
 // cutoff (no texture: kept).
 bool cut_away(PsCutIn i) {
     if (i.cut.x == 0xFFFFFFFFu) {
         return false;
     }
-    const float alpha = read_texture_nonuniform(i.cut.x).Sample(get_sampler(k_sampler_anisotropic_wrap), i.uv).a;
+    const float alpha = cut_alpha(read_texture_nonuniform(i.cut.x), i.uv, ddx(i.uv), ddy(i.uv));
     return alpha < asfloat(i.cut.y);
 }
 
@@ -406,9 +445,7 @@ uint2 cut_samples<let N : uint>(PsCutIn i, uint covered, out uint coverage) {
         }
         middle /= max(samples, 1.0);
         const float2 inside = i.uv + ddx(i.uv) * middle.x + ddy(i.uv) * middle.y;
-        const float alpha = read_texture_nonuniform(i.cut.x)
-                                .SampleGrad(get_sampler(k_sampler_anisotropic_wrap), inside, ddx(i.uv), ddy(i.uv))
-                                .a;
+        const float alpha = cut_alpha(read_texture_nonuniform(i.cut.x), inside, ddx(i.uv), ddy(i.uv));
         const float kept = saturate((alpha - asfloat(i.cut.y)) / max(fwidth(alpha), 1.0e-4) + 0.5);
         const uint count = uint(round(kept * float(n)));
         if (count == 0u) {

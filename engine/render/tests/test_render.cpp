@@ -10189,3 +10189,112 @@ GIANT_TEST("render: d3d12 a lightning bolt is a bright jagged line from the clou
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
 }
+
+GIANT_TEST("render: an assembly takes only plain live meshes and sane placements, and goes with its meshes") {
+    NullScene s;
+    if (s.renderer == nullptr) return;
+    const MeshId far = s.renderer->add_mesh(geometry::build_clusters(geometry::make_cube()));
+    const MeshId part = s.renderer->add_mesh(geometry::build_clusters(geometry::make_sphere(16, 8)));
+    std::vector<AssemblyPart> parts(3);
+    for (usize i = 0; i < parts.size(); ++i) {
+        parts[i].mesh = part;
+        parts[i].position = {float(i), 0.0f, 0.0f};
+    }
+    GIANT_CHECK(s.renderer->set_assembly(far, parts, 0.05f));
+    GIANT_CHECK(s.renderer->is_assembly(far));
+    // Refused: no error, a dead or built-in part, a part that isn't finite, a dead far mesh.
+    GIANT_CHECK(!s.renderer->set_assembly(far, parts, 0.0f));
+    std::vector<AssemblyPart> bad = parts;
+    bad[1].mesh = MeshId{9999};
+    GIANT_CHECK(!s.renderer->set_assembly(far, bad, 0.05f));
+    bad = parts;
+    bad[1].mesh = s.renderer->builtin(BuiltinMesh::sphere);
+    GIANT_CHECK(!s.renderer->set_assembly(far, bad, 0.05f));
+    bad = parts;
+    bad[2].position.x = std::numeric_limits<float>::infinity();
+    GIANT_CHECK(!s.renderer->set_assembly(far, bad, 0.05f));
+    GIANT_CHECK(!s.renderer->set_assembly(MeshId{9999}, parts, 0.05f));
+    // A refusal leaves the earlier assembly in place; frames draw (the null device runs no shaders).
+    GIANT_CHECK(s.renderer->is_assembly(far));
+    std::vector<Instance> instances(1);
+    instances[0].mesh = far;
+    instances[0].position = {0.0, 0.0, -10.0};
+    FrameInput frame;
+    frame.instances = instances;
+    const auto plants = [&] {
+        s.settle(frame);
+        return s.draw(frame).assembly_plants;
+    };
+    GIANT_CHECK(plants() == 1); // 10 m off: its 5 cm shows (~5 pixels at 1080)
+    instances[0].position = {0.0, 0.0, -5000.0};
+    GIANT_CHECK(plants() == 0); // past the reach
+    instances[0].position = {0.0, 0.0, -10.0};
+    frame.settings.assembly_reach = 0.0f;
+    GIANT_CHECK(plants() == 0); // reach 0: always the far mesh
+    frame.settings.assembly_reach = 400.0f;
+    frame.settings.assemblies = false;
+    GIANT_CHECK(plants() == 0);
+    frame.settings.assemblies = true;
+    GIANT_CHECK(plants() == 1);
+    // Removing a part removes the assembly; the far mesh stays a plain mesh.
+    s.renderer->remove_mesh(part);
+    GIANT_CHECK(!s.renderer->is_assembly(far));
+    s.draw(frame);
+    s.renderer->remove_assembly(far); // nothing left: no-op
+}
+
+GIANT_TEST("render: d3d12 a near assembly draws its parts, a far one or one switched off its far mesh") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    rhi::TextureDesc target_desc;
+    target_desc.width = 64;
+    target_desc.height = 64;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    const MeshId far = renderer->add_mesh(geometry::build_clusters(geometry::make_cube()));
+    const MeshId part = renderer->add_mesh(geometry::build_clusters(geometry::make_sphere(16, 8)));
+    std::vector<AssemblyPart> parts(40);
+    for (usize i = 0; i < parts.size(); ++i) {
+        parts[i].mesh = part;
+        parts[i].position = {float(i % 8) * 0.2f - 0.8f, float(i / 8) * 0.2f - 0.4f, 0.0f};
+        parts[i].scale = {0.1f, 0.1f, 0.1f};
+    }
+    GIANT_CHECK(renderer->set_assembly(far, parts, 0.05f));
+    FrameInput frame;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_far_field = false;
+    std::vector<Instance> instances(1);
+    instances[0].mesh = far;
+    std::vector<Material> materials(1);
+    frame.materials = materials;
+    const auto parts_drawn = [&](double distance) {
+        instances[0].position = {0.0, 0.0, -distance};
+        frame.instances = instances;
+        for (int i = 0; i < 8; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd == nullptr) break;
+            renderer->render(*cmd, target, frame);
+            device->end_frame();
+        }
+        device->wait_idle();
+        return renderer->last_stats();
+    };
+    // (At 2 m the far mesh's 5 cm shows ~2.4 pixels on 64; at 50 m a tenth of one.)
+    const RenderStats near = parts_drawn(2.0);
+    GIANT_CHECK(near.assembly_plants == 1 && near.assembly_parts == 40 && near.assembly_wanted == 40);
+    GIANT_CHECK(near.instances > 1); // the parts drawn (and culled) as instances
+    GIANT_CHECK(parts_drawn(50.0).assembly_parts == 0); // its error too small to see: the far mesh
+    frame.settings.assemblies = false;
+    GIANT_CHECK(parts_drawn(2.0).assembly_parts == 0);
+    device->destroy(target);
+}

@@ -507,15 +507,6 @@ void select_clusters(const ClusterMesh& mesh, const LodView& view, std::vector<u
 
 namespace {
 
-// How large (radius, in pixels) a merged piece may be drawn: five times over. (0.4 and half the
-// move drew a wood's edge with 70 million triangles at 4K; at half of each it is 20 million and
-// the crowns looked the same at 40, 100 and 250 m: the owner's machine, 2026-12-08.)
-constexpr float k_piece_error_per_radius = 0.2f;
-// And how much of the way its originals' middles moved counts.
-constexpr float k_piece_error_per_move = 0.25f;
-// The share of a pair's area the merged piece takes: spread out, fewer, larger pieces overlap
-// less than the many they stand for, so the whole of both would cover more of the screen.
-constexpr float k_piece_area_kept = 0.95f;
 
 // A piece (a leaf): its triangles' indices into the vertices, and where it is.
 struct Piece {

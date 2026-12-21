@@ -96,6 +96,7 @@ public:
         u32 mips = 0;
         u64 bytes = 0;           // ready: on the GPU
         bool from_cache = false; // ready: read from the disk cache, not cooked
+        bool previewed = false;  // ready, but only the small first version cooked while the whole one cooks
         // Ready base colour textures: their average colours and alpha
         // coverage by cutoff, for the voxel world (default: white, solid).
         texture::ColorSummary summary;
@@ -222,8 +223,8 @@ private:
     void stream();
     void take_levels();
     void start_waiting();
-    void cook(Key key, Ref ref, u32 generation, u32 max_side);
-    void cook_into(const Key& key, u32 max_side, Done& done);
+    void cook(Key key, Ref ref, u32 generation, u32 max_side, u32 preview_side);
+    void cook_into(const Key& key, u32 max_side, u32 preview_side, Done& done);
     std::filesystem::path cache_file(const Key& key, u32 max_side) const;
     void upload(Done& done, bool whole);
     // The finest level whose sides are within tail_size (and that a

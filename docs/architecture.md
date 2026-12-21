@@ -67,7 +67,11 @@ follow without touching the renderer.
 - **Frames.** `begin_frame(swap_chain or null)` returns the frame's command
   list; `end_frame` submits (and presents). Two frames in flight live on the
   device. Destroying anything is deferred until the GPU is done with it, so it
-  is safe mid-frame. Per-frame transient memory (`allocate`, `upload`) holds
+  is safe mid-frame. (The CPU side of a removed mesh, its vertices, streaming
+  bytes and voxel cache, hundreds of megabytes for a detailed one, is let go
+  of by `free_later` (`giant/core/free_later.h`) on one deferred thread:
+  freed on the frame's thread, two dozen relief tiles dropped at once were a
+  140 ms frame.) Per-frame transient memory (`allocate`, `upload`) holds
   constants, instance lists, streamed geometry and UI geometry; each slot
   makes 32 MiB of it at init (the default streaming budget), so a streaming
   burst does not create upload buffers mid-frame.
@@ -1182,6 +1186,54 @@ and some 225,000 to 235,000. The same kind and seed give the same tree on every 
   five such trees as kits at a spacing given, looks from four places
   (under, at the edge, over, far) and prints the frame's times and the
   GPU's passes for each, with a screenshot.
+
+### Plant assemblies (like Unreal's Nanite assemblies)
+
+A tree made whole stores every leaf once per tree kind and seed. An
+**assembly** (`geometry/assembly.h`) stores a plant as a few part meshes
+(a trunk, three branchlet variants with their twigs and leaves) and a
+list of placements (part, position, rotation, scale) that repeat them,
+up to 65,536 placements and 256 parts. A broadleaf stores ~12,000 leaf
+triangles but draws ~245,000; a conifer ~500,000.
+
+- **Far mesh.** `assembly_far_mesh` places every part, then simplifies
+  wood with meshoptimizer and merges leaves pairwise along a Morton
+  curve with the same error measure as `build_piece_clusters`, under
+  `far_error` (default 5 cm: parts swap in about 90 m off at 4K). The far
+  mesh is a normal cluster mesh: culling, LOD, shadows and the voxel
+  world see it like any other.
+- **Parts near the camera.** `Renderer::set_assembly(far, parts,
+  far_error)` ties placements to the far mesh. Each frame the CPU
+  (`pick_assemblies`) takes the drawn plants whose far mesh would show
+  its error (more than the LOD threshold in pixels, within
+  `assembly_reach`; once in parts, until under 0.8 of it), nearest first
+  within the room, and `assembly.slang` writes their parts as instances
+  into the generated room of the instance store, ahead of GPU foliage.
+  Their far instance gets its not-drawn bit. The view's frustum is left
+  out of the choice, so turning round changes nothing; shadows and
+  mirrors see the parts, and a plant that changes between parts and far
+  mesh dirties the sun pages and lamp tiles under it. The room
+  (`RendererDesc::assembly_instances`, 2^18 at most) grows in powers of
+  two to the most parts asked for. Stats: `assemblies.{plants, parts,
+  wanted}`; past the room the farthest stay far meshes.
+- **Far error and scale.** Each part is simplified within `far_error`
+  over its largest placement's scale, so centimetre parts placed at
+  0.01 or parts placed at 100x stay within it once placed.
+- **Files.** `.assembly` text: `assembly 1`, `far_error x`, `part <name>
+  <mesh.glb|fbx> [material]`, `place <part> x y z qx qy qz qw sx sy sz`.
+  The editor loads `plant.assembly` (or `plant.assembly|material`) and
+  `@assembly/<broadleaf|conifer>/<seed>/<wood|leaves>` procedural ones.
+  Plants exported from Unreal packs stay on the user's machine.
+- **Files' parts** must sit beside the `.assembly` file or in a folder
+  under it (no absolute paths, nothing up out of it).
+- **Frame budget.** Importing an assembly builds its far mesh on the
+  thread that asks (~1 s for a procedural broadleaf's leaves in a dev
+  build): load them while the scene comes in, and use a few seeds per
+  kind (each seed is its own meshes). The last tree grown is kept for
+  its wood and leaves.
+- **Limits.** Parts sway about their own base; the voxel world holds
+  only the far mesh; a file's material group draws with its first
+  part's look.
 
 ## World cells (N3 part 1)
 
@@ -10425,7 +10477,10 @@ and load, settings), which also route the real mouse and keys to screens.
   quit to editor). Controls (`menu.controls`, from the main menu too)
   lists the player's own keys and, beside them, the world's binds that
   have a `label` (world::KeyBind), by key, 24 at most and the rest
-  counted.
+  counted. Its words, the moves' names, the keys' names (`key.<name>`)
+  and what it says (kept as a string key and its parts, PlayerKeys'
+  refusals by `KeyRefusalCode`) are strings of the player's language,
+  said again when the language changes.
 - **Languages** (editor `translations.h`, world::Language): the world
   keeps its text in languages (code, name, strings by key; the game's own
   first; in the file as `[key, text]` pairs, which this JSON reads in

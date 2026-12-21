@@ -1,3 +1,4 @@
+#include "giant/core/free_later.h"
 #include "giant/core/jobs.h"
 
 #include "giant_test.h"
@@ -275,4 +276,30 @@ GIANT_TEST("jobs: waiters on different groups each see their own finish") {
         }
     }
     GIANT_CHECK(ran.load() == expected);
+}
+
+GIANT_TEST("free_later: the last reference goes on another thread, and wait_for_freed waits for it") {
+    struct Block {
+        std::atomic<int>* gone;
+        std::thread::id* where;
+        Block(std::atomic<int>* g, std::thread::id* w) : gone(g), where(w) {}
+        Block(const Block&) = delete;
+        ~Block() {
+            *where = std::this_thread::get_id();
+            gone->fetch_add(1);
+        }
+    };
+    std::atomic<int> gone{0};
+    std::thread::id where;
+    free_later(nullptr); // nothing
+    for (int i = 0; i < 100; ++i) free_later(std::make_shared<Block>(&gone, &where));
+    wait_for_freed();
+    GIANT_CHECK(gone.load() == 100);
+    GIANT_CHECK(where != std::this_thread::get_id());
+    // Held elsewhere too: only a count goes down.
+    const auto kept = std::make_shared<Block>(&gone, &where);
+    free_later(std::shared_ptr<const Block>(kept));
+    wait_for_freed();
+    GIANT_CHECK(gone.load() == 100);
+    GIANT_CHECK(kept.use_count() == 1);
 }

@@ -3,6 +3,7 @@
 // long run of random changes kept sound and cheap.
 #include "../src/key_binds.h"
 #include "../src/player_keys.h"
+#include "../src/translations.h"
 
 #include "giant_test.h"
 
@@ -56,8 +57,10 @@ GIANT_TEST("player keys: moves and binds swap keys, what cannot take a key is re
     GIANT_CHECK(k.moved.size() == 1 && sound(k, binds));
     // ...unless the old key is a modifier (no bind takes one): refused, nothing changed.
     const PlayerKeys before = k;
-    const std::string why = k.set_action(PlayerAction::run, 0, Key::h, binds);
+    KeyRefusal refusal;
+    const std::string why = k.set_action(PlayerAction::run, 0, Key::h, binds, &refusal);
     GIANT_CHECK(!why.empty() && why.find("hello") != std::string::npos && k == before);
+    GIANT_CHECK(refusal.code == KeyRefusalCode::bind_cannot_take && refusal.what.find("hello") != std::string::npos); // (the why, by its code too)
     // A bind onto a move's key: the move takes the bind's key.
     GIANT_CHECK(k.set_bind("h", Key::c, binds).empty() && k.bind_key("h") == Key::c && k.action_of(Key::h) == PlayerAction::down);
     // A bind onto another bind's key: they swap.
@@ -68,6 +71,22 @@ GIANT_TEST("player keys: moves and binds swap keys, what cannot take a key is re
     // Refused: Esc for anything; a modifier for a bind; a bind there is none of.
     GIANT_CHECK(!k.set_action(PlayerAction::back, 0, Key::escape, binds).empty());
     GIANT_CHECK(!k.set_bind("g", Key::left_ctrl, binds).empty() && !k.set_bind("q", Key::j, binds).empty());
+    {
+        // Each refusal carries its code and the key refused, for a menu to say it in the game's language...
+        KeyRefusal said;
+        GIANT_CHECK(!k.set_action(PlayerAction::back, 0, Key::escape, binds, &said).empty());
+        GIANT_CHECK(said.code == KeyRefusalCode::not_for_move && said.key == Key::escape);
+        said = {};
+        GIANT_CHECK(!k.set_bind("g", Key::left_ctrl, binds, &said).empty());
+        GIANT_CHECK(said.code == KeyRefusalCode::not_for_bind && said.key == Key::left_ctrl);
+        said = {};
+        GIANT_CHECK(!k.set_bind("q", Key::j, binds, &said).empty() && said.code == KeyRefusalCode::other);
+        // ...and every code a menu says has its words in the engine's strings.
+        const ui::Values::Strings& words = Translations::engine_strings();
+        for (const char* key : {"controls.not_for_move", "controls.not_for_bind", "controls.bind_cannot_take", "controls.too_many",
+                                "controls.not_set"})
+            GIANT_CHECK(words.contains(key));
+    }
     GIANT_CHECK(k.set_action(PlayerAction::run, 0, Key::left_alt, binds).empty()); // (a move may have a modifier)
     // None: a slot and a bind let go of their keys.
     GIANT_CHECK(k.set_action(PlayerAction::forward, 1, Key::unknown, binds).empty() && !k.action_of(Key::up));

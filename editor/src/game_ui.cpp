@@ -301,8 +301,8 @@ void GameUi::update(const EditorState& state, double seconds, float width, float
     // A save done (by hand or the autosave): said so.
     if (state.saves != nullptr) {
         const GameSaves::Status& s = state.saves->status();
-        if (m_saves_known && s.saves > m_saves_seen) toast("Saved", 2.0);
-        if (m_saves_known && s.autosaves > m_autosaves_seen) toast("Autosaved", 2.0);
+        if (m_saves_known && s.saves > m_saves_seen) toast("{#menu.saved}", 2.0);
+        if (m_saves_known && s.autosaves > m_autosaves_seen) toast("{#menu.autosaved}", 2.0);
         // One that failed on its job (after the menu that began it closed): said so.
         if (m_saves_known && s.failures > m_failures_seen) toast(s.error, 5.0);
         m_failures_seen = s.failures;
