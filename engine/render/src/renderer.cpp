@@ -242,6 +242,12 @@ float supersampling_of(const RenderSettings& s) {
 }
 
 // The LOD error allowed, in the target's pixels (and a shadow's texels); 1 if it is no number.
+float lod_error_of(const RenderSettings& s);
+// Pixels a laid instance's depth is raised by (SceneInstance::laid): the ground's far triangles
+// are within the detail's error of the true ground, and a far ground tile made from fewer samples
+// within less than a pixel more. No more than that: what stands on a road loses as much of its
+// foot to it.
+float laid_pixels(const RenderSettings& s, float super_scale) { return (lod_error_of(s) + 1.0f) * super_scale; }
 float lod_error_of(const RenderSettings& s) {
     return std::isfinite(s.lod_error_pixels) ? std::clamp(s.lod_error_pixels, 0.01f, 1000.0f) : 1.0f;
 }
@@ -4743,6 +4749,7 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
         k.grow[0] = float(texel) * grow_of(frame.settings);
         k.grow[1] = 0.0f;
         k.grow[2] = 0.0f;
+        k.grow[3] = 0.0f; // (a laid instance casts from where it is)
         k.threshold = lod_error_of(frame.settings); // (texels: supersampling is the view's alone)
         // Camera-relative world to the window's clip space: x right, y
         // down the texel rows, depth 0.5 - (z - anchor) / range (larger:
@@ -4987,6 +4994,7 @@ bool Renderer::raster_mirror(rhi::CommandList& cmd, const FrameData& all, const 
     // (Detail by the mirrored image's own pixels.)
     k.pixels_per_unit = 0.5f / tan_y * static_cast<float>(m_mirror_targets[m_mirror_set].height);
     k.grow[1] = grow_of(frame.settings) / k.pixels_per_unit;
+    k.grow[3] = laid_pixels(frame.settings, 1.0f) / k.pixels_per_unit;
     k.occlusion = 0;          // no depth pyramid of its own
     k.camera_delta[3] = 0.0f;
     m_mirror_frame = cmd.upload(bytes_of_one(k));
@@ -5860,6 +5868,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     k.pixels_per_unit = 0.5f * focal * static_cast<float>(height);
     k.grow[1] = grow_of(settings) / k.pixels_per_unit; // (a pixel d metres off is d / pixels_per_unit metres)
     k.grow[2] = m_super_scale; // (what goes by pixels on screen: by the target's, not the frame's)
+    k.grow[3] = laid_pixels(settings, m_super_scale) / k.pixels_per_unit;
     k.near_plane = near_plane;
     k.width = static_cast<float>(width);
     k.height = static_cast<float>(height);

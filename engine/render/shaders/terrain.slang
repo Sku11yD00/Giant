@@ -232,7 +232,7 @@ bool is_ground(uint2 vis) {
     }
     const uint instance = read_buffer(push.visible).Load(push.visible_offset + (vis.x - 1) * 8);
     const uint material = read_buffer(push.instances).Load(push.instance_offset + instance * k_instance_bytes + 52);
-    const uint material_at = push.material_offset + min(material & 0x7FFFFFFFu, push.material_count & 0xFFFFFFu) * k_material_bytes;
+    const uint material_at = push.material_offset + min(material & 0x3FFFFFFFu, push.material_count & 0xFFFFFFu) * k_material_bytes;
     return (read_buffer(push.materials).Load(material_at + 48) & k_material_terrain) != 0u;
 }
 

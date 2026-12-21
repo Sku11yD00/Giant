@@ -163,7 +163,18 @@ float4 clip_position(Frame f, Drawn d, Swayer w, uint local_vertex) {
     const float3 out_by = grown(d.inst, cluster_grow(read_buffer(f.pool), d.base, d.cluster, local_vertex),
                                 grow_by(f, depth_ahead(f, swayed)));
     const float4 moved = clip_at(f, swayed + out_by);
-    return float4(moved.xy, clip.zw);
+    // Laid on the ground (a road): the depth of itself a few pixels higher (f.grow.w metres for
+    // each metre ahead; none in a shadow's frame), where it is drawn unmoved. The ground's far
+    // triangles are within a pixel or so of the true ground, and so is the road: without this,
+    // past where its few centimetres over the ground are a pixel, each shows through the other.
+    float depth = clip.z;
+    if (d.inst.laid && f.grow.w > 0.0) {
+        const float4 raised = clip_at(f, swayed + float3(0.0, f.grow.w * max(depth_ahead(f, swayed), 0.0), 0.0));
+        if (raised.w > 0.0 && clip.w > 0.0) {
+            depth = raised.z / raised.w * clip.w;
+        }
+    }
+    return float4(moved.xy, depth, clip.w);
 }
 
 // A lamp's shadow face (local_size set): whether the cluster is inside the

@@ -484,6 +484,11 @@ struct Instance {
     // it: the road's colour, not a mix that changes from voxel to voxel with
     // how many of the ground's triangles each one holds).
     bool ground = false;
+    // Laid on the ground (a road's mesh, a few centimetres over it): in the eye's and mirrors'
+    // views its depth is that of itself a few pixels higher (so by more metres the further off),
+    // and the ground's and its own coarser far triangles never cut through each other. Where it
+    // is drawn does not move, and shadows take its own depth.
+    bool laid = false;
     // Moves often (a swinging lantern): kept out of the voxel world (as
     // skinned meshes are), so moving it each frame costs the voxels
     // nothing, and so drawn as a mesh at every distance (the far field

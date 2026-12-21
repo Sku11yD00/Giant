@@ -920,6 +920,7 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
             i.mesh = p.mesh;
             i.material = material_index(look, out, true);
             i.always_mesh = true; // (as the ground under it; not the ground: its colour wins a voxel they share)
+            i.laid = true;
             cell.instances.push_back(i);
         }
     }

@@ -6414,6 +6414,98 @@ GIANT_TEST("render: d3d12 a lamp lights the voxel world, shadowed by it, and bou
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 a laid instance a few centimetres under the ground's triangles shows over them; not laid, or far under, hidden") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 64, k_h = 48;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A dark ground, and a red road 3 cm under it (as under a far ground triangle that cuts a
+    // corner over it); the camera 2 m up looks a little down at them.
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {400.0f, 1.0f, 400.0f};
+    instances[0].always_mesh = true;
+    instances[1] = instances[0];
+    instances[1].position = {0.0, -0.03, 0.0};
+    instances[1].material = 1;
+    instances[1].laid = true;
+    std::vector<Material> materials(2);
+    materials[0].base_color = {0.05f, 0.05f, 0.05f};
+    materials[0].roughness = 0.9f;
+    materials[1].base_color = {0.9f, 0.05f, 0.05f};
+    materials[1].roughness = 0.9f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(-10.0f));
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.2f, 0.7f, -0.6f});
+    frame.lighting.sun_light = {2.6f, 2.5f, 2.3f};
+    frame.lighting.sky_light = {0.15f, 0.25f, 0.45f};
+    frame.lighting.ground_light = {0.08f, 0.07f, 0.06f};
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false; // (the ground over the road would shade it here)
+    frame.settings.antialiasing = false;
+    const auto draw = [&] {
+        for (int i = 0; i < 3; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto laid = draw();
+    instances[1].laid = false;
+    const auto plain = draw();
+    // Laid, but two metres under: more than a few pixels at any distance in the lower half.
+    instances[1].laid = true;
+    instances[1].position = {0.0, -2.0, 0.0};
+    const auto deep = draw();
+    const usize size = usize{k_w} * k_h * 4;
+    GIANT_CHECK(laid.size() == size && plain.size() == size && deep.size() == size);
+    if (laid.size() == size && plain.size() == size && deep.size() == size) {
+        usize red_laid = 0, red_plain = 0, red_deep = 0;
+        for (u32 y = k_h / 2; y < k_h; ++y) {
+            for (u32 x = 0; x < k_w; ++x) {
+                const usize i = (static_cast<usize>(y) * k_w + x) * 4;
+                const auto red = [i](const std::vector<u8>& p) { return int{p[i]} > 3 * int{p[i + 1]} + 20 ? usize{1} : usize{0}; };
+                red_laid += red(laid);
+                red_plain += red(plain);
+                red_deep += red(deep);
+            }
+        }
+        const usize half = usize{k_w} * (k_h / 2);
+        std::printf("laid: red pixels of %zu: laid %zu, not %zu, deep %zu\n", half, red_laid, red_plain, red_deep);
+        GIANT_CHECK(red_laid == half && red_plain == 0 && red_deep == 0);
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 a dust puff hides what is behind it, lit; one behind the ground shows nothing") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
