@@ -54,6 +54,8 @@ constexpr float k_max_cutscene_blend = 60.0f;      // seconds
 constexpr float k_max_cutscene_loudness = 10000.0f;
 constexpr float k_min_cutscene_fov = 10.0f;        // degrees, vertical (as set_camera's)
 constexpr float k_max_cutscene_fov = 120.0f;
+constexpr float k_min_cutscene_focus = 0.05f;      // metres
+constexpr float k_max_cutscene_focus = 100000.0f;
 constexpr float k_max_cutscene_clip_speed = 100.0f; // (as play_animation's: world::k_max_animation_speed)
 constexpr float k_min_cutscene_sound_rate = 0.125f; // (as play_sound's and speak's)
 constexpr float k_max_cutscene_sound_rate = 4.0f;
@@ -92,6 +94,11 @@ struct CameraKey {
     float fov_degrees = 0.0f;   // vertical, 10 to 120; 0: the view's own (every key or none)
     CutsceneEase ease = CutsceneEase::linear;
     CameraLook look_at{}; // none: the cutscene's look_at, or (none there either) yaw and pitch
+    // Depth of field (a lens's focus, pulled from key to key): metres from the camera to what is
+    // sharp, k_min_cutscene_focus to k_max_cutscene_focus; 0: none (every key or none). With it
+    // `focus_blur`, how blurred the rest goes (0 to 1; 0: all sharp at this key).
+    float focus = 0.0f;
+    float focus_blur = 0.5f;
     bool operator==(const CameraKey&) const = default;
 };
 
@@ -166,6 +173,8 @@ struct CameraPose {
     float yaw_degrees = 0.0f; // -180 to 180
     float pitch_degrees = 0.0f;
     float fov_degrees = 0.0f;
+    float focus = 0.0f;      // metres to what is sharp; 0: no depth of field of its own
+    float focus_blur = 0.0f; // 0 to 1
 };
 // Keys looking at a point face it; those looking at an entity keep their yaw and pitch (and count as
 // missing): the overloads below find entities.

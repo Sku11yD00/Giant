@@ -159,6 +159,14 @@ std::optional<std::string> check_cutscene(const Cutscene& c) {
         if (bad.empty() && (k.fov_degrees != 0.0f) != (c.camera[0].fov_degrees != 0.0f)) {
             bad = ".vertical_fov_degrees must be given on every camera key or none";
         }
+        if (bad.empty() && (!std::isfinite(k.focus) ||
+                            (k.focus != 0.0f && (k.focus < k_min_cutscene_focus || k.focus > k_max_cutscene_focus)))) {
+            bad = ".focus must be " + range_text(k_min_cutscene_focus, k_max_cutscene_focus);
+        }
+        if (bad.empty() && (k.focus != 0.0f) != (c.camera[0].focus != 0.0f)) {
+            bad = ".focus must be given on every camera key or none";
+        }
+        if (bad.empty()) bad = number(".focus_blur", k.focus_blur, 0, 1);
         if (bad.empty()) bad = look(k.look_at);
         if (!bad.empty()) return where("camera", i) + bad;
     }
@@ -310,7 +318,7 @@ CameraPose sample_camera(std::span<const CameraKey> keys, double t, const Camera
     const usize i = locate(keys, t, u);
     const CameraKey& k = keys[i];
     bool lost = false;
-    CameraPose pose{k.position, 0.0f, 0.0f, k.fov_degrees};
+    CameraPose pose{k.position, 0.0f, 0.0f, k.fov_degrees, k.focus, k.focus != 0.0f ? k.focus_blur : 0.0f};
     if (u > 0.0) pose.position = curve(keys, i, u);
     // Each key's look from where the camera is now (a target the camera follows stays faced).
     const auto [yaw, pitch] = camera_key_facing(k, fallback, pose.position, t, targets, &lost);
@@ -322,6 +330,11 @@ CameraPose sample_camera(std::span<const CameraKey> keys, double t, const Camera
         pose.yaw_degrees = turn_between(yaw, next_yaw, u);
         pose.pitch_degrees = static_cast<float>(pitch + (next_pitch - pitch) * u);
         pose.fov_degrees = static_cast<float>(k.fov_degrees + (n.fov_degrees - k.fov_degrees) * u);
+        if (k.focus > 0.0f && n.focus > 0.0f) {
+            // (A focus pull: by ratio, so from 1 m to 100 m passes 10 m half way, as a lens's ring does.)
+            pose.focus = static_cast<float>(static_cast<double>(k.focus) * std::pow(static_cast<double>(n.focus) / k.focus, u));
+            pose.focus_blur = static_cast<float>(k.focus_blur + (n.focus_blur - k.focus_blur) * u);
+        }
     }
     if (missing != nullptr) *missing = lost;
     return pose;
