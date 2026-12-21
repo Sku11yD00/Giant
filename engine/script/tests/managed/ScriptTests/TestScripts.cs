@@ -31,6 +31,10 @@ public sealed class Talker : Script
     {
         _frames++;
         Engine.Execute("record", new { what = "update", frame = _frames, dt = deltaSeconds });
+        if (_frames <= 2)
+        {
+            System.Threading.Thread.Sleep(60); // (holds two frames running: named in the log once)
+        }
     }
 
     public override void OnStop() => Engine.Execute("record", new { what = "stop" });
@@ -311,6 +315,12 @@ public static class FastCaller
         }
         Engine.Execute("record", new { what = "fast", allocated, sum, all, failed, stale, twice, part, again, walked });
     }
+}
+
+/// <summary>Not a script: a generic class with its parameter open cannot be made.</summary>
+public class NeverMade<T> : Script
+{
+    public override void OnStart() => Engine.Execute("record", new { what = "generic started" });
 }
 
 /// <summary>Never made: its constructor throws. The others of the file run all the same.</summary>

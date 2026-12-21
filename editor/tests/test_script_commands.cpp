@@ -195,7 +195,19 @@ GIANT_TEST("scripts: loading the loaded file again keeps state unless asked fres
     GIANT_CHECK(f.commands.find("load_scripts")->description.find("KEEPING STATE") != std::string::npos);
 }
 
-GIANT_TEST("scripts: loading and unloading scripts is not for scripts; the rest is") {
-    GIANT_CHECK(not_for_scripts("load_scripts") && not_for_scripts("unload_scripts"));
-    GIANT_CHECK(!not_for_scripts("get_scripts") && !not_for_scripts("create_entity") && !not_for_scripts(""));
+GIANT_TEST("scripts: a script's commands run, but for loading and unloading scripts") {
+    Fixture f("giant_script_commands_test_from_script");
+    f.state.scripts_consent = ScriptsConsent::by_command;
+    const std::string a = f.file("A.dll");
+    f.state.scripts_loaded = a;
+    const ai::CommandResult load = run_for_script(f.commands, "load_scripts", ai::Json{{"path", a}}.dump());
+    GIANT_CHECK(!load.ok && load.error == "scripts cannot load or unload scripts" && f.state.scripts_to_load.empty());
+    const ai::CommandResult unload = run_for_script(f.commands, "unload_scripts", "{}");
+    GIANT_CHECK(!unload.ok && unload.error == "scripts cannot load or unload scripts" && !f.state.scripts_unload_requested);
+    // The rest run as from anywhere; arguments that are not JSON are refused.
+    const ai::CommandResult get = run_for_script(f.commands, "get_scripts", "{}");
+    GIANT_CHECK(get.ok && get.value["loaded"] == a);
+    GIANT_CHECK(!run_for_script(f.commands, "get_scripts", "{not json").ok);
+    // (From anywhere else the two still work.)
+    GIANT_CHECK(f.commands.execute("unload_scripts", ai::Json::object()).ok && f.state.scripts_unload_requested);
 }

@@ -216,12 +216,15 @@ unloaded; their memory stays in use until that reference goes.
 A script that throws is logged with its stack trace and stopped; the other
 scripts and the editor keep running. One whose constructor throws is
 logged and left out; the others of its file run. An exception that
-nothing catches on a thread a script started itself (or in `Task.Run` code
-nobody awaits) is logged too, and only that thread ends.
+nothing catches off the main thread (on a thread a script started itself,
+the thread pool, or in a finalizer) is logged too, and only that thread
+ends; one in a task nobody awaits is logged when .NET finds it.
 
-A script that holds a frame for more than 50 ms is named in the log with
-the time it took (at most once a second): scripts run on the main thread,
-so the frame waits for each. `await` long work, or spread it over frames.
+A script whose `OnStart`, `OnUpdate`, `OnReload` or `OnStop` holds a frame
+for more than 50 ms is named in the log with the time it took (at most
+once a second for a file's scripts): scripts run on the main thread, so
+the frame waits for each. `await` long work, or spread it over frames.
+(Code after an `await` and `OnPersonEvent` are not timed.)
 
 What the host cannot stop, because .NET cannot: a script that recurses
 without end (a stack overflow ends the process), one that never returns

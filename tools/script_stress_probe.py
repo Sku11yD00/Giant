@@ -3,7 +3,7 @@
 frame. It writes small C# script projects, builds them with the .NET SDK (`dotnet` must be on the
 PATH) against the editor's own managed/Giant.Scripting.dll, and loads them by command (the editor is
 started with --allow-scripts-by-command: no question in its window). Sections (each can be run
-alone; each starts its own editor, and the cases that may end the editor one each):
+alone; each starts its own editor, the cases of E and F one each; A to E when none is named):
   A  many: 2,000 scripts that count, 500 that call a command every frame without garbage
      (Engine.Call), 200 that call with garbage (Engine.Execute), one that allocates 64 MB a frame;
      frames timed
@@ -16,9 +16,10 @@ alone; each starts its own editor, and the cases that may end the editor one eac
      memory over the rounds; scripts that cannot be unloaded (a static thread) reloaded 10 times
   D  bad files: noise, an empty file, text, a .NET assembly with no scripts, one built against a
      missing assembly, a folder, a path 1,000 long: each refused or loaded with nothing running
-  E  what may end the editor (one editor each): a 3 s sleep in OnUpdate (named in the log), an
-     exception in a task nobody awaits and on a thread the script started (logged, the editor
-     lives), a stack overflow and Environment.Exit (which .NET lets nothing survive: reported)
+  E  what must not end the editor (one editor each): a 3 s sleep in OnUpdate (named in the log),
+     an exception in a task nobody awaits and one on a thread the script started (logged)
+  F  only when asked for: what .NET lets nothing survive, a stack overflow and Environment.Exit
+     (the editor ends; on Windows a crash window may show): reported, not failures
 One row a step to script_stress_out/steps.jsonl, as the other stress probes.
 
     python script_stress_probe.py giant_editor [sections] [--backend null --hidden ...]"""
@@ -30,6 +31,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from xml.sax.saxutils import escape
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gate_common import Editor  # noqa: E402
@@ -236,6 +238,9 @@ def main() -> int:
         else:
             letters.append(a)
     sections = set("".join(letters).upper()) or set("ABCDE")
+    if sections - set("ABCDEF"):
+        print(f"scripts: no such sections: {''.join(sorted(sections - set('ABCDEF')))} (A to F)")
+        return 2
     here = os.path.dirname(os.path.abspath(__file__))
     out = os.path.join(here, "script_stress_out")
     os.makedirs(out, exist_ok=True)
@@ -258,15 +263,17 @@ def main() -> int:
         name = name or source
         work = os.path.join(tmp, "src", name + ("_" + defines if defines else ""))
         os.makedirs(work, exist_ok=True)
-        references = [REFERENCE.format(name="Giant.Scripting", path=api)] + [
-            REFERENCE.format(name=os.path.splitext(os.path.basename(r))[0], path=r) for r in refs]
+        references = [REFERENCE.format(name="Giant.Scripting", path=escape(api))] + [
+            REFERENCE.format(name=os.path.splitext(os.path.basename(r))[0], path=escape(r)) for r in refs]
         with open(os.path.join(work, name + ".csproj"), "w", encoding="utf-8") as f:
             f.write(PROJECT.format(name=name, defines=defines, references="\n".join(references)))
         with open(os.path.join(work, name + ".cs"), "w", encoding="utf-8") as f:
             f.write(SOURCES[source])
         t0 = time.perf_counter()
-        done = subprocess.run(["dotnet", "build", "-c", "Release", "-nologo", "-v", "q", "-o", os.path.join(work, "out")],
-                              cwd=work, capture_output=True, text=True)
+        # (No build servers left running on the machine after the probe: no node reuse, no shared compiler.)
+        done = subprocess.run(["dotnet", "build", "-c", "Release", "-nologo", "-v", "q", "-nodeReuse:false",
+                               "-p:UseSharedCompilation=false", "-o", os.path.join(work, "out")],
+                              cwd=work, capture_output=True, text=True, timeout=600)
         if done.returncode != 0:
             raise RuntimeError(f"dotnet build of {name} failed: {(done.stdout + done.stderr)[-600:]}")
         folder = folder or os.path.join(tmp, "dll")
@@ -347,6 +354,8 @@ def main() -> int:
                         break
                 elif any(wait_for in line for line in said):
                     break
+            else:
+                raise RuntimeError(f"{os.path.basename(dll)} did not load in {timeout:.0f} s: said {said[-3:]}, log {bad[:3]}")
             ms = (time.perf_counter() - t0) * 1000
             self.editor.hover(frames)
             mine, b = self.said()
@@ -363,6 +372,11 @@ def main() -> int:
             except Exception:  # noqa: BLE001 (one a script ended is closed already)
                 self.editor.timer.cancel()
                 self.editor.process.kill()
+                for pipe in (self.editor.process.stdin, self.editor.process.stdout):
+                    try:
+                        pipe.close()
+                    except Exception:  # noqa: BLE001
+                        pass
 
     def section(label, fn):
         run = None
@@ -446,7 +460,9 @@ def main() -> int:
                 t0 = time.perf_counter()
                 run.tool("load_scripts", {"path": v1})
                 said = []
-                while time.perf_counter() - t0 < 60 and not any("keeper reloaded" in line for line in said):
+                while not any("keeper reloaded" in line for line in said):
+                    if time.perf_counter() - t0 > 60:
+                        raise RuntimeError(f"reload {k + 1} did not finish in 60 s")
                     run.editor.hover(1)
                     said += run.said()[0]
                 times.append((time.perf_counter() - t0) * 1000)
@@ -531,8 +547,10 @@ def main() -> int:
             expect(run.tool("get_scripts")["running"] == 1, "D: a good file does not load after the bad ones")
         section("D", d)
 
-    if "E" in sections:
-        for define, seconds in (("SLEEP", 8), ("TASKTHROW", 6), ("THREADTHROW", 6), ("OVERFLOW", 6), ("EXIT", 6)):
+    deadly = ([("SLEEP", 8), ("TASKTHROW", 6), ("THREADTHROW", 6)] if "E" in sections else []) + (
+        [("OVERFLOW", 6), ("EXIT", 6)] if "F" in sections else [])
+    if deadly:
+        for define, seconds in deadly:
             def e(run, define=define, seconds=seconds):
                 dll = build("Deadly", defines=define)
                 run.said()
@@ -562,7 +580,9 @@ def main() -> int:
                 if define == "SLEEP":
                     expect(any("Deadly.OnUpdate took" in line for line in bad), "E SLEEP: the log does not name the script that held the frame")
                 if define == "THREADTHROW":
-                    expect(any("a thread a script started threw" in line for line in bad), "E THREADTHROW: not in the log")
+                    expect(any("an exception nothing caught, off the main thread" in line for line in bad), "E THREADTHROW: not in the log")
+                if define == "TASKTHROW":
+                    expect(any("a task nobody awaited threw" in line for line in bad), "E TASKTHROW: not in the log")
             section("E_" + define, e)
 
     shutil.rmtree(tmp, ignore_errors=True)

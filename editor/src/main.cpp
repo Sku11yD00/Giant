@@ -410,18 +410,22 @@ public:
                 };
                 const bool keep = !m_state.scripts_fresh && !m_state.scripts_loaded.empty() && same_file();
                 m_state.scripts_fresh = false;
+                bool kept = false; // (the load failed and the scripts loaded before run on as they were)
                 if (keep) {
                     // (Named as it was loaded, so the host knows it for the same file however it was spelled now.)
                     const std::filesystem::path loaded(std::u8string(m_state.scripts_loaded.begin(), m_state.scripts_loaded.end()));
-                    if (!m_host->reload_scripts(loaded) && !m_host->kept_scripts()) {
-                        m_state.scripts_loaded.clear(); // (the reload failed past the point the old ones could run on)
+                    if (!m_host->reload_scripts(loaded)) {
+                        kept = m_host->kept_scripts();
+                        if (!kept) m_state.scripts_loaded.clear(); // (the reload failed past the point the old ones could run on)
                     }
                 } else if (m_host->load_scripts(file)) {
                     m_state.scripts_loaded = path;
-                } else if (!m_host->kept_scripts()) {
-                    m_state.scripts_loaded.clear();
-                } // (else a file that could not load: the scripts loaded before run on and stay listed)
-                if (m_state.mods_scripts_loaded.empty()) {
+                } else {
+                    // (A file that could not load: the scripts loaded before run on and stay listed.)
+                    kept = m_host->kept_scripts();
+                    if (!kept) m_state.scripts_loaded.clear();
+                }
+                if (m_state.mods_scripts_loaded.empty() && !kept) {
                     // (Scripts hear of what happens from when they are loaded; beside mods' scripts, what those have yet to hear too.)
                     m_events_told = m_state.routines != nullptr ? m_state.routines->changes() : 0;
                     m_events_missed = false;
@@ -515,14 +519,7 @@ private:
         desc.managed_dir = find_managed_dir();
         // Scripts are game logic: their changes skip the editor's undo history.
         desc.commands = [this](std::string_view name, std::string_view args) {
-            if (editor::not_for_scripts(name)) {
-                return script::CommandReply{false, "scripts cannot load or unload scripts"};
-            }
-            const auto parsed = ai::parse_json(args);
-            if (!parsed) {
-                return script::CommandReply{false, "arguments are not valid JSON"};
-            }
-            const ai::CommandResult result = m_commands.execute(name, *parsed, {0, false});
+            const ai::CommandResult result = editor::run_for_script(m_commands, name, args);
             return result.ok ? script::CommandReply{true, ai::to_json_text(result.value)}
                              : script::CommandReply{false, result.error};
         };

@@ -1550,6 +1550,16 @@ def main() -> int:
             check(tool("get_clear_color") != before, "the script changed the background")
             check(len(tool("get_history")["undo"]) == history_before,
                   "script changes stay out of the undo history")
+            # A file that is no assembly, loaded in place of the running scripts: they run on.
+            noise = os.path.join(tempfile.mkdtemp(prefix="giant_smoke_scripts_"), "Noise.dll")
+            with open(noise, "wb") as f:
+                f.write(b"not an assembly\n" * 64)
+            tool("load_scripts", {"path": noise})
+            for _ in range(10):
+                call("ping")
+            still = tool("get_scripts")
+            check(still["running"] == 1 and os.path.normcase(still["loaded"]) == os.path.normcase(sample),
+                  f"a file that cannot load leaves the running scripts, got {still}")
             tool("unload_scripts")
             call("ping")
             check(tool("get_scripts")["loaded"] == "", "scripts unloaded")

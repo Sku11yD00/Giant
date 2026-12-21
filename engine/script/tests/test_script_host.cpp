@@ -114,9 +114,17 @@ GIANT_TEST("script host: C# scripts run commands, survive a crash and unload") {
     }
     bool logged_thread = false;
     for (const auto& record : log.recent(100, LogLevel::error)) {
-        logged_thread = logged_thread || (record.text.find("a thread a script started threw") != std::string::npos &&
+        logged_thread = logged_thread || (record.text.find("an exception nothing caught, off the main thread") != std::string::npos &&
                                           record.text.find("thread threw on purpose") != std::string::npos);
     }
+    // Talker held its first two updates 60 ms each (and a first OnStart may be as slow): a script that
+    // held the frame is named in the log, once a second at most for the file's scripts, so not each time.
+    int told_slow = 0;
+    for (const auto& record : log.recent(100, LogLevel::warning)) {
+        told_slow += record.text.find("ScriptTests.") != std::string::npos && record.text.find(" ms: the frame waited for it") != std::string::npos ? 1 : 0;
+    }
+    GIANT_CHECK(told_slow >= 1 && told_slow <= 2);
+    GIANT_CHECK(!has("generic started"));
     GIANT_CHECK(logged_crash);
     GIANT_CHECK(logged_async);  // logged, not fatal
     GIANT_CHECK(logged_thread); // (nor is an exception nothing caught on a thread a script started)
@@ -331,7 +339,7 @@ GIANT_TEST("script host: C# scripts run commands, survive a crash and unload") {
         GIANT_CHECK(memory.known && memory.sets == 0 && memory.lingering_sets == 1 && memory.scripts == 0);
     }
     set_console_logging(false);
-    GIANT_CHECK(!host->load_scripts("does/not/exist.dll"));
+    GIANT_CHECK(!host->load_scripts("does/not/exist.dll") && host->kept_scripts() == (host->running_scripts() > 0));
     set_console_logging(true);
     GIANT_CHECK(host->running_scripts() == 0);
 

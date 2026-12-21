@@ -85,7 +85,16 @@ std::string answer_scripts_request(EditorState& state, bool allow) {
     return "the scripts of " + file + " are allowed until the editor is closed, and are loading";
 }
 
-bool not_for_scripts(std::string_view command) { return command == "load_scripts" || command == "unload_scripts"; }
+ai::CommandResult run_for_script(ai::CommandRegistry& registry, std::string_view command, std::string_view arguments) {
+    if (command == "load_scripts" || command == "unload_scripts") {
+        return CommandResult::failure("scripts cannot load or unload scripts");
+    }
+    const auto parsed = ai::parse_json(arguments);
+    if (!parsed) {
+        return CommandResult::failure("arguments are not valid JSON");
+    }
+    return registry.execute(command, *parsed, {0, false});
+}
 
 void register_script_commands(ai::CommandRegistry& registry, EditorState& state) {
     // (Claude's load_scripts is not asked about twice: where the command will only ask, the chat's gate lets it. Where

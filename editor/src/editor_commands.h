@@ -696,9 +696,10 @@ void register_ragdoll_commands(ai::CommandRegistry& registry, EditorState& state
 void register_chat_commands(ai::CommandRegistry& registry, EditorState& state);
 // load_scripts, unload_scripts, get_scripts (script_commands.cpp).
 void register_script_commands(ai::CommandRegistry& registry, EditorState& state);
-// A command scripts may not run: loading and unloading scripts is not for the scripts themselves (one
-// that unloaded its own file would end every script of it from inside one's update).
-bool not_for_scripts(std::string_view command);
+// A command a script asked for, with its arguments as JSON text: run as game logic (out of the undo
+// history). Loading and unloading scripts is not for the scripts themselves (one that unloaded its own
+// file would end every script of it from inside one's update): refused.
+ai::CommandResult run_for_script(ai::CommandRegistry& registry, std::string_view command, std::string_view arguments);
 // take_snapshot, list_snapshots, compare_snapshots, clear_snapshots: what is
 // alive now, for finding leaks (live_snapshot.h, snapshot_commands.cpp).
 void register_snapshot_commands(ai::CommandRegistry& registry, EditorState& state);
