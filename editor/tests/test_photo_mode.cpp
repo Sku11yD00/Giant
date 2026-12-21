@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <limits>
 #include <vector>
 
@@ -61,19 +62,20 @@ GIANT_TEST("photo mode: begins at the view, flies within its reach, hands the vi
     EditorCamera camera = eyes();
     GIANT_CHECK(!photo.on());
     photo.update(1.0f); // (off: nothing)
-    photo.apply(camera);
-    GIANT_CHECK(camera.position == eyes().position && photo.tilted(Quat{}) == Quat{});
+    GIANT_CHECK(photo.view(camera).position == eyes().position && photo.tilted(Quat{}) == Quat{});
     photo.begin(camera, 10.0f);
     GIANT_CHECK(photo.on() && photo.shot().position == camera.position && photo.shot().fov == 70.0f && photo.reach() == 10.0f);
-    // Forward for half a second: a tenth of the reach a second.
+    // Forward for half a second at its speed (by its reach).
+    const double speed = static_cast<double>(photo.speed());
+    GIANT_CHECK(near(speed, 0.55 * std::sqrt(10.0), 1e-5));
     (void)photo.handle_input({key(Key::w, true)});
     photo.update(0.25f);
     photo.update(0.25f);
-    GIANT_CHECK(near(photo.shot().position.z, -4.5) && near(photo.shot().position.x, 10.0));
+    GIANT_CHECK(near(photo.shot().position.z, -4.0 - 0.5 * speed) && near(photo.shot().position.x, 10.0));
     // Shift: faster. Up and right too.
     (void)photo.handle_input({key(Key::w, false), key(Key::left_shift, true), key(Key::e, true)});
     photo.update(0.2f);
-    GIANT_CHECK(near(photo.shot().position.y, 1.7 + 10.0 * 0.1 * 2.5 * 0.2));
+    GIANT_CHECK(near(photo.shot().position.y, 1.7 + speed * 4.0 * 0.2));
     (void)photo.handle_input({key(Key::left_shift, false), key(Key::e, false), key(Key::d, true)});
     photo.update(0.1f);
     GIANT_CHECK(photo.shot().position.x > 10.05);
@@ -89,12 +91,20 @@ GIANT_TEST("photo mode: begins at the view, flies within its reach, hands the vi
     const DVec3 at = photo.shot().position;
     photo.update(0.1f);
     GIANT_CHECK(photo.shot().position == at);
-    photo.apply(camera);
-    GIANT_CHECK(camera.position == at);
-    photo.end(camera);
-    GIANT_CHECK(!photo.on() && camera.position == eyes().position && camera.vertical_fov_degrees == 70.0f && camera.yaw_degrees == 0.0f);
-    photo.end(camera); // (again: nothing)
-    GIANT_CHECK(camera.position == eyes().position);
+    // The picture's view: the game's camera is its own but while a frame is drawn (PhotoView).
+    GIANT_CHECK(photo.view(camera).position == at && camera.position == eyes().position);
+    {
+        const PhotoView drawn(photo, camera);
+        GIANT_CHECK(camera.position == at && camera.vertical_fov_degrees == photo.shot().fov);
+    }
+    GIANT_CHECK(camera.position == eyes().position && camera.vertical_fov_degrees == 70.0f && camera.yaw_degrees == 0.0f);
+    photo.end();
+    GIANT_CHECK(!photo.on());
+    {
+        const PhotoView drawn(photo, camera); // (off: nothing)
+        GIANT_CHECK(camera.position == eyes().position);
+    }
+    photo.end(); // (again: nothing)
 }
 
 GIANT_TEST("photo mode: the mouse turns it (finer zoomed in), the wheel zooms, keys tilt, focus and hide; Enter takes, Esc leaves") {
@@ -120,15 +130,21 @@ GIANT_TEST("photo mode: the mouse turns it (finer zoomed in), the wheel zooms, k
     (void)photo.handle_input({wheel(-1000.0f)});
     photo.update(0.016f);
     GIANT_CHECK(photo.shot().fov == PhotoMode::k_max_fov);
-    // Tilt: C clockwise, held within its most; X level.
-    (void)photo.handle_input({key(Key::c, true)});
+    // Tilt: V clockwise, held within its most; X level.
+    (void)photo.handle_input({key(Key::v, true)});
     photo.update(0.2f);
     GIANT_CHECK(near(photo.shot().tilt, 9.0));
     for (int i = 0; i < 100; ++i) photo.update(0.25f);
     GIANT_CHECK(photo.shot().tilt == PhotoMode::k_max_tilt);
     const Quat level = to_view(camera).orientation;
-    GIANT_CHECK(!(photo.tilted(level) == level));
-    (void)photo.handle_input({key(Key::c, false), key(Key::x, true), key(Key::x, false)});
+    {
+        // The picture turned clockwise: the camera's right-hand side dips (its right vector points down).
+        const Vec3 right = rotate(photo.tilted(level), {1.0f, 0.0f, 0.0f});
+        const Vec3 forward = rotate(photo.tilted(level), {0.0f, 0.0f, -1.0f});
+        const Vec3 was = rotate(level, {0.0f, 0.0f, -1.0f});
+        GIANT_CHECK(right.y > 0.99f && near(forward.x, was.x, 1e-4) && near(forward.y, was.y, 1e-4) && near(forward.z, was.z, 1e-4));
+    }
+    (void)photo.handle_input({key(Key::v, false), key(Key::x, true), key(Key::x, false)});
     GIANT_CHECK(photo.shot().tilt == 0.0f && photo.tilted(level) == level);
     // Depth of field: F on at its first focus; ] pulls it farther by ratio; = blurs more; F off.
     (void)photo.handle_input({key(Key::left_bracket, true)});
@@ -140,8 +156,14 @@ GIANT_TEST("photo mode: the mouse turns it (finer zoomed in), the wheel zooms, k
     GIANT_CHECK(near(photo.shot().focus, 10.0, 1e-3) && near(photo.shot().focus_blur, 1.0));
     for (int i = 0; i < 400; ++i) photo.update(0.25f);
     GIANT_CHECK(photo.shot().focus == PhotoMode::k_max_focus);
-    (void)photo.handle_input({key(Key::right_bracket, false), key(Key::equals, false), key(Key::f, true)});
+    (void)photo.handle_input({key(Key::right_bracket, false), key(Key::equals, false), key(Key::left_bracket, true)});
+    photo.update(0.25f);
+    const float pulled = photo.shot().focus;
+    (void)photo.handle_input({key(Key::left_bracket, false), key(Key::f, true), key(Key::f, false)});
     GIANT_CHECK(photo.shot().focus == 0.0f);
+    (void)photo.handle_input({key(Key::f, true), key(Key::f, false)}); // (on again where it was)
+    GIANT_CHECK(photo.shot().focus == pulled && pulled < PhotoMode::k_max_focus);
+    (void)photo.handle_input({key(Key::f, true)});
     // H hides the game's UI and shows it again; a held key's repeats do not flip it back.
     (void)photo.handle_input({key(Key::h, true), key(Key::h, true, true), key(Key::h, true, true)});
     GIANT_CHECK(photo.shot().hide_ui);
@@ -153,8 +175,37 @@ GIANT_TEST("photo mode: the mouse turns it (finer zoomed in), the wheel zooms, k
     asked = photo.handle_input({key(Key::escape, true)});
     GIANT_CHECK(asked.leave && !asked.take);
     photo.ask_take();
-    photo.end(camera);
+    photo.end();
     GIANT_CHECK(!photo.take_waiting()); // (none taken after it ends)
+    // The player's own keys fly it: forward moved to the up arrow, W then nothing; a move's key is
+    // not photo mode's (F put on jump goes up, and does not turn depth of field on).
+    PlayerKeys keys = PlayerKeys::defaults();
+    GIANT_CHECK(keys.set_action(PlayerAction::forward, 0, Key::up, {}).empty() && keys.set_action(PlayerAction::forward, 1, Key::unknown, {}).empty());
+    GIANT_CHECK(keys.set_action(PlayerAction::jump, 0, Key::f, {}).empty());
+    photo.begin(camera);
+    (void)photo.handle_input({key(Key::w, true)}, keys);
+    photo.update(0.25f);
+    GIANT_CHECK(photo.shot().position == camera.position);
+    (void)photo.handle_input({key(Key::w, false), key(Key::up, true), key(Key::f, true)}, keys);
+    photo.update(0.25f);
+    GIANT_CHECK(photo.shot().position.z < camera.position.z && photo.shot().position.y > camera.position.y && photo.shot().focus == 0.0f);
+    // The key the world binds to photo mode leaves it (moved by the player: the key it is on now).
+    std::vector<world::KeyBind> binds(2);
+    binds[0].key = "p";
+    binds[0].command = "set_photo_mode";
+    binds[0].args = R"({"toggle": true})";
+    binds[1].key = "g";
+    binds[1].command = "grow";
+    GIANT_CHECK(!photo.handle_input({key(Key::g, true)}, keys, binds).leave && photo.handle_input({key(Key::p, true)}, keys, binds).leave);
+    GIANT_CHECK(!photo.handle_input({key(Key::p, true, true)}, keys, binds).leave && !photo.handle_input({key(Key::p, false)}, keys, binds).leave);
+    GIANT_CHECK(keys.set_bind("p", Key::o, binds).empty());
+    GIANT_CHECK(!photo.handle_input({key(Key::p, true)}, keys, binds).leave && photo.handle_input({key(Key::o, true)}, keys, binds).leave);
+    // The mouse at the player's own speed.
+    photo.end();
+    photo.begin(camera);
+    (void)photo.handle_input({mouse(10.0f, 0.0f)});
+    photo.update(0.016f, 2.0f);
+    GIANT_CHECK(near(photo.shot().yaw, -10.0 * 2.0 * PhotoMode::k_degrees_per_point * 70.0 / 60.0));
 }
 
 GIANT_TEST("photo mode: numbers that are none are held as they were; a shot set is put within its ranges and reach") {
@@ -217,13 +268,16 @@ GIANT_TEST("photo commands: refused out of play and when off; toggled; get repor
     r = run("set_photo_mode", {{"position", {11, 2, -4}}, {"yaw", 90}, {"tilt", 15}, {"fov", 35}, {"focus", 3}, {"focus_blur", 0.8}, {"hide_ui", true}, {"reach", 100}});
     GIANT_CHECK(r.ok && r.value["on"] == true && r.value["position"][0] == 11.0 && r.value["tilt"] == 15.0 && r.value["fov"] == 35.0 &&
                 r.value["focus"] == 3.0 && r.value["hide_ui"] == true && r.value["reach"] == 100.0 && r.value["from"][0] == 10.0);
-    GIANT_CHECK(state.camera.position == DVec3(11, 2, -4) && state.camera.yaw_degrees == 90.0f && state.camera.vertical_fov_degrees == 35.0f);
+    // (The game's camera is not moved: the picture's view alone.)
+    GIANT_CHECK(state.camera.position == eyes().position && photo.view(state.camera).position == DVec3(11, 2, -4) &&
+                photo.view(state.camera).yaw_degrees == 90.0f && photo.view(state.camera).vertical_fov_degrees == 35.0f);
     r = run("set_photo_mode", {{"focus", nullptr}});
     GIANT_CHECK(r.ok && r.value["focus"].is_null() && photo.shot().tilt == 15.0f);
     r = run("set_photo_mode", {{"position", {5000, 2, -4}}});
     GIANT_CHECK(r.ok && near(r.value["position"][0].get<double>(), 110.0, 1e-3)); // (held within reach)
     r = run("set_photo_mode", {{"toggle", true}});
-    GIANT_CHECK(r.ok && r.value["on"] == false && state.camera.position == eyes().position && state.camera.vertical_fov_degrees == 70.0f);
+    GIANT_CHECK(r.ok && r.value["on"] == false && r.value["writing"] == 0 && r.value["folder"] == "photos" &&
+                state.camera.position == eyes().position && state.camera.vertical_fov_degrees == 70.0f);
     // No window here: a picture cannot be taken, and says so.
     GIANT_CHECK(!run("take_photo").ok && !run("take_photo", {{"name", "../x"}}).ok);
 }
@@ -233,7 +287,7 @@ GIANT_TEST("photo stress: a frame of photo mode with every key held and a storm 
     EditorCamera camera = eyes();
     photo.begin(camera, 1000.0f);
     std::vector<InputEvent> events;
-    for (const Key k : {Key::w, Key::d, Key::e, Key::c, Key::right_bracket, Key::equals, Key::left_shift}) events.push_back(key(k, true));
+    for (const Key k : {Key::w, Key::d, Key::e, Key::v, Key::right_bracket, Key::equals, Key::left_shift}) events.push_back(key(k, true));
     events.push_back(key(Key::f, true));
     for (int i = 0; i < 1000; ++i) events.push_back(mouse(static_cast<float>(i % 7) - 3.0f, static_cast<float>(i % 5) - 2.0f));
     const auto start = std::chrono::steady_clock::now();
@@ -241,7 +295,7 @@ GIANT_TEST("photo stress: a frame of photo mode with every key held and a storm 
     for (int i = 0; i < frames; ++i) {
         (void)photo.handle_input(events);
         photo.update(1.0f / 240.0f);
-        photo.apply(camera);
+        const PhotoView drawn(photo, camera);
         if (i == 0) events.erase(events.begin(), events.begin() + 8); // (the keys stay held; F pressed once)
     }
     const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / frames;
@@ -249,4 +303,38 @@ GIANT_TEST("photo stress: a frame of photo mode with every key held and a storm 
     const DVec3 off = photo.shot().position - photo.anchor();
     GIANT_CHECK(std::sqrt(off.x * off.x + off.y * off.y + off.z * off.z) <= 1000.0 + 1e-6 && std::isfinite(photo.shot().yaw));
     GIANT_CHECK(us < 500.0);
+}
+
+GIANT_TEST("photo writer: pictures are encoded and written on its thread, all there once waited for; a bad path only logged") {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "giant_photo_writer_test";
+    std::error_code error;
+    std::filesystem::remove_all(folder, error);
+    std::filesystem::create_directories(folder, error);
+    {
+        PhotoWriter writer;
+        const u32 w = 640, h = 360;
+        for (int i = 0; i < 8; ++i) {
+            std::vector<u8> pixels(static_cast<usize>(w) * h * 4, static_cast<u8>(40 * i));
+            writer.write(folder / ("p" + std::to_string(i) + ".png"), w, h, std::move(pixels));
+        }
+        writer.write(folder / "no_such_folder" / "p.png", 4, 4, std::vector<u8>(64, 0));
+        writer.wait();
+        GIANT_CHECK(writer.waiting() == 0);
+        for (int i = 0; i < 8; ++i) {
+            const std::filesystem::path p = folder / ("p" + std::to_string(i) + ".png");
+            GIANT_CHECK(std::filesystem::exists(p) && std::filesystem::file_size(p) > 8);
+        }
+        GIANT_CHECK(!std::filesystem::exists(folder / "no_such_folder" / "p.png"));
+        // A 4K picture: what the main thread no longer waits for.
+        std::vector<u8> big(static_cast<usize>(3840) * 2160 * 4);
+        for (usize i = 0; i < big.size(); ++i) big[i] = static_cast<u8>((i * 2654435761u) >> 13);
+        const auto start = std::chrono::steady_clock::now();
+        writer.write(folder / "big.png", 3840, 2160, std::move(big));
+        const double handed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        writer.wait();
+        const double all_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        std::printf("photo writer: a 4K picture handed over in %.3f ms, on disk after %.0f ms\n", handed_ms, all_ms);
+        GIANT_CHECK(std::filesystem::exists(folder / "big.png") && handed_ms < 50.0);
+    }
+    std::filesystem::remove_all(folder, error);
 }

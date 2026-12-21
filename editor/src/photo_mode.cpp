@@ -34,7 +34,7 @@ PhotoShot PhotoMode::clamped(PhotoShot shot) const {
 
 void PhotoMode::begin(const EditorCamera& camera, float reach) {
     m_on = true;
-    m_before = camera;
+    m_last_focus = k_first_focus;
     m_anchor = camera.position;
     m_reach = k_default_reach;
     set_reach(reach);
@@ -52,11 +52,9 @@ void PhotoMode::begin(const EditorCamera& camera, float reach) {
     m_take = false;
 }
 
-void PhotoMode::end(EditorCamera& camera) {
-    if (!m_on) return;
+void PhotoMode::end() {
     m_on = false;
     m_take = false;
-    camera = m_before;
 }
 
 void PhotoMode::set_shot(const PhotoShot& shot) { m_shot = clamped(shot); }
@@ -66,7 +64,8 @@ void PhotoMode::set_reach(float reach) {
     if (m_on) m_shot = clamped(m_shot);
 }
 
-PhotoMode::Asked PhotoMode::handle_input(const std::vector<platform::InputEvent>& events) {
+PhotoMode::Asked PhotoMode::handle_input(const std::vector<platform::InputEvent>& events, const PlayerKeys& keys,
+                                         std::span<const world::KeyBind> binds) {
     using platform::InputEvent;
     using platform::Key;
     Asked asked;
@@ -80,31 +79,50 @@ PhotoMode::Asked PhotoMode::handle_input(const std::vector<platform::InputEvent>
         case InputEvent::Type::mouse_wheel: m_wheel += e.y; break;
         case InputEvent::Type::key: {
             const auto hold = [&](usize i) { m_held[i] = e.down; };
+            // The player's own moves first: a key they put a move on flies the view with it.
+            if (const std::optional<PlayerAction> move = keys.action_of(e.key)) {
+                switch (*move) {
+                case PlayerAction::forward: hold(0); break;
+                case PlayerAction::back: hold(1); break;
+                case PlayerAction::left: hold(2); break;
+                case PlayerAction::right: hold(3); break;
+                case PlayerAction::down: hold(4); break;
+                case PlayerAction::jump: hold(5); break;
+                case PlayerAction::run: m_fast = e.down; break;
+                case PlayerAction::count: break;
+                }
+                break;
+            }
             switch (e.key) {
-            case Key::w: hold(0); break;
-            case Key::s: hold(1); break;
-            case Key::a: hold(2); break;
-            case Key::d: hold(3); break;
             case Key::q: hold(4); break;
             case Key::e: hold(5); break;
             case Key::z: hold(6); break;
-            case Key::c: hold(7); break;
+            case Key::v: hold(7); break;
             case Key::left_bracket: hold(8); break;
             case Key::right_bracket: hold(9); break;
             case Key::minus: hold(10); break;
             case Key::equals: hold(11); break;
-            case Key::left_shift:
-            case Key::right_shift: m_fast = e.down; break;
             default: break;
             }
             if (!e.down || e.repeat) break;
+            // (The world's key for photo mode leaves it as it began it: binds do not run meanwhile.)
+            if (const world::KeyBind* bind = keys.bind_of(e.key, binds); bind != nullptr && bind->command == "set_photo_mode") {
+                asked.leave = true;
+                break;
+            }
             switch (e.key) {
             case Key::escape: asked.leave = true; break;
-            case Key::enter:
-            case Key::space: asked.take = true; break;
+            case Key::enter: asked.take = true; break;
             case Key::x: m_shot.tilt = 0.0f; break;
             case Key::h: m_shot.hide_ui = !m_shot.hide_ui; break;
-            case Key::f: m_shot.focus = m_shot.focus > 0.0f ? 0.0f : k_first_focus; break;
+            case Key::f:
+                if (m_shot.focus > 0.0f) {
+                    m_last_focus = m_shot.focus;
+                    m_shot.focus = 0.0f;
+                } else {
+                    m_shot.focus = m_last_focus;
+                }
+                break;
             default: break;
             }
             break;
@@ -125,12 +143,14 @@ PhotoMode::Asked PhotoMode::handle_input(const std::vector<platform::InputEvent>
     return asked;
 }
 
-void PhotoMode::update(float seconds) {
+float PhotoMode::speed() const { return 0.55f * std::sqrt(m_reach); }
+
+void PhotoMode::update(float seconds, float look) {
     if (!m_on) return;
     const float dt = std::isfinite(seconds) ? std::clamp(seconds, 0.0f, 0.25f) : 0.0f;
     PhotoShot s = m_shot;
     // (Zoomed in, the mouse turns it less: the picture moves as far under the hand.)
-    const float turn = k_degrees_per_point * s.fov / 60.0f;
+    const float turn = k_degrees_per_point * s.fov / 60.0f * (std::isfinite(look) ? std::clamp(look, 0.05f, 10.0f) : 1.0f);
     s.yaw -= m_look_x * turn;
     s.pitch -= m_look_y * turn;
     if (m_wheel != 0.0f) s.fov *= std::pow(k_wheel_zoom, std::clamp(m_wheel, -20.0f, 20.0f));
@@ -158,23 +178,25 @@ void PhotoMode::update(float seconds) {
     if (m_held[4]) move -= Vec3{0.0f, 1.0f, 0.0f};
     if (m_held[5]) move += Vec3{0.0f, 1.0f, 0.0f};
     move = normalize_or_zero(move);
-    // (Across its reach in ten seconds, four with Shift: a room and a valley both flown at a fair pace.)
-    const double step = static_cast<double>(m_reach * 0.1f * (m_fast ? 2.5f : 1.0f) * dt);
+    const double step = static_cast<double>(speed() * (m_fast ? k_fast : 1.0f) * dt);
     s.position += DVec3{move.x * step, move.y * step, move.z * step};
     m_shot = clamped(s);
 }
 
-void PhotoMode::apply(EditorCamera& camera) const {
-    if (!m_on) return;
-    camera.position = m_shot.position;
-    camera.yaw_degrees = m_shot.yaw;
-    camera.pitch_degrees = m_shot.pitch;
-    camera.vertical_fov_degrees = m_shot.fov;
+EditorCamera PhotoMode::view(const EditorCamera& camera) const {
+    EditorCamera seen = camera;
+    if (!m_on) return seen;
+    seen.position = m_shot.position;
+    seen.yaw_degrees = m_shot.yaw;
+    seen.pitch_degrees = m_shot.pitch;
+    seen.vertical_fov_degrees = m_shot.fov;
+    return seen;
 }
 
 Quat PhotoMode::tilted(const Quat& orientation) const {
+    // (The camera rolled anticlockwise about the way it looks: the picture turned clockwise.)
     if (!m_on || m_shot.tilt == 0.0f) return orientation;
-    return orientation * quat_from_axis_angle({0.0f, 0.0f, 1.0f}, degrees_to_radians(-m_shot.tilt));
+    return orientation * quat_from_axis_angle({0.0f, 0.0f, 1.0f}, degrees_to_radians(m_shot.tilt));
 }
 
 } // namespace giant::editor
