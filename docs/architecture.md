@@ -11171,6 +11171,19 @@ and load, settings), which also route the real mouse and keys to screens.
   the keys are or that a press failed, binds by an entity's name (they
   hold ids), time and weather on a key, and sounds a key's `speak` names
   being there in a fresh game (load_sound is not saved with a world).
+- **Use points.** A scene or world may hold spots the player can use
+  (`world::UsePoint`, `set_use`): each frame of play `UseState`
+  (`editor/src/use_state.h`) finds the one within its reach of the eyes and
+  nearest the middle of the view (one pass over the points, an entity's
+  drawn pose looked up for those on entities, at most 4 physics rays for
+  what stands between), the game's UI shows its label beside the use key
+  (`GameUi::set_prompt`, text made only when it changes), and the key
+  pressed runs its actions as a trigger zone's are run (the same allow-list).
+  Use is one of the player's moves (`PlayerAction::use`: E, a gamepad's X,
+  rebound on the Controls page), the one move that shares its key: a
+  world's bind on it runs while no point is shown. What a play did to the
+  points (used, cooling, turned off) is forgotten when play stops or a
+  game is loaded.
 - **Trigger zones.** A scene or world may hold zones that run commands
   as things go in or come out while it is played (`world::TriggerZone`,
   `Scene::triggers`, Godot's Area3D and s&box's triggers): a box (sides,

@@ -165,6 +165,7 @@ class CameraRigs;
 class PhotoMode;
 class PhotoWriter;
 class TriggerState;
+class UseState;
 class RideState;
 class FootfallState;
 class GrowthState;
@@ -487,6 +488,7 @@ struct EditorState {
     PhotoWriter* photo_writer = nullptr; // pictures encoded and written off the main thread; set by main (none: at once)
     CameraRigs* camera_rigs = nullptr; // camera rigs and shake while playing (camera_rigs.h); set by main
     TriggerState* triggers = nullptr; // trigger zones while playing (trigger_state.h); set by main
+    UseState* uses = nullptr;         // use points while playing (use_state.h); set by main
     // The people near the camera, given entities (people_state.h); set by
     // main (and tests). Null: people stay records.
     PeopleState* people = nullptr;
@@ -745,6 +747,9 @@ void register_camera_rig_commands(ai::CommandRegistry& registry, EditorState& st
 // set_trigger, remove_trigger, get_triggers, enable_trigger: zones that run commands as things go in
 // or come out while playing (trigger_state.h; kept with the scene as world::TriggerZone).
 void register_trigger_commands(ai::CommandRegistry& registry, EditorState& state);
+// set_use, remove_use, get_uses, enable_use, use: spots the player can use while playing (use_state.h;
+// kept with the scene as world::UsePoint).
+void register_use_commands(ai::CommandRegistry& registry, EditorState& state);
 // ragdoll_entity, stop_ragdoll, get_ragdoll: characters gone limp (ragdoll_state.h).
 void register_ragdoll_commands(ai::CommandRegistry& registry, EditorState& state);
 // chat_send, get_chat, stop_chat, clear_chat: the chat with Claude (chat.h).

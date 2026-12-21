@@ -2179,6 +2179,66 @@ GIANT_TEST("world: trigger zones hold what is inside them, turned by their yaw; 
     }
 }
 
+GIANT_TEST("world: use points save and load with a scene and a world, only when there are some, and are checked") {
+    Scene scene;
+    GIANT_CHECK(!contains(save_scene(scene), "\"uses\""));
+    UsePoint a;
+    a.name = "gate lever";
+    a.position = {1.5, 1.0, 3e6};
+    a.label = "{#use.gate}";
+    a.actions = {{"play_animation", R"({"id":"$other"})"}, {"show_toast", R"({"text":"it creaks"})"}};
+    a.once = true;
+    UsePoint b;
+    b.name = "her hand";
+    b.entity = 7;
+    b.reach = 40.0f;
+    b.enabled = false;
+    b.cooldown = 2.5f;
+    b.look = false;
+    b.through_walls = true;
+    scene.uses = {a, b};
+    const std::string text = save_scene(scene);
+    GIANT_CHECK(contains(text, "\"uses\"") && contains(text, "it creaks") && contains(text, "\"once\": true") &&
+                contains(text, "\"look\": false") && contains(text, "\"through_walls\": true") && contains(text, "\"entity\": 7"));
+    Scene loaded;
+    GIANT_CHECK(!load_scene(text, loaded).has_value() && loaded.uses == scene.uses);
+    GIANT_CHECK(save_scene(loaded) == text);
+    const Scene copy = scene;
+    GIANT_CHECK(copy.uses == scene.uses);
+    Scene moved = std::move(loaded);
+    GIANT_CHECK(moved.uses == scene.uses);
+    Scene assigned;
+    assigned = std::move(moved);
+    GIANT_CHECK(assigned.uses == scene.uses);
+    WorldIndex world;
+    GIANT_CHECK(!contains(save_world_index(world), "\"uses\""));
+    world.uses = scene.uses;
+    WorldIndex back;
+    GIANT_CHECK(!load_world_index(save_world_index(world), back).has_value() && back.uses == world.uses);
+    for (const char* bad : {R"({})", R"([{}])", R"([{"name": "x"}, {"name": "x"}])", R"([{"name": "x", "reach": 0}])",
+                            R"([{"name": "x", "reach": 5000}])", R"([{"name": "x", "entity": 0}])", R"([{"name": "x", "entity": -3}])",
+                            R"([{"name": "x", "label": "a\nb"}])", R"([{"name": "x", "actions": [{"args": {}}]}])",
+                            R"([{"name": "x", "actions": [{"command": "grow", "when": 1}]}])", R"([{"name": "x", "cooldown": -1}])",
+                            R"([{"name": "x", "colour": 1}])", R"([{"name": ""}])"}) {
+        Scene refused;
+        const std::string doc = std::string(R"({"version": 1, "entities": [], "uses": )") + bad + "}";
+        GIANT_CHECK(load_scene(doc, refused).has_value());
+    }
+    UsePoint odd;
+    odd.name = "x";
+    GIANT_CHECK(use_problem(odd).empty());
+    odd.reach = 0.01f;
+    GIANT_CHECK(!use_problem(odd).empty());
+    odd.reach = 2.0f;
+    odd.label.assign(81, 'a');
+    GIANT_CHECK(!use_problem(odd).empty());
+    odd.label.clear();
+    odd.actions.assign(9, {"grow", "{}"});
+    GIANT_CHECK(!use_problem(odd).empty());
+    odd.actions = {{"grow", "[]"}};
+    GIANT_CHECK(!use_problem(odd).empty());
+}
+
 GIANT_TEST("world: trigger zones save and load with a scene and a world, only when there are some, and are checked") {
     Scene scene;
     GIANT_CHECK(!contains(save_scene(scene), "triggers"));

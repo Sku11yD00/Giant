@@ -81,6 +81,7 @@
 #include "camera_rigs.h"
 #include "photo_mode.h"
 #include "trigger_state.h"
+#include "use_state.h"
 #include "order_state.h"
 #include "ride_state.h"
 #include "footfall_state.h"
@@ -793,6 +794,26 @@ int run(const Options& options) {
     if (!kept_in.empty()) state.photo_folder = path_from_utf8(kept_in).parent_path() / "photos";
     editor::TriggerState triggers; // trigger zones while playing (set_trigger)
     state.triggers = &triggers;
+    editor::UseState uses; // use points while playing (set_use)
+    state.uses = &uses;
+    bool pad_last = false; // the player's last input was a gamepad's (the use prompt names its button)
+    // (Made once: whether something solid stands between the eyes and a use point, its own entity apart.)
+    const std::function<bool(const DVec3&, const DVec3&, u64)> use_blocked = [&physics](const DVec3& from, const DVec3& to, u64 entity) {
+        const DVec3 d = to - from;
+        const double far = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+        const double reach = far - 0.25; // (what the point sits on does not hide it)
+        if (!(reach > 0.0)) return false;
+        const Vec3 way{static_cast<float>(d.x / far), static_cast<float>(d.y / far), static_cast<float>(d.z / far)};
+        sim::PhysicsWorld::RayFilter filter;
+        const editor::PhysicsState* p = &physics;
+        const u64* own = &entity;
+        // (Two pointers: std::function keeps that in place, so a cast allocates nothing. Characters let through:
+        // the eyes are in the player's.)
+        filter.accept = [p, own](sim::BodyId id, u64) {
+            return !p->world().is_character_body(id) && (*own == 0 || p->entity_of(id) != *own);
+        };
+        return physics.world().raycast(from, way, reach, filter).has_value();
+    };
     animation.grown = &growth.poses();
     // One grown walks at its size, and moves as slowly as its size asks.
     walkers.size_of = [&growth](world::EntityId id) { return growth.size(id); };
@@ -1458,11 +1479,14 @@ int run(const Options& options) {
             if (play.playing() || state.game_mode) input.insert(input.end(), pad_events.begin(), pad_events.end());
             for (const platform::InputEvent& e : input) {
                 if (e.type == platform::InputEvent::Type::focus) window_focused = e.down;
+                if (e.type == platform::InputEvent::Type::key && e.down) pad_last = platform::is_pad_key(e.key);
+                if (e.type == platform::InputEvent::Type::mouse_move) pad_last = false;
             }
             // (The window not in front: a stick held as it lost the focus keeps its last value; it walks nobody.)
             pad_now = {};
             if (const platform::GamepadState& g = gamepad->state(); window_focused) {
                 pad_now = {g.left_x, g.left_y, g.right_x, g.right_y, g.left_trigger, g.right_trigger};
+                if (g.left_x != 0.0f || g.left_y != 0.0f || g.right_x != 0.0f || g.right_y != 0.0f) pad_last = true;
             }
         }
         // Files dropped on the window from Explorer: copied into the folder the Assets panel shows (import_assets).
@@ -1639,6 +1663,21 @@ int run(const Options& options) {
             }
             // Keys the world binds to commands (bind_key): not under a menu,
             // and none after one whose command stopped play or opened one.
+            // The use key on the use point shown (set_use): it uses it, and runs no bind this frame.
+            key_binds.use_shown = !menu_took && !uses.shown().empty() && !cutscenes.locks_player();
+            // (And the `use` command's press, put by for here.)
+            if (uses.take_asked() && key_binds.use_shown && keys_may_run()) (void)uses.press(state.scene, commands, keys_may_run);
+            if (key_binds.use_shown && !ui->wants_keyboard()) {
+                constexpr u8 k_held = platform::modifier::ctrl | platform::modifier::alt | platform::modifier::super;
+                for (const platform::InputEvent& e : *play_input) {
+                    if (e.type != platform::InputEvent::Type::key || !e.down || e.repeat || (e.modifiers & k_held) != 0 ||
+                        !key_binds.keys.held(editor::PlayerAction::use, e.key)) {
+                        continue;
+                    }
+                    if (keys_may_run()) (void)uses.press(state.scene, commands, keys_may_run);
+                    break; // (one use a frame)
+                }
+            }
             if (menu_took) {
                 key_binds.drop_waiting();
             } else {
@@ -1835,6 +1874,39 @@ int run(const Options& options) {
             watch.bodies = &physics.poses();
             watch.drawn = {&growth.poses(), &cutscenes.poses(), &physics.poses(), &ragdolls.poses(), &walkers.poses(), &swing.poses()};
             (void)triggers.update(state.scene, watch, commands, game_delta, keys_may_run);
+        }
+        // Use points: the one the player could use now found, and its prompt shown (a menu, photo mode
+        // or a cutscene that has the player: none).
+        if (!play.playing()) {
+            uses.stop();
+            game_ui.clear_prompt();
+        } else if (menus.paused() || photo.on() || cutscenes.locks_player() || cutscenes.drives_camera()) {
+            uses.hide();
+            game_ui.clear_prompt();
+        } else {
+            if (!state.scene.uses.empty()) {
+                editor::UseWatch use_watch;
+                use_watch.eyes = play.eyes();
+                const float yaw = degrees_to_radians(play.yaw()), pitch = degrees_to_radians(play.pitch());
+                use_watch.forward = {-std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch)};
+                use_watch.drawn = {&growth.poses(), &cutscenes.poses(), &physics.poses(), &ragdolls.poses(), &walkers.poses(), &swing.poses()};
+                use_watch.blocked = use_blocked;
+                uses.update(state.scene, use_watch, game_delta);
+            } else {
+                uses.hide();
+            }
+            if (uses.shown().empty()) {
+                game_ui.clear_prompt();
+            } else {
+                // (The key the player would press: a gamepad's button when the pad was touched last.)
+                platform::Key shown_key = platform::Key::unknown;
+                for (const platform::Key k : key_binds.keys.actions[static_cast<usize>(editor::PlayerAction::use)]) {
+                    if (k == platform::Key::unknown) continue;
+                    if (shown_key == platform::Key::unknown || platform::is_pad_key(k) == pad_last) shown_key = k;
+                    if (platform::is_pad_key(k) == pad_last) break;
+                }
+                game_ui.set_prompt(editor::key_name(shown_key), uses.shown_label());
+            }
         }
         play.place_figure(state.scene, walkers); // the player's body, where it stands (third person)
         // (And walking as the player does, if its clips are matched.)
