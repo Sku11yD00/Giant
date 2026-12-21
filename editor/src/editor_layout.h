@@ -105,6 +105,19 @@ public:
     static constexpr float k_min_ui_scale = 0.5f;
     static constexpr float k_max_ui_scale = 3.0f;
 
+    // Every sound muted (the toolbar's speaker button, Ctrl+M, mute_sounds):
+    // the mix still runs, so what plays keeps its time, only none of it
+    // reaches the speakers. The setting is kept between runs; a run started
+    // muted (the editor's --muted launch option: test and probe runs) is
+    // muted until the person or a command sets it, and that alone is not kept.
+    bool muted() const { return m_muted || m_muted_for_run; }
+    bool muted_setting() const { return m_muted; } // what is kept
+    void set_muted(bool on) {
+        m_muted = on;
+        m_muted_for_run = false;
+    }
+    void mute_for_run() { m_muted_for_run = true; }
+
     // Kept between runs (in the panel layout's file): one "key=value" line
     // each. Unknown keys and bad values are ignored.
     std::vector<std::string> settings_lines() const;
@@ -124,6 +137,7 @@ private:
     std::vector<std::string> m_to_front;
     std::string m_preset = "Default";
     float m_ui_scale = 0.0f;
+    bool m_muted = false, m_muted_for_run = false;
     bool m_settings_read = false;
     float m_settled_high = 0.0f; // the window height the UI follows (settled_ui_scale)
     float m_seen_high = 0.0f;    // the height last seen, and since when

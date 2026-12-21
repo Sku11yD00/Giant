@@ -185,6 +185,7 @@ u64 EditorPanels::layout_signature() const {
     std::memcpy(&bits, &scale, sizeof bits);
     mix(bits);
     mix(std::hash<std::string>{}(m_state.layout.preset()));
+    mix(m_state.layout.muted_setting() ? 3u : 4u);
     return h;
 }
 
@@ -246,6 +247,9 @@ void EditorPanels::draw(const FrameInfo& frame) {
     }
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal)) {
         save();
+    }
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_M, ImGuiInputFlags_RouteGlobal)) {
+        run("mute_sounds", {{"on", !m_state.layout.muted()}});
     }
 
     // show_scatter_graph asked: its panel brought forward (its tab picked) until it takes the request.
@@ -700,6 +704,15 @@ void EditorPanels::draw_toolbar() {
             const bool on = m_state.physics->simulating();
             if (tool_button(on ? "Stop simulating" : "Simulate", on, "Things fall and move; stopping puts them back")) {
                 run("simulate", {{"on", !on}});
+            }
+        }
+        toolbar_gap();
+        {
+            // Lit while every sound is muted, so a muted editor is seen at a glance.
+            const bool muted = m_state.layout.muted();
+            if (tool_button(muted ? "Muted" : "Sound", muted,
+                            muted ? "Every sound muted: click to hear them again (Ctrl+M)" : "Mute every sound (Ctrl+M)")) {
+                run("mute_sounds", {{"on", !muted}});
             }
         }
         // The layout, at the right.
