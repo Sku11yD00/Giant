@@ -10946,7 +10946,13 @@ and load, settings), which also route the real mouse and keys to screens.
   photo mode they fly the view. `rumble_gamepad` and a shaken view shake
   the pad unless the player's vibration setting is off. A pad plugged in or
   pulled out while the program runs is taken up or let go (what it held is
-  released); none is looked for more than twice a second.
+  released); none is looked for more than twice a second. A pad's buttons
+  reach the program only while the world is played (the editor's own tools
+  and panels take none), the sticks and the rumble rest while the window is
+  not the one in front, and the rumble stops when the game is held (a menu,
+  photo mode, play ended). Each move has a third key slot that is the
+  pad's; `pad_a`, `pad_b` and `pad_ls` are kept from the world's binds. The
+  look stick's speed and its inverted up and down are the player's settings.
 - **Photo mode.** While the world is played, `set_photo_mode` (a game's
   key may run it; the pause menu has an entry) stops the game the way a
   menu does and gives the picture a view of its own, held by `PhotoMode`
