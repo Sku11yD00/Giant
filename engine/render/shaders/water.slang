@@ -135,17 +135,21 @@ static const float k_trail_streak = 3.0; // a fall's foam trail's lumps: this ma
 // standing waves are laid out along its course, so they follow its bends (a pattern stretched along the flow
 // over the ground swung about the far origin wherever the flow turned).
 static const float k_course_period = 512.0;  // metres down the river its place wraps at (every cell below divides it)
-static const float2 k_line_cell = float2(8.0, 0.5);   // foam lines: metres long and wide (and half that, finer)
 static const float k_line_from = 0.5;        // m/s: no foam lines on slower water
 static const float k_line_full = 2.0;        // m/s: as many as there are, from here
-static const float k_line_share = 0.1;       // of a running river's surface under foam lines, at most (about: 2.4 of it
-                                             // off the lumps' top is that share of the surface, counted over 2 M places)
+static const float k_line_share = 0.012;     // of a running river's surface under foam lines (about, counted over a
+                                             // 20 x 12 m stretch; past where a line is seen, the river carries it evenly)
 static const float k_stand_from = 2.5;       // m/s: standing waves on level water from here (in rapids always)
-static const float k_stand_slope = 0.18;     // metres a metre: a standing wave's face, at most (0.3, on waves 4 and 8 m
+static const float k_stand_slope = 0.1;     // metres a metre: a standing wave's face, at most (0.3, on waves 4 and 8 m
                                              // long: each far face one flat pale slab across a 9 m stream, PC water_rivers2)
 static const float k_stand_long = 2.0;       // metres: a standing wave's length at most (a river's are a few to its width)
-static const float2 k_froth_cell = float2(4.0, 0.5);   // white water's streaks on a river's course: metres long and wide (and finer)
-static const float2 k_froth_patch = float2(16.0, 2.0); // the patches they gather in
+static const float2 k_froth_cell = float2(3.0, 1.0);   // a river's froth on its course: its lumps, metres long and wide (and halves to an eighth)
+static const float2 k_froth_patch = float2(16.0, 4.0); // the patches they gather in
+static const float2 k_course_warp = float2(4.0, 1.5);  // metres the froth's place is pushed about, along and across
+static const float k_line_at = 0.86;         // the lace from which a foam line is drawn
+static const float k_line_width = 0.25;      // metres: about the widest a foam line is (past a pixel twice it: their even share)
+static const float k_froth_share = 0.9;      // of a fast level river's patches under froth, by k_froth_full
+static const float k_froth_full = 6.0;       // m/s (from 2)
 static const float2 k_stand_patch = float2(8.0, 2.0); // metres: the trains of standing waves, long and wide
 static const float k_stand_bow = 0.25;       // of a wave's length its crest bows by (over 4 lengths along, 1.5 across)
 static const float k_run_rough = 4.0;        // m/s at which running water is as rough as it gets of itself (rapids roughen it more)
@@ -816,39 +820,38 @@ float course_faded(float n0, float n1, float second, float gain) {
     return saturate(0.5 + (lerp(n0, n1, second) - 0.5) * rsqrt(max((1.0 - second) * (1.0 - second) + second * second, 0.5)) * gain);
 }
 
-// Foam drawn out in lines down a river (0 to 1 about a half; over about 0.75 a line): long thin lumps laid out
-// along its course at `place` (metres down it, across it), carried down it at `speed`, each octave smoothed to
-// its mean as the pixel outgrows it (so past a pixel as wide as a line, k_line_cell.y, no line is left: ps_main
-// stops asking there).
-float course_lines(float2 place, float speed, float footprint) {
+// A river's foam on its own course at `place` (metres down it, across it), carried down it at `speed`: x its
+// froth (0 to 1 about a half, as white_lumps'), y the patches it gathers in (the same), z its lace (0 to 1: by 1
+// a thin line of foam, where the froth's two coarsest octaves cross their middle). The place is first pushed
+// about by a slow noise (k_course_warp metres: metres along, a metre or so across) and a finer one, so the
+// froth's cells (k_froth_cell and its halves to an eighth) lie in bent, drawn-out wisps and no two alike; each
+// octave is smoothed to its mean as the pixel outgrows it, the lace to a half.
+// (Value noise laid straight down the course, long thin cells and their halves, drew a hatched grid of blades
+// and blotches, and what slides along its own length is not seen to move: PC water_rivers1 to 3. Lumps a few
+// times longer than wide, bent, are seen drifting.)
+float3 course_foam(float2 place, float speed, float footprint) {
     float second;
     const float4 at = course_carried(place, speed, second);
-    const float coarse_seen = saturate(2.0 - footprint / k_line_cell.y);
-    const float fine_seen = saturate(2.0 - footprint / (0.5 * k_line_cell.y));
-    const float n0 = lerp(0.5, course_noise(at.xy, k_line_cell, 81u), coarse_seen) * 0.6 +
-                     lerp(0.5, course_noise(at.xy, 0.5 * k_line_cell, 83u), fine_seen) * 0.4;
-    const float n1 = lerp(0.5, course_noise(at.zw, k_line_cell, 81u), coarse_seen) * 0.6 +
-                     lerp(0.5, course_noise(at.zw, 0.5 * k_line_cell, 83u), fine_seen) * 0.4;
-    return course_faded(n0, n1, second, 1.4);
-}
-
-// White water's froth on a river's own course (0 to 1 about a half, as white_lumps'): streaks drawn out down
-// the current (k_froth_cell, and half and a quarter of it), gathered in patches (k_froth_patch), carried down it.
-// (Over the ground the froth of a fast level river was round lumps metres wide: soft white blotches like
-// cloud, PC water_rivers1.)
-float course_froth(float2 place, float speed, float footprint) {
-    float second;
-    const float4 at = course_carried(place, speed, second);
-    const float3 seen = saturate(2.0 - footprint / (float3(1.0, 0.5, 0.25) * k_froth_cell.y));
-    float n[2];
+    const float4 seen = saturate(2.0 - footprint / (float4(1.0, 0.5, 0.25, 0.125) * k_froth_cell.y));
+    const float patch_seen = saturate(2.0 - footprint / k_froth_patch.y);
+    float froth[2];
+    float patch[2];
+    float lace[2];
     for (uint k = 0u; k < 2u; ++k) {
-        const float2 q = k == 0u ? at.xy : at.zw;
-        n[k] = lerp(0.5, course_noise(q, k_froth_patch, 91u), saturate(2.0 - footprint / k_froth_patch.y)) * 0.35 +
-               lerp(0.5, course_noise(q, k_froth_cell, 93u), seen.x) * 0.3 +
-               lerp(0.5, course_noise(q, 0.5 * k_froth_cell, 95u), seen.y) * 0.22 +
-               lerp(0.5, course_noise(q, 0.25 * k_froth_cell, 97u), seen.z) * 0.13;
+        const float2 p = k == 0u ? at.xy : at.zw;
+        const float fine = course_noise(p, float2(2.0, 1.0), 73u) - 0.5;
+        const float2 q = p + k_course_warp * float2(course_noise(p, float2(8.0, 4.0), 71u) - 0.5 + 0.3 * fine,
+                                                    course_noise(p, float2(8.0, 4.0), 75u) - 0.5 - 0.3 * fine);
+        const float o0 = lerp(0.5, course_noise(q, k_froth_cell, 93u), seen.x);
+        const float o1 = lerp(0.5, course_noise(q + float2(0.0, 3.1), 0.5 * k_froth_cell, 95u), seen.y);
+        const float o2 = lerp(0.5, course_noise(q + float2(0.0, 6.2), 0.25 * k_froth_cell, 97u), seen.z);
+        const float o3 = lerp(0.5, course_noise(q + float2(0.0, 9.3), 0.125 * k_froth_cell, 99u), seen.w);
+        froth[k] = o0 * 0.4 + o1 * 0.27 + o2 * 0.19 + o3 * 0.14;
+        patch[k] = lerp(0.5, course_noise(q, k_froth_patch, 91u), patch_seen);
+        lace[k] = 1.0 - abs(2.0 * (0.6 * o0 + 0.4 * o1) - 1.0);
     }
-    return course_faded(n[0], n[1], second, 1.3);
+    return float3(course_faded(froth[0], froth[1], second, 1.3), course_faded(patch[0], patch[1], second, 1.2),
+                  lerp(0.5, lerp(lace[0], lace[1], second), seen.x * seen.y));
 }
 
 // A fall's sheet's pattern where the water `across` metres from its left edge left the lip at `left` seconds
@@ -1364,7 +1367,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // into the lip's few centimetres, and slid it as the slope changed. Its pixel's width is the face's own:
     // the level ground's, seen level, blurred the pattern away past 50 m.)
     float lumps = crest;
-    float lines = -1.0; // the river's foam lines here, once asked for (course_lines)
+    float3 course = float3(-1.0, 0.5, 0.5); // the river's foam here, once asked for (course_foam; x under 0: not yet)
+    float course_face = 1.0;                // how much of a face the place is, where the course's foam was asked for
     if (sheet) {
         lumps = sheet_lumps;
     } else if (lumpy) {
@@ -1380,12 +1384,15 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float face_lean = length(i.slope);
         const float face = weather ? saturate((face_lean - 0.35) / 0.3) : 0.0;
         if (face < 1.0) {
-            // (On a river's own course, off its faces, the froth is streaks down the current: course_froth.)
-            lumps = coursed && weather && face <= 0.0 ? course_froth(i.course.yx, speed, footprint)
-                                                      : streaked_lumps(crest, at, flow, stretch, footprint, weather);
-            if (coursed && weather && trail > 0.0) {
-                lines = course_lines(i.course.yx, speed, footprint);
-                lumps = lerp(lumps, lines, trail);
+            // (On a river's own course, off its faces, the froth is the course's own, carried down it: course_foam.)
+            if (coursed && weather) {
+                course = course_foam(i.course.yx, speed, footprint);
+                course_face = face;
+                lumps = course.x;
+                // (A pool's trail: the froth drawn out into the lace's lines.)
+                lumps = lerp(lumps, saturate(0.5 + (course.z - k_line_at) * 2.5), trail);
+            } else {
+                lumps = streaked_lumps(crest, at, flow, stretch, footprint, weather);
             }
         }
         if (face > 0.0) {
@@ -1417,12 +1424,17 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                             ? saturate(rapids * 1.4 + saturate((speed - 2.0) / 6.0) * 0.6 - 0.7 + (lumps - 0.5) * 2.2 + stand_crest * 0.6) *
                                   saturate(rapids * 20.0 + (speed - 2.0)) * sheet_white
                             : 0.0;
-    // (A standing wave's crest breaks white by itself where the water runs fast without rapids: the froth's
-    // share there is too small to turn it, and a fast level river's waves were never white. Broken up by the
-    // same lumps.)
-    const float crest_foam = stand_crest > 0.0
-                            ? saturate(stand_crest * 2.0 - 0.5 + (lumps - 0.5) * 1.0) * saturate((speed - k_stand_from) / 1.5)
-                            : 0.0;
+    // On a river's own course the white lies in mats: where the froth's patches rise over what the speed, the
+    // rapids and a standing wave's crest leave clear, broken up inside by the froth and its lace (never whole).
+    // (A standing wave's crest by itself drew a ladder of white bars across a fast level river, PC
+    // water_rivers3: it only draws the mats to it.)
+    float white_all = white;
+    if (course.x >= 0.0 && course_face < 1.0) {
+        const float share = saturate(k_froth_share * saturate((speed - 2.0) / (k_froth_full - 2.0)) + rapids * 1.2 + stand_crest * 0.25);
+        const float mat = saturate((course.y + (course.x - 0.5) * 0.5 - (1.0 - share)) / 0.12);
+        const float mats = mat * saturate(0.45 + (course.x - 0.5) * 2.2 + (course.z - 0.7)) * saturate(rapids * 20.0 + (speed - 2.0)) * sheet_white;
+        white_all = lerp(mats, white, course_face);
+    }
     // Surf: where it shoals, waves run in to the shore in bands (their
     // crests along the depth's contours, coming in as the depth they are
     // at falls), breaking into foam as it gets shallow, broken up by the crests.
@@ -1457,20 +1469,19 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     float line_foam = 0.0;
     if (coursed && weather && rapids < 0.05 && speed > k_line_from) {
         const float running = saturate((speed - k_line_from) / (k_line_full - k_line_from));
-        const float seen = saturate(2.0 - footprint / (0.5 * k_line_cell.y));
+        const float seen = saturate(2.0 - footprint / k_line_width);
         float drawn = 0.0;
         if (seen > 0.0) {
-            if (lines < 0.0) {
-                lines = course_lines(i.course.yx, speed, footprint);
+            if (course.x < 0.0) {
+                course = course_foam(i.course.yx, speed, footprint);
             }
-            // (Its lumps' top is foam; the edge never thinner than a pixel: the lumps rise about 5 a metre
-            // across the river, and an edge of 0.06, a centimetre, shimmered past 10 m.)
-            // (Soft-edged and never quite opaque: at 0.06 they were crisp white blades, PC water_rivers2.)
-            drawn = 0.8 * saturate((lines - (1.0 - 2.4 * k_line_share * running)) / max(0.15, 5.0 * footprint));
+            // (The lace's top is a line, in the patches only; its edge never thinner than a pixel, soft-edged
+            // and never quite opaque: at 0.06 they were crisp white blades, PC water_rivers2.)
+            drawn = 0.8 * saturate((course.z - k_line_at) / max(0.1, 5.0 * footprint)) * saturate((course.y - 0.38) * 3.0);
         }
-        line_foam = lerp(0.5 * k_line_share, drawn, seen) * running * saturate(1.0 - rapids / 0.05);
+        line_foam = lerp(k_line_share, drawn, seen) * running * saturate(1.0 - rapids / 0.05);
     }
-    const float foam = max(max(max(max(max(shore_foam, surf_foam), caps) * edge, max(white, crest_foam)), parted_foam), line_foam) * (1.0 - frozen);
+    const float foam = max(max(max(max(max(shore_foam, surf_foam), caps) * edge, white_all), parted_foam), line_foam) * (1.0 - frozen);
     // (Falls and their plunge pools only, where the rapids are whole, and a face whose own surface leans past
     // 0.2, wholly by 0.5: rapids are whole by a tenth's slope, and over a third of them milked every sloping
     // river; and never the swell's lean or the water parted round a rock, which milked a rough sea.)
