@@ -783,6 +783,7 @@ int run(const Options& options) {
     editor::UseState uses; // use points while playing (set_use)
     state.uses = &uses;
     bool pad_last = false; // the player's last input was a gamepad's (the use prompt names its button)
+    u64 prompt_words = 0;  // the game's languages and the player's pick when the prompt was last made
     // (Made once: whether something solid stands between the eyes and a use point, its own entity apart.)
     const std::function<bool(const DVec3&, const DVec3&, u64)> use_blocked = [&physics](const DVec3& from, const DVec3& to, u64 entity) {
         const DVec3 d = to - from;
@@ -1447,13 +1448,14 @@ int run(const Options& options) {
             for (const platform::InputEvent& e : input) {
                 if (e.type == platform::InputEvent::Type::focus) window_focused = e.down;
                 if (e.type == platform::InputEvent::Type::key && e.down) pad_last = platform::is_pad_key(e.key);
-                if (e.type == platform::InputEvent::Type::mouse_move) pad_last = false;
+                if (e.type == platform::InputEvent::Type::mouse_move || e.type == platform::InputEvent::Type::mouse_button) pad_last = false;
             }
             // (The window not in front: a stick held as it lost the focus keeps its last value; it walks nobody.)
             pad_now = {};
             if (const platform::GamepadState& g = gamepad->state(); window_focused) {
                 pad_now = {g.left_x, g.left_y, g.right_x, g.right_y, g.left_trigger, g.right_trigger};
-                if (g.left_x != 0.0f || g.left_y != 0.0f || g.right_x != 0.0f || g.right_y != 0.0f) pad_last = true;
+                // (Pushed, not drifting: a worn stick does not take the prompt from the keyboard.)
+                if (std::max({std::abs(g.left_x), std::abs(g.left_y), std::abs(g.right_x), std::abs(g.right_y)}) > 0.5f) pad_last = true;
             }
         }
         // Files dropped on the window from Explorer: copied into the folder the Assets panel shows (import_assets).
@@ -1631,13 +1633,13 @@ int run(const Options& options) {
             // Keys the world binds to commands (bind_key): not under a menu,
             // and none after one whose command stopped play or opened one.
             // The use key on the use point shown (set_use): it uses it, and runs no bind this frame.
-            key_binds.use_shown = !menu_took && !uses.shown().empty() && !cutscenes.locks_player();
+            key_binds.use_shown = !menu_took && !uses.shown().empty() && !cutscenes.locks_player() && !cutscenes.drives_camera();
             // (And the `use` command's press, put by for here.)
             if (uses.take_asked() && key_binds.use_shown && keys_may_run()) (void)uses.press(state.scene, commands, keys_may_run);
             if (key_binds.use_shown && !ui->wants_keyboard()) {
-                constexpr u8 k_held = platform::modifier::ctrl | platform::modifier::alt | platform::modifier::super;
+                // (A move, not a bind: a modifier held, as a move's own key may be, does not stop it.)
                 for (const platform::InputEvent& e : *play_input) {
-                    if (e.type != platform::InputEvent::Type::key || !e.down || e.repeat || (e.modifiers & k_held) != 0 ||
+                    if (e.type != platform::InputEvent::Type::key || !e.down || e.repeat ||
                         !key_binds.keys.held(editor::PlayerAction::use, e.key)) {
                         continue;
                     }
@@ -1847,7 +1849,7 @@ int run(const Options& options) {
             uses.stop();
             game_ui.clear_prompt();
         } else if (menus.paused() || photo.on() || cutscenes.locks_player() || cutscenes.drives_camera()) {
-            uses.hide();
+            uses.hide(game_delta);
             game_ui.clear_prompt();
         } else {
             if (!state.scene.uses.empty()) {
@@ -1859,18 +1861,23 @@ int run(const Options& options) {
                 use_watch.blocked = use_blocked;
                 uses.update(state.scene, use_watch, game_delta);
             } else {
-                uses.hide();
+                uses.hide(game_delta);
             }
             if (uses.shown().empty()) {
                 game_ui.clear_prompt();
             } else {
                 // (The key the player would press: a gamepad's button when the pad was touched last.)
+                // (Use with no key on that device: the label alone, not the other device's button.)
                 platform::Key shown_key = platform::Key::unknown;
                 for (const platform::Key k : key_binds.keys.actions[static_cast<usize>(editor::PlayerAction::use)]) {
-                    if (k == platform::Key::unknown) continue;
-                    if (shown_key == platform::Key::unknown || platform::is_pad_key(k) == pad_last) shown_key = k;
-                    if (platform::is_pad_key(k) == pad_last) break;
+                    if (k == platform::Key::unknown || platform::is_pad_key(k) != pad_last) continue;
+                    shown_key = k;
+                    break;
                 }
+                // (The game's words changed while it is up: said again in the new ones.)
+                const u64 words = state.scene.languages_revision ^ std::hash<std::string>{}(menus.settings().language);
+                if (words != prompt_words) game_ui.clear_prompt();
+                prompt_words = words;
                 game_ui.set_prompt(editor::key_name(shown_key), uses.shown_label());
             }
         }

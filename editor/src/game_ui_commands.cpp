@@ -652,10 +652,10 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
     add(registry,
         {"set_player_keys",
          "The player's keys (Godot's InputMap; the Controls page sets them, clicking a key then pressing another): "
-         "`move` (forward, back, left, right, run, jump, down) with `slot` 0 or 1 (default 0), or `bind` (a world bind's "
+         "`move` (forward, back, left, right, run, jump, down, use) with `slot` 0, 1 or 2 (default 0; the third is a gamepad's button as the game makes it), or `bind` (a world bind's "
          "key as it was authored, get_key_binds), takes `key` (a key's name as bind_key takes them, or \"\" for none). "
          "No key does two things: what had `key` takes the key this one had (a swap), or the change is refused when it "
-         "cannot (a bind takes no modifier, Esc is the menus'). `reset` true: every key back as the game made it. Kept "
+         "cannot (a bind takes no modifier, Esc is the menus'). Use alone may share its key with a bind, which runs while no use point is shown. `reset` true: every key back as the game made it. Kept "
          "with the game's settings (not the world: its binds keep the keys they were authored with). Returns get_menu.",
          Json{{"type", "object"},
               {"additionalProperties", false},

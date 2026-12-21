@@ -5,6 +5,7 @@
 // is shown; the prompt's text; and the most points a scene may have kept
 // cheap.
 #include "../src/editor_commands.h"
+#include "../src/game_menus.h"
 #include "../src/game_ui.h"
 #include "../src/key_binds.h"
 #include "../src/physics_state.h"
@@ -168,6 +169,9 @@ GIANT_TEST("uses: the point in reach and looked at is shown, the nearest the mid
     GIANT_CHECK(f.frame({0.0, 1.6, 0.6}).empty() && !f.press() && f.grown == 0.0); // (2.1 m away; a press with nothing shown does nothing)
     // At arm's length a point just off the middle still counts (within 0.6 m of the line of sight).
     GIANT_CHECK(f.frame({-0.5, 1.6, -1.2}) == "lever");
+    // One right behind the eyes (within arm's length) never goes before the one looked at.
+    GIANT_CHECK(f.run("set_use", {{"name", "behind"}, {"position", {0, 1.6, 0.3}}}).ok && f.frame(eyes) == "lever");
+    GIANT_CHECK(f.run("remove_use", {{"name", "behind"}}).ok);
     // Used: its actions run, as the `use` command does too.
     GIANT_CHECK(f.frame(eyes) == "lever" && f.press() && f.grown == 1.0 && f.uses.runs() == 1 && f.uses.last()->ok);
     r = f.run("use"); // (put by: a command runs no other; answered where the key's press is)
@@ -192,6 +196,17 @@ GIANT_TEST("uses: once and cooldown, turned off and on for a play, a menu ending
     GIANT_CHECK(f.run("set_use", {{"name", "bell"}, {"position", {0, 1.6, -1}}, {"cooldown", 2.0}, {"actions", Fixture::grow(10)}}).ok);
     GIANT_CHECK(f.frame(eyes) == "bell" && f.press() && f.grown == 11.0 && f.frame(eyes, {0.0f, 0.0f, -1.0f}, 1.0).empty());
     GIANT_CHECK(f.frame(eyes, {0.0f, 0.0f, -1.0f}, 1.1) == "bell");
+    // A cooldown runs on while a cutscene has the player (nothing shown meanwhile).
+    GIANT_CHECK(f.press() && f.frame(eyes).empty());
+    f.uses.hide(2.5);
+    GIANT_CHECK(f.uses.shown().empty() && f.frame(eyes, {0.0f, 0.0f, -1.0f}, 0.0) == "bell");
+    // Another scene since it was found: a press does nothing.
+    {
+        world::Scene other;
+        other.uses = f.state.scene.uses;
+        const double grown = f.grown;
+        GIANT_CHECK(!f.uses.press(other, f.commands) && f.grown == grown);
+    }
     // Off for this play: the saved point untouched; on again.
     GIANT_CHECK(f.run("enable_use", {{"name", "bell"}, {"enabled", false}}).ok && f.uses.shown().empty() && f.state.scene.uses[1].enabled);
     GIANT_CHECK(f.frame(eyes).empty() && f.run("get_uses", {{"name", "bell"}}).value["points"][0]["playing"]["enabled"] == false);
@@ -234,7 +249,7 @@ GIANT_TEST("uses: behind a wall unless it may be used through one, without a loo
     GIANT_CHECK(f.frame(eyes).empty() && f.uses.sight_checks() == 2); // (both asked for, both hidden)
     GIANT_CHECK(f.run("set_use", {{"name", "far"}, {"through_walls", true}}).ok && f.frame(eyes) == "far");
     f.wall = false;
-    GIANT_CHECK(f.frame(eyes) == "lever" && f.uses.sight_checks() == 1); // (the first that can be seen ends the looking)
+    GIANT_CHECK(f.frame(eyes, {0.0f, 0.0f, -1.0f}, 0.3) == "lever" && f.uses.sight_checks() == 1); // (the first that can be seen ends the looking)
     // Never more rays a frame than the cap, whatever stands in the view.
     for (int i = 0; i < 20; ++i) {
         GIANT_CHECK(f.run("set_use", {{"name", "n" + std::to_string(i)}, {"position", {0.01 * i, 1.6, -1.0}}}).ok);
@@ -242,6 +257,23 @@ GIANT_TEST("uses: behind a wall unless it may be used through one, without a loo
     f.wall = true;
     GIANT_CHECK(f.run("set_use", {{"name", "far"}, {"through_walls", false}}).ok && f.frame(eyes).empty());
     GIANT_CHECK(f.uses.sight_checks() == UseState::k_most_sight_checks);
+    // Hidden ones do not starve one in plain sight: found hidden, they are left alone a moment and the rays move on.
+    GIANT_CHECK(f.run("set_use", {{"name", "open"}, {"position", {0.5, 1.6, -1.0}}}).ok);
+    UseWatch watch;
+    watch.eyes = eyes;
+    watch.blocked = [](const DVec3&, const DVec3& to, u64) { return to.x < 0.45; }; // (all but `open` behind glass)
+    bool found = false;
+    for (int i = 0; i < 12 && !found; ++i) {
+        f.uses.update(f.state.scene, watch, 1.0 / 60.0);
+        GIANT_CHECK(f.uses.sight_checks() <= UseState::k_most_sight_checks);
+        found = f.uses.shown() == "open";
+    }
+    GIANT_CHECK(found);
+    // One that needs no ray is found though the rays are spent.
+    GIANT_CHECK(f.run("remove_use", {{"name", "open"}}).ok && f.run("set_use", {{"name", "far"}, {"through_walls", true}}).ok);
+    f.uses.stop();
+    f.wall = true;
+    GIANT_CHECK(f.frame(eyes) == "far");
     f.wall = false;
     GIANT_CHECK(f.run("remove_use", {{"all", true}}).ok);
     // Without a look: usable from any side, but one looked at goes first.
@@ -303,6 +335,32 @@ GIANT_TEST("uses: the use key runs a world's bind while no point is shown, not w
     GIANT_CHECK(ui.prompt() == "[Pad X]"); // (the engine's English name for the button; no label: the key alone)
     ui.clear_prompt();
     GIANT_CHECK(ui.prompt().empty());
+    // A label of many lines or too long (a language's string may be): one short line.
+    ui.set_prompt("e", std::string(70, 'a') + "\xC3\xA9");
+    GIANT_CHECK(ui.prompt().size() == 4 + 72);
+    auto strings = std::make_shared<ui::Values::Strings>();
+    (*strings)["use.long"] = std::string(100, 'x') + "\n" + std::string(100, 'y') + "\xC3\xA9";
+    ui.values.set_strings(strings);
+    ui.set_prompt("e", "{#use.long}");
+    GIANT_CHECK(ui.prompt().size() <= 160 && ui.prompt().find('\n') == std::string::npos && ui.prompt().find("x y") != std::string::npos);
+
+    // press_key's press of the use key is held as a real one: no bind while a point is shown.
+    KeyBinds told;
+    told.use_shown = true;
+    const double grown = f.grown;
+    GIANT_CHECK(told.press(Key::e) && told.handle_input({}, f.state.scene, f.commands, false) == 0 && f.grown == grown);
+    told.use_shown = false;
+    GIANT_CHECK(told.press(Key::e) && told.handle_input({}, f.state.scene, f.commands, false) == 1 && f.grown == grown + 1.0);
+
+    // A settings file from before the use move, with E and a pad's X on other moves: use takes free keys.
+    std::vector<std::string> problems;
+    const GameMenus::Settings old = settings_from_text(R"({"keys": {"forward": ["e"], "jump": ["space", "", "pad_x"]}})", problems);
+    const auto& use = old.keys.actions[static_cast<usize>(PlayerAction::use)];
+    GIANT_CHECK(problems.empty() && old.keys.action_of(Key::e) == PlayerAction::forward && old.keys.action_of(Key::pad_x) == PlayerAction::jump);
+    GIANT_CHECK(use[0] == Key::f && use[2] == Key::pad_y && old.keys.cleaned() == old.keys);
+    // One that has use already is read as it is.
+    const GameMenus::Settings kept = settings_from_text(R"({"keys": {"use": ["r"]}})", problems);
+    GIANT_CHECK(kept.keys.actions[static_cast<usize>(PlayerAction::use)][0] == Key::r && kept.keys.actions[static_cast<usize>(PlayerAction::use)][2] == Key::pad_x);
 }
 
 GIANT_TEST("uses stress: the most points a scene may have, a third on moving entities, found in a few microseconds a frame") {

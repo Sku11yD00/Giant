@@ -668,6 +668,9 @@ GameMenus::Settings settings_from_text(std::string_view text, std::vector<std::s
         if (!keys->is_object()) {
             problems.emplace_back("keys is not an object");
         } else {
+            // (A file from before the use move, read below: where one of its moves has a key use is made
+            // with, use takes the first free one of a few, so it is never left without a key unsaid.)
+            const bool no_use = !keys->contains(std::string(player_action_name(PlayerAction::use)));
             for (const auto& [name, list] : keys->items()) {
                 const std::optional<PlayerAction> a = player_action_from_name(name);
                 if (!a) {
@@ -684,6 +687,28 @@ GameMenus::Settings settings_from_text(std::string_view text, std::vector<std::s
                 slots = {};
                 if (list.size() < PlayerKeys::k_slots) slots[PlayerKeys::k_slots - 1] = pad;
                 for (usize i = 0; i < list.size(); ++i) slots[i] = key_of(list[i], "keys." + name);
+            }
+            if (no_use) {
+                auto& use = s.keys.actions[static_cast<usize>(PlayerAction::use)];
+                const auto taken = [&](platform::Key k) {
+                    const auto move = s.keys.action_of(k);
+                    return move && *move != PlayerAction::use;
+                };
+                const auto free_of = [&](std::initializer_list<platform::Key> from) {
+                    for (const platform::Key k : from)
+                        if (!taken(k) && std::find(use.begin(), use.end(), k) == use.end()) return k;
+                    return platform::Key::unknown;
+                };
+                for (platform::Key& k : use) {
+                    if (k == platform::Key::unknown || !taken(k)) continue;
+                    k = platform::Key::unknown; // (the older move keeps it)
+                }
+                if (use[0] == platform::Key::unknown && use[1] == platform::Key::unknown) {
+                    use[0] = free_of({platform::Key::e, platform::Key::f, platform::Key::r, platform::Key::t, platform::Key::g});
+                }
+                if (use[PlayerKeys::k_slots - 1] == platform::Key::unknown) {
+                    use[PlayerKeys::k_slots - 1] = free_of({platform::Key::pad_x, platform::Key::pad_y, platform::Key::pad_right_shoulder});
+                }
             }
         }
     }
