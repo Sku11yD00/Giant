@@ -27,6 +27,12 @@ import wave
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gate_common import Editor  # noqa: E402
 
+# Silent on a real machine: these probes play test tones at extreme loudness and rates, fell towers and
+# walk crowds. The mixer still runs (SDL's dummy device pulls it); only the speakers are left out.
+# PROBE_SOUND=1 lets it be heard.
+if os.environ.get("PROBE_SOUND") != "1":
+    os.environ["SDL_AUDIO_DRIVER"] = "dummy"
+
 
 def write_wav(path, seconds, hz=220.0, rate=48000):
     n = int(seconds * rate)
