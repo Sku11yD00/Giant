@@ -415,12 +415,17 @@ ScriptHost::~ScriptHost() {
     g_commands = nullptr;
 }
 
+// (The managed side's answers: 0 loaded, 2 not loaded and the scripts before it run on, else none is loaded.)
 bool ScriptHost::load_scripts(const std::filesystem::path& assembly) {
-    return m_api->load_scripts(path_to_utf8(assembly).c_str()) == 0;
+    const int answer = m_api->load_scripts(path_to_utf8(assembly).c_str());
+    m_kept = answer == 2;
+    return answer == 0;
 }
 
 bool ScriptHost::reload_scripts(const std::filesystem::path& assembly) {
-    return m_api->reload_scripts(path_to_utf8(assembly).c_str()) == 0;
+    const int answer = m_api->reload_scripts(path_to_utf8(assembly).c_str());
+    m_kept = answer == 2;
+    return answer == 0;
 }
 
 void ScriptHost::update(float delta_seconds) { m_api->update(delta_seconds); }
