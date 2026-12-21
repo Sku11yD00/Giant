@@ -6337,7 +6337,7 @@ speed from two starts half a turn of the 6 s surf clock apart, cross-faded
 time; in the waves' 2 s a pattern moved less than its own length before
 it faded, coming and going where it lay). Its place is first pushed about
 by a slow noise (4 m along, 1.5 m across) and a finer one, then four
-octaves of froth read there (lumps 3 m by 1 m and halves to an eighth),
+octaves of froth read there (lumps 2 m by 0.75 m and halves to an eighth),
 the patches they gather in (16 m by 4 m) and the lace: thin lines where
 the two coarsest octaves cross their middle. Long thin cells laid straight
 down the course drew a hatched grid of blades, and what slides along its
@@ -6357,7 +6357,9 @@ trains of waves that stay where they are, as long as the speed makes
 them, 2 pi v^2 / g, 0.75 to 2 m, blended from the two lengths about that
 which are powers of two of a metre, so each goes a whole number of times
 into the course's wrap and the length never changes from pixel to pixel;
-their crests bowed a quarter of a length; their faces leaning the surface
+each a short arc (its crest bowed 0.7 of a length by two noises, standing
+only where a third lets it: crests straight across at one spacing were a
+ladder in the sky's reflection); their faces leaning the surface
 up to 0.1 along the flow, in the normal alone: what is under the surface,
 the bed's depth and the shore's edge go by the surface without them; their
 crests draw the white water's mats to them; each length gone by a pixel a

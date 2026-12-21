@@ -143,15 +143,16 @@ static const float k_stand_from = 2.5;       // m/s: standing waves on level wat
 static const float k_stand_slope = 0.1;     // metres a metre: a standing wave's face, at most (0.3, on waves 4 and 8 m
                                              // long: each far face one flat pale slab across a 9 m stream, PC water_rivers2)
 static const float k_stand_long = 2.0;       // metres: a standing wave's length at most (a river's are a few to its width)
-static const float2 k_froth_cell = float2(3.0, 1.0);   // a river's froth on its course: its lumps, metres long and wide (and halves to an eighth)
+static const float2 k_froth_cell = float2(2.0, 0.75);  // a river's froth on its course: its lumps, metres long and wide (and halves to an eighth;
+                                                       // every cell's length along the course a power of two of a metre: course_noise wraps with it)
 static const float2 k_froth_patch = float2(16.0, 4.0); // the patches they gather in
 static const float2 k_course_warp = float2(4.0, 1.5);  // metres the froth's place is pushed about, along and across
 static const float k_line_at = 0.86;         // the lace from which a foam line is drawn
 static const float k_line_width = 0.25;      // metres: about the widest a foam line is (past a pixel twice it: their even share)
 static const float k_froth_share = 0.9;      // of a fast level river's patches under froth, by k_froth_full
 static const float k_froth_full = 6.0;       // m/s (from 2)
-static const float2 k_stand_patch = float2(8.0, 2.0); // metres: the trains of standing waves, long and wide
-static const float k_stand_bow = 0.25;       // of a wave's length its crest bows by (over 4 lengths along, 1.5 across)
+static const float2 k_stand_patch = float2(8.0, 3.0); // metres: the trains of standing waves, long and wide
+static const float k_stand_bow = 0.7;        // of a wave's length its crest bows by
 static const float k_run_rough = 4.0;        // m/s at which running water is as rough as it gets of itself (rapids roughen it more)
 static const float k_slope_most = 10.0;      // a vertex's slope: snorm16 of this (water.h's k_water_slope_most)
 static const float k_surf_period = 6.0;      // seconds between waves running in (water.h's k_water_surf_period)
@@ -1192,7 +1193,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float standing = sky_on ? saturate(max(rapids * 3.0, (speed - k_stand_from) / 1.5)) * saturate(2.0 - length(i.slope) / 0.3) : 0.0;
         if (coursed && standing > 0.0 && speed > 1e-3 && footprint < 2.0) {
             const float2 place = i.course.yx;
-            const float patch = saturate((course_noise(place, k_stand_patch, 85u) - 0.5) * 4.0);
+            const float patch = saturate((course_noise(place, k_stand_patch, 85u) - 0.4) * 2.5);
             if (patch > 0.0) {
                 const float want = log2(clamp(6.2831853 * speed * speed / 9.81, 0.75, k_stand_long));
                 const float lower = floor(want);
@@ -1203,14 +1204,18 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                     // (As wave_normal's: gone by a pixel a quarter of its length.)
                     const float seen = saturate(waves_long / (4.0 * footprint) - 1.0) * (k == 0u ? 1.0 - share : share);
                     if (seen > 0.0) {
-                        // (The bow's cells grow with the wave: a crest turned by it the same 15 degrees at
-                        // most whatever its length; 0.6 of a length in 4 x 1.5 m ran a 6 m wave backwards.)
-                        const float bow = course_noise(place, float2(4.0, 1.5) * waves_long, 87u + k);
+                        // (Each wave a short arc, not a bar from bank to bank: its crest bowed by two
+                        // noises, k_stand_bow of its length, and standing only where a third lets it, in
+                        // cells two lengths long and under a metre wide. Crests straight across at one
+                        // spacing were a ladder in the sky's reflection, PC water_rivers3 and 4.)
+                        const float bow = course_noise(place, float2(4.0 * waves_long, 1.2), 87u + k) +
+                                          0.5 * course_noise(place, float2(waves_long, 0.6), 187u + k);
+                        const float arc = saturate((course_noise(place, float2(2.0 * waves_long, 0.8), 287u + k) - 0.42) * 3.0);
                         const float phase = 6.2831853 * (place.x / waves_long + k_stand_bow * bow);
                         // (The lean is the height's slope down the river: -cos; so the height is -sin, its
                         // crests where that is 1.)
-                        lean_along += seen * cos(phase);
-                        stand_crest += seen * saturate(-sin(phase) * 1.5 - 0.5);
+                        lean_along += seen * arc * cos(phase);
+                        stand_crest += seen * arc * saturate(-sin(phase) * 1.5 - 0.5);
                     }
                 }
                 const float amount = standing * patch;
@@ -1430,7 +1435,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // water_rivers3: it only draws the mats to it.)
     float white_all = white;
     if (course.x >= 0.0 && course_face < 1.0) {
-        const float share = saturate(k_froth_share * saturate((speed - 2.0) / (k_froth_full - 2.0)) + rapids * 1.2 + stand_crest * 0.25);
+        const float share = saturate(k_froth_share * saturate((speed - 2.0) / (k_froth_full - 2.0)) + rapids * 1.2 + stand_crest * 0.15);
         const float mat = saturate((course.y + (course.x - 0.5) * 0.5 - (1.0 - share)) / 0.12);
         const float mats = mat * saturate(0.45 + (course.x - 0.5) * 2.2 + (course.z - 0.7)) * saturate(rapids * 20.0 + (speed - 2.0)) * sheet_white;
         white_all = lerp(mats, white, course_face);
