@@ -1623,22 +1623,29 @@ Falling falling_drops(Sky s, float3 color, float3 dir, float distance) {
 
 static const float k_bolt_radiance = 4000.0; // the channel's brightness at bolt_light 1 (the sun's disc is 2000 x sun_light)
 static const float k_bolt_core = 0.5;        // metres: the channel's seen radius (the glare of a few centimetres of plasma)
-static const float k_bolt_halo = 40.0;       // the glow round it reaches this many of its widths, no farther
-// The bolt's shape, made on the CPU (src/bolt_shape.h): the main channel's 25
-// points, then three side channels of 7; a point's w is how bright the segment
-// from the one before it is (0: a channel's first). Balls round runs of 4
-// points (3 segments): the main channel's eight, then two of each side channel.
-static const uint k_bolt_main = 25u;
-static const uint k_bolt_branch = 7u;
-static const uint k_bolt_points = 46u;
-static const uint k_bolt_runs = 14u;
+static const float k_bolt_glow = 40.0;       // metres: the glow round it (its light in the air and the rain) ends this far out
+static const float k_bolt_glow_core = 6.0;   // metres: where the glow has fallen to half
+static const float k_bolt_glow_light = 0.0015; // the glow's brightness beside the channel, of the channel's own
+// The bolt's shape, made on the CPU (src/bolt_shape.h): the main channel's 97
+// points, then three side channels of 25; a point's w is how bright the segment
+// from the one before it is (0: a channel's first). Balls round runs of 7
+// points (6 segments): the main channel's sixteen, then four of each side
+// channel; after them one ball round it all.
+static const uint k_bolt_main = 97u;
+static const uint k_bolt_branch = 25u;
+static const uint k_bolt_points = 172u;
+static const uint k_bolt_main_runs = 16u;
+static const uint k_bolt_branch_runs = 4u;
+static const uint k_bolt_runs = 28u;
+static const uint k_bolt_run = 7u; // points of a run (6 segments)
 static const float k_bolt_air = 8000.0; // metres of air its light fades to 1/e over (a far bolt is fainter)
 
 // How bright a segment from `p0` to `p1` is along the unit view ray `dir`
 // (from the camera, hidden by what the pixel shows `distance` off): the
 // channel a pixel wide at least (fainter by its width there, so a far
 // bolt is a thin steady line, never a crawl), and a glow round it that
-// ends k_bolt_halo widths out. `along`: how far along the ray it is.
+// ends k_bolt_glow metres out (in metres, not pixels: the same soft band
+// at any picture size). `along`: how far along the ray it is.
 float bolt_segment(float3 p0, float3 p1, float3 dir, float distance, float pixel_angle, out float along) {
     const float3 u = p1 - p0;
     const float a = dot(u, u);
@@ -1655,30 +1662,40 @@ float bolt_segment(float3 p0, float3 p1, float3 dir, float distance, float pixel
     const float off = length(q - dir * along);
     const float wide = max(k_bolt_core, 0.75 * pixel_angle * along);
     const float x = off / wide;
-    if (x >= k_bolt_halo) {
-        return 0.0;
-    }
-    const float out_to = 1.0 - x / k_bolt_halo;
-    return (exp(-x * x) + 0.002 * out_to * out_to / (1.0 + 0.05 * x * x)) * (k_bolt_core / wide);
+    // (Less what it is at three widths, where it ends: no step in the glow there.)
+    const float core = x < 3.0 ? (exp(-x * x) - 1.2341e-4) * (k_bolt_core / wide) : 0.0;
+    const float out_to = saturate(1.0 - off / k_bolt_glow);
+    const float g = off / k_bolt_glow_core;
+    return core + k_bolt_glow_light * out_to * out_to / (1.0 + g * g);
 }
 
 // A lightning bolt's light along a view ray (`distance`: to what the pixel
 // shows): added over the scene, after the fog and the clouds, dimmed by
 // the fog up to it and hidden by cloud before it (`cloud_first` metres off,
 // letting `cloud_through` of what is behind show). Nothing unless a bolt is
-// lit; a ray that passes none of its runs' balls pays fourteen tests.
+// lit; a ray that passes the ball round all of it pays one test, one that
+// passes none of its runs' balls twenty-eight more.
 float3 bolt_glow(Sky s, float3 dir, float distance, float cloud_first, float cloud_end, float cloud_through) {
     if (s.bolt_light <= 0.0 || distance <= s.bolt_near) {
         return float3(0.0, 0.0, 0.0);
     }
     ByteAddressBuffer b = read_buffer(s.bolt_buffer);
     const uint balls = s.bolt_offset + k_bolt_points * 16u;
+    {
+        const float4 all = asfloat(b.Load4(balls + k_bolt_runs * 16u));
+        const float mid = dot(all.xyz, dir);
+        const float reach = all.w + max(k_bolt_glow, 3.0 * 0.75 * s.pixel_angle * max(mid + all.w, 0.0));
+        const float3 off = all.xyz - dir * max(mid, 0.0);
+        if (mid + reach <= 0.0 || mid - reach >= distance || dot(off, off) >= reach * reach) {
+            return float3(0.0, 0.0, 0.0);
+        }
+    }
     float most = 0.0;
     float at = 3.0e38;
     [loop] for (uint r = 0u; r < k_bolt_runs; ++r) {
         const float4 ball = asfloat(b.Load4(balls + r * 16u));
         const float mid = dot(ball.xyz, dir);
-        const float reach = ball.w + k_bolt_halo * max(k_bolt_core, 0.75 * s.pixel_angle * max(mid + ball.w, 0.0));
+        const float reach = ball.w + max(k_bolt_glow, 3.0 * 0.75 * s.pixel_angle * max(mid + ball.w, 0.0));
         if (mid + reach <= 0.0 || mid - reach >= distance) {
             continue;
         }
@@ -1686,9 +1703,11 @@ float3 bolt_glow(Sky s, float3 dir, float distance, float cloud_first, float clo
         if (dot(off, off) >= reach * reach) {
             continue;
         }
-        const uint first = r < 8u ? r * 3u : k_bolt_main + ((r - 8u) / 2u) * k_bolt_branch + ((r - 8u) % 2u) * 3u;
+        const uint first = r < k_bolt_main_runs ? r * (k_bolt_run - 1u)
+                                                : k_bolt_main + ((r - k_bolt_main_runs) / k_bolt_branch_runs) * k_bolt_branch +
+                                                      ((r - k_bolt_main_runs) % k_bolt_branch_runs) * (k_bolt_run - 1u);
         float4 last = asfloat(b.Load4(s.bolt_offset + first * 16u));
-        [loop] for (uint i = first + 1u; i < first + 4u; ++i) {
+        [loop] for (uint i = first + 1u; i < first + k_bolt_run; ++i) {
             const float4 p = asfloat(b.Load4(s.bolt_offset + i * 16u));
             float along;
             const float seen = bolt_segment(last.xyz, p.xyz, dir, distance, s.pixel_angle, along) * p.w;

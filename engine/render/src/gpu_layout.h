@@ -1010,10 +1010,11 @@ struct SkyParams {
     float bolt_light;
     float bolt_near;
     float pad_bolt[2];
-    float bolt_points[46][4]; // render::k_bolt_points
-    float bolt_balls[14][4];  // render::k_bolt_runs
+    float bolt_points[172][4]; // render::k_bolt_points
+    float bolt_balls[28][4];   // render::k_bolt_runs
+    float bolt_bound[4];       // a ball round all of it (a ray past it tests nothing more)
 };
-static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 46 * 16 + 14 * 16);
+static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16);
 static_assert(offsetof(SkyParams, bolt_light) == 432 + 12 * sizeof(GpuStormCell)); // sky_common.slang k_bolt_at
 static_assert(offsetof(SkyParams, storms) == 432); // sky_common.slang k_storms_at
 

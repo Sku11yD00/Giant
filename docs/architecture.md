@@ -2352,7 +2352,15 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   over 32 km about where the sun's rays from the ground near the camera meet the cloud base (snapped to texels; past it, the clouds' mean shade), and half-resolution
   volumetric clouds (a shell between base and top, a fixed dither, no
   temporal history: rule 2) written as light and transmittance plus the
-  distances to the first cloud and to the scene. The resolve upsamples the
+  distances to the first cloud and to the scene, then smoothed over each
+  texel's 3 x 3 neighbours of like depth (`cs_cloud_filter`: the light and
+  transmittance, and the distances as the mean of the cloudy texels' by how
+  much each hides; only a texel with no cloud in any of the nine stays as
+  marched). A texel whose long steps missed a thin wisp whole is so given its
+  neighbours' cloud, not left clear among them (a grid of dots over thin
+  cloud, lighter by night, darker under a flash), and the dither does not
+  show again through the fog and rain before the clouds or cut a lightning
+  bolt into dots where it goes up into the base. The resolve upsamples the
   clouds (the four half-resolution texels at the pixel's depth blended
   bilinearly), composites them over sky and scene, adds height
   fog (exponential in height, capped at 30 km) and darkens the sun by the
@@ -2817,16 +2825,23 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   came is never drawn late (`Sky::bolt_top`, `bolt_foot` set
   on the terrain under it, `bolt_light` the ground flash squared,
   `bolt_seed` its number). The renderer makes its shape on the CPU the
-  frames it is lit and not too faint to see (src/bolt_shape.h: 25 points
-  of a wandering, jagged main channel and three fainter side channels of
-  7, the same all through the strike, with a ball round each run of 4
-  points, 14 in all, and the camera's distance to its nearest segment)
-  and uploads them after the storms in SkyParams; `bolt_glow`
+  frames it is lit and not too faint to see (src/bolt_shape.h: a main
+  channel of 97 points, wandering by 25 knots and crooked between them
+  (each piece halved twice, its middle thrown aside by up to a quarter of
+  its length: no straight run longer than a few tens of metres, as a real
+  channel), and three fainter side channels of 25, each from its own
+  stretch of the main one (two knots at least between two starts) and to
+  its own side (72 degrees at least between two, so they part at once), the same
+  all through the strike, with a ball round each run of 7 points, 28 in
+  all, one ball round the whole, and the camera's distance to its nearest
+  segment) and uploads them after the storms in SkyParams; `bolt_glow`
   (sky_common.slang) draws it after the fog and clouds in `under_sky`: a
-  ray tests the 14 balls and only the segments of those it passes, takes
+  ray past the whole bolt's ball pays one test; else it tests the 28 balls
+  and only the segments of those it passes, takes
   the brightest segment (no beads where two meet), each at least a pixel
-  wide and fainter by its width there (no crawl far off) with a glow that
-  ends 40 widths out, hidden by anything nearer along the ray and by
+  wide and fainter by its width there (no crawl far off) with a soft glow
+  round it in metres (half at 6 m, gone at 40 m: the same band at any
+  picture size), hidden by anything nearer along the ray and by
   the cloud before it (the share, by distance, of the cloud along the ray
   that lies in front: a bolt down a rain shaft shows through the rain, the
   tower behind it hides nothing), dimmed by the fog and by the air (half gone in about

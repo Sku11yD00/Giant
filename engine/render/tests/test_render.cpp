@@ -9973,6 +9973,95 @@ GIANT_TEST("render: d3d12 a thunderstorm far off stands grey against a clear sky
     }
 }
 
+// Thin, torn cloud stepped a few hundred metres at a time: some texels' steps miss a wisp
+// whole. Left clear among their neighbours (the filter kept every clear texel as marched)
+// they were a grid of dots over the cloud, lighter by night and darker under a flash
+// (pictures of 12-19); and each texel's cloud lay as far off as its own dithered steps met it.
+GIANT_TEST("render: d3d12 thin cloud stepped coarsely has no grid of dots (clear texels among cloudy ones are smoothed with them)") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 192, k_h = 128;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.physical_sky = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.cloud_steps = 8; // (long steps: wisps are missed)
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(25.0f));
+    frame.view.vertical_fov_degrees = 50.0f;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.6f, 0.5f});
+    frame.lighting.sun_light = {2.6f, 2.5f, 2.3f};
+    frame.lighting.sky_light = {0.15f, 0.25f, 0.45f};
+    frame.lighting.ground_light = {0.08f, 0.07f, 0.06f};
+    frame.lighting.background = {0.05f, 0.1f, 0.3f}; // a dark blue sky: white cloud stands well off it
+    frame.sky.on = true;
+    frame.sky.sun_top = {3.0f, 3.0f, 3.0f};
+    frame.sky.cloud_cover = 0.3f;
+    frame.sky.cloud_density = 0.5f;
+    const auto draw = [&] {
+        for (int i = 0; i < 6; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const std::vector<u8> image = draw();
+    GIANT_CHECK(renderer->last_stats().clouds);
+    frame.settings.clouds = false;
+    const std::vector<u8> bare = draw();
+    GIANT_CHECK(image.size() == usize{k_w} * k_h * 4 && bare.size() == image.size());
+    if (image.size() == usize{k_w} * k_h * 4 && bare.size() == image.size()) {
+        const auto grey = [&](u32 x, u32 y) {
+            const usize i = (usize{y} * k_w + x) * 4;
+            return (image[i] + image[i + 1] + image[i + 2]) / 3;
+        };
+        // A dot: a pixel that stands off four pixels three to each side of it (past its own
+        // cloud texel's 2x2 pixels) that agree with one another.
+        int dots = 0, cloudy = 0, low = 255, high = 0;
+        for (u32 y = 3; y + 3 < k_h; ++y) {
+            for (u32 x = 3; x + 3 < k_w; ++x) {
+                const int g = grey(x, y);
+                const int n[4] = {grey(x - 3, y), grey(x + 3, y), grey(x, y - 3), grey(x, y + 3)};
+                const int least = std::min({n[0], n[1], n[2], n[3]}), most = std::max({n[0], n[1], n[2], n[3]});
+                low = std::min(low, g);
+                high = std::max(high, g);
+                if (most - least <= 5 && (g > most + 8 || g < least - 8)) ++dots;
+                const usize at = (usize{y} * k_w + x) * 4;
+                if (std::abs(g - (bare[at] + bare[at + 1] + bare[at + 2]) / 3) > 10) ++cloudy;
+            }
+        }
+        std::printf("thin cloud: %d dots of %u pixels, %d cloudy, grey %d to %d\n", dots, (k_w - 6) * (k_h - 6), cloudy, low, high);
+        // There is cloud in it, and sky (against the same view with the clouds off).
+        GIANT_CHECK(high > low + 30);
+        GIANT_CHECK(cloudy * 20 > static_cast<int>((k_w - 6) * (k_h - 6)) && cloudy * 10 < static_cast<int>((k_w - 6) * (k_h - 6)) * 9);
+        GIANT_CHECK(dots * 400 < static_cast<int>((k_w - 6) * (k_h - 6))); // under a quarter of a hundredth
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+}
+
 GIANT_TEST("render: d3d12 a lightning bolt is a bright jagged line from the cloud to the ground, hidden behind a wall, off with its setting") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
@@ -10091,7 +10180,7 @@ GIANT_TEST("render: d3d12 a lightning bolt is a bright jagged line from the clou
                     bright, rows, leftmost, rightmost, sides, changed_off, through_wall);
         GIANT_CHECK(rows >= 42);                          // top to bottom, few gaps
         GIANT_CHECK(bright >= rows && bright < 1500);     // a line with a halo, not a wash
-        GIANT_CHECK(rightmost >= leftmost + 12);          // not straight (its halo alone is 6 wide, its foot 4 aside)
+        GIANT_CHECK(rightmost >= leftmost + 12);          // not straight (the line is some 4 wide, its foot 4 aside)
         GIANT_CHECK(sides == 0);
         GIANT_CHECK(changed_off == 0);                    // the setting: as if none
         GIANT_CHECK(through_wall == 0);                   // hidden by what stands before it
