@@ -432,7 +432,7 @@ Renderer::~Renderer() {
           m_smaa_blend, m_shrink, m_voxel_view, m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr, m_reflect, m_resolve_direct, m_shadow_mesh, m_shadow_vertex,
           m_shadow_clear_pages, m_shadow_clear_words, m_light_clear, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
-          m_air_light_pass, m_sky_ambient_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_bloom_up, m_post,
+          m_air_light_pass, m_sky_ambient_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
           m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_particle_prepare, m_particle_draw, m_particle_composite,
           m_resolve_spread, m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
@@ -478,6 +478,7 @@ Renderer::~Renderer() {
     for (const rhi::TextureHandle t : m_bloom_ups) {
         m_device.destroy(t);
     }
+    m_device.destroy(m_dof);
     m_device.destroy(m_scene);
     for (const rhi::BufferHandle b : {m_histogram_bins, m_histogram_readback[0], m_histogram_readback[1],
                                       m_histogram_readback[2]}) {
@@ -670,6 +671,7 @@ bool Renderer::init() {
     m_histogram_clear = compute(shaders::histogram_clear_cs(), "exposure: clear the histogram");
     m_histogram = compute(shaders::histogram_cs(), "exposure: histogram");
     m_bloom_down = compute(shaders::bloom_down_cs(), "bloom: down");
+    m_dof_pass = compute(shaders::dof_cs(), "depth of field");
     m_ao_gtao = compute(shaders::ao_gtao_cs(), "ambient occlusion");
     m_bounce_pass = compute(shaders::resolve_bounce_cs(), "bounce light at half size");
     m_sun_pass = compute(shaders::resolve_sun_cs(), "sun shadows in a pass of their own");
@@ -1026,7 +1028,7 @@ bool Renderer::init() {
           m_reflect, m_resolve_direct, m_shadow_vertex, m_shadow_clear_pages, m_shadow_clear_words, m_light_clear,
           m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass,
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_sky_ambient_pass, m_skin, m_histogram_clear, m_histogram,
-          m_bloom_down, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
+          m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
           m_water, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
           m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
@@ -2242,6 +2244,8 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
         m_device.destroy(t);
         t = {};
     }
+    m_device.destroy(m_dof);
+    m_dof = {};
     for (rhi::TextureHandle& t : m_bloom_ups) {
         m_device.destroy(t);
         t = {};
@@ -2402,6 +2406,17 @@ bool Renderer::ensure_post_targets() {
         }
     }
     m_bloom_ready = ok;
+    // Depth of field's blurred light: half the frame's size (bloom's first level's).
+    if (!m_dof.valid()) {
+        rhi::TextureDesc desc;
+        desc.width = m_bloom_width[0];
+        desc.height = m_bloom_height[0];
+        desc.format = rhi::Format::rgba16_float;
+        desc.usage = rhi::TextureUsage::sampled | rhi::TextureUsage::shader_write;
+        desc.name = "depth of field";
+        m_dof = m_device.create_texture(desc);
+        ok = ok && m_dof.valid();
+    }
     // Ambient occlusion: half the frame's size.
     m_ao_width = std::max((m_width + 1) / 2, 1u);
     m_ao_height = std::max((m_height + 1) / 2, 1u);
@@ -8074,6 +8089,31 @@ float Renderer::update_exposure(const FrameInput& frame, bool lit_view) {
     return m_frame_exposure;
 }
 
+FocusLook focus_look(const RenderSettings& settings) {
+    const auto in_range = [](float v, float lo, float hi, float otherwise) {
+        return v >= lo && v <= hi ? v : (v < lo ? lo : (v > hi ? hi : otherwise));
+    };
+    FocusLook look;
+    const float focus = in_range(settings.dof_focus, 0.05f, 100000.0f, 10.0f);
+    const float range = in_range(settings.dof_range, 0.0f, 100000.0f, 1.0f);
+    const float falloff = in_range(settings.dof_falloff, 0.01f, 100000.0f, 10.0f);
+    look.near_edge = std::max(focus - range, 0.0f);
+    look.far_edge = focus + range;
+    // (Nearer than the focus there is only so much room: full blur by the camera at the latest.)
+    look.near_falloff = std::max(std::min(falloff, look.near_edge), 0.01f);
+    look.far_falloff = falloff;
+    look.radius = 0.015f * in_range(settings.dof_blur, 0.0f, 1.0f, 0.0f);
+    look.on = settings.depth_of_field && look.radius > 0.0f;
+    return look;
+}
+
+float focus_blur(const FocusLook& look, float distance) {
+    if (!(distance == distance)) return 0.0f;
+    if (distance < look.near_edge) return std::min((look.near_edge - distance) / look.near_falloff, 1.0f);
+    if (distance > look.far_edge) return std::min((distance - look.far_edge) / look.far_falloff, 1.0f);
+    return 0.0f;
+}
+
 PictureLook picture_look(const RenderSettings& settings) {
     // (Kept in range, NaN to the neutral value: a bad number never blacks the image out.)
     const auto in_range = [](float v, float lo, float hi, float neutral) {
@@ -8168,6 +8208,32 @@ void Renderer::post(rhi::CommandList& cmd, const FrameData& data, const FrameInp
             from = m_bloom_ups[i];
         }
     }
+    // Depth of field: the light blurred by each pixel's distance from the focus, at half size.
+    const FocusLook focus = focus_look(settings);
+    const bool dof = focus.on && lit_view && m_dof.valid() && m_depth.valid();
+    if (dof) {
+        cmd.barrier(m_depth, rhi::ResourceState::shader_read);
+        cmd.barrier(m_dof, rhi::ResourceState::shader_write);
+        cmd.set_pipeline(m_dof_pass);
+        gpu::PostPush blur{};
+        blur.frame = data.frame.descriptor;
+        blur.frame_offset = data.frame.offset;
+        blur.source = light_read;
+        blur.add = m_device.read_descriptor(m_depth);
+        blur.target = m_device.write_descriptor(m_dof);
+        blur.width = m_bloom_width[0];
+        blur.height = m_bloom_height[0];
+        // (The pass's own numbers ride the look's fields, which only the image's pass reads: see post.slang cs_dof.)
+        blur.balance[0] = focus.near_edge;
+        blur.balance[1] = focus.far_edge;
+        blur.balance[2] = 1.0f / focus.near_falloff;
+        blur.vignette = 1.0f / focus.far_falloff;
+        blur.lift[0] = focus.radius * static_cast<float>(m_height); // the most, in the frame's pixels
+        cmd.push(blur);
+        cmd.dispatch(groups(blur.width), groups(blur.height));
+        cmd.barrier(m_dof, rhi::ResourceState::shader_read);
+        ++m_stats.post_draws;
+    }
     // Exposure and tone mapping into the image.
     const Vec3 bg = on_screen(frame.lighting.background);
     rhi::RenderPassDesc pass;
@@ -8176,10 +8242,10 @@ void Renderer::post(rhi::CommandList& cmd, const FrameData& data, const FrameInp
     cmd.set_pipeline(m_hdr ? m_post_hdr : m_post);
     push.source = light_read;
     push.add = bloom ? m_device.read_descriptor(m_bloom_ups[0]) : light_read;
-    push.target = 0;
+    push.target = dof ? m_device.read_descriptor(m_dof) : 0u; // (read here: depth of field's blurred light)
     push.width = m_width;
     push.height = m_height;
-    push.flags = bloom ? 4u : 0u; // (the tone mapper and its look: from the frame's constants)
+    push.flags = (bloom ? 4u : 0u) | (dof ? 32u : 0u); // (the tone mapper and its look: from the frame's constants)
     push.strength = strength;
     push.levels = static_cast<float>(k_bloom_levels);
     // The picture's look (lit views): a bit and a few numbers; all neutral, the bit is clear and the image as it was.

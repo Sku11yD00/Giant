@@ -81,8 +81,10 @@ jobs:
           key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
           restore-keys: downloads-${{ runner.os }}-
       # The release editor first, packaged and uploaded before the long tests: the download is out
-      # about 15 minutes after a push (the debug tests take about two hours on these runners). Until the
-      # run is green it is untested.
+      # about 35 minutes after a push (the debug tests here take over two hours on these runners). Until
+      # the run is green it is untested. The render tests (the software adapter's: the longest group)
+      # and the release build's tests run in jobs of their own beside this one (windows-render,
+      # windows-release-tests): in one job they ran past the six hours a job may take.
       - run: cmake --preset msvc-release -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
       - run: cmake --build --preset msvc-release
       - name: Package the editor
@@ -98,14 +100,14 @@ jobs:
           Remove-Item -Recurse -Force giant-editor-windows/managed/tests
           Copy-Item README.md giant-editor-windows/
           # The performance gates: python n1_gate.py giant_editor.exe (and n2_gate.py, n3_gate.py, night_gate.py, water_gate.py, effects_gate.py, characters_gate.py, living_gate.py, crowd_gate.py, forest_gate.py, stomp_gate.py, valley_gate.py, game_gate.py), and the sample sandboxes: python sandbox.py giant_editor.exe, python water_sandbox.py giant_editor.exe, python weather_sandbox.py giant_editor.exe
-          Copy-Item tools/gate_common.py, tools/n1_gate.py, tools/n2_gate.py, tools/n3_gate.py, tools/night_gate.py, tools/water_gate.py, tools/effects_gate.py, tools/characters_gate.py, tools/living_gate.py, tools/crowd_gate.py, tools/forest_gate.py, tools/stomp_gate.py, tools/valley_gate.py, tools/game_gate.py, tools/gate_person.py, tools/sandbox.py, tools/water_sandbox.py, tools/weather_sandbox.py, tools/sky_stress_probe.py, tools/foliage_probe.py, tools/grass_stress_probe.py, tools/scatter_panel_probe.py, tools/landscape_stress_probe.py giant-editor-windows/
+          Copy-Item tools/gate_common.py, tools/n1_gate.py, tools/n2_gate.py, tools/n3_gate.py, tools/night_gate.py, tools/water_gate.py, tools/effects_gate.py, tools/characters_gate.py, tools/living_gate.py, tools/crowd_gate.py, tools/forest_gate.py, tools/stomp_gate.py, tools/valley_gate.py, tools/game_gate.py, tools/gate_person.py, tools/sandbox.py, tools/water_sandbox.py, tools/weather_sandbox.py, tools/sky_stress_probe.py, tools/foliage_probe.py, tools/grass_stress_probe.py, tools/scatter_panel_probe.py, tools/landscape_stress_probe.py, tools/assembly_probe.py, tools/chop_probe.py giant-editor-windows/
       - uses: actions/upload-artifact@v4
         with:
           name: giant-editor-windows
           path: giant-editor-windows
       - run: cmake --preset msvc -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
       - run: cmake --build --preset msvc
-      - run: ctest --preset msvc
+      - run: ctest --preset msvc -E "^render_"
       - name: Keep the editor screenshot from the MCP test
         if: always()
         uses: actions/upload-artifact@v4
@@ -113,7 +115,47 @@ jobs:
           name: editor-screenshot
           path: build/msvc/editor/screenshots/
           if-no-files-found: warn
-      # The release build's tests after merging only (Windows minutes count
-      # double); pull requests test the debug build above.
-      - if: github.event_name == 'push'
-        run: ctest --preset msvc-release
+
+  # The debug build's render tests: four shares (render_1 to render_4), one after another.
+  windows-render:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install the D3D12 validation layer (Graphics Tools)
+        shell: pwsh
+        run: Add-WindowsCapability -Online -Name "Tools.Graphics.DirectX~~~~0.0.1.0"
+      - uses: actions/cache@v4
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
+          restore-keys: downloads-${{ runner.os }}-
+      - run: cmake --preset msvc -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
+      - run: cmake --build --preset msvc
+      - run: ctest --preset msvc -R "^render_"
+
+  # The release build's tests after merging only (Windows minutes count
+  # double); pull requests test the debug build above.
+  windows-release-tests:
+    if: github.event_name == 'push'
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install the D3D12 validation layer (Graphics Tools)
+        shell: pwsh
+        run: Add-WindowsCapability -Online -Name "Tools.Graphics.DirectX~~~~0.0.1.0"
+      - uses: actions/cache@v4
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
+          restore-keys: downloads-${{ runner.os }}-
+      - run: cmake --preset msvc-release -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
+      - run: cmake --build --preset msvc-release
+      - run: ctest --preset msvc-release

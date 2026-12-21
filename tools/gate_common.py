@@ -346,10 +346,22 @@ def slow_over(asked, usual):
     return min(value, usual)
 
 
-class Editor:
-    """giant_editor --mcp as a child process, killed after `timeout` seconds."""
+def muted_options(options, muted):
+    """`options` with --muted put first when `muted` (and not already there), unless
+    GIANT_GATE_SOUND=1 asks to hear the run: gates and probes run on someone's PC beside their
+    own work, silent by default (the toolbar's speaker button or mute_sounds lets it be heard)."""
+    options = list(options)
+    if muted and os.environ.get("GIANT_GATE_SOUND") != "1" and "--muted" not in options:
+        options.insert(0, "--muted")
+    return options
 
-    def __init__(self, executable, options, name, timeout=300, cwd=None, env=None):
+
+class Editor:
+    """giant_editor --mcp as a child process, killed after `timeout` seconds. Muted unless
+    `muted` is False (a sandbox played by a person) or GIANT_GATE_SOUND=1."""
+
+    def __init__(self, executable, options, name, timeout=300, cwd=None, env=None, muted=True):
+        options = muted_options(options, muted)
         self.process = subprocess.Popen([executable, "--mcp", *options], stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=None, text=True, encoding="utf-8",
                                         bufsize=1, cwd=cwd, env=env)

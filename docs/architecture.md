@@ -2753,7 +2753,17 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
     pass in its push constants behind one flag bit, so the defaults cost
     nothing and give the same image to the bit; an HDR screen's
     highlights over the paper white keep their range (only gain and the
-    vignette scale them). The curve and look go in the
+    vignette scale them). Depth of field (`focus_look`, post.slang
+    `cs_dof`; off by default): one compute pass at half size reads the
+    light and the depth, works out each pixel's blur from its distance
+    (a sharp band round the focus, then a linear falloff each side) and
+    gathers 24 taps on a spiral turned pixel to pixel; a tap behind the
+    pixel spreads no further than the pixel's own blur (a sharp thing
+    keeps its edge), a tap in front spreads by its own. The image's last
+    pass mixes the result in by its alpha before bloom and exposure. It
+    uses this frame only; its target is made with the frame's others, so
+    turning it on makes nothing. Its numbers ride PostPush's look fields
+    in its own dispatch (the push stays 112 bytes). The curve and look go in the
     frame constants (`FrameConstants::tone_mapper`, `tone`), and every
     place that tone maps (post, the dust over a flat background, hair and
     particles over what is shown as it is) calls `tone_map_frame`, a
@@ -2960,6 +2970,31 @@ moved, turned off or given other numbers, and the ground follows.
   (`always_mesh`, not `ground`: its colour wins a voxel they share), so it
   shows where the near ground's tile does. Its blended edge is the step's
   painted `layer` (a shoulder fading over `edge`).
+- **Stomped roads and trails (roads piece 3).** While simulating, each
+  dent pressed (PhysicsState::take_dents: a crater, a footprint) is looked
+  at by `editor/src/road_scars.h`: where a road's cover under it (its
+  middle and eight points round its bowl) is 0.3 or more it cracks (a
+  cracks decal 2.6 radii across, stretched along a footprint, and a
+  darker broken middle) and throws chunks over the rim (2 to 12 slabs of
+  the road's look, 0.15 to 3 m, tilted, laid on the ground: no bodies, as
+  rubble); on a trail it churns a wet dark mud splat. The road's mesh
+  bends into the dent by itself (road meshes follow the ground). Nothing
+  is left floating: a decal's box spans the ground under its stamp (its
+  middle and three rings round it: a deep crater's floor and rim, a
+  slope); a later dent clears the scars wholly inside its bowl (its
+  ellipse, for a footprint), crushes the chunks in it, lays the chunks
+  within its reach on the ground as it now is (no corner of a tilted slab
+  under it) and fits the boxes of the decals it reaches again. At most
+  1,024 scars (about 1.2 MB; the oldest dropped); stopping the simulation,
+  a stop and start within a frame (a game loaded) or another scene clears
+  them (the ground goes back too). The roads and trails they look at are
+  followed every frame (worked out again when the recipe changes, never
+  first on a stomp's frame). Drawn with their cell's ground, as its first
+  decals and instances: scars laid again (the same count) are made again
+  in place with the ground; a cell that gains or loses a scar or a chunk
+  is rebuilt whole (once a footprint on a road; a crater's frame, the few
+  cells it scars). Ground changed by other than a dent (water wearing it)
+  does not lay chunks again. `get_terrain`'s `roads` counts them.
 - **The water a river carries (piece 11b).** `recipe_waters`
   (`engine/world/include/giant/world/recipe_water.h`) makes, from each
   river step's channel and the ground as the recipe has just left it, a
@@ -12559,6 +12594,14 @@ window is such a one, as Windows may give it less time than one in front). Where
   frame after: under 0.3 ms reading heights (`start_ms_per_frame`), two
   workers making meshes (about 3 ms a 64 m tile of a 12 m road, most of
   it build_clusters), nearest the camera first.
+- Known cost (stomped roads, roads piece 3): a footprint or crater on a
+  road rebuilds its cell whole once (it gained a scar and chunks; a forest
+  cell's scatter is made again with it), not capped by a count a frame as
+  fallen trees are. Scars laid again by later dents are made again in
+  place. A crater's frame of 64 dents into a pile of scars: about 2 ms of
+  settling on the main thread (release, before the fits were limited to
+  the decals a dent reaches); a per-cell index is the next step if it
+  shows.
 - Known wait (voxel bricks prepared on workers): once a frame
   `VoxelScene::update` takes the scene's lock whole to apply the frame's
   changes, and waits for the workers holding a share of it. Each share is

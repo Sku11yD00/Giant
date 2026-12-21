@@ -1026,6 +1026,11 @@ Json render_settings_json(const EditorState& state) {
             {"vignette", state.render_settings.vignette},
             {"vignette_start", state.render_settings.vignette_start},
             {"film_grain", state.render_settings.film_grain},
+            {"depth_of_field", state.render_settings.depth_of_field},
+            {"dof_focus", state.render_settings.dof_focus},
+            {"dof_range", state.render_settings.dof_range},
+            {"dof_falloff", state.render_settings.dof_falloff},
+            {"dof_blur", state.render_settings.dof_blur},
             {"hdr_output", state.render_settings.hdr_output},
             {"hdr_paper_white_nits", state.render_settings.hdr_paper_white_nits},
             {"hdr_peak_nits", state.render_settings.hdr_peak_nits},
@@ -2383,7 +2388,10 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          [&state](const Json&, CommandContext&) {
              Json list = Json::array();
              if (state.meshes != nullptr) {
-                 for (const auto& m : state.meshes->meshes()) list.push_back(mesh_json(*m));
+                 for (const auto& m : state.meshes->meshes()) {
+                     // (A choppable tree's own cut meshes are part of it: not listed.)
+                     if (m->path.find(MeshLibrary::k_chop_marker) == std::string::npos) list.push_back(mesh_json(*m));
+                 }
              }
              return CommandResult::success({{"meshes", std::move(list)}});
          }});
@@ -2637,7 +2645,12 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "tone mapper; grade_lift ([r, g, b], -0.5 to 0.5: added to the darks), grade_gamma ([r, g, b], 0.25 to 4: the "
          "middle, over 1 brighter) and grade_gain ([r, g, b], 0 to 4: times all) after it; vignette (0 to 1: the corners "
          "darkened) from vignette_start of the way out to the corner (0 to 0.95, default 0.4); film_grain (0 to 1: fine "
-         "noise anew each frame, nothing blended between frames). hdr_output (default on): HDR10 output where the window's screen is in "
+         "noise anew each frame, nothing blended between frames). depth_of_field (default off; for cutscenes, photos and "
+         "close-ups): what is dof_range metres either side of dof_focus metres from the camera stays sharp (defaults 1 and "
+         "10); past that it blurs, fully so dof_falloff metres further on (default 10; nearer than the focus over the same "
+         "or what room there is), by dof_blur at most (0 to 1, default 0.5: of 1.5% of the picture's height in radius). One "
+         "pass at half size from this frame alone; off, it costs nothing. Particles and other see-through things blur as "
+         "what is behind them. hdr_output (default on): HDR10 output where the window's screen is in "
          "HDR mode (Windows' Use HDR): the picture as on an SDR screen up to the middle of the curve, highlights carried on to "
          "the screen's peak; hdr_paper_white_nits how bright white paper and the UI are (80 to 1000, default 200), "
          "hdr_peak_nits the brightest shown (400 to 10000; 0, the default: the screen's own). last_frame.hdr says if it is on "
@@ -2744,6 +2757,11 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"vignette", number(0, 1, "How dark the picture's corners go. Default 0: none.")},
                 {"vignette_start", number(0, 0.95, "Where the vignette begins, of the way from the middle to a corner. Default 0.4.")},
                 {"film_grain", number(0, 1, "Fine noise over the picture, anew each frame. Default 0: none.")},
+                {"depth_of_field", {{"type", "boolean"}}},
+                {"dof_focus", number(0.05, 100000, "Depth of field: metres from the camera to what is sharp. Default 10.")},
+                {"dof_range", number(0, 100000, "Depth of field: metres either side of the focus that stay sharp. Default 1.")},
+                {"dof_falloff", number(0.01, 100000, "Depth of field: metres past the sharp band to full blur. Default 10.")},
+                {"dof_blur", number(0, 1, "Depth of field: the most blur. Default 0.5.")},
                 {"hdr_output", {{"type", "boolean"}}},
                 {"hdr_paper_white_nits", number(80, 1000, "HDR: how bright white paper (SDR white, the UI) is, nits. Default 200.")},
                 {"hdr_peak_nits", number(0, 10000, "HDR: the brightest shown, nits (400 to 10000); 0, the default: the screen's own.")},
@@ -2903,6 +2921,11 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.vignette = args.value("vignette", r.vignette);
              r.vignette_start = args.value("vignette_start", r.vignette_start);
              r.film_grain = args.value("film_grain", r.film_grain);
+             r.depth_of_field = args.value("depth_of_field", r.depth_of_field);
+             r.dof_focus = args.value("dof_focus", r.dof_focus);
+             r.dof_range = args.value("dof_range", r.dof_range);
+             r.dof_falloff = args.value("dof_falloff", r.dof_falloff);
+             r.dof_blur = args.value("dof_blur", r.dof_blur);
              r.hdr_output = args.value("hdr_output", r.hdr_output);
              r.hdr_paper_white_nits = args.value("hdr_paper_white_nits", r.hdr_paper_white_nits);
              r.hdr_peak_nits = args.value("hdr_peak_nits", r.hdr_peak_nits);

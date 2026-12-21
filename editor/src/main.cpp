@@ -5,7 +5,7 @@
 //   giant_editor [--frames N] [--backend null|d3d12] [--software] [--hidden] [--background]
 //                [--debug-layer] [--require-validation] [--no-vsync] [--mcp]
 //                [--scripts path/to/Scripts.dll] [--allow-mods-scripts-by-command]
-//                [--allow-scripts-by-command] [--chat-asks]
+//                [--allow-scripts-by-command] [--chat-asks] [--muted]
 //                [--game path/to/world [--player-settings file]] [--foliage-instances N]
 //
 // With game.json beside it (a folder made by package_game) the program is
@@ -29,6 +29,8 @@
 // --foliage-instances N: room for N instances of GPU foliage a frame (RendererDesc::
 // foliage_instances; 4096 to 4194304, 64 bytes each; default 524288): dense grass grown past
 // it is thinned alike. Set at start-up, never mid-game (stress tests of denser fields).
+// --muted starts the run with every sound muted (the gates and probes, beside someone's own
+// work): the toolbar's speaker button, Ctrl+M or mute_sounds lets them be heard again. Not kept.
 #include "chat_bridge.h"
 #include "editor_commands.h"
 #include "lakes_filling.h"
@@ -168,6 +170,7 @@ struct Options {
     bool allow_mods_scripts_by_command = false; // automated runs: enable_mod allows a mod's scripts without asking the person
     bool allow_scripts_by_command = false;      // automated runs: load_scripts loads a file without asking the person
     bool chat_asks = false;                     // Claude's changes from the chat wait for the person even with --hidden
+    bool muted = false;                         // every sound muted for this run (EditorLayout::mute_for_run)
     std::string game_name;       // a packaged game's (game.json beside the program): its window's title, its settings' folder
     std::string player_settings; // a game: the file its settings are kept in (empty: in the person's settings folder)
     std::string game; // a world folder to run as a game (its menus lead, no editor panels); empty: the editor
@@ -240,6 +243,8 @@ bool parse_options(const std::vector<std::string>& argv, Options& out) {
             out.allow_scripts_by_command = true;
         } else if (arg == "--chat-asks") {
             out.chat_asks = true;
+        } else if (arg == "--muted") {
+            out.muted = true;
         } else if (arg == "--foliage-instances" && i + 1 < argc) {
             const u64 n = std::strtoull(argv[++i].c_str(), nullptr, 10);
             if (n < 4096 || n > (u64{1} << 22)) {
@@ -664,6 +669,10 @@ int run(const Options& options) {
     state.world = &world_streaming;
     editor::TerrainMeshes terrain_meshes(renderer.get()); // after the renderer: released first
     editor::RoadMeshes road_meshes(renderer.get());
+    editor::RoadScars road_scars; // what stomps leave on roads and trails
+    road_scars.chunk_mesh = renderer->builtin(render::BuiltinMesh::cube);
+    state.road_meshes = &road_meshes;
+    state.road_scars = &road_scars;
     state.terrain_meshes = &terrain_meshes;
     state.machine_memory = platform::physical_memory();
     editor::TerrainPaintSync terrain_paint; // the tiles' paint, handed to the renderer
@@ -814,6 +823,8 @@ int run(const Options& options) {
     editor::WeatherShelter weather_shelter; // how much cover the listener is under (the rain, wind and thunder heard by it)
     if (!options.hidden) audio.open_device();
     state.audio = &audio;
+    if (options.muted) state.layout.mute_for_run();
+    audio.mixer().muted.store(state.layout.muted(), std::memory_order_relaxed); // (before the first frame; again each frame)
     editor::GameSaves saves; // beside the open world; its job waited for before what it reads goes
     state.saves = &saves;
     editor::connect_blows(state); // shots and blasts reach the swings and the cloth
@@ -880,6 +891,7 @@ int run(const Options& options) {
     scene_frame.mask_bits = &foliage_mask.bits(); // (the bits its tiles are made with)
     scene_frame.textures = &textures;
     scene_frame.roads = &road_meshes;
+    scene_frame.road_scars = &road_scars;
     physics.take_frame_changes = [&scene_frame] { return scene_frame.take_for_followers(); };
     editor::EditorPanels panels(commands, state, log_history);
     // After the registry, so scripts' OnStop can still run commands.
@@ -1112,7 +1124,7 @@ int run(const Options& options) {
                             &physics.poses(), redraw, &physics.piece_poses(), &physics.fallen_trees(), tree_redraw,
                             &animation.copies(), &cloth.meshes(), moved, &swing.poses(), &walkers.poses(),
                             &physics.moving(), &ragdolls.poses(), &animation.part_copies(), &figures.draws(),
-                            &growth.poses(), &growth.changing());
+                            &growth.poses(), &growth.changing(), &physics.chopped_trees());
         mark(editor::FramePhase::scene);
         render::FrameInput input;
         input.view = editor::to_view(state.camera);
@@ -1570,6 +1582,7 @@ int run(const Options& options) {
                 audio.mixer().volume.store(volume_before_export);
             }
         }
+        audio.mixer().muted.store(state.layout.muted(), std::memory_order_relaxed); // (the toolbar's speaker button)
         // A view that jumped (view_jump.h): the world round it comes in with a loading screen's
         // shares until it is in. Not in a game being played, where heavier frames are hitches (its
         // fast travel raises the loading screen itself). What is counted as coming is what the
@@ -1743,8 +1756,12 @@ int run(const Options& options) {
         growth.update(state.scene, physics.simulating(), physics.runs(), game_delta); // drawn at its new size next frame
         pulses.update(state.scene, physics.simulating(), physics.runs(), game_delta);
         footfalls.update(state.scene, physics, growth, &walkers, &animation, game_delta); // what its steps do to the world
-        water_wake.update(state.scene, physics.take_dents(), footfalls.feet_now(), game_delta, physics.simulating(),
-                          physics.runs());
+        {
+            const std::vector<editor::PhysicsState::DentMark> dents = physics.take_dents();
+            road_scars.update(dents, state.scene.recipe, state.scene.terrain, physics.simulating(), physics.runs(),
+                              state.scene.identity());
+            water_wake.update(state.scene, dents, footfalls.feet_now(), game_delta, physics.simulating(), physics.runs());
+        }
         // Live water in the editor: an edit to a lake or a river moves its water to the new shape, on
         // the editor's clock (the game's stands still while not simulating), then bakes when still.
         water_wake.follow_edits(state.scene, static_cast<double>(delta), physics.simulating(),

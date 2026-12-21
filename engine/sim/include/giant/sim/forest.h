@@ -54,17 +54,54 @@ struct TreeSpot {
     float height = 10.0f;       // metres, foot to top
     float buried = 0.0f;        // metres of it below the ground (the item's sink): left out of the trunk
     float strength = world::k_default_tree_strength; // N s
+    // Where an axe's cut goes, metres over the foot (what draws the tree has its notch and
+    // stump made at that height); 0: where the first blow lands, within the chop zone; under 0:
+    // what draws it cannot show a cut, so the blow that fells it fells it whole (no stump).
+    float chop_at = 0.0f;
+    // Chopped down, its top can be cut into logs this long (metres; 0: it cannot).
+    float log_length = 0.0f;
 };
 
 // A fallen tree: where it is (its foot's transform, moved as its trunk fell).
 struct FallenTree {
     u32 point = 0;
     world::Transform at;
+    // Chopped down: what fell is the tree above this height (metres over its foot along its
+    // trunk, as it stood); the stump stays where it stood (chopped()). 0: the whole tree.
+    float cut = 0.0f;
+    // Cut into logs (FallenCell::logs): its top is not drawn; its stump stays.
+    bool logged = false;
 };
+
+// A log cut from a chopped-down tree's top (Forest::chop on it where it lies): a cylinder
+// along its own +Y, `at` its middle, at.scale its radius, length and radius (metres).
+struct FallenLog {
+    u32 point = 0; // the tree's
+    u8 index = 0;  // which of its logs, from the cut up
+    world::Transform at;
+};
+
+// A tree with an axe's notch in it (Forest::chop), or the stump of one chopped down. The notch
+// is a wedge cut into the trunk at `cut` metres over the foot (along the trunk), opening toward
+// `yaw` (radians about the trunk's axis from the tree's own +Z, in its own frame), `stage` of
+// ForestSettings::chop_stages deep (the last: through; the tree fell that way).
+struct ChoppedTree {
+    u32 point = 0;
+    float cut = 0.0f;
+    float yaw = 0.0f;
+    u8 stage = 0;
+    bool felled = false;
+};
+struct ChoppedCell {
+    u64 serial = 0;
+    std::vector<ChoppedTree> trees; // in point order
+};
+using ChoppedTrees = std::unordered_map<world::CellCoord, ChoppedCell, world::CellCoordHash>;
 // A cell's fallen trees, in point order, for the placement `serial` names.
 struct FallenCell {
     u64 serial = 0;
     std::vector<FallenTree> trees;
+    std::vector<FallenLog> logs; // by point, then index
 };
 using FallenTrees = std::unordered_map<world::CellCoord, FallenCell, world::CellCoordHash>;
 
@@ -80,6 +117,23 @@ struct ForestSettings {
     // Falling trees drawn between the last two fixed steps (PhysicsWorld::drawn),
     // smooth at any frame rate; off: where the last step left them.
     bool smooth = true;
+    // Chopping (chop): the notch is cut between these heights over the foot (metres), in trunks
+    // no thinner than chop_min_radius; a trunk 0.25 m in radius takes chop_health of damage to
+    // fell (others by their cross-section), its notch deepening in chop_stages steps.
+    float chop_low = 0.7f;
+    float chop_high = 1.7f;
+    float chop_min_radius = 0.115f;
+    float chop_health = 375.0f;
+    u32 chop_stages = 12;
+    // A chopped-down tree's top, struck where it lies, is cut into logs once it has taken
+    // chop_log_health (whatever its size): at most chop_logs of them, each TreeSpot::log_length
+    // long, from the cut up to where the trunk thins to chop_log_min_radius. After chop_regrow
+    // seconds of steps a chopped-down tree stands again whole (its stump, top and logs go; 0:
+    // never; trees kept as the scene's damage stay down).
+    float chop_log_health = 75.0f;
+    u32 chop_logs = 6;
+    float chop_log_min_radius = 0.06f;
+    float chop_regrow = 300.0f;
 };
 
 struct ForestStats {
@@ -93,6 +147,9 @@ struct ForestStats {
     u32 shrugged = 0; // blows enough to fell a tree left out (the caps), in all
     u32 laid = 0;     // fallen with no body (laid down where they fell: far off), now
     u32 kept = 0;     // of those, lying as the scene's kept damage says (they stay down)
+    u32 chopped = 0;  // trees with a notch in them, or chopped down
+    u32 logs = 0;     // logs lying
+    u32 regrown = 0;  // chopped-down trees stood up again by chop_regrow, in all
 };
 
 class Forest {
@@ -147,6 +204,27 @@ public:
     // would fall, its top on what is there, with no body (at most
     // lays_per_impact, the hardest struck first).
     usize impact(const DVec3& point, float radius, float impulse);
+    // An axe's blow on a standing tree at `at` (world), struck along `from` (the way the blade
+    // travels): `damage` deepens its notch, cut where the first blow landed (kept between
+    // chop_low and chop_high) and opening toward where that blow came from. Once the damage
+    // reaches the trunk's health the tree falls toward its notch, the trunk above the cut a
+    // body of its own (one with no trunk body is laid down), and its stump stays. `hit` is
+    // false for a tree not known, fallen, too thin, struck above its trunk's reach, or with
+    // bad numbers; `felled` false with the last stage reached means the caps shrugged it off
+    // (the next blow tries again). A blow on a chopped-down tree's fallen top (anywhere: `at`
+    // is not looked at) goes toward cutting it into logs (`logged` once it is).
+    struct ChopResult {
+        bool hit = false;
+        bool felled = false;
+        bool logged = false;
+        u8 stage = 0;        // of chop_stages
+        float health = 0.0f; // left
+    };
+    ChopResult chop(world::CellCoord cell, u32 point, const DVec3& at, const Vec3& from, float damage);
+    // Trees notched or chopped down, by cell (take_redraw names the cells that changed).
+    const ChoppedTrees& chopped() const { return m_chopped; }
+    // A trunk's health when whole (chop_health by its cross-section).
+    float chop_health(const TreeSpot& spot) const;
     // Where felled trees throw up dust (none: no dust). Not owned.
     void set_dust(Dust* dust) { m_dust = dust; }
     // Every fallen tree stands again (their bodies go; trunks made again by
@@ -158,7 +236,7 @@ public:
     // cleared whole next, so their ids are only forgotten). Returns how many.
     usize forget();
     // Bodies of its own in the world (trunks standing or fallen, and those still to go).
-    usize bodies() const { return m_by_body.size() + m_doomed.size(); }
+    usize bodies() const { return m_by_body.size() + m_doomed.size() + m_stumps + m_by_log.size(); }
 
     const FallenTrees& fallen() const { return m_fallen; }
     // Cells whose fallen trees moved, came or went since the last call.
@@ -183,6 +261,24 @@ private:
         bool laid = false; // fallen with no body: laid down (lay())
         bool kept = false; // laid as the scene's kept damage says: stays down
     };
+    struct Chop {
+        u32 index = 0; // in the cell's trees
+        float taken = 0.0f;
+        float cut = 0.0f;
+        float yaw = 0.0f;
+        bool felled = false;
+        BodyId stump = k_no_body; // chopped down: what is left standing collides (made near the camera)
+        bool stump_refused = false;
+        float log_taken = 0.0f;   // blows its fallen top has taken
+        bool logged = false;      // its top cut into logs (Cell::logs)
+        u64 felled_at = 0;        // the step it fell at (chop_regrow)
+    };
+    struct Log {
+        u32 tree = 0; // index in the cell's trees
+        u8 index = 0;
+        BodyId body = k_no_body; // none: lying where it was cut (far from the camera, or refused)
+        world::Transform at;     // scale: radius, length, radius
+    };
     struct Cell {
         u64 serial = 0;
         std::vector<Tree> trees;
@@ -190,6 +286,8 @@ private:
         u32 trunks = 0;   // standing trunks with bodies
         u32 fallen = 0;
         float reach = 0.0f; // its tallest tree's height and radius (metres)
+        std::vector<Chop> chops; // its notched and chopped-down trees, by index
+        std::vector<Log> logs;   // by tree, then index
         std::vector<world::KeptTree> records; // as given to set_cell
     };
     struct Owner {
@@ -201,6 +299,7 @@ private:
         u32 index = 0;
         Vec3 away{};   // which way it falls (across its trunk, after normalizing)
         float taken = 0.0f; // the blow, N s
+        float cut = 0.0f;   // chopped: what falls is the tree above this (0: whole)
     };
     struct Falling {};
 
@@ -209,7 +308,28 @@ private:
     void drop_bodies(world::CellCoord coord, Cell& cell);
     // A cell's standing trunks to go (m_doomed: they leave within the syncs' budget).
     void drop_trunks(Cell& cell);
-    BodyDesc trunk(const TreeSpot& spot, Motion motion) const;
+    // (`cut`: only the trunk above that height.)
+    BodyDesc trunk(const TreeSpot& spot, Motion motion, float cut = 0.0f) const;
+    // The cell's chops as chopped() shows them.
+    void show_chops(world::CellCoord coord, const Cell& cell);
+    // A chopped-down tree's stump gets its body (false: the world refused it).
+    bool make_stump(const Cell& cell, Chop& chop);
+    // A tree fallen whole takes its notch with it.
+    void forget_notch(world::CellCoord coord, Cell& cell, u32 index);
+    // A stump's body to go (within the syncs' budget).
+    void drop_stump(Chop& chop);
+    u8 stage_of(const Chop& chop, const TreeSpot& spot) const;
+    // A chopped-down tree's fallen top cut into logs where it lies.
+    void make_logs(world::CellCoord coord, Cell& cell, Chop& chop);
+    // The logs of one tree (index; all: k_all_trees) to go: moving bodies into `now` (to be
+    // removed at once), resting ones within the syncs' budget.
+    static constexpr u32 k_all_trees = 0xFFFFFFFFu;
+    void drop_logs(Cell& cell, u32 tree, std::vector<BodyId>& now);
+    // The cell's logs as fallen() shows them.
+    void show_logs(world::CellCoord coord, const Cell& cell);
+    // A chopped-down tree stands again whole (chop_regrow).
+    void stand(world::CellCoord coord, Cell& cell, u32 index, std::vector<BodyId>& now);
+    void regrow();
     usize topple(std::vector<Topple>& topples);
     // Trees with no trunk body laid down where they fall (no body).
     usize lay(std::vector<Topple>& lays);
@@ -229,7 +349,12 @@ private:
     std::vector<BodyId> m_blending;
     std::vector<BodyId> m_blend_scratch;
     std::vector<BodyId> m_doomed; // bodies no tree has now, to go within the syncs' budget
+    usize m_stumps = 0;           // stumps' bodies in the world (Chop::stump)
+    std::unordered_map<BodyId, world::CellCoord> m_by_log; // logs' bodies
+    u64 m_steps = 0;              // after_step calls
+    u32 m_regrown = 0;
     FallenTrees m_fallen;
+    ChoppedTrees m_chopped;
     std::vector<world::CellCoord> m_redraw;
     std::unordered_set<world::CellCoord, world::CellCoordHash> m_redraw_set;
     DVec3 m_camera{}; // as last synced

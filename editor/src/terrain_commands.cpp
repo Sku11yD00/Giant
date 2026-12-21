@@ -6,6 +6,8 @@
 #include "physics_state.h"
 #include "terrain_meshes.h"
 #include "ground_relief.h"
+#include "road_meshes.h"
+#include "road_scars.h"
 #include "world_streaming.h"
 
 #include "giant/core/assert.h"
@@ -1778,7 +1780,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
     add(registry, state,
         {"get_terrain",
          "Describes the terrain: tiles, samples per tile side and their spacing, the cells it "
-         "covers, the material, painted tiles, its meshes (tiles drawn, building: still being made). With "
+         "covers, the material, painted tiles, its meshes (tiles drawn, building: still being made), its roads (road meshes: tiles, meshes, waiting, built, triangles; stomp scars and thrown chunks while simulating). With "
          "points ([x, z] metres), the ground's height at each (null where there is no tile) and "
          "the painted weights (0 to 1) of layers 1 to 7 at the sample nearest it: "
          "use it to stand things on the ground. With cell, that tile's heights.",
@@ -1818,6 +1820,17 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                                   {"coarse", s.coarse},
                                   {"restriding", s.restriding},
                                   {"coarse_far", state.terrain_meshes->coarse_far}};
+             }
+             if (state.road_meshes != nullptr) {
+                 const RoadMeshStats s = state.road_meshes->stats();
+                 out["roads"] = {{"tiles", s.tiles},   {"meshes", s.meshes},         {"waiting", s.waiting},
+                                 {"built", s.built},   {"triangles", s.triangles}};
+                 if (state.road_scars != nullptr) {
+                     usize chunks = 0;
+                     for (const RoadScar& r : state.road_scars->scars()) chunks += r.chunks.size();
+                     out["roads"]["scars"] = state.road_scars->scars().size();
+                     out["roads"]["chunks"] = chunks;
+                 }
              }
              if (state.ground_relief != nullptr) {
                  const GroundReliefStats s = state.ground_relief->stats();

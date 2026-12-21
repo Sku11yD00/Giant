@@ -4,6 +4,7 @@
 
 #include "mesh_library.h"
 #include "road_meshes.h"
+#include "road_scars.h"
 #include "terrain_meshes.h"
 
 #include "giant/core/jobs.h"
@@ -149,6 +150,9 @@ struct SceneFrame {
     const std::unordered_set<world::EntityId>* moving = nullptr;
     // Fallen scatter trees, drawn where they lie (likewise).
     const sim::FallenTrees* fallen = nullptr;
+    // Scatter trees with an axe's notch in them, drawn so (likewise). Those chopped down are
+    // drawn from `fallen` (FallenTree::cut): their stump where they stood, the rest where it lies.
+    const sim::ChoppedTrees* chopped = nullptr;
     // Animated skinned entities' own posed meshes, drawn instead of their
     // files' (likewise).
     const std::unordered_map<world::EntityId, render::MeshId>* skinned = nullptr;
@@ -188,6 +192,9 @@ struct SceneFrame {
     // The ground recipe's road meshes (road_meshes.h; set by the owner, null: none), drawn with
     // their tiles' ground.
     RoadMeshes* roads = nullptr;
+    // What stomps left on roads and trails (road_scars.h; null: none), drawn with their cells' ground.
+    RoadScars* road_scars = nullptr;
+    std::vector<const RoadScar*> scar_scratch;
     std::vector<std::array<u32, 4>> material_textures; // per material
     // Each material's own two_sided and alpha_cutoff (materials[i] has them
     // only while the material is used: each kind is a raster pass).
@@ -258,12 +265,14 @@ struct SceneFrame {
         // in place, the rest kept, and the renderer told only they changed.
         bool ground_dirty = false;
         u32 ground_count = 0;
+        u32 ground_decals = 0; // its first decals: the ground's (stomps' scars on its roads), made again with it
         // Only its fallen trees moved (the same ones): the instances drawing
         // them, from fallen_first (after every other), are made again in place.
         bool fallen_dirty = false;
         u32 fallen_first = 0;
         u32 fallen_decals = 0;          // its decals before the fallen trees'
-        std::vector<u32> fallen_points; // the fallen points drawn, in order
+        // The points drawn there, in order: the fallen, then the notched (k_notched_point set).
+        std::vector<u32> fallen_points;
         // Its entities by id, as last built, and those only moved since
         // (posed or swung: moved again in place, if they can be).
         std::vector<Slot> slots;
@@ -402,7 +411,8 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
                  const std::unordered_map<world::EntityId, std::vector<render::MeshId>>* skinned_parts = nullptr,
                  const FigureDraws* figures = nullptr,
                  const std::unordered_map<world::EntityId, world::Transform>* grown = nullptr,
-                 const std::unordered_set<world::EntityId>* growing = nullptr);
+                 const std::unordered_set<world::EntityId>* growing = nullptr,
+                 const sim::ChoppedTrees* chopped = nullptr);
 
 // A kit piece placed by a kit entity: the piece's transform inside the
 // entity's (exact for uniform scales; a non-uniform entity scale stretches

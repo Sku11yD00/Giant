@@ -185,6 +185,7 @@ u64 EditorPanels::layout_signature() const {
     std::memcpy(&bits, &scale, sizeof bits);
     mix(bits);
     mix(std::hash<std::string>{}(m_state.layout.preset()));
+    mix(m_state.layout.muted_setting() ? 3u : 4u);
     return h;
 }
 
@@ -246,6 +247,9 @@ void EditorPanels::draw(const FrameInfo& frame) {
     }
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal)) {
         save();
+    }
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_M, ImGuiInputFlags_RouteGlobal)) {
+        run("mute_sounds", {{"on", !m_state.layout.muted()}});
     }
 
     // show_scatter_graph asked: its panel brought forward (its tab picked) until it takes the request.
@@ -700,6 +704,15 @@ void EditorPanels::draw_toolbar() {
             const bool on = m_state.physics->simulating();
             if (tool_button(on ? "Stop simulating" : "Simulate", on, "Things fall and move; stopping puts them back")) {
                 run("simulate", {{"on", !on}});
+            }
+        }
+        toolbar_gap();
+        {
+            // Lit while every sound is muted, so a muted editor is seen at a glance.
+            const bool muted = m_state.layout.muted();
+            if (tool_button(muted ? "Muted" : "Sound", muted,
+                            muted ? "Every sound muted: click to hear them again (Ctrl+M)" : "Mute every sound (Ctrl+M)")) {
+                run("mute_sounds", {{"on", !muted}});
             }
         }
         // The layout, at the right.
@@ -2335,6 +2348,22 @@ void EditorPanels::draw_look() {
     if (ImGui::SliderFloat("Film grain", &grain, 0.0f, 1.0f, "%.2f")) {
         run("set_render_settings", {{"film_grain", std::clamp(grain, 0.0f, 1.0f)}});
     }
+    ImGui::SeparatorText("Depth of field");
+    bool dof = r.depth_of_field;
+    if (ImGui::Checkbox("Depth of field", &dof)) run("set_render_settings", {{"depth_of_field", dof}});
+    ImGui::BeginDisabled(!r.depth_of_field);
+    const auto focus_slider = [&](const char* label, const char* key, float now, float lo, float hi, const char* format) {
+        float v = now;
+        if (ImGui::SliderFloat(label, &v, lo, hi, format, ImGuiSliderFlags_Logarithmic)) {
+            run("set_render_settings", {{key, std::clamp(v, lo, hi)}});
+        }
+    };
+    focus_slider("Focus", "dof_focus", r.dof_focus, 0.05f, 1000.0f, "%.2f m");
+    focus_slider("Sharp either side", "dof_range", r.dof_range, 0.0f, 1000.0f, "%.2f m");
+    focus_slider("Falloff", "dof_falloff", r.dof_falloff, 0.01f, 1000.0f, "%.2f m");
+    float dof_blur = r.dof_blur;
+    if (ImGui::SliderFloat("Blur", &dof_blur, 0.0f, 1.0f, "%.2f")) run("set_render_settings", {{"dof_blur", std::clamp(dof_blur, 0.0f, 1.0f)}});
+    ImGui::EndDisabled();
     if (m_state.look_zones_in > 0) {
         // (The picture shown has their look over these settings: said, so the sliders are not a puzzle.)
         ImGui::TextDisabled("%zu look zone%s here lay%s a look over these (get_look_zones).", m_state.look_zones_in,
@@ -2356,7 +2385,8 @@ void EditorPanels::draw_look() {
                                     {"grade_gain", ai::Json::array({1.0, 1.0, 1.0})},
                                     {"vignette", 0.0},
                                     {"vignette_start", 0.4},
-                                    {"film_grain", 0.0}});
+                                    {"film_grain", 0.0},
+                                    {"depth_of_field", false}});
     }
 }
 

@@ -867,5 +867,15 @@ GIANT_TEST("physics stress: 64 tracks growing every frame rescale their bodies, 
         const auto hit = f.physics.world().raycast({10.0, 1.0, at.z}, {-1.0f, 0.0f, 0.0f}, 20.0);
         GIANT_CHECK(hit && std::fabs(hit->point.x - 4.75) < 0.02);
     }
-    GIANT_CHECK(all / 239.0 < 4.0); // (a debug ASan build: a new shape and a wake query a body a frame)
+    // (A debug ASan build: a new shape and a wake query a body a frame. Under the thread sanitizer,
+    // which times nothing as it runs elsewhere, only that it has not gone wild: 4.15 ms was seen.)
+    double limit_ms = 4.0;
+#if defined(__SANITIZE_THREAD__)
+    limit_ms = 16.0;
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+    limit_ms = 16.0;
+#endif
+#endif
+    GIANT_CHECK(all / 239.0 < limit_ms);
 }

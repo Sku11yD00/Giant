@@ -731,7 +731,7 @@ def main():
     wanted = remembered(parse(sys.argv))
     if wanted["animations"] and wanted["character"] is None:
         raise SystemExit("--animations wants --character (given now or last time): the files' clips are added to her")
-    editor = Editor(wanted["editor"], wanted["options"], "sandbox", timeout=7 * 24 * 3600)
+    editor = Editor(wanted["editor"], wanted["options"], "sandbox", timeout=7 * 24 * 3600, muted=False)
     try:
         with tempfile.TemporaryDirectory() as folder:
             town_h = build_town(editor.tool, wanted["clock"])

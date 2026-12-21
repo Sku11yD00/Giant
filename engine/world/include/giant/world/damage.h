@@ -61,6 +61,11 @@ struct KeptTree {
     DVec3 position{};          // its foot's transform, lying
     Quat rotation{};
     Vec3 scale{1.0f, 1.0f, 1.0f};
+    // Chopped down: what lies is the tree above this height (metres over its foot), its stump
+    // standing (0: the whole tree fell); `logged`: that top was cut into logs (not drawn; the
+    // logs themselves are not kept).
+    float cut = 0.0f;
+    bool logged = false;
     bool operator==(const KeptTree&) const = default;
 };
 
