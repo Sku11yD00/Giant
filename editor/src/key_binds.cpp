@@ -24,7 +24,12 @@ constexpr std::array<std::string_view, static_cast<usize>(Key::count)> k_names =
     "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z",
     "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
     "left_ctrl", "left_shift", "left_alt", "left_super", "right_ctrl", "right_shift", "right_alt", "right_super",
+    // (A pad's: short, within a bind's 16 characters. lb/rb the shoulders, lt/rt the triggers, ls/rs the sticks pressed.)
+    "pad_a", "pad_b", "pad_x", "pad_y", "pad_lb", "pad_rb", "pad_lt", "pad_rt",
+    "pad_back", "pad_ls", "pad_rs", "pad_up", "pad_down", "pad_left", "pad_right",
 };
+static_assert(k_names[static_cast<usize>(Key::pad_a)] == "pad_a" && k_names[static_cast<usize>(Key::pad_right)] == "pad_right" &&
+              k_names[static_cast<usize>(Key::pad_back)] == "pad_back");
 static_assert(k_names[static_cast<usize>(Key::right_super)] == "right_super" && k_names[static_cast<usize>(Key::z)] == "z" &&
               k_names[static_cast<usize>(Key::n0)] == "0" && k_names[static_cast<usize>(Key::f12)] == "f12" &&
               k_names[static_cast<usize>(Key::tab)] == "tab" && k_names[static_cast<usize>(Key::del)] == "delete" &&

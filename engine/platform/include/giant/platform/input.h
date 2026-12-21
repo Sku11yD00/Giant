@@ -20,8 +20,14 @@ enum class Key : u16 {
     a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z,
     f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12,
     left_ctrl, left_shift, left_alt, left_super, right_ctrl, right_shift, right_alt, right_super,
+    // A gamepad's buttons (platform/gamepad.h), as keys: bound, moved and listed like any other.
+    // The triggers count as buttons once pulled half way. (Start is Key::escape: the menus'.)
+    pad_a, pad_b, pad_x, pad_y, pad_left_shoulder, pad_right_shoulder, pad_left_trigger, pad_right_trigger,
+    pad_back, pad_left_stick, pad_right_stick, pad_up, pad_down, pad_left, pad_right,
     count
 };
+
+constexpr bool is_pad_key(Key key) { return key >= Key::pad_a && key <= Key::pad_right; }
 
 enum class MouseButton : u8 { left, right, middle, x1, x2 };
 

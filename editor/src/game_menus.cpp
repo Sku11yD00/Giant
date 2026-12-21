@@ -1393,13 +1393,18 @@ bool GameMenus::update(const std::vector<platform::InputEvent>& events, float pi
                 }
                 const bool shift = (e.modifiers & platform::modifier::shift) != 0;
                 switch (e.key) {
+                // (A gamepad: its d-pad, or its left stick flicked, moves the focus; A presses, B goes back.)
                 case platform::Key::up:
+                case platform::Key::pad_up:
                 case platform::Key::w: ui->move_focus(screen, -1); break;
                 case platform::Key::down:
+                case platform::Key::pad_down:
                 case platform::Key::s: ui->move_focus(screen, +1); break;
                 case platform::Key::tab: ui->move_focus(screen, shift ? -1 : +1); break;
                 case platform::Key::enter:
+                case platform::Key::pad_a:
                 case platform::Key::space: ui->activate(screen); break;
+                case platform::Key::pad_b:
                 case platform::Key::escape:
                     if (m_menu == Menu::pause) close();
                     // (The main menu is left by its buttons only; the loading screen when the world is in.)
