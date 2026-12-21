@@ -662,4 +662,28 @@ GIANT_TEST("nav: where a corridor's regions join by a move taken one way only, t
     GIANT_CHECK(run(west) == SearchState::failed && !west.long_trip() && west.restarts() == 1);
     PathSearch plain(map, {50.25, 0.0, 32.25}, {10.25, 0.0, 32.25}, plain_limits());
     GIANT_CHECK(run(plain) == SearchState::failed && std::string(plain.reason()) == std::string(west.reason()));
+    // Searched again so, its tile is watched from the first sample on (a wall put up then starts it again).
+    PathSearch watched(map, {50.25, 0.0, 32.25}, {10.25, 0.0, 32.25}, always);
+    for (int k = 0; k < 10000 && watched.restarts() == 0 && watched.state() == SearchState::searching; ++k) watched.advance(64);
+    GIANT_CHECK(watched.restarts() == 1 && watched.state() == SearchState::searching);
+    watched.advance(64);
+    GIANT_CHECK(watched.tiles_read().count({0, 0}) == 1);
+
+    // A block whose every sample stands alone (steps too high all round): 255 regions, the last two samples
+    // sharing one, none left without (a walkable sample with no region would be no way's end).
+    NavTile rough;
+    rough.cell = {0, 0};
+    rough.version = 92;
+    rough.height.assign(usize{k_nav_side} * k_nav_side, 0.0f);
+    rough.walkable.assign(usize{k_nav_side} * k_nav_side, 1);
+    for (u32 j = 0; j < k_coarse_block; ++j) {
+        for (u32 i = 0; i < k_coarse_block; ++i) rough.height[usize{j} * k_nav_side + i] = static_cast<float>(i % 2 + 2 * (j % 2));
+    }
+    build_coarse(rough, 0.4f);
+    GIANT_CHECK(rough.coarse_first[1] - rough.coarse_first[0] == 255);
+    bool all = true;
+    for (u32 j = 0; j < k_coarse_block; ++j) {
+        for (u32 i = 0; i < k_coarse_block; ++i) all = all && rough.region[usize{j} * k_nav_side + i] != 0;
+    }
+    GIANT_CHECK(all && rough.region[usize{15} * k_nav_side + 15] == 255 && rough.coarse[rough.coarse_first[0] + 254u].samples == 2);
 }

@@ -227,6 +227,8 @@ private:
     u64 m_frame = 0;
     u64 m_built = 0;
     u64 m_now_spent = 0; // search_now_left: spent this frame
+    static constexpr usize k_ahead_tiles = 128; // tiles along a long way's line asked for when it is begun
+    u32 m_evict_wait = 0; // frames evict leaves the map alone (it found too few to drop)
     static constexpr u64 k_keep_every = 32; // frames between a running search's tiles marked used (well under evict's k_recent)
     struct Search {
         std::unique_ptr<nav::PathSearch> search;

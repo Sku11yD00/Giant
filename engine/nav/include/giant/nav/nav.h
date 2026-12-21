@@ -126,7 +126,8 @@ class NavMap {
 public:
     explicit NavMap(const NavSettings& settings = {}) : m_settings(settings) {}
 
-    // (A tile with no coarse map, one filled by hand, gets it here.)
+    // (A tile with no coarse map, one filled by hand, gets it here. One whose
+    // samples are changed after it has a coarse map: build_coarse again first.)
     void set_tile(NavTile tile);
     void remove_tile(world::CellCoord cell);
     void clear();
@@ -307,8 +308,10 @@ private:
     // reached: a way along a corridor across a hundred tiles keeps a few
     // megabytes, not a hundred tiles' worth.)
     std::unordered_map<world::CellCoord, u32, world::CellCoordHash> m_block_of; // cell -> into m_tables
-    std::vector<std::array<u32, k_coarse_side * k_coarse_side>> m_tables;      // per coarse block: into m_blocks (~0: none yet)
-    std::vector<std::vector<Seen>> m_blocks; // k_coarse_block x k_coarse_block each
+    std::vector<std::array<u32, k_coarse_side * k_coarse_side>> m_tables;      // per coarse block: its block's number (~0: none yet)
+    static constexpr u32 k_chunk = 32; // blocks (k_coarse_block x k_coarse_block samples each) a chunk
+    std::vector<std::unique_ptr<Seen[]>> m_chunks;
+    u32 m_block_count = 0;
     // Each tile read, its version as read (tiles not there are not kept:
     // their coming is what a missing search waits for).
     std::unordered_map<world::CellCoord, u64, world::CellCoordHash> m_read;
