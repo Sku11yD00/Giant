@@ -2,7 +2,8 @@
 along, from the bank), the close view again 0.7 s and 1.4 s later, the fastest water that is no fall from 4 m
 and 15 m, and the level stretch again with the river's flow set to 4 m/s. Round 2 adds a burst of 6 close views
 0.25 s apart (rv_close_b0..b5), the rapids spot straight down from 6 m (rv_seam_top) and in a wireframe/cluster
-debug view if one is offered (rv_seam_debug), and the level stretch at 1.5 m/s (rv_slow_*). Run from the folder with
+debug view if one is offered (rv_seam_debug), and the level stretch at 1.5 m/s (rv_slow_*). Round 3 adds the
+drift check (rv_drift_0..5, rv_slowdrift_0..5: straight down from 8 m, 0.15 s apart). Run from the folder with
 water_sandbox.py:
     python river_shots.py <full path>\\giant_editor.exe [--background]
 Pictures: screenshots/rv_*.png; camera, GPU and water pass times in rv_shots.txt."""
@@ -198,6 +199,19 @@ def main():
             sx, sz, sl = fq["x"], fq["z"], fq["level"]
             seam_eye, seam_look = (sx, sl + 6.0, sz), (sx + fdx * 0.05, sl, sz + fdz * 0.05)
             shot("seam_top", seam_eye, seam_look)
+            # Round 3: does the foam drift? Straight down from 8 m on the level stretch, downstream up the picture,
+            # 6 pictures 0.15 s apart (the times taken are written: the pattern should move speed x time).
+            (_, (ddx, ddz)) = water.at(level_river, lq["x"])
+            drift_eye = (lq["x"], lq["level"] + 8.0, lq["z"])
+            drift_look = (lq["x"] + ddx * 0.05, lq["level"], lq["z"] + ddz * 0.05)
+
+            def drift(tag, speed):
+                td = shot(f"{tag}_0", drift_eye, drift_look)
+                for i in range(1, 6):
+                    later(f"{tag}_{i}", td, 0.15 * i)
+                say(f"  {tag}: current {speed:.2f} m/s, downstream ({ddx:.3f}, {ddz:.3f}), camera "
+                    f"{tool('get_camera') if has_get_camera else '?'}")
+            drift("drift", lv)
             settings = tool("get_render_settings")
             say(f"get_render_settings: {settings}")
             choices = []
@@ -242,6 +256,7 @@ def main():
                     f"{next(b for b in tool('get_water')['water'] if b['name'] == level_river['name']).get('flow')}")
                 lx, lz = lq["x"], lq["z"]
                 say(f"  current at the spot now {math.hypot(*(at_points([[lx, lz]])[0].get('flow') or [0, 0])):.2f} m/s")
+                drift("slowdrift", math.hypot(*(at_points([[lx, lz]])[0].get('flow') or [0, 0])))
                 ts = shot("slow_close", *level_views["close"])
                 later("slow_close_t1", ts, 0.7)
                 later("slow_close_t2", ts, 1.4)
