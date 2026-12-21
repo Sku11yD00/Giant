@@ -1425,7 +1425,7 @@ def main() -> int:
         for expected in ("get_engine_info", "get_profiler", "set_profiler", "save_profile", "set_clear_color", "undo", "get_log", "quit_editor", "get_animation",
                          "get_swing", "find_path", "get_nav", "walk_to", "get_walker", "grow", "stop_growth", "get_growth", "growth_pulse", "set_growth_pulse", "get_growth_pulses", "set_footfalls", "follow", "stop_following", "get_followers", "offer_hand", "pick_up", "put_down", "withdraw_hand", "get_hands", "set_limbs", "get_limbs", "ride", "dismount", "get_ride", "order", "get_orders", "bind_key", "unbind_key", "press_key", "get_key_binds", "set_camera_rig", "remove_camera_rig", "get_camera_rigs", "use_camera_rig", "shake_camera", "set_trigger", "remove_trigger", "get_triggers", "enable_trigger", "get_footfalls", "play_sound", "speak",
                          "record_audio", "get_audio", "set_sound_emitter", "remove_sound_emitter", "get_sound_emitters", "play_sound_emitter",
-                         "set_reverb_zone", "remove_reverb_zone", "get_reverb_zones", "save_game", "load_game", "list_saves", "get_save",
+                         "set_reverb_zone", "remove_reverb_zone", "get_reverb_zones", "set_look_zone", "remove_look_zone", "get_look_zones", "save_game", "load_game", "list_saves", "get_save",
                          "set_autosave", "travel_player", "set_player_view", "set_player_start", "get_player_start", "get_game_ui", "set_game_ui", "show_toast", "ui_load_screen",
                          "ui_remove_screen", "ui_set_values", "ui_click", "ui_key", "get_ui_events",
                          "get_ui_screen", "ui_set_marker", "ui_remove_marker", "get_ui_markers", "ui_fade", "get_menu", "open_menu",
@@ -1468,6 +1468,16 @@ def main() -> int:
               f"a sound emitter is heard and the camera is in its reverb zone, got {emitter} {room}")
         tool("remove_sound_emitter", {"all": True})
         tool("remove_reverb_zone", {"all": True})
+        # A look zone where the camera is: its look is what the zones lay there; a graded, vignetted, grainy frame draws.
+        tool("set_look_zone", {"name": "smoke", "position": here, "size": 50, "temperature": 0.5, "vignette": 0.4, "exposure": -1,
+                               "film_grain": 0.3, "gain": [1.0, 0.9, 0.8]})
+        tool("set_render_settings", {"grade_tint": 0.1, "vignette": 0.2})
+        call("ping")
+        looks = tool("get_look_zones")
+        check(looks["view_in"] == 1 and abs(looks["look"]["temperature"] - 0.5) < 1e-6 and looks["zones"][0]["view_in"] == 1.0,
+              f"the camera is in its look zone, got {looks}")
+        tool("set_render_settings", {"grade_tint": 0, "vignette": 0})
+        check(tool("remove_look_zone", {"all": True})["count"] == 0, "look zones are removed")
         shot = tool("fire", {"origin": [0, 2, -200], "direction": [0, 0, 1], "resolve": True})
         check("heard" in shot and len(shot["heard"]["report"]["taps"]) >= 1, "a shot is heard")
 

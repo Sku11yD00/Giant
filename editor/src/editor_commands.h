@@ -515,6 +515,10 @@ struct EditorState {
     HitTargets* hits = nullptr;
     // LOD error and debug view: view state, not undoable.
     render::RenderSettings render_settings;
+    // The look zones' look where the view stood last frame (world::look_at), and how many had it:
+    // laid over render_settings for the frame, never written into them.
+    world::ZoneLook look_now;
+    usize look_zones_in = 0;
     // Last frame's renderer counts, updated by the main loop.
     render::RenderStats scene_stats;
     // The screen the window is on (HDR mode, brightness), updated by the
@@ -713,6 +717,14 @@ void register_profiler_commands(ai::CommandRegistry& registry, EditorState& stat
 // set_sound_emitter, remove_sound_emitter, get_sound_emitters, play_sound_emitter, set_reverb_zone,
 // remove_reverb_zone, get_reverb_zones (sound_commands.cpp).
 void register_sound_commands(ai::CommandRegistry& registry, EditorState& state);
+// set_look_zone, remove_look_zone, get_look_zones: places with a picture look of their own.
+void register_look_zone_commands(ai::CommandRegistry& registry, EditorState& state);
+// The frame's render settings with the zones' look laid over them (added, multiplied and held to
+// the settings' own ranges; a default look changes nothing).
+void lay_zone_look(render::RenderSettings& settings, const world::ZoneLook& look);
+// What a look's exposure stops multiply the frame's light by (Lighting::exposure): at once, in
+// every exposure mode, past auto exposure's limits.
+float zone_exposure(const world::ZoneLook& look);
 // Once a frame (main): finished copies said in the log, looked at again and picked in the Assets panel.
 void take_imports(EditorState& state);
 // The person's answer to EditorState::mods_scripts_request, given in the editor's window (the panels'

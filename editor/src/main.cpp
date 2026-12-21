@@ -1129,6 +1129,12 @@ int run(const Options& options) {
             input.sky.ground_color = state.scene.terrain.material.base_color;
         }
         input.settings = state.render_settings;
+        // The look of the places the view stands in (look zones), over the view's own settings.
+        state.look_now = world::look_at(state.scene.look_zones, input.view.position, &state.look_zones_in);
+        if (state.look_zones_in > 0) {
+            editor::lay_zone_look(input.settings, state.look_now);
+            input.lighting.exposure *= editor::zone_exposure(state.look_now);
+        }
         if (cutscene_export.taking_frames()) input.settings.supersampling = cutscene_export.job().supersampling; // (export_cutscene's)
         input.display_peak_nits = state.display.peak_nits;
         // (The far field begins where the far scatter's tiles do, if nearer: they have no mesh to show before it.)
