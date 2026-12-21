@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace giant::test {
@@ -50,7 +51,11 @@ int main(int argc, char** argv) {
     int shards = 1;
     for (int i = 1; i < argc; ++i) {
         if (std::strncmp(argv[i], "--shard=", 8) == 0) {
-            if (std::sscanf(argv[i] + 8, "%d/%d", &shard, &shards) != 2 || shards < 1 || shard < 1 || shard > shards) {
+            char* end = nullptr;
+            shard = static_cast<int>(std::strtol(argv[i] + 8, &end, 10));
+            const bool split = *end == '/';
+            shards = split ? static_cast<int>(std::strtol(end + 1, &end, 10)) : 0;
+            if (!split || *end != '\0' || shards < 1 || shard < 1 || shard > shards) {
                 std::fprintf(stderr, "bad %s: --shard=K/N with 1 <= K <= N\n", argv[i]);
                 return 2;
             }
