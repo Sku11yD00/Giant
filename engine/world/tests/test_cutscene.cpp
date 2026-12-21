@@ -240,6 +240,8 @@ GIANT_TEST("cutscenes: hostile text refused with what is wrong and where") {
                         "camera[0].focus must be from 0.05 to 100000"));
     GIANT_CHECK(refused(R"({"name": "a", "seconds": 5, "camera": [{"t": 0, "position": [0,0,0], "focus": 2, "focus_blur": 1.5}]})",
                         "camera[0].focus_blur"));
+    GIANT_CHECK(refused(R"({"name": "a", "seconds": 5, "camera": [{"t": 0, "position": [0,0,0], "focus_blur": 0.9}]})",
+                        "camera[0].focus_blur needs focus"));
     GIANT_CHECK(refused(R"({"name": "a", "seconds": 5, "camera": [{"t": 0, "position": [0,0,0], "focus": 2},
         {"t": 1, "position": [0,0,0]}]})", "camera[1].focus must be given on every camera key or none"));
     GIANT_CHECK(refused(R"({"name": "a", "seconds": 5, "camera": [{"t": 0, "position": [0,0,0], "yaw_degrees": 9}]})",
@@ -309,6 +311,9 @@ GIANT_TEST("cutscenes: a camera's focus is pulled from key to key by ratio, its 
     const std::string text = save_cutscene(c);
     Cutscene back;
     GIANT_CHECK(text.find("\"focus\"") != std::string::npos && !load_cutscene(text, back) && back == c);
+    // Eased: the pull follows the stretch's ease (smooth: slow at its ends, 10 m half way all the same).
+    c.camera[0].ease = CutsceneEase::smooth;
+    GIANT_CHECK(near(sample_camera(c, 1.0, nullptr).focus, 10.0, 1e-3) && sample_camera(c, 0.5, nullptr).focus < 3.0f);
     // The widest pull there can be stays finite.
     c.camera[0].focus = k_min_cutscene_focus;
     c.camera[1].focus = k_max_cutscene_focus;

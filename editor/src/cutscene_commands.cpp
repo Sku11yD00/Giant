@@ -63,9 +63,10 @@ Json fov_schema() {
 }
 Json focus_schema() {
     return number(world::k_min_cutscene_focus, world::k_max_cutscene_focus,
-                  "Depth of field in the shot: how far away the picture is sharp, metres (the sharp band and its "
-                  "falloff in proportion to it); on every key or none (none: the render settings'). Between keys "
-                  "it moves by ratio, as a lens is pulled.");
+                  "Depth of field in the shot: how far away the picture is sharp, metres (sharp within 15% of it "
+                  "either side, the blur whole 1.5 times it past that, and fading when focused beyond 20 m); on "
+                  "every key or none (none: the render settings'). Between keys it moves by ratio, as a lens is "
+                  "pulled.");
 }
 Json focus_blur_schema() {
     return number(0.0, 1.0, "How strong the blur away from `focus` is (set_render_settings' dof_blur; 0: none). "
@@ -526,8 +527,33 @@ CommandResult set_key(EditorState& state, CommandContext& context, const Json& a
         k.yaw_degrees = args.value("yaw", k.yaw_degrees);
         k.pitch_degrees = args.value("pitch", k.pitch_degrees);
         k.fov_degrees = args.value("vertical_fov_degrees", k.fov_degrees);
-        k.focus = args.value("focus", k.focus);
-        k.focus_blur = args.value("focus_blur", k.focus_blur);
+        if (args.contains("focus")) {
+            if (args["focus"].is_null()) {
+                // Taken off: off every key (a shot has a focus on all its keys or none).
+                if (args.contains("focus_blur")) return CommandResult::failure("focus_blur needs focus (focus is null: taken off)");
+                for (world::CameraKey& o : keys) {
+                    o.focus = 0.0f;
+                    o.focus_blur = world::CameraKey{}.focus_blur;
+                }
+                k.focus = 0.0f;
+                k.focus_blur = world::CameraKey{}.focus_blur;
+            } else {
+                k.focus = args["focus"].get<float>();
+                // A shot that had no focus has this one on every key from now (pulled by setting others).
+                if (!keys.empty() && keys[0].focus == 0.0f) {
+                    if (!at) k.focus_blur = world::CameraKey{}.focus_blur;
+                    const float blur = args.value("focus_blur", k.focus_blur);
+                    for (world::CameraKey& o : keys) {
+                        o.focus = k.focus;
+                        o.focus_blur = blur;
+                    }
+                }
+            }
+        }
+        if (args.contains("focus_blur")) {
+            if (k.focus == 0.0f) return CommandResult::failure("focus_blur needs focus");
+            k.focus_blur = args["focus_blur"].get<float>();
+        }
         if (look && !(*look == k.look_at)) {
             // Its look set or taken off: the facing it gets (set) or had (taken off) kept as its own yaw
             // and pitch (those not given), so taking the look off later keeps the view.
@@ -635,6 +661,10 @@ Json key_properties(bool removing) {
     p["pitch"] = pitch_schema();
     p["vertical_fov_degrees"] = fov_schema();
     p["focus"] = focus_schema();
+    p["focus"]["type"] = {"number", "null"};
+    p["focus"]["description"] = "A camera key's: how far away the picture is sharp, metres (see set_cutscene). On a "
+                                "cutscene whose keys have none, every key gets it (then set others to pull it); null "
+                                "takes the focus off every key.";
     p["focus_blur"] = focus_blur_schema();
     p["look_at"] = look_at_schema(true, true,
                                   "A camera key's: what it looks at, an entity's id (where it is drawn at that moment; it must "
@@ -1394,9 +1424,10 @@ void lay_shot_focus(render::RenderSettings& settings, const world::CameraPose& p
     settings.depth_of_field = true;
     settings.dof_focus = focus;
     // (As a lens's: what is sharp either side of the focus grows with how far off it is.)
-    settings.dof_range = 0.15f * focus;
-    settings.dof_falloff = 1.5f * focus;
-    settings.dof_blur = std::clamp(pose.focus_blur, 0.0f, 1.0f);
+    settings.dof_range = world::k_cutscene_focus_band * focus;
+    settings.dof_falloff = world::k_cutscene_focus_falloff * focus;
+    // (Focused far off, a lens is sharp nearly everywhere: the blur fades past k_cutscene_focus_far.)
+    settings.dof_blur = std::clamp(pose.focus_blur, 0.0f, 1.0f) * std::min(1.0f, world::k_cutscene_focus_far / focus);
 }
 
 void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& state) {
@@ -1477,7 +1508,8 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
     add(registry, state,
         {"set_cutscene_key",
          "Puts one key into a cutscene at `t` seconds, replacing the one there (within a microsecond): a camera "
-         "key (`position`, `yaw`, `pitch`, `vertical_fov_degrees`, `focus`, `focus_blur`, `ease`, `look_at`: an entity's id, {entity, "
+         "key (`position`, `yaw`, `pitch`, `vertical_fov_degrees`, `focus` (given to every key of a cutscene that "
+         "had none; null takes it off them all), `focus_blur`, `ease`, `look_at`: an entity's id, {entity, "
          "offset}, a point, \"own\", or null to take it off; set or taken off, the way it faces is kept as its yaw "
          "and pitch), or with `entity` (its track, made if "
          "it has none) or `track` (its place in `tracks`) a track's key (`position`, `rotation` {pitch, yaw, "
