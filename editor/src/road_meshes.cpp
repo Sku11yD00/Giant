@@ -312,13 +312,58 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
     const double ox = cell.x * world::k_cell_size, oz = cell.z * world::k_cell_size;
     RoadStrip strip;
     strip.across = across;
+    // The ground between a strip's points is not the strip's own triangles: its squares lie another
+    // way, and where it bends sharply (a footprint, a crater's wall and rim) it stood centimetres
+    // over them, more than the lift: ground showed through the road in patches. Each square of
+    // the strip is read at a few points inside it, and its corners raised until it clears them.
+    const auto clear_ground = [&](RoadStrip& made) {
+        const usize rows = made.along.size();
+        if (rows < 2) return;
+        std::vector<float> raise(made.points.size(), 0.0f);
+        static constexpr float k_inside[3] = {0.25f, 0.5f, 0.75f};
+        for (usize r = 0; r + 1 < rows; ++r) {
+            for (u32 c = 0; c + 1 < across; ++c) {
+                const usize ia = r * across + c, ib = ia + 1, id = ia + across, ie = id + 1;
+                const Vec3 a = made.points[ia], b = made.points[ib], d = made.points[id], e = made.points[ie];
+                float most = 0.0f;
+                for (const float s : k_inside) {
+                    for (const float t : k_inside) {
+                        // (road_mesh's triangles: a, d, b and b, d, e.)
+                        const Vec3 p = s + t <= 1.0f ? a + (b - a) * s + (d - a) * t : e + (d - e) * (1.0f - s) + (b - e) * (1.0f - t);
+                        const std::optional<double> h = terrain.height_at(ox + static_cast<double>(p.x), oz + static_cast<double>(p.z));
+                        if (h) most = std::max(most, static_cast<float>(*h) + k_lift - p.y);
+                    }
+                }
+                if (!(most > 0.0f)) continue;
+                for (const usize k : {ia, ib, id, ie}) raise[k] = std::max(raise[k], most);
+            }
+        }
+        for (usize k = 0; k < raise.size(); ++k) made.points[k].y += raise[k];
+    };
+    // (A row past each end of the run is read too, then dropped: a row's raise comes from the
+    // squares either side of it, so the next tile's strip, which shares the row, raises it the same.)
+    const u32 from = run.first > 0 ? run.first - 1 : run.first;
+    const u32 to = std::min<u32>(run.last + 2, static_cast<u32>(sp.size()) - 1);
+    std::vector<u32> which; // the spline sample of each row of `strip`
+    const auto drop_row = [&](usize r) {
+        strip.points.erase(strip.points.begin() + static_cast<std::ptrdiff_t>(r * across),
+                           strip.points.begin() + static_cast<std::ptrdiff_t>((r + 1) * across));
+        strip.along.erase(strip.along.begin() + static_cast<std::ptrdiff_t>(r));
+        strip.half.erase(strip.half.begin() + static_cast<std::ptrdiff_t>(r));
+        strip.side.erase(strip.side.begin() + static_cast<std::ptrdiff_t>(r));
+        which.erase(which.begin() + static_cast<std::ptrdiff_t>(r));
+    };
     const auto close = [&] {
+        clear_ground(strip);
+        if (!which.empty() && which.back() > run.last + 1) drop_row(which.size() - 1);
+        if (!which.empty() && which.front() < run.first) drop_row(0);
         if (strip.along.size() >= 2) out.push_back(std::move(strip));
         strip = RoadStrip{};
         strip.across = across;
+        which.clear();
     };
     std::vector<Vec3> row(across);
-    for (u32 i = run.first; i <= run.last + 1; ++i) {
+    for (u32 i = from; i <= to; ++i) {
         // The way along at the sample (from its neighbours), and across it.
         const u32 a = i > 0 ? i - 1 : i, b = i + 1 < sp.size() ? i + 1 : i;
         double dx = sp[b].x - sp[a].x, dz = sp[b].z - sp[a].z;
@@ -347,11 +392,22 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
             continue;
         }
         strip.points.insert(strip.points.end(), row.begin(), row.end());
+        which.push_back(i);
         strip.along.push_back(static_cast<float>(sp[i].along));
         strip.half.push_back(static_cast<float>(half));
         strip.side.push_back({static_cast<float>(sx), 0.0f, static_cast<float>(sz)});
     }
     close();
+    return out;
+}
+
+std::vector<RoadStrip> RoadMeshes::strips(const world::Terrain& terrain, world::CellCoord cell) const {
+    std::vector<RoadStrip> out;
+    const auto t = m_tiles.find(cell);
+    if (t == m_tiles.end()) return out;
+    for (const Run& run : t->second.runs) {
+        for (RoadStrip& one : strips_of(terrain, cell, run)) out.push_back(std::move(one));
+    }
     return out;
 }
 
@@ -519,8 +575,10 @@ void RoadMeshes::update(const world::Terrain& terrain, const world::GroundRecipe
                         const auto t = m_tiles.find(n);
                         if (t == m_tiles.end()) continue;
                         const Tile& tile = t->second;
-                        // (A ground sample of slack: a row's points read the squares round them.)
-                        const double slack = terrain.spacing();
+                        // (A ground sample of slack: a row's points read the squares round them; and
+                        // the row before and after the tile's own, about a metre on, is read for
+                        // their raise.)
+                        const double slack = terrain.spacing() + 2.0;
                         if (tile.x0 - slack <= x1 && tile.x1 + slack >= x0 && tile.z0 - slack <= z1 && tile.z1 + slack >= z0) {
                             mark(n);
                         }

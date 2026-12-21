@@ -94,14 +94,16 @@ public:
     // Tiles whose pieces (or their looks) changed since the last call.
     std::vector<world::CellCoord> take_changed();
     RoadMeshStats stats() const;
+    // The strips a tile's meshes would be made from now, of every road over it (tests and tools).
+    std::vector<RoadStrip> strips(const world::Terrain& terrain, world::CellCoord cell) const;
 
     // Whether a tile's road is wanted now (set by the owner: where the near ground's tile draws,
     // FarGround::draws_tile; empty: every tile with ground). A tile not wanted waits, marked,
     // until it is; one with no ground is not made (its ground arriving marks it).
     std::function<bool(world::CellCoord)> wanted;
 
-    // Metres the road floats over the ground (no flicker where the two meet), and its walls'
-    // depth.
+    // Metres the road floats over the ground (no flicker where the two meet; over the ground
+    // anywhere under a square of it, not only at its points), and its walls' depth.
     static constexpr float k_lift = 0.04f;
     static constexpr float k_skirt = 0.35f;
     // Tiles whose heights are read a frame (the rest wait), the most made by one job, and the
