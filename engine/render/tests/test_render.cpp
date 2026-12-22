@@ -6632,6 +6632,144 @@ GIANT_TEST("render: d3d12 a laid instance a few centimetres under the ground's t
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 a laid mesh's soft edge shows the ground's layers through it, frayed; its hard edge and its middle stay its own") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 48;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A red road 4 m wide along z, three points across, seen from straight above on green ground
+    // (a terrain layer). Its +x edge's vertices carry a soft edge's mark (their u a whole 4096
+    // repeats out a level: common.slang's laid_uv); its -x edge is hard.
+    const auto road = [](float level) {
+        geometry::TriangleMesh mesh;
+        for (const float z : {-40.0f, 40.0f}) {
+            for (const float x : {-2.0f, 0.0f, 2.0f}) {
+                geometry::Vertex v;
+                v.position = {x, 0.03f, z};
+                v.normal = {0.0f, 1.0f, 0.0f};
+                v.uv = {x * 0.25f + (x > 1.0f ? level * 4096.0f : 0.0f), z * 0.25f};
+                mesh.vertices.push_back(v);
+            }
+        }
+        for (const u32 c : {0u, 1u}) {
+            const u32 a = c, b = c + 1, d = c + 3, e = c + 4;
+            mesh.indices.insert(mesh.indices.end(), {a, d, b, b, d, e});
+        }
+        return mesh;
+    };
+    const MeshId soft_mesh = renderer->add_mesh(geometry::build_clusters(road(7.0f)));
+    const MeshId hard_mesh = renderer->add_mesh(geometry::build_clusters(road(0.0f)));
+    GIANT_CHECK(soft_mesh != k_no_mesh && hard_mesh != k_no_mesh);
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {400.0f, 1.0f, 400.0f};
+    instances[0].always_mesh = true;
+    instances[1].mesh = soft_mesh;
+    instances[1].material = 1;
+    instances[1].laid = true;
+    instances[1].always_mesh = true;
+    std::vector<Material> materials(2);
+    materials[0].terrain = true;
+    materials[0].base_color = {0.05f, 0.5f, 0.05f};
+    materials[1].base_color = {0.9f, 0.03f, 0.03f};
+    materials[1].roughness = 0.9f;
+    std::vector<TerrainLayer> layers(1);
+    layers[0].base_color = {0.05f, 0.5f, 0.05f};
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.tone_mapper = ToneMapper::linear;
+    frame.view.position = {0.0, 6.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.terrain_layers = layers;
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {1.0f, 1.0f, 1.0f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.05f, 0.05f, 0.05f};
+    const auto draw = [&] {
+        for (int i = 0; i < 3; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto soft = draw();
+    instances[1].mesh = hard_mesh;
+    const auto hard = draw();
+    const usize size = usize{k_w} * k_h * 4;
+    GIANT_CHECK(soft.size() == size && hard.size() == size);
+    if (soft.size() == size && hard.size() == size) {
+        const auto red = [](const std::vector<u8>& p, usize i) { return int{p[i]} > 2 * int{p[i + 1]} + 20; };
+        const auto green = [](const std::vector<u8>& p, usize i) { return int{p[i + 1]} > int{p[i]}; };
+        // The hard road: a red band across every row, green either side. Where it is (columns).
+        u32 first = k_w, last = 0;
+        for (u32 x = 0; x < k_w; ++x) {
+            if (red(hard, (usize{k_h / 2} * k_w + x) * 4)) {
+                first = std::min(first, x);
+                last = std::max(last, x);
+            }
+        }
+        GIANT_CHECK(first > 2 && last + 3 < k_w && last >= first + 16);
+        if (first > 2 && last + 3 < k_w && last >= first + 16) {
+            const u32 middle = (first + last) / 2;
+            usize hard_edge_red = 0, soft_edge_red = 0, soft_edge_green = 0, kept = 0, own = 0, lost = 0, inner = 0;
+            for (u32 y = 0; y < k_h; ++y) {
+                const usize row = usize{y} * k_w;
+                // (Its outermost pixel column on the soft side: the ground there, not the road.)
+                hard_edge_red += red(hard, (row + last - 1) * 4) ? usize{1} : usize{0};
+                soft_edge_red += red(soft, (row + last - 1) * 4) ? usize{1} : usize{0};
+                soft_edge_green += green(soft, (row + last - 1) * 4) ? usize{1} : usize{0};
+                // (The hard side and the half next to it: the road's own, to the pixel.)
+                for (u32 x = first; x + 1 < middle; ++x) {
+                    ++own;
+                    kept += red(soft, (row + x) * 4) ? usize{1} : usize{0};
+                }
+                // (The soft half: some of it frayed away, more than a little, not all.)
+                for (u32 x = middle + 1; x <= last; ++x) {
+                    ++inner;
+                    lost += red(soft, (row + x) * 4) ? usize{0} : usize{1};
+                }
+            }
+            std::printf("soft edge: columns %u to %u; edge red hard %zu soft %zu (green %zu) of %u; own %zu of %zu; soft half lost %zu of %zu\n",
+                        first, last, hard_edge_red, soft_edge_red, soft_edge_green, k_h, kept, own, lost, inner);
+            GIANT_CHECK(hard_edge_red == k_h);
+            GIANT_CHECK(soft_edge_red == 0 && soft_edge_green * 4 >= usize{k_h} * 3); // (greener than red nearly all along)
+            GIANT_CHECK(kept == own);
+            GIANT_CHECK(lost * 10 >= inner * 2 && lost * 10 <= inner * 8);
+        }
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 a dust puff hides what is behind it, lit; one behind the ground shows nothing") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

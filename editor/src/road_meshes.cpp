@@ -55,6 +55,11 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
                 v.position = s.points[usize{r} * n + c];
                 const float t = static_cast<float>(c) / static_cast<float>(n - 1) * 2.0f - 1.0f; // -1 left, 1 right
                 v.uv = {t * s.half[r] * per, s.along[r] * per};
+                if ((c == 0 || c + 1 == n) && s.soft.size() == usize{rows} * 2) {
+                    // (A soft edge's mark: road_meshes.h.)
+                    const float level = static_cast<float>(std::min<u32>(s.soft[usize{r} * 2 + (c == 0 ? 0 : 1)], k_road_soft_levels));
+                    v.uv.u += (c == 0 ? -1.0f : 1.0f) * level * k_road_soft_shift;
+                }
                 v.normal = {0.0f, 0.0f, 0.0f};
                 mesh.vertices.push_back(v);
                 ends.push_back(r == 0 || r + 1 == rows ? 1 : 0);
@@ -180,11 +185,13 @@ void RoadMeshes::follow(const world::GroundRecipe& recipe) {
         if (!is_road(s)) continue;
         const usize at = roads.size();
         usize found = m_roads.size();
-        if (at < m_roads.size() && taken[at] == 0 && m_roads[at].points == s.path && m_roads[at].tiling == s.road_tiling) {
+        if (at < m_roads.size() && taken[at] == 0 && m_roads[at].points == s.path && m_roads[at].tiling == s.road_tiling &&
+            m_roads[at].soft == s.road_soft_edge) {
             found = at;
         } else {
             for (usize k = 0; k < m_roads.size(); ++k) {
-                if (taken[k] == 0 && m_roads[k].points == s.path && m_roads[k].tiling == s.road_tiling) {
+                if (taken[k] == 0 && m_roads[k].points == s.path && m_roads[k].tiling == s.road_tiling &&
+                    m_roads[k].soft == s.road_soft_edge) {
                     found = k;
                     break;
                 }
@@ -200,6 +207,7 @@ void RoadMeshes::follow(const world::GroundRecipe& recipe) {
         Road r;
         r.points = s.path;
         r.tiling = s.road_tiling;
+        r.soft = s.road_soft_edge;
         r.look = look_of(s);
         r.spline = world::recipe_path_spline(s.path);
         if (r.spline.size() < 2) continue; // (as surfaced_paths: nothing to lay)
@@ -219,7 +227,7 @@ void RoadMeshes::follow(const world::GroundRecipe& recipe) {
             }
         }
         for (Stretch& st : r.stretches) {
-            u64 key = mix(0x7a11u, bits_of(r.tiling));
+            u64 key = mix(mix(0x7a11u, bits_of(r.tiling)), bits_of(r.soft));
             st.x0 = st.z0 = std::numeric_limits<double>::max();
             st.x1 = st.z1 = std::numeric_limits<double>::lowest();
             for (const auto& [first, last] : st.runs) {
@@ -274,6 +282,32 @@ void RoadMeshes::follow(const world::GroundRecipe& recipe) {
                 ++it;
             }
         }
+        // A soft edge is hard where it lies on another road (strips_of reads the tiles around), so a
+        // tile is made again too when a road on a tile next to it, whose stretch there comes
+        // within its own roads' box, changes. (Roads that pass each other clear stay apart.)
+        std::unordered_map<world::CellCoord, std::vector<std::pair<u32, const Stretch*>>, world::CellCoordHash> on_cell;
+        for (u32 r = 0; r < m_roads.size(); ++r) {
+            for (const Stretch& st : m_roads[r].stretches) on_cell[st.cell].emplace_back(r, &st);
+        }
+        std::vector<std::pair<world::CellCoord, u64>> with_near;
+        for (const auto& [c, fresh] : now) {
+            u64 key = fresh.key;
+            bool any = false;
+            for (i32 dz = -1; dz <= 1; ++dz) {
+                for (i32 dx = -1; dx <= 1; ++dx) {
+                    if (dx == 0 && dz == 0) continue;
+                    const auto beside = on_cell.find(world::CellCoord{c.x + dx, c.z + dz});
+                    if (beside == on_cell.end()) continue;
+                    for (const auto& [r, st] : beside->second) {
+                        if (st->x0 > fresh.x1 || st->x1 < fresh.x0 || st->z0 > fresh.z1 || st->z1 < fresh.z0) continue;
+                        key = mix(mix(mix(key, static_cast<u64>((dz + 1) * 3 + dx + 1)), r), st->key);
+                        any = true;
+                    }
+                }
+            }
+            if (any) with_near.emplace_back(c, key);
+        }
+        for (const auto& [c, key] : with_near) now.at(c).key = key;
         for (auto& [c, fresh] : now) {
             Tile& tile = m_tiles[c];
             const bool remake = tile.key != fresh.key;
@@ -394,6 +428,7 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
         strip.along.erase(strip.along.begin() + static_cast<std::ptrdiff_t>(r));
         strip.half.erase(strip.half.begin() + static_cast<std::ptrdiff_t>(r));
         strip.side.erase(strip.side.begin() + static_cast<std::ptrdiff_t>(r));
+        strip.soft.erase(strip.soft.begin() + static_cast<std::ptrdiff_t>(r * 2), strip.soft.begin() + static_cast<std::ptrdiff_t>(r * 2 + 2));
         at.erase(at.begin() + static_cast<std::ptrdiff_t>(r * across), at.begin() + static_cast<std::ptrdiff_t>((r + 1) * across));
         which.erase(which.begin() + static_cast<std::ptrdiff_t>(r));
     };
@@ -409,6 +444,38 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
     };
     std::vector<Vec3> row(across);
     std::vector<std::array<double, 2>> row_at(across);
+    // A soft edge (road_meshes.h): none where the edge lies on another road's surface, or on a
+    // far part of this road's own (a loop over itself), so roads join without a verge between.
+    const u8 soft_level = static_cast<u8>(std::lround(std::clamp(road.soft, 0.0f, 1.0f) * static_cast<float>(k_road_soft_levels)));
+    std::vector<Run> about;
+    if (soft_level != 0) {
+        for (i32 dz = -1; dz <= 1; ++dz) {
+            for (i32 dx = -1; dx <= 1; ++dx) {
+                const auto near = m_tiles.find(world::CellCoord{cell.x + dx, cell.z + dz});
+                if (near != m_tiles.end()) about.insert(about.end(), near->second.runs.begin(), near->second.runs.end());
+            }
+        }
+    }
+    const auto on_another = [&](double x, double z, double along) {
+        for (const Run& other : about) {
+            const std::vector<world::RecipePathSample>& os = m_roads[other.road].spline;
+            for (u32 k = other.first; k <= other.last && k + 1 < os.size(); ++k) {
+                const world::RecipePathSample &p = os[k], &q = os[k + 1];
+                const double reach = 0.5 * static_cast<double>(std::max(p.width, q.width));
+                // (Its own road: only parts well along from here, past where a bend brings them near.)
+                if (other.road == run.road && std::abs(0.5 * (p.along + q.along) - along) < 4.0 * reach + 2.0 * static_cast<double>(widest)) {
+                    continue;
+                }
+                const double ex = q.x - p.x, ez = q.z - p.z;
+                const double length = ex * ex + ez * ez;
+                const double t = length > 0.0 ? std::clamp(((x - p.x) * ex + (z - p.z) * ez) / length, 0.0, 1.0) : 0.0;
+                const double hx = x - (p.x + t * ex), hz = z - (p.z + t * ez);
+                const double half_there = 0.5 * (static_cast<double>(p.width) + (static_cast<double>(q.width) - static_cast<double>(p.width)) * t);
+                if (hx * hx + hz * hz < half_there * half_there) return true;
+            }
+        }
+        return false;
+    };
     for (u32 i = from; i <= to; ++i) {
         // The way along at the sample (from its neighbours), and across it.
         const u32 a = i > 0 ? i - 1 : i, b = i + 1 < sp.size() ? i + 1 : i;
@@ -442,6 +509,9 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
         at.insert(at.end(), row_at.begin(), row_at.end());
         which.push_back(i);
         strip.along.push_back(static_cast<float>(sp[i].along));
+        for (const u32 c : {0u, across - 1}) {
+            strip.soft.push_back(soft_level != 0 && !on_another(row_at[c][0], row_at[c][1], sp[i].along) ? soft_level : u8{0});
+        }
         strip.half.push_back(static_cast<float>(half));
         strip.side.push_back({static_cast<float>(sx), 0.0f, static_cast<float>(sz)});
     }
@@ -602,7 +672,7 @@ void RoadMeshes::update(const world::Terrain& terrain, const world::GroundRecipe
             break;
         }
         const Road& r = m_roads[k++];
-        if (r.points != s.path || r.tiling != s.road_tiling || !(r.look == look_of(s))) {
+        if (r.points != s.path || r.tiling != s.road_tiling || r.soft != s.road_soft_edge || !(r.look == look_of(s))) {
             same = false;
             break;
         }

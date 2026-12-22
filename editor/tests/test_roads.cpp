@@ -366,6 +366,106 @@ GIANT_TEST("road meshes: a road clears the ground anywhere under it, in a footpr
     }
 }
 
+GIANT_TEST("road mesh: a soft edge's vertices and its wall's carry its mark, a whole 4096 repeats of u a level; the rest and a hard edge none") {
+    RoadStrip s;
+    s.across = 3;
+    for (u32 r = 0; r < 4; ++r) {
+        const float z = static_cast<float>(r) * 2.0f;
+        for (const float x : {-3.0f, 0.0f, 3.0f}) s.points.push_back({x, 1.0f, z});
+        s.along.push_back(z);
+        s.half.push_back(3.0f);
+        s.side.push_back({1.0f, 0.0f, 0.0f});
+        // (The left edge soft, less so on its last row; the right hard.)
+        s.soft.push_back(r == 3 ? 2 : static_cast<u8>(k_road_soft_levels));
+        s.soft.push_back(0);
+    }
+    const geometry::TriangleMesh mesh = road_mesh({s}, 2.0f, 0.35f);
+    usize marked = 0, plain = 0;
+    for (const geometry::Vertex& v : mesh.vertices) {
+        const float level = std::round(v.uv.u / k_road_soft_shift);
+        const float u = v.uv.u - level * k_road_soft_shift; // (as the shaders take it)
+        if (v.position.x < -2.9f) {
+            // The left edge (its top, and its wall down to the skirt): out to -x, the level its row's.
+            GIANT_CHECK(level == (v.position.z > 5.9f ? -2.0f : -static_cast<float>(k_road_soft_levels)));
+            GIANT_CHECK(u <= -1.5f + 1e-2f && u >= -1.5f - 0.35f * 0.5f - 1e-2f);
+            ++marked;
+        } else {
+            GIANT_CHECK(level == 0.0f);
+            GIANT_CHECK(std::abs(u - v.position.x * 0.5f) < 0.35f * 0.5f + 1e-3f);
+            ++plain;
+        }
+    }
+    GIANT_CHECK(marked >= 4 * 3 && plain >= 4 * 4); // (top, wall top and wall bottom a row; the right has all three too)
+    // No soft flags: as before, no vertex moved.
+    s.soft.clear();
+    for (const geometry::Vertex& v : road_mesh({s}, 2.0f, 0.35f).vertices) GIANT_CHECK(std::abs(v.uv.u) < 3.0f);
+}
+
+GIANT_TEST("road meshes: a road's edges are soft by its setting, hard where they lie on another road; a road moved on the next tile makes this one again") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {191, 127}}, {"samples", 32}, {"height", 5}}).ok);
+    const world::Terrain& terrain = f.state.scene.terrain;
+    const auto road = [](std::vector<world::RecipePathPoint> path, float soft) {
+        world::RecipeStep s;
+        s.kind = world::RecipeStepKind::path;
+        s.surface = world::PathSurface::road;
+        s.path = std::move(path);
+        s.road_soft_edge = soft;
+        return s;
+    };
+    // One along x through tile (0, 0), one across it along z; a third far off on tile (2, 1).
+    world::GroundRecipe recipe;
+    recipe.steps = {road({{4.0, 30.0, 6.0f}, {60.0, 30.0, 6.0f}}, 1.0f), road({{32.0, 4.0, 6.0f}, {32.0, 60.0, 6.0f}}, 0.5f),
+                    road({{140.0, 80.0, 6.0f}, {180.0, 120.0, 6.0f}}, 0.0f)};
+    RoadMeshes roads(nullptr);
+    roads.finish(terrain, recipe);
+    // Each edge point: soft unless it lies on the other road (the crossing's square about (32, 30)).
+    usize soft_points = 0, hard_points = 0;
+    for (const RoadStrip& s : roads.strips(terrain, {0, 0})) {
+        const usize rows = s.along.size(), n = s.across;
+        GIANT_CHECK(s.soft.size() == rows * 2);
+        if (s.soft.size() != rows * 2) continue;
+        const bool along_x = std::abs(s.side[0].z) > 0.5f; // (its side runs along z: the first road)
+        for (usize r = 0; r < rows; ++r) {
+            for (const usize side : {usize{0}, usize{1}}) {
+                const Vec3 p = s.points[r * n + (side == 0 ? 0 : n - 1)];
+                const bool on_other = along_x ? std::abs(p.x - 32.0f) < 2.99f : std::abs(p.z - 30.0f) < 2.99f;
+                const bool clear = along_x ? std::abs(p.x - 32.0f) > 3.01f : std::abs(p.z - 30.0f) > 3.01f;
+                const u8 level = s.soft[r * 2 + side];
+                if (on_other) {
+                    GIANT_CHECK(level == 0);
+                    ++hard_points;
+                } else if (clear) {
+                    GIANT_CHECK(level == (along_x ? k_road_soft_levels : 4u)); // (0.5 of 7 levels, rounded)
+                    ++soft_points;
+                }
+            }
+        }
+    }
+    GIANT_CHECK(soft_points > 20 && hard_points >= 8);
+    // A hard-edged road: no flag set.
+    for (const RoadStrip& s : roads.strips(terrain, {2, 1})) {
+        for (const u8 level : s.soft) GIANT_CHECK(level == 0);
+    }
+    // A road arriving on the next tile over, its side lying over the first road's end, makes
+    // this tile again (its edge there turns hard); the far tile is left as it is.
+    roads.take_changed();
+    const RoadMeshStats before = roads.stats();
+    recipe.steps.push_back(road({{66.0, 4.0, 14.0f}, {66.0, 60.0, 14.0f}}, 1.0f));
+    roads.finish(terrain, recipe);
+    const RoadMeshStats after = roads.stats();
+    GIANT_CHECK(after.built >= before.built + 2 && after.built <= before.built + 3); // (tile (0, 0) again and the new road's (1, 0); not (2, 1))
+    usize end_hard = 0;
+    for (const RoadStrip& s : roads.strips(terrain, {0, 0})) {
+        const usize rows = s.along.size(), n = s.across;
+        if (std::abs(s.side[0].z) < 0.5f || s.soft.size() != rows * 2) continue;
+        for (usize r = 0; r < rows; ++r) {
+            if (s.points[r * n].x > 59.5f) end_hard += (s.soft[r * 2] == 0 ? usize{1} : usize{0}) + (s.soft[r * 2 + 1] == 0 ? usize{1} : usize{0});
+        }
+    }
+    GIANT_CHECK(end_hard >= 2);
+}
+
 GIANT_TEST("ground recipe: a road's colour or wear changed alone is one undo step") {
     Fixture f;
     GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {127, 63}}, {"samples", 64}, {"height", 5}}).ok);

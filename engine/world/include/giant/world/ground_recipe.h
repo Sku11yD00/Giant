@@ -221,6 +221,11 @@ struct RecipeStep {
     float road_roughness = 0.75f;
     MaterialMaps road_maps;
     float road_tiling = 4.0f;
+    // How far a road's surface frays into the ground along its sides, 0 (a hard edge) to 1 (its
+    // outermost strip, about a ground sample wide, fades into the ground's own shading under it
+    // with a ragged outline; RoadMeshes marks the edge, the renderer blends). Not where its edge
+    // lies on another road: roads join without a verge between them.
+    float road_soft_edge = 1.0f;
     // How worn a trail or road looks, 0 (new) to 1 (RoadWear: a road's cracks, patches and
     // potholes, a trail's ruts and mud holes, scattered along it, the same each time).
     float wear = 0.0f;
