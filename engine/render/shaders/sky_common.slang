@@ -1624,8 +1624,8 @@ Falling falling_drops(Sky s, float3 color, float3 dir, float distance) {
 static const float k_bolt_radiance = 4000.0; // the channel's brightness at bolt_light 1 (the sun's disc is 2000 x sun_light)
 static const float k_bolt_core = 0.5;        // metres: the channel's seen radius (the glare of a few centimetres of plasma)
 static const float k_bolt_glow = 40.0;       // metres: the glow round it (its light in the air and the rain) ends this far out
-static const float k_bolt_glow_core = 6.0;   // metres: where the glow has fallen to half
-static const float k_bolt_glow_light = 0.0015; // the glow's brightness beside the channel, of the channel's own
+static const float k_bolt_glow_core = 4.0;   // metres: where the glow has fallen to half
+static const float k_bolt_glow_light = 0.0003; // the glow's brightness beside the channel, of the channel's own (at 0.0015 a bolt 100 m off had a white halo a fifth of the view wide)
 // The bolt's shape, made on the CPU (src/bolt_shape.h): the main channel's 97
 // points, then three side channels of 25; a point's w is how bright the segment
 // from the one before it is (0: a channel's first). Balls round runs of 7

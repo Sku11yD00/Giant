@@ -2909,7 +2909,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   and only the segments of those it passes, takes
   the brightest segment (no beads where two meet), each at least a pixel
   wide and fainter by its width there (no crawl far off) with a soft glow
-  round it in metres (half at 6 m, gone at 40 m: the same band at any
+  round it in metres (half at 4 m, gone at 40 m: the same band at any
   picture size), hidden by anything nearer along the ray and by
   the cloud before it (the share, by distance, of the cloud along the ray
   that lies in front: a bolt down a rain shaft shows through the rain, the
