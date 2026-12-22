@@ -428,6 +428,53 @@ GIANT_TEST("world: cloth saves and loads, only when set, and hangs from entities
     }
 }
 
+GIANT_TEST("world: ropes save and load, only when set, within their ranges, and hang from entities alone") {
+    Scene scene;
+    Entity chain = named("Chain");
+    chain.shape = Shape::rope;
+    chain.rope.end = {0.0f, -3.0f, 4.0f};
+    chain.rope.hold_end = false;
+    chain.rope.slack = 1.5f;
+    chain.rope.thickness = 0.08f;
+    chain.rope.look = RopeLook::chain;
+    chain.rope.weight = 4.0f;
+    scene.add(chain);
+    Entity plain = named("Line");
+    plain.shape = Shape::rope; // the default rope: still written (it is one)
+    scene.add(plain);
+    scene.add(named("Rock"));
+    const std::string text = save_scene(scene);
+    GIANT_CHECK(text.find("\"rope\": {") != text.rfind("\"rope\": {"));
+    Scene loaded;
+    GIANT_CHECK(!load_scene(text, loaded).has_value());
+    GIANT_CHECK(loaded.find(1) && loaded.find(1)->shape == Shape::rope && loaded.find(1)->rope == chain.rope);
+    GIANT_CHECK(loaded.find(2) && loaded.find(2)->rope == RopeSettings{});
+    GIANT_CHECK(loaded.find(3) && loaded.find(3)->rope == RopeSettings{} && loaded.find(3)->shape == Shape::cube);
+    GIANT_CHECK(save_scene(loaded) == text);
+    GIANT_CHECK(rope_problem(RopeSettings{}).empty() && rope_problem(chain.rope).empty());
+    RopeSettings odd;
+    odd.end = {0.0f, 0.01f, 0.0f};
+    GIANT_CHECK(!rope_problem(odd).empty());
+    odd.end = {90.0f, 90.0f, 0.0f};
+    GIANT_CHECK(!rope_problem(odd).empty());
+    odd = {};
+    odd.slack = 0.9f;
+    GIANT_CHECK(!rope_problem(odd).empty());
+    odd = {};
+    odd.weight = NAN;
+    GIANT_CHECK(!rope_problem(odd).empty());
+    for (const char* bad_scene :
+         {R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"look": "wire"}}]})",
+          R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"slack": 9}}]})",
+          R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"end": [0, 0, 0]}}]})",
+          R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"end": [90, 90, 0]}}]})",
+          R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{"shape": "rope"}]}]})",
+          R"({"format": "giant-scene", "version": 1, "scatter": [{"name": "s", "items": [{"shape": "rope"}]}]})"}) {
+        Scene bad;
+        GIANT_CHECK(load_scene(bad_scene, bad).has_value());
+    }
+}
+
 GIANT_TEST("world: swing settings save and load, only when set, within their ranges") {
     Scene scene;
     Entity sign = named("Sign");

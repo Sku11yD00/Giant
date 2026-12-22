@@ -3,6 +3,7 @@
 // physics' blows reaching them and the cloth (connect_blows). View state,
 // not undoable.
 #include "cloth_state.h"
+#include "rope_state.h"
 #include "editor_commands.h"
 #include "hit_targets.h"
 #include "physics_state.h"
@@ -69,6 +70,10 @@ void connect_blows(EditorState& state) {
         if (state.cloth != nullptr) {
             state.cloth->catch_up(state.scene, state.scene.untaken_changes());
             state.cloth->cloths().blast(point, radius, impulse);
+        }
+        if (state.ropes != nullptr) {
+            state.ropes->catch_up(state.scene, state.scene.untaken_changes());
+            state.ropes->ropes().blast(point, radius, impulse);
         }
     };
 }

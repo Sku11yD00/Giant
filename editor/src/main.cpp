@@ -57,6 +57,7 @@
 #include "scatter_placer.h"
 #include "animation_state.h"
 #include "cloth_state.h"
+#include "rope_state.h"
 #include "hair_state.h"
 #include "pose_bakes.h"
 #include "people_list.h"
@@ -715,6 +716,10 @@ int run(const Options& options) {
     state.animation = &animation;
     editor::ClothState cloth(renderer.get()); // likewise
     state.cloth = &cloth;
+    editor::RopeState ropes(renderer.get()); // likewise
+    state.ropes = &ropes;
+    // The ground under a rope's points: the terrain's height (it lies on land, not on floors or bodies).
+    const sim::Ropes::Ground rope_ground = [&state](double x, double z) { return state.scene.terrain.height_at(x, z); };
     editor::HairState hair(renderer.get(), &meshes); // likewise: its grooms leave first
     state.hair = &hair;
     editor::PoseBakes pose_bakes(renderer.get(), &meshes); // its meshes leave the renderer before it goes
@@ -1127,6 +1132,7 @@ int run(const Options& options) {
         meshes.follow_animations(state.scene);
         animation.follow_now(state.scene, meshes, state.scene.untaken_changes());
         cloth.follow(state.scene, state.scene.untaken_changes());
+        ropes.follow(state.scene, state.scene.untaken_changes());
         hair.follow(state.scene, state.scene.untaken_changes());
         swing.follow(state.scene, state.scene.untaken_changes());
         effects.follow(state.scene, state.scene.untaken_changes());
@@ -1136,6 +1142,8 @@ int run(const Options& options) {
         std::vector<world::EntityId> redraw = animation.take_redraw();
         const std::vector<world::EntityId> cloth_redraw = cloth.take_redraw();
         redraw.insert(redraw.end(), cloth_redraw.begin(), cloth_redraw.end());
+        const std::vector<world::EntityId> rope_redraw = ropes.take_redraw();
+        redraw.insert(redraw.end(), rope_redraw.begin(), rope_redraw.end());
         const std::vector<world::EntityId> walker_redraw = walkers.take_redraw();
         redraw.insert(redraw.end(), walker_redraw.begin(), walker_redraw.end());
         const std::vector<world::EntityId> ragdoll_redraw = ragdolls.take_redraw();
@@ -1172,6 +1180,7 @@ int run(const Options& options) {
         moved.insert(moved.end(), grown_ids.begin(), grown_ids.end());
         const std::vector<world::CellCoord> tree_redraw = physics.take_tree_redraw();
         textures.update(); // cooked since last frame: uploaded, a budget's worth
+        scene_frame.ropes = &ropes.meshes();
         editor::scene_frame(state.scene, *renderer, meshes, scene_frame, &terrain_meshes, &far_ground, &scatter,
                             &physics.poses(), redraw, &physics.piece_poses(), &physics.fallen_trees(), tree_redraw,
                             &animation.copies(), &cloth.meshes(), moved, &swing.poses(), &walkers.poses(),
@@ -2032,6 +2041,7 @@ int run(const Options& options) {
         cloth.update(weather.wind(), state.camera.position, game_delta); // drawn as it moved next frame
         hair.update(weather.wind(), state.camera.position, game_delta);  // likewise
         swing.update(weather.wind(), state.camera.position, game_delta);
+        ropes.update(weather.wind(), state.camera.position, game_delta, state.scene.terrain.empty() ? nullptr : &rope_ground);
         mark(editor::FramePhase::cloth);
         editor::event_effects_frame(state, game_delta); // this frame's dust thrown up, running feet
         effects.follow(state.scene, state.scene.untaken_changes());

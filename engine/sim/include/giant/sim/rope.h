@@ -1,0 +1,182 @@
+// Ropes and chains (world::RopeSettings, Shape::rope): a line of points
+// between an end held at the entity's origin and another held `end` away
+// (or hanging free), that sags under its weight, swings in the wind, is
+// thrown by blasts and lies on the ground under it.
+//
+//   Ropes ropes;
+//   ropes.set(id, entity.rope, entity.transform);       // when it changes
+//   ropes.step(seconds, wind, camera, &ground, &jobs);  // each frame
+//   ropes.push(at, radius, velocity);                   // a gust, a hand
+//   ropes.blast(at, radius, impulse);                   // a blast, outwards
+//   const Ropes::Line* line = ropes.find(id);
+//   line->skin(matrices);                               // its pose: a matrix a point
+//
+// Each line is simulated in its entity's space (so moving the entity moves
+// it whole): Verlet points, each `spacing` from the next, at most
+// k_max_rope_points (a long rope has longer pieces, not more). The wind
+// pushes on it as on a cylinder its thickness across (the push across the
+// rope: along it the air slips by). The ground is asked for once a frame
+// for each point of the lines that move (on the caller's thread), and a
+// point never goes under it.
+//
+// Work is bounded (rule 9): at most max_simulated lines and max_points
+// points move a frame (the nearest the camera within `distance`; the rest
+// hold their last pose), in fixed steps of `step_seconds`, at most
+// max_steps a frame (time past that is dropped). A line that has come to
+// rest in calm air sleeps until the wind rises, it is pushed, or it is
+// moved. It carries no load and nothing collides with it: what it looks
+// like, not what it holds. View state: nothing of it is saved.
+#pragma once
+
+#include "giant/core/jobs.h"
+#include "giant/core/math.h"
+#include "giant/core/types.h"
+#include "giant/core/wind.h"
+#include "giant/world/scene.h"
+
+#include <functional>
+#include <map>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace giant::sim {
+
+// The most points on a line, and the spacing aimed for between them
+// (metres); a line has at least 3.
+inline constexpr u32 k_max_rope_points = 64;
+inline constexpr float k_rope_spacing = 0.15f;
+
+struct RopeSettingsSim {
+    u32 max_simulated = 64;   // lines that move a frame, nearest first
+    u32 max_points = 2048;    // and their points, in all (the nearest line always moves)
+    double distance = 80.0;   // metres from the camera: farther ones hold still
+    float step_seconds = 1.0f / 60.0f;
+    u32 max_steps = 4;        // a frame
+    u32 iterations = 12;      // the pieces' lengths put back, a step
+    float gravity = 9.81f;    // m/s²
+    float air_density = 1.2f; // kg/m³
+};
+
+struct RopeStats {
+    u32 lines = 0;
+    u32 simulated = 0; // last step: lines that moved
+    u32 asleep = 0;    // last step: within reach but resting
+    u32 steps = 0;     // last step: fixed steps taken
+    u32 grounded = 0;  // last step: points lying on the ground
+    u64 resets = 0;    // in all: lines put back at rest after going wrong (numbers not finite)
+};
+
+// `settings` with every number in its range (one that is none: its default).
+world::RopeSettings clean(const world::RopeSettings& settings);
+// How long it is: its ends' distance times its slack (metres).
+float rope_length(const world::RopeSettings& settings);
+// How many points simulate it.
+u32 rope_points(const world::RopeSettings& settings);
+// Where it hangs before anything moves it, in its entity's space: `out`'s
+// points spread along it from the origin's end (`down`: which way is down
+// there, unit). Between held ends a sag about as long as the rope; an end
+// free, straight down.
+void rope_at_rest(const world::RopeSettings& settings, const Vec3& down, std::span<Vec3> out);
+
+class Ropes {
+public:
+    // The height of the ground (world y) under a point (world x, z); none: no ground there.
+    using Ground = std::function<std::optional<double>(double x, double z)>;
+
+    class Line {
+    public:
+        // `down`: which way it hangs as it is made, in its space (unit).
+        Line(const world::RopeSettings& settings, const Vec3& down);
+
+        const world::RopeSettings& settings() const { return m_settings; }
+        float metres() const { return m_length; }
+        float spacing() const { return m_spacing; }
+        // Point 0 is the end at the origin. Where each lies on the straight
+        // rope its mesh is made as (along `end`'s direction, `spacing`
+        // apart) and where it is now, in the line's space.
+        const std::vector<Vec3>& rest() const { return m_rest; }
+        const std::vector<Vec3>& points() const { return m_points; }
+        bool held(u32 index) const { return m_inverse_mass[index] == 0.0f; }
+        // Its pose: a matrix per point, from where it lies on the straight
+        // rope to where it is, turned as the rope runs there (carried
+        // along it without twisting), and a sphere around it (centre,
+        // radius) in the line's space.
+        void skin(std::vector<Mat4>& out) const;
+        Vec3 bounds_center() const { return m_center; }
+        float bounds_radius() const { return m_radius; }
+        // Changes whenever its points move (never the same twice).
+        u64 version() const { return m_version; }
+        bool asleep() const { return m_asleep; }
+        u32 grounded() const { return m_grounded; }
+
+    private:
+        friend class Ropes;
+        // One fixed step under gravity and wind (both in the line's
+        // space; `up` the world's up there). Returns the most any point
+        // moved, or -1 when a number went wrong.
+        float advance(float dt, const Vec3& gravity, const Vec3& wind, const Vec3& up, float air_density, u32 iterations);
+        void bound();
+        void reset(const Vec3& down);
+        void wake() { m_asleep = false; m_still_steps = 0; m_slow_steps = 0; }
+
+        world::RopeSettings m_settings;
+        float m_length = 0.0f;
+        float m_spacing = 0.0f;
+        std::vector<Vec3> m_rest;
+        std::vector<Vec3> m_points;
+        std::vector<Vec3> m_previous;
+        std::vector<float> m_inverse_mass; // 0: held
+        // The ground under each point, as a height along `up` in the
+        // line's space (very low: none), asked for before the step.
+        std::vector<float> m_floor;
+        Vec3 m_center{};
+        float m_radius = 0.0f;
+        u64 m_version = 1;
+        bool m_asleep = false;
+        u32 m_still_steps = 0;
+        u32 m_slow_steps = 0;
+        u32 m_grounded = 0;
+        float m_time = 0.0f; // seconds of steps not yet taken
+    };
+
+    explicit Ropes(const RopeSettingsSim& settings = {}) : m_settings(settings) {}
+
+    // Adds the line or follows changes to it: new settings make it again
+    // (hanging at rest); a new place moves it whole. Bad numbers are clamped.
+    void set(world::EntityId id, const world::RopeSettings& settings, const world::Transform& place);
+    void remove(world::EntityId id);
+    void clear();
+    // Time moves on: the nearest lines in reach move under `wind`, over
+    // `ground` (null: none). With `jobs`, lines step on its workers
+    // (`ground` is only called here, on the caller's thread).
+    void step(double seconds, const WindState& wind, const DVec3& camera, const Ground* ground = nullptr, JobSystem* jobs = nullptr);
+    // Every free point within `radius` metres of `at` (world) gains
+    // `velocity` (m/s, world), less towards the edge. Wakes what it reaches.
+    void push(const DVec3& at, float radius, const Vec3& velocity);
+    // A blast: the same, but each point gains speed away from `at`: the
+    // blow's `impulse` (N s) over the line's weight (at most 30 m/s), less
+    // towards the edge.
+    void blast(const DVec3& at, float radius, float impulse);
+
+    const Line* find(world::EntityId id) const;
+    const std::map<world::EntityId, Line>& lines() const { return m_lines; }
+    const world::Transform* place(world::EntityId id) const;
+    RopeStats stats() const;
+    const RopeSettingsSim& settings() const { return m_settings; }
+
+private:
+    RopeSettingsSim m_settings;
+    std::map<world::EntityId, Line> m_lines;
+    std::map<world::EntityId, world::Transform> m_places;
+    std::vector<std::pair<double, world::EntityId>> m_near; // scratch
+    std::vector<Line*> m_moving;                             // scratch
+    std::vector<Vec3> m_wind;                                // scratch: each moving line's, in its space
+    std::vector<Vec3> m_down;                                // scratch: gravity, in its space
+    std::vector<Vec3> m_up;                                  // scratch: the world's up, in its space
+    std::vector<u32> m_steps;                                // scratch
+    std::vector<u8> m_broke;                                 // scratch
+    RopeStats m_stats;
+};
+
+} // namespace giant::sim

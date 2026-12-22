@@ -1093,7 +1093,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
                  if (id != 0) {
                      const world::Entity* e = state.scene.find(id);
                      if (e == nullptr) return CommandResult::failure("no entity " + std::to_string(id));
-                     if (e->shape == world::Shape::decal || e->shape == world::Shape::cloth) {
+                     if (e->shape == world::Shape::decal || world::hangs(e->shape)) {
                          return CommandResult::failure("a decal or cloth cannot be the player's figure");
                      }
                      if (e->body != world::BodyKind::none) {

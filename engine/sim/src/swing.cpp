@@ -73,7 +73,8 @@ bool can_swing(world::Shape shape) {
     case world::Shape::mesh:
     case world::Shape::kit: return true;
     case world::Shape::decal:
-    case world::Shape::cloth: return false;
+    case world::Shape::cloth:
+    case world::Shape::rope: return false;
     }
     return false;
 }

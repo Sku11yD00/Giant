@@ -1758,6 +1758,7 @@ void EditorPanels::draw_properties() {
     if (kits) shapes.push_back("kit");
     shapes.push_back("decal");
     shapes.push_back("cloth");
+    shapes.push_back("rope");
     const char* current = world::to_string(e->shape);
     int shape = 0;
     for (usize i = 0; i < shapes.size(); ++i) {
@@ -1858,6 +1859,35 @@ void EditorPanels::draw_properties() {
         float stiffness = e->cloth.stiffness;
         if (ImGui::SliderFloat("Stiffness", &stiffness, 0.0f, 1.0f)) {
             set("cloth", {{"stiffness", std::clamp(stiffness, 0.0f, 1.0f)}});
+        }
+    }
+    if (e->shape == world::Shape::rope) {
+        float end[3] = {e->rope.end.x, e->rope.end.y, e->rope.end.z};
+        if (ImGui::DragFloat3("Other end", end, 0.02f, -100.0f, 100.0f, "%.2f m")) {
+            world::RopeSettings tried = e->rope;
+            tried.end = {end[0], end[1], end[2]};
+            if (world::rope_problem(tried).empty()) set("rope", {{"end", {end[0], end[1], end[2]}}}); // (0.05 to 100 m away)
+        }
+        bool held = e->rope.hold_end;
+        if (ImGui::Checkbox("Other end held", &held)) {
+            set("rope", {{"hold_end", held}});
+        }
+        float slack = e->rope.slack;
+        if (ImGui::SliderFloat("Slack", &slack, 1.0f, 3.0f, "%.2f x")) {
+            set("rope", {{"slack", std::clamp(slack, 1.0f, 3.0f)}});
+        }
+        float thickness = e->rope.thickness;
+        if (ImGui::SliderFloat("Thickness", &thickness, 0.005f, 0.5f, "%.3f m", ImGuiSliderFlags_Logarithmic)) {
+            set("rope", {{"thickness", std::clamp(thickness, 0.005f, 0.5f)}});
+        }
+        int look = static_cast<int>(e->rope.look);
+        const char* const looks[] = {"rope", "chain"};
+        if (ImGui::Combo("Drawn as", &look, looks, IM_ARRAYSIZE(looks))) {
+            set("rope", {{"look", looks[look]}});
+        }
+        float rope_weight = e->rope.weight;
+        if (ImGui::SliderFloat("Weight", &rope_weight, 0.01f, 50.0f, "%.2f kg/m", ImGuiSliderFlags_Logarithmic)) {
+            set("rope", {{"weight", std::clamp(rope_weight, 0.01f, 50.0f)}});
         }
     }
     if (sim::can_swing(e->shape)) {

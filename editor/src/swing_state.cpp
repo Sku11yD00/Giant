@@ -27,7 +27,8 @@ bool own_size(world::Shape shape, const std::string& mesh, const render::Rendere
     }
     case world::Shape::kit:
     case world::Shape::decal:
-    case world::Shape::cloth: return false;
+    case world::Shape::cloth:
+    case world::Shape::rope: return false;
     }
     return false;
 }
