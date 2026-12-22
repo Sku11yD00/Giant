@@ -105,6 +105,16 @@ static const float k_face_fall_most = 12.0; // and at most (faster, the pattern 
 static const float k_aerated = 0.85;        // how much of the deep's colour gives way to it, at most
 static const float k_aerated_light = 0.78;  // of the froth's light it gives back (at 0.55 the gaps read as grey smudges on the white: PC water_sandbox4)
 static const float k_foam_albedo = 0.8;
+
+// The sky the water mirrors, with its clouds: the clear sky's light that way (`clear`: the sky view's, which has
+// no cloud in it) towards the cloud's own grey, by how much of the sky the clouds cover; the grey as bright as
+// the sky's light from overhead (`overhead`: the ambient table's, which has the deck in it). Without it the
+// sea under an overcast mirrored a clear blue sky: navy water under a grey sky (PC water_light1).
+float3 clouded_sky(Sky s, float3 clear, float3 overhead) {
+    const float clouded = (s.flags & 1u) != 0u ? saturate(s.cloud_cover) : 0.0;
+    const float grey = dot(overhead, float3(0.2126, 0.7152, 0.0722));
+    return lerp(clear, float3(grey, grey, grey), clouded);
+}
 // The water's edge: its surface (mirror, glint, foam) fades into the bed over the last few centimetres, the
 // line lapping in and out, so it is no hard line along the ground's triangles (PC 12-17: "stylized" edges).
 static const float k_edge_depth = 0.08;     // metres of water over which the surface comes in
@@ -1028,7 +1038,7 @@ float3 shade_below(Frame f, bool screen_on, bool sky_on, Sky sky, Look look, flo
         const float cos_t = saturate(dot(t, n));
         fresnel = k_water_f0 + (1.0 - k_water_f0) * pow(1.0 - cos_t, 5.0);
         const float3 t_up = normalize(float3(t.x, max(t.y, 0.01), t.z));
-        above = sky_on ? sample_sky(sky, t_up) : ambient_light(f, t_up);
+        above = sky_on ? clouded_sky(sky, sample_sky(sky, t_up), ambient_light(f, float3(0.0, 1.0, 0.0))) : ambient_light(f, t_up);
         // What the screen shows that way (as if far), where that lies above the water.
         const float4 far_clip = to_clip(f, p + t_up * 1.0e4);
         if (far_clip.w > 1e-4) {
@@ -1500,7 +1510,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // lit voxel world in front of that where the screen will not show it.
     const float3 r = reflect(v, n);
     const float3 r_up = normalize(float3(r.x, max(r.y, 0.01), r.z));
-    float3 mirrored = sky_on ? sample_sky(sky, r_up) : ambient_light(f, r_up);
+    float3 mirrored = sky_on ? clouded_sky(sky, sample_sky(sky, r_up), ambient_light(f, float3(0.0, 1.0, 0.0))) : ambient_light(f, r_up);
     // The world mirrored in its still surface (planar reflections, src/mirror.h:
     // this water is the frame's reflector): what the mirrored view drew along
     // the mirror direction, sharp, behind the camera and off screen too. A
