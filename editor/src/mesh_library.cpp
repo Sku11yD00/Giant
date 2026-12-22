@@ -744,7 +744,7 @@ std::shared_ptr<const AssemblySource> chop_assembly(const std::string& base, std
 // The pale wood a cut shows.
 world::Material cut_wood_look() {
     world::Material look;
-    look.base_color = {0.72f, 0.55f, 0.35f};
+    look.base_color = {0.56f, 0.42f, 0.25f}; // (fresh sapwood: paler than this glares in the sun beside bark)
     look.roughness = 0.8f;
     return look;
 }

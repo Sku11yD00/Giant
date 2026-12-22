@@ -701,6 +701,45 @@ GIANT_TEST("forest: a chopped-down tree's top is cut into logs sized to its trun
     GIANT_CHECK(forest.chop({0, 0}, 0, {9.75, 1.1, 10.0}, from, 25.0f).hit);
 }
 
+GIANT_TEST("forest: a falling top and rolling logs are shown as moving, and at rest once they lie still") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ground(physics);
+    Forest forest(physics);
+    TreeSpot a = tree(0, {10.0, 0.0, 10.0});
+    a.log_length = 2.0f;
+    a.chop_at = 1.1f;
+    forest.set_cell({0, 0}, 1, {a});
+    forest.flush({0.0, 0.0, 0.0});
+    const Vec3 from{1.0f, 0.0f, 0.0f};
+    GIANT_CHECK(forest.chop({0, 0}, 0, {9.75, 1.1, 10.0}, from, 1000.0f).felled);
+    GIANT_CHECK(!fallen(forest, {0, 0}, 0)->moving); // (not yet seen to move)
+    run(physics, forest, 20);
+    GIANT_CHECK(fallen(forest, {0, 0}, 0)->moving);
+    // It comes to rest: shown so with one last redraw, and none after.
+    int steps = 0;
+    for (; steps < 3000 && fallen(forest, {0, 0}, 0)->moving; steps += 10) run(physics, forest, 10);
+    GIANT_CHECK(!fallen(forest, {0, 0}, 0)->moving);
+    forest.take_redraw();
+    run(physics, forest, 60);
+    GIANT_CHECK(forest.take_redraw().empty());
+    // Its logs: moving as they drop from where the top lay, and still within a few seconds
+    // (their spin damped: capsules on level ground would roll on for half a minute).
+    GIANT_CHECK(forest.chop({0, 0}, 0, {0.0, 0.0, 0.0}, from, 1000.0f).logged);
+    run(physics, forest, 10);
+    const auto rolling = [&] {
+        usize n = 0;
+        for (const FallenLog& l : forest.fallen().at({0, 0}).logs) n += l.moving ? 1 : 0;
+        return n;
+    };
+    GIANT_CHECK(forest.fallen().at({0, 0}).logs.size() == 3 && rolling() > 0);
+    for (steps = 0; steps < 600 && rolling() > 0; steps += 10) run(physics, forest, 10);
+    GIANT_CHECK(rolling() == 0 && steps < 600);
+    forest.take_redraw();
+    run(physics, forest, 60);
+    GIANT_CHECK(forest.take_redraw().empty());
+}
+
 GIANT_TEST("forest: a tree kept chopped down keeps its stump, and its logged top stays away") {
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);

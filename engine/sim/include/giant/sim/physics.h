@@ -94,6 +94,9 @@ struct BodyDesc {
     float mass = 0.0f;
     float friction = 0.6f;
     float restitution = 0.1f;
+    // How fast its spin dies away on its own (a share of it each second; 0.05: next to nothing).
+    // More for what rolls on and on (a log on level ground: a round shape has no rolling friction).
+    float angular_damping = 0.05f;
     Vec3 linear_velocity{};
     Vec3 angular_velocity{}; // radians a second
     // The game's own tag (an entity id): handed back by queries.

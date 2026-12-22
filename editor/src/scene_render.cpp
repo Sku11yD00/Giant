@@ -708,6 +708,9 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
         const world::Kit* kit = nullptr;
         std::vector<Piece> pieces; // a kit's, looked up once
     };
+    // (Set while a falling tree's or a rolling log's pieces are put: render::Instance::moves,
+    // so each frame of the fall costs the voxel world nothing; at rest it goes in, once.)
+    bool put_moving = false;
     const auto put = [&](const world::Transform& t, render::MeshId mesh, u32 material) {
         render::Instance i;
         i.position = t.position;
@@ -715,6 +718,7 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
         i.scale = t.scale;
         i.mesh = mesh;
         i.material = material;
+        i.moves = put_moving;
         ++out.users[material];
         cell.instances.push_back(i);
     };
@@ -868,16 +872,21 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
             if (cell.instances.size() + cell.decals.size() >= most) break;
             if (f.point >= placed.points.size()) continue;
             const world::ScatterPoint& p = placed.points[f.point];
+            put_moving = f.moving;
             if (f.cut > 0.0f) {
                 draw(p, f.at, {f.logged ? Cut::gone : Cut::top, 0, 0.0f});
+                put_moving = false;
                 draw(p, p.transform, {Cut::stump, 0, 0.0f});
             } else {
                 draw(p, f.at, {});
             }
+            put_moving = false;
         }
         for (const sim::FallenLog& l : lying->logs) {
             if (cell.instances.size() + cell.decals.size() >= most) break;
+            put_moving = l.moving;
             if (l.point < placed.points.size()) draw(placed.points[l.point], l.at, {Cut::log, 0, 0.0f});
+            put_moving = false;
         }
     }
     if (chopped != nullptr) {

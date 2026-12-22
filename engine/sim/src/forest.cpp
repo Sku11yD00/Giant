@@ -12,6 +12,9 @@ namespace giant::sim {
 namespace {
 
 constexpr float k_pi = 3.14159265358979f;
+// A log's spin dies away in a second or two on level ground (a capsule has no rolling friction:
+// it rolled for half a minute, drawn anew, its shadow too, every frame); down a slope it still rolls.
+constexpr float k_log_spin_damping = 0.6f;
 
 // The trunk's axis: the foot's up.
 Vec3 axis_of(const world::Transform& at) {
@@ -653,6 +656,7 @@ usize Forest::after_step() {
     std::set_union(m_blending.begin(), m_blending.end(), stepped.begin(), stepped.end(),
                    std::back_inserter(m_blend_scratch));
     m_blending.clear();
+    m_now_moving.clear();
     for (const BodyId body : m_blend_scratch) {
         if (const auto log = m_by_log.find(body); log != m_by_log.end()) {
             // A log: drawn between steps like the fallen trees.
@@ -672,7 +676,9 @@ usize Forest::after_step() {
             }
             for (Log& l : m_cells.at(log->second).logs) {
                 if (l.body != body) continue;
-                if (l.at.position == position && l.at.rotation == rotation) break;
+                m_now_moving.push_back(body);
+                if (l.moving && l.at.position == position && l.at.rotation == rotation) break;
+                l.moving = true;
                 l.at.position = position;
                 l.at.rotation = rotation;
                 if (std::find(logs_moved.begin(), logs_moved.end(), log->second) == logs_moved.end()) logs_moved.push_back(log->second);
@@ -704,10 +710,37 @@ usize Forest::after_step() {
                                          [](const FallenTree& a, u32 p) { return a.point < p; });
         if (at == fc.trees.end() || at->point != t.spot.point) continue;
         const world::Transform now{position, rotation, t.spot.at.scale};
-        if (now == at->at) continue;
+        m_now_moving.push_back(body);
+        if (at->moving && now == at->at) continue;
+        at->moving = true;
         at->at = now;
         redraw(owner->second.cell);
     }
+    // Those that moved the last time and not this: at rest, drawn as such once (m_blend_scratch
+    // is in order, so both lists are).
+    for (const BodyId body : m_shown_moving) {
+        if (std::binary_search(m_now_moving.begin(), m_now_moving.end(), body)) continue;
+        if (const auto log = m_by_log.find(body); log != m_by_log.end()) {
+            for (Log& l : m_cells.at(log->second).logs) {
+                if (l.body != body) continue;
+                l.moving = false;
+                if (std::find(logs_moved.begin(), logs_moved.end(), log->second) == logs_moved.end()) logs_moved.push_back(log->second);
+                break;
+            }
+            continue;
+        }
+        const auto owner = m_by_body.find(body);
+        if (owner == m_by_body.end()) continue; // (gone since)
+        const auto lying = m_fallen.find(owner->second.cell);
+        if (lying == m_fallen.end()) continue;
+        const u32 point = m_cells.at(owner->second.cell).trees[owner->second.index].spot.point;
+        const auto at = std::lower_bound(lying->second.trees.begin(), lying->second.trees.end(), point,
+                                         [](const FallenTree& a, u32 p) { return a.point < p; });
+        if (at == lying->second.trees.end() || at->point != point || !at->moving) continue;
+        at->moving = false;
+        redraw(owner->second.cell);
+    }
+    m_shown_moving.swap(m_now_moving);
     for (const world::CellCoord c : logs_moved) {
         show_logs(c, m_cells.at(c));
         redraw(c);
@@ -981,7 +1014,7 @@ void Forest::show_logs(world::CellCoord coord, const Cell& cell) {
     fc.serial = cell.serial;
     fc.logs.clear();
     fc.logs.reserve(cell.logs.size());
-    for (const Log& l : cell.logs) fc.logs.push_back({cell.trees[l.tree].spot.point, l.index, l.at});
+    for (const Log& l : cell.logs) fc.logs.push_back({cell.trees[l.tree].spot.point, l.index, l.at, l.moving});
 }
 
 void Forest::make_logs(world::CellCoord coord, Cell& cell, Chop& chop) {
@@ -1027,6 +1060,7 @@ void Forest::make_logs(world::CellCoord coord, Cell& cell, Chop& chop) {
         d.mass = std::max(1.0f, m_settings.density * k_pi * r * r * length);
         d.friction = 0.9f;
         d.restitution = 0.05f;
+        d.angular_damping = k_log_spin_damping;
         descs.push_back(d);
     }
     if (logs.empty()) return;
