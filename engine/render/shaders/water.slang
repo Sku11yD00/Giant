@@ -140,13 +140,13 @@ static const float k_line_full = 2.0;        // m/s: as many as there are, from 
 static const float k_line_share = 0.012;     // of a running river's surface under foam lines (about, counted over a
                                              // 20 x 12 m stretch; past where a line is seen, the river carries it evenly)
 static const float k_stand_from = 2.5;       // m/s: standing waves on level water from here (in rapids always)
-static const float k_stand_slope = 0.1;     // metres a metre: a standing wave's face, at most (0.3, on waves 4 and 8 m
+static const float k_stand_slope = 0.06;     // metres a metre: a standing wave's face, at most (0.3, on waves 4 and 8 m
                                              // long: each far face one flat pale slab across a 9 m stream, PC water_rivers2)
 static const float k_stand_long = 2.0;       // metres: a standing wave's length at most (a river's are a few to its width)
 static const float2 k_froth_cell = float2(2.0, 0.75);  // a river's froth on its course: its lumps, metres long and wide (and halves to an eighth;
                                                        // every cell's length along the course a power of two of a metre: course_noise wraps with it)
 static const float2 k_froth_patch = float2(16.0, 4.0); // the patches they gather in
-static const float2 k_course_warp = float2(4.0, 1.5);  // metres the froth's place is pushed about, along and across
+static const float2 k_course_warp = float2(2.5, 1.5);  // metres the froth's place is pushed about, along and across
 static const float k_line_at = 0.86;         // the lace from which a foam line is drawn
 static const float k_line_width = 0.25;      // metres: about the widest a foam line is (past a pixel twice it: their even share)
 static const float k_froth_share = 0.9;      // of a fast level river's patches under froth, by k_froth_full

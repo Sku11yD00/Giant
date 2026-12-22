@@ -194,6 +194,19 @@ bool shore_crosses_itself(std::span<const WaterPoint> p) {
     return false;
 }
 
+void lake_row(const Water& lake, double z, std::vector<double>& out) {
+    out.clear();
+    if (!lake.visible || lake.kind != WaterKind::lake || lake.outline.size() < 3) return;
+    // (inside()'s crossings, each by the same sum: the same answer as its own.)
+    const std::span<const WaterPoint> shore = lake.outline;
+    for (usize i = 0, j = shore.size() - 1; i < shore.size(); j = i++) {
+        const WaterPoint& a = shore[i];
+        const WaterPoint& b = shore[j];
+        if ((a.z > z) != (b.z > z)) out.push_back(a.x + (z - a.z) / (b.z - a.z) * (b.x - a.x));
+    }
+    std::sort(out.begin(), out.end());
+}
+
 std::optional<WaterHere> water_part_at(const Water& w, usize segment, double x, double z, double& nearness) {
     nearness = 0.0;
     if (!w.visible) return std::nullopt;

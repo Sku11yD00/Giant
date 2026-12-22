@@ -13,6 +13,7 @@
 
 #include <array>
 #include <optional>
+#include <vector>
 #include <span>
 #include <string>
 #include <string_view>
@@ -62,6 +63,11 @@ std::optional<WaterHere> water_at(std::span<const Water> waters, double x, doubl
 // water_at takes the nearest stretch. A river ends square across at its first
 // and last points, as it is drawn (none past them). Hidden: none.
 std::optional<WaterHere> water_part_at(const Water& water, usize segment, double x, double z, double& nearness);
+// A lake's shore crossed by the line along x at `z`: where, lowest x first (`out` filled anew). A place on
+// the line is in the lake (water_part_at's answer, to the bit) when the crossings at an x over its own are
+// odd in number. For a caller asking of a whole row of places (the shore map): a row's cost is the shore's
+// points once, not once a place. Not a lake, hidden or under three points: none.
+void lake_row(const Water& lake, double z, std::vector<double>& out);
 
 // The ground a body covers, x and z (a sea: everywhere, false).
 bool water_bounds(const Water& water, double& min_x, double& min_z, double& max_x, double& max_z);

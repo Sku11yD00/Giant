@@ -516,7 +516,7 @@ Renderer::~Renderer() {
                                       m_histogram_readback[2]}) {
         m_device.destroy(b);
     }
-    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_b, m_cover, m_cover_falling, m_sky_multi,
+    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_b, m_cover, m_cover_falling, m_shore[0], m_shore[1], m_sky_multi,
                                        m_sky_aerial, m_sky_aerial_through, m_sky_ambient, m_air_light}) {
         m_device.destroy(t);
     }
@@ -7066,6 +7066,49 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // (What the water pass sees of the water, for the choice of a reflector: water_seen.)
     extras.water_seen = m_water_seen.valid() ? m_device.write_descriptor(m_water_seen) : data.frame.descriptor;
     extras.water_seen_on = m_water_seen.valid() && frame.settings.water ? 1u : 0u;
+    // The shore map: a new one written into the texture not in use (three frames after the last at
+    // the soonest: the frames still on the GPU read the other), then that one in use.
+    extras.shore = data.frame.descriptor;
+    m_stats.water_shore = false;
+    {
+        const WaterShoreInput& shore = frame.water_shore;
+        const usize cells = static_cast<usize>(k_water_shore_cells) * k_water_shore_cells;
+        if (shore.version == 0 || shore.levels.size() != cells || !frame.settings.water || !frame.settings.wet_shores) {
+            m_shore_version = 0;
+        } else if (shore.version != m_shore_version &&
+                   (m_shore_written_frame == ~u64{0} || m_device.frames_completed() >= m_shore_written_frame + 3)) {
+            const u32 next = m_shore_written_frame == ~u64{0} ? 0u : 1u - m_shore_live;
+            if (!m_shore[next].valid()) {
+                rhi::TextureDesc desc;
+                desc.width = k_water_shore_cells;
+                desc.height = k_water_shore_cells;
+                desc.format = rhi::Format::r32_float;
+                desc.usage = rhi::TextureUsage::sampled;
+                desc.name = "water: shore map";
+                m_shore[next] = m_device.create_texture(desc);
+            }
+            const std::span<const u8> bytes(reinterpret_cast<const u8*>(shore.levels.data()), shore.levels.size_bytes());
+            if (m_shore[next].valid() && m_device.write_texture(m_shore[next], 0, 0, bytes)) {
+                m_shore_live = next;
+                m_shore_version = shore.version;
+                m_shore_written_frame = m_device.frames_completed();
+                m_shore_x = shore.origin_x;
+                m_shore_z = shore.origin_z;
+                m_shore_base = shore.base;
+                m_shore_cell = std::clamp(std::isfinite(shore.cell) ? shore.cell : 1.0f, 0.01f, 1000.0f);
+            }
+        }
+        if (m_shore_version != 0 && m_shore[m_shore_live].valid()) {
+            const DVec3& eye = frame.view.position;
+            extras.shore_on = 1u;
+            extras.shore = m_device.read_descriptor(m_shore[m_shore_live]);
+            extras.shore_x = static_cast<float>(m_shore_x - eye.x);
+            extras.shore_z = static_cast<float>(m_shore_z - eye.z);
+            extras.shore_cell = m_shore_cell;
+            extras.shore_lift = static_cast<float>(eye.y - m_shore_base);
+            m_stats.water_shore = true;
+        }
+    }
     if (m_mirror_drawn && shade_mirror(cmd, data, frame, push, extras, sky)) {
         const MirrorView& mirror = *m_mirror;
         extras.planar = m_device.read_descriptor(m_mirror_targets[m_mirror_set].radiance);
