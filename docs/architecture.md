@@ -3242,7 +3242,9 @@ moved, turned off or given other numbers, and the ground follows.
   pass: the cost is the ground's shading on the roads' outermost strip.
   An edge point lying on another road's surface (or on a far part of its
   own road, a loop) is left hard, so roads join without a verge between
-  them (past a road's very end is not on it); a tile is made again when
+  them (past a road's very end is not on it; each road lies 12 mm over
+  the one given before it, of every five, so crossing surfaces never
+  share a height and flicker); a tile is made again when
   another road's stretch on a tile beside it, coming within its own
   roads' box, changes.
 - **Stomped roads and trails (roads piece 3).** While simulating, each

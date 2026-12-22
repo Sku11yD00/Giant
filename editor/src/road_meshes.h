@@ -117,6 +117,10 @@ public:
     // Metres the road floats over the ground (no flicker where the two meet; over the ground
     // anywhere under a square of it, not only at its points), and its walls' depth.
     static constexpr float k_lift = 0.04f;
+    // A road lies this much higher for each road given before it (of every k_over_roads), so
+    // crossing roads' surfaces do not share a height.
+    static constexpr float k_over = 0.012f;
+    static constexpr u32 k_over_roads = 5;
     // The most a point is raised over its own ground to clear the ground between points.
     static constexpr float k_most_raise = 0.25f;
     static constexpr float k_skirt = 0.35f;

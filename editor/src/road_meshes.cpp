@@ -494,6 +494,9 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
             }
         }
     }
+    // (Where roads cross, the one given later lies on top: each a little over the one before, so
+    // two surfaces never share a height and flicker.)
+    const double stacked = static_cast<double>(run.road % k_over_roads) * static_cast<double>(k_over);
     const auto on_another = [&](double x, double z, double along, double width) {
         for (const Near& piece : about) {
             const std::vector<world::RecipePathSample>& os = m_roads[piece.road].spline;
@@ -535,7 +538,7 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
                 whole = false;
                 break;
             }
-            row[c] = {static_cast<float>(x - ox), static_cast<float>(*h + k_lift), static_cast<float>(z - oz)};
+            row[c] = {static_cast<float>(x - ox), static_cast<float>(*h + k_lift + stacked), static_cast<float>(z - oz)};
             row_at[c] = {x, z};
         }
         if (!whole) {
