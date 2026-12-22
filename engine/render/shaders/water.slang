@@ -368,6 +368,44 @@ bool bed_ground(WaterBed w, float2 xz, out float height, out float2 rise) {
     rise = float2(lerp(b - a, d - c, f.y), lerp(c - a, d - b, f.x)) / w.spacing;
     return true;
 }
+// The ground's rise a metre over a wider span (k_bed_span samples either way, between the samples as the
+// height is): the way to the shore and how the bed shelves, for the breakers. One cell's own rise jumps from
+// cell to cell with every bump of the ground, and the waves' crests with it. False where a tile is not held.
+static const int k_bed_span = 3;
+bool bed_shelf(WaterBed w, float2 xz, out float2 rise) {
+    const float2 g = (xz - w.corner) / w.spacing;
+    const int2 l = int2(int(floor(g.x)), int(floor(g.y)));
+    const float2 f = g - floor(g);
+    rise = float2(0.0, 0.0);
+    const int n = int(w.samples);
+    const int2 t = int2(bed_floor_div(l.x, n), bed_floor_div(l.y, n));
+    const int2 i = l - t * n;
+    float x0, x1, x2, x3, z0, z1, z2, z3;
+    if (i.x >= k_bed_span && i.y >= k_bed_span && i.x + k_bed_span + 1 < n && i.y + k_bed_span + 1 < n) {
+        const uint block = bed_block(w, w.tile_x + t.x, w.tile_z + t.y);
+        if (block == k_bed_empty) {
+            return false;
+        }
+        ByteAddressBuffer pool = read_buffer(w.pool);
+        const float2 lo_x = asfloat(pool.Load2(block + uint(i.y * n + i.x - k_bed_span) * 4u));
+        const float2 hi_x = asfloat(pool.Load2(block + uint(i.y * n + i.x + k_bed_span) * 4u));
+        x0 = lo_x.x;
+        x1 = lo_x.y;
+        x2 = hi_x.x;
+        x3 = hi_x.y;
+        z0 = asfloat(pool.Load(block + uint((i.y - k_bed_span) * n + i.x) * 4u));
+        z1 = asfloat(pool.Load(block + uint((i.y - k_bed_span + 1) * n + i.x) * 4u));
+        z2 = asfloat(pool.Load(block + uint((i.y + k_bed_span) * n + i.x) * 4u));
+        z3 = asfloat(pool.Load(block + uint((i.y + k_bed_span + 1) * n + i.x) * 4u));
+    } else if (!bed_sample(w, l + int2(-k_bed_span, 0), x0) || !bed_sample(w, l + int2(1 - k_bed_span, 0), x1) ||
+               !bed_sample(w, l + int2(k_bed_span, 0), x2) || !bed_sample(w, l + int2(k_bed_span + 1, 0), x3) ||
+               !bed_sample(w, l + int2(0, -k_bed_span), z0) || !bed_sample(w, l + int2(0, 1 - k_bed_span), z1) ||
+               !bed_sample(w, l + int2(0, k_bed_span), z2) || !bed_sample(w, l + int2(0, k_bed_span + 1), z3)) {
+        return false;
+    }
+    rise = float2(lerp(x2, x3, f.x) - lerp(x0, x1, f.x), lerp(z2, z3, f.y) - lerp(z0, z1, f.y)) / (2.0 * float(k_bed_span) * w.spacing);
+    return true;
+}
 // The swell's share left `r` metres from the camera on a sea whose still level is `level` (camera-relative)
 // and whose waves are `scale`, over ground at `ground`: 1 over deep water, rising a little as the swell
 // starts to feel the bed, none where the ground stands over the level; the open sea's again by the reach's edge.
@@ -424,7 +462,7 @@ struct Breaking {
 // The surf's size: a sea's waves and surf, and the wind's.
 float breaker_size(float waves, float surf) { return saturate(waves) * saturate(surf) * (0.4 + 0.6 * push.surf); }
 
-Breaking breaking(WaterBed w, float2 xz, float level, float waves, float surf, float ground, float2 rise) {
+Breaking breaking(WaterBed w, float2 xz, float level, float waves, float surf, float ground, float2 cell_rise) {
     Breaking o;
     o.move = float3(0.0, 0.0, 0.0);
     o.slope = float2(0.0, 0.0);
@@ -439,9 +477,18 @@ Breaking breaking(WaterBed w, float2 xz, float level, float waves, float surf, f
     o.lip_on = 0.0;
     const float r = length(xz);
     const float size = breaker_size(waves, surf);
+    float2 rise = cell_rise;
     // (`on`: 1 with the shoaling on, 2 with the breakers.)
     if (!(size > 0.01) || (w.on & 2u) == 0u) {
         return o;
+    }
+    // (Only where water could break or the sheet run: the wider look at the bed is not taken elsewhere.)
+    if (level - ground > 2.5 * k_break_depth * size || ground - level > 1.0) {
+        return o;
+    }
+    float2 shelf;
+    if (bed_shelf(w, xz, shelf)) {
+        rise = shelf;
     }
     const float m = length(rise);
     const float2 shoreward = rise / max(m, 1e-5);
