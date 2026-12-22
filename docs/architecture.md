@@ -6849,7 +6849,14 @@ keys are not (two keys at once have no meaning to guess).
 
 Its text uses the names of the commands beside it: a camera key's `yaw`,
 `pitch` and `vertical_fov_degrees` are `set_camera`'s (with its ranges:
-pitch -89 to 89, field of view 10 to 120); a track key's `rotation` is
+pitch -89 to 89, field of view 10 to 120); a camera key's `focus` (metres
+to what is sharp) and `focus_blur` give the shot depth of field: between
+keys the focus moves by ratio (1 m to 100 m passes 10 m half way, as a
+lens's ring does), and while the cutscene drives the view
+`lay_shot_focus` lays it over that frame's render settings (the sharp band
+0.15 of the focus, the falloff 1.5 of it, the blur fading when focused
+past 20 m, where a lens is sharp nearly everywhere), the view's own settings left
+alone; a track key's `rotation` is
 `{pitch, yaw, roll}` degrees as `create_entity` and `set_entity` take an
 entity's, or a quaternion `[x, y, z, w]` as the scene file keeps an entity's
 (saved so, losslessly; `get_cutscenes` gives it as degrees, as `get_entity`

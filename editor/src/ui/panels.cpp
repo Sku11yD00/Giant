@@ -2349,6 +2349,10 @@ void EditorPanels::draw_look() {
         run("set_render_settings", {{"film_grain", std::clamp(grain, 0.0f, 1.0f)}});
     }
     ImGui::SeparatorText("Depth of field");
+    if (m_state.shot_focus > 0.0f) {
+        ImGui::TextDisabled("The cutscene's shot is focused at %.2f m: its depth of field is shown, not these.",
+                            static_cast<double>(m_state.shot_focus));
+    }
     bool dof = r.depth_of_field;
     if (ImGui::Checkbox("Depth of field", &dof)) run("set_render_settings", {{"depth_of_field", dof}});
     ImGui::BeginDisabled(!r.depth_of_field);
