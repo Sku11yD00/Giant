@@ -2013,7 +2013,28 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   edits the rule once. Its `area` and `outline` go in as nodes after each
   graph's first points (`points`); dense layers take them as their own
   `area` and `outline` and keep out of water (grass masks, below). Reeds and shore stones are made `along` the
-  water's lines rather than sampled everywhere and filtered. Spacings keep a
+  water's lines rather than sampled everywhere and filtered. The trailside
+  preset (roads piece 6: rocks, roots, sticks, pebbles) is made `along` the
+  recipe's paths alone, all out from a path's edge (none on a road's
+  asphalt, none across a narrow trail): stones 0.5 m out, roots 0.1 m,
+  pebbles 0.25 m, sticks 1.2 m (clear of the stones), each kept by chance:
+  about 0.7 a metre of path, so a cell crossed by 200 m of paths holds the
+  160 a cell biomes are sized for, and a village's close grid of paths
+  about twice that; a path drawn or moved is followed live (the scatter
+  world's paths made again on a worker, the cells near them placed again).
+  While simulating, the placer crushes scatter under deep dents
+  (`ScatterPlacer::crush`, from PhysicsState::take_dents): a point where
+  the dents (added up, `dent_offset`) pressed the ground down at least
+  `crush_depth` (0.25 m) times its scale is left out of its cell (trees
+  are not: they fall; nor kits, buildings and fences), and the rest is placed again on the dented ground
+  (its tile changed), so a rock under a footprint sinks with it and one
+  under a crater is gone. The run's dents (up to 16,384, two hours of
+  footprints; past that a run's dents crush nothing more, as dropping old
+  ones would bring back what they crushed) are kept, each crushing cell's
+  placement checks those reaching it (their turn worked out once, a point
+  tested only against dents whose reach holds it); a stop, a new
+  run or another scene clears them and the cells are placed whole again.
+  Crushed items leave no debris yet. Spacings keep a
   whole biome near 160 instances a cell on average (half a million within
   the placer's 2 km); a biome whose dense items would pass the 16 foliage
   kinds is refused rather than having kinds dropped. Nodes have no cell size of their own: points come

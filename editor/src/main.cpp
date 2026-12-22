@@ -695,6 +695,7 @@ int run(const Options& options) {
     state.far_ground = &far_ground;
     road_meshes.wanted = [&far_ground](world::CellCoord c) { return far_ground.draws_tile(c); }; // (drawn with its ground)
     editor::ScatterPlacer scatter;
+    u64 scatter_crush_runs = 0, scatter_crush_scene = 0; // as the crushed scatter was last for
     state.scatter = &scatter;
     editor::FarScatter far_scatter(renderer.get()); // after the renderer: released first
     state.far_scatter = &far_scatter;
@@ -1976,6 +1977,19 @@ int run(const Options& options) {
                               state.scene.identity());
             road_wear.update(state.scene.recipe, state.scene.terrain, terrain_meshes.last_changes(), dents,
                              physics.simulating(), physics.runs(), state.scene.identity(), state.camera.position);
+            // Scatter under deep dents crushed (rocks and roots along a stomped road); stopping
+            // (or a new run or scene) brings it back.
+            if (!physics.simulating() || physics.runs() != scatter_crush_runs || state.scene.identity() != scatter_crush_scene) {
+                scatter.clear_crush();
+                scatter_crush_runs = physics.runs();
+                scatter_crush_scene = state.scene.identity();
+            }
+            if (physics.simulating() && !dents.empty()) {
+                std::vector<editor::ScatterPlacer::Crusher> crushers;
+                crushers.reserve(dents.size());
+                for (const editor::PhysicsState::DentMark& d : dents) crushers.push_back({d.dent, d.x, d.z});
+                scatter.crush(crushers);
+            }
             water_wake.update(state.scene, dents, footfalls.feet_now(), game_delta, physics.simulating(), physics.runs());
         }
         // Live water in the editor: an edit to a lake or a river moves its water to the new shape, on
