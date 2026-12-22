@@ -625,7 +625,7 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
         if (own == 2u) {
             // (A laid mesh with none of the ground showing here: resolve.slang reads that, not what
             // an earlier frame left.)
-            write_texture(push.normal)[id.xy] = float4(0.0, 0.0, 1.0, 0.0);
+            write_texture(push.normal)[id.xy] = float4(0.0, 0.0, 1.0, 2.0); // (2: nothing of the ground's here)
         }
         return; // nothing drawn, or not the ground
     }

@@ -2111,7 +2111,11 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // A road's soft edge: the ground's own shading there (terrain.slang's pass shades it as the
         // ground under it, and gives how much of it shows), so the surface frays into the ground.
         const float4 tn = read_texture(extras.terrain_normal).Load(int3(int2(pixel), 0));
-        const float ground = saturate(-tn.a); // (kept negative, apart from the ground's own far grass light)
+        // (Kept negative, apart from the ground's own far grass light. Over 1: nothing of the
+        // ground's was shaded here. Else the pixel's own surface is the ground and this the
+        // road's share of the pixel, at its very edge: the ground's look by its softness, or
+        // the edge shows as a dotted dark line.)
+        const float ground = tn.a < 0.0 ? saturate(-tn.a) : (tn.a > 1.5 ? 0.0 : s.laid_soft);
         if (ground > 0.0) {
             const float4 sr = read_texture(extras.terrain_surface).Load(int3(int2(pixel), 0));
             base = lerp(base, sr.rgb, ground);

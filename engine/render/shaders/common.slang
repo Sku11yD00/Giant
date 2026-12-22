@@ -447,7 +447,8 @@ float laid_ground_share(float soft, float2 xz) {
     if (soft <= 0.0) {
         return 0.0;
     }
-    const float ragged = laid_noise(xz * 1.25, 5120.0) * 0.6 + laid_noise(xz * 6.0, 24576.0) * 0.4;
+    const float ragged = laid_noise(xz * 1.25, 5120.0) * 0.4 + laid_noise(xz * 6.0, 24576.0) * 0.35 +
+                         laid_noise(xz * 20.0, 81920.0) * 0.25;
     return smoothstep(ragged * 0.7, ragged * 0.7 + 0.3, soft);
 }
 // The way a vertex grows (geometry's pack_grow: two snorm12 octahedral
