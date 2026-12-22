@@ -11,6 +11,10 @@
 #include <span>
 #include <vector>
 
+namespace giant {
+class JobSystem;
+}
+
 namespace giant::world {
 
 enum class BrushOp : u8 { raise, lower, smooth, flatten };
@@ -42,7 +46,10 @@ float brush_weight(const Brush& brush, double distance);
 // whose heights all stay as they were is not touched).
 // Heights stay within k_max_terrain_height. Smooth averages each sample
 // with its 8 neighbours (across tiles) as they were before the dab.
-void apply_brush(Terrain& terrain, const Brush& brush, double x, double z, std::vector<CellCoord>& changed);
+// With `jobs`, a dab over eight tiles and more is worked out on its workers
+// too (a tile each, all from the ground as it was: the same result).
+void apply_brush(Terrain& terrain, const Brush& brush, double x, double z, std::vector<CellCoord>& changed,
+                 JobSystem* jobs = nullptr);
 
 // One dab of a paint brush at (x, z): raises (or, `erase`, lowers) the
 // painted weight of TerrainLayer `layer` (1 to k_paintable_layers) at the
@@ -50,8 +57,9 @@ void apply_brush(Terrain& terrain, const Brush& brush, double x, double z, std::
 // to 1: the share of the way to full, or to none, at the centre) times
 // brush_weight. Adds the cells whose paint changed to `changed` (each once
 // a dab; one whose weights all stay is not touched).
+// `jobs`: as apply_brush's.
 void apply_paint(Terrain& terrain, const Brush& brush, u32 layer, bool erase, double x, double z,
-                 std::vector<CellCoord>& changed);
+                 std::vector<CellCoord>& changed, JobSystem* jobs = nullptr);
 // Drops the paint of those of `cells` erased to nothing (all 0), so their
 // tiles hold no paint again. Once a stroke, not a dab: it reads whole tiles.
 void drop_empty_paint(Terrain& terrain, std::span<const CellCoord> cells);

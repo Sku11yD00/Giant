@@ -1804,8 +1804,20 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   strength (0 to 1). Each sample belongs to one tile, so a dab over a tile
   edge changes both tiles' own samples and their meshes stay joined. Only
   tiles that exist change, and a tile no height of changes is left as it
-  is (no new version, no undo step). Smooth copies only the tiles there
-  are. `sculpt_terrain` refuses a call over 4096 cells, 65536 dabs or 16.7
+  is (no new version, no undo step). Smooth reads only the tiles there
+  are. A dab works each tile out from the ground as it was and writes
+  them all at the end, so a dab over eight tiles and more is spread over
+  the terrain meshes' workers and the calling thread (`apply_brush` and
+  `apply_paint` with `jobs`: the same heights on any number of threads),
+  a row of samples at a time within the brush's circle, with no root
+  where the brush is whole. The big edits' other work is spread the same
+  way from 64 tiles: the copies of the tiles for undo (`snapshot`,
+  `put_back`), the range of heights answered, a height map's samples
+  (`import_height_map`, and a big RAW file's own) and new hills
+  (`hills_row`: a row of `hills_height` for a fraction of the work, the
+  lattice looked up once a lattice square). On four cores: a 2 km dab 180
+  ms to 50 (smooth 260 to 100), a 1 km paint dab 60 to 18, 4 km of hills
+  570 to 280, an 8192 map over 4 km 600 to 350. `sculpt_terrain` refuses a call over 4096 cells, 65536 dabs or 16.7
   million heights reached (dabs times each one's square), so one call is a
   bounded hitch; ground saved in an open world but not loaded is left as it
   is (`cells_not_loaded`; the loaded tile's edge can then meet it in a
@@ -2531,7 +2543,28 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   neighbours' cloud, not left clear among them (a grid of dots over thin
   cloud, lighter by night, darker under a flash), and the dither does not
   show again through the fog and rain before the clouds or cut a lightning
-  bolt into dots where it goes up into the base. The resolve upsamples the
+  bolt into dots where it goes up into the base. The air and the fog over
+  the clouds are taken in the march itself, at each sample's own distance
+  (`through_air`: the sample's light dimmed by the air and the fog to it,
+  plus the sky's light along the ray for as much of the air as lies before
+  it and the fog's colour for as much of the fog; closed forms, no reads but
+  the sky's one), not once a texel to the first cloudy sample: a storm's
+  rain begins at the camera, so a ray whose first sample met it drew its
+  whole storm with no air or fog before it, and the ray beside it kilometres
+  off behind them, pale as the sky (dark and pale texels by the step's
+  offset: a grain of blocks over every storm seen from inside its bounds).
+  None of the air's light, and a quarter of the fog's with no sun in it
+  (`fog_shade_color`, `k_storm_shade_fog`), arises in a storm's shade: the
+  stretch of the ray inside the nearest storm's tower, a cylinder carried
+  off along the sun's light (`air_along`). The fourth distance channel holds
+  how much of the fog over the scene itself is out of that shade, and the
+  resolve shades the land's and the sky's fog by it, so what is under a
+  storm and what is seen through its rain match. Rain's haze thins within
+  200 m of the ground however high the base (`world::snow_haze`): as deep
+  as half the base it was 2.7 optical depths straight up under a
+  thunderhead and hid the storm from anyone in its rain. Storms do not yet
+  shade the ground or the light shafts (the shadow map holds the layer
+  alone). The resolve upsamples the
   clouds (the four half-resolution texels at the pixel's depth blended
   bilinearly), composites them over sky and scene, adds height
   fog (exponential in height, capped at 30 km) and darkens the sun by the
@@ -3063,7 +3096,14 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   cells per 64 s cycle so the time wraps without a jump, the drops and
   their streaks leaning with the wind (a bounded shear, so cells never fold
   across columns; not carried round, which would differ by view), none
-  where sheltered: no particles, no history. Settings `precipitation`, `wet_surfaces`,
+  where sheltered: no particles, no history. Within 30 degrees of straight
+  up or down the cylinders ease out (seen from under, their cells crowd into
+  a ring round an empty middle and a flake on an upright wall is squashed;
+  at the feet no rain fell in a round patch) and four level sheets of drops
+  take over, falling down a span over the eye (12.8 m; 2 m under it looking
+  down, where they reach out to 49 degrees: the nearest cylinder is under
+  the ground at the feet), a whole number of spans a cycle, new drops each
+  pass: a sheet coming down at the eye spreads as real drops do. Settings `precipitation`, `wet_surfaces`,
   `weather_cover`. Not yet: ripples, splashes, drips, wet voxel colours for
   GI, snow depth (it is a coat, not a volume).
 
@@ -11339,6 +11379,22 @@ and load, settings), which also route the real mouse and keys to screens.
   saving what zones hold in a game save (a `once` zone fires again after
   loading), people gaining and losing entities as the camera moves
   counting as going in and out, and shapes other than boxes and spheres.
+- **Accessibility.** A colour-blind filter is part of the picture's last
+  pass (`post.slang` `colour_filter`, after the tone mapper and before
+  the display's encoding): the colour is taken to cone responses, what
+  the chosen eye loses is worked out (`render::colour_seen_by`) and that
+  lost difference is moved into the channels the eye still has
+  (`render::colour_filtered`), so greys stay grey and no extra pass or
+  target is used; kind and strength ride in `PostPush::flags` bits 6 to
+  15 (`colour_filter_bits`). `RenderSettings` holds the view's own; the
+  player's (`GameMenus::Settings`, the Accessibility page opened from the
+  settings menu) is laid over a frame's settings by
+  `GameMenus::lay_colour_filter` while the game is played, never over a
+  photo or an exported cutscene. The same page holds the subtitles (on,
+  size, band darkness, speaker names: applied to `GameUi::subtitles`,
+  which `set_subtitles` also writes through) and run pressed once
+  (`PlayState::run_toggles`: a press latches the run until the walk
+  stops). All are kept in the settings text only where changed.
 - **Gamepad.** `platform::Gamepad` (`engine/platform`, SDL's gamepad
   layer, so every common pad reads as one layout) is polled once a frame
   after the window's events. Its buttons are put among them as key events

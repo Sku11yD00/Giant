@@ -16,6 +16,7 @@
 #include "giant/world/material_maps.h"
 
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -138,6 +139,10 @@ public:
     // Adds or replaces a tile. `heights` must hold samples()^2 finite
     // values within k_max_terrain_height (asserted: callers check).
     void set(CellCoord cell, Heights heights);
+    // The same for heights already known to be so (made clamped, a tile's
+    // worth at a time on workers: checking 16 million again on the calling
+    // thread is a fifth of making 4 km of ground). Only the count is asserted.
+    void set_valid(CellCoord cell, Heights heights);
     // Puts back a tile exactly as it was: `heights` with the `version` they
     // had then (an undo; anything else would break "equal versions are
     // equal heights"). A version of 0 takes a new one.
@@ -246,5 +251,8 @@ struct HillsSettings {
     u32 seed = 0;
 };
 float hills_height(const HillsSettings& hills, double x, double z);
+// A row of them along +x: out[i] is hills_height(hills, x0 + i * step, z), exactly, for a
+// fraction of the work (the lattice is looked up once a lattice square, not once a sample).
+void hills_row(const HillsSettings& hills, double x0, double step, double z, std::span<float> out);
 
 } // namespace giant::world

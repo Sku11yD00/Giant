@@ -3598,6 +3598,111 @@ GIANT_TEST("render: d3d12 a lamp lights the snow falling round it at night, and 
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 snow and rain fall in the middle of the view looking straight up and straight down, as they do round it") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 96, k_h = 96;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // Night, a lamp at the eye: what falls shines against the dark, the empty sky does not.
+    std::vector<LocalLight> lights(1);
+    lights[0].position = {0.0, 2.0, 0.0};
+    lights[0].range = 20.0f;
+    lights[0].intensity = 40.0f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.physical_sky = false;
+    frame.settings.air_light = false;
+    frame.settings.air_dust = 0.0f;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.view.vertical_fov_degrees = 60.0f;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, -0.8f, 0.2f});
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.004f, 0.005f, 0.008f};
+    frame.lighting.ground_light = {0.002f, 0.002f, 0.002f};
+    frame.lighting.exposure = 4.0f;
+    frame.lights = lights;
+    frame.sky.on = true;
+    const auto draw = [&] {
+        for (int i = 0; i < 6; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // What falls adds, a pixel, in the view's middle (within 6 degrees of the vertical: the
+    // upright cylinders the drops are drawn on show nothing there) and in a ring 14 to 28
+    // degrees out, over a few moments.
+    const auto fallen = [&](float pitch, bool snow, double& middle, double& ring) {
+        frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(pitch));
+        long sum_middle = 0, sum_ring = 0, n_middle = 0, n_ring = 0;
+        for (const double time : {10.0, 11.3, 12.7, 14.9}) {
+            frame.sky.time = time;
+            frame.sky.snow = snow ? 1.0f : 0.0f;
+            frame.sky.rain = snow ? 0.0f : 1.0f;
+            const std::vector<u8> with = draw();
+            GIANT_CHECK(renderer->last_stats().falling);
+            frame.sky.snow = 0.0f;
+            frame.sky.rain = 0.0f;
+            const std::vector<u8> bare = draw();
+            GIANT_CHECK(with.size() == usize{k_w} * k_h * 4 && bare.size() == with.size());
+            if (with.size() != usize{k_w} * k_h * 4 || bare.size() != with.size()) return;
+            for (u32 y = 0; y < k_h; ++y) {
+                for (u32 x = 0; x < k_w; ++x) {
+                    const float dx = static_cast<float>(x) + 0.5f - k_w * 0.5f;
+                    const float dy = static_cast<float>(y) + 0.5f - k_h * 0.5f;
+                    const float r = std::sqrt(dx * dx + dy * dy); // (1.6 pixels a degree near the middle)
+                    const usize i = (usize{y} * k_w + x) * 4;
+                    const int more = std::max(with[i] + with[i + 1] + with[i + 2] - bare[i] - bare[i + 1] - bare[i + 2], 0);
+                    if (r < 9.0f) {
+                        sum_middle += more;
+                        ++n_middle;
+                    } else if (r > 22.0f && r < 44.0f) {
+                        sum_ring += more;
+                        ++n_ring;
+                    }
+                }
+            }
+        }
+        middle = static_cast<double>(sum_middle) / static_cast<double>(std::max(n_middle, 1L));
+        ring = static_cast<double>(sum_ring) / static_cast<double>(std::max(n_ring, 1L));
+    };
+    for (const bool snow : {true, false}) {
+        for (const float pitch : {90.0f, -90.0f}) {
+            double middle = 0.0, ring = 0.0;
+            fallen(pitch, snow, middle, ring);
+            std::printf("%s looking %s: %.3f a pixel in the middle, %.3f in the ring\n", snow ? "snow" : "rain",
+                        pitch > 0.0f ? "up" : "down", middle, ring);
+            GIANT_CHECK(ring > 0.0);
+            GIANT_CHECK(middle > ring * 0.25); // not a hole in the middle
+        }
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 after rain the flat ground holds mirror puddles that grow as it gets wetter") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
@@ -7141,6 +7246,30 @@ GIANT_TEST("render: d3d12 bloom spreads a bright light round it; AgX keeps grey 
     frame.settings.dof_range = 1.0f;
     w.draw(frame, 1);
     GIANT_CHECK(w.renderer->last_stats().post_draws == draws_before);
+    // A colour-blind filter. The grey ground: as it was (greys lose nothing). The ground made red by a
+    // gain: what a protanope loses of the red goes into green and blue. No strength: no filter.
+    frame.settings.colour_filter = ColourFilter::protanopia;
+    const auto filtered_grey = WarpScene::px(w.draw(frame, 2), 2, 2);
+    GIANT_CHECK(std::abs(filtered_grey[0] - plain_ground[0]) <= 3 && std::abs(filtered_grey[1] - plain_ground[1]) <= 3 &&
+                std::abs(filtered_grey[2] - plain_ground[2]) <= 3);
+    frame.settings.colour_filter = ColourFilter::none;
+    frame.settings.grade_gain = {1.0f, 0.25f, 0.25f};
+    const auto red_ground = WarpScene::px(w.draw(frame, 2), 2, 2);
+    frame.settings.colour_filter = ColourFilter::protanopia;
+    const auto red_filtered = WarpScene::px(w.draw(frame, 2), 2, 2);
+    frame.settings.colour_filter_strength = 0.0f;
+    const auto red_no_strength = WarpScene::px(w.draw(frame, 2), 2, 2);
+    frame.settings.colour_filter_strength = NAN; // (as 1)
+    const auto red_bad_strength = WarpScene::px(w.draw(frame, 2), 2, 2);
+    frame.settings.colour_filter = static_cast<ColourFilter>(9); // (no such filter: none)
+    const auto red_bad_kind = WarpScene::px(w.draw(frame, 2), 2, 2);
+    frame.settings.colour_filter = ColourFilter::none;
+    frame.settings.colour_filter_strength = 1.0f;
+    frame.settings.grade_gain = {1.0f, 1.0f, 1.0f};
+    std::printf("colour filter: red %d %d %d, for a protanope %d %d %d\n", red_ground[0], red_ground[1], red_ground[2], red_filtered[0],
+                red_filtered[1], red_filtered[2]);
+    GIANT_CHECK(red_filtered[1] > red_ground[1] + 4 && red_filtered[2] > red_ground[2] + 4 && std::abs(red_filtered[0] - red_ground[0]) <= 1);
+    GIANT_CHECK(red_no_strength == red_ground && red_bad_kind == red_ground && red_bad_strength == red_filtered);
     // Bad numbers: as the neutral values.
     frame.settings.grade_temperature = NAN;
     frame.settings.grade_gamma = {NAN, 100.0f, 100.0f};
@@ -7180,6 +7309,82 @@ GIANT_TEST("render: the picture's look is neutral by default, keeps a white's br
     s = RenderSettings{};
     s.film_grain = 0.2f;
     GIANT_CHECK(!picture_look(s).neutral);
+}
+
+GIANT_TEST("render: a colour-blind filter leaves greys alone, tells apart what such eyes confuse, and is bits in the last pass") {
+    RenderSettings s;
+    GIANT_CHECK(colour_filter_bits(s) == 0);
+    s.colour_filter = ColourFilter::deuteranopia;
+    GIANT_CHECK(colour_filter_bits(s) == ((2u << 6) | (255u << 8)));
+    s.colour_filter_strength = 0.5f;
+    GIANT_CHECK(colour_filter_bits(s) == ((2u << 6) | (128u << 8)));
+    s.colour_filter_strength = 0.0f;
+    GIANT_CHECK(colour_filter_bits(s) == 0);
+    s.colour_filter_strength = NAN;
+    s.colour_filter = ColourFilter::tritanopia;
+    GIANT_CHECK(colour_filter_bits(s) == ((3u << 6) | (255u << 8)));
+    s.colour_filter = static_cast<ColourFilter>(7);
+    GIANT_CHECK(colour_filter_bits(s) == 0 && (colour_filter_bits(RenderSettings{}) & 0x3fu) == 0); // (never the other passes' bits)
+    const auto far = [](const Vec3& a, const Vec3& b) { return std::abs(a.x - b.x) + std::abs(a.y - b.y) + std::abs(a.z - b.z); };
+    for (const ColourFilter kind : {ColourFilter::protanopia, ColourFilter::deuteranopia, ColourFilter::tritanopia}) {
+        // Greys: seen as they are, so nothing is moved (white, a middle grey, an HDR highlight, black).
+        for (const float g : {0.0f, 0.18f, 1.0f, 4.0f}) {
+            const Vec3 out = colour_filtered({g, g, g}, kind, 1.0f);
+            GIANT_CHECK(far(out, {g, g, g}) <= 0.01f * std::max(g, 1.0f));
+        }
+        // No strength, or no filter: the colour itself. Never a negative or a number that is none.
+        const Vec3 c{0.8f, 0.2f, 0.1f};
+        GIANT_CHECK(far(colour_filtered(c, kind, 0.0f), c) == 0.0f && far(colour_filtered(c, ColourFilter::none, 1.0f), c) == 0.0f);
+        for (const Vec3& any : {Vec3{1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 1}, Vec3{8, 0, 3}, Vec3{0, 0, 0}}) {
+            const Vec3 out = colour_filtered(any, kind, 1.0f);
+            GIANT_CHECK(std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z) && out.x >= 0.0f && out.y >= 0.0f && out.z >= 0.0f);
+            // Never brighter than the colour was (or the paper white), and no colour put out.
+            const float top = std::max(1.0f, std::max(any.x, std::max(any.y, any.z)));
+            GIANT_CHECK(out.x <= top && out.y <= top && out.z <= top);
+            GIANT_CHECK(any.x + any.y + any.z == 0.0f || out.x + out.y + out.z >= 0.3f);
+        }
+        // No number for the strength: all of it (as the bits say); a kind there is none of: the colour itself.
+        GIANT_CHECK(far(colour_filtered(c, kind, NAN), colour_filtered(c, kind, 1.0f)) == 0.0f);
+        GIANT_CHECK(far(colour_filtered(c, static_cast<ColourFilter>(9), 1.0f), c) == 0.0f);
+    }
+    // A red and a green that a protanope and a deuteranope see as nearly one colour: with the filter they see them further apart.
+    for (const ColourFilter kind : {ColourFilter::protanopia, ColourFilter::deuteranopia}) {
+        const Vec3 red{0.6f, 0.15f, 0.05f};
+        // (The green such eyes take for that red: the same seen colour, found by what they see of a green ramp.)
+        Vec3 green{0.0f, 0.3f, 0.05f};
+        float best = 1e9f;
+        for (float g = 0.05f; g < 1.0f; g += 0.01f) {
+            const Vec3 candidate{0.05f, g, 0.05f};
+            const float d = far(colour_seen_by(candidate, kind), colour_seen_by(red, kind));
+            if (d < best) {
+                best = d;
+                green = candidate;
+            }
+        }
+        const float before = far(colour_seen_by(red, kind), colour_seen_by(green, kind));
+        const float after = far(colour_seen_by(colour_filtered(red, kind, 1.0f), kind), colour_seen_by(colour_filtered(green, kind, 1.0f), kind));
+        std::printf("    %s: a red and a green %.3f apart as seen, %.3f with the filter\n", k_colour_filter_names[static_cast<u32>(kind)],
+                    static_cast<double>(before), static_cast<double>(after));
+        GIANT_CHECK(after > before + 0.1f);
+    }
+    // A blue and a green-yellow for a tritanope, the same way.
+    {
+        const Vec3 blue{0.05f, 0.1f, 0.7f};
+        const Vec3 teal{0.05f, 0.25f, 0.05f};
+        const ColourFilter kind = ColourFilter::tritanopia;
+        const float before = far(colour_seen_by(blue, kind), colour_seen_by(teal, kind));
+        const float after = far(colour_seen_by(colour_filtered(blue, kind, 1.0f), kind), colour_seen_by(colour_filtered(teal, kind, 1.0f), kind));
+        GIANT_CHECK(after > before + 0.1f);
+    }
+    // A view that checks the light, and the exposure's colour bands, keep their own colours.
+    RenderSettings checking;
+    checking.colour_filter = ColourFilter::protanopia;
+    GIANT_CHECK(colour_filter_bits(checking) != 0);
+    checking.tone_mapper = ToneMapper::exposure_bands;
+    GIANT_CHECK(colour_filter_bits(checking) == 0);
+    checking.tone_mapper = ToneMapper::pbr_neutral;
+    checking.debug_view = DebugView::lighting;
+    GIANT_CHECK(colour_filter_bits(checking) == 0);
 }
 
 GIANT_TEST("render: depth of field is off by default; its sharp band, falloff and limits; bad numbers held") {
@@ -10308,6 +10513,169 @@ GIANT_TEST("render: d3d12 thin cloud stepped coarsely has no grid of dots (clear
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
+}
+
+GIANT_TEST("render: d3d12 a storm seen from in its rain through haze and fog is there and even, not a grain of dark and pale blocks (the air and the fog are taken at each sample of its march)") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 192, k_h = 128;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.physical_sky = true; // (the air between the camera and the clouds)
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    // Half way out from a storm's middle, under its tower and in its rain, looking up at its base.
+    frame.view.position = {0.0, 60.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(25.0f));
+    frame.view.vertical_fov_degrees = 50.0f;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.7f, 0.5f});
+    frame.lighting.sun_light = {2.6f, 2.5f, 2.3f};
+    frame.lighting.sky_light = {0.15f, 0.25f, 0.45f};
+    frame.lighting.ground_light = {0.08f, 0.07f, 0.06f};
+    frame.sky.on = true;
+    frame.sky.sun_top = {3.0f, 3.0f, 3.0f};
+    frame.sky.haze = 3.0f; // (hazy: a few kilometres of sunlit air are as bright as the sky)
+    // (Rain's haze, as the weather lays it: sight about 1.7 km, half as thick every 200 m up.)
+    frame.sky.fog_density = 0.0018f;
+    frame.sky.fog_falloff = 0.693f / 200.0f;
+    frame.sky.cloud_cover = 0.0f; // no layer: the storm alone
+    frame.sky.storm_count = 1;
+    StormCloud& storm = frame.sky.storms[0];
+    storm.center = {0.0, 0.0, -3000.0};
+    storm.radius = 6000.0f;
+    storm.base = 1500.0f;
+    storm.top = 11000.0f;
+    storm.anvil = 15000.0f;
+    storm.strength = 1.0f;
+    const auto draw = [&] {
+        for (int i = 0; i < 6; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const std::vector<u8> image = draw();
+    GIANT_CHECK(renderer->last_stats().clouds);
+    frame.sky.storm_count = 0;
+    const std::vector<u8> bare = draw();
+    GIANT_CHECK(image.size() == usize{k_w} * k_h * 4 && bare.size() == image.size());
+    if (image.size() == usize{k_w} * k_h * 4 && bare.size() == image.size()) {
+        const auto grey = [&](const std::vector<u8>& from, u32 x, u32 y) {
+            const usize i = (usize{y} * k_w + x) * 4;
+            return (from[i] + from[i + 1] + from[i + 2]) / 3;
+        };
+        // The upper half: the storm's base. A pixel is out of line where it stands off the
+        // middle two of four pixels eight to each side of it (past a cloud texel's 3x3
+        // smoothing, 6 pixels) that agree among themselves.
+        int odd = 0, pixels = 0, seen = 0;
+        for (u32 y = 8; y < k_h / 2; ++y) {
+            for (u32 x = 8; x + 8 < k_w; ++x) {
+                const int g = grey(image, x, y);
+                int n[4] = {grey(image, x - 8, y), grey(image, x + 8, y), grey(image, x, y - 8), grey(image, x, y + 8)};
+                std::sort(n, n + 4);
+                ++pixels;
+                if (n[2] - n[1] <= 6 && (g > n[2] + 12 || g < n[1] - 12)) ++odd;
+                if (std::abs(g - grey(bare, x, y)) > 8) ++seen;
+            }
+        }
+        std::printf("storm overhead: %d of %d pixels out of line, %d not the sky's grey\n", odd, pixels, seen);
+        GIANT_CHECK(odd * 50 < pixels);   // under a fiftieth
+        GIANT_CHECK(seen * 2 > pixels);   // its base, not the bare sky's grey behind the haze
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+}
+
+GIANT_TEST("render: d3d12 a cloud deck seen from over it through the air does not take on the colour of the land under it") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.physical_sky = true;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    // From 6 km up, looking 40 degrees down on a shut deck 3 km under the camera.
+    frame.view.position = {0.0, 6000.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(-40.0f));
+    frame.view.vertical_fov_degrees = 40.0f;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.7f, 0.5f});
+    frame.lighting.sun_light = {2.6f, 2.5f, 2.3f};
+    frame.lighting.sky_light = {0.15f, 0.25f, 0.45f};
+    frame.lighting.ground_light = {0.08f, 0.07f, 0.06f};
+    frame.sky.on = true;
+    frame.sky.sun_top = {3.0f, 3.0f, 3.0f};
+    frame.sky.haze = 3.0f;
+    frame.sky.cloud_cover = 1.0f;
+    frame.sky.cloud_density = 1.0f;
+    const auto draw = [&](Vec3 ground) {
+        frame.sky.ground_color = ground;
+        for (int i = 0; i < 6; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // The same deck over green land and over red: the air before it is the air's light alone
+    // (taken from the sky's table along the ray it was the land's too, under the horizon).
+    const std::vector<u8> green = draw({0.05f, 0.6f, 0.05f});
+    GIANT_CHECK(renderer->last_stats().clouds);
+    const std::vector<u8> red = draw({0.6f, 0.05f, 0.05f});
+    GIANT_CHECK(green.size() == usize{k_w} * k_h * 4 && red.size() == green.size());
+    if (green.size() == usize{k_w} * k_h * 4 && red.size() == green.size()) {
+        long off = 0;
+        for (usize i = 0; i + 3 < green.size(); i += 4) {
+            off += std::abs(green[i] - red[i]) + std::abs(green[i + 1] - red[i + 1]);
+        }
+        const double mean = static_cast<double>(off) / (2.0 * k_w * k_h);
+        std::printf("deck from over it: red and green %.2f apart a pixel over red land against green\n", mean);
+        GIANT_CHECK(mean < 8.0);
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
 }
 
 GIANT_TEST("render: d3d12 a lightning bolt is a bright jagged line from the cloud to the ground, hidden behind a wall, off with its setting") {

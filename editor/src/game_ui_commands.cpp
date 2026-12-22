@@ -541,6 +541,13 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
                       {"vibration", s.vibration},
                       {"stick_sensitivity", s.stick_sensitivity},
                       {"invert_stick_y", s.invert_stick_y},
+                      {"colour_filter", render::k_colour_filter_names[static_cast<u32>(s.colour_filter) % render::k_colour_filter_count]},
+                      {"colour_filter_strength", s.colour_filter_strength},
+                      {"subtitles", s.subtitles},
+                      {"subtitle_size", s.subtitle_size},
+                      {"subtitle_background", s.subtitle_background},
+                      {"subtitle_names", s.subtitle_names},
+                      {"run_toggle", s.run_toggle},
                       {"fullscreen_now", state.window != nullptr && state.window->fullscreen()},
                       {"vsync_now", state.vsync_now},
                       {"window", {s.window_width, s.window_height}},
@@ -550,7 +557,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
 
     add(registry,
         {"get_menu",
-         "The game's menus over play: `menu` open (none, pause, saves, settings, main, loading, controls; Esc in play opens pause), "
+         "The game's menus over play: `menu` open (none, pause, saves, settings, main, loading, controls, access; Esc in play opens pause), "
          "`controls` (what the Controls page lists: the player's own keys, then the world's binds with a label, each `keys` and "
          "`what`, `move` the move's name for the player's moves, `bound` true and `bind` its key as authored for a bind's), "
          "`keys` (each move's keys, \"\" none: forward, back, left, right, run, jump, down), `moved_keys` (the binds the player moved: "
@@ -570,11 +577,13 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
          "could not be loaded), `saving` (the saves menu saves, else loads), `paused` (a menu over play: the game stands still), the "
          "saves menu's `slots` (newest first: `name`, `info` date and play time, `of_this_world`) and "
          "`message`, and `settings` (`ui_scale`, `fov`, `look_sensitivity`, `fullscreen`, `vsync`, the `window`'s "
-         "[width, height] in points as last seen while a plain window, `language` the picked one (get_languages), `kept_in` the file a game keeps them in, "
+         "[width, height] in points as last seen while a plain window, `language` the picked one (get_languages), the Accessibility page's "
+         "`colour_filter`, `colour_filter_strength`, `subtitles`, `subtitle_size`, `subtitle_background`, `subtitle_names` and `run_toggle`, `kept_in` the file a game keeps them in, "
          "empty in the editor, and what the program has now: `fullscreen_now` its window's, `vsync_now` as it "
          "started). Its buttons are on the screens "
          "menu.pause (resume, save, load, controls, settings, quit), menu.controls (key.<move>.0 and .1, bind.0 to bind.23, reset, back), menu.saves (slot.0 to slot.7, new, back) and "
-         "menu.settings (ui_scale.down/up, fov.down/up, look.down/up, fullscreen.toggle, vsync.toggle, language.toggle, back): press them with ui_click.",
+         "menu.settings (ui_scale.down/up, fov.down/up, look.down/up, fullscreen.toggle, vsync.toggle, language.toggle, access, back) and "
+         "menu.access (filter.toggle, strength.down/up, subtitles.toggle, subtitle_size.down/up, subtitle_back.down/up, names.toggle, run.toggle, back): press them with ui_click.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,
          [&state, menu_json](const Json&, CommandContext&) {
@@ -585,13 +594,14 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
     add(registry,
         {"open_menu",
          "Opens one of the game's menus (as Esc and its buttons would): `menu` none (closes: play goes on), "
-         "pause, saves (`saving` true to save, default false to load: the slots are read now), settings or controls (the player's keys and the world's labelled binds). "
+         "pause, saves (`saving` true to save, default false to load: the slots are read now), settings, controls (the player's keys and the world's labelled binds) "
+         "or access (the settings' Accessibility page: colour-blind filter, subtitles, run pressed once; back goes to settings). "
          "Over play it pauses the game. Returns get_menu.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", Json::array({"menu"})},
               {"properties",
-               {{"menu", {{"type", "string"}, {"enum", Json::array({"none", "pause", "saves", "settings", "controls"})}}},
+               {{"menu", {{"type", "string"}, {"enum", Json::array({"none", "pause", "saves", "settings", "controls", "access"})}}},
                 {"saving", {{"type", "boolean"}}}}}},
          false,
          [&state, menu_json](const Json& args, CommandContext&) {
@@ -601,6 +611,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
                                : m == "saves"    ? GameMenus::Menu::saves
                                : m == "settings" ? GameMenus::Menu::settings
                                : m == "controls" ? GameMenus::Menu::controls
+                               : m == "access"   ? GameMenus::Menu::access
                                                  : GameMenus::Menu::none,
                                args.value("saving", false));
              return CommandResult::success(menu_json());
@@ -614,7 +625,12 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
          "(`fullscreen` and `vsync` are a game's: the editor shows them and leaves its own window and frames as they are) "
          "`look_sensitivity` (mouse look speed, 0.25 to 4), `fullscreen` (the window borderless over its "
          "whole screen, at once), `vsync` (taken up when the program next starts) and `language` (a code of "
-         "get_languages: the game's text in it; \"\" or one the world has not: the game's own). Returns get_menu.",
+         "get_languages: the game's text in it; \"\" or one the world has not: the game's own). "
+         "The Accessibility page's: `colour_filter` (none, protanopia, deuteranopia, tritanopia: colours such eyes confuse are pushed apart "
+         "in the game's picture (the world as drawn: the game's UI over it keeps its colours), greys untouched, at no extra pass; not in photos or exported cutscenes; a filter the world's own "
+         "set_render_settings asks for stays when this is none), `colour_filter_strength` (0.1 to 1), `subtitles`, `subtitle_size` (0.5 to 2), "
+         "`subtitle_background` (the band behind them, 0 none to 1 solid, default 0.6), `subtitle_names` and `run_toggle` (run is pressed "
+         "once, not held: it runs the walk, or the next one when standing, until pressed again or the player has stood still a moment). Returns get_menu.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties",
@@ -626,6 +642,13 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
                 {"vibration", {{"type", "boolean"}, {"description", "A gamepad shakes with what the game wants felt."}}},
                 {"stick_sensitivity", {{"type", "number"}, {"minimum", 0.25}, {"maximum", 4}, {"description", "A gamepad's look stick speed."}}},
                 {"invert_stick_y", {{"type", "boolean"}, {"description", "A gamepad's look stick pushed forward looks down."}}},
+                {"colour_filter", {{"type", "string"}, {"enum", std::vector<std::string>(std::begin(render::k_colour_filter_names), std::end(render::k_colour_filter_names))}}},
+                {"colour_filter_strength", {{"type", "number"}, {"minimum", 0.1}, {"maximum", 1}}},
+                {"subtitles", {{"type", "boolean"}}},
+                {"subtitle_size", {{"type", "number"}, {"minimum", 0.5}, {"maximum", 2}}},
+                {"subtitle_background", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
+                {"subtitle_names", {{"type", "boolean"}}},
+                {"run_toggle", {{"type", "boolean"}, {"description", "Run is pressed once, not held."}}},
                 {"language", {{"type", "string"}, {"maxLength", 16}}}}}},
          false,
          [&state, menu_json](const Json& args, CommandContext&) {
@@ -645,6 +668,19 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
              s.vibration = args.value("vibration", s.vibration);
              s.stick_sensitivity = args.value("stick_sensitivity", s.stick_sensitivity);
              s.invert_stick_y = args.value("invert_stick_y", s.invert_stick_y);
+             if (args.contains("colour_filter")) {
+                 const auto* const names = std::begin(render::k_colour_filter_names);
+                 const auto* const named = std::find(names, std::end(render::k_colour_filter_names), args["colour_filter"].get<std::string>());
+                 if (named == std::end(render::k_colour_filter_names))
+                     return CommandResult::failure("unknown colour_filter: " + args["colour_filter"].get<std::string>());
+                 s.colour_filter = static_cast<render::ColourFilter>(named - names);
+             }
+             s.colour_filter_strength = args.value("colour_filter_strength", s.colour_filter_strength);
+             s.subtitles = args.value("subtitles", s.subtitles);
+             s.subtitle_size = args.value("subtitle_size", s.subtitle_size);
+             s.subtitle_background = args.value("subtitle_background", s.subtitle_background);
+             s.subtitle_names = args.value("subtitle_names", s.subtitle_names);
+             s.run_toggle = args.value("run_toggle", s.run_toggle);
              state.menus->set_settings(s);
              return CommandResult::success(menu_json());
          }});

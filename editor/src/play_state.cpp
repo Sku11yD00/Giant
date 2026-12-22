@@ -68,7 +68,7 @@ bool PlayState::start(world::Scene& scene, EditorCamera& camera, u64 scene_gener
     m_input = {};
     m_keys = {};
     m_held.reset();
-    m_shift_mod = m_stop = m_escape = m_from_keys = m_up_from_keys = m_from_stick = m_stick_runs = false;
+    m_shift_mod = m_stop = m_escape = m_from_keys = m_up_from_keys = m_from_stick = m_stick_runs = m_run_latched = false;
     m_waiting = false;
     m_travelled = false;
     m_placing = placing_waits(scene, m_place_eye);
@@ -171,6 +171,13 @@ void PlayState::handle_input(const std::vector<InputEvent>& events, bool ui_has_
             if (!action) break;
             // Run clicked on a pad (its stick pressed) while the stick walks: runs until the stick rests.
             if (*action == PlayerAction::run && platform::is_pad_key(e.key) && e.down && m_from_stick) m_stick_runs = true;
+            // Run as a switch (run_toggles): a press, not the key repeating, turns it on or off.
+            // (A pad's run button too, but while its stick walks: that is the stick's own run, above.)
+            if (*action == PlayerAction::run && (!platform::is_pad_key(e.key) || !m_from_stick) && e.down && !e.repeat && run_toggles) {
+                m_run_latched = !m_run_latched;
+                m_run_walked = false;
+                m_run_still = 0.0;
+            }
             switch (*action) {
             case PlayerAction::forward:
             case PlayerAction::back:
@@ -217,6 +224,11 @@ void PlayState::handle_input(const std::vector<InputEvent>& events, bool ui_has_
                          (m_shift_mod && (keys.held(PlayerAction::run, Key::left_shift) || keys.held(PlayerAction::run, Key::right_shift)) &&
                           run_or_free(Key::left_shift) && run_or_free(Key::right_shift));
     }
+    if (run_toggles) {
+        if (m_from_keys) m_input.sprint = m_run_latched; // (ended by a press, or by standing still: before_step)
+    } else {
+        m_run_latched = false;
+    }
     if (m_from_keys || m_up_from_keys) m_input.up = (m_keys[4] ? 1.0f : 0.0f) - (m_keys[5] ? 1.0f : 0.0f);
 }
 
@@ -239,7 +251,7 @@ void PlayState::handle_sticks(float move_x, float move_y, float look_x, float lo
         m_input.forward = move_y;
         m_input.right = move_x;
         m_input.climb = true;
-        m_input.sprint = m_stick_runs || action_held(PlayerAction::run);
+        m_input.sprint = m_stick_runs || (run_toggles ? m_run_latched : action_held(PlayerAction::run));
         m_from_stick = true;
     } else {
         m_stick_runs = false;
@@ -283,7 +295,7 @@ void PlayState::release_keys() {
     m_shift_mod = false;
     if (m_from_keys || m_from_stick) m_input = {};
     if (m_up_from_keys) m_input.up = 0.0f;
-    m_from_stick = m_stick_runs = false;
+    m_from_stick = m_stick_runs = m_run_latched = false;
     m_before_stick = {};
 }
 
@@ -326,6 +338,16 @@ bool PlayState::before_step(const world::Scene& scene, EditorCamera& camera, u64
     if (m_stop || scene_generation != m_generation) {
         stop(camera);
         return false;
+    }
+    if (m_run_latched) {
+        // Run pressed once: it lasts while the walk does, and through the moment between two keys.
+        if (m_input.forward != 0.0f || m_input.right != 0.0f) {
+            m_run_walked = true;
+            m_run_still = 0.0;
+        } else if (m_run_walked && (m_run_still += std::max(seconds, 0.0)) >= k_run_rest) {
+            m_run_latched = false;
+            if (m_from_keys) m_input.sprint = false;
+        }
     }
     apply_input();
     sim::PhysicsWorld& world = m_physics.world();

@@ -1,5 +1,6 @@
 #include "giant/world/height_map.h"
 
+#include "giant/core/jobs.h"
 #include "giant/core/text.h"
 
 #include <algorithm>
@@ -80,7 +81,8 @@ struct Cursor {
 
 } // namespace
 
-std::optional<std::string> read_height_map(std::span<const u8> bytes, std::string_view extension, HeightMap& out) {
+std::optional<std::string> read_height_map(std::span<const u8> bytes, std::string_view extension, HeightMap& out,
+                                           JobSystem* jobs) {
     const std::string ext = ascii_lower(extension);
     HeightMap map;
     if (ext == ".r16" || ext == ".raw") {
@@ -95,9 +97,17 @@ std::optional<std::string> read_height_map(std::span<const u8> bytes, std::strin
         }
         map.width = map.height = side;
         map.values.resize(count);
-        for (usize k = 0; k < count; ++k) {
-            const u32 v = u32{bytes[2 * k]} | (u32{bytes[2 * k + 1]} << 8);
-            map.values[k] = static_cast<float>(v) / 65535.0f;
+        const auto rows = [&](usize begin, usize end) {
+            for (usize k = begin * side; k < end * side; ++k) {
+                const u32 v = u32{bytes[2 * k]} | (u32{bytes[2 * k + 1]} << 8);
+                map.values[k] = static_cast<float>(v) / 65535.0f;
+            }
+        };
+        // (A big map is tens of millions of samples: rows on the workers too.)
+        if (jobs != nullptr && side >= 1024) {
+            jobs->parallel_for(side, 64, rows);
+        } else {
+            rows(0, side);
         }
     } else if (ext == ".pgm") {
         if (bytes.size() < 2 || bytes[0] != 'P' || (bytes[1] != '5' && bytes[1] != '2')) {

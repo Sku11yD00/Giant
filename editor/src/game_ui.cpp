@@ -459,12 +459,16 @@ void GameUi::update(const EditorState& state, double seconds, float width, float
         line_style.shadow = std::max(1.0f, 2.0f * s);
         const std::vector<ShownLine> lines = subtitle_lines();
         const float pad_x = 16.0f * s, pad_y = 6.0f * s, gap = 8.0f * s;
+        const float band = std::isfinite(subtitles.background) ? std::clamp(subtitles.background, 0.0f, 1.0f) : 0.6f;
+        // (0.6, the default: the 150 of 255 it always was; 1: solid.)
+        const u8 band_alpha = static_cast<u8>(std::lround(band <= 0.6f ? band * 250.0f : 150.0f + (band - 0.6f) * 262.5f));
         for (auto it = lines.rbegin(); it != lines.rend(); ++it) {
             const std::string shown = subtitles.speaker_names && !it->speaker.empty() ? it->speaker + ": " + it->text : it->text;
             const ui::Vec2 size_px = ui::measure(*m_font, shown, line_style);
             const float y = bottom - size_px.y;
-            m_canvas.rect({area_cx - 0.5f * size_px.x - pad_x, y - pad_y, size_px.x + 2.0f * pad_x, size_px.y + 2.0f * pad_y},
-                          ui::rgba(8, 10, 12, 150));
+            if (band_alpha != 0)
+                m_canvas.rect({area_cx - 0.5f * size_px.x - pad_x, y - pad_y, size_px.x + 2.0f * pad_x, size_px.y + 2.0f * pad_y},
+                              ui::rgba(8, 10, 12, band_alpha));
             line_style.color = ui::rgba(255, 255, 255, 255);
             m_canvas.text({area_cx - 0.5f * line_style.wrap, y}, shown, line_style);
             bottom = y - 2.0f * pad_y - gap;

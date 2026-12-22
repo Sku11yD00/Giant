@@ -1184,6 +1184,119 @@ GIANT_TEST("game menus: the loading screen stands while the world round the play
     std::filesystem::remove_all(folder, ec);
 }
 
+GIANT_TEST("game menus: the Accessibility page sets the colour-blind filter, the subtitles and run pressed once; kept as text; back to the settings") {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "giant_menus_access";
+    std::error_code gone;
+    std::filesystem::remove_all(folder, gone);
+    {
+        Stage st(folder, false);
+        if (st.device == nullptr) return;
+        GameMenus& menus = *st.menus;
+        GameUi& ui = *st.game_ui;
+        const auto click = [&](const char* id) {
+            GIANT_CHECK(st.run("ui_click", {{"screen", "menu.access"}, {"id", id}}).ok);
+            st.frame();
+        };
+        // As it starts: nothing changed, the subtitles exactly as they always were, and the file says nothing of it.
+        const GameMenus::Settings fresh = menus.settings();
+        GIANT_CHECK(fresh.colour_filter == render::ColourFilter::none && fresh.subtitles && fresh.subtitle_background == 0.6f && !fresh.run_toggle);
+        GIANT_CHECK(settings_text(fresh).find("colour") == std::string::npos && settings_text(fresh).find("subtitle") == std::string::npos &&
+                    settings_text(fresh).find("run_toggle") == std::string::npos);
+        render::RenderSettings frame_settings;
+        GameMenus::lay_colour_filter(frame_settings, fresh);
+        GIANT_CHECK(frame_settings.colour_filter == render::ColourFilter::none);
+        // Opened from the settings, over play.
+        GIANT_CHECK(st.run("play", {{"on", true}}).ok);
+        st.frame();
+        GIANT_CHECK(st.run("open_menu", {{"menu", "settings"}}).ok);
+        st.frame();
+        GIANT_CHECK(st.run("ui_click", {{"screen", "menu.settings"}, {"id", "access"}}).ok);
+        st.frame();
+        GIANT_CHECK(menus.menu() == GameMenus::Menu::access && menus.paused());
+        GIANT_CHECK(st.run("get_menu").value["menu"] == "access");
+        GIANT_CHECK(ui.values.text("access.filter") == "Off" && ui.values.text("access.subtitles") == "On");
+        // The filter goes through its kinds and round to none.
+        click("filter.toggle");
+        GIANT_CHECK(menus.settings().colour_filter == render::ColourFilter::protanopia && ui.values.text("access.filter") == "Protanopia (red-weak)");
+        click("strength.down");
+        click("strength.down");
+        GIANT_CHECK(std::abs(menus.settings().colour_filter_strength - 0.8f) < 1.0e-6f);
+        GameMenus::lay_colour_filter(frame_settings, menus.settings());
+        GIANT_CHECK(frame_settings.colour_filter == render::ColourFilter::protanopia && std::abs(frame_settings.colour_filter_strength - 0.8f) < 1.0e-6f);
+        for (int i = 0; i < 20; ++i) click("strength.down");
+        GIANT_CHECK(std::abs(menus.settings().colour_filter_strength - 0.1f) < 1.0e-6f); // (never none: Off is the kind's)
+        for (int i = 0; i < 3; ++i) click("filter.toggle");
+        GIANT_CHECK(menus.settings().colour_filter == render::ColourFilter::none);
+        click("filter.toggle");
+        click("filter.toggle");
+        // The subtitles: what the game's UI draws follows at once.
+        click("subtitle_size.up");
+        click("subtitle_back.up");
+        click("subtitle_back.up");
+        click("subtitle_back.up");
+        click("names.toggle");
+        GIANT_CHECK(ui.subtitles.on && ui.subtitles.size == 1.25f && ui.subtitles.background == 1.0f && !ui.subtitles.speaker_names);
+        click("subtitles.toggle");
+        GIANT_CHECK(!ui.subtitles.on && ui.values.text("access.subtitles") == "Off");
+        // Run pressed once: play is told.
+        click("run.toggle");
+        GIANT_CHECK(st.play.run_toggles && menus.settings().run_toggle);
+        // As text and back, only what changed.
+        std::vector<std::string> problems;
+        const std::string text = settings_text(menus.settings());
+        GIANT_CHECK(text.find("\"colour_filter\": \"deuteranopia\"") != std::string::npos && text.find("\"colour_filter_strength\": 0.1") != std::string::npos &&
+                    text.find("\"subtitles\": false") != std::string::npos && text.find("\"subtitle_size\": 1.25") != std::string::npos &&
+                    text.find("\"subtitle_background\": 1.0") != std::string::npos && text.find("\"subtitle_names\": false") != std::string::npos &&
+                    text.find("\"run_toggle\": true") != std::string::npos);
+        GIANT_CHECK(settings_from_text(text, problems) == menus.settings() && problems.empty());
+        // What is wrong in the text is named and left alone; numbers are brought in range.
+        const GameMenus::Settings odd = settings_from_text(
+            R"({"colour_filter": "sepia", "colour_filter_strength": 7, "subtitles": 1, "subtitle_size": 0, "subtitle_background": -3, "run_toggle": "yes"})", problems);
+        GIANT_CHECK(problems.size() == 3 && odd.colour_filter == render::ColourFilter::none && odd.subtitles && !odd.run_toggle);
+        const GameMenus::Settings in_range = GameMenus::clamped(odd);
+        GIANT_CHECK(in_range.colour_filter_strength == 1.0f && in_range.subtitle_size == 0.5f && in_range.subtitle_background == 0.0f);
+        GameMenus::Settings wild;
+        wild.colour_filter = static_cast<render::ColourFilter>(99);
+        wild.subtitle_background = std::numeric_limits<float>::quiet_NaN();
+        GIANT_CHECK(GameMenus::clamped(wild).colour_filter == render::ColourFilter::none && GameMenus::clamped(wild).subtitle_background == 0.6f);
+        // MCP: the same settings, read back; a filter of no name is refused.
+        GIANT_CHECK(st.run("set_game_settings", {{"colour_filter", "tritanopia"}, {"colour_filter_strength", 0.5}, {"subtitles", true}, {"subtitle_size", 2.0},
+                                                 {"subtitle_background", 0.2}, {"subtitle_names", true}, {"run_toggle", false}}).ok);
+        const Json got = st.run("get_menu").value["settings"];
+        GIANT_CHECK(got["colour_filter"] == "tritanopia" && got["subtitle_size"] == 2.0 && got["run_toggle"] == false && got["subtitles"] == true);
+        GIANT_CHECK(ui.subtitles.on && ui.subtitles.size == 2.0f && ui.subtitles.speaker_names && !st.play.run_toggles);
+        GIANT_CHECK(!st.run("set_game_settings", {{"colour_filter", "sepia"}}).ok && !st.run("set_game_settings", {{"subtitle_size", 3.0}}).ok);
+        // A value off the page's steps (a command's, a file's) is left alone by the page's other buttons.
+        problems.clear();
+        GIANT_CHECK(st.run("set_game_settings", {{"colour_filter_strength", 0.55}, {"subtitle_background", 0.5}}).ok);
+        click("names.toggle");
+        click("names.toggle");
+        GIANT_CHECK(menus.settings().subtitle_background == 0.5f && menus.settings().colour_filter_strength == 0.55f && ui.subtitles.background == 0.5f);
+        GIANT_CHECK(settings_text(menus.settings()).find("\"subtitle_background\": 0.5") != std::string::npos);
+        // Every step of the page as text and back; 0.6 reached again by its buttons is the 0.6 left out.
+        for (int i = 0; i < 6; ++i) click("subtitle_back.down");
+        for (int i = 0; i <= 5; ++i) {
+            if (i > 0) click("subtitle_back.up");
+            const std::string stepped = settings_text(menus.settings());
+            GIANT_CHECK(settings_from_text(stepped, problems) == menus.settings() && problems.empty());
+            GIANT_CHECK((stepped.find("subtitle_background") == std::string::npos) == (i == 3));
+        }
+        // Back, and Esc, go to the settings it was opened from (then Esc to the pause menu).
+        click("back");
+        GIANT_CHECK(menus.menu() == GameMenus::Menu::settings);
+        GIANT_CHECK(st.run("open_menu", {{"menu", "access"}}).ok);
+        st.frame();
+        st.input.push_back(key(platform::Key::escape));
+        st.frame();
+        GIANT_CHECK(menus.menu() == GameMenus::Menu::settings);
+        st.input.push_back(key(platform::Key::escape));
+        st.frame();
+        GIANT_CHECK(menus.menu() == GameMenus::Menu::pause);
+    }
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+}
+
 GIANT_TEST("game menus: a game's settings as text and back; what is wrong in the text is named and left at its default") {
     GameMenus::Settings s;
     s.ui_scale = 1.25f;

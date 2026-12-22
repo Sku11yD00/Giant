@@ -1009,6 +1009,26 @@ def player_gate(tool, call, check):
           f"fullscreen is a game's: the editor shows it and leaves its own window alone, got {menu['settings']}")
     tool("set_game_settings", {"fullscreen": False})
     tool("set_game_settings", {"fov": 70})  # (back to the default for the play below)
+    # The Accessibility page: a colour-blind filter, the subtitles, run pressed once.
+    menu = tool("open_menu", {"menu": "access"})
+    check(menu["menu"] == "access" and menu["paused"], f"the Accessibility page opens, got {menu['menu']}")
+    menu = tool("set_game_settings", {"colour_filter": "deuteranopia", "colour_filter_strength": 0.5, "subtitle_size": 1.5,
+                                      "subtitle_background": 1.0, "run_toggle": True})
+    s = menu["settings"]
+    check(s["colour_filter"] == "deuteranopia" and s["colour_filter_strength"] == 0.5 and s["subtitle_size"] == 1.5 and
+          s["subtitle_background"] == 1.0 and s["run_toggle"] is True and s["subtitles"] is True, f"the accessibility settings are set, got {s}")
+    subs = tool("get_subtitles")
+    check(subs["size"] == 1.5 and subs["background"] == 1.0, f"the subtitles follow the player's settings, got {subs}")
+    call("ping")  # (a frame drawn through the filter)
+    subs = tool("set_subtitles", {"size": 1.0, "background": 0.6})
+    menu = tool("set_game_settings", {"colour_filter": "none", "colour_filter_strength": 1.0, "run_toggle": False})
+    check(menu["settings"]["subtitle_size"] == 1.0 and menu["settings"]["colour_filter"] == "none",
+          f"set_subtitles and the settings say the same, got {menu['settings']}")
+    look = tool("set_render_settings", {"colour_filter": "protanopia", "colour_filter_strength": 0.75})
+    check(look["colour_filter"] == "protanopia" and look["colour_filter_strength"] == 0.75, f"the view's own filter is set, got {look.get('colour_filter')}")
+    call("ping")
+    tool("set_render_settings", {"colour_filter": "none", "colour_filter_strength": 1.0})
+    tool("open_menu", {"menu": "settings"})
     langs = tool("set_language", {"code": "en", "name": "English", "strings": {"line.hi": "Hi {n}"}})
     check(langs["languages"][0]["strings"] == 1, f"a language is added, got {langs}")
     tool("set_language", {"code": "fr", "name": "Francais", "strings": {"menu.resume": "Reprendre"}})
