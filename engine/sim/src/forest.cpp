@@ -15,6 +15,9 @@ constexpr float k_pi = 3.14159265358979f;
 // A log's spin dies away in a second or two on level ground (a capsule has no rolling friction:
 // it rolled for half a minute, drawn anew, its shadow too, every frame); down a slope it still rolls.
 constexpr float k_log_spin_damping = 0.6f;
+// Of a falling tree's spin about its own length, what a step takes off (above a slow turn, left be).
+constexpr float k_trunk_spin_drag = 0.5f;
+constexpr float k_trunk_spin_left = 0.2f; // radians a second
 
 // The trunk's axis: the foot's up.
 Vec3 axis_of(const world::Transform& at) {
@@ -627,7 +630,19 @@ void Forest::settle() {
     std::vector<BodyId> still;
     for (const auto& [body, f] : m_falling) {
         const std::optional<BodyState> s = m_physics.state(body);
-        if (!s || !s->active) still.push_back(body);
+        if (!s || !s->active) {
+            still.push_back(body);
+            continue;
+        }
+        // A trunk is a thin capsule: about its own length it weighs next to nothing, and a
+        // glancing touch of its stump or a neighbour set it spinning like a top (the owner,
+        // 2026-12-21). A tree's crown does not let it: wide, heavy and dragging through the
+        // air. So that spin is taken off each step; tipping and tumbling are left alone.
+        const Vec3 along = rotate(s->rotation, Vec3{0.0f, 1.0f, 0.0f});
+        const float spin = dot(s->angular_velocity, along);
+        if (std::abs(spin) > k_trunk_spin_left) {
+            m_physics.set_velocity(body, s->linear_velocity, s->angular_velocity - along * (spin * k_trunk_spin_drag));
+        }
     }
     for (const BodyId body : still) m_falling.erase(body);
 }

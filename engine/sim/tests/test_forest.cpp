@@ -740,6 +740,35 @@ GIANT_TEST("forest: a falling top and rolling logs are shown as moving, and at r
     GIANT_CHECK(forest.take_redraw().empty());
 }
 
+GIANT_TEST("forest: a falling tree set spinning about its own length is stopped by its crown's drag") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ground(physics);
+    Forest forest(physics);
+    TreeSpot a = tree(0, {10.0, 0.0, 10.0});
+    a.chop_at = 1.1f;
+    forest.set_cell({0, 0}, 1, {a});
+    forest.flush({0.0, 0.0, 0.0});
+    GIANT_CHECK(forest.chop({0, 0}, 0, {9.75, 1.1, 10.0}, {1.0f, 0.0f, 0.0f}, 1000.0f).felled);
+    run(physics, forest, 5);
+    const BodyId body = forest.body_of({0, 0}, 0);
+    GIANT_CHECK(body != k_no_body);
+    const auto spin = [&] {
+        const BodyState s = *physics.state(body);
+        return dot(s.angular_velocity, rotate(s.rotation, Vec3{0.0f, 1.0f, 0.0f}));
+    };
+    const BodyState s = *physics.state(body);
+    const Vec3 along = rotate(s.rotation, Vec3{0.0f, 1.0f, 0.0f});
+    physics.set_velocity(body, s.linear_velocity, s.angular_velocity + along * 30.0f); // (a top)
+    run(physics, forest, 1);
+    GIANT_CHECK(std::abs(spin()) > 5.0f);
+    run(physics, forest, 10);
+    GIANT_CHECK(std::abs(spin()) < 0.5f);
+    // And it still falls over.
+    run(physics, forest, 600);
+    GIANT_CHECK(physics.state(body)->position.y < 2.0);
+}
+
 GIANT_TEST("forest: a tree kept chopped down keeps its stump, and its logged top stays away") {
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);
