@@ -157,6 +157,7 @@ gpu::Material to_gpu(const Material& m, Descriptor&& descriptor, usize skin_look
         out.alpha_cutoff = cutoff;
     }
     out.canopy = std::isfinite(m.canopy) ? std::clamp(m.canopy, 0.0f, 1.0f) : 0.0f;
+    if (!m.casts_shadow && !m.terrain) out.flags |= gpu::k_material_no_shadow;
     if (m.glass && glass_on && !m.terrain) {
         // Glass: from both sides, never cut out, and nothing else; how far it bends what is behind it in translucency's place.
         out.flags = gpu::k_material_glass | gpu::k_material_two_sided;
@@ -349,6 +350,8 @@ struct Renderer::FrameData {
     rhi::TransientMemory materials; // the frame's, then the default
     u32 material_count = 0;         // the frame's
     u32 kinds = 1;                  // bit k: a material of gpu::material_kind k (each kind is a visibility pass)
+    bool table_glass = false;       // glass in the material table, in view or not (shadow passes leave it out)
+    bool no_shadow = false;         // a material left out of shadows (gpu::k_material_no_shadow): shadow passes check
     bool skin = false;              // a skin material this frame (with its looks)
     bool spread = false;            // one whose look spreads its light (strength over 0)
     bool relief = false;            // skin relief's lists made and drawn this frame (main view, GPU culling)
@@ -4255,8 +4258,10 @@ void Renderer::draw_local_shadows(rhi::CommandList& cmd, FrameData& data, const 
             const bool cut = draw == 1;
             cmd.set_pipeline(mesh ? (cut ? m_shadow_mesh_cut : m_shadow_mesh)
                                   : (cut ? m_shadow_vertex_cut : m_shadow_vertex));
-            // (Never glass, a kind past these: it casts no shadow.)
-            r.kinds = !cuts && data.kinds < 16u ? 0u : cut ? k_cut_kinds : ~k_cut_kinds & 0b1111u;
+            // (Never glass, a kind past these: it casts no shadow; nor what casts none.)
+            // (Glass out of view is still in the table: it is left out too.)
+            r.kinds = !cuts && !data.table_glass ? 0u : cut ? k_cut_kinds : ~k_cut_kinds & 0b1111u;
+            if (data.no_shadow) r.kinds = (r.kinds == 0u ? 0b1111u : r.kinds) | gpu::k_kinds_shadow;
             cmd.push(r);
             if (mesh) {
                 cmd.dispatch_mesh_indirect(c.args, gpu::k_args_raster);
@@ -4324,9 +4329,10 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
     // Nor does glass cast (one made glass, or solid again, changes here: its pages are drawn again).
     const bool glass_on = frame.settings.glass && frame.settings.debug_view == DebugView::lit;
     m_casts.assign(frame.instances.size(), 0);
+    // (Nor one that casts none: eyelashes.)
     const auto glass_of = [&](u32 material) {
-        return glass_on && material < frame.materials.size() && frame.materials[material].glass &&
-               !frame.materials[material].terrain;
+        if (material >= frame.materials.size() || frame.materials[material].terrain) return false;
+        return (glass_on && frame.materials[material].glass) || !frame.materials[material].casts_shadow;
     };
     const auto one = [&](u32 i) { m_casts[i] = glass_of(frame.instances[i].material) ? 0 : 1; };
     each_valid(
@@ -4883,8 +4889,10 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
             const bool cut = draw == 1;
             cmd.set_pipeline(mesh ? (cut ? m_shadow_mesh_cut : m_shadow_mesh)
                                   : (cut ? m_shadow_vertex_cut : m_shadow_vertex));
-            // (Never glass, a kind past these: it casts no shadow.)
-            r.kinds = !cuts && data.kinds < 16u ? 0u : cut ? k_cut_kinds : ~k_cut_kinds & 0b1111u;
+            // (Never glass, a kind past these: it casts no shadow; nor what casts none.)
+            // (Glass out of view is still in the table: it is left out too.)
+            r.kinds = !cuts && !data.table_glass ? 0u : cut ? k_cut_kinds : ~k_cut_kinds & 0b1111u;
+            if (data.no_shadow) r.kinds = (r.kinds == 0u ? 0b1111u : r.kinds) | gpu::k_kinds_shadow;
             cmd.push(r);
             if (mesh) {
                 cmd.dispatch_mesh_indirect(c.args, gpu::k_args_raster);
@@ -6045,12 +6053,14 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     m_gpu_materials.push_back(to_gpu(Material{}, texture_descriptor, 0, 0, 0));
     data.kinds = 0;
+    data.no_shadow = false;
     data.skin = false;
     data.spread = false;
     bool eyes = false;
     bool hair_cards = false;
     for (const gpu::Material& m : m_gpu_materials) {
         data.kinds |= 1u << gpu::material_kind(m.flags);
+        data.no_shadow = data.no_shadow || (m.flags & gpu::k_material_no_shadow) != 0u;
         eyes = eyes || (m.flags & gpu::k_material_eye) != 0u;
         hair_cards = hair_cards || (m.flags & gpu::k_material_hair_cards) != 0u;
         if ((m.flags & gpu::k_material_skin) == 0u) continue;
@@ -6059,6 +6069,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         data.spread = data.spread || to_gpu(frame.skin_looks[look], rhi::k_no_descriptor).strength > 0.0f;
     }
     // (Glass with none of it in the view: no pass of its own this frame.)
+    data.table_glass = (data.kinds & (1u << gpu::k_material_kind_glass)) != 0u;
     if (!m_glass_in_view) data.kinds &= ~(1u << gpu::k_material_kind_glass);
     // Skin looks (only with skin to use them).
     data.skin_look_count = 0;

@@ -1368,6 +1368,7 @@ GIANT_TEST("world: two-sided and translucent materials save and load, only when 
     Entity leaf = named("Leaf");
     leaf.material.two_sided = true;
     leaf.material.translucency = 0.45f;
+    leaf.material.casts_shadow = false;
     scene.add(leaf);
     scene.add(named("Rock"));
     ScatterLayer layer;
@@ -1379,10 +1380,14 @@ GIANT_TEST("world: two-sided and translucent materials save and load, only when 
     const std::string text = save_scene(scene);
     GIANT_CHECK(text.find("\"two_sided\"") != text.rfind("\"two_sided\""));       // the leaf's and the grass's
     GIANT_CHECK(text.find("\"translucency\"") == text.rfind("\"translucency\"")); // the leaf's alone
+    GIANT_CHECK(text.find("\"casts_shadow\"") != std::string::npos &&
+                text.find("\"casts_shadow\"") == text.rfind("\"casts_shadow\"")); // the leaf's alone
     Scene loaded;
     GIANT_CHECK(!load_scene(text, loaded).has_value());
-    GIANT_CHECK(loaded.find(1) && loaded.find(1)->material.two_sided && loaded.find(1)->material.translucency == 0.45f);
-    GIANT_CHECK(loaded.find(2) && !loaded.find(2)->material.two_sided && loaded.find(2)->material.translucency == 0.0f);
+    GIANT_CHECK(loaded.find(1) && loaded.find(1)->material.two_sided && loaded.find(1)->material.translucency == 0.45f &&
+                !loaded.find(1)->material.casts_shadow);
+    GIANT_CHECK(loaded.find(2) && !loaded.find(2)->material.two_sided && loaded.find(2)->material.translucency == 0.0f &&
+                loaded.find(2)->material.casts_shadow);
     GIANT_CHECK(loaded.scatter[0].items[0].material.two_sided);
     GIANT_CHECK(save_scene(loaded) == text);
     Scene bad;

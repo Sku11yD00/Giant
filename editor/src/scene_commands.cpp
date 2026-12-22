@@ -74,6 +74,7 @@ Json part_look_json(const world::Material& m) {
               {"metallic", m.metallic},
               {"emissive", vec3_json(m.emissive)},
               {"two_sided", m.two_sided},
+              {"casts_shadow", m.casts_shadow},
               {"translucency", m.translucency},
               {"glass", m.glass},
               {"refraction", m.refraction},
@@ -102,6 +103,7 @@ Json entity_json(const Entity& e) {
             {"sway", e.material.sway},
             {"flutter", e.material.flutter},
             {"two_sided", e.material.two_sided},
+            {"casts_shadow", e.material.casts_shadow},
             {"translucency", e.material.translucency},
             {"glass", e.material.glass},
             {"refraction", e.material.refraction},
@@ -568,6 +570,9 @@ Json entity_properties() {
         {"two_sided", {{"type", "boolean"},
                        {"description", "Drawn from both sides, the back lit as the side facing the viewer (leaves, "
                                        "grass, cloth, thin sheets). Default false."}}},
+        {"casts_shadow", {{"type", "boolean"},
+                          {"description", "In the sun's and lamps' shadows. Default true; false for what should "
+                                          "shade nothing (eyelashes over the eye)."}}},
         {"translucency", number(0, 1, "How much sun shines through it to the side away from the sun, tinted by its "
                                       "colour (leaves 0.3 to 0.6). Default 0.")},
         {"glass", {{"type", "boolean"},
@@ -598,6 +603,7 @@ Json entity_properties() {
               {"metallic", number(0, 1, "0 for non-metals, 1 for metals.")},
               {"emissive", triple(0, 1000, "Linear RGB light it gives off.")},
               {"two_sided", {{"type", "boolean"}, {"description", "Drawn from both sides (hair cards, lashes)."}}},
+              {"casts_shadow", {{"type", "boolean"}, {"description", "In the sun's and lamps' shadows (false: eyelashes, as imported)."}}},
               {"translucency", number(0, 1, "How much sun shines through it.")},
               {"glass", {{"type", "boolean"}, {"description", "Glass: seen through (as the entity's)."}}},
               {"refraction", number(0, 1, "Glass: how far it bends what is behind it.")},
@@ -674,6 +680,7 @@ std::string apply_parts(const Json& parts, Entity& e, EditorState& state) {
         if (given.contains("metallic")) look.metallic = given["metallic"].get<float>();
         if (given.contains("emissive")) look.emissive = vec3_from(given["emissive"]);
         if (given.contains("two_sided")) look.two_sided = given["two_sided"].get<bool>();
+        if (given.contains("casts_shadow")) look.casts_shadow = given["casts_shadow"].get<bool>();
         if (given.contains("translucency")) look.translucency = given["translucency"].get<float>();
         if (given.contains("glass")) look.glass = given["glass"].get<bool>();
         if (given.contains("refraction")) look.refraction = given["refraction"].get<float>();
@@ -840,6 +847,7 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
     if (args.contains("sway")) e.material.sway = args["sway"].get<float>();
     if (args.contains("flutter")) e.material.flutter = args["flutter"].get<float>();
     if (args.contains("two_sided")) e.material.two_sided = args["two_sided"].get<bool>();
+    if (args.contains("casts_shadow")) e.material.casts_shadow = args["casts_shadow"].get<bool>();
     if (args.contains("translucency")) e.material.translucency = args["translucency"].get<float>();
     if (args.contains("glass")) e.material.glass = args["glass"].get<bool>();
     if (args.contains("refraction")) e.material.refraction = args["refraction"].get<float>();
