@@ -497,7 +497,25 @@ an offline cooker can use it without a device.
   no shadows to match). Most pixels still take one sample a texture, the
   fading bands two (a facing hillside can be a third in a band: coarse
   mip levels). The CPU passes frac(camera / size) for the two larger
-  sizes, plain and turned (gpu::TerrainLayer is 144 bytes). A layer with
+  sizes, plain and turned (gpu::TerrainLayer is 144 bytes). Nearer, where
+  a layer's own size still shows, the same stone a repeat on gave rows of
+  stones over level ground. There the ground from above lies in patches
+  (`world::terrain_patch`): two value noises of about 0.9 repeats a cell
+  (period 4096 m) cut it into irregular patches about a repeat across,
+  and a layer's images lie turned a quarter, moved about half a repeat,
+  both or neither from one patch to the next, so no stone is in line
+  with its copies. A pixel inside a patch takes one sample a texture as
+  before; over the patches' thin edges (0.02 of the noise either side of
+  its middle, its last hundredths counted as one way: about a seventh of
+  the ground) two ways are mixed, four where
+  two edges cross. The relief (GroundRelief's `relief_at`) reads its
+  image by the same rule, so a stone's colour stays on its bump, and its tiles are made again when a layer's far
+  tiling goes on or off; a layer's edge against the one under it is
+  sharpened by the image as it lies there; the
+  rule's numbers are pinned by a test on the CPU side and kept the same
+  in terrain.slang. A layer's `patches` (on by default; only with far tiling on) turns
+  them off for a pattern with a direction, which a quarter turn would
+  break: wind ripples in snow or sand, paving. A layer with
   relief keeps its own size to 64 m (`render::TerrainLayer::far_from`:
   the tiles by the camera, where its stones are more than a pixel or two;
   all in by 80 m); layers' height-blended edges keep the layer's

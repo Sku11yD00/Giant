@@ -1713,6 +1713,7 @@ Json terrain_material_json(const TerrainMaterial& m) {
             write_maps(j, l.maps);
             if (!l.relief_map.empty()) j["relief_map"] = l.relief_map;
             if (l.relief != 0.0f) j["relief"] = l.relief;
+            if (!l.patches) j["patches"] = false;
             layers.push_back(std::move(j));
         }
         out["layers"] = std::move(layers);
@@ -4394,6 +4395,7 @@ void read_terrain_layer(Reader& r, const std::string& path, TerrainLayer& l, std
     r.number("roughness", l.roughness, 0, 1);
     r.number("tiling", l.tiling, k_min_terrain_tiling, k_max_terrain_tiling);
     r.number("far_tiling", l.far_tiling, 1, k_max_terrain_far_tiling);
+    r.boolean("patches", l.patches);
     r.number("min_slope", l.min_slope, 0, 90);
     r.number("max_slope", l.max_slope, 0, 90);
     r.number("slope_blend", l.slope_blend, 0, 90);
