@@ -133,27 +133,20 @@ def main():
                 eye, look = places[6]
                 here = [under((look[0], look[2]), sea["level"]), under((eye[0], eye[2]), sea["level"])]
                 say(f"sea: look-at wet {here[0]}, eye wet {here[1]}")
-                if here[0] and not here[1]:
-                    shore_views("sea", (look[0], look[2]), (eye[0], eye[2]), sea["level"])
+                # The sea's nearest shore to the open sea place's eye: rings of points round it, the first one under the sea.
+                found = None
+                for radius in range(4, 400, 4):
+                    ring = [[eye[0] + math.cos(k * math.pi / 12) * radius, eye[2] + math.sin(k * math.pi / 12) * radius] for k in range(24)]
+                    heights = tool("get_terrain", {"points": ring})["heights"]
+                    low = [q for q, h in zip(ring, heights) if h is not None and h < sea["level"] - 0.3]
+                    low = [q for q in low if under(q, sea["level"])]
+                    if low:
+                        found = low[0]
+                        break
+                if found and not here[1]:
+                    shore_views("sea", (found[0], found[1]), (eye[0], eye[2]), sea["level"])
                 else:
-                    # Walk from the look-at point away from the sea's side until dry.
-                    dx, dz = eye[0] - look[0], eye[2] - look[2]
-                    n = math.hypot(dx, dz) or 1.0
-                    wet = (look[0], look[2]) if here[0] else None
-                    step, dry = 0.0, None
-                    while step < 3000.0 and dry is None:
-                        step += 5.0
-                        for sign in (1.0, -1.0):
-                            p = (look[0] + sign * dx / n * step, look[2] + sign * dz / n * step)
-                            if under(p, sea["level"]):
-                                wet = wet or p
-                            elif wet:
-                                dry = p
-                                break
-                    if wet and dry:
-                        shore_views("sea", wet, dry, sea["level"])
-                    else:
-                        say("sea: no shore found")
+                    say("sea: no shore found")
 
             ws.open_views(tool, places + [(list(e), list(l)) for e, l in views.values()])
             ws.begin(tool, ws.key_plan())
