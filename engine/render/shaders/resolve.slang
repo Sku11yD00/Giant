@@ -2107,6 +2107,18 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     float decal_wet;
     apply_decals(push.decals, push.decal_offset, push.tile_offset, push.entry_offset, push.tile_columns,
                  push.tile_rows, pixel, world, from_eye, n, pixel_size, base, rough, metal, emissive, decal_wet);
+    // The water beside it: the ground under it and in a band over its edge wet (shore_wet; by what the
+    // ground is, as any wet: porous earth and sand darken, rock and what is smooth gloss).
+    // (Under the water it is soaked, not filmed: darker by its pores, its gloss left to the water over it.)
+    if (!lighting_view) {
+        const bool ground = (material_flags & (k_material_skin | k_material_eye | k_material_hair_cards | k_material_blades)) == 0u &&
+                            !lobes.hair;
+        const float2 shore = shore_wet(extras, world, ground);
+        // (Darker by all of it, film and soak together: wet_surface darkens by the film again, taken out here.)
+        const float porous = saturate(rough * 1.3) * (1.0 - saturate(metal));
+        base *= lerp(1.0, 0.45, (shore.x + shore.y) * porous) / lerp(1.0, 0.45, shore.x * porous);
+        decal_wet = max(decal_wet, shore.x);
+    }
     // Voxel cones follow the dry surface: rain makes all open ground glossy,
     // and a cone on every wet pixel would cost the frame what a storm must
     // not (the wet gloss shows in the screen's reflections and the sky's).

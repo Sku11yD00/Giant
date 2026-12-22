@@ -9,6 +9,9 @@
 #include "giant/rhi/rhi.h"
 
 #include <algorithm>
+#include <array>
+#include <cstring>
+#include <map>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -424,4 +427,180 @@ GIANT_TEST("ground relief: a built tile is drawn in its tile's place once the re
     frames([&] { return relief.stats().tiles == 0; });
     GIANT_CHECK(ground.mesh({0, 0}) != lifted && ground.mesh({0, 0}) != render::k_no_mesh && ground.take_changed().size() == 1);
     std::filesystem::remove_all(dir);
+}
+
+GIANT_TEST("ground relief: a big tile's hierarchy is built as four quarters at once and joined, whole at every level") {
+    ReliefInput in = flat_input(32, 4, 1.0f); // 128 squares a side: 32,768 triangles and the skirts
+    in.heights.skirt = 0.5f;
+    ReliefInput::Layer rocks;
+    rocks.layer.relief = 0.3f;
+    rocks.layer.tiling = 2.0f;
+    rocks.image = shared(image_of(64, 64, [](u32 x, u32 y) { return static_cast<u8>((x * 2654435761u ^ y * 40503u) >> 13); }));
+    in.layers.push_back(rocks);
+    const TileSurface s = relief_surface(in);
+    GIANT_CHECK(s.mesh.indices.size() / 3 < k_relief_cut_triangles);
+    JobSystem jobs(3);
+    // Under the cut size: the plain build.
+    const geometry::ClusterMesh plain = relief_clusters(s, jobs);
+    const geometry::ClusterMesh whole = geometry::build_clusters(s.mesh, s.edge, geometry::Growing{false, {}});
+    GIANT_CHECK(plain.indices == whole.indices && plain.groups.size() == whole.groups.size());
+    // Cut (the four quarters as relief_clusters makes them, by hand here: each built, then joined).
+    std::vector<geometry::ClusterMesh> quarters;
+    std::vector<u8> owner(s.mesh.vertices.size(), 0xFF);
+    std::vector<u8> locked = s.edge;
+    locked.resize(s.mesh.vertices.size(), 0);
+    const usize triangles = s.mesh.indices.size() / 3;
+    std::vector<u8> part_of(triangles);
+    for (usize t = 0; t < triangles; ++t) {
+        const u32* tri = &s.mesh.indices[t * 3];
+        const Vec3 sum = s.mesh.vertices[tri[0]].position + s.mesh.vertices[tri[1]].position + s.mesh.vertices[tri[2]].position;
+        part_of[t] = static_cast<u8>((sum.x >= 96.0f ? 1 : 0) + (sum.z >= 96.0f ? 2 : 0)); // the tile is 64 m: its middle x 3
+        for (u32 k = 0; k < 3; ++k) {
+            if (owner[tri[k]] == 0xFF) owner[tri[k]] = part_of[t];
+            else if (owner[tri[k]] != part_of[t]) locked[tri[k]] = geometry::k_vertex_locked;
+        }
+    }
+    usize source = 0;
+    for (u8 part = 0; part < 4; ++part) {
+        geometry::TriangleMesh own;
+        std::vector<u8> own_locked;
+        std::vector<u32> place(s.mesh.vertices.size(), ~0u);
+        for (usize t = 0; t < triangles; ++t) {
+            if (part_of[t] != part) continue;
+            for (u32 k = 0; k < 3; ++k) {
+                const u32 v = s.mesh.indices[t * 3 + k];
+                if (place[v] == ~0u) {
+                    place[v] = static_cast<u32>(own.vertices.size());
+                    own.vertices.push_back(s.mesh.vertices[v]);
+                    own_locked.push_back(locked[v]);
+                }
+                own.indices.push_back(place[v]);
+            }
+        }
+        GIANT_CHECK(!own.indices.empty());
+        source += own.indices.size() / 3;
+        quarters.push_back(geometry::build_clusters(own, own_locked, geometry::Growing{false, {}}));
+    }
+    GIANT_CHECK(source == triangles);
+    const geometry::ClusterMesh joined = geometry::merge_clusters(std::move(quarters));
+    GIANT_CHECK(!joined.empty() && joined.source_triangles == triangles && joined.grow.empty());
+    // Groups in increasing depth, their clusters following one another; every cluster's numbers in range.
+    usize next_cluster = 0, depth0 = 0;
+    bool ordered = true, in_range = true;
+    for (usize g = 0; g < joined.groups.size(); ++g) {
+        const geometry::ClusterGroup& group = joined.groups[g];
+        ordered = ordered && (g == 0 || joined.groups[g - 1].depth <= group.depth) && group.first_cluster == next_cluster;
+        next_cluster += group.cluster_count;
+        for (u32 c = 0; c < group.cluster_count; ++c) {
+            const geometry::Cluster& cluster = joined.clusters[group.first_cluster + c];
+            in_range = in_range && cluster.group == g && cluster.refined < static_cast<i32>(g) &&
+                       (cluster.refined >= 0) == (group.depth > 0) &&
+                       usize{cluster.first_index} + cluster.triangle_count * 3 <= joined.indices.size();
+            if (cluster.refined >= 0) in_range = in_range && joined.groups[static_cast<usize>(cluster.refined)].depth < group.depth;
+            if (group.depth == 0) depth0 += cluster.triangle_count;
+            for (u32 i = 0; i < cluster.triangle_count * 3; ++i) {
+                in_range = in_range && joined.indices[cluster.first_index + i] < joined.vertices.size();
+            }
+        }
+    }
+    GIANT_CHECK(ordered && in_range && next_cluster == joined.clusters.size());
+    GIANT_CHECK(depth0 == triangles); // the finest level is every triangle of the surface
+    GIANT_CHECK(joined.levels == joined.groups.back().depth + 1 && joined.nodes.size() >= joined.levels);
+    // relief_clusters' own cut (asked for at this size) gives the same mesh, each time, also from
+    // inside a job of the pool it uses (as a tile's build runs).
+    const geometry::ClusterMesh cut = relief_clusters(s, jobs, 1000);
+    GIANT_CHECK(cut.indices == joined.indices && cut.groups.size() == joined.groups.size() &&
+                cut.clusters.size() == joined.clusters.size() && cut.nodes.size() == joined.nodes.size());
+    geometry::ClusterMesh inside;
+    WaitGroup group;
+    jobs.submit(group, [&] { inside = relief_clusters(s, jobs, 1000); });
+    jobs.wait(group);
+    GIANT_CHECK(inside.indices == cut.indices && inside.vertices.size() == cut.vertices.size());
+    // Whole at every level: the coarsest clusters alone (each quarter's last) close along the cuts,
+    // every edge not on the surface's own border used by two triangles, by place.
+    std::map<std::pair<std::array<u32, 3>, std::array<u32, 3>>, int> edges;
+    const auto place = [&](u32 v) {
+        const Vec3& q = cut.vertices[v].position;
+        std::array<u32, 3> bits{};
+        std::memcpy(bits.data(), &q.x, 12);
+        return bits;
+    };
+    usize coarsest = 0;
+    for (const geometry::Cluster& cluster : cut.clusters) {
+        if (cut.groups[cluster.group].simplified.error < geometry::k_terminal_error) continue;
+        coarsest += cluster.triangle_count;
+        for (u32 tri = 0; tri < cluster.triangle_count; ++tri) {
+            for (u32 e = 0; e < 3; ++e) {
+                const auto a = place(cut.indices[cluster.first_index + tri * 3 + e]);
+                const auto b = place(cut.indices[cluster.first_index + tri * 3 + (e + 1) % 3]);
+                ++edges[{std::min(a, b), std::max(a, b)}];
+            }
+        }
+    }
+    GIANT_CHECK(coarsest > 0 && coarsest < triangles / 4);
+    usize open = 0;
+    for (const auto& [edge, uses] : edges) {
+        if (uses == 2) continue;
+        // (The skirts' walls are two-sided, and hang from the border: their edges are used more or less.)
+        Vec3 a, b;
+        std::memcpy(&a.x, edge.first.data(), 12);
+        std::memcpy(&b.x, edge.second.data(), 12);
+        const auto on_border = [](const Vec3& q) { return q.x == 0.0f || q.z == 0.0f || q.x == 64.0f || q.z == 64.0f; };
+        if (!(on_border(a) && on_border(b))) ++open;
+    }
+    GIANT_CHECK(open == 0);
+    // Nothing to join, and one part: as they are.
+    GIANT_CHECK(geometry::merge_clusters({}).empty());
+    std::vector<geometry::ClusterMesh> one;
+    one.push_back(whole);
+    GIANT_CHECK(geometry::merge_clusters(std::move(one)).indices == whole.indices);
+}
+
+GIANT_TEST("ground relief: a tile takes the whole detail only by the camera, half and a quarter farther, never under 6") {
+    GIANT_CHECK(relief_detail_at(16, 0.0) == 16 && relief_detail_at(16, 24.0) == 16 && relief_detail_at(16, 25.0) == 8 &&
+                relief_detail_at(16, 88.0) == 8 && relief_detail_at(16, 89.0) == 6);
+    GIANT_CHECK(relief_detail_at(12, 50.0) == 6 && relief_detail_at(8, 500.0) == 6);
+    GIANT_CHECK(relief_detail_at(6, 500.0) == 6 && relief_detail_at(4, 500.0) == 4 && relief_detail_at(1, 0.0) == 1 &&
+                relief_detail_at(99, 0.0) == 16);
+    // Memory: the default takes well under a gigabyte, the most at reach 2 some three (not the
+    // eight every tile at 16 would).
+    GIANT_CHECK(relief_memory(6, 1, 64) < (u64{1} << 30) && relief_memory(16, 2, 64) > (u64{2} << 30) &&
+                relief_memory(16, 2, 64) < (u64{4} << 30) && relief_memory(16, 2, 64) > relief_memory(8, 2, 64));
+
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_ground_relief_distance";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const texture::Image image = image_of(8, 8, [](u32 x, u32 y) { return static_cast<u8>((x + y) % 2 == 0 ? 40 : 220); });
+    const std::string png = encode_png_rgba(image.width, image.height, image.rgba);
+    std::ofstream(dir / "rocks.png", std::ios::binary).write(png.data(), static_cast<std::streamsize>(png.size()));
+    Terrain t;
+    t.set_samples(8);
+    for (i32 z = -3; z <= 3; ++z) {
+        for (i32 x = -3; x <= 3; ++x) t.set({x, z}, Terrain::Heights(64, 1.0f));
+    }
+    world::TerrainLayer rocks;
+    rocks.relief_map = (dir / "rocks.png").generic_string();
+    rocks.relief = 0.2f;
+    t.material.layers = {rocks};
+    TerrainMeshes ground(nullptr);
+    ground.finish(t);
+    GroundRelief relief(nullptr, ground);
+    relief.detail = 12;
+    const auto tile = [](u32 d) { return u64{8} * d * 8 * d * 2; }; // triangles of a tile at a detail
+    // In the middle of its tile (32 m from the eight about it): that one whole, the others half.
+    relief.finish(t, {32.0, 2.0, 32.0});
+    GroundReliefStats s = relief.stats();
+    GIANT_CHECK(s.tiles == 9 && s.built == 9 && s.finest == 12 && s.triangles == tile(12) + 8 * tile(6));
+    // By its east edge: the tile east of it is built again, whole (drawn as it was meanwhile).
+    relief.finish(t, {60.0, 2.0, 32.0});
+    s = relief.stats();
+    GIANT_CHECK(s.tiles == 9 && s.built == 10 && s.triangles == 2 * tile(12) + 7 * tile(6));
+    // Back in the middle: nothing is built for less.
+    relief.finish(t, {32.0, 2.0, 32.0});
+    GIANT_CHECK(relief.stats().built == 10 && relief.stats().triangles == 2 * tile(12) + 7 * tile(6));
+    // The setting lowered: what is finer than it goes, built again at it.
+    relief.detail = 6;
+    relief.finish(t, {32.0, 2.0, 32.0});
+    s = relief.stats();
+    GIANT_CHECK(s.tiles == 9 && s.built == 12 && s.finest == 6 && s.triangles == 9 * tile(6));
 }

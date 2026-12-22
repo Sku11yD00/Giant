@@ -737,9 +737,18 @@ struct ResolveExtras {
     u32 edge_room;   // the list's room (more are shaded in shading itself)
     u32 edge_width;  // the frame's pixels across and down, as the list keeps them
     u32 edge_height;
-    u32 edge_pad[2];
+    // The shore map (render::WaterShoreInput): the water's level near each place, r32_float, a
+    // texel a cell (shore_on 0: none): texel (0, 0)'s corner at camera-relative (shore_x, shore_z),
+    // shore_cell metres a texel, its levels metres over the camera's height less shore_lift.
+    u32 shore_on;
+    u32 shore;
+    float shore_x;
+    float shore_z;
+    float shore_cell;
+    float shore_lift;
 };
-static_assert(sizeof(ResolveExtras) == 576);
+static_assert(sizeof(ResolveExtras) == 592);
+static_assert(offsetof(ResolveExtras, shore_on) == 568);
 // The edge pass's buffer (ResolveExtras::edges): a header (the count asked for, the count listed),
 // then a word a pixel, then the list (a word a surface: pixel x, y and which other), then each
 // surface's light (two words: rgb as halves, then radiance's a as 0 or 1).

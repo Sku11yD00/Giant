@@ -328,3 +328,51 @@ GIANT_TEST("water: a sudden change of wind eases the swell in, no step") {
     // A minute on: nearly the new wind's height.
     GIANT_CHECK(std::fabs(swell_most(track.swell()) - swell_most(sea_swell({6.8f, 0.0f, 0.0f}))) < 0.02f);
 }
+
+GIANT_TEST("water: a lake's row of crossings says what the lake says of each place on it, to the bit") {
+    // (Shores of all kinds, some crossing themselves, points on the rows and the places themselves.)
+    u32 seed = 7;
+    const auto next = [&]() {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<double>(seed >> 8) / 16777216.0;
+    };
+    std::vector<double> row;
+    u32 in = 0, out = 0;
+    for (u32 shape = 0; shape < 200; ++shape) {
+        Water lake;
+        lake.name = "l";
+        lake.kind = WaterKind::lake;
+        lake.level = 3.0f;
+        const u32 points = 3 + static_cast<u32>(next() * 30.0);
+        for (u32 p = 0; p < points; ++p) {
+            // (Every third on a half metre: the rows' own heights and the places' own x.)
+            double x = next() * 40.0 - 20.0, z = next() * 40.0 - 20.0;
+            if (p % 3 == 0) x = std::floor(x) + 0.5, z = std::floor(z) + 0.5;
+            lake.outline.push_back({x, z});
+        }
+        for (double z = -21.5; z < 22.0; z += 1.0) {
+            lake_row(lake, z, row);
+            GIANT_CHECK(std::is_sorted(row.begin(), row.end()));
+            for (double x = -21.5; x < 22.0; x += 1.0) {
+                const auto past = static_cast<usize>(row.end() - std::upper_bound(row.begin(), row.end(), x));
+                double nearness = 0.0;
+                const bool here = water_part_at(lake, 0, x, z, nearness).has_value();
+                GIANT_CHECK(here == ((past & 1u) != 0));
+                ++(here ? in : out);
+            }
+        }
+    }
+    GIANT_CHECK(in > 10000 && out > 10000);
+    Water river;
+    river.kind = WaterKind::river;
+    river.path = {{0.0, 0.0, 4.0f, 1.0f}, {10.0, 0.0, 4.0f, 1.0f}};
+    row.assign(3, 1.0);
+    lake_row(river, 0.0, row);
+    GIANT_CHECK(row.empty());
+    Water hidden;
+    hidden.kind = WaterKind::lake;
+    hidden.outline = {{0.0, 0.0}, {10.0, 0.0}, {0.0, 10.0}};
+    hidden.visible = false;
+    lake_row(hidden, 1.0, row);
+    GIANT_CHECK(row.empty());
+}

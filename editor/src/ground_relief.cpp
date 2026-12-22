@@ -307,6 +307,98 @@ TileSurface relief_surface(const ReliefInput& in) {
     return out;
 }
 
+u32 relief_detail_at(u32 detail, double metres) {
+    const u32 d = std::clamp<u32>(detail, 1, 16);
+    const u32 least = std::min<u32>(d, 6);
+    if (metres <= k_relief_full_metres) return d;
+    return std::max(least, metres <= k_relief_half_metres ? d / 2 : d / 4);
+}
+
+u64 relief_memory(u32 detail, i32 reach, u32 samples) {
+    // The tiles in reach, and a ring beyond kept while the camera is near them. Of them four at
+    // most are within k_relief_full_metres of the camera (it stands by a corner), twelve more
+    // within k_relief_half_metres.
+    const u64 side = static_cast<u64>(std::max(reach, 0)) * 2 + 2;
+    const u64 tiles = side * side;
+    const u64 full = std::min<u64>(tiles, 4);
+    const u64 half = std::min<u64>(tiles - full, 12);
+    const u64 rest = tiles - full - half;
+    const auto squares = [&](double metres) {
+        const u64 d = relief_detail_at(detail, metres);
+        return d * d;
+    };
+    const u64 fine_squares = full * squares(0.0) + half * squares(k_relief_half_metres) + rest * squares(1.0e9);
+    return fine_squares * samples * samples * 2 * 150; // two triangles a square
+}
+
+geometry::ClusterMesh relief_clusters(const TileSurface& surface, JobSystem& jobs, usize cut_triangles) {
+    const geometry::TriangleMesh& mesh = surface.mesh;
+    const usize triangles = mesh.indices.size() / 3;
+    // (A small tile: one build is quick, and a cut would only hold triangles along it.)
+    if (triangles < cut_triangles || mesh.vertices.empty()) {
+        return geometry::build_clusters(mesh, surface.edge, geometry::Growing{false, {}});
+    }
+    // Four quarters about the middle of the surface's box, each triangle by where its middle lies.
+    float lo_x = mesh.vertices[0].position.x, hi_x = lo_x, lo_z = mesh.vertices[0].position.z, hi_z = lo_z;
+    for (const geometry::Vertex& v : mesh.vertices) {
+        lo_x = std::min(lo_x, v.position.x);
+        hi_x = std::max(hi_x, v.position.x);
+        lo_z = std::min(lo_z, v.position.z);
+        hi_z = std::max(hi_z, v.position.z);
+    }
+    const float mid_x = (lo_x + hi_x) * 0.5f * 3.0f; // (against the three corners' sum)
+    const float mid_z = (lo_z + hi_z) * 0.5f * 3.0f;
+    constexpr u32 parts = 4;
+    std::vector<u8> part_of(triangles);
+    // A vertex two quarters use lies on the cut: locked in both, so they meet at every detail.
+    std::vector<u8> owner(mesh.vertices.size(), 0xFF);
+    std::vector<u8> locked(surface.edge.begin(), surface.edge.end());
+    locked.resize(mesh.vertices.size(), 0);
+    usize counts[parts] = {};
+    for (usize t = 0; t < triangles; ++t) {
+        const u32* tri = &mesh.indices[t * 3];
+        const Vec3& a = mesh.vertices[tri[0]].position;
+        const Vec3& b = mesh.vertices[tri[1]].position;
+        const Vec3& c = mesh.vertices[tri[2]].position;
+        const u8 part = static_cast<u8>((a.x + b.x + c.x >= mid_x ? 1 : 0) + (a.z + b.z + c.z >= mid_z ? 2 : 0));
+        part_of[t] = part;
+        ++counts[part];
+        for (u32 k = 0; k < 3; ++k) {
+            u8& o = owner[tri[k]];
+            if (o == 0xFF) {
+                o = part;
+            } else if (o != part) {
+                locked[tri[k]] = geometry::k_vertex_locked;
+            }
+        }
+    }
+    std::vector<geometry::ClusterMesh> built(parts);
+    jobs.parallel_for(parts, 1, [&](usize begin, usize end) {
+        for (usize part = begin; part < end; ++part) {
+            if (counts[part] == 0) continue;
+            geometry::TriangleMesh own;
+            std::vector<u8> own_locked;
+            std::vector<u32> place(mesh.vertices.size(), ~0u);
+            own.indices.reserve(counts[part] * 3);
+            for (usize t = 0; t < triangles; ++t) {
+                if (part_of[t] != part) continue;
+                for (u32 k = 0; k < 3; ++k) {
+                    const u32 v = mesh.indices[t * 3 + k];
+                    if (place[v] == ~0u) {
+                        place[v] = static_cast<u32>(own.vertices.size());
+                        own.vertices.push_back(mesh.vertices[v]);
+                        own_locked.push_back(locked[v]);
+                    }
+                    own.indices.push_back(place[v]);
+                }
+            }
+            place = {};
+            built[part] = geometry::build_clusters(own, own_locked, geometry::Growing{false, {}});
+        }
+    });
+    return geometry::merge_clusters(std::move(built));
+}
+
 GroundRelief::GroundRelief(render::Renderer* renderer, TerrainMeshes& ground) : m_renderer(renderer), m_ground(ground) {}
 
 GroundRelief::~GroundRelief() {
@@ -320,6 +412,7 @@ GroundReliefStats GroundRelief::stats() const {
         if (tile.key != 0) {
             ++s.tiles;
             s.triangles += tile.triangles;
+            s.finest = std::max(s.finest, tile.detail);
         }
         if (tile.wanted != 0 || tile.pending_key != 0) ++s.building;
     }
@@ -333,8 +426,8 @@ GroundReliefStats GroundRelief::stats() const {
     return s;
 }
 
-u64 GroundRelief::key_of(const world::Terrain& terrain, world::CellCoord cell) const {
-    u64 h = mix(m_layers_key, detail);
+u64 GroundRelief::key_of(const world::Terrain& terrain, world::CellCoord cell, u32 tile_detail) const {
+    u64 h = mix(m_layers_key, tile_detail);
     h = mix(h, bits_of(skirt_depth));
     // The tile's heights and those its mesh reaches (a ring into its
     // neighbours), and the paint it reads (its own and the next tiles' first).
@@ -356,10 +449,11 @@ void GroundRelief::drop(world::CellCoord cell, Tile& tile) {
     }
     tile.mesh = tile.pending = render::k_no_mesh;
     tile.key = tile.pending_key = 0;
+    tile.detail = tile.pending_detail = 0;
     tile.counted = false;
 }
 
-void GroundRelief::start(const world::Terrain& terrain, world::CellCoord cell, Tile& tile, u64 key) {
+void GroundRelief::start(const world::Terrain& terrain, world::CellCoord cell, Tile& tile, u64 key, u32 tile_detail) {
     ReliefInput in;
     in.cell = cell;
     in.heights = tile_heights(terrain, cell);
@@ -367,7 +461,7 @@ void GroundRelief::start(const world::Terrain& terrain, world::CellCoord cell, T
     float lifts = 0.5f;
     for (const world::TerrainLayer& l : m_layers) lifts += has_relief(l) ? l.relief : 0.0f;
     in.heights.skirt = std::min(skirt_depth, lifts);
-    in.detail = detail;
+    in.detail = tile_detail;
     for (const world::TerrainLayer& l : m_layers) {
         ReliefInput::Layer layer;
         layer.layer = l;
@@ -395,6 +489,7 @@ void GroundRelief::start(const world::Terrain& terrain, world::CellCoord cell, T
         }
     }
     tile.wanted = key;
+    tile.wanted_detail = tile_detail;
     ++m_in_flight;
     m_jobs.submit(m_work, [this, key, in = std::move(in)] {
         const auto began = std::chrono::steady_clock::now();
@@ -402,9 +497,10 @@ void GroundRelief::start(const world::Terrain& terrain, world::CellCoord cell, T
         Result r;
         r.cell = in.cell;
         r.key = key;
+        r.detail = in.detail;
         r.triangles = static_cast<u32>(surface.mesh.indices.size() / 3);
         // (The ground does not grow: terrain_meshes.cpp.)
-        geometry::ClusterMesh mesh = geometry::build_clusters(surface.mesh, surface.edge, geometry::Growing{false, {}});
+        geometry::ClusterMesh mesh = relief_clusters(surface, m_quarters);
         // (And what handing it to the renderer would cost a frame: its clusters packed, its tables.)
         if (m_renderer != nullptr) r.mesh = render::Renderer::prepare_mesh(std::move(mesh));
         r.ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - began).count();
@@ -417,7 +513,14 @@ void GroundRelief::take_results(const world::Terrain& terrain) {
     std::vector<Result> done;
     std::vector<std::pair<std::string, std::shared_ptr<const ReliefImage>>> read;
     {
-        const std::lock_guard lock(m_mutex);
+        // (Never waited for in a frame: a worker holding it may have lost its core. Next frame, then.
+        // A loading screen's end waits: nothing else gets it on.)
+        std::unique_lock lock(m_mutex, std::defer_lock);
+        if (m_finishing) {
+            lock.lock();
+        } else if (!lock.try_lock()) {
+            return;
+        }
         // One mesh a frame goes to the renderer (handing one over makes its tables on this thread).
         if (!m_done.empty()) {
             done.push_back(std::move(m_done.front()));
@@ -444,9 +547,10 @@ void GroundRelief::take_results(const world::Terrain& terrain) {
         if (found == m_tiles.end()) continue; // let go while it was built
         Tile& tile = found->second;
         if (tile.wanted == r.key) tile.wanted = 0;
-        if (r.key != key_of(terrain, r.cell)) continue; // made from what has changed since: built again
+        if (r.key != key_of(terrain, r.cell, r.detail)) continue; // made from what has changed since: built again
         if (m_renderer == nullptr) {
             tile.key = r.key;
+            tile.detail = r.detail;
             tile.triangles = r.triangles;
             tile.counted = true;
             continue;
@@ -454,6 +558,7 @@ void GroundRelief::take_results(const world::Terrain& terrain) {
         if (tile.pending != render::k_no_mesh) m_renderer->remove_mesh(tile.pending);
         tile.pending = m_renderer->add_mesh(std::move(r.mesh));
         tile.pending_key = tile.pending != render::k_no_mesh ? r.key : 0;
+        tile.pending_detail = r.detail;
         if (tile.pending == render::k_no_mesh) tile.failed = r.key;
         tile.pending_triangles = r.triangles;
     }
@@ -506,7 +611,7 @@ void GroundRelief::update(const world::Terrain& terrain, const DVec3& camera) {
         const bool far_off = !in_reach && std::max(off_x, off_z) > keep;
         // (One kept beyond reach is not built again: once what it was made from has changed,
         // it goes back too.)
-        const bool stale = !in_reach && it->second.key != 0 && it->second.key != key_of(terrain, c);
+        const bool stale = !in_reach && it->second.key != 0 && it->second.key != key_of(terrain, c, it->second.detail);
         if ((far_off || stale || !wanted || !on || terrain.find(c) == nullptr) && it->second.wanted == 0) {
             drop(c, it->second);
             it = m_tiles.erase(it);
@@ -546,13 +651,25 @@ void GroundRelief::update(const world::Terrain& terrain, const DVec3& camera) {
             // (Only where the tile's own mesh is drawn: relief stands in for it.)
             if (terrain.find(c) == nullptr || !m_ground.drawn(c)) continue;
             Tile& tile = m_tiles[c];
-            const u64 key = key_of(terrain, c);
-            // Made from what has changed (the ground sculpted, painted): the tile's own mesh, which
-            // follows at once, shows until the new relief is there.
-            if (tile.key != 0 && tile.key != key) drop(c, tile);
-            if (tile.pending_key != 0 && tile.pending_key != key) drop(c, tile);
+            // Made from what has changed (the ground sculpted, painted, the layers): the tile's own
+            // mesh, which follows at once, shows until the new relief is there.
+            if (tile.key != 0 && tile.key != key_of(terrain, c, tile.detail)) drop(c, tile);
+            if (tile.pending_key != 0 && tile.pending_key != key_of(terrain, c, tile.pending_detail)) drop(c, tile);
+            // Its detail by how far the camera is from it. One that has more (built when the camera
+            // was nearer) keeps it; one that has less is drawn as it is until the finer one is there.
+            const double cell_size = world::k_cell_size;
+            const double near_x = std::clamp(camera.x, c.x * cell_size, (c.x + 1) * cell_size);
+            const double near_z = std::clamp(camera.z, c.z * cell_size, (c.z + 1) * cell_size);
+            const u32 by_distance = relief_detail_at(detail, std::hypot(camera.x - near_x, camera.z - near_z));
+            const u32 top = std::clamp<u32>(detail, 1, 16);
+            const u32 has = std::max(tile.key != 0 ? tile.detail : 0u, tile.pending_key != 0 ? tile.pending_detail : 0u);
+            const u32 want = has > by_distance && has <= top ? has : by_distance;
+            const u64 key = key_of(terrain, c, want);
+            // (A setting lowered: what is finer than it now goes.)
+            if (tile.key != 0 && tile.detail > top) drop(c, tile);
+            if (tile.pending_key != 0 && tile.pending_detail > top) drop(c, tile);
             const bool current = tile.key == key || tile.pending_key == key || tile.wanted == key || tile.failed == key;
-            if (!current && tile.wanted == 0 && m_in_flight < std::max<u32>(builds, 1)) start(terrain, c, tile, key);
+            if (!current && tile.wanted == 0 && m_in_flight < std::max<u32>(builds, 1)) start(terrain, c, tile, key, want);
             // (One handed to the renderer waits on its streaming alone: a loading screen leaves that
             // to its own wait for the GPU.)
             if (tile.key != key && tile.failed != key && tile.pending_key != key) settled = false;
@@ -569,6 +686,7 @@ void GroundRelief::commit(world::CellCoord cell, Tile& tile) {
     const render::MeshId old = tile.mesh;
     tile.mesh = tile.pending;
     tile.key = tile.pending_key;
+    tile.detail = tile.pending_detail;
     tile.triangles = tile.pending_triangles;
     tile.pending = render::k_no_mesh;
     tile.pending_key = 0;

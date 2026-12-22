@@ -315,6 +315,91 @@ ClusterMesh build(const TriangleMesh& source, std::span<const u8> locked, const 
 
 } // namespace
 
+ClusterMesh merge_clusters(std::vector<ClusterMesh> parts) {
+    parts.erase(std::remove_if(parts.begin(), parts.end(), [](const ClusterMesh& m) { return m.empty(); }), parts.end());
+    if (parts.empty()) return {};
+    if (parts.size() == 1) return std::move(parts.front());
+    ClusterMesh out;
+    usize vertices = 0, indices = 0, clusters = 0, group_count = 0;
+    bool grows = true;
+    for (const ClusterMesh& p : parts) {
+        vertices += p.vertices.size();
+        indices += p.indices.size();
+        clusters += p.clusters.size();
+        group_count += p.groups.size();
+        grows = grows && p.grow.size() == p.vertices.size();
+    }
+    out.vertices.reserve(vertices);
+    out.indices.reserve(indices);
+    if (grows) out.grow.reserve(vertices);
+    // Every part's groups and clusters with their numbers moved on past the parts before.
+    std::vector<ClusterGroup> groups;
+    std::vector<Cluster> all;
+    groups.reserve(group_count);
+    all.reserve(clusters);
+    for (ClusterMesh& p : parts) {
+        const u32 v0 = static_cast<u32>(out.vertices.size());
+        const u32 i0 = static_cast<u32>(out.indices.size());
+        const u32 c0 = static_cast<u32>(all.size());
+        const u32 g0 = static_cast<u32>(groups.size());
+        out.vertices.insert(out.vertices.end(), p.vertices.begin(), p.vertices.end());
+        if (grows) out.grow.insert(out.grow.end(), p.grow.begin(), p.grow.end());
+        for (const u32 i : p.indices) out.indices.push_back(i + v0);
+        for (Cluster c : p.clusters) {
+            c.first_index += i0;
+            c.group += g0;
+            if (c.refined >= 0) c.refined += static_cast<i32>(g0);
+            all.push_back(c);
+        }
+        for (ClusterGroup g : p.groups) {
+            g.first_cluster += c0;
+            groups.push_back(g);
+        }
+        out.source_triangles += p.source_triangles;
+        p = {}; // (a part's memory goes as soon as it is taken)
+    }
+    // Groups in increasing depth (each part's were), their clusters following them.
+    std::vector<u32> order(groups.size());
+    for (u32 i = 0; i < order.size(); ++i) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&](u32 a, u32 b) { return groups[a].depth < groups[b].depth; });
+    std::vector<u32> moved(groups.size());
+    for (u32 i = 0; i < order.size(); ++i) moved[order[i]] = i;
+    out.groups.reserve(groups.size());
+    out.clusters.reserve(all.size());
+    std::vector<clodGroup> for_tree;
+    for_tree.reserve(groups.size());
+    for (const u32 old : order) {
+        ClusterGroup g = groups[old];
+        const u32 first = static_cast<u32>(out.clusters.size());
+        for (u32 c = 0; c < g.cluster_count; ++c) {
+            Cluster cluster = all[g.first_cluster + c];
+            cluster.group = moved[cluster.group];
+            if (cluster.refined >= 0) cluster.refined = static_cast<i32>(moved[static_cast<u32>(cluster.refined)]);
+            out.clusters.push_back(cluster);
+        }
+        g.first_cluster = first;
+        out.groups.push_back(g);
+        clodGroup tree{};
+        tree.depth = static_cast<int>(g.depth);
+        tree.simplified.center[0] = g.simplified.center.x;
+        tree.simplified.center[1] = g.simplified.center.y;
+        tree.simplified.center[2] = g.simplified.center.z;
+        tree.simplified.radius = g.simplified.radius;
+        tree.simplified.error = g.simplified.error;
+        for_tree.push_back(tree);
+    }
+    out.levels = out.groups.back().depth + 1;
+    const usize node_width = 8;
+    std::vector<clodNode> nodes(clodBuildHierarchyBound(for_tree.size(), node_width, out.levels));
+    nodes.resize(clodBuildHierarchy(nodes.data(), for_tree.data(), for_tree.size(), node_width, out.levels));
+    out.nodes.reserve(nodes.size());
+    for (const clodNode& n : nodes) out.nodes.push_back({to_bounds(n.bounds), n.group, n.child_offset, n.child_count});
+    const meshopt_Bounds whole =
+        meshopt_computeSphereBounds(&out.vertices[0].position.x, out.vertices.size(), sizeof(Vertex), nullptr, 0);
+    out.bounds = {{whole.center[0], whole.center[1], whole.center[2]}, whole.radius};
+    return out;
+}
+
 ClusterMesh build_clusters(const TriangleMesh& source, std::span<const u8> locked, const Growing& growing) {
     ClusterMesh out = build(source, locked, nullptr, nullptr, {}, nullptr, true);
     if (growing.on) out.grow = grow_directions(out.vertices, growing.with);

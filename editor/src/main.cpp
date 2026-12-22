@@ -90,6 +90,7 @@
 #include "play_state.h"
 #include "clock_state.h"
 #include "water_meshes.h"
+#include "water_shore.h"
 #include "river_below.h"
 #include "water_wake.h"
 #include "giant/world/water.h"
@@ -694,6 +695,7 @@ int run(const Options& options) {
     state.far_ground = &far_ground;
     road_meshes.wanted = [&far_ground](world::CellCoord c) { return far_ground.draws_tile(c); }; // (drawn with its ground)
     editor::ScatterPlacer scatter;
+    u64 scatter_crush_runs = 0, scatter_crush_scene = 0; // as the crushed scatter was last for
     state.scatter = &scatter;
     editor::FarScatter far_scatter(renderer.get()); // after the renderer: released first
     state.far_scatter = &far_scatter;
@@ -734,6 +736,8 @@ int run(const Options& options) {
     editor::WeatherEffects weather_effects; // rain splashing, a storm's leaves and grit, near the camera
     state.weather_effects = &weather_effects;
     editor::WaterFalls water_falls; // mist and spray at the foot of every waterfall
+    editor::WaterShore water_shore; // the water's level near each place: the banks and beaches wet by it
+    u64 shore_scene = 0;            // the scene it is of (EditorState::scene_generation)
     state.water_falls = &water_falls;
     editor::WaterRocks water_rocks; // what stands in running water, parting it
     state.water_rocks = &water_rocks;
@@ -1326,6 +1330,21 @@ int run(const Options& options) {
         }
         input.water_indices_under_seas = water_meshes.indices_under_seas();
         input.water_version = water_meshes.version();
+        // The shore map (the ground beside the water wet): built a few rows a frame as the water or the
+        // camera's square changes.
+        static_assert(editor::WaterShore::k_none < render::k_water_shore_none);
+        static_assert(editor::WaterShore::k_cells == render::k_water_shore_cells);
+        if (shore_scene != state.scene_generation) {
+            shore_scene = state.scene_generation;
+            water_shore.clear(); // (another scene: the old one's water is not beside this one's ground)
+        }
+        water_shore.update(state.scene.water, water_meshes.version(), state.camera.position, state.water_swell);
+        input.water_shore.levels = water_shore.levels();
+        input.water_shore.origin_x = water_shore.origin_x();
+        input.water_shore.origin_z = water_shore.origin_z();
+        input.water_shore.base = water_shore.base();
+        input.water_shore.cell = static_cast<float>(editor::WaterShore::k_cell);
+        input.water_shore.version = water_shore.any() ? water_shore.version() : 0;
         if (input.settings.water && input.settings.debug_view == render::DebugView::lit) {
             // The water the camera is in (not in a room under it).
             const float crest = world::swell_most(swell);
@@ -1962,6 +1981,19 @@ int run(const Options& options) {
                               state.scene.identity());
             road_wear.update(state.scene.recipe, state.scene.terrain, terrain_meshes.last_changes(), dents,
                              physics.simulating(), physics.runs(), state.scene.identity(), state.camera.position);
+            // Scatter under deep dents crushed (rocks and roots along a stomped road); stopping
+            // (or a new run or scene) brings it back.
+            if (!physics.simulating() || physics.runs() != scatter_crush_runs || state.scene.identity() != scatter_crush_scene) {
+                scatter.clear_crush();
+                scatter_crush_runs = physics.runs();
+                scatter_crush_scene = state.scene.identity();
+            }
+            if (physics.simulating() && !dents.empty()) {
+                std::vector<editor::ScatterPlacer::Crusher> crushers;
+                crushers.reserve(dents.size());
+                for (const editor::PhysicsState::DentMark& d : dents) crushers.push_back({d.dent, d.x, d.z});
+                scatter.crush(crushers);
+            }
             water_wake.update(state.scene, dents, footfalls.feet_now(), game_delta, physics.simulating(), physics.runs());
         }
         // Live water in the editor: an edit to a lake or a river moves its water to the new shape, on
