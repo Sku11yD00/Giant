@@ -195,9 +195,11 @@ class Valley:
             xs = [p[0] for p in lake["outline"]]
             zs = [p[1] for p in lake["outline"]]
             cx, cz = (min(xs) + max(xs)) / 2.0, (min(zs) + max(zs)) / 2.0
-            ex = max(xs) - 15.0
-            ez = min(lake["outline"], key=lambda p: abs(p[0] - ex))[1]
-            out.append(([ex, lake["level"] + 3.0, ez], [cx - 400.0, lake["level"] + 20.0, cz]))
+            # From its shore half way along, across it and a little down it (from its end, looking along it,
+            # the place showed the valley's river and no shore: PC water_light1).
+            ez = min(zs) - 8.0
+            ey = max(self.ground(cx, ez) or lake["level"], lake["level"]) + 2.5
+            out.append(([cx, ey, ez], [cx + 0.25 * (max(xs) - min(xs)), lake["level"], cz]))
         else:
             out.append(out[-1])
         mid = sum(BOULDERS_X) / 2.0
@@ -256,6 +258,10 @@ def build(tool, folder):
             if len(cut) >= 2:
                 tool("set_water", {"name": b["name"], "path": cut})
     tool("create_water", {"name": "sea", "kind": "sea", "level": SEA_LEVEL, "waves": 1.5})
+    # (The woods were laid before the sea was: trees stood in it to their crowns, foam ringed round them.)
+    for layer in tool("get_scatter").get("layers", []):
+        if not layer.get("keep_out_of_water", False):
+            tool("set_scatter_layer", {"name": layer["name"], "keep_out_of_water": True})
     make_pond(tool)
     tool("set_weather", {"preset": "fair"})
     tool("set_time", {"on": True, "hours": 12.5, "speed": 0})
