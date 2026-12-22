@@ -389,7 +389,15 @@ GIANT_TEST("weather: snow in the air hides the distance, a blizzard most, and a 
     // of sight, steady rain several, and none of it counted as blown snow.
     const SnowHaze pouring = snow_haze(*weather_preset("storm"), 0.0f);
     const SnowHaze raining = snow_haze(*weather_preset("rain"), 0.0f);
-    GIANT_CHECK(pouring.density > 0.002f && pouring.density < 0.003f);
+    GIANT_CHECK(pouring.density > 0.0015f && pouring.density < 0.0025f);
+    // ...and thins within a few hundred metres of the ground however high the clouds' base: under
+    // a thunderhead's (1.5 km) the haze straight up stays well under one optical depth (as deep
+    // as half the base it was 2.7: the storm could not be seen from in its own rain).
+    Weather tall = *weather_preset("storm");
+    tall.cloud_base = 1500.0f;
+    const SnowHaze under = snow_haze(tall, 0.0f);
+    GIANT_CHECK(under.density == pouring.density);
+    GIANT_CHECK(under.falloff > 0.0f && under.density / under.falloff < 0.8f);
     GIANT_CHECK(raining.density > 0.0005f && raining.density < pouring.density);
     GIANT_CHECK(raining.blown == 0.0f && raining.falloff > 0.0f);
     // A gale over lying snow, nothing falling: a low drift.

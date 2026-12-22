@@ -2543,7 +2543,28 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   neighbours' cloud, not left clear among them (a grid of dots over thin
   cloud, lighter by night, darker under a flash), and the dither does not
   show again through the fog and rain before the clouds or cut a lightning
-  bolt into dots where it goes up into the base. The resolve upsamples the
+  bolt into dots where it goes up into the base. The air and the fog over
+  the clouds are taken in the march itself, at each sample's own distance
+  (`through_air`: the sample's light dimmed by the air and the fog to it,
+  plus the sky's light along the ray for as much of the air as lies before
+  it and the fog's colour for as much of the fog; closed forms, no reads but
+  the sky's one), not once a texel to the first cloudy sample: a storm's
+  rain begins at the camera, so a ray whose first sample met it drew its
+  whole storm with no air or fog before it, and the ray beside it kilometres
+  off behind them, pale as the sky (dark and pale texels by the step's
+  offset: a grain of blocks over every storm seen from inside its bounds).
+  None of the air's light, and a quarter of the fog's with no sun in it
+  (`fog_shade_color`, `k_storm_shade_fog`), arises in a storm's shade: the
+  stretch of the ray inside the nearest storm's tower, a cylinder carried
+  off along the sun's light (`air_along`). The fourth distance channel holds
+  how much of the fog over the scene itself is out of that shade, and the
+  resolve shades the land's and the sky's fog by it, so what is under a
+  storm and what is seen through its rain match. Rain's haze thins within
+  200 m of the ground however high the base (`world::snow_haze`): as deep
+  as half the base it was 2.7 optical depths straight up under a
+  thunderhead and hid the storm from anyone in its rain. Storms do not yet
+  shade the ground or the light shafts (the shadow map holds the layer
+  alone). The resolve upsamples the
   clouds (the four half-resolution texels at the pixel's depth blended
   bilinearly), composites them over sky and scene, adds height
   fog (exponential in height, capped at 30 km) and darkens the sun by the
@@ -3075,7 +3096,14 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   cells per 64 s cycle so the time wraps without a jump, the drops and
   their streaks leaning with the wind (a bounded shear, so cells never fold
   across columns; not carried round, which would differ by view), none
-  where sheltered: no particles, no history. Settings `precipitation`, `wet_surfaces`,
+  where sheltered: no particles, no history. Within 30 degrees of straight
+  up or down the cylinders ease out (seen from under, their cells crowd into
+  a ring round an empty middle and a flake on an upright wall is squashed;
+  at the feet no rain fell in a round patch) and four level sheets of drops
+  take over, falling down a span over the eye (12.8 m; 2 m under it looking
+  down, where they reach out to 49 degrees: the nearest cylinder is under
+  the ground at the feet), a whole number of spans a cycle, new drops each
+  pass: a sheet coming down at the eye spreads as real drops do. Settings `precipitation`, `wet_surfaces`,
   `weather_cover`. Not yet: ripples, splashes, drips, wet voxel colours for
   GI, snow depth (it is a coat, not a volume).
 
