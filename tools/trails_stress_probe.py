@@ -143,7 +143,10 @@ def main() -> int:
             again, again_ms = timed("set_ground_recipe", {"steps": steps})  # (nothing changed: should be near free)
             row(f"A {count} trails", metres=round(metres), make_ms=round(ms), same_again_ms=round(again_ms, 1),
                 frames_before=before, frames_after=after, gpu_ms=gpu())
-            if again_ms > max(50.0, ms * 0.2):
+            # (A command's answer waits for a frame, and the list itself is sent and read again:
+            # only what it costs past a command that does nothing counts.)
+            idle = min(timed("get_engine_info", {})[1] for _ in range(5))
+            if again_ms - idle > max(50.0, ms * 0.2):
                 problem(f"A: giving the same {count} trails again took {again_ms:.0f} ms (first time {ms:.0f})")
             saved, save_ms = timed("save_scene", {"path": os.path.join(out, f"a{count}.json").replace("\\", "/")})
             row(f"A {count} trails saved", save_ms=round(save_ms),
