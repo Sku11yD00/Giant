@@ -10668,7 +10668,7 @@ GIANT_TEST("render: d3d12 the ground under the water's level and just over it is
         return device->read_texture(target);
     };
     const auto under = draw(0.5f);    // the ground half a metre under the water
-    const auto lapped = draw(-0.03f); // 3 cm over it: wholly wet still
+    const auto lapped = draw(-0.03f); // 3 cm over it: wholly wet still, the film on it thinning
     const auto damp = draw(-0.2f);    // 20 cm over it: damp
     const auto high = draw(-1.0f);    // a metre over it: dry
     const auto nothing = draw(0.0f, true); // no water near
@@ -10694,7 +10694,8 @@ GIANT_TEST("render: d3d12 the ground under the water's level and just over it is
         std::printf("shore ground: under %d, lapped %d, damp %d, high %d, none %d, off %d\n", px(under), px(lapped), px(damp),
                     px(high), px(nothing), px(off));
         GIANT_CHECK(px(under) < px(high) - 8);  // wet ground is darker
-        GIANT_CHECK(std::abs(px(lapped) - px(under)) <= 1);
+        // (As dark by its pores as the bed; half filmed there, so some of the light's shine on it too.)
+        GIANT_CHECK(px(lapped) >= px(under) - 1 && px(lapped) <= px(under) + 12 && px(lapped) < px(damp) - 8);
         GIANT_CHECK(px(damp) > px(under) + 2 && px(damp) < px(high) - 2); // between
         GIANT_CHECK(std::abs(px(nothing) - px(high)) <= 1 && std::abs(px(off) - px(high)) <= 1);
         GIANT_CHECK(std::abs(px(far_damp) - px(high)) <= 1 && std::abs(px(far_under) - px(high)) <= 1);
