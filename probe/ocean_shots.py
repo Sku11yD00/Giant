@@ -84,12 +84,17 @@ def main():
             say(f"beach chosen: waterline ({wx:.0f}, {wz:.0f}), slope {slope:.3f}")
             out = min(1.2 / max(slope, 0.01), 60.0)  # metres out to about where a wave breaks
             ground = tool("get_terrain", {"points": [[wx - 6.0, wz]]})["heights"][0] or level
+            back = tool("get_terrain", {"points": [[wx - 14.0, wz]]})["heights"][0] or level
             views = [
-                ("beach", [wx - 6.0, max(ground, level) + 1.7, wz], [wx + 60.0, level, wz + 8.0]),
-                ("side", [wx + out, level + 1.4, wz - 14.0], [wx + out - 1.0, level + 0.5, wz + 30.0]),
-                ("quarter", [wx - 4.0, max(ground, level) + 5.0, wz - 25.0], [wx + out, level, wz + 15.0]),
-                ("top", [wx + 0.5 * out, level + 38.0, wz - 1.0], [wx + 0.5 * out + 0.5, level, wz]),
-                ("far", [wx - 30.0, max(ground, level) + 12.0, wz - 60.0], [wx + 80.0, level, wz + 60.0]),
+                # (From the dry sand, 14 m back: the whole surf in front. From 6 m the foreground was all foam.)
+                ("beach", [wx - 14.0, max(back, level) + 2.0, wz], [wx + 40.0, level - 2.0, wz + 6.0]),
+                # (Standing in the surf a little outside where the waves break, looking along them: their profile.)
+                ("side", [wx + 0.8 * out, level + 0.9, wz - 12.0], [wx + 0.8 * out - 2.0, level + 0.3, wz + 30.0]),
+                ("sidein", [wx + 0.4 * out, level + 1.2, wz - 12.0], [wx + 0.4 * out + 2.0, level + 0.2, wz + 30.0]),
+                ("top", [wx + 0.5 * out, level + 24.0, wz - 1.0], [wx + 0.5 * out + 0.5, level, wz]),
+                # (From over the water, a gull's view down the surf.)
+                ("over", [wx + 6.0, level + 9.0, wz - 45.0], [wx + 0.6 * out, level, wz + 15.0]),
+                ("sea", [wx + 2.2 * out, level + 2.5, wz - 5.0], [wx, level, wz + 10.0]),
             ]
             tool("set_time", {"on": True, "hours": 12.5, "speed": 0})
             for wind_name, speed in (("light", 2.0), ("fresh", 9.0)):
@@ -105,7 +110,7 @@ def main():
                     wait_scatter(editor, 3000)
                     settle(editor, 6000)
                     wait(3.0)
-                    frames = 7 if name in ("beach", "side") else 3
+                    frames = 6 if name in ("beach", "side") else 3
                     for n in range(frames):
                         shot(f"oc_{name}_{wind_name}_{n}")
                         wait(0.75)
