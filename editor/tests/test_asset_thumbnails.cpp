@@ -195,8 +195,12 @@ GIANT_TEST("thumbnails: written into the GPU sheet a few a frame, once a frame; 
     };
     (void)frame(0, 20);
     thumbs.finish();
+    // (A picture whose worker was done within that first frame was written in it: on a slow
+    // machine none, on a quick one some. No more than a frame's share either way.)
+    const usize before = thumbs.resident();
+    GIANT_CHECK(before <= Thumbnails::k_uploads_a_frame);
     (void)frame(0, 20);
-    GIANT_CHECK(thumbs.resident() == Thumbnails::k_uploads_a_frame);
+    GIANT_CHECK(thumbs.resident() == before + Thumbnails::k_uploads_a_frame);
     for (int i = 0; i < 4; ++i) (void)frame(0, 20);
     GIANT_CHECK(thumbs.resident() == 20 && frame(0, 20) == 20);
     const ThumbnailRef r = thumbs.get(dir, entry(3), "texture");
