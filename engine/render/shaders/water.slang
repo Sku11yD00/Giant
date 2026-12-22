@@ -435,7 +435,8 @@ static const float k_breaker_from = 2.0;    // times the breaking depth: where a
 static const float k_breaker_height = 0.7;  // a wave's height where it breaks, of the depth there
 static const float k_breaker_wide = 0.22;   // a crest's width as it starts to rise, in waves (a bell's)
 static const float k_breaker_width = 0.09;  // and where it breaks
-static const float k_breaker_lean = 1.107;  // widths the crest is pushed on at breaking (1.166: its front upright)
+static const float k_breaker_lean = 0.9;    // widths the crest is pushed on at breaking (1.166: its front upright; near that the sea's
+                                            // rings, which do not lie along the crest, drew its front as a row of saw teeth: PC water_ocean1)
 static const float k_breaker_steep = 0.14;  // a wave's most height, of its length
 static const float k_breaker_long = 40.0;   // metres: the longest wave whose crest is pushed on by its whole share (and throws a lip)
 static const float k_lip_from = 1.1;        // times the breaking depth at which the lip starts out
@@ -602,6 +603,7 @@ struct WaterVaryings {
     float shoal : SHOAL;    // the swell's share left here (1 over deep water; none on dry ground)
     float4 breaker : BREAKER; // a sea's breakers: the wave's rise a metre along x, z; waves by depth and clock; depth in breaking depths
     float4 lip : LIP;       // how much of the breakers holds; a lip's drawing: along it (0 crest to 1 edge), thrown (0 to 1), 1 where left out
+    float kept : SV_ClipDistance0; // under 0 at a corner left out of the lips' drawing: its triangles are cut away there
 };
 
 [shader("vertex")]
@@ -710,6 +712,9 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
     o.shoal = shoal;
     o.breaker = breaker;
     o.lip = lip;
+    // (A triangle with a corner left out is cut back to nearly nothing at its kept corners: stretched to
+    // that corner off the screen it lay over the sea as a sheet, PC water_ocean1.)
+    o.kept = gone ? -1.0 : 1.0e-4;
     return o;
 }
 
@@ -1879,8 +1884,10 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             a -= 1.0;
         }
         const float x = i.breaker.w - a * k_surf_spacing / break_depth;
-        const float froth = weather_noise(at, 0.9, 96u) * 0.6 + weather_noise(at, 0.33, 97u) * 0.4;
-        const float patch = weather_noise(at + float2(push.surf_clock * 0.15, 0.0), 5.0, 98u);
+        // (The river's froth, standing: bent wisps and lace, not the soft blobs plain noise gave, PC water_ocean1.)
+        const float3 wisps = course_foam(at - k_course_period * floor(at / k_course_period), 0.0, footprint);
+        const float froth = saturate(wisps.x + (wisps.z - 0.6) * 0.5);
+        const float patch = wisps.y;
         float white = 0.0;
         if (lip_drawn) {
             // The lip: glassy where it leaves the crest, torn white toward its edge.
@@ -1891,11 +1898,11 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             const float starting = 1.0 - smoothstep(1.0, 1.2, x);
             const float cap = starting * smoothstep(-0.03, 0.0, a) * (1.0 - smoothstep(0.03, 0.08 + 0.3 * broken, a));
             const float front = broken * smoothstep(-0.2, -0.08, a) * (1.0 - smoothstep(0.0, 0.05, a));
-            const float trail = broken * exp(-max(a, 0.0) / 0.16) * step(0.0, a);
+            const float trail = broken * exp(-max(a, 0.0) / 0.1) * step(0.0, a);
             white = max(cap, max(front, trail * 0.9));
         }
-        const float lying = lip_drawn ? 0.0 : saturate(1.0 - i.breaker.w / 0.8) * smoothstep(0.5, 0.8, patch) * 0.7;
-        const float theirs = saturate(max(white, lying) * 1.7 - 0.4 + (froth - 0.5) * 1.3) * saturate(look.waves) * look.surf;
+        const float lying = lip_drawn ? 0.0 : saturate(1.0 - i.breaker.w / 0.6) * smoothstep(0.55, 0.8, patch) * 0.5;
+        const float theirs = saturate(max(white, lying) * 1.7 - 0.55 + (froth - 0.5) * 1.8) * saturate(look.waves) * look.surf;
         surf_foam = lerp(surf_foam, theirs, saturate(i.lip.x * 3.0));
     }
     const float caps = whitecap_foam(push.whitecaps, push.whitecap_z, crest, look.waves, footprint, at, sky_on, sky.wind,
