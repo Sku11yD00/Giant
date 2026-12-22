@@ -407,6 +407,63 @@ void hills_row(const HillsSettings& hills, double x0, double step, double z, std
     }
 }
 
+namespace {
+
+// terrain.slang's hash (common.slang) and patch_noise, kept the same.
+u32 patch_hash(u32 v) {
+    const u32 state = v * 747796405u + 2891336453u;
+    const u32 word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+float patch_noise(double x, double z, u32 cells, u32 salt) {
+    const auto wrapped = [](double v) {
+        const double m = std::fmod(v, k_terrain_patch_period);
+        return m < 0.0 ? m + k_terrain_patch_period : m;
+    };
+    const double qx = wrapped(x) * (static_cast<double>(cells) / k_terrain_patch_period);
+    const double qz = wrapped(z) * (static_cast<double>(cells) / k_terrain_patch_period);
+    const double ix = std::floor(qx);
+    const double iz = std::floor(qz);
+    const auto tx = static_cast<float>(qx - ix);
+    const auto tz = static_cast<float>(qz - iz);
+    const float ux = tx * tx * (3.0f - 2.0f * tx);
+    const float uz = tz * tz * (3.0f - 2.0f * tz);
+    const u32 x0 = static_cast<u32>(ix) % cells;
+    const u32 z0 = static_cast<u32>(iz) % cells;
+    const u32 x1 = (x0 + 1u) % cells;
+    const u32 z1 = (z0 + 1u) % cells;
+    const auto unit = [salt](u32 cx, u32 cz) {
+        return static_cast<float>(patch_hash(cx + cz * 7919u + salt) & 0xFFFFu) / 65535.0f;
+    };
+    const float a = unit(x0, z0), b = unit(x1, z0), c = unit(x0, z1), d = unit(x1, z1);
+    return (a + (b - a) * ux) + ((c + (d - c) * ux) - (a + (b - a) * ux)) * uz;
+}
+
+} // namespace
+
+bool terrain_layer_patches(const TerrainLayer& layer) {
+    return layer.patches && (!std::isfinite(layer.far_tiling) || layer.far_tiling >= 1.5f);
+}
+
+u32 terrain_patch_cells(float tiling) {
+    // (In floats, as the shader counts them.)
+    const float cell = k_terrain_patch_repeats * std::max(tiling, k_min_terrain_tiling);
+    return static_cast<u32>(std::clamp(std::round(static_cast<float>(k_terrain_patch_period) / cell), 4.0f, 16384.0f));
+}
+
+TerrainPatch terrain_patch(double x, double z, float tiling) {
+    const u32 cells = terrain_patch_cells(tiling);
+    const auto edge = [](float n) {
+        const float t = std::clamp((n - (0.5f - k_terrain_patch_edge)) / (2.0f * k_terrain_patch_edge), 0.0f, 1.0f);
+        const float s = t * t * (3.0f - 2.0f * t);
+        // (The last hundredths are one way: no second sample, or image read, for a weight nobody sees.)
+        return s < 0.02f ? 0.0f : (s > 0.98f ? 1.0f : s);
+    };
+    // (The second: other cells' numbers, and cells a little larger, so its edges are not the first's.)
+    return {edge(patch_noise(x, z, cells, 0x51u)), edge(patch_noise(x, z, std::max(cells * 7u / 9u, 4u), 0xA3u))};
+}
+
 float hills_height(const HillsSettings& hills, double x, double z) {
     float h = 0.0f;
     hills_row(hills, x, 0.0, z, {&h, 1});

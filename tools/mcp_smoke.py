@@ -978,6 +978,23 @@ def player_gate(tool, call, check):
     check(uses["playing"]["last"] == {"point": "smoke lever", "command": "show_toast", "ok": True}
           and uses["points"][0]["playing"]["used"] == 1, f"used, its action runs, got {uses}")
     tool("remove_use", {"all": True})
+    # A checkpoint where the player stands, and a respawn back to it (the same place: the play goes on as it was).
+    began = tool("get_checkpoint")
+    check(began["playing"] is True and began["checkpoint"] is None and began["from"] in ("began", "start"),
+          f"no checkpoint yet in a play, got {began}")
+    reached = tool("set_checkpoint", {"name": "smoke gate"})
+    check(reached["changed"] is True and reached["checkpoint"]["name"] == "smoke gate" and reached["from"] == "checkpoint",
+          f"a checkpoint is set where the player stands, got {reached}")
+    check(tool("set_checkpoint", {"name": "smoke gate"})["changed"] is False, "the same checkpoint again changes nothing")
+    back = tool("respawn", {"fade": 0})
+    check(back["respawns"] == 1 and back["respawn_at"]["name"] == "smoke gate", f"respawn goes to the checkpoint, got {back}")
+    for _ in range(20):
+        call("ping")
+        if not tool("get_player").get("waiting_for_ground"):
+            break
+    moved = tool("set_checkpoint", {"name": "smoke gate", "yaw": 45})
+    check(moved["changed"] is True and moved["checkpoint"]["yaw"] == 45, f"a yaw given turns the checkpoint held, got {moved}")
+    check(tool("set_checkpoint", {"clear": True})["checkpoint"] is None, "a checkpoint is cleared")
     screen = {"type": "panel", "stretch": [True, True], "children": [
         {"type": "text", "id": "ammo", "text": "Ammo {ammo}", "anchor": [1, 1], "offset": [-40, -40]},
         {"type": "button", "id": "go", "text": "Go", "size": [200, 50], "anchor": [0.5, 0.5]}]}
@@ -1523,7 +1540,7 @@ def main() -> int:
 
         names = {t["name"] for t in call("tools/list")["tools"]}
         for expected in ("get_engine_info", "get_profiler", "set_profiler", "save_profile", "set_clear_color", "undo", "get_log", "quit_editor", "get_animation",
-                         "get_swing", "find_path", "get_nav", "set_nav_link", "remove_nav_link", "get_nav_links", "walk_to", "get_walker", "grow", "stop_growth", "get_growth", "growth_pulse", "set_growth_pulse", "get_growth_pulses", "set_footfalls", "follow", "stop_following", "get_followers", "offer_hand", "pick_up", "put_down", "withdraw_hand", "get_hands", "set_limbs", "get_limbs", "ride", "dismount", "get_ride", "order", "get_orders", "bind_key", "unbind_key", "press_key", "get_key_binds", "set_camera_rig", "remove_camera_rig", "get_camera_rigs", "use_camera_rig", "shake_camera", "set_photo_mode", "get_photo_mode", "take_photo", "get_gamepad", "rumble_gamepad", "set_trigger", "remove_trigger", "get_triggers", "enable_trigger", "set_use", "remove_use", "get_uses", "enable_use", "use", "get_footfalls", "play_sound", "speak",
+                         "get_swing", "find_path", "get_nav", "set_nav_link", "remove_nav_link", "get_nav_links", "walk_to", "get_walker", "grow", "stop_growth", "get_growth", "growth_pulse", "set_growth_pulse", "get_growth_pulses", "set_footfalls", "follow", "stop_following", "get_followers", "offer_hand", "pick_up", "put_down", "withdraw_hand", "get_hands", "set_limbs", "get_limbs", "ride", "dismount", "get_ride", "order", "get_orders", "bind_key", "unbind_key", "press_key", "get_key_binds", "set_camera_rig", "remove_camera_rig", "get_camera_rigs", "use_camera_rig", "shake_camera", "set_photo_mode", "get_photo_mode", "take_photo", "get_gamepad", "rumble_gamepad", "set_trigger", "remove_trigger", "get_triggers", "enable_trigger", "set_use", "remove_use", "get_uses", "enable_use", "use", "set_checkpoint", "get_checkpoint", "respawn", "get_ropes", "push_ropes", "get_footfalls", "play_sound", "speak",
                          "record_audio", "get_audio", "set_sound_emitter", "remove_sound_emitter", "get_sound_emitters", "play_sound_emitter",
                          "set_reverb_zone", "remove_reverb_zone", "get_reverb_zones", "set_look_zone", "remove_look_zone", "get_look_zones", "save_game", "load_game", "list_saves", "get_save",
                          "set_autosave", "travel_player", "set_player_view", "set_player_start", "get_player_start", "get_game_ui", "set_game_ui", "show_toast", "ui_load_screen",

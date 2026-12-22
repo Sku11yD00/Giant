@@ -103,6 +103,7 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
     register_gamepad_commands(registry, state);
     register_trigger_commands(registry, state);
     register_use_commands(registry, state);
+    register_checkpoint_commands(registry, state);
     register_ragdoll_commands(registry, state);
     register_audio_commands(registry, state);
     register_save_commands(registry, state);

@@ -497,7 +497,25 @@ an offline cooker can use it without a device.
   no shadows to match). Most pixels still take one sample a texture, the
   fading bands two (a facing hillside can be a third in a band: coarse
   mip levels). The CPU passes frac(camera / size) for the two larger
-  sizes, plain and turned (gpu::TerrainLayer is 144 bytes). A layer with
+  sizes, plain and turned (gpu::TerrainLayer is 144 bytes). Nearer, where
+  a layer's own size still shows, the same stone a repeat on gave rows of
+  stones over level ground. There the ground from above lies in patches
+  (`world::terrain_patch`): two value noises of about 0.9 repeats a cell
+  (period 4096 m) cut it into irregular patches about a repeat across,
+  and a layer's images lie turned a quarter, moved about half a repeat,
+  both or neither from one patch to the next, so no stone is in line
+  with its copies. A pixel inside a patch takes one sample a texture as
+  before; over the patches' thin edges (0.02 of the noise either side of
+  its middle, its last hundredths counted as one way: about a seventh of
+  the ground) two ways are mixed, four where
+  two edges cross. The relief (GroundRelief's `relief_at`) reads its
+  image by the same rule, so a stone's colour stays on its bump, and its tiles are made again when a layer's far
+  tiling goes on or off; a layer's edge against the one under it is
+  sharpened by the image as it lies there; the
+  rule's numbers are pinned by a test on the CPU side and kept the same
+  in terrain.slang. A layer's `patches` (on by default; only with far tiling on) turns
+  them off for a pattern with a direction, which a quarter turn would
+  break: wind ripples in snow or sand, paving. A layer with
   relief keeps its own size to 64 m (`render::TerrainLayer::far_from`:
   the tiles by the camera, where its stones are more than a pixel or two;
   all in by 80 m); layers' height-blended edges keep the layer's
@@ -11055,8 +11073,8 @@ and load, settings), which also route the real mouse and keys to screens.
 - **Menus** (part 4, editor `game_menus.h`): screens made as JSON in code
   (`menu.pause`, `menu.saves`, `menu.settings`, layer 900) and driven by
   values. In play, Esc no longer stops play (`PlayState::escape_stops`
-  off): it opens the pause menu (resume, save, load, controls, settings,
-  quit to editor). Controls (`menu.controls`, from the main menu too)
+  off): it opens the pause menu (resume, save, load, respawn, photo, controls,
+  settings, quit to editor). Controls (`menu.controls`, from the main menu too)
   lists the player's own keys and, beside them, the world's binds that
   have a `label` (world::KeyBind), by key, 24 at most and the rest
   counted. Its words, the moves' names, the keys' names (`key.<name>`)
@@ -11501,6 +11519,26 @@ and load, settings), which also route the real mouse and keys to screens.
   world's bind on it runs while no point is shown. What a play did to the
   points (used, cooling, turned off) is forgotten when play stops or a
   game is loaded.
+- **Checkpoints and respawn.** While a world is played, `CheckpointState`
+  (editor `checkpoint_state.h`) holds the one checkpoint reached (a name,
+  where the eyes would be, a yaw) and a count of respawns. It belongs to
+  one play, told from the next by `PlayState::plays()` (a counter, so a
+  stop and a start within one frame, as a load does, is still another
+  play): `update` each frame forgets it when the play seen is another or
+  none, except what `restore` set for this very play (a game load, which
+  restores only when the load left a play running). A new game and a
+  game closed call `reset`. `set_checkpoint` with no place takes where
+  the player stands; in the air, on a wall or carried it takes where it
+  last stood on ground (`standing`), so a checkpoint never puts the
+  player back into a fall. `respawn_player` (the `respawn` command and
+  the pause menu's button share it: a command may not run another)
+  travels as `travel_player` does, then turns the view; the fade from
+  black is skipped while the game has a fade of its own standing, and in
+  a game the loading screen shows only for a respawn from more than 64 m
+  (`k_near`), where the world may not be in. Game saves write a
+  `checkpoint` section every time (none when not playing, so a slot
+  saved over keeps no old one). Nothing is made per frame: `update` reads
+  the player's state and writes three small values.
 - **Trigger zones.** A scene or world may hold zones that run commands
   as things go in or come out while it is played (`world::TriggerZone`,
   `Scene::triggers`, Godot's Area3D and s&box's triggers): a box (sides,

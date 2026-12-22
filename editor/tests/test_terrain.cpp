@@ -771,6 +771,14 @@ GIANT_TEST("terrain: tiles draw in their cells, as meshes at every distance") {
     GIANT_CHECK(frame.terrain_layers[0].far_tiling == 5.0f && frame.terrain_layers[1].far_tiling == 3.0f &&
                 frame.terrain_layers[1].far_from == 0.0f);
     GIANT_CHECK(frame.terrain_layers[0].base_color_texture == render::k_no_texture); // no images (and no library)
+    // Patches go as the layer has them, and not without far tiling.
+    GIANT_CHECK(frame.terrain_layers[0].patches && frame.terrain_layers[1].patches);
+    scene.terrain.material.layers[0].patches = false;
+    scene.terrain.material.layers[1].far_tiling = 1.0f;
+    build();
+    GIANT_CHECK(!frame.terrain_layers[0].patches && !frame.terrain_layers[1].patches);
+    scene.terrain.material.layers = {grass, cliff};
+    build();
     for (const render::Instance& i : live()) {
         GIANT_CHECK(frame.materials[i.material].terrain == i.always_mesh); // the rock is not ground
         if (i.always_mesh) GIANT_CHECK(frame.materials[i.material].base_color == scene.terrain.material.base_color);
@@ -885,7 +893,7 @@ GIANT_TEST("terrain commands: layers set as a whole, read back, undone, and thei
     ai::CommandResult r = f.run("set_terrain_layers",
                                 {{"layers", Json::array({Json{{"base_color", {0.1, 0.3, 0.05}}},
                                                          Json{{"min_slope", 35}, {"tiling", 8}, {"far_tiling", 3}, {"roughness", 0.8}},
-                                                         Json{{"min_height", 1500}, {"height_blend", 50}}})}});
+                                                         Json{{"min_height", 1500}, {"height_blend", 50}, {"patches", false}}})}});
     GIANT_CHECK(r.ok && r.value["layers"].size() == 3);
     const std::vector<world::TerrainLayer>& layers = f.state.scene.terrain.material.layers;
     GIANT_CHECK(layers.size() == 3 && layers[0].base_color == (Vec3{0.1f, 0.3f, 0.05f}) && layers[1].min_slope == 35.0f &&
@@ -896,6 +904,15 @@ GIANT_TEST("terrain commands: layers set as a whole, read back, undone, and thei
     // Far tiling: as given, or 5 times; 1 is off.
     GIANT_CHECK(layers[1].far_tiling == 3.0f && layers[0].far_tiling == 5.0f &&
                 r.value["material"]["layers"][1]["far_tiling"] == 3.0 && r.value["material"]["layers"][0]["far_tiling"] == 5.0);
+    // Patches: on unless told (snow with its wind ripples has them off), read back, kept by a save.
+    GIANT_CHECK(layers[0].patches && !layers[2].patches && r.value["material"]["layers"][0]["patches"] == true &&
+                r.value["material"]["layers"][2]["patches"] == false);
+    {
+        world::Scene again;
+        GIANT_CHECK(!world::load_scene(world::save_scene(f.state.scene), again));
+        GIANT_CHECK(again.terrain.material.layers.size() == 3 && again.terrain.material.layers[0].patches &&
+                    !again.terrain.material.layers[2].patches);
+    }
     // The plain look keeps the layers.
     GIANT_CHECK(f.run("set_terrain_material", {{"roughness", 0.5}}).ok && layers.size() == 3);
     GIANT_CHECK(f.commands.undo());
