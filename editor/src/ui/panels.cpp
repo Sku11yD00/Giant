@@ -1477,6 +1477,9 @@ void EditorPanels::draw_ground_recipe() {
                     if (s.surface == world::PathSurface::trail) {
                         number("Worn dip (m)", "dip", s.dip, 0.01f, 0.0f, world::k_max_path_dip, "%.2f");
                     }
+                    if (s.surface != world::PathSurface::plain) {
+                        number("Wear", "wear", s.wear, 0.01f, 0.0f, 1.0f, "%.2f");
+                    }
                     if (s.surface == world::PathSurface::road) {
                         // The road mesh's look (its maps: the set_ground_recipe command's road.maps).
                         const Vec3 shown = m_road_color_step == static_cast<int>(i) ? m_road_color : s.road_color;

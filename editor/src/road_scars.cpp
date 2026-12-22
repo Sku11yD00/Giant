@@ -62,19 +62,25 @@ bool stamp_span(const world::Terrain& terrain, const render::Decal& decal, doubl
     return true;
 }
 
-// Fits a decal's box to the ground under its stamp, from a metre under the lowest to a metre
-// over the highest. Whether it changed.
-bool fit_box(const world::Terrain& terrain, render::Decal& decal, double floor) {
+} // namespace
+
+bool fit_decal_box(const world::Terrain& terrain, render::Decal& decal, double floor, double under, double over) {
     double low = 0.0, high = 0.0;
     if (!stamp_span(terrain, decal, low, high)) return false;
-    low = std::min(low, floor) - 1.0;
-    high += 1.0;
+    low = std::min(low, floor) - under;
+    high += over;
     const double y = 0.5 * (low + high);
     const auto size = static_cast<float>(high - low);
     if (decal.position.y == y && decal.size.y == size) return false;
     decal.position.y = y;
     decal.size.y = size;
     return true;
+}
+
+namespace {
+
+bool fit_box(const world::Terrain& terrain, render::Decal& decal, double floor) {
+    return fit_decal_box(terrain, decal, floor);
 }
 
 // Lays a chunk on the ground: no corner of its tilted slab under the ground beneath it. False

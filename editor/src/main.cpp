@@ -676,6 +676,8 @@ int run(const Options& options) {
     road_scars.chunk_mesh = renderer->builtin(render::BuiltinMesh::cube);
     state.road_meshes = &road_meshes;
     state.road_scars = &road_scars;
+    editor::RoadWear road_wear; // cracks, patches, potholes, ruts and mud holes along roads and trails
+    state.road_wear = &road_wear;
     state.terrain_meshes = &terrain_meshes;
     state.machine_memory = platform::physical_memory();
     editor::TerrainPaintSync terrain_paint; // the tiles' paint, handed to the renderer
@@ -902,6 +904,7 @@ int run(const Options& options) {
     scene_frame.textures = &textures;
     scene_frame.roads = &road_meshes;
     scene_frame.road_scars = &road_scars;
+    scene_frame.road_wear = &road_wear;
     physics.take_frame_changes = [&scene_frame] { return scene_frame.take_for_followers(); };
     editor::EditorPanels panels(commands, state, log_history);
     // After the registry, so scripts' OnStop can still run commands.
@@ -1036,6 +1039,7 @@ int run(const Options& options) {
             terrain_meshes.more_workers = loading ? editor::MoreWorkers::for_loading() : 0u;
             ground_relief.builds = loading ? 4u : 1u; // (its four workers: a build is most of a second of one)
             road_meshes.set_budgets(loading);
+            road_wear.set_budgets(loading);
         }
         terrain_meshes.set_camera(state.camera.position); // (far tiles coarser: TerrainMeshes::coarse_far)
         terrain_meshes.update(state.scene.terrain);
@@ -1830,6 +1834,8 @@ int run(const Options& options) {
             const std::vector<editor::PhysicsState::DentMark> dents = physics.take_dents();
             road_scars.update(dents, state.scene.recipe, state.scene.terrain, physics.simulating(), physics.runs(),
                               state.scene.identity());
+            road_wear.update(state.scene.recipe, state.scene.terrain, terrain_meshes.last_changes(), dents,
+                             physics.simulating(), physics.runs(), state.scene.identity(), state.camera.position);
             water_wake.update(state.scene, dents, footfalls.feet_now(), game_delta, physics.simulating(), physics.runs());
         }
         // Live water in the editor: an edit to a lake or a river moves its water to the new shape, on
