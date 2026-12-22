@@ -1219,6 +1219,7 @@ struct PhysicsWorld::Impl {
                                     moving ? layers::moving : layers::fixed);
         s.mFriction = std::max(d.friction, 0.0f);
         s.mRestitution = std::clamp(d.restitution, 0.0f, 1.0f);
+        s.mAngularDamping = std::isfinite(d.angular_damping) ? std::clamp(d.angular_damping, 0.0f, 1.0f) : 0.05f;
         s.mLinearVelocity = to_jolt(d.linear_velocity);
         s.mAngularVelocity = to_jolt(d.angular_velocity);
         s.mUserData = d.user;

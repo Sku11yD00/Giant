@@ -12,6 +12,12 @@ namespace giant::sim {
 namespace {
 
 constexpr float k_pi = 3.14159265358979f;
+// A log's spin dies away in a second or two on level ground (a capsule has no rolling friction:
+// it rolled for half a minute, drawn anew, its shadow too, every frame); down a slope it still rolls.
+constexpr float k_log_spin_damping = 0.6f;
+// Of a falling tree's spin about its own length, what a step takes off (above a slow turn, left be).
+constexpr float k_trunk_spin_drag = 0.5f;
+constexpr float k_trunk_spin_left = 0.2f; // radians a second
 
 // The trunk's axis: the foot's up.
 Vec3 axis_of(const world::Transform& at) {
@@ -607,13 +613,36 @@ usize Forest::lay(std::vector<Topple>& lays) {
     return laid;
 }
 
+Forest::Log* Forest::log_of(BodyId body, const LogAt& at) {
+    const auto cell = m_cells.find(at.cell);
+    if (cell == m_cells.end()) return nullptr;
+    std::vector<Log>& logs = cell->second.logs;
+    if (at.index < logs.size() && logs[at.index].body == body) return &logs[at.index];
+    for (Log& l : logs) { // (moved in the list since: found the long way)
+        if (l.body == body) return &l;
+    }
+    return nullptr;
+}
+
 void Forest::settle() {
     // Falling trees come to rest: asleep, they cost the steps nothing (and
     // wake, falling again, when what they rest on goes).
     std::vector<BodyId> still;
     for (const auto& [body, f] : m_falling) {
         const std::optional<BodyState> s = m_physics.state(body);
-        if (!s || !s->active) still.push_back(body);
+        if (!s || !s->active) {
+            still.push_back(body);
+            continue;
+        }
+        // A trunk is a thin capsule: about its own length it weighs next to nothing, and a
+        // glancing touch of its stump or a neighbour set it spinning like a top (the owner,
+        // 2026-12-21). A tree's crown does not let it: wide, heavy and dragging through the
+        // air. So that spin is taken off each step; tipping and tumbling are left alone.
+        const Vec3 along = rotate(s->rotation, Vec3{0.0f, 1.0f, 0.0f});
+        const float spin = dot(s->angular_velocity, along);
+        if (std::abs(spin) > k_trunk_spin_left) {
+            m_physics.set_velocity(body, s->linear_velocity, s->angular_velocity - along * (spin * k_trunk_spin_drag));
+        }
     }
     for (const BodyId body : still) m_falling.erase(body);
 }
@@ -653,6 +682,7 @@ usize Forest::after_step() {
     std::set_union(m_blending.begin(), m_blending.end(), stepped.begin(), stepped.end(),
                    std::back_inserter(m_blend_scratch));
     m_blending.clear();
+    m_now_moving.clear();
     for (const BodyId body : m_blend_scratch) {
         if (const auto log = m_by_log.find(body); log != m_by_log.end()) {
             // A log: drawn between steps like the fallen trees.
@@ -670,13 +700,16 @@ usize Forest::after_step() {
                 position = s->position;
                 rotation = s->rotation;
             }
-            for (Log& l : m_cells.at(log->second).logs) {
-                if (l.body != body) continue;
-                if (l.at.position == position && l.at.rotation == rotation) break;
+            if (Log* const found = log_of(body, log->second)) {
+                Log& l = *found;
+                // (Woken where it lies and not moved: not shown as moving for that.)
+                const bool same = l.at.position == position && l.at.rotation == rotation;
+                if (l.moving || !same) m_now_moving.push_back(body);
+                if (same) continue;
+                l.moving = true;
                 l.at.position = position;
                 l.at.rotation = rotation;
-                if (std::find(logs_moved.begin(), logs_moved.end(), log->second) == logs_moved.end()) logs_moved.push_back(log->second);
-                break;
+                if (std::find(logs_moved.begin(), logs_moved.end(), log->second.cell) == logs_moved.end()) logs_moved.push_back(log->second.cell);
             }
             continue;
         }
@@ -704,10 +737,43 @@ usize Forest::after_step() {
                                          [](const FallenTree& a, u32 p) { return a.point < p; });
         if (at == fc.trees.end() || at->point != t.spot.point) continue;
         const world::Transform now{position, rotation, t.spot.at.scale};
+        if (at->moving || !(now == at->at)) m_now_moving.push_back(body);
         if (now == at->at) continue;
+        at->moving = true;
         at->at = now;
         redraw(owner->second.cell);
     }
+    // Those that moved the last time and not this: at rest, drawn as such once (m_blend_scratch
+    // is in order, so both lists are).
+    // (One awake still, only not moved this time, as on a frame between two steps, stays
+    // shown as moving: at rest is asleep, or gone.)
+    const usize seen = m_now_moving.size();
+    for (const BodyId body : m_shown_moving) {
+        if (std::binary_search(m_now_moving.begin(), m_now_moving.begin() + static_cast<std::ptrdiff_t>(seen), body)) continue;
+        if (const std::optional<BodyState> s = m_physics.state(body); s && s->active) {
+            m_now_moving.push_back(body);
+            continue;
+        }
+        if (const auto log = m_by_log.find(body); log != m_by_log.end()) {
+            if (Log* const l = log_of(body, log->second)) {
+                l->moving = false;
+                if (std::find(logs_moved.begin(), logs_moved.end(), log->second.cell) == logs_moved.end()) logs_moved.push_back(log->second.cell);
+            }
+            continue;
+        }
+        const auto owner = m_by_body.find(body);
+        if (owner == m_by_body.end()) continue; // (gone since)
+        const auto lying = m_fallen.find(owner->second.cell);
+        if (lying == m_fallen.end()) continue;
+        const u32 point = m_cells.at(owner->second.cell).trees[owner->second.index].spot.point;
+        const auto at = std::lower_bound(lying->second.trees.begin(), lying->second.trees.end(), point,
+                                         [](const FallenTree& a, u32 p) { return a.point < p; });
+        if (at == lying->second.trees.end() || at->point != point || !at->moving) continue;
+        at->moving = false;
+        redraw(owner->second.cell);
+    }
+    std::inplace_merge(m_now_moving.begin(), m_now_moving.begin() + static_cast<std::ptrdiff_t>(seen), m_now_moving.end());
+    m_shown_moving.swap(m_now_moving);
     for (const world::CellCoord c : logs_moved) {
         show_logs(c, m_cells.at(c));
         redraw(c);
@@ -803,6 +869,7 @@ void Forest::reset() {
     }
     m_falling.clear();
     m_blending.clear();
+    m_shown_moving.clear();
     std::sort(moving.begin(), moving.end());
     m_physics.remove_many(moving);
 }
@@ -817,6 +884,7 @@ usize Forest::forget() {
     m_by_body.clear();
     m_falling.clear();
     m_blending.clear();
+    m_shown_moving.clear();
     m_doomed.clear();
     m_by_log.clear();
     m_stumps = 0;
@@ -836,7 +904,7 @@ void Forest::clear() {
             if (c.stump != k_no_body) gone.push_back(c.stump);
         }
     }
-    for (const auto& [body, coord] : m_by_log) gone.push_back(body);
+    for (const auto& [body, at] : m_by_log) gone.push_back(body);
     std::sort(gone.begin(), gone.end()); // the same order every run
     m_physics.remove_many(gone, false);
     forget();
@@ -981,7 +1049,12 @@ void Forest::show_logs(world::CellCoord coord, const Cell& cell) {
     fc.serial = cell.serial;
     fc.logs.clear();
     fc.logs.reserve(cell.logs.size());
-    for (const Log& l : cell.logs) fc.logs.push_back({cell.trees[l.tree].spot.point, l.index, l.at});
+    for (u32 k = 0; k < cell.logs.size(); ++k) {
+        const Log& l = cell.logs[k];
+        fc.logs.push_back({cell.trees[l.tree].spot.point, l.index, l.at, l.moving});
+        if (l.body == k_no_body) continue;
+        if (const auto at = m_by_log.find(l.body); at != m_by_log.end()) at->second = {coord, k};
+    }
 }
 
 void Forest::make_logs(world::CellCoord coord, Cell& cell, Chop& chop) {
@@ -1027,6 +1100,7 @@ void Forest::make_logs(world::CellCoord coord, Cell& cell, Chop& chop) {
         d.mass = std::max(1.0f, m_settings.density * k_pi * r * r * length);
         d.friction = 0.9f;
         d.restitution = 0.05f;
+        d.angular_damping = k_log_spin_damping;
         descs.push_back(d);
     }
     if (logs.empty()) return;
@@ -1043,11 +1117,12 @@ void Forest::make_logs(world::CellCoord coord, Cell& cell, Chop& chop) {
             if (ids[k] == k_no_body) {
                 ++m_refused;
             } else {
-                m_by_log[ids[k]] = coord;
+                m_by_log[ids[k]] = {coord, 0}; // (its place: show_logs, below)
             }
         }
     }
     entry->at = lies;
+    entry->moving = false; // (its body is gone: nothing would say so later)
     entry->logged = true;
     chop.logged = true;
     cell.logs.insert(std::upper_bound(cell.logs.begin(), cell.logs.end(), chop.index,

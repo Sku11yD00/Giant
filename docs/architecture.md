@@ -1289,6 +1289,12 @@ triangles but draws ~245,000; a conifer ~500,000.
   The editor loads `plant.assembly` (or `plant.assembly|material`) and
   `@assembly/<broadleaf|conifer>/<seed>/<wood|leaves>` procedural ones.
   Plants exported from Unreal packs stay on the user's machine.
+- **Files' leaves.** A material group whose material's name has the word
+  leaf, leaves, foliage, needle(s), frond(s) or petal(s) is drawn as the
+  engine's own leaves are: from both sides, with light through it and
+  `canopy` 0.5, which makes its samples layers to the shading (a pixel of
+  leaf over leaf shaded once or twice, not three times). Without it a
+  wood of a pack's maple cost 31 of 47 ms in shading from above at 4K.
 - **Files' parts** must sit beside the `.assembly` file or in a folder
   under it (no absolute paths, nothing up out of it).
 - **Frame budget.** Importing an assembly builds its far mesh on the

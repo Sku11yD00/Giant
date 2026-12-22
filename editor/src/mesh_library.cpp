@@ -136,6 +136,30 @@ bool named_as_glass(std::string_view name) {
     return glass();
 }
 
+// A material named as leaves ("MI_Maple_Leaf_Master", "PineNeedles", "foliage_02"; not "leaflet_paper"
+// only because that too would be right, nor "leather"): a word of its name, parted as for hair, is
+// one of these.
+bool named_as_leaves(std::string_view name) {
+    const auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+    const auto capital = [](char c) { return c >= 'A' && c <= 'Z'; };
+    std::string word;
+    const auto leaves = [&] {
+        for (const char* other : {"leaf", "leafs", "leaves", "foliage", "needle", "needles", "frond", "fronds", "petal", "petals"}) {
+            if (word == other) return true;
+        }
+        return false;
+    };
+    for (usize i = 0; i < name.size(); ++i) {
+        const char c = name[i];
+        if (!letter(c) || (capital(c) && i > 0 && letter(name[i - 1]) && !capital(name[i - 1]))) {
+            if (leaves()) return true;
+            word.clear();
+        }
+        if (letter(c)) word.push_back(capital(c) ? static_cast<char>(c - 'A' + 'a') : c);
+    }
+    return leaves();
+}
+
 // `part`: one part of a mesh drawn in parts after the first, which keeps
 // what the file says of its surface: a cut-out or blended material with a
 // base colour map is cut out by the map's alpha (at the file's cutoff or,
@@ -655,7 +679,24 @@ std::optional<AssemblySource> read_assembly(const std::string& path, std::string
             }
         }
         if (!source.look && !imported.materials.empty()) {
-            source.look = file_material(imported.materials[own], to_utf8(mesh), true, source.warnings);
+            // (As a part: cut out by its map where its file says so.)
+            source.look = file_material(imported.materials[own], to_utf8(mesh), true, source.warnings, true);
+            // Leaves by their name (a pack's "..._Leaf_..." material): lit from both sides, light
+            // through them, and one rounded crown as the engine's own trees' leaves are, which
+            // also makes them layers to the shading (samples.slang: a pixel of leaf over leaf is
+            // shaded once or twice, not three times; the owner's machine, 2026-12-21: a wood of a
+            // Fab maple with none of this cost 31 ms of 47 in shading from above at 4K).
+            if (named_as_leaves(imported.materials[own].name) && !source.look->glass && !source.look->hair_cards) {
+                source.look->two_sided = true;
+                if (source.look->translucency <= 0.0f) source.look->translucency = 0.35f;
+                if (source.look->canopy <= 0.0f) source.look->canopy = 0.5f;
+                // And no leaf is a mirror: an Unreal leaf's "roughness amount" (0.34 on that maple)
+                // scales a map it does not carry here, and read as its roughness it gave every
+                // leaf a pixel a cone through the voxel world and a ray across the screen (the
+                // owner's machine, 2026-12-21, with the layers above in: still 31 ms of 46, and
+                // 5 ms with reflections off). From 0.6 a surface asks for neither (resolve.slang).
+                source.look->roughness = std::max(source.look->roughness, 0.6f);
+            }
         } else if (source.look && !imported.materials.empty() && !source.assembly.parts.empty() &&
                    imported.materials[own].name != first_look_name) {
             source.warnings.push_back("part \"" + part.name + "\" has its own look (\"" + imported.materials[own].name +
@@ -700,9 +741,16 @@ struct ChopSource {
     u32 part = 0;
     geometry::ChopMeshes meshes;
 };
+std::mutex g_chop_kept_mutex;
+std::shared_ptr<const ChopSource> g_chop_kept; // the last made: an assembly's chop meshes are asked for one after another
+// The ways its notch opens (geometry::ChopMeshes::turns), while it is the one kept; 1 otherwise.
+u32 chop_turns(const std::string& base) {
+    const std::lock_guard<std::mutex> lock(g_chop_kept_mutex);
+    return g_chop_kept && g_chop_kept->base == base && g_chop_kept->meshes.ok ? std::max<u32>(g_chop_kept->meshes.turns, 1) : 1;
+}
 std::shared_ptr<const ChopSource> chop_source(const std::string& base, const geometry::Assembly& a, bool fresh) {
-    static std::mutex kept_mutex;
-    static std::shared_ptr<const ChopSource> kept;
+    std::mutex& kept_mutex = g_chop_kept_mutex;
+    std::shared_ptr<const ChopSource>& kept = g_chop_kept;
     const std::lock_guard<std::mutex> lock(kept_mutex);
     if (!fresh && kept && kept->base == base) return kept->meshes.ok ? kept : nullptr;
     auto made = std::make_shared<ChopSource>();
@@ -744,7 +792,7 @@ std::shared_ptr<const AssemblySource> chop_assembly(const std::string& base, std
 // The pale wood a cut shows.
 world::Material cut_wood_look() {
     world::Material look;
-    look.base_color = {0.72f, 0.55f, 0.35f};
+    look.base_color = {0.56f, 0.42f, 0.25f}; // (fresh sapwood: paler than this glares in the sun beside bark)
     look.roughness = 0.8f;
     return look;
 }
@@ -780,11 +828,20 @@ bool apply_chop(const ChopName& name, std::optional<AssemblySource>& assembly, g
     const std::optional<world::Material> bark = assembly->look;
     const auto stage_of = [&](std::string_view prefix) -> const geometry::NotchMeshes* {
         if (!name.what.starts_with(prefix)) return nullptr;
-        const std::string_view digits = std::string_view(name.what).substr(prefix.size());
-        u32 stage = 0;
+        // "<stage>", or "<stage>t<turn>" for a trunk not round (turn 1 on).
+        std::string_view digits = std::string_view(name.what).substr(prefix.size());
+        u32 stage = 0, turn = 0;
+        if (const usize t = digits.find('t'); t != std::string_view::npos) {
+            const std::string_view turned = digits.substr(t + 1);
+            const auto [end, ec] = std::from_chars(turned.data(), turned.data() + turned.size(), turn);
+            if (turned.empty() || ec != std::errc{} || end != turned.data() + turned.size() || turn == 0) return nullptr;
+            digits = digits.substr(0, t);
+        }
         const auto [end, ec] = std::from_chars(digits.data(), digits.data() + digits.size(), stage);
         if (digits.empty() || ec != std::errc{} || end != digits.data() + digits.size()) return nullptr;
-        return stage >= 1 && stage <= c.notches.size() ? &c.notches[stage - 1] : nullptr;
+        const usize stages = c.notches.size() / std::max<u32>(c.turns, 1);
+        if (stage < 1 || stage > stages || turn >= std::max<u32>(c.turns, 1)) return nullptr;
+        return &c.notches[turn * stages + stage - 1];
     };
     if (name.what == "stump") {
         mesh = c.stump;
@@ -808,7 +865,7 @@ bool apply_chop(const ChopName& name, std::optional<AssemblySource>& assembly, g
         mesh = n2->wood;
         look = cut_wood_look();
     } else {
-        error = "no such chop mesh (open, top, stump, stump_face, top_face, log, log_face, bark<stage>, wood<stage>)";
+        error = "no such chop mesh (open, top, stump, stump_face, top_face, log, log_face, bark<stage>, wood<stage>, either with t<turn> for a trunk not round)";
         return false;
     }
     assembly.reset();
@@ -1508,9 +1565,13 @@ void MeshLibrary::import_chop(Mesh& mesh, bool again) {
     set->top_face = get("top_face");
     set->log = get("log");
     set->log_face = get("log_face");
-    for (u32 stage = 1; stage < geometry::k_chop_stages; ++stage) {
-        set->bark.push_back(get("bark" + std::to_string(stage)));
-        set->wood.push_back(get("wood" + std::to_string(stage)));
+    set->turns = chop_turns(base);
+    for (u32 turn = 0; turn < set->turns; ++turn) {
+        const std::string turned = turn == 0 ? std::string() : "t" + std::to_string(turn);
+        for (u32 stage = 1; stage < geometry::k_chop_stages; ++stage) {
+            set->bark.push_back(get("bark" + std::to_string(stage) + turned));
+            set->wood.push_back(get("wood" + std::to_string(stage) + turned));
+        }
     }
     set->height = geometry::k_chop_height;
     if (set->stump_face != nullptr) {

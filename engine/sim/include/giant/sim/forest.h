@@ -71,6 +71,10 @@ struct FallenTree {
     float cut = 0.0f;
     // Cut into logs (FallenCell::logs): its top is not drawn; its stump stays.
     bool logged = false;
+    // On its way down or rolling (its body moved since the last look): drawn somewhere new each
+    // frame, so whoever draws it keeps it out of what is costly to change (the voxel world)
+    // until it lies still.
+    bool moving = false;
 };
 
 // A log cut from a chopped-down tree's top (Forest::chop on it where it lies): a cylinder
@@ -79,6 +83,7 @@ struct FallenLog {
     u32 point = 0; // the tree's
     u8 index = 0;  // which of its logs, from the cut up
     world::Transform at;
+    bool moving = false; // as FallenTree::moving
 };
 
 // A tree with an axe's notch in it (Forest::chop), or the stump of one chopped down. The notch
@@ -278,6 +283,7 @@ private:
         u8 index = 0;
         BodyId body = k_no_body; // none: lying where it was cut (far from the camera, or refused)
         world::Transform at;     // scale: radius, length, radius
+        bool moving = false;     // FallenLog::moving
     };
     struct Cell {
         u64 serial = 0;
@@ -348,9 +354,20 @@ private:
     // after_step until a step leaves them still; in id order.
     std::vector<BodyId> m_blending;
     std::vector<BodyId> m_blend_scratch;
+    // The fallen trees' and logs' bodies shown as moving (FallenTree::moving), in order: those
+    // after_step no longer sees move are shown at rest, once.
+    std::vector<BodyId> m_shown_moving;
+    std::vector<BodyId> m_now_moving;
     std::vector<BodyId> m_doomed; // bodies no tree has now, to go within the syncs' budget
     usize m_stumps = 0;           // stumps' bodies in the world (Chop::stump)
-    std::unordered_map<BodyId, world::CellCoord> m_by_log; // logs' bodies
+    // Logs' bodies: the cell, and where in its logs (kept by show_logs; looked at again where it
+    // is used: a wood of logs in one cell is not searched through for each that rolls).
+    struct LogAt {
+        world::CellCoord cell;
+        u32 index = 0;
+    };
+    std::unordered_map<BodyId, LogAt> m_by_log;
+    Log* log_of(BodyId body, const LogAt& at);
     u64 m_steps = 0;              // after_step calls
     u32 m_regrown = 0;
     FallenTrees m_fallen;

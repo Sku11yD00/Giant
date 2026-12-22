@@ -62,6 +62,26 @@ GIANT_TEST("assembly meshes: an assembly file's parts of one material, the first
         GIANT_CHECK(bark.mesh != leaf.mesh);
         GIANT_CHECK(leaf.mesh->material.has_value()); // its part file's look
     }
+    // Leaves by their material's name (a pack's "MI_Maple_Leaf_Master"): lit from both sides and as
+    // a crown, which makes them layers to the shading; the other material of the file not.
+    {
+        const std::vector<u8> glb = geometry::testing::two_material_quad("normal.png", "PNGDATA1", R"({"name":"MI_Maple_Leaf_Master"})");
+        std::ofstream(dir / "maple.glb", std::ios::binary).write(reinterpret_cast<const char*>(glb.data()),
+                                                                 static_cast<std::streamsize>(glb.size()));
+        std::ofstream(dir / "maple.assembly") << "assembly 1\n"
+                                                 "part wood maple.glb rust\n"
+                                                 "part crown maple.glb MI_Maple_Leaf_Master\n"
+                                                 "place wood 0 0 0 0 0 0 1 1 1 1\n"
+                                                 "place crown 0 1 0 0 0 0 1 1 1 1\n";
+        const std::string maple = (dir / "maple.assembly").string();
+        const MeshLibrary::Loaded wood = meshes.load(maple + "|rust");
+        const MeshLibrary::Loaded crown = meshes.load(maple + "|MI_Maple_Leaf_Master");
+        GIANT_CHECK(wood.mesh != nullptr && wood.mesh->material && !wood.mesh->material->two_sided &&
+                    wood.mesh->material->canopy == 0.0f && wood.mesh->material->translucency == 0.0f);
+        GIANT_CHECK(crown.mesh != nullptr && crown.mesh->material && crown.mesh->material->two_sided &&
+                    crown.mesh->material->canopy > 0.0f && crown.mesh->material->translucency > 0.0f);
+        GIANT_CHECK(crown.mesh->material->roughness >= 0.6f); // (no reflections asked for by a leaf)
+    }
     GIANT_CHECK(meshes.load(plant + "|stone").error.find("no parts of material \"stone\"") != std::string::npos);
     GIANT_CHECK(meshes.load((dir / "broken.assembly").string()).error.find("line 3") != std::string::npos);
     GIANT_CHECK(meshes.load((dir / "missing.assembly").string()).error.find("part \"stem\"") != std::string::npos);
