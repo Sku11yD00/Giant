@@ -4,6 +4,7 @@
 
 #include "giant_test.h"
 
+#include <bit>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -119,6 +120,35 @@ GIANT_TEST("terrain: the surface is the mesh's, and continues into neighbours") 
     // The same point seen from either side of a corner, whichever tiles are there.
     one.set({1, 0}, Terrain::Heights(64, 3.0f));
     GIANT_CHECK(one.sample(8, 8) == 3.0f); // (1, 1) missing; (8, 7) is in (1, 0)
+}
+
+GIANT_TEST("height map: a RAW map read where its bytes lie gives the heights of the one read whole, to the bit") {
+    const u32 side = 37;
+    std::vector<u8> bytes(usize{side} * side * 2);
+    u32 seed = 12345;
+    for (u8& b : bytes) {
+        seed = seed * 1664525u + 1013904223u;
+        b = static_cast<u8>(seed >> 24);
+    }
+    world::HeightMap whole;
+    GIANT_CHECK(!world::read_height_map(bytes, ".r16", whole));
+    world::RawHeightMap raw;
+    GIANT_CHECK(!world::raw_height_map(bytes, raw) && raw.side == side);
+    bool same = true;
+    for (int j = -3; j <= 103; ++j) {
+        for (int i = -3; i <= 103; ++i) {
+            const double u = i / 100.0 + 0.00137, v = j / 100.0 - 0.00071;
+            same = same && std::bit_cast<u32>(raw.at(u, v)) == std::bit_cast<u32>(whole.at(u, v));
+        }
+    }
+    GIANT_CHECK(same);
+    GIANT_CHECK(raw.at(0.0, 0.0) == static_cast<float>(bytes[0] | (bytes[1] << 8)) / 65535.0f);
+    // Refused as the whole read refuses: odd bytes, not square, a single sample.
+    world::RawHeightMap bad;
+    GIANT_CHECK(world::raw_height_map(std::span<const u8>(bytes).first(7), bad).has_value());
+    GIANT_CHECK(world::raw_height_map(std::span<const u8>(bytes).first(12), bad).has_value());
+    GIANT_CHECK(world::raw_height_map(std::span<const u8>(bytes).first(2), bad).has_value());
+    GIANT_CHECK(world::raw_height_map({}, bad).has_value() && bad.side == 0);
 }
 
 GIANT_TEST("terrain: changes are tracked, a copy is a new terrain") {

@@ -1641,6 +1641,67 @@ GIANT_TEST("terrain paint sync: hands the renderer only the tiles whose paint ch
     GIANT_CHECK(sync.path_tiles() == 0 && renderer->terrain_paint_tiles() == 1);
 }
 
+GIANT_TEST("terrain paint: thousands of tiles painted, removed or put back reach the renderer a share a frame") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    if (renderer == nullptr) return;
+    world::Terrain t; // 65 samples: 33,800 bytes of paint a tile
+    const usize n = t.samples();
+    const usize a_frame = TerrainPaintSync::k_send_bytes / (n * n * world::k_paint_channels);
+    Terrain::Paint p(n * n * world::k_paint_channels, 0);
+    p[2] = 99;
+    const i32 side = 20;
+    for (i32 z = 0; z < side; ++z) {
+        for (i32 x = 0; x < side; ++x) {
+            t.set({x, z}, Terrain::Heights(n * n, 0.0f));
+            GIANT_CHECK(t.set_paint({x, z}, p));
+        }
+    }
+    TerrainPaintSync sync;
+    sync.update(t, {}, *renderer);
+    GIANT_CHECK(a_frame >= 64 && a_frame < 400);
+    GIANT_CHECK(sync.sent() == a_frame && sync.to_send() == 400 - a_frame && renderer->terrain_paint_tiles() == a_frame);
+    // One painted again while it waits is sent once, as it is then; one already sent goes again.
+    (*t.modify_paint({0, 0}))[0] = 7;
+    (*t.modify_paint({side - 1, side - 1}))[0] = 7;
+    usize sent = sync.sent(), updates = 1;
+    while (sync.to_send() != 0 && updates < 100) {
+        sync.update(t, {}, *renderer);
+        GIANT_CHECK(sync.sent() <= a_frame);
+        sent += sync.sent();
+        ++updates;
+    }
+    GIANT_CHECK(sent >= 401 && sent <= 402 && updates == (sent + a_frame - 1) / a_frame);
+    GIANT_CHECK(renderer->terrain_paint_tiles() == 400);
+    // All removed one by one: sixteen times as many a frame as painted ones.
+    for (i32 z = 0; z < side; ++z) {
+        for (i32 x = 0; x < side; ++x) t.remove({x, z});
+    }
+    sync.update(t, {}, *renderer);
+    GIANT_CHECK(sync.sent() == 400 && sync.to_send() == 0 && renderer->terrain_paint_tiles() == 0);
+    // Everything at once (a clear): dropped at once, what is there after sent a share a frame.
+    for (i32 x = 0; x < side * 10; ++x) {
+        t.set({x, 0}, Terrain::Heights(n * n, 0.0f));
+        GIANT_CHECK(t.set_paint({x, 0}, p));
+    }
+    sync.update(t, {}, *renderer);
+    GIANT_CHECK(sync.to_send() == 200 - a_frame);
+    t.clear();
+    t.set({3, 3}, Terrain::Heights(n * n, 0.0f));
+    GIANT_CHECK(t.set_paint({3, 3}, p));
+    sync.update(t, {}, *renderer);
+    GIANT_CHECK(sync.sent() == 1 && sync.to_send() == 0 && renderer->terrain_paint_tiles() == 1);
+    // finish() waits for none.
+    for (i32 x = 0; x < side * 10; ++x) {
+        t.set({x, 1}, Terrain::Heights(n * n, 0.0f));
+        GIANT_CHECK(t.set_paint({x, 1}, p));
+    }
+    sync.finish(t, {}, *renderer);
+    GIANT_CHECK(sync.sent() == 200 && sync.to_send() == 0 && renderer->terrain_paint_tiles() == 201);
+}
+
 GIANT_TEST("terrain meshes: how far a tile from every 2nd, 4th and 8th sample lies from its samples") {
     Terrain t;
     t.set_samples(64);

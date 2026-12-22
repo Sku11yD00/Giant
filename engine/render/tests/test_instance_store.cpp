@@ -328,6 +328,56 @@ GIANT_TEST("terrain paint: a full pool keeps new tiles waiting, in order, while 
     GIANT_CHECK(!frame(true) && store.tiles() == 0 && store.waiting() == 0);
 }
 
+GIANT_TEST("ground tile store: uploaded tiles' bytes are kept for the next; thousands gone at once are freed a share a frame") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    render::GroundTileStore store(*device);
+    store.set_grid(64.0, 8);
+    const usize bytes = 8 * 8 * render::k_terrain_paint_channels;
+    std::vector<u8> tile(bytes, 3);
+    const auto frame = [&](u64 budget) {
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        render::GroundTileStore::Frame out;
+        store.update(*cmd, budget, true, out);
+        device->end_frame();
+        return out.sent / bytes;
+    };
+    using Store = render::GroundTileStore;
+    // Copies wait in their own buffers, which are kept once uploaded.
+    for (i32 x = 0; x < 40; ++x) GIANT_CHECK(store.set_copy(x, 0, tile));
+    GIANT_CHECK(!store.set_copy(0, 0, {}) && !store.set_copy(0, 0, std::span<const u8>(tile).first(8)));
+    GIANT_CHECK(store.waiting() == 40 && store.spare() == 0);
+    GIANT_CHECK(frame(u64{1} << 20) == 40 && store.waiting() == 0 && store.spare() == 40);
+    // The next take those: as many kept again after.
+    tile[5] = 9;
+    for (i32 x = 0; x < 30; ++x) GIANT_CHECK(store.set_copy(x, 1, tile));
+    GIANT_CHECK(store.spare() == 10);
+    GIANT_CHECK(frame(u64{1} << 20) == 30 && store.spare() == 40 && store.tiles() == 70);
+
+    // Tiles taken away while they wait are passed over, in any order, and one set again goes once.
+    for (i32 x = 0; x < 20; ++x) GIANT_CHECK(store.set_copy(x, 2, tile));
+    for (i32 x = 0; x < 20; x += 2) GIANT_CHECK(store.set(x, 2, {}));
+    GIANT_CHECK(store.set_copy(4, 2, tile));
+    GIANT_CHECK(store.waiting() == 11 && store.tiles() == 81);
+    GIANT_CHECK(frame(4 * bytes) == 4 && store.waiting() == 7);
+    GIANT_CHECK(store.set(19, 2, {}) && store.waiting() == 6);
+    GIANT_CHECK(frame(u64{1} << 20) == 6 && store.waiting() == 0 && store.tiles() == 80);
+    GIANT_CHECK(frame(u64{1} << 20) == 0);
+
+    // Far more waiting than are kept: cleared, their bytes go a share an update.
+    for (i32 x = 0; x < 1000; ++x) GIANT_CHECK(store.set(x, 3, tile));
+    store.clear();
+    GIANT_CHECK(store.tiles() == 0 && store.waiting() == 0 && store.spare() == Store::k_spare);
+    const usize freeing = store.freeing();
+    GIANT_CHECK(freeing == 1000 + 40 - Store::k_spare);
+    frame(u64{1} << 20);
+    GIANT_CHECK(store.freeing() == freeing - Store::k_frees_per_frame);
+    // Another grid: none of the old size is kept.
+    store.set_grid(64.0, 16);
+    GIANT_CHECK(store.spare() == 0 && store.freeing() == freeing - Store::k_frees_per_frame + Store::k_spare);
+}
+
 GIANT_TEST("instance store: room for the GPU's own instances after the scene's, not drawn, anchored at the camera") {
     Store s;
     std::vector<Instance> in{at(1000.0, 0.0), at(1010.0, 5.0)};

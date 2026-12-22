@@ -546,6 +546,41 @@ std::optional<std::vector<u8>> read_bytes(const std::filesystem::path& path, std
     return bytes;
 }
 
+// A file's bytes with none zeroed first (a big height map: 134 MB for 8k).
+struct FileBytes {
+    std::unique_ptr<u8[]> data;
+    usize size = 0;
+    std::span<const u8> span() const { return {data.get(), size}; }
+};
+std::optional<FileBytes> read_file_bytes(const std::filesystem::path& path, std::string& error) {
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(path, ec);
+    if (ec) {
+        error = "could not open " + path_to_utf8(path);
+        return std::nullopt;
+    }
+    if (size > (usize{1} << 30)) {
+        error = path_to_utf8(path) + " is over 1 GB";
+        return std::nullopt;
+    }
+    FileBytes bytes;
+    bytes.size = static_cast<usize>(size);
+    bytes.data = std::make_unique_for_overwrite<u8[]>(std::max<usize>(bytes.size, 1));
+    std::ifstream file(path, std::ios::binary);
+    file.read(reinterpret_cast<char*>(bytes.data.get()), static_cast<std::streamsize>(bytes.size));
+    if (!file) {
+        error = "could not read " + path_to_utf8(path);
+        return std::nullopt;
+    }
+    return bytes;
+}
+
+bool raw_extension(const std::filesystem::path& path) {
+    std::string extension = path_to_utf8(path.extension());
+    for (char& c : extension) c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    return extension == ".r16" || extension == ".raw";
+}
+
 // A height map file: .r16, .raw and .pgm (world::read_height_map), and .png (8 or 16 bits; a
 // colour image's grey).
 std::optional<std::string> read_height_map_file(const std::filesystem::path& path, world::HeightMap& map,
@@ -949,8 +984,22 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              const std::string name = args["file"].get<std::string>();
              const std::filesystem::path path(std::u8string(name.begin(), name.end()));
              std::string error;
+             // A RAW map is read off its file's bytes where they lie (no copy as floats: an 8k
+             // map's is 268 MB and a third of a second); the others as a HeightMap.
              world::HeightMap map;
-             if (auto bad = read_height_map_file(path, map, edit_jobs(state))) return CommandResult::failure(*bad);
+             world::RawHeightMap raw;
+             std::optional<FileBytes> file;
+             if (raw_extension(path)) {
+                 file = read_file_bytes(path, error);
+                 if (!file) return CommandResult::failure(error);
+                 if (auto bad = world::raw_height_map(file->span(), raw)) {
+                     return CommandResult::failure(path_to_utf8(path) + ": " + *bad);
+                 }
+             } else if (auto bad = read_height_map_file(path, map, edit_jobs(state))) {
+                 return CommandResult::failure(*bad);
+             }
+             const u32 map_width = raw.side != 0 ? raw.side : map.width;
+             const u32 map_height = raw.side != 0 ? raw.side : map.height;
              const std::optional<Area> area = area_of(args["from"], args["to"], error);
              if (!area) return CommandResult::failure(error);
              const double fx = args["from"][0].get<double>(), fz = args["from"][1].get<double>();
@@ -1009,7 +1058,8 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                                  heights[j * n + i] = (*old)[j * n + i];
                                  continue;
                              }
-                             const float v = map.at((x - fx) / (tx - fx), (z - fz) / (tz - fz));
+                             const double u = (x - fx) / (tx - fx), w = (z - fz) / (tz - fz);
+                             const float v = raw.side != 0 ? raw.at(u, w) : map.at(u, w);
                              heights[j * n + i] = std::clamp(low + (high - low) * v, -world::k_max_terrain_height,
                                                              world::k_max_terrain_height);
                          }
@@ -1020,8 +1070,8 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              auto after = std::make_shared<const TileStates>(snapshot(t, cells, edit_jobs(state)));
              record(state, context, std::move(before), std::move(after), t.samples(), t.samples());
              Json out = {{"tiles", cells.size()},
-                         {"width", map.width},
-                         {"height", map.height},
+                         {"width", map_width},
+                         {"height", map_height},
                          {"first_cell", cell_json(area->first)},
                          {"last_cell", cell_json(area->last)}};
              out["heights"] = height_range(t, cells, edit_jobs(state));

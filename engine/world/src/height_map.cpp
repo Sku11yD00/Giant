@@ -25,6 +25,41 @@ float HeightMap::at(double u, double v) const {
     return static_cast<float>(top + (bottom - top) * b);
 }
 
+float RawHeightMap::at(double u, double v) const {
+    if (side == 0) return 0.0f;
+    const double x = std::clamp(u, 0.0, 1.0) * (side - 1);
+    const double y = std::clamp(v, 0.0, 1.0) * (side - 1);
+    const u32 x0 = std::min(static_cast<u32>(x), side - 1);
+    const u32 y0 = std::min(static_cast<u32>(y), side - 1);
+    const u32 x1 = std::min(x0 + 1, side - 1);
+    const u32 y1 = std::min(y0 + 1, side - 1);
+    const double a = x - x0;
+    const double b = y - y0;
+    // (Each level as the float a HeightMap holds: the same heights to the bit.)
+    const auto p = [&](u32 i, u32 j) {
+        const usize k = (usize{j} * side + i) * 2;
+        return static_cast<double>(static_cast<float>(u32{bytes[k]} | (u32{bytes[k + 1]} << 8)) / 65535.0f);
+    };
+    const double top = p(x0, y0) + (p(x1, y0) - p(x0, y0)) * a;
+    const double bottom = p(x0, y1) + (p(x1, y1) - p(x0, y1)) * a;
+    return static_cast<float>(top + (bottom - top) * b);
+}
+
+std::optional<std::string> raw_height_map(std::span<const u8> bytes, RawHeightMap& out) {
+    if (bytes.empty() || bytes.size() % 2 != 0) return "a 16-bit RAW height map has two bytes a sample";
+    const usize count = bytes.size() / 2;
+    const auto side = static_cast<u32>(std::llround(std::sqrt(static_cast<double>(count))));
+    if (usize{side} * side != count) {
+        return "a RAW height map must be square (" + std::to_string(count) + " samples is not a square)";
+    }
+    if (side < 2 || side > k_max_height_map_side) {
+        return "a height map is 2 to " + std::to_string(k_max_height_map_side) + " samples a side";
+    }
+    out.side = side;
+    out.bytes = bytes;
+    return std::nullopt;
+}
+
 u64 height_map_mark(const HeightMap& map) {
     u64 h = 0xcbf29ce484222325ull; // FNV-1a, over the size and the levels' bits
     const auto take = [&h](u32 v) {
@@ -86,15 +121,10 @@ std::optional<std::string> read_height_map(std::span<const u8> bytes, std::strin
     const std::string ext = ascii_lower(extension);
     HeightMap map;
     if (ext == ".r16" || ext == ".raw") {
-        if (bytes.empty() || bytes.size() % 2 != 0) return "a 16-bit RAW height map has two bytes a sample";
-        const usize count = bytes.size() / 2;
-        const auto side = static_cast<u32>(std::llround(std::sqrt(static_cast<double>(count))));
-        if (usize{side} * side != count) {
-            return "a RAW height map must be square (" + std::to_string(count) + " samples is not a square)";
-        }
-        if (side < 2 || side > k_max_height_map_side) {
-            return "a height map is 2 to " + std::to_string(k_max_height_map_side) + " samples a side";
-        }
+        RawHeightMap raw;
+        if (auto bad = raw_height_map(bytes, raw)) return bad;
+        const u32 side = raw.side;
+        const usize count = usize{side} * side;
         map.width = map.height = side;
         map.values.resize(count);
         const auto rows = [&](usize begin, usize end) {

@@ -32,6 +32,20 @@ u64 height_map_mark(const HeightMap& map);
 
 constexpr u32 k_max_height_map_side = 16384;
 
+// A 16-bit RAW map (.r16, .raw: little-endian, square) read where its file's
+// bytes lie, with no copy made: at() gives what the HeightMap read from the
+// same bytes gives, to the bit. For a map used once (import_height_map: an
+// 8k map is 134 MB of file, and would be 268 MB more as a HeightMap).
+struct RawHeightMap {
+    u32 side = 0;
+    std::span<const u8> bytes; // side * side * 2; the caller's, which must outlive this
+
+    float at(double u, double v) const;
+};
+// An error (and `out` left alone) when `bytes` are no square 16-bit map of 2 to
+// k_max_height_map_side samples a side.
+std::optional<std::string> raw_height_map(std::span<const u8> bytes, RawHeightMap& out);
+
 // Reads `bytes` as the format `extension` names (".r16", ".raw", ".pgm";
 // any case). Returns an error and leaves `out` alone on failure.
 // With `jobs`, a big RAW map's samples are read on its workers too.

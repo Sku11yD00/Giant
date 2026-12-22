@@ -230,6 +230,53 @@ GIANT_TEST("scene physics: what rested on something taken away falls; the ground
     GIANT_CHECK(std::fabs(at(follow, scene, crate).y - 0.5) < 0.03); // woken, on the plane
 }
 
+GIANT_TEST("scene physics: ground taken away all at once lets its bodies go a share a sync") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ScenePhysicsSettings budget;
+    budget.tile_removals_per_sync = 5;
+    ScenePhysics follow(physics, budget);
+    Scene scene;
+    scene.terrain.set_samples(8);
+    for (i32 z = 0; z < 6; ++z) {
+        for (i32 x = 0; x < 6; ++x) scene.terrain.set({x, z}, world::Terrain::Heights(64, 0.0f));
+    }
+    follow.flush(scene, {}, true);
+    GIANT_CHECK(follow.stats().tile_bodies == 36 && physics.size() == 36);
+    // A crate asleep on one of them.
+    const double far = 5.5 * scene.terrain.tile_size();
+    const EntityId crate =
+        scene.add(make(world::Shape::cube, {far, 0.5, far}, {1.0f, 1.0f, 1.0f}, world::BodyKind::dynamic));
+    run(physics, follow, scene, 120);
+    GIANT_CHECK(std::fabs(at(follow, scene, crate).y - 0.5) < 0.03 && physics.stats().active == 0);
+
+    scene.terrain.clear();
+    world::SceneChanges c = scene.take_changes();
+    follow.sync(scene, c.ids, c.all);
+    ScenePhysicsStats s = follow.stats();
+    GIANT_CHECK(s.tile_bodies == 0 && s.tiles_leaving == 31 && physics.size() == 32); // forgotten at once, 5 let go
+    // Ground put back where a body is still leaving: its own body, the old one still going.
+    scene.terrain.set({0, 0}, world::Terrain::Heights(64, 1.0f));
+    for (int i = 0; i < 3; ++i) follow.sync(scene, {}, false);
+    s = follow.stats();
+    GIANT_CHECK(s.tiles_leaving == 16);
+    follow.flush(scene, {}, false); // a flush lets all of them go
+    s = follow.stats();
+    GIANT_CHECK(s.tiles_leaving == 0 && s.tile_bodies == 1 && physics.size() == 2);
+    run(physics, follow, scene, 120);
+    GIANT_CHECK(at(follow, scene, crate).y < -5.0); // woken when its ground went: falling
+
+    // A new scene with bodies still leaving: none left behind.
+    for (i32 x = 1; x < 6; ++x) scene.terrain.set({x, 0}, world::Terrain::Heights(64, 0.0f));
+    follow.flush(scene, {}, false);
+    scene.terrain.clear();
+    follow.sync(scene, {}, false);
+    GIANT_CHECK(follow.stats().tiles_leaving > 0);
+    Scene other;
+    follow.sync(other, {}, true);
+    GIANT_CHECK(follow.stats().tiles_leaving == 0 && physics.size() == 0);
+}
+
 GIANT_TEST("scene physics: a sync does a bounded share; a dynamic body waits for the ground round it") {
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);

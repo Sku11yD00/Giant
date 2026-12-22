@@ -20,6 +20,8 @@ GroundTileStore::~GroundTileStore() {
 void GroundTileStore::set_grid(double tile_size, u32 samples) {
     if (tile_size == m_tile_size && samples == m_samples) return;
     clear();
+    for (std::vector<u8>& w : m_spare) m_trash.push_back(std::move(w)); // (of another size)
+    m_spare.clear();
     if (m_pool.valid()) m_device.destroy(m_pool); // blocks of another size
     m_pool = {};
     m_blocks = 0;
@@ -38,13 +40,15 @@ bool GroundTileStore::set(i32 x, i32 z, std::vector<u8> weights) {
             m_free.push_back(it->second.block);
             m_full = false;
         }
+        if (it->second.waiting) ++m_waiting_gone; // (its key is passed over by update)
+        let_go(it->second.weights);
         m_tiles.erase(it);
-        std::erase(m_waiting, key);
         m_table_stale = true;
         return true;
     }
     if (weights.size() != block_bytes()) return false;
     Tile& t = m_tiles[key];
+    let_go(t.weights);
     t.weights = std::move(weights); // a tile shown keeps drawing its block until uploaded
     if (!t.waiting) {
         t.waiting = true;
@@ -53,12 +57,35 @@ bool GroundTileStore::set(i32 x, i32 z, std::vector<u8> weights) {
     return true;
 }
 
+bool GroundTileStore::set_copy(i32 x, i32 z, std::span<const u8> weights) {
+    if (m_samples == 0 || weights.empty() || weights.size() != block_bytes()) return false;
+    std::vector<u8> own;
+    if (!m_spare.empty()) {
+        own = std::move(m_spare.back());
+        m_spare.pop_back();
+    }
+    own.assign(weights.begin(), weights.end());
+    return set(x, z, std::move(own));
+}
+
+void GroundTileStore::let_go(std::vector<u8>& weights) {
+    if (weights.capacity() == 0) return;
+    if (m_spare.size() < k_spare && weights.capacity() >= block_bytes() && weights.capacity() <= block_bytes() * 2) {
+        m_spare.push_back(std::move(weights));
+    } else {
+        m_trash.push_back(std::move(weights));
+    }
+    weights = {};
+}
+
 void GroundTileStore::clear() {
-    for (const auto& [key, tile] : m_tiles) {
+    for (auto& [key, tile] : m_tiles) {
         if (tile.block != ~0u) m_free.push_back(tile.block);
+        let_go(tile.weights);
     }
     m_tiles.clear();
     m_waiting.clear();
+    m_waiting_gone = 0;
     m_table_stale = true;
     m_full_logged = false;
     m_full = false;
@@ -89,6 +116,8 @@ bool GroundTileStore::grow(rhi::CommandList& cmd, u32 blocks) {
 
 bool GroundTileStore::update(rhi::CommandList& cmd, u64 budget, bool table, Frame& out) {
     out = {};
+    for (usize k = 0; k < k_frees_per_frame && !m_trash.empty(); ++k) m_trash.pop_back();
+    if (m_trash.empty() && m_trash.capacity() > 1024) m_trash = {};
     const u64 bytes = block_bytes();
     if (!m_waiting.empty() && m_samples != 0) {
         bool barriered = false;
@@ -97,7 +126,12 @@ bool GroundTileStore::update(rhi::CommandList& cmd, u64 budget, bool table, Fram
         usize next = 0;
         for (; next < m_waiting.size(); ++next) {
             if (sent > 0 && sent + bytes > budget) break; // at least one a frame
-            Tile& t = m_tiles.at(m_waiting[next]);
+            const auto found = m_tiles.find(m_waiting[next]);
+            if (found == m_tiles.end() || !found->second.waiting) {
+                --m_waiting_gone; // removed since it was listed
+                continue;
+            }
+            Tile& t = found->second;
             if (t.block == ~0u) {
                 // No block to be had: tiles without one wait, the rest still go.
                 if (!m_full && m_free.empty() && !grow(cmd, m_blocks + 1)) {
@@ -118,7 +152,7 @@ bool GroundTileStore::update(rhi::CommandList& cmd, u64 budget, bool table, Fram
             const rhi::TransientMemory up = cmd.allocate(static_cast<u32>(bytes));
             if (up.data == nullptr) break; // out of upload memory: the rest next frame
             std::memcpy(up.data, t.weights.data(), bytes);
-            t.weights = {}; // the GPU holds it now
+            let_go(t.weights); // the GPU holds it now
             if (!barriered) {
                 cmd.barrier(m_pool, rhi::ResourceState::copy_dest);
                 barriered = true;
