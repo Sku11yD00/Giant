@@ -216,8 +216,13 @@ public:
             const Mesh* top_face = nullptr;   // the fallen trunk's flat foot (cut wood)
             const Mesh* log = nullptr;        // a log's side, 1 in radius and length (scaled to each log)
             const Mesh* log_face = nullptr;   // its two flat ends (cut wood)
-            std::vector<const Mesh*> bark;    // the notch's band by stage (the first stage first)
-            std::vector<const Mesh*> wood;    // and the wood its wedge shows
+            // The notch's band by stage (the first stage first) and the wood its wedge shows. `turns`
+            // 1: made opening toward +Z and turned about `center` to where the blows came from.
+            // More (a trunk not round: a band follows its outline): as many again for each step
+            // of yaw, 2 pi / turns apart, [turn * stages + stage]; the nearest is drawn, not turned.
+            std::vector<const Mesh*> bark;
+            std::vector<const Mesh*> wood;
+            u32 turns = 1;
         };
         std::shared_ptr<const Chop> chop;
         // The file's hair curves (its line primitives; geometry::ImportResult::curves:

@@ -735,9 +735,16 @@ struct ChopSource {
     u32 part = 0;
     geometry::ChopMeshes meshes;
 };
+std::mutex g_chop_kept_mutex;
+std::shared_ptr<const ChopSource> g_chop_kept; // the last made: an assembly's chop meshes are asked for one after another
+// The ways its notch opens (geometry::ChopMeshes::turns), while it is the one kept; 1 otherwise.
+u32 chop_turns(const std::string& base) {
+    const std::lock_guard<std::mutex> lock(g_chop_kept_mutex);
+    return g_chop_kept && g_chop_kept->base == base && g_chop_kept->meshes.ok ? std::max<u32>(g_chop_kept->meshes.turns, 1) : 1;
+}
 std::shared_ptr<const ChopSource> chop_source(const std::string& base, const geometry::Assembly& a, bool fresh) {
-    static std::mutex kept_mutex;
-    static std::shared_ptr<const ChopSource> kept;
+    std::mutex& kept_mutex = g_chop_kept_mutex;
+    std::shared_ptr<const ChopSource>& kept = g_chop_kept;
     const std::lock_guard<std::mutex> lock(kept_mutex);
     if (!fresh && kept && kept->base == base) return kept->meshes.ok ? kept : nullptr;
     auto made = std::make_shared<ChopSource>();
@@ -815,11 +822,20 @@ bool apply_chop(const ChopName& name, std::optional<AssemblySource>& assembly, g
     const std::optional<world::Material> bark = assembly->look;
     const auto stage_of = [&](std::string_view prefix) -> const geometry::NotchMeshes* {
         if (!name.what.starts_with(prefix)) return nullptr;
-        const std::string_view digits = std::string_view(name.what).substr(prefix.size());
-        u32 stage = 0;
+        // "<stage>", or "<stage>t<turn>" for a trunk not round (turn 1 on).
+        std::string_view digits = std::string_view(name.what).substr(prefix.size());
+        u32 stage = 0, turn = 0;
+        if (const usize t = digits.find('t'); t != std::string_view::npos) {
+            const std::string_view turned = digits.substr(t + 1);
+            const auto [end, ec] = std::from_chars(turned.data(), turned.data() + turned.size(), turn);
+            if (turned.empty() || ec != std::errc{} || end != turned.data() + turned.size() || turn == 0) return nullptr;
+            digits = digits.substr(0, t);
+        }
         const auto [end, ec] = std::from_chars(digits.data(), digits.data() + digits.size(), stage);
         if (digits.empty() || ec != std::errc{} || end != digits.data() + digits.size()) return nullptr;
-        return stage >= 1 && stage <= c.notches.size() ? &c.notches[stage - 1] : nullptr;
+        const usize stages = c.notches.size() / std::max<u32>(c.turns, 1);
+        if (stage < 1 || stage > stages || turn >= std::max<u32>(c.turns, 1)) return nullptr;
+        return &c.notches[turn * stages + stage - 1];
     };
     if (name.what == "stump") {
         mesh = c.stump;
@@ -843,7 +859,7 @@ bool apply_chop(const ChopName& name, std::optional<AssemblySource>& assembly, g
         mesh = n2->wood;
         look = cut_wood_look();
     } else {
-        error = "no such chop mesh (open, top, stump, stump_face, top_face, log, log_face, bark<stage>, wood<stage>)";
+        error = "no such chop mesh (open, top, stump, stump_face, top_face, log, log_face, bark<stage>, wood<stage>, either with t<turn> for a trunk not round)";
         return false;
     }
     assembly.reset();
@@ -1543,9 +1559,13 @@ void MeshLibrary::import_chop(Mesh& mesh, bool again) {
     set->top_face = get("top_face");
     set->log = get("log");
     set->log_face = get("log_face");
-    for (u32 stage = 1; stage < geometry::k_chop_stages; ++stage) {
-        set->bark.push_back(get("bark" + std::to_string(stage)));
-        set->wood.push_back(get("wood" + std::to_string(stage)));
+    set->turns = chop_turns(base);
+    for (u32 turn = 0; turn < set->turns; ++turn) {
+        const std::string turned = turn == 0 ? std::string() : "t" + std::to_string(turn);
+        for (u32 stage = 1; stage < geometry::k_chop_stages; ++stage) {
+            set->bark.push_back(get("bark" + std::to_string(stage) + turned));
+            set->wood.push_back(get("wood" + std::to_string(stage) + turned));
+        }
     }
     set->height = geometry::k_chop_height;
     if (set->stump_face != nullptr) {

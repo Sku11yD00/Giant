@@ -748,8 +748,19 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
         }
         if (how.cut == Cut::notched) {
             put_if(t, chop->open, material);
-            const usize stage = std::min<usize>(std::max<u32>(how.stage, 1u), chop->bark.size()) - 1;
-            if (stage < chop->bark.size() && stage < chop->wood.size()) {
+            const u32 turns = std::max<u32>(chop->turns, 1);
+            const usize stages = chop->bark.size() / turns;
+            usize stage = std::min<usize>(std::max<u32>(how.stage, 1u), stages) - 1;
+            if (stages > 0 && turns > 1) {
+                // A trunk not round: the band made for the nearest way a notch opens, as it is.
+                const float steps = how.yaw / (2.0f * 3.14159265358979f) * static_cast<float>(turns);
+                const long nearest = std::lround(std::isfinite(steps) ? steps : 0.0f);
+                stage += static_cast<usize>(((nearest % static_cast<long>(turns)) + static_cast<long>(turns)) % static_cast<long>(turns)) * stages;
+                if (stage < chop->bark.size() && stage < chop->wood.size()) {
+                    put_if(t, chop->bark[stage], material);
+                    put_if(t, chop->wood[stage], cut_material);
+                }
+            } else if (stage < chop->bark.size() && stage < chop->wood.size()) {
                 // The band turned about the trunk's middle at the cut (not the mesh's axis: a trunk leans).
                 world::Transform turn;
                 turn.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, how.yaw);

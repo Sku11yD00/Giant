@@ -128,6 +128,25 @@ GIANT_TEST("chop: a trunk that is not round gives its outline, and a cut face th
         widest_z = std::max(widest_z, std::fabs(v.position.z));
     }
     GIANT_CHECK(widest_x > 0.36f && widest_z < 0.23f && faces_out(face));
+    // Its notch: one set for each way it opens, each following the outline (opening toward +X the
+    // wedge's wood reaches the bark there, 0.4 out; a round band turned would stop at 0.3).
+    const TriangleMesh wide = [&] {
+        TriangleMesh w = tube(0.2f, 0.2f, 6.0f, 0.0f, 0.0f);
+        for (Vertex& v : w.vertices) v.position.x *= 2.0f;
+        return w;
+    }();
+    const ChopMeshes chop = make_chop_meshes(wide);
+    GIANT_CHECK(chop.ok && chop.turns == k_chop_turns && chop.notches.size() == k_chop_turns * (k_chop_stages - 1));
+    if (chop.ok && chop.turns == k_chop_turns) {
+        const NotchMeshes& east = chop.notches[(k_chop_turns / 4) * (k_chop_stages - 1) + 5]; // toward +X, stage 6
+        float far_x = 0.0f, least_x = 1.0f;
+        for (const Vertex& v : east.wood.vertices) {
+            far_x = std::max(far_x, v.position.x);
+            least_x = std::min(least_x, v.position.x);
+            GIANT_CHECK((v.position.x / 0.4f) * (v.position.x / 0.4f) + (v.position.z / 0.2f) * (v.position.z / 0.2f) < 1.25f);
+        }
+        GIANT_CHECK(far_x > 0.36f && least_x > -0.2f && faces_out(east.bark) && faces_out(east.wood));
+    }
     // A round trunk's outline is its radius all round.
     const TrunkSection round = trunk_section(tube(0.3f, 0.3f, 6.0f, 0.0f, 0.0f), 1.1f);
     GIANT_CHECK(std::fabs(round.reach(1.0f) - 0.3f) < 0.01f && std::fabs(round.reach(4.0f) - 0.3f) < 0.01f);
@@ -154,7 +173,7 @@ GIANT_TEST("chop: a notch deepens stage by stage, opens toward +Z and stays in i
         const float back = low.radius * (1.0f - 2.0f * k_chop_deepest * static_cast<float>(stage) / static_cast<float>(k_chop_stages - 1));
         for (const Vertex& v : n.wood.vertices) {
             GIANT_CHECK(v.position.z >= back - 0.02f);
-            GIANT_CHECK(std::sqrt(v.position.x * v.position.x + v.position.z * v.position.z) <= low.radius + 1e-4f);
+            GIANT_CHECK(std::sqrt(v.position.x * v.position.x + v.position.z * v.position.z) <= low.radius * 1.03f); // (its outline: the bark's own, a little about the mean)
         }
         // The bark behind the wedge is whole: a point at -Z on the band's foot.
         bool behind = false;
@@ -177,7 +196,10 @@ GIANT_TEST("chop: an assembly tree's trunk gives a stump, a top, an open trunk a
         const AssemblyTree tree = make_assembly_tree(kind, 7);
         const TriangleMesh& trunk = tree.wood.parts[0];
         const ChopMeshes c = make_chop_meshes(trunk);
-        GIANT_CHECK(c.ok && c.notches.size() == k_chop_stages - 1);
+        // (A conifer's trunk is round here: one set, turned. A broadleaf's first branch leaves it by
+        // the notch's top: a set for each way it opens.)
+        GIANT_CHECK(c.ok && c.notches.size() == c.turns * (k_chop_stages - 1) && (c.turns == 1 || c.turns == k_chop_turns));
+        GIANT_CHECK(kind != TreeKind::conifer || c.turns == 1);
         GIANT_CHECK(c.cut.radius > 0.5f * tree.trunk_radius && c.cut.radius < 1.2f * tree.trunk_radius);
         GIANT_CHECK(std::fabs(area(c.stump) + area(c.top) - area(trunk)) < 1e-3f * area(trunk));
         GIANT_CHECK(area(c.open) < area(trunk) && area(c.open) > area(trunk) - 2.0f * k_pi * c.cut.radius * k_chop_notch * 1.2f);
