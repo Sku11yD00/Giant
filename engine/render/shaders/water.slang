@@ -112,7 +112,8 @@ static const float k_foam_albedo = 0.8;
 // sea under an overcast mirrored a clear blue sky: navy water under a grey sky (PC water_light1).
 float3 clouded_sky(Sky s, float3 clear, float3 overhead) {
     const float clouded = (s.flags & 1u) != 0u ? saturate(s.cloud_cover) : 0.0;
-    const float grey = dot(overhead, float3(0.2126, 0.7152, 0.0722));
+    // (By night the table is the night sky's flat light, and the clouds drawn are k_night_glow_clouded of it.)
+    const float grey = dot(overhead, float3(0.2126, 0.7152, 0.0722)) * lerp(1.0, k_night_glow_clouded, sky_night(s));
     return lerp(clear, float3(grey, grey, grey), clouded);
 }
 // The water's edge: its surface (mirror, glint, foam) fades into the bed over the last few centimetres, the
@@ -1510,7 +1511,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // lit voxel world in front of that where the screen will not show it.
     const float3 r = reflect(v, n);
     const float3 r_up = normalize(float3(r.x, max(r.y, 0.01), r.z));
-    float3 mirrored = sky_on ? clouded_sky(sky, sample_sky(sky, r_up), ambient_light(f, float3(0.0, 1.0, 0.0))) : ambient_light(f, r_up);
+    float3 mirrored = sky_on ? clouded_sky(sky, sample_sky(sky, r_up), sky_up) : ambient_light(f, r_up);
     // The world mirrored in its still surface (planar reflections, src/mirror.h:
     // this water is the frame's reflector): what the mirrored view drew along
     // the mirror direction, sharp, behind the camera and off screen too. A

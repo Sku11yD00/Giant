@@ -155,7 +155,8 @@ class Valley:
         points = [[eye[0] + (look[0] - eye[0]) * t, eye[2] + (look[2] - eye[2]) * t] for t in spots]
         heights = self.tool("get_terrain", {"points": points})["heights"]
         for _ in range(16):
-            if all(h is None or h + over <= eye[1] + (look[1] - eye[1]) * t for h, t in zip(heights, spots)):
+            # (Less asked near what is looked at: the line comes down to it there.)
+            if all(h is None or h + over * min(1.0, 4.0 * (1.0 - t)) <= eye[1] + (look[1] - eye[1]) * t for h, t in zip(heights, spots)):
                 break
             eye[1] += 1.5
         return eye, look
@@ -259,9 +260,10 @@ def build(tool, folder):
                 tool("set_water", {"name": b["name"], "path": cut})
     tool("create_water", {"name": "sea", "kind": "sea", "level": SEA_LEVEL, "waves": 1.5})
     # (The woods were laid before the sea was: trees stood in it to their crowns, foam ringed round them.)
+    # (Placed layers by the ground's height: keep_out_of_water holds only the dense ones.)
     for layer in tool("get_scatter").get("layers", []):
-        if not layer.get("keep_out_of_water", False):
-            tool("set_scatter_layer", {"name": layer["name"], "keep_out_of_water": True})
+        if not layer.get("dense", False) and layer.get("height_min", -10000.0) < SEA_LEVEL + 0.5:
+            tool("set_scatter_layer", {"name": layer["name"], "height_min": SEA_LEVEL + 0.5})
     make_pond(tool)
     tool("set_weather", {"preset": "fair"})
     tool("set_time", {"on": True, "hours": 12.5, "speed": 0})

@@ -180,7 +180,7 @@ private:
         float speed = 0.0f, churn = 0.0f, rapids = 0.0f, slope_x = 0.0f, slope_z = 0.0f;
         Pool pool; // a fall's that reaches the mouth (from: at the mouth)
         // The river's course at the mouth (render::WaterVertex::course_along there; under 0: none) and which
-        // way it runs on out (1 downstream, -1 up): the plume keeps the river's foam pattern, so the river's
+        // way it runs on out (1 downstream, -1 up, where the course goes on under 0: a turn is added): the plume keeps the river's foam pattern, so the river's
         // white thins out over it with its speed and does not end at a line across the mouth.
         double course = -1.0, course_way = 1.0;
     };

@@ -908,6 +908,38 @@ GIANT_TEST("water meshes: a river running on into a lake or the sea carries its 
         if (c.position.x > 50.0 + 1e-3) ++on_plume;
     }
     GIANT_CHECK(on_plume >= 6);
+    // A longer river, its mouth 500 m down its course: the course wraps 12 m out on the plume, which is cut
+    // there (a row at the turn's end and one at its start, as the river's own wrap), every corner in the turn,
+    // no triangle across it; and the pattern's lanes fan with the plume, as wide as the river at its mouth.
+    {
+        world::Water lake2 = lake;
+        lake2.outline = {{510.0, -40.0}, {650.0, -40.0}, {650.0, 80.0}, {510.0, 80.0}};
+        world::Water far = r;
+        far.path = {{0.0, 20.0, 6.0f, 5.0f}};
+        for (double x = 500.0; x <= 590.0; x += 10.0) far.path.push_back({x, 20.0, 6.0f, 5.0f});
+        WaterMeshes w;
+        w.update(std::vector<world::Water>{lake2, far});
+        const auto& vs = w.vertices();
+        usize at_end = 0, at_start = 0, past = 0;
+        for (const render::WaterVertex& c : vs) {
+            if (std::fabs(c.position.z - 20.0) > 20.0 || c.position.x < 500.0 - 1e-3 || c.course_along < 0.0f) continue;
+            const double along = c.course_along, x = c.position.x;
+            GIANT_CHECK(along >= 0.0 && along <= 512.0);
+            GIANT_CHECK(std::fabs(along - x) < 0.1 || std::fabs(along - (x - 512.0)) < 0.1);
+            GIANT_CHECK(c.course_across >= 0.0f && c.course_across <= 6.0f + 1e-3f);
+            if (std::fabs(x - 512.0) < 1e-3) ++(along > 256.0 ? at_end : at_start);
+            if (x > 512.0 + 1e-3) ++past;
+        }
+        GIANT_CHECK(at_end >= 3 && at_start >= 3 && past >= 6);
+        const auto& is = w.indices();
+        for (usize k = 0; k + 2 < is.size(); k += 3) {
+            const render::WaterVertex* t[3] = {&vs[is[k]], &vs[is[k + 1]], &vs[is[k + 2]]};
+            if (t[0]->course_along < 0.0f || t[1]->course_along < 0.0f || t[2]->course_along < 0.0f) continue;
+            if (std::min({t[0]->position.x, t[1]->position.x, t[2]->position.x}) < 500.0 - 1e-3) continue; // (the long first stretch)
+            const auto [lo, hi] = std::minmax({t[0]->course_along, t[1]->course_along, t[2]->course_along});
+            GIANT_CHECK(hi - lo < 256.0f);
+        }
+    }
     float was = 2.0f;
     double was_half = mouth.half;
     for (double x = 60.0; x <= 140.0; x += 10.0) {
