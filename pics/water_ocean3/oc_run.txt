@@ -1,0 +1,72 @@
+﻿python : [info] editor: the main thread runs a step ahead of the worker threads
+At line:5 char:1
++ python ocean_shots.py "$rf\giant_editor.exe" --muted *> oc_run.txt
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([info] editor: ... worker threads:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on dummy
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] platform: gamepad: Xbox One Controller
+[info] editor: first frame drawn
+oc_shots: beach at z -59: waterline x 853, falls 0.069 a metre over 40 m (depth 10 m out 0.84, 20 m 1.56, 40 m 2.76)
+oc_shots: beach at z -99: waterline x 879, falls 0.072 a metre over 40 m (depth 10 m out 1.11, 20 m 1.72, 40 m 2.89)
+oc_shots: beach at z -139: waterline x 925, falls 0.105 a metre over 40 m (depth 10 m out 0.98, 20 m 2.08, 40 m 4.19)
+oc_shots: beach at z -179: waterline x 983, falls 0.102 a metre over 40 m (depth 10 m out 1.17, 20 m 2.11, 40 m 4.06)
+oc_shots: beach at z -19: waterline x 835, falls 0.033 a metre over 40 m (depth 10 m out 1.68, 20 m 1.36, 40 m 1.33)
+oc_shots: beach at z 21: waterline x 859, falls 0.015 a metre over 40 m (depth 10 m out 0.20, 20 m 0.29, 40 m 0.62)
+oc_shots: beach chosen: waterline (853, -59), slope 0.069
+[info] editor: frame time 14.619992 ms
+[info] editor: frame time 9.113888 ms
+oc_shots: oc_beach_light: GPU 4.76 (water 1.31) ms, eye [840.0, 3.2, -62.6] look [890.1, -2.0, -41.6]
+[info] editor: frame time 8.865387 ms
+oc_shots: oc_beach_light: GPU breakers off 4.39 (water 1.02) ms, shoaling off too 4.37 (water 1.02) ms (on 4.76 (water 1.31))
+[info] editor: frame time 8.577020 ms
+[info] editor: frame time 8.787553 ms
+oc_shots: oc_side_light: GPU 5.15 (water 1.55) ms, eye [869.6, 0.9, -64.3] look [858.4, 0.3, -25.9]
+[info] editor: frame time 8.785370 ms
+oc_shots: oc_side_light: GPU breakers off 4.97 (water 1.40) ms, shoaling off too 5.11 (water 1.45) ms (on 5.15 (water 1.55))
+[info] editor: frame time 8.475951 ms
+oc_shots: oc_sidein_light: GPU 5.27 (water 1.64) ms, eye [863.2, 1.1, -64.1] look [855.0, 0.2, -26.9]
+[info] editor: frame time 8.788260 ms
+[info] editor: frame time 8.896957 ms
+oc_shots: oc_top_light: GPU 6.30 (water 2.87) ms, eye [862.1, 24.0, -57.1] look [862.3, 0.0, -56.0]
+[info] editor: frame time 8.503360 ms
+oc_shots: oc_top_light: GPU breakers off 5.82 (water 2.44) ms, shoaling off too 5.75 (water 2.38) ms (on 6.30 (water 2.87))
+[info] editor: frame time 8.693781 ms
+oc_shots: oc_over_light: GPU 5.61 (water 1.80) ms, eye [886.4, 9.0, -90.6] look [857.6, 0.0, -41.8]
+[info] editor: frame time 8.592299 ms
+oc_shots: oc_sea_light: GPU 6.31 (water 2.64) ms, eye [891.6, 2.5, -52.6] look [850.6, 0.0, -49.0]
+[info] editor: frame time 8.831614 ms
+[info] editor: frame time 8.818768 ms
+oc_shots: oc_beach_fresh: GPU 4.85 (water 1.36) ms, eye [840.0, 3.2, -62.6] look [890.1, -2.0, -41.6]
+[info] editor: frame time 8.633772 ms
+oc_shots: oc_beach_fresh: GPU breakers off 4.70 (water 1.25) ms, shoaling off too 4.69 (water 1.28) ms (on 4.85 (water 1.36))
+[info] editor: frame time 8.490607 ms
+[info] editor: frame time 9.089976 ms
+oc_shots: oc_side_fresh: GPU 5.71 (water 1.94) ms, eye [869.6, 0.9, -64.3] look [858.4, 0.3, -25.9]
+[info] editor: frame time 8.619324 ms
+oc_shots: oc_side_fresh: GPU breakers off 5.46 (water 1.60) ms, shoaling off too 5.26 (water 1.50) ms (on 5.71 (water 1.94))
+[info] editor: frame time 8.475472 ms
+oc_shots: oc_sidein_fresh: GPU 5.84 (water 2.02) ms, eye [863.2, 1.1, -64.1] look [855.0, 0.2, -26.9]
+[info] editor: frame time 8.637718 ms
+oc_shots: oc_top_fresh: GPU 6.99 (water 3.45) ms, eye [862.1, 24.0, -57.1] look [862.3, 0.0, -56.0]
+[info] editor: frame time 8.802258 ms
+oc_shots: oc_top_fresh: GPU breakers off 6.52 (water 3.00) ms, shoaling off too 6.54 (water 3.01) ms (on 6.99 (water 3.45))
+[info] editor: frame time 8.516204 ms
+oc_shots: oc_over_fresh: GPU 6.12 (water 2.10) ms, eye [886.4, 9.0, -90.6] look [857.6, 0.0, -41.8]
+[info] editor: frame time 8.932056 ms
+[info] editor: frame time 8.633984 ms
+oc_shots: oc_sea_fresh: GPU 6.59 (water 2.83) ms, eye [891.6, 2.5, -52.6] look [850.6, 0.0, -49.0]
+oc_shots: morning: hours 5.1, sun {'azimuth_degrees': 64.1263198852539, 'direction': [0.8921473622322083, 0.1297929883003235, -0.43269720673561096], 'elevation_degrees': 7.457630157470703}
+[info] editor: frame time 8.514597 ms
+[info] editor: frame time 8.591693 ms
+oc_shots: oc_sunsand: GPU 5.72 (water 2.16) ms, eye [847.4, 2.1, -58.6] look [1115.1, -12.9, -188.4]
+[info] editor: frame time 8.334134 ms
+oc_shots: oc_sunhigh: GPU 5.77 (water 2.23) ms, eye [847.4, 9.4, -58.6] look [1115.1, -5.6, -188.4]
+[info] editor: rendered 15846 frames
