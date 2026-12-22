@@ -17,6 +17,7 @@
 // stage (sim::Forest::chop counts them).
 #pragma once
 
+#include <array>
 #include "giant/core/math.h"
 #include "giant/core/types.h"
 #include "giant/geometry/mesh.h"
@@ -38,10 +39,17 @@ TriangleMesh slice_mesh(const TriangleMesh& mesh, float low, float high);
 // Where a trunk crosses a height: the middle of its outline there and its mean radius, from
 // the triangles crossing within `reach` metres of the y axis (then within twice the radius
 // found, so a branch passing by does not count). `found` false: nothing crosses.
+// `outline`: how far the bark is from the middle round the trunk, k_outline_steps even steps of
+// angle from +Z toward +X (a trunk is seldom round: a cut face a circle of the mean radius
+// stood out past the bark on one side and short of it on the other); all 0: round, `radius`.
+inline constexpr u32 k_outline_steps = 32;
 struct TrunkSection {
     Vec3 center{};
     float radius = 0.0f;
     bool found = false;
+    std::array<float, k_outline_steps> outline{};
+    // The bark's distance from the middle toward `angle` (radians, 0: +Z, toward +X).
+    float reach(float angle) const;
 };
 TrunkSection trunk_section(const TriangleMesh& mesh, float y, float reach = 1.5f);
 

@@ -157,7 +157,50 @@ TrunkSection trunk_section(const TriangleMesh& mesh, float y, float reach) {
         if (!measure(2.0f * out.radius)) return out;
     }
     out.found = out.radius > 0.0f;
+    if (!out.found) return out;
+    // Its outline: the farthest crossing in each step of angle (the bark, not a fold inside it),
+    // steps nothing crosses filled from their neighbours, then evened a little.
+    std::array<float, k_outline_steps> far{};
+    for (const Piece& p : pieces) {
+        const float dx = p.middle.x - out.center.x, dz = p.middle.z - out.center.z;
+        const float d = std::sqrt(dx * dx + dz * dz);
+        if (d > 2.0f * out.radius || !(d > 0.0f)) continue;
+        float turn = std::atan2(dx, dz) / (2.0f * k_pi);
+        turn -= std::floor(turn);
+        const u32 step = std::min<u32>(static_cast<u32>(turn * static_cast<float>(k_outline_steps) + 0.5f) % k_outline_steps,
+                                       k_outline_steps - 1);
+        far[step] = std::max(far[step], d);
+    }
+    u32 filled = 0;
+    for (const float f : far) filled += f > 0.0f ? 1u : 0u;
+    if (filled * 2 < k_outline_steps) return out; // (too little to go by: round)
+    for (u32 k = 0; k < k_outline_steps; ++k) {
+        if (far[k] > 0.0f) continue;
+        float before = 0.0f, after = 0.0f;
+        for (u32 s = 1; s < k_outline_steps && before == 0.0f; ++s) before = far[(k + k_outline_steps - s) % k_outline_steps];
+        for (u32 s = 1; s < k_outline_steps && after == 0.0f; ++s) after = far[(k + s) % k_outline_steps];
+        out.outline[k] = 0.5f * (before + after);
+    }
+    for (u32 k = 0; k < k_outline_steps; ++k) {
+        if (far[k] > 0.0f) out.outline[k] = far[k];
+    }
+    const std::array<float, k_outline_steps> rough = out.outline;
+    for (u32 k = 0; k < k_outline_steps; ++k) {
+        out.outline[k] = 0.25f * rough[(k + k_outline_steps - 1) % k_outline_steps] + 0.5f * rough[k] +
+                         0.25f * rough[(k + 1) % k_outline_steps];
+        // (A branch passing close by is not the trunk's bark.)
+        out.outline[k] = std::clamp(out.outline[k], 0.5f * out.radius, 1.6f * out.radius);
+    }
     return out;
+}
+
+float TrunkSection::reach(float angle) const {
+    if (!(outline[0] > 0.0f)) return radius;
+    float turn = angle / (2.0f * k_pi);
+    turn = (turn - std::floor(turn)) * static_cast<float>(k_outline_steps);
+    const u32 k = std::min<u32>(static_cast<u32>(turn), k_outline_steps - 1);
+    const float t = turn - static_cast<float>(k);
+    return outline[k] + (outline[(k + 1) % k_outline_steps] - outline[k]) * t;
 }
 
 TriangleMesh make_cut_face(const TrunkSection& at, bool up, u32 sides) {
@@ -175,8 +218,8 @@ TriangleMesh make_cut_face(const TrunkSection& at, bool up, u32 sides) {
     for (u32 s = 0; s < sides; ++s) {
         const float a0 = 2.0f * k_pi * static_cast<float>(s) / static_cast<float>(sides);
         const float a1 = 2.0f * k_pi * static_cast<float>(s + 1) / static_cast<float>(sides);
-        add_triangle(mesh, corner(at.center), corner(at.center + Vec3{std::sin(a0), 0.0f, std::cos(a0)} * at.radius),
-                     corner(at.center + Vec3{std::sin(a1), 0.0f, std::cos(a1)} * at.radius), normal);
+        add_triangle(mesh, corner(at.center), corner(at.center + Vec3{std::sin(a0), 0.0f, std::cos(a0)} * at.reach(a0)),
+                     corner(at.center + Vec3{std::sin(a1), 0.0f, std::cos(a1)} * at.reach(a1)), normal);
     }
     generate_tangents(mesh);
     return mesh;

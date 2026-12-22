@@ -108,6 +108,31 @@ GIANT_TEST("chop: a trunk's section is found off the axis and beside a branch pa
     GIANT_CHECK(!trunk_section(TriangleMesh{}, 1.0f).found);
 }
 
+GIANT_TEST("chop: a trunk that is not round gives its outline, and a cut face that follows it") {
+    // A tube twice as wide along x as along z.
+    TriangleMesh t = tube(0.2f, 0.2f, 6.0f, 0.0f, 0.0f);
+    for (Vertex& v : t.vertices) v.position.x *= 2.0f;
+    const TrunkSection s = trunk_section(t, 1.1f);
+    GIANT_CHECK(s.found && std::fabs(s.center.x) < 0.01f && std::fabs(s.center.z) < 0.01f);
+    GIANT_CHECK(std::fabs(s.reach(0.0f) - 0.2f) < 0.03f && std::fabs(s.reach(k_pi) - 0.2f) < 0.03f);
+    GIANT_CHECK(std::fabs(s.reach(0.5f * k_pi) - 0.4f) < 0.04f && std::fabs(s.reach(1.5f * k_pi) - 0.4f) < 0.04f);
+    GIANT_CHECK(std::fabs(s.reach(-0.5f * k_pi) - s.reach(1.5f * k_pi)) < 1e-4f);
+    // The face: inside the bark all round, and out to it (a circle of the mean radius reached
+    // 0.3 everywhere: past the bark along z, short of it along x).
+    const TriangleMesh face = make_cut_face(s, true);
+    float widest_x = 0.0f, widest_z = 0.0f;
+    for (const Vertex& v : face.vertices) {
+        const float in = (v.position.x / 0.4f) * (v.position.x / 0.4f) + (v.position.z / 0.2f) * (v.position.z / 0.2f);
+        GIANT_CHECK(in < 1.2f);
+        widest_x = std::max(widest_x, std::fabs(v.position.x));
+        widest_z = std::max(widest_z, std::fabs(v.position.z));
+    }
+    GIANT_CHECK(widest_x > 0.36f && widest_z < 0.23f && faces_out(face));
+    // A round trunk's outline is its radius all round.
+    const TrunkSection round = trunk_section(tube(0.3f, 0.3f, 6.0f, 0.0f, 0.0f), 1.1f);
+    GIANT_CHECK(std::fabs(round.reach(1.0f) - 0.3f) < 0.01f && std::fabs(round.reach(4.0f) - 0.3f) < 0.01f);
+}
+
 GIANT_TEST("chop: a notch deepens stage by stage, opens toward +Z and stays in its band") {
     const TriangleMesh t = tube(0.3f, 0.2f, 6.0f);
     const TrunkSection low = trunk_section(t, 1.1f), high = trunk_section(t, 1.45f);
