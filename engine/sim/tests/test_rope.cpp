@@ -234,7 +234,7 @@ GIANT_TEST("rope: its pose takes the straight rope to where it lies, turned as i
     std::vector<Mat4> skin;
     line.skin(skin);
     GIANT_CHECK(skin.size() == line.points().size());
-    const Vec3 along = normalize_or_zero(s.end);
+    const Vec3 along{1.0f, 0.0f, 0.0f}; // the straight rope lies along x
     for (usize i = 0; i < skin.size(); ++i) {
         // Each point of the straight rope lands where the line is.
         GIANT_CHECK(length(apply(skin[i], line.rest()[i]) - line.points()[i]) < 1e-3f);
@@ -244,7 +244,7 @@ GIANT_TEST("rope: its pose takes the straight rope to where it lies, turned as i
         GIANT_CHECK(std::fabs(length(ahead) - 1.0f) < 1e-3f && dot(ahead, run_here) > 0.999f);
         // No twist: a side of the rope turns little from one point to the next (only as the rope bends).
         if (i > 0) {
-            const Vec3 side{1.0f, 0.0f, 0.0f};
+            const Vec3 side{0.0f, 1.0f, 0.0f};
             const Vec3 a = apply(skin[i - 1], line.rest()[i - 1] + side) - line.points()[i - 1];
             const Vec3 b = apply(skin[i], line.rest()[i] + side) - line.points()[i];
             GIANT_CHECK(dot(a, b) > 0.9f);
@@ -323,4 +323,81 @@ GIANT_TEST("rope stress: 64 long chains in a storm over rough ground stay sane, 
         for (const Vec3& p : line.points()) GIANT_CHECK(finite(p) && length(p) < 40.0f);
         GIANT_CHECK(measured(line) < line.metres() * 1.1f);
     }
+}
+
+GIANT_TEST("rope: no piece is left stretched, at a held end or in a storm, and bad wind or settings never reset it") {
+    for (const float slack : {1.0f, 1.02f, 1.2f}) {
+        for (const float speed : {0.0f, 25.0f}) {
+            Ropes ropes;
+            world::RopeSettings s;
+            s.end = {4.0f, 0.0f, 0.0f};
+            s.slack = slack;
+            ropes.set(1, s, {});
+            run(ropes, blowing(speed), 6.0f);
+            const Ropes::Line& line = *ropes.find(1);
+            float worst = 0.0f;
+            for (usize i = 0; i + 1 < line.points().size(); ++i) {
+                worst = std::max(worst, length(line.points()[i + 1] - line.points()[i]) / line.spacing());
+            }
+            if (!(worst < 1.01f)) std::printf("    slack %.2f wind %.0f: worst piece %.4f\n", static_cast<double>(slack), static_cast<double>(speed), static_cast<double>(worst));
+            GIANT_CHECK(worst < 1.01f);
+        }
+    }
+    RopeSettingsSim odd;
+    odd.gravity = NAN;
+    odd.step_seconds = NAN;
+    Ropes ropes(odd);
+    ropes.set(1, {}, {});
+    WindState bad;
+    bad.velocity = {NAN, 0.0f, 0.0f};
+    run(ropes, bad, 2.0f);
+    ropes.push({1.0, 0.0, 0.0}, 2.0f, {0.0f, 0.0f, 3.0f});
+    run(ropes, bad, 1.0f);
+    GIANT_CHECK(ropes.stats().resets == 0);
+    for (const Vec3& p : ropes.find(1)->points()) GIANT_CHECK(std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z));
+}
+
+GIANT_TEST("rope: ground that rises under a sleeping rope wakes it and lifts it without throwing it") {
+    Ropes ropes;
+    world::RopeSettings s;
+    s.end = {6.0f, 0.0f, 0.0f};
+    s.slack = 1.5f;
+    world::Transform high;
+    high.position = {0.0, 1.0, 0.0};
+    ropes.set(1, s, high);
+    double level = 0.0;
+    const Ropes::Ground ground = [&level](double, double) { return std::optional<double>(level); };
+    run(ropes, {}, 14.0f, &ground);
+    GIANT_CHECK(ropes.find(1)->asleep());
+    level = 0.5;
+    float highest = -10.0f;
+    for (int frame = 0; frame < 180; ++frame) {
+        ropes.step(1.0 / 60.0, {}, {0.0, 0.0, 0.0}, &ground);
+        for (const Vec3& p : ropes.find(1)->points()) highest = std::max(highest, p.y);
+    }
+    const Ropes::Line& line = *ropes.find(1);
+    GIANT_CHECK(lowest(line) > -0.5f - 0.01f); // on the raised ground (its own space: -0.5)
+    GIANT_CHECK(highest < 0.3f);               // and never flung up past its ends
+    GIANT_CHECK(ropes.stats().resets == 0);
+}
+
+GIANT_TEST("rope: a free rope whose end is set upwards hangs down without its sides spinning") {
+    Ropes ropes;
+    world::RopeSettings s;
+    s.end = {0.0f, 2.0f, 0.0f};
+    s.hold_end = false;
+    ropes.set(1, s, {});
+    std::vector<Mat4> skin;
+    Vec3 before{};
+    float least = 1.0f;
+    for (int frame = 0; frame < 300; ++frame) {
+        ropes.step(1.0 / 60.0, blowing(3.0f), {0.0, 0.0, 0.0});
+        const Ropes::Line& line = *ropes.find(1);
+        line.skin(skin);
+        const Vec3 side = apply(skin[3], line.rest()[3] + Vec3{0.0f, 1.0f, 0.0f}) - line.points()[3];
+        if (frame > 0) least = std::min(least, dot(side, before));
+        before = side;
+    }
+    GIANT_CHECK(ropes.find(1)->points().back().y < -1.5f);
+    GIANT_CHECK(least > 0.95f); // from one frame to the next a side of it barely turns
 }

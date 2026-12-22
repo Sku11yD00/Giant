@@ -302,7 +302,7 @@ std::string WalkerState::start(const world::Scene& scene, world::EntityId id, co
     if (!m_physics.simulating()) return "not simulating (simulate on first): walkers move with the physics";
     const world::Entity* e = scene.find(id);
     if (e == nullptr) return "no entity " + std::to_string(id);
-    if (e->shape == world::Shape::decal || world::hangs(e->shape)) return "a decal or cloth cannot walk";
+    if (e->shape == world::Shape::decal || world::hangs(e->shape)) return "a decal, cloth or rope cannot walk";
     if (e->body != world::BodyKind::none) {
         return "entity " + std::to_string(id) + " has a body (set body \"none\" first: it walks as a character)";
     }

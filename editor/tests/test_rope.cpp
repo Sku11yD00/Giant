@@ -120,6 +120,22 @@ void check_mesh(const geometry::SkinnedTriangleMesh& m, const sim::Ropes::Line& 
         if (i >= m.mesh.vertices.size()) indices_ok = false;
     }
     GIANT_CHECK(indices_ok);
+    GIANT_CHECK(m.mesh.vertices.size() == rope_vertices(line));
+    // Every triangle has some area and faces out: away from the rope's middle line (the x axis) or, at a cut end, along it.
+    bool areas = true, outward = true;
+    if (indices_ok) {
+        for (usize t = 0; t + 2 < m.mesh.indices.size(); t += 3) {
+            const Vec3 a = m.mesh.vertices[m.mesh.indices[t]].position, b = m.mesh.vertices[m.mesh.indices[t + 1]].position,
+                       c = m.mesh.vertices[m.mesh.indices[t + 2]].position;
+            const Vec3 face = cross(b - a, c - a);
+            if (!(length(face) > 1e-12f)) areas = false;
+            const Vec3 n = m.mesh.vertices[m.mesh.indices[t]].normal + m.mesh.vertices[m.mesh.indices[t + 1]].normal +
+                           m.mesh.vertices[m.mesh.indices[t + 2]].normal;
+            if (dot(face, n) < 0.0f) outward = false;
+        }
+    }
+    GIANT_CHECK(areas);
+    GIANT_CHECK(outward);
     const geometry::SkinnedClusterMesh clusters = geometry::build_skinned_clusters(m);
     GIANT_CHECK(!clusters.mesh.empty());
 }

@@ -33,27 +33,46 @@ void band(std::vector<u32>& indices, u32 a, u32 b, u32 sides) {
     }
 }
 
+constexpr u32 k_tube_sides = 6;
+constexpr u32 k_link_around = 8; // points round a link
+constexpr u32 k_link_sides = 4;  // of its wire
+
+u32 tube_rings(const sim::Ropes::Line& line) {
+    const float wanted = std::min(0.5f * line.spacing(), 2.5f * line.settings().thickness);
+    return std::clamp(static_cast<u32>(std::ceil(line.metres() / wanted)) + 1, 2u, k_max_rope_rings);
+}
+
+float link_width(const sim::Ropes::Line& line) { return std::min(line.settings().thickness, line.metres() / 1.34f); }
+
+u32 chain_links(const sim::Ropes::Line& line) {
+    return std::clamp(static_cast<u32>(std::ceil(line.metres() / (1.34f * link_width(line)))), 1u, k_max_chain_links);
+}
+
 } // namespace
+
+usize rope_vertices(const sim::Ropes::Line& line) {
+    return line.settings().look == world::RopeLook::rope ? static_cast<usize>(tube_rings(line)) * k_tube_sides + 2
+                                                         : static_cast<usize>(chain_links(line)) * k_link_around * k_link_sides;
+}
 
 geometry::SkinnedTriangleMesh rope_mesh(const sim::Ropes::Line& line) {
     geometry::SkinnedTriangleMesh out;
     const world::RopeSettings& s = line.settings();
     const float metres = line.metres();
-    const Vec3 along = normalize_or_zero(s.end);
-    // Two directions square to it and to each other: u x v = along.
-    const Vec3 up = std::abs(along.y) < 0.9f ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
-    const Vec3 u = normalize_or_zero(cross(up, along));
-    const Vec3 v = cross(along, u);
+    // Straight along x from the origin, whichever way its `end` lies (its pose turns it: sim::Ropes::Line::skin),
+    // so a rope whose end is moved about keeps its mesh. Two directions square to it: u x v = along.
+    const Vec3 along{1.0f, 0.0f, 0.0f};
+    const Vec3 u{0.0f, 0.0f, -1.0f};
+    const Vec3 v{0.0f, 1.0f, 0.0f};
     const auto put = [&](const Vec3& position, const Vec3& normal, float at) {
         out.mesh.vertices.push_back({position, normalize_or_zero(normal)});
         out.weights.push_back(between(line, at));
     };
     if (s.look == world::RopeLook::rope) {
         // Three strands: a six-sided section, out and in by turns, that turns along the rope.
-        constexpr u32 sides = 6;
+        constexpr u32 sides = k_tube_sides;
         const float radius = 0.5f * s.thickness;
-        const float wanted = std::min(0.5f * line.spacing(), 2.5f * s.thickness);
-        const u32 rings = std::clamp(static_cast<u32>(std::ceil(metres / wanted)) + 1, 2u, k_max_rope_rings);
+        const u32 rings = tube_rings(line);
         const float step = metres / static_cast<float>(rings - 1);
         // A turn every 8 thicknesses, but never more than a ninth of a turn from one ring to the next.
         const float twist = std::min(k_tau / (8.0f * s.thickness), (k_tau / 9.0f) / step);
@@ -81,16 +100,12 @@ geometry::SkinnedTriangleMesh rope_mesh(const sim::Ropes::Line& line) {
         return out;
     }
     // Chain links: rings of wire, each through the next, every other one turned a quarter.
-    constexpr u32 around = 8; // points round a link
-    constexpr u32 sides = 4;  // of its wire
-    // A link `wide` across and 1.9 times as long, of wire 0.14 of that thick; each hangs 1.34 wide past the last.
-    float wide = s.thickness;
-    u32 links = static_cast<u32>(std::ceil(metres / (1.34f * wide)));
-    if (links > k_max_chain_links) {
-        links = k_max_chain_links; // a very long chain: bigger links, not more
-        wide = metres / (1.34f * static_cast<float>(links));
-    }
-    links = std::max(links, 1u);
+    constexpr u32 around = k_link_around;
+    constexpr u32 sides = k_link_sides;
+    // A link `wide` across (never wider than the chain is long) and 1.9 times as long, of wire 0.14 of that in
+    // radius; each hangs 1.34 wide past the last. A very long chain has longer links, not fatter ones or more.
+    const float wide = link_width(line);
+    const u32 links = chain_links(line);
     const float pitch = metres / static_cast<float>(links);
     const float wire = 0.14f * wide;
     const float half_wide = 0.5f * wide - wire;                        // the wire's middle from the link's
@@ -196,7 +211,8 @@ void RopeState::catch_up(const world::Scene& scene, const world::SceneChanges& c
 
 RopeState::Drawn RopeState::make(world::EntityId id, const sim::Ropes::Line& line) {
     Drawn d;
-    d.mesh = m_renderer->add_skinned_mesh(geometry::build_skinned_clusters(rope_mesh(line)),
+    // (Coarser levels for the far ones: a long chain is thousands of triangles.)
+    d.mesh = m_renderer->add_skinned_mesh(geometry::build_skinned_clusters(rope_mesh(line), true),
                                           static_cast<u32>(line.points().size()));
     if (d.mesh == render::k_no_mesh) {
         log_warning("editor", "rope " + std::to_string(id) + ": the renderer refused its mesh (tried again when it changes)");
@@ -224,8 +240,9 @@ void RopeState::update(const WindState& wind, const DVec3& camera, double second
     if (m_renderer == nullptr) return;
     // Meshes for the lowest ids waiting (or resized), a few a frame, within the limit.
     u32 made = 0;
+    usize vertices = 0; // made this frame: a big mesh is a frame's whole share
     for (const world::EntityId id : m_wanted) {
-        if (made >= meshes_per_frame) break;
+        if (made >= meshes_per_frame || vertices >= k_vertices_per_frame) break;
         if (m_refused.count(id) != 0) continue;
         const sim::Ropes::Line* line = m_ropes.find(id);
         if (line == nullptr) continue;
@@ -234,6 +251,7 @@ void RopeState::update(const WindState& wind, const DVec3& camera, double second
         if (it == m_made.end()) {
             if (m_made.size() >= k_max_ropes) continue;
             ++made;
+            vertices += rope_vertices(*line);
             const Drawn d = make(id, *line);
             if (d.mesh != render::k_no_mesh) m_made[id].current = d;
             continue;
@@ -250,6 +268,7 @@ void RopeState::update(const WindState& wind, const DVec3& camera, double second
         if (replacement_fits) continue;
         if (r.mesh != render::k_no_mesh) m_renderer->remove_mesh(r.mesh); // for a size it no longer has: never drawn
         ++made;
+        vertices += rope_vertices(*line);
         r = make(id, *line);
     }
     // Those that moved posed; those loaded and posed drawn.

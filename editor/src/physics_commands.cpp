@@ -1013,7 +1013,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
          "ground, walls and whatever carries the player (her hand, her shoulder), never through them, and "
          "is never lower than the player's knees. The player walks and looks the same in both. `figure` is "
          "the entity drawn as the player's body (0: none; body \"none\", a mesh's feet at its origin and its "
-         "front its +z; not a decal, cloth or one that walks): it stands where the player does, facing where it looks, while the camera is back "
+         "front its +z; not a decal, cloth, rope or one that walks): it stands where the player does, facing where it looks, while the camera is back "
          "far enough to see it, and is out of sight otherwise; one with matched clips (set_animation) walks "
          "and runs as the player does. Set before or while playing and kept through play stopped and begun; "
          "another scene has no figure; not saved (a game sets it, by a key or a script). View state, not "
@@ -1036,7 +1036,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
                      const world::Entity* e = state.scene.find(id);
                      if (e == nullptr) return CommandResult::failure("no entity " + std::to_string(id));
                      if (e->shape == world::Shape::decal || world::hangs(e->shape)) {
-                         return CommandResult::failure("a decal or cloth cannot be the player's figure");
+                         return CommandResult::failure("a decal, cloth or rope cannot be the player's figure");
                      }
                      if (e->body != world::BodyKind::none) {
                          return CommandResult::failure("entity " + std::to_string(id) +

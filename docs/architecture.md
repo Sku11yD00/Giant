@@ -5921,52 +5921,76 @@ rope has longer pieces, not more), simulated in the entity's space as
 cloth is. A Verlet step under gravity and the wind (`wind_at` where it
 hangs; the push across the rope as on a cylinder its thickness across,
 never more than the whole difference of speed in a step), no point moving
-more than a piece's length; then the pieces' lengths put back 12 times;
-then no point left farther from a held end than the rope between them is
-long, and passes along the rope and back from its held ends (as an arm
-reaching for a point is solved, at most 4 rounds) leave no piece more than
-0.2% long. So a rope keeps its length in a storm: 4.8 m over a 4 m gap
-hangs 1.17 m deep (a catenary: 1.2), and a rope with no slack still sags
-a hand's width, as a real one does. The ground (`Ropes::Ground`: the
-editor gives the terrain's height) is asked once a frame for each point
-of the lines that move, on the caller's thread; a point never goes under
-it, loses half its slide along it a step, and holds still where the slide
-is less than 0.6 of its weight's press (so what lies there does not creep
-under the pull of what hangs). A rope is made with a slight wave to one
-side, so that what comes down on the ground spreads over it and does not
-fold back along itself. Numbers that stop being finite put the line back
-at rest (`resets`).
+more than three pieces' length (so a short rope's blast is slower than the
+30 m/s `Ropes::blast` gives at most); then the pieces' lengths put back 6
+times; then no point left farther from a held end than the rope between
+them is long, and passes along the rope and back from its held ends (as
+an arm reaching for a point is solved; until none is over, at most 32
+rounds), what is still left over at the first piece of an all but taut
+rope shared among all its pieces. So no piece ends a step more than 1%
+long, in a storm too (tested piece by piece): 4.8 m over a 4 m gap hangs
+1.155 m deep (a catenary: 1.17), and a rope with no slack sags 0.11 m
+over 4 m. The ground (`Ropes::Ground`: the editor gives the terrain's
+height) is asked once a frame (on frames long enough for a step) for each
+point of the lines that move, on the caller's thread; a point is never
+left under the height it was given, gains no speed from being lifted
+more than 5 mm (ground that rose, a ledge), loses half its slide along
+the ground as it lands and again as the step ends, and holds still where
+the slide is less than 0.6 of its weight's press (so what lies there does
+not creep under the pull of what hangs). Where the ground will not let a
+rope be as short as it is (a taut one over a mound) the ground wins and
+its pieces stay stretched. A rope is made with a slight wave to one side,
+so that what comes down on the ground spreads over it and does not fold
+back along itself. Numbers that stop being finite put the line back at
+rest (`resets`); wind, gravity or a step length that are not numbers are
+taken as none or the default.
 
 Work is bounded (rule 9): the nearest `max_simulated` (64) lines within
 `distance` (80 m) of the camera move (measured from the line's sphere,
 so a long rope's far end counts), at most `max_points` (2048) points
-between them, in fixed 1/60 s steps, at most 4 a frame; the rest hold
-their last pose. A line sleeps after a second moving under 0.1 mm a step
-in calm air, or four seconds under 0.6 mm (pieces pressing on each other
-on the ground never quite stop), until wind, a push, a blast or its
-entity moves it. The editor steps lines on two workers.
+between them (the nearest always), in fixed 1/60 s steps, at most 4 a
+frame; the rest hold their last pose. In calm air a line sleeps after a
+second moving under 0.1 mm a step, or four seconds under 0.6 mm, or when
+two looks running (97 and 61 steps apart, so no swing keeps time with
+both) find no point 1 cm from where it lay (pieces pressing on each
+other on rough ground never quite stop). Wind, a push, a blast or its
+entity moving wakes it; so does the ground: each frame one sleeping line
+in reach, each in its turn, has the ground under its points asked for
+again, and wakes if it moved 1 cm (dug, raised, or only now loaded). 32
+chains of 64 points in a storm over rough ground cost about 0.6 ms of
+one core a frame (release); the editor steps lines on two workers.
 
 The editor's `RopeState` is `ClothState` over again: it follows the
 scene's changes before the scene frame is built, makes each line its own
-skinned mesh whose joints are the line's points (`rope_mesh`, a few a
-frame, at most 256 ropes) and hands the renderer the pose of each that
-moved, so nothing new is drawn and shadows, culling and LOD are the
-skinned meshes'. A rope is a six-sided tube whose section turns along it
-(three strands' worth of twist in the normals), closed at its ends; a
-chain is links of a ring of wire, every other one turned a quarter; each
+skinned mesh whose joints are the line's points (`rope_mesh`; at most 4 a
+frame and no more once 4096 vertices are made in it, at most 256 ropes,
+with coarser levels for far ones) and hands the renderer the pose of
+each that moved, so nothing new is drawn and shadows, culling and LOD
+are the skinned meshes'. The mesh lies straight along x whichever way
+`end` points (the pose turns it), so moving a rope's end about keeps its
+mesh; a new length, thickness or look makes a new one (the old one
+showing until it is loaded), a new weight does not. A rope is a six-sided
+tube whose section turns along it (at most 512 rings), closed at its
+ends; a chain is links of a ring of wire as wide as `thickness` (never
+wider than the chain is long), every other one turned a quarter, at most
+192 of them: a longer chain has longer links, not fatter ones. Each
 vertex is carried by the two points it lies between. The pose carries a
-frame along the rope by the shortest turn from point to point, so no
-twist comes in however it swings. A new end, slack, thickness or look
-makes a new mesh (the old one showing until it is loaded); a new weight
-does not. Picking follows the curve it hangs in at rest. `get_ropes` and
-`push_ropes` follow the scene's latest edits first; `push_ropes` is on the
-keys' allow-list; the `impact` command's blasts throw ropes as they do
-cloth (`Ropes::blast`: the impulse over the line's weight, at most
-30 m/s). Known limits: it holds nothing up (no joint between bodies yet:
-hang the load as a swinging thing beside it); it lies on the terrain
-only, passing through floors, walls and bodies; shots pass through it;
-the wind is sampled once for each line; picking uses the rest curve, not
-where the wind has it; and a far line holds still.
+frame along the rope by the shortest turn from point to point, and the
+first point's frame is kept from step to step (`Line::bound`), so no
+twist comes in and nothing spins however it swings or whichever way its
+`end` was set. Picking follows the curve it hangs in at rest. `get_ropes`
+and `push_ropes` follow the scene's latest edits first; `push_ropes` is
+on the keys' allow-list; the `impact` command's blasts throw ropes as
+they do cloth (`Ropes::blast`: the impulse over the line's weight).
+Known limits: it holds nothing up (no joint between bodies yet: hang the
+load as a swinging thing beside it); it lies on the terrain only,
+passing through floors, walls and bodies, and does not slide down a
+slope; shots pass through it; the wind is sampled once for each line;
+picking uses the rest curve, not where the wind or the ground has it; a
+line that has never been near the camera shows its rest curve, which
+ignores the ground; cluster building for a new mesh runs on the main
+thread (a 192-link chain is about 6000 vertices); and a far line holds
+still.
 
 ## Swinging things (E1 part 3)
 

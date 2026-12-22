@@ -61,7 +61,7 @@ std::string FollowerState::follow(const world::Scene& scene, const PhysicsState&
     if (!physics.simulating()) return "not simulating (simulate on first): followers walk with the physics";
     const world::Entity* e = scene.find(id);
     if (e == nullptr) return "no entity " + std::to_string(id);
-    if (e->shape == world::Shape::decal || world::hangs(e->shape)) return "a decal or cloth cannot follow";
+    if (e->shape == world::Shape::decal || world::hangs(e->shape)) return "a decal, cloth or rope cannot follow";
     if (e->body != world::BodyKind::none) {
         return "entity " + std::to_string(id) + " has a body (set body \"none\" first: it walks as a character)";
     }
