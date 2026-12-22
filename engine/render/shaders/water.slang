@@ -899,7 +899,9 @@ float3 flowing_normal(float2 xz, float2 flow, float footprint, float scale, out 
     const float w = abs(2.0 * t0 - 1.0); // the second's share: all of it as the first starts again
     // (Slower than 0.1 m/s the two phases come together into still water's
     // waves, never seen as either starts again.)
-    const float running = saturate(speed / 0.1);
+    // (Coming apart over the first 1.5 m/s: over 0.1 m/s the pattern jumped metres within a hand's width at
+    // the edge of a plume, where its current starts, a rim drawn round it.)
+    const float running = smoothstep(0.0, 1.5, speed);
     const float2 xz0 = xz - flow * ((t0 - 0.5) * k_flow_period);
     const float2 xz1 = xz - flow * ((t1 - 0.5) * k_flow_period) + float2(3.7, -2.3) * running;
     ByteAddressBuffer b = read_buffer(push.data);
@@ -1242,7 +1244,10 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float rough = saturate(0.5 * saturate(speed / k_run_rough) + rapids);
     const float scale = look.waves * (1.0 + 1.5 * rough) + rough;
     float crest;
-    float3 n = flowing_normal(p.xz, flow, footprint, scale, crest);
+    // (A river's plume out on a sea, riding its swell: the sea's waves stay the sea's, not carried by the
+    // plume's current. Carried, the pattern slid metres within the plume's edge, where the current starts,
+    // and the plume showed as a slab with a rim on the sea, PC water_light4.)
+    float3 n = flowing_normal(p.xz, (i.look & k_swell_bit) != 0u ? float2(0.0, 0.0) : flow, footprint, scale, crest);
     // Rain's rings where the sky is open over the water (the cover map's
     // shelter, where it is made; push.rain is 0 with the sky's weather off
     // or rain not drawn falling).
