@@ -11038,8 +11038,8 @@ and load, settings), which also route the real mouse and keys to screens.
 - **Menus** (part 4, editor `game_menus.h`): screens made as JSON in code
   (`menu.pause`, `menu.saves`, `menu.settings`, layer 900) and driven by
   values. In play, Esc no longer stops play (`PlayState::escape_stops`
-  off): it opens the pause menu (resume, save, load, controls, settings,
-  quit to editor). Controls (`menu.controls`, from the main menu too)
+  off): it opens the pause menu (resume, save, load, respawn, photo, controls,
+  settings, quit to editor). Controls (`menu.controls`, from the main menu too)
   lists the player's own keys and, beside them, the world's binds that
   have a `label` (world::KeyBind), by key, 24 at most and the rest
   counted. Its words, the moves' names, the keys' names (`key.<name>`)
@@ -11484,6 +11484,26 @@ and load, settings), which also route the real mouse and keys to screens.
   world's bind on it runs while no point is shown. What a play did to the
   points (used, cooling, turned off) is forgotten when play stops or a
   game is loaded.
+- **Checkpoints and respawn.** While a world is played, `CheckpointState`
+  (editor `checkpoint_state.h`) holds the one checkpoint reached (a name,
+  where the eyes would be, a yaw) and a count of respawns. It belongs to
+  one play, told from the next by `PlayState::plays()` (a counter, so a
+  stop and a start within one frame, as a load does, is still another
+  play): `update` each frame forgets it when the play seen is another or
+  none, except what `restore` set for this very play (a game load, which
+  restores only when the load left a play running). A new game and a
+  game closed call `reset`. `set_checkpoint` with no place takes where
+  the player stands; in the air, on a wall or carried it takes where it
+  last stood on ground (`standing`), so a checkpoint never puts the
+  player back into a fall. `respawn_player` (the `respawn` command and
+  the pause menu's button share it: a command may not run another)
+  travels as `travel_player` does, then turns the view; the fade from
+  black is skipped while the game has a fade of its own standing, and in
+  a game the loading screen shows only for a respawn from more than 64 m
+  (`k_near`), where the world may not be in. Game saves write a
+  `checkpoint` section every time (none when not playing, so a slot
+  saved over keeps no old one). Nothing is made per frame: `update` reads
+  the player's state and writes three small values.
 - **Trigger zones.** A scene or world may hold zones that run commands
   as things go in or come out while it is played (`world::TriggerZone`,
   `Scene::triggers`, Godot's Area3D and s&box's triggers): a box (sides,
