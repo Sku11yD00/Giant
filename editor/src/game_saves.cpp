@@ -2,6 +2,7 @@
 // applied over frames.
 #include "game_saves.h"
 #include "audio_state.h"
+#include "checkpoint_state.h"
 #include "trigger_state.h"
 #include "use_state.h"
 
@@ -239,6 +240,8 @@ struct GameSaves::Sections {
     std::vector<HandState::Saved> hands;
     std::optional<RideState::Saved> ride;
     std::map<std::string, bool> sounds_switched; // emitters a game turned on or off (play_sound_emitter)
+    std::optional<Checkpoint> checkpoint;        // the checkpoint reached (set_checkpoint)
+    u32 respawns = 0;
 };
 
 struct GameSaves::Pending {
@@ -524,6 +527,15 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
         }
         following = list.size();
         sections["followers"] = Json{{"followers", std::move(list)}}.dump(1) + "\n";
+    }
+    // The checkpoint reached this play (set_checkpoint), and how often the player went back.
+    // (Written when not playing too, as none: a slot saved over does not keep the last play's.)
+    if (state.checkpoints != nullptr) {
+        Json reached(nullptr);
+        if (const std::optional<Checkpoint>& c = state.checkpoints->reached(); c && playing) {
+            reached = {{"name", c->name}, {"position", vec_json(c->position)}, {"yaw", c->yaw_degrees}};
+        }
+        sections["checkpoint"] = Json{{"reached", std::move(reached)}, {"respawns", playing ? state.checkpoints->respawns() : 0u}}.dump(1) + "\n";
     }
     // The sound emitters the game turned on or off this play (play_sound_emitter).
     if (state.audio != nullptr) {
@@ -1116,6 +1128,26 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                         return fail(file + ": a bad switched sound emitter");
                     p->sections.sounds_switched[emitter] = on.get<bool>();
                 }
+            } else if (name == "checkpoint") {
+                const Json none(nullptr);
+                const Json& reached = j.contains("reached") ? j["reached"] : none;
+                double respawns = 0.0;
+                if (!only_keys(j, {"reached", "respawns"}) || !j.contains("respawns") || !j["respawns"].is_number_unsigned() ||
+                    !finite_in(j["respawns"], 0.0, 4294967295.0, respawns))
+                    return fail(file + ": a bad checkpoint");
+                p->sections.respawns = static_cast<u32>(respawns);
+                if (!reached.is_null()) {
+                    Checkpoint c;
+                    double yaw = 0.0;
+                    if (!reached.is_object() || !only_keys(reached, {"name", "position", "yaw"}) || !reached.contains("name") ||
+                        !reached["name"].is_string() || reached["name"].get<std::string>().size() > world::k_max_name_bytes ||
+                        !reached.contains("position") || !read_vec(reached["position"], c.position) || !reached.contains("yaw") ||
+                        !finite_in(reached["yaw"], -180.0, 180.0, yaw))
+                        return fail(file + ": a bad checkpoint");
+                    c.name = reached["name"].get<std::string>();
+                    c.yaw_degrees = static_cast<float>(yaw);
+                    p->sections.checkpoint = std::move(c);
+                }
             } else if (name == "hands") {
                 if (!only_keys(j, {"hands", "ride"}) || !j.value("hands", Json::array()).is_array() ||
                     j.value("hands", Json::array()).size() > HandState::k_max_hands)
@@ -1222,6 +1254,7 @@ void GameSaves::close(EditorState& state) {
     forget_base();
     m_play_seconds = 0.0;
     m_autosaved_at = 0.0;
+    if (state.checkpoints != nullptr) state.checkpoints->reset(); // nothing of the game closed
 }
 
 void GameSaves::drop_weather() {
@@ -1430,6 +1463,9 @@ void GameSaves::finish_load(EditorState& state) {
             }
         }
     }
+    // The checkpoint the game had reached (none: a save from before any).
+    // (For the play this load started; a load that left nothing playing: none.)
+    if (state.checkpoints != nullptr) state.checkpoints->restore(state, s.checkpoint, s.respawns);
     // The sound emitters the game had switched.
     if (state.audio != nullptr) {
         state.audio->clear_emitter_overrides();

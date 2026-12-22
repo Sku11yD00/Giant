@@ -105,6 +105,17 @@ static const float k_face_fall_most = 12.0; // and at most (faster, the pattern 
 static const float k_aerated = 0.85;        // how much of the deep's colour gives way to it, at most
 static const float k_aerated_light = 0.78;  // of the froth's light it gives back (at 0.55 the gaps read as grey smudges on the white: PC water_sandbox4)
 static const float k_foam_albedo = 0.8;
+
+// The sky the water mirrors, with its clouds: the clear sky's light that way (`clear`: the sky view's, which has
+// no cloud in it) towards the cloud's own grey, by how much of the sky the clouds cover; the grey as bright as
+// the sky's light from overhead (`overhead`: the ambient table's, which has the deck in it). Without it the
+// sea under an overcast mirrored a clear blue sky: navy water under a grey sky (PC water_light1).
+float3 clouded_sky(Sky s, float3 clear, float3 overhead) {
+    const float clouded = (s.flags & 1u) != 0u ? saturate(s.cloud_cover) : 0.0;
+    // (By night the table is the night sky's flat light, and the clouds drawn are k_night_glow_clouded of it.)
+    const float grey = dot(overhead, float3(0.2126, 0.7152, 0.0722)) * lerp(1.0, k_night_glow_clouded, sky_night(s));
+    return lerp(clear, float3(grey, grey, grey), clouded);
+}
 // The water's edge: its surface (mirror, glint, foam) fades into the bed over the last few centimetres, the
 // line lapping in and out, so it is no hard line along the ground's triangles (PC 12-17: "stylized" edges).
 static const float k_edge_depth = 0.08;     // metres of water over which the surface comes in
@@ -411,7 +422,11 @@ float caustic(float2 xz, float depth, float footprint, float scale, float3 l) {
     }
     // The sun's ray, bent by the still surface, came through it here.
     const float3 t = refract(-l, float3(0.0, 1.0, 0.0), 1.0 / 1.33);
-    const float2 at = xz + t.xz * (depth / min(t.y, -1e-3));
+    float2 at = xz + t.xz * (depth / min(t.y, -1e-3));
+    // (Pushed about a little, by more than the shortest waves' length: a few sines alone gather the light
+    // into a lattice as regular as a net's, which the sea's bed never shows.)
+    at += (float2(weather_noise(at, 5.0, 83u), weather_noise(at, 5.0, 89u)) - 0.5) * 3.0 +
+          (float2(weather_noise(at, 1.7, 97u), weather_noise(at, 1.7, 101u)) - 0.5) * 0.8;
     ByteAddressBuffer b = read_buffer(push.data);
     // The waves' curvature there (each wave's slope changing across it).
     float3 m = float3(0.0, 0.0, 0.0); // xx, xz, zz
@@ -884,7 +899,9 @@ float3 flowing_normal(float2 xz, float2 flow, float footprint, float scale, out 
     const float w = abs(2.0 * t0 - 1.0); // the second's share: all of it as the first starts again
     // (Slower than 0.1 m/s the two phases come together into still water's
     // waves, never seen as either starts again.)
-    const float running = saturate(speed / 0.1);
+    // (Coming apart over the first 1.5 m/s: over 0.1 m/s the pattern jumped metres within a hand's width at
+    // the edge of a plume, where its current starts, a rim drawn round it.)
+    const float running = smoothstep(0.0, 1.5, speed);
     const float2 xz0 = xz - flow * ((t0 - 0.5) * k_flow_period);
     const float2 xz1 = xz - flow * ((t1 - 0.5) * k_flow_period) + float2(3.7, -2.3) * running;
     ByteAddressBuffer b = read_buffer(push.data);
@@ -1028,7 +1045,7 @@ float3 shade_below(Frame f, bool screen_on, bool sky_on, Sky sky, Look look, flo
         const float cos_t = saturate(dot(t, n));
         fresnel = k_water_f0 + (1.0 - k_water_f0) * pow(1.0 - cos_t, 5.0);
         const float3 t_up = normalize(float3(t.x, max(t.y, 0.01), t.z));
-        above = sky_on ? sample_sky(sky, t_up) : ambient_light(f, t_up);
+        above = sky_on ? clouded_sky(sky, sample_sky(sky, t_up), ambient_light(f, float3(0.0, 1.0, 0.0))) : ambient_light(f, t_up);
         // What the screen shows that way (as if far), where that lies above the water.
         const float4 far_clip = to_clip(f, p + t_up * 1.0e4);
         if (far_clip.w > 1e-4) {
@@ -1227,7 +1244,10 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float rough = saturate(0.5 * saturate(speed / k_run_rough) + rapids);
     const float scale = look.waves * (1.0 + 1.5 * rough) + rough;
     float crest;
-    float3 n = flowing_normal(p.xz, flow, footprint, scale, crest);
+    // (A river's plume out on a sea, riding its swell: the sea's waves stay the sea's, not carried by the
+    // plume's current. Carried, the pattern slid metres within the plume's edge, where the current starts,
+    // and the plume showed as a slab with a rim on the sea, PC water_light4.)
+    float3 n = flowing_normal(p.xz, (i.look & k_swell_bit) != 0u ? float2(0.0, 0.0) : flow, footprint, scale, crest);
     // Rain's rings where the sky is open over the water (the cover map's
     // shelter, where it is made; push.rain is 0 with the sky's weather off
     // or rain not drawn falling).
@@ -1435,7 +1455,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // water_rivers3: it only draws the mats to it.)
     float white_all = white;
     if (course.x >= 0.0 && course_face < 1.0) {
-        const float share = saturate(k_froth_share * saturate((speed - 2.0) / (k_froth_full - 2.0)) + rapids * 1.2 + stand_crest * 0.15);
+        // (Never all of it: the whitest rapids keep dark water showing between their mats, as real ones do.)
+        const float share = min(saturate(k_froth_share * saturate((speed - 2.0) / (k_froth_full - 2.0)) + rapids * 1.2 + stand_crest * 0.15), 0.92);
         const float mat = saturate((course.y + (course.x - 0.5) * 0.5 - (1.0 - share)) / 0.12);
         const float mats = mat * saturate(0.45 + (course.x - 0.5) * 2.2 + (course.z - 0.7)) * saturate(rapids * 20.0 + (speed - 2.0)) * sheet_white;
         white_all = lerp(mats, white, course_face);
@@ -1500,7 +1521,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // lit voxel world in front of that where the screen will not show it.
     const float3 r = reflect(v, n);
     const float3 r_up = normalize(float3(r.x, max(r.y, 0.01), r.z));
-    float3 mirrored = sky_on ? sample_sky(sky, r_up) : ambient_light(f, r_up);
+    float3 mirrored = sky_on ? clouded_sky(sky, sample_sky(sky, r_up), sky_up) : ambient_light(f, r_up);
     // The world mirrored in its still surface (planar reflections, src/mirror.h:
     // this water is the frame's reflector): what the mirrored view drew along
     // the mirror direction, sharp, behind the camera and off screen too. A

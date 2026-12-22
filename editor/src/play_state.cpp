@@ -55,6 +55,7 @@ bool PlayState::start(world::Scene& scene, EditorCamera& camera, u64 scene_gener
     desc.position = at != nullptr ? at->feet : spawn_at(m_place_eye);
     m_player = m_physics.world().add_character(desc);
     if (m_player == sim::k_no_character) return false;
+    ++m_plays;
     m_shake = m_shake_coming = 0.0f;
     m_generation = scene_generation;
     m_saved_camera = at != nullptr ? at->returns_to : camera;

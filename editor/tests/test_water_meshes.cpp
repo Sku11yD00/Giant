@@ -897,8 +897,57 @@ GIANT_TEST("water meshes: a river running on into a lake or the sea carries its 
         if (c.position.x > 50.0 && c.position.x < 62.0 && std::fabs(c.position.z - 20.0) < 1e-6) churned = std::max(churned, c.rapids);
     }
     GIANT_CHECK(churned > 0.25f && churned <= WaterMeshes::k_churn_most);
-    // Out in the lake (reach: 6 widths, 36 m): the middle slows steadily, the sides sooner, the
-    // white fades, and the plume widens.
+    // The river's course runs on over the plume: every corner of the river's from its start to the plume's
+    // end has its place down the course (x here: the river is straight along x from 0), so the foam's pattern
+    // and the white's thinning with the speed carry on past the mouth, and nothing ends at a line across it.
+    usize on_plume = 0;
+    for (const render::WaterVertex& c : m.vertices()) {
+        if (std::fabs(c.position.z - 20.0) > 20.0 || c.position.x < -1e-3 || c.position.x > 86.0 + 1e-3) continue;
+        if (c.course_along < 0.0f) continue; // (the lake's own corners)
+        GIANT_CHECK(std::fabs(static_cast<double>(c.course_along) - static_cast<double>(c.position.x)) < 0.1);
+        if (c.position.x > 50.0 + 1e-3) ++on_plume;
+    }
+    GIANT_CHECK(on_plume >= 6);
+    // Out on the lake the plume's corners have the lake's look (lit as the water they lie on: no edge where
+    // the current has died away) and none rides a swell; the river's own keep the river's.
+    for (const render::WaterVertex& c : m.vertices()) {
+        if (std::fabs(c.position.z - 20.0) > 20.0 || c.course_along < 0.0f) continue;
+        GIANT_CHECK(!c.swell);
+        if (c.position.x > 50.0 + 1e-3) GIANT_CHECK(c.look == 0);  // the lake's (first in the scene)
+        if (c.position.x < 50.0 - 1e-3) GIANT_CHECK(c.look == 1);
+    }
+    // A longer river, its mouth 500 m down its course: the course wraps 12 m out on the plume, which is cut
+    // there (a row at the turn's end and one at its start, as the river's own wrap), every corner in the turn,
+    // no triangle across it; and the pattern's lanes fan with the plume, as wide as the river at its mouth.
+    {
+        world::Water lake2 = lake;
+        lake2.outline = {{510.0, -40.0}, {650.0, -40.0}, {650.0, 80.0}, {510.0, 80.0}};
+        world::Water far = r;
+        far.path = {{0.0, 20.0, 6.0f, 5.0f}};
+        for (double x = 500.0; x <= 590.0; x += 10.0) far.path.push_back({x, 20.0, 6.0f, 5.0f});
+        WaterMeshes w;
+        w.update(std::vector<world::Water>{lake2, far});
+        const auto& vs = w.vertices();
+        usize at_end = 0, at_start = 0, past = 0;
+        for (const render::WaterVertex& c : vs) {
+            if (std::fabs(c.position.z - 20.0) > 20.0 || c.position.x < 500.0 - 1e-3 || c.course_along < 0.0f) continue;
+            const double along = c.course_along, x = c.position.x;
+            GIANT_CHECK(along >= 0.0 && along <= 512.0);
+            GIANT_CHECK(std::fabs(along - x) < 0.1 || std::fabs(along - (x - 512.0)) < 0.1);
+            GIANT_CHECK(c.course_across >= 0.0f && c.course_across <= 6.0f + 1e-3f);
+            if (std::fabs(x - 512.0) < 1e-3) ++(along > 256.0 ? at_end : at_start);
+            if (x > 512.0 + 1e-3) ++past;
+        }
+        GIANT_CHECK(at_end >= 3 && at_start >= 3 && past >= 6);
+        const auto& is = w.indices();
+        for (usize k = 0; k + 2 < is.size(); k += 3) {
+            const render::WaterVertex* t[3] = {&vs[is[k]], &vs[is[k + 1]], &vs[is[k + 2]]};
+            if (t[0]->course_along < 0.0f || t[1]->course_along < 0.0f || t[2]->course_along < 0.0f) continue;
+            if (std::min({t[0]->position.x, t[1]->position.x, t[2]->position.x}) < 500.0 - 1e-3) continue; // (the long first stretch)
+            const auto [lo, hi] = std::minmax({t[0]->course_along, t[1]->course_along, t[2]->course_along});
+            GIANT_CHECK(hi - lo < 256.0f);
+        }
+    }
     float was = 2.0f;
     double was_half = mouth.half;
     for (double x = 60.0; x <= 140.0; x += 10.0) {
@@ -931,6 +980,34 @@ GIANT_TEST("water meshes: a river running on into a lake or the sea carries its 
     WaterMeshes m4;
     m4.update(std::vector<world::Water>{sea, higher});
     GIANT_CHECK(across(m4, 0.0).side == 2.0f && across(m4, 60.0).middle > 1.5f && across(m4, 140.0).middle == 0.0f);
+    // Out on the sea its corners ride the swell with the sea's look, and by one side-reach out its sides
+    // are still and unwhitened: nothing ends at the plume's edge.
+    {
+        usize riding = 0;
+        for (const render::WaterVertex& c : m4.vertices()) {
+            if (c.position.x < 60.0 + 1e-3) continue;
+            GIANT_CHECK(c.swell && c.look == 0);
+            ++riding;
+        }
+        GIANT_CHECK(riding >= 6);
+        // (Cut fine out there, to follow the waves: no corner more than k_plume_fine from the next along; and
+        // its outermost corners past one side-reach are still and unwhitened.)
+        std::vector<double> rows;
+        for (const render::WaterVertex& c : m4.vertices()) {
+            if (c.position.x > 60.0 + 1e-3 && std::fabs(c.position.z - 20.0) < 1e-6) rows.push_back(c.position.x);
+        }
+        std::sort(rows.begin(), rows.end());
+        for (usize k = 1; k < rows.size(); ++k) GIANT_CHECK(rows[k] - rows[k - 1] <= WaterMeshes::k_plume_fine + 1e-6);
+        for (const double x : rows) {
+            if (x < 60.0 + 6.0 * WaterMeshes::k_plume_side + 1e-3) continue;
+            const render::WaterVertex* outer = nullptr;
+            for (const render::WaterVertex& c : m4.vertices()) {
+                if (std::fabs(c.position.x - x) > 1e-6) continue;
+                if (outer == nullptr || std::fabs(c.position.z - 20.0) > std::fabs(outer->position.z - 20.0)) outer = &c;
+            }
+            GIANT_CHECK(outer != nullptr && outer->flow_x == 0.0f && outer->flow_z == 0.0f && outer->rapids == 0.0f);
+        }
+    }
     // A river that ends 10 m into the lake (as the recipe's do): its plume runs on past its end
     // to its reach, 36 m out, still slowing steadily.
     world::Water short_run = r;

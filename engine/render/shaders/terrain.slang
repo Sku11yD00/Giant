@@ -85,6 +85,7 @@ static const float k_far_graze = 2.0;
 static const float k_far_bump_1 = 0.6;
 static const float k_far_bump_2 = 0.35;
 static const uint k_layer_occlusion = 1u; // TerrainLayer::textures.w: the roughness texture's second channel is occlusion
+static const uint k_layer_patches = 2u;   // and: its images lie in patches near by
 // A larger size's occlusion counts this much (hollows metres wide have no stones to match).
 static const float k_far_occlusion_1 = 0.5;
 static const float k_far_occlusion_2 = 0.25;
@@ -97,6 +98,14 @@ float2 terrain_fold(float3 n) {
     return n.y >= 0.0 ? n.xz : (1.0 - abs(n.zx)) * float2(n.x >= 0.0 ? 1.0 : -1.0, n.z >= 0.0 ? 1.0 : -1.0);
 }
 static const float k_macro_period = 4096.0;   // metres: camera_xz's (renderer.cpp)
+// Patches (world::terrain_patch, kept the same: the relief lifts the ground by it): where a layer's
+// own size shows from above, its images lie turned a quarter, moved about half a repeat, both or
+// neither from one irregular patch to the next, so the same stone does not stand in rows a repeat
+// apart. One sample a texture inside a patch, two over its thin edges (four where two edges cross).
+static const float k_patch_repeats = 0.9;
+static const float k_patch_edge = 0.02;
+static const float2 k_patch_turned = float2(0.37, 0.61);
+static const float2 k_patch_moved = float2(0.47, 0.53);
 static const float k_terrain_min_weight = 0.004;
 
 struct TerrainLayer {
@@ -293,6 +302,45 @@ float terrain_noise(float2 p, float cells) {
     const float c = float(hash(c0.x + c1.y * 7919u) & 0xFFFFu) / 65535.0;
     const float d = float(hash(c1.x + c1.y * 7919u) & 0xFFFFu) / 65535.0;
     return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+}
+
+// world::terrain_patch's noise: 0 to 1 over x and z, `cells` cells a period.
+float patch_noise(float2 p, uint cells, uint salt) {
+    const float n = float(cells);
+    const float2 q = p * (n / k_macro_period);
+    const float2 i = floor(q);
+    const float2 t = q - i;
+    const float2 u = t * t * (3.0 - 2.0 * t);
+    // (Wrapped in whole numbers: a float remainder may land on `cells` itself.)
+    const uint2 c0 = uint2(int2(i) + int(cells) * 64) % cells;
+    const uint2 c1 = (c0 + 1u) % cells;
+    const float a = float(hash(c0.x + c0.y * 7919u + salt) & 0xFFFFu) / 65535.0;
+    const float b = float(hash(c1.x + c0.y * 7919u + salt) & 0xFFFFu) / 65535.0;
+    const float c = float(hash(c0.x + c1.y * 7919u + salt) & 0xFFFFu) / 65535.0;
+    const float d = float(hash(c1.x + c1.y * 7919u + salt) & 0xFFFFu) / 65535.0;
+    return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+}
+
+// How much a layer of `tiling` lies turned (x) and moved (y) at xz (metres, camera_xz added).
+float2 terrain_patch(float2 xz, float tiling) {
+    const uint cells = uint(clamp(round(k_macro_period / (k_patch_repeats * tiling)), 4.0, 16384.0));
+    const float2 n = float2(patch_noise(xz, cells, 0x51u), patch_noise(xz, max(cells * 7u / 9u, 4u), 0xA3u));
+    const float2 s = smoothstep(0.5 - k_patch_edge, 0.5 + k_patch_edge, n);
+    // (The last hundredths are one way: no second sample for a weight nobody sees.)
+    return float2(s.x < 0.02 ? 0.0 : (s.x > 0.98 ? 1.0 : s.x), s.y < 0.02 ? 0.0 : (s.y > 0.98 ? 1.0 : s.y));
+}
+
+// Whether a layer's images lie in patches (world::terrain_layer_patches), and it has any.
+bool terrain_patched(TerrainLayer l) {
+    return (l.textures.w & k_layer_patches) != 0u && l.far_tiling > 1.01 && (l.textures.x != k_no_texture || l.textures.y != k_no_texture || l.textures.z != k_no_texture);
+}
+
+// A way's place from above (1: turned, 2: moved, 3: both) from the plain one's (offset u, v; cosine, sine).
+float4 terrain_patch_lie(float4 plain, uint way) {
+    float4 lie = plain;
+    if ((way & 1u) != 0u) lie = float4(plain.y + k_patch_turned.x, k_patch_turned.y - plain.x, 0.0, -1.0);
+    if ((way & 2u) != 0u) lie.xy += k_patch_moved;
+    return lie;
 }
 
 float4 terrain_sample(uint descriptor, float2 uv, float2 gx, float2 gy) {
@@ -598,10 +646,18 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                 if (c > 0.0 && c < 1.0 && l.textures.x != k_no_texture) {
                     // Height: the texture's brightness against its average
                     // (its coarsest level), from above.
+                    // (As the image lies there: the way most of its patch has, so the edge follows the stones drawn.)
                     const float inv = 1.0 / l.tiling;
-                    const float2 uv = world.xz * inv + l.uv_offset.xz;
+                    uint way = 0u;
+                    if (terrain_patched(l)) {
+                        const float2 patch = terrain_patch(world.xz + push.camera_xz, l.tiling);
+                        way = (patch.x > 0.5 ? 1u : 0u) | (patch.y > 0.5 ? 2u : 0u);
+                    }
+                    const float4 lie = terrain_patch_lie(float4(l.uv_offset.xz, 1.0, 0.0), way);
+                    const float2 uv = terrain_turn(world.xz, lie.zw) * inv + lie.xy;
                     const float3 luma = float3(0.2126, 0.7152, 0.0722);
-                    const float here = dot(terrain_sample(l.textures.x, uv, dpdx.xz * inv, dpdy.xz * inv).rgb, luma);
+                    const float here =
+                        dot(terrain_sample(l.textures.x, uv, terrain_turn(dpdx.xz, lie.zw) * inv, terrain_turn(dpdy.xz, lie.zw) * inv).rgb, luma);
                     const float mean = dot(read_texture_nonuniform(l.textures.x)
                                                .SampleLevel(get_sampler(k_sampler_anisotropic_wrap), uv, 16.0)
                                                .rgb,
@@ -638,6 +694,8 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
             float3 nb = float3(0.0, 0.0, 0.0);
             float ao = 0.0;
             const bool has_ao = (l.textures.w & k_layer_occlusion) != 0u;
+            // Patches: the layer's own size from above, where far tiling is on (x: turned, y: moved).
+            const float2 patch = size == 0u && b.y > 0.0 && terrain_patched(l) ? terrain_patch(world.xz + push.camera_xz, l.tiling) : float2(0.0, 0.0);
             // (One size for most pixels; the next one too where it is fading in.)
             [unroll]
             for (uint s = 0; s < 2; ++s) {
@@ -653,15 +711,25 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                     const float3 p = world * inv + offset;
                     const float3 gx = dpdx * inv;
                     const float3 gy = dpdy * inv;
+                    // (Three planes, and from above a patch's four ways to lie: most pixels one of them.)
                     [unroll]
-                    for (uint k = 0; k < 3; ++k) {
-                        const float bw = share * (k == 0u ? b.y : (k == 1u ? b.x : b.z));
+                    for (uint k = 0; k < (s == 0u ? 6u : 3u); ++k) { // (the second of two sizes is never the layer's own)
+                        const uint way = k < 3u ? 0u : k - 2u; // (1: turned, 2: moved, 3: both; from above only)
+                        const bool above = k == 0u || k >= 3u;
+                        float bw = share * (above ? b.y : (k == 1u ? b.x : b.z));
+                        if (at == 0u) {
+                            if (above) bw *= ((way & 1u) != 0u ? patch.x : 1.0 - patch.x) * ((way & 2u) != 0u ? patch.y : 1.0 - patch.y);
+                        } else if (k >= 3u) {
+                            bw = 0.0;
+                        }
                         if (bw > 0.0) {
-                            // Above: u along +x, v along +z (turned for a larger size). The sides: v down the slope.
-                            const float2 uv = k == 0u ? terrain_turn(world.xz, top.zw) * inv + top.xy
-                                                      : (k == 1u ? float2(p.z, -p.y) : float2(p.x, -p.y));
-                            const float2 ux = k == 0u ? terrain_turn(gx.xz, top.zw) : (k == 1u ? float2(gx.z, -gx.y) : float2(gx.x, -gx.y));
-                            const float2 uy = k == 0u ? terrain_turn(gy.xz, top.zw) : (k == 1u ? float2(gy.z, -gy.y) : float2(gy.x, -gy.y));
+                            // Above: u along +x, v along +z (turned for a larger size, and a quarter in a turned
+                            // patch: u along +z, v along -x). The sides: v down the slope.
+                            const float4 lie = terrain_patch_lie(top, way);
+                            const float2 uv = above ? terrain_turn(world.xz, lie.zw) * inv + lie.xy
+                                                    : (k == 1u ? float2(p.z, -p.y) : float2(p.x, -p.y));
+                            const float2 ux = above ? terrain_turn(gx.xz, lie.zw) : (k == 1u ? float2(gx.z, -gx.y) : float2(gx.x, -gx.y));
+                            const float2 uy = above ? terrain_turn(gy.xz, lie.zw) : (k == 1u ? float2(gy.z, -gy.y) : float2(gy.x, -gy.y));
                             float3 ck = l.color;
                             if (l.textures.x != k_no_texture) ck *= terrain_sample(l.textures.x, uv, ux, uy).rgb;
                             float rk = l.rough;
@@ -675,8 +743,8 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                                 // Green up: +y is up the texture (-v). Turned into the world along the plane's axes
                                 // (above: u runs along (cosine, -sine) on x and z, v along (sine, cosine)).
                                 const float2 t = (terrain_sample(l.textures.y, uv, ux, uy).rg * 2.0 - 1.0) * bend;
-                                nb += bw * (k == 0u ? float3(t.x * top.z - t.y * top.w, 0.0, -t.x * top.w - t.y * top.z)
-                                                    : (k == 1u ? float3(0.0, t.y, t.x) : float3(t.x, t.y, 0.0)));
+                                nb += bw * (above ? float3(t.x * lie.z - t.y * lie.w, 0.0, -t.x * lie.w - t.y * lie.z)
+                                                  : (k == 1u ? float3(0.0, t.y, t.x) : float3(t.x, t.y, 0.0)));
                             }
                             c += bw * ck;
                             r += bw * rk;

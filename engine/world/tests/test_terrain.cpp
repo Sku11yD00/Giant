@@ -1025,3 +1025,67 @@ GIANT_TEST("height maps: a big RAW map read on the workers is the map read on on
     GIANT_CHECK(!world::read_height_map(bytes, ".r16", many, &jobs));
     GIANT_CHECK(one.width == side && many.width == side && one.values == many.values);
 }
+
+GIANT_TEST("terrain patches: a patch is one of four ways to lie, its edges thin, each way a fair share, the same a period on") {
+    usize ways[4] = {};
+    usize edges = 0;
+    usize samples = 0;
+    for (double z = -200.0; z < 200.0; z += 0.37) {
+        for (double x = -200.0; x < 200.0; x += 0.41) {
+            const TerrainPatch p = terrain_patch(x, z, 4.0f);
+            GIANT_CHECK(p.turn >= 0.0f && p.turn <= 1.0f && p.shift >= 0.0f && p.shift <= 1.0f);
+            ++samples;
+            const bool whole = (p.turn == 0.0f || p.turn == 1.0f) && (p.shift == 0.0f || p.shift == 1.0f);
+            if (!whole) {
+                ++edges;
+            } else {
+                ++ways[(p.turn == 1.0f ? 1u : 0u) + (p.shift == 1.0f ? 2u : 0u)];
+            }
+        }
+    }
+    // (The edges are where the renderer samples twice: kept to a fifth of the ground.)
+    GIANT_CHECK(edges * 5 < samples);
+    for (const usize w : ways) GIANT_CHECK(w * 8 > samples && w * 3 < samples);
+    // The patches repeat with the renderer's period (its camera offset wraps there), on both axes.
+    for (const double x : {-37.25, 3.5, 911.125}) {
+        const TerrainPatch a = terrain_patch(x, 17.75, 4.0f);
+        const TerrainPatch b = terrain_patch(x + k_terrain_patch_period, 17.75 - 2.0 * k_terrain_patch_period, 4.0f);
+        GIANT_CHECK(std::abs(a.turn - b.turn) < 1e-3f && std::abs(a.shift - b.shift) < 1e-3f);
+    }
+    // A patch is about a repeat across whatever the tiling: 0.9 repeats a cell (1138 cells a period at 4 m).
+    GIANT_CHECK(terrain_patch_cells(4.0f) == 1138 && terrain_patch_cells(1.0f) == 4551 && terrain_patch_cells(1000.0f) == 5);
+    // Pinned (terrain.slang's terrain_patch computes the same from the same hash: change both or neither).
+    const auto is = [](double x, float turn, float shift) {
+        const TerrainPatch p = terrain_patch(x, 20.0, 4.0f);
+        return std::abs(p.turn - turn) < 2e-3f && std::abs(p.shift - shift) < 2e-3f;
+    };
+    // (Both noises, each on an edge and off it, and a place under zero.)
+    GIANT_CHECK(is(7.5, 0.0f, 0.546f) && is(7.7, 0.0f, 0.304f) && is(2.2, 1.0f, 0.5133f) && is(20.0, 0.9601f, 1.0f));
+    GIANT_CHECK(is(18.0, 1.0f, 0.0f) && is(4.5, 0.0f, 1.0f) && is(-3.3, 1.0f, 0.0f));
+    // The last hundredths of an edge are one way (no second sample for them).
+    for (double x = 0.0; x < 80.0; x += 0.013) {
+        const TerrainPatch p = terrain_patch(x, 33.3, 4.0f);
+        GIANT_CHECK((p.turn == 0.0f || p.turn >= 0.02f) && (p.turn == 1.0f || p.turn <= 0.98f));
+        GIANT_CHECK((p.shift == 0.0f || p.shift >= 0.02f) && (p.shift == 1.0f || p.shift <= 0.98f));
+    }
+}
+
+GIANT_TEST("terrain patches: a way's place in the images: turned a quarter, moved, both; off without far tiling") {
+    double u = 0.0, v = 0.0;
+    terrain_patch_uv(0, 6.0, 10.0, 4.0, u, v);
+    GIANT_CHECK(u == 1.5 && v == 2.5);
+    terrain_patch_uv(1, 6.0, 10.0, 4.0, u, v);
+    GIANT_CHECK(std::abs(u - 2.87) < 1e-12 && std::abs(v + 0.89) < 1e-12); // u along +z, v along -x
+    terrain_patch_uv(2, 6.0, 10.0, 4.0, u, v);
+    GIANT_CHECK(std::abs(u - 1.97) < 1e-12 && std::abs(v - 3.03) < 1e-12);
+    terrain_patch_uv(3, 6.0, 10.0, 4.0, u, v);
+    GIANT_CHECK(std::abs(u - 3.34) < 1e-12 && std::abs(v + 0.36) < 1e-12);
+    TerrainLayer layer;
+    GIANT_CHECK(terrain_layer_patches(layer)); // (far tiling is 5 by default)
+    layer.far_tiling = 1.0f;
+    GIANT_CHECK(!terrain_layer_patches(layer));
+    layer.far_tiling = 1.5f;
+    GIANT_CHECK(terrain_layer_patches(layer));
+    layer.patches = false; // (a pattern with a direction: wind ripples, paving)
+    GIANT_CHECK(!terrain_layer_patches(layer));
+}

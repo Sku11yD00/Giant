@@ -46,6 +46,10 @@ struct TerrainLayer {
     // hillside, the images are mapped this many times larger (and that many again farther
     // still), turned, fading from one size to the next. 2 at least; 1 (or under 1.5): never.
     float far_tiling = 5.0f;
+    // Near by, the images lie in patches (terrain_patch below): turned, moved, both or neither
+    // from one to the next, so the same stone does not stand in rows. Off for a pattern with a
+    // direction (wind ripples, paving), which a quarter turn would break. Only with far tiling on.
+    bool patches = true;
     float min_slope = 0.0f;
     float max_slope = 90.0f;
     float slope_blend = 5.0f;
@@ -71,6 +75,29 @@ inline float terrain_band(float x, float lo, float hi, float soft) {
     const auto unit = [](float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); };
     return unit((x - lo) / s + 0.5f) * unit((hi - x) / s + 0.5f);
 }
+// Patches: against the rows the same stones stand in a repeat apart, the ground from above is
+// cut into irregular patches about a repeat across, and a layer's images lie differently from
+// one to the next: turned a quarter (`turn`), moved about half a repeat (`shift`), both or
+// neither. 0 or 1 each inside a patch, between over a thin edge. The renderer's terrain.slang
+// colours the ground by the same rule as the relief (GroundRelief) lifts it, so a stone's colour
+// stays on its bump. For layers with far tiling on (a pattern that may not be turned, as paving,
+// has it off).
+struct TerrainPatch {
+    float turn = 0.0f;
+    float shift = 0.0f;
+};
+TerrainPatch terrain_patch(double x, double z, float tiling);
+u32 terrain_patch_cells(float tiling); // the first noise's cells a period (the second: 7/9 of them)
+// A layer's images' place at world (x, z) in a patch's variant (1: turned, 2: moved, 3: both), in repeats.
+inline void terrain_patch_uv(u32 variant, double x, double z, double tiling, double& u, double& v) {
+    u = ((variant & 1u) != 0 ? z / tiling + 0.37 : x / tiling) + ((variant & 2u) != 0 ? 0.47 : 0.0);
+    v = ((variant & 1u) != 0 ? -x / tiling + 0.61 : z / tiling) + ((variant & 2u) != 0 ? 0.53 : 0.0);
+}
+// Whether a layer's images lie in patches: its `patches`, with far tiling on (as the renderer reads it: 1.5 times and more).
+bool terrain_layer_patches(const TerrainLayer& layer);
+constexpr double k_terrain_patch_period = 4096.0; // metres: the patches repeat (the renderer's macro period)
+constexpr float k_terrain_patch_repeats = 0.9f;   // a patch cell, in repeats (no whole number: its edges cross the rows)
+constexpr float k_terrain_patch_edge = 0.02f;     // a patch's edge: this much of the noise either side of its middle
 constexpr usize k_max_terrain_layers = 8; // render::k_max_terrain_layers
 constexpr float k_min_terrain_tiling = 0.05f;
 constexpr float k_max_terrain_tiling = 1000.0f;
