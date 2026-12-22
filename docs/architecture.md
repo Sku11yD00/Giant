@@ -3232,8 +3232,9 @@ moved, turned off or given other numbers, and the ground follows.
 - **Worn roads and trails (roads piece 5).** A trail's or road's `wear`
   (0, new, to 1) scatters decals along it (`editor/src/road_wear.h`): a
   slot a metre of the path, rolled for each kind from a hash of where the
-  path starts (its first two points: roads branching from one point wear
-  apart) and the metre, so the same path wears the same each time,
+  path starts and ends (its first two points, its last and how many: roads
+  branching from one point, or sharing their first points, wear apart) and
+  the metre, so the same path wears the same each time,
   however and in whatever order its tiles are made; an edit upstream
   moves what lies past it (the tiles' keys hold where along the path
   their pieces lie). At wear 1, a road has a crack
@@ -3269,6 +3270,66 @@ moved, turned off or given other numbers, and the ground follows.
   it all back. Drawn with
   the cell's ground as its decals, as the scars are. `get_terrain`'s
   `roads.wear` counts the tiles, decals and those cleared.
+- **Baked stretches (roads piece 7).** `bake_path` freezes a stretch of a
+  path step (`[from, to)` metres along its spline; `next` bakes on from
+  where the last stretch ends, `whole` all of it; parts already baked are
+  skipped and the gaps between become stretches) into the step itself:
+  `RecipeStep::baked` (`ground_recipe.h`), saved with the recipe a line
+  of text each (a decal `"x z yaw along across shape r g b opacity
+  roughness softness depth seed"`, an item `"layer item x z scale yaw
+  align sink"` naming its layer by the stretch's `layers`). What is frozen is what the rules put there at that moment:
+  the wear decals RoadWear lays on those slots (`RoadWear::bake`, no dent
+  pressed), and the placements of the graph layers that the along nodes
+  make there, found by placing each cell of the stretch's corridor twice,
+  with the features as they are and with the stretch marked baked (the
+  along node places nothing on a line's baked ranges), and keeping the
+  difference (`scatter_frozen`, only layers with an along node aimed at
+  paths, hidden ones too; a layer thinned or kept apart from those
+  points may then place a few more there, which stay procedural). The
+  rules then leave a baked stretch alone: its slots lay no wear (the tile
+  draws the stretch's own decals, binned by the cell their middles lie in,
+  wherever the path has gone since; each decal's id, for what a dent
+  cleared this run, is a hash of the decal itself) and its along points
+  place nothing (the layer of each frozen item, by name, places it after
+  its graph's own points, `ScatterFeatures::baked`, even once no node reads
+  paths; a disabled step's are not placed). Baked things stand on the ground as it is:
+  a decal's box is fitted to it when its tile is made, an item stood on
+  it (its height and lean read there, its sink kept), so a sculpt or a
+  kept crater never leaves one floating. While simulating, the run's
+  dents clear baked wear and crush baked things as they do procedural
+  ones; `keep_damage` takes those away from the stretches for good, by
+  the same rules (things by the scatter's crushers, decals by the wear's
+  dents; the dents binned by 32 m squares; a step with none crushed left
+  shared; in its undo step; `baked_crushed` counts them), and `unbake_path` hands a
+  stretch back to the rules (crushed things come back, as the rules have
+  them). A step's stretches are shared by its copies until one is edited
+  (`BakedStretches`), so the recipe copied for undo, by the panel each
+  frame and into the scatter's world costs nothing more for a baked road,
+  and comparing two copies is one pointer (RoadWear and the scatter's
+  world take the new list when a copy compares alike, so they compare a
+  pointer the frames after). Numbers are written as the shortest decimal
+  that reads back the same (about 100 bytes a decal, 70 a thing).
+  Limits a path: 1,024 stretches, 65,536 decals and 65,536 things (a bake
+  past them is refused as soon as its count passes them). In an open world the ground along the
+  stretch must be loaded (else refused: what stands there cannot be
+  known). Edit costs (not per frame): `bake_path` runs on the main thread,
+  two placements of each along layer per corridor cell (about a second for
+  a few kilometres of road with four layers; bake long roads a stretch at
+  a time with `next`), and RoadWear bins every path's baked decals again
+  the frame a bake changes (a few ms for tens of thousands). Known limits:
+  stretches are metres from the path's start, so a point added or moved
+  before a baked stretch shifts where its rules skip while its frozen
+  things stay (unbake and bake it again); a layer that avoids a baked layer does not see its
+  frozen things; the far scatter's canopies do not hold them (trailside
+  things are lower than canopies keep anyway). The panel sends its edits
+  with each path's stretches named by their step (`set_ground_recipe`'s
+  `baked_from`), not as text: a slider tick over 16 km of baked roads
+  (7,000 things) went from 830 ms to 34 ms in the sanitized debug build.
+  Stress test (`roads stress` in the editor tests, debug build): eight
+  crossing 2 km roads and trails baked whole (1,700 decals, 7,100 things,
+  790 KB of text) in 2 s; a steady frame's wear 0.09 ms and the scatter's
+  world check 0.005 ms; 600 stomps in one frame 1.7 ms of wear; keeping
+  them 18 ms.
 - **The water a river carries (piece 11b).** `recipe_waters`
   (`engine/world/include/giant/world/recipe_water.h`) makes, from each
   river step's channel and the ground as the recipe has just left it, a
@@ -13111,6 +13172,13 @@ window is such a one, as Windows may give it less time than one in front). Where
   at 1.3 to 2 ms on an RTX 3060 for each overlapping hole; road wear
   (piece 5) keeps its potholes small and few per tile. To be timed on the
   reference GPU and the mainstream card with a screen-filling crater.
+- Known edit costs (roads piece 7, a command, never while playing):
+  `bake_path` places each along layer twice per cell of the stretch's
+  corridor on the main thread (about a second for a few kilometres of
+  road; bake a stretch at a time with `next` for long roads), and the
+  frame a bake changes RoadWear bins every path's baked decals again (a
+  few ms at tens of thousands). `keep_damage` with baked roads looks each
+  baked thing up against the dents of its 32 m square.
 - Not measured yet: a mirror's view ("mirror" in the GPU's timings). It
   culls every instance once more and draws and shades its share of the
   screen again within `planar_reflection_far`; a mirror filling the

@@ -74,58 +74,20 @@ bool inside_bowl(const PhysicsState::DentMark& d, const render::Decal& decal, do
     return true;
 }
 
-} // namespace
-
-void RoadWear::follow(const world::GroundRecipe& recipe) {
-    if (!world::same_surfaced_paths(m_paths, recipe)) {
-        m_paths = world::surfaced_paths(recipe);
-        m_path_tiles = world::path_tiles(m_paths, world::k_cell_size);
-    }
-    // The styles (cheap: a few numbers a path, no allocation once sized), in surfaced_paths'
-    // order (it keeps every step surfaced_step does).
-    m_styles.resize(m_paths.size());
-    usize k = 0;
-    for (const world::RecipeStep& s : recipe.steps) {
-        if (!surfaced_step(s) || k >= m_styles.size()) continue;
-        Style& st = m_styles[k++];
-        st.wear = s.wear;
-        st.color = s.road_color;
-        st.roughness = s.road_roughness;
-        // Where it starts and which way it first goes (two roads branching from one point wear
-        // apart).
-        // (And where it ends: two paths sharing their first points wear apart too.)
-        st.seed = mix(bits_of(s.path[0].x) ^ mix(bits_of(s.path[0].z) ^ mix(bits_of(s.path[1].x) ^ mix(bits_of(s.path[1].z)))));
-        st.seed = mix(st.seed ^ bits_of(s.path.back().x) ^ mix(bits_of(s.path.back().z) + s.path.size()));
-        st.key = mix(st.seed ^ mix(bits_of(st.wear) ^ (bits_of(st.roughness) << 32))) ^
-                 mix(bits_of(st.color.x) ^ (bits_of(st.color.y) << 21) ^ (bits_of(st.color.z) << 42));
-    }
+// The wear of piece `s` of a path (its slots, a metre each, that `take(m, x, z)` takes: the metre
+// along it and where its middle lies), each decal handed to `keep(kind, slot, decal)` with its box
+// not fitted to the ground yet (its y 0, 1 m deep).
+// Whether `along` lies in one of the [from, to) ranges (in order, none overlapping).
+bool in_ranges(const std::vector<std::pair<double, double>>& ranges, double along) {
+    const auto it = std::upper_bound(ranges.begin(), ranges.end(), along,
+                                     [](double a, const std::pair<double, double>& r) { return a < r.second; });
+    return it != ranges.end() && along >= it->first;
 }
 
-u64 RoadWear::key_of(const world::PathTile& tile) const {
-    u64 key = tile.key;
-    for (const world::PathRun& run : tile.runs) {
-        if (run.path >= m_paths.size() || run.path >= m_styles.size()) continue;
-        const std::vector<world::RecipePathSample>& line = m_paths[run.path].line;
-        // (Its slots count metres from the path's start: a change upstream moves them.)
-        const double along = run.first < line.size() ? line[run.first].along : 0.0;
-        key = mix(key ^ m_styles[run.path].key ^ (bits_of(along) * 0x9e3779b97f4a7c15ull) ^ run.path);
-    }
-    return key | 1;
-}
-
-void RoadWear::invalidate(world::CellCoord cell) {
-    const auto t = m_tiles.find(cell);
-    if (t != m_tiles.end()) t->second.key = 0;
-}
-
-void RoadWear::lay_piece(const world::Terrain& terrain, u32 path_index, usize s) {
-    const world::SurfacedPath& path = m_paths[path_index];
-    const Style& style = m_styles[path_index];
-    const world::CellCoord cell = m_making.cell;
+template <typename Take, typename Keep>
+void wear_piece(const world::SurfacedPath& path, const RoadWear::Style& style, usize s, const Take& take, const Keep& keep) {
     const bool road = path.surface == world::PathSurface::road;
     const auto wear = static_cast<double>(style.wear);
-    const double cx0 = cell.x * world::k_cell_size, cz0 = cell.z * world::k_cell_size;
-    const double cx1 = cx0 + world::k_cell_size, cz1 = cz0 + world::k_cell_size;
     const world::RecipePathSample &a = path.line[s], &b = path.line[s + 1];
     const double span = b.along - a.along;
     if (!(span > 0.0)) return;
@@ -151,7 +113,7 @@ void RoadWear::lay_piece(const world::Terrain& terrain, u32 path_index, usize s)
     for (double m = std::ceil(a.along); m < b.along; m += 1.0) {
         const double f = (m - a.along) / span;
         const double mx = a.x + (b.x - a.x) * f, mz = a.z + (b.z - a.z) * f;
-        if (mx < cx0 || mx >= cx1 || mz < cz0 || mz >= cz1) continue;
+        if (!take(m, mx, mz)) continue;
         const double half = 0.5 * static_cast<double>(a.width + (b.width - a.width) * static_cast<float>(f));
         const u64 slot = mix(style.seed ^ static_cast<u64>(static_cast<i64>(m)));
         const auto r = [&](Kind kind, u64 salt) { return unit(slot, static_cast<u64>(kind) * 131 + salt); };
@@ -175,27 +137,9 @@ void RoadWear::lay_piece(const world::Terrain& terrain, u32 path_index, usize s)
         };
         // Whether a stamp reaching `h` along the path from its middle stays between its ends.
         const auto within = [&](double h) { return m - h >= 0.0 && m + h <= total; };
-        const auto keep = [&](Kind kind, render::Decal d) {
-            const u64 id = mix(slot ^ (static_cast<u64>(kind) << 56));
-            if (m_cleared.count(id) != 0) return;
-            // (Pressed into the ground by a dent this run: gone, even on a tile made since.)
-            for (const PhysicsState::DentMark& dent : m_tile_dents) {
-                const double half_length = dent.dent.radius * static_cast<double>(std::max(1.0f, dent.dent.stretch));
-                const double ex = d.position.x - dent.x, ez = d.position.z - dent.z;
-                if (ex * ex + ez * ez <= half_length * half_length && inside_bowl(dent, d, half_length, dent.dent.radius)) {
-                    m_cleared.insert(id);
-                    return;
-                }
-            }
-            const std::optional<double> floor = terrain.height_at(d.position.x, d.position.z);
-            if (!floor) return; // (no ground: none)
-            fit_decal_box(terrain, d, *floor, 0.5, 0.3);
-            m_making.decals.push_back(d);
-            m_making.ids.push_back(id);
-        };
         double offset = 0.0;
         if (road) {
-            if (roll(Kind::crack, k_road_cracks)) {
+            if (roll(Kind::crack, RoadWear::k_road_cracks)) {
                 const float size = 1.5f + 2.5f * r(Kind::crack, 2);
                 // (Turned any way: its stamp reaches half its size; less across it, a little.)
                 const double h = 0.5 * static_cast<double>(size);
@@ -207,10 +151,10 @@ void RoadWear::lay_piece(const world::Terrain& terrain, u32 path_index, usize s)
                     d.roughness = std::min(1.0f, style.roughness + 0.15f);
                     d.opacity = 0.6f + 0.3f * r(Kind::crack, 5);
                     d.softness = 0.15f;
-                    keep(Kind::crack, d);
+                    keep(Kind::crack, slot, d);
                 }
             }
-            if (roll(Kind::patch, k_road_patches)) {
+            if (roll(Kind::patch, RoadWear::k_road_patches)) {
                 const float along = 1.0f + 2.5f * r(Kind::patch, 2), across = 0.8f + 1.8f * r(Kind::patch, 3);
                 const float turn = 0.15f * (r(Kind::patch, 4) - 0.5f);
                 // (A rectangle turned a little: its corners reach further across.)
@@ -225,10 +169,10 @@ void RoadWear::lay_piece(const world::Terrain& terrain, u32 path_index, usize s)
                     d.roughness = std::clamp(style.roughness + 0.2f * (r(Kind::patch, 6) - 0.5f), 0.0f, 1.0f);
                     d.opacity = 0.85f;
                     d.softness = 0.04f;
-                    keep(Kind::patch, d);
+                    keep(Kind::patch, slot, d);
                 }
             }
-            if (roll(Kind::pothole, k_road_potholes)) {
+            if (roll(Kind::pothole, RoadWear::k_road_potholes)) {
                 const float size = 0.5f + 1.1f * r(Kind::pothole, 2);
                 const double h = 0.5 * static_cast<double>(size);
                 if (within(h) && offset_for(Kind::pothole, h * (1.0 + swing), offset)) {
@@ -240,11 +184,11 @@ void RoadWear::lay_piece(const world::Terrain& terrain, u32 path_index, usize s)
                     d.opacity = 1.0f;
                     d.softness = 0.2f;
                     d.depth = 0.06f + 0.12f * r(Kind::pothole, 5);
-                    keep(Kind::pothole, d);
+                    keep(Kind::pothole, slot, d);
                 }
             }
         } else {
-            if (roll(Kind::rut_left, k_trail_ruts)) {
+            if (roll(Kind::rut_left, RoadWear::k_trail_ruts)) {
                 // A pair of wheel ruts, a cart's track apart, along the trail; shorter on a bend,
                 // so their ends stay on it (a straight length L strays at most L / 2 times the swing).
                 const float width = 0.3f + 0.2f * r(Kind::rut_left, 3);
@@ -264,11 +208,11 @@ void RoadWear::lay_piece(const world::Terrain& terrain, u32 path_index, usize s)
                         d.opacity = 0.8f;
                         d.softness = 0.6f; // (a soft trough)
                         d.depth = 0.04f + 0.05f * r(Kind::rut_left, 4);
-                        keep(side, d);
+                        keep(side, slot, d);
                     }
                 }
             }
-            if (roll(Kind::mud, k_trail_mud)) {
+            if (roll(Kind::mud, RoadWear::k_trail_mud)) {
                 const float size = 0.7f + 1.3f * r(Kind::mud, 2);
                 const double h = 0.5 * static_cast<double>(size);
                 if (within(h) && offset_for(Kind::mud, h * (1.0 + swing), offset)) {
@@ -280,17 +224,232 @@ void RoadWear::lay_piece(const world::Terrain& terrain, u32 path_index, usize s)
                     d.opacity = 0.9f;
                     d.softness = 0.35f;
                     d.depth = 0.05f + 0.07f * r(Kind::mud, 5);
-                    keep(Kind::mud, d);
+                    keep(Kind::mud, slot, d);
                 }
             }
         }
     }
 }
 
+
+} // namespace
+
+void RoadWear::style_of(const world::RecipeStep& s, Style& st, u64 bake_key) {
+    st.wear = s.wear;
+    st.color = s.road_color;
+    st.roughness = s.road_roughness;
+    // Where it starts and which way it first goes (two roads branching from one point wear
+    // apart), and where it ends (two paths sharing their first points wear apart too).
+    st.seed = mix(bits_of(s.path[0].x) ^ mix(bits_of(s.path[0].z) ^ mix(bits_of(s.path[1].x) ^ mix(bits_of(s.path[1].z)))));
+    st.seed = mix(st.seed ^ bits_of(s.path.back().x) ^ mix(bits_of(s.path.back().z) + s.path.size()));
+    st.key = mix(st.seed ^ mix(bits_of(st.wear) ^ (bits_of(st.roughness) << 32))) ^
+             mix(bits_of(st.color.x) ^ (bits_of(st.color.y) << 21) ^ (bits_of(st.color.z) << 42)) ^ bake_key;
+}
+
+namespace {
+
+// Whether two bakes draw the same wear (their stretches and decals; their items are the scatter's).
+bool same_wear_bake(const world::BakedStretches& a, const world::BakedStretches& b) {
+    if (a.shares(b)) return true;
+    if (a.size() != b.size()) return false;
+    for (usize k = 0; k < a.size(); ++k) {
+        if (a[k].from != b[k].from || a[k].to != b[k].to || a[k].decals != b[k].decals) return false;
+    }
+    return true;
+}
+
+} // namespace
+
+void RoadWear::follow(const world::GroundRecipe& recipe) {
+    if (!world::same_surfaced_paths(m_paths, recipe)) {
+        m_paths = world::surfaced_paths(recipe);
+        m_path_tiles = world::path_tiles(m_paths, world::k_cell_size);
+    }
+    // The styles (cheap: a few numbers a path, no allocation once sized), in surfaced_paths'
+    // order (it keeps every step surfaced_step does); the bakes compared (no allocation when
+    // alike) and their decals binned by cell again when one changed.
+    const bool sized = m_styles.size() == m_paths.size() && m_bakes.size() == m_paths.size();
+    m_styles.resize(m_paths.size());
+    m_bakes.resize(m_paths.size());
+    m_bake_keys.resize(m_paths.size(), 0);
+    bool baked_changed = !sized;
+    usize k = 0;
+    for (const world::RecipeStep& s : recipe.steps) {
+        if (!surfaced_step(s) || k >= m_styles.size()) continue;
+        if (same_wear_bake(m_bakes[k], s.baked)) {
+            // (Alike but another list, say a copy: shared from now on, so the next frames compare a
+            // pointer, not every decal.)
+            if (!m_bakes[k].shares(s.baked)) m_bakes[k] = s.baked;
+        } else {
+            m_bakes[k] = s.baked;
+            u64 key = 0;
+            m_styles[k].baked.clear();
+            for (const world::BakedStretch& b : s.baked) {
+                key = mix(key ^ bits_of(b.from) ^ mix(bits_of(b.to)));
+                m_styles[k].baked.emplace_back(b.from, b.to);
+            }
+            m_bake_keys[k] = key;
+            baked_changed = true;
+        }
+        style_of(s, m_styles[k], m_bake_keys[k]);
+        ++k;
+    }
+    if (!baked_changed) return;
+    m_baked_cells.clear();
+    for (usize p = 0; p < m_bakes.size(); ++p) {
+        for (usize b = 0; b < m_bakes[p].size(); ++b) {
+            const std::vector<world::BakedDecal>& decals = m_bakes[p][b].decals;
+            for (usize i = 0; i < decals.size(); ++i) {
+                const render::Decal d = decal_of(decals[i]);
+                BakedCell& cell = m_baked_cells[world::cell_of(d.position)];
+                // (Its id from the decal itself, not where it is listed: a stretch baked before it
+                // or a decal crushed out of the list leaves the others' ids, so what a dent cleared
+                // this run stays the same decals.)
+                const world::BakedDecal& bd = decals[i];
+                const u64 id = mix(0xBA4ED0000000000ull ^ bits_of(bd.x) ^ mix(bits_of(bd.z) ^ mix(bits_of(bd.yaw) ^ bd.seed)) ^
+                                   (static_cast<u64>(bd.shape) << 61));
+                cell.decals.push_back(d);
+                cell.ids.push_back(id);
+                cell.key = mix(cell.key ^ id ^ mix(bits_of(decals[i].x) ^ (bits_of(decals[i].z) << 1)) ^
+                               mix(bits_of(decals[i].yaw) ^ (static_cast<u64>(decals[i].seed) << 32)));
+            }
+        }
+    }
+    // (A decal's look in the cell's key too: a bake edited in place shows.)
+    for (auto& [c, cell] : m_baked_cells) {
+        for (const render::Decal& d : cell.decals) {
+            cell.key = mix(cell.key ^ bits_of(d.size.x) ^ (bits_of(d.size.z) << 32) ^ bits_of(d.opacity) ^
+                           (bits_of(d.base_color.x) << 7) ^ (bits_of(d.base_color.y) << 19) ^ (bits_of(d.base_color.z) << 29) ^
+                           (bits_of(d.roughness) << 3) ^ (bits_of(d.softness) << 11) ^ (bits_of(d.depth) << 23) ^
+                           static_cast<u64>(d.shape));
+        }
+    }
+}
+
+render::Decal RoadWear::decal_of(const world::BakedDecal& b) {
+    render::Decal d;
+    d.position = {b.x, 0.0, b.z};
+    d.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, -b.yaw);
+    d.size = {b.along, 1.0f, b.across};
+    d.shape = static_cast<render::DecalShape>(b.shape);
+    d.base_color = b.color;
+    d.opacity = b.opacity;
+    d.roughness = b.roughness;
+    d.softness = b.softness;
+    d.depth = b.depth;
+    d.seed = b.seed;
+    return d;
+}
+
+bool RoadWear::in_bowl(const PhysicsState::DentMark& dent, const render::Decal& d) {
+    const double half_length = dent.dent.radius * static_cast<double>(std::max(1.0f, dent.dent.stretch));
+    const double ex = d.position.x - dent.x, ez = d.position.z - dent.z;
+    return ex * ex + ez * ez <= half_length * half_length && inside_bowl(dent, d, half_length, dent.dent.radius);
+}
+
+world::BakedDecal RoadWear::baked_of(const render::Decal& d) {
+    world::BakedDecal b;
+    b.x = d.position.x;
+    b.z = d.position.z;
+    // (Turned -yaw about up: +x goes to (cos yaw, 0, sin yaw).)
+    const Vec3 x = rotate(d.rotation, Vec3{1.0f, 0.0f, 0.0f});
+    b.yaw = std::atan2(x.z, x.x);
+    b.along = d.size.x;
+    b.across = d.size.z;
+    b.shape = static_cast<u32>(d.shape);
+    b.color = d.base_color;
+    b.opacity = d.opacity;
+    b.roughness = d.roughness;
+    b.softness = d.softness;
+    b.depth = d.depth;
+    b.seed = d.seed;
+    return b;
+}
+
+std::vector<world::BakedDecal> RoadWear::bake(const world::RecipeStep& step, double from, double to) {
+    std::vector<world::BakedDecal> out;
+    if (!surfaced_step(step) || !(step.wear > 0.0f)) return out;
+    world::GroundRecipe one;
+    one.steps.push_back(step);
+    one.steps.back().baked.clear(); // (only its look and line are read)
+    const std::vector<world::SurfacedPath> paths = world::surfaced_paths(one);
+    if (paths.empty()) return out;
+    Style style;
+    style_of(step, style, 0);
+    const auto take = [&](double m, double, double) { return m >= from && m < to; };
+    const auto keep = [&](Kind, u64, const render::Decal& d) { out.push_back(baked_of(d)); };
+    for (usize s = 0; s + 1 < paths[0].line.size(); ++s) {
+        if (paths[0].line[s + 1].along <= from || paths[0].line[s].along >= to) continue;
+        wear_piece(paths[0], style, s, take, keep);
+    }
+    return out;
+}
+
+u64 RoadWear::key_of(const world::PathTile& tile) const {
+    u64 key = tile.key;
+    for (const world::PathRun& run : tile.runs) {
+        if (run.path >= m_paths.size() || run.path >= m_styles.size()) continue;
+        const std::vector<world::RecipePathSample>& line = m_paths[run.path].line;
+        // (Its slots count metres from the path's start: a change upstream moves them.)
+        const double along = run.first < line.size() ? line[run.first].along : 0.0;
+        key = mix(key ^ m_styles[run.path].key ^ (bits_of(along) * 0x9e3779b97f4a7c15ull) ^ run.path);
+    }
+    return key | 1;
+}
+
+u64 RoadWear::tile_key(world::CellCoord cell) const {
+    const auto pt = m_path_tiles.find(cell);
+    u64 key = pt != m_path_tiles.end() ? key_of(pt->second) : 1;
+    const auto b = m_baked_cells.find(cell);
+    if (b != m_baked_cells.end()) key = mix(key ^ b->second.key ^ 0xBA4EDull);
+    return key | 1;
+}
+
+bool RoadWear::has_wear(world::CellCoord cell) const {
+    return m_path_tiles.find(cell) != m_path_tiles.end() || m_baked_cells.find(cell) != m_baked_cells.end();
+}
+
+void RoadWear::invalidate(world::CellCoord cell) {
+    const auto t = m_tiles.find(cell);
+    if (t != m_tiles.end()) t->second.key = 0;
+}
+
+
+void RoadWear::lay_piece(const world::Terrain& terrain, u32 path_index, usize s) {
+    const world::CellCoord cell = m_making.cell;
+    const double cx0 = cell.x * world::k_cell_size, cz0 = cell.z * world::k_cell_size;
+    const double cx1 = cx0 + world::k_cell_size, cz1 = cz0 + world::k_cell_size;
+    const Style& style = m_styles[path_index];
+    // (Its slots on the tile, but for those its baked stretches hold: theirs stand there instead.)
+    const auto take = [&](double m, double mx, double mz) {
+        return mx >= cx0 && mx < cx1 && mz >= cz0 && mz < cz1 && (style.baked.empty() || !in_ranges(style.baked, m));
+    };
+    const auto keep = [&](Kind kind, u64 slot, const render::Decal& d) {
+        lay(terrain, mix(slot ^ (static_cast<u64>(kind) << 56)), d);
+    };
+    wear_piece(m_paths[path_index], style, s, take, keep);
+}
+
+void RoadWear::lay(const world::Terrain& terrain, u64 id, render::Decal d) {
+    if (m_cleared.count(id) != 0) return;
+    // (Pressed into the ground by a dent this run: gone, even on a tile made since.)
+    for (const PhysicsState::DentMark& dent : m_tile_dents) {
+        if (in_bowl(dent, d)) {
+            m_cleared.insert(id);
+            return;
+        }
+    }
+    const std::optional<double> floor = terrain.height_at(d.position.x, d.position.z);
+    if (!floor) return; // (no ground: none)
+    fit_decal_box(terrain, d, *floor, 0.5, 0.3);
+    m_making.decals.push_back(d);
+    m_making.ids.push_back(id);
+}
+
 bool RoadWear::make(const world::Terrain& terrain, std::chrono::steady_clock::time_point deadline) {
     const auto pt = m_path_tiles.find(m_making.cell);
-    if (pt == m_path_tiles.end()) return true;
-    const std::vector<world::PathRun>& runs = pt->second.runs;
+    static const std::vector<world::PathRun> k_none;
+    const std::vector<world::PathRun>& runs = pt != m_path_tiles.end() ? pt->second.runs : k_none;
     for (; m_making.run < runs.size(); ++m_making.run, m_making.piece = 0) {
         const world::PathRun& run = runs[m_making.run];
         if (run.path >= m_paths.size() || run.path >= m_styles.size() || !(m_styles[run.path].wear > 0.0f)) continue;
@@ -299,6 +458,14 @@ bool RoadWear::make(const world::Terrain& terrain, std::chrono::steady_clock::ti
         for (; m_making.piece <= run.last && m_making.piece + 1 < pieces; ++m_making.piece) {
             if (std::chrono::steady_clock::now() >= deadline) return false; // (on next frame from here)
             lay_piece(terrain, run.path, m_making.piece);
+        }
+    }
+    // Then the baked decals whose middles lie on it, within the budget too (a cell crossed by
+    // several winding baked paths holds hundreds).
+    if (const auto b = m_baked_cells.find(m_making.cell); b != m_baked_cells.end()) {
+        for (; m_making.baked < b->second.decals.size(); ++m_making.baked) {
+            if ((m_making.baked & 31u) == 0 && std::chrono::steady_clock::now() >= deadline) return false;
+            lay(terrain, b->second.ids[m_making.baked], b->second.decals[m_making.baked]);
         }
     }
     return true;
@@ -409,10 +576,7 @@ void RoadWear::update(const world::GroundRecipe& recipe, const world::Terrain& t
         const double mz = (it->first.z + 0.5) * world::k_cell_size - camera.z;
         const double far = mx * mx + mz * mz;
         bool gone = far > drop * drop;
-        if (!gone && far > k_reach * k_reach) {
-            const auto pt = m_path_tiles.find(it->first);
-            gone = pt == m_path_tiles.end() || it->second.key != key_of(pt->second);
-        }
+        if (!gone && far > k_reach * k_reach) gone = !has_wear(it->first) || it->second.key != tile_key(it->first);
         if (gone && !it->second.decals.empty()) {
             // (Drawn anew without it: counted with the cells a frame, the rest left for later.)
             if (!m_loading && m_cells_now >= k_cells_a_frame) gone = false;
@@ -439,9 +603,8 @@ void RoadWear::update(const world::GroundRecipe& recipe, const world::Terrain& t
             const double mz = (c.z + 0.5) * world::k_cell_size - camera.z;
             const double far = mx * mx + mz * mz;
             if (far > k_reach * k_reach) continue;
-            const auto pt = m_path_tiles.find(c);
             const auto t = m_tiles.find(c);
-            if (pt == m_path_tiles.end()) {
+            if (!has_wear(c)) {
                 // No path here (any more): its wear gone.
                 if (t != m_tiles.end()) {
                     if (t->second.decals.empty()) {
@@ -454,7 +617,7 @@ void RoadWear::update(const world::GroundRecipe& recipe, const world::Terrain& t
                 }
                 continue;
             }
-            const u64 key = key_of(pt->second);
+            const u64 key = tile_key(c);
             if (t != m_tiles.end() && t->second.key == key) continue;
             if (m_making.active && m_making.cell == c) {
                 if (m_making.key == key) {
@@ -482,8 +645,8 @@ void RoadWear::update(const world::GroundRecipe& recipe, const world::Terrain& t
             const world::CellCoord c = m_wanted[next++].second;
             m_making.active = true;
             m_making.cell = c;
-            m_making.key = key_of(m_path_tiles.at(c));
-            m_making.run = m_making.piece = 0;
+            m_making.key = tile_key(c);
+            m_making.run = m_making.piece = m_making.baked = 0;
             m_making.decals.clear();
             m_making.ids.clear();
             // The run's dents whose bowls may hold some of its wear.

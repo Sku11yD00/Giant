@@ -2,6 +2,7 @@
 // the grass they keep bare.
 #include "giant/world/dense_mask.h"
 #include "giant/world/roads.h"
+#include "giant/world/scatter_graph.h"
 #include "giant/world/scene.h"
 
 #include "giant_test.h"
@@ -321,4 +322,137 @@ GIANT_TEST("roads: a wide trail's wandering edge stays one side, with no patches
     // A narrow edge wanders as it did.
     const SurfacedPath narrow = surfaced_paths({{trail_step(32.0, 4.0f)}})[0];
     GIANT_CHECK(path_cover(narrow, 30.0, 32.0) == 1.0f && path_cover(narrow, 30.0, 36.0) == 0.0f);
+}
+
+GIANT_TEST("roads: baked stretches are checked, saved as compact text and loaded back, a look and not ground") {
+    RecipeStep road = trail_step();
+    road.surface = PathSurface::road;
+    road.wear = 1.0f;
+    BakedStretch a;
+    a.from = 0.0;
+    a.to = 40.5;
+    BakedDecal d;
+    d.x = 12.25;
+    d.z = -3.5;
+    d.yaw = 0.3f;
+    d.along = 2.0f;
+    d.across = 1.25f;
+    d.shape = 4;
+    d.color = {0.02f, 0.03f, 1.6f}; // (a pale patch may be over 1)
+    d.depth = 0.12f;
+    d.seed = 4000000000u;
+    a.decals = {d};
+    a.layers = {"trailside_rocks", "trailside_roots"};
+    BakedItem it;
+    it.layer = 1;
+    it.item = 2;
+    it.x = 100.125;
+    it.z = 7.75;
+    it.scale = 0.8f;
+    it.yaw = -1.0f;
+    it.align = 0.5f;
+    it.sink = 0.05f;
+    a.items = {it};
+    BakedStretch b;
+    b.from = 64.0;
+    b.to = 128.0;
+    road.baked = std::vector<BakedStretch>{a, b};
+    GIANT_CHECK(!check_recipe_step(road).has_value());
+    // Copies share the list until one is changed.
+    RecipeStep copy = road;
+    GIANT_CHECK(copy.baked.shares(road.baked));
+    copy.baked.edit()[0].from = 1.0;
+    GIANT_CHECK(!copy.baked.shares(road.baked) && road.baked[0].from == 0.0 && !(copy == road));
+    GIANT_CHECK(in_baked(road.baked, 0.0) && in_baked(road.baked, 40.0) && !in_baked(road.baked, 40.5) &&
+                !in_baked(road.baked, 50.0) && in_baked(road.baked, 64.0) && !in_baked(road.baked, 128.0));
+    GroundRecipe recipe;
+    recipe.steps = {road};
+    GroundRecipe back;
+    const std::string text = save_ground_recipe(recipe);
+    GIANT_CHECK(!load_ground_recipe(text, back).has_value());
+    GIANT_CHECK(back == recipe);
+    // Not ground, but a look: a bake changed alone is another step all the same.
+    RecipeStep other = road;
+    other.baked.edit().pop_back();
+    GIANT_CHECK(recipe_steps_alike(road, other) && !(road == other));
+    for (const auto& bad_of : std::initializer_list<void (*)(RecipeStep&)>{
+             [](RecipeStep& r) { r.baked.edit()[1].from = 30.0; },                  // (overlapping)
+             [](RecipeStep& r) { std::swap(r.baked.edit()[0], r.baked.edit()[1]); }, // (out of order)
+             [](RecipeStep& r) { r.baked.edit()[0].to = r.baked[0].from; },          // (empty)
+             [](RecipeStep& r) { r.baked.edit()[0].items[0].layer = 2; },            // (no such layer)
+             [](RecipeStep& r) { r.baked.edit()[0].decals[0].shape = 5; },
+             [](RecipeStep& r) { r.baked.edit()[0].decals[0].along = 0.0f; },
+             [](RecipeStep& r) { r.baked.edit()[0].items[0].scale = 0.0f; },
+             [](RecipeStep& r) { r.baked.edit()[0].layers[0].clear(); },
+             [](RecipeStep& r) { r.kind = RecipeStepKind::river; }}) {
+        RecipeStep bad = road;
+        bad_of(bad);
+        GIANT_CHECK(check_recipe_step(bad).has_value());
+    }
+    // Broken text refused: a short decal, an item naming a negative layer.
+    std::string short_decal = text;
+    const usize at = short_decal.find("4000000000");
+    GIANT_CHECK(at != std::string::npos);
+    short_decal.replace(at, 10, "-1");
+    GIANT_CHECK(load_ground_recipe(short_decal, back).has_value());
+}
+
+GIANT_TEST("roads: a path's baked things stand when no layer reads paths any more, by their layer's name") {
+    Scene scene;
+    RecipeStep road = trail_step();
+    BakedStretch b;
+    b.from = 0.0;
+    b.to = 10.0;
+    b.layers = {"rocks"};
+    BakedItem it;
+    it.x = 5.0;
+    it.z = 3.0;
+    b.items = {it};
+    road.baked = std::vector<BakedStretch>{b};
+    scene.recipe.steps = {road};
+    ScatterLayer rocks;
+    rocks.name = "rocks";
+    rocks.items.resize(1);
+    rocks.graph = ScatterGraph{}; // (reads no paths)
+    const std::vector<ScatterLayer> layers = {rocks};
+    const ScatterFeatureInputs in = scatter_feature_inputs(scene, layers);
+    GIANT_CHECK(in.lines.size() == 1);
+    const ScatterFeatures f = make_scatter_features(in);
+    GIANT_CHECK(f.baked.size() == 1 && f.baked_layers.size() == 1 && f.baked_layers[0] == "rocks");
+    GIANT_CHECK(!scatter_world_changed(in, scene, layers));
+    // A crush taking the item out is a change the scatter sees.
+    scene.recipe.steps[0].baked.edit()[0].items.clear();
+    GIANT_CHECK(scatter_world_changed(in, scene, layers));
+}
+
+GIANT_TEST("roads: baked floats are saved short and read back exactly, over many values") {
+    RecipeStep road = trail_step();
+    BakedStretch b;
+    b.from = 0.0;
+    b.to = 1.0;
+    b.layers = {"rocks"};
+    u32 state = 12345u;
+    const auto next = [&state] {
+        state = state * 1664525u + 1013904223u;
+        return static_cast<float>(state >> 8) / 16777216.0f; // [0, 1)
+    };
+    for (int k = 0; k < 2000; ++k) {
+        BakedItem it;
+        it.x = 1000.0 * static_cast<double>(next());
+        it.z = -1000.0 * static_cast<double>(next());
+        it.scale = 0.01f + 10.0f * next();
+        it.yaw = 6.2831853f * next() - 3.14159265f;
+        it.align = next();
+        it.sink = 0.3f * next() - 0.1f;
+        b.items.push_back(it);
+    }
+    road.baked = std::vector<BakedStretch>{b};
+    GroundRecipe recipe;
+    recipe.steps = {road};
+    GroundRecipe back;
+    const std::string text = save_ground_recipe(recipe);
+    GIANT_CHECK(!load_ground_recipe(text, back).has_value());
+    GIANT_CHECK(back == recipe);
+    // (Short: no float written with a double's 17 digits.)
+    GIANT_CHECK(text.size() < 2000u * 130u);
 }

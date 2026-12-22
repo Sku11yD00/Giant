@@ -36,6 +36,8 @@ public:
     // when the world the graphs of `layers` look at changed. `layers`: as placed
     // (world::placed_layers: the subgraphs they run expanded).
     void update(const world::Scene& scene, std::span<const world::ScatterLayer> layers);
+    // What the last making started from (what each frame's update compares the scene with).
+    const world::ScatterFeatureInputs& seen() const { return m_seen; }
     // Blocks until the world as the scene has it now is in (tests and tools; never in a frame).
     void finish(const world::Scene& scene, std::span<const world::ScatterLayer> layers);
 

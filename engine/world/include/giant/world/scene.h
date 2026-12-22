@@ -1522,7 +1522,9 @@ std::string save_water(std::span<const Water> water);
 
 // A ground recipe's steps on their own, as a scene's "ground_recipe" (the editor's commands take
 // and give them so).
-std::string save_ground_recipe(const GroundRecipe& recipe);
+// `baked`: false leaves the path steps' baked stretches out (the editor's panel, sending the
+// steps back with set_ground_recipe's baked_from, so a long baked road is not text each edit).
+std::string save_ground_recipe(const GroundRecipe& recipe, bool baked = true);
 
 struct LoadError {
     std::string message; // what is wrong and where, for people and the AI
