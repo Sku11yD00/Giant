@@ -48,7 +48,9 @@ def main():
             say(f"{len(falls)} falls, {len(boulders)} boulders, water: {', '.join(water.water)}")
             plan = ws.key_plan()
             ws.begin(tool, plan)
-            show = ws.Show(editor, water.places(falls), boulders)
+            places = water.places(falls)
+            ws.open_views(tool, places)  # (as the sandbox itself does: without it the woods stand in the views)
+            show = ws.Show(editor, places, boulders)
             for i, place in enumerate(ws.PLACES):
                 show.go(i)
                 editor.hover(360)  # auto exposure settles before the first shot
