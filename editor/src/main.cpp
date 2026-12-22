@@ -1277,8 +1277,18 @@ int run(const Options& options) {
                 reach = std::min(reach * std::clamp(static_cast<double>(input.settings.foliage_distance), 0.25, 2.0),
                                  static_cast<double>(render::k_max_foliage_reach));
             }
+            // (And the sea's bed: with a sea that swells, the ground's heights out to the bed's reach, for the
+            // swell's shoaling. The masks keep to the foliage's own reach.)
+            double ground_reach = reach;
+            if (input.settings.water && input.settings.water_shoaling) {
+                for (const world::Water& w : state.scene.water) {
+                    if (w.kind == world::WaterKind::sea && w.visible && world::swell_scale(w) > 0.0f) {
+                        ground_reach = std::max(ground_reach, static_cast<double>(render::k_water_bed_reach));
+                    }
+                }
+            }
             const std::vector<world::CellCoord> crushed = physics.take_crushed();
-            foliage_ground.update(state.scene.terrain, physics.crush(), crushed, state.camera.position, reach, *renderer);
+            foliage_ground.update(state.scene.terrain, physics.crush(), crushed, state.camera.position, ground_reach, *renderer);
             foliage_mask.update(state.scene, state.camera.position, reach, *renderer);
             input.foliage = scene_frame.foliage;
             input.foliage_coming = scene_frame.foliage_coming;

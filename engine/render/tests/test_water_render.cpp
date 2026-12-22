@@ -1272,6 +1272,30 @@ GIANT_TEST("water render: d3d12 the sea rises with the swell over the horizon; t
     for (u32 c = 0; c < 3; ++c) sky_change = std::max(sky_change, std::abs(pixel(swollen, 32, 4, c) - pixel(flat, 32, 4, c)));
     std::printf("    swell: rows over the horizon changed by %d, the sky by %d\n", crest_change, sky_change);
     GIANT_CHECK(crest_change > 10 && sky_change <= 2);
+    // Shoaling: with the ground's heights given (the foliage's tiles) and standing over the sea's level all
+    // round, the swell has died away there and the sea lies as flat as with no swell; with water_shoaling
+    // off it swells as over deep water again.
+    GIANT_CHECK(!renderer->last_stats().water_bed);
+    renderer->set_foliage_ground_grid(64.0, 2);
+    for (i32 z = -3; z <= 2; ++z) {
+        for (i32 x = -3; x <= 2; ++x) GIANT_CHECK(renderer->set_foliage_heights(x, z, std::vector<float>(4, 1.0f)));
+    }
+    const auto shoaled = draw();
+    GIANT_CHECK(renderer->last_stats().water_bed);
+    frame.settings.water_shoaling = false;
+    const auto unshoaled = draw();
+    GIANT_CHECK(!renderer->last_stats().water_bed);
+    frame.settings.water_shoaling = true;
+    renderer->clear_foliage_ground();
+    int shoaled_change = 0, unshoaled_change = 0;
+    for (u32 y = 26; y < 31; ++y) {
+        for (u32 c = 0; c < 3; ++c) {
+            shoaled_change = std::max(shoaled_change, std::abs(pixel(shoaled, 32, y, c) - pixel(flat, 32, y, c)));
+            unshoaled_change = std::max(unshoaled_change, std::abs(pixel(unshoaled, 32, y, c) - pixel(flat, 32, y, c)));
+        }
+    }
+    std::printf("    shoaling: rows over the horizon changed by %d over dry ground, %d with it off\n", shoaled_change, unshoaled_change);
+    GIANT_CHECK(shoaled_change <= 4 && unshoaled_change > 10);
     // The camera half a metre over the still level, but under a crest
     // there (2.5 m): under water, though the still sea is under it.
     frame.seas = {};
@@ -1344,6 +1368,25 @@ GIANT_TEST("water render: the sea's rings are fine out to 2 km and reach past th
     GIANT_CHECK(renderer->last_stats().post_draws == bare + 4);
     GIANT_CHECK(renderer->last_stats().water_triangles == sea_triangles() + 2);
     frame.water_indices_under_seas = 0;
+    // The sea's bed: read by the swell once the ground's heights are given (the foliage's tiles, with no
+    // foliage grown), not with water_shoaling off, nor without a sea.
+    GIANT_CHECK(!renderer->last_stats().water_bed);
+    renderer->set_foliage_ground_grid(64.0, 2);
+    GIANT_CHECK(renderer->set_foliage_heights(0, 0, std::vector<float>(4, -3.0f)));
+    draw();
+    draw();
+    GIANT_CHECK(renderer->last_stats().water_bed);
+    frame.settings.water_shoaling = false;
+    draw();
+    GIANT_CHECK(!renderer->last_stats().water_bed);
+    frame.settings.water_shoaling = true;
+    frame.seas = {};
+    draw();
+    GIANT_CHECK(!renderer->last_stats().water_bed);
+    frame.seas = seas;
+    renderer->clear_foliage_ground();
+    draw();
+    GIANT_CHECK(!renderer->last_stats().water_bed);
     // Packed: the split counts only what was kept before it.
     {
         std::vector<WaterVertex> three(3);

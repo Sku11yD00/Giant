@@ -6988,7 +6988,21 @@ their distance across), then coarse to the horizon, about 113 thousand
 triangles a sea; each wave fades out where the mesh cannot follow it
 (under 6 triangles a wave, none under 3, and all of it from 1.5 to 2 km).
 Physics keeps the whole swell everywhere, so a body far out bobs a little
-against a sea drawn calmer there. The water pass has no depth, so the
+against a sea drawn calmer there. The swell knows the bed
+(`RenderSettings::water_shoaling`, on by default): the ground's heights
+the GPU already holds as tiles for dense foliage (`GroundTileStore`,
+`Renderer::set_foliage_heights`) are bound to the water pass too (a 48
+byte block before the swell's in the water's data, `gpu::WaterBed`), the
+editor feeding tiles out to `k_water_bed_reach` (192 m) round the camera
+while a visible sea swells, with or without foliage. The sea's vertex
+shader reads the ground under each corner (`shoaling` in water.slang):
+the swell's height fades to nothing over the last `k_shoal_depth` (2.5 m,
+times the sea's `waves`) of water and on dry ground, rising a little
+(`k_shoal_rise`) just before, and fades back to the open sea's by the
+reach's edge and where no tile is held; the pixel's lean takes the same
+factor. `RenderStats::water_bed` says the bed was read. Physics does not
+shoal yet: a body afloat in the last metres off a beach bobs against a
+sea drawn flat. The water pass has no depth, so the
 rings are drawn far to near (a nearer crest hides the sea behind it),
 after the water lower than the seas and before the rest
 (`FrameInput::water_indices_under_seas`). A surface is shaded as seen from

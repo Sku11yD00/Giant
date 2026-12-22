@@ -258,6 +258,114 @@ float4 to_clip(Frame f, float3 p) {
     return f.view_proj[0] * p.x + f.view_proj[1] * p.y + f.view_proj[2] * p.z + f.view_proj[3];
 }
 
+// --- The sea's bed ---
+//
+// The ground's heights under the sea (gpu::WaterBed, right before the swell in the water's upload: the
+// foliage's ground tiles, read as foliage.slang's ground_at reads them), within k_bed_reach of the camera.
+// Over shallows the swell dies away (`shoaling`): real swell slows, shortens and breaks as the bed comes up,
+// and a swell that keeps its height there rises through the beach and stands in the land.
+static const uint k_bed_bytes = 48u;       // gpu::WaterBed
+static const uint k_bed_empty = 0xFFFFFFFFu;
+static const float k_bed_reach = 192.0;    // renderer.h's k_water_bed_reach; faded out over its last third
+static const float k_shoal_depth = 2.5;    // metres of water, times the sea's waves, under which the swell dies away
+static const float k_shoal_rise = 0.3;     // how much higher the swell stands as it starts to feel the bed
+
+struct WaterBed {
+    uint table;
+    uint table_offset;
+    uint mask;
+    uint pool;
+    uint samples;
+    float spacing;
+    int tile_x;
+    int tile_z;
+    float2 corner;
+    float eye_y;
+    uint on;
+};
+WaterBed load_bed() {
+    ByteAddressBuffer b = read_buffer(push.data);
+    const uint at = push.swell_offset - k_bed_bytes;
+    WaterBed w;
+    const uint4 a = b.Load4(at);
+    w.table = a.x;
+    w.table_offset = a.y;
+    w.mask = a.z;
+    w.pool = a.w;
+    w.samples = b.Load(at + 16u);
+    w.spacing = asfloat(b.Load(at + 20u));
+    w.tile_x = int(b.Load(at + 24u));
+    w.tile_z = int(b.Load(at + 28u));
+    w.corner = asfloat(b.Load2(at + 32u));
+    w.eye_y = asfloat(b.Load(at + 40u));
+    w.on = b.Load(at + 44u);
+    return w;
+}
+int bed_floor_div(int v, int n) { return v >= 0 ? v / n : -((-v + n - 1) / n); }
+// (GroundTileStore's hash, as foliage.slang's tile_block.)
+uint bed_block(WaterBed w, int x, int z) {
+    uint h = (uint(x) * 0x9E3779B1u) ^ (uint(z) * 0x85EBCA77u);
+    h ^= h >> 15;
+    h *= 0x2C1B3C6Du;
+    h ^= h >> 12;
+    ByteAddressBuffer t = read_buffer(w.table);
+    uint at = h & w.mask;
+    for (uint k = 0; k <= w.mask; ++k) {
+        const uint4 e = t.Load4(w.table_offset + 16 + at * 16);
+        if (e.z == k_bed_empty) {
+            return k_bed_empty;
+        }
+        if (int(e.x) == x && int(e.y) == z) {
+            return e.z;
+        }
+        at = (at + 1) & w.mask;
+    }
+    return k_bed_empty;
+}
+bool bed_sample(WaterBed w, int2 l, out float h) {
+    const int n = int(w.samples);
+    const int2 t = int2(bed_floor_div(l.x, n), bed_floor_div(l.y, n));
+    const uint block = bed_block(w, w.tile_x + t.x, w.tile_z + t.y);
+    h = 0.0;
+    if (block == k_bed_empty) {
+        return false;
+    }
+    const int2 i = l - t * n;
+    h = asfloat(read_buffer(w.pool).Load(block + uint(i.y * n + i.x) * 4u));
+    return true;
+}
+// The ground's height (camera-relative) under camera-relative `xz`, or false where no tile is held.
+bool bed_height(WaterBed w, float2 xz, out float height) {
+    const float2 g = (xz - w.corner) / w.spacing;
+    const int2 l = int2(int(floor(g.x)), int(floor(g.y)));
+    const float2 f = g - floor(g);
+    float a, b, c, d;
+    height = 0.0;
+    if (!bed_sample(w, l, a) || !bed_sample(w, l + int2(1, 0), b) || !bed_sample(w, l + int2(0, 1), c) ||
+        !bed_sample(w, l + int2(1, 1), d)) {
+        return false;
+    }
+    height = lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y) - w.eye_y;
+    return true;
+}
+// The swell's share left at camera-relative `xz` of a sea whose still level is `level` (camera-relative)
+// and whose waves are `scale`: 1 over deep water and where the bed is not known, rising a little as the
+// swell starts to feel the bed, none where the ground stands over the level.
+float shoaling(float2 xz, float level, float scale) {
+    const float r = length(xz);
+    if (r >= k_bed_reach || !(scale > 0.0)) {
+        return 1.0;
+    }
+    const WaterBed w = load_bed();
+    float ground;
+    if (w.on == 0u || w.samples == 0u || !bed_height(w, xz, ground)) {
+        return 1.0;
+    }
+    const float s = saturate((level - ground) / (k_shoal_depth * max(scale, 0.25)));
+    const float here = s * s * (3.0 - 2.0 * s) * (1.0 + k_shoal_rise * 4.0 * s * (1.0 - s) * (1.0 - s));
+    return lerp(here, 1.0, smoothstep(k_bed_reach * (2.0 / 3.0), k_bed_reach, r));
+}
+
 struct WaterVaryings {
     float4 position : SV_Position;
     float3 world : WORLD;   // camera-relative
@@ -267,6 +375,7 @@ struct WaterVaryings {
     float3 fall : FALL;     // a fall's sheet: metres across from its left edge, seconds fallen, its width (else all 0)
     float3 course : COURSE; // a river's own place: metres across from its left bank, metres down it (wrapped), 1 (else all 0)
     nointerpolation uint look : LOOK;
+    float shoal : SHOAL;    // the swell's share left here (1 over deep water; none on dry ground)
 };
 
 [shader("vertex")]
@@ -311,10 +420,13 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
         rapids = asfloat(b.Load(at + 24u));
         slope = b.Load(at + 28u);
     }
+    float shoal = 1.0;
     if ((look & k_swell_bit) != 0u) {
         // Risen or fallen with the swell, by its look's waves.
         const uint look_at = push.looks_offset + min(look & k_look_mask, push.look_count - 1u) * k_look_bytes;
-        p.y += swell_at(p.xz, asfloat(b.Load(look_at + 28u))).height;
+        const float waves = asfloat(b.Load(look_at + 28u));
+        shoal = shoaling(p.xz, p.y, waves);
+        p.y += swell_at(p.xz, waves).height * shoal;
     }
     const Frame f = load_frame(push.frame, push.frame_offset);
     WaterVaryings o;
@@ -334,6 +446,7 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
     o.rapids = rapids;
     o.slope = float2(float(int(slope << 16) >> 16), float(int(slope) >> 16)) * (k_slope_most / 32767.0);
     o.look = look;
+    o.shoal = shoal;
     return o;
 }
 
@@ -1168,7 +1281,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // How the surface lies: a river's slope, the swell's.
     float2 lean = i.slope;
     if ((i.look & k_swell_bit) != 0u) {
-        lean += swell_at(i.world.xz, look.waves).slope;
+        lean += swell_at(i.world.xz, look.waves).slope * i.shoal;
     }
     // Shading's extras: shadows, the voxel light, the sky, the lamps.
     const bool have = push.extras_on != 0u;

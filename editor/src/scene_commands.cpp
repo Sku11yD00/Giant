@@ -1089,6 +1089,7 @@ Json render_settings_json(const EditorState& state) {
             {"giant_shadow_pages_per_frame", state.render_settings.giant_shadow_pages_per_frame},
             {"weather_cover", state.render_settings.weather_cover},
             {"wet_shores", state.render_settings.wet_shores},
+            {"water_shoaling", state.render_settings.water_shoaling},
             {"last_frame",
              {{"instances", s.instances}, {"draws", s.draws}, {"post_draws", s.post_draws}, {"multisampled", s.multisampled}, {"samples", s.samples},
               {"clusters", s.clusters},
@@ -2713,6 +2714,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "world keeps both off what is sheltered (all default on). "
          "wet_shores: the ground under the water and in a band over its edge wet, darker and glossier by what "
          "it is made of (default on; last_frame.sky.wet_shores says whether a shore map was read). "
+         "water_shoaling: the sea's swell dies away over shallows and on dry ground within 192 m of the camera "
+         "(default on; off: the swell as over deep water everywhere). "
          "debug_view lighting shows the lit view in plain white (the light alone); shadow_search and "
          "shadow_filter show how the sun's soft shadow edge was found and filtered (see docs). "
          "View state: not undoable.",
@@ -2829,6 +2832,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"wet_surfaces", {{"type", "boolean"}}},
                 {"weather_cover", {{"type", "boolean"}}},
                 {"wet_shores", {{"type", "boolean"}}},
+                {"water_shoaling", {{"type", "boolean"}}},
                 {"wind_distance", number(0, 100000, "Metres from the camera that swaying materials move in the "
                                                     "wind, fading out over the last third. 0: nothing sways. "
                                                     "Default 150.")},
@@ -3005,6 +3009,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.wet_surfaces = args.value("wet_surfaces", r.wet_surfaces);
              r.weather_cover = args.value("weather_cover", r.weather_cover);
              r.wet_shores = args.value("wet_shores", r.wet_shores);
+             r.water_shoaling = args.value("water_shoaling", r.water_shoaling);
              r.wind_distance = args.value("wind_distance", r.wind_distance);
              r.grow_pixels = args.value("grow_pixels", r.grow_pixels);
              r.supersampling = args.value("supersampling", r.supersampling);

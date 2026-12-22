@@ -1364,6 +1364,24 @@ struct WaterObstacle {
     float level; // its water's surface, camera-relative
 };
 static_assert(sizeof(WaterObstacle) == 32);
+// The sea's bed (water.slang's WaterBed): where the ground's heights are (the foliage's tiles: a hashed
+// table of tiles and their pool, GroundTileStore), right before the swell in the water's upload. All 0: none.
+struct WaterBed {
+    u32 table;        // descriptor
+    u32 table_offset; // bytes into it
+    u32 mask;         // its entries - 1
+    u32 pool;         // descriptor
+    u32 samples;      // a tile's side
+    float spacing;    // metres between samples
+    i32 tile_x;       // the camera's tile
+    i32 tile_z;
+    float corner_x;   // that tile's corner, camera-relative
+    float corner_z;
+    float eye_y;      // the camera's height (the heights are the world's)
+    u32 on;
+};
+static_assert(sizeof(WaterBed) == 48);
+inline constexpr u32 k_water_bed_bytes = 48;
 struct WaterPush {
     u32 frame;
     u32 frame_offset;

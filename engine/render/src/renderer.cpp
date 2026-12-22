@@ -3516,7 +3516,15 @@ void Renderer::grow_foliage(rhi::CommandList& cmd, const FrameData& data, const 
     u64 budget = std::max<u64>(m_desc.foliage_ground_bytes_per_frame, 1);
     const auto rest = [&](const GroundTileStore::Frame& f) { budget = std::max<u64>(budget - std::min(budget, f.sent), 1); };
     GroundTileStore::Frame heights, crush, mask;
-    const bool have_heights = m_foliage_heights->update(cmd, budget, growing, heights);
+    // (The table also for a sea with no foliage grown: its swell reads the bed from it.)
+    const bool bed = !frame.seas.empty() && m_foliage_heights->tiles() > 0;
+    const bool have_heights = m_foliage_heights->update(cmd, budget, growing || bed, heights);
+    m_bed_asked = true;
+    m_bed_on = have_heights && (growing || bed);
+    m_bed_table = heights.table.descriptor;
+    m_bed_table_offset = heights.table.offset;
+    m_bed_mask = heights.table_mask;
+    m_bed_pool = heights.pool;
     rest(heights);
     const bool have_crush = m_foliage_crush->update(cmd, budget, growing, crush);
     rest(crush);
@@ -5266,6 +5274,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     };
     m_stats = {};
     m_stats.foliage_room = m_desc.foliage_instances;
+    m_bed_on = false; // (the ground's heights for the sea's bed: this frame's, or none)
+    m_bed_asked = false;
     m_shadow_draws = 0;
     m_shading_extras = {}; // until shading uploads this frame's
     m_grass_shaded = false; // until the grass's shade is made this frame
@@ -7456,6 +7466,17 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     // The water the camera is in: on where some of the near plane is under it.
     const Underwater& under = frame.underwater;
     const double under_level = under.level - frame.view.position.y;
+    // (The ground's heights for the sea's bed, in a frame the foliage pass did not run: nothing else drawn
+    // on the GPU's own path.)
+    if (!m_bed_asked && !frame.seas.empty() && frame.settings.water_shoaling && m_foliage_heights->tiles() > 0) {
+        GroundTileStore::Frame heights;
+        m_bed_on = m_foliage_heights->update(cmd, std::max<u64>(m_desc.foliage_ground_bytes_per_frame, 1), true, heights);
+        m_bed_asked = true;
+        m_bed_table = heights.table.descriptor;
+        m_bed_table_offset = heights.table.offset;
+        m_bed_mask = heights.table_mask;
+        m_bed_pool = heights.pool;
+    }
     // The sea's swell, as the GPU takes it.
     u32 swell_count = 0;
     const std::array<gpu::SwellWave, k_swell_waves> swell = water_swell(frame.swell, frame.water_seconds,
@@ -7520,7 +7541,10 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     const usize obstacles_at = aligned(waves_at + waves.size() * sizeof(gpu::WaterWave));
     const u32 obstacle_count =
         static_cast<u32>(std::min<usize>(frame.water_obstacles.size(), k_max_water_obstacles));
-    const usize swell_at = aligned(obstacles_at + 16 + obstacle_count * sizeof(gpu::WaterObstacle));
+    // The sea's bed (k_water_bed_bytes, right before the swell: the shader finds it there): where the
+    // ground's heights are, for the swell's shoaling.
+    const usize bed_at = aligned(obstacles_at + 16 + obstacle_count * sizeof(gpu::WaterObstacle));
+    const usize swell_at = bed_at + gpu::k_water_bed_bytes;
     const std::vector<float>& radii = sea_radii();
     const usize radii_at = aligned(swell_at + swell.size() * sizeof(gpu::SwellWave));
     const usize total = radii_at + radii.size() * sizeof(float);
@@ -7553,6 +7577,26 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
                             std::max(o.covered, 0.0f), o.phase - std::floor(o.phase), static_cast<float>(level)};
         }
         std::memcpy(bytes + obstacles_at, &given, sizeof(u32));
+    }
+    if (m_bed_on && m_foliage_heights->samples() > 0 && frame.settings.water_shoaling) {
+        const double tile = m_foliage_heights->tile_size();
+        const double tx = std::clamp(std::floor(frame.view.position.x / tile), -2147483648.0, 2147483647.0);
+        const double tz = std::clamp(std::floor(frame.view.position.z / tile), -2147483648.0, 2147483647.0);
+        gpu::WaterBed bed;
+        bed.table = m_bed_table;
+        bed.table_offset = m_bed_table_offset;
+        bed.mask = m_bed_mask;
+        bed.pool = m_device.read_descriptor(m_bed_pool);
+        bed.samples = m_foliage_heights->samples();
+        bed.spacing = static_cast<float>(tile / m_foliage_heights->samples());
+        bed.tile_x = static_cast<i32>(tx);
+        bed.tile_z = static_cast<i32>(tz);
+        bed.corner_x = static_cast<float>(tx * tile - frame.view.position.x);
+        bed.corner_z = static_cast<float>(tz * tile - frame.view.position.z);
+        bed.eye_y = static_cast<float>(frame.view.position.y);
+        bed.on = 1;
+        std::memcpy(bytes + bed_at, &bed, sizeof bed);
+        m_stats.water_bed = true;
     }
     std::memcpy(bytes + swell_at, swell.data(), swell.size() * sizeof(gpu::SwellWave));
     std::memcpy(bytes + radii_at, radii.data(), radii.size() * sizeof(float));

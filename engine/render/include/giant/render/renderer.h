@@ -1421,6 +1421,9 @@ struct RenderSettings {
     // The ground by the water wet (FrameInput::water_shore: under it and in
     // a band over its edge, darker and glossier by what it is made of).
     bool wet_shores = true;
+    // The sea's swell dies away over shallows and on dry ground (within k_water_bed_reach of the camera,
+    // where the ground's heights are given: set_foliage_heights). Off: the swell as over deep water everywhere.
+    bool water_shoaling = true;
     // Swaying (materials with sway or flutter, in FrameInput::wind): out to
     // wind_distance metres from the camera, fading out over its last
     // third; further away they stand still (and the far field and the
@@ -1661,6 +1664,11 @@ struct SeaSurface {
     u32 look = 0;       // index into FrameInput::water_looks (past it: the default look)
 };
 inline constexpr u32 k_max_seas = 4;
+// The sea's bed: within this many metres of the camera the sea's swell knows how deep the water is under it
+// (the ground's heights the GPU foliage's tiles hold: give set_foliage_heights the tiles that far out in a
+// scene with a sea), and dies away over shallows and on dry ground (water.slang's shoaling); past it, as
+// over deep water.
+inline constexpr float k_water_bed_reach = 192.0f;
 // Something standing in running water (world::WaterObstacle, the same
 // numbers): the water's flow parts round it, piles at its nose, dips at its
 // sides, runs slow behind it with eddies shed from either side in turn,
@@ -1985,6 +1993,7 @@ struct RenderStats {
     bool wet_surfaces = false;  // wet or snowy surfaces
     bool weather_cover = false; // the cover map made (sheltered places stay dry)
     bool water_shore = false;   // the shore map read by shading this frame (the ground wet by the water)
+    bool water_bed = false;     // the sea's swell read the ground's heights this frame (its shoaling)
     u32 weather_cover_bodies = 0; // big bodies' capsules sheltering in it (k_cover_body_radius)
     u32 dust_puffs = 0;         // dust puffs drawn
     u32 foliage_kinds = 0;      // GPU foliage kinds grown this frame (their meshes ready)
@@ -3085,6 +3094,11 @@ private:
     std::vector<float> m_reflector_cover; // the most of the screen each counts for (mirror.h's `cover`)
     bool m_mirror_sea = false;            // this frame's reflector is a sea's surface
     // The shore map (FrameInput::water_shore): two, the one not in use written when a new map comes.
+    // The ground's heights as the foliage pass left them this frame, for the sea's bed (draw_water).
+    u32 m_bed_table = 0, m_bed_table_offset = 0, m_bed_mask = 0;
+    rhi::BufferHandle m_bed_pool;
+    bool m_bed_on = false;
+    bool m_bed_asked = false; // the heights' store moved on this frame (once a frame)
     rhi::TextureHandle m_shore[2];
     u32 m_shore_live = 0;
     u64 m_shore_version = 0;       // the map in m_shore[m_shore_live] (0: none)
