@@ -15,10 +15,14 @@ constexpr float k_slow = 6e-4f;           // metres a step: all but still
 constexpr u32 k_slow_steps = 240;         // steps that slow before it sleeps anyway
 constexpr float k_calm = 0.05f;           // m/s: wind this light lets it sleep
 constexpr float k_stretch = 1.002f;       // no piece ends a step longer than this, if it can be helped
-constexpr u32 k_reach_rounds = 4;         // passes along and back that see to it
+constexpr u32 k_reach_rounds = 32;        // passes along and back that see to it
 constexpr float k_max_blast_speed = 30.0f; // m/s a blast gives a line at most
 constexpr float k_ground_grip = 0.5f;     // share of its slide a point on the ground loses a step
 constexpr float k_ground_hold = 0.6f;     // how hard it holds still on the ground (of its weight)
+constexpr float k_lift = 0.005f;          // metres: lifted further by the ground in a step, it gains no speed from it
+constexpr u32 k_look_steps[2] = {97, 61}; // steps between looks at where it lies (two spans, so no swing keeps time with both)
+constexpr float k_look_still = 0.01f;     // metres: no point further from where it lay at the last look: it rests
+constexpr float k_ground_change = 0.01f;  // metres: the ground under a sleeping line moved this much: it wakes
 constexpr float k_no_floor = -1.0e30f;
 
 bool finite(const Vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
@@ -93,11 +97,12 @@ Ropes::Line::Line(const world::RopeSettings& settings, const Vec3& down) : m_set
     const u32 n = rope_points(m_settings);
     m_length = length(m_settings.end) * m_settings.slack;
     m_spacing = m_length / static_cast<float>(n - 1);
-    const Vec3 along = normalize_or_zero(m_settings.end);
     m_rest.resize(n);
+    m_snapshot.resize(n);
+    m_scratch.resize(n);
     m_inverse_mass.assign(n, 1.0f / (m_settings.weight * m_spacing));
     m_floor.assign(n, k_no_floor);
-    for (u32 i = 0; i < n; ++i) m_rest[i] = along * (m_spacing * static_cast<float>(i));
+    for (u32 i = 0; i < n; ++i) m_rest[i] = Vec3{m_spacing * static_cast<float>(i), 0.0f, 0.0f};
     m_inverse_mass[0] = 0.0f;
     if (m_settings.hold_end) m_inverse_mass[n - 1] = 0.0f;
     reset(down);
@@ -110,8 +115,12 @@ void Ropes::Line::reset(const Vec3& down_in) {
     m_asleep = false;
     m_still_steps = 0;
     m_slow_steps = 0;
+    m_look_steps = 0;
+    m_looks_still = 0;
     m_grounded = 0;
     m_time = 0.0f;
+    m_run = {1.0f, 0.0f, 0.0f};
+    m_turn = {};
     bound();
 }
 
@@ -122,7 +131,17 @@ void Ropes::Line::bound() {
         hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
     }
     m_center = (lo + hi) * 0.5f;
-    m_radius = 0.5f * length(hi - lo) + m_settings.thickness;
+    m_radius = 0.5f * length(hi - lo) + 2.0f * m_settings.thickness;
+    // The frame its pose starts from, carried on from where it was by the
+    // shortest turn (kept between poses: made afresh from the straight rope
+    // each time, it would spin where the rope runs back along itself).
+    Vec3 run = m_points[1] - m_points[0];
+    const float len = length(run);
+    if (len > 1e-6f) {
+        run = run * (1.0f / len);
+        m_turn = normalize(turn_between(m_run, run) * m_turn);
+        m_run = run;
+    }
 }
 
 float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, const Vec3& up, float air_density, u32 iterations) {
@@ -130,7 +149,7 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
     const float half = 0.5f * m_settings.thickness;
     // The air's push on a piece: half rho Cd d l |v| v over its mass (weight l), so the piece's length drops out.
     const float air = 0.5f * air_density * k_drag * m_settings.thickness / m_settings.weight;
-    const float most = m_spacing; // a point moves at most a piece's length a step
+    const float most = 3.0f * m_spacing; // a point moves at most three pieces' length a step
     float moved = 0.0f;
     for (u32 i = 0; i < n; ++i) {
         if (m_inverse_mass[i] == 0.0f) {
@@ -153,7 +172,7 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
     }
     // What a point lying on the ground slides in a step without breaking its hold: its weight's press times the grip.
     const float stick = k_ground_hold * length(gravity) * dt * dt;
-    const auto on_ground = [&]() {
+    const auto on_ground = [&](bool grips) {
         u32 lying = 0;
         for (u32 i = 0; i < n; ++i) {
             if (m_inverse_mass[i] == 0.0f || m_floor[i] <= 0.5f * k_no_floor) continue;
@@ -161,6 +180,9 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
             if (under <= -0.002f) continue; // clear of it
             ++lying;                        // on it, or all but
             if (under > 0.0f) m_points[i] = m_points[i] + up * under;
+            // (Lifted far, by ground that rose or a ledge it met: it gains no speed from that.)
+            if (under > k_lift) m_previous[i] = m_previous[i] + up * under;
+            if (!grips) continue;
             // It grips: what it slid along the ground this step is partly lost.
             const Vec3 slid = m_points[i] - m_previous[i];
             const Vec3 level = slid - up * dot(slid, up);
@@ -172,7 +194,7 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
         }
         return lying;
     };
-    (void)on_ground(); // before the pieces pull on each other: a point pressed into it would push its neighbours along it
+    (void)on_ground(true); // before the pieces pull on each other: a point pressed into it would push its neighbours along it
     for (u32 k = 0; k < iterations; ++k) {
         for (u32 i = 0; i + 1 < n; ++i) {
             const Vec3 d = m_points[i + 1] - m_points[i];
@@ -183,7 +205,7 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
             m_points[i] = m_points[i] + fix * wa;
             m_points[i + 1] = m_points[i + 1] - fix * wb;
         }
-        if (k + 1 == iterations || (k & 3u) == 3u) (void)on_ground();
+        if (k + 1 == iterations || (k & 3u) == 3u) (void)on_ground(false);
     }
     // No point farther from a held end than the rope between them is long
     // (so a taut rope is straight whatever the passes above left).
@@ -224,7 +246,23 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
         }
         if (!over) break;
     }
-    m_grounded = on_ground();
+    // Held at both ends and all but taut, the passes can end with what is left
+    // over at the first piece: shared among them all instead (reached along
+    // from the origin's end once more, and each point put between the two
+    // answers by how far along it is).
+    if (m_settings.hold_end && length(m_points[1] - m_points[0]) > m_spacing * k_stretch) {
+        m_scratch = m_points;
+        for (u32 i = 0; i + 2 < n; ++i) {
+            const Vec3 d = m_scratch[i + 1] - m_scratch[i];
+            const float len = length(d);
+            if (len > m_spacing) m_scratch[i + 1] = m_scratch[i] + d * (m_spacing / len);
+        }
+        for (u32 i = 1; i + 1 < n; ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(n - 1);
+            m_points[i] = m_scratch[i] * (1.0f - t) + m_points[i] * t;
+        }
+    }
+    m_grounded = on_ground(true); // (its grip as it lands and as it ends the step, not at each pass between)
     for (u32 i = 0; i < n; ++i) {
         if (!finite(m_points[i])) return -1.0f;
         moved = std::max(moved, length(m_points[i] - m_previous[i]));
@@ -235,17 +273,19 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
 void Ropes::Line::skin(std::vector<Mat4>& out) const {
     const u32 n = static_cast<u32>(m_points.size());
     out.resize(n);
-    const Vec3 along = normalize_or_zero(m_settings.end); // the straight rope's direction
-    Quat turn;
-    Vec3 before = along;
+    // The straight rope lies along x; its first point's frame is kept (bound()).
+    Quat turn = m_turn;
+    Vec3 before = m_run;
     for (u32 i = 0; i < n; ++i) {
-        // The way the rope runs here: between its neighbours.
-        Vec3 run = m_points[std::min(i + 1, n - 1)] - m_points[i > 0 ? i - 1 : 0];
-        const float len = length(run);
-        run = len > 1e-6f ? run * (1.0f / len) : before;
-        // Carried on from the point before by the shortest turn: no twist comes in.
-        turn = normalize(turn_between(before, run) * turn);
-        before = run;
+        if (i > 0) {
+            // The way the rope runs here: between its neighbours.
+            Vec3 run = m_points[std::min(i + 1, n - 1)] - m_points[i - 1];
+            const float len = length(run);
+            run = len > 1e-6f ? run * (1.0f / len) : before;
+            // Carried on from the point before by the shortest turn: no twist comes in.
+            turn = normalize(turn_between(before, run) * turn);
+            before = run;
+        }
         const Vec3 x = rotate(turn, Vec3{1.0f, 0.0f, 0.0f});
         const Vec3 y = rotate(turn, Vec3{0.0f, 1.0f, 0.0f});
         const Vec3 z = rotate(turn, Vec3{0.0f, 0.0f, 1.0f});
@@ -305,15 +345,16 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
     m_stats.steps = 0;
     m_stats.grounded = 0;
     if (!std::isfinite(seconds) || seconds <= 0.0) return;
-    const float dt = std::clamp(m_settings.step_seconds, 1.0f / 480.0f, 1.0f / 15.0f);
+    const float dt = clamp_or(m_settings.step_seconds, 1.0f / 480.0f, 1.0f / 15.0f, 1.0f / 60.0f);
     const float most = dt * static_cast<float>(std::max(m_settings.max_steps, 1u));
     const double reach = m_settings.distance;
     m_near.clear();
     for (const auto& [id, place] : m_places) {
         // (From the nearest of the line's sphere: a long rope's far end is still in reach.)
         const Line& line = m_lines.at(id);
-        const DVec3 d = place.position - camera;
-        const double far = std::max(std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z) - 2.0 * static_cast<double>(line.m_length), 0.0);
+        const Vec3 c = rotate(place.rotation, line.m_center);
+        const DVec3 d = place.position + DVec3{static_cast<double>(c.x), static_cast<double>(c.y), static_cast<double>(c.z)} - camera;
+        const double far = std::max(std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z) - static_cast<double>(line.m_radius), 0.0);
         if (far <= reach) m_near.push_back({far, id});
     }
     std::sort(m_near.begin(), m_near.end());
@@ -323,6 +364,8 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
     m_up.clear();
     u32 points = 0;
     const bool has_ground = ground != nullptr && static_cast<bool>(*ground);
+    const float added = static_cast<float>(std::min(seconds, static_cast<double>(most)));
+    u32 sleeping = 0; // in reach, so far
     for (const auto& [far, id] : m_near) {
         Line& s = m_lines.at(id);
         if (m_moving.size() >= m_settings.max_simulated) {
@@ -333,9 +376,26 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
         const Quat back = conjugate(place.rotation);
         // The wind at the line's middle, in its space.
         const Vec3 middle = rotate(place.rotation, s.m_center);
-        const Vec3 local_wind = rotate(back, wind_at(wind, place.position + DVec3{static_cast<double>(middle.x), static_cast<double>(middle.y),
-                                                                                static_cast<double>(middle.z)}));
+        Vec3 local_wind = rotate(back, wind_at(wind, place.position + DVec3{static_cast<double>(middle.x), static_cast<double>(middle.y),
+                                                                          static_cast<double>(middle.z)}));
+        if (!finite(local_wind)) local_wind = {};
         if (length(local_wind) > k_calm) s.wake();
+        const auto floor_under = [&](u32 i) {
+            const Vec3 w = rotate(place.rotation, s.m_points[i]);
+            const std::optional<double> h = (*ground)(place.position.x + static_cast<double>(w.x), place.position.z + static_cast<double>(w.z));
+            return h && std::isfinite(*h) ? static_cast<float>(*h - place.position.y) : k_no_floor;
+        };
+        if (s.m_asleep && has_ground && sleeping++ == m_looked) {
+            // One sleeping line a frame, each in its turn: has the ground under it changed (dug, raised, only now loaded)?
+            for (u32 i = 0; i < static_cast<u32>(s.m_points.size()); ++i) {
+                const float now = floor_under(i), was = s.m_floor[i];
+                const bool is = now > 0.5f * k_no_floor, had = was > 0.5f * k_no_floor;
+                if (is != had || (is && std::fabs(now - was) > k_ground_change)) {
+                    s.wake();
+                    break;
+                }
+            }
+        }
         if (s.m_asleep) {
             ++m_stats.asleep;
             continue;
@@ -345,23 +405,18 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
         points += count;
         const Vec3 up = rotate(back, Vec3{0.0f, 1.0f, 0.0f});
         // The ground under each point as it lies now (a frame's move behind at most: it moves a piece's length a step).
-        for (u32 i = 0; i < count; ++i) {
-            float floor = k_no_floor;
-            if (has_ground) {
-                const Vec3 w = rotate(place.rotation, s.m_points[i]);
-                const std::optional<double> h = (*ground)(place.position.x + static_cast<double>(w.x), place.position.z + static_cast<double>(w.z));
-                if (h && std::isfinite(*h)) floor = static_cast<float>(*h - place.position.y);
-            }
-            s.m_floor[i] = floor;
+        // (Not asked for on a frame too short for it to take a step.)
+        if (std::min(s.m_time, dt) + added >= dt) {
+            for (u32 i = 0; i < count; ++i) s.m_floor[i] = has_ground ? floor_under(i) : k_no_floor;
         }
         m_moving.push_back(&s);
         m_wind.push_back(local_wind);
-        m_down.push_back(up * -m_settings.gravity);
+        m_down.push_back(up * -clamp_or(m_settings.gravity, 0.0f, 100.0f, 9.81f));
         m_up.push_back(up);
     }
+    m_looked = sleeping > 0 ? (m_looked + 1) % sleeping : 0;
     // Lines out of reach drop the time they would have stepped.
     for (auto& [id, s] : m_lines) s.m_time = std::min(s.m_time, dt);
-    const float added = static_cast<float>(std::min(seconds, static_cast<double>(most)));
     const u32 iterations = std::clamp(m_settings.iterations, 1u, 64u);
     const float air = clamp_or(m_settings.air_density, 0.0f, 10.0f, 1.2f);
     std::vector<u32>& steps = m_steps;
@@ -388,7 +443,18 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
                 // each other) all but still for much longer: it sleeps.
                 s.m_still_steps = m < k_still ? s.m_still_steps + 1 : 0;
                 s.m_slow_steps = m < k_slow ? s.m_slow_steps + 1 : 0;
-                if ((s.m_still_steps >= k_still_steps || s.m_slow_steps >= k_slow_steps) && length(m_wind[k]) <= k_calm) {
+                // Or (held up by ground its length cannot quite follow, trembling
+                // on it) no further from where it lay two looks running.
+                bool rests = false;
+                if (s.m_look_steps == 0) s.m_snapshot = s.m_points;
+                if (++s.m_look_steps >= k_look_steps[s.m_looks_still & 1u]) {
+                    float far = 0.0f;
+                    for (usize i = 0; i < s.m_points.size(); ++i) far = std::max(far, length_squared(s.m_points[i] - s.m_snapshot[i]));
+                    s.m_looks_still = far < k_look_still * k_look_still ? s.m_looks_still + 1 : 0;
+                    s.m_look_steps = 0;
+                    rests = s.m_looks_still >= 2;
+                }
+                if ((s.m_still_steps >= k_still_steps || s.m_slow_steps >= k_slow_steps || rests) && length(m_wind[k]) <= k_calm) {
                     s.m_asleep = true;
                     break;
                 }
@@ -417,7 +483,7 @@ void Ropes::push(const DVec3& at, float radius, const Vec3& velocity) {
     if (!std::isfinite(radius) || radius <= 0.0f || !finite(velocity) || !std::isfinite(at.x) || !std::isfinite(at.y) || !std::isfinite(at.z)) {
         return;
     }
-    const float dt = std::clamp(m_settings.step_seconds, 1.0f / 480.0f, 1.0f / 15.0f);
+    const float dt = clamp_or(m_settings.step_seconds, 1.0f / 480.0f, 1.0f / 15.0f, 1.0f / 60.0f);
     for (auto& [id, s] : m_lines) {
         const world::Transform& place = m_places.at(id);
         const Quat back = conjugate(place.rotation);
@@ -443,7 +509,7 @@ void Ropes::blast(const DVec3& at, float radius, float impulse) {
         !std::isfinite(at.z)) {
         return;
     }
-    const float dt = std::clamp(m_settings.step_seconds, 1.0f / 480.0f, 1.0f / 15.0f);
+    const float dt = clamp_or(m_settings.step_seconds, 1.0f / 480.0f, 1.0f / 15.0f, 1.0f / 60.0f);
     for (auto& [id, s] : m_lines) {
         const world::Transform& place = m_places.at(id);
         const Quat back = conjugate(place.rotation);

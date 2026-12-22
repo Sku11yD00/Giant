@@ -38,7 +38,7 @@ std::string GrowthState::grow(const world::Scene& scene, world::EntityId id, flo
                               bool surge) {
     const world::Entity* e = scene.find(id);
     if (e == nullptr) return "no such entity";
-    if (world::hangs(e->shape)) return "a cloth has no size to grow (its mesh is its own)";
+    if (world::hangs(e->shape)) return "a cloth or rope has no size to grow (its mesh is its own)";
     if (e->mirror.on) return "a mirror does not grow (turn its mirror off first)";
     if (!std::isfinite(to) || to < k_least_size || to > k_most_size) return "size out of range";
     if (!std::isfinite(seconds) || seconds < 0.0 || seconds > k_most_seconds) return "seconds out of range";

@@ -53,7 +53,7 @@ struct RopeSettingsSim {
     double distance = 80.0;   // metres from the camera: farther ones hold still
     float step_seconds = 1.0f / 60.0f;
     u32 max_steps = 4;        // a frame
-    u32 iterations = 12;      // the pieces' lengths put back, a step
+    u32 iterations = 6;       // the pieces' lengths put back, a step (then passes from the held ends leave none stretched)
     float gravity = 9.81f;    // m/s²
     float air_density = 1.2f; // kg/m³
 };
@@ -93,7 +93,7 @@ public:
         float metres() const { return m_length; }
         float spacing() const { return m_spacing; }
         // Point 0 is the end at the origin. Where each lies on the straight
-        // rope its mesh is made as (along `end`'s direction, `spacing`
+        // rope its mesh is made as (along x from the origin, `spacing`
         // apart) and where it is now, in the line's space.
         const std::vector<Vec3>& rest() const { return m_rest; }
         const std::vector<Vec3>& points() const { return m_points; }
@@ -118,7 +118,7 @@ public:
         float advance(float dt, const Vec3& gravity, const Vec3& wind, const Vec3& up, float air_density, u32 iterations);
         void bound();
         void reset(const Vec3& down);
-        void wake() { m_asleep = false; m_still_steps = 0; m_slow_steps = 0; }
+        void wake() { m_asleep = false; m_still_steps = 0; m_slow_steps = 0; m_look_steps = 0; m_looks_still = 0; }
 
         world::RopeSettings m_settings;
         float m_length = 0.0f;
@@ -136,6 +136,12 @@ public:
         bool m_asleep = false;
         u32 m_still_steps = 0;
         u32 m_slow_steps = 0;
+        u32 m_look_steps = 0;  // since it was last looked at where it lies
+        u32 m_looks_still = 0; // looks running that found it where it lay
+        std::vector<Vec3> m_snapshot; // where it lay at the last look
+        std::vector<Vec3> m_scratch;  // a step's working copy
+        Vec3 m_run{1.0f, 0.0f, 0.0f}; // the way it ran from its first point when last bounded,
+        Quat m_turn;                  // and its pose's frame there
         u32 m_grounded = 0;
         float m_time = 0.0f; // seconds of steps not yet taken
     };
@@ -156,7 +162,8 @@ public:
     void push(const DVec3& at, float radius, const Vec3& velocity);
     // A blast: the same, but each point gains speed away from `at`: the
     // blow's `impulse` (N s) over the line's weight (at most 30 m/s), less
-    // towards the edge.
+    // towards the edge. (No point moves more than three pieces a step,
+    // so a short rope is thrown slower.)
     void blast(const DVec3& at, float radius, float impulse);
 
     const Line* find(world::EntityId id) const;
@@ -176,6 +183,7 @@ private:
     std::vector<Vec3> m_up;                                  // scratch: the world's up, in its space
     std::vector<u32> m_steps;                                // scratch
     std::vector<u8> m_broke;                                 // scratch
+    u32 m_looked = 0; // which sleeping line's ground is looked at next
     RopeStats m_stats;
 };
 

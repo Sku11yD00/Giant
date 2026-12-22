@@ -34,12 +34,16 @@ namespace giant::editor {
 // The most rings along a rope's tube and links along a chain (a longer
 // one has longer pieces, not more).
 inline constexpr u32 k_max_rope_rings = 512;
-inline constexpr u32 k_max_chain_links = 384;
+inline constexpr u32 k_max_chain_links = 192;
+// Once this many vertices of rope meshes are made in a frame, the rest wait for the next.
+inline constexpr usize k_vertices_per_frame = 4096;
 
-// The line's mesh, straight along its `end` from the origin: a rope's
+// The line's mesh, straight along x from the origin: a rope's
 // tube or a chain's links, each vertex weighted to the two points it lies
 // between (joint = point index).
 geometry::SkinnedTriangleMesh rope_mesh(const sim::Ropes::Line& line);
+// How many vertices that mesh has.
+usize rope_vertices(const sim::Ropes::Line& line);
 
 class RopeState {
 public:
@@ -78,13 +82,12 @@ public:
 private:
     // What of its settings its mesh is made from.
     struct Form {
-        Vec3 end{};
-        float slack = 0.0f;
+        float metres = 0.0f;
         float thickness = 0.0f;
         world::RopeLook look = world::RopeLook::rope;
         bool operator==(const Form&) const = default;
     };
-    static Form form_of(const world::RopeSettings& s) { return {s.end, s.slack, s.thickness, s.look}; }
+    static Form form_of(const world::RopeSettings& s) { return {sim::rope_length(s), s.thickness, s.look}; }
     struct Drawn {
         render::MeshId mesh = render::k_no_mesh;
         Form form;          // the line it was made for
