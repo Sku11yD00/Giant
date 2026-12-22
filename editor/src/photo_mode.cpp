@@ -96,10 +96,16 @@ PhotoMode::Asked PhotoMode::handle_input(const std::vector<platform::InputEvent>
             switch (e.key) {
             case Key::q: hold(4); break;
             case Key::e: hold(5); break;
+            case Key::pad_left_shoulder:
             case Key::z: hold(6); break;
+            case Key::pad_right_shoulder:
             case Key::v: hold(7); break;
+            case Key::pad_left:
             case Key::left_bracket: hold(8); break;
+            case Key::pad_right:
             case Key::right_bracket: hold(9); break;
+            case Key::pad_up: hold(12); break;
+            case Key::pad_down: hold(13); break;
             case Key::minus: hold(10); break;
             case Key::equals: hold(11); break;
             default: break;
@@ -112,9 +118,13 @@ PhotoMode::Asked PhotoMode::handle_input(const std::vector<platform::InputEvent>
             }
             switch (e.key) {
             case Key::escape: asked.leave = true; break;
+            case Key::pad_y:
             case Key::enter: asked.take = true; break;
+            case Key::pad_back:
             case Key::x: m_shot.tilt = 0.0f; break;
+            case Key::pad_x:
             case Key::h: m_shot.hide_ui = !m_shot.hide_ui; break;
+            case Key::pad_right_stick:
             case Key::f:
                 if (m_shot.focus > 0.0f) {
                     m_last_focus = m_shot.focus;
@@ -154,6 +164,7 @@ void PhotoMode::update(float seconds, float look) {
     s.yaw -= m_look_x * turn;
     s.pitch -= m_look_y * turn;
     if (m_wheel != 0.0f) s.fov *= std::pow(k_wheel_zoom, std::clamp(m_wheel, -20.0f, 20.0f));
+    if (m_held[12] != m_held[13]) s.fov *= std::pow(k_zoom_per_second, m_held[12] ? -dt : dt);
     m_look_x = m_look_y = m_wheel = 0.0f;
     s.tilt += (m_held[7] ? 1.0f : 0.0f) * k_tilt_per_second * dt - (m_held[6] ? 1.0f : 0.0f) * k_tilt_per_second * dt;
     if (s.focus > 0.0f) {
@@ -178,6 +189,29 @@ void PhotoMode::update(float seconds, float look) {
     if (m_held[4]) move -= Vec3{0.0f, 1.0f, 0.0f};
     if (m_held[5]) move += Vec3{0.0f, 1.0f, 0.0f};
     move = normalize_or_zero(move);
+    const double step = static_cast<double>(speed() * (m_fast ? k_fast : 1.0f) * dt);
+    s.position += DVec3{move.x * step, move.y * step, move.z * step};
+    m_shot = clamped(s);
+}
+
+void PhotoMode::fly_by_sticks(float move_x, float move_y, float look_x, float look_y, float rise, float seconds, float look) {
+    if (!m_on) return;
+    const auto stick = [](float v) { return std::isfinite(v) ? std::clamp(v, -1.0f, 1.0f) : 0.0f; };
+    move_x = stick(move_x), move_y = stick(move_y), look_x = stick(look_x), look_y = stick(look_y), rise = stick(rise);
+    if (move_x == 0.0f && move_y == 0.0f && look_x == 0.0f && look_y == 0.0f && rise == 0.0f) return; // (at rest)
+    const float dt = std::isfinite(seconds) ? std::clamp(seconds, 0.0f, 0.25f) : 0.0f;
+    PhotoShot s = m_shot;
+    const float turn = k_stick_degrees_per_second * dt * s.fov / 60.0f * (std::isfinite(look) ? std::clamp(look, 0.05f, 10.0f) : 1.0f);
+    s.yaw -= look_x * std::abs(look_x) * turn;
+    s.pitch += look_y * std::abs(look_y) * turn;
+    s = clamped(s);
+    EditorCamera facing;
+    facing.yaw_degrees = s.yaw;
+    facing.pitch_degrees = s.pitch;
+    const Quat q = to_view(facing).orientation;
+    const Vec3 forward = rotate(q, {0.0f, 0.0f, -1.0f});
+    const Vec3 right = rotate(q, {1.0f, 0.0f, 0.0f});
+    const Vec3 move = forward * move_y + right * move_x + Vec3{0.0f, rise, 0.0f};
     const double step = static_cast<double>(speed() * (m_fast ? k_fast : 1.0f) * dt);
     s.position += DVec3{move.x * step, move.y * step, move.z * step};
     m_shot = clamped(s);

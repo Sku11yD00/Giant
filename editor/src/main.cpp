@@ -775,6 +775,16 @@ int run(const Options& options) {
     state.translations = &translations;
     editor::CameraRigs camera_rigs; // rigs and shake over the player's view (set_camera_rig)
     state.camera_rigs = &camera_rigs;
+    const std::unique_ptr<platform::Gamepad> gamepad = platform::Gamepad::create(); // sticks, buttons as keys, rumble
+    state.gamepad = gamepad.get();
+    double pad_seconds = 1.0 / 60.0; // the last frame's time (a pad is looked for by it)
+    std::vector<platform::InputEvent> pad_events; // a frame's (kept: no allocation a frame)
+    struct PadSticks {
+        float left_x = 0.0f, left_y = 0.0f, right_x = 0.0f, right_y = 0.0f, left_trigger = 0.0f, right_trigger = 0.0f;
+    } pad_now; // the pad's sticks as this frame takes them (at rest while the window is not in front)
+    bool window_focused = true;
+    bool game_held_before = false; // the game stood still last frame (a menu, photo mode, not playing)
+    double shake_felt_in = 0.0; // seconds until a shaken view is next sent to the pad
     editor::PhotoMode photo; // the view flown round a stopped game (set_photo_mode)
     state.photo = &photo;
     editor::PhotoWriter photo_writer; // its pictures encoded and written off this thread
@@ -1438,7 +1448,23 @@ int run(const Options& options) {
             }
         }
         mark(editor::FramePhase::mcp);
-        const auto input = window->take_input_events();
+        auto input = window->take_input_events();
+        // The gamepad's buttons among them, as keys (in a menu its left stick is the d-pad too, but
+        // not while the Controls page waits for a key to bind).
+        // The editor's own panels and tools are not the pad's: its buttons count in play and in a game.
+        {
+            pad_events.clear();
+            gamepad->poll(pad_events, pad_seconds, menus.menu() != editor::GameMenus::Menu::none && !menus.listening());
+            if (play.playing() || state.game_mode) input.insert(input.end(), pad_events.begin(), pad_events.end());
+            for (const platform::InputEvent& e : input) {
+                if (e.type == platform::InputEvent::Type::focus) window_focused = e.down;
+            }
+            // (The window not in front: a stick held as it lost the focus keeps its last value; it walks nobody.)
+            pad_now = {};
+            if (const platform::GamepadState& g = gamepad->state(); window_focused) {
+                pad_now = {g.left_x, g.left_y, g.right_x, g.right_y, g.left_trigger, g.right_trigger};
+            }
+        }
         // Files dropped on the window from Explorer: copied into the folder the Assets panel shows (import_assets).
         {
             ai::Json dropped = ai::Json::array();
@@ -1483,6 +1509,7 @@ int run(const Options& options) {
         }
         const auto frame_start = std::chrono::steady_clock::now();
         float delta = std::chrono::duration<float>(frame_start - last_frame).count();
+        pad_seconds = static_cast<double>(delta);
         last_frame = frame_start;
         frame_info.frame_ms = 1000.0f * delta;
         // A cutscene being exported: this frame's time is the export's (exactly a frame's step, or 0
@@ -1581,6 +1608,8 @@ int run(const Options& options) {
                 photo_took = true;
                 const editor::PhotoMode::Asked asked = photo.handle_input(*play_input, menus.settings().keys, state.scene.key_binds);
                 photo.update(delta, menus.settings().look_sensitivity);
+                photo.fly_by_sticks(pad_now.left_x, pad_now.left_y, pad_now.right_x, menus.settings().invert_stick_y ? -pad_now.right_y : pad_now.right_y,
+                                    pad_now.right_trigger - pad_now.left_trigger, delta, menus.settings().stick_sensitivity);
                 if (asked.leave) photo.end();
             }
         }
@@ -1606,6 +1635,7 @@ int run(const Options& options) {
                 if (!escapes.empty()) play.handle_input(escapes, ui->wants_keyboard());
             } else if (!menu_took) {
                 play.handle_input(*play_input, ui->wants_keyboard());
+                play.handle_sticks(pad_now.left_x, pad_now.left_y, pad_now.right_x, pad_now.right_y, delta);
             }
             // Keys the world binds to commands (bind_key): not under a menu,
             // and none after one whose command stopped play or opened one.
@@ -1640,6 +1670,11 @@ int run(const Options& options) {
         // (A game loaded behind the loading screen that was saved in play plays from here: held still
         // from this, its first frame, as it is by a menu over play.)
         if (menus.paused() || photo.on()) game_delta = 0.0f;
+        // The game stopped (a menu, photo mode, play ended): what shook the pad stops with it.
+        if (const bool held = menus.paused() || photo.on() || !play.playing(); held != game_held_before) {
+            game_held_before = held;
+            if (held) (void)gamepad->rumble(0.0f, 0.0f, 0.0f);
+        }
         // An export taking its frames, also one a command or the panels started in this frame (after
         // begin_frame: its step none, so 0): the game's time is the export's, under a pause menu too.
         const bool export_frames = cutscene_export.taking_frames();
@@ -1769,6 +1804,14 @@ int run(const Options& options) {
             rig_targets.physics = &physics.world();
             camera_rigs.apply(state.scene, rig_targets, state.camera, game_delta);
             play.seen_from_outside = camera_rigs.drives();
+            // A shaken view is felt in the hands too (felt as it is seen: trauma squared), sent a few
+            // times a second while it lasts.
+            shake_felt_in -= static_cast<double>(delta);
+            if (const float felt = camera_rigs.trauma() * camera_rigs.trauma();
+                felt > 0.01f && game_delta > 0.0f && shake_felt_in <= 0.0 && window_focused && !export_frames) {
+                shake_felt_in = 0.05;
+                (void)editor::rumble_gamepad(state, felt, 0.6f * felt, 0.12f);
+            }
         } else {
             camera_rigs.stop();
             play.seen_from_outside = false;

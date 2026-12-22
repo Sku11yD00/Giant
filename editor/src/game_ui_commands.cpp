@@ -538,6 +538,9 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
                       {"look_sensitivity", s.look_sensitivity},
                       {"fullscreen", s.fullscreen},
                       {"vsync", s.vsync},
+                      {"vibration", s.vibration},
+                      {"stick_sensitivity", s.stick_sensitivity},
+                      {"invert_stick_y", s.invert_stick_y},
                       {"fullscreen_now", state.window != nullptr && state.window->fullscreen()},
                       {"vsync_now", state.vsync_now},
                       {"window", {s.window_width, s.window_height}},
@@ -620,6 +623,9 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
                 {"look_sensitivity", {{"type", "number"}, {"minimum", 0.25}, {"maximum", 4}}},
                 {"fullscreen", {{"type", "boolean"}}},
                 {"vsync", {{"type", "boolean"}}},
+                {"vibration", {{"type", "boolean"}, {"description", "A gamepad shakes with what the game wants felt."}}},
+                {"stick_sensitivity", {{"type", "number"}, {"minimum", 0.25}, {"maximum", 4}, {"description", "A gamepad's look stick speed."}}},
+                {"invert_stick_y", {{"type", "boolean"}, {"description", "A gamepad's look stick pushed forward looks down."}}},
                 {"language", {{"type", "string"}, {"maxLength", 16}}}}}},
          false,
          [&state, menu_json](const Json& args, CommandContext&) {
@@ -636,6 +642,9 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
              s.look_sensitivity = args.value("look_sensitivity", s.look_sensitivity);
              s.fullscreen = args.value("fullscreen", s.fullscreen);
              s.vsync = args.value("vsync", s.vsync);
+             s.vibration = args.value("vibration", s.vibration);
+             s.stick_sensitivity = args.value("stick_sensitivity", s.stick_sensitivity);
+             s.invert_stick_y = args.value("invert_stick_y", s.invert_stick_y);
              state.menus->set_settings(s);
              return CommandResult::success(menu_json());
          }});

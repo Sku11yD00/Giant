@@ -12,7 +12,7 @@ ui::Values::Strings make_engine_strings() {
         {"menu.load_game", "Load game"},
         {"menu.controls", "Controls"},
         {"menu.photo", "Photo mode"},
-        {"photo.help", "Photo mode. Your move keys fly, the mouse turns, the wheel zooms. Z V tilt, X level. F focus, [ ] nearer or farther, - = blur. H hides this. Enter takes a picture. Esc leaves."},
+        {"photo.help", "Photo mode. Move keys fly, mouse turns, wheel zooms, Z V tilt, F focus, H hides this, Enter takes a picture, Esc leaves. Gamepad: sticks fly, Y takes a picture, X hides this, Start leaves."},
         {"photo.saved", "Picture saved"},
         {"menu.settings", "Settings"},
         {"menu.quit", "Quit"},
@@ -47,6 +47,13 @@ ui::Values::Strings make_engine_strings() {
         {"settings.look_label", "Mouse speed"},
         {"settings.fullscreen_label", "Fullscreen"},
         {"settings.vsync_label", "Vsync (next start)"},
+        {"settings.vibration_label", "Gamepad vibration"},
+        {"settings.stick_label", "Stick look speed"},
+        {"settings.invert_label", "Invert stick up/down"},
+        {"key.pad_a", "Pad A"}, {"key.pad_b", "Pad B"}, {"key.pad_x", "Pad X"}, {"key.pad_y", "Pad Y"},
+        {"key.pad_lb", "Left bumper"}, {"key.pad_rb", "Right bumper"}, {"key.pad_lt", "Left trigger"}, {"key.pad_rt", "Right trigger"},
+        {"key.pad_back", "Pad Back"}, {"key.pad_ls", "Left stick click"}, {"key.pad_rs", "Right stick click"},
+        {"key.pad_up", "D-pad up"}, {"key.pad_down", "D-pad down"}, {"key.pad_left", "D-pad left"}, {"key.pad_right", "D-pad right"},
         {"settings.language_label", "Language"},
         // The Controls page ({what}: a move's or a bind's words; {key}, {other}: keys; {n}: a count). (Strings, apart
         // from the UI's values of like names: controls.title, controls.message.)

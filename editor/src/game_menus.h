@@ -79,6 +79,9 @@ public:
         float look_sensitivity = 1.0f;  // 0.25 to 4
         bool fullscreen = false;        // the window borderless over the whole of its screen
         bool vsync = true;              // frames wait for the display (a game: taken up when it next starts)
+        float stick_sensitivity = 1.0f; // a gamepad's look stick: 0.25 to 4
+        bool invert_stick_y = false;    // its look stick pushed forward looks down
+        bool vibration = true;          // a gamepad shakes with what the game wants felt (rumble_gamepad, a shaken view)
         // The window's size in points while it is not fullscreen (0: as the program makes it; else 320 to
         // 7680 by 240 to 4320).
         u32 window_width = 0, window_height = 0;
