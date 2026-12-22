@@ -382,6 +382,11 @@ void WaterMeshes::river_plume(const Plume& plume, const PlumeEnd& a, const Plume
     const usize pieces = std::clamp<usize>(static_cast<usize>(std::ceil(within / (k_plume_piece * reach))), 1, 8);
     const double run = std::hypot(c.x - a.x, c.z - a.z);
     const u32 first = static_cast<u32>(vertices.size());
+    // (The river's course carried on over the piece, where all of it lies within one turn of the course: a
+    // piece the course wraps in has none, as still water.)
+    const double period = static_cast<double>(render::k_water_course_period);
+    const double course_a = plume.course + plume.course_way * a.into, course_c = plume.course + plume.course_way * c.into;
+    const bool coursed = plume.course >= 0.0 && std::min(course_a, course_c) >= 0.0 && std::max(course_a, course_c) <= period;
     for (usize k = 0; k <= pieces; ++k) {
         const double t = static_cast<double>(k) / static_cast<double>(pieces);
         const double into = a.into + (c.into - a.into) * t;
@@ -426,16 +431,20 @@ void WaterMeshes::river_plume(const Plume& plume, const PlumeEnd& a, const Plume
         const float middle_rapids = std::max(side_rapids, plume.churn * static_cast<float>(white));
         const float flow_mid = static_cast<float>(plume.speed * carry);
         const float flow_side = static_cast<float>(plume.speed * side_carry);
-        const auto put = [&](double ox, double oz, float flow, float rapids) {
+        const auto put = [&](double ox, double oz, float flow, float rapids, double across) {
             render::WaterVertex v = vertex(x + ox, level, z + oz, static_cast<float>(tx) * flow, static_cast<float>(tz) * flow);
             v.rapids = rapids;
             v.slope_x = plume.slope_x;
             v.slope_z = plume.slope_z;
+            if (coursed) {
+                v.course_along = static_cast<float>(plume.course + plume.course_way * into);
+                v.course_across = static_cast<float>(across);
+            }
             vertices.push_back(v);
         };
-        put(-tz * half, tx * half, flow_side, side_rapids); // left
-        put(0.0, 0.0, flow_mid, middle_rapids);              // middle
-        put(tz * half, -tx * half, flow_side, side_rapids);  // right
+        put(-tz * half, tx * half, flow_side, side_rapids, 0.0);        // left
+        put(0.0, 0.0, flow_mid, middle_rapids, half);                    // middle
+        put(tz * half, -tx * half, flow_side, side_rapids, 2.0 * half);  // right
     }
     for (usize k = 0; k < pieces; ++k) {
         const u32 at = first + static_cast<u32>(3 * k);
@@ -889,6 +898,8 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                     pl.speed = std::max(w.flow, 0.0f);
                     pl.churn = downstream ? std::min(k_churn_most, pl.speed * k_churn_per_speed) : 0.0f;
                     pl.rapids = point_rapids(mouth);
+                    pl.course = std::fmod(course[mouth], static_cast<double>(render::k_water_course_period));
+                    pl.course_way = downstream ? 1.0 : -1.0;
                     // (A fall that comes down at the mouth, or just above it: its pool goes on out over the still water.)
                     if (downstream)
                         for (const Pool& pool : pools[mouth])

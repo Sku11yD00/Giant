@@ -897,8 +897,17 @@ GIANT_TEST("water meshes: a river running on into a lake or the sea carries its 
         if (c.position.x > 50.0 && c.position.x < 62.0 && std::fabs(c.position.z - 20.0) < 1e-6) churned = std::max(churned, c.rapids);
     }
     GIANT_CHECK(churned > 0.25f && churned <= WaterMeshes::k_churn_most);
-    // Out in the lake (reach: 6 widths, 36 m): the middle slows steadily, the sides sooner, the
-    // white fades, and the plume widens.
+    // The river's course runs on over the plume: every corner of the river's from its start to the plume's
+    // end has its place down the course (x here: the river is straight along x from 0), so the foam's pattern
+    // and the white's thinning with the speed carry on past the mouth, and nothing ends at a line across it.
+    usize on_plume = 0;
+    for (const render::WaterVertex& c : m.vertices()) {
+        if (std::fabs(c.position.z - 20.0) > 20.0 || c.position.x < -1e-3 || c.position.x > 86.0 + 1e-3) continue;
+        if (c.course_along < 0.0f) continue; // (the lake's own corners)
+        GIANT_CHECK(std::fabs(static_cast<double>(c.course_along) - static_cast<double>(c.position.x)) < 0.1);
+        if (c.position.x > 50.0 + 1e-3) ++on_plume;
+    }
+    GIANT_CHECK(on_plume >= 6);
     float was = 2.0f;
     double was_half = mouth.half;
     for (double x = 60.0; x <= 140.0; x += 10.0) {

@@ -179,6 +179,10 @@ private:
         double reach = 20.0, width = 1.0, half = 0.5;
         float speed = 0.0f, churn = 0.0f, rapids = 0.0f, slope_x = 0.0f, slope_z = 0.0f;
         Pool pool; // a fall's that reaches the mouth (from: at the mouth)
+        // The river's course at the mouth (render::WaterVertex::course_along there; under 0: none) and which
+        // way it runs on out (1 downstream, -1 up): the plume keeps the river's foam pattern, so the river's
+        // white thins out over it with its speed and does not end at a line across the mouth.
+        double course = -1.0, course_way = 1.0;
     };
     // One end of a piece of plume: where, its level and width, which way is
     // downstream there, and how far out from the mouth.
