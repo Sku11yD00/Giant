@@ -128,7 +128,8 @@ inline constexpr u32 material_kind(u32 flags) {
 // A terrain layer (terrain.slang's TerrainLayer): FrameInput::terrain_layers.
 struct TerrainLayer {
     float color_rough[4];
-    u32 textures[4]; // read descriptors: base colour, normal, roughness and metallic, (unused)
+    u32 textures[4]; // read descriptors: base colour, normal, roughness and metallic; then flags (1: the
+                     // third's second channel is ambient occlusion)
     float tiling;    // metres a texture repeat covers
     float min_slope; // degrees
     float max_slope;
@@ -740,9 +741,18 @@ struct ResolveExtras {
     u32 edge_room;   // the list's room (more are shaded in shading itself)
     u32 edge_width;  // the frame's pixels across and down, as the list keeps them
     u32 edge_height;
-    u32 edge_pad[2];
+    // The shore map (render::WaterShoreInput): the water's level near each place, r32_float, a
+    // texel a cell (shore_on 0: none): texel (0, 0)'s corner at camera-relative (shore_x, shore_z),
+    // shore_cell metres a texel, its levels metres over the camera's height less shore_lift.
+    u32 shore_on;
+    u32 shore;
+    float shore_x;
+    float shore_z;
+    float shore_cell;
+    float shore_lift;
 };
-static_assert(sizeof(ResolveExtras) == 576);
+static_assert(sizeof(ResolveExtras) == 592);
+static_assert(offsetof(ResolveExtras, shore_on) == 568);
 // The edge pass's buffer (ResolveExtras::edges): a header (the count asked for, the count listed),
 // then a word a pixel, then the list (a word a surface: pixel x, y and which other), then each
 // surface's light (two words: rgb as halves, then radiance's a as 0 or 1).
@@ -1090,7 +1100,7 @@ struct PostPush {
     u32 target; // write descriptor: the level made, or the histogram's bins
     u32 width;  // of what is made (the histogram: the image)
     u32 height;
-    u32 flags;  // bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read)
+    u32 flags;  // bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read); bits 6-7: a colour-blind filter's kind, bits 8-15 its strength in 255ths
     float strength;
     float levels;
     float grain;       // the image, with flags bit 4: film grain's strength

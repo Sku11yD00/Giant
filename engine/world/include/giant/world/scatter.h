@@ -52,6 +52,22 @@ usize scatter_candidates(const ScatterLayer& layer, CellCoord cell);
 void scatter_cell(std::span<const ScatterLayer> layers, u32 layer_index, const Terrain& terrain, CellCoord cell,
                   std::vector<ScatterPoint>& out, const ScatterFeatures* features = nullptr);
 
+// What baking a stretch of a path freezes of the scatter in `cell` (bake_path): the placements
+// of the graph layers that `before` (the features as they are) has there and `after` (the same,
+// the stretch marked baked, so the along nodes place nothing on it) does not, appended to `out`
+// with their layers' indices. (A layer thinned or kept apart from the along points may then also
+// place a few points `before` had not: those stay procedural.)
+struct ScatterFrozen {
+    u32 layer = 0;
+    u32 item = 0;
+    double x = 0.0, z = 0.0;
+    float scale = 1.0f, yaw = 0.0f, align = 0.0f, sink = 0.0f;
+};
+// `only`: the layers to look at (by index; none: every graph layer, hidden ones too).
+void scatter_frozen(std::span<const ScatterLayer> layers, const Terrain& terrain, CellCoord cell,
+                    const ScatterFeatures& before, const ScatterFeatures& after, std::vector<ScatterFrozen>& out,
+                    const std::vector<bool>* only = nullptr);
+
 // --- Far scatter: a cell's placements as one block, with no point kept ---
 //
 // Past where placements are drawn one by one, a cell is a canopy: a grid

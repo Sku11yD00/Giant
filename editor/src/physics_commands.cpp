@@ -2,6 +2,8 @@
 // state, not undoable), walking it as the player (play mode) and asking the
 // physics world what is where.
 #include "editor_commands.h"
+#include "road_bake.h"
+#include "scatter_placer.h"
 #include "audio_state.h"
 #include "game_menus.h"
 #include "game_saves.h"
@@ -133,6 +135,8 @@ Json physics_json(const EditorState& state) {
             {"trees", {{"trunks", f.trunks},
                        {"waiting", f.waiting},
                        {"falling", f.falling},
+                       {"spin", f.spin},
+                       {"spin_peak", f.spin_peak},
                        {"fallen", f.fallen},
                        {"chopped", f.chopped},
                        {"logs", f.logs},
@@ -788,7 +792,9 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
          "again, and a tree placed anew (another model, size or place) stands. clear_damage takes it "
          "away. Returns `cells` (changed), `tiles` (dents kept), the totals kept (`kits`, `pieces`, "
          "`trees`), `mods_kits_not_kept` (broken placements of a kit a mod brought: their damage is not "
-         "kept, the world's files hold nothing of a mod's pieces) and get_physics.",
+         "kept, the world's files hold nothing of a mod's pieces), `baked_crushed` (a trail's or road's baked "
+         "things and wear decals a stomp crushed this run, taken out of its baked stretches: `items`, "
+         "`decals`) and get_physics.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          false,
          [&state](const Json&, CommandContext& context) {
@@ -796,8 +802,26 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
              if (game_shown(state)) return CommandResult::failure(k_game_shown);
              auto kept = std::make_shared<PhysicsState::KeptDamage>(state.physics->keep_damage(
                  state.scene, state.world != nullptr ? std::span<const world::Kit>(state.world->mods_laid().kits) : std::span<const world::Kit>()));
-             if (!kept->before.empty() || !kept->after.empty() || !kept->ground.empty()) {
-                 const auto put = [&state, kept](bool after) {
+             // Baked trail and road things a stomp crushed this run go with the damage kept (live,
+             // the scatter leaves them out and the wear clears them: kept, they stay gone).
+             Crushed crushed;
+             std::shared_ptr<const world::GroundRecipe> recipe_was, recipe_is;
+             if (state.scatter != nullptr || state.road_wear != nullptr) {
+                 world::GroundRecipe after = state.scene.recipe;
+                 const ScatterPlacer* scatter = state.scatter;
+                 crushed = crush_baked(after, scatter != nullptr ? scatter->crusher_list() : std::span<const ScatterPlacer::Crusher>(),
+                                       state.road_wear != nullptr ? state.road_wear->dents() : std::span<const PhysicsState::DentMark>(),
+                                       scatter != nullptr ? scatter->layers() : std::span<const world::ScatterLayer>(),
+                                       scatter != nullptr ? scatter->crush_depth : 0.25f);
+                 if (crushed.items + crushed.decals > 0) {
+                     recipe_was = std::make_shared<const world::GroundRecipe>(state.scene.recipe);
+                     recipe_is = std::make_shared<const world::GroundRecipe>(std::move(after));
+                     state.scene.recipe = *recipe_is;
+                 }
+             }
+             if (!kept->before.empty() || !kept->after.empty() || !kept->ground.empty() || recipe_is) {
+                 const auto put = [&state, kept, recipe_was, recipe_is](bool after) {
+                     if (recipe_is) state.scene.recipe = after ? *recipe_is : *recipe_was;
                      std::unordered_set<world::CellCoord, world::CellCoordHash> cells;
                      for (const auto& [c, d] : kept->before) cells.insert(c);
                      for (const auto& [c, d] : kept->after) cells.insert(c);
@@ -824,6 +848,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
              out["pieces"] = kept->pieces;
              out["trees"] = kept->trees;
              out["mods_kits_not_kept"] = kept->kits_not_kept;
+             out["baked_crushed"] = {{"items", crushed.items}, {"decals", crushed.decals}};
              return CommandResult::success(out);
          }});
 
@@ -1071,7 +1096,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
          "ground, walls and whatever carries the player (her hand, her shoulder), never through them, and "
          "is never lower than the player's knees. The player walks and looks the same in both. `figure` is "
          "the entity drawn as the player's body (0: none; body \"none\", a mesh's feet at its origin and its "
-         "front its +z; not a decal, cloth or one that walks): it stands where the player does, facing where it looks, while the camera is back "
+         "front its +z; not a decal, cloth, rope or one that walks): it stands where the player does, facing where it looks, while the camera is back "
          "far enough to see it, and is out of sight otherwise; one with matched clips (set_animation) walks "
          "and runs as the player does. Set before or while playing and kept through play stopped and begun; "
          "another scene has no figure; not saved (a game sets it, by a key or a script). View state, not "
@@ -1093,8 +1118,8 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
                  if (id != 0) {
                      const world::Entity* e = state.scene.find(id);
                      if (e == nullptr) return CommandResult::failure("no entity " + std::to_string(id));
-                     if (e->shape == world::Shape::decal || e->shape == world::Shape::cloth) {
-                         return CommandResult::failure("a decal or cloth cannot be the player's figure");
+                     if (e->shape == world::Shape::decal || world::hangs(e->shape)) {
+                         return CommandResult::failure("a decal, cloth or rope cannot be the player's figure");
                      }
                      if (e->body != world::BodyKind::none) {
                          return CommandResult::failure("entity " + std::to_string(id) +

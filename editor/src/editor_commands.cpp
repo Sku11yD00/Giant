@@ -74,6 +74,7 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
     register_scatter_commands(registry, state);
     register_weather_commands(registry, state);
     register_clock_commands(registry, state);
+    register_road_commands(registry, state);
     register_water_commands(registry, state);
     register_people_commands(registry, state);
     register_route_commands(registry, state);
@@ -83,6 +84,7 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
     register_physics_commands(registry, state);
     register_animation_commands(registry, state);
     register_cloth_commands(registry, state);
+    register_rope_commands(registry, state);
     register_hair_commands(registry, state);
     register_pose_commands(registry, state);
     register_swing_commands(registry, state);
@@ -98,7 +100,9 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
     register_language_commands(registry, state);
     register_camera_rig_commands(registry, state);
     register_photo_commands(registry, state);
+    register_gamepad_commands(registry, state);
     register_trigger_commands(registry, state);
+    register_use_commands(registry, state);
     register_ragdoll_commands(registry, state);
     register_audio_commands(registry, state);
     register_save_commands(registry, state);

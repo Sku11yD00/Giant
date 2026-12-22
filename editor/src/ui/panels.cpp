@@ -1142,6 +1142,8 @@ void EditorPanels::draw_terrain_layers() {
             if (!l.maps.base_color.empty()) maps["base_color"] = l.maps.base_color;
             if (!l.maps.normal.empty()) maps["normal"] = l.maps.normal;
             if (!l.maps.roughness_metal.empty()) maps["roughness_metal"] = l.maps.roughness_metal;
+            if (!l.maps.roughness.empty()) maps["roughness"] = l.maps.roughness;
+            if (!l.maps.occlusion.empty()) maps["occlusion"] = l.maps.occlusion;
             if (l.maps.normal_green_down) maps["normal_green_down"] = true;
             out.push_back({{"base_color", triple_json(l.base_color)},
                            {"roughness", l.roughness},
@@ -1232,7 +1234,8 @@ void EditorPanels::draw_terrain_layers() {
             }
             if (!l.maps.empty()) {
                 std::string images;
-                for (const std::string* path : {&l.maps.base_color, &l.maps.normal, &l.maps.roughness_metal}) {
+                for (const std::string* path :
+                     {&l.maps.base_color, &l.maps.normal, &l.maps.roughness_metal, &l.maps.roughness, &l.maps.occlusion}) {
                     if (!path->empty()) images += (images.empty() ? "" : ", ") + *path;
                 }
                 ImGui::TextWrapped("Images: %s", images.c_str());
@@ -1268,7 +1271,14 @@ void EditorPanels::draw_ground_recipe() {
     // A copy: an edit replaces the scene's recipe at once, mid-draw.
     const world::GroundRecipe recipe = m_state.scene.recipe;
     // All steps as set_ground_recipe takes them (it takes the whole list).
-    const auto all = [&recipe] { return ai::Json::parse(world::save_ground_recipe(recipe)); };
+    // (A path's baked stretches named by their step, not sent as text: set_ground_recipe's baked_from.)
+    const auto all = [&recipe] {
+        ai::Json list = ai::Json::parse(world::save_ground_recipe(recipe, false));
+        for (usize k = 0; k < recipe.steps.size() && k < list.size(); ++k) {
+            if (!recipe.steps[k].baked.empty()) list[k]["baked_from"] = k;
+        }
+        return list;
+    };
     // In an open world the ground the steps reach may have to be loaded first: the command says
     // so ("loading ground") and the same steps are given again, a few times a second, until taken.
     const auto give = [this](const ai::Json& list) {
@@ -1498,6 +1508,24 @@ void EditorPanels::draw_ground_recipe() {
                         number("Road roughness", "road.roughness", s.road_roughness, 0.01f, 0.0f, 1.0f, "%.2f");
                         number("Texture size (m)", "road.tiling", s.road_tiling, 0.05f, world::k_min_road_tiling, world::k_max_road_tiling, "%.2f");
                     }
+                }
+                // Baking: its wear and the things its along-path scatter places, frozen (bake_path).
+                if (s.baked.empty()) {
+                    ImGui::TextDisabled("Procedural all along");
+                } else {
+                    usize things = 0;
+                    for (const world::BakedStretch& b : s.baked) things += b.items.size() + b.decals.size();
+                    ImGui::Text("Baked: %u stretches to %.0f m, %u things", static_cast<unsigned>(s.baked.size()),
+                                s.baked.back().to, static_cast<unsigned>(things));
+                }
+                if (ImGui::SmallButton("Bake next 64 m")) run("bake_path", {{"step", i}, {"mode", "next"}, {"length", 64}}, 0);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Freeze its wear and scatter on from where the last baked stretch ends");
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Bake whole")) run("bake_path", {{"step", i}, {"mode", "whole"}}, 0);
+                if (!s.baked.empty()) {
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("Unbake")) run("unbake_path", {{"step", i}}, 0);
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Hand every baked stretch back to the rules");
                 }
                 break;
             }
@@ -1755,6 +1783,7 @@ void EditorPanels::draw_properties() {
     if (kits) shapes.push_back("kit");
     shapes.push_back("decal");
     shapes.push_back("cloth");
+    shapes.push_back("rope");
     const char* current = world::to_string(e->shape);
     int shape = 0;
     for (usize i = 0; i < shapes.size(); ++i) {
@@ -1855,6 +1884,35 @@ void EditorPanels::draw_properties() {
         float stiffness = e->cloth.stiffness;
         if (ImGui::SliderFloat("Stiffness", &stiffness, 0.0f, 1.0f)) {
             set("cloth", {{"stiffness", std::clamp(stiffness, 0.0f, 1.0f)}});
+        }
+    }
+    if (e->shape == world::Shape::rope) {
+        float end[3] = {e->rope.end.x, e->rope.end.y, e->rope.end.z};
+        if (ImGui::DragFloat3("Other end", end, 0.02f, -100.0f, 100.0f, "%.2f m")) {
+            world::RopeSettings tried = e->rope;
+            tried.end = {end[0], end[1], end[2]};
+            if (world::rope_problem(tried).empty()) set("rope", {{"end", {end[0], end[1], end[2]}}}); // (0.05 to 100 m away)
+        }
+        bool held = e->rope.hold_end;
+        if (ImGui::Checkbox("Other end held", &held)) {
+            set("rope", {{"hold_end", held}});
+        }
+        float slack = e->rope.slack;
+        if (ImGui::SliderFloat("Slack", &slack, 1.0f, 3.0f, "%.2f x")) {
+            set("rope", {{"slack", std::clamp(slack, 1.0f, 3.0f)}});
+        }
+        float thickness = e->rope.thickness;
+        if (ImGui::SliderFloat("Thickness", &thickness, 0.005f, 0.5f, "%.3f m", ImGuiSliderFlags_Logarithmic)) {
+            set("rope", {{"thickness", std::clamp(thickness, 0.005f, 0.5f)}});
+        }
+        int look = static_cast<int>(e->rope.look);
+        const char* const looks[] = {"rope", "chain"};
+        if (ImGui::Combo("Drawn as", &look, looks, IM_ARRAYSIZE(looks))) {
+            set("rope", {{"look", looks[look]}});
+        }
+        float rope_weight = e->rope.weight;
+        if (ImGui::SliderFloat("Weight", &rope_weight, 0.01f, 50.0f, "%.2f kg/m", ImGuiSliderFlags_Logarithmic)) {
+            set("rope", {{"weight", std::clamp(rope_weight, 0.01f, 50.0f)}});
         }
     }
     if (sim::can_swing(e->shape)) {
@@ -2366,6 +2424,19 @@ void EditorPanels::draw_look() {
     float grain = r.film_grain;
     if (ImGui::SliderFloat("Film grain", &grain, 0.0f, 1.0f, "%.2f")) {
         run("set_render_settings", {{"film_grain", std::clamp(grain, 0.0f, 1.0f)}});
+    }
+    // (The view's own: a player's is the game's Accessibility page.)
+    static const char* const filters[] = {"None", "Protanopia (red-weak)", "Deuteranopia (green-weak)", "Tritanopia (blue-weak)"};
+    static_assert(IM_ARRAYSIZE(filters) == render::k_colour_filter_count);
+    int filter = static_cast<int>(static_cast<u32>(r.colour_filter) % render::k_colour_filter_count);
+    if (ImGui::Combo("Colour-blind filter", &filter, filters, IM_ARRAYSIZE(filters))) {
+        run("set_render_settings", {{"colour_filter", render::k_colour_filter_names[filter]}});
+    }
+    if (r.colour_filter != render::ColourFilter::none) {
+        float filter_strength = r.colour_filter_strength;
+        if (ImGui::SliderFloat("Filter strength", &filter_strength, 0.0f, 1.0f, "%.2f")) {
+            run("set_render_settings", {{"colour_filter_strength", std::clamp(filter_strength, 0.0f, 1.0f)}});
+        }
     }
     ImGui::SeparatorText("Depth of field");
     if (m_state.shot_focus > 0.0f) {

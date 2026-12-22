@@ -105,6 +105,12 @@ struct Extras {
     uint edge_room;
     uint edge_width;
     uint edge_height;
+    // The shore map (the water's level near each place; shore_on 0: none): shore_wet below.
+    uint shore_on;
+    uint shore;
+    float2 shore_origin;
+    float shore_cell;
+    float shore_lift;
 };
 
 Extras load_extras(uint descriptor, uint offset) {
@@ -254,7 +260,76 @@ Extras load_extras(uint descriptor, uint offset) {
     o.edge_room = ed.w;
     o.edge_width = es.x;
     o.edge_height = es.y;
+    const uint2 sh = b.Load2(at + 568);
+    const float4 sp = asfloat(b.Load4(at + 576));
+    o.shore_on = sh.x;
+    o.shore = sh.y;
+    o.shore_origin = sp.xy;
+    o.shore_cell = sp.z;
+    o.shore_lift = sp.w;
     return o;
+}
+
+// How wet the water beside it leaves a surface at `world` (camera-relative): x, a film of water on it (0 to 1:
+// wet_surface's: only within k_shore_wet of the level, where the water laps), y, how far it is soaked without
+// one (under the water and up the damp band: darker where porous, no gloss of its own). By the shore map (render::WaterShoreInput: the level of the water
+// over each place or nearest it, and how many cells off, its ring): wholly wet from the level to k_shore_wet
+// metres over it (what the water laps and splashes), damp, fading out, to k_shore_damp over it (what it soaks
+// up into: a bank's dark band). The level and ring between its texels' middles, those with water near.
+// From the second ring out the band thins to nothing by the third, and what lies under the level dries with
+// it and by a metre under: the map's reach ends on no line, and the dry side of a dam, a cellar by a lake, are
+// not the water's bed. `ground`: what the band over the water is for (the terrain, the static world); a
+// person's clothes, hair and grass on the bank are wet only where they are in the water.
+static const float k_shore_cells = 256.0;  // texels a side (renderer.h k_water_shore_cells)
+static const float k_shore_none = -1.0e29; // under this: no water near (renderer.h k_water_shore_none)
+static const float k_shore_wet = 0.06;     // metres over the water wholly wet
+static const float k_shore_damp = 0.4;     // metres over the water damp no more
+static const float k_shore_far = 104.0;    // metres from the camera it has faded out by (the map reaches 112 at the least)
+float2 shore_wet(Extras e, float3 world, bool ground) {
+    if (e.shore_on == 0u) {
+        return float2(0.0, 0.0);
+    }
+    // (By the distance, not the map's rim: the map moving to another square changes nothing seen.)
+    const float inside = saturate((k_shore_far - length(world.xz)) / 16.0);
+    const float2 at = (world.xz - e.shore_origin) / e.shore_cell - 0.5;
+    if (!(inside > 0.0 && all(at >= 0.0) && all(at < k_shore_cells - 1.0))) {
+        return float2(0.0, 0.0);
+    }
+    const int2 t = int2(at);
+    const float2 u = at - float2(t);
+    Texture2D<float> map = read_texture_float(e.shore);
+    const float4 level = float4(map.Load(int3(t, 0)), map.Load(int3(t + int2(1, 0), 0)), map.Load(int3(t + int2(0, 1), 0)),
+                                map.Load(int3(t + int2(1, 1), 0)));
+    const float4 known = float4(level.x > k_shore_none ? 1.0 : 0.0, level.y > k_shore_none ? 1.0 : 0.0,
+                                level.z > k_shore_none ? 1.0 : 0.0, level.w > k_shore_none ? 1.0 : 0.0);
+    const float4 w = float4((1.0 - u.x) * (1.0 - u.y), u.x * (1.0 - u.y), (1.0 - u.x) * u.y, u.x * u.y) * known;
+    const float sum = w.x + w.y + w.z + w.w;
+    if (sum <= 1e-4) {
+        return float2(0.0, 0.0);
+    }
+    // (Each known level as far over the surface as it is: unknown ones, huge and negative, never multiplied.
+    // A level's two lowest bits are its ring: millionths of it.)
+    const float4 over = (world.y + e.shore_lift) - known * level;
+    const float4 rings = float4(asuint(level) & 3u);
+    const float above = dot(over, w) / sum;
+    // (Where a texel has none it is a ring past the last: the fourth.)
+    const float ring = dot(rings, w) + (1.0 - sum) * 4.0;
+    // Whole to the first ring, none from the third.
+    const float reach = saturate(1.5 - 0.5 * ring);
+    const float top = k_shore_damp * reach;
+    float damp = saturate((top - above) / max(top - k_shore_wet * reach, 1e-3));
+    damp *= damp;
+    if (above > 0.0 && !ground) {
+        damp = 0.0;
+    }
+    // Under the level: away from the water itself (past the first ring) by a metre under it no more.
+    const float beside = saturate(ring - 1.0);
+    const float wet = damp * inside * lerp(1.0, reach * saturate((above + 1.0) / 0.5), above < 0.0 ? beside : 0.0);
+    // (A film only where the water laps, k_shore_wet either side of the level: deeper the water itself is over
+    // it, and higher the ground is damp, dark and matt. Filmed all the way up the band it mirrored the sky,
+    // which from a standing eye made up for its darkening: no band was seen beside a lake or a river.)
+    const float film = saturate(1.0 - abs(above) / k_shore_wet);
+    return float2(wet * film, wet * (1.0 - film));
 }
 
 // How much of the sun (x) and of the sky (y) the grass lets through to `world` (camera-relative;
@@ -335,7 +410,7 @@ float hair_shade(Extras e, float3 sun_direction, float3 world) {
 float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pixel, out float through, out float first,
                       out float cloud_end, out float cloud_through) {
     // The scene fogged over its whole distance, then the clouds over it,
-    // themselves fogged only over the distance to the first of them.
+    // themselves fogged sample by sample in their march.
     // `through`: how much of the scene's own light comes through.
     // The clear air first (the physical sky's aerial perspective), then the fog.
     const Air air = aerial_at(s, pixel, distance < 1.0e30 ? distance : 0.0);
@@ -350,23 +425,29 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
     const bool shaded = shaft.a < 0.9999;
     const float shade = shaded ? fog_sun_share(s) * (1.0 - shaft.a) : 0.0;
     const float reach_t = shaded ? fog_transmittance(s, dir, min(distance, s.fog_light_far)) : 1.0;
-    color = color * t + fog * (1.0 - t - shade * (1.0 - reach_t));
+    float fog_lit; // (the share of the fog's light that is not in a storm's shade)
+    const float4 cloud = clouds_at(s, pixel, distance, first, cloud_end, fog_lit);
+    color = color * t + fog * ((1.0 - t - shade * (1.0 - reach_t)) * fog_lit);
+    if (fog_lit < 0.9999 && t < 0.9999) {
+        color += fog_shade_color(s, dir) * ((1.0 - t) * (1.0 - fog_lit));
+    }
     through = air_through * t;
-    const float4 cloud = clouds_at(s, pixel, distance, first, cloud_end);
     cloud_through = cloud.a;
     if (cloud.a >= 0.9999) {
         return color + shaft.rgb;
     }
     through = air_through * t * cloud.a;
-    const float near_t = fog_transmittance(s, dir, min(first, 30000.0));
-    const float near_reach_t = shaded ? fog_transmittance(s, dir, min(first, s.fog_light_far)) : 1.0;
-    // The clouds seen through the air before them (the scene's own air
-    // already holds that part's light, but only as much as the clouds let through).
-    const Air near_air = aerial_at(s, pixel, first);
+    // The clouds as the march saw them through the air and the fog before them (cs_clouds,
+    // each sample at its own distance: the scene's own air and fog already hold their part's
+    // light, but only as much as the clouds let through).
     // (By night as the rods see it: the air's tint over the moonlit clouds goes grey with them.)
-    const float3 cloud_light = night_seen_by(s.night, cloud.rgb * near_air.through + near_air.light * (1.0 - cloud.a));
-    color = color * cloud.a + cloud_light * near_t +
-            fog * ((1.0 - near_t - shade * (1.0 - near_reach_t)) * (1.0 - cloud.a));
+    color = color * cloud.a + night_seen_by(s.night, cloud.rgb);
+    if (shaded) {
+        // (The fog before the clouds darker by the share of it the sun does not reach, as the
+        // fog over the scene beside them is: the light shafts.)
+        const float near_reach_t = fog_transmittance(s, dir, min(first, s.fog_light_far));
+        color = max(color - fog * (shade * (1.0 - near_reach_t) * (1.0 - cloud.a) * fog_lit), float3(0.0, 0.0, 0.0));
+    }
     return color + shaft.rgb;
 }
 

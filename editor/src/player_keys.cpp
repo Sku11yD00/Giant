@@ -11,8 +11,14 @@ using platform::Key;
 
 namespace {
 
-constexpr std::array<std::string_view, k_player_actions> k_action_names = {"forward", "back", "left", "right", "run", "jump", "down"};
+constexpr std::array<std::string_view, k_player_actions> k_action_names = {"forward", "back", "left", "right", "run", "jump", "down", "use"};
 bool real(Key key) { return key != Key::unknown && static_cast<usize>(key) < static_cast<usize>(Key::count); }
+
+// The move that keeps `key` from the binds: any but use (its key runs a bind while no use point is shown).
+std::optional<PlayerAction> keeping_move(const PlayerKeys& keys, Key key) {
+    const std::optional<PlayerAction> move = keys.action_of(key);
+    return move && *move != PlayerAction::use ? move : std::nullopt;
+}
 
 std::string shown(Key key) {
     const std::string_view n = key_name(key);
@@ -51,14 +57,18 @@ bool key_kept_from_moved_binds(Key key) {
 
 PlayerKeys PlayerKeys::defaults() {
     PlayerKeys k;
-    const auto set = [&](PlayerAction a, Key first, Key second = Key::unknown) { k.actions[static_cast<usize>(a)] = {first, second}; };
+    const auto set = [&](PlayerAction a, Key first, Key second = Key::unknown, Key pad = Key::unknown) {
+        k.actions[static_cast<usize>(a)] = {first, second, pad};
+    };
     set(PlayerAction::forward, Key::w);
     set(PlayerAction::back, Key::s);
     set(PlayerAction::left, Key::a);
     set(PlayerAction::right, Key::d);
-    set(PlayerAction::run, Key::left_shift, Key::right_shift);
-    set(PlayerAction::jump, Key::space);
-    set(PlayerAction::down, Key::c);
+    // (A gamepad walks and looks with its sticks; its buttons are each move's third key.)
+    set(PlayerAction::run, Key::left_shift, Key::right_shift, Key::pad_left_stick);
+    set(PlayerAction::jump, Key::space, Key::unknown, Key::pad_a);
+    set(PlayerAction::down, Key::c, Key::unknown, Key::pad_b);
+    set(PlayerAction::use, Key::e, Key::unknown, Key::pad_x);
     return k;
 }
 
@@ -82,7 +92,8 @@ Key PlayerKeys::bind_key(std::string_view authored) const {
 }
 
 const world::KeyBind* PlayerKeys::bind_of(Key key, std::span<const world::KeyBind> binds) const {
-    if (!real(key) || action_of(key)) return nullptr; // (a move's key: the move wins)
+    // (A move's key: the move wins. But use's: it takes its key only while a use point is shown, KeyBinds::use_shown.)
+    if (!real(key) || keeping_move(*this, key)) return nullptr;
     // A bind the player moved onto it, else one authored on it that was not moved away. (No
     // key_from_name per bind: a press is a few dozen comparisons.)
     for (const Moved& m : moved) {
@@ -123,18 +134,43 @@ std::string PlayerKeys::set_action(PlayerAction action, usize slot, Key key, std
         return refuse(KeyRefusalCode::not_for_move, Key::unknown, {}, "'" + shown(key) + "' is not for a move (Esc is the menus')");
     const Key old = actions[a][slot];
     if (key == old) return {};
+    // (Use shares its key with a bind: putting use on a bind's key moves no bind, and a move that takes
+    // use's key gives its old one to use and to a bind that was on it alike.)
+    const bool is_use = action == PlayerAction::use;
+    Key* from_use = nullptr;
     if (key != Key::unknown) {
         // Another move's: that one takes this slot's key.
-        for (usize a2 = 0; a2 < k_player_actions; ++a2) {
+        for (usize a2 = 0; a2 < k_player_actions && from_use == nullptr; ++a2) {
             for (usize s2 = 0; s2 < k_slots; ++s2) {
                 if (actions[a2][s2] != key) continue;
+                if (static_cast<PlayerAction>(a2) == PlayerAction::use && !is_use) {
+                    from_use = &actions[a2][s2];
+                    break;
+                }
+                // (Use taking a move's key: a bind that shared use's old key goes with use, not with the move.)
+                if (const world::KeyBind* shared = is_use && a2 != a && old != Key::unknown ? bind_of(old, binds) : nullptr) {
+                    const bool kept = std::any_of(moved.begin(), moved.end(), [&](const Moved& m) { return m.from == shared->key; });
+                    if (!kept && moved.size() >= k_most_moved && key_from_name(shared->key) != key)
+                        return refuse(KeyRefusalCode::too_many, Key::unknown, {}, "too many binds moved");
+                    if (key_kept_from_moved_binds(key)) {
+                        const std::string& what = shared->label.empty() ? shared->command : shared->label;
+                        return refuse(KeyRefusalCode::bind_cannot_take, key, what,
+                                      "'" + shown(old) + "' is also the key of '" + what + "', which cannot take '" + shown(key) +
+                                          "' (a bind takes no modifier): give that one another key first");
+                    }
+                    const std::string authored = shared->key;
+                    actions[a2][s2] = Key::unknown; // (so the bind's move sees K free of a keeping move)
+                    move_bind(authored, key);
+                }
+                // (A bind of another world moved onto the key the move now has lets it go.)
+                if (is_use && a2 != a && old != Key::unknown) std::erase_if(moved, [&](const Moved& m) { return m.to == old; });
                 actions[a2][s2] = old;
                 actions[a][slot] = key;
                 return {};
             }
         }
         // A bind's: it takes this slot's key (if a bind can be pressed with it).
-        if (const world::KeyBind* b = bind_of(key, binds)) {
+        if (const world::KeyBind* b = is_use ? nullptr : bind_of(key, binds)) {
             if (old != Key::unknown && key_kept_from_moved_binds(old)) {
                 const std::string& what = b->label.empty() ? b->command : b->label;
                 return refuse(KeyRefusalCode::bind_cannot_take, old, what,
@@ -148,7 +184,8 @@ std::string PlayerKeys::set_action(PlayerAction action, usize slot, Key key, std
         }
     }
     // (A bind of another world moved onto it lets it go.)
-    if (key != Key::unknown) std::erase_if(moved, [&](const Moved& m) { return m.to == key; });
+    if (key != Key::unknown && !is_use) std::erase_if(moved, [&](const Moved& m) { return m.to == key; });
+    if (from_use != nullptr) *from_use = old;
     actions[a][slot] = key;
     return {};
 }
@@ -165,16 +202,21 @@ std::string PlayerKeys::set_bind(std::string_view authored, Key key, std::span<c
     }
     Key old = bind_key(authored);
     if (key == old) return {};
-    if (action_of(old)) old = Key::unknown; // (a move took it since, in another world: the bind had none to give)
+    if (keeping_move(*this, old)) old = Key::unknown; // (a move took it since, in another world: the bind had none to give)
     const bool kept = std::any_of(moved.begin(), moved.end(), [&](const Moved& m) { return m.from == authored; });
     if (!kept && moved.size() >= k_most_moved && key_from_name(authored) != key) return refuse(KeyRefusalCode::too_many, "too many binds moved");
     if (key != Key::unknown) {
-        if (action_of(key)) {
+        if (keeping_move(*this, key)) {
             // A move's: it takes the key the bind had (and a bind of another world moved there lets it go).
             if (old != Key::unknown) std::erase_if(moved, [&](const Moved& m) { return m.to == old && m.from != authored; });
-            for (auto& slots : actions)
-                for (Key& k : slots)
-                    if (k == key) k = old;
+            // (Use, if it shared the bind's old key, shares its new one: the move has the old one alone.)
+            for (usize a = 0; a < k_player_actions; ++a) {
+                const bool is_use = static_cast<PlayerAction>(a) == PlayerAction::use;
+                for (Key& k : actions[a]) {
+                    if (k == key && !is_use) k = old;
+                    else if (is_use && old != Key::unknown && k == old) k = key;
+                }
+            }
         } else {
             for (const world::KeyBind& o : binds) {
                 if (o.key == authored || bind_key(o.key) != key) continue;
@@ -192,12 +234,13 @@ std::string PlayerKeys::set_bind(std::string_view authored, Key key, std::span<c
 
 PlayerKeys PlayerKeys::cleaned() const {
     PlayerKeys out;
-    std::bitset<static_cast<usize>(Key::count)> taken;
+    std::bitset<static_cast<usize>(Key::count)> taken, by_use;
     for (usize a = 0; a < k_player_actions; ++a) {
+        const bool is_use = static_cast<PlayerAction>(a) == PlayerAction::use; // (the last move: its keys keep none from the binds)
         for (usize s = 0; s < k_slots; ++s) {
             const Key k = actions[a][s];
-            if (key_kept_from_player(k) || taken.test(static_cast<usize>(k))) continue;
-            taken.set(static_cast<usize>(k));
+            if (key_kept_from_player(k) || taken.test(static_cast<usize>(k)) || by_use.test(static_cast<usize>(k))) continue;
+            (is_use ? by_use : taken).set(static_cast<usize>(k));
             out.actions[a][s] = k;
         }
     }

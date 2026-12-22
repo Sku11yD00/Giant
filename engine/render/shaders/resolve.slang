@@ -983,6 +983,9 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
     return sum;
 }
 
+// How much of the micro shadows from the ground layers' occlusion the sun takes (0: none).
+static const float k_micro_shadow = 0.7;
+
 // Ambient occlusion (ao.slang) at this pixel: its half-size texels round
 // it, bilinear, each weighted by how near its depth is to this pixel's
 // (so occlusion does not bleed over edges). `bend`: the bent normal less
@@ -1924,7 +1927,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 float3 far_n = !on_crown ? vn : normalize(lerp(vn, woods.xyz, on_wall ? max(slope_detail, 0.5) : slope_detail));
                 if (sky_on && !lighting_view) {
                     float far_puddle;
-                    weather_surface(sky, world, 0.0, albedo, far_rough, far_metal, far_n, vn, far_pixel, far_puddle);
+                    float far_covered;
+                    weather_surface(sky, world, 0.0, albedo, far_rough, far_metal, far_n, vn, far_pixel, far_puddle, far_covered);
                     // (No normal map's spread out here to widen a wet film's highlight: on the
                     // voxels' stepped tops it would be a hard glint that crawls.)
                     far_rough = max(far_rough, 0.3);
@@ -2080,13 +2084,17 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         n = safe_normalize(n + to_eye * max(0.0, 0.05 - dot(n, to_eye)), n);
     }
     float far_grass_light = 1.0; // (the sun and sky through far grass, terrain.slang's far_grass)
+    float layer_occlusion = 1.0; // (the ground layers' occlusion images: the sky's light in the hollows)
     if (extras.terrain_on != 0u && (material_flags & k_material_terrain) != 0u) {
         // The ground's layers, from terrain.slang's pass.
         const float4 sr = read_texture(extras.terrain_surface).Load(int3(int2(pixel), 0));
         base = sr.rgb;
         rough = sr.a;
+        // (The normal folded onto a square about +y, terrain.slang's terrain_fold; then the layers'
+        // ambient occlusion and the light through far grass.)
         const float4 tn = read_texture(extras.terrain_normal).Load(int3(int2(pixel), 0));
-        n = safe_normalize(tn.xyz, surface_n);
+        n = safe_normalize(ao_octahedral(tn.xy).xzy, surface_n);
+        layer_occlusion = saturate(tn.b);
         far_grass_light = saturate(tn.a);
         n = from_behind ? -n : n;
         metal = 0.0;
@@ -2099,6 +2107,18 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     float decal_wet;
     apply_decals(push.decals, push.decal_offset, push.tile_offset, push.entry_offset, push.tile_columns,
                  push.tile_rows, pixel, world, from_eye, n, pixel_size, base, rough, metal, emissive, decal_wet);
+    // The water beside it: the ground under it and in a band over its edge wet (shore_wet; by what the
+    // ground is, as any wet: porous earth and sand darken, rock and what is smooth gloss).
+    // (Under the water it is soaked, not filmed: darker by its pores, its gloss left to the water over it.)
+    if (!lighting_view) {
+        const bool ground = (material_flags & (k_material_skin | k_material_eye | k_material_hair_cards | k_material_blades)) == 0u &&
+                            !lobes.hair;
+        const float2 shore = shore_wet(extras, world, ground);
+        // (Darker by all of it, film and soak together: wet_surface darkens by the film again, taken out here.)
+        const float porous = saturate(rough * 1.3) * (1.0 - saturate(metal));
+        base *= lerp(1.0, 0.45, (shore.x + shore.y) * porous) / lerp(1.0, 0.45, shore.x * porous);
+        decal_wet = max(decal_wet, shore.x);
+    }
     // Voxel cones follow the dry surface: rain makes all open ground glossy,
     // and a cone on every wet pixel would cost the frame what a storm must
     // not (the wet gloss shows in the screen's reflections and the sky's).
@@ -2107,7 +2127,10 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // wet (the rain's or a wet decal's), puddles, snow
         const float across_ground = pixel_size / max(abs(dot(surface_n, from_eye)) / max(eye_distance, 1e-6), 0.1);
         float puddle;
-        weather_surface(sky, world, decal_wet, base, rough, metal, n, surface_n, across_ground, puddle);
+        float covered;
+        weather_surface(sky, world, decal_wet, base, rough, metal, n, surface_n, across_ground, puddle, covered);
+        // (Snow and standing water fill the hollows the ground layers' occlusion images shade.)
+        layer_occlusion = lerp(layer_occlusion, 1.0, covered);
         // (Standing water is flat however bumpy what is under it: its highlights as sharp as its mirror.)
         variance *= 1.0 - puddle;
     } else if (!lighting_view) {
@@ -2245,9 +2268,19 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             sun *= 1.0 - amount;
         }
     }
-    if (screen && extras.contact_on != 0u && sun > 0.0 && dot(surface_n, f.sun_direction.xyz) > 0.0) {
-        sun *= read_texture_float(extras.contact).Load(int3(int2(pixel), 0));
+    // The ground layers' occlusion images shade the sun too where it comes in low over a hollow
+    // (micro shadows from occlusion: Chan 2018), most of the way: the scan's stones cast no shadow
+    // of their own past the relief by the camera. With contact shadows the darker of the two (both
+    // know the same stones where relief is built).
+    float small_shadow = 1.0;
+    if (layer_occlusion < 1.0 && sun > 0.0) {
+        const float aperture = 2.0 * layer_occlusion * layer_occlusion;
+        small_shadow = lerp(1.0, saturate(saturate(dot(n, f.sun_direction.xyz)) + aperture - 1.0), k_micro_shadow);
     }
+    if (screen && extras.contact_on != 0u && sun > 0.0 && dot(surface_n, f.sun_direction.xyz) > 0.0) {
+        small_shadow = min(small_shadow, read_texture_float(extras.contact).Load(int3(int2(pixel), 0)));
+    }
+    sun *= small_shadow;
     // The grass's shade (foliage.h): the sun and sky through the blades over this point.
     const float2 grass = grass_through(extras, world, f.sun_direction.y);
     sun *= grass.x * far_grass_light;
@@ -2321,12 +2354,13 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     float3 spec_weight;
     float3 spec_light;
     float3 bend = float3(0.0, 0.0, 0.0);
+    // (The darker of the screen's occlusion and the ground layers' images: where relief stands both
+    // know the same hollows between the stones, and their product would count them twice.)
+    float screen_ao = 1.0;
     if (screen && extras.ao_on != 0u) {
-        float ao;
-        ambient_occlusion(extras, f, pixel, world, surface_n, ao, bend);
-        occlusion *= ao;
+        ambient_occlusion(extras, f, pixel, world, surface_n, screen_ao, bend);
     }
-    occlusion *= grass.y * far_grass_light;
+    occlusion *= min(screen_ao, layer_occlusion) * grass.y * far_grass_light;
     float3 bounced = float3(0.0, 0.0, 0.0);
     if (screen && extras.occlusion_on != 0u) {
         // Characters near: the light their bodies shut out, and give back.
@@ -2396,7 +2430,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         o.subsurface = float4(min(spread_light * through, float3(60000.0, 60000.0, 60000.0)), scatter);
     }
     const float screen_weight =
-        (extras.reflect_on & 2u) != 0u && !lobes.hair && !blade // (blades: wet grass shows no images, a ray a blade a pixel)
+        (extras.reflect_on & 2u) != 0u && !lobes.hair && !blade && !leaf // (blades and leaves: wet ones show no images, a ray each a pixel)
             ? ((extras.reflect_on & 4u) != 0u ? saturate((k_glossy_reflection_rough - rough) / k_glossy_reflection_fade)
                                               : saturate((k_screen_reflection_rough - rough) / k_reflection_fade)) *
                   (1.0 - planar) // (a mirror has its image)

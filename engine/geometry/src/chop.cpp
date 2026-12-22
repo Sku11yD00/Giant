@@ -157,7 +157,59 @@ TrunkSection trunk_section(const TriangleMesh& mesh, float y, float reach) {
         if (!measure(2.0f * out.radius)) return out;
     }
     out.found = out.radius > 0.0f;
+    if (!out.found) return out;
+    // Its outline: the farthest crossing in each step of angle (the bark, not a fold inside it),
+    // steps nothing crosses filled from their neighbours, then evened a little.
+    std::array<float, k_outline_steps> far{};
+    for (const Piece& p : pieces) {
+        const float dx = p.middle.x - out.center.x, dz = p.middle.z - out.center.z;
+        const float d = std::sqrt(dx * dx + dz * dz);
+        // (Only what is about where the bark is: a branch leaving the trunk here, or one passing
+        // close by, is not its outline; those steps are filled from their neighbours.)
+        if (d > 1.45f * out.radius || d < 0.6f * out.radius) continue;
+        float turn = std::atan2(dx, dz) / (2.0f * k_pi);
+        turn -= std::floor(turn);
+        const u32 step = std::min<u32>(static_cast<u32>(turn * static_cast<float>(k_outline_steps) + 0.5f) % k_outline_steps,
+                                       k_outline_steps - 1);
+        far[step] = std::max(far[step], d);
+    }
+    u32 filled = 0;
+    for (const float f : far) filled += f > 0.0f ? 1u : 0u;
+    if (filled * 2 < k_outline_steps) return out; // (too little to go by: round)
+    for (u32 k = 0; k < k_outline_steps; ++k) {
+        if (far[k] > 0.0f) continue;
+        float before = 0.0f, after = 0.0f;
+        for (u32 s = 1; s < k_outline_steps && before == 0.0f; ++s) before = far[(k + k_outline_steps - s) % k_outline_steps];
+        for (u32 s = 1; s < k_outline_steps && after == 0.0f; ++s) after = far[(k + s) % k_outline_steps];
+        out.outline[k] = 0.5f * (before + after);
+    }
+    for (u32 k = 0; k < k_outline_steps; ++k) {
+        if (far[k] > 0.0f) out.outline[k] = far[k];
+    }
+    const std::array<float, k_outline_steps> rough = out.outline;
+    for (u32 k = 0; k < k_outline_steps; ++k) {
+        out.outline[k] = 0.25f * rough[(k + k_outline_steps - 1) % k_outline_steps] + 0.5f * rough[k] +
+                         0.25f * rough[(k + 1) % k_outline_steps];
+
+    }
     return out;
+}
+
+bool round_enough(const TrunkSection& s) {
+    if (!(s.outline[0] > 0.0f)) return true;
+    for (const float r : s.outline) {
+        if (std::fabs(r - s.radius) > 0.06f * s.radius) return false;
+    }
+    return true;
+}
+
+float TrunkSection::reach(float angle) const {
+    if (!(outline[0] > 0.0f)) return radius;
+    float turn = angle / (2.0f * k_pi);
+    turn = (turn - std::floor(turn)) * static_cast<float>(k_outline_steps);
+    const u32 k = std::min<u32>(static_cast<u32>(turn), k_outline_steps - 1);
+    const float t = turn - static_cast<float>(k);
+    return outline[k] + (outline[(k + 1) % k_outline_steps] - outline[k]) * t;
 }
 
 TriangleMesh make_cut_face(const TrunkSection& at, bool up, u32 sides) {
@@ -175,8 +227,8 @@ TriangleMesh make_cut_face(const TrunkSection& at, bool up, u32 sides) {
     for (u32 s = 0; s < sides; ++s) {
         const float a0 = 2.0f * k_pi * static_cast<float>(s) / static_cast<float>(sides);
         const float a1 = 2.0f * k_pi * static_cast<float>(s + 1) / static_cast<float>(sides);
-        add_triangle(mesh, corner(at.center), corner(at.center + Vec3{std::sin(a0), 0.0f, std::cos(a0)} * at.radius),
-                     corner(at.center + Vec3{std::sin(a1), 0.0f, std::cos(a1)} * at.radius), normal);
+        add_triangle(mesh, corner(at.center), corner(at.center + Vec3{std::sin(a0), 0.0f, std::cos(a0)} * at.reach(a0)),
+                     corner(at.center + Vec3{std::sin(a1), 0.0f, std::cos(a1)} * at.reach(a1)), normal);
     }
     generate_tangents(mesh);
     return mesh;
@@ -220,7 +272,7 @@ TriangleMesh make_log_ends(u32 sides) {
     return mesh;
 }
 
-NotchMeshes make_notch(const TrunkSection& low, const TrunkSection& high, u32 stage, u32 stages, u32 sides) {
+NotchMeshes make_notch(const TrunkSection& low, const TrunkSection& high, u32 stage, u32 stages, u32 sides, float yaw) {
     NotchMeshes out;
     const float tall = high.center.y - low.center.y;
     if (!usable(low) || !usable(high) || !(tall > 1e-4f) || stages < 2) return out;
@@ -233,11 +285,13 @@ NotchMeshes make_notch(const TrunkSection& low, const TrunkSection& high, u32 st
     // The sloping face rises a metre a metre (an axe's 45 degrees), less where the band is too low for it.
     const float slope = std::min(1.0f, 0.9f * tall / (2.0f * deep * low.radius));
     const auto rise = [&](float a) { return std::max(std::cos(a) - back, 0.0f) * low.radius * slope; };
+    // (Angles here are the wedge's own, 0 its middle: `yaw` on, the trunk's.)
     const auto place = [&](float a, float up) { // `up`: metres over the low section
         const float t = std::clamp(up / tall, 0.0f, 1.0f);
         const Vec3 c = lerp(low.center, high.center, t);
-        const float r = low.radius + (high.radius - low.radius) * t;
-        return Vec3{c.x + std::sin(a) * r, low.center.y + up, c.z + std::cos(a) * r};
+        const float r0 = low.reach(a + yaw);
+        const float r = r0 + (high.reach(a + yaw) - r0) * t;
+        return Vec3{c.x + std::sin(a + yaw) * r, low.center.y + up, c.z + std::cos(a + yaw) * r};
     };
     // Round the trunk from -pi to pi (0: +Z), with a step at each edge of the wedge.
     std::vector<float> angles;
@@ -258,7 +312,7 @@ NotchMeshes make_notch(const TrunkSection& low, const TrunkSection& high, u32 st
     const auto bark = [&](float a, float up) {
         Vertex v;
         v.position = place(a, up);
-        v.normal = {std::sin(a), 0.0f, std::cos(a)};
+        v.normal = {std::sin(a + yaw), 0.0f, std::cos(a + yaw)};
         v.uv = {around * (a + k_pi) / (2.0f * k_pi), -(low.center.y + up)};
         return v;
     };
@@ -270,12 +324,12 @@ NotchMeshes make_notch(const TrunkSection& low, const TrunkSection& high, u32 st
         return v;
     };
     const Vec3 up{0.0f, 1.0f, 0.0f};
-    const Vec3 under = normalize_or_zero(Vec3{0.0f, -1.0f, slope});
+    const Vec3 under = normalize_or_zero(Vec3{std::sin(yaw) * slope, -1.0f, std::cos(yaw) * slope});
     for (usize k = 0; k + 1 < angles.size(); ++k) {
         const float a0 = angles[k], a1 = angles[k + 1];
         if (!(a1 - a0 > 1e-5f)) continue;
         const float mid = 0.5f * (a0 + a1);
-        const Vec3 out_dir{std::sin(mid), 0.0f, std::cos(mid)};
+        const Vec3 out_dir{std::sin(mid + yaw), 0.0f, std::cos(mid + yaw)};
         const bool cut = std::cos(mid) > back;
         const float u0 = cut ? rise(a0) : 0.0f, u1 = cut ? rise(a1) : 0.0f;
         // The bark from the wedge's upper lip (or the band's foot) to the band's top.
@@ -307,7 +361,13 @@ ChopMeshes make_chop_meshes(const TriangleMesh& trunk, float height, float notch
     if (out.stump.indices.empty() || out.top.indices.empty()) return out;
     out.stump_face = make_cut_face(out.cut, true);
     out.top_face = make_cut_face(out.cut, false);
-    for (u32 stage = 1; stage < stages; ++stage) out.notches.push_back(make_notch(out.cut, out.over, stage, stages));
+    out.turns = round_enough(out.cut) && round_enough(out.over) ? 1 : k_chop_turns;
+    for (u32 turn = 0; turn < out.turns; ++turn) {
+        const float yaw = 2.0f * k_pi * static_cast<float>(turn) / static_cast<float>(out.turns);
+        for (u32 stage = 1; stage < stages; ++stage) {
+            out.notches.push_back(make_notch(out.cut, out.over, stage, stages, k_chop_sides, yaw));
+        }
+    }
     out.ok = true;
     return out;
 }

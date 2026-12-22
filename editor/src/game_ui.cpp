@@ -2,6 +2,7 @@
 #include "translations.h"
 
 #include "editor_commands.h"
+#include "game_menus.h"
 #include "game_saves.h"
 #include "play_state.h"
 #include "viewport_camera.h"
@@ -84,6 +85,36 @@ std::vector<GameUi::ShownLine> GameUi::subtitle_lines() const {
 }
 
 void GameUi::stop_speech() { m_spoken.clear(); }
+
+void GameUi::set_prompt(std::string_view key, const std::string& label) {
+    if (!m_prompt_text.empty() && m_prompt_key == key && m_prompt_label == label) return;
+    m_prompt_key = key;
+    m_prompt_label = label;
+    std::string shown;
+    if (!key.empty()) {
+        const std::string* said = values.string("key." + m_prompt_key);
+        shown = "[" + (said != nullptr ? *said : GameMenus::key_shown(key)) + "]";
+    }
+    if (!label.empty()) {
+        if (!shown.empty()) shown += ' ';
+        shown += localized(label);
+    }
+    // (A language's string may be long and of many lines: the prompt is one short line.)
+    constexpr usize k_most = 160;
+    if (shown.size() > k_most) {
+        usize n = k_most;
+        while (n > 0 && (static_cast<unsigned char>(shown[n]) & 0xC0) == 0x80) --n; // (not through a character)
+        shown.resize(n);
+    }
+    for (char& ch : shown) {
+        if (static_cast<unsigned char>(ch) < 0x20 || ch == 0x7f) ch = ' ';
+    }
+    m_prompt_text = shown.empty() ? std::string("[ ]") : std::move(shown);
+}
+
+void GameUi::clear_prompt() {
+    if (!m_prompt_text.empty()) m_prompt_text.clear(); // (made again when next shown: the language may have changed)
+}
 
 void GameUi::toast(std::string text, double seconds) {
     if (text.size() > k_max_toast_bytes) {
@@ -428,12 +459,16 @@ void GameUi::update(const EditorState& state, double seconds, float width, float
         line_style.shadow = std::max(1.0f, 2.0f * s);
         const std::vector<ShownLine> lines = subtitle_lines();
         const float pad_x = 16.0f * s, pad_y = 6.0f * s, gap = 8.0f * s;
+        const float band = std::isfinite(subtitles.background) ? std::clamp(subtitles.background, 0.0f, 1.0f) : 0.6f;
+        // (0.6, the default: the 150 of 255 it always was; 1: solid.)
+        const u8 band_alpha = static_cast<u8>(std::lround(band <= 0.6f ? band * 250.0f : 150.0f + (band - 0.6f) * 262.5f));
         for (auto it = lines.rbegin(); it != lines.rend(); ++it) {
             const std::string shown = subtitles.speaker_names && !it->speaker.empty() ? it->speaker + ": " + it->text : it->text;
             const ui::Vec2 size_px = ui::measure(*m_font, shown, line_style);
             const float y = bottom - size_px.y;
-            m_canvas.rect({area_cx - 0.5f * size_px.x - pad_x, y - pad_y, size_px.x + 2.0f * pad_x, size_px.y + 2.0f * pad_y},
-                          ui::rgba(8, 10, 12, 150));
+            if (band_alpha != 0)
+                m_canvas.rect({area_cx - 0.5f * size_px.x - pad_x, y - pad_y, size_px.x + 2.0f * pad_x, size_px.y + 2.0f * pad_y},
+                              ui::rgba(8, 10, 12, band_alpha));
             line_style.color = ui::rgba(255, 255, 255, 255);
             m_canvas.text({area_cx - 0.5f * line_style.wrap, y}, shown, line_style);
             bottom = y - 2.0f * pad_y - gap;
@@ -458,6 +493,20 @@ void GameUi::update(const EditorState& state, double seconds, float width, float
         style.color = ui::rgba(255, 255, 255, alpha(255.0f));
         m_canvas.text({area_cx - 0.5f * style.wrap, y}, toast_text, style); // (centred within the wrap's width)
         bottom = y - 2.0f * pad_y - gap;
+    }
+    // The use prompt: below the middle of the view, on a dark band.
+    if (!m_prompt_text.empty()) {
+        ui::TextStyle prompt_style;
+        prompt_style.size = 28.0f * s;
+        prompt_style.align = ui::Align::center;
+        prompt_style.wrap = std::max(1.0f, std::min(1000.0f * s, m_area.w - 64.0f * s));
+        prompt_style.shadow = std::max(1.0f, 2.0f * s);
+        prompt_style.color = ui::rgba(255, 255, 255, 255);
+        const ui::Vec2 size = ui::measure(*m_font, m_prompt_text, prompt_style);
+        // (Above the subtitles and toasts when they reach that high; never off the top.)
+        const float y = std::max(m_area.y + pad_y, std::min(std::round(m_area.y + 0.62f * m_area.h), bottom - size.y - pad_y));
+        m_canvas.rect({area_cx - 0.5f * size.x - pad_x, y - pad_y, size.x + 2.0f * pad_x, size.y + 2.0f * pad_y}, ui::rgba(10, 12, 14, 170));
+        m_canvas.text({area_cx - 0.5f * prompt_style.wrap, y}, m_prompt_text, prompt_style);
     }
     // The fade, over everything.
     if (m_fade_alpha > 0.0f)

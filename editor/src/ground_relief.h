@@ -87,6 +87,26 @@ float relief_at(const ReliefInput& in, double x, double z, float height, float s
 // normal maps shade the stones, as before; the mesh gives their outline
 // and shadows).
 TileSurface relief_surface(const ReliefInput& in);
+// The surface's cluster hierarchy. A big one (k_relief_cut_triangles and over) is cut into four
+// quarters built at the same time on `jobs`' threads and the calling one (the vertices on the
+// cuts locked, so the quarters meet at every detail), then joined as one mesh: the build is
+// single-threaded and takes about two seconds a million triangles.
+// (A tile at the default detail, 295,000 triangles, is built whole: half a second of one worker
+// keeps up with a walk, and a cut holds a thousand triangles more at the tile's coarsest level.)
+inline constexpr usize k_relief_cut_triangles = 400'000;
+geometry::ClusterMesh relief_clusters(const TileSurface& surface, JobSystem& jobs,
+                                      usize cut_triangles = k_relief_cut_triangles);
+
+// Detail by distance: a tile takes the whole `detail` only where the camera is within
+// k_relief_full_metres of it (a vertex 6 cm apart is a pixel at some 60 m: farther tiles at the
+// most detailed settings were paid for in seconds and memory and never drawn), half of it within
+// k_relief_half_metres, a quarter beyond; never under the default 6 (or `detail`, if less).
+inline constexpr double k_relief_full_metres = 24.0;
+inline constexpr double k_relief_half_metres = 88.0;
+u32 relief_detail_at(u32 detail, double metres);
+// About how much memory relief takes at these settings at most (bytes): the tiles in reach and
+// those kept a tile beyond, at their details by distance, some 150 bytes a triangle.
+u64 relief_memory(u32 detail, i32 reach, u32 samples);
 
 struct GroundReliefStats {
     u32 tiles = 0;     // drawn with relief
@@ -96,6 +116,7 @@ struct GroundReliefStats {
     bool held = false; // none is built now: the camera flies fast or high (max_speed, max_height)
     u64 built = 0;     // ever
     u64 triangles = 0; // in the drawn relief meshes, at full detail
+    u32 finest = 0;    // the most detail a drawn tile has (by distance: `detail` only by the camera)
     float last_build_ms = 0.0f; // the last build's time on its worker
 };
 
@@ -149,6 +170,9 @@ private:
         u64 pending_key = 0;
         u64 wanted = 0;      // the build in flight's key (0: none)
         u64 failed = 0;      // a key whose mesh the renderer did not take: not built again
+        u32 detail = 0;         // `mesh`'s (by distance when it was built: never built again for less)
+        u32 pending_detail = 0;
+        u32 wanted_detail = 0;  // the build in flight's
         u32 triangles = 0;
         u32 pending_triangles = 0;
         bool counted = false; // (without a renderer: counted as drawn)
@@ -156,6 +180,7 @@ private:
     struct Result {
         world::CellCoord cell;
         u64 key = 0;
+        u32 detail = 0;
         std::shared_ptr<render::PreparedMesh> mesh; // (none without a renderer)
         u32 triangles = 0;
         float ms = 0.0f;
@@ -165,8 +190,8 @@ private:
         bool done = false;
     };
 
-    u64 key_of(const world::Terrain& terrain, world::CellCoord cell) const;
-    void start(const world::Terrain& terrain, world::CellCoord cell, Tile& tile, u64 key);
+    u64 key_of(const world::Terrain& terrain, world::CellCoord cell, u32 tile_detail) const;
+    void start(const world::Terrain& terrain, world::CellCoord cell, Tile& tile, u64 key, u32 tile_detail);
     void drop(world::CellCoord cell, Tile& tile);
     void commit(world::CellCoord cell, Tile& tile); // its pending mesh takes the tile's place
     void take_results(const world::Terrain& terrain);
@@ -192,6 +217,10 @@ private:
     std::vector<Result> m_done;
     std::vector<std::pair<std::string, std::shared_ptr<const ReliefImage>>> m_read;
     WaitGroup m_work;
+    // A big tile's quarters (relief_clusters): three workers a step behind the frame's own threads,
+    // and the tile's job itself. Their own pool: a tile's job waiting for its quarters can only help
+    // with quarters, never start another whole tile inside itself.
+    JobSystem m_quarters{3, JobSystem::Pace::deferred};
     JobSystem m_jobs{4}; // (one busy in play: `builds`); last: destroyed (finishing its jobs) first
 };
 

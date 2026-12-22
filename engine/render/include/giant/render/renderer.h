@@ -461,6 +461,9 @@ struct TerrainLayer {
     TextureId base_color_texture = k_no_texture;
     TextureId normal_texture = k_no_texture;
     TextureId roughness_metal_texture = k_no_texture;
+    // The roughness texture's second channel (metal's place: the ground is not metal) holds
+    // ambient occlusion: the hollows between a scan's stones take less of the sky's light.
+    bool occlusion_packed = false;
     float tiling = 4.0f;    // metres (0.05 to 1000)
     // Where a repeat of the images gets small on screen (from some 64 pixels across at 1080p,
     // sooner on ground seen at a grazing angle), they are mapped this many times larger and
@@ -972,6 +975,18 @@ struct View {
     float near_plane = 0.1f; // metres; there is no far plane (reverse-Z)
 };
 
+// A filter for a player who is colour-blind (lit views; a player's setting
+// more than a world's): the shown colour's part that such eyes cannot tell
+// apart is moved into the colours they can (daltonization: Fidaner, Lin
+// and Ozguven's, on the shown colour after the tone mapper). Reds and
+// greens that would look one colour to a protanope or a deuteranope come
+// apart in brightness and blue; a tritanope's blues and yellows in red and
+// green. Greys stay as they are. One matrix a pixel in the image's last
+// pass: no pass, no pipeline made. The numbers are post.slang's.
+enum class ColourFilter : u32 { none, protanopia, deuteranopia, tritanopia };
+inline constexpr u32 k_colour_filter_count = 4;
+inline constexpr const char* k_colour_filter_names[k_colour_filter_count] = {"none", "protanopia", "deuteranopia", "tritanopia"};
+
 // How the exposed light is brought into the screen's 0 to 1 (lit views).
 // Any of them can be changed while the game runs: the shaders pick the
 // curve by a number in the frame's constants, so no pipeline is made.
@@ -1352,6 +1367,10 @@ struct RenderSettings {
     // place (no texture, nothing kept between frames), a grain a screen
     // pixel whatever supersampling draws at.
     float film_grain = 0.0f;
+    // A colour-blind filter over the shown picture (ColourFilter; none by
+    // default) and how much of it (0 to 1).
+    ColourFilter colour_filter = ColourFilter::none;
+    float colour_filter_strength = 1.0f;
     // Depth of field (lit views; off by default, for cutscenes, photo mode
     // and close-ups): what is `dof_range` metres either side of
     // `dof_focus` metres from the camera stays sharp; beyond that it
@@ -1398,6 +1417,9 @@ struct RenderSettings {
     bool precipitation = true;
     bool wet_surfaces = true;
     bool weather_cover = true;
+    // The ground by the water wet (FrameInput::water_shore: under it and in
+    // a band over its edge, darker and glossier by what it is made of).
+    bool wet_shores = true;
     // Swaying (materials with sway or flutter, in FrameInput::wind): out to
     // wind_distance metres from the camera, fading out over its last
     // third; further away they stand still (and the far field and the
@@ -1563,6 +1585,26 @@ struct WaterVertex {
 // legs: lift, its water pushed to its rim), the ground under it (dented
 // again) and what pours in or drains away are sent when their versions
 // change. Its surface is drawn in `look`.
+// The shore map (FrameInput::water_shore): how high the water stands near
+// each place round the camera, a square of k_water_shore_cells cells a side,
+// `cell` metres each, row after row along x (rows along z), cell (0, 0)'s
+// outer corner at (origin_x, origin_z): each the level of the water over it
+// or nearest it in metres over `base` (its two lowest bits how many cells
+// off that water is, 0 to 3), or under k_water_shore_none for none.
+// The ground within a band over that level is wet (darker where it is
+// porous, glossier: the banks and beaches by what they are made of), and
+// wholly under it. Read when `version` changes (0, or the wrong count of
+// levels: none), three frames after the last at the soonest.
+inline constexpr u32 k_water_shore_cells = 256;
+inline constexpr float k_water_shore_none = -1.0e29f;
+struct WaterShoreInput {
+    std::span<const float> levels;
+    double origin_x = 0.0;
+    double origin_z = 0.0;
+    double base = 0.0;
+    float cell = 1.0f;
+    u64 version = 0;
+};
 inline constexpr u32 k_water_sim_cells = 512; // a window's side at most (its grid wider or taller: not started)
 struct WaterSimInput {
     bool on = false;
@@ -1796,6 +1838,8 @@ struct FrameInput {
     Underwater underwater;
     // Water that moves (see WaterSimInput).
     WaterSimInput water_sim;
+    // The water's level near each place round the camera (see WaterShoreInput).
+    WaterShoreInput water_shore;
     // Small foliage the GPU grows (the first k_max_foliage_kinds), and the
     // crush clock's tick now (1 to k_foliage_crush_ticks; 0: nothing bent).
     std::span<const FoliageKind> foliage;
@@ -1939,6 +1983,7 @@ struct RenderStats {
     bool falling = false;       // rain or snow drawn falling
     bool wet_surfaces = false;  // wet or snowy surfaces
     bool weather_cover = false; // the cover map made (sheltered places stay dry)
+    bool water_shore = false;   // the shore map read by shading this frame (the ground wet by the water)
     u32 weather_cover_bodies = 0; // big bodies' capsules sheltering in it (k_cover_body_radius)
     u32 dust_puffs = 0;         // dust puffs drawn
     u32 foliage_kinds = 0;      // GPU foliage kinds grown this frame (their meshes ready)
@@ -2153,6 +2198,15 @@ struct PictureLook {
     bool neutral = true; // nothing to do: the pass is as without it
 };
 PictureLook picture_look(const RenderSettings& settings);
+
+// The colour-blind filter as the image's last pass takes it: bits 6 and 7
+// of its flags the kind, bits 8 to 15 the strength in 255ths (0: no filter).
+u32 colour_filter_bits(const RenderSettings& settings);
+// A shown colour (linear, 1 the paper white) as that pass's filter leaves
+// it, and as eyes with `kind`'s deficiency see one: post.slang's numbers,
+// for tests and tools.
+Vec3 colour_filtered(const Vec3& shown, ColourFilter kind, float strength);
+Vec3 colour_seen_by(const Vec3& shown, ColourFilter kind);
 
 // Depth of field as its pass takes it (RenderSettings' dof_*, kept in
 // range): the sharp band's near and far edge, the metres over which the
@@ -3029,6 +3083,13 @@ private:
     std::vector<Reflector> m_reflectors; // the frame's and its seas' (kept between frames: no allocation)
     std::vector<float> m_reflector_cover; // the most of the screen each counts for (mirror.h's `cover`)
     bool m_mirror_sea = false;            // this frame's reflector is a sea's surface
+    // The shore map (FrameInput::water_shore): two, the one not in use written when a new map comes.
+    rhi::TextureHandle m_shore[2];
+    u32 m_shore_live = 0;
+    u64 m_shore_version = 0;       // the map in m_shore[m_shore_live] (0: none)
+    u64 m_shore_written_frame = ~u64{0}; // the frame the last was written in (none yet)
+    double m_shore_x = 0.0, m_shore_z = 0.0, m_shore_base = 0.0;
+    float m_shore_cell = 1.0f;
     rhi::BufferHandle m_water_seen;       // two u32: water pixels the water pass drew (one in 64), seas' and the rest's
     rhi::BufferHandle m_water_seen_readback[3];
     u64 m_water_seen_frame[3] = {~u64{0}, ~u64{0}, ~u64{0}};

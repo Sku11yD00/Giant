@@ -283,6 +283,38 @@ void scatter_cell(std::span<const ScatterLayer> layers, u32 layer_index, const T
     });
 }
 
+void scatter_frozen(std::span<const ScatterLayer> layers, const Terrain& terrain, CellCoord cell,
+                    const ScatterFeatures& before, const ScatterFeatures& after, std::vector<ScatterFrozen>& out,
+                    const std::vector<bool>* only) {
+    if (terrain.find(cell) == nullptr) return;
+    const Box box{cell.x * k_cell_size, cell.z * k_cell_size, (cell.x + 1) * k_cell_size, (cell.z + 1) * k_cell_size};
+    const auto order = [](const Placement& a, const Placement& b) {
+        return std::tie(a.x, a.z, a.item, a.scale, a.yaw, a.align, a.sink) <
+               std::tie(b.x, b.z, b.item, b.scale, b.yaw, b.align, b.sink);
+    };
+    std::vector<Placement> was, now, gone;
+    for (usize l = 0; l < layers.size(); ++l) {
+        const ScatterLayer& layer = layers[l];
+        // (Hidden ones too: their along nodes leave the stretch to its frozen things all the same.)
+        if (!layer.graph || layer.dense || layer.items.empty() || (only != nullptr && !(*only)[l])) continue;
+        was.clear();
+        now.clear();
+        gone.clear();
+        graph_placements(layers, l, terrain, box, was, &before);
+        graph_placements(layers, l, terrain, box, now, &after);
+        // (In the cell as placements are: its far edges the next cell's.)
+        const auto other = [&](const Placement& p) { return !(cell_of({p.x, 0.0, p.z}) == cell); };
+        std::erase_if(was, other);
+        std::erase_if(now, other);
+        std::sort(was.begin(), was.end(), order);
+        std::sort(now.begin(), now.end(), order);
+        std::set_difference(was.begin(), was.end(), now.begin(), now.end(), std::back_inserter(gone), order);
+        for (const Placement& p : gone) {
+            out.push_back({static_cast<u32>(l), p.item, p.x, p.z, p.scale, p.yaw, p.align, p.sink});
+        }
+    }
+}
+
 Canopy scatter_canopy(std::span<const ScatterLayer> layers, std::span<const std::vector<ScatterShape>> shapes,
                       const Terrain& terrain, CellCoord cell, const ScatterFeatures* features) {
     Canopy out;
@@ -527,7 +559,7 @@ std::optional<std::string> check_scatter_layer(const ScatterLayer& l, std::span<
         }
     }
     for (const ScatterItem& i : l.items) {
-        if (i.shape == Shape::decal || i.shape == Shape::cloth) return "items are cube, sphere, plane, mesh or kit";
+        if (i.shape == Shape::decal || i.shape == Shape::cloth || i.shape == Shape::rope) return "items are cube, sphere, plane, mesh or kit";
         if (i.shape == Shape::mesh && (i.mesh.empty() || i.mesh.size() > k_max_mesh_path_bytes)) {
             return "a mesh item names its file (at most 1024 bytes)";
         }

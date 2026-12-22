@@ -745,11 +745,162 @@ bool storm_bounds(float2 xz, float bound, float3 dir, out float t0, out float t1
     return t1 > 0.0;
 }
 
+// The air before the clouds, taken at each of the march's samples (not once a texel, at one
+// distance: a storm's thin rain begins at the camera and its base lies kilometres off, a far
+// tower stands behind a near veil; one distance for all of it switched the air on and off by
+// which sample the march's first was, dark and pale texels side by side, a grain of blocks).
+// A sample's light is dimmed by the air to it, and the air's own light over it is added: the
+// sky's along the ray (sample_sky: what the same air shows with nothing in it), as much of
+// it as arises before the sample. None of that from within a storm's shade (sh0 to sh1 along
+// the ray: its tower's cylinder, carried off along the sun's light): the air under a storm
+// is not sunlit, its base is dark, not veiled as bright as the sky.
+// The fog the same way (it was taken to the first sample's distance too, and where that was
+// the far one a storm seen from its rain was the fog's colour, the sky's: not there at all):
+// dimmed by the fog to the sample, the fog's light over it, a share of it in the shade.
+struct AirAlong {
+    bool on;
+    bool fog_on;
+    float3 fog;      // the fog's colour along the ray
+    float3 fog_shade; // and in a storm's shade
+    float3 sky;      // the sky's light along the ray
+    float3 rate_r;   // Rayleigh's and the haze's extinction a metre at the camera's height
+    float rate_m;
+    float3 dir;
+    float climb;     // the ray's rise a metre
+    float all;       // 1 less what gets through all of the air along the ray (green)
+    float most;      // metres the air goes on for along the ray (to the ground, looking down)
+    float sh0;       // the stretch in a storm's shade
+    float sh1;
+    float shade0;    // the air's depth (green) to the stretch's ends
+    float shade1;
+    float fog0;      // what the fog lets through to them
+    float fog1;
+};
+
+// The optical depth (green) of the air along the ray from the camera to `t` metres. Flat
+// earth (within a few hundred kilometres; the round one only thins it), closed form.
+float3 air_depth_to(AirAlong a, float far) {
+    float t = far;
+    const float kr = a.climb / k_rayleigh_height;
+    const float km = a.climb / k_mie_height;
+    // (No farther than the ground, and the exponents kept in what floats hold: from high up
+    // looking down they overflowed, the haze's first.)
+    t = min(t, a.most);
+    const float lr = abs(kr * t) > 1e-3 ? (1.0 - exp(min(-kr * t, 80.0))) / kr : t;
+    const float lm = abs(km * t) > 1e-3 ? (1.0 - exp(min(-km * t, 80.0))) / km : t;
+    return a.rate_r * lr + float3(a.rate_m, a.rate_m, a.rate_m) * lm;
+}
+
+AirAlong air_along(Sky s, float3 dir) {
+    AirAlong a;
+    a.on = (s.atmosphere & 2u) != 0u;
+    a.fog_on = s.fog_density > 0.0;
+    a.fog = a.fog_on ? fog_color(s, dir) : float3(0.0, 0.0, 0.0);
+    a.fog_shade = a.fog_on ? fog_shade_color(s, dir) : float3(0.0, 0.0, 0.0);
+    a.sky = float3(0.0, 0.0, 0.0);
+    a.rate_r = float3(0.0, 0.0, 0.0);
+    a.rate_m = 0.0;
+    a.dir = dir;
+    a.climb = dir.y;
+    a.all = 1.0;
+    a.most = 3.0e5;
+    a.sh0 = 0.0;
+    a.sh1 = 0.0;
+    a.shade0 = 0.0;
+    a.shade1 = 0.0;
+    a.fog0 = 1.0;
+    a.fog1 = 1.0;
+    if (!a.on && !a.fog_on) {
+        return a;
+    }
+    if (a.on) {
+        const float h = max(s.cam_alt, 0.0);
+        a.rate_r = k_rayleigh * exp(-h / k_rayleigh_height);
+        a.rate_m = k_mie * k_mie_extinction * s.haze * exp(-h / k_mie_height);
+        // The sky's light along the ray, and all of the air it comes from. Under the horizon
+        // the sky's table holds the land's light too: the air's alone is taken as the level
+        // ray's that way (its light for its depth), so a deck seen from over it does not take
+        // on the ground's colour.
+        const float3 up = normalize(float3(dir.x, max(dir.y, 0.02), dir.z));
+        a.sky = sample_sky(s, up);
+        AirAlong level = a;
+        level.climb = up.y;
+        a.all = max(1.0 - exp(-air_depth_to(level, 3.0e5).g), 1e-3);
+        // (To the ground looking down, else out of the air.)
+        a.most = dir.y < -1e-4 ? min(h / -dir.y, 3.0e5) : 3.0e5;
+    }
+    // The storm's shade the ray meets first (the camera's own before all: the air and the fog
+    // are nearly all in the first kilometres), of two the camera is in the longer.
+    bool found = false;
+    const float2 slant = s.sun_direction.xz / max(s.sun_direction.y, 0.2);
+    for (uint i = 0u; i < s.storm_count; ++i) {
+        const Storm c = load_storm(push.params, push.params_offset, i);
+        if (c.strength < 0.3) {
+            continue;
+        }
+        const float rise = max(c.base - s.cam_alt, 0.0) * 0.5;
+        float t0;
+        float t1;
+        if (storm_bounds(c.xz - slant * rise, storm_core(c, 0.3), dir, t0, t1)) {
+            if (dir.y > 1e-5) {
+                t1 = min(t1, (c.top - s.cam_alt) / dir.y); // (not the air over its top)
+            }
+            if (t1 > t0 && (!found || t0 < a.sh0 || (t0 == a.sh0 && t1 > a.sh1))) {
+                found = true;
+                a.sh0 = t0;
+                a.sh1 = t1;
+            }
+        }
+    }
+    if (found) {
+        if (a.on) {
+            a.shade0 = air_depth_to(a, a.sh0).g;
+            a.shade1 = air_depth_to(a, a.sh1).g;
+        }
+        if (a.fog_on) {
+            a.fog0 = fog_transmittance(s, dir, min(a.sh0, 30000.0));
+            a.fog1 = fog_transmittance(s, dir, min(a.sh1, 30000.0));
+        }
+    }
+    return a;
+}
+
+// The share of the fog's light before `reach` metres (`through`: what the fog lets through
+// to there) that arises outside the storm's shade.
+float fog_lit_to(AirAlong a, float reach, float through) {
+    if (!(a.sh1 > a.sh0) || reach <= a.sh0 || through >= 0.9999) {
+        return 1.0;
+    }
+    // (The light from a stretch: what gets through to its near end less what gets through to
+    // its far one, which is no less than what gets through to `reach`.)
+    return saturate(1.0 - (a.fog0 - max(a.fog1, through)) / max(1.0 - through, 1e-4));
+}
+
+// A sample's light `in_light` at `t` metres as the camera sees it through the air and the fog.
+float3 through_air(Sky s, AirAlong a, float3 in_light, float t) {
+    float3 seen = in_light;
+    if (a.on) {
+        const float3 depth = air_depth_to(a, t);
+        // (The air's own light: from the sunlit stretches alone.)
+        // (The depth only grows along the ray: the shaded stretch's share of it from its ends'.)
+        const float shaded = clamp(depth.g, a.shade0, a.shade1) - a.shade0;
+        const float veil = saturate((1.0 - exp(-(depth.g - shaded))) / a.all);
+        seen = seen * exp(-depth) + a.sky * veil;
+    }
+    if (a.fog_on) {
+        const float reach = min(t, 30000.0); // (as far as the fog goes over the scene)
+        const float through = fog_transmittance(s, a.dir, reach);
+        const float lit = fog_lit_to(a, reach, through);
+        seen = seen * through + (a.fog * lit + a.fog_shade * (1.0 - lit)) * (1.0 - through);
+    }
+    return seen;
+}
+
 // One storm along a camera ray `dir` up to `scene` metres: its light
 // (rgb) and transmittance (a), in `first` the metres to where it begins
 // (3e38: missed) and in `end` where its march ended.
 float4 march_storm(Sky s, Storm c, float3 dir, float scene, float jitter, float3 phases, float3 above,
-                   float3 below, inout uint near_left, out float first, out float end) {
+                   float3 below, inout uint near_left, AirAlong air, out float first, out float end) {
     // (`scene`: as far as it may go: the scene, or where the clouds in front shut it.)
     first = 3.0e38;
     end = 0.0;
@@ -807,7 +958,10 @@ float4 march_storm(Sky s, Storm c, float3 dir, float scene, float jitter, float3
                 continue;
             }
         }
-        const float step = fine_left > 0u ? max(max(ds / 16.0, 40.0), t * pixel) : ds;
+        // (The last short step a share of a long one more, the pixel's own: the long steps
+        // after it fell at the same depths in every pixel, rings and columns through a storm
+        // seen from inside it.)
+        const float step = fine_left > 0u ? max(max(ds / 16.0, 40.0), t * pixel) + (fine_left == 1u ? ds * jitter : 0.0) : ds;
         if (fine_left > 0u) {
             --fine_left;
         }
@@ -832,6 +986,7 @@ float4 march_storm(Sky s, Storm c, float3 dir, float scene, float jitter, float3
                 // The rain's grey: the light under the storm.
                 in_light = above * 0.22 + below * 0.15 + s.sun_light * 0.01 + flash_light * 0.01;
             }
+            in_light = through_air(s, air, in_light, t);
             const float step_t = exp(-sigma * step);
             light += transmittance * in_light * (1.0 - step_t);
             transmittance *= step_t;
@@ -884,6 +1039,7 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
     const float scene = depth > 0.0 ? f.near_plane / depth * ray_length : 3.0e38;
     const float scene_km = min(scene * 0.001, k_no_cloud_km);
 
+    const AirAlong air = air_along(s, dir);
     float3 light = float3(0.0, 0.0, 0.0);
     float transmittance = 1.0;
     float first = k_no_cloud_km;
@@ -1030,7 +1186,8 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
                 const float3 ambient = lerp(lerp(below * 0.5 + above * 0.3, above, h), deck_light, s.cloud_cover) *
                                        lerp(0.7, 1.0, h);
                 // The sky's light from all round, scattered evenly (a third reaches the eye).
-                const float3 in_light = s.sun_light * cloud_sun_scatter(tau_to_sun(s, p), phases) + ambient * 0.33;
+                const float3 in_light =
+                    through_air(s, air, s.sun_light * cloud_sun_scatter(tau_to_sun(s, p), phases) + ambient * 0.33, t);
                 const float step_t = exp(-sigma * step);
                 // Energy-conserving: the light scattered in over the step, as it is attenuated.
                 light += transmittance * in_light * (1.0 - step_t);
@@ -1108,7 +1265,7 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
             const Storm c = load_storm(push.params, push.params_offset, i);
             float from;
             float to;
-            const float4 m = march_storm(s, c, dir, reach, jitter, phases, above, below, near_left, from, to);
+            const float4 m = march_storm(s, c, dir, reach, jitter, phases, above, below, near_left, air, from, to);
             if (m.a < 0.999) {
                 storm_light += storm_through * m.rgb;
                 storm_through *= m.a;
@@ -1131,7 +1288,13 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
     write_texture(push.target)[id.xy] = float4(min(light, float3(60000.0, 60000.0, 60000.0)), transmittance);
     // .z: where the march ended (km), so a pixel nearer than that (the far
     // field's voxels, not in depth) takes only the clouds in front of it.
-    write_texture(push.target_b)[id.xy] = float4(first, scene_km, end_km, 0.0);
+    // (The fog over the scene itself: how much of its light is out of the storm's shade.)
+    float fog_lit = 1.0;
+    if (air.fog_on) {
+        const float reach = min(scene, 30000.0);
+        fog_lit = fog_lit_to(air, reach, fog_transmittance(s, dir, reach));
+    }
+    write_texture(push.target_b)[id.xy] = float4(first, scene_km, end_km, fog_lit);
 }
 
 // The clouds' light and transmittance averaged over the 3x3 texels round
@@ -1198,7 +1361,7 @@ void cs_cloud_filter(uint3 id : SV_DispatchThreadID) {
     // mean of its neighbours' and so shown clear.)
     const float first = begin.y > 0.0 ? min(begin.x / begin.y, own_b.y) : k_no_cloud_km;
     const float last = finish.y > 0.0 ? max(finish.x / finish.y, min(first, k_no_cloud_km)) : k_no_cloud_km;
-    write_texture(push.target_b)[id.xy] = float4(first, own_b.y, min(last, k_no_cloud_km), 0.0);
+    write_texture(push.target_b)[id.xy] = float4(first, own_b.y, min(last, k_no_cloud_km), own_b.w);
 }
 
 // --- The cloud stir map: where big bodies push the clouds aside ---------------

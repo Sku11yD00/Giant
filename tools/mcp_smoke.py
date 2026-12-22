@@ -929,6 +929,10 @@ def player_gate(tool, call, check):
     left = tool("set_photo_mode", {"toggle": True})
     call("ping")
     check(not left["on"], f"photo mode left, got {left}")
+    # The gamepad: none on a test machine, and asking it to shake is no failure.
+    pad = tool("get_gamepad")
+    check("connected" in pad and pad["vibration"] is True and (pad["connected"] or tool("rumble_gamepad")["felt"] is False),
+          f"the gamepad is reported, got {pad}")
     # The pause menu's Photo mode: the menu closes and photo mode holds the game from there.
     tool("open_menu", {"menu": "pause"})
     call("ping")
@@ -953,6 +957,27 @@ def player_gate(tool, call, check):
           and zones["playing"]["last"] == {"zone": "smoke", "command": "show_toast", "enter": True, "ok": True},
           f"a trigger zone round the player runs its command in play, got {zones}")
     tool("remove_trigger", {"all": True})
+    # A use point at the player: in play it is shown with its label, and used its action runs.
+    tool("set_use", {"name": "smoke lever", "position": eye, "look": False, "through_walls": True, "label": "pull it",
+                     "actions": [{"command": "show_toast", "args": {"text": "Pulled", "seconds": 30}}]})
+    started = time.monotonic()
+    while time.monotonic() - started < 30:
+        call("ping")
+        uses = tool("get_uses")
+        if uses["playing"]["shown"] == "smoke lever":
+            break
+    check(uses["playing"]["shown"] == "smoke lever" and uses["playing"]["label"] == "pull it"
+          and uses["points"][0]["playing"]["shown"] is True, f"a use point at the player is shown in play, got {uses}")
+    check(tool("use") == {"used": "smoke lever"}, "the use command takes the point shown")
+    started = time.monotonic()
+    while time.monotonic() - started < 30:
+        call("ping")
+        uses = tool("get_uses")
+        if uses["playing"]["runs"] >= 1:
+            break
+    check(uses["playing"]["last"] == {"point": "smoke lever", "command": "show_toast", "ok": True}
+          and uses["points"][0]["playing"]["used"] == 1, f"used, its action runs, got {uses}")
+    tool("remove_use", {"all": True})
     screen = {"type": "panel", "stretch": [True, True], "children": [
         {"type": "text", "id": "ammo", "text": "Ammo {ammo}", "anchor": [1, 1], "offset": [-40, -40]},
         {"type": "button", "id": "go", "text": "Go", "size": [200, 50], "anchor": [0.5, 0.5]}]}
@@ -984,6 +1009,46 @@ def player_gate(tool, call, check):
           f"fullscreen is a game's: the editor shows it and leaves its own window alone, got {menu['settings']}")
     tool("set_game_settings", {"fullscreen": False})
     tool("set_game_settings", {"fov": 70})  # (back to the default for the play below)
+    # The Accessibility page: a colour-blind filter, the subtitles, run pressed once.
+    menu = tool("open_menu", {"menu": "access"})
+    check(menu["menu"] == "access" and menu["paused"], f"the Accessibility page opens, got {menu['menu']}")
+    menu = tool("set_game_settings", {"colour_filter": "deuteranopia", "colour_filter_strength": 0.5, "subtitle_size": 1.5,
+                                      "subtitle_background": 1.0, "run_toggle": True})
+    s = menu["settings"]
+    check(s["colour_filter"] == "deuteranopia" and s["colour_filter_strength"] == 0.5 and s["subtitle_size"] == 1.5 and
+          s["subtitle_background"] == 1.0 and s["run_toggle"] is True and s["subtitles"] is True, f"the accessibility settings are set, got {s}")
+    subs = tool("get_subtitles")
+    check(subs["size"] == 1.5 and subs["background"] == 1.0, f"the subtitles follow the player's settings, got {subs}")
+    call("ping")  # (a frame drawn through the filter)
+    subs = tool("set_subtitles", {"size": 1.0, "background": 0.6})
+    menu = tool("set_game_settings", {"colour_filter": "none", "colour_filter_strength": 1.0, "run_toggle": False})
+    check(menu["settings"]["subtitle_size"] == 1.0 and menu["settings"]["colour_filter"] == "none",
+          f"set_subtitles and the settings say the same, got {menu['settings']}")
+    look = tool("set_render_settings", {"colour_filter": "protanopia", "colour_filter_strength": 0.75})
+    check(look["colour_filter"] == "protanopia" and look["colour_filter_strength"] == 0.75, f"the view's own filter is set, got {look.get('colour_filter')}")
+    call("ping")
+    tool("set_render_settings", {"colour_filter": "none", "colour_filter_strength": 1.0})
+    # Ropes and chains: a rope between two points and a chain hanging free, drawn, pushed, gone.
+    rope = tool("create_entity", {"shape": "rope", "position": [3, 6, 3], "rope": {"end": [3, 0, 0], "slack": 1.2}})
+    chain = tool("create_entity", {"shape": "rope", "position": [3, 6, 4],
+                                   "rope": {"end": [0, -2, 0], "hold_end": False, "look": "chain", "thickness": 0.06, "weight": 3}})
+    check(rope["rope"]["look"] == "rope" and chain["rope"]["look"] == "chain" and chain["rope"]["hold_end"] is False,
+          f"rope entities are made, got {rope.get('rope')} and {chain.get('rope')}")
+    for _ in range(12):
+        call("ping")  # their meshes made and loaded, a few steps taken
+    ropes = tool("get_ropes", {"id": rope["id"]})
+    check(ropes["lines"] >= 2 and ropes["line"]["drawn"] and abs(ropes["line"]["metres"] - 3.6) < 1e-3 and ropes["resets"] == 0,
+          f"the rope hangs and is drawn, got {dict((k, v) for k, v in ropes.items() if k != 'line')}")
+    middle = ropes["line"]["points"][len(ropes["line"]["points"]) // 2]
+    check(middle[1] < -0.3, f"the rope sags between its ends, got {middle}")
+    tool("push_ropes", {"position": [3, 5, 4], "radius": 3, "velocity": [0, 0, 5]})
+    call("ping")
+    check(tool("get_ropes", {"id": chain["id"]})["line"]["asleep"] is False, "a pushed chain moves")
+    bad = call("tools/call", {"name": "create_entity", "arguments": {"shape": "rope", "rope": {"slack": 9}}})
+    check(bad.get("isError") is True, "a rope's numbers out of range are refused")
+    tool("delete_entities", {"ids": [rope["id"], chain["id"]]})
+    check(tool("get_ropes")["lines"] == ropes["lines"] - 2, "deleted ropes are gone")
+    tool("open_menu", {"menu": "settings"})
     langs = tool("set_language", {"code": "en", "name": "English", "strings": {"line.hi": "Hi {n}"}})
     check(langs["languages"][0]["strings"] == 1, f"a language is added, got {langs}")
     tool("set_language", {"code": "fr", "name": "Francais", "strings": {"menu.resume": "Reprendre"}})
@@ -996,14 +1061,16 @@ def player_gate(tool, call, check):
     tool("remove_language", {"code": "fr"})
     tool("remove_language", {"code": "en"})
     menu = tool("set_player_keys", {"move": "jump", "slot": 1, "key": "j"})
-    check(menu["keys"]["jump"] == ["space", "j"], f"a move gets a second key, got {menu['keys']}")
+    check(menu["keys"]["jump"] == ["space", "j", "pad_a"], f"a move gets a second key, got {menu['keys']}")
     menu = tool("set_player_keys", {"reset": True})
-    check(menu["keys"]["jump"] == ["space", ""] and menu["moved_keys"] == {}, f"the keys go back as the game made them, got {menu['keys']}")
+    check(menu["keys"]["jump"] == ["space", "", "pad_a"] and menu["moved_keys"] == {}, f"the keys go back as the game made them, got {menu['keys']}")
     check(tool("open_menu", {"menu": "none"})["menu"] == "none", "the menu closes")
     tool("set_player_input", {"forward": 1, "yaw": 0})  # down -z, onto the step
+    # (Seven metres at a frame's capped step each: a slow runner's software frames take three
+    # seconds, and 120 s of them left the player a metre short of the step.)
     started = time.monotonic()
     player = None
-    while time.monotonic() - started < 120:
+    while time.monotonic() - started < 600:
         call("ping")
         player = tool("get_player")
         if player["position"][2] < -7 and player["on_ground"]:
@@ -1456,7 +1523,7 @@ def main() -> int:
 
         names = {t["name"] for t in call("tools/list")["tools"]}
         for expected in ("get_engine_info", "get_profiler", "set_profiler", "save_profile", "set_clear_color", "undo", "get_log", "quit_editor", "get_animation",
-                         "get_swing", "find_path", "get_nav", "walk_to", "get_walker", "grow", "stop_growth", "get_growth", "growth_pulse", "set_growth_pulse", "get_growth_pulses", "set_footfalls", "follow", "stop_following", "get_followers", "offer_hand", "pick_up", "put_down", "withdraw_hand", "get_hands", "set_limbs", "get_limbs", "ride", "dismount", "get_ride", "order", "get_orders", "bind_key", "unbind_key", "press_key", "get_key_binds", "set_camera_rig", "remove_camera_rig", "get_camera_rigs", "use_camera_rig", "shake_camera", "set_photo_mode", "get_photo_mode", "take_photo", "set_trigger", "remove_trigger", "get_triggers", "enable_trigger", "get_footfalls", "play_sound", "speak",
+                         "get_swing", "find_path", "get_nav", "walk_to", "get_walker", "grow", "stop_growth", "get_growth", "growth_pulse", "set_growth_pulse", "get_growth_pulses", "set_footfalls", "follow", "stop_following", "get_followers", "offer_hand", "pick_up", "put_down", "withdraw_hand", "get_hands", "set_limbs", "get_limbs", "ride", "dismount", "get_ride", "order", "get_orders", "bind_key", "unbind_key", "press_key", "get_key_binds", "set_camera_rig", "remove_camera_rig", "get_camera_rigs", "use_camera_rig", "shake_camera", "set_photo_mode", "get_photo_mode", "take_photo", "get_gamepad", "rumble_gamepad", "set_trigger", "remove_trigger", "get_triggers", "enable_trigger", "set_use", "remove_use", "get_uses", "enable_use", "use", "get_footfalls", "play_sound", "speak",
                          "record_audio", "get_audio", "set_sound_emitter", "remove_sound_emitter", "get_sound_emitters", "play_sound_emitter",
                          "set_reverb_zone", "remove_reverb_zone", "get_reverb_zones", "set_look_zone", "remove_look_zone", "get_look_zones", "save_game", "load_game", "list_saves", "get_save",
                          "set_autosave", "travel_player", "set_player_view", "set_player_start", "get_player_start", "get_game_ui", "set_game_ui", "show_toast", "ui_load_screen",

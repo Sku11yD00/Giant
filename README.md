@@ -363,6 +363,12 @@ Open-world systems:
   (spread over worker threads); farther ones hold still, and calm ones
   sleep. Each is drawn as its own skinned mesh whose joints are its
   points, with its shadow (`get_cloth`, `push_cloth`).
+- Ropes and chains. A `rope` entity is a line between two points (or
+  hanging free from one), as long as its slack says, drawn as a rope or
+  as chain links: it sags, swings in the same wind, is thrown by blasts
+  and lies on the ground under it, keeping its length. It is for looks
+  (it carries no load). The nearest 64 within 80 m move; calm ones sleep
+  (`get_ropes`, `push_ropes`).
 - E1c: swinging things. Any shape or kit with `swing` on (a lantern, a
   sign on two hooks, a bell) hangs from a pivot above it and swings as a
   pendulum in the same gusty wind, pushed on its sides with the speed

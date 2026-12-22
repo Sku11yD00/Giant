@@ -458,8 +458,7 @@ bool terrain_layers(const world::Scene& scene, SceneFrame& out) {
                                 TextureLibrary::k_no_ref};
         if (out.textures != nullptr && !l.maps.empty()) {
             world::MaterialMaps maps = l.maps;
-            maps.occlusion.clear(); // (the ground has none)
-            refs = out.textures->request(maps);
+            refs = out.textures->request_ground(maps, r.occlusion_packed);
             r.base_color_texture = out.textures->id(refs[0]);
             r.normal_texture = out.textures->id(refs[1]);
             r.roughness_metal_texture = out.textures->id(refs[2]);
@@ -576,9 +575,9 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
     render::MeshId mesh = render::k_no_mesh;
     render::Instance i;
     const MeshLibrary::Mesh* file = shape == world::Shape::mesh ? meshes.find_normalized(mesh_path) : nullptr;
-    if (shape == world::Shape::cloth) {
+    if (world::hangs(shape)) {
         if (own == render::k_no_mesh) {
-            return; // its sheet's mesh not made or loaded yet
+            return; // its sheet's or line's mesh not made or loaded yet
         }
         mesh = own; // sized by its own settings: the entity's scale is unused (stays 1)
     } else if (shape == world::Shape::mesh && own != render::k_no_mesh) {
@@ -593,7 +592,7 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
     } else {
         mesh = renderer.builtin(builtin(shape));
     }
-    if (shape != world::Shape::cloth) i.scale = t.scale;
+    if (!world::hangs(shape)) i.scale = t.scale;
     const bool skin_sized = shape == world::Shape::mesh; // (its skin's spread follows its size)
     i.position = t.position;
     i.rotation = t.rotation;
@@ -709,13 +708,22 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
         const world::Kit* kit = nullptr;
         std::vector<Piece> pieces; // a kit's, looked up once
     };
+    // (Set while a falling tree's or a rolling log's pieces are put: render::Instance::moves,
+    // so each frame of the fall costs the voxel world nothing; at rest it goes in, once.)
+    bool put_moving = false;
+    // (Set where a fallen or notched tree stood: its instances are kept as holes, which draw
+    // nothing, so the cell's other instances stay where they were in the list. The shadows and
+    // the voxel world compare a cell made again one instance with the one before it: a list
+    // shifted by a tree gone was all of it other, and a blow redid the whole cell in both.)
+    bool put_hole = false;
     const auto put = [&](const world::Transform& t, render::MeshId mesh, u32 material) {
         render::Instance i;
         i.position = t.position;
         i.rotation = t.rotation;
         i.scale = t.scale;
-        i.mesh = mesh;
+        i.mesh = put_hole ? render::k_no_mesh : mesh;
         i.material = material;
+        i.moves = put_moving;
         ++out.users[material];
         cell.instances.push_back(i);
     };
@@ -740,8 +748,19 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
         }
         if (how.cut == Cut::notched) {
             put_if(t, chop->open, material);
-            const usize stage = std::min<usize>(std::max<u32>(how.stage, 1u), chop->bark.size()) - 1;
-            if (stage < chop->bark.size() && stage < chop->wood.size()) {
+            const u32 turns = std::max<u32>(chop->turns, 1);
+            const usize stages = chop->bark.size() / turns;
+            usize stage = std::min<usize>(std::max<u32>(how.stage, 1u), stages) - 1;
+            if (stages > 0 && turns > 1) {
+                // A trunk not round: the band made for the nearest way a notch opens, as it is.
+                const float steps = how.yaw / (2.0f * 3.14159265358979f) * static_cast<float>(turns);
+                const long nearest = std::lround(std::isfinite(steps) ? steps : 0.0f);
+                stage += static_cast<usize>(((nearest % static_cast<long>(turns)) + static_cast<long>(turns)) % static_cast<long>(turns)) * stages;
+                if (stage < chop->bark.size() && stage < chop->wood.size()) {
+                    put_if(t, chop->bark[stage], material);
+                    put_if(t, chop->wood[stage], cut_material);
+                }
+            } else if (stage < chop->bark.size() && stage < chop->wood.size()) {
                 // The band turned about the trunk's middle at the cut (not the mesh's axis: a trunk leans).
                 world::Transform turn;
                 turn.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, how.yaw);
@@ -841,7 +860,7 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
                 const world::Transform t = as.cut == Cut::log ? at : place(at, lp.piece->transform);
                 if (lp.mesh != render::k_no_mesh) {
                     put_cut(t, lp.mesh, lp.material, lp.chop, lp.cut_material, as);
-                } else if (lp.piece->shape == world::Shape::decal && as.cut != Cut::stump && as.cut != Cut::log) {
+                } else if (lp.piece->shape == world::Shape::decal && as.cut != Cut::stump && as.cut != Cut::log && !put_hole) {
                     emit(lp.piece->shape, lp.piece->mesh, t, lp.piece->material, lp.piece->decal, renderer, meshes,
                          out, cell);
                 }
@@ -854,13 +873,13 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
     for (u32 index = 0; index < placed.points.size() && !fallen_only; ++index) {
         if (cell.instances.size() + cell.decals.size() >= most) break;
         while (fallen != nullptr && next_fallen < fallen->size() && (*fallen)[next_fallen].point < index) ++next_fallen;
-        if (fallen != nullptr && next_fallen < fallen->size() && (*fallen)[next_fallen].point == index) continue;
+        bool hole = fallen != nullptr && next_fallen < fallen->size() && (*fallen)[next_fallen].point == index;
         while (chopped != nullptr && next_chopped < chopped->size() && (*chopped)[next_chopped].point < index) ++next_chopped;
-        if (chopped != nullptr && next_chopped < chopped->size() && (*chopped)[next_chopped].point == index &&
-            !(*chopped)[next_chopped].felled) {
-            continue;
-        }
+        hole = hole || (chopped != nullptr && next_chopped < chopped->size() && (*chopped)[next_chopped].point == index &&
+                        !(*chopped)[next_chopped].felled);
+        put_hole = hole; // (drawn after the rest, below, as it lies or notched)
         draw(placed.points[index], placed.points[index].transform, {});
+        put_hole = false;
     }
     cell.fallen_first = static_cast<u32>(cell.instances.size());
     cell.fallen_decals = static_cast<u32>(cell.decals.size());
@@ -869,16 +888,21 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
             if (cell.instances.size() + cell.decals.size() >= most) break;
             if (f.point >= placed.points.size()) continue;
             const world::ScatterPoint& p = placed.points[f.point];
+            put_moving = f.moving;
             if (f.cut > 0.0f) {
                 draw(p, f.at, {f.logged ? Cut::gone : Cut::top, 0, 0.0f});
+                put_moving = false;
                 draw(p, p.transform, {Cut::stump, 0, 0.0f});
             } else {
                 draw(p, f.at, {});
             }
+            put_moving = false;
         }
         for (const sim::FallenLog& l : lying->logs) {
             if (cell.instances.size() + cell.decals.size() >= most) break;
+            put_moving = l.moving;
             if (l.point < placed.points.size()) draw(placed.points[l.point], l.at, {Cut::log, 0, 0.0f});
+            put_moving = false;
         }
     }
     if (chopped != nullptr) {
@@ -1050,9 +1074,13 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
                 const auto c = out.cloth->find(id);
                 if (c != out.cloth->end()) own = c->second;
             }
+            if (out.ropes != nullptr && e->shape == world::Shape::rope) {
+                const auto c = out.ropes->find(id);
+                if (c != out.ropes->end()) own = c->second;
+            }
             emit(e->shape, e->mesh, at, e->material, e->decal, renderer, meshes, out, cell, own, moves, own_parts,
                  e->parts.empty() ? nullptr : &e->parts, id);
-            emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), e->shape != world::Shape::cloth);
+            emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), !world::hangs(e->shape));
             if (mirror_shape(e->shape)) emit_mirror(e->mirror, at, cell);
             slot();
             continue;
@@ -1182,16 +1210,27 @@ bool rebuild_fallen(const world::Scene& scene, const render::Renderer& renderer,
         }
         return false;
     }
+    // Only from the first to the last that changed is the renderer told of (a wood lying
+    // still with one log rolling on: that log, not every stump and top of the cell).
+    usize lo = count, hi = 0;
     for (usize k = 0; k < count; ++k) {
         render::Instance& was = cell.instances[cell.fallen_first + k];
+        const render::Instance& is = fresh.instances[k];
         if (was.material < out.users.size() && --out.users[was.material] == 0) compact = true;
-        was = fresh.instances[k];
-        out.instances[cell.first + cell.fallen_first + k] = fresh.instances[k];
+        if (!(was.position == is.position && was.rotation == is.rotation && was.scale == is.scale && was.mesh == is.mesh &&
+              was.material == is.material && was.moves == is.moves)) {
+            lo = std::min(lo, k);
+            hi = k + 1;
+        }
+        was = is;
+        out.instances[cell.first + cell.fallen_first + k] = is;
     }
+    cell.fallen_dirty = false;
+    if (lo >= hi) return true; // (drawn as it was)
     cell.prev_version = cell.version;
     cell.version = new_version();
-    cell.changed_first = cell.fallen_first;
-    cell.changed_count = static_cast<u32>(count);
+    cell.changed_first = cell.fallen_first + static_cast<u32>(lo);
+    cell.changed_count = static_cast<u32>(hi - lo);
     cell.fallen_dirty = false;
     ++out.cells_rebuilt;
     return true;
@@ -1257,7 +1296,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
             // draws them: one, one for each part of its mesh, or none while
             // its file is not there); loose ones where they fell.
             const auto instances_of = [&meshes](const world::KitPiece& p) -> u32 {
-                if (p.shape == world::Shape::decal || p.shape == world::Shape::kit || p.shape == world::Shape::cloth) return 0;
+                if (p.shape == world::Shape::decal || p.shape == world::Shape::kit || world::hangs(p.shape)) return 0;
                 if (p.shape != world::Shape::mesh) return 1;
                 const MeshLibrary::Mesh* file = meshes.find_normalized(p.mesh);
                 if (file == nullptr || file->id == render::k_no_mesh) return 0;
@@ -1305,7 +1344,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
             if (slot->lights != (e->lamp.on ? 1u : 0u)) return false;
             if (slot->lights == 1) {
                 put_lamp(cell.lights[slot->light_first], e->lamp, at, lamp_shadow_id(e->lamp, id, 0),
-                         e->shape != world::Shape::cloth);
+                         !world::hangs(e->shape));
                 lights_moved = true;
             }
             if (slot->count + slot->decals == 0) continue; // draws nothing (a mesh not loaded, a cloth with no mesh yet)
@@ -1314,7 +1353,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
                 put_decal(cell.decals[slot->decal_first], at);
             } else if (slot->decals == 0) {
                 for (u32 k = 0; k < slot->count; ++k) {
-                    put(cell.instances[slot->first + k], at, e->shape != world::Shape::cloth, moves);
+                    put(cell.instances[slot->first + k], at, !world::hangs(e->shape), moves);
                 }
             } else {
                 return false;
@@ -1762,7 +1801,7 @@ bool dense_foliage(const world::Scene& scene, const render::Renderer& renderer, 
             if (item.shape == world::Shape::mesh) {
                 if (found != nullptr) mesh = found->id;
             } else if (item.shape != world::Shape::decal && item.shape != world::Shape::kit &&
-                       item.shape != world::Shape::cloth) {
+                       !world::hangs(item.shape)) {
                 mesh = renderer.builtin(builtin(item.shape));
             }
             if (mesh == render::k_no_mesh) continue; // (not loaded yet)
@@ -2097,6 +2136,7 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     out.skinned = nullptr;
     out.skinned_parts = nullptr;
     out.cloth = nullptr;
+    out.ropes = nullptr;
     out.fallen = nullptr;
     out.chopped = nullptr;
     const bool foliage_materials = dense_foliage(scene, renderer, meshes, out);

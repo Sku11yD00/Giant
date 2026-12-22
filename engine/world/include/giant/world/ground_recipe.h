@@ -35,6 +35,7 @@
 #include "giant/world/material_maps.h"
 #include "giant/world/terrain_brush.h"
 
+#include <memory>
 #include <optional>
 #include <utility>
 #include <span>
@@ -75,6 +76,89 @@ struct RecipePathPoint {
     double z = 0.0;
     float width = 8.0f;
     bool operator==(const RecipePathPoint&) const = default;
+};
+
+// --- Baked stretches of a trail or road (bake_path): its procedural wear and the scatter its
+// along-path layers place there, frozen as they were, kept in the scene and edited by hand no more
+// by the rules (what lies past the stretches stays procedural). Each sits on the ground as it is
+// when drawn (a decal's box fitted to it, an item stood on it), so a dent or a sculpt never leaves
+// one floating. ---
+
+inline constexpr usize k_max_baked_stretches = 1024;  // a path's
+inline constexpr usize k_max_baked_decals = 65536;    // a path's, all its stretches
+inline constexpr usize k_max_baked_items = 65536;     // a path's, all its stretches
+inline constexpr usize k_max_baked_layers = 64;       // layer names a stretch's items name
+
+// A wear decal frozen (RoadWear's): its middle on the ground, turned `yaw` (radians, about up) from
+// +x, `along` by `across` metres; its stamp (render::DecalShape: 0 disc, 1 rectangle, 2 ring,
+// 3 splat, 4 cracks), colour (linear, 0 to 4: a pale patch is brighter than its road), opacity, roughness, softness, hole depth (metres) and seed.
+struct BakedDecal {
+    double x = 0.0, z = 0.0;
+    float yaw = 0.0f;
+    float along = 1.0f, across = 1.0f;
+    u32 shape = 0;
+    Vec3 color{};
+    float opacity = 1.0f, roughness = 0.8f, softness = 0.1f, depth = 0.0f;
+    u32 seed = 0;
+    bool operator==(const BakedDecal&) const = default;
+};
+// A scatter placement frozen: the stretch's layer (an index into its `layers`), that layer's item
+// (an index), where it stands (on the ground there), its scale, turn about up (radians), lean
+// (0 upright to 1 along the ground) and sink (metres at scale 1), as the layer placed it.
+struct BakedItem {
+    u32 layer = 0;
+    u32 item = 0;
+    double x = 0.0, z = 0.0;
+    float scale = 1.0f, yaw = 0.0f, align = 0.0f, sink = 0.0f;
+    bool operator==(const BakedItem&) const = default;
+};
+// [from, to) metres along the path's spline (recipe_path_spline's `along`), and what was there.
+struct BakedStretch {
+    double from = 0.0, to = 0.0;
+    std::vector<BakedDecal> decals;
+    std::vector<std::string> layers; // scatter layers by name
+    std::vector<BakedItem> items;
+    bool operator==(const BakedStretch&) const = default;
+};
+// Whether `along` lies in one of the stretches.
+bool in_baked(std::span<const BakedStretch> baked, double along);
+
+// A step's baked stretches, shared by its copies until one is edited (a whole path baked is
+// thousands of things: the recipe is copied for undo, by the panel and the scatter's world, and
+// those copies, and comparing them, cost nothing while the bake is the same).
+class BakedStretches {
+public:
+    BakedStretches() = default;
+    BakedStretches(std::vector<BakedStretch> list) {
+        if (!list.empty()) m_list = std::make_shared<std::vector<BakedStretch>>(std::move(list));
+    }
+    const std::vector<BakedStretch>& list() const { return m_list ? *m_list : none(); }
+    auto begin() const { return list().begin(); }
+    auto end() const { return list().end(); }
+    usize size() const { return list().size(); }
+    bool empty() const { return list().empty(); }
+    const BakedStretch& operator[](usize k) const { return list()[k]; }
+    const BakedStretch& back() const { return list().back(); }
+    // The list to change: this step's own (copied first while another step shares it).
+    std::vector<BakedStretch>& edit() {
+        if (!m_list) {
+            m_list = std::make_shared<std::vector<BakedStretch>>();
+        } else if (m_list.use_count() != 1) {
+            m_list = std::make_shared<std::vector<BakedStretch>>(*m_list);
+        }
+        return *m_list;
+    }
+    void clear() { m_list.reset(); }
+    // The same list, not a copy (alike for sure, without looking).
+    bool shares(const BakedStretches& other) const { return m_list == other.m_list; }
+    bool operator==(const BakedStretches& other) const { return m_list == other.m_list || list() == other.list(); }
+
+private:
+    static const std::vector<BakedStretch>& none() {
+        static const std::vector<BakedStretch> empty;
+        return empty;
+    }
+    std::shared_ptr<std::vector<BakedStretch>> m_list;
 };
 
 struct RecipeStep {
@@ -140,6 +224,9 @@ struct RecipeStep {
     // How worn a trail or road looks, 0 (new) to 1 (RoadWear: a road's cracks, patches and
     // potholes, a trail's ruts and mud holes, scattered along it, the same each time).
     float wear = 0.0f;
+    // A trail's or road's baked stretches (above), in order along it, none overlapping: a look, not
+    // the ground (recipe_steps_alike leaves them out).
+    BakedStretches baked;
 
     // The same name, the same ground (recipe_steps_alike) and, with a map, the same mark.
     bool operator==(const RecipeStep& other) const;

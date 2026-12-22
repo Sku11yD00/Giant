@@ -57,6 +57,7 @@
 #include "scatter_placer.h"
 #include "animation_state.h"
 #include "cloth_state.h"
+#include "rope_state.h"
 #include "hair_state.h"
 #include "pose_bakes.h"
 #include "people_list.h"
@@ -81,6 +82,7 @@
 #include "camera_rigs.h"
 #include "photo_mode.h"
 #include "trigger_state.h"
+#include "use_state.h"
 #include "order_state.h"
 #include "ride_state.h"
 #include "footfall_state.h"
@@ -89,6 +91,7 @@
 #include "play_state.h"
 #include "clock_state.h"
 #include "water_meshes.h"
+#include "water_shore.h"
 #include "river_below.h"
 #include "water_wake.h"
 #include "giant/world/water.h"
@@ -693,6 +696,7 @@ int run(const Options& options) {
     state.far_ground = &far_ground;
     road_meshes.wanted = [&far_ground](world::CellCoord c) { return far_ground.draws_tile(c); }; // (drawn with its ground)
     editor::ScatterPlacer scatter;
+    u64 scatter_crush_runs = 0, scatter_crush_scene = 0; // as the crushed scatter was last for
     state.scatter = &scatter;
     editor::FarScatter far_scatter(renderer.get()); // after the renderer: released first
     state.far_scatter = &far_scatter;
@@ -712,6 +716,10 @@ int run(const Options& options) {
     state.animation = &animation;
     editor::ClothState cloth(renderer.get()); // likewise
     state.cloth = &cloth;
+    editor::RopeState ropes(renderer.get()); // likewise
+    state.ropes = &ropes;
+    // The ground under a rope's points: the terrain's height (it lies on land, not on floors or bodies).
+    const sim::Ropes::Ground rope_ground = [&state](double x, double z) { return state.scene.terrain.height_at(x, z); };
     editor::HairState hair(renderer.get(), &meshes); // likewise: its grooms leave first
     state.hair = &hair;
     editor::PoseBakes pose_bakes(renderer.get(), &meshes); // its meshes leave the renderer before it goes
@@ -733,6 +741,8 @@ int run(const Options& options) {
     editor::WeatherEffects weather_effects; // rain splashing, a storm's leaves and grit, near the camera
     state.weather_effects = &weather_effects;
     editor::WaterFalls water_falls; // mist and spray at the foot of every waterfall
+    editor::WaterShore water_shore; // the water's level near each place: the banks and beaches wet by it
+    u64 shore_scene = 0;            // the scene it is of (EditorState::scene_generation)
     state.water_falls = &water_falls;
     editor::WaterRocks water_rocks; // what stands in running water, parting it
     state.water_rocks = &water_rocks;
@@ -775,6 +785,16 @@ int run(const Options& options) {
     state.translations = &translations;
     editor::CameraRigs camera_rigs; // rigs and shake over the player's view (set_camera_rig)
     state.camera_rigs = &camera_rigs;
+    const std::unique_ptr<platform::Gamepad> gamepad = platform::Gamepad::create(); // sticks, buttons as keys, rumble
+    state.gamepad = gamepad.get();
+    double pad_seconds = 1.0 / 60.0; // the last frame's time (a pad is looked for by it)
+    std::vector<platform::InputEvent> pad_events; // a frame's (kept: no allocation a frame)
+    struct PadSticks {
+        float left_x = 0.0f, left_y = 0.0f, right_x = 0.0f, right_y = 0.0f, left_trigger = 0.0f, right_trigger = 0.0f;
+    } pad_now; // the pad's sticks as this frame takes them (at rest while the window is not in front)
+    bool window_focused = true;
+    bool game_held_before = false; // the game stood still last frame (a menu, photo mode, not playing)
+    double shake_felt_in = 0.0; // seconds until a shaken view is next sent to the pad
     editor::PhotoMode photo; // the view flown round a stopped game (set_photo_mode)
     state.photo = &photo;
     editor::PhotoWriter photo_writer; // its pictures encoded and written off this thread
@@ -783,6 +803,27 @@ int run(const Options& options) {
     if (!kept_in.empty()) state.photo_folder = path_from_utf8(kept_in).parent_path() / "photos";
     editor::TriggerState triggers; // trigger zones while playing (set_trigger)
     state.triggers = &triggers;
+    editor::UseState uses; // use points while playing (set_use)
+    state.uses = &uses;
+    bool pad_last = false; // the player's last input was a gamepad's (the use prompt names its button)
+    u64 prompt_words = 0;  // the game's languages and the player's pick when the prompt was last made
+    // (Made once: whether something solid stands between the eyes and a use point, its own entity apart.)
+    const std::function<bool(const DVec3&, const DVec3&, u64)> use_blocked = [&physics](const DVec3& from, const DVec3& to, u64 entity) {
+        const DVec3 d = to - from;
+        const double length = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+        const double reach = length - 0.25; // (what the point sits on does not hide it)
+        if (!(reach > 0.0)) return false;
+        const Vec3 way{static_cast<float>(d.x / length), static_cast<float>(d.y / length), static_cast<float>(d.z / length)};
+        sim::PhysicsWorld::RayFilter filter;
+        const editor::PhysicsState* p = &physics;
+        const u64* own = &entity;
+        // (Two pointers: std::function keeps that in place, so a cast allocates nothing. Characters let through:
+        // the eyes are in the player's.)
+        filter.accept = [p, own](sim::BodyId id, u64) {
+            return !p->world().is_character_body(id) && (*own == 0 || p->entity_of(id) != *own);
+        };
+        return physics.world().raycast(from, way, reach, filter).has_value();
+    };
     animation.grown = &growth.poses();
     // One grown walks at its size, and moves as slowly as its size asks.
     walkers.size_of = [&growth](world::EntityId id) { return growth.size(id); };
@@ -1091,6 +1132,7 @@ int run(const Options& options) {
         meshes.follow_animations(state.scene);
         animation.follow_now(state.scene, meshes, state.scene.untaken_changes());
         cloth.follow(state.scene, state.scene.untaken_changes());
+        ropes.follow(state.scene, state.scene.untaken_changes());
         hair.follow(state.scene, state.scene.untaken_changes());
         swing.follow(state.scene, state.scene.untaken_changes());
         effects.follow(state.scene, state.scene.untaken_changes());
@@ -1100,6 +1142,8 @@ int run(const Options& options) {
         std::vector<world::EntityId> redraw = animation.take_redraw();
         const std::vector<world::EntityId> cloth_redraw = cloth.take_redraw();
         redraw.insert(redraw.end(), cloth_redraw.begin(), cloth_redraw.end());
+        const std::vector<world::EntityId> rope_redraw = ropes.take_redraw();
+        redraw.insert(redraw.end(), rope_redraw.begin(), rope_redraw.end());
         const std::vector<world::EntityId> walker_redraw = walkers.take_redraw();
         redraw.insert(redraw.end(), walker_redraw.begin(), walker_redraw.end());
         const std::vector<world::EntityId> ragdoll_redraw = ragdolls.take_redraw();
@@ -1136,6 +1180,7 @@ int run(const Options& options) {
         moved.insert(moved.end(), grown_ids.begin(), grown_ids.end());
         const std::vector<world::CellCoord> tree_redraw = physics.take_tree_redraw();
         textures.update(); // cooked since last frame: uploaded, a budget's worth
+        scene_frame.ropes = &ropes.meshes();
         editor::scene_frame(state.scene, *renderer, meshes, scene_frame, &terrain_meshes, &far_ground, &scatter,
                             &physics.poses(), redraw, &physics.piece_poses(), &physics.fallen_trees(), tree_redraw,
                             &animation.copies(), &cloth.meshes(), moved, &swing.poses(), &walkers.poses(),
@@ -1191,6 +1236,10 @@ int run(const Options& options) {
             editor::lay_shot_focus(input.settings, focused);
         }
         if (cutscene_export.taking_frames()) input.settings.supersampling = cutscene_export.job().supersampling; // (export_cutscene's)
+        // The player's colour-blind filter: over the game as it is played, not over the editor's own
+        // view, a photo taken or a cutscene's exported frames (pictures others will look at).
+        if ((state.game_mode || play.playing()) && !state.picture_only && !cutscene_export.taking_frames())
+            editor::GameMenus::lay_colour_filter(input.settings, menus.settings());
         input.display_peak_nits = state.display.peak_nits;
         // (The far field begins where the far scatter's tiles do, if nearer: they have no mesh to show before it.)
         input.settings.far_field_distance =
@@ -1290,6 +1339,21 @@ int run(const Options& options) {
         }
         input.water_indices_under_seas = water_meshes.indices_under_seas();
         input.water_version = water_meshes.version();
+        // The shore map (the ground beside the water wet): built a few rows a frame as the water or the
+        // camera's square changes.
+        static_assert(editor::WaterShore::k_none < render::k_water_shore_none);
+        static_assert(editor::WaterShore::k_cells == render::k_water_shore_cells);
+        if (shore_scene != state.scene_generation) {
+            shore_scene = state.scene_generation;
+            water_shore.clear(); // (another scene: the old one's water is not beside this one's ground)
+        }
+        water_shore.update(state.scene.water, water_meshes.version(), state.camera.position, state.water_swell);
+        input.water_shore.levels = water_shore.levels();
+        input.water_shore.origin_x = water_shore.origin_x();
+        input.water_shore.origin_z = water_shore.origin_z();
+        input.water_shore.base = water_shore.base();
+        input.water_shore.cell = static_cast<float>(editor::WaterShore::k_cell);
+        input.water_shore.version = water_shore.any() ? water_shore.version() : 0;
         if (input.settings.water && input.settings.debug_view == render::DebugView::lit) {
             // The water the camera is in (not in a room under it).
             const float crest = world::swell_most(swell);
@@ -1438,7 +1502,27 @@ int run(const Options& options) {
             }
         }
         mark(editor::FramePhase::mcp);
-        const auto input = window->take_input_events();
+        auto input = window->take_input_events();
+        // The gamepad's buttons among them, as keys (in a menu its left stick is the d-pad too, but
+        // not while the Controls page waits for a key to bind).
+        // The editor's own panels and tools are not the pad's: its buttons count in play and in a game.
+        {
+            pad_events.clear();
+            gamepad->poll(pad_events, pad_seconds, menus.menu() != editor::GameMenus::Menu::none && !menus.listening());
+            if (play.playing() || state.game_mode) input.insert(input.end(), pad_events.begin(), pad_events.end());
+            for (const platform::InputEvent& e : input) {
+                if (e.type == platform::InputEvent::Type::focus) window_focused = e.down;
+                if (e.type == platform::InputEvent::Type::key && e.down) pad_last = platform::is_pad_key(e.key);
+                if (e.type == platform::InputEvent::Type::mouse_move || e.type == platform::InputEvent::Type::mouse_button) pad_last = false;
+            }
+            // (The window not in front: a stick held as it lost the focus keeps its last value; it walks nobody.)
+            pad_now = {};
+            if (const platform::GamepadState& g = gamepad->state(); window_focused) {
+                pad_now = {g.left_x, g.left_y, g.right_x, g.right_y, g.left_trigger, g.right_trigger};
+                // (Pushed, not drifting: a worn stick does not take the prompt from the keyboard.)
+                if (std::max({std::abs(g.left_x), std::abs(g.left_y), std::abs(g.right_x), std::abs(g.right_y)}) > 0.5f) pad_last = true;
+            }
+        }
         // Files dropped on the window from Explorer: copied into the folder the Assets panel shows (import_assets).
         {
             ai::Json dropped = ai::Json::array();
@@ -1483,6 +1567,7 @@ int run(const Options& options) {
         }
         const auto frame_start = std::chrono::steady_clock::now();
         float delta = std::chrono::duration<float>(frame_start - last_frame).count();
+        pad_seconds = static_cast<double>(delta);
         last_frame = frame_start;
         frame_info.frame_ms = 1000.0f * delta;
         // A cutscene being exported: this frame's time is the export's (exactly a frame's step, or 0
@@ -1581,6 +1666,8 @@ int run(const Options& options) {
                 photo_took = true;
                 const editor::PhotoMode::Asked asked = photo.handle_input(*play_input, menus.settings().keys, state.scene.key_binds);
                 photo.update(delta, menus.settings().look_sensitivity);
+                photo.fly_by_sticks(pad_now.left_x, pad_now.left_y, pad_now.right_x, menus.settings().invert_stick_y ? -pad_now.right_y : pad_now.right_y,
+                                    pad_now.right_trigger - pad_now.left_trigger, delta, menus.settings().stick_sensitivity);
                 if (asked.leave) photo.end();
             }
         }
@@ -1606,9 +1693,25 @@ int run(const Options& options) {
                 if (!escapes.empty()) play.handle_input(escapes, ui->wants_keyboard());
             } else if (!menu_took) {
                 play.handle_input(*play_input, ui->wants_keyboard());
+                play.handle_sticks(pad_now.left_x, pad_now.left_y, pad_now.right_x, pad_now.right_y, delta);
             }
             // Keys the world binds to commands (bind_key): not under a menu,
             // and none after one whose command stopped play or opened one.
+            // The use key on the use point shown (set_use): it uses it, and runs no bind this frame.
+            key_binds.use_shown = !menu_took && !uses.shown().empty() && !cutscenes.locks_player() && !cutscenes.drives_camera();
+            // (And the `use` command's press, put by for here.)
+            if (uses.take_asked() && key_binds.use_shown && keys_may_run()) (void)uses.press(state.scene, commands, keys_may_run);
+            if (key_binds.use_shown && !ui->wants_keyboard()) {
+                // (A move, not a bind: a modifier held, as a move's own key may be, does not stop it.)
+                for (const platform::InputEvent& e : *play_input) {
+                    if (e.type != platform::InputEvent::Type::key || !e.down || e.repeat ||
+                        !key_binds.keys.held(editor::PlayerAction::use, e.key)) {
+                        continue;
+                    }
+                    if (keys_may_run()) (void)uses.press(state.scene, commands, keys_may_run);
+                    break; // (one use a frame)
+                }
+            }
             if (menu_took) {
                 key_binds.drop_waiting();
             } else {
@@ -1640,6 +1743,11 @@ int run(const Options& options) {
         // (A game loaded behind the loading screen that was saved in play plays from here: held still
         // from this, its first frame, as it is by a menu over play.)
         if (menus.paused() || photo.on()) game_delta = 0.0f;
+        // The game stopped (a menu, photo mode, play ended): what shook the pad stops with it.
+        if (const bool held = menus.paused() || photo.on() || !play.playing(); held != game_held_before) {
+            game_held_before = held;
+            if (held) (void)gamepad->rumble(0.0f, 0.0f, 0.0f);
+        }
         // An export taking its frames, also one a command or the panels started in this frame (after
         // begin_frame: its step none, so 0): the game's time is the export's, under a pause menu too.
         const bool export_frames = cutscene_export.taking_frames();
@@ -1769,6 +1877,14 @@ int run(const Options& options) {
             rig_targets.physics = &physics.world();
             camera_rigs.apply(state.scene, rig_targets, state.camera, game_delta);
             play.seen_from_outside = camera_rigs.drives();
+            // A shaken view is felt in the hands too (felt as it is seen: trauma squared), sent a few
+            // times a second while it lasts.
+            shake_felt_in -= static_cast<double>(delta);
+            if (const float felt = camera_rigs.trauma() * camera_rigs.trauma();
+                felt > 0.01f && game_delta > 0.0f && shake_felt_in <= 0.0 && window_focused && !export_frames) {
+                shake_felt_in = 0.05;
+                (void)editor::rumble_gamepad(state, felt, 0.6f * felt, 0.12f);
+            }
         } else {
             camera_rigs.stop();
             play.seen_from_outside = false;
@@ -1792,6 +1908,44 @@ int run(const Options& options) {
             watch.bodies = &physics.poses();
             watch.drawn = {&growth.poses(), &cutscenes.poses(), &physics.poses(), &ragdolls.poses(), &walkers.poses(), &swing.poses()};
             (void)triggers.update(state.scene, watch, commands, game_delta, keys_may_run);
+        }
+        // Use points: the one the player could use now found, and its prompt shown (a menu, photo mode
+        // or a cutscene that has the player: none).
+        if (!play.playing()) {
+            uses.stop();
+            game_ui.clear_prompt();
+        } else if (menus.paused() || photo.on() || cutscenes.locks_player() || cutscenes.drives_camera()) {
+            uses.hide(game_delta);
+            game_ui.clear_prompt();
+        } else {
+            if (!state.scene.uses.empty()) {
+                editor::UseWatch use_watch;
+                use_watch.eyes = play.eyes();
+                const float yaw = degrees_to_radians(play.yaw()), pitch = degrees_to_radians(play.pitch());
+                use_watch.forward = {-std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch)};
+                use_watch.drawn = {&growth.poses(), &cutscenes.poses(), &physics.poses(), &ragdolls.poses(), &walkers.poses(), &swing.poses()};
+                use_watch.blocked = use_blocked;
+                uses.update(state.scene, use_watch, game_delta);
+            } else {
+                uses.hide(game_delta);
+            }
+            if (uses.shown().empty()) {
+                game_ui.clear_prompt();
+            } else {
+                // (The key the player would press: a gamepad's button when the pad was touched last.)
+                // (Use with no key on that device: the label alone, not the other device's button.)
+                platform::Key shown_key = platform::Key::unknown;
+                for (const platform::Key k : key_binds.keys.actions[static_cast<usize>(editor::PlayerAction::use)]) {
+                    if (k == platform::Key::unknown || platform::is_pad_key(k) != pad_last) continue;
+                    shown_key = k;
+                    break;
+                }
+                // (The game's words changed while it is up: said again in the new ones.)
+                const u64 words = state.scene.languages_revision ^ std::hash<std::string>{}(menus.settings().language);
+                if (words != prompt_words) game_ui.clear_prompt();
+                prompt_words = words;
+                game_ui.set_prompt(editor::key_name(shown_key), uses.shown_label());
+            }
         }
         play.place_figure(state.scene, walkers); // the player's body, where it stands (third person)
         // (And walking as the player does, if its clips are matched.)
@@ -1836,6 +1990,19 @@ int run(const Options& options) {
                               state.scene.identity());
             road_wear.update(state.scene.recipe, state.scene.terrain, terrain_meshes.last_changes(), dents,
                              physics.simulating(), physics.runs(), state.scene.identity(), state.camera.position);
+            // Scatter under deep dents crushed (rocks and roots along a stomped road); stopping
+            // (or a new run or scene) brings it back.
+            if (!physics.simulating() || physics.runs() != scatter_crush_runs || state.scene.identity() != scatter_crush_scene) {
+                scatter.clear_crush();
+                scatter_crush_runs = physics.runs();
+                scatter_crush_scene = state.scene.identity();
+            }
+            if (physics.simulating() && !dents.empty()) {
+                std::vector<editor::ScatterPlacer::Crusher> crushers;
+                crushers.reserve(dents.size());
+                for (const editor::PhysicsState::DentMark& d : dents) crushers.push_back({d.dent, d.x, d.z});
+                scatter.crush(crushers);
+            }
             water_wake.update(state.scene, dents, footfalls.feet_now(), game_delta, physics.simulating(), physics.runs());
         }
         // Live water in the editor: an edit to a lake or a river moves its water to the new shape, on
@@ -1874,6 +2041,7 @@ int run(const Options& options) {
         cloth.update(weather.wind(), state.camera.position, game_delta); // drawn as it moved next frame
         hair.update(weather.wind(), state.camera.position, game_delta);  // likewise
         swing.update(weather.wind(), state.camera.position, game_delta);
+        ropes.update(weather.wind(), state.camera.position, game_delta, state.scene.terrain.empty() ? nullptr : &rope_ground);
         mark(editor::FramePhase::cloth);
         editor::event_effects_frame(state, game_delta); // this frame's dust thrown up, running feet
         effects.follow(state.scene, state.scene.untaken_changes());

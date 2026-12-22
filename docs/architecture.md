@@ -507,8 +507,23 @@ an offline cooker can use it without a device.
   normal. Painted splats and height-blended edges come in 5c.
 - **Terrain layers in worlds (photoreal part 5b).** `world::TerrainMaterial::layers`
   (`world::TerrainLayer`: colour, roughness, `MaterialMaps` without
-  occlusion, tiling, slope and height bands) save with scenes and in
-  world.json's terrain settings. The editor's `scene_frame` makes the
+  metallic and opacity, tiling, slope and height bands) save with scenes
+  and in world.json's terrain settings. A scan's separate grey
+  `roughness` and `occlusion` images are taken as they ship:
+  `TextureLibrary::request_ground` cooks them into the one
+  roughness_metal texture (BC5: roughness, and occlusion where the metal
+  would be: the ground is not metal), so terrain.slang reads both with
+  the sample it took for roughness (`gpu::TerrainLayer::textures[3]` bit
+  0 says the second channel is occlusion). The pass's normal target now
+  holds the normal folded onto a square (octahedral about +y, two
+  channels), the layers' occlusion and the far grass's light. In resolve
+  the occlusion joins the material occlusion as the darker of it and the
+  screen's ambient occlusion (where relief stands both know the same
+  hollows): less of the sky's, bounced and reflected light between a
+  scan's stones; and it shades the sun where it comes in low over a
+  hollow (micro shadows from occlusion, Chan 2018, at 0.7; the darker of
+  it and the contact shadow). Far grass, snow and standing water cover
+  it; the larger far tiling sizes count it less (0.5, 0.25). The editor's `scene_frame` makes the
   ground's material a terrain one when there are layers (terrain tiles and
   far ground chunks alike, so the layers reach the horizon) and hands the
   layers to the renderer each frame, their images cooked and streamed by
@@ -1274,6 +1289,12 @@ triangles but draws ~245,000; a conifer ~500,000.
   The editor loads `plant.assembly` (or `plant.assembly|material`) and
   `@assembly/<broadleaf|conifer>/<seed>/<wood|leaves>` procedural ones.
   Plants exported from Unreal packs stay on the user's machine.
+- **Files' leaves.** A material group whose material's name has the word
+  leaf, leaves, foliage, needle(s), frond(s) or petal(s) is drawn as the
+  engine's own leaves are: from both sides, with light through it and
+  `canopy` 0.5, which makes its samples layers to the shading (a pixel of
+  leaf over leaf shaded once or twice, not three times). Without it a
+  wood of a pack's maple cost 31 of 47 ms in shading from above at 4K.
 - **Files' parts** must sit beside the `.assembly` file or in a folder
   under it (no absolute paths, nothing up out of it).
 - **Frame budget.** Importing an assembly builds its far mesh on the
@@ -1584,12 +1605,39 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   meets one without behind the skirts. Normals stay the smooth ground's:
   the layers' normal maps shade the stones as before, and the mesh gives
   their outline, their shadows and their parallax (relief shaded twice
-  would be too strong). A build is `build_clusters` and
+  would be too strong). A build is `relief_clusters` and
   `Renderer::prepare_mesh` (the clusters packed and the mesh's tables
   made: all that handing a mesh to the renderer costs but the
-  bookkeeping, which `add_mesh(prepared)` does in the frame) on one of
-  four workers (0.6 s a tile here; one at a time in play, four behind a
-  loading screen, which waits for them), handed to the renderer one a
+  bookkeeping, which `add_mesh(prepared)` does in the frame) on four
+  workers of relief's own; the frame only takes what they finished when
+  their lock is free (`try_lock`), so a build never holds a frame up.
+  The cluster build is single-threaded and about two seconds a million
+  triangles (a tile at detail 6 took 0.57 s of one worker, at detail 16,
+  2.1 million triangles, 4.2 s), so `relief_clusters` cuts a surface of
+  400,000 triangles and more (detail 8 and up at 64 samples: under it
+  four whole tiles at once are quicker than one in quarters) into four
+  quarters, builds them at once on a second pool of three workers a step
+  behind the frame's threads (`JobSystem::Pace::deferred`; its own pool,
+  so a tile's job waiting for its quarters never runs another whole tile)
+  (the vertices on the cuts locked, as the tile's edges are, so the
+  quarters meet at every level) and joins them with
+  `geometry::merge_clusters` (vertices, clusters and groups one after
+  another, groups in increasing depth again, one tree over all): 0.17 s
+  and 1.15 s on four cores, for a coarsest level of some thousand
+  triangles more a tile. The setting's detail is only for the ground by
+  the camera (`relief_detail_at`: whole within 24 m of the tile, half
+  within 88 m, a quarter beyond, never under 6 or the setting if that is
+  less: 0.2 m of relief at 64 m is a pixel or two, which detail 6
+  draws), so at detail 16 and reach 2 a handful of tiles are 2.1 million
+  triangles and the rest 0.3 to 0.5 million, not all 25. A tile is built
+  again when the camera's distance asks for more and drawn as it was
+  until that is ready; it is never built again for less (walking back
+  and forth builds nothing), and one finer than a lowered setting is
+  dropped. `relief_memory(detail, reach, samples)` is what the settings
+  may hold (150 bytes a triangle); `set_terrain_relief` refuses settings
+  that would take over a quarter of the machine's memory and names the
+  most detail that fits. One tile at a time in play, four behind a
+  loading screen, which waits for them; handed to the renderer one a
   frame and drawn in the tile's place (`TerrainMeshes::draw_instead`)
   once it can draw, so nothing blinks. A tile comes into reach a whole
   tile away (64 m), where 0.2 m of relief is a pixel or two; one built
@@ -1756,8 +1804,20 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   strength (0 to 1). Each sample belongs to one tile, so a dab over a tile
   edge changes both tiles' own samples and their meshes stay joined. Only
   tiles that exist change, and a tile no height of changes is left as it
-  is (no new version, no undo step). Smooth copies only the tiles there
-  are. `sculpt_terrain` refuses a call over 4096 cells, 65536 dabs or 16.7
+  is (no new version, no undo step). Smooth reads only the tiles there
+  are. A dab works each tile out from the ground as it was and writes
+  them all at the end, so a dab over eight tiles and more is spread over
+  the terrain meshes' workers and the calling thread (`apply_brush` and
+  `apply_paint` with `jobs`: the same heights on any number of threads),
+  a row of samples at a time within the brush's circle, with no root
+  where the brush is whole. The big edits' other work is spread the same
+  way from 64 tiles: the copies of the tiles for undo (`snapshot`,
+  `put_back`), the range of heights answered, a height map's samples
+  (`import_height_map`, and a big RAW file's own) and new hills
+  (`hills_row`: a row of `hills_height` for a fraction of the work, the
+  lattice looked up once a lattice square). On four cores: a 2 km dab 180
+  ms to 50 (smooth 260 to 100), a 1 km paint dab 60 to 18, 4 km of hills
+  570 to 280, an 8192 map over 4 km 600 to 350. `sculpt_terrain` refuses a call over 4096 cells, 65536 dabs or 16.7
   million heights reached (dabs times each one's square), so one call is a
   bounded hitch; ground saved in an open world but not loaded is left as it
   is (`cells_not_loaded`; the loaded tile's edge can then meet it in a
@@ -1965,7 +2025,28 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   edits the rule once. Its `area` and `outline` go in as nodes after each
   graph's first points (`points`); dense layers take them as their own
   `area` and `outline` and keep out of water (grass masks, below). Reeds and shore stones are made `along` the
-  water's lines rather than sampled everywhere and filtered. Spacings keep a
+  water's lines rather than sampled everywhere and filtered. The trailside
+  preset (roads piece 6: rocks, roots, sticks, pebbles) is made `along` the
+  recipe's paths alone, all out from a path's edge (none on a road's
+  asphalt, none across a narrow trail): stones 0.5 m out, roots 0.1 m,
+  pebbles 0.25 m, sticks 1.2 m (clear of the stones), each kept by chance:
+  about 0.7 a metre of path, so a cell crossed by 200 m of paths holds the
+  160 a cell biomes are sized for, and a village's close grid of paths
+  about twice that; a path drawn or moved is followed live (the scatter
+  world's paths made again on a worker, the cells near them placed again).
+  While simulating, the placer crushes scatter under deep dents
+  (`ScatterPlacer::crush`, from PhysicsState::take_dents): a point where
+  the dents (added up, `dent_offset`) pressed the ground down at least
+  `crush_depth` (0.25 m) times its scale is left out of its cell (trees
+  are not: they fall; nor kits, buildings and fences), and the rest is placed again on the dented ground
+  (its tile changed), so a rock under a footprint sinks with it and one
+  under a crater is gone. The run's dents (up to 16,384, two hours of
+  footprints; past that a run's dents crush nothing more, as dropping old
+  ones would bring back what they crushed) are kept, each crushing cell's
+  placement checks those reaching it (their turn worked out once, a point
+  tested only against dents whose reach holds it); a stop, a new
+  run or another scene clears them and the cells are placed whole again.
+  Crushed items leave no debris yet. Spacings keep a
   whole biome near 160 instances a cell on average (half a million within
   the placer's 2 km); a biome whose dense items would pass the 16 foliage
   kinds is refused rather than having kinds dropped. Nodes have no cell size of their own: points come
@@ -2462,7 +2543,28 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   neighbours' cloud, not left clear among them (a grid of dots over thin
   cloud, lighter by night, darker under a flash), and the dither does not
   show again through the fog and rain before the clouds or cut a lightning
-  bolt into dots where it goes up into the base. The resolve upsamples the
+  bolt into dots where it goes up into the base. The air and the fog over
+  the clouds are taken in the march itself, at each sample's own distance
+  (`through_air`: the sample's light dimmed by the air and the fog to it,
+  plus the sky's light along the ray for as much of the air as lies before
+  it and the fog's colour for as much of the fog; closed forms, no reads but
+  the sky's one), not once a texel to the first cloudy sample: a storm's
+  rain begins at the camera, so a ray whose first sample met it drew its
+  whole storm with no air or fog before it, and the ray beside it kilometres
+  off behind them, pale as the sky (dark and pale texels by the step's
+  offset: a grain of blocks over every storm seen from inside its bounds).
+  None of the air's light, and a quarter of the fog's with no sun in it
+  (`fog_shade_color`, `k_storm_shade_fog`), arises in a storm's shade: the
+  stretch of the ray inside the nearest storm's tower, a cylinder carried
+  off along the sun's light (`air_along`). The fourth distance channel holds
+  how much of the fog over the scene itself is out of that shade, and the
+  resolve shades the land's and the sky's fog by it, so what is under a
+  storm and what is seen through its rain match. Rain's haze thins within
+  200 m of the ground however high the base (`world::snow_haze`): as deep
+  as half the base it was 2.7 optical depths straight up under a
+  thunderhead and hid the storm from anyone in its rain. Storms do not yet
+  shade the ground or the light shafts (the shadow map holds the layer
+  alone). The resolve upsamples the
   clouds (the four half-resolution texels at the pixel's depth blended
   bilinearly), composites them over sky and scene, adds height
   fog (exponential in height, capped at 30 km) and darkens the sun by the
@@ -2994,7 +3096,14 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   cells per 64 s cycle so the time wraps without a jump, the drops and
   their streaks leaning with the wind (a bounded shear, so cells never fold
   across columns; not carried round, which would differ by view), none
-  where sheltered: no particles, no history. Settings `precipitation`, `wet_surfaces`,
+  where sheltered: no particles, no history. Within 30 degrees of straight
+  up or down the cylinders ease out (seen from under, their cells crowd into
+  a ring round an empty middle and a flake on an upright wall is squashed;
+  at the feet no rain fell in a round patch) and four level sheets of drops
+  take over, falling down a span over the eye (12.8 m; 2 m under it looking
+  down, where they reach out to 49 degrees: the nearest cylinder is under
+  the ground at the feet), a whole number of spans a cycle, new drops each
+  pass: a sheet coming down at the eye spreads as real drops do. Settings `precipitation`, `wet_surfaces`,
   `weather_cover`. Not yet: ripples, splashes, drips, wet voxel colours for
   GI, snow depth (it is a coat, not a volume).
 
@@ -3123,8 +3232,9 @@ moved, turned off or given other numbers, and the ground follows.
 - **Worn roads and trails (roads piece 5).** A trail's or road's `wear`
   (0, new, to 1) scatters decals along it (`editor/src/road_wear.h`): a
   slot a metre of the path, rolled for each kind from a hash of where the
-  path starts (its first two points: roads branching from one point wear
-  apart) and the metre, so the same path wears the same each time,
+  path starts and ends (its first two points, its last and how many: roads
+  branching from one point, or sharing their first points, wear apart) and
+  the metre, so the same path wears the same each time,
   however and in whatever order its tiles are made; an edit upstream
   moves what lies past it (the tiles' keys hold where along the path
   their pieces lie). At wear 1, a road has a crack
@@ -3160,6 +3270,66 @@ moved, turned off or given other numbers, and the ground follows.
   it all back. Drawn with
   the cell's ground as its decals, as the scars are. `get_terrain`'s
   `roads.wear` counts the tiles, decals and those cleared.
+- **Baked stretches (roads piece 7).** `bake_path` freezes a stretch of a
+  path step (`[from, to)` metres along its spline; `next` bakes on from
+  where the last stretch ends, `whole` all of it; parts already baked are
+  skipped and the gaps between become stretches) into the step itself:
+  `RecipeStep::baked` (`ground_recipe.h`), saved with the recipe a line
+  of text each (a decal `"x z yaw along across shape r g b opacity
+  roughness softness depth seed"`, an item `"layer item x z scale yaw
+  align sink"` naming its layer by the stretch's `layers`). What is frozen is what the rules put there at that moment:
+  the wear decals RoadWear lays on those slots (`RoadWear::bake`, no dent
+  pressed), and the placements of the graph layers that the along nodes
+  make there, found by placing each cell of the stretch's corridor twice,
+  with the features as they are and with the stretch marked baked (the
+  along node places nothing on a line's baked ranges), and keeping the
+  difference (`scatter_frozen`, only layers with an along node aimed at
+  paths, hidden ones too; a layer thinned or kept apart from those
+  points may then place a few more there, which stay procedural). The
+  rules then leave a baked stretch alone: its slots lay no wear (the tile
+  draws the stretch's own decals, binned by the cell their middles lie in,
+  wherever the path has gone since; each decal's id, for what a dent
+  cleared this run, is a hash of the decal itself) and its along points
+  place nothing (the layer of each frozen item, by name, places it after
+  its graph's own points, `ScatterFeatures::baked`, even once no node reads
+  paths; a disabled step's are not placed). Baked things stand on the ground as it is:
+  a decal's box is fitted to it when its tile is made, an item stood on
+  it (its height and lean read there, its sink kept), so a sculpt or a
+  kept crater never leaves one floating. While simulating, the run's
+  dents clear baked wear and crush baked things as they do procedural
+  ones; `keep_damage` takes those away from the stretches for good, by
+  the same rules (things by the scatter's crushers, decals by the wear's
+  dents; the dents binned by 32 m squares; a step with none crushed left
+  shared; in its undo step; `baked_crushed` counts them), and `unbake_path` hands a
+  stretch back to the rules (crushed things come back, as the rules have
+  them). A step's stretches are shared by its copies until one is edited
+  (`BakedStretches`), so the recipe copied for undo, by the panel each
+  frame and into the scatter's world costs nothing more for a baked road,
+  and comparing two copies is one pointer (RoadWear and the scatter's
+  world take the new list when a copy compares alike, so they compare a
+  pointer the frames after). Numbers are written as the shortest decimal
+  that reads back the same (about 100 bytes a decal, 70 a thing).
+  Limits a path: 1,024 stretches, 65,536 decals and 65,536 things (a bake
+  past them is refused as soon as its count passes them). In an open world the ground along the
+  stretch must be loaded (else refused: what stands there cannot be
+  known). Edit costs (not per frame): `bake_path` runs on the main thread,
+  two placements of each along layer per corridor cell (about a second for
+  a few kilometres of road with four layers; bake long roads a stretch at
+  a time with `next`), and RoadWear bins every path's baked decals again
+  the frame a bake changes (a few ms for tens of thousands). Known limits:
+  stretches are metres from the path's start, so a point added or moved
+  before a baked stretch shifts where its rules skip while its frozen
+  things stay (unbake and bake it again); a layer that avoids a baked layer does not see its
+  frozen things; the far scatter's canopies do not hold them (trailside
+  things are lower than canopies keep anyway). The panel sends its edits
+  with each path's stretches named by their step (`set_ground_recipe`'s
+  `baked_from`), not as text: a slider tick over 16 km of baked roads
+  (7,000 things) went from 830 ms to 34 ms in the sanitized debug build.
+  Stress test (`roads stress` in the editor tests, debug build): eight
+  crossing 2 km roads and trails baked whole (1,700 decals, 7,100 things,
+  790 KB of text) in 2 s; a steady frame's wear 0.09 ms and the scatter's
+  world check 0.005 ms; 600 stomps in one frame 1.7 ms of wear; keeping
+  them 18 ms.
 - **The water a river carries (piece 11b).** `recipe_waters`
   (`engine/world/include/giant/world/recipe_water.h`) makes, from each
   river step's channel and the ground as the recipe has just left it, a
@@ -6094,6 +6264,94 @@ does that (E1 part 3, below). Known limits: cloth passes through what it
 hangs against (no collision yet), bullets pass through it untouched, and a
 far sheet holds still rather than waving.
 
+## Ropes and chains
+
+`world::Shape::rope` is a line from its entity's origin to `end`
+(`RopeSettings`: `end` in the entity's space, 0.05 to 100 m away;
+`hold_end`, or that end hangs free; `slack`, its length against that
+distance, 1 to 3; `thickness`; `look` rope or chain; `weight` kg a
+metre). Saved with the entity (`rope`, only when set), a prefab field of
+its own; kit pieces and scatter items cannot be ropes, and the entity's
+scale is unused. What it looks like, not what it holds: it carries no
+load and nothing collides with it (`world::hangs` is true of cloth and
+ropes: neither is a body, a walker's floor, a follower or grown).
+
+`giant/sim/rope.h` moves it: points about 0.15 m apart (3 to 64; a longer
+rope has longer pieces, not more), simulated in the entity's space as
+cloth is. A Verlet step under gravity and the wind (`wind_at` where it
+hangs; the push across the rope as on a cylinder its thickness across,
+never more than the whole difference of speed in a step), no point moving
+more than three pieces' length (so a short rope's blast is slower than the
+30 m/s `Ropes::blast` gives at most); then the pieces' lengths put back 6
+times; then no point left farther from a held end than the rope between
+them is long, and passes along the rope and back from its held ends (as
+an arm reaching for a point is solved; until none is over, at most 32
+rounds), what is still left over at the first piece of an all but taut
+rope shared among all its pieces. So no piece ends a step more than 1%
+long, in a storm too (tested piece by piece): 4.8 m over a 4 m gap hangs
+1.155 m deep (a catenary: 1.17), and a rope with no slack sags 0.11 m
+over 4 m. The ground (`Ropes::Ground`: the editor gives the terrain's
+height) is asked once a frame (on frames long enough for a step) for each
+point of the lines that move, on the caller's thread; a point is never
+left under the height it was given, gains no speed from being lifted
+more than 5 mm (ground that rose, a ledge), loses half its slide along
+the ground as it lands and again as the step ends, and holds still where
+the slide is less than 0.6 of its weight's press (so what lies there does
+not creep under the pull of what hangs). Where the ground will not let a
+rope be as short as it is (a taut one over a mound) the ground wins and
+its pieces stay stretched. A rope is made with a slight wave to one side,
+so that what comes down on the ground spreads over it and does not fold
+back along itself. Numbers that stop being finite put the line back at
+rest (`resets`); wind, gravity or a step length that are not numbers are
+taken as none or the default.
+
+Work is bounded (rule 9): the nearest `max_simulated` (64) lines within
+`distance` (80 m) of the camera move (measured from the line's sphere,
+so a long rope's far end counts), at most `max_points` (2048) points
+between them (the nearest always), in fixed 1/60 s steps, at most 4 a
+frame; the rest hold their last pose. In calm air a line sleeps after a
+second moving under 0.1 mm a step, or four seconds under 0.6 mm, or when
+two looks running (97 and 61 steps apart, so no swing keeps time with
+both) find no point 1 cm from where it lay (pieces pressing on each
+other on rough ground never quite stop). Wind, a push, a blast or its
+entity moving wakes it; so does the ground: each frame one sleeping line
+in reach, each in its turn, has the ground under its points asked for
+again, and wakes if it moved 1 cm (dug, raised, or only now loaded). 32
+chains of 64 points in a storm over rough ground cost about 0.6 ms of
+one core a frame (release); the editor steps lines on two workers.
+
+The editor's `RopeState` is `ClothState` over again: it follows the
+scene's changes before the scene frame is built, makes each line its own
+skinned mesh whose joints are the line's points (`rope_mesh`; at most 4 a
+frame and no more once 4096 vertices are made in it, at most 256 ropes,
+with coarser levels for far ones) and hands the renderer the pose of
+each that moved, so nothing new is drawn and shadows, culling and LOD
+are the skinned meshes'. The mesh lies straight along x whichever way
+`end` points (the pose turns it), so moving a rope's end about keeps its
+mesh; a new length, thickness or look makes a new one (the old one
+showing until it is loaded), a new weight does not. A rope is a six-sided
+tube whose section turns along it (at most 512 rings), closed at its
+ends; a chain is links of a ring of wire as wide as `thickness` (never
+wider than the chain is long), every other one turned a quarter, at most
+192 of them: a longer chain has longer links, not fatter ones. Each
+vertex is carried by the two points it lies between. The pose carries a
+frame along the rope by the shortest turn from point to point, and the
+first point's frame is kept from step to step (`Line::bound`), so no
+twist comes in and nothing spins however it swings or whichever way its
+`end` was set. Picking follows the curve it hangs in at rest. `get_ropes`
+and `push_ropes` follow the scene's latest edits first; `push_ropes` is
+on the keys' allow-list; the `impact` command's blasts throw ropes as
+they do cloth (`Ropes::blast`: the impulse over the line's weight).
+Known limits: it holds nothing up (no joint between bodies yet: hang the
+load as a swinging thing beside it); it lies on the terrain only,
+passing through floors, walls and bodies, and does not slide down a
+slope; shots pass through it; the wind is sampled once for each line;
+picking uses the rest curve, not where the wind or the ground has it; a
+line that has never been near the camera shows its rest curve, which
+ignores the ground; cluster building for a new mesh runs on the main
+thread (a 192-link chain is about 6000 vertices); and a far line holds
+still.
+
 ## Swinging things (E1 part 3)
 
 Lanterns, signs, bells, lamps on chains: any cube, sphere, plane, mesh or
@@ -6157,7 +6415,9 @@ entity knocks it; a blow throws the swings and cloth in reach. The
 commands `get_swing` and `push_swing` follow the scene's latest edits
 first. Known limits: a swing does not collide with what it hangs by (the
 wall behind a lantern), it does not spin about its rod, its physics body
-(if any) stays where it hangs at rest, and chains are one rigid rod.
+(if any) stays where it hangs at rest, and what it hangs by is one rigid rod
+(a chain that sags and swings link by link is a rope entity: Ropes and
+chains, below).
 
 ## Water (water plan part W1a)
 
@@ -6526,7 +6786,7 @@ speed from two starts half a turn of the 6 s surf clock apart, cross-faded
 (down its own course a river's speed is one, so nothing shears in that
 time; in the waves' 2 s a pattern moved less than its own length before
 it faded, coming and going where it lay). Its place is first pushed about
-by a slow noise (4 m along, 1.5 m across) and a finer one, then four
+by a slow noise (2.5 m along, 1.5 m across) and a finer one, then four
 octaves of froth read there (lumps 2 m by 0.75 m and halves to an eighth),
 the patches they gather in (16 m by 4 m) and the lace: thin lines where
 the two coarsest octaves cross their middle. Long thin cells laid straight
@@ -6550,10 +6810,47 @@ into the course's wrap and the length never changes from pixel to pixel;
 each a short arc (its crest bowed 0.7 of a length by two noises, standing
 only where a third lets it: crests straight across at one spacing were a
 ladder in the sky's reflection); their faces leaning the surface
-up to 0.1 along the flow, in the normal alone: what is under the surface,
+up to 0.06 along the flow, in the normal alone: what is under the surface,
 the bed's depth and the shore's edge go by the surface without them; their
 crests draw the white water's mats to them; each length gone by a pixel a
 quarter of it).
+The ground by the water is wet (`RenderSettings::wet_shores`). The editor
+keeps a shore map (`editor::WaterShore`, water_shore.h): 256 x 256 cells of
+1 m round the camera, its corner on a 32 m grid so it moves seldom, each
+cell the level of the water over it (lakes row by row from their shore's
+crossings, `world::lake_row`, the same answer as `world::water_part_at`'s;
+of a river's stretches the nearest as `water_at` takes it, the sea with its
+swell's crest; of two waters the higher; a stream thinner than the cells
+looked for round each cell's middle) or, up to 3 cells out, the mean level
+of its neighbours a ring nearer the water with the ring's number in the
+level's two lowest bits, or none (the sea is laid last, under all that is
+left and over any water lower: laid as a body it gave every cell a level,
+and no ring took a lake's level up its banks). It is built on the CPU from a copy of
+the water near the camera, body after body, a ration of work a frame
+(`k_work_a_frame`: one to three tenths of a millisecond; a lake's row
+costs its outline's points once, a river's stretch its own few cells),
+then the rings 64 rows a frame (a small map takes about 15 frames, 60
+lakes of 400 points and 12 rivers of 1,500 about 100), when the
+water, the swell's crest by a tenth of a metre or the camera's square
+changes; a map begun is built to its end, then the next begun (water that
+changes four times a second, a lake filling, would begin again for ever),
+and the map in use is kept until the next is whole (dropped at once with
+another scene). The renderer takes it as `FrameInput::water_shore`, writes
+each new one into the one of two r32 textures not in use (three frames
+apart at the least) and gives shading its place (`ResolveExtras::shore*`).
+`shore_wet` (shading_extras.slang) reads the level and ring between the
+four texels round a surface, those with water near: a film of water from
+just under the level to 6 cm over it, damp fading out by 0.4 m over it,
+and soaked under it (darker by its pores, its gloss left to the water over
+it). From the second ring out the band thins to nothing by the third, and
+what lies under the level there dries too, by a metre under it at the
+most, so the reach ends on no line and the dry side of a dam is not a
+bed; all of it fades out 88 to 104 m from the camera, whichever square
+the map is on. The film goes where a wet decal's does (`wet_surface`):
+porous ground, earth and sand, darkens, smooth ground glosses, metal
+neither, so a bank or beach shows its wet band by what it is made of,
+with nothing set by hand. The band over the water is the ground's and the
+static world's: skin, hair and grass are wet only in the water.
 A fall itself is a sheet (`WaterMeshes::fall_sheets`: every run of a
 flowing river's stretches dropping 0.35 m a metre or more, 1.5 m or more in
 all, is drawn as one, in place of its flat stretches): the water leaves
@@ -11156,6 +11453,19 @@ and load, settings), which also route the real mouse and keys to screens.
   the keys are or that a press failed, binds by an entity's name (they
   hold ids), time and weather on a key, and sounds a key's `speak` names
   being there in a fresh game (load_sound is not saved with a world).
+- **Use points.** A scene or world may hold spots the player can use
+  (`world::UsePoint`, `set_use`): each frame of play `UseState`
+  (`editor/src/use_state.h`) finds the one within its reach of the eyes and
+  nearest the middle of the view (one pass over the points, an entity's
+  drawn pose looked up for those on entities, at most 4 physics rays for
+  what stands between), the game's UI shows its label beside the use key
+  (`GameUi::set_prompt`, text made only when it changes), and the key
+  pressed runs its actions as a trigger zone's are run (the same allow-list).
+  Use is one of the player's moves (`PlayerAction::use`: E, a gamepad's X,
+  rebound on the Controls page), the one move that shares its key: a
+  world's bind on it runs while no point is shown. What a play did to the
+  points (used, cooling, turned off) is forgotten when play stops or a
+  game is loaded.
 - **Trigger zones.** A scene or world may hold zones that run commands
   as things go in or come out while it is played (`world::TriggerZone`,
   `Scene::triggers`, Godot's Area3D and s&box's triggers): a box (sides,
@@ -11202,6 +11512,40 @@ and load, settings), which also route the real mouse and keys to screens.
   saving what zones hold in a game save (a `once` zone fires again after
   loading), people gaining and losing entities as the camera moves
   counting as going in and out, and shapes other than boxes and spheres.
+- **Accessibility.** A colour-blind filter is part of the picture's last
+  pass (`post.slang` `colour_filter`, after the tone mapper and before
+  the display's encoding): the colour is taken to cone responses, what
+  the chosen eye loses is worked out (`render::colour_seen_by`) and that
+  lost difference is moved into the channels the eye still has
+  (`render::colour_filtered`), so greys stay grey and no extra pass or
+  target is used; kind and strength ride in `PostPush::flags` bits 6 to
+  15 (`colour_filter_bits`). `RenderSettings` holds the view's own; the
+  player's (`GameMenus::Settings`, the Accessibility page opened from the
+  settings menu) is laid over a frame's settings by
+  `GameMenus::lay_colour_filter` while the game is played, never over a
+  photo or an exported cutscene. The same page holds the subtitles (on,
+  size, band darkness, speaker names: applied to `GameUi::subtitles`,
+  which `set_subtitles` also writes through) and run pressed once
+  (`PlayState::run_toggles`: a press latches the run until the walk
+  stops). All are kept in the settings text only where changed.
+- **Gamepad.** `platform::Gamepad` (`engine/platform`, SDL's gamepad
+  layer, so every common pad reads as one layout) is polled once a frame
+  after the window's events. Its buttons are put among them as key events
+  (`Key::pad_*`; the triggers past half way; Start as Esc), so the player's
+  moves, the world's binds, the Controls page and the menus take a pad with
+  no code of their own; in a menu the left stick's flicks count as the
+  d-pad. The sticks are read as numbers past a round dead zone: in play the
+  left walks (`PlayState::handle_sticks`, analog) and the right looks; in
+  photo mode they fly the view. `rumble_gamepad` and a shaken view shake
+  the pad unless the player's vibration setting is off. A pad plugged in or
+  pulled out while the program runs is taken up or let go (what it held is
+  released); none is looked for more than twice a second. A pad's buttons
+  reach the program only while the world is played (the editor's own tools
+  and panels take none), the sticks and the rumble rest while the window is
+  not the one in front, and the rumble stops when the game is held (a menu,
+  photo mode, play ended). Each move has a third key slot that is the
+  pad's; `pad_a`, `pad_b` and `pad_ls` are kept from the world's binds. The
+  look stick's speed and its inverted up and down are the player's settings.
 - **Photo mode.** While the world is played, `set_photo_mode` (a game's
   key may run it; the pause menu has an entry) stops the game the way a
   menu does and gives the picture a view of its own, held by `PhotoMode`
@@ -12898,6 +13242,13 @@ window is such a one, as Windows may give it less time than one in front). Where
   at 1.3 to 2 ms on an RTX 3060 for each overlapping hole; road wear
   (piece 5) keeps its potholes small and few per tile. To be timed on the
   reference GPU and the mainstream card with a screen-filling crater.
+- Known edit costs (roads piece 7, a command, never while playing):
+  `bake_path` places each along layer twice per cell of the stretch's
+  corridor on the main thread (about a second for a few kilometres of
+  road; bake a stretch at a time with `next` for long roads), and the
+  frame a bake changes RoadWear bins every path's baked decals again (a
+  few ms at tens of thousands). `keep_damage` with baked roads looks each
+  baked thing up against the dents of its 32 m square.
 - Not measured yet: a mirror's view ("mirror" in the GPU's timings). It
   culls every instance once more and draws and shades its share of the
   screen again within `planar_reflection_far`; a mirror filling the

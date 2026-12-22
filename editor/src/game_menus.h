@@ -42,6 +42,7 @@
 #include "giant/core/math.h"
 #include "giant/core/types.h"
 #include "giant/platform/input.h"
+#include "giant/render/renderer.h"
 #include "giant/world/scene.h"
 
 #include <chrono>
@@ -64,7 +65,7 @@ struct EditorState;
 
 class GameMenus {
 public:
-    enum class Menu : u8 { none, pause, saves, settings, main, loading, controls };
+    enum class Menu : u8 { none, pause, saves, settings, main, loading, controls, access };
     static const char* to_string(Menu menu);
 
     // Its screens loaded on `state.game_ui` (none: nothing shown).
@@ -79,6 +80,18 @@ public:
         float look_sensitivity = 1.0f;  // 0.25 to 4
         bool fullscreen = false;        // the window borderless over the whole of its screen
         bool vsync = true;              // frames wait for the display (a game: taken up when it next starts)
+        float stick_sensitivity = 1.0f; // a gamepad's look stick: 0.25 to 4
+        bool invert_stick_y = false;    // its look stick pushed forward looks down
+        bool vibration = true;          // a gamepad shakes with what the game wants felt (rumble_gamepad, a shaken view)
+        // The Accessibility page's. A colour-blind filter over the game's picture (not its photos or exported
+        // cutscenes; one the world's own render settings ask for stays when this is none) and how strong (0.1 to 1).
+        render::ColourFilter colour_filter = render::ColourFilter::none;
+        float colour_filter_strength = 1.0f;
+        bool subtitles = true;             // spoken lines shown as text
+        float subtitle_size = 1.0f;        // 0.5 to 2, times the UI's
+        float subtitle_background = 0.6f;  // the band behind them: 0 none to 1 solid
+        bool subtitle_names = true;        // "Name: line"
+        bool run_toggle = false;           // run is pressed once, not held (PlayState::run_toggles)
         // The window's size in points while it is not fullscreen (0: as the program makes it; else 320 to
         // 7680 by 240 to 4320).
         u32 window_width = 0, window_height = 0;
@@ -92,6 +105,8 @@ public:
     const Settings& settings() const { return m_settings; }
     // `settings` within the ranges above (a value that is no number: its default).
     static Settings clamped(const Settings& settings);
+    // The player's colour-blind filter laid over a frame's render settings (none: they stay as they are).
+    static void lay_colour_filter(render::RenderSettings& onto, const Settings& settings);
     // Clamped; applied at once (but vsync: see above).
     void set_settings(const Settings& settings);
     // Where the settings are kept from now on (a text file; empty: nowhere), those set now taken as

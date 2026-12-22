@@ -75,7 +75,11 @@ void ScatterWorld::update(const world::Scene& scene, std::span<const world::Scat
     // made again with what is in now): its changes are grown by the furthest.
     if (m_in_flight) m_reach = std::max(m_reach, world::scatter_world_reach(layers));
     take_made();
-    if (m_in_flight || !world::scatter_world_changed(m_seen, scene, layers)) return;
+    if (m_in_flight) return;
+    if (!world::scatter_world_changed(m_seen, scene, layers)) {
+        world::scatter_world_share(m_seen, scene, layers); // (an alike copy of a bake: a pointer to compare from now)
+        return;
+    }
     world::ScatterFeatureInputs inputs = world::scatter_feature_inputs(scene, layers);
     // Other kinds looked at (the layers changed): everything; else where the shapes differ.
     const auto kinds = [](const world::ScatterFeatureInputs& i) {

@@ -25,6 +25,45 @@ namespace giant::world {
 
 namespace {
 
+// Numbers as one line of text, each as the shortest decimal that reads back as it ("0.6" for
+// 0.6f, not every digit of its double): a baked decal or thing a short line in the scene's text.
+void put_number(std::string& out, double v) {
+    char text[32];
+    const auto [end, ec] = std::to_chars(text, text + sizeof text, v);
+    if (!out.empty()) out += ' ';
+    out.append(text, ec == std::errc{} ? end : text);
+}
+void put_number(std::string& out, float v) {
+    char text[32];
+    const auto [end, ec] = std::to_chars(text, text + sizeof text, v);
+    if (!out.empty()) out += ' ';
+    out.append(text, ec == std::errc{} ? end : text);
+}
+void put_number(std::string& out, u32 v) {
+    char text[16];
+    const auto [end, ec] = std::to_chars(text, text + sizeof text, v);
+    if (!out.empty()) out += ' ';
+    out.append(text, ec == std::errc{} ? end : text);
+}
+// Reads `n` numbers from such a line (finite, within a float's range), or none.
+bool read_numbers(const std::string& line, double* out, usize n) {
+    const char* at = line.data();
+    const char* const end = line.data() + line.size();
+    for (usize k = 0; k < n; ++k) {
+        while (at < end && *at == ' ') ++at;
+        const auto [next, ec] = std::from_chars(at, end, out[k]);
+        if (ec != std::errc{} || next == at || !std::isfinite(out[k]) || std::abs(out[k]) > 1.0e30) return false;
+        at = next;
+    }
+    while (at < end && *at == ' ') ++at;
+    return at == end;
+}
+bool whole_u32(double v) { return v >= 0.0 && v <= 4294967295.0 && v == std::floor(v); }
+
+} // namespace
+
+namespace {
+
 using Json = nlohmann::ordered_json;
 
 constexpr const char* k_format = "giant-scene";
@@ -41,13 +80,14 @@ const char* to_string(Shape shape) {
     case Shape::kit: return "kit";
     case Shape::decal: return "decal";
     case Shape::cloth: return "cloth";
+    case Shape::rope: return "rope";
     }
     return "cube";
 }
 
 std::optional<Shape> shape_from_string(std::string_view name) {
     for (const Shape s : {Shape::cube, Shape::sphere, Shape::plane, Shape::mesh, Shape::kit, Shape::decal,
-                          Shape::cloth}) {
+                          Shape::cloth, Shape::rope}) {
         if (name == to_string(s)) {
             return s;
         }
@@ -71,6 +111,36 @@ std::optional<ClothPin> cloth_pin_from_string(std::string_view name) {
         }
     }
     return std::nullopt;
+}
+
+const char* to_string(RopeLook look) {
+    switch (look) {
+    case RopeLook::rope: return "rope";
+    case RopeLook::chain: return "chain";
+    }
+    return "rope";
+}
+
+std::optional<RopeLook> rope_look_from_string(std::string_view name) {
+    for (const RopeLook l : {RopeLook::rope, RopeLook::chain}) {
+        if (name == to_string(l)) {
+            return l;
+        }
+    }
+    return std::nullopt;
+}
+
+std::string rope_problem(const RopeSettings& rope) {
+    const auto in = [](float v, float lo, float hi) { return std::isfinite(v) && v >= lo && v <= hi; };
+    if (!std::isfinite(rope.end.x) || !std::isfinite(rope.end.y) || !std::isfinite(rope.end.z)) return "rope: end must be three numbers";
+    const double span = std::sqrt(static_cast<double>(rope.end.x) * rope.end.x + static_cast<double>(rope.end.y) * rope.end.y +
+                                  static_cast<double>(rope.end.z) * rope.end.z);
+    if (span < 0.05 || span > static_cast<double>(k_max_rope_span)) return "rope: end must be 0.05 to 100 metres from the origin";
+    if (!in(rope.slack, 1.0f, 3.0f)) return "rope: slack must be 1 to 3";
+    if (!in(rope.thickness, 0.005f, 0.5f)) return "rope: thickness must be 0.005 to 0.5";
+    if (!in(rope.weight, 0.01f, 50.0f)) return "rope: weight must be 0.01 to 50";
+    if (rope.look != RopeLook::rope && rope.look != RopeLook::chain) return "rope: look must be rope or chain";
+    return {};
 }
 
 const char* to_string(SwingHinge hinge) {
@@ -268,7 +338,7 @@ Scene::Scene(const Scene& other)
     : lighting(other.lighting), kits(other.kits), prefabs(other.prefabs), terrain(other.terrain), scatter(other.scatter), scatter_graphs(other.scatter_graphs),
       recipe(other.recipe),
       weather(other.weather), clock(other.clock), player_start(other.player_start), camera_rigs(other.camera_rigs), key_binds(other.key_binds),
-      languages(other.languages), languages_revision(other.languages_revision), triggers(other.triggers),
+      languages(other.languages), languages_revision(other.languages_revision), triggers(other.triggers), uses(other.uses),
       water(other.water), places(other.places),
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
       routines(other.routines), behaviours(other.behaviours), routes(other.routes),
@@ -283,7 +353,7 @@ Scene::Scene(const Scene& other)
 Scene::Scene(Scene&& other) noexcept
     : lighting(other.lighting), kits(std::move(other.kits)), prefabs(std::move(other.prefabs)), terrain(std::move(other.terrain)),
       scatter(std::move(other.scatter)), scatter_graphs(std::move(other.scatter_graphs)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start),
-      camera_rigs(std::move(other.camera_rigs)), key_binds(std::move(other.key_binds)), languages(std::move(other.languages)), languages_revision(other.languages_revision), triggers(std::move(other.triggers)),
+      camera_rigs(std::move(other.camera_rigs)), key_binds(std::move(other.key_binds)), languages(std::move(other.languages)), languages_revision(other.languages_revision), triggers(std::move(other.triggers)), uses(std::move(other.uses)),
       water(std::move(other.water)), places(std::move(other.places)), person_looks(std::move(other.person_looks)),
       people(std::move(other.people)), next_person_id(other.next_person_id),
       routines(std::move(other.routines)), behaviours(std::move(other.behaviours)), routes(std::move(other.routes)),
@@ -334,6 +404,7 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         languages = std::move(other.languages);
         languages_revision = other.languages_revision;
         triggers = std::move(other.triggers);
+        uses = std::move(other.uses);
         m_character_animations = std::move(other.m_character_animations);
         m_character_animations_stamp = other.m_character_animations_stamp;
         other.m_character_animations.clear();
@@ -1206,6 +1277,24 @@ Json triggers_json(const std::vector<TriggerZone>& zones) {
     return list;
 }
 
+Json uses_json(const std::vector<UsePoint>& points) {
+    Json list = Json::array();
+    for (const UsePoint& u : points) {
+        Json one{{"name", u.name}, {"position", Json::array({u.position.x, u.position.y, u.position.z})}};
+        if (u.entity != 0) one["entity"] = u.entity;
+        if (u.reach != 2.0f) one["reach"] = u.reach;
+        if (!u.label.empty()) one["label"] = u.label;
+        if (!u.actions.empty()) one["actions"] = trigger_actions_json(u.actions);
+        if (!u.enabled) one["enabled"] = false;
+        if (u.once) one["once"] = true;
+        if (u.cooldown != 0.0f) one["cooldown"] = u.cooldown;
+        if (!u.look) one["look"] = false;
+        if (u.through_walls) one["through_walls"] = true;
+        list.push_back(std::move(one));
+    }
+    return list;
+}
+
 Json key_binds_json(const std::vector<KeyBind>& binds) {
     Json list = Json::array();
     for (const KeyBind& b : binds) {
@@ -1282,7 +1371,7 @@ Json kits_json(std::span<const Kit> kits) {
 }
 
 // The ground recipe's steps: each with only what its kind takes.
-Json recipe_json(const GroundRecipe& recipe) {
+Json recipe_json(const GroundRecipe& recipe, bool with_baked = true) {
     Json out = Json::array();
     const RecipeStep none;
     for (const RecipeStep& s : recipe.steps) {
@@ -1348,6 +1437,38 @@ Json recipe_json(const GroundRecipe& recipe) {
                     write_maps(road, s.road_maps);
                     step["road"] = std::move(road);
                 }
+            }
+            if (s.kind == RecipeStepKind::path && !s.baked.empty() && with_baked) {
+                // (Compact: a decal or item a short array, a whole path baked is thousands.)
+                Json baked = Json::array();
+                for (const BakedStretch& b : s.baked) {
+                    Json decals = Json::array(), items = Json::array();
+                    // Each a line of numbers (save_ground_recipe's read_baked says which).
+                    for (const BakedDecal& d : b.decals) {
+                        std::string line;
+                        put_number(line, d.x);
+                        put_number(line, d.z);
+                        for (const float v : {d.yaw, d.along, d.across}) put_number(line, v);
+                        put_number(line, d.shape);
+                        for (const float v : {d.color.x, d.color.y, d.color.z, d.opacity, d.roughness, d.softness, d.depth}) {
+                            put_number(line, v);
+                        }
+                        put_number(line, d.seed);
+                        decals.push_back(std::move(line));
+                    }
+                    for (const BakedItem& it : b.items) {
+                        std::string line;
+                        put_number(line, it.layer);
+                        put_number(line, it.item);
+                        put_number(line, it.x);
+                        put_number(line, it.z);
+                        for (const float v : {it.scale, it.yaw, it.align, it.sink}) put_number(line, v);
+                        items.push_back(std::move(line));
+                    }
+                    baked.push_back({{"from", b.from}, {"to", b.to}, {"decals", std::move(decals)}, {"layers", b.layers},
+                                     {"items", std::move(items)}});
+                }
+                step["baked"] = std::move(baked);
             }
             break;
         }
@@ -1774,6 +1895,11 @@ Json entity_json(const Entity& e) {
         entity["cloth"] = {{"width", c.width},   {"height", c.height},       {"pin", to_string(c.pin)},
                            {"weight", c.weight}, {"stiffness", c.stiffness}};
     }
+    if (e.shape == Shape::rope || !(e.rope == RopeSettings{})) {
+        const RopeSettings& p = e.rope;
+        entity["rope"] = {{"end", {p.end.x, p.end.y, p.end.z}}, {"hold_end", p.hold_end}, {"slack", p.slack},
+                          {"thickness", p.thickness},           {"look", to_string(p.look)}, {"weight", p.weight}};
+    }
     if (!(e.swing == SwingSettings{})) {
         const SwingSettings& w = e.swing;
         entity["swing"] = {{"on", w.on},         {"length", w.length}, {"hinge", to_string(w.hinge)},
@@ -2035,6 +2161,30 @@ std::string trigger_problem(const TriggerZone& zone) {
     return {};
 }
 
+std::string use_problem(const UsePoint& point) {
+    if (point.name.empty() || point.name.size() > k_max_name_bytes) {
+        return "a name of 1 to " + std::to_string(k_max_name_bytes) + " bytes is needed";
+    }
+    const auto control = [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7f; };
+    if (std::any_of(point.name.begin(), point.name.end(), control)) return "its name must be one line, without control characters";
+    const DVec3& p = point.position;
+    if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) || std::abs(p.x) > 1e8 || std::abs(p.y) > 1e8 ||
+        std::abs(p.z) > 1e8) {
+        return "its position must be finite, within 1e8 m";
+    }
+    if (!(point.reach >= 0.1f) || point.reach > 1000.0f) return "its reach must be 0.1 to 1000 m";
+    if (point.label.size() > k_max_use_label || std::any_of(point.label.begin(), point.label.end(), control)) {
+        return "its label must be at most " + std::to_string(k_max_use_label) + " bytes of text on one line";
+    }
+    if (!(point.cooldown >= 0.0f) || point.cooldown > 3600.0f) return "its cooldown must be 0 to 3600 seconds";
+    if (point.actions.size() > k_max_trigger_actions) return "at most 8 actions";
+    for (const TriggerAction& a : point.actions) {
+        KeyBind as_key{"x", a.command, a.args, {}};
+        if (std::string problem = key_bind_problem(as_key); !problem.empty()) return problem;
+    }
+    return {};
+}
+
 bool trigger_contains(const TriggerZone& zone, const DVec3& point) {
     const DVec3 d = point - zone.position;
     if (zone.shape == TriggerShape::sphere) {
@@ -2081,6 +2231,7 @@ std::string save_scene(const Scene& scene) {
     if (!scene.languages.empty()) out["languages"] = languages_json(scene.languages);
     if (!scene.camera_rigs.empty()) out["camera_rigs"] = camera_rigs_json(scene.camera_rigs);
     if (!scene.triggers.empty()) out["triggers"] = triggers_json(scene.triggers);
+    if (!scene.uses.empty()) out["uses"] = uses_json(scene.uses);
     if (!scene.key_binds.empty()) {
         out["key_binds"] = key_binds_json(scene.key_binds);
     }
@@ -2565,6 +2716,49 @@ void read_triggers(Reader& root, std::vector<TriggerZone>& out, std::string& err
         zones.push_back(std::move(z));
     }
     if (error.empty()) out = std::move(zones);
+}
+
+void read_uses(Reader& root, std::vector<UsePoint>& out, std::string& error) {
+    const Json* list = root.get("uses", false);
+    if (list == nullptr || !root.ok()) return;
+    if (!list->is_array() || list->size() > k_max_uses) {
+        root.fail("uses", "must be an array of at most " + std::to_string(k_max_uses) + " use points");
+        return;
+    }
+    std::vector<UsePoint> points;
+    for (usize i = 0; i < list->size() && error.empty(); ++i) {
+        Reader r((*list)[i], "uses[" + std::to_string(i) + "]", error);
+        UsePoint u;
+        r.string("name", u.name, true, k_max_name_bytes);
+        if (r.ok() && r.get("position", false) == nullptr && r.get("entity", false) == nullptr) {
+            r.fail("position", "is needed (or an entity it is on)");
+        }
+        r.vec3("position", u.position, -1e8, 1e8);
+        if (const Json* id = r.get("entity", false); id != nullptr && r.ok()) {
+            if (!id->is_number_unsigned() || id->get<u64>() == 0) r.fail("entity", "must be an entity's id");
+            else u.entity = id->get<u64>();
+        }
+        r.number("reach", u.reach, 0.1, 1000);
+        r.string("label", u.label, false, k_max_use_label);
+        read_trigger_actions(r, "actions", u.actions);
+        r.boolean("enabled", u.enabled);
+        r.boolean("once", u.once);
+        r.number("cooldown", u.cooldown, 0, 3600);
+        r.boolean("look", u.look);
+        r.boolean("through_walls", u.through_walls);
+        r.finish();
+        if (!r.ok()) return;
+        if (const std::string problem = use_problem(u); !problem.empty()) {
+            r.fail("", problem);
+            return;
+        }
+        if (std::any_of(points.begin(), points.end(), [&](const UsePoint& o) { return o.name == u.name; })) {
+            r.fail("name", "is used twice");
+            return;
+        }
+        points.push_back(std::move(u));
+    }
+    if (error.empty()) out = std::move(points);
 }
 
 void read_key_binds(Reader& root, std::vector<KeyBind>& out, std::string& error) {
@@ -3328,12 +3522,12 @@ void read_look(Reader& r, const std::string& path, Shape& shape, std::string& me
     r.string("shape", name);
     if (r.ok()) {
         if (const auto parsed = shape_from_string(name);
-            parsed && (kit != nullptr || (*parsed != Shape::kit && *parsed != Shape::cloth))) {
+            parsed && (kit != nullptr || (*parsed != Shape::kit && *parsed != Shape::cloth && *parsed != Shape::rope))) {
             shape = *parsed;
         } else {
-            r.fail("shape", kit != nullptr ? "must be cube, sphere, plane, mesh, kit, decal or cloth"
+            r.fail("shape", kit != nullptr ? "must be cube, sphere, plane, mesh, kit, decal, cloth or rope"
                                            : "must be cube, sphere, plane, mesh or decal (kits do not nest, "
-                                             "and cloth hangs from entities alone)");
+                                             "and cloth and ropes hang from entities alone)");
         }
     }
     r.string("mesh", mesh, false, k_max_mesh_path_bytes);
@@ -3549,6 +3743,25 @@ void read_entity(const Json& json, const std::string& path, Entity& e, std::stri
         cr.number("weight", e.cloth.weight, 0.02, 5);
         cr.number("stiffness", e.cloth.stiffness, 0, 1);
         cr.finish();
+    }
+    if (const Json* p = r.get("rope", false); p != nullptr && r.ok()) {
+        Reader pr(*p, path + ".rope", error);
+        pr.vec3("end", e.rope.end, -100, 100);
+        pr.boolean("hold_end", e.rope.hold_end);
+        pr.number("slack", e.rope.slack, 1, 3);
+        pr.number("thickness", e.rope.thickness, 0.005, 0.5);
+        std::string look = to_string(e.rope.look);
+        pr.string("look", look);
+        if (pr.ok()) {
+            if (const auto parsed = rope_look_from_string(look)) {
+                e.rope.look = *parsed;
+            } else {
+                pr.fail("look", "must be rope or chain");
+            }
+        }
+        pr.number("weight", e.rope.weight, 0.01, 50);
+        if (pr.ok() && !rope_problem(e.rope).empty()) pr.fail("end", "must be 0.05 to 100 metres from the origin");
+        pr.finish();
     }
     if (const Json* w = r.get("swing", false); w != nullptr && r.ok()) {
         Reader wr(*w, path + ".swing", error);
@@ -4192,9 +4405,8 @@ void read_terrain_layer(Reader& r, const std::string& path, TerrainLayer& l, std
     r.string("relief_map", l.relief_map, false, k_max_mesh_path_bytes);
     r.number("relief", l.relief, 0, k_max_terrain_relief);
     read_maps(r, path, l.maps, error);
-    if (r.ok() && !l.maps.occlusion.empty()) r.fail("maps", "occlusion has no place on the ground's layers");
-    if (r.ok() && (!l.maps.roughness.empty() || !l.maps.metallic.empty() || !l.maps.opacity.empty())) {
-        r.fail("maps", "roughness, metallic and opacity images of their own have no place on the ground's layers (roughness_metal has)");
+    if (r.ok() && (!l.maps.metallic.empty() || !l.maps.opacity.empty())) {
+        r.fail("maps", "metallic and opacity images have no place on the ground's layers");
     }
 }
 
@@ -4795,7 +5007,7 @@ void read_scatter_layer(const Json& json, const std::string& path, ScatterLayer&
             ir.string("shape", shape);
             if (ir.ok()) {
                 const auto parsed = shape_from_string(shape);
-                if (parsed && *parsed != Shape::decal && *parsed != Shape::cloth) {
+                if (parsed && *parsed != Shape::decal && *parsed != Shape::cloth && *parsed != Shape::rope) {
                     item.shape = *parsed;
                 } else {
                     ir.fail("shape", "must be cube, sphere, plane, mesh or kit");
@@ -4860,6 +5072,99 @@ bool read_ground_point(const Json& json, GroundPoint& out) {
     if (!json.is_array() || json.size() != 2 || !json[0].is_number() || !json[1].is_number()) return false;
     out = {json[0].get<double>(), json[1].get<double>()};
     return true;
+}
+
+// A path step's "baked" stretches (save writes them): each {from, to, decals, layers, items}, a
+// decal a line "x z yaw along across shape r g b opacity roughness softness depth seed" and an
+// item a line "layer item x z scale yaw align sink"; check_recipe_step checks the ranges.
+void read_baked(Reader& r, const std::string& path, RecipeStep& s, std::string& error) {
+    const Json* baked = r.get("baked", false);
+    if (baked == nullptr || !r.ok()) return;
+    if (!baked->is_array() || baked->size() > k_max_baked_stretches) {
+        r.fail("baked", "must be an array of at most " + std::to_string(k_max_baked_stretches) + " stretches");
+        return;
+    }
+    for (usize k = 0; k < baked->size() && error.empty(); ++k) {
+        const std::string at = path + ".baked[" + std::to_string(k) + "]";
+        Reader br((*baked)[k], at, error);
+        BakedStretch b;
+        br.get("from", true);
+        br.get("to", true);
+        br.number("from", b.from, 0.0, k_max_recipe_path_length);
+        br.number("to", b.to, 0.0, k_max_recipe_path_length);
+        if (const Json* decals = br.get("decals", false); decals != nullptr && br.ok()) {
+            if (!decals->is_array() || decals->size() > k_max_baked_decals) {
+                br.fail("decals", "must be an array of at most " + std::to_string(k_max_baked_decals) + " decals");
+            } else {
+                b.decals.reserve(decals->size());
+                for (usize i = 0; i < decals->size() && br.ok(); ++i) {
+                    const Json& line = (*decals)[i];
+                    double d[14];
+                    if (!line.is_string() || !read_numbers(line.get_ref<const std::string&>(), d, 14) || !whole_u32(d[5]) ||
+                        !whole_u32(d[13])) {
+                        br.fail("decals[" + std::to_string(i) + "]",
+                                "must be \"x z yaw along across shape r g b opacity roughness softness depth seed\"");
+                        break;
+                    }
+                    BakedDecal o;
+                    o.x = d[0];
+                    o.z = d[1];
+                    o.yaw = static_cast<float>(d[2]);
+                    o.along = static_cast<float>(d[3]);
+                    o.across = static_cast<float>(d[4]);
+                    o.shape = static_cast<u32>(d[5]);
+                    o.color = {static_cast<float>(d[6]), static_cast<float>(d[7]), static_cast<float>(d[8])};
+                    o.opacity = static_cast<float>(d[9]);
+                    o.roughness = static_cast<float>(d[10]);
+                    o.softness = static_cast<float>(d[11]);
+                    o.depth = static_cast<float>(d[12]);
+                    o.seed = static_cast<u32>(d[13]);
+                    b.decals.push_back(o);
+                }
+            }
+        }
+        if (const Json* layers = br.get("layers", false); layers != nullptr && br.ok()) {
+            if (!layers->is_array() || layers->size() > k_max_baked_layers) {
+                br.fail("layers", "must be an array of at most " + std::to_string(k_max_baked_layers) + " names");
+            } else {
+                for (const Json& l : *layers) {
+                    if (!l.is_string()) {
+                        br.fail("layers", "must be names");
+                        break;
+                    }
+                    b.layers.push_back(l.get<std::string>());
+                }
+            }
+        }
+        if (const Json* items = br.get("items", false); items != nullptr && br.ok()) {
+            if (!items->is_array() || items->size() > k_max_baked_items) {
+                br.fail("items", "must be an array of at most " + std::to_string(k_max_baked_items) + " items");
+            } else {
+                b.items.reserve(items->size());
+                for (usize i = 0; i < items->size() && br.ok(); ++i) {
+                    const Json& line = (*items)[i];
+                    double d[8];
+                    if (!line.is_string() || !read_numbers(line.get_ref<const std::string&>(), d, 8) || !whole_u32(d[0]) ||
+                        !whole_u32(d[1])) {
+                        br.fail("items[" + std::to_string(i) + "]", "must be \"layer item x z scale yaw align sink\"");
+                        break;
+                    }
+                    BakedItem o;
+                    o.layer = static_cast<u32>(d[0]);
+                    o.item = static_cast<u32>(d[1]);
+                    o.x = d[2];
+                    o.z = d[3];
+                    o.scale = static_cast<float>(d[4]);
+                    o.yaw = static_cast<float>(d[5]);
+                    o.align = static_cast<float>(d[6]);
+                    o.sink = static_cast<float>(d[7]);
+                    b.items.push_back(o);
+                }
+            }
+        }
+        br.finish();
+        s.baked.edit().push_back(std::move(b));
+    }
 }
 
 void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
@@ -5007,6 +5312,8 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
                 s.path.push_back(along);
             }
             if (!error.empty()) return;
+            if (s.kind == RecipeStepKind::path) read_baked(r, path, s, error);
+            if (!error.empty()) return;
             break;
         }
         case RecipeStepKind::erode: {
@@ -5104,7 +5411,7 @@ void read_entities(Reader& root, std::string& error, Take take) {
 
 } // namespace
 
-std::string save_ground_recipe(const GroundRecipe& recipe) { return recipe_json(recipe).dump(2) + "\n"; }
+std::string save_ground_recipe(const GroundRecipe& recipe, bool baked) { return recipe_json(recipe, baked).dump(2) + "\n"; }
 
 std::optional<LoadError> load_ground_recipe(std::string_view text, GroundRecipe& out) {
     Json json;
@@ -5170,6 +5477,7 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     read_languages(root, scene.languages, error);
     read_camera_rigs(root, scene.camera_rigs, error);
     read_triggers(root, scene.triggers, error);
+    read_uses(root, scene.uses, error);
     std::vector<CharacterAnimations> animated;
     read_character_animations(root, animated, error);
     if (!animated.empty()) scene.set_character_animations(std::move(animated));
@@ -5326,6 +5634,7 @@ std::string save_world_index(const WorldIndex& world) {
     if (!world.languages.empty()) out["languages"] = languages_json(world.languages);
     if (!world.camera_rigs.empty()) out["camera_rigs"] = camera_rigs_json(world.camera_rigs);
     if (!world.triggers.empty()) out["triggers"] = triggers_json(world.triggers);
+    if (!world.uses.empty()) out["uses"] = uses_json(world.uses);
     if (!world.key_binds.empty()) {
         out["key_binds"] = key_binds_json(world.key_binds);
     }
@@ -5419,6 +5728,7 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
     read_languages(root, world.languages, error);
     read_camera_rigs(root, world.camera_rigs, error);
     read_triggers(root, world.triggers, error);
+    read_uses(root, world.uses, error);
     read_character_animations(root, world.character_animations, error);
     read_kits(root, world.kits, error);
     read_prefabs(root, world.prefabs, error);

@@ -3,7 +3,9 @@
 #pragma once
 
 #include "giant/ai/commands.h"
+#include "giant/core/jobs.h"
 #include "giant/core/log_history.h"
+#include "giant/platform/gamepad.h"
 #include "giant/platform/window.h"
 #include "giant/render/renderer.h"
 #include "giant/rhi/rhi.h"
@@ -142,6 +144,7 @@ class PhysicsState;
 class PlayState;
 class AnimationState;
 class ClothState;
+class RopeState;
 class HairState;
 class PoseBakes;
 class SwingState;
@@ -164,6 +167,7 @@ class CameraRigs;
 class PhotoMode;
 class PhotoWriter;
 class TriggerState;
+class UseState;
 class RideState;
 class FootfallState;
 class GrowthState;
@@ -401,6 +405,8 @@ struct EditorState {
     WorldStreaming* world = nullptr;
     // The terrain's tile meshes (get_terrain reports them); set by main.
     TerrainMeshes* terrain_meshes = nullptr;
+    // The workers big ground edits are spread over (terrain_commands.cpp: made at the first one).
+    std::shared_ptr<JobSystem> edit_jobs;
     // The ground's relief near the camera (get_terrain reports it); set by main.
     GroundRelief* ground_relief = nullptr;
     // The recipe's road meshes and what stomps left on roads and trails (get_terrain reports them); set by main.
@@ -430,6 +436,8 @@ struct EditorState {
     // Cloth entities blowing in the wind; set by main (and tests). Null:
     // cloth is not available.
     ClothState* cloth = nullptr;
+    // Rope entities (ropes and chains) hanging and swinging; set by main (and tests). Null: ropes are not available.
+    RopeState* ropes = nullptr;
     // Hair on entities, grown and simulated; set by main (and tests).
     // Null: hair is not available.
     HairState* hair = nullptr;
@@ -475,6 +483,7 @@ struct EditorState {
     OrderState* orders = nullptr; // what giants are told to do (order_state.h); set by main
     KeyBinds* key_binds = nullptr; // what the last bound key did (key_binds.h); set by main
     Translations* translations = nullptr; // the game's text in the player's language (translations.h); set by main
+    platform::Gamepad* gamepad = nullptr; // the gamepad (platform/gamepad.h); set by main
     PhotoMode* photo = nullptr; // photo mode while playing (photo_mode.h); set by main
     // A picture being taken (take_photo): the frame drawn without the editor's panels, and
     // (`picture_ui` false) without the game's UI.
@@ -485,6 +494,7 @@ struct EditorState {
     PhotoWriter* photo_writer = nullptr; // pictures encoded and written off the main thread; set by main (none: at once)
     CameraRigs* camera_rigs = nullptr; // camera rigs and shake while playing (camera_rigs.h); set by main
     TriggerState* triggers = nullptr; // trigger zones while playing (trigger_state.h); set by main
+    UseState* uses = nullptr;         // use points while playing (use_state.h); set by main
     // The people near the camera, given entities (people_state.h); set by
     // main (and tests). Null: people stay records.
     PeopleState* people = nullptr;
@@ -632,6 +642,8 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
 void register_scene_commands(ai::CommandRegistry& registry, EditorState& state);
 // The terrain commands (terrain_commands.cpp).
 void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state);
+// Baking trails' and roads' stretches (road_bake.cpp).
+void register_road_commands(ai::CommandRegistry& registry, EditorState& state);
 // The scatter commands (scatter_commands.cpp).
 void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state);
 // The weather commands (weather_commands.cpp).
@@ -660,6 +672,8 @@ ai::Json moving_water_json(const EditorState& state);
 void register_animation_commands(ai::CommandRegistry& registry, EditorState& state);
 // The cloth commands (cloth_commands.cpp).
 void register_cloth_commands(ai::CommandRegistry& registry, EditorState& state);
+// The rope commands (rope_commands.cpp).
+void register_rope_commands(ai::CommandRegistry& registry, EditorState& state);
 // The hair commands (hair_commands.cpp).
 void register_hair_commands(ai::CommandRegistry& registry, EditorState& state);
 // The baked poses' commands (pose_commands.cpp).
@@ -710,6 +724,11 @@ void connect_orders(EditorState& state);
 void register_key_bind_commands(ai::CommandRegistry& registry, EditorState& state);
 // set_language, remove_language, get_languages: the game's text in other languages (language_commands.cpp).
 void register_language_commands(ai::CommandRegistry& registry, EditorState& state);
+// get_gamepad, rumble_gamepad (platform/gamepad.h).
+void register_gamepad_commands(ai::CommandRegistry& registry, EditorState& state);
+// The gamepad shaken for the game (rumble_gamepad, a shaken view): not when the player turned
+// vibration off. False: not felt.
+bool rumble_gamepad(EditorState& state, float low, float high, float seconds);
 // set_photo_mode, get_photo_mode, take_photo (photo_mode.h).
 void register_photo_commands(ai::CommandRegistry& registry, EditorState& state);
 // Photo mode begun from where the view is (the pause menu's entry, set_photo_mode), with what a
@@ -738,6 +757,9 @@ void register_camera_rig_commands(ai::CommandRegistry& registry, EditorState& st
 // set_trigger, remove_trigger, get_triggers, enable_trigger: zones that run commands as things go in
 // or come out while playing (trigger_state.h; kept with the scene as world::TriggerZone).
 void register_trigger_commands(ai::CommandRegistry& registry, EditorState& state);
+// set_use, remove_use, get_uses, enable_use, use: spots the player can use while playing (use_state.h;
+// kept with the scene as world::UsePoint).
+void register_use_commands(ai::CommandRegistry& registry, EditorState& state);
 // ragdoll_entity, stop_ragdoll, get_ragdoll: characters gone limp (ragdoll_state.h).
 void register_ragdoll_commands(ai::CommandRegistry& registry, EditorState& state);
 // chat_send, get_chat, stop_chat, clear_chat: the chat with Claude (chat.h).

@@ -3,8 +3,10 @@
 #include "viewport_camera.h"
 
 #include "giant/sim/cloth.h"
+#include "giant/sim/rope.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <string_view>
@@ -99,6 +101,7 @@ std::optional<float> hit_shape(world::Shape shape, const std::string& mesh, cons
         t = enter_box(r, lo, hi);
         break;
     }
+    case world::Shape::rope: // (along its curve: hit_entity)
     case world::Shape::kit: return std::nullopt; // (pieces: hit_entity)
     case world::Shape::cube:
     case world::Shape::decal: t = enter_box(r, -k_half, k_half); break;
@@ -123,12 +126,33 @@ float shape_reach(world::Shape shape, const std::string& mesh, const world::Clot
         cloth_box(cloth, lo, hi);
         return corner(lo, hi);
     }
+    case world::Shape::rope:
     case world::Shape::kit: return 0.0f;
     case world::Shape::cube:
     case world::Shape::plane:
     case world::Shape::decal: return corner(-k_half, k_half);
     }
     return 0.0f;
+}
+
+// A rope as it hangs at rest, in its entity's space (as it is made: rope.cpp), for clicks and for framing it.
+constexpr usize k_rope_pick_points = 13;
+std::array<Vec3, k_rope_pick_points> rope_curve(const world::Entity& e) {
+    std::array<Vec3, k_rope_pick_points> curve;
+    sim::rope_at_rest(e.rope, rotate(conjugate(normalize(e.transform.rotation)), Vec3{0.0f, -1.0f, 0.0f}), curve);
+    return curve;
+}
+
+// Where the ray passes within `radius` of the piece a to b (its own space; the ray's direction a unit there): how far along the ray.
+std::optional<float> ray_near_piece(const Vec3& origin, const Vec3& direction, const Vec3& a, const Vec3& b, float radius) {
+    const Vec3 u = b - a, w = origin - a;
+    const float uu = dot(u, u), ud = dot(u, direction), dd = dot(direction, direction), wu = dot(w, u), wd = dot(w, direction);
+    const float denom = uu * dd - ud * ud;
+    float s = denom > 1e-9f ? std::clamp((wu * dd - wd * ud) / denom, 0.0f, 1.0f) : 0.0f; // along the piece
+    const float t = dd > 1e-12f ? (s * ud - wd) / dd : 0.0f;                                   // along the ray
+    if (t <= 0.0f) return std::nullopt;
+    const Vec3 apart = (origin + direction * t) - (a + u * s);
+    return dot(apart, apart) <= radius * radius ? std::optional<float>(t) : std::nullopt;
 }
 
 float largest(const Vec3& v) { return std::max({std::abs(v.x), std::abs(v.y), std::abs(v.z)}); }
@@ -183,9 +207,24 @@ bool may_hit(const Ray& ray, const DVec3& centre, double reach, double limit) {
 std::optional<float> hit_entity(const world::Scene& scene, const world::Entity& e, const MeshLibrary* meshes, const Ray& ray,
                                 double limit, std::unordered_map<std::string_view, KitInfo>& kits) {
     const float lim = static_cast<float>(std::min(limit, 1e30));
+    if (e.shape == world::Shape::rope) {
+        // Along the curve it hangs in at rest, a little wider than it is (a thin line is hard to click).
+        const float reach = sim::rope_length(e.rope);
+        if (!may_hit(ray, e.transform.position, static_cast<double>(reach), limit)) return std::nullopt;
+        const std::optional<LocalRay> r = to_local(ray, e.transform.position, e.transform.rotation, Vec3{1.0f, 1.0f, 1.0f});
+        if (!r) return std::nullopt;
+        const std::array<Vec3, k_rope_pick_points> curve = rope_curve(e);
+        const float radius = std::max(sim::clean(e.rope).thickness, 0.06f);
+        std::optional<float> best;
+        for (usize i = 0; i + 1 < curve.size(); ++i) {
+            const std::optional<float> h = ray_near_piece(r->origin, r->direction, curve[i], curve[i + 1], radius);
+            if (h && *h <= lim && (!best || *h < *best)) best = h;
+        }
+        return best;
+    }
     if (e.shape != world::Shape::kit) {
         // Cloth is sized by its own settings: its scale is unused (as drawn).
-        const Vec3 scale = e.shape == world::Shape::cloth ? Vec3{1.0f, 1.0f, 1.0f} : e.transform.scale;
+        const Vec3 scale = world::hangs(e.shape) ? Vec3{1.0f, 1.0f, 1.0f} : e.transform.scale;
         const float reach = shape_reach(e.shape, e.mesh, e.cloth, meshes) * largest(scale);
         if (reach <= 0.0f || !may_hit(ray, e.transform.position, static_cast<double>(reach), limit)) return std::nullopt;
         const std::optional<LocalRay> r = to_local(ray, e.transform.position, e.transform.rotation, scale);
@@ -245,7 +284,7 @@ AssetDrop drop_target(const world::Scene& scene, const MeshLibrary* meshes, cons
         drop.unpaintable = drop.entity_name + " is a person: set_person_look changes how people look";
     } else if (e->shape == world::Shape::kit) {
         drop.unpaintable = drop.entity_name + "'s pieces have their own looks (paint the kit's pieces)";
-    } else if (e->shape == world::Shape::decal || e->shape == world::Shape::cloth) {
+    } else if (e->shape == world::Shape::decal || world::hangs(e->shape)) {
         drop.unpaintable = std::string("A ") + world::to_string(e->shape) + " draws no maps";
     } else if (e->shape == world::Shape::mesh) {
         const MeshLibrary::Mesh* m = meshes != nullptr ? meshes->find_normalized(e->mesh) : nullptr;
@@ -290,6 +329,14 @@ Reach entity_reach(const world::Scene& scene, const MeshLibrary* meshes, const w
         }
     } else if (e.shape == world::Shape::cloth) {
         cloth_box(e.cloth, lo, hi);
+        scale = {1.0f, 1.0f, 1.0f};
+    } else if (e.shape == world::Shape::rope) {
+        const std::array<Vec3, k_rope_pick_points> curve = rope_curve(e);
+        lo = hi = curve[0];
+        for (const Vec3& c : curve) {
+            lo = {std::min(lo.x, c.x), std::min(lo.y, c.y), std::min(lo.z, c.z)};
+            hi = {std::max(hi.x, c.x), std::max(hi.y, c.y), std::max(hi.z, c.z)};
+        }
         scale = {1.0f, 1.0f, 1.0f};
     }
     const Vec3 mid = (lo + hi) * 0.5f;

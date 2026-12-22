@@ -1219,6 +1219,7 @@ struct PhysicsWorld::Impl {
                                     moving ? layers::moving : layers::fixed);
         s.mFriction = std::max(d.friction, 0.0f);
         s.mRestitution = std::clamp(d.restitution, 0.0f, 1.0f);
+        s.mAngularDamping = std::isfinite(d.angular_damping) ? std::clamp(d.angular_damping, 0.0f, 1.0f) : 0.05f;
         s.mLinearVelocity = to_jolt(d.linear_velocity);
         s.mAngularVelocity = to_jolt(d.angular_velocity);
         s.mUserData = d.user;
@@ -1228,6 +1229,17 @@ struct PhysicsWorld::Impl {
             if (d.mass > 0.0f) {
                 s.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
                 s.mMassPropertiesOverride.mMass = d.mass;
+            }
+            const Vec3 more = d.extra_inertia;
+            if (std::isfinite(more.x) && std::isfinite(more.y) && std::isfinite(more.z) &&
+                (more.x > 0.0f || more.y > 0.0f || more.z > 0.0f)) {
+                JPH::MassProperties given = shape->GetMassProperties();
+                if (d.mass > 0.0f) given.ScaleToMass(d.mass);
+                given.mInertia(0, 0) += std::max(more.x, 0.0f);
+                given.mInertia(1, 1) += std::max(more.y, 0.0f);
+                given.mInertia(2, 2) += std::max(more.z, 0.0f);
+                s.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
+                s.mMassPropertiesOverride = given;
             }
         }
         if (d.motion == Motion::kinematic) {

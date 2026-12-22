@@ -48,8 +48,12 @@ constexpr EntityId person_entity_id(PersonId person) { return k_person_entity_ba
 // its material onto the surfaces inside its box (1 m, scaled), from above.
 // `cloth` hangs a sheet of cloth (Entity::cloth) from its origin, which the
 // wind blows about (giant/sim/cloth.h); entities only, not kit pieces or
-// scatter items.
-enum class Shape { cube, sphere, plane, mesh, kit, decal, cloth };
+// scatter items. `rope` hangs a rope or a chain (Entity::rope) from its
+// origin (giant/sim/rope.h); entities only, as cloth.
+enum class Shape { cube, sphere, plane, mesh, kit, decal, cloth, rope };
+
+// Cloth and ropes: hung things with a mesh of their own, their scale unused, that nothing collides with.
+constexpr bool hangs(Shape shape) { return shape == Shape::cloth || shape == Shape::rope; }
 
 // Longest Entity::mesh path: k_max_mesh_path_bytes (material_maps.h).
 // Longest entity, kit or piece name, in bytes of UTF-8.
@@ -95,6 +99,35 @@ struct ClothSettings {
     float stiffness = 0.5f; // 0 (hangs in soft folds) to 1 (stiff)
     bool operator==(const ClothSettings&) const = default;
 };
+
+// A rope or a chain (Shape::rope): a washing line, a rope bridge's hand
+// line, a chain across a gate, a bell pull, a hanging chain. One end is
+// held at its entity's origin; the other `end` metres from it in the
+// entity's own space (turned with it, its scale unused), held there too
+// or, with `hold_end` false, hanging free (the rope then hangs from the
+// origin, as long as `end` is far times `slack`). It is `slack` times as
+// long as the two ends are apart (1: taut; more: it sags), `thickness`
+// metres across (a chain's links that wide), and drawn as a twisted rope
+// or as chain links (`look`). Heavier ones are blown about less. It
+// sags, swings in the wind, is thrown by blasts and lies on the ground
+// under it; it carries no load and nothing collides with it.
+enum class RopeLook { rope, chain };
+const char* to_string(RopeLook look);
+std::optional<RopeLook> rope_look_from_string(std::string_view name);
+
+constexpr float k_max_rope_span = 100.0f; // metres between its ends
+
+struct RopeSettings {
+    Vec3 end{2.0f, 0.0f, 0.0f}; // metres, in the entity's space: 0.05 to k_max_rope_span from the origin
+    bool hold_end = true;
+    float slack = 1.1f;         // 1 to 3
+    float thickness = 0.03f;    // metres, 0.005 to 0.5
+    RopeLook look = RopeLook::rope;
+    float weight = 0.3f;        // kilograms a metre, 0.01 (string) to 50 (ship's chain)
+    bool operator==(const RopeSettings&) const = default;
+};
+// What is wrong with it for a scene ("" nothing): its numbers and the ends' distance.
+std::string rope_problem(const RopeSettings& rope);
 
 // A hanging thing that swings (SwingSettings::on): a lantern, a sign, a
 // bell, a lamp on a chain. It hangs from a pivot `length` metres straight
@@ -505,6 +538,7 @@ struct Entity {
     std::vector<PartLook> parts; // when shape is `mesh` (kept otherwise): at most k_max_entity_parts
     DecalSettings decal; // used when shape is `decal`
     ClothSettings cloth; // used when shape is `cloth` (kept when the shape changes)
+    RopeSettings rope;   // used when shape is `rope` (kept when the shape changes)
     SwingSettings swing; // when on: cube, sphere, plane, mesh and kit entities swing (kept otherwise)
     Lamp lamp;           // when on: it gives light, any shape (hidden entities give none)
     Mirror mirror;       // when on: cube, sphere, plane and mesh entities carry a mirror (hidden ones none)
@@ -991,6 +1025,39 @@ std::string trigger_problem(const TriggerZone& zone);
 // Whether `point` is inside the zone.
 bool trigger_contains(const TriggerZone& zone, const DVec3& point);
 
+// A use point (s&box's use, Godot's interaction area): a spot in the world
+// the player can use while the world is played. Within `reach` of the
+// player's eyes and (with `look`) looked at, the game shows its `label`
+// beside the player's use key ("[E] open the gate"); the key pressed runs
+// its `actions` (each as a trigger zone's: what a game may run). With
+// `entity`, `position` is in that entity's own space (a handle on a door
+// that swings, a lever on a cart) and the point goes with the entity where
+// it is drawn; an action's "$other" is that entity. `label` may hold keys of
+// the game's languages ("{#use.gate}"). `once`: used once a play;
+// `cooldown`: seconds before it may be used again. `through_walls` false:
+// not while something solid stands between the eyes and it.
+inline constexpr usize k_max_uses = 1024;
+inline constexpr usize k_max_use_label = 80; // bytes
+struct UsePoint {
+    std::string name; // unique in the scene
+    DVec3 position{};
+    u64 entity = 0;   // 0: none (position is the world's)
+    float reach = 2.0f; // metres from the eyes, 0.1 to 1000
+    std::string label;
+    std::vector<TriggerAction> actions;
+    bool enabled = true;
+    bool once = false;
+    float cooldown = 0.0f; // seconds, 0 to 3600
+    bool look = true;
+    bool through_walls = false;
+    bool operator==(const UsePoint&) const = default;
+};
+// What is wrong with one (empty: nothing): a name as a zone's, a finite
+// place, a reach of 0.1 to 1000, a label of at most k_max_use_label bytes on
+// one line, at most k_max_trigger_actions actions as a key's, a cooldown of
+// 0 to 3600.
+std::string use_problem(const UsePoint& point);
+
 // A character's animations made after it, in files of their own (Character
 // Creator's "Motion" export, a walk from elsewhere): each file's clips are
 // added to the character's, joint by joint by name (the editor's
@@ -1376,6 +1443,8 @@ public:
     u64 languages_revision = 0; // (not saved)
     // Trigger zones, by name in creation order (not tracked: compare).
     std::vector<TriggerZone> triggers;
+    // Use points, by name in creation order (not tracked: compare).
+    std::vector<UsePoint> uses;
     // Characters' animations in files of their own, by mesh (sorted), each
     // once. Changed only by set_character_animations, which gives the list
     // a stamp no list has had before (copies keep theirs; an empty list
@@ -1492,7 +1561,9 @@ std::string save_water(std::span<const Water> water);
 
 // A ground recipe's steps on their own, as a scene's "ground_recipe" (the editor's commands take
 // and give them so).
-std::string save_ground_recipe(const GroundRecipe& recipe);
+// `baked`: false leaves the path steps' baked stretches out (the editor's panel, sending the
+// steps back with set_ground_recipe's baked_from, so a long baked road is not text each edit).
+std::string save_ground_recipe(const GroundRecipe& recipe, bool baked = true);
 
 struct LoadError {
     std::string message; // what is wrong and where, for people and the AI
@@ -1539,6 +1610,7 @@ struct WorldIndex {
     std::vector<KeyBind> key_binds;
     std::vector<Language> languages;
     std::vector<TriggerZone> triggers;
+    std::vector<UsePoint> uses;
     std::vector<CharacterAnimations> character_animations;
     std::vector<Water> water;
     std::vector<Place> places;

@@ -132,7 +132,7 @@ GIANT_TEST("world: loading reports what is wrong and changes nothing") {
     check_error(R"({"format": "giant-scene", "version": 1, "entities": [{"name": "x"}]})",
                 "entities[0].id is missing");
     check_error(R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "cone"}]})",
-                "entities[0].shape must be cube, sphere, plane, mesh, kit, decal or cloth");
+                "entities[0].shape must be cube, sphere, plane, mesh, kit, decal, cloth or rope");
     check_error(R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1}, {"id": 1}]})",
                 "entities[1].id 1 is used twice");
     check_error(R"({"format": "giant-scene", "version": 1,
@@ -423,6 +423,53 @@ GIANT_TEST("world: cloth saves and loads, only when set, and hangs from entities
           R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "cloth", "cloth": {"width": 50}}]})",
           R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{"shape": "cloth"}]}]})",
           R"({"format": "giant-scene", "version": 1, "scatter": [{"name": "s", "items": [{"shape": "cloth"}]}]})"}) {
+        Scene bad;
+        GIANT_CHECK(load_scene(bad_scene, bad).has_value());
+    }
+}
+
+GIANT_TEST("world: ropes save and load, only when set, within their ranges, and hang from entities alone") {
+    Scene scene;
+    Entity chain = named("Chain");
+    chain.shape = Shape::rope;
+    chain.rope.end = {0.0f, -3.0f, 4.0f};
+    chain.rope.hold_end = false;
+    chain.rope.slack = 1.5f;
+    chain.rope.thickness = 0.08f;
+    chain.rope.look = RopeLook::chain;
+    chain.rope.weight = 4.0f;
+    scene.add(chain);
+    Entity plain = named("Line");
+    plain.shape = Shape::rope; // the default rope: still written (it is one)
+    scene.add(plain);
+    scene.add(named("Rock"));
+    const std::string text = save_scene(scene);
+    GIANT_CHECK(text.find("\"rope\": {") != text.rfind("\"rope\": {"));
+    Scene loaded;
+    GIANT_CHECK(!load_scene(text, loaded).has_value());
+    GIANT_CHECK(loaded.find(1) && loaded.find(1)->shape == Shape::rope && loaded.find(1)->rope == chain.rope);
+    GIANT_CHECK(loaded.find(2) && loaded.find(2)->rope == RopeSettings{});
+    GIANT_CHECK(loaded.find(3) && loaded.find(3)->rope == RopeSettings{} && loaded.find(3)->shape == Shape::cube);
+    GIANT_CHECK(save_scene(loaded) == text);
+    GIANT_CHECK(rope_problem(RopeSettings{}).empty() && rope_problem(chain.rope).empty());
+    RopeSettings odd;
+    odd.end = {0.0f, 0.01f, 0.0f};
+    GIANT_CHECK(!rope_problem(odd).empty());
+    odd.end = {90.0f, 90.0f, 0.0f};
+    GIANT_CHECK(!rope_problem(odd).empty());
+    odd = {};
+    odd.slack = 0.9f;
+    GIANT_CHECK(!rope_problem(odd).empty());
+    odd = {};
+    odd.weight = NAN;
+    GIANT_CHECK(!rope_problem(odd).empty());
+    for (const char* bad_scene :
+         {R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"look": "wire"}}]})",
+          R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"slack": 9}}]})",
+          R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"end": [0, 0, 0]}}]})",
+          R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"end": [90, 90, 0]}}]})",
+          R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{"shape": "rope"}]}]})",
+          R"({"format": "giant-scene", "version": 1, "scatter": [{"name": "s", "items": [{"shape": "rope"}]}]})"}) {
         Scene bad;
         GIANT_CHECK(load_scene(bad_scene, bad).has_value());
     }
@@ -2182,6 +2229,76 @@ GIANT_TEST("world: trigger zones hold what is inside them, turned by their yaw; 
         if (i == 9) bad.who = TriggerWho::entities; // (with none listed)
         GIANT_CHECK(!trigger_problem(bad).empty());
     }
+}
+
+GIANT_TEST("world: use points save and load with a scene and a world, only when there are some, and are checked") {
+    Scene scene;
+    GIANT_CHECK(!contains(save_scene(scene), "\"uses\""));
+    UsePoint a;
+    a.name = "gate lever";
+    a.position = {1.5, 1.0, 3e6};
+    a.label = "{#use.gate}";
+    a.actions = {{"play_animation", R"({"id":"$other"})"}, {"show_toast", R"({"text":"it creaks"})"}};
+    a.once = true;
+    UsePoint b;
+    b.name = "her hand";
+    b.entity = 7;
+    b.reach = 40.0f;
+    b.enabled = false;
+    b.cooldown = 2.5f;
+    b.look = false;
+    b.through_walls = true;
+    scene.uses = {a, b};
+    const std::string text = save_scene(scene);
+    GIANT_CHECK(contains(text, "\"uses\"") && contains(text, "it creaks") && contains(text, "\"once\": true") &&
+                contains(text, "\"look\": false") && contains(text, "\"through_walls\": true") && contains(text, "\"entity\": 7"));
+    Scene loaded;
+    GIANT_CHECK(!load_scene(text, loaded).has_value() && loaded.uses == scene.uses);
+    GIANT_CHECK(save_scene(loaded) == text);
+    const Scene copy = scene;
+    GIANT_CHECK(copy.uses == scene.uses);
+    Scene moved = std::move(loaded);
+    GIANT_CHECK(moved.uses == scene.uses);
+    Scene assigned;
+    assigned = std::move(moved);
+    GIANT_CHECK(assigned.uses == scene.uses);
+    WorldIndex world;
+    GIANT_CHECK(!contains(save_world_index(world), "\"uses\""));
+    world.uses = scene.uses;
+    WorldIndex back;
+    GIANT_CHECK(!load_world_index(save_world_index(world), back).has_value() && back.uses == world.uses);
+    const std::string p = R"("position": [0, 0, 0])";
+    // (An empty scene's text with `uses` put in: all else about it is right.)
+    const std::string empty_text = save_scene(Scene{});
+    const auto with_uses = [&](const std::string& uses) { return "{\"uses\": " + uses + "," + empty_text.substr(empty_text.find('{') + 1); };
+    for (const std::string& bad :
+         {std::string(R"({})"), std::string(R"([{}])"), std::string(R"([{"name": "x"}])"), "[{\"name\": \"x\", " + p + "}, {\"name\": \"x\", " + p + "}]",
+          "[{\"name\": \"x\", \"reach\": 0, " + p + "}]", "[{\"name\": \"x\", \"reach\": 5000, " + p + "}]",
+          std::string(R"([{"name": "x", "entity": 0}])"), std::string(R"([{"name": "x", "entity": -3}])"),
+          "[{\"name\": \"x\", \"label\": \"a\\nb\", " + p + "}]", "[{\"name\": \"x\", \"actions\": [{\"args\": {}}], " + p + "}]",
+          "[{\"name\": \"x\", \"actions\": [{\"command\": \"grow\", \"when\": 1}], " + p + "}]",
+          "[{\"name\": \"x\", \"cooldown\": -1, " + p + "}]", "[{\"name\": \"x\", \"colour\": 1, " + p + "}]", "[{\"name\": \"\", " + p + "}]"}) {
+        Scene refused;
+        GIANT_CHECK(load_scene(with_uses(bad), refused).has_value());
+    }
+    {
+        Scene fine; // (the least a point needs: a name and a place, or an entity it is on)
+        GIANT_CHECK(!load_scene(with_uses(R"([{"name": "x", "position": [0, 0, 0]}, {"name": "y", "entity": 4}])"), fine).has_value() &&
+                    fine.uses.size() == 2);
+    }
+    UsePoint odd;
+    odd.name = "x";
+    GIANT_CHECK(use_problem(odd).empty());
+    odd.reach = 0.01f;
+    GIANT_CHECK(!use_problem(odd).empty());
+    odd.reach = 2.0f;
+    odd.label.assign(81, 'a');
+    GIANT_CHECK(!use_problem(odd).empty());
+    odd.label.clear();
+    odd.actions.assign(9, {"grow", "{}"});
+    GIANT_CHECK(!use_problem(odd).empty());
+    odd.actions = {{"grow", "[]"}};
+    GIANT_CHECK(!use_problem(odd).empty());
 }
 
 GIANT_TEST("world: trigger zones save and load with a scene and a world, only when there are some, and are checked") {

@@ -954,6 +954,18 @@ float3 fog_color(Sky s, float3 dir) {
            s.sun_light * (hg_phase(dot(dir, s.sun_direction), 0.6) * 0.15 * cloud_air_shade(s, s.cam_alt));
 }
 
+// The share of its light the fog in a storm's shade keeps (cs_clouds finds the shade).
+static const float k_storm_shade_fog = 0.25;
+
+// The fog's colour in a storm's shade: no sun in it, and a share of the sky's.
+float3 fog_shade_color(Sky s, float3 dir) {
+    const float3 level = normalize(float3(dir.x, max(dir.y, 0.03), dir.z));
+    // (Half way to grey: the light under a storm is its base's as much as the open sky's round it.)
+    const float3 open = sample_sky(s, level) * 0.6 + (sky_light_of(s) + float3(0.8, 0.86, 1.0) * s.flash) * 0.4;
+    const float grey = dot(open, float3(0.2126, 0.7152, 0.0722));
+    return lerp(open, float3(grey, grey, grey), 0.5) * k_storm_shade_fog;
+}
+
 // Fog over what a pixel shows `distance` away: it fades into the horizon's colour.
 float3 apply_fog(Sky s, float3 color, float3 dir, float distance) {
     const float t = fog_transmittance(s, dir, distance);
@@ -1027,9 +1039,11 @@ Air aerial_at(Sky s, uint2 pixel, float distance) {
 // whose own distance matches best (so the clouds keep to silhouettes).
 // Returns their light (rgb) and transmittance (a), and in `first` the
 // distance to the first of them (metres).
-float4 clouds_at(Sky s, uint2 pixel, float distance, out float first, out float end) {
+// `fog_lit`: the share of the fog's light before the pixel that is not in a storm's shade.
+float4 clouds_at(Sky s, uint2 pixel, float distance, out float first, out float end, out float fog_lit) {
     first = 3.0e38;
     end = 3.0e38;
+    fog_lit = 1.0;
     if ((s.flags & 1u) == 0u) {
         return float4(0.0, 0.0, 0.0, 1.0);
     }
@@ -1060,6 +1074,7 @@ float4 clouds_at(Sky s, uint2 pixel, float distance, out float first, out float 
     }
     const float4 b = tb.Load(int3(q[pick], 0));
     first = b.x * 1000.0;
+    fog_lit = saturate(b.w);
     if (distance < first) {
         return float4(0.0, 0.0, 0.0, 1.0); // the pixel is in front of the clouds
     }
@@ -1081,6 +1096,11 @@ float4 clouds_at(Sky s, uint2 pixel, float distance, out float first, out float 
         a = float4(a.rgb * share, lerp(1.0, a.a, share));
     }
     return a;
+}
+
+float4 clouds_at(Sky s, uint2 pixel, float distance, out float first, out float end) {
+    float fog_lit;
+    return clouds_at(s, pixel, distance, first, end, fog_lit);
 }
 
 float4 clouds_at(Sky s, uint2 pixel, float distance, out float first) {
@@ -1261,9 +1281,11 @@ float wet_film(float wetness) { return saturate(wetness * 4.0); }
 // grain tilted it off flat in patches). `puddle`: how much of it is standing
 // water (0 to 1; its highlights' spread from the bumps under it gone too).
 // `pixel`: metres a pixel spans there (the puddles' edges a pixel soft).
+// `covered`: how much of it lies under standing water or snow (what was in its hollows is not seen).
 void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inout float rough, inout float metal,
-                     inout float3 n, float3 surface_n, float pixel, out float puddle) {
+                     inout float3 n, float3 surface_n, float pixel, out float puddle, out float covered) {
     puddle = 0.0;
+    covered = 0.0;
     if ((s.weather_flags & 2u) == 0u) {
         wet_surface(wet_already, base, rough, metal);
         return;
@@ -1338,6 +1360,7 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
     // (A little bluer than grey: under a low warm sun it read cream.)
     base = lerp(base, float3(0.88, 0.91, 0.97), snow);
     rough = lerp(rough, 0.7, snow);
+    covered = max(puddle, snow);
     // Snow blown off the ground in a gale: pale streaks a few metres long
     // snaking over it along the wind (two layers sliding downwind, each
     // faded out as it starts again, so they never jump).
@@ -1376,6 +1399,14 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
 // with the hash repeating to match: the time wraps without a jump, and the
 // numbers stay small. The wind leans the drops.
 static const float k_fall_cycle = 64.0; // seconds
+// The flat length of a view direction from which the upright cylinders ease out and to
+// which the level sheets do (30 and 15 degrees off the vertical).
+static const float k_fall_steep_from = 0.25;
+static const float k_fall_steep_to = 0.5;
+// Looking down, from 30 and 49 degrees: the nearest cylinder (1.5 m out) is under the ground
+// at the feet until about 41, and a ring of ground there had no rain over it.
+static const float k_fall_steep_down_from = 0.5;
+static const float k_fall_steep_down_to = 0.75;
 
 // What falls in front of a pixel, laid over what it shows: the colour with
 // the drops' light from the sky (and each drop's own share of what is behind
@@ -1424,11 +1455,14 @@ void falling_kind(Sky s, inout Falling f, float3 dir, float distance, bool flake
         from_sky = lerp(from_sky, dot(from_sky, float3(0.2126, 0.7152, 0.0722)).xxx, 0.6);
     }
     const float albedo = flakes ? 0.85 : 0.12; // (of the lamps' light: what the caller adds)
+    // (How much of the view is the level sheets' below: steeply up or down.)
+    const float steep = dir.y >= 0.0 ? 1.0 - smoothstep(k_fall_steep_from, k_fall_steep_to, flat)
+                                     : 1.0 - smoothstep(k_fall_steep_down_from, k_fall_steep_down_to, flat);
     // Far to near, so nearer drops are over farther ones.
     [unroll] for (int k = 4; k >= 0; --k) {
         const float radius = 1.5 * exp2(float(k));
         const float t = radius / max(flat, 0.3);
-        if (t >= distance || t > 80.0) {
+        if (t >= distance || t > 80.0 || steep >= 1.0) {
             continue;
         }
         const float3 p = dir * t;
@@ -1573,8 +1607,10 @@ void falling_kind(Sky s, inout Falling f, float3 dir, float distance, bool flake
             }
         }
         // Looking steeply up or down the cylinders close up round the view's middle (their
-        // cells crowd into a starburst there): eased out from 17 to 6 degrees off the vertical.
-        alpha *= open * smoothstep(0.1, 0.3, flat);
+        // cells crowd into a starburst there, and a flake on an upright wall seen from under it
+        // is squashed): eased out from 30 to 15 degrees off the vertical, where the level
+        // sheets below take over.
+        alpha *= open * (1.0 - steep);
         if (alpha <= 1.0 / 512.0) {
             continue;
         }
@@ -1583,6 +1619,90 @@ void falling_kind(Sky s, inout Falling f, float3 dir, float distance, bool flake
         f.sun = lerp(f.sun, sun_on, alpha);
         f.lamp = lerp(f.lamp, albedo * shade, alpha);
         // (The drops' place, weighted as they are seen: the lamps and the shadow taken there.)
+        f.at = lerp(f.at, p, alpha);
+        f.seen = lerp(f.seen, 1.0, alpha);
+    }
+    // Looking steeply up or down: level sheets of drops falling past the camera, four at a time
+    // down a span over it (or under it, looking down), each new on every pass. The upright
+    // cylinders have nothing to show there: the sky straight up was empty of rain and snow in
+    // a ring of squashed flakes, and the ground at the feet lay in a round patch no rain fell on.
+    // A sheet coming down at the eye spreads as it nears, as real drops do seen from under.
+    if (steep <= 0.0) {
+        return;
+    }
+    // (A whole number of spans fallen every cycle, as the cylinders' cells.)
+    // (Looking down, a short span of small cells: the ground is a couple of metres off.)
+    const bool up = dir.y >= 0.0;
+    const float span = up ? 12.8 : 2.0;
+    const float laps = max(round(speed * k_fall_cycle / span), 1.0);
+    // (Cells about as many pixels across, half way down the span, as the cylinders': set in
+    // metres alone a snowfall straight up was a quarter as thick as round it, less at 4K.)
+    const float cell_m = clamp(s.pixel_angle * (flakes ? 12.0 : 40.0) * (up ? 7.0 : 2.0), flakes ? 0.03 : 0.08, flakes ? 0.2 : 0.3);
+    const float2 out_from = flat > 1e-4 ? dir.xz / flat : float2(1.0, 0.0);
+    [unroll] for (int k = 0; k < 4; ++k) {
+        const float fallen = float(k) * 0.25 + cycle * laps / k_fall_cycle;
+        const float lap = floor(fallen);
+        const float along = fallen - lap; // 0 at the span's top to 1 at its foot
+        const float h = (up ? 0.4 : 0.3) + span * (up ? 1.0 - along : along); // metres over (under) the eye
+        const float t = h / max(abs(dir.y), 0.5);
+        if (t >= distance) {
+            continue;
+        }
+        const float3 p = dir * t;
+        const float open = saturate(open_sky_for(s, p, float3(0.0, 1.0, 0.0), true) * 2.0 - 0.5);
+        if (open <= 0.0) {
+            continue;
+        }
+        const float px = t * s.pixel_angle;
+        // (Not , as the cylinders' are not: a carry by the time fallen slid
+        // every sheet its own way as the wind rose.)
+        const float2 g = p.xz / cell_m;
+        const float2 gi = floor(g);
+        const int2 cell = int2(gi);
+        const uint salt = flakes ? 0x5EEDu : 0x4A1Du;
+        const uint pass = uint(lap) % uint(laps);
+        const uint3 key = uint3((uint(cell.x) & 0xFFFFu) | (uint(k) << 16) | (pass << 20), (uint(cell.y) & 0xFFFFu) | 0x80000000u, salt);
+        if (weather_unit(key) > amount * 0.9) {
+            continue; // none in this cell
+        }
+        const float u_size = weather_unit(key + uint3(0u, 0u, 4u));
+        float alpha;
+        float shade;
+        if (flakes) {
+            const float r = lerp(0.0015, 0.007, u_size * u_size * u_size) * lerp(1.0, 0.6, gale);
+            const float drawn = min(max(r, 0.5 * px) + 0.6 * px, 0.45 * cell_m); // (whole in its cell)
+            const float faint = max(saturate(r / drawn), 0.12);
+            const float margin = min(drawn / cell_m, 0.45);
+            const float2 centre = margin + float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u))) * (1.0 - 2.0 * margin);
+            const float2 d = (g - gi - centre) * cell_m;
+            const float body = saturate(1.0 - dot(d, d) / (drawn * drawn));
+            alpha = 0.9 * faint * body * body;
+            shade = lerp(0.75, 1.0, frac(u_size * 13.7));
+        } else {
+            // (A drop's streak is along its fall: from under it, a short one out from the
+            // view's middle, as long as its 16 cm shows from there.)
+            const float width = lerp(0.00025, 0.001, u_size * u_size);
+            const float drawn = min(max(width, 0.7 * px) + 0.5 * px, 0.45 * cell_m);
+            const float faint = max(saturate(width / drawn), 0.2);
+            const float len = min(0.08 * flat / max(abs(dir.y), 0.5) + drawn, 0.45 * cell_m);
+            const float margin = min(len / cell_m, 0.45);
+            const float2 centre = margin + float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u))) * (1.0 - 2.0 * margin);
+            const float2 d = (g - gi - centre) * cell_m;
+            const float run = dot(d, out_from);
+            const float side = dot(d, float2(-out_from.y, out_from.x));
+            const float across = saturate(1.0 - abs(side) / drawn);
+            alpha = 0.75 * faint * across * across * sqrt(saturate(1.0 - abs(run) / len));
+            shade = lerp(0.7, 1.0, frac(u_size * 13.7));
+        }
+        // (Faded in at the span's top and out at its foot: none pops.)
+        alpha *= open * steep * smoothstep(0.0, 0.12, along) * smoothstep(1.0, 0.88, along);
+        if (alpha <= 1.0 / 512.0) {
+            continue;
+        }
+        const float3 sun_on = s.sun_light * (sun_scatter * sun_up * cloud_shadow(s, p) * shade);
+        f.color = lerp(f.color, from_sky * shade, alpha);
+        f.sun = lerp(f.sun, sun_on, alpha);
+        f.lamp = lerp(f.lamp, albedo * shade, alpha);
         f.at = lerp(f.at, p, alpha);
         f.seen = lerp(f.seen, 1.0, alpha);
     }

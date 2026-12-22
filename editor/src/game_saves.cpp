@@ -3,6 +3,7 @@
 #include "game_saves.h"
 #include "audio_state.h"
 #include "trigger_state.h"
+#include "use_state.h"
 
 #include "far_ground.h"
 
@@ -1325,6 +1326,7 @@ void GameSaves::take(EditorState& state) {
     if (state.orders != nullptr) state.orders->clear(); // (told in it)
     if (state.camera_rigs != nullptr) state.camera_rigs->stop(); // (its view)
     if (state.triggers != nullptr) state.triggers->stop(); // (what its zones held, fired and were turned)
+    if (state.uses != nullptr) state.uses->stop();         // (and its use points: used, cooling, turned)
     if (state.ragdolls != nullptr && state.meshes != nullptr) state.ragdolls->clear(state.scene, *state.meshes); // (lying in it)
     forget_base(); // (another game now: the other base is not of it)
     m_applying = std::move(p->loaded);

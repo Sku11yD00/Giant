@@ -195,7 +195,7 @@ gpu::TerrainLayer to_gpu(const TerrainLayer& l, const DVec3& camera, Descriptor&
     out.textures[0] = descriptor(l.base_color_texture, true);
     out.textures[1] = descriptor(l.normal_texture, false);
     out.textures[2] = descriptor(l.roughness_metal_texture, false);
-    out.textures[3] = rhi::k_no_descriptor;
+    out.textures[3] = l.occlusion_packed && out.textures[2] != rhi::k_no_descriptor ? 1u : 0u; // flags
     out.tiling = finite_in(l.tiling, 0.05f, 1000.0f, 4.0f);
     // A band's edge at the end of the range is open (level ground and
     // sheer faces covered whole, not half by the soft edge's middle).
@@ -520,7 +520,7 @@ Renderer::~Renderer() {
                                       m_histogram_readback[2]}) {
         m_device.destroy(b);
     }
-    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_cover, m_cover_falling, m_sky_multi,
+    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_cover, m_cover_falling, m_shore[0], m_shore[1], m_sky_multi,
                                        m_sky_aerial, m_sky_aerial_through, m_sky_ambient, m_air_light}) {
         m_device.destroy(t);
     }
@@ -7082,6 +7082,49 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // (What the water pass sees of the water, for the choice of a reflector: water_seen.)
     extras.water_seen = m_water_seen.valid() ? m_device.write_descriptor(m_water_seen) : data.frame.descriptor;
     extras.water_seen_on = m_water_seen.valid() && frame.settings.water ? 1u : 0u;
+    // The shore map: a new one written into the texture not in use (three frames after the last at
+    // the soonest: the frames still on the GPU read the other), then that one in use.
+    extras.shore = data.frame.descriptor;
+    m_stats.water_shore = false;
+    {
+        const WaterShoreInput& shore = frame.water_shore;
+        const usize cells = static_cast<usize>(k_water_shore_cells) * k_water_shore_cells;
+        if (shore.version == 0 || shore.levels.size() != cells || !frame.settings.water || !frame.settings.wet_shores) {
+            m_shore_version = 0;
+        } else if (shore.version != m_shore_version &&
+                   (m_shore_written_frame == ~u64{0} || m_device.frames_completed() >= m_shore_written_frame + 3)) {
+            const u32 next = m_shore_written_frame == ~u64{0} ? 0u : 1u - m_shore_live;
+            if (!m_shore[next].valid()) {
+                rhi::TextureDesc desc;
+                desc.width = k_water_shore_cells;
+                desc.height = k_water_shore_cells;
+                desc.format = rhi::Format::r32_float;
+                desc.usage = rhi::TextureUsage::sampled;
+                desc.name = "water: shore map";
+                m_shore[next] = m_device.create_texture(desc);
+            }
+            const std::span<const u8> bytes(reinterpret_cast<const u8*>(shore.levels.data()), shore.levels.size_bytes());
+            if (m_shore[next].valid() && m_device.write_texture(m_shore[next], 0, 0, bytes)) {
+                m_shore_live = next;
+                m_shore_version = shore.version;
+                m_shore_written_frame = m_device.frames_completed();
+                m_shore_x = shore.origin_x;
+                m_shore_z = shore.origin_z;
+                m_shore_base = shore.base;
+                m_shore_cell = std::clamp(std::isfinite(shore.cell) ? shore.cell : 1.0f, 0.01f, 1000.0f);
+            }
+        }
+        if (m_shore_version != 0 && m_shore[m_shore_live].valid()) {
+            const DVec3& eye = frame.view.position;
+            extras.shore_on = 1u;
+            extras.shore = m_device.read_descriptor(m_shore[m_shore_live]);
+            extras.shore_x = static_cast<float>(m_shore_x - eye.x);
+            extras.shore_z = static_cast<float>(m_shore_z - eye.z);
+            extras.shore_cell = m_shore_cell;
+            extras.shore_lift = static_cast<float>(eye.y - m_shore_base);
+            m_stats.water_shore = true;
+        }
+    }
     if (m_mirror_drawn && shade_mirror(cmd, data, frame, push, extras, sky)) {
         const MirrorView& mirror = *m_mirror;
         extras.planar = m_device.read_descriptor(m_mirror_targets[m_mirror_set].radiance);
@@ -8196,6 +8239,59 @@ PictureLook picture_look(const RenderSettings& settings) {
     return look;
 }
 
+namespace {
+
+// Linear RGB to the eye's long, middle and short cones and back (post.slang's k_to_lms, k_from_lms).
+Vec3 to_lms(const Vec3& c) {
+    return {17.8824f * c.x + 43.5161f * c.y + 4.11935f * c.z, 3.45565f * c.x + 27.1554f * c.y + 3.86714f * c.z,
+            0.0299566f * c.x + 0.184309f * c.y + 1.46709f * c.z};
+}
+Vec3 from_lms(const Vec3& l) {
+    return {0.0809444479f * l.x - 0.130504409f * l.y + 0.116721066f * l.z,
+            -0.0102485335f * l.x + 0.0540193266f * l.y - 0.113614708f * l.z,
+            -0.000365296938f * l.x - 0.00412161469f * l.y + 0.693511405f * l.z};
+}
+
+} // namespace
+
+Vec3 colour_seen_by(const Vec3& shown, ColourFilter kind) {
+    Vec3 l = to_lms(shown);
+    switch (kind) {
+    case ColourFilter::protanopia: l.x = 2.02344f * l.y - 2.52581f * l.z; break;
+    case ColourFilter::deuteranopia: l.y = 0.494207f * l.x + 1.24827f * l.z; break;
+    // (The plane through white and red: a green and a blue of one brightness become one colour.)
+    case ColourFilter::tritanopia: l.z = -0.0122449719f * l.x + 0.0720345190f * l.y; break;
+    case ColourFilter::none: return shown;
+    default: return shown; // (a kind there is none of)
+    }
+    return from_lms(l);
+}
+
+Vec3 colour_filtered(const Vec3& shown, ColourFilter kind, float strength) {
+    const u32 k = static_cast<u32>(kind);
+    if (k == 0 || k >= k_colour_filter_count || strength <= 0.0f) return shown;
+    const Vec3 seen = colour_seen_by(shown, kind);
+    const Vec3 lost{shown.x - seen.x, shown.y - seen.y, shown.z - seen.z};
+    // What is lost goes where it can be seen (Fidaner's daltonization): red's into green and blue with what
+    // those lost themselves, or (tritanopia) blue's into red.
+    const Vec3 moved = kind == ColourFilter::tritanopia ? Vec3{0.7f * lost.z, 0.0f, 0.0f}
+                                                        : Vec3{0.0f, 0.7f * lost.x + lost.y, 0.7f * lost.x + lost.z};
+    const float s = std::isfinite(strength) ? std::min(strength, 1.0f) : 1.0f; // (no number: all of it, as the bits say)
+    // Never brighter than the colour's own brightest channel (or the paper white): no highlight made of a hue.
+    const float top = std::max(1.0f, std::max(shown.x, std::max(shown.y, shown.z)));
+    return {std::clamp(shown.x + s * moved.x, 0.0f, top), std::clamp(shown.y + s * moved.y, 0.0f, top), std::clamp(shown.z + s * moved.z, 0.0f, top)};
+}
+
+u32 colour_filter_bits(const RenderSettings& settings) {
+    const u32 kind = static_cast<u32>(settings.colour_filter);
+    if (kind == 0 || kind >= k_colour_filter_count) return 0;
+    // (The picture alone: a view that checks the light, or the exposure's colour bands, keeps its own colours.)
+    if (settings.debug_view != DebugView::lit || settings.tone_mapper == ToneMapper::exposure_bands) return 0;
+    const float strength = std::isfinite(settings.colour_filter_strength) ? std::clamp(settings.colour_filter_strength, 0.0f, 1.0f) : 1.0f;
+    const u32 amount = static_cast<u32>(std::lround(strength * 255.0f));
+    return amount == 0 ? 0u : (kind << 6) | (amount << 8);
+}
+
 void Renderer::post(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame, rhi::TextureHandle light,
                     rhi::TextureHandle shaded, bool lit_view) {
     const RenderSettings& settings = frame.settings;
@@ -8316,6 +8412,7 @@ void Renderer::post(rhi::CommandList& cmd, const FrameData& data, const FrameInp
         push.grain_cell = std::max(m_super_scale, 1.0f);
         push.aspect = static_cast<float>(m_width) / static_cast<float>(std::max(m_height, 1u));
     }
+    if (lit_view) push.flags |= colour_filter_bits(settings); // (a colour-blind filter: bits alone)
     cmd.push(push);
     cmd.draw(3);
     ++m_stats.post_draws;

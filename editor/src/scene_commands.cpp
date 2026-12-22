@@ -152,6 +152,11 @@ Json entity_json(const Entity& e) {
         j["cloth"] = {{"width", c.width},   {"height", c.height},       {"pin", world::to_string(c.pin)},
                       {"weight", c.weight}, {"stiffness", c.stiffness}};
     }
+    if (e.shape == world::Shape::rope || !(e.rope == world::RopeSettings{})) {
+        const world::RopeSettings& p = e.rope; // kept when the shape changes, as cloth is
+        j["rope"] = {{"end", {p.end.x, p.end.y, p.end.z}}, {"hold_end", p.hold_end}, {"slack", p.slack},
+                     {"thickness", p.thickness},           {"look", world::to_string(p.look)}, {"weight", p.weight}};
+    }
     if (!(e.swing == world::SwingSettings{})) {
         const world::SwingSettings& w = e.swing;
         j["swing"] = {{"on", w.on},         {"length", w.length}, {"hinge", world::to_string(w.hinge)},
@@ -289,13 +294,14 @@ Json entity_properties() {
     return {
         {"name", {{"type", "string"}, {"maxLength", 128}}},
         {"shape",
-         {{"enum", {"cube", "sphere", "plane", "mesh", "kit", "decal", "cloth"}},
+         {{"enum", {"cube", "sphere", "plane", "mesh", "kit", "decal", "cloth", "rope"}},
           {"description", "cube (1 m), sphere (1 m wide), plane (1 m square facing up), mesh "
                           "(the file in `mesh`), kit (every piece of the kit named in `kit`; "
                           "create_kit makes kits), decal (stamps its colour and roughness "
                           "onto the surfaces inside its 1 m box, scaled, from above; see "
                           "`decal`), or cloth (a sheet hanging from its origin that the wind "
-                          "blows about: a flag, banner, curtain, washing; see `cloth`). Default cube."}}},
+                          "blows about: a flag, banner, curtain, washing; see `cloth`), or rope (a rope or a chain "
+                          "hanging from its origin to its `end`, or loose from it; see `rope`). Default cube."}}},
         {"kit",
          {{"type", "string"},
           {"minLength", 1},
@@ -339,6 +345,21 @@ Json entity_properties() {
                           "rotated with it; scale is unused. The weather's wind blows it (harder and faster in a "
                           "storm) within 60 m of the camera; farther off it holds still. Uses base_color, "
                           "roughness and metallic; seen from both sides."}}},
+        {"rope",
+         {{"type", "object"},
+          {"additionalProperties", false},
+          {"properties",
+           {{"end", {{"type", "array"}, {"items", {{"type", "number"}, {"minimum", -100}, {"maximum", 100}}}, {"minItems", 3}, {"maxItems", 3},
+                     {"description", "Where its other end is, metres from its origin in its own space (turned with the entity): 0.05 to 100 m away. Default [2, 0, 0]."}}},
+            {"hold_end", {{"type", "boolean"}, {"description", "True (the default): that end is held there, the rope sagging between. False: it hangs loose from its origin, as long as `end` is far times `slack`."}}},
+            {"slack", number(1, 3, "How many times longer it is than its ends are apart: 1 taut, 1.1 the default, 1.5 hangs deep.")},
+            {"thickness", number(0.005, 0.5, "Metres across (a chain: how wide its links are). Default 0.03.")},
+            {"look", {{"enum", {"rope", "chain"}}, {"description", "A three-strand rope (the default) or chain links."}}},
+            {"weight", number(0.01, 50, "Kilograms a metre: 0.01 string, 0.3 a rope (the default), 3 a chain, 50 a ship's chain. Lighter swings more in the wind.")}}},
+          {"description", "Rope settings (shape rope): a washing line, a chain across a gate, a bell pull, a hanging chain. It sags under its weight, "
+                          "swings in the weather's wind, is thrown by blasts (impact, push_ropes) and lies on the terrain under it, within 80 m of the "
+                          "camera; farther off it holds still. Scale is unused. It carries no load and nothing collides with it (it is seen, not climbed). "
+                          "Uses base_color, roughness and metallic."}}},
         {"swing",
          {{"type", "object"},
           {"additionalProperties", false},
@@ -716,6 +737,16 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
         e.cloth.weight = c.value("weight", e.cloth.weight);
         e.cloth.stiffness = c.value("stiffness", e.cloth.stiffness);
     }
+    if (args.contains("rope")) {
+        const Json& p = args["rope"];
+        if (p.contains("end")) e.rope.end = {p["end"][0].get<float>(), p["end"][1].get<float>(), p["end"][2].get<float>()};
+        e.rope.hold_end = p.value("hold_end", e.rope.hold_end);
+        e.rope.slack = p.value("slack", e.rope.slack);
+        e.rope.thickness = p.value("thickness", e.rope.thickness);
+        if (p.contains("look")) e.rope.look = world::rope_look_from_string(p["look"].get<std::string>()).value_or(e.rope.look);
+        e.rope.weight = p.value("weight", e.rope.weight);
+        if (const std::string why = world::rope_problem(e.rope); !why.empty()) return why;
+    }
     if (args.contains("swing")) {
         const Json& w = args["swing"];
         e.swing.on = w.value("on", e.swing.on);
@@ -1028,6 +1059,8 @@ Json render_settings_json(const EditorState& state) {
             {"bloom_strength", state.render_settings.bloom_strength},
             {"night_vision", state.render_settings.night_vision},
             {"tone_mapper", render::k_tone_mapper_names[static_cast<u32>(state.render_settings.tone_mapper) % render::k_tone_mapper_count]},
+            {"colour_filter", render::k_colour_filter_names[static_cast<u32>(state.render_settings.colour_filter) % render::k_colour_filter_count]},
+            {"colour_filter_strength", state.render_settings.colour_filter_strength},
             {"tone_white", state.render_settings.tone_white},
             {"tone_contrast", state.render_settings.tone_contrast},
             {"tone_saturation", state.render_settings.tone_saturation},
@@ -1063,6 +1096,7 @@ Json render_settings_json(const EditorState& state) {
             {"wind_shadow_pages_per_frame", state.render_settings.wind_shadow_pages_per_frame},
             {"giant_shadow_pages_per_frame", state.render_settings.giant_shadow_pages_per_frame},
             {"weather_cover", state.render_settings.weather_cover},
+            {"wet_shores", state.render_settings.wet_shores},
             {"last_frame",
              {{"instances", s.instances}, {"draws", s.draws}, {"post_draws", s.post_draws}, {"multisampled", s.multisampled}, {"samples", s.samples},
               {"clusters", s.clusters},
@@ -1158,7 +1192,7 @@ Json render_settings_json(const EditorState& state) {
                 {"lightning", s.lightning},
                 {"falling", s.falling},
                 {"wet_surfaces", s.wet_surfaces},
-                {"weather_cover", s.weather_cover}, {"cover_bodies", s.weather_cover_bodies}}}}}};
+                {"weather_cover", s.weather_cover}, {"wet_shores", s.water_shore}, {"cover_bodies", s.weather_cover_bodies}}}}}};
 }
 
 Json camera_json(const EditorCamera& c) {
@@ -1451,6 +1485,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
     piece.erase("kit");
     piece.erase("visible");
     piece.erase("cloth");
+    piece.erase("rope");
     piece.erase("parts"); // (pieces draw their file's parts with the file's looks)
     piece.erase("swing"); // the kit entity swings, whole
     piece.erase("effect"); // the kit entity runs one, whole
@@ -1550,6 +1585,10 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                      if (e->shape == world::Shape::cloth) {
                          return CommandResult::failure("entity " + std::to_string(id) +
                                                        " is cloth, which hangs from entities alone");
+                     }
+                     if (e->shape == world::Shape::rope) {
+                         return CommandResult::failure("entity " + std::to_string(id) +
+                                                       " is a rope, which hangs from entities alone");
                      }
                      if (std::find(sources.begin(), sources.end(), id) == sources.end()) {
                          sources.push_back(id);
@@ -2446,6 +2485,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                                {"status", TextureLibrary::to_string(e.status)}};
                      if (e.key.green_down) j["normal_green_down"] = true;
                      if (!e.key.normal.empty()) j["normal"] = e.key.normal;
+                     // (A ground layer's: occlusion beside the roughness, or alone.)
+                     if (!e.key.occlusion.empty()) j["occlusion"] = e.key.occlusion;
+                     if (e.key.slot == TextureLibrary::Slot::roughness_metal && e.key.grey == 3) j["occlusion"] = e.key.path;
                      if (e.status == TextureLibrary::Status::ready) {
                          j["width"] = e.width;
                          j["height"] = e.height;
@@ -2677,6 +2719,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "precipitation: the weather's rain or snow drawn falling; wet_surfaces: the ground wet (darker, "
          "glossier, puddles) and snow on what faces up; weather_cover: a map from above made from the voxel "
          "world keeps both off what is sheltered (all default on). "
+         "wet_shores: the ground under the water and in a band over its edge wet, darker and glossier by what "
+         "it is made of (default on; last_frame.sky.wet_shores says whether a shore map was read). "
          "debug_view lighting shows the lit view in plain white (the light alone); shadow_search and "
          "shadow_filter show how the sun's soft shadow edge was found and filtered (see docs). "
          "View state: not undoable.",
@@ -2761,6 +2805,10 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"night_vision", number(0, 1, "How much light too dim for colour (moon, stars) goes a cool grey, as eyes see in the dark. Default 1; 0 off.")},
                 {"tone_mapper", {{"enum", std::vector<std::string>(std::begin(render::k_tone_mapper_names),
                                                                   std::end(render::k_tone_mapper_names))}}},
+                {"colour_filter", {{"enum", std::vector<std::string>(std::begin(render::k_colour_filter_names),
+                                                                    std::end(render::k_colour_filter_names))},
+                                   {"description", "A colour-blind filter over the shown picture: colours such eyes confuse pushed apart, greys untouched, in the last pass (no extra one). Default none. A player's own is set_game_settings'."}}},
+                {"colour_filter_strength", number(0, 1, "How much of the filter. Default 1.")},
                 {"tone_white", number(0.5, 64, "Exposed light that comes out white with aces, filmic, lottes and both reinhards. Default 6.")},
                 {"tone_contrast", number(0.5, 2, "Contrast around middle grey before the tone mapper. Default 1: none.")},
                 {"tone_saturation", number(0, 2, "Colour after the tone mapper. Default 1; 0 grey.")},
@@ -2788,6 +2836,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"precipitation", {{"type", "boolean"}}},
                 {"wet_surfaces", {{"type", "boolean"}}},
                 {"weather_cover", {{"type", "boolean"}}},
+                {"wet_shores", {{"type", "boolean"}}},
                 {"wind_distance", number(0, 100000, "Metres from the camera that swaying materials move in the "
                                                     "wind, fading out over the last third. 0: nothing sways. "
                                                     "Default 150.")},
@@ -2845,6 +2894,11 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  std::find(std::begin(render::k_tone_mapper_names), std::end(render::k_tone_mapper_names),
                            args["tone_mapper"].get<std::string>()) == std::end(render::k_tone_mapper_names)) {
                  return CommandResult::failure("unknown tone_mapper: " + args["tone_mapper"].get<std::string>());
+             }
+             if (args.contains("colour_filter") &&
+                 std::find(std::begin(render::k_colour_filter_names), std::end(render::k_colour_filter_names),
+                           args["colour_filter"].get<std::string>()) == std::end(render::k_colour_filter_names)) {
+                 return CommandResult::failure("unknown colour_filter: " + args["colour_filter"].get<std::string>());
              }
              render::RenderSettings& r = state.render_settings;
              r.lod_error_pixels = args.value("lod_error_pixels", r.lod_error_pixels);
@@ -2926,6 +2980,12 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  r.tone_mapper = static_cast<render::ToneMapper>(
                      std::find(names, std::end(render::k_tone_mapper_names), args["tone_mapper"].get<std::string>()) - names);
              }
+             if (args.contains("colour_filter")) {
+                 const auto* const names = std::begin(render::k_colour_filter_names);
+                 r.colour_filter = static_cast<render::ColourFilter>(
+                     std::find(names, std::end(render::k_colour_filter_names), args["colour_filter"].get<std::string>()) - names);
+             }
+             r.colour_filter_strength = args.value("colour_filter_strength", r.colour_filter_strength);
              r.tone_white = args.value("tone_white", r.tone_white);
              r.tone_contrast = args.value("tone_contrast", r.tone_contrast);
              r.tone_saturation = args.value("tone_saturation", r.tone_saturation);
@@ -2952,6 +3012,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.precipitation = args.value("precipitation", r.precipitation);
              r.wet_surfaces = args.value("wet_surfaces", r.wet_surfaces);
              r.weather_cover = args.value("weather_cover", r.weather_cover);
+             r.wet_shores = args.value("wet_shores", r.wet_shores);
              r.wind_distance = args.value("wind_distance", r.wind_distance);
              r.grow_pixels = args.value("grow_pixels", r.grow_pixels);
              r.supersampling = args.value("supersampling", r.supersampling);

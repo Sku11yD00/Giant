@@ -75,6 +75,73 @@ def frames(editor, count=6):
     return frame_stats(times)
 
 
+def measure(editor, label):
+    """Frame times at the view as it stands, with where they went: the GPU's passes (medians, the
+    six longest), the main thread's phases of a typical frame, what the frame drew, and the
+    slowest frames' longest phases when any ran over."""
+    recorded = editor.begin_frames()
+    times = []
+    for _ in range(8):
+        editor.hover(20)
+        times, recorded = editor.read_frames(times, recorded)
+    editor.end_frames(times)
+    print(f"chop_probe: {label}: {describe(frame_stats(times))}")
+    passes = {k: v for k, v in editor.gpu_passes(30).items() if isinstance(v, (int, float))}
+    if passes:
+        longest = sorted(passes.items(), key=lambda x: -x[1])[:6]
+        print(f"chop_probe: {label}: GPU {sum(passes.values()):.2f} ms: " + ", ".join(f"{k} {v:.2f}" for k, v in longest))
+    if editor.typicals:
+        typical = editor.typicals[-1][1]
+        longest = sorted(typical.items(), key=lambda x: -x[1])[:6]
+        print(f"chop_probe: {label}: main thread: " + ", ".join(f"{k} {v:.2f}" for k, v in longest))
+    last = editor.last_frame()
+    drawn = {k: last[k] for k in ("instances", "triangles", "clusters", "shadow_pages_drawn") if k in last}
+    for k in ("assemblies", "scatter", "multisampled", "edge_pass", "samples"):
+        if isinstance(last.get(k), (dict, int, float)):
+            drawn[k] = last[k]
+    print(f"chop_probe: {label}: drew {drawn}")
+    voxels = last.get("voxels") or {}
+    print(f"chop_probe: {label}: voxels " + ", ".join(
+        f"{k} {voxels[k]:.2f}" if isinstance(voxels[k], float) else f"{k} {voxels[k]}"
+        for k in ("cpu_ms", "changes_ms", "find_ms", "bricks_ms", "stalled_ms", "begun_here", "begun_rescued", "changes",
+                  "marked", "pending", "rebuilds", "missing") if k in voxels))
+    for frame in sorted(editor.slow, key=lambda f: -f["ms"])[:3]:
+        longest = sorted(frame["phases"].items(), key=lambda x: -x[1])[:4]
+        print(f"chop_probe: {label}: a {frame['ms']:.1f} ms frame: " + ", ".join(f"{k} {v:.1f}" for k, v in longest))
+    return frame_stats(times)
+
+
+def shade_parts(editor, tool, label):
+    """Where the shading of the view as it stands goes: the GPU's passes with one render setting
+    after another turned off (each put back), so the dear part of a wood of leaves names itself."""
+    base = tool("get_render_settings")
+    tries = [("as it is", {}), ("no multisampling", {"multisampling": False}),
+             ("two surfaces a pixel", {"multisampling_surfaces": 2}), ("no shadows", {"shadows": False}),
+             ("no contact shadows", {"contact_shadows": False}), ("no bounce light", {"gi": False}),
+             ("no reflections", {"reflections": False}), ("no ambient occlusion", {"ambient_occlusion": False}),
+             ("no air light", {"air_light": False}), ("plain white", {"debug_view": "lighting"})]
+    for name, change in tries:
+        back = {k: base[k] for k in change if k in base}
+        if change and len(back) != len(change):
+            print(f"chop_probe: {label}: {name}: no such setting")
+            continue
+        try:
+            if change:
+                tool("set_render_settings", change)
+            editor.hover(40)
+            passes = {k: v for k, v in editor.gpu_passes(30).items() if isinstance(v, (int, float))}
+            last = editor.last_frame()
+            longest = sorted(passes.items(), key=lambda x: -x[1])[:4]
+            print(f"chop_probe: {label}: {name}: GPU {sum(passes.values()):.2f} ms: " +
+                  ", ".join(f"{k} {v:.2f}" for k, v in longest) +
+                  f"; multisampled {last.get('multisampled')}, edge pass {last.get('edge_pass')}, samples {last.get('samples')}")
+        except RuntimeError as error:
+            print(f"chop_probe: {label}: {name}: refused: {error}")
+        finally:
+            if back:
+                tool("set_render_settings", back)
+
+
 def forest(tool):
     try:
         return tool("get_physics").get("trees", {})
@@ -123,14 +190,14 @@ def main() -> int:
         for k in range(72):
             a = 2.0 * math.pi * k / 72.0
             d = [math.cos(a), 0.0, math.sin(a)]
-            hit = tool("chop_tree", {"origin": [0.0, y + 1.1, 0.0], "direction": d, "reach": 12.0, "damage": 0.001})
+            hit = tool("chop_tree", {"origin": [0.0, y + 1.1, 0.0], "direction": d, "reach": max(12.0, 2.0 * spacing), "damage": 0.001})
             if hit.get("tree"):
                 aim = d
                 break
         if "one" not in os.environ.get("CHOP_STEPS", "one").split(","):
             pass
         elif aim is None:
-            print("chop_probe: WRONG: no trunk within 12 m of the camera to chop")
+            print(f"chop_probe: WRONG: no trunk within {max(12.0, 2.0 * spacing):.0f} m of the camera to chop")
         else:
             at = hit["at"]
             tool("set_camera", {"position": [at[0] - aim[0] * 3.0 - aim[2] * 1.5, y + 1.7, at[2] - aim[2] * 3.0 + aim[0] * 1.5],
@@ -138,7 +205,7 @@ def main() -> int:
             blows, slow_command, slow_frame, felled = 0, 0.0, 0.0, False
             shots = {4: "stage4", 8: "stage8"}
             while blows < 200 and not felled:
-                hit, ms = timed(tool, "chop_tree", {"origin": [0.0, y + 1.1, 0.0], "direction": aim, "reach": 12.0})
+                hit, ms = timed(tool, "chop_tree", {"origin": [0.0, y + 1.1, 0.0], "direction": aim, "reach": max(12.0, 2.0 * spacing)})
                 blows += 1
                 stats = frames(editor, 1)
                 slow_command = max(slow_command, ms)
@@ -153,6 +220,20 @@ def main() -> int:
                     print(f"chop_probe: one: the felling blow took {ms:.1f} ms, the frames after {describe(stats)}")
             print(f"chop_probe: one: {blows} blows to fell it; slowest blow {slow_command:.1f} ms, "
                   f"slowest frame after a blow {slow_frame:.1f} ms")
+            # The fall as a run of pictures from further back (a tree spinning about its own length
+            # as it goes down shows in them: the crown's shape turns from one to the next).
+            tool("set_camera", {"position": [at[0] - aim[0] * 14.0 - aim[2] * 9.0, y + 5.0, at[2] - aim[2] * 14.0 + aim[0] * 9.0],
+                                "look_at": [at[0], y + 5.0, at[2]]})
+            spins = []
+            for k in range(12):
+                editor.hover(6)
+                spins.append(forest(tool).get("spin"))
+                tool("capture_screenshot", {"max_width": 1920, "file_name": f"chop_fall{k:02d}"})
+            print(f"chop_probe: one: the falling tree's turn about its own length, radians a second, picture by picture: "
+                  f"{[round(v, 2) if isinstance(v, (int, float)) else v for v in spins]}; fastest ever "
+                  f"{forest(tool).get('spin_peak')}")
+            tool("set_camera", {"position": [at[0] - aim[0] * 3.0 - aim[2] * 1.5, y + 1.7, at[2] - aim[2] * 3.0 + aim[0] * 1.5],
+                                "look_at": [at[0], y + 1.1, at[2]]})
             print(f"chop_probe: one: falling: {describe(frames(editor, 8))}")
             tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_felled"})
             # The top lies toward the first blow: strike down along where it fell.
@@ -188,8 +269,15 @@ def main() -> int:
         # --- many: lines of blows across the wood fell every tree they meet.
         steps = os.environ.get("CHOP_STEPS", "one,many,keep").split(",")
         if "many" in steps:
+            # The two views the felled wood is timed from, timed first with every tree standing.
+            tool("set_camera", {"position": [0.0, y + 1.7, 0.0], "look_at": [10.0, y + 1.0, 4.0]})
+            settle(editor, 600)
+            measure(editor, "many: on the ground, before")
             tool("set_camera", {"position": [-half * 0.5, y + 40.0, -half * 0.5], "look_at": [0.0, y, 0.0]})
             settle(editor, 1500)
+            measure(editor, "many: from above, before")
+            if "shade" in steps:
+                shade_parts(editor, tool, "shade: from above")
             began = time.perf_counter()
             felled, blows, slowest = 0, 0, 0.0
             recorded = editor.begin_frames()
@@ -215,7 +303,13 @@ def main() -> int:
             editor.end_frames(times)
             print(f"chop_probe: many: {felled} trees chopped down by {blows} blows in {time.perf_counter() - began:.0f} s; "
                   f"slowest blow {slowest:.1f} ms; frames meanwhile {describe(frame_stats(times))}")
+            for frame in sorted(editor.slow, key=lambda f: -f["ms"])[:5]:
+                longest = sorted(frame["phases"].items(), key=lambda v: -v[1])[:5]
+                print(f"chop_probe: many: chopping: a {frame['ms']:.1f} ms frame: " + ", ".join(f"{k} {v:.1f}" for k, v in longest))
+            print(f"chop_probe: many: the falling trees' fastest turn about their own length: {forest(tool).get('spin_peak')} "
+                  f"radians a second")
             print(f"chop_probe: many: falling: {describe(frames(editor, 12))}; forest {forest(tool)}")
+            measure(editor, "many: from above, felled")
             tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_many_felled"})
             began = time.perf_counter()
             logged, slowest = 0, 0.0
@@ -236,23 +330,25 @@ def main() -> int:
             print(f"chop_probe: many: {logged} tops cut into logs in {time.perf_counter() - began:.0f} s; slowest blow "
                   f"{slowest:.1f} ms; frames meanwhile {describe(frame_stats(times))}")
             print(f"chop_probe: many: logs rolling: {describe(frames(editor, 12))}; forest {forest(tool)}")
+            measure(editor, "many: from above, logs")
             tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_many_logs"})
             tool("set_camera", {"position": [0.0, y + 1.7, 0.0], "look_at": [10.0, y + 1.0, 4.0]})
             settle(editor, 600)
-            print(f"chop_probe: many: among the stumps: {describe(frames(editor, 8))}")
+            measure(editor, "many: on the ground, among the stumps")
             tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_many_ground"})
 
         # --- keep: the damage kept, the simulation stopped: stumps and tops stay.
-        before = forest(tool)
-        kept, ms = timed(tool, "keep_damage", {})
-        tool("simulate", {"on": False})
-        settle(editor, 600)
-        after = forest(tool)
-        print(f"chop_probe: keep: keep_damage took {ms:.0f} ms; chopped before {before.get('chopped')}, "
-              f"after stopping {after.get('chopped')}, fallen {after.get('fallen')}")
-        if before.get("chopped") and not after.get("chopped"):
-            print("chop_probe: WRONG: kept damage lost the chopped trees' stumps")
-        tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_kept"})
+        if "keep" in steps:
+            before = forest(tool)
+            kept, ms = timed(tool, "keep_damage", {})
+            tool("simulate", {"on": False})
+            settle(editor, 600)
+            after = forest(tool)
+            print(f"chop_probe: keep: keep_damage took {ms:.0f} ms; chopped before {before.get('chopped')}, "
+                  f"after stopping {after.get('chopped')}, fallen {after.get('fallen')}")
+            if before.get("chopped") and not after.get("chopped"):
+                print("chop_probe: WRONG: kept damage lost the chopped trees' stumps")
+            tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_kept"})
         log = tool("get_log")
         lines = [entry for entry in log.get("entries", []) if entry.get("level") in ("warning", "error")]
         for entry in lines[-12:]:

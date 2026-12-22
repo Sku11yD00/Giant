@@ -1023,7 +1023,7 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
          }});
 
     Json roles = Json::object();
-    for (const char* role : {"trees", "bushes", "rocks", "grass", "reeds", "flowers"}) {
+    for (const char* role : {"trees", "bushes", "rocks", "grass", "reeds", "flowers", "roots", "sticks", "pebbles"}) {
         roles[role] = {{"type", "array"}, {"items", item_schema()}, {"minItems", 1}, {"maxItems", world::k_max_scatter_items}};
     }
     Json biome_area = layer_properties()["area"];
@@ -1043,7 +1043,9 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
          "lone trees, sparse bushes, thick grass), riverbank (trees, bushes, reeds, rocks, grass, flowers: trees "
          "and bushes in a band by the water, reeds and stones along lakes' shores and rivers' banks (not the "
          "sea's); needs water: create_water) or "
-         "rocky_slope (rocks, trees, bushes, grass, flowers: rocks on steep ground, sparse trees between). A role "
+         "rocky_slope (rocks, trees, bushes, grass, flowers: rocks on steep ground, sparse trees between) or "
+         "trailside (rocks, roots, sticks, pebbles: along the ground recipe's paths, stones and roots at their "
+         "edges, sticks and pebbles on the verge, none on the surface; followed live as a path moves; needs a path step). A role "
          "left out has no layer. Grass and flowers are dense layers (grown on the GPU about the camera; meshes or "
          "shapes only; at most 16 items over all the scene's dense layers, more refused), kept out of water "
          "(keep_out_of_water: lakes, rivers, the sea). `area` and `outline` hold every layer. The layers are "
@@ -1058,7 +1060,7 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
                {{"preset", {{"enum", biome_names}}},
                 {"prefix", {{"type", "string"}, {"minLength", 1}, {"maxLength", 64}}},
                 {"items", {{"type", "object"}, {"additionalProperties", false}, {"properties", roles},
-                           {"description", "Items by role (trees, bushes, rocks, grass, reeds, flowers): those of the preset."}}},
+                           {"description", "Items by role (trees, bushes, rocks, grass, reeds, flowers, roots, sticks, pebbles): those of the preset."}}},
                 {"seed", {{"type", "integer"}, {"minimum", 0}, {"maximum", 1000000},
                           {"description", "Another seed, other points. Default 1."}}},
                 {"area", biome_area},

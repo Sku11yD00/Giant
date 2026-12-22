@@ -127,6 +127,7 @@ const char* screen_of(GameMenus::Menu menu) {
     case GameMenus::Menu::main: return "menu.main";
     case GameMenus::Menu::loading: return "menu.loading";
     case GameMenus::Menu::controls: return "menu.controls";
+    case GameMenus::Menu::access: return "menu.access";
     case GameMenus::Menu::none: break;
     }
     return "";
@@ -163,27 +164,27 @@ Json saves_screen() {
     return menu_screen("menu.saves", std::move(column));
 }
 
-Json setting_row(const std::string& id, const std::string& label, const std::string& value) {
+Json setting_row(const std::string& id, const std::string& label, const std::string& value, float label_width = 260.0f) {
     return {{"type", "panel"},
             {"layout", "row"},
             {"gap", 12},
             {"anchor", {0.5, 0}},
             {"children",
-             {{{"type", "text"}, {"text", label}, {"size", {260, 54}}, {"font_size", 26}},
+             {{{"type", "text"}, {"text", label}, {"size", {label_width, 54}}, {"font_size", 26}},
               button(id + ".down", "-", 64.0f),
               {{"type", "text"}, {"text", value}, {"size", {140, 54}}, {"font_size", 26}, {"align", "center"}},
               button(id + ".up", "+", 64.0f)}}};
 }
 
 // A setting that is on or off: its name, which it is, and a button that changes it.
-Json toggle_row(const std::string& id, const std::string& label, const std::string& value) {
+Json toggle_row(const std::string& id, const std::string& label, const std::string& value, float label_width = 260.0f, float value_width = 128.0f) {
     return {{"type", "panel"},
             {"layout", "row"},
             {"gap", 12},
             {"anchor", {0.5, 0}},
             {"children",
-             {{{"type", "text"}, {"text", label}, {"size", {260, 54}}, {"font_size", 26}},
-              {{"type", "text"}, {"text", value}, {"size", {128, 54}}, {"font_size", 26}, {"align", "center"}},
+             {{{"type", "text"}, {"text", label}, {"size", {label_width, 54}}, {"font_size", 26}},
+              {{"type", "text"}, {"text", value}, {"size", {value_width, 54}}, {"font_size", 26}, {"align", "center"}},
               button(id + ".toggle", "{#menu.change}", 152.0f)}}};
 }
 
@@ -193,11 +194,30 @@ Json settings_screen() {
                                          setting_row("ui_scale", "{#settings.ui_scale_label}", "{settings.ui_scale:2}"),
                                          setting_row("fov", "{#settings.fov_label}", "{settings.fov:0}"),
                                          setting_row("look", "{#settings.look_label}", "{settings.look:2}"),
+                                         setting_row("stick", "{#settings.stick_label}", "{settings.stick:2}"),
+                                         toggle_row("invert", "{#settings.invert_label}", "{settings.invert}"),
                                          toggle_row("fullscreen", "{#settings.fullscreen_label}", "{settings.fullscreen}"),
                                          toggle_row("vsync", "{#settings.vsync_label}", "{settings.vsync}"),
+                                         toggle_row("vibration", "{#settings.vibration_label}", "{settings.vibration}"),
                                          toggle_row("language", "{#settings.language_label}", "{settings.language}"),
                                          {{"type", "panel"}, {"size", {0, 8}}},
+                                         button("access", "{#menu.access}"),
                                          button("back", "{#menu.back}")});
+}
+
+// What helps a player see, read and press: opened from the settings, and back to them.
+Json access_screen() {
+    return menu_screen("menu.access", {title("{#menu.access}"),
+                                       {{"type", "panel"}, {"size", {0, 12}}},
+                                       toggle_row("filter", "{#access.filter_label}", "{access.filter}", 300.0f, 340.0f),
+                                       setting_row("strength", "{#access.strength_label}", "{access.strength:0}%", 300.0f),
+                                       toggle_row("subtitles", "{#access.subtitles_label}", "{access.subtitles}", 300.0f),
+                                       setting_row("subtitle_size", "{#access.subtitle_size_label}", "{access.subtitle_size:2}", 300.0f),
+                                       setting_row("subtitle_back", "{#access.subtitle_back_label}", "{access.subtitle_back:0}%", 300.0f),
+                                       toggle_row("names", "{#access.names_label}", "{access.names}", 300.0f),
+                                       toggle_row("run", "{#access.run_label}", "{access.run}", 300.0f),
+                                       {{"type", "panel"}, {"size", {0, 8}}},
+                                       button("back", "{#menu.back}")});
 }
 
 // One line of the Controls page: the keys, then what they do.
@@ -351,6 +371,7 @@ const char* GameMenus::to_string(Menu menu) {
     case Menu::main: return "main";
     case Menu::loading: return "loading";
     case Menu::controls: return "controls";
+    case Menu::access: return "access";
     }
     return "none";
 }
@@ -446,7 +467,8 @@ void GameMenus::load_screens() {
     if (m_state.game_ui == nullptr) return;
     for (const auto& [name, screen] : {std::pair{"menu.pause", pause_screen()}, std::pair{"menu.saves", saves_screen()},
                                        std::pair{"menu.settings", settings_screen()}, std::pair{"menu.main", main_screen()},
-                                       std::pair{"menu.loading", loading_screen()}, std::pair{"menu.controls", controls_screen()}}) {
+                                       std::pair{"menu.loading", loading_screen()}, std::pair{"menu.controls", controls_screen()},
+                                       std::pair{"menu.access", access_screen()}}) {
         std::string error;
         // (The loading screen over every screen a game may load: nothing of the half-made world shows.)
         const int layer = std::string_view(name) == "menu.loading" ? GameUi::k_top_layer : k_layer;
@@ -464,6 +486,11 @@ GameMenus::Settings GameMenus::clamped(const Settings& s) {
     out.ui_scale = pick(s.ui_scale, 0.5f, 2.0f, 1.0f);
     out.fov_degrees = pick(s.fov_degrees, 40.0f, 110.0f, 70.0f);
     out.look_sensitivity = pick(s.look_sensitivity, 0.25f, 4.0f, 1.0f);
+    out.stick_sensitivity = pick(s.stick_sensitivity, 0.25f, 4.0f, 1.0f);
+    if (static_cast<u32>(s.colour_filter) >= render::k_colour_filter_count) out.colour_filter = render::ColourFilter::none;
+    out.colour_filter_strength = pick(s.colour_filter_strength, 0.1f, 1.0f, 1.0f);
+    out.subtitle_size = pick(s.subtitle_size, 0.5f, 2.0f, 1.0f);
+    out.subtitle_background = pick(s.subtitle_background, 0.0f, 1.0f, 0.6f);
     if (!out.language.empty() && !world::language_code_problem(out.language).empty()) out.language.clear();
     out.keys = s.keys.cleaned();
     if (s.window_width == 0 || s.window_height == 0) { // (none kept: as the program makes it)
@@ -476,6 +503,12 @@ GameMenus::Settings GameMenus::clamped(const Settings& s) {
     return out;
 }
 
+void GameMenus::lay_colour_filter(render::RenderSettings& onto, const Settings& settings) {
+    if (settings.colour_filter == render::ColourFilter::none) return;
+    onto.colour_filter = settings.colour_filter;
+    onto.colour_filter_strength = settings.colour_filter_strength;
+}
+
 void GameMenus::set_settings(const Settings& s) {
     const bool was_fullscreen = m_settings.fullscreen;
     const PlayerKeys keys_were = m_settings.keys;
@@ -484,8 +517,16 @@ void GameMenus::set_settings(const Settings& s) {
     if (m_settings.fullscreen != was_fullscreen && m_state.game_mode && m_state.window != nullptr &&
         !m_state.window->request_fullscreen(m_settings.fullscreen))
         m_settings.fullscreen = was_fullscreen; // (the OS would not: the setting says what the window is)
-    if (m_state.game_ui != nullptr) m_state.game_ui->ui_scale = m_settings.ui_scale;
-    if (m_state.play != nullptr) m_state.play->look_sensitivity = m_settings.look_sensitivity;
+    if (m_state.game_ui != nullptr) {
+        m_state.game_ui->ui_scale = m_settings.ui_scale;
+        m_state.game_ui->subtitles = {m_settings.subtitles, m_settings.subtitle_size, m_settings.subtitle_names, m_settings.subtitle_background};
+    }
+    if (m_state.play != nullptr) {
+        m_state.play->run_toggles = m_settings.run_toggle;
+        m_state.play->look_sensitivity = m_settings.look_sensitivity;
+        m_state.play->stick_sensitivity = m_settings.stick_sensitivity;
+        m_state.play->stick_inverted = m_settings.invert_stick_y;
+    }
     if (m_state.play != nullptr && !(m_settings.keys == m_state.play->keys)) {
         m_state.play->keys = m_settings.keys;
         if (!(keys_were == m_settings.keys)) m_state.play->release_keys(); // (none held by a key it no longer is)
@@ -585,7 +626,19 @@ std::string settings_text(const GameMenus::Settings& s) {
     const auto number = [](float v) { return Json(std::round(static_cast<double>(v) * 1000.0) / 1000.0).dump(); };
     const auto flag = [](bool v) { return std::string(v ? "true" : "false"); };
     return "{\n  \"ui_scale\": " + number(s.ui_scale) + ",\n  \"fov\": " + number(s.fov_degrees) + ",\n  \"look_sensitivity\": " +
-           number(s.look_sensitivity) + ",\n  \"fullscreen\": " + flag(s.fullscreen) + ",\n  \"vsync\": " + flag(s.vsync) +
+           number(s.look_sensitivity) + ",\n  \"fullscreen\": " + flag(s.fullscreen) + ",\n  \"vsync\": " + flag(s.vsync) + ",\n  \"vibration\": " + flag(s.vibration) +
+           (s.stick_sensitivity == 1.0f ? std::string() : ",\n  \"stick_sensitivity\": " + number(s.stick_sensitivity)) +
+           (s.invert_stick_y ? std::string(",\n  \"invert_stick_y\": true") : std::string()) +
+           // (The Accessibility page's only where the player changed them.)
+           (s.colour_filter == render::ColourFilter::none
+                ? std::string()
+                : ",\n  \"colour_filter\": \"" + std::string(render::k_colour_filter_names[static_cast<u32>(s.colour_filter) % render::k_colour_filter_count]) + "\"") +
+           (s.colour_filter_strength == 1.0f ? std::string() : ",\n  \"colour_filter_strength\": " + number(s.colour_filter_strength)) +
+           (s.subtitles ? std::string() : std::string(",\n  \"subtitles\": false")) +
+           (s.subtitle_size == 1.0f ? std::string() : ",\n  \"subtitle_size\": " + number(s.subtitle_size)) +
+           (s.subtitle_background == 0.6f ? std::string() : ",\n  \"subtitle_background\": " + number(s.subtitle_background)) +
+           (s.subtitle_names ? std::string() : std::string(",\n  \"subtitle_names\": false")) +
+           (s.run_toggle ? std::string(",\n  \"run_toggle\": true") : std::string()) +
            ",\n  \"window\": [" + std::to_string(s.window_width) + ", " + std::to_string(s.window_height) + "]" +
            (s.language.empty() ? std::string() : ",\n  \"language\": " + Json(s.language).dump()) +
            // (The keys only when the player changed them: a file of a game whose keys are as it made them says nothing of them.)
@@ -624,6 +677,24 @@ GameMenus::Settings settings_from_text(std::string_view text, std::vector<std::s
     number("look_sensitivity", s.look_sensitivity);
     boolean("fullscreen", s.fullscreen);
     boolean("vsync", s.vsync);
+    boolean("vibration", s.vibration);
+    boolean("invert_stick_y", s.invert_stick_y);
+    number("stick_sensitivity", s.stick_sensitivity);
+    if (const auto filter = json.find("colour_filter"); filter != json.end()) {
+        const auto* const names = std::begin(render::k_colour_filter_names);
+        const auto* const named = filter->is_string() ? std::find(names, std::end(render::k_colour_filter_names), filter->get<std::string>())
+                                                      : std::end(render::k_colour_filter_names);
+        if (named != std::end(render::k_colour_filter_names))
+            s.colour_filter = static_cast<render::ColourFilter>(named - names);
+        else
+            problems.emplace_back("colour_filter is not a filter's name");
+    }
+    number("colour_filter_strength", s.colour_filter_strength);
+    boolean("subtitles", s.subtitles);
+    number("subtitle_size", s.subtitle_size);
+    number("subtitle_background", s.subtitle_background);
+    boolean("subtitle_names", s.subtitle_names);
+    boolean("run_toggle", s.run_toggle);
     if (const auto language = json.find("language"); language != json.end()) {
         if (language->is_string() && (language->get<std::string>().empty() || world::language_code_problem(language->get<std::string>()).empty()))
             s.language = language->get<std::string>();
@@ -655,6 +726,9 @@ GameMenus::Settings settings_from_text(std::string_view text, std::vector<std::s
         if (!keys->is_object()) {
             problems.emplace_back("keys is not an object");
         } else {
+            // (A file from before the use move, read below: where one of its moves has a key use is made
+            // with, use takes the first free one of a few, so it is never left without a key unsaid.)
+            const bool no_use = !keys->contains(std::string(player_action_name(PlayerAction::use)));
             for (const auto& [name, list] : keys->items()) {
                 const std::optional<PlayerAction> a = player_action_from_name(name);
                 if (!a) {
@@ -662,12 +736,37 @@ GameMenus::Settings settings_from_text(std::string_view text, std::vector<std::s
                     continue;
                 }
                 if (!list.is_array() || list.empty() || list.size() > PlayerKeys::k_slots) {
-                    problems.emplace_back("keys." + name + " is not a list of 1 or 2 keys");
+                    problems.emplace_back("keys." + name + " is not a list of 1 to 3 keys");
                     continue;
                 }
+                // (A list of one or two: a file from before gamepads. Its third key, the pad's, stays as the game makes it.)
                 auto& slots = s.keys.actions[static_cast<usize>(*a)];
+                const platform::Key pad = slots[PlayerKeys::k_slots - 1];
                 slots = {};
+                if (list.size() < PlayerKeys::k_slots) slots[PlayerKeys::k_slots - 1] = pad;
                 for (usize i = 0; i < list.size(); ++i) slots[i] = key_of(list[i], "keys." + name);
+            }
+            if (no_use) {
+                auto& use = s.keys.actions[static_cast<usize>(PlayerAction::use)];
+                const auto taken = [&](platform::Key k) {
+                    const auto move = s.keys.action_of(k);
+                    return move && *move != PlayerAction::use;
+                };
+                const auto free_of = [&](std::initializer_list<platform::Key> from) {
+                    for (const platform::Key k : from)
+                        if (!taken(k) && std::find(use.begin(), use.end(), k) == use.end()) return k;
+                    return platform::Key::unknown;
+                };
+                for (platform::Key& k : use) {
+                    if (k == platform::Key::unknown || !taken(k)) continue;
+                    k = platform::Key::unknown; // (the older move keeps it)
+                }
+                if (use[0] == platform::Key::unknown && use[1] == platform::Key::unknown) {
+                    use[0] = free_of({platform::Key::e, platform::Key::f, platform::Key::r, platform::Key::t, platform::Key::g});
+                }
+                if (use[PlayerKeys::k_slots - 1] == platform::Key::unknown) {
+                    use[PlayerKeys::k_slots - 1] = free_of({platform::Key::pad_x, platform::Key::pad_y, platform::Key::pad_right_shoulder});
+                }
             }
         }
     }
@@ -821,6 +920,7 @@ void GameMenus::show_values() {
     v.set("menu.main", m_menu == Menu::main);
     v.set("menu.loading", m_menu == Menu::loading);
     v.set("menu.controls", m_menu == Menu::controls);
+    v.set("menu.access", m_menu == Menu::access);
     // The Controls page: the world's labelled keys as they are when it opens (and as values are set again).
     {
         const std::vector<Control> bound = m_menu == Menu::controls ? bound_controls() : std::vector<Control>{};
@@ -875,9 +975,19 @@ void GameMenus::show_values() {
     v.set("settings.ui_scale", static_cast<double>(m_settings.ui_scale));
     v.set("settings.fov", static_cast<double>(m_settings.fov_degrees));
     v.set("settings.look", static_cast<double>(m_settings.look_sensitivity));
+    v.set("settings.stick", static_cast<double>(m_settings.stick_sensitivity));
+    v.set("settings.invert", said(&v, m_settings.invert_stick_y ? "menu.on" : "menu.off"));
     v.set("settings.fullscreen", said(&v, m_settings.fullscreen ? "menu.on" : "menu.off"));
     v.set("settings.vsync", said(&v, m_settings.vsync ? "menu.on" : "menu.off"));
+    v.set("settings.vibration", said(&v, m_settings.vibration ? "menu.on" : "menu.off"));
     v.set("settings.language", language_shown());
+    v.set("access.filter", said(&v, std::string("access.filter.") + render::k_colour_filter_names[static_cast<u32>(m_settings.colour_filter) % render::k_colour_filter_count]));
+    v.set("access.strength", std::round(static_cast<double>(m_settings.colour_filter_strength) * 100.0));
+    v.set("access.subtitles", said(&v, m_settings.subtitles ? "menu.on" : "menu.off"));
+    v.set("access.subtitle_size", static_cast<double>(m_settings.subtitle_size));
+    v.set("access.subtitle_back", std::round(static_cast<double>(m_settings.subtitle_background) * 100.0));
+    v.set("access.names", said(&v, m_settings.subtitle_names ? "menu.on" : "menu.off"));
+    v.set("access.run", said(&v, m_settings.run_toggle ? "menu.on" : "menu.off"));
 }
 
 GameMenus::Menu GameMenus::before() const {
@@ -1270,9 +1380,9 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
         } else if (id.starts_with("key.") && id.size() > 6) {
             // key.<move>.<slot>
             const usize dot = id.rfind('.');
-            if (dot <= 4 || dot + 2 != id.size() || (id[dot + 1] != '0' && id[dot + 1] != '1')) return;
+            if (dot <= 4 || dot + 2 != id.size() || id[dot + 1] < '0' || id[dot + 1] >= static_cast<char>('0' + PlayerKeys::k_slots)) return;
             const std::optional<PlayerAction> a = player_action_from_name(std::string_view(id).substr(4, dot - 4));
-            const usize slot = id[dot + 1] == '1' ? 1 : 0;
+            const usize slot = static_cast<usize>(id[dot + 1] - '0');
             if (!a) return;
             m_listening = Listening{a, slot, {}};
             say_controls(ControlsSaid{"controls.press_for", std::string(player_action_name(*a)), {}, {}});
@@ -1293,16 +1403,43 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
             open(before());
             return;
         }
+        if (id == "access") {
+            open(Menu::access);
+            return;
+        }
         if (id == "ui_scale.down") s.ui_scale -= 0.1f;
         if (id == "ui_scale.up") s.ui_scale += 0.1f;
         if (id == "fov.down") s.fov_degrees -= 5.0f;
         if (id == "fov.up") s.fov_degrees += 5.0f;
         if (id == "look.down") s.look_sensitivity -= 0.25f;
         if (id == "look.up") s.look_sensitivity += 0.25f;
+        if (id == "stick.down") s.stick_sensitivity -= 0.25f;
+        if (id == "stick.up") s.stick_sensitivity += 0.25f;
+        if (id == "invert.toggle") s.invert_stick_y = !s.invert_stick_y;
         if (id == "fullscreen.toggle") s.fullscreen = !s.fullscreen;
         if (id == "vsync.toggle") s.vsync = !s.vsync;
+        if (id == "vibration.toggle") s.vibration = !s.vibration;
         if (id == "language.toggle") s.language = next_language();
         s.ui_scale = std::round(s.ui_scale * 20.0f) / 20.0f;
+        set_settings(s);
+    } else if (screen == "menu.access") {
+        Settings s = m_settings;
+        if (id == "back") {
+            open(Menu::settings);
+            return;
+        }
+        if (id == "filter.toggle")
+            s.colour_filter = static_cast<render::ColourFilter>((static_cast<u32>(s.colour_filter) + 1) % render::k_colour_filter_count);
+        // (Steps of a tenth and a fifth land on them: 0.6 stays the 0.6 the file leaves out.)
+        if (id == "strength.down") s.colour_filter_strength = std::round((s.colour_filter_strength - 0.1f) * 10.0f) / 10.0f;
+        if (id == "strength.up") s.colour_filter_strength = std::round((s.colour_filter_strength + 0.1f) * 10.0f) / 10.0f;
+        if (id == "subtitles.toggle") s.subtitles = !s.subtitles;
+        if (id == "subtitle_size.down") s.subtitle_size -= 0.25f;
+        if (id == "subtitle_size.up") s.subtitle_size += 0.25f;
+        if (id == "subtitle_back.down") s.subtitle_background = std::round((s.subtitle_background - 0.2f) * 5.0f) / 5.0f;
+        if (id == "subtitle_back.up") s.subtitle_background = std::round((s.subtitle_background + 0.2f) * 5.0f) / 5.0f;
+        if (id == "names.toggle") s.subtitle_names = !s.subtitle_names;
+        if (id == "run.toggle") s.run_toggle = !s.run_toggle;
         set_settings(s);
     }
 }
@@ -1393,16 +1530,28 @@ bool GameMenus::update(const std::vector<platform::InputEvent>& events, float pi
                 }
                 const bool shift = (e.modifiers & platform::modifier::shift) != 0;
                 switch (e.key) {
+                // (A gamepad: its d-pad, or its left stick flicked, moves the focus; A presses, B goes back.)
                 case platform::Key::up:
+                case platform::Key::pad_up:
                 case platform::Key::w: ui->move_focus(screen, -1); break;
                 case platform::Key::down:
+                case platform::Key::pad_down:
                 case platform::Key::s: ui->move_focus(screen, +1); break;
                 case platform::Key::tab: ui->move_focus(screen, shift ? -1 : +1); break;
+                case platform::Key::pad_a:
+                    // (A pad has no pointer: its first press takes the menu's first button into focus.)
+                    if (const ui::Screen* shown = ui->screen(screen); shown != nullptr && shown->focused().empty()) {
+                        ui->move_focus(screen, +1);
+                        break;
+                    }
+                    [[fallthrough]];
                 case platform::Key::enter:
                 case platform::Key::space: ui->activate(screen); break;
+                case platform::Key::pad_b:
                 case platform::Key::escape:
                     if (m_menu == Menu::pause) close();
                     // (The main menu is left by its buttons only; the loading screen when the world is in.)
+                    else if (m_menu == Menu::access) open(Menu::settings); // (the page it was opened from)
                     else if (m_menu != Menu::main && m_menu != Menu::loading) open(before());
                     break;
                 default: break;

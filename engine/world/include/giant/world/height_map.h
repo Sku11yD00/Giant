@@ -11,6 +11,10 @@
 #include <string_view>
 #include <vector>
 
+namespace giant {
+class JobSystem;
+}
+
 namespace giant::world {
 
 struct HeightMap {
@@ -30,6 +34,8 @@ constexpr u32 k_max_height_map_side = 16384;
 
 // Reads `bytes` as the format `extension` names (".r16", ".raw", ".pgm";
 // any case). Returns an error and leaves `out` alone on failure.
-std::optional<std::string> read_height_map(std::span<const u8> bytes, std::string_view extension, HeightMap& out);
+// With `jobs`, a big RAW map's samples are read on its workers too.
+std::optional<std::string> read_height_map(std::span<const u8> bytes, std::string_view extension, HeightMap& out,
+                                           JobSystem* jobs = nullptr);
 
 } // namespace giant::world
