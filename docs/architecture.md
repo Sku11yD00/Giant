@@ -6400,6 +6400,49 @@ over the ground place, 1.6 and 0.8 m, from two starts half a period apart
 as the waves are, scaled back to one's spread where they cross-fade;
 `white_lumps`): the waves' few crests alone lie in a regular lattice of
 dots.
+A river's corners also know their own place (`WaterVertex::course_along`,
+`course_across`: metres down its course, wrapped every 512 m, and across
+from its left bank; in the look's spare bits, 13 for 8191ths of the 512 m
+down it and 8 for quarters across, up to 63.5 m, the far side of a wider
+river all lying at that; a lake's, the sea's, a mouth's plume's and a
+sheet's have none). Where the course wraps inside a stretch the mesh
+cuts it, corners either side, so no triangle spans the wrap. water.slang
+lays its foam and its standing waves out along it (`course_noise`: value
+noise that wraps with the course), so they follow the river's bends where
+a pattern stretched along the flow over the ground swung about wherever
+the flow turned. The foam (`course_foam`) is carried down at the river's
+speed from two starts half a turn of the 6 s surf clock apart, cross-faded
+(down its own course a river's speed is one, so nothing shears in that
+time; in the waves' 2 s a pattern moved less than its own length before
+it faded, coming and going where it lay). Its place is first pushed about
+by a slow noise (4 m along, 1.5 m across) and a finer one, then four
+octaves of froth read there (lumps 2 m by 0.75 m and halves to an eighth),
+the patches they gather in (16 m by 4 m) and the lace: thin lines where
+the two coarsest octaves cross their middle. Long thin cells laid straight
+down the course drew a hatched grid of blades, and what slides along its
+own length is not seen to move; bent lumps a few times longer than wide
+are seen drifting. From it: foam lines (the lace's top, in the patches,
+about a hundredth of a river running 2 m/s or more, none under 0.5 m/s;
+their edge never thinner than a pixel, and past a pixel 0.25 to 0.5 m wide
+they fade into that share spread evenly; a fall's foam trail is drawn out
+of the same lines) and white water off the faces, in mats (where the
+patches rise over what the speed, from 2 to 6 m/s, the rapids and a
+standing wave's crest leave clear; broken up inside by the froth and the
+lace, never whole; a crest by itself drew a ladder of white bars across a
+fast level river),
+and standing waves (in rapids
+and on water over 2.5 m/s, in patches 8 m by 2 m over half the river:
+trains of waves that stay where they are, as long as the speed makes
+them, 2 pi v^2 / g, 0.75 to 2 m, blended from the two lengths about that
+which are powers of two of a metre, so each goes a whole number of times
+into the course's wrap and the length never changes from pixel to pixel;
+each a short arc (its crest bowed 0.7 of a length by two noises, standing
+only where a third lets it: crests straight across at one spacing were a
+ladder in the sky's reflection); their faces leaning the surface
+up to 0.1 along the flow, in the normal alone: what is under the surface,
+the bed's depth and the shore's edge go by the surface without them; their
+crests draw the white water's mats to them; each length gone by a pixel a
+quarter of it).
 A fall itself is a sheet (`WaterMeshes::fall_sheets`: every run of a
 flowing river's stretches dropping 0.35 m a metre or more, 1.5 m or more in
 all, is drawn as one, in place of its flat stretches): the water leaves

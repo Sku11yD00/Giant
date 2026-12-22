@@ -782,6 +782,10 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                 // (As many as k_pools_most at a point, the whitest there: a small fall below a great one
                 // never ends the great one's trail.)
                 std::vector<std::vector<Pool>> pools(n);
+                // How far down the river each point is (along its path).
+                std::vector<double> course(n, 0.0);
+                for (usize q = 0; q + 1 < n; ++q)
+                    course[q + 1] = course[q] + std::hypot(w.path[q + 1].x - w.path[q].x, w.path[q + 1].z - w.path[q].z);
                 // The falls themselves (their top and foot points), and the stretches they are made of:
                 // drawn as sheets thrown off their lips (below), not as the river's flat stretches.
                 const std::vector<FallSheet> falls =
@@ -970,6 +974,7 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                     struct Across {
                         double t;    // along the stretch, 0 to 1
                         float rapids;
+                        bool wrap = false; // the river's course wraps here: corners either side of it
                     };
                     std::vector<Across> cuts{{0.0, sheer ? mine : point_rapids(p)}};
                     const auto fade_t = [&](usize q) {
@@ -1007,24 +1012,71 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                         for (Across& c : cuts)
                             for (const Pool& pool : pools[p]) c.rapids = std::max(c.rapids, static_cast<float>(pool.white(run * c.t)));
                     }
-                    // Two corners across at each cut, shared by the quads either side of it.
-                    const u32 first = static_cast<u32>(b.vertices.size());
+                    // The river's own place at each corner (render::WaterVertex::course_along: its foam
+                    // lines and standing waves are laid out down its course): metres down it, wrapped to
+                    // the period. Where it wraps inside the stretch, a cut with corners either side of it
+                    // (the last of one turn, the first of the next), so no triangle spans the wrap.
+                    const double period = static_cast<double>(render::k_water_course_period);
+                    // (A stretch that starts a hair short of a wrap starts past it: the wrap, too near its
+                    // start for a cut of its own, was skipped with the turn left behind, every corner after
+                    // it a period too far.)
+                    const double turn = std::floor((course[p] + 1e-6 * run) / period);
+                    if (run > 1e-6) {
+                        for (double at_wrap = (turn + 1.0) * period; at_wrap < course[p] + run; at_wrap += period) {
+                            const double t = (at_wrap - course[p]) / run;
+                            if (!(t > 1e-6 && t < 1.0 - 1e-6)) continue;
+                            usize k = 1;
+                            while (k < cuts.size() && cuts[k].t < t) ++k;
+                            const Across& a = cuts[k - 1];
+                            const Across& c = cuts[std::min(k, cuts.size() - 1)];
+                            if (std::fabs(t - a.t) <= 1e-6) {
+                                cuts[k - 1].wrap = true;
+                            } else if (std::fabs(c.t - t) <= 1e-6) {
+                                cuts[std::min(k, cuts.size() - 1)].wrap = true;
+                            } else {
+                                const double f = c.t > a.t ? (t - a.t) / (c.t - a.t) : 0.0;
+                                cuts.insert(cuts.begin() + static_cast<std::ptrdiff_t>(k),
+                                            {t, a.rapids + (c.rapids - a.rapids) * static_cast<float>(f), true});
+                            }
+                        }
+                    }
+                    // Two corners across at each cut, shared by the quads either side of it (a wrap's:
+                    // two either side).
+                    std::vector<std::pair<u32, u32>> corners; // (each cut's, for the quad before it and the one after)
+                    corners.reserve(cuts.size());
+                    double turns = turn;
                     for (const Across& cut : cuts) {
                         const Bank bank = lerp_bank(banks[p], banks[p + 1], cut.t);
                         const float level =
                             w.path[p].level + (w.path[p + 1].level - w.path[p].level) * static_cast<float>(cut.t);
-                        for (const bool left : {true, false}) {
-                            render::WaterVertex v =
-                                vertex(left ? bank.lx : bank.rx, level, left ? bank.lz : bank.rz, bank.fx, bank.fz);
-                            v.rapids = cut.rapids;
-                            v.slope_x = sheer ? static_cast<float>(bank.tx * own) : bank.slope_x;
-                            v.slope_z = sheer ? static_cast<float>(bank.tz * own) : bank.slope_z;
-                            b.vertices.push_back(v);
+                        const double width = std::hypot(bank.rx - bank.lx, bank.rz - bank.lz);
+                        const auto put = [&](double along) {
+                            const u32 at = static_cast<u32>(b.vertices.size());
+                            for (const bool left : {true, false}) {
+                                render::WaterVertex v =
+                                    vertex(left ? bank.lx : bank.rx, level, left ? bank.lz : bank.rz, bank.fx, bank.fz);
+                                v.rapids = cut.rapids;
+                                v.slope_x = sheer ? static_cast<float>(bank.tx * own) : bank.slope_x;
+                                v.slope_z = sheer ? static_cast<float>(bank.tz * own) : bank.slope_z;
+                                v.course_along = static_cast<float>(std::clamp(along, 0.0, period));
+                                v.course_across = left ? 0.0f : static_cast<float>(width);
+                                b.vertices.push_back(v);
+                            }
+                            return at;
+                        };
+                        const double along = course[p] + run * cut.t - turns * period;
+                        if (cut.wrap) {
+                            const u32 before = put(period);
+                            turns += 1.0;
+                            corners.push_back({before, put(0.0)});
+                        } else {
+                            const u32 at = put(along);
+                            corners.push_back({at, at});
                         }
                     }
                     for (usize k = 0; k + 1 < cuts.size(); ++k) {
-                        const u32 at = first + static_cast<u32>(2 * k);
-                        b.indices.insert(b.indices.end(), {at, at + 2, at + 1, at + 1, at + 2, at + 3});
+                        const u32 at = corners[k].second, next = corners[k + 1].first;
+                        b.indices.insert(b.indices.end(), {at, next, at + 1, at + 1, next, next + 1});
                     }
                 }
                 // Each fall's sheet (fall_sheets), after the river's stretches (drawn over the pool it
@@ -1097,6 +1149,13 @@ render::WaterVertex mix(const render::WaterVertex& a, const render::WaterVertex&
     v.rapids = a.rapids + (b.rapids - a.rapids) * f;
     v.slope_x = a.slope_x + (b.slope_x - a.slope_x) * f;
     v.slope_z = a.slope_z + (b.slope_z - a.slope_z) * f;
+    if (a.course_along >= 0.0f && b.course_along >= 0.0f) {
+        v.course_along = a.course_along + (b.course_along - a.course_along) * f;
+        v.course_across = a.course_across + (b.course_across - a.course_across) * f;
+    } else {
+        v.course_along = -1.0f;
+        v.course_across = 0.0f;
+    }
     if (a.fall_time >= 0.0f && b.fall_time >= 0.0f) {
         v.fall_time = a.fall_time + (b.fall_time - a.fall_time) * f;
         v.fall_across = a.fall_across + (b.fall_across - a.fall_across) * f;
