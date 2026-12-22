@@ -93,7 +93,7 @@ inline void terrain_patch_uv(u32 variant, double x, double z, double tiling, dou
 bool terrain_layer_patches(const TerrainLayer& layer);
 constexpr double k_terrain_patch_period = 4096.0; // metres: the patches repeat (the renderer's macro period)
 constexpr float k_terrain_patch_repeats = 0.9f;   // a patch cell, in repeats (no whole number: its edges cross the rows)
-constexpr float k_terrain_patch_edge = 0.03f;     // a patch's edge: this much of the noise either side of its middle
+constexpr float k_terrain_patch_edge = 0.02f;     // a patch's edge: this much of the noise either side of its middle
 constexpr usize k_max_terrain_layers = 8; // render::k_max_terrain_layers
 constexpr float k_min_terrain_tiling = 0.05f;
 constexpr float k_max_terrain_tiling = 1000.0f;

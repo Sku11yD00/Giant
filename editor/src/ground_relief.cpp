@@ -31,8 +31,14 @@ u64 bits_of(float v) {
     return b;
 }
 
+bool has_relief(const world::TerrainLayer& l) { return l.relief > 0.0f && !l.relief_map.empty(); }
+
+double wrap(double v) { return v - std::floor(v); }
+
+} // namespace
+
 // What of the layers a relief mesh is made from (not their looks).
-u64 layers_key(const std::vector<world::TerrainLayer>& layers) {
+u64 relief_layers_key(const std::vector<world::TerrainLayer>& layers) {
     u64 h = 0x52454C494546ull + layers.size();
     for (const world::TerrainLayer& l : layers) {
         for (const float v : {l.tiling, l.min_slope, l.max_slope, l.slope_blend, l.min_height, l.max_height,
@@ -40,15 +46,11 @@ u64 layers_key(const std::vector<world::TerrainLayer>& layers) {
             h = mix(h, bits_of(v));
         }
         h = mix(h, std::hash<std::string>{}(l.relief_map));
+        h = mix(h, world::terrain_layer_patches(l) ? 1u : 0u); // (how its image lies: world::terrain_patch)
     }
     return h == 0 ? 1 : h;
 }
 
-bool has_relief(const world::TerrainLayer& l) { return l.relief > 0.0f && !l.relief_map.empty(); }
-
-double wrap(double v) { return v - std::floor(v); }
-
-} // namespace
 
 float ReliefImage::at(double u, double v, double span) const {
     if (levels.empty()) return 0.5f;
@@ -581,7 +583,7 @@ void GroundRelief::update(const world::Terrain& terrain, const DVec3& camera) {
     const std::vector<world::TerrainLayer>& layers = terrain.material.layers;
     if (layers != m_layers) {
         m_layers = layers;
-        m_layers_key = layers_key(layers);
+        m_layers_key = relief_layers_key(layers);
     }
     take_results(terrain);
     bool wanted = false;

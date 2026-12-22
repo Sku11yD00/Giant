@@ -456,7 +456,9 @@ TerrainPatch terrain_patch(double x, double z, float tiling) {
     const u32 cells = terrain_patch_cells(tiling);
     const auto edge = [](float n) {
         const float t = std::clamp((n - (0.5f - k_terrain_patch_edge)) / (2.0f * k_terrain_patch_edge), 0.0f, 1.0f);
-        return t * t * (3.0f - 2.0f * t);
+        const float s = t * t * (3.0f - 2.0f * t);
+        // (The last hundredths are one way: no second sample, or image read, for a weight nobody sees.)
+        return s < 0.02f ? 0.0f : (s > 0.98f ? 1.0f : s);
     };
     // (The second: other cells' numbers, and cells a little larger, so its edges are not the first's.)
     return {edge(patch_noise(x, z, cells, 0x51u)), edge(patch_noise(x, z, std::max(cells * 7u / 9u, 4u), 0xA3u))};

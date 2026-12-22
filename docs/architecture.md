@@ -505,10 +505,13 @@ an offline cooker can use it without a device.
   and a layer's images lie turned a quarter, moved about half a repeat,
   both or neither from one patch to the next, so no stone is in line
   with its copies. A pixel inside a patch takes one sample a texture as
-  before; over the patches' thin edges (0.03 of the noise either side of
-  its middle: under a fifth of the ground) two ways are mixed, four where
+  before; over the patches' thin edges (0.02 of the noise either side of
+  its middle, its last hundredths counted as one way: about a seventh of
+  the ground) two ways are mixed, four where
   two edges cross. The relief (GroundRelief's `relief_at`) reads its
-  image by the same rule, so a stone's colour stays on its bump; the
+  image by the same rule, so a stone's colour stays on its bump, and its tiles are made again when a layer's far
+  tiling goes on or off; a layer's edge against the one under it is
+  sharpened by the image as it lies there; the
   rule's numbers are pinned by a test on the CPU side and kept the same
   in terrain.slang. Only for layers with far tiling on: a pattern that
   may not be turned (paving) has it off. A layer with

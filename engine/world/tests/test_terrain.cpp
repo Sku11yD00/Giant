@@ -1055,10 +1055,19 @@ GIANT_TEST("terrain patches: a patch is one of four ways to lie, its edges thin,
     // A patch is about a repeat across whatever the tiling: 0.9 repeats a cell (1138 cells a period at 4 m).
     GIANT_CHECK(terrain_patch_cells(4.0f) == 1138 && terrain_patch_cells(1.0f) == 4551 && terrain_patch_cells(1000.0f) == 5);
     // Pinned (terrain.slang's terrain_patch computes the same from the same hash: change both or neither).
-    const TerrainPatch pinned = terrain_patch(7.5, 20.0, 4.0f);
-    GIANT_CHECK(pinned.turn == 0.0f && std::abs(pinned.shift - 0.531f) < 2e-3f);
-    const TerrainPatch turned = terrain_patch(18.0, 20.0, 4.0f);
-    GIANT_CHECK(turned.turn == 1.0f && turned.shift < 0.01f);
+    const auto is = [](double x, float turn, float shift) {
+        const TerrainPatch p = terrain_patch(x, 20.0, 4.0f);
+        return std::abs(p.turn - turn) < 2e-3f && std::abs(p.shift - shift) < 2e-3f;
+    };
+    // (Both noises, each on an edge and off it, and a place under zero.)
+    GIANT_CHECK(is(7.5, 0.0f, 0.546f) && is(7.7, 0.0f, 0.304f) && is(2.2, 1.0f, 0.5133f) && is(20.0, 0.9601f, 1.0f));
+    GIANT_CHECK(is(18.0, 1.0f, 0.0f) && is(4.5, 0.0f, 1.0f) && is(-3.3, 1.0f, 0.0f));
+    // The last hundredths of an edge are one way (no second sample for them).
+    for (double x = 0.0; x < 80.0; x += 0.013) {
+        const TerrainPatch p = terrain_patch(x, 33.3, 4.0f);
+        GIANT_CHECK((p.turn == 0.0f || p.turn >= 0.02f) && (p.turn == 1.0f || p.turn <= 0.98f));
+        GIANT_CHECK((p.shift == 0.0f || p.shift >= 0.02f) && (p.shift == 1.0f || p.shift <= 0.98f));
+    }
 }
 
 GIANT_TEST("terrain patches: a way's place in the images: turned a quarter, moved, both; off without far tiling") {

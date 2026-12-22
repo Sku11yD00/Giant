@@ -629,6 +629,34 @@ GIANT_TEST("ground relief: an image lies in the ground's patches (turned, moved)
         GIANT_CHECK(std::abs(relief_at(in, x, z, 0.0f, 0.0f) - (image->at(u, v, grid / 4.0) - 0.5f)) < 1e-6f);
     }
     GIANT_CHECK(lying[0] > 0 && lying[1] > 0 && lying[2] > 0 && lying[3] > 0);
+    // On a patch's edge the ways are mixed by the patch's weights; far from the origin and under zero too.
+    usize mixed = 0;
+    for (const world::CellCoord cell : {world::CellCoord{0, 0}, world::CellCoord{-70, 1000}}) {
+        in.cell = cell;
+        for (double x = 0.05; x < 60.0; x += 0.11) {
+            const double wx = cell.x * world::k_cell_size + x;
+            const double wz = cell.z * world::k_cell_size + 20.0;
+            const world::TerrainPatch patch = world::terrain_patch(wx, wz, 4.0f);
+            float expected = 0.0f;
+            for (u32 way = 0; way < 4; ++way) {
+                const float w = ((way & 1u) != 0 ? patch.turn : 1.0f - patch.turn) * ((way & 2u) != 0 ? patch.shift : 1.0f - patch.shift);
+                double u = 0.0, v = 0.0;
+                world::terrain_patch_uv(way, wx, wz, 4.0, u, v);
+                expected += w * image->at(u, v, grid / 4.0);
+            }
+            if (patch.turn > 0.0f && patch.turn < 1.0f) ++mixed;
+            GIANT_CHECK(std::abs(relief_at(in, x, 20.0, 0.0f, 0.0f) - (expected - 0.5f)) < 1e-5f);
+        }
+    }
+    GIANT_CHECK(mixed > 0);
+    in.cell = {0, 0};
+    // Tiles are made again when a layer's far tiling goes on or off (its image lies otherwise), not when it only changes.
+    std::vector<world::TerrainLayer> layers = {in.layers[0].layer};
+    const u64 on = relief_layers_key(layers);
+    layers[0].far_tiling = 6.0f;
+    GIANT_CHECK(relief_layers_key(layers) == on);
+    layers[0].far_tiling = 1.0f;
+    GIANT_CHECK(relief_layers_key(layers) != on);
     // Far tiling off (a pattern that may not be turned): the image lies one way everywhere.
     in.layers[0].layer.far_tiling = 1.0f;
     for (double x = 0.3; x < 60.0; x += 0.7) {
