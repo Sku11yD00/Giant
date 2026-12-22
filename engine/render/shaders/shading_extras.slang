@@ -271,8 +271,8 @@ Extras load_extras(uint descriptor, uint offset) {
 }
 
 // How wet the water beside it leaves a surface at `world` (camera-relative): x, a film of water on it (0 to 1:
-// wet_surface's), y, how far it is soaked without one (under the water: darker where porous, no gloss of its
-// own, the water over it has the surface). By the shore map (render::WaterShoreInput: the level of the water
+// wet_surface's: only within k_shore_wet of the level, where the water laps), y, how far it is soaked without
+// one (under the water and up the damp band: darker where porous, no gloss of its own). By the shore map (render::WaterShoreInput: the level of the water
 // over each place or nearest it, and how many cells off, its ring): wholly wet from the level to k_shore_wet
 // metres over it (what the water laps and splashes), damp, fading out, to k_shore_damp over it (what it soaks
 // up into: a bank's dark band). The level and ring between its texels' middles, those with water near.
@@ -325,8 +325,10 @@ float2 shore_wet(Extras e, float3 world, bool ground) {
     // Under the level: away from the water itself (past the first ring) by a metre under it no more.
     const float beside = saturate(ring - 1.0);
     const float wet = damp * inside * lerp(1.0, reach * saturate((above + 1.0) / 0.5), above < 0.0 ? beside : 0.0);
-    // (A film from just under the level up; deeper the water itself is over it.)
-    const float film = saturate(above / k_shore_wet + 1.0);
+    // (A film only where the water laps, k_shore_wet either side of the level: deeper the water itself is over
+    // it, and higher the ground is damp, dark and matt. Filmed all the way up the band it mirrored the sky,
+    // which from a standing eye made up for its darkening: no band was seen beside a lake or a river.)
+    const float film = saturate(1.0 - abs(above) / k_shore_wet);
     return float2(wet * film, wet * (1.0 - film));
 }
 
