@@ -105,7 +105,7 @@ struct Link {
     DVec3 to{};
     bool both_ways = false;
     float cost = 0.0f; // metres on top of its length (0 to 10,000): how much a walker would rather walk round
-    u32 id = 0;        // the caller's, given back by PathSearch::path_links
+    u32 id = 0;        // the caller's, given back by PathSearch::path_links (any but k_no_link)
 };
 inline constexpr float k_max_link_length = world::k_max_nav_link_length; // metres between a link's ends, over the ground
 inline constexpr usize k_max_links = world::k_max_nav_links;
@@ -162,8 +162,10 @@ public:
     u64 version() const { return m_version; }
 
     // The links there are (all of them, in place of those before). Left out:
-    // those past k_max_links, those longer than k_max_link_length, whose ends
-    // are in one sample, or not finite. Returns how many are kept.
+    // those past k_max_links, those longer than k_max_link_length (and a
+    // sample's slack), whose ends are in one sample, not finite, or with the id
+    // k_no_link. Returns how many are kept. The same links again change
+    // nothing (no version moves, no search starts again).
     usize set_links(std::span<const Link> links);
     const std::vector<Link>& links() const { return m_links; }
     u64 links_version() const { return m_links_version; } // changes whenever they do
@@ -173,11 +175,16 @@ public:
         i64 i = 0, j = 0;     // the sample it is taken from
         i64 to_i = 0, to_j = 0;
         float cost = 0.0f;    // metres over the ground and `Link::cost` (the heights' difference is added by the search)
+        float extra = 0.0f;   // of it, Link::cost
         u32 id = 0;           // Link::id
+        // (touching only) whether the link is taken this way round, and the other.
+        bool there = true, back = false;
+        bool operator==(const Move&) const = default;
     };
     // The moves that leave sample (gi, gj); those that come to it; and every
     // move with an end in coarse block (bi, bj) (blocks counted from the world
-    // origin: sample / k_coarse_block), either way round.
+    // origin: sample / k_coarse_block), as if taken from that end (`there` and
+    // `back` say which ways it really goes).
     std::span<const Move> leaving(i64 gi, i64 gj) const;
     std::span<const Move> arriving(i64 gi, i64 gj) const;
     std::span<const Move> touching(i64 bi, i64 bj) const;
@@ -218,6 +225,7 @@ private:
     std::unordered_map<world::CellCoord, NavTile, world::CellCoordHash> m_tiles;
     u64 m_version = 0;
     std::vector<Link> m_links;
+    std::vector<Move> m_link_moves; // each kept link's move, as given (what set_links compares)
     u64 m_links_version = 0;
     Moves m_leaving, m_arriving, m_touching;
     std::unordered_map<world::CellCoord, u8, world::CellCoordHash> m_link_cells;
@@ -332,8 +340,11 @@ private:
         u16 id = 0; // into the tile's coarse
         bool operator==(const CoarseAt&) const = default;
     };
-    // The regions one can step to from `at` (false: a tile there is not built, m_missing).
-    bool coarse_neighbours(const CoarseAt& at, std::vector<CoarseAt>& out);
+    // The regions one can step to from `at` (false: a tile there is not built, m_missing);
+    // `back`: those one can step from, into `at` (the look round the end). m_cextra gets,
+    // per region, the metres on top a link there costs (0: walked to).
+    bool coarse_neighbours(const CoarseAt& at, std::vector<CoarseAt>& out, bool back = false);
+    std::vector<float> m_cextra;
     bool coarse_of(i64 i, i64 j, CoarseAt& out);
     DVec3 coarse_point(const CoarseAt& at);
     u32& coarse_slot(const CoarseAt& at); // into m_cnodes, plus one (0: not reached)
@@ -385,6 +396,7 @@ private:
     u32 m_nodes = 0;
     u64 m_work = 0;
     u32 m_restarts = 0;
+    u32 m_link_restarts = 0; // of them, for the links changing (not counted against the most it may start again)
     // Making the path once the end is reached: walking back, then pulling straight.
     enum class Phase : u8 { search, walk, pull };
     Phase m_phase = Phase::search;

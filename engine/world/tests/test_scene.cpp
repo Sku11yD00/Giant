@@ -2219,7 +2219,7 @@ GIANT_TEST("world: nav links save and load with a scene and a world, only when t
     GIANT_CHECK(nav_link_problem(a).empty() && nav_link_kind_from_string("climb") == NavLinkKind::climb && !nav_link_kind_from_string("swim"));
     NavLink wrong = a;
     wrong.to = a.from + DVec3(0.0, 5.0, 0.1);
-    GIANT_CHECK(contains(nav_link_problem(wrong), "half a metre"));
+    GIANT_CHECK(contains(nav_link_problem(wrong), "a metre apart"));
     wrong.to = a.from + DVec3(65.0, 0.0, 0.0);
     GIANT_CHECK(contains(nav_link_problem(wrong), "64 m"));
     wrong = a;

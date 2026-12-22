@@ -1008,7 +1008,7 @@ struct NavLink {
 };
 // What is wrong with one (empty: nothing): a name of 1 to k_max_name_bytes on
 // one line, finite ends within 1e8 no more than k_max_nav_link_length apart
-// over the ground and at least half a metre, a cost of 0 to k_max_nav_link_cost.
+// over the ground and at least a metre, a cost of 0 to k_max_nav_link_cost.
 std::string nav_link_problem(const NavLink& link);
 
 // A character's animations made after it, in files of their own (Character

@@ -812,10 +812,9 @@ GIANT_TEST("nav: a long way goes over a link: the coarse maps join its ends, and
     PathSearch plain(map, west, east, plain_limits());
     GIANT_CHECK(run(plain) == SearchState::found && links_taken(plain) == 1);
     GIANT_CHECK(across.length() < plain.length() * 1.05 && across.work() < plain.work() * 2);
-    // Against a one-way link the coarse maps still join (they may join more than
-    // there is): the samples find no way, in the corridor and then over them all.
+    // Against a one-way link the coarse maps do not join: no way, known from them alone.
     PathSearch back(map, east, west);
-    GIANT_CHECK(run(back) == SearchState::failed && back.restarts() >= 1);
+    GIANT_CHECK(run(back) == SearchState::failed && back.restarts() == 0 && back.nodes() == 0);
     // A link whose far tile is not built: waited for, by the long way and the short.
     map.remove_tile({3, 1});
     PathSearch waits(map, west, east);
@@ -825,4 +824,76 @@ GIANT_TEST("nav: a long way goes over a link: the coarse maps join its ends, and
     map.set_tile(build_tile({3, 1}, t, wall, map.settings()));
     waits.advance(1u << 16); // (told its tile is there: it goes on)
     GIANT_CHECK(run(waits) == SearchState::found && links_taken(waits) == 1);
+}
+
+GIANT_TEST("nav: links on a long way count their cost and their direction in the coarse maps too; the same links set again start nothing over") {
+    // 384 m x 128 m, a wall across at x = 200 with a gap at its far end (z > 110).
+    const world::Terrain t = ground(0, 5, 0, 1, flat);
+    const Obstacle wall[] = {box(200.0, 11.0, 50.0, 0.5f, 2.0f, 60.0f)};
+    NavMap map;
+    build(map, t, wall, 0, 5, 0, 1);
+    const DVec3 west{20.0, 10.0, 20.0}, east{360.0, 10.0, 20.0};
+    PathSearch round(map, west, east);
+    GIANT_CHECK(run(round) == SearchState::found && round.long_trip() && links_taken(round) == 0);
+    // A free link through the wall is taken; one that costs more than the way round is not, long way or short.
+    const Link free_one[] = {{{196.0, 10.0, 20.0}, {204.0, 10.0, 20.0}, true, 0.0f, 5}};
+    GIANT_CHECK(map.set_links(free_one) == 1);
+    PathSearch through(map, west, east);
+    GIANT_CHECK(run(through) == SearchState::found && links_taken(through) == 1 && through.length() < round.length() - 50.0);
+    const Link dear[] = {{{196.0, 10.0, 20.0}, {204.0, 10.0, 20.0}, true, 2000.0f, 5}};
+    GIANT_CHECK(map.set_links(dear) == 1);
+    PathSearch long_way(map, west, east);
+    GIANT_CHECK(run(long_way) == SearchState::found && long_way.long_trip() && links_taken(long_way) == 0);
+    PathSearch plain(map, west, east, plain_limits());
+    GIANT_CHECK(run(plain) == SearchState::found && links_taken(plain) == 0);
+    GIANT_CHECK(std::fabs(long_way.length() - round.length()) < 1.0);
+    // A one-way link against the trip: the long way goes round as if it were not there (no start over).
+    const Link against[] = {{{204.0, 10.0, 20.0}, {196.0, 10.0, 20.0}, false, 0.0f, 6}};
+    GIANT_CHECK(map.set_links(against) == 1);
+    PathSearch past(map, west, east);
+    GIANT_CHECK(run(past) == SearchState::found && past.restarts() == 0 && links_taken(past) == 0);
+    GIANT_CHECK(past.work() < round.work() * 2);
+    // The same links again: no version moves, a search running goes on; many changes do not fail it.
+    const u64 version = map.version(), links_version = map.links_version();
+    PathSearch live(map, west, east);
+    live.advance(256);
+    GIANT_CHECK(map.set_links(against) == 1 && map.version() == version && map.links_version() == links_version);
+    live.advance(256);
+    GIANT_CHECK(live.restarts() == 0);
+    for (int k = 0; k < 40; ++k) {
+        GIANT_CHECK(map.set_links(k % 2 == 0 ? std::span<const Link>(free_one) : std::span<const Link>(against)) == 1);
+        live.advance(64);
+    }
+    GIANT_CHECK(run(live) == SearchState::found && live.restarts() >= 40);
+    // The id that means "walked" is no link's: left out.
+    const Link reserved[] = {{{196.0, 10.0, 20.0}, {204.0, 10.0, 20.0}, true, 0.0f, k_no_link}};
+    GIANT_CHECK(map.set_links(reserved) == 0 && !map.has_links());
+}
+
+GIANT_TEST("nav: a link in cells below zero, searched a sample's work at a time, gives the path the whole search gives") {
+    const world::Terrain t = ground(-2, -1, -2, -1, flat);
+    const Obstacle wall[] = {box(-64.0, 11.0, -64.0, 0.5f, 2.0f, 80.0f)};
+    NavMap map;
+    build(map, t, wall, -2, -1, -2, -1);
+    const Link over[] = {{{-67.0, 10.0, -64.2}, {-61.0, 10.0, -64.2}, false, 0.0f, 3}, {{-67.2, 10.0, -100.2}, {-61.2, 10.0, -100.2}, true, 1.0f, 4}};
+    GIANT_CHECK(map.set_links(over) == 2);
+    const DVec3 from{-110.0, 10.0, -30.0}, to{-20.0, 10.0, -70.0};
+    PathSearch whole(map, from, to);
+    GIANT_CHECK(run(whole) == SearchState::found && links_taken(whole) == 1 && walked_but_links(map, whole));
+    PathSearch sliced(map, from, to);
+    int calls = 0;
+    while (sliced.state() == SearchState::searching && calls < 2000000) {
+        sliced.advance(1);
+        ++calls;
+    }
+    GIANT_CHECK(sliced.state() == SearchState::found && calls > 100);
+    GIANT_CHECK(sliced.path().size() == whole.path().size() && sliced.path_links() == whole.path_links());
+    for (usize k = 0; k < whole.path().size() && k < sliced.path().size(); ++k) GIANT_CHECK(sliced.path()[k] == whole.path()[k]);
+    // From a link's own start to its own end: the link, and nothing else.
+    PathSearch only(map, {-67.2, 10.0, -100.2}, {-61.2, 10.0, -100.2});
+    GIANT_CHECK(run(only) == SearchState::found && only.path().size() == 2 && only.path_links()[1] == 4);
+    // No links: every corner walked, one entry a corner.
+    GIANT_CHECK(map.set_links({}) == 0);
+    PathSearch none(map, from, {-100.0, 10.0, -100.0});
+    GIANT_CHECK(run(none) == SearchState::found && none.path_links().size() == none.path().size() && links_taken(none) == 0);
 }

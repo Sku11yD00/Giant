@@ -2038,11 +2038,11 @@ std::string nav_link_problem(const NavLink& link) {
     };
     if (!place(link.from) || !place(link.to)) return "from and to must be finite places within 1e8";
     const double run = std::hypot(link.to.x - link.from.x, link.to.z - link.from.z);
-    if (run < 0.5) return "from and to must be at least half a metre apart over the ground (a link straight up is no move)";
+    if (run < 1.0) return "from and to must be at least a metre apart over the ground (a link straight up is no move)";
     if (run > static_cast<double>(k_max_nav_link_length)) {
         return "from and to must be no more than " + std::to_string(static_cast<int>(k_max_nav_link_length)) + " m apart over the ground";
     }
-    if (!(link.cost >= 0.0f && link.cost <= k_max_nav_link_cost)) return "cost must be 0 to 10000";
+    if (!(link.cost >= 0.0f && link.cost <= k_max_nav_link_cost)) return "cost must be 0 to " + std::to_string(static_cast<int>(k_max_nav_link_cost));
     return "";
 }
 

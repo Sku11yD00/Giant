@@ -376,37 +376,47 @@ NavMap::Sample NavMap::sample(i64 gi, i64 gj) const {
 }
 
 usize NavMap::set_links(std::span<const Link> links) {
-    m_links.clear();
-    m_leaving.clear();
-    m_arriving.clear();
-    m_touching.clear();
-    m_link_cells.clear();
     const auto place = [](const DVec3& p) {
         return std::fabs(p.x) <= k_max_nav_coordinate && std::fabs(p.z) <= k_max_nav_coordinate; // (false for NaN)
     };
     const auto block = [](i64 v) { return v >= 0 ? v / k_coarse_block : -((-v + k_coarse_block - 1) / k_coarse_block); };
+    std::vector<Link> kept;
+    std::vector<Move> moves;
     for (const Link& link : links) {
-        if (m_links.size() >= k_max_links) break;
-        if (!place(link.from) || !place(link.to)) continue;
+        if (kept.size() >= k_max_links) break;
+        if (!place(link.from) || !place(link.to) || link.id == k_no_link) continue;
         const i64 ai = sample_of(link.from.x), aj = sample_of(link.from.z), bi = sample_of(link.to.x), bj = sample_of(link.to.z);
         if (ai == bi && aj == bj) continue;
         const double run = std::hypot(static_cast<double>(bi - ai), static_cast<double>(bj - aj)) * k_nav_spacing;
-        if (run > static_cast<double>(k_max_link_length)) continue;
-        const float extra = std::isfinite(link.cost) ? std::clamp(link.cost, 0.0f, 10000.0f) : 0.0f;
-        const Move there{ai, aj, bi, bj, static_cast<float>(run) + extra, link.id};
-        const Move back{bi, bj, ai, aj, there.cost, link.id};
-        m_links.push_back(link);
-        m_leaving[{ai, aj}].push_back(there);
-        m_arriving[{bi, bj}].push_back(there);
-        if (link.both_ways) {
-            m_leaving[{bi, bj}].push_back(back);
-            m_arriving[{ai, aj}].push_back(back);
+        // (Between the samples' centres: up to a sample's diagonal more than between the points.)
+        if (run > static_cast<double>(k_max_link_length) + 2.0 * k_nav_spacing) continue;
+        const float extra = std::isfinite(link.cost) ? std::clamp(link.cost, 0.0f, world::k_max_nav_link_cost) : 0.0f;
+        kept.push_back(link);
+        moves.push_back({ai, aj, bi, bj, static_cast<float>(run) + extra, extra, link.id, true, link.both_ways});
+    }
+    if (moves == m_link_moves) {
+        m_links = std::move(kept); // (their points may differ within a sample: nothing a search sees)
+        return m_links.size();
+    }
+    m_links = std::move(kept);
+    m_link_moves = std::move(moves);
+    m_leaving.clear();
+    m_arriving.clear();
+    m_touching.clear();
+    m_link_cells.clear();
+    for (const Move& there : m_link_moves) {
+        const Move back{there.to_i, there.to_j, there.i, there.j, there.cost, there.extra, there.id, there.back, true};
+        m_leaving[{there.i, there.j}].push_back(there);
+        m_arriving[{there.to_i, there.to_j}].push_back(there);
+        if (there.back) {
+            m_leaving[{back.i, back.j}].push_back(back);
+            m_arriving[{there.i, there.j}].push_back(back);
         }
-        // (By block either way round, one way or not: the coarse maps join both.)
-        m_touching[{block(ai), block(aj)}].push_back(there);
-        m_touching[{block(bi), block(bj)}].push_back(back);
-        m_link_cells.emplace(cell_of_sample(ai, aj), u8{1});
-        m_link_cells.emplace(cell_of_sample(bi, bj), u8{1});
+        // (By block from either end, with which ways it goes.)
+        m_touching[{block(there.i), block(there.j)}].push_back(there);
+        m_touching[{block(back.i), block(back.j)}].push_back(back);
+        m_link_cells.emplace(cell_of_sample(there.i, there.j), u8{1});
+        m_link_cells.emplace(cell_of_sample(back.i, back.j), u8{1});
     }
     ++m_version;
     ++m_links_version;
@@ -535,8 +545,9 @@ SearchState PathSearch::advance(u32 nodes) {
     // A tile it read rebuilt (a wall put down, the ground dug) or dropped:
     // what it knows is stale, so it starts again.
     if (m_started && (!unchanged() || m_links_version != m_map.links_version())) {
+        if (m_links_version != m_map.links_version()) ++m_link_restarts;
         restart();
-        if (m_restarts > k_max_restarts) {
+        if (m_restarts - m_link_restarts > k_max_restarts || m_link_restarts > 64 * k_max_restarts) {
             m_state = SearchState::failed;
             m_reason = "the ground kept changing under it";
             return m_state;
@@ -756,8 +767,9 @@ u32& PathSearch::coarse_slot(const CoarseAt& at) {
     return slots[at.id];
 }
 
-bool PathSearch::coarse_neighbours(const CoarseAt& from, std::vector<CoarseAt>& out) {
+bool PathSearch::coarse_neighbours(const CoarseAt& from, std::vector<CoarseAt>& out, bool back) {
     out.clear();
+    m_cextra.clear();
     const NavTile* src = m_map.find(from.cell);
     if (src == nullptr || from.id >= src->coarse.size()) return true; // (gone: the search starts again, next call)
     const usize blocks = usize{k_coarse_side} * k_coarse_side;
@@ -801,10 +813,14 @@ bool PathSearch::coarse_neighbours(const CoarseAt& from, std::vector<CoarseAt>& 
             }
         }
     }
-    // The regions at the far ends of the links with an end in this one (either
-    // way round: the coarse map may join more than there is, never less).
+    m_cextra.assign(out.size(), 0.0f);
+    // The regions at the far ends of the links that leave this one (`back`:
+    // that come to it), each with what the link costs on top. (As the links
+    // go: the fine search takes them the same ways, so the coarse map joins
+    // no less than there is.)
     if (m_map.has_links() && m_map.links_in(from.cell)) {
         for (const NavMap::Move& move : m_map.touching(gi0 / k_coarse_block, gj0 / k_coarse_block)) {
+            if (!(back ? move.back : move.there)) continue;
             const i64 li = move.i - gi0, lj = move.j - gj0;
             if (li < 0 || lj < 0 || li > last || lj > last) continue;
             if (src->region[static_cast<usize>(m0 + lj) * k_nav_side + static_cast<usize>(l0 + li)] != r) continue;
@@ -813,7 +829,15 @@ bool PathSearch::coarse_neighbours(const CoarseAt& from, std::vector<CoarseAt>& 
                 return false;
             }
             CoarseAt to;
-            if (coarse_of(move.to_i, move.to_j, to) && !(to == from) && std::find(out.begin(), out.end(), to) == out.end()) out.push_back(to);
+            if (!coarse_of(move.to_i, move.to_j, to) || to == from) continue;
+            const auto known = std::find(out.begin(), out.end(), to);
+            if (known == out.end()) {
+                out.push_back(to);
+                m_cextra.push_back(move.extra);
+            } else {
+                float& extra = m_cextra[static_cast<usize>(known - out.begin())];
+                extra = std::min(extra, move.extra);
+            }
         }
     }
     return true;
@@ -881,7 +905,7 @@ bool PathSearch::coarse(u64& looked, u64 budget) {
             m_cflood.pop_back();
             looked += k_coarse_work;
             ++m_coarse_nodes;
-            if (here == m_cstart || !coarse_neighbours(here, m_cscratch)) {
+            if (here == m_cstart || !coarse_neighbours(here, m_cscratch, true)) {
                 open = true;
                 break;
             }
@@ -938,14 +962,15 @@ bool PathSearch::coarse(u64& looked, u64 budget) {
         }
         const DVec3 p = coarse_point(here);
         const float g = m_cnodes[k].g;
-        for (const CoarseAt& to : m_cscratch) {
+        for (usize n = 0; n < m_cscratch.size(); ++n) {
+            const CoarseAt to = m_cscratch[n];
             const NavTile* t = m_map.find(to.cell);
             if (t == nullptr || to.id >= t->coarse.size()) continue;
             const DVec3 q = coarse_point(to);
             const NavTile::Region& region = t->coarse[to.id];
             // (Swum by the share of it that is deep: a pond's edge is not as cheap as its bank.)
             const float swum = region.samples > 0 ? static_cast<float>(region.deep) / static_cast<float>(region.samples) : 0.0f;
-            const float cost = g + static_cast<float>(std::hypot(q.x - p.x, q.z - p.z)) * (1.0f + (k_swim_cost - 1.0f) * swum);
+            const float cost = g + static_cast<float>(std::hypot(q.x - p.x, q.z - p.z)) * (1.0f + (k_swim_cost - 1.0f) * swum) + m_cextra[n];
             u32& slot = coarse_slot(to);
             if (slot == 0) {
                 m_cnodes.push_back({to, k, cost, 0});
