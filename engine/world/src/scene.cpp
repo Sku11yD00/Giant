@@ -4190,9 +4190,8 @@ void read_terrain_layer(Reader& r, const std::string& path, TerrainLayer& l, std
     r.string("relief_map", l.relief_map, false, k_max_mesh_path_bytes);
     r.number("relief", l.relief, 0, k_max_terrain_relief);
     read_maps(r, path, l.maps, error);
-    if (r.ok() && !l.maps.occlusion.empty()) r.fail("maps", "occlusion has no place on the ground's layers");
-    if (r.ok() && (!l.maps.roughness.empty() || !l.maps.metallic.empty() || !l.maps.opacity.empty())) {
-        r.fail("maps", "roughness, metallic and opacity images of their own have no place on the ground's layers (roughness_metal has)");
+    if (r.ok() && (!l.maps.metallic.empty() || !l.maps.opacity.empty())) {
+        r.fail("maps", "metallic and opacity images have no place on the ground's layers");
     }
 }
 

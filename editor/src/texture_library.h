@@ -69,6 +69,10 @@ public:
         u8 grey = 0;
         std::string second; // roughness_metal: the metalness image; base_color: an opacity image (grey) that becomes its alpha;
                         // flow: what says where strands are (grey 1: an opacity image; 2: a colour image's alpha)
+        // roughness_metal for a ground layer: an occlusion image (its red) that takes the metal's
+        // place in the texture ("" for none; the ground is not metal). grey 3: `path` is that
+        // image itself and there is no roughness one.
+        std::string occlusion;
         Key() = default;
         Key(std::string path_, Slot slot_, bool green_down_ = false, std::string normal_ = {})
             : path(std::move(path_)), slot(slot_), green_down(green_down_), normal(std::move(normal_)) {}
@@ -138,6 +142,11 @@ public:
     // A material's four maps, as a mesh drawing it asks for them: base
     // colour, normal, roughness-metal (with the normal map), occlusion.
     std::array<Ref, 4> request(const world::MaterialMaps& maps);
+    // A ground layer's: base colour, normal, and one texture of roughness (a packed
+    // roughness_metal image's, or a grey `roughness` image) with `occlusion` beside it where
+    // the metal would be, so the ground's shader reads both with one sample. The fourth is
+    // unused. `occlusion_packed`: the third holds occlusion.
+    std::array<Ref, 4> request_ground(const world::MaterialMaps& maps, bool& occlusion_packed);
     // Skin's detail normal map (k_no_ref for none).
     Ref request(const world::SkinLook& skin);
     // Skin relief's displacement map (heights in red, cooked as one channel; k_no_ref for none).
@@ -211,6 +220,11 @@ public:
     // image beside a roughness one (any size: read at the same place on the surface); none
     // where `named` says one was to be there: no metal; none at all: all 1.
     static void pack_grey(texture::Image& image, bool is_metal, const texture::Image* metal, bool named);
+    // A ground layer's occlusion into the blue of what is cooked as roughness_metal (read
+    // there in metal's place): `beside`, `image` holds roughness in its green already and
+    // `occlusion`'s red goes beside it (null: open, 255); else `image` is the occlusion image
+    // itself (its red) and roughness is full.
+    static void pack_occlusion(texture::Image& image, const texture::Image* occlusion, bool beside = false);
     // A colour image's alpha made its own times a grey opacity image's (white: there; any size).
     static void take_opacity(texture::Image& image, const texture::Image& opacity, u32 max_side = 16384);
     // The same with another image's alpha (`of_alpha`) or red.

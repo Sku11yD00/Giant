@@ -459,6 +459,9 @@ struct TerrainLayer {
     TextureId base_color_texture = k_no_texture;
     TextureId normal_texture = k_no_texture;
     TextureId roughness_metal_texture = k_no_texture;
+    // The roughness texture's second channel (metal's place: the ground is not metal) holds
+    // ambient occlusion: the hollows between a scan's stones take less of the sky's light.
+    bool occlusion_packed = false;
     float tiling = 4.0f;    // metres (0.05 to 1000)
     // Where a repeat of the images gets small on screen (from some 64 pixels across at 1080p,
     // sooner on ground seen at a grazing angle), they are mapped this many times larger and

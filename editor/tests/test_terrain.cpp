@@ -899,7 +899,7 @@ GIANT_TEST("terrain commands: layers set as a whole, read back, undone, and thei
     // The plain look keeps the layers.
     GIANT_CHECK(f.run("set_terrain_material", {{"roughness", 0.5}}).ok && layers.size() == 3);
     GIANT_CHECK(f.commands.undo());
-    // Out of range, too many, an image that is not there, occlusion: refused, nothing changed.
+    // Out of range, too many, an image that is not there, a metal image: refused, nothing changed.
     GIANT_CHECK(!f.run("set_terrain_layers", {{"layers", Json::array({Json{{"max_slope", 95}}})}}).ok);
     GIANT_CHECK(!f.run("set_terrain_layers", {{"layers", Json::array({Json{{"tiling", 0}}})}}).ok);
     GIANT_CHECK(!f.run("set_terrain_layers", {{"layers", Json::array({Json{{"far_tiling", 0.5}}})}}).ok);
@@ -908,17 +908,25 @@ GIANT_TEST("terrain commands: layers set as a whole, read back, undone, and thei
     r = f.run("set_terrain_layers",
               {{"layers", Json::array({Json::object(), Json{{"maps", {{"base_color", "no/such/grass.png"}}}}})}});
     GIANT_CHECK(!r.ok && r.error.find("layers[1].maps.base_color") != std::string::npos);
-    GIANT_CHECK(!f.run("set_terrain_layers", {{"layers", Json::array({Json{{"maps", {{"occlusion", "x.png"}}}}})}}).ok);
+    r = f.run("set_terrain_layers", {{"layers", Json::array({Json{{"maps", {{"occlusion", "no/such/ao.png"}}}}})}});
+    GIANT_CHECK(!r.ok && r.error.find("maps.occlusion") != std::string::npos);
+    GIANT_CHECK(!f.run("set_terrain_layers", {{"layers", Json::array({Json{{"maps", {{"metallic", "x.png"}}}}})}}).ok);
+    GIANT_CHECK(!f.run("set_terrain_layers", {{"layers", Json::array({Json{{"maps", {{"opacity", "x.png"}}}}})}}).ok);
     GIANT_CHECK(layers.size() == 3);
     GIANT_CHECK(f.run("set_terrain_layers", {{"layers", Json::array({Json{{"tiling", 0.05}}})}}).ok); // the least
     GIANT_CHECK(f.commands.undo() && layers.size() == 3);
     // An image a layer names already goes back as it is, even with its file
     // gone (read back, one value changed, sent again).
     f.state.scene.terrain.material.layers[0].maps.base_color = "gone/grass.png";
+    // (A scan's separate roughness and occlusion images too: read back and taken again.)
+    f.state.scene.terrain.material.layers[0].maps.roughness = "gone/grass_roughness.jpg";
+    f.state.scene.terrain.material.layers[0].maps.occlusion = "gone/grass_ao.jpg";
     Json back = f.run("get_terrain").value["material"]["layers"];
+    GIANT_CHECK(back[0]["maps"]["roughness"] == "gone/grass_roughness.jpg" && back[0]["maps"]["occlusion"] == "gone/grass_ao.jpg");
     back[1]["roughness"] = 0.3;
     r = f.run("set_terrain_layers", {{"layers", back}});
-    GIANT_CHECK(r.ok && layers[0].maps.base_color == "gone/grass.png" && layers[1].roughness == 0.3f);
+    GIANT_CHECK(r.ok && layers[0].maps.base_color == "gone/grass.png" && layers[1].roughness == 0.3f &&
+                layers[0].maps.roughness == "gone/grass_roughness.jpg" && layers[0].maps.occlusion == "gone/grass_ao.jpg");
     GIANT_CHECK(f.commands.undo());
     // None again, then undo, then redo.
     GIANT_CHECK(f.run("set_terrain_layers", {{"layers", Json::array()}}).ok && layers.empty());

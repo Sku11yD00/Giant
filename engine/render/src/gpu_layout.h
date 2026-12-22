@@ -124,7 +124,8 @@ inline constexpr u32 material_kind(u32 flags) {
 // A terrain layer (terrain.slang's TerrainLayer): FrameInput::terrain_layers.
 struct TerrainLayer {
     float color_rough[4];
-    u32 textures[4]; // read descriptors: base colour, normal, roughness and metallic, (unused)
+    u32 textures[4]; // read descriptors: base colour, normal, roughness and metallic; then flags (1: the
+                     // third's second channel is ambient occlusion)
     float tiling;    // metres a texture repeat covers
     float min_slope; // degrees
     float max_slope;
