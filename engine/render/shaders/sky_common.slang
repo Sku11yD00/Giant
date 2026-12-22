@@ -1401,7 +1401,8 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
 static const float k_fall_cycle = 64.0; // seconds
 static const float k_drop_dark = 0.5;   // a raindrop against something brighter: this share of it
 static const float k_drop_plain = 3.0;  // and how much plainer it is drawn there
-static const float k_flake_dark = 0.55; // a flake against a brighter sky
+static const float k_flake_dark = 0.72; // a flake against a brighter sky (darker read as soot on the PC)
+static const float k_drop_wide = 1.5;   // a raindrop's streak that much wider where dark (thin, hard to see at full size)
 static const float k_flake_plain = 3.0; // and how much plainer it is drawn there
 // The flat length of a view direction from which the upright cylinders ease out and to
 // which the level sheets do (30 and 15 degrees off the vertical).
@@ -1631,7 +1632,7 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
                 const float width = lerp(0.00025, 0.001, u_size * u_size); // half its width (m)
                 // (Drawn at least a pixel and a half across: thinner, a noon rain was all
                 // but lost on the PC.)
-                const float drawn = max(width, 0.7 * px) + 0.5 * px;
+                const float drawn = (max(width, 0.7 * px) + 0.5 * px) * lerp(1.0, k_drop_wide, look.against);
                 const float faint = max(saturate(width / drawn), 0.2); // (a thin far streak: faint, not grey hatching)
                 const float len = half_len * lerp(0.8, 1.1, u_size); // (bigger drops fall faster)
                 const float2 centre = float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u)));
@@ -1722,7 +1723,7 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
             // (A drop's streak is along its fall: from under it, a short one out from the
             // view's middle, as long as its 16 cm shows from there.)
             const float width = lerp(0.00025, 0.001, u_size * u_size);
-            const float drawn = min(max(width, 0.7 * px) + 0.5 * px, 0.45 * cell_m);
+            const float drawn = min((max(width, 0.7 * px) + 0.5 * px) * lerp(1.0, k_drop_wide, look.against), 0.45 * cell_m);
             const float faint = max(saturate(width / drawn), 0.2);
             // (Looking up, as far as it falls in the tenth of a second the eye holds a dark
             // streak on a bright sky, and never a dot: short dashes read as dust on the lens.
