@@ -1,7 +1,10 @@
 #include "giant/world/terrain_brush.h"
 
+#include "giant/core/jobs.h"
+
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 
 namespace giant::world {
@@ -26,8 +29,78 @@ i64 floor_div(i64 a, i64 b) {
 
 } // namespace
 
+namespace {
+
+// The tiles there are among the cells samples [i0, i1] x [j0, j1] reach, row by row.
+std::vector<CellCoord> brush_cells(const Terrain& terrain, i64 i0, i64 i1, i64 j0, i64 j1) {
+    const i64 n = terrain.samples();
+    std::vector<CellCoord> cells;
+    for (i64 cz = floor_div(j0, n); cz <= floor_div(j1, n); ++cz) {
+        for (i64 cx = floor_div(i0, n); cx <= floor_div(i1, n); ++cx) {
+            if (!in_i32(cx) || !in_i32(cz)) continue;
+            const CellCoord cell{static_cast<i32>(cx), static_cast<i32>(cz)};
+            if (terrain.find(cell) != nullptr) cells.push_back(cell);
+        }
+    }
+    return cells;
+}
+
+// A dab's weights, a row of samples at a time: the samples of a row within
+// the radius, and the weight from the distance squared (no root where the
+// brush is whole, which is most of a big dab).
+struct DabWeights {
+    DabWeights(const Brush& brush_in, double x_in, double z_in, double spacing_in)
+        : brush(brush_in), x(x_in), z(z_in), spacing(spacing_in) {
+        const double falloff = std::clamp(static_cast<double>(brush.falloff), 0.0, 1.0);
+        const double inner = brush.radius * (1.0 - falloff);
+        inner_squared = inner * inner;
+        radius_squared = brush.radius * brush.radius;
+    }
+    // The samples [first, last] of row j (whole-world numbers) the dab may reach (none: first > last).
+    void span(i64 j, i64& first, i64& last) const {
+        const double dz = static_cast<double>(j) * spacing - z;
+        const double half = radius_squared - dz * dz;
+        if (half < 0.0) {
+            first = 1;
+            last = 0;
+            return;
+        }
+        const double reach = std::sqrt(half);
+        // (A sample either side more: weight() decides at the rim.)
+        first = static_cast<i64>(std::ceil((x - reach) / spacing)) - 1;
+        last = static_cast<i64>(std::floor((x + reach) / spacing)) + 1;
+    }
+    float weight(i64 i, i64 j) const {
+        const double dx = static_cast<double>(i) * spacing - x;
+        const double dz = static_cast<double>(j) * spacing - z;
+        const double squared = dx * dx + dz * dz;
+        if (squared >= radius_squared) return 0.0f;
+        if (squared <= inner_squared) return 1.0f;
+        return brush_weight(brush, std::sqrt(squared));
+    }
+    const Brush& brush;
+    double x, z, spacing;
+    double inner_squared = 0.0;
+    double radius_squared = 0.0;
+};
+
+// A dab over many tiles is worked out a tile at a time on the workers too:
+// every tile from the ground as it was (nothing is written until all are
+// worked out), so the result is the same on any number of threads.
+constexpr usize k_dab_parallel_cells = 8;
+
+void for_cells(JobSystem* jobs, usize count, const std::function<void(usize, usize)>& work) {
+    if (jobs != nullptr && count >= k_dab_parallel_cells) {
+        jobs->parallel_for(count, 4, work);
+    } else {
+        work(0, count);
+    }
+}
+
+} // namespace
+
 void apply_paint(Terrain& terrain, const Brush& brush, u32 layer, bool erase, double x, double z,
-                 std::vector<CellCoord>& changed) {
+                 std::vector<CellCoord>& changed, JobSystem* jobs) {
     if (terrain.empty() || layer < 1 || layer > k_paintable_layers || !(brush.radius > 0.0) || !std::isfinite(x) ||
         !std::isfinite(z)) {
         return;
@@ -39,35 +112,47 @@ void apply_paint(Terrain& terrain, const Brush& brush, u32 layer, bool erase, do
     const i64 i0 = lo(x), i1 = hi(x), j0 = lo(z), j1 = hi(z);
     if (i1 < i0 || j1 < j0) return;
     const float strength = std::clamp(brush.strength, 0.0f, 1.0f);
-    for (i64 cz = floor_div(j0, n); cz <= floor_div(j1, n); ++cz) {
-        for (i64 cx = floor_div(i0, n); cx <= floor_div(i1, n); ++cx) {
-            if (!in_i32(cx) || !in_i32(cz)) continue;
-            const CellCoord cell{static_cast<i32>(cx), static_cast<i32>(cz)};
-            if (terrain.find(cell) == nullptr) continue;
-            const Terrain::Paint* source = terrain.paint(cell);
+    const DabWeights weights(brush, x, z, s);
+    const std::vector<CellCoord> cells = brush_cells(terrain, i0, i1, j0, j1);
+    std::vector<Terrain::Paint> painted(cells.size()); // (empty: nothing of the tile's changes)
+    const Terrain& as_it_was = terrain;
+    for_cells(jobs, cells.size(), [&](usize begin, usize end) {
+        for (usize c = begin; c < end; ++c) {
+            const CellCoord cell = cells[c];
+            const i64 cx = cell.x, cz = cell.z;
+            const Terrain::Paint* source = as_it_was.paint(cell);
             if (erase && source == nullptr) continue; // nothing painted to take off
-            Terrain::Paint* paint = nullptr; // modified only once a weight changes
+            Terrain::Paint& paint = painted[c];
             for (i64 j = std::max(j0, cz * n); j <= std::min(j1, cz * n + n - 1); ++j) {
-                for (i64 i = std::max(i0, cx * n); i <= std::min(i1, cx * n + n - 1); ++i) {
-                    const double d = std::hypot(static_cast<double>(i) * s - x, static_cast<double>(j) * s - z);
-                    const float k = brush_weight(brush, d) * strength;
+                i64 first = 0, last = 0;
+                weights.span(j, first, last);
+                for (i64 i = std::max({i0, cx * n, first}); i <= std::min({i1, cx * n + n - 1, last}); ++i) {
+                    const float k = weights.weight(i, j) * strength;
                     if (k <= 0.0f) continue;
                     const usize at = static_cast<usize>((j - cz * n) * n + (i - cx * n)) * k_paint_channels + layer - 1;
-                    const u8 w = paint != nullptr ? (*paint)[at] : source != nullptr ? (*source)[at] : u8{0};
+                    const u8 w = !paint.empty() ? paint[at] : source != nullptr ? (*source)[at] : u8{0};
                     // Rounded away from where it is, so a light brush still gets there.
                     const float to = erase ? 0.0f : 255.0f;
                     const float moved = (to - static_cast<float>(w)) * std::min(k, 1.0f);
                     const float next = std::clamp(static_cast<float>(w) + (moved < 0.0f ? std::floor(moved) : std::ceil(moved)),
                                                   0.0f, 255.0f);
                     if (static_cast<u8>(next) == w) continue;
-                    if (paint == nullptr) {
-                        paint = terrain.modify_paint(cell);
-                        changed.push_back(cell);
+                    if (paint.empty()) {
+                        if (source != nullptr) {
+                            paint = *source;
+                        } else {
+                            paint.assign(static_cast<usize>(n * n) * k_paint_channels, 0);
+                        }
                     }
-                    (*paint)[at] = static_cast<u8>(next);
+                    paint[at] = static_cast<u8>(next);
                 }
             }
         }
+    });
+    for (usize c = 0; c < cells.size(); ++c) {
+        if (painted[c].empty()) continue;
+        *terrain.modify_paint(cells[c]) = std::move(painted[c]);
+        changed.push_back(cells[c]);
     }
 }
 
@@ -78,7 +163,8 @@ void drop_empty_paint(Terrain& terrain, std::span<const CellCoord> cells) {
     }
 }
 
-void apply_brush(Terrain& terrain, const Brush& brush, double x, double z, std::vector<CellCoord>& changed) {
+void apply_brush(Terrain& terrain, const Brush& brush, double x, double z, std::vector<CellCoord>& changed,
+                 JobSystem* jobs) {
     if (terrain.empty() || !(brush.radius > 0.0) || !std::isfinite(x) || !std::isfinite(z)) return;
     const double s = terrain.spacing();
     const i64 n = terrain.samples();
@@ -87,42 +173,44 @@ void apply_brush(Terrain& terrain, const Brush& brush, double x, double z, std::
     const auto hi = [&](double v) { return static_cast<i64>(std::floor((v + brush.radius) / s)); };
     const i64 i0 = lo(x), i1 = hi(x), j0 = lo(z), j1 = hi(z);
     if (i1 < i0 || j1 < j0) return;
-    const i64 w = i1 - i0 + 1;
-    const i64 bw = w + 2;
-    // Smooth reads the heights as they were: a snapshot with a ring around,
-    // copied from the tiles there are (no ground: NaN).
-    std::vector<float> before;
-    if (brush.op == BrushOp::smooth) {
-        before.assign(static_cast<usize>(bw * (j1 - j0 + 3)), std::numeric_limits<float>::quiet_NaN());
-        for (i64 cz = floor_div(j0 - 1, n); cz <= floor_div(j1 + 1, n); ++cz) {
-            for (i64 cx = floor_div(i0 - 1, n); cx <= floor_div(i1 + 1, n); ++cx) {
-                if (!in_i32(cx) || !in_i32(cz)) continue;
-                const Terrain::Heights* tile = terrain.find({static_cast<i32>(cx), static_cast<i32>(cz)});
-                if (tile == nullptr) continue;
-                for (i64 j = std::max(j0 - 1, cz * n); j <= std::min(j1 + 1, cz * n + n - 1); ++j) {
-                    for (i64 i = std::max(i0 - 1, cx * n); i <= std::min(i1 + 1, cx * n + n - 1); ++i) {
-                        before[static_cast<usize>((j - j0 + 1) * bw + (i - i0 + 1))] =
-                            (*tile)[static_cast<usize>((j - cz * n) * n + (i - cx * n))];
+    const DabWeights weights(brush, x, z, s);
+    const std::vector<CellCoord> cells = brush_cells(terrain, i0, i1, j0, j1);
+    std::vector<Terrain::Heights> made(cells.size()); // (empty: nothing of the tile's changes)
+    const Terrain& as_it_was = terrain;
+    for_cells(jobs, cells.size(), [&](usize begin, usize end) {
+        for (usize c = begin; c < end; ++c) {
+            const CellCoord cell = cells[c];
+            const i64 cx = cell.x, cz = cell.z;
+            const Terrain::Heights& source = *as_it_was.find(cell);
+            // Smooth reads the heights as they were, the tiles' about this one too (no ground: none).
+            const Terrain::Heights* about[3][3] = {};
+            if (brush.op == BrushOp::smooth) {
+                for (i64 dz = -1; dz <= 1; ++dz) {
+                    for (i64 dx = -1; dx <= 1; ++dx) {
+                        if (in_i32(cx + dx) && in_i32(cz + dz)) {
+                            about[dz + 1][dx + 1] = as_it_was.find({static_cast<i32>(cx + dx), static_cast<i32>(cz + dz)});
+                        }
                     }
                 }
             }
-        }
-    }
-    const auto old = [&](i64 i, i64 j) { return before[static_cast<usize>((j - j0 + 1) * bw + (i - i0 + 1))]; };
-    for (i64 cz = floor_div(j0, n); cz <= floor_div(j1, n); ++cz) {
-        for (i64 cx = floor_div(i0, n); cx <= floor_div(i1, n); ++cx) {
-            if (!in_i32(cx) || !in_i32(cz)) continue;
-            const CellCoord cell{static_cast<i32>(cx), static_cast<i32>(cz)};
-            const Terrain::Heights* source = terrain.find(cell);
-            if (source == nullptr) continue;
-            Terrain::Heights* heights = nullptr; // modified only once a sample changes
+            // (li, lj): a sample by its place in this tile, one out at most.
+            const auto old = [&](i64 li, i64 lj, float& value) {
+                const i64 tx = li < 0 ? -1 : li >= n ? 1 : 0;
+                const i64 tz = lj < 0 ? -1 : lj >= n ? 1 : 0;
+                const Terrain::Heights* tile = about[tz + 1][tx + 1];
+                if (tile == nullptr) return false;
+                value = (*tile)[static_cast<usize>((lj - tz * n) * n + (li - tx * n))];
+                return !std::isnan(value);
+            };
+            Terrain::Heights& heights = made[c];
             for (i64 j = std::max(j0, cz * n); j <= std::min(j1, cz * n + n - 1); ++j) {
-                for (i64 i = std::max(i0, cx * n); i <= std::min(i1, cx * n + n - 1); ++i) {
-                    const double d = std::hypot(static_cast<double>(i) * s - x, static_cast<double>(j) * s - z);
-                    const float k = brush_weight(brush, d);
+                i64 first = 0, last = 0;
+                weights.span(j, first, last);
+                for (i64 i = std::max({i0, cx * n, first}); i <= std::min({i1, cx * n + n - 1, last}); ++i) {
+                    const float k = weights.weight(i, j);
                     if (k <= 0.0f) continue;
                     const usize at = static_cast<usize>((j - cz * n) * n + (i - cx * n));
-                    const float h = heights != nullptr ? (*heights)[at] : (*source)[at];
+                    const float h = source[at];
                     float next = h;
                     switch (brush.op) {
                     case BrushOp::raise: next = h + brush.strength * k; break;
@@ -135,8 +223,8 @@ void apply_brush(Terrain& terrain, const Brush& brush, double x, double z, std::
                         float count = 0.0f;
                         for (i64 dj = -1; dj <= 1; ++dj) {
                             for (i64 di = -1; di <= 1; ++di) {
-                                const float v = old(i + di, j + dj);
-                                if (!std::isnan(v)) {
+                                float v = 0.0f;
+                                if (old(i - cx * n + di, j - cz * n + dj, v)) {
                                     sum += v;
                                     count += 1.0f;
                                 }
@@ -149,14 +237,16 @@ void apply_brush(Terrain& terrain, const Brush& brush, double x, double z, std::
                     }
                     next = std::clamp(next, -k_max_terrain_height, k_max_terrain_height);
                     if (next == h) continue; // a tile nothing changes in is left as it is
-                    if (heights == nullptr) {
-                        heights = terrain.modify(cell);
-                        changed.push_back(cell);
-                    }
-                    (*heights)[at] = next;
+                    if (heights.empty()) heights = source;
+                    heights[at] = next;
                 }
             }
         }
+    });
+    for (usize c = 0; c < cells.size(); ++c) {
+        if (made[c].empty()) continue;
+        *terrain.modify(cells[c]) = std::move(made[c]);
+        changed.push_back(cells[c]);
     }
 }
 

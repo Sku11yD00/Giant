@@ -1804,8 +1804,20 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   strength (0 to 1). Each sample belongs to one tile, so a dab over a tile
   edge changes both tiles' own samples and their meshes stay joined. Only
   tiles that exist change, and a tile no height of changes is left as it
-  is (no new version, no undo step). Smooth copies only the tiles there
-  are. `sculpt_terrain` refuses a call over 4096 cells, 65536 dabs or 16.7
+  is (no new version, no undo step). Smooth reads only the tiles there
+  are. A dab works each tile out from the ground as it was and writes
+  them all at the end, so a dab over eight tiles and more is spread over
+  the terrain meshes' workers and the calling thread (`apply_brush` and
+  `apply_paint` with `jobs`: the same heights on any number of threads),
+  a row of samples at a time within the brush's circle, with no root
+  where the brush is whole. The big edits' other work is spread the same
+  way from 64 tiles: the copies of the tiles for undo (`snapshot`,
+  `put_back`), the range of heights answered, a height map's samples
+  (`import_height_map`, and a big RAW file's own) and new hills
+  (`hills_row`: a row of `hills_height` for a fraction of the work, the
+  lattice looked up once a lattice square). On four cores: a 2 km dab 180
+  ms to 50 (smooth 260 to 100), a 1 km paint dab 60 to 18, 4 km of hills
+  570 to 280, an 8192 map over 4 km 600 to 350. `sculpt_terrain` refuses a call over 4096 cells, 65536 dabs or 16.7
   million heights reached (dabs times each one's square), so one call is a
   bounded hitch; ground saved in an open world but not loaded is left as it
   is (`cells_not_loaded`; the loaded tile's edge can then meet it in a

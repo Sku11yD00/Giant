@@ -1,4 +1,5 @@
 // The terrain: tiles by cell, the surface between samples, changes, text.
+#include "giant/core/jobs.h"
 #include "giant/world/scene.h"
 
 #include "giant_test.h"
@@ -889,4 +890,138 @@ GIANT_TEST("terrain brush: paint raises one layer's weight towards full, erase t
     apply_paint(t, b, 3, true, 60.0, 8.0, changed); // (0, 0) erased, (1, 0) keeps x = 72
     drop_empty_paint(t, std::vector<CellCoord>{{0, 0}, {1, 0}, {9, 9}});
     GIANT_CHECK(t.paint({0, 0}) == nullptr && t.paint({1, 0}) != nullptr && weight({1, 0}, 2, 2, 3) == 255);
+}
+
+// --- Big edits on the workers -------------------------------------------------
+
+GIANT_TEST("hills: a row is, bit for bit, its samples one at a time, at any start, step and length") {
+    world::HillsSettings hills;
+    hills.base = 12.0f;
+    hills.amplitude = 150.0f;
+    hills.size = 37.0f; // (small: lattice lines crossed many times a row)
+    hills.octaves = 8;
+    hills.seed = 7;
+    for (const double x0 : {-6400.0, -0.75, 0.0, 9000000.5}) {
+        for (const double step : {0.5, 1.0, 8.0}) {
+            for (const usize count : {usize{1}, usize{127}, usize{128}, usize{129}, usize{300}}) {
+                std::vector<float> row(count);
+                const double z = x0 * 0.37 + step;
+                world::hills_row(hills, x0, step, z, row);
+                bool same = true;
+                for (usize i = 0; i < count; ++i) {
+                    same = same && row[i] == world::hills_height(hills, x0 + static_cast<double>(i) * step, z);
+                }
+                GIANT_CHECK(same);
+            }
+        }
+    }
+    // The heights the hills had before rows were, worked out here a sample at a time (a scene's hills do not move).
+    const auto lattice = [](i64 x, i64 z, u32 seed) {
+        u64 h = static_cast<u64>(x) * 0x9E3779B97F4A7C15ull ^ static_cast<u64>(z) * 0xC2B2AE3D27D4EB4Full ^
+                (u64{seed} + 0x165667B19E3779F9ull) * 0x27D4EB2F165667C5ull;
+        h ^= h >> 31;
+        h *= 0xBF58476D1CE4E5B9ull;
+        h ^= h >> 29;
+        return static_cast<double>(h >> 11) * (2.0 / 9007199254740992.0) - 1.0;
+    };
+    const auto noise = [&](double x, double z, u32 seed) {
+        const double fx = std::floor(x);
+        const double fz = std::floor(z);
+        const i64 ix = static_cast<i64>(fx);
+        const i64 iz = static_cast<i64>(fz);
+        const auto fade = [](double t) { return t * t * t * (t * (t * 6.0 - 15.0) + 10.0); };
+        const double a = fade(x - fx);
+        const double b = fade(z - fz);
+        const double low = lattice(ix, iz, seed) + (lattice(ix + 1, iz, seed) - lattice(ix, iz, seed)) * a;
+        const double high = lattice(ix, iz + 1, seed) + (lattice(ix + 1, iz + 1, seed) - lattice(ix, iz + 1, seed)) * a;
+        return low + (high - low) * b;
+    };
+    usize differ = 0;
+    for (int k = 0; k < 2000; ++k) {
+        const double x = k * 13.37 - 9000.0, z = 4000.0 - k * 7.77;
+        double sum = 0.0, weight = 0.0, scale = 1.0, amplitude = 1.0;
+        for (u32 o = 0; o < hills.octaves; ++o) {
+            sum += amplitude * noise(x * scale / 37.0, z * scale / 37.0, hills.seed + o * 7919u);
+            weight += amplitude;
+            scale *= 2.0;
+            amplitude *= 0.5;
+        }
+        const auto was = static_cast<float>(12.0 + 150.0 * sum / weight);
+        // (A compiler may join a multiply and an add in one of the two: a last bit, no more.)
+        differ += std::fabs(was - world::hills_height(hills, x, z)) > 1e-4f ? usize{1} : usize{0};
+    }
+    GIANT_CHECK(differ == 0);
+}
+
+GIANT_TEST("terrain brush: a big dab on the workers is the dab on one thread, heights and paint, every op") {
+    const auto ground = [] {
+        Terrain t;
+        t.set_samples(16);
+        world::HillsSettings hills;
+        hills.amplitude = 40.0f;
+        hills.size = 90.0f;
+        for (i32 z = -4; z <= 4; ++z) {
+            for (i32 x = -4; x <= 4; ++x) {
+                if (x == 2 && z == -1) continue; // (a hole in the ground: smooth reads round it)
+                Terrain::Heights h(16 * 16);
+                for (usize j = 0; j < 16; ++j) {
+                    world::hills_row(hills, x * world::k_cell_size, 4.0, z * world::k_cell_size + static_cast<double>(j) * 4.0,
+                                     {h.data() + j * 16, 16});
+                }
+                t.set({x, z}, std::move(h));
+            }
+        }
+        return t;
+    };
+    JobSystem jobs(3);
+    for (const world::BrushOp op : {world::BrushOp::raise, world::BrushOp::lower, world::BrushOp::smooth, world::BrushOp::flatten}) {
+        Terrain one = ground();
+        Terrain many = ground();
+        world::Brush brush;
+        brush.op = op;
+        brush.radius = 230.0;
+        brush.strength = op == world::BrushOp::raise || op == world::BrushOp::lower ? 25.0f : 0.7f;
+        brush.height = 5.0f;
+        std::vector<CellCoord> changed_one, changed_many;
+        for (int dab = 0; dab < 3; ++dab) {
+            world::apply_brush(one, brush, 11.0 + dab * 30.0, -20.5, changed_one);
+            world::apply_brush(many, brush, 11.0 + dab * 30.0, -20.5, changed_many, &jobs);
+        }
+        GIANT_CHECK(changed_one == changed_many && changed_one.size() > 3 * 8);
+        bool same = one.size() == many.size();
+        for (const auto& [cell, heights] : one.tiles()) same = same && *many.find(cell) == heights;
+        GIANT_CHECK(same);
+    }
+    Terrain one = ground();
+    Terrain many = ground();
+    world::Brush brush;
+    brush.radius = 200.0;
+    brush.strength = 0.6f;
+    std::vector<CellCoord> changed_one, changed_many;
+    world::apply_paint(one, brush, 3, false, 5.0, 9.0, changed_one);
+    world::apply_paint(many, brush, 3, false, 5.0, 9.0, changed_many, &jobs);
+    brush.radius = 120.0;
+    world::apply_paint(one, brush, 3, true, 40.0, 9.0, changed_one);
+    world::apply_paint(many, brush, 3, true, 40.0, 9.0, changed_many, &jobs);
+    GIANT_CHECK(changed_one == changed_many && changed_one.size() > 16);
+    bool same = true;
+    usize painted = 0;
+    for (const auto& [cell, heights] : one.tiles()) {
+        const Terrain::Paint* a = one.paint(cell);
+        const Terrain::Paint* b = many.paint(cell);
+        same = same && (a == nullptr) == (b == nullptr) && (a == nullptr || *a == *b);
+        painted += a != nullptr ? usize{1} : usize{0};
+    }
+    GIANT_CHECK(same && painted > 8);
+}
+
+GIANT_TEST("height maps: a big RAW map read on the workers is the map read on one thread") {
+    const u32 side = 1100;
+    std::vector<u8> bytes(usize{side} * side * 2);
+    for (usize k = 0; k < bytes.size(); ++k) bytes[k] = static_cast<u8>((k * 2654435761u) >> 13);
+    world::HeightMap one, many;
+    JobSystem jobs(3);
+    GIANT_CHECK(!world::read_height_map(bytes, ".r16", one));
+    GIANT_CHECK(!world::read_height_map(bytes, ".r16", many, &jobs));
+    GIANT_CHECK(one.width == side && many.width == side && one.values == many.values);
 }
