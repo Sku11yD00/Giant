@@ -73,7 +73,8 @@ bool box_of(world::Shape shape, const std::string& mesh, const Vec3& scale, cons
     }
     case world::Shape::kit:
     case world::Shape::decal:
-    case world::Shape::cloth: return false;
+    case world::Shape::cloth:
+    case world::Shape::rope: return false;
     }
     return false;
 }

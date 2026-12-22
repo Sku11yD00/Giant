@@ -33,8 +33,9 @@ enum class PrefabField : u8 {
     visible,
     body,      // body and mass
     animation,
+    rope,
 };
-constexpr usize k_prefab_field_count = 14;
+constexpr usize k_prefab_field_count = 15;
 using PrefabFields = u32; // a bit (1 << field) for each
 constexpr PrefabFields k_all_prefab_fields = (PrefabFields{1} << k_prefab_field_count) - 1;
 constexpr PrefabFields prefab_bit(PrefabField f) { return PrefabFields{1} << static_cast<u32>(f); }

@@ -574,9 +574,9 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
     render::MeshId mesh = render::k_no_mesh;
     render::Instance i;
     const MeshLibrary::Mesh* file = shape == world::Shape::mesh ? meshes.find_normalized(mesh_path) : nullptr;
-    if (shape == world::Shape::cloth) {
+    if (world::hangs(shape)) {
         if (own == render::k_no_mesh) {
-            return; // its sheet's mesh not made or loaded yet
+            return; // its sheet's or line's mesh not made or loaded yet
         }
         mesh = own; // sized by its own settings: the entity's scale is unused (stays 1)
     } else if (shape == world::Shape::mesh && own != render::k_no_mesh) {
@@ -591,7 +591,7 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
     } else {
         mesh = renderer.builtin(builtin(shape));
     }
-    if (shape != world::Shape::cloth) i.scale = t.scale;
+    if (!world::hangs(shape)) i.scale = t.scale;
     const bool skin_sized = shape == world::Shape::mesh; // (its skin's spread follows its size)
     i.position = t.position;
     i.rotation = t.rotation;
@@ -1073,9 +1073,13 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
                 const auto c = out.cloth->find(id);
                 if (c != out.cloth->end()) own = c->second;
             }
+            if (out.ropes != nullptr && e->shape == world::Shape::rope) {
+                const auto c = out.ropes->find(id);
+                if (c != out.ropes->end()) own = c->second;
+            }
             emit(e->shape, e->mesh, at, e->material, e->decal, renderer, meshes, out, cell, own, moves, own_parts,
                  e->parts.empty() ? nullptr : &e->parts, id);
-            emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), e->shape != world::Shape::cloth);
+            emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), !world::hangs(e->shape));
             if (mirror_shape(e->shape)) emit_mirror(e->mirror, at, cell);
             slot();
             continue;
@@ -1291,7 +1295,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
             // draws them: one, one for each part of its mesh, or none while
             // its file is not there); loose ones where they fell.
             const auto instances_of = [&meshes](const world::KitPiece& p) -> u32 {
-                if (p.shape == world::Shape::decal || p.shape == world::Shape::kit || p.shape == world::Shape::cloth) return 0;
+                if (p.shape == world::Shape::decal || p.shape == world::Shape::kit || world::hangs(p.shape)) return 0;
                 if (p.shape != world::Shape::mesh) return 1;
                 const MeshLibrary::Mesh* file = meshes.find_normalized(p.mesh);
                 if (file == nullptr || file->id == render::k_no_mesh) return 0;
@@ -1339,7 +1343,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
             if (slot->lights != (e->lamp.on ? 1u : 0u)) return false;
             if (slot->lights == 1) {
                 put_lamp(cell.lights[slot->light_first], e->lamp, at, lamp_shadow_id(e->lamp, id, 0),
-                         e->shape != world::Shape::cloth);
+                         !world::hangs(e->shape));
                 lights_moved = true;
             }
             if (slot->count + slot->decals == 0) continue; // draws nothing (a mesh not loaded, a cloth with no mesh yet)
@@ -1348,7 +1352,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
                 put_decal(cell.decals[slot->decal_first], at);
             } else if (slot->decals == 0) {
                 for (u32 k = 0; k < slot->count; ++k) {
-                    put(cell.instances[slot->first + k], at, e->shape != world::Shape::cloth, moves);
+                    put(cell.instances[slot->first + k], at, !world::hangs(e->shape), moves);
                 }
             } else {
                 return false;
@@ -1796,7 +1800,7 @@ bool dense_foliage(const world::Scene& scene, const render::Renderer& renderer, 
             if (item.shape == world::Shape::mesh) {
                 if (found != nullptr) mesh = found->id;
             } else if (item.shape != world::Shape::decal && item.shape != world::Shape::kit &&
-                       item.shape != world::Shape::cloth) {
+                       !world::hangs(item.shape)) {
                 mesh = renderer.builtin(builtin(item.shape));
             }
             if (mesh == render::k_no_mesh) continue; // (not loaded yet)
@@ -2131,6 +2135,7 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     out.skinned = nullptr;
     out.skinned_parts = nullptr;
     out.cloth = nullptr;
+    out.ropes = nullptr;
     out.fallen = nullptr;
     out.chopped = nullptr;
     const bool foliage_materials = dense_foliage(scene, renderer, meshes, out);

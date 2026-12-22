@@ -6264,6 +6264,94 @@ does that (E1 part 3, below). Known limits: cloth passes through what it
 hangs against (no collision yet), bullets pass through it untouched, and a
 far sheet holds still rather than waving.
 
+## Ropes and chains
+
+`world::Shape::rope` is a line from its entity's origin to `end`
+(`RopeSettings`: `end` in the entity's space, 0.05 to 100 m away;
+`hold_end`, or that end hangs free; `slack`, its length against that
+distance, 1 to 3; `thickness`; `look` rope or chain; `weight` kg a
+metre). Saved with the entity (`rope`, only when set), a prefab field of
+its own; kit pieces and scatter items cannot be ropes, and the entity's
+scale is unused. What it looks like, not what it holds: it carries no
+load and nothing collides with it (`world::hangs` is true of cloth and
+ropes: neither is a body, a walker's floor, a follower or grown).
+
+`giant/sim/rope.h` moves it: points about 0.15 m apart (3 to 64; a longer
+rope has longer pieces, not more), simulated in the entity's space as
+cloth is. A Verlet step under gravity and the wind (`wind_at` where it
+hangs; the push across the rope as on a cylinder its thickness across,
+never more than the whole difference of speed in a step), no point moving
+more than three pieces' length (so a short rope's blast is slower than the
+30 m/s `Ropes::blast` gives at most); then the pieces' lengths put back 6
+times; then no point left farther from a held end than the rope between
+them is long, and passes along the rope and back from its held ends (as
+an arm reaching for a point is solved; until none is over, at most 32
+rounds), what is still left over at the first piece of an all but taut
+rope shared among all its pieces. So no piece ends a step more than 1%
+long, in a storm too (tested piece by piece): 4.8 m over a 4 m gap hangs
+1.155 m deep (a catenary: 1.17), and a rope with no slack sags 0.11 m
+over 4 m. The ground (`Ropes::Ground`: the editor gives the terrain's
+height) is asked once a frame (on frames long enough for a step) for each
+point of the lines that move, on the caller's thread; a point is never
+left under the height it was given, gains no speed from being lifted
+more than 5 mm (ground that rose, a ledge), loses half its slide along
+the ground as it lands and again as the step ends, and holds still where
+the slide is less than 0.6 of its weight's press (so what lies there does
+not creep under the pull of what hangs). Where the ground will not let a
+rope be as short as it is (a taut one over a mound) the ground wins and
+its pieces stay stretched. A rope is made with a slight wave to one side,
+so that what comes down on the ground spreads over it and does not fold
+back along itself. Numbers that stop being finite put the line back at
+rest (`resets`); wind, gravity or a step length that are not numbers are
+taken as none or the default.
+
+Work is bounded (rule 9): the nearest `max_simulated` (64) lines within
+`distance` (80 m) of the camera move (measured from the line's sphere,
+so a long rope's far end counts), at most `max_points` (2048) points
+between them (the nearest always), in fixed 1/60 s steps, at most 4 a
+frame; the rest hold their last pose. In calm air a line sleeps after a
+second moving under 0.1 mm a step, or four seconds under 0.6 mm, or when
+two looks running (97 and 61 steps apart, so no swing keeps time with
+both) find no point 1 cm from where it lay (pieces pressing on each
+other on rough ground never quite stop). Wind, a push, a blast or its
+entity moving wakes it; so does the ground: each frame one sleeping line
+in reach, each in its turn, has the ground under its points asked for
+again, and wakes if it moved 1 cm (dug, raised, or only now loaded). 32
+chains of 64 points in a storm over rough ground cost about 0.6 ms of
+one core a frame (release); the editor steps lines on two workers.
+
+The editor's `RopeState` is `ClothState` over again: it follows the
+scene's changes before the scene frame is built, makes each line its own
+skinned mesh whose joints are the line's points (`rope_mesh`; at most 4 a
+frame and no more once 4096 vertices are made in it, at most 256 ropes,
+with coarser levels for far ones) and hands the renderer the pose of
+each that moved, so nothing new is drawn and shadows, culling and LOD
+are the skinned meshes'. The mesh lies straight along x whichever way
+`end` points (the pose turns it), so moving a rope's end about keeps its
+mesh; a new length, thickness or look makes a new one (the old one
+showing until it is loaded), a new weight does not. A rope is a six-sided
+tube whose section turns along it (at most 512 rings), closed at its
+ends; a chain is links of a ring of wire as wide as `thickness` (never
+wider than the chain is long), every other one turned a quarter, at most
+192 of them: a longer chain has longer links, not fatter ones. Each
+vertex is carried by the two points it lies between. The pose carries a
+frame along the rope by the shortest turn from point to point, and the
+first point's frame is kept from step to step (`Line::bound`), so no
+twist comes in and nothing spins however it swings or whichever way its
+`end` was set. Picking follows the curve it hangs in at rest. `get_ropes`
+and `push_ropes` follow the scene's latest edits first; `push_ropes` is
+on the keys' allow-list; the `impact` command's blasts throw ropes as
+they do cloth (`Ropes::blast`: the impulse over the line's weight).
+Known limits: it holds nothing up (no joint between bodies yet: hang the
+load as a swinging thing beside it); it lies on the terrain only,
+passing through floors, walls and bodies, and does not slide down a
+slope; shots pass through it; the wind is sampled once for each line;
+picking uses the rest curve, not where the wind or the ground has it; a
+line that has never been near the camera shows its rest curve, which
+ignores the ground; cluster building for a new mesh runs on the main
+thread (a 192-link chain is about 6000 vertices); and a far line holds
+still.
+
 ## Swinging things (E1 part 3)
 
 Lanterns, signs, bells, lamps on chains: any cube, sphere, plane, mesh or
@@ -6327,7 +6415,9 @@ entity knocks it; a blow throws the swings and cloth in reach. The
 commands `get_swing` and `push_swing` follow the scene's latest edits
 first. Known limits: a swing does not collide with what it hangs by (the
 wall behind a lantern), it does not spin about its rod, its physics body
-(if any) stays where it hangs at rest, and chains are one rigid rod.
+(if any) stays where it hangs at rest, and what it hangs by is one rigid rod
+(a chain that sags and swings link by link is a rope entity: Ropes and
+chains, below).
 
 ## Water (water plan part W1a)
 

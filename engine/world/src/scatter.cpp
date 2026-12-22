@@ -559,7 +559,7 @@ std::optional<std::string> check_scatter_layer(const ScatterLayer& l, std::span<
         }
     }
     for (const ScatterItem& i : l.items) {
-        if (i.shape == Shape::decal || i.shape == Shape::cloth) return "items are cube, sphere, plane, mesh or kit";
+        if (i.shape == Shape::decal || i.shape == Shape::cloth || i.shape == Shape::rope) return "items are cube, sphere, plane, mesh or kit";
         if (i.shape == Shape::mesh && (i.mesh.empty() || i.mesh.size() > k_max_mesh_path_bytes)) {
             return "a mesh item names its file (at most 1024 bytes)";
         }

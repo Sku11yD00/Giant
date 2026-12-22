@@ -80,13 +80,14 @@ const char* to_string(Shape shape) {
     case Shape::kit: return "kit";
     case Shape::decal: return "decal";
     case Shape::cloth: return "cloth";
+    case Shape::rope: return "rope";
     }
     return "cube";
 }
 
 std::optional<Shape> shape_from_string(std::string_view name) {
     for (const Shape s : {Shape::cube, Shape::sphere, Shape::plane, Shape::mesh, Shape::kit, Shape::decal,
-                          Shape::cloth}) {
+                          Shape::cloth, Shape::rope}) {
         if (name == to_string(s)) {
             return s;
         }
@@ -110,6 +111,36 @@ std::optional<ClothPin> cloth_pin_from_string(std::string_view name) {
         }
     }
     return std::nullopt;
+}
+
+const char* to_string(RopeLook look) {
+    switch (look) {
+    case RopeLook::rope: return "rope";
+    case RopeLook::chain: return "chain";
+    }
+    return "rope";
+}
+
+std::optional<RopeLook> rope_look_from_string(std::string_view name) {
+    for (const RopeLook l : {RopeLook::rope, RopeLook::chain}) {
+        if (name == to_string(l)) {
+            return l;
+        }
+    }
+    return std::nullopt;
+}
+
+std::string rope_problem(const RopeSettings& rope) {
+    const auto in = [](float v, float lo, float hi) { return std::isfinite(v) && v >= lo && v <= hi; };
+    if (!std::isfinite(rope.end.x) || !std::isfinite(rope.end.y) || !std::isfinite(rope.end.z)) return "rope: end must be three numbers";
+    const double span = std::sqrt(static_cast<double>(rope.end.x) * rope.end.x + static_cast<double>(rope.end.y) * rope.end.y +
+                                  static_cast<double>(rope.end.z) * rope.end.z);
+    if (span < 0.05 || span > static_cast<double>(k_max_rope_span)) return "rope: end must be 0.05 to 100 metres from the origin";
+    if (!in(rope.slack, 1.0f, 3.0f)) return "rope: slack must be 1 to 3";
+    if (!in(rope.thickness, 0.005f, 0.5f)) return "rope: thickness must be 0.005 to 0.5";
+    if (!in(rope.weight, 0.01f, 50.0f)) return "rope: weight must be 0.01 to 50";
+    if (rope.look != RopeLook::rope && rope.look != RopeLook::chain) return "rope: look must be rope or chain";
+    return {};
 }
 
 const char* to_string(SwingHinge hinge) {
@@ -1863,6 +1894,11 @@ Json entity_json(const Entity& e) {
         entity["cloth"] = {{"width", c.width},   {"height", c.height},       {"pin", to_string(c.pin)},
                            {"weight", c.weight}, {"stiffness", c.stiffness}};
     }
+    if (e.shape == Shape::rope || !(e.rope == RopeSettings{})) {
+        const RopeSettings& p = e.rope;
+        entity["rope"] = {{"end", {p.end.x, p.end.y, p.end.z}}, {"hold_end", p.hold_end}, {"slack", p.slack},
+                          {"thickness", p.thickness},           {"look", to_string(p.look)}, {"weight", p.weight}};
+    }
     if (!(e.swing == SwingSettings{})) {
         const SwingSettings& w = e.swing;
         entity["swing"] = {{"on", w.on},         {"length", w.length}, {"hinge", to_string(w.hinge)},
@@ -3484,12 +3520,12 @@ void read_look(Reader& r, const std::string& path, Shape& shape, std::string& me
     r.string("shape", name);
     if (r.ok()) {
         if (const auto parsed = shape_from_string(name);
-            parsed && (kit != nullptr || (*parsed != Shape::kit && *parsed != Shape::cloth))) {
+            parsed && (kit != nullptr || (*parsed != Shape::kit && *parsed != Shape::cloth && *parsed != Shape::rope))) {
             shape = *parsed;
         } else {
-            r.fail("shape", kit != nullptr ? "must be cube, sphere, plane, mesh, kit, decal or cloth"
+            r.fail("shape", kit != nullptr ? "must be cube, sphere, plane, mesh, kit, decal, cloth or rope"
                                            : "must be cube, sphere, plane, mesh or decal (kits do not nest, "
-                                             "and cloth hangs from entities alone)");
+                                             "and cloth and ropes hang from entities alone)");
         }
     }
     r.string("mesh", mesh, false, k_max_mesh_path_bytes);
@@ -3705,6 +3741,25 @@ void read_entity(const Json& json, const std::string& path, Entity& e, std::stri
         cr.number("weight", e.cloth.weight, 0.02, 5);
         cr.number("stiffness", e.cloth.stiffness, 0, 1);
         cr.finish();
+    }
+    if (const Json* p = r.get("rope", false); p != nullptr && r.ok()) {
+        Reader pr(*p, path + ".rope", error);
+        pr.vec3("end", e.rope.end, -100, 100);
+        pr.boolean("hold_end", e.rope.hold_end);
+        pr.number("slack", e.rope.slack, 1, 3);
+        pr.number("thickness", e.rope.thickness, 0.005, 0.5);
+        std::string look = to_string(e.rope.look);
+        pr.string("look", look);
+        if (pr.ok()) {
+            if (const auto parsed = rope_look_from_string(look)) {
+                e.rope.look = *parsed;
+            } else {
+                pr.fail("look", "must be rope or chain");
+            }
+        }
+        pr.number("weight", e.rope.weight, 0.01, 50);
+        if (pr.ok() && !rope_problem(e.rope).empty()) pr.fail("end", "must be 0.05 to 100 metres from the origin");
+        pr.finish();
     }
     if (const Json* w = r.get("swing", false); w != nullptr && r.ok()) {
         Reader wr(*w, path + ".swing", error);
@@ -4950,7 +5005,7 @@ void read_scatter_layer(const Json& json, const std::string& path, ScatterLayer&
             ir.string("shape", shape);
             if (ir.ok()) {
                 const auto parsed = shape_from_string(shape);
-                if (parsed && *parsed != Shape::decal && *parsed != Shape::cloth) {
+                if (parsed && *parsed != Shape::decal && *parsed != Shape::cloth && *parsed != Shape::rope) {
                     item.shape = *parsed;
                 } else {
                     ir.fail("shape", "must be cube, sphere, plane, mesh or kit");

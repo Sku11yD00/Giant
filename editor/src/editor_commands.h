@@ -144,6 +144,7 @@ class PhysicsState;
 class PlayState;
 class AnimationState;
 class ClothState;
+class RopeState;
 class HairState;
 class PoseBakes;
 class SwingState;
@@ -435,6 +436,8 @@ struct EditorState {
     // Cloth entities blowing in the wind; set by main (and tests). Null:
     // cloth is not available.
     ClothState* cloth = nullptr;
+    // Rope entities (ropes and chains) hanging and swinging; set by main (and tests). Null: ropes are not available.
+    RopeState* ropes = nullptr;
     // Hair on entities, grown and simulated; set by main (and tests).
     // Null: hair is not available.
     HairState* hair = nullptr;
@@ -669,6 +672,8 @@ ai::Json moving_water_json(const EditorState& state);
 void register_animation_commands(ai::CommandRegistry& registry, EditorState& state);
 // The cloth commands (cloth_commands.cpp).
 void register_cloth_commands(ai::CommandRegistry& registry, EditorState& state);
+// The rope commands (rope_commands.cpp).
+void register_rope_commands(ai::CommandRegistry& registry, EditorState& state);
 // The hair commands (hair_commands.cpp).
 void register_hair_commands(ai::CommandRegistry& registry, EditorState& state);
 // The baked poses' commands (pose_commands.cpp).

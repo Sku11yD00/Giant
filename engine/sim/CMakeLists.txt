@@ -7,6 +7,7 @@ giant_module(sim
     src/hit_shapes.cpp
     src/ballistics.cpp
     src/physics.cpp
+    src/rope.cpp
     src/scene_physics.cpp
     src/swing.cpp
   DEPENDS core world
@@ -27,6 +28,7 @@ giant_module_tests(sim
     tests/test_physics.cpp
     tests/test_physics_drawn.cpp
     tests/test_ragdoll.cpp
+    tests/test_rope.cpp
     tests/test_scene_physics.cpp
     tests/test_swing.cpp
     tests/test_water_physics.cpp

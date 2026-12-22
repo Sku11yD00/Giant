@@ -38,7 +38,7 @@ std::string GrowthState::grow(const world::Scene& scene, world::EntityId id, flo
                               bool surge) {
     const world::Entity* e = scene.find(id);
     if (e == nullptr) return "no such entity";
-    if (e->shape == world::Shape::cloth) return "a cloth has no size to grow (its mesh is its own)";
+    if (world::hangs(e->shape)) return "a cloth or rope has no size to grow (its mesh is its own)";
     if (e->mirror.on) return "a mirror does not grow (turn its mirror off first)";
     if (!std::isfinite(to) || to < k_least_size || to > k_most_size) return "size out of range";
     if (!std::isfinite(seconds) || seconds < 0.0 || seconds > k_most_seconds) return "seconds out of range";
@@ -145,7 +145,7 @@ void GrowthState::place(const world::Scene& scene, std::initializer_list<const D
     for (auto it = m_poses.begin(); it != m_poses.end();) {
         const world::EntityId id = it->first;
         const world::Entity* e = m_growing.contains(id) ? scene.find(id) : nullptr;
-        const bool held = e != nullptr && e->shape != world::Shape::cloth && !e->mirror.on && (fallen == nullptr || !fallen->contains(id));
+        const bool held = e != nullptr && !world::hangs(e->shape) && !e->mirror.on && (fallen == nullptr || !fallen->contains(id));
         if (!held) {
             m_moved.push_back(id);
             m_changing.erase(id);
@@ -157,7 +157,7 @@ void GrowthState::place(const world::Scene& scene, std::initializer_list<const D
     for (const auto& [id, g] : m_growing) {
         const world::Entity* e = scene.find(id);
         // (Not in yet, a ragdoll's, or a cloth or a mirror now: made one since, or a save's id given to another.)
-        if (e == nullptr || e->shape == world::Shape::cloth || e->mirror.on || (fallen != nullptr && fallen->contains(id))) continue;
+        if (e == nullptr || world::hangs(e->shape) || e->mirror.on || (fallen != nullptr && fallen->contains(id))) continue;
         const world::Transform* base = &e->transform;
         for (const DrawnPoses* poses : under) {
             if (poses == nullptr) continue;
