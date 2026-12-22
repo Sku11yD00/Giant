@@ -122,6 +122,24 @@ GIANT_TEST("terrain: the surface is the mesh's, and continues into neighbours") 
     GIANT_CHECK(one.sample(8, 8) == 3.0f); // (1, 1) missing; (8, 7) is in (1, 0)
 }
 
+GIANT_TEST("terrain paint: taken away with no copy, as an erase tells those who follow") {
+    world::Terrain t;
+    t.set_samples(8);
+    t.set({0, 0}, world::Terrain::Heights(64, 0.0f));
+    world::Terrain::Paint p(64 * world::k_paint_channels, 0);
+    p[3] = 77;
+    GIANT_CHECK(t.set_paint({0, 0}, p));
+    (void)t.take_paint_changes();
+    const u8* bytes = t.paint({0, 0})->data();
+    const world::Terrain::Paint out = t.take_paint({0, 0});
+    GIANT_CHECK(out == p && out.data() == bytes); // the same block, moved
+    GIANT_CHECK(t.paint({0, 0}) == nullptr && t.paint_version({0, 0}) == 0);
+    const world::TerrainChanges c = t.take_paint_changes();
+    GIANT_CHECK(!c.all && c.tiles.size() == 1 && c.tiles[0] == (world::CellCoord{0, 0}));
+    GIANT_CHECK(t.take_paint({0, 0}).empty() && t.take_paint({5, 5}).empty());
+    GIANT_CHECK(t.take_paint_changes().tiles.empty()); // none there: nothing changed
+}
+
 GIANT_TEST("height map: a RAW map read where its bytes lie gives the heights of the one read whole, to the bit") {
     const u32 side = 37;
     std::vector<u8> bytes(usize{side} * side * 2);

@@ -11,6 +11,7 @@
 #include "road_wear.h"
 #include "world_streaming.h"
 
+#include "giant/core/free_later.h"
 #include "giant/core/assert.h"
 #include "giant/core/log.h"
 #include "giant/core/text.h"
@@ -113,6 +114,15 @@ void for_tiles(JobSystem* jobs, usize count, const std::function<void(usize, usi
     }
 }
 
+// What an undo step keeps of many tiles is freed off the frame when the history lets go of
+// it (4,096 tiles: 8,192 blocks, 200 MB; free_later.h).
+std::shared_ptr<const TileStates> keep(TileStates states) {
+    if (states.size() < k_parallel_tiles) return std::make_shared<const TileStates>(std::move(states));
+    return std::shared_ptr<const TileStates>(new TileStates(std::move(states)), [](const TileStates* held) {
+        free_later(std::shared_ptr<const TileStates>(held));
+    });
+}
+
 // (The copies are most of a big edit's time on one thread: 4,096 tiles are 67 MB of heights.)
 TileStates snapshot(const Terrain& t, const std::vector<CellCoord>& cells, JobSystem* jobs = nullptr) {
     TileStates out(cells.size());
@@ -138,6 +148,7 @@ void put_back(Terrain& t, const TileStates& states, JobSystem* jobs = nullptr) {
     }
     // The heights to put back, copied on the workers too (the copies are most of a big undo).
     std::vector<Terrain::Heights> copies(states.size());
+    std::vector<Terrain::Paint> paints(states.size()); // (and their paint: twice the bytes)
     if (jobs != nullptr && states.size() >= k_parallel_tiles) {
         const usize n = t.samples();
         for_tiles(jobs, states.size(), [&](usize begin, usize end) {
@@ -145,6 +156,10 @@ void put_back(Terrain& t, const TileStates& states, JobSystem* jobs = nullptr) {
                 const TileState& s = states[k];
                 if (s.heights && s.heights->size() == n * n && (std::as_const(t).version(s.cell) != s.version || s.version == 0)) {
                     copies[k] = *s.heights;
+                }
+                if (s.heights && !s.paint.empty() && s.paint.size() == n * n * world::k_paint_channels &&
+                    (std::as_const(t).paint_version(s.cell) != s.paint_version || s.paint_version == 0)) {
+                    paints[k] = s.paint;
                 }
             }
         });
@@ -169,7 +184,7 @@ void put_back(Terrain& t, const TileStates& states, JobSystem* jobs = nullptr) {
         }
         if (t.paint_version(cell) != paint_version || paint_version == 0) {
             if (paint.empty() || paint.size() == usize{t.samples()} * t.samples() * world::k_paint_channels) {
-                t.restore_paint(cell, paint, paint_version);
+                t.restore_paint(cell, !paints[k].empty() ? std::move(paints[k]) : Terrain::Paint(paint), paint_version);
             }
         }
     }
@@ -717,7 +732,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              }
              if (auto over = ground_over_memory(state, t.size() + added, n)) return CommandResult::failure(*over);
              if (auto refused = ground_not_loaded(state, cells)) return CommandResult::failure(*refused);
-             auto before = std::make_shared<const TileStates>(snapshot(t, cells, edit_jobs(state)));
+             auto before = keep(snapshot(t, cells, edit_jobs(state)));
              t.set_samples(samples);
              const double spacing = t.spacing();
              // Made in parallel (on the terrain's workers and this thread), set in order.
@@ -740,7 +755,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              for_tiles(edit_jobs(state), cells.size(), make);
              // (Hills are clamped and `height` is within the schema's range: not checked again.)
              for (usize k = 0; k < cells.size(); ++k) t.set_valid(cells[k], std::move(made[k]));
-             auto after = std::make_shared<const TileStates>(snapshot(t, cells, edit_jobs(state)));
+             auto after = keep(snapshot(t, cells, edit_jobs(state)));
              record(state, context, std::move(before), std::move(after), samples_before, t.samples());
              Json out = {{"tiles", cells.size()},
                          {"first_cell", cell_json(area->first)},
@@ -782,9 +797,19 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  return CommandResult::failure("give from and to, or all");
              }
              if (auto refused = ground_not_loaded(state, cells)) return CommandResult::failure(*refused);
-             auto before = std::make_shared<const TileStates>(snapshot(t, cells, edit_jobs(state)));
-             for (const CellCoord c : cells) t.remove(c);
-             auto after = std::make_shared<const TileStates>(snapshot(t, cells, edit_jobs(state)));
+             // What the tiles held is moved into the undo step: no copy made, nothing freed here.
+             TileStates held(cells.size());
+             for (usize k = 0; k < cells.size(); ++k) {
+                 const CellCoord c = cells[k];
+                 TileState& s = held[k];
+                 s.cell = c;
+                 s.version = t.version(c);
+                 s.paint_version = t.paint_version(c);
+                 s.paint = t.take_paint(c);
+                 s.heights = t.remove(c);
+             }
+             auto before = keep(std::move(held));
+             auto after = keep(snapshot(t, cells, edit_jobs(state)));
              record(state, context, std::move(before), std::move(after), t.samples(), t.samples());
              return CommandResult::success({{"removed", cells.size()}, {"terrain_tiles", t.size()}});
          }});
@@ -830,9 +855,9 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              for (usize i = 0; i < n * n; ++i) heights[i] = values[i].get<float>();
              const std::vector<CellCoord> cells{cell};
              if (auto refused = ground_not_loaded(state, cells)) return CommandResult::failure(*refused);
-             auto before = std::make_shared<const TileStates>(snapshot(t, cells, edit_jobs(state)));
+             auto before = keep(snapshot(t, cells, edit_jobs(state)));
              t.set(cell, std::move(heights));
-             auto after = std::make_shared<const TileStates>(snapshot(t, cells, edit_jobs(state)));
+             auto after = keep(snapshot(t, cells, edit_jobs(state)));
              record(state, context, std::move(before), std::move(after), t.samples(), t.samples());
              Json out = {{"cell", cell_json(cell)}, {"terrain_tiles", t.size()}};
              out["heights"] = height_range(t, cells, edit_jobs(state));
@@ -1037,7 +1062,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              }
              if (auto over = ground_over_memory(state, t.size() + added, n)) return CommandResult::failure(*over);
              if (auto refused = ground_not_loaded(state, cells)) return CommandResult::failure(*refused);
-             auto before = std::make_shared<const TileStates>(snapshot(t, cells, edit_jobs(state)));
+             auto before = keep(snapshot(t, cells, edit_jobs(state)));
              const double spacing = t.spacing();
              const double x0 = std::min(fx, tx), x1 = std::max(fx, tx);
              const double z0 = std::min(fz, tz), z1 = std::max(fz, tz);
@@ -1067,7 +1092,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  }
              });
              for (usize k = 0; k < cells.size(); ++k) t.set(cells[k], std::move(made[k]));
-             auto after = std::make_shared<const TileStates>(snapshot(t, cells, edit_jobs(state)));
+             auto after = keep(snapshot(t, cells, edit_jobs(state)));
              record(state, context, std::move(before), std::move(after), t.samples(), t.samples());
              Json out = {{"tiles", cells.size()},
                          {"width", map_width},
@@ -1581,7 +1606,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                         !acting(on_tile(old_lies, c, first), old_acts);
              });
              std::sort(cells.begin(), cells.end(), [](CellCoord a, CellCoord b) { return a.z != b.z ? a.z < b.z : a.x < b.x; });
-             std::shared_ptr<const TileStates> before = std::make_shared<const TileStates>(snapshot(t, cells, edit_jobs(state)));
+             std::shared_ptr<const TileStates> before = keep(snapshot(t, cells, edit_jobs(state)));
              // (A wide falloff's reach is most of its box: asking where it ends costs more than it saves.)
              constexpr double k_wide_reach = 48.0;
              const auto acts_at = [](const std::vector<Lies>& lies, const std::vector<u32>& here, const std::vector<u8>& acts,
@@ -1732,8 +1757,8 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                      changed_before.push_back(s);
                  }
              }
-             before = std::make_shared<const TileStates>(std::move(changed_before));
-             auto after = std::make_shared<const TileStates>(snapshot(t, changed));
+             before = keep(std::move(changed_before));
+             auto after = keep(snapshot(t, changed));
              auto was = std::make_shared<const world::GroundRecipe>(old);
              auto is = std::make_shared<const world::GroundRecipe>(recipe);
              auto maps_then = std::make_shared<const Maps>(std::move(then));

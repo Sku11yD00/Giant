@@ -1078,6 +1078,7 @@ int run(const Options& options) {
                 far_meshes.start_ms_per_frame = start_ms;
             }
             terrain_meshes.more_workers = loading ? editor::MoreWorkers::for_loading() : 0u;
+            terrain_paint.send_bytes = loading ? editor::TerrainPaintSync::k_loading_send_bytes : editor::TerrainPaintSync::k_send_bytes;
             ground_relief.builds = loading ? 4u : 1u; // (its four workers: a build is most of a second of one)
             road_meshes.set_budgets(loading);
             road_wear.set_budgets(loading);

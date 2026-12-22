@@ -5,11 +5,13 @@
 // tile, and each frame a small table from tile to block (open addressing,
 // terrain.slang's paint_block), so a shader finds a sample by its tile. Tiles changed are
 // uploaded whole, within a byte budget a frame (at least one): a tile not
-// uploaded yet draws as it was (or unpainted). The bytes a tile waits with
-// are kept for the next once uploaded (`k_spare` of them: no allocation a
-// tile while as many are set a frame as are uploaded), and those past that
-// are freed a few a frame (thousands of tiles gone at once free nothing in
-// their frame).
+// uploaded yet draws as it was (or unpainted). In a store given copies
+// (set_copy: the terrain's paint), the bytes a tile waits with are kept for
+// the next once uploaded (`k_spare` of them: no allocation a tile while as
+// many are set a frame as are uploaded), and those past that are freed a
+// few an update (thousands of tiles gone at once free nothing in their
+// frame; past `k_most_freeing` waiting, at once). A store only ever given
+// its vectors (set) frees them as they are uploaded or taken away.
 #pragma once
 
 #include "giant/render/renderer.h"
@@ -40,6 +42,7 @@ public:
     void clear();
     static constexpr usize k_spare = 256;         // buffers kept for the next tiles
     static constexpr usize k_frees_per_frame = 16; // of those past that, freed an update
+    static constexpr usize k_most_freeing = 8192;  // waiting to be freed at most (updates may stop)
     usize spare() const { return m_spare.size(); }
     usize freeing() const { return m_trash.size(); }
     usize tiles() const { return m_tiles.size(); }
@@ -88,6 +91,7 @@ private:
     // passed over (Tile::waiting says whether a key still counts).
     std::vector<Key> m_waiting;
     usize m_waiting_gone = 0;                 // of m_waiting: removed since
+    bool m_keeps = false;                     // set_copy was called: buffers are kept and freed in shares
     std::vector<std::vector<u8>> m_spare;     // block_bytes() each, for the next tiles set
     std::vector<std::vector<u8>> m_trash;     // to free, k_frees_per_frame an update
     std::vector<u32> m_free;     // blocks no tile has

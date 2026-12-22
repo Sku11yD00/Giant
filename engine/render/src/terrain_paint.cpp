@@ -59,6 +59,7 @@ bool GroundTileStore::set(i32 x, i32 z, std::vector<u8> weights) {
 
 bool GroundTileStore::set_copy(i32 x, i32 z, std::span<const u8> weights) {
     if (m_samples == 0 || weights.empty() || weights.size() != block_bytes()) return false;
+    m_keeps = true;
     std::vector<u8> own;
     if (!m_spare.empty()) {
         own = std::move(m_spare.back());
@@ -70,6 +71,10 @@ bool GroundTileStore::set_copy(i32 x, i32 z, std::span<const u8> weights) {
 
 void GroundTileStore::let_go(std::vector<u8>& weights) {
     if (weights.capacity() == 0) return;
+    if (!m_keeps || m_trash.size() >= k_most_freeing) {
+        weights = {}; // freed here, as before there were copies
+        return;
+    }
     if (m_spare.size() < k_spare && weights.capacity() >= block_bytes() && weights.capacity() <= block_bytes() * 2) {
         m_spare.push_back(std::move(weights));
     } else {

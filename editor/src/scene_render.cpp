@@ -2465,7 +2465,7 @@ void TerrainPaintSync::update(world::Terrain& terrain, const world::GroundRecipe
         const world::CellCoord c = m_to_send.front();
         const world::Terrain::Paint* p = terrain.find(c) != nullptr ? terrain.paint(c) : nullptr;
         const usize cost = p != nullptr && !p->empty() ? p->size() : usize{m_samples} * m_samples * world::k_paint_channels / 16;
-        if (bytes > 0 && bytes + cost > k_send_bytes) break; // at least one an update
+        if (bytes > 0 && bytes + cost > send_bytes) break; // at least one an update
         m_to_send.pop_front();
         m_to_send_set.erase(c);
         bytes += cost;

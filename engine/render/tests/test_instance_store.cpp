@@ -344,6 +344,9 @@ GIANT_TEST("ground tile store: uploaded tiles' bytes are kept for the next; thou
         return out.sent / bytes;
     };
     using Store = render::GroundTileStore;
+    // A store only given vectors keeps none (the foliage's: nothing would take them).
+    GIANT_CHECK(store.set(0, 9, tile) && frame(u64{1} << 20) == 1 && store.spare() == 0 && store.freeing() == 0);
+    GIANT_CHECK(store.set(0, 9, {}));
     // Copies wait in their own buffers, which are kept once uploaded.
     for (i32 x = 0; x < 40; ++x) GIANT_CHECK(store.set_copy(x, 0, tile));
     GIANT_CHECK(!store.set_copy(0, 0, {}) && !store.set_copy(0, 0, std::span<const u8>(tile).first(8)));

@@ -455,6 +455,8 @@ public:
     // thousand tiles at once reaches the renderer over the next frames, in the order it
     // changed.
     static constexpr usize k_send_bytes = usize{4} << 20;
+    static constexpr usize k_loading_send_bytes = usize{64} << 20; // behind a loading screen
+    usize send_bytes = k_send_bytes;
     usize path_tiles() const { return m_tiles.size(); }   // tiles some painted trail or road reaches
     usize waiting() const { return m_waiting.size(); }    // of those, not painted as they are yet
     static constexpr usize k_batch = 16;                  // tiles a worker's batch
