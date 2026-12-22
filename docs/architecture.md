@@ -500,11 +500,13 @@ an offline cooker can use it without a device.
   sizes, plain and turned (gpu::TerrainLayer is 144 bytes). Nearer, where
   a layer's own size still shows, the same stone a repeat on gave rows of
   stones over level ground: there the layer's colour is brightened and
-  darkened by its own image at the two larger sizes (near variation, 0.55
-  of the image against its average, held to 0.6 and 1.45), each blurred
+  darkened by its own image at the two larger sizes (near variation: the
+  image against its average, the two together held to 0.7 and 1.4), each blurred
   to blotches no finer than a twelfth of its repeat so no large stones
   ghost through: two samples of coarse mip levels and the average, from
-  above only, and none where far tiling is off. A layer with
+  above only (less on steep ground, none on a cliff's face), and none
+  where far tiling is off; a size is never varied by itself, so nothing
+  steps where it takes over. A layer with
   relief keeps its own size to 64 m (`render::TerrainLayer::far_from`:
   the tiles by the camera, where its stones are more than a pixel or two;
   all in by 80 m); layers' height-blended edges keep the layer's

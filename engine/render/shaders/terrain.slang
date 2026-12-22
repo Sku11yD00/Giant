@@ -100,11 +100,13 @@ float2 terrain_fold(float3 n) {
 // image at the larger sizes, blurred to blotches (never finer than k_near_vary_blur of a repeat, so
 // no ghosts of large stones), against the image's average: the same stone no longer looks the same
 // a repeat on, which breaks the rows of stones seen low over the ground. Two blurred samples and
-// the average, from above only; off with far tiling (far_tiling 1).
-static const float k_near_vary = 0.55;
+// the average, from above only (steep ground, drawn from its sides, takes less of it and a cliff
+// none: no streaks down its face); off with far tiling (far_tiling 1). At full strength the near
+// ground's blotches are the far size's own, so nothing changes where that size takes over.
+static const float k_near_vary = 1.0;
 static const float k_near_vary_blur = 1.0 / 12.0;
-static const float k_near_vary_least = 0.6;
-static const float k_near_vary_most = 1.45;
+static const float k_near_vary_least = 0.7; // (the two sizes together)
+static const float k_near_vary_most = 1.4;
 static const float k_macro_period = 4096.0;   // metres: camera_xz's (renderer.cpp)
 static const float k_terrain_min_weight = 0.004;
 
@@ -649,7 +651,7 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
             const bool has_ao = (l.textures.w & k_layer_occlusion) != 0u;
             // Near variation (above): the larger sizes' blotches, one a size.
             float2 vary = float2(1.0, 1.0);
-            if (size < 2u && l.far_tiling > 1.01 && l.textures.x != k_no_texture) {
+            if (size < 2u && b.y > 0.0 && l.far_tiling > 1.01 && l.textures.x != k_no_texture) {
                 const float3 luma = float3(0.2126, 0.7152, 0.0722);
                 const float mean =
                     max(dot(read_texture_nonuniform(l.textures.x).SampleLevel(get_sampler(k_sampler_anisotropic_wrap), float2(0.5, 0.5), 16.0).rgb,
@@ -667,9 +669,12 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                         uy *= max(1.0, k_near_vary_blur / max(length(uy), 1e-6));
                         const float there =
                             dot(terrain_sample(l.textures.x, terrain_turn(world.xz, top.zw) * inv + top.xy, ux, uy).rgb, luma);
-                        vary[v - 1u] = clamp(lerp(1.0, there / mean, k_near_vary), k_near_vary_least, k_near_vary_most);
+                        vary[v - 1u] = lerp(1.0, there / mean, k_near_vary * b.y);
                     }
                 }
+                // (Held together: x is what the layer's own size takes, y what the first larger one does.)
+                vary.x = clamp(vary.x * vary.y, k_near_vary_least, k_near_vary_most);
+                vary.y = clamp(vary.y, k_near_vary_least, k_near_vary_most);
             }
             // (One size for most pixels; the next one too where it is fading in.)
             [unroll]
@@ -697,7 +702,7 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                             const float2 uy = k == 0u ? terrain_turn(gy.xz, top.zw) : (k == 1u ? float2(gy.z, -gy.y) : float2(gy.x, -gy.y));
                             float3 ck = l.color;
                             if (l.textures.x != k_no_texture) ck *= terrain_sample(l.textures.x, uv, ux, uy).rgb;
-                            ck *= at == 0u ? vary.x * vary.y : vary.y;
+                            ck *= at == 0u ? vary.x : (at == 1u ? vary.y : 1.0); // (the last size is itself)
                             float rk = l.rough;
                             float ak = 1.0;
                             if (l.textures.z != k_no_texture) {
