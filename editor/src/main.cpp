@@ -801,10 +801,10 @@ int run(const Options& options) {
     // (Made once: whether something solid stands between the eyes and a use point, its own entity apart.)
     const std::function<bool(const DVec3&, const DVec3&, u64)> use_blocked = [&physics](const DVec3& from, const DVec3& to, u64 entity) {
         const DVec3 d = to - from;
-        const double far = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
-        const double reach = far - 0.25; // (what the point sits on does not hide it)
+        const double length = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+        const double reach = length - 0.25; // (what the point sits on does not hide it)
         if (!(reach > 0.0)) return false;
-        const Vec3 way{static_cast<float>(d.x / far), static_cast<float>(d.y / far), static_cast<float>(d.z / far)};
+        const Vec3 way{static_cast<float>(d.x / length), static_cast<float>(d.y / length), static_cast<float>(d.z / length)};
         sim::PhysicsWorld::RayFilter filter;
         const editor::PhysicsState* p = &physics;
         const u64* own = &entity;
