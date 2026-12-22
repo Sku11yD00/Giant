@@ -1053,6 +1053,31 @@ struct UsePoint {
 // 0 to 3600.
 std::string use_problem(const UsePoint& point);
 
+// A way for walkers the ground does not give (nav/nav.h's links): from one
+// point to another, a jump over a gap, a drop off a ledge, a climb. Its ends
+// are where one stands (the ground's height there is what counts; y is for
+// whoever draws it).
+enum class NavLinkKind : u8 { jump, drop, climb };
+const char* to_string(NavLinkKind kind);
+std::optional<NavLinkKind> nav_link_kind_from_string(std::string_view text);
+inline constexpr usize k_max_nav_links = 4096;
+inline constexpr float k_max_nav_link_length = 64.0f; // metres between its ends, over the ground
+inline constexpr float k_max_nav_link_cost = 10000.0f;
+struct NavLink {
+    std::string name; // unique in the scene
+    DVec3 from{};
+    DVec3 to{};
+    bool both_ways = false; // a drop is one way as made; a jump or a ladder is often both
+    NavLinkKind kind = NavLinkKind::jump; // how a walker crosses: a hop in an arc, a step off and a fall, straight up or down at a climb's pace
+    float cost = 0.0f;   // metres on top of its length: how much rather a walker walks round (0 to k_max_nav_link_cost)
+    bool enabled = true; // off: as if it were not there (a drawbridge up)
+    bool operator==(const NavLink&) const = default;
+};
+// What is wrong with one (empty: nothing): a name of 1 to k_max_name_bytes on
+// one line, finite ends within 1e8 no more than k_max_nav_link_length apart
+// over the ground and at least a metre, a cost of 0 to k_max_nav_link_cost.
+std::string nav_link_problem(const NavLink& link);
+
 // A character's animations made after it, in files of their own (Character
 // Creator's "Motion" export, a walk from elsewhere): each file's clips are
 // added to the character's, joint by joint by name (the editor's
@@ -1440,6 +1465,7 @@ public:
     std::vector<TriggerZone> triggers;
     // Use points, by name in creation order (not tracked: compare).
     std::vector<UsePoint> uses;
+    std::vector<NavLink> nav_links;
     // Characters' animations in files of their own, by mesh (sorted), each
     // once. Changed only by set_character_animations, which gives the list
     // a stamp no list has had before (copies keep theirs; an empty list
@@ -1606,6 +1632,7 @@ struct WorldIndex {
     std::vector<Language> languages;
     std::vector<TriggerZone> triggers;
     std::vector<UsePoint> uses;
+    std::vector<NavLink> nav_links;
     std::vector<CharacterAnimations> character_animations;
     std::vector<Water> water;
     std::vector<Place> places;
