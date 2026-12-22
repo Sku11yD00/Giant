@@ -136,6 +136,30 @@ bool named_as_glass(std::string_view name) {
     return glass();
 }
 
+// A material named as leaves ("MI_Maple_Leaf_Master", "PineNeedles", "foliage_02"; not "leaflet_paper"
+// only because that too would be right, nor "leather"): a word of its name, parted as for hair, is
+// one of these.
+bool named_as_leaves(std::string_view name) {
+    const auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+    const auto capital = [](char c) { return c >= 'A' && c <= 'Z'; };
+    std::string word;
+    const auto leaves = [&] {
+        for (const char* other : {"leaf", "leafs", "leaves", "foliage", "needle", "needles", "frond", "fronds", "petal", "petals"}) {
+            if (word == other) return true;
+        }
+        return false;
+    };
+    for (usize i = 0; i < name.size(); ++i) {
+        const char c = name[i];
+        if (!letter(c) || (capital(c) && i > 0 && letter(name[i - 1]) && !capital(name[i - 1]))) {
+            if (leaves()) return true;
+            word.clear();
+        }
+        if (letter(c)) word.push_back(capital(c) ? static_cast<char>(c - 'A' + 'a') : c);
+    }
+    return leaves();
+}
+
 // `part`: one part of a mesh drawn in parts after the first, which keeps
 // what the file says of its surface: a cut-out or blended material with a
 // base colour map is cut out by the map's alpha (at the file's cutoff or,
@@ -655,7 +679,18 @@ std::optional<AssemblySource> read_assembly(const std::string& path, std::string
             }
         }
         if (!source.look && !imported.materials.empty()) {
-            source.look = file_material(imported.materials[own], to_utf8(mesh), true, source.warnings);
+            // (As a part: cut out by its map where its file says so.)
+            source.look = file_material(imported.materials[own], to_utf8(mesh), true, source.warnings, true);
+            // Leaves by their name (a pack's "..._Leaf_..." material): lit from both sides, light
+            // through them, and one rounded crown as the engine's own trees' leaves are, which
+            // also makes them layers to the shading (samples.slang: a pixel of leaf over leaf is
+            // shaded once or twice, not three times; the owner's machine, 2026-12-21: a wood of a
+            // Fab maple with none of this cost 31 ms of 47 in shading from above at 4K).
+            if (named_as_leaves(imported.materials[own].name) && !source.look->glass && !source.look->hair_cards) {
+                source.look->two_sided = true;
+                if (source.look->translucency <= 0.0f) source.look->translucency = 0.35f;
+                if (source.look->canopy <= 0.0f) source.look->canopy = 0.5f;
+            }
         } else if (source.look && !imported.materials.empty() && !source.assembly.parts.empty() &&
                    imported.materials[own].name != first_look_name) {
             source.warnings.push_back("part \"" + part.name + "\" has its own look (\"" + imported.materials[own].name +
