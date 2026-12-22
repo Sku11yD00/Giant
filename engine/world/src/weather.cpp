@@ -722,8 +722,14 @@ SnowHaze snow_haze(const Weather& w, float snow_cover) {
     const float base = std::isfinite(w.cloud_base) ? std::clamp(w.cloud_base, 100.0f, 10000.0f) : 1500.0f;
     // Falling: flakes in the air, more of them seen the harder the wind
     // drives them (sight about 3 / density).
-    const float falling_snow = snow * (0.0015f + 0.0008f * std::min(wind, 25.0f)) + falling(w).rain * 0.0025f;
+    const float falling_snow = snow * (0.0015f + 0.0008f * std::min(wind, 25.0f));
     const float fall_falloff = std::log(2.0f) / (0.5f * base);
+    // Rain's haze: sight about 1.7 km in a downpour, and thinning within a few hundred metres
+    // of the ground (the rain higher up is the clouds' own, drawn with them: as deep as the
+    // snow's, 2.7 optical depths straight up under a thunderhead's 1.5 km base, it hid the
+    // storm from anyone standing in its rain; the sky there was the fog's colour).
+    const float rain_haze = falling(w).rain * 0.0018f;
+    const float rain_falloff = std::log(2.0f) / std::min(0.5f * base, 200.0f);
     // Blown off the ground: a drift tens of metres deep in a gale, of dry
     // snow only (a thawing cover sticks). (The fog thins with height above
     // the weather's ground level, not above the ground under it: a drift kept
@@ -733,10 +739,12 @@ SnowHaze snow_haze(const Weather& w, float snow_cover) {
     const float blown = lifted * 0.012f;
     const float blown_falloff = std::log(2.0f) / 60.0f;
     SnowHaze h;
-    h.density = falling_snow + blown;
+    h.density = falling_snow + rain_haze + blown;
     h.blown = lifted;
     // (Keeping the depth straight up: harmonic, not a density-weighted rate.)
-    h.falloff = h.density > 0.0f ? h.density / (falling_snow / fall_falloff + blown / blown_falloff) : 0.0f;
+    h.falloff = h.density > 0.0f
+                    ? h.density / (falling_snow / fall_falloff + rain_haze / rain_falloff + blown / blown_falloff)
+                    : 0.0f;
     return h;
 }
 

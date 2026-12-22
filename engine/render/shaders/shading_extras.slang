@@ -335,7 +335,7 @@ float hair_shade(Extras e, float3 sun_direction, float3 world) {
 float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pixel, out float through, out float first,
                       out float cloud_end, out float cloud_through) {
     // The scene fogged over its whole distance, then the clouds over it,
-    // themselves fogged only over the distance to the first of them.
+    // themselves fogged sample by sample in their march.
     // `through`: how much of the scene's own light comes through.
     // The clear air first (the physical sky's aerial perspective), then the fog.
     const Air air = aerial_at(s, pixel, distance < 1.0e30 ? distance : 0.0);
@@ -350,23 +350,29 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
     const bool shaded = shaft.a < 0.9999;
     const float shade = shaded ? fog_sun_share(s) * (1.0 - shaft.a) : 0.0;
     const float reach_t = shaded ? fog_transmittance(s, dir, min(distance, s.fog_light_far)) : 1.0;
-    color = color * t + fog * (1.0 - t - shade * (1.0 - reach_t));
+    float fog_lit; // (the share of the fog's light that is not in a storm's shade)
+    const float4 cloud = clouds_at(s, pixel, distance, first, cloud_end, fog_lit);
+    color = color * t + fog * ((1.0 - t - shade * (1.0 - reach_t)) * fog_lit);
+    if (fog_lit < 0.9999 && t < 0.9999) {
+        color += fog_shade_color(s, dir) * ((1.0 - t) * (1.0 - fog_lit));
+    }
     through = air_through * t;
-    const float4 cloud = clouds_at(s, pixel, distance, first, cloud_end);
     cloud_through = cloud.a;
     if (cloud.a >= 0.9999) {
         return color + shaft.rgb;
     }
     through = air_through * t * cloud.a;
-    const float near_t = fog_transmittance(s, dir, min(first, 30000.0));
-    const float near_reach_t = shaded ? fog_transmittance(s, dir, min(first, s.fog_light_far)) : 1.0;
-    // The clouds seen through the air before them (the scene's own air
-    // already holds that part's light, but only as much as the clouds let through).
-    const Air near_air = aerial_at(s, pixel, first);
+    // The clouds as the march saw them through the air and the fog before them (cs_clouds,
+    // each sample at its own distance: the scene's own air and fog already hold their part's
+    // light, but only as much as the clouds let through).
     // (By night as the rods see it: the air's tint over the moonlit clouds goes grey with them.)
-    const float3 cloud_light = night_seen_by(s.night, cloud.rgb * near_air.through + near_air.light * (1.0 - cloud.a));
-    color = color * cloud.a + cloud_light * near_t +
-            fog * ((1.0 - near_t - shade * (1.0 - near_reach_t)) * (1.0 - cloud.a));
+    color = color * cloud.a + night_seen_by(s.night, cloud.rgb);
+    if (shaded) {
+        // (The fog before the clouds darker by the share of it the sun does not reach, as the
+        // fog over the scene beside them is: the light shafts.)
+        const float near_reach_t = fog_transmittance(s, dir, min(first, s.fog_light_far));
+        color = max(color - fog * (shade * (1.0 - near_reach_t) * (1.0 - cloud.a) * fog_lit), float3(0.0, 0.0, 0.0));
+    }
     return color + shaft.rgb;
 }
 
