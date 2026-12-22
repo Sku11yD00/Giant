@@ -63,7 +63,7 @@ struct RopeStats {
     u32 simulated = 0; // last step: lines that moved
     u32 asleep = 0;    // last step: within reach but resting
     u32 steps = 0;     // last step: fixed steps taken
-    u32 grounded = 0;  // last step: points lying on the ground
+    u32 grounded = 0;  // last step: points lying on the ground, of the lines in reach (those asleep too)
     u64 resets = 0;    // in all: lines put back at rest after going wrong (numbers not finite)
 };
 

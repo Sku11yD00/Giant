@@ -401,3 +401,21 @@ GIANT_TEST("rope: a free rope whose end is set upwards hangs down without its si
     GIANT_CHECK(ropes.find(1)->points().back().y < -1.5f);
     GIANT_CHECK(least > 0.95f); // from one frame to the next a side of it barely turns
 }
+
+GIANT_TEST("rope: one end loose and longer than its drop, it comes to lie on the ground and says so") {
+    Ropes ropes;
+    world::RopeSettings s;
+    s.end = {6.0f, 0.0f, 0.0f};
+    s.hold_end = false;
+    s.slack = 1.25f; // 7.5 m of rope
+    s.thickness = 0.04f;
+    world::Transform high;
+    high.position = {0.0, 4.0, 0.0}; // from four metres up: the rest lies on the ground
+    ropes.set(1, s, high);
+    const Ropes::Ground flat = [](double, double) { return std::optional<double>(0.0); };
+    run(ropes, {}, 24.0f, &flat);
+    const Ropes::Line& line = *ropes.find(1);
+    // Asleep by now, and still counted as lying there (the count is not only of the lines that moved).
+    GIANT_CHECK(line.asleep() && ropes.stats().asleep == 1 && ropes.stats().simulated == 0);
+    GIANT_CHECK(line.grounded() >= 8 && ropes.stats().grounded == line.grounded());
+}
