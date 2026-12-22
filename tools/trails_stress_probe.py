@@ -143,7 +143,10 @@ def main() -> int:
             again, again_ms = timed("set_ground_recipe", {"steps": steps})  # (nothing changed: should be near free)
             row(f"A {count} trails", metres=round(metres), make_ms=round(ms), same_again_ms=round(again_ms, 1),
                 frames_before=before, frames_after=after, gpu_ms=gpu())
-            if again_ms > max(50.0, ms * 0.2):
+            # (A command's answer waits for a frame, and the list itself is sent and read again:
+            # only what it costs past a command that does nothing counts.)
+            idle = min(timed("get_engine_info", {})[1] for _ in range(5))
+            if again_ms - idle > max(50.0, ms * 0.2):
                 problem(f"A: giving the same {count} trails again took {again_ms:.0f} ms (first time {ms:.0f})")
             saved, save_ms = timed("save_scene", {"path": os.path.join(out, f"a{count}.json").replace("\\", "/")})
             row(f"A {count} trails saved", save_ms=round(save_ms),
@@ -487,11 +490,99 @@ def main() -> int:
         editor.hover(20)
         shot("after_stop", [c["x"] - 16, 6, c["z"] - 12], [c["x"], 0, c["z"]])
 
+    def section_i():
+        """Pictures of everything together (a real GPU): worn roads and a trail with trailside scatter, a baked
+        stretch that stays while the rest changes, then stomps on live and baked parts."""
+        if not real:
+            row("I skipped", why="no real GPU")
+            return
+        ground(size=256)
+        main_path = [{"x": -220 + 11 * k, "z": 50 * math.sin(k * 0.22), "width": 7} for k in range(41)]
+        steps = [
+            {"kind": "path", "name": "main road", "path": main_path, "surface": "road", "layer": 1, "falloff": 6,
+             "wear": 0.7},
+            {"kind": "path", "name": "side road", "surface": "road", "layer": 1, "falloff": 6, "wear": 0.3,
+             "path": [{"x": 20 + 25 * math.sin(k * 0.25), "z": -210 + 10.5 * k, "width": 5} for k in range(41)]},
+            trail("path", [{"x": -150 + 6 * k, "z": -120 + 5 * k + 12 * math.sin(k * 0.5), "width": 2.5}
+                           for k in range(30)], wear=0.8),
+        ]
+        _, ms = timed("set_ground_recipe", {"steps": steps})
+        row("I roads made", ms=round(ms))
+        tool("add_scatter_layer", {"name": "grass", "dense": True, "reach": 160, "spacing": 0.3, "density": 0.9,
+                                   "items": [{"shape": "cube", "scale": [0.1, 0.5], "base_color": [0.2, 0.45, 0.1]}]})
+        grey, brown = [0.42, 0.41, 0.4], [0.3, 0.2, 0.12]
+        _, ms = timed("add_scatter_biome", {"preset": "trailside", "items": {
+            "rocks": [{"shape": "sphere", "scale": [0.3, 0.9], "base_color": grey}],
+            "roots": [{"shape": "cube", "scale": [0.2, 0.5], "base_color": brown}],
+            "sticks": [{"shape": "cube", "scale": [0.08, 0.2], "base_color": brown}],
+            "pebbles": [{"shape": "sphere", "scale": [0.05, 0.15], "base_color": grey}]}})
+        row("I trailside made", ms=round(ms))
+        tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
+
+        def shot(name, position, look):
+            h = heights([[position[0], position[2]], [look[0], look[2]]])
+            eye = [position[0], (h[0] or 0) + position[1], position[2]]
+            tool("set_camera", {"position": eye, "look_at": [look[0], (h[1] or 0) + 0.5, look[2]]})
+            time.sleep(1.5)
+            editor.hover(60)
+            tool("capture_screenshot", {"max_width": 1920, "file_name": f"all_{name}"})
+            row(f"I {name}", gpu_ms=gpu(), frames=frames(60), roads=tool("get_terrain").get("roads"))
+
+        a, b, c = main_path[10], main_path[14], main_path[20]
+        t = steps[2]["path"][12]
+        shot("road_along", [a["x"], 1.7, a["z"]], [b["x"], 0, b["z"]])
+        shot("road_edge", [b["x"] + 2, 1.2, b["z"] - 7], [b["x"] + 8, 0, b["z"] + 1])
+        shot("road_high", [b["x"] - 30, 25, b["z"] - 40], [c["x"], 0, c["z"]])
+        shot("trail", [t["x"] - 8, 2.0, t["z"] - 8], [t["x"] + 3, 0, t["z"] + 2])
+        shot("above", [0, 200, 0], [1, 0, 0])
+        # (Bake the main road's first half, then change the rules and the path: the baked half stays.)
+        baked, ms = timed("bake_path", {"name": "main road", "mode": "stretch", "from": 0, "to": 250})
+        row("I bake 250 m", ms=round(ms), decals=baked.get("decals"), items=baked.get("items"), length=baked.get("length"))
+        nxt, ms = timed("bake_path", {"name": "main road", "mode": "next", "length": 64})
+        row("I bake next 64 m", ms=round(ms), decals=nxt.get("decals"), items=nxt.get("items"))
+        recipe = tool("get_ground_recipe")["steps"]
+        recipe[0]["wear"] = 0.1
+        for p in recipe[0]["path"][30:]:
+            p["z"] += 12
+        _, ms = timed("set_ground_recipe", {"steps": recipe})
+        row("I rules changed with a baked stretch", ms=round(ms))
+        shot("baked_along", [a["x"], 1.7, a["z"]], [b["x"], 0, b["z"]])
+        shot("baked_high", [b["x"] - 30, 25, b["z"] - 40], [c["x"], 0, c["z"]])
+        # (Stomps: footprints and a crater on the baked road, a footprint and a crater on the live trail.)
+        tool("simulate", {"on": True})
+        editor.hover(30)
+        for k in range(6):
+            p, q = main_path[11 + k // 2], main_path[12 + k // 2]
+            f = (k % 2) * 0.5
+            x, z = p["x"] + (q["x"] - p["x"]) * f, p["z"] + (q["z"] - p["z"]) * f
+            _, ms = timed("dent_ground", {"point": [x + (3.5 if k % 2 else -3.5), 0, z], "radius": 1.2, "depth": 0.45,
+                                         "stretch": 2.5, "yaw": 80})
+            row(f"I footprint {k}", ms=round(ms, 1))
+            editor.hover(5)
+        shot("footprints", [a["x"], 3.0, a["z"]], [b["x"], 0, b["z"]])
+        _, ms = timed("dent_ground", {"point": [c["x"], 0, c["z"] + 3], "radius": 7, "depth": 2.5})
+        row("I crater on the baked road", ms=round(ms, 1))
+        editor.hover(30)
+        shot("crater", [c["x"] - 16, 6, c["z"] - 12], [c["x"], 0, c["z"]])
+        shot("crater_close", [c["x"] - 9, 2.2, c["z"] + 3], [c["x"], 0, c["z"]])
+        shot("crater_steep", [c["x"] + 3, 1.5, c["z"] - 9], [c["x"] + 1, -1.5, c["z"] + 1])
+        tool("dent_ground", {"point": [t["x"], 0, t["z"]], "radius": 1.2, "depth": 0.4, "stretch": 2.5, "yaw": 40})
+        tool("dent_ground", {"point": [t["x"] + 5, 0, t["z"] + 4], "radius": 3, "depth": 1.2})
+        editor.hover(30)
+        shot("trail_stomped", [t["x"] - 8, 4, t["z"] - 8], [t["x"] + 3, 0, t["z"] + 2])
+        tool("simulate", {"on": False})
+        editor.hover(20)
+        shot("after_stop", [c["x"] - 16, 6, c["z"] - 12], [c["x"], 0, c["z"]])
+        gone, ms = timed("unbake_path", {"name": "main road"})
+        row("I unbake", ms=round(ms), removed=gone.get("removed"))
+        shot("unbaked_along", [a["x"], 1.7, a["z"]], [b["x"], 0, b["z"]])
+
     try:
         info = tool("get_engine_info")
         row("start", adapter=info.get("adapter"), backend=info.get("backend"), version=info.get("version"))
         for letter, fn in (("A", section_a), ("B", section_b), ("C", section_c), ("D", section_d),
-                           ("E", section_e), ("F", section_f), ("G", section_g), ("H", section_h)):
+                           ("E", section_e), ("F", section_f), ("G", section_g), ("H", section_h),
+                           ("I", section_i)):
             if letter in sections:
                 safe(letter, fn)
         errors = [line for line in tool("get_log").get("lines", []) if "error" in str(line).lower()][:20]
