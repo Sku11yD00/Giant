@@ -6,6 +6,7 @@
 #include "../src/clock_state.h"
 #include "../src/editor_commands.h"
 #include "../src/far_ground.h"
+#include "../src/checkpoint_state.h"
 #include "../src/game_saves.h"
 #include "../src/hand_state.h"
 #include "../src/ride_state.h"
@@ -647,6 +648,91 @@ GIANT_TEST("game saves: the player is put back as it was: on a wall, in the air,
                 std::ofstream(e.path(), std::ios::binary) << "{\"feet\": [0, 0, 0]}"; // (missing keys: refused)
         }
         GIANT_CHECK(!run("load_game", {{"slot", "air"}, {"wait", true}}).ok);
+    }
+    std::error_code error;
+    std::filesystem::remove_all(folder, error);
+}
+
+GIANT_TEST("game saves: the checkpoint reached and the respawns counted come back; a save from before any has none") {
+    const std::filesystem::path folder = fresh_folder();
+    {
+        PhysicsState physics;
+        PlayState play{physics};
+        WorldStreaming streaming;
+        GameSaves saves;
+        CheckpointState checkpoints;
+        EditorState state;
+        state.physics = &physics;
+        state.play = &play;
+        state.world = &streaming;
+        state.saves = &saves;
+        state.checkpoints = &checkpoints;
+        ai::CommandRegistry commands;
+        register_scene_commands(commands, state);
+        register_physics_commands(commands, state);
+        register_save_commands(commands, state);
+        register_checkpoint_commands(commands, state);
+        const auto run = [&](const char* name, const Json& args = Json::object()) {
+            return commands.execute(name, args, {});
+        };
+        world::Scene& scene = state.scene;
+        world::Entity floor;
+        floor.shape = world::Shape::plane;
+        floor.transform.position = {32.0, 0.0, 32.0};
+        floor.transform.scale = {60.0f, 1.0f, 60.0f};
+        scene.add(floor);
+        GIANT_CHECK(streaming.create(folder, scene, state.scene_generation, {}).error.empty());
+        const auto frame = [&] {
+            play.before_step(scene, state.camera, state.scene_generation, 1.0 / 60.0);
+            physics.update(scene, scene.take_changes(), 1.0 / 60.0);
+            play.after_step(state.camera, 1.0 / 60.0);
+            checkpoints.update(state);
+            saves.update(state, 1.0 / 60.0);
+        };
+        const auto settle = [&] {
+            for (int i = 0; i < 30 && play.waiting_for_ground(); ++i) frame();
+            frame();
+        };
+        frame();
+        state.camera.position = {20.0, 5.0, 32.0};
+        GIANT_CHECK(run("play", {{"on", true}}).ok);
+        settle();
+        // Saved before any checkpoint: a load of it has none.
+        GIANT_CHECK(run("save_game", {{"slot", "early"}, {"wait", true}}).ok);
+        ai::CommandResult r = run("set_checkpoint", {{"name", "well"}, {"position", {40.0, 3.0, 40.0}}, {"yaw", 75}});
+        GIANT_CHECK(r.ok && r.value["changed"] == true);
+        GIANT_CHECK(run("respawn", {{"fade", 0}}).ok && run("respawn", {{"fade", 0}}).ok);
+        settle();
+        GIANT_CHECK(run("save_game", {{"slot", "late"}, {"wait", true}}).ok);
+        // Stopped: forgotten. Loaded: there again, for the play the load starts.
+        GIANT_CHECK(run("play", {{"on", false}}).ok);
+        frame();
+        GIANT_CHECK(!checkpoints.reached());
+        r = run("load_game", {{"slot", "late"}, {"wait", true}});
+        GIANT_CHECK(r.ok && play.playing());
+        settle();
+        r = run("get_checkpoint");
+        GIANT_CHECK(r.ok && r.value["checkpoint"]["name"] == "well" && r.value["checkpoint"]["yaw"] == 75.0 && r.value["respawns"] == 2);
+        GIANT_CHECK_NEAR(r.value["checkpoint"]["position"][0].get<double>(), 40.0, 1e-6);
+        // A respawn after the load goes there.
+        GIANT_CHECK(run("travel_player", {{"position", {10.0, 3.0, 10.0}}}).ok);
+        r = run("respawn", {{"fade", 0}});
+        GIANT_CHECK(r.ok && r.value["from"] == "checkpoint" && r.value["respawns"] == 3);
+        settle();
+        GIANT_CHECK(std::fabs(play.player()->position.x - 40.0) < 0.05 && std::fabs(play.player()->position.z - 40.0) < 0.05);
+        // The earlier save over it: none again.
+        r = run("load_game", {{"slot", "early"}, {"wait", true}});
+        GIANT_CHECK(r.ok && play.playing());
+        settle();
+        r = run("get_checkpoint");
+        GIANT_CHECK(r.ok && r.value["checkpoint"].is_null() && r.value["respawns"] == 0 && r.value["from"] == "began");
+        // A bad checkpoint section is refused whole.
+        GIANT_CHECK(run("play", {{"on", false}}).ok);
+        for (const auto& e : std::filesystem::directory_iterator(folder / "saves" / "late" / "sections")) {
+            if (e.path().filename().string().rfind("checkpoint.", 0) == 0)
+                std::ofstream(e.path(), std::ios::binary) << "{\"reached\": {\"name\": \"x\", \"position\": [0, 0, 0], \"yaw\": 900}, \"respawns\": 0}";
+        }
+        GIANT_CHECK(!run("load_game", {{"slot", "late"}, {"wait", true}}).ok);
     }
     std::error_code error;
     std::filesystem::remove_all(folder, error);

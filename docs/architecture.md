@@ -10992,6 +10992,24 @@ and load, settings), which also route the real mouse and keys to screens.
   world's bind on it runs while no point is shown. What a play did to the
   points (used, cooling, turned off) is forgotten when play stops or a
   game is loaded.
+- **Checkpoints and respawn.** While a world is played, `CheckpointState`
+  (`editor/src/checkpoint_state.h`) holds the last place the game marked
+  as reached (`set_checkpoint`: a trigger zone's or a use point's action,
+  a key; where the player stands, or a place given; told apart by name,
+  so a zone walked into twice says "Checkpoint reached" once) and
+  `respawn` puts the player back: at the checkpoint, else the world's
+  player start, else where this play began (taken once the player is
+  first put down). Putting back is `PlayState::travel` (still, off any
+  wall or carrier, the world there waited for: a game's loading screen
+  stands meanwhile), the view fading in from black. The pause menu has it
+  as a button. Falling out of the world is a trigger zone under it whose
+  `on_enter` is `respawn`; nothing is watched each frame for it. A play
+  that starts or stops forgets the checkpoint; a game save keeps it and
+  the count of respawns (section `checkpoint`, only while playing), and a
+  load restores them for the play it starts. Only the player is put back:
+  the world is as it was (a load puts a world back). Not there yet:
+  health and dying, a checkpoint that saves the game by itself, what a
+  respawn costs or resets.
 - **Trigger zones.** A scene or world may hold zones that run commands
   as things go in or come out while it is played (`world::TriggerZone`,
   `Scene::triggers`, Godot's Area3D and s&box's triggers): a box (sides,

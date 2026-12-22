@@ -81,6 +81,7 @@
 #include "photo_mode.h"
 #include "trigger_state.h"
 #include "use_state.h"
+#include "checkpoint_state.h"
 #include "order_state.h"
 #include "ride_state.h"
 #include "footfall_state.h"
@@ -786,6 +787,8 @@ int run(const Options& options) {
     editor::TriggerState triggers; // trigger zones while playing (set_trigger)
     state.triggers = &triggers;
     editor::UseState uses; // use points while playing (set_use)
+    editor::CheckpointState checkpoints; // the checkpoint reached while playing (set_checkpoint, respawn)
+    state.checkpoints = &checkpoints;
     state.uses = &uses;
     bool pad_last = false; // the player's last input was a gamepad's (the use prompt names its button)
     u64 prompt_words = 0;  // the game's languages and the player's pick when the prompt was last made
@@ -1856,6 +1859,7 @@ int run(const Options& options) {
             watch.drawn = {&growth.poses(), &cutscenes.poses(), &physics.poses(), &ragdolls.poses(), &walkers.poses(), &swing.poses()};
             (void)triggers.update(state.scene, watch, commands, game_delta, keys_may_run);
         }
+        checkpoints.update(state); // (a play begun or stopped forgets the last one's)
         // Use points: the one the player could use now found, and its prompt shown (a menu, photo mode
         // or a cutscene that has the player: none).
         if (!play.playing()) {
