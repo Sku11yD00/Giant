@@ -301,18 +301,22 @@ float4 terrain_sample(uint descriptor, float2 uv, float2 gx, float2 gy) {
 
 // Whether a visibility buffer entry (x 0: nothing drawn) is of an instance
 // with a terrain material.
-// (Or of a laid instance, a road: its soft edge takes the ground's shading under it, cs_terrain.)
-bool is_ground(uint2 vis) {
+// What a visibility buffer entry is to this pass: 0 nothing of its, 1 the ground, 2 a laid instance
+// (a road, not itself the ground: its soft edge takes the ground's shading under it, cs_terrain).
+uint ground_kind(uint2 vis) {
     if (vis.x == 0u) {
-        return false;
+        return 0u;
     }
     const uint instance = read_buffer(push.visible).Load(push.visible_offset + (vis.x - 1) * 8);
     const uint material = read_buffer(push.instances).Load(push.instance_offset + instance * k_instance_bytes + 52);
-    if ((material & 0x40000000u) != 0u) {
-        return true; // (laid: gpu::k_laid_bit)
-    }
     const uint material_at = push.material_offset + min(material & 0x3FFFFFFFu, push.material_count & 0xFFFFFFu) * k_material_bytes;
-    return (read_buffer(push.materials).Load(material_at + 48) & k_material_terrain) != 0u;
+    if ((read_buffer(push.materials).Load(material_at + 48) & k_material_terrain) != 0u) {
+        return 1u;
+    }
+    return (material & 0x40000000u) != 0u ? 2u : 0u; // (laid: gpu::k_laid_bit)
+}
+bool is_ground(uint2 vis) {
+    return ground_kind(vis) == 1u;
 }
 
 // --- Far grass (foliage.slang's growing rules, read from its kinds' gpu::FoliageGrow) ---
@@ -509,6 +513,33 @@ float far_grass(float3 world, float3 geo, float height, inout float3 color, inou
     return hidden;
 }
 
+// How much of the ground shows through a laid mesh at a pixel (common.slang's laid_ground_share
+// of its triangle's corners' softness there): 0 away from a soft edge.
+float laid_share(Frame f, uint2 vis, float2 position) {
+    const uint2 entry = read_buffer(push.visible).Load2(push.visible_offset + (vis.x - 1) * 8);
+    const Instance inst = load_instance(read_buffer(push.instances), push.instance_offset + entry.x * k_instance_bytes);
+    const MeshEntry mesh = load_mesh(read_buffer(push.meshes), push.mesh_offset + inst.mesh * k_mesh_bytes);
+    const Cluster cluster = load_cluster(read_buffer_nonuniform(mesh.clusters), entry.y & 0x7FFFFFFFu);
+    ByteAddressBuffer pool = read_buffer(f.pool);
+    const uint geometry = group_offset(mesh, cluster.group);
+    const uint3 corners = cluster_triangle(pool, geometry, cluster, vis.y);
+    float3 soft;
+    laid_uv(cluster_uv(pool, geometry, cluster, corners.x), soft.x);
+    laid_uv(cluster_uv(pool, geometry, cluster, corners.y), soft.y);
+    laid_uv(cluster_uv(pool, geometry, cluster, corners.z), soft.z);
+    if (!any(soft > 0.0)) {
+        return 0.0;
+    }
+    const float3 a = to_world(inst, cluster_position(pool, geometry, cluster, corners.x));
+    const float3 b = to_world(inst, cluster_position(pool, geometry, cluster, corners.y));
+    const float3 c = to_world(inst, cluster_position(pool, geometry, cluster, corners.z));
+    const float2 ndc = float2((position.x / f.width) * 2.0 - 1.0, 1.0 - (position.y / f.height) * 2.0);
+    const float3 dir = f.ray_x.xyz * ndc.x + f.ray_y.xyz * ndc.y + f.ray_z.xyz;
+    const float3 w = on_triangle(plane_barycentrics(dir, a, b, c).xyz);
+    const float3 world = a * w.x + b * w.y + c * w.z;
+    return laid_ground_share(dot(soft, w), world.xz + push.camera_xz);
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_terrain(uint3 id : SV_DispatchThreadID) {
@@ -518,7 +549,14 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
     }
     uint2 vis = read_texture_uint2(push.vis).Load(int3(int2(id.xy), 0));
     float2 position = float2(id.xy) + 0.5;
-    bool ground = is_ground(vis);
+    // The pixel's own surface: the ground, or a laid mesh's soft edge where the ground shows
+    // through it (its share: laid_share). Else the ground among the pixel's other samples.
+    const uint own = ground_kind(vis);
+    float laid_ground = -1.0; // (not a laid mesh's)
+    if (own == 2u) {
+        laid_ground = laid_share(f, vis, position);
+    }
+    bool ground = own == 1u || laid_ground > 0.0;
     if (!ground && push.sample_groups != k_no_texture) {
         const uint groups = read_texture_uint(push.sample_groups).Load(int3(int2(id.xy), 0));
         Texture2DMS<uint2> samples = read_texture_ms_uint2(push.sample_vis);
@@ -536,7 +574,15 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
         }
     }
     if (!ground) {
+        if (own == 2u) {
+            // (A laid mesh with none of the ground showing here: resolve.slang reads that, not what
+            // an earlier frame left.)
+            write_texture(push.normal)[id.xy] = float4(0.0, 0.0, 1.0, 0.0);
+        }
         return; // nothing drawn, or not the ground
+    }
+    if (own == 2u && !(laid_ground > 0.0)) {
+        laid_ground = -1.0; // (the ground of another sample is shaded: its own, whole)
     }
     const uint2 entry = read_buffer(push.visible).Load2(push.visible_offset + (vis.x - 1) * 8);
     const Instance inst = load_instance(read_buffer(push.instances), push.instance_offset + entry.x * k_instance_bytes);
@@ -555,23 +601,14 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
     const float3 object_normal = cluster_normal(pool, geometry, cluster, corners.x) * w3.x +
                                  cluster_normal(pool, geometry, cluster, corners.y) * w3.y +
                                  cluster_normal(pool, geometry, cluster, corners.z) * w3.z;
-    const float3 geo = safe_normalize(to_world_normal(inst, object_normal), float3(0.0, 1.0, 0.0));
-    const float3 world = a * w3.x + b3 * w3.y + c3 * w3.z; // camera-relative
-    // A laid mesh (a road): only its soft edge is shaded here, as the ground under it, and how
-    // much of the ground shows goes where the ground's own pixels keep far grass's light
-    // (resolve.slang mixes the road's look with it by that).
-    float laid_ground = -1.0; // (not a laid mesh)
-    if (inst.laid) {
-        float3 soft;
-        laid_uv(cluster_uv(pool, geometry, cluster, corners.x), soft.x);
-        laid_uv(cluster_uv(pool, geometry, cluster, corners.y), soft.y);
-        laid_uv(cluster_uv(pool, geometry, cluster, corners.z), soft.z);
-        laid_ground = laid_ground_share(dot(soft, w3), world.xz + push.camera_xz);
-        if (laid_ground <= 0.0) {
-            write_texture(push.normal)[id.xy] = float4(0.0, 0.0, 1.0, 0.0);
-            return;
-        }
+    float3 geo = safe_normalize(to_world_normal(inst, object_normal), float3(0.0, 1.0, 0.0));
+    if (laid_ground > 0.0 && geo.y < 0.5) {
+        geo = float3(0.0, 1.0, 0.0); // (a road's wall: the ground beside it, not a cliff's layers)
     }
+    const float3 world = a * w3.x + b3 * w3.y + c3 * w3.z; // camera-relative
+    // (A laid mesh's soft edge is shaded as the ground under it, and how much of the ground shows
+    // goes, negative, where the ground's own pixels keep far grass's light: resolve.slang mixes
+    // the road's look with it by that.)
     const float pixel_size = length(world) * 2.0 / max(f.p11 * f.height, 1e-6);
     const float3 dir_dx = dir + f.ray_x.xyz * (2.0 / f.width);
     const float3 dir_dy = dir - f.ray_y.xyz * (2.0 / f.height);
@@ -712,7 +749,7 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
     }
     // Far grass: past where each dense kind grows, the ground takes its colour (its own look from afar).
     float light = 1.0; // (how much of the sun and sky reach it through far grass: the normal's fourth)
-    if (push.foliage != k_no_texture && laid_ground < 0.0) {
+    if (push.foliage != k_no_texture && !(laid_ground > 0.0)) {
         const float open = 1.0 - far_grass(world, geo, height, color, roughness, light);
         bump *= open; // (grass hides the ground's bumps, and the hollows between its stones)
         shade *= open;
@@ -722,5 +759,5 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
     const float macro = terrain_noise(xz, 128.0) * 0.6 + terrain_noise(xz, 32.0) * 0.4; // 32 m and 128 m cells
     write_texture(push.surface)[id.xy] = float4(color * lerp(0.82, 1.18, macro), saturate(roughness));
     write_texture(push.normal)[id.xy] =
-        float4(terrain_fold(safe_normalize(geo + bump, geo)), saturate(1.0 - shade), laid_ground < 0.0 ? light : laid_ground);
+        float4(terrain_fold(safe_normalize(geo + bump, geo)), saturate(1.0 - shade), laid_ground > 0.0 ? -laid_ground : light);
 }

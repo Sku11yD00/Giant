@@ -428,22 +428,26 @@ float2 laid_uv(float2 uv, out float soft) {
 // How much of the ground shows through a laid mesh where its softness (its corners', mixed) is
 // `soft`, at a place in the world (metres, any origin that does not move with the eye): none in
 // from the edge, all of it at an edge of full softness, with a ragged outline between (patches
-// about a hand and a pace across), so the surface frays into the ground instead of ending at a line.
+// about a hand and a pace across; the same wherever the eye is: its cells repeat with the place's
+// 4096 m, k_macro_period), so the surface frays into the ground instead of ending at a line.
 float laid_hash(float2 p) {
     return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
 }
-float laid_noise(float2 p) {
+// (Its cells repeat every `period`: the place is known only modulo the renderer's 4096 m.)
+float laid_noise(float2 p, float period) {
     const float2 i = floor(p);
     const float2 u = frac(p);
     const float2 s = u * u * (3.0 - 2.0 * u);
-    return lerp(lerp(laid_hash(i), laid_hash(i + float2(1.0, 0.0)), s.x),
-                lerp(laid_hash(i + float2(0.0, 1.0)), laid_hash(i + float2(1.0, 1.0)), s.x), s.y);
+    const float2 i0 = i - period * floor(i / period);
+    const float2 i1 = (i + 1.0) - period * floor((i + 1.0) / period);
+    return lerp(lerp(laid_hash(i0), laid_hash(float2(i1.x, i0.y)), s.x),
+                lerp(laid_hash(float2(i0.x, i1.y)), laid_hash(i1), s.x), s.y);
 }
 float laid_ground_share(float soft, float2 xz) {
     if (soft <= 0.0) {
         return 0.0;
     }
-    const float ragged = laid_noise(xz * 1.3) * 0.6 + laid_noise(xz * 6.0) * 0.4;
+    const float ragged = laid_noise(xz * 1.25, 5120.0) * 0.6 + laid_noise(xz * 6.0, 24576.0) * 0.4;
     return smoothstep(ragged * 0.7, ragged * 0.7 + 0.3, soft);
 }
 // The way a vertex grows (geometry's pack_grow: two snorm12 octahedral

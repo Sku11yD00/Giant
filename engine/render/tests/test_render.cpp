@@ -6698,6 +6698,7 @@ GIANT_TEST("render: d3d12 a laid mesh's soft edge shows the ground's layers thro
     frame.settings.voxel_world = false;
     frame.settings.shadows = false;
     frame.settings.antialiasing = false;
+    frame.settings.multisampling = false; // (each pixel one surface: the checks are to the pixel)
     frame.settings.tone_mapper = ToneMapper::linear;
     frame.view.position = {0.0, 6.0, 0.0};
     frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);

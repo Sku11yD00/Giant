@@ -449,12 +449,11 @@ GIANT_TEST("road meshes: a road's edges are soft by its setting, hard where they
     }
     // A road arriving on the next tile over, its side lying over the first road's end, makes
     // this tile again (its edge there turns hard); the far tile is left as it is.
-    roads.take_changed();
     const RoadMeshStats before = roads.stats();
     recipe.steps.push_back(road({{66.0, 4.0, 14.0f}, {66.0, 60.0, 14.0f}}, 1.0f));
     roads.finish(terrain, recipe);
     const RoadMeshStats after = roads.stats();
-    GIANT_CHECK(after.built >= before.built + 2 && after.built <= before.built + 3); // (tile (0, 0) again and the new road's (1, 0); not (2, 1))
+    GIANT_CHECK(after.built == before.built + 2); // (tile (0, 0) again and the new road's (1, 0); not (2, 1))
     usize end_hard = 0;
     for (const RoadStrip& s : roads.strips(terrain, {0, 0})) {
         const usize rows = s.along.size(), n = s.across;
@@ -464,6 +463,19 @@ GIANT_TEST("road meshes: a road's edges are soft by its setting, hard where they
         }
     }
     GIANT_CHECK(end_hard >= 2);
+    // That road gone again: the tile is made once more and the end's edge is soft as before.
+    recipe.steps.pop_back();
+    roads.finish(terrain, recipe);
+    GIANT_CHECK(roads.stats().built == after.built + 1);
+    usize end_left_hard = 0;
+    for (const RoadStrip& s : roads.strips(terrain, {0, 0})) {
+        const usize rows = s.along.size(), n = s.across;
+        if (std::abs(s.side[0].z) < 0.5f || s.soft.size() != rows * 2) continue;
+        for (usize r = 0; r < rows; ++r) {
+            if (s.points[r * n].x > 59.5f) end_left_hard += (s.soft[r * 2] == 0 ? usize{1} : usize{0}) + (s.soft[r * 2 + 1] == 0 ? usize{1} : usize{0});
+        }
+    }
+    GIANT_CHECK(end_left_hard == 0);
 }
 
 GIANT_TEST("ground recipe: a road's colour or wear changed alone is one undo step") {

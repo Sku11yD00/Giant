@@ -3208,19 +3208,25 @@ moved, turned off or given other numbers, and the ground follows.
   mesh's edge vertices, and its wall's, carry a mark in their u, a whole
   4096 texture repeats out for each of up to 7 levels (`k_road_soft_shift`;
   a wrapped texture does not see it, and levels of detail keep it, since
-  the simplifier only joins a vertex to another). The shaders take it off
+  the simplifier only joins a vertex to another, and a soft edge's
+  vertices and the next ones in are locked). The shaders take it off
   again (common.slang's `laid_uv`) and mix the corners' softness over the
   triangle: terrain.slang's pass shades such a pixel as the ground under
   it, at its place in the world, with the ground's layers and paint, and
   writes how much of the ground shows (`laid_ground_share`: none in from
-  the edge, all at it, ragged by a noise fixed in the world) where the
-  ground's own pixels keep far grass's light; resolve.slang mixes the
-  road's colour, roughness and normal with it. No vertex is added and no
+  the edge, all at it, ragged by a noise fixed in the world, its cells
+  repeating with the place's 4096 m) where the ground's own pixels keep
+  far grass's light, negative to tell the two apart; resolve.slang mixes
+  the road's colour, roughness and normal with it. The road's wall is
+  shaded as level ground, not a cliff's layers. A road pixel with none of
+  the ground showing is left to the ground among its other samples, as
+  any mesh's edge is. No vertex is added and no
   pass: the cost is the ground's shading on the roads' outermost strip.
   An edge point lying on another road's surface (or on a far part of its
   own road, a loop) is left hard, so roads join without a verge between
-  them; a tile is made again when a road on a tile beside it, coming
-  within its own roads' box, changes.
+  them (past a road's very end is not on it); a tile is made again when
+  another road's stretch on a tile beside it, coming within its own
+  roads' box, changes.
 - **Stomped roads and trails (roads piece 3).** While simulating, each
   dent pressed (PhysicsState::take_dents: a crater, a footprint) is looked
   at by `editor/src/road_scars.h`: where a road's cover under it (its

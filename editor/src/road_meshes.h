@@ -61,7 +61,8 @@ struct RoadStrip {
 // vertices (and its wall's) have their u moved a whole k_road_soft_shift repeats out for each
 // level, which a wrapped texture does not see; the surface between such a vertex and the next
 // one in fades into the ground's own shading. (Levels of detail keep it: the simplifier only
-// ever joins a vertex to another, it makes none between two.)
+// ever joins a vertex to another, it makes none between two; and a soft edge's vertices and the
+// next ones in are locked, so the strip between them stays as wide.)
 inline constexpr u32 k_road_soft_levels = 7;
 inline constexpr float k_road_soft_shift = 4096.0f;
 // The strips' surface (two triangles a square, facing up), a wall `skirt` metres down from each
