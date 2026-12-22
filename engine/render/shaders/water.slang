@@ -399,7 +399,7 @@ static const float k_breaker_wide = 0.22;   // a crest's width as it starts to r
 static const float k_breaker_width = 0.09;  // and where it breaks
 static const float k_breaker_lean = 1.107;  // widths the crest is pushed on at breaking (1.166: its front upright)
 static const float k_breaker_steep = 0.14;  // a wave's most height, of its length
-static const float k_breaker_long = 40.0;   // metres: the longest a wave is taken to be (a bed nearly level)
+static const float k_breaker_long = 40.0;   // metres: the longest wave whose crest is pushed on by its whole share (and throws a lip)
 static const float k_lip_from = 1.1;        // times the breaking depth at which the lip starts out
 static const float k_lip_to = 0.55;         // and at which it has fallen
 static const float k_lip_window = 0.25;     // waves ahead of the crest whose corners make the lip
@@ -469,7 +469,10 @@ Breaking breaking(WaterBed w, float2 xz, float level, float waves, float surf, f
     o.deep = depth / break_depth + (weather_noise(at, 32.0, 92u) - 0.5) * 0.3;
     o.on = held;
     const float x = o.deep - a * k_surf_spacing / break_depth; // its crest's depth
-    const float wavelength = min(k_surf_spacing / max(m, 1e-4), k_breaker_long);
+    // (A wave's length here, by how the bed shelves; over a bed nearly level the waves are long and their
+    // crests are pushed on no further than a wave k_breaker_long long would be: they spill, and do not stand up.)
+    const float wavelength = k_surf_spacing / max(m, k_surf_shelving);
+    const float pushed = min(1.0, k_breaker_long / wavelength);
     const float triangle = 0.03 * r + 0.02;
     if (x > 0.0 && x < k_breaker_from) {
         const float rising = smoothstep(k_breaker_from, 1.0, x);
@@ -485,7 +488,7 @@ Breaking breaking(WaterBed w, float2 xz, float level, float waves, float surf, f
         const float bell = exp(-(a * a) / (width * width));
         const float bell_rise = -2.0 * a / (width * width) * bell; // a wave of phase
         // (The crest pushed on: at 1.166 widths its front would stand upright.)
-        const float lean = k_breaker_lean * width * shaped;
+        const float lean = k_breaker_lean * width * shaped * pushed;
         const float push_on = lean * wavelength * bell;
         o.move = float3(shoreward.x * push_on, crest * bell, shoreward.y * push_on);
         // (Toward the shore the phase falls: the height's rise a metre, over how the corners were gathered.)
@@ -496,14 +499,20 @@ Breaking breaking(WaterBed w, float2 xz, float level, float waves, float surf, f
         // ahead of the crest lie along it, those behind at the crest and those further ahead at its edge.
         // (Only where a few rows of triangles lie along it; fading out before.)
         const float fine = 1.0 - smoothstep(0.16, 0.22, coarse);
-        if (x < k_lip_from && x > k_lip_to && fine > 0.0 && abs(a) < 0.42 && crest > 0.08) {
+        // (The crest's place is worked out from each corner's own bed, less surely the further ahead of the
+        // crest it is: so the corners just behind the crest stay on the wave itself, where the lip joins it,
+        // and only a strip past the window lies along the lip's edge.)
+        if (x < k_lip_from && x > k_lip_to && fine > 0.0 && a < 0.05 && a > -(k_lip_window + 0.05) && crest > 0.08 &&
+            pushed >= 1.0) {
             const float thrown = saturate((k_lip_from - x) / (k_lip_from - k_lip_to));
             const float u = saturate(-a / k_lip_window);
             const float out_by = k_lip_throw * full * thrown * u;
             const float down_by = crest * (thrown * u) * (thrown * u);
             const float2 apex = xz + shoreward * ((a + lean) * wavelength);
-            o.lip = float3(apex.x + shoreward.x * out_by, max(level + crest - down_by, level + 0.03), apex.y + shoreward.y * out_by);
-            o.lip_slope = -clamp(2.0 * crest * thrown * u / max(k_lip_throw * full, 1e-3), 0.0, 6.0);
+            o.lip = a >= 0.0 ? float3(xz.x, level, xz.y) + o.move
+                             : float3(apex.x + shoreward.x * out_by, max(level + crest - down_by, level + 0.03),
+                                      apex.y + shoreward.y * out_by);
+            o.lip_slope = a >= 0.0 ? along : -clamp(2.0 * crest * thrown * u / max(k_lip_throw * full, 1e-3), 0.0, 6.0);
             o.lip_along = u;
             o.lip_thrown = thrown;
             o.lip_on = fine;

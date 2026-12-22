@@ -1298,6 +1298,39 @@ GIANT_TEST("water render: d3d12 the sea rises with the swell over the horizon; t
     }
     std::printf("    shoaling: rows over the horizon changed by %d over dry ground, %d with it off\n", shoaled_change, unshoaled_change);
     GIANT_CHECK(shoaled_change <= 4 && unshoaled_change > 10);
+    // Breakers: over a bed shelving up to a beach 6 m ahead (1 in 20), with no swell, the sea's surface is
+    // shaped and foamed by the waves running in; with water_breakers off it lies flat (the foam's bands by the
+    // drawn floor's depth are none: it is 8 m down).
+    {
+        const SwellWave swell_was = frame.swell[0];
+        frame.swell[0] = SwellWave{};
+        renderer->set_foliage_ground_grid(64.0, 2);
+        for (i32 z = -3; z <= 2; ++z) {
+            for (i32 x = -3; x <= 2; ++x) {
+                std::vector<float> h(4);
+                for (i32 s = 0; s < 4; ++s) h[static_cast<usize>(s)] = 0.3f + 0.05f * static_cast<float>(z * 64 + (s / 2) * 32);
+                GIANT_CHECK(renderer->set_foliage_heights(x, z, h));
+            }
+        }
+        frame.water_seconds = 2.0;
+        const auto broken = draw();
+        GIANT_CHECK(renderer->last_stats().water_bed && renderer->last_stats().water_lips);
+        frame.settings.water_breakers = false;
+        const auto unbroken = draw();
+        GIANT_CHECK(!renderer->last_stats().water_lips);
+        frame.settings.water_breakers = true;
+        frame.water_seconds = 0.0;
+        frame.swell[0] = swell_was;
+        renderer->clear_foliage_ground();
+        int breaker_change = 0;
+        for (u32 y = 28; y < k_h; ++y) {
+            for (u32 x = 8; x < 56; ++x) {
+                for (u32 c = 0; c < 3; ++c) breaker_change = std::max(breaker_change, std::abs(pixel(broken, x, y, c) - pixel(unbroken, x, y, c)));
+            }
+        }
+        std::printf("    breakers: the sea off a beach changed by up to %d\n", breaker_change);
+        GIANT_CHECK(breaker_change > 10);
+    }
     // The camera half a metre over the still level, but under a crest
     // there (2.5 m): under water, though the still sea is under it.
     frame.seas = {};

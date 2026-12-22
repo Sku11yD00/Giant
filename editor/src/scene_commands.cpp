@@ -1186,7 +1186,8 @@ Json render_settings_json(const EditorState& state) {
                 {"lightning", s.lightning},
                 {"falling", s.falling},
                 {"wet_surfaces", s.wet_surfaces},
-                {"weather_cover", s.weather_cover}, {"wet_shores", s.water_shore}, {"cover_bodies", s.weather_cover_bodies}}}}}};
+                {"weather_cover", s.weather_cover}, {"wet_shores", s.water_shore}, {"water_bed", s.water_bed}, {"water_lips", s.water_lips},
+                 {"cover_bodies", s.weather_cover_bodies}}}}}};
 }
 
 Json camera_json(const EditorCamera& c) {
@@ -2716,7 +2717,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "wet_shores: the ground under the water and in a band over its edge wet, darker and glossier by what "
          "it is made of (default on; last_frame.sky.wet_shores says whether a shore map was read). "
          "water_shoaling: the sea's swell dies away over shallows and on dry ground within 192 m of the camera "
-         "(default on; off: the swell as over deep water everywhere). "
+         "(default on; off: the swell as over deep water everywhere; last_frame.sky.water_bed says whether the "
+         "ground's heights were read, water_lips whether breakers' lips were drawn). "
          "water_breakers: the sea's waves run in to its shores as breakers of its own surface there too "
          "(rising, a lip curling over, a bore, a sheet up the beach; default on; off: bands of foam on a flat sea). "
          "debug_view lighting shows the lit view in plain white (the light alone); shadow_search and "
