@@ -48,6 +48,17 @@
 // sample's move either way does, so where they say there is no way, there is
 // none; where the samples then find none in the corridor (a move one way
 // only, at a step), the search goes on over all the samples as a short one.
+//
+// Links (NavMap::set_links) are moves the ground does not give: a jump over
+// a gap, a drop off a ledge, a climb up a ladder. Each goes from the sample
+// under one point to the sample under another (one way, or both), costing
+// the distance between them and `cost` metres more. The search takes one as
+// it takes a step; the path it finds has a corner at each end of a link
+// taken, and path_links() says which corners are reached by one (whoever
+// walks the path crosses there in its own way: a hop, a climb). The coarse
+// maps join the two ends' regions both ways (they may join more than there
+// is, never less). A link's ends must each be on a walkable sample to be
+// taken; one that is not is simply never used.
 #pragma once
 
 #include "giant/core/math.h"
@@ -87,6 +98,18 @@ struct Obstacle {
     Quat rotation{};
     Vec3 half{0.5f, 0.5f, 0.5f}; // half its size along its own axes, metres
 };
+
+// A move the ground does not give (see the top of the file).
+struct Link {
+    DVec3 from{};
+    DVec3 to{};
+    bool both_ways = false;
+    float cost = 0.0f; // metres on top of its length (0 to 10,000): how much a walker would rather walk round
+    u32 id = 0;        // the caller's, given back by PathSearch::path_links
+};
+inline constexpr float k_max_link_length = 64.0f; // metres between a link's ends, over the ground
+inline constexpr usize k_max_links = 4096;
+inline constexpr u32 k_no_link = 0xffffffffu;
 
 // One world cell's walkable ground.
 struct NavTile {
@@ -135,8 +158,31 @@ public:
     usize size() const { return m_tiles.size(); }
     const std::unordered_map<world::CellCoord, NavTile, world::CellCoordHash>& tiles() const { return m_tiles; }
     const NavSettings& settings() const { return m_settings; }
-    // Changes whenever a tile comes, goes or changes.
+    // Changes whenever a tile comes, goes or changes (or the links do).
     u64 version() const { return m_version; }
+
+    // The links there are (all of them, in place of those before). Left out:
+    // those past k_max_links, those longer than k_max_link_length, whose ends
+    // are in one sample, or not finite. Returns how many are kept.
+    usize set_links(std::span<const Link> links);
+    const std::vector<Link>& links() const { return m_links; }
+    u64 links_version() const { return m_links_version; } // changes whenever they do
+    bool has_links() const { return !m_links.empty(); }
+    // A link's move from one sample to another.
+    struct Move {
+        i64 i = 0, j = 0;     // the sample it is taken from
+        i64 to_i = 0, to_j = 0;
+        float cost = 0.0f;    // metres over the ground and `Link::cost` (the heights' difference is added by the search)
+        u32 id = 0;           // Link::id
+    };
+    // The moves that leave sample (gi, gj); those that come to it; and every
+    // move with an end in coarse block (bi, bj) (blocks counted from the world
+    // origin: sample / k_coarse_block), either way round.
+    std::span<const Move> leaving(i64 gi, i64 gj) const;
+    std::span<const Move> arriving(i64 gi, i64 gj) const;
+    std::span<const Move> touching(i64 bi, i64 bj) const;
+    // Whether any link has an end in this cell.
+    bool links_in(world::CellCoord cell) const { return m_link_cells.contains(cell); }
 
     // Samples by whole-number coordinates from the world origin (sample
     // (gi, gj) is sample (gi - x * k_nav_side, ...) of cell (x, z)).
@@ -157,9 +203,24 @@ public:
     Sample at(double x, double z) const { return sample(sample_of(x), sample_of(z)); }
 
 private:
+    struct At {
+        i64 i = 0, j = 0;
+        bool operator==(const At&) const = default;
+    };
+    struct AtHash {
+        usize operator()(const At& a) const noexcept {
+            return std::hash<u64>{}(static_cast<u64>(a.i) * 0x9E3779B97F4A7C15ull ^ (static_cast<u64>(a.j) + 0x7F4A7C15ull));
+        }
+    };
+    using Moves = std::unordered_map<At, std::vector<Move>, AtHash>;
+    static std::span<const Move> moves_at(const Moves& in, i64 i, i64 j);
     NavSettings m_settings;
     std::unordered_map<world::CellCoord, NavTile, world::CellCoordHash> m_tiles;
     u64 m_version = 0;
+    std::vector<Link> m_links;
+    u64 m_links_version = 0;
+    Moves m_leaving, m_arriving, m_touching;
+    std::unordered_map<world::CellCoord, u8, world::CellCoordHash> m_link_cells;
 };
 
 enum class SearchState : u8 {
@@ -202,6 +263,9 @@ public:
     // The corners from the start to the end (found): heights where one
     // stands; the first the start, the last the end (each as snapped).
     const std::vector<DVec3>& path() const { return m_path; }
+    // Per corner of path(): the link (Link::id) taken to come to it from the
+    // corner before, or k_no_link (walked).
+    const std::vector<u32>& path_links() const { return m_path_links; }
     double length() const; // metres along it
     u32 nodes() const { return m_nodes; } // looked at so far
     u64 work() const { return m_work; }   // samples' worth of work so far (what advance's budget counts)
@@ -249,7 +313,7 @@ private:
     // most of its time).
     struct Seen {
         float g = std::numeric_limits<float>::infinity(); // metres from the start (inf: not reached)
-        u8 from = 0xFF; // the neighbour (0 to 7) it was reached from; 0xFF: none (the start)
+        u8 from = 0xFF; // the neighbour (0 to 7) it was reached from; 8: by a link (m_link_from); 0xFF: none (the start)
         u8 closed = 0;
         u8 flooded = 0; // reached by end_walled_in
     };
@@ -333,6 +397,19 @@ private:
     bool m_walled_in = false;
     bool m_far_tried = false; // the lookahead's farthest sample looked at straight from this anchor
     std::vector<DVec3> m_path;
+    std::vector<u32> m_path_links;
+    // Links: a sample reached by one, and from where (Seen::from 8).
+    struct LinkFrom {
+        i64 i = 0, j = 0;
+        u32 id = 0;
+    };
+    std::unordered_map<u64, LinkFrom> m_link_from; // by the sample's Seen (its address: blocks never move)
+    std::vector<u32> m_cell_links; // per m_cells: the link it was reached by, or k_no_link
+    std::vector<u32> m_stops;      // per m_cells: the next one after it reached by a link (or their count)
+    u64 m_links_version = 0;       // the map's, when it started
+    world::CellCoord m_links_cell{};
+    bool m_links_here = false, m_links_known = false; // whether m_links_cell has link ends
+    bool links_at(i64 i, i64 j);
 };
 
 } // namespace giant::nav

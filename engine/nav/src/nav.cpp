@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 
 namespace giant::nav {
@@ -374,6 +375,53 @@ NavMap::Sample NavMap::sample(i64 gi, i64 gj) const {
     return {true, t->walkable[k] != 0, t->height[k], t->walkable[k] == 2};
 }
 
+usize NavMap::set_links(std::span<const Link> links) {
+    m_links.clear();
+    m_leaving.clear();
+    m_arriving.clear();
+    m_touching.clear();
+    m_link_cells.clear();
+    const auto place = [](const DVec3& p) {
+        return std::fabs(p.x) <= k_max_nav_coordinate && std::fabs(p.z) <= k_max_nav_coordinate; // (false for NaN)
+    };
+    const auto block = [](i64 v) { return v >= 0 ? v / k_coarse_block : -((-v + k_coarse_block - 1) / k_coarse_block); };
+    for (const Link& link : links) {
+        if (m_links.size() >= k_max_links) break;
+        if (!place(link.from) || !place(link.to)) continue;
+        const i64 ai = sample_of(link.from.x), aj = sample_of(link.from.z), bi = sample_of(link.to.x), bj = sample_of(link.to.z);
+        if (ai == bi && aj == bj) continue;
+        const double run = std::hypot(static_cast<double>(bi - ai), static_cast<double>(bj - aj)) * k_nav_spacing;
+        if (run > static_cast<double>(k_max_link_length)) continue;
+        const float extra = std::isfinite(link.cost) ? std::clamp(link.cost, 0.0f, 10000.0f) : 0.0f;
+        const Move there{ai, aj, bi, bj, static_cast<float>(run) + extra, link.id};
+        const Move back{bi, bj, ai, aj, there.cost, link.id};
+        m_links.push_back(link);
+        m_leaving[{ai, aj}].push_back(there);
+        m_arriving[{bi, bj}].push_back(there);
+        if (link.both_ways) {
+            m_leaving[{bi, bj}].push_back(back);
+            m_arriving[{ai, aj}].push_back(back);
+        }
+        // (By block either way round, one way or not: the coarse maps join both.)
+        m_touching[{block(ai), block(aj)}].push_back(there);
+        m_touching[{block(bi), block(bj)}].push_back(back);
+        m_link_cells.emplace(cell_of_sample(ai, aj), u8{1});
+        m_link_cells.emplace(cell_of_sample(bi, bj), u8{1});
+    }
+    ++m_version;
+    ++m_links_version;
+    return m_links.size();
+}
+
+std::span<const NavMap::Move> NavMap::moves_at(const Moves& in, i64 i, i64 j) {
+    const auto it = in.find({i, j});
+    if (it == in.end()) return {};
+    return it->second;
+}
+std::span<const NavMap::Move> NavMap::leaving(i64 gi, i64 gj) const { return moves_at(m_leaving, gi, gj); }
+std::span<const NavMap::Move> NavMap::arriving(i64 gi, i64 gj) const { return moves_at(m_arriving, gi, gj); }
+std::span<const NavMap::Move> NavMap::touching(i64 bi, i64 bj) const { return moves_at(m_touching, bi, bj); }
+
 const char* to_string(SearchState state) {
     switch (state) {
     case SearchState::searching: return "searching";
@@ -455,6 +503,11 @@ void PathSearch::restart() {
     m_cells.clear();
     m_path.clear();
     m_wall_todo.clear();
+    m_link_from.clear();
+    m_cell_links.clear();
+    m_stops.clear();
+    m_path_links.clear();
+    m_links_known = false;
     m_flooded = false;
     m_tile_version = ~u64{0}; // (the tile last looked at read again: watched from the first sample on)
     m_coarse = CoarsePhase::none;
@@ -481,7 +534,7 @@ SearchState PathSearch::advance(u32 nodes) {
     u64 looked = 0;
     // A tile it read rebuilt (a wall put down, the ground dug) or dropped:
     // what it knows is stale, so it starts again.
-    if (m_started && !unchanged()) {
+    if (m_started && (!unchanged() || m_links_version != m_map.links_version())) {
         restart();
         if (m_restarts > k_max_restarts) {
             m_state = SearchState::failed;
@@ -506,6 +559,7 @@ SearchState PathSearch::advance(u32 nodes) {
             return spent();
         }
         m_started = true;
+        m_links_version = m_map.links_version();
         const double apart = std::hypot(static_cast<double>(m_gi - m_si), static_cast<double>(m_gj - m_sj)) * k_nav_spacing;
         m_long = !m_no_long && apart >= m_limits.long_trip; // (a NaN long_trip: never)
         m_coarse = CoarsePhase::none;
@@ -573,6 +627,15 @@ SearchState PathSearch::advance(u32 nodes) {
                 return spent();
             }
         }
+        // A link's far end too.
+        const std::span<const NavMap::Move> moves = links_at(n.i, n.j) ? m_map.leaving(n.i, n.j) : std::span<const NavMap::Move>{};
+        for (const NavMap::Move& move : moves) {
+            if (!at_in(move.to_i, move.to_j).built) {
+                m_missing = NavMap::cell_of_sample(move.to_i, move.to_j);
+                m_state = SearchState::missing;
+                return spent();
+            }
+        }
         m_open.pop();
         here.closed = 1;
         const float g = here.g;
@@ -604,6 +667,20 @@ SearchState PathSearch::advance(u32 nodes) {
             there.from = static_cast<u8>(d);
             m_open.push({cost + heuristic(i, j) * weight, i, j});
         }
+        // The links that leave here: each a move to its far end. (A link is a
+        // short cut the straight-line guess does not know of: with links the
+        // way found may be a little longer than the shortest there is.)
+        for (const NavMap::Move& move : moves) {
+            const NavMap::Sample s = at_in(move.to_i, move.to_j);
+            if (!s.walkable) continue;
+            const float cost = g + move.cost + std::fabs(s.height - hs.height);
+            Seen& there = seen(move.to_i, move.to_j);
+            if (there.closed != 0 || there.g <= cost) continue;
+            there.g = cost;
+            there.from = 8;
+            m_link_from[static_cast<u64>(reinterpret_cast<std::uintptr_t>(&there))] = {n.i, n.j, move.id};
+            m_open.push({cost + heuristic(move.to_i, move.to_j) * weight, move.to_i, move.to_j});
+        }
     }
     if (!m_corridor.empty()) {
         // No way in the corridor, though its regions join (a move taken one
@@ -616,6 +693,17 @@ SearchState PathSearch::advance(u32 nodes) {
     m_state = SearchState::failed;
     m_reason = "no way there";
     return spent();
+}
+
+bool PathSearch::links_at(i64 i, i64 j) {
+    if (!m_map.has_links()) return false;
+    const world::CellCoord c = NavMap::cell_of_sample(i, j);
+    if (!m_links_known || !(c == m_links_cell)) {
+        m_links_cell = c;
+        m_links_here = m_map.links_in(c);
+        m_links_known = true;
+    }
+    return m_links_here;
 }
 
 NavMap::Sample PathSearch::at_in(i64 i, i64 j) {
@@ -711,6 +799,21 @@ bool PathSearch::coarse_neighbours(const CoarseAt& from, std::vector<CoarseAt>& 
                 CoarseAt to;
                 if (coarse_of(gi + k_di[d], gj + k_dj[d], to) && std::find(out.begin(), out.end(), to) == out.end()) out.push_back(to);
             }
+        }
+    }
+    // The regions at the far ends of the links with an end in this one (either
+    // way round: the coarse map may join more than there is, never less).
+    if (m_map.has_links() && m_map.links_in(from.cell)) {
+        for (const NavMap::Move& move : m_map.touching(gi0 / k_coarse_block, gj0 / k_coarse_block)) {
+            const i64 li = move.i - gi0, lj = move.j - gj0;
+            if (li < 0 || lj < 0 || li > last || lj > last) continue;
+            if (src->region[static_cast<usize>(m0 + lj) * k_nav_side + static_cast<usize>(l0 + li)] != r) continue;
+            if (!at(move.to_i, move.to_j).built) {
+                m_missing = NavMap::cell_of_sample(move.to_i, move.to_j);
+                return false;
+            }
+            CoarseAt to;
+            if (coarse_of(move.to_i, move.to_j, to) && !(to == from) && std::find(out.begin(), out.end(), to) == out.end()) out.push_back(to);
         }
     }
     return true;
@@ -927,6 +1030,18 @@ bool PathSearch::end_walled_in(u64& looked, u64 budget) {
             if (++m_wall_count > k_walled_in) return give_up(); // open enough: the search finds out
             m_wall_todo.emplace_back(i, j);
         }
+        // And the links that come here: from their other ends.
+        if (!links_at(ci, cj)) continue;
+        for (const NavMap::Move& move : m_map.arriving(ci, cj)) {
+            const NavMap::Sample from = at(move.i, move.j);
+            if (!from.built) return give_up();
+            if (!from.walkable || !to.walkable) continue;
+            Seen& mark = seen(move.i, move.j);
+            if (mark.flooded != 0) continue;
+            mark.flooded = 1;
+            if (++m_wall_count > k_walled_in) return give_up();
+            m_wall_todo.emplace_back(move.i, move.j);
+        }
     }
     return true;
 }
@@ -991,10 +1106,21 @@ bool PathSearch::finish(u64& looked, u64 budget) {
         while (looked < budget) {
             m_cells.push_back({m_wi, m_wj});
             ++looked;
-            const u8 from = seen(m_wi, m_wj).from;
-            if (from > 7 || m_cells.size() > usize{m_nodes} + 1) { // the start (or, never, a loop)
+            const Seen& mark = seen(m_wi, m_wj);
+            const u8 from = mark.from;
+            const auto by = from == 8 ? m_link_from.find(static_cast<u64>(reinterpret_cast<std::uintptr_t>(&mark))) : m_link_from.end();
+            m_cell_links.push_back(by != m_link_from.end() ? by->second.id : k_no_link);
+            if (from > 8 || (from == 8 && by == m_link_from.end()) || m_cells.size() > usize{m_nodes} + 1) { // the start (or, never, a loop)
+                m_cell_links.back() = k_no_link;
                 std::reverse(m_cells.begin(), m_cells.end());
+                std::reverse(m_cell_links.begin(), m_cell_links.end());
+                // Each cell's next one reached by a link (no line is pulled straight past one).
+                m_stops.assign(m_cells.size(), static_cast<u32>(m_cells.size()));
+                for (usize k = m_cells.size() - 1; k-- > 0;) {
+                    m_stops[k] = m_cell_links[k + 1] != k_no_link ? static_cast<u32>(k + 1) : m_stops[k + 1];
+                }
                 m_path.clear();
+                m_path_links.assign(1, k_no_link);
                 m_path.push_back(point(m_cells[0].first, m_cells[0].second));
                 m_anchor = 0;
                 m_best = 1;
@@ -1002,6 +1128,11 @@ bool PathSearch::finish(u64& looked, u64 budget) {
                 m_far_tried = false;
                 m_phase = Phase::pull;
                 break;
+            }
+            if (from == 8) {
+                m_wi = by->second.i;
+                m_wj = by->second.j;
+                continue;
             }
             m_wi -= k_di[from];
             m_wj -= k_dj[from];
@@ -1015,9 +1146,22 @@ bool PathSearch::finish(u64& looked, u64 budget) {
     // every line (sixty-odd times the work).
     while (m_anchor + 1 < m_cells.size()) {
         if (looked >= budget) return false;
+        // A link next: a corner at its far end, as it is (never pulled straight).
+        const usize stop = m_stops[m_anchor];
+        if (stop == m_anchor + 1) {
+            m_path.push_back(point(m_cells[stop].first, m_cells[stop].second));
+            m_path_links.push_back(m_cell_links[stop]);
+            ++looked;
+            m_anchor = stop;
+            m_best = m_anchor + 1;
+            m_k = m_anchor + 2;
+            m_far_tried = false;
+            continue;
+        }
+        const usize last = stop - 1; // the end, or where the next link is taken from
         if (!m_far_tried) {
             m_far_tried = true;
-            const usize far = std::min(m_cells.size() - 1, m_anchor + k_lookahead);
+            const usize far = std::min(last, m_anchor + k_lookahead);
             if (far > m_anchor + 1) {
                 const auto [ai, aj] = m_cells[m_anchor];
                 const auto [bi, bj] = m_cells[far];
@@ -1029,7 +1173,7 @@ bool PathSearch::finish(u64& looked, u64 budget) {
                 }
             }
         }
-        if (m_k < m_cells.size() && m_k <= m_anchor + k_lookahead) {
+        if (m_k <= last && m_k <= m_anchor + k_lookahead) {
             const auto [ai, aj] = m_cells[m_anchor];
             const auto [bi, bj] = m_cells[m_k];
             looked += static_cast<u64>(std::llabs(bi - ai) + std::llabs(bj - aj)) + 1;
@@ -1039,6 +1183,7 @@ bool PathSearch::finish(u64& looked, u64 budget) {
             }
         }
         m_path.push_back(point(m_cells[m_best].first, m_cells[m_best].second));
+        m_path_links.push_back(k_no_link);
         m_anchor = m_best;
         m_best = m_anchor + 1;
         m_k = m_anchor + 2;
@@ -1047,8 +1192,11 @@ bool PathSearch::finish(u64& looked, u64 budget) {
     // Collinear corners left by the lookahead's limit: merged.
     const float step = m_map.settings().step_height;
     std::vector<DVec3> merged;
-    for (const DVec3& p : m_path) {
-        if (merged.size() >= 2) {
+    std::vector<u32> merged_links;
+    for (usize n = 0; n < m_path.size(); ++n) {
+        const DVec3& p = m_path[n];
+        // (A link's ends stay corners.)
+        if (merged.size() >= 2 && m_path_links[n] == k_no_link && merged_links.back() == k_no_link) {
             const DVec3 a = merged[merged.size() - 2], b = merged.back();
             const double cross = (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x);
             if (std::fabs(cross) < 1e-9 && std::fabs(b.y - a.y) <= step && std::fabs(p.y - b.y) <= step) {
@@ -1057,10 +1205,15 @@ bool PathSearch::finish(u64& looked, u64 budget) {
             }
         }
         merged.push_back(p);
+        merged_links.push_back(m_path_links[n]);
     }
     looked += m_path.size();
     m_path = std::move(merged);
+    m_path_links = std::move(merged_links);
     m_cells = {};
+    m_cell_links = {};
+    m_stops = {};
+    m_link_from = {};
     m_read.clear();
     m_chunks.clear();
     m_block_count = 0;
