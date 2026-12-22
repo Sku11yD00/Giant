@@ -1,0 +1,330 @@
+{
+ "variant": "F9",
+ "shader_dir": "C:\\Users\\gagem\\Downloads\\giant-editor-windows\\haze3\\sh\\F9",
+ "errors": [],
+ "shots": {
+  "rain_noon_p90": {
+   "pitch": 90,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "preset": "rain",
+   "hours": 12.0,
+   "size": [
+    1600,
+    900
+   ]
+  },
+  "rain_noon_p75": {
+   "pitch": 75,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "preset": "rain",
+   "hours": 12.0,
+   "size": [
+    1600,
+    900
+   ]
+  },
+  "rain_noon_p60": {
+   "pitch": 60,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "preset": "rain",
+   "hours": 12.0,
+   "size": [
+    1600,
+    900
+   ]
+  },
+  "rain_noon_p45": {
+   "pitch": 45,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "preset": "rain",
+   "hours": 12.0,
+   "size": [
+    1600,
+    900
+   ]
+  },
+  "rain_noon_p20": {
+   "pitch": 20,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "preset": "rain",
+   "hours": 12.0,
+   "size": [
+    1600,
+    900
+   ]
+  },
+  "rain_noon_p0": {
+   "pitch": 0,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "preset": "rain",
+   "hours": 12.0,
+   "size": [
+    1600,
+    900
+   ]
+  },
+  "rain_noon_p-45": {
+   "pitch": -45,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "preset": "rain",
+   "hours": 12.0,
+   "size": [
+    1600,
+    900
+   ]
+  },
+  "rain_noon_p-90": {
+   "pitch": -90,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "preset": "rain",
+   "hours": 12.0,
+   "size": [
+    1600,
+    900
+   ]
+  },
+  "storm_noon_p90": {
+   "pitch": 90,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "preset": "storm",
+   "hours": 12.0,
+   "size": [
+    1600,
+    900
+   ]
+  },
+  "storm_noon_p75": {
+   "pitch": 75,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "preset": "storm",
+   "hours": 12.0,
+   "size": [
+    1600,
+    900
+   ]
+  },
+  "storm_noon_p60": {
+   "pitch": 60,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "preset": "storm",
+   "hours": 12.0,
+   "size": [
+    1600,
+    900
+   ]
+  },
+  "storm_noon_p45": {
+   "pitch": 45,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "preset": "storm",
+   "hours": 12.0,
+   "size": [
+    1600,
+    900
+   ]
+  },
+  "storm_noon_p20": {
+   "pitch": 20,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "preset": "storm",
+   "hours": 12.0,
+   "size": [
+    1600,
+    900
+   ]
+  },
+  "storm_noon_p0": {
+   "pitch": 0,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "preset": "storm",
+   "hours": 12.0,
+   "size": [
+    1600,
+    900
+   ]
+  },
+  "storm_noon_p-45": {
+   "pitch": -45,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "preset": "storm",
+   "hours": 12.0,
+   "size": [
+    1600,
+    900
+   ]
+  },
+  "storm_noon_p-90": {
+   "pitch": -90,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "preset": "storm",
+   "hours": 12.0,
+   "size": [
+    1600,
+    900
+   ]
+  },
+  "rain_night_p75": {
+   "pitch": 75,
+   "camera": [
+    3.2,
+    22.029999999999998,
+    8.0
+   ],
+   "preset": "rain",
+   "hours": 22.0,
+   "where": "1.4 m from lantern at x4.6 z8, facing +x",
+   "size": [
+    1600,
+    900
+   ]
+  },
+  "rain_night_p20": {
+   "pitch": 20,
+   "camera": [
+    3.2,
+    22.029999999999998,
+    8.0
+   ],
+   "preset": "rain",
+   "hours": 22.0,
+   "where": "1.4 m from lantern at x4.6 z8, facing +x",
+   "size": [
+    1600,
+    900
+   ]
+  },
+  "rain_night_p-75": {
+   "pitch": -75,
+   "camera": [
+    3.2,
+    22.029999999999998,
+    8.0
+   ],
+   "preset": "rain",
+   "hours": 22.0,
+   "where": "1.4 m from lantern at x4.6 z8, facing +x",
+   "size": [
+    1600,
+    900
+   ]
+  }
+ },
+ "foreground_hits": 0,
+ "adapter": "NVIDIA GeForce RTX 5090",
+ "audio_device": "dummy",
+ "player_start": {
+  "camera": [
+   0.0,
+   22.019807889419322,
+   36.0
+  ],
+  "carried_by": null,
+  "climbing": false,
+  "eye": [
+   0.0,
+   22.019807889419322,
+   36.0
+  ],
+  "figure": 0,
+  "input": {
+   "climb": true,
+   "forward": 0.0,
+   "right": 0.0,
+   "sprint": false,
+   "up": 0.0
+  },
+  "mantling": false,
+  "on_ground": false,
+  "pitch": 5.9940924644470215,
+  "playing": true,
+  "position": [
+   0.0,
+   20.367274932982397,
+   36.0
+  ],
+  "sliding": false,
+  "standing_on": null,
+  "swimming": false,
+  "velocity": [
+   0.0,
+   -0.16350001096725464,
+   0.0
+  ],
+  "view": "first",
+  "view_back": 0.0,
+  "view_distance": 4.0,
+  "waiting_for_ground": false,
+  "wall": null,
+  "wall_normal": null,
+  "water_depth": 0.0,
+  "yaw": -0.0
+ },
+ "ground_h_town": 20.33,
+ "pitch_max": 89.0,
+ "pitch_min": -89.0,
+ "total_seconds": 79
+}
