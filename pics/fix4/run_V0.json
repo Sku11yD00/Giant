@@ -1,0 +1,110 @@
+{
+ "variant": "V0",
+ "shader_dir": "C:\\Users\\gagem\\Downloads\\giant-editor-windows\\haze2\\sh\\V0",
+ "errors": [],
+ "shots": {
+  "d1_snow": {
+   "hours": 12.0,
+   "camera": [
+    7290.96,
+    70.33,
+    -12043.67
+   ],
+   "look_at": [
+    9180.81,
+    820.33,
+    -13823.83
+   ],
+   "weather": {
+    "preset": "snow",
+    "ground_level": 20.33
+   },
+   "weather_seconds_at_shot": 1021.7923137996912,
+   "bolt_at_shot": null,
+   "storms_at_shot": [],
+   "size": [
+    1600,
+    900
+   ]
+  },
+  "d1_blizzard": {
+   "hours": 12.0,
+   "camera": [
+    7290.96,
+    70.33,
+    -12043.67
+   ],
+   "look_at": [
+    9180.81,
+    820.33,
+    -13823.83
+   ],
+   "weather": {
+    "preset": "blizzard",
+    "ground_level": 20.33
+   },
+   "weather_seconds_at_shot": 1021.7911750999846,
+   "bolt_at_shot": null,
+   "storms_at_shot": [],
+   "size": [
+    1600,
+    900
+   ]
+  },
+  "d1_fair_fog06": {
+   "hours": 12.0,
+   "camera": [
+    7290.96,
+    70.33,
+    -12043.67
+   ],
+   "look_at": [
+    9180.81,
+    820.33,
+    -13823.83
+   ],
+   "weather": {
+    "preset": "fair",
+    "fog_density": 0.6,
+    "ground_level": 20.33
+   },
+   "weather_seconds_at_shot": 1021.792326200717,
+   "bolt_at_shot": null,
+   "storms_at_shot": [],
+   "size": [
+    1600,
+    900
+   ]
+  },
+  "d1_overcast_fog06": {
+   "hours": 12.0,
+   "camera": [
+    7290.96,
+    70.33,
+    -12043.67
+   ],
+   "look_at": [
+    9180.81,
+    820.33,
+    -13823.83
+   ],
+   "weather": {
+    "preset": "overcast",
+    "fog_density": 0.6,
+    "ground_level": 20.33
+   },
+   "weather_seconds_at_shot": 1021.7914859996744,
+   "bolt_at_shot": null,
+   "storms_at_shot": [],
+   "size": [
+    1600,
+    900
+   ]
+  }
+ },
+ "notes": [],
+ "adapter": "NVIDIA GeForce RTX 5090",
+ "audio_device": "dummy",
+ "ground_h": 20.33,
+ "total_seconds": 9
+}
