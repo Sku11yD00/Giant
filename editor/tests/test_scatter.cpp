@@ -499,7 +499,7 @@ GIANT_TEST("scatter trees: an axe notches an assembly tree stage by stage, then 
         GIANT_CHECK(std::fabs(i.position.z + on_band.z - foot.position.z - on_tree.z) < 1e-3);
         GIANT_CHECK(rotate(i.rotation, Vec3{0.0f, 0.0f, 1.0f}).z > 0.99f); // the wedge's mouth toward +Z
     }
-    // Deeper: made again in place (the same instances, only the band's meshes other).
+    // Deeper: made again in place (the same instances, only the band's two meshes other: those alone are told of).
     u32 blows = 1;
     u8 stage = 1;
     while (stage < 4 && blows < 100) {
@@ -514,7 +514,7 @@ GIANT_TEST("scatter trees: an axe notches an assembly tree stage by stage, then 
     GIANT_CHECK(frame.cells_rebuilt == 1 && live() == whole + 2);
     usize in_place = 0;
     for (const render::CellRange& c : frame.cells) {
-        if (c.prev_version != 0 && c.changed_count == 4) ++in_place;
+        if (c.prev_version != 0 && c.changed_count == 2) ++in_place;
     }
     GIANT_CHECK(in_place == 1);
     GIANT_CHECK(count(chop.bark[0]) == 0 && count(chop.bark[3]) == 1 && count(chop.wood[3]) == 1 && count(chop.open) == 1);

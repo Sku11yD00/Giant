@@ -676,8 +676,10 @@ usize Forest::after_step() {
             }
             for (Log& l : m_cells.at(log->second).logs) {
                 if (l.body != body) continue;
-                m_now_moving.push_back(body);
-                if (l.moving && l.at.position == position && l.at.rotation == rotation) break;
+                // (Woken where it lies and not moved: not shown as moving for that.)
+                const bool same = l.at.position == position && l.at.rotation == rotation;
+                if (l.moving || !same) m_now_moving.push_back(body);
+                if (same) break;
                 l.moving = true;
                 l.at.position = position;
                 l.at.rotation = rotation;
@@ -710,16 +712,23 @@ usize Forest::after_step() {
                                          [](const FallenTree& a, u32 p) { return a.point < p; });
         if (at == fc.trees.end() || at->point != t.spot.point) continue;
         const world::Transform now{position, rotation, t.spot.at.scale};
-        m_now_moving.push_back(body);
-        if (at->moving && now == at->at) continue;
+        if (at->moving || !(now == at->at)) m_now_moving.push_back(body);
+        if (now == at->at) continue;
         at->moving = true;
         at->at = now;
         redraw(owner->second.cell);
     }
     // Those that moved the last time and not this: at rest, drawn as such once (m_blend_scratch
     // is in order, so both lists are).
+    // (One awake still, only not moved this time, as on a frame between two steps, stays
+    // shown as moving: at rest is asleep, or gone.)
+    const usize seen = m_now_moving.size();
     for (const BodyId body : m_shown_moving) {
-        if (std::binary_search(m_now_moving.begin(), m_now_moving.end(), body)) continue;
+        if (std::binary_search(m_now_moving.begin(), m_now_moving.begin() + static_cast<std::ptrdiff_t>(seen), body)) continue;
+        if (const std::optional<BodyState> s = m_physics.state(body); s && s->active) {
+            m_now_moving.push_back(body);
+            continue;
+        }
         if (const auto log = m_by_log.find(body); log != m_by_log.end()) {
             for (Log& l : m_cells.at(log->second).logs) {
                 if (l.body != body) continue;
@@ -740,6 +749,7 @@ usize Forest::after_step() {
         at->moving = false;
         redraw(owner->second.cell);
     }
+    std::inplace_merge(m_now_moving.begin(), m_now_moving.begin() + static_cast<std::ptrdiff_t>(seen), m_now_moving.end());
     m_shown_moving.swap(m_now_moving);
     for (const world::CellCoord c : logs_moved) {
         show_logs(c, m_cells.at(c));
@@ -836,6 +846,7 @@ void Forest::reset() {
     }
     m_falling.clear();
     m_blending.clear();
+    m_shown_moving.clear();
     std::sort(moving.begin(), moving.end());
     m_physics.remove_many(moving);
 }
@@ -850,6 +861,7 @@ usize Forest::forget() {
     m_by_body.clear();
     m_falling.clear();
     m_blending.clear();
+    m_shown_moving.clear();
     m_doomed.clear();
     m_by_log.clear();
     m_stumps = 0;
@@ -1082,6 +1094,7 @@ void Forest::make_logs(world::CellCoord coord, Cell& cell, Chop& chop) {
         }
     }
     entry->at = lies;
+    entry->moving = false; // (its body is gone: nothing would say so later)
     entry->logged = true;
     chop.logged = true;
     cell.logs.insert(std::upper_bound(cell.logs.begin(), cell.logs.end(), chop.index,

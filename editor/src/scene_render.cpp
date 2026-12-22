@@ -1184,16 +1184,27 @@ bool rebuild_fallen(const world::Scene& scene, const render::Renderer& renderer,
         }
         return false;
     }
+    // Only from the first to the last that changed is the renderer told of (a wood lying
+    // still with one log rolling on: that log, not every stump and top of the cell).
+    usize lo = count, hi = 0;
     for (usize k = 0; k < count; ++k) {
         render::Instance& was = cell.instances[cell.fallen_first + k];
+        const render::Instance& is = fresh.instances[k];
         if (was.material < out.users.size() && --out.users[was.material] == 0) compact = true;
-        was = fresh.instances[k];
-        out.instances[cell.first + cell.fallen_first + k] = fresh.instances[k];
+        if (!(was.position == is.position && was.rotation == is.rotation && was.scale == is.scale && was.mesh == is.mesh &&
+              was.material == is.material && was.moves == is.moves)) {
+            lo = std::min(lo, k);
+            hi = k + 1;
+        }
+        was = is;
+        out.instances[cell.first + cell.fallen_first + k] = is;
     }
+    cell.fallen_dirty = false;
+    if (lo >= hi) return true; // (drawn as it was)
     cell.prev_version = cell.version;
     cell.version = new_version();
-    cell.changed_first = cell.fallen_first;
-    cell.changed_count = static_cast<u32>(count);
+    cell.changed_first = cell.fallen_first + static_cast<u32>(lo);
+    cell.changed_count = static_cast<u32>(hi - lo);
     cell.fallen_dirty = false;
     ++out.cells_rebuilt;
     return true;

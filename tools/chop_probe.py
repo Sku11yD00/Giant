@@ -100,6 +100,11 @@ def measure(editor, label):
         if isinstance(last.get(k), (dict, int, float)):
             drawn[k] = last[k]
     print(f"chop_probe: {label}: drew {drawn}")
+    voxels = last.get("voxels") or {}
+    print(f"chop_probe: {label}: voxels " + ", ".join(
+        f"{k} {voxels[k]:.2f}" if isinstance(voxels[k], float) else f"{k} {voxels[k]}"
+        for k in ("cpu_ms", "changes_ms", "find_ms", "bricks_ms", "stalled_ms", "begun_here", "begun_rescued", "changes",
+                  "marked", "pending", "rebuilds", "missing") if k in voxels))
     for frame in sorted(editor.slow, key=lambda f: -f["ms"])[:3]:
         longest = sorted(frame["phases"].items(), key=lambda x: -x[1])[:4]
         print(f"chop_probe: {label}: a {frame['ms']:.1f} ms frame: " + ", ".join(f"{k} {v:.1f}" for k, v in longest))
