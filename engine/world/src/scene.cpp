@@ -819,9 +819,10 @@ void write_look(Json& out, Shape shape, const std::string& mesh, const std::stri
     // Kept when the shape changes (as mesh and kit are), so written whenever set.
     const DecalSettings none;
     if (shape == Shape::decal || d.shape != none.shape || d.opacity != none.opacity ||
-        d.softness != none.softness || d.seed != none.seed) {
+        d.softness != none.softness || d.seed != none.seed || d.depth != none.depth) {
         out["decal"] = {{"shape", to_string(d.shape)}, {"opacity", d.opacity}, {"softness", d.softness},
                         {"seed", d.seed}};
+        if (d.depth != none.depth) out["decal"]["depth"] = d.depth;
     }
 }
 
@@ -3365,6 +3366,7 @@ void read_look(Reader& r, const std::string& path, Shape& shape, std::string& me
         }
         dr.number("opacity", decal.opacity, 0, 1);
         dr.number("softness", decal.softness, 0, 1);
+        dr.number("depth", decal.depth, 0, k_max_decal_depth);
         u64 seed = u64{decal.seed} + 1; // id() wants 1 or more
         if (const Json* v = dr.get("seed", false); v != nullptr && dr.ok()) {
             if (!v->is_number_unsigned() || v->get<u64>() > 0xFFFF'FFFFull) {

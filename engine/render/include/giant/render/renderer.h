@@ -583,7 +583,17 @@ struct Decal {
     DecalShape shape = DecalShape::disc;
     float softness = 0.1f; // edge fade, as a fraction of the stamp
     u32 seed = 0;          // varies splat and cracks
+    // A hole this many metres deep seen in it (0: flat): disc, rectangle and splat stamps look
+    // sunk into the surface (a pothole, a crater) by parallax, their walls and floor shaded
+    // with the bent normal and darker deeper; the surface itself stays where it is (its
+    // outline, shadows and what stands on it do not change). The walls slope over `softness`
+    // of the stamp (small: a pothole's steep sides; large: a crater's bowl). Up to
+    // k_max_decal_depth. The hole is only seen, so the box need not be as tall as it is deep:
+    // keep it just tall enough to cover the surface (a taller one stamps the hole onto anything
+    // facing up inside it).
+    float depth = 0.0f;
 };
+inline constexpr float k_max_decal_depth = 100.0f;
 
 struct Lighting {
     Vec3 sun_direction{0.0f, 1.0f, 0.0f}; // unit, towards the sun

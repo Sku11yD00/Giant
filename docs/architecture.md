@@ -767,7 +767,29 @@ an offline cooker can use it without a device.
   take none of it, and the box's top and bottom fade out. A `wet` decal
   (water plan W5f) wets every surface inside its box whichever way it
   faces, as rain does: darker where it is porous, glossier, its top edge
-  (the waterline) soft.
+  (the waterline) soft. A disc, rectangle or splat with a `depth` (roads
+  piece 4; metres, carried in the shape word's high 16 bits as whole
+  centimetres) is a hole seen into by parallax: from the pixel's point on
+  the surface, the view ray is stepped through the hole's height profile,
+  its shape's distance inside over `softness` (small: a pothole's steep
+  walls; large: a crater's bowl; never under a pixel, so the lip stays
+  smooth), eased. The ray is followed to the floor's depth or to where it
+  leaves the stamp, whichever is nearer, so a pothole seen low across a
+  road still shows its far wall; one step a pixel of that run on screen,
+  2 to 12 of them, then 4 halvings; where the whole run is under a pixel
+  (a far or shallow hole) there is no parallax, only the lip's darkening
+  and bent normal. Where the ray meets the
+  walls or floor the decal's colour shows, darker deeper (down to 35%, as
+  a hole's floor sees little sky), and the surface's own normal (its
+  slope and normal map kept) is bent by the profile's slope there, so the
+  sun lights its far wall and leaves its near one dark. A mirror's view
+  marches along the mirror's ray. Only the pixel's shading changes: the
+  surface's outline, its shadows, what stands on it and the voxel world
+  do not (nothing falls in), the floor is not shadowed by its walls, and
+  the steps can miss a splat rim lobe thinner than a step. Its cost is up
+  to 20 shape lookups a pixel (the stamp's own edge, 12 steps, 4
+  halvings, the landing and 2 for the slope), only on pixels inside a hole stamp seen from
+  above; a splat's rim phase is taken once per decal.
 - **Local lights (lights part L2a, `src/lights.h`, `shaders/lights.slang`).**
   `FrameInput::lights` takes lamps: points, and spots shining down a cone
   (inner and outer half angles, a smooth edge between). Light at distance
@@ -12619,6 +12641,13 @@ window is such a one, as Windows may give it less time than one in front). Where
   held one is waited for too. Not seen in the gates; if it shows as
   hitches on a machine with every core busy, the fix is fewer voxel
   workers there, not a longer hold.
+- Not measured yet: hole decals (part of "resolve" in the GPU's timings).
+  A pixel inside a hole stamp takes up to 20 shape lookups (a splat's are
+  an atan2 and 3 sines each), and fewer the smaller the hole is on screen.
+  The worst case is a large crater splat filling a 4K screen, estimated
+  at 1.3 to 2 ms on an RTX 3060 for each overlapping hole; road wear
+  (piece 5) keeps its potholes small and few per tile. To be timed on the
+  reference GPU and the mainstream card with a screen-filling crater.
 - Not measured yet: a mirror's view ("mirror" in the GPU's timings). It
   culls every instance once more and draws and shades its share of the
   screen again within `planar_reflection_far`; a mirror filling the

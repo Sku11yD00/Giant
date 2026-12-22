@@ -64,7 +64,7 @@ std::string utf8_stem(const std::string& path) {
 
 Json decal_json(const world::DecalSettings& d) {
     return {{"shape", world::to_string(d.shape)}, {"opacity", d.opacity}, {"softness", d.softness},
-            {"seed", d.seed}};
+            {"seed", d.seed}, {"depth", d.depth}};
 }
 
 // The look an entity gives a part of its mesh (world::PartLook), as `parts` takes it.
@@ -142,7 +142,7 @@ Json entity_json(const Entity& e) {
     if (e.person != 0) j["person"] = e.person; // it stands for this person (get_people): made by the editor, never saved
     const world::DecalSettings none;
     if (e.shape == world::Shape::decal || e.decal.shape != none.shape || e.decal.opacity != none.opacity ||
-        e.decal.softness != none.softness || e.decal.seed != none.seed) {
+        e.decal.softness != none.softness || e.decal.seed != none.seed || e.decal.depth != none.depth) {
         j["decal"] = decal_json(e.decal); // kept when the shape changes, as mesh and kit are
     }
     if (e.shape == world::Shape::cloth || !(e.cloth == world::ClothSettings{})) {
@@ -312,7 +312,11 @@ Json entity_properties() {
             {"opacity", number(0, 1, "How much it covers the surface. Default 1.")},
             {"softness", number(0, 1, "Edge fade, as a fraction of the stamp. Default 0.1.")},
             {"seed", {{"type", "integer"}, {"minimum", 0}, {"maximum", 4294967295.0},
-                      {"description", "Varies splat and cracks. Default 0."}}}}},
+                      {"description", "Varies splat and cracks. Default 0."}}},
+            {"depth", number(0, world::k_max_decal_depth,
+                             "Metres: a hole this deep seen in a disc, rectangle or splat stamp (a pothole, a "
+                             "crater), by parallax: its walls slope over softness (small: steep). The surface "
+                             "itself does not change. Default 0 (flat).")}}},
           {"description", "Decal settings (shape decal). The box's scale is its size: x and z "
                           "the stamp, y how deep it reaches. Rotate it to stamp walls. Uses "
                           "base_color, roughness, metallic and emissive."}}},
@@ -693,6 +697,7 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
         e.decal.opacity = d.value("opacity", e.decal.opacity);
         e.decal.softness = d.value("softness", e.decal.softness);
         e.decal.seed = d.value("seed", e.decal.seed);
+        e.decal.depth = d.value("depth", e.decal.depth);
     }
     if (args.contains("cloth")) {
         const Json& c = args["cloth"];

@@ -64,11 +64,16 @@ enum class DecalShape { disc, rectangle, ring, splat, cracks };
 const char* to_string(DecalShape shape);
 std::optional<DecalShape> decal_shape_from_string(std::string_view name);
 
+inline constexpr float k_max_decal_depth = 100.0f; // metres
+
 struct DecalSettings {
     DecalShape shape = DecalShape::disc;
     float opacity = 1.0f;  // 0 to 1
     float softness = 0.1f; // edge fade, 0 (crisp) to 1, a fraction of the stamp
     u32 seed = 0;          // varies splat and cracks
+    // A hole this many metres deep seen in a disc, rectangle or splat stamp (a pothole, a
+    // crater; 0: flat): shown by parallax, the surface itself unchanged. 0 to k_max_decal_depth.
+    float depth = 0.0f;
     bool operator==(const DecalSettings&) const = default;
 };
 

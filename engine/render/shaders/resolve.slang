@@ -2089,7 +2089,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float pixel_size = eye_distance * 2.0 / max(f.p11 * f.height, 1e-6);
     float decal_wet;
     apply_decals(push.decals, push.decal_offset, push.tile_offset, push.entry_offset, push.tile_columns,
-                 push.tile_rows, pixel, world, n, pixel_size, base, rough, metal, emissive, decal_wet);
+                 push.tile_rows, pixel, world, from_eye, n, pixel_size, base, rough, metal, emissive, decal_wet);
     // Voxel cones follow the dry surface: rain makes all open ground glossy,
     // and a cone on every wet pixel would cost the frame what a storm must
     // not (the wet gloss shows in the screen's reflections and the sky's).
