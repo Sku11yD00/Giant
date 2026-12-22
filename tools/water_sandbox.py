@@ -147,6 +147,19 @@ class Valley:
         tx, tz = p["x"] + dx * look_ahead, p["z"] + dz * look_ahead
         return [ex, ey, ez], [tx, p["level"], tz]
 
+    def clear_view(self, eye, look, over=1.0):
+        """`eye` raised until the line from it to `look` clears the ground by `over` metres (a rise between the
+        bank and a fall hid the fall: the lower fall's place showed a hillside)."""
+        eye = list(eye)
+        spots = [((k + 1) / 25.0) for k in range(23)]
+        points = [[eye[0] + (look[0] - eye[0]) * t, eye[2] + (look[2] - eye[2]) * t] for t in spots]
+        heights = self.tool("get_terrain", {"points": points})["heights"]
+        for _ in range(16):
+            if all(h is None or h + over <= eye[1] + (look[1] - eye[1]) * t for h, t in zip(heights, spots)):
+                break
+            eye[1] += 1.5
+        return eye, look
+
     def river_at(self, x):
         """The river whose path runs past x (the recipe makes one a stretch between its pools)."""
         rivers = self.rivers()
@@ -203,7 +216,7 @@ class Valley:
         pond = self.water.get("pond")
         level = pond["level"] if pond else self.ground(px, pz)
         out.append(([px + 3.0 * POND_R, level + 4.0, pz - 1.0 * POND_R], [px, level, pz]))
-        return out
+        return [self.clear_view(eye, look) for eye, look in out]
 
     def boulders(self):
         """Big rocks standing in the river's current, some just covered."""
