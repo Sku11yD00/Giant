@@ -1,0 +1,28 @@
+beach at z -59: waterline x 853, falls 0.069 a metre over 40 m (depth 10 m out 0.84, 20 m 1.56, 40 m 2.76)
+beach at z -99: waterline x 879, falls 0.072 a metre over 40 m (depth 10 m out 1.11, 20 m 1.72, 40 m 2.89)
+beach at z -139: waterline x 925, falls 0.105 a metre over 40 m (depth 10 m out 0.98, 20 m 2.08, 40 m 4.19)
+beach at z -179: waterline x 983, falls 0.102 a metre over 40 m (depth 10 m out 1.17, 20 m 2.11, 40 m 4.06)
+beach at z -19: waterline x 835, falls 0.033 a metre over 40 m (depth 10 m out 1.68, 20 m 1.36, 40 m 1.33)
+beach at z 21: waterline x 859, falls 0.015 a metre over 40 m (depth 10 m out 0.20, 20 m 0.29, 40 m 0.62)
+beach chosen: waterline (853, -59), slope 0.069
+oc_beach_light: GPU 4.72 (water 1.39) ms, eye [839.4, 3.1, -58.6] look [893.4, -2.0, -52.6]
+oc_beach_light: GPU breakers off 4.41 (water 1.07) ms, shoaling off too 4.41 (water 1.07) ms (on 4.72 (water 1.39))
+oc_side_light: GPU 5.16 (water 1.52) ms, eye [867.4, 0.9, -70.6] look [865.4, 0.3, -28.6]
+oc_side_light: GPU breakers off 4.93 (water 1.41) ms, shoaling off too 5.02 (water 1.43) ms (on 5.16 (water 1.52))
+oc_sidein_light: GPU 5.48 (water 1.90) ms, eye [860.4, 1.2, -70.6] look [862.4, 0.2, -28.6]
+oc_top_light: GPU 6.16 (water 2.75) ms, eye [862.2, 24.0, -59.6] look [862.7, 0.0, -58.6]
+oc_top_light: GPU breakers off 5.66 (water 2.30) ms, shoaling off too 5.60 (water 2.25) ms (on 6.16 (water 2.75))
+oc_over_light: GPU 5.25 (water 1.38) ms, eye [859.4, 9.0, -103.6] look [863.9, 0.0, -43.6]
+oc_sea_light: GPU 5.80 (water 2.13) ms, eye [891.8, 2.5, -63.6] look [853.4, 0.0, -48.6]
+oc_beach_fresh: GPU 4.84 (water 1.44) ms, eye [839.4, 3.1, -58.6] look [893.4, -2.0, -52.6]
+oc_beach_fresh: GPU breakers off 4.66 (water 1.28) ms, shoaling off too 4.72 (water 1.28) ms (on 4.84 (water 1.44))
+oc_side_fresh: GPU 5.64 (water 1.90) ms, eye [867.4, 0.9, -70.6] look [865.4, 0.3, -28.6]
+oc_side_fresh: GPU breakers off 5.32 (water 1.61) ms, shoaling off too 5.31 (water 1.58) ms (on 5.64 (water 1.90))
+oc_sidein_fresh: GPU 5.78 (water 2.10) ms, eye [860.4, 1.2, -70.6] look [862.4, 0.2, -28.6]
+oc_top_fresh: GPU 6.85 (water 3.34) ms, eye [862.2, 24.0, -59.6] look [862.7, 0.0, -58.6]
+oc_top_fresh: GPU breakers off 6.35 (water 2.81) ms, shoaling off too 6.45 (water 2.84) ms (on 6.85 (water 3.34))
+oc_over_fresh: GPU 5.46 (water 1.55) ms, eye [859.4, 9.0, -103.6] look [863.9, 0.0, -43.6]
+oc_sea_fresh: GPU 6.30 (water 2.53) ms, eye [891.8, 2.5, -63.6] look [853.4, 0.0, -48.6]
+morning: hours 5.1, sun {'azimuth_degrees': 64.1263198852539, 'direction': [0.8921473622322083, 0.1297929883003235, -0.43269720673561096], 'elevation_degrees': 7.457630157470703}
+oc_sunsand: GPU 5.68 (water 2.12) ms, eye [847.4, 2.1, -58.6] look [1115.1, -12.9, -188.4]
+oc_sunhigh: GPU 5.72 (water 2.21) ms, eye [847.4, 9.4, -58.6] look [1115.1, -5.6, -188.4]
