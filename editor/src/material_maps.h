@@ -269,7 +269,23 @@ inline ai::Json eye_schema() {
                                         "and up), fading in from shade_from. 0 (default): from 1.5 "
                                         "iris radii out to the edge.")},
               {"shade_from", number(0, 1, "Where the shade starts fading in, uv from the centre (up to "
-                                          "shade_to). Default 0.")}}},
+                                          "shade_to). Default 0.")},
+              {"lid_shade", number(0, 1, "How far the upper lid shades the white under it toward "
+                                         "lid_color (Character Creator's eye occlusion Shadow "
+                                         "Strength). Default 0: none.")},
+              {"lid_color", {{"type", "array"},
+                             {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
+                             {"minItems", 3},
+                             {"maxItems", 3},
+                             {"description", "The colour the lid's shade darkens the white toward, linear "
+                                             "RGB. Default grey 0.5."}}},
+              {"lid_from", number(0, 1, "Where the lid's shade starts, uv from the eye's centre toward "
+                                        "the upper lid. Default 0.05.")},
+              {"lid_to", number(0, 1, "Where the lid's shade is whole, uv toward the upper lid (from "
+                                      "lid_from). Default 0.3.")},
+              {"lid_angle", number(-180, 180, "Which way the upper lid lies in the uvs: degrees from +v "
+                                              "toward +u. Default 0 (imports work it out from the "
+                                              "mesh).")}}},
             {"description",
              "An eye (characters): a mesh with uvs whose iris is centred at uv (0.5, 0.5). The iris and "
              "pupil show through a clear, wet cornea and shift under it as the eye turns; base_color is "
@@ -304,6 +320,13 @@ inline void apply_eye(const ai::Json& json, std::optional<world::EyeLook>& eye) 
     e.iris_brightness = json.value("iris_brightness", e.iris_brightness);
     e.shade_to = json.value("shade_to", e.shade_to);
     e.shade_from = json.value("shade_from", e.shade_from);
+    e.lid_shade = json.value("lid_shade", e.lid_shade);
+    if (const auto c = json.find("lid_color"); c != json.end()) {
+        e.lid_color = {(*c)[0].get<float>(), (*c)[1].get<float>(), (*c)[2].get<float>()};
+    }
+    e.lid_from = json.value("lid_from", e.lid_from);
+    e.lid_to = json.value("lid_to", e.lid_to);
+    e.lid_angle = json.value("lid_angle", e.lid_angle);
     eye = e;
 }
 
@@ -321,7 +344,12 @@ inline ai::Json eye_json(const world::EyeLook& e) {
                   {"white_brightness", e.white_brightness},
                   {"iris_brightness", e.iris_brightness},
                   {"shade_from", e.shade_from},
-                  {"shade_to", e.shade_to}};
+                  {"shade_to", e.shade_to},
+                  {"lid_shade", e.lid_shade},
+                  {"lid_color", ai::Json::array({e.lid_color.x, e.lid_color.y, e.lid_color.z})},
+                  {"lid_from", e.lid_from},
+                  {"lid_to", e.lid_to},
+                  {"lid_angle", e.lid_angle}};
     if (e.painted) j["painted"] = true;
     return j;
 }

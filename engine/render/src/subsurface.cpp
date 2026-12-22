@@ -137,6 +137,15 @@ gpu::EyeLook to_gpu(const EyeLook& look) {
     out.shade_to = finite_in(look.shade_to, 0.0f, 1.0f, d.shade_to);
     if (out.shade_to > 0.0f) out.shade_to = std::max(out.shade_to, 0.02f);
     out.shade_from = finite_in(look.shade_from, 0.0f, out.shade_to, 0.0f);
+    out.lid_shade = finite_in(look.lid_shade, 0.0f, 1.0f, d.lid_shade);
+    out.lid_color[0] = finite_in(look.lid_color.x, 0.0f, 1.0f, d.lid_color.x);
+    out.lid_color[1] = finite_in(look.lid_color.y, 0.0f, 1.0f, d.lid_color.y);
+    out.lid_color[2] = finite_in(look.lid_color.z, 0.0f, 1.0f, d.lid_color.z);
+    out.lid_to = finite_in(look.lid_to, 0.0f, 1.0f, d.lid_to);
+    out.lid_from = finite_in(look.lid_from, 0.0f, out.lid_to, std::min(d.lid_from, out.lid_to));
+    const float angle = finite_in(look.lid_angle, -180.0f, 180.0f, d.lid_angle) * (std::numbers::pi_v<float> / 180.0f);
+    out.lid_up[0] = std::sin(angle); // (+u at 90 degrees)
+    out.lid_up[1] = std::cos(angle);
     return out;
 }
 

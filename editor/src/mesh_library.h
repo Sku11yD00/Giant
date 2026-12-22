@@ -41,12 +41,20 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace giant::editor {
+
+// Which way is up in a material's uvs (`material`'s triangles of `mesh` as
+// the file stands them, Y up): degrees from +v toward +u that height grows
+// fastest along; NaN when its uvs say nothing of it (no triangles, flat,
+// or uvs all in a line). A Character Creator eye's upper lid
+// (world::EyeLook::lid_angle).
+float uv_up_angle(const geometry::TriangleMesh& mesh, std::span<const u16> triangle_materials, u16 material);
 
 class LiveReport;
 

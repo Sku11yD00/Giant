@@ -14,14 +14,17 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <charconv>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <set>
 #include <mutex>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -128,6 +131,33 @@ bool named_as_lashes(std::string_view name) {
     }
     return lash();
 }
+
+} // namespace
+
+// (By a least-squares plane of height over the uvs.)
+float uv_up_angle(const geometry::TriangleMesh& mesh, std::span<const u16> triangle_materials, u16 material) {
+    double su = 0, sv = 0, sy = 0, suu = 0, svv = 0, suv = 0, suy = 0, svy = 0, n = 0;
+    for (usize t = 0; t < triangle_materials.size() && 3 * t + 2 < mesh.indices.size(); ++t) {
+        if (triangle_materials[t] != material) continue;
+        for (usize k = 0; k < 3; ++k) {
+            const geometry::Vertex& v = mesh.vertices[mesh.indices[3 * t + k]];
+            const double u = v.uv.u, w = v.uv.v, y = v.position.y;
+            su += u, sv += w, sy += y, suu += u * u, svv += w * w, suv += u * w, suy += u * y, svy += w * y, n += 1;
+        }
+    }
+    if (n < 3) return std::numeric_limits<float>::quiet_NaN();
+    // (Centred sums: the covariances.)
+    const double cuu = suu - su * su / n, cvv = svv - sv * sv / n, cuv = suv - su * sv / n;
+    const double cuy = suy - su * sy / n, cvy = svy - sv * sy / n;
+    const double det = cuu * cvv - cuv * cuv;
+    if (!(det > 1e-12 * std::max(cuu * cvv, 1e-30))) return std::numeric_limits<float>::quiet_NaN();
+    const double a = (cuy * cvv - cvy * cuv) / det; // height a unit of u
+    const double b = (cvy * cuu - cuy * cuv) / det; // and of v
+    if (!(a * a + b * b > 0.0)) return std::numeric_limits<float>::quiet_NaN();
+    return static_cast<float>(std::atan2(a, b) * 180.0 / 3.14159265358979323846);
+}
+
+namespace {
 
 // A clear shell named as glass (one of its name's words, parted as hair's
 // are, is one of these: "Window_Glass", "carWindshield", "Bottle"; not
@@ -1088,6 +1118,17 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
     // (A tree's leaves merge into fewer, larger ones far away, rather than simplify as a surface.)
     geometry::ClusterMesh clusters = leaf_triangles > 0 ? geometry::build_piece_clusters(imported.mesh, leaf_triangles)
                                                         : geometry::build_clusters(imported.mesh);
+    // (A Character Creator eye's upper lid, which way in its uvs: worked out while the
+    // triangles are at hand.)
+    std::vector<float> lid_angles(sources.size(), std::numeric_limits<float>::quiet_NaN());
+    if (cc && in_parts) {
+        for (usize p = 0; p < sources.size(); ++p) {
+            const CcMaterial* material = sources[p].material != geometry::k_default_material ? cc_of(sources[p].material) : nullptr;
+            if (material != nullptr && material->shader == CcShader::eye) {
+                lid_angles[p] = uv_up_angle(imported.mesh, imported.triangle_materials, sources[p].material);
+            }
+        }
+    }
     imported.mesh = {}; // free the source triangles before uploading
     if (clusters.empty()) {
         return {nullptr, path + ": the file has no usable triangles"};
@@ -1365,6 +1406,11 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
                 if (!part.cut_out) {
                     part.material->alpha_cutoff = 0.0f;
                     part.material->hair_cards.reset();
+                }
+                // An eye takes its side's eye occlusion shell's shade from its upper lid (the shell
+                // itself is not drawn: blended over the eye), the lid's way read off its uvs.
+                if (part.material->eye && !part.hidden && !std::isnan(lid_angles[p])) {
+                    cc_lid_shade(*cc, name, lid_angles[p], *part.material->eye);
                 }
                 // Eyelashes cast no shadow (world::Material::casts_shadow); drawn solid they keep theirs.
                 part.material->casts_shadow = !(part.cut_out && (material->lash_node || named_as_lashes(name)));

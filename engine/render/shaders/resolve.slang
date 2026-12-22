@@ -1663,7 +1663,7 @@ void hair_cards(Extras e, Hit s, float3 n, float depth, inout Lobes k, inout flo
     k.strand2 = safe_normalize(strand + out_n * (vary * 0.2 * moved + own + a.z), strand);
 }
 
-static const uint k_eye_look_bytes = 80; // gpu::EyeLook
+static const uint k_eye_look_bytes = 112; // gpu::EyeLook
 static const float k_cornea_index = 1.376;
 static const float k_eye_lid_occlusion = 0.4; // of an eye's ambient light and reflections the lids hide at its corners
 
@@ -1683,6 +1683,8 @@ struct Eye {
     float white_brightness;
     float iris_brightness;
     float corner;   // how much of the white's shade_color (0 to 1)
+    float lid;      // how much of the upper lid's lid_color (0 to 1)
+    float3 lid_color;
     float variance; // the cornea's normal's change over the pixel (specular anti-aliasing's)
 };
 
@@ -1708,6 +1710,8 @@ Eye eye_surface(Extras e, inout Hit s, float3 view, inout float3 n) {
     o.white_brightness = 1.0;
     o.iris_brightness = 1.0;
     o.corner = 0.0;
+    o.lid = 0.0;
+    o.lid_color = float3(1.0, 1.0, 1.0);
     o.variance = 0.0;
     const uint look = (s.flags >> k_material_look_shift) & 255u;
     // (Seen from behind, a two-sided one: not an eye.)
@@ -1752,6 +1756,15 @@ Eye eye_surface(Extras e, inout Hit s, float3 view, inout float3 n) {
     // (The shade: from 1.5 iris radii to the edge, squared; or Character Creator's, wholly from
     // shade_to out (uv from the centre), fading in from shade_from.)
     o.corner = h.z > 0.0 ? smoothstep(h.y, h.z + 1e-4, length(s.uv - 0.5)) : o.edge * o.edge;
+    // (The upper lid's shade: toward the lid from the centre, as Character Creator's eye
+    // occlusion shell lays its Shadow Top over the white.)
+    const float lid_shade = asfloat(looks.Load(at + 76));
+    if (lid_shade > 0.0) {
+        const float4 lid = asfloat(looks.Load4(at + 80)); // colour, from
+        const float3 up = asfloat(looks.Load3(at + 96));  // toward the lid (uv), to
+        o.lid = lid_shade * smoothstep(lid.w, up.z + 1e-4, dot(s.uv - 0.5, up.xy));
+        o.lid_color = lid.rgb;
+    }
     // Its normal turns by about bulge / radius a uv over the iris: a small
     // far eye's highlight is widened to its pixel, not left to flicker.
     const float turn = r < 1.05 ? c.z / radius : 0.0;
@@ -1777,6 +1790,7 @@ void eye_colors(Eye o, inout float3 base, inout float rough, inout float metal) 
     const float ring = smoothstep(1.0 - o.limbal - 1e-3, 1.0, o.ring) * (1.0 - smoothstep(1.0, 1.0 + 0.5 * o.limbal + 1e-3, o.ring));
     base *= (1.0 - o.limbal_darkness * ring);
     base *= lerp(float3(1.0, 1.0, 1.0), o.shade_color, o.shade * o.corner);
+    base *= lerp(float3(1.0, 1.0, 1.0), o.lid_color, o.lid);
     rough = o.roughness;
     metal = 0.0;
 }
@@ -2018,6 +2032,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // light dimmed there, as Character Creator's eye occlusion shell does; without it the white
     // mirrored the open sky right up to the lids, navy blotches on a grown eye.)
     occlusion *= 1.0 - k_eye_lid_occlusion * eye.corner; // (its colour's own shade, eye_colors, darkens the diffuse too)
+    // (And the upper lid's, over its reflections and ambient light too: Character Creator's shell
+    // darkens all the eye under it.)
+    occlusion *= 1.0 - eye.lid * (1.0 - dot(eye.lid_color, float3(0.2126, 0.7152, 0.0722)));
     const uint material_flags = materials.Load(material_at + 48);
     // Glass (ps_glass shades it): its highlights and reflections alone; its
     // colour tints what shows through it there.

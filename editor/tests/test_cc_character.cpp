@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <fstream>
 #include <string>
 #include <utility>
@@ -252,6 +253,20 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     CcMaterial no_map = of("Std_Cornea_L");
     no_map.base_color.clear();
     GIANT_CHECK(apply_cc_material(no_map, "Std_Cornea_L", folder.name, false, false, bare, warnings).hidden);
+    // The upper lid's shade: from the shell on its own side, none for a side with no shell.
+    if (cornea.eye) {
+        world::EyeLook left = *cornea.eye;
+        cc_lid_shade(*cc, "Std_Cornea_L", -90.0f, left);
+        GIANT_CHECK(std::abs(left.lid_shade - 0.312f) < 1e-6f && left.lid_angle == -90.0f &&
+                    std::abs(left.lid_from - 0.5f * left.iris_radius) < 1e-6f &&
+                    std::abs(left.lid_to - std::min(left.shade_to, 2.0f * left.iris_radius)) < 1e-6f);
+        world::EyeLook right = *cornea.eye;
+        cc_lid_shade(*cc, "Std_Cornea_R", 0.0f, right);
+        GIANT_CHECK(right == *cornea.eye && right.lid_shade == 0.0f);
+        world::EyeLook unknown = *cornea.eye;
+        cc_lid_shade(*cc, "Std_Cornea_L", std::numeric_limits<float>::quiet_NaN(), unknown);
+        GIANT_CHECK(unknown == *cornea.eye);
+    }
     // The lids' shade and the tear line: the eye's look gives them.
     world::Material shell;
     GIANT_CHECK(apply_cc_material(of("Std_Eye_Occlusion_L"), "Std_Eye_Occlusion_L", folder.name, false, false, shell, warnings).hidden);
@@ -546,6 +561,11 @@ GIANT_TEST("character creator: a character's parts: skin first, the eye's shells
     GIANT_CHECK(mesh.material && mesh.material->skin.has_value() && mesh.material->maps.normal == folder.at("body_Normal.png"));
     const MeshLibrary::Part* cornea = part("Std_Cornea_L");
     GIANT_CHECK(cornea != nullptr && !cornea->hidden && !cornea->cut_out && cornea->material && cornea->material->eye.has_value());
+    if (cornea != nullptr && cornea->material && cornea->material->eye) {
+        // (Its quad lies flat: its uvs say nothing of which way its upper lid is, so it takes no
+        // lid shade; cc_lid_shade and uv_up_angle are tested on their own.)
+        GIANT_CHECK(cornea->material->eye->lid_shade == 0.0f);
+    }
     const MeshLibrary::Part* hair = part("Hair_Transparency");
     GIANT_CHECK(hair != nullptr && hair->cut_out && hair->material && hair->material->hair_cards.has_value() &&
                 hair->material->alpha_cutoff == 0.3f && hair->material->maps.opacity == folder.at("hair_Opacity.png"));
@@ -678,4 +698,47 @@ GIANT_TEST("character creator: a face's wrinkles come in with the mesh: each rul
     const MeshLibrary::Loaded bare = meshes.reload(path);
     GIANT_CHECK(bare.mesh != nullptr && bare.mesh->skinned != nullptr && bare.mesh->skinned->wrinkles == nullptr &&
                 warned(bare.mesh->warnings, "wrinkle maps are missing"));
+}
+
+GIANT_TEST("character creator: an eye's upper lid is found in its uvs from which way its mesh stands up") {
+    // A grid whose height grows along a direction in its uvs; another material's triangles,
+    // leaning the other way, are not counted.
+    const auto grid = [](float degrees, float other_degrees) {
+        geometry::TriangleMesh mesh;
+        std::vector<u16> materials;
+        for (u16 m = 0; m < 2; ++m) {
+            const float a = (m == 0 ? degrees : other_degrees) * 3.14159265f / 180.0f;
+            const u32 base = static_cast<u32>(mesh.vertices.size());
+            for (int j = 0; j < 4; ++j) {
+                for (int i = 0; i < 4; ++i) {
+                    geometry::Vertex v;
+                    v.uv = {static_cast<float>(i) / 3.0f, static_cast<float>(j) / 3.0f};
+                    v.position = {static_cast<float>(i), std::sin(a) * v.uv.u + std::cos(a) * v.uv.v, static_cast<float>(j)};
+                    mesh.vertices.push_back(v);
+                }
+            }
+            for (u32 j = 0; j < 3; ++j) {
+                for (u32 i = 0; i < 3; ++i) {
+                    const u32 c = base + j * 4 + i;
+                    mesh.indices.insert(mesh.indices.end(), {c, c + 1, c + 5, c, c + 5, c + 4});
+                    materials.push_back(m);
+                    materials.push_back(m);
+                }
+            }
+        }
+        return std::pair{mesh, materials};
+    };
+    for (const float degrees : {0.0f, 90.0f, -135.0f, 180.0f}) {
+        const auto [mesh, materials] = grid(degrees, degrees + 90.0f);
+        const float found = uv_up_angle(mesh, materials, 0);
+        float off = std::abs(found - degrees);
+        off = std::min(off, 360.0f - off);
+        GIANT_CHECK(off < 0.01f);
+    }
+    // Flat, or a material with no triangles: it says nothing.
+    auto [flat, flat_materials] = grid(0.0f, 0.0f);
+    for (geometry::Vertex& v : flat.vertices) v.position.y = 2.0f;
+    GIANT_CHECK(std::isnan(uv_up_angle(flat, flat_materials, 0)));
+    const auto [mesh, materials] = grid(0.0f, 0.0f);
+    GIANT_CHECK(std::isnan(uv_up_angle(mesh, materials, 7)));
 }

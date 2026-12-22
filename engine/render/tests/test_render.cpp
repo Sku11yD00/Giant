@@ -8899,6 +8899,47 @@ GIANT_TEST("render: d3d12 an eye: a black pupil in a coloured iris with a dark r
                 deep_turned[0] + deep_turned[1] >= flat_turned[0] + flat_turned[1] + 4);
     GIANT_CHECK(std::abs(missing[0] - plain[0]) <= 3);
     GIANT_CHECK(std::max({both[0], both[1], both[2]}) < 12 && both_iris[2] > both_iris[0] + 40);
+    // The upper lid's shade: the white darkened toward lid_color on the lid's side of the eye
+    // alone, whichever way round the uvs the lid lies.
+    {
+        frame.view.position = {300.0, 0.5, 0.0};
+        frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
+        frame.lighting.sun_direction = normalize_or_zero(Vec3{0.0f, 1.0f, 1.0f});
+        looks[0].iris_depth = 0.35f;
+        constexpr std::array<std::array<u32, 2>, 4> k_sides{{{4, 32}, {59, 32}, {32, 4}, {32, 59}}};
+        const auto sides = [&] {
+            const std::vector<u8> image = draw();
+            std::array<int, 4> out{};
+            for (usize i = 0; i < 4; ++i) out[i] = at(image, k_sides[i][0], k_sides[i][1])[0];
+            return out;
+        };
+        const std::array<int, 4> open = sides();
+        looks[0].lid_shade = 0.8f;
+        looks[0].lid_color = {0.0f, 0.0f, 0.0f};
+        looks[0].lid_from = 0.05f;
+        looks[0].lid_to = 0.3f;
+        std::array<int, 4> darkest{}; // which side each angle darkened
+        const std::array<float, 4> angles{0.0f, 180.0f, 90.0f, -90.0f};
+        for (usize a = 0; a < 4; ++a) {
+            looks[0].lid_angle = angles[a];
+            const std::array<int, 4> lid = sides();
+            int most = 0, others = 0;
+            for (usize i = 0; i < 4; ++i) {
+                const int drop = open[i] - lid[i];
+                if (drop > open[static_cast<usize>(darkest[a])] - lid[static_cast<usize>(darkest[a])]) darkest[a] = static_cast<int>(i);
+                most = std::max(most, drop);
+            }
+            for (usize i = 0; i < 4; ++i) {
+                if (static_cast<int>(i) != darkest[a]) others = std::max(others, std::abs(open[i] - lid[i]));
+            }
+            std::printf("    lid at %.0f degrees: sides %d %d %d %d (open %d %d %d %d)\n", angles[a], lid[0], lid[1], lid[2], lid[3],
+                        open[0], open[1], open[2], open[3]);
+            GIANT_CHECK(most > 40 && others <= 4);
+        }
+        // (Opposite angles, opposite sides; a quarter round, the other pair.)
+        GIANT_CHECK(darkest[0] != darkest[1] && darkest[0] / 2 == darkest[1] / 2);
+        GIANT_CHECK(darkest[2] != darkest[3] && darkest[2] / 2 == darkest[3] / 2 && darkest[2] / 2 != darkest[0] / 2);
+    }
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }

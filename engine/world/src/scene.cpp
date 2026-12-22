@@ -811,6 +811,13 @@ void write_wind(Json& material, const Material& m) {
             eye["shade_from"] = e.shade_from;
             eye["shade_to"] = e.shade_to;
         }
+        if (e.lid_shade != 0.0f) {
+            eye["lid_shade"] = e.lid_shade;
+            eye["lid_color"] = vec3_json(e.lid_color);
+            eye["lid_from"] = e.lid_from;
+            eye["lid_to"] = e.lid_to;
+            eye["lid_angle"] = e.lid_angle;
+        }
         material["eye"] = std::move(eye);
     }
     // (Nor hair cards with either: the other alone is kept.)
@@ -3431,6 +3438,12 @@ void read_eye(Reader& r, const std::string& path, Material& material, std::strin
         er.number("shade_from", e.shade_from, 0, 1);
         if (e.shade_from > e.shade_to) er.fail("shade_from", "must not be past shade_to");
         if (e.shade_to > 0.0f && e.shade_to < 0.02f) er.fail("shade_to", "must be 0 or from 0.02 to 1");
+        er.number("lid_shade", e.lid_shade, 0, 1);
+        er.vec3("lid_color", e.lid_color, 0, 1);
+        er.number("lid_from", e.lid_from, 0, 1);
+        er.number("lid_to", e.lid_to, 0, 1);
+        er.number("lid_angle", e.lid_angle, -180, 180);
+        if (e.lid_from > e.lid_to) er.fail("lid_from", "must not be past lid_to");
         er.finish();
         if (er.ok()) material.eye = e;
     }

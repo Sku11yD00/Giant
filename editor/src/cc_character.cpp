@@ -416,6 +416,37 @@ bool cc_is_file(const std::string& folder, const std::string& named) {
     return path.size() <= world::k_max_mesh_path_bytes && std::filesystem::is_regular_file(from_utf8(path), ec);
 }
 
+void cc_lid_shade(const CcCharacter& cc, std::string_view eye_name, float lid_angle, world::EyeLook& eye) {
+    const auto side = [](std::string_view name) -> char {
+        if (name.size() < 2 || name[name.size() - 2] != '_') return '\0';
+        const char c = name.back();
+        return c == 'L' || c == 'l' ? 'L' : c == 'R' || c == 'r' ? 'R' : '\0';
+    };
+    const char want = side(eye_name);
+    const CcMaterial* shell = nullptr;
+    usize shells = 0;
+    for (const auto& [name, material] : cc.materials) {
+        if (material.shader != CcShader::eye_occlusion) continue;
+        ++shells;
+        if (want != '\0' && side(name) == want) {
+            shell = &material;
+            break;
+        }
+        if (want == '\0' || side(name) == '\0') shell = &material;
+    }
+    if (shell == nullptr || (want == '\0' && shells != 1) || !std::isfinite(lid_angle)) return;
+    const auto unit = [](double v, double lo, double hi) { return static_cast<float>(std::clamp(v, lo, hi)); };
+    eye.lid_shade = unit(shell->number("Shadow Strength", 0.312), 0.0, 1.0);
+    const auto color = shell->triple("Shadow Color", {127.5, 127.5, 127.5});
+    eye.lid_color = {unit(color[0] / 255.0, 0.0, 1.0), unit(color[1] / 255.0, 0.0, 1.0), unit(color[2] / 255.0, 0.0, 1.0)};
+    eye.lid_from = unit(eye.iris_radius * 0.5, 0.0, 1.0);
+    // (Whole by an iris's width above the centre, where the lid lies over an open eye, or where
+    // the white's corner shade is whole if sooner.)
+    const double whole = 2.0 * eye.iris_radius;
+    eye.lid_to = unit(eye.shade_to > 0.0f ? std::min<double>(eye.shade_to, whole) : whole, eye.lid_from + 0.02, 1.0);
+    eye.lid_angle = unit(lid_angle, -180.0, 180.0);
+}
+
 bool cc_is_cornea(std::string_view name) {
     return name.find("Cornea") != std::string_view::npos;
 }

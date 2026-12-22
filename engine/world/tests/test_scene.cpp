@@ -1528,6 +1528,11 @@ GIANT_TEST("world: an eye saves and loads, only when set, is checked, and is nev
     eye.iris_brightness = 0.8f;
     eye.shade_from = 0.1f;
     eye.shade_to = 0.25f;
+    eye.lid_shade = 0.3f;
+    eye.lid_color = {0.5f, 0.4f, 0.4f};
+    eye.lid_from = 0.1f;
+    eye.lid_to = 0.35f;
+    eye.lid_angle = -90.0f;
     ball.material.eye = eye;
     scene.add(ball);
     scene.add(named("Rock"));
@@ -1564,11 +1569,13 @@ GIANT_TEST("world: an eye saves and loads, only when set, is checked, and is nev
                 sparse.find(1)->material.eye->iris_radius == 0.15f && !sparse.find(1)->material.eye->painted &&
                 sparse.find(1)->material.eye->white_brightness == 1.0f && sparse.find(1)->material.eye->shade_color == Vec3{});
     // (The colour and brightnesses at their defaults are left out of the file: scenes saved before them read the same.)
-    GIANT_CHECK(save_scene(sparse).find("white_brightness") == std::string::npos && save_scene(sparse).find("shade_color") == std::string::npos);
+    GIANT_CHECK(save_scene(sparse).find("white_brightness") == std::string::npos && save_scene(sparse).find("shade_color") == std::string::npos &&
+                save_scene(sparse).find("lid_") == std::string::npos);
     for (const char* bad_eye : {R"({"iris_radius": 0.9})", R"({"iris_depth": 0.8})", R"({"iris_color": [1, 2, 0]})",
                                 R"({"iris_color": [1, 1]})", R"({"cornea_roughness": 0.01})", R"({"lashes": 1})",
                                 R"({"white_brightness": 3})", R"({"shade_color": [0, 0, 2]})",
-                                R"({"shade_from": 0.3, "shade_to": 0.2})", R"({"shade_to": 0.01})"}) {
+                                R"({"shade_from": 0.3, "shade_to": 0.2})", R"({"shade_to": 0.01})", R"({"lid_shade": 2})",
+                                R"({"lid_from": 0.4, "lid_to": 0.2})", R"({"lid_angle": 270})"}) {
         Scene bad;
         const std::string json = std::string(R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "material": {"eye": )") +
                                  bad_eye + "}}]}";
