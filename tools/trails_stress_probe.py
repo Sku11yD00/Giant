@@ -577,12 +577,59 @@ def main() -> int:
         row("I unbake", ms=round(ms), removed=gone.get("removed"))
         shot("unbaked_along", [a["x"], 1.7, a["z"]], [b["x"], 0, b["z"]])
 
+    def section_j():
+        """Pictures of a road's soft edge and of roads joining (a real GPU): the edge close, a crossing, from far,
+        then the same edge hard (soft_edge 0)."""
+        if not real:
+            row("J skipped", why="no real GPU")
+            return
+        ground(size=256)
+        main_path = [{"x": -220 + 11 * k, "z": 50 * math.sin(k * 0.22), "width": 7} for k in range(41)]
+
+        def steps(soft):
+            return [
+                {"kind": "path", "name": "main road", "path": main_path, "surface": "road", "layer": 1, "falloff": 6,
+                 "road": {"soft_edge": soft}},
+                {"kind": "path", "name": "side road", "surface": "road", "layer": 1, "falloff": 6,
+                 "road": {"soft_edge": soft, "color": [0.2, 0.19, 0.18]},
+                 "path": [{"x": 20 + 25 * math.sin(k * 0.25), "z": -210 + 10.5 * k, "width": 5} for k in range(41)]},
+            ]
+        _, ms = timed("set_ground_recipe", {"steps": steps(1.0)})
+        row("J roads made", ms=round(ms))
+        tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
+
+        def shot(name, position, look):
+            h = heights([[position[0], position[2]], [look[0], look[2]]])
+            eye = [position[0], (h[0] or 0) + position[1], position[2]]
+            tool("set_camera", {"position": eye, "look_at": [look[0], (h[1] or 0) + 0.2, look[2]]})
+            time.sleep(1.5)
+            editor.hover(60)
+            tool("capture_screenshot", {"max_width": 1920, "file_name": f"soft_{name}"})
+            row(f"J {name}", gpu_ms=gpu(), frames=frames(60))
+
+        b = main_path[14]
+
+        def views(tag):
+            shot(f"edge_close_{tag}", [b["x"] - 1, 1.0, b["z"] - 6.5], [b["x"] + 3, 0, b["z"] - 3.5])
+            shot(f"edge_above_{tag}", [b["x"], 6, b["z"] - 3.6], [b["x"] + 0.5, 0, b["z"] - 3.5])
+            shot(f"edge_along_{tag}", [main_path[10]["x"], 1.7, main_path[10]["z"] - 3], [b["x"], 0, b["z"] - 3])
+            shot(f"cross_close_{tag}", [-6, 3, -62], [5, 0, -49])
+            shot(f"cross_above_{tag}", [5, 22, -50], [5.5, 0, -49])
+            shot(f"far_{tag}", [b["x"] - 60, 30, b["z"] - 150], [b["x"] + 40, 0, b["z"]])
+        views("soft")
+        _, ms = timed("set_ground_recipe", {"steps": steps(0.5)})
+        row("J half soft", ms=round(ms))
+        shot("edge_close_half", [b["x"] - 1, 1.0, b["z"] - 6.5], [b["x"] + 3, 0, b["z"] - 3.5])
+        _, ms = timed("set_ground_recipe", {"steps": steps(0.0)})
+        row("J hard", ms=round(ms))
+        views("hard")
+
     try:
         info = tool("get_engine_info")
         row("start", adapter=info.get("adapter"), backend=info.get("backend"), version=info.get("version"))
         for letter, fn in (("A", section_a), ("B", section_b), ("C", section_c), ("D", section_d),
                            ("E", section_e), ("F", section_f), ("G", section_g), ("H", section_h),
-                           ("I", section_i)):
+                           ("I", section_i), ("J", section_j)):
             if letter in sections:
                 safe(letter, fn)
         errors = [line for line in tool("get_log").get("lines", []) if "error" in str(line).lower()][:20]
