@@ -1001,9 +1001,11 @@ def player_gate(tool, call, check):
     check(menu["keys"]["jump"] == ["space", ""] and menu["moved_keys"] == {}, f"the keys go back as the game made them, got {menu['keys']}")
     check(tool("open_menu", {"menu": "none"})["menu"] == "none", "the menu closes")
     tool("set_player_input", {"forward": 1, "yaw": 0})  # down -z, onto the step
+    # (Seven metres at a frame's capped step each: a slow runner's software frames take three
+    # seconds, and 120 s of them left the player a metre short of the step.)
     started = time.monotonic()
     player = None
-    while time.monotonic() - started < 120:
+    while time.monotonic() - started < 600:
         call("ping")
         player = tool("get_player")
         if player["position"][2] < -7 and player["on_ground"]:
