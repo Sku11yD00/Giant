@@ -75,6 +75,28 @@ def main():
                     editor.call("tools/call", {"name": "capture_screenshot", "arguments": {"max_width": 1920, "file_name": f"li_{place}_{name}"}})
                     gpu = tool("get_engine_info").get("gpu", {})
                     say(f"li_{place}_{name}.png GPU {gpu.get('frame_ms', 0):.2f} ms, eye {[round(v, 1) for v in eye]} look {[round(v, 1) for v in look]}")
+                # More views: round the horizon from the sea's and the lake's places at the low sun (one of them
+                # looks into it: the glitter path), and the river's mouth in the sea from above (its plume).
+                extra = []
+                if name == "low":
+                    for i, place in ((6, "sea"), (3, "lake")):
+                        eye = places[i][0]
+                        for way, (dx, dz) in (("n", (0, -1)), ("e", (1, 0)), ("s", (0, 1)), ("w", (-1, 0))):
+                            extra.append((f"li_{place}{way}_{name}", eye, [eye[0] + 200.0 * dx, eye[1] - 6.0, eye[2] + 200.0 * dz]))
+                if name in ("noon", "overcast"):
+                    eye, look = places[5]
+                    extra.append((f"li_plumetop_{name}", [look[0] - 20.0, look[1] + 45.0, look[2]], [look[0] + 15.0, look[1], look[2]]))
+                    extra.append((f"li_plumelow_{name}", [eye[0], eye[1] + 4.0, eye[2]], look))
+                for file_name, eye, look in extra:
+                    tool("set_camera", {"position": [round(v, 2) for v in eye], "look_at": [round(v, 2) for v in look]})
+                    wait_scatter(editor, 3000)
+                    settle(editor, 6000)
+                    hold = time.monotonic()
+                    while time.monotonic() - hold < 3.0:
+                        editor.hover(5)
+                    editor.call("tools/call", {"name": "capture_screenshot", "arguments": {"max_width": 1920, "file_name": file_name}})
+                    gpu = tool("get_engine_info").get("gpu", {})
+                    say(f"{file_name}.png GPU {gpu.get('frame_ms', 0):.2f} ms, eye {[round(v, 1) for v in eye]} look {[round(v, 1) for v in look]}")
         editor.close()
     except Exception as error:
         say(f"FAILED: {error!r}")
