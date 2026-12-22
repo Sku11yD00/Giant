@@ -67,11 +67,13 @@ public:
     // Subtitles: the lines of what is being said (audio::LipSync's, each
     // shown while its part is spoken), bottom centre over the toasts,
     // "Speaker: text", the newest line lowest (at most k_max_spoken at once).
-    // A player's settings: on, and their size (0.5 to 2, times the UI's).
+    // A player's settings: on, their size (0.5 to 2, times the UI's), and how dark the band behind
+    // them is (0 none to 1 solid).
     struct SubtitleSettings {
         bool on = true;
         float size = 1.0f;
         bool speaker_names = true;
+        float background = 0.6f;
     };
     SubtitleSettings subtitles;
     // A line starts being said (its sound played `rate` times as fast: a

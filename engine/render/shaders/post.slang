@@ -26,7 +26,7 @@ struct PostPush {
     uint target; // write: the level made, or the histogram's bins
     uint width;  // of what is made (the histogram: the image)
     uint height;
-    uint flags;  // bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read)
+    uint flags;  // bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read); bits 6-7: a colour-blind filter's kind, bits 8-15: how much of it in 255ths
     float strength; // bloom
     float levels;   // bloom: how many levels make its top
     // ps_main, with flags bit 4 (RenderSettings' grade_*, vignette, film_grain; all neutral: the bit is clear).
@@ -281,6 +281,36 @@ float grain_of(uint2 cell, uint seed) {
     return float(h >> 8) * (2.0 / 16777216.0) - 1.0;
 }
 
+// A colour-blind filter on the shown colour (render::ColourFilter; flags
+// bits 6-7 the kind: 1 protanopia, 2 deuteranopia, 3 tritanopia; bits 8-15
+// how much, in 255ths): what such eyes lose of the colour (it less what
+// they see of it) is moved into the channels they see. Greys lose nothing.
+// The numbers are renderer.cpp's colour_filtered.
+float3 colour_filter(float3 shown) {
+    const uint kind = (push.flags >> 6u) & 3u;
+    if (kind == 0u) {
+        return shown;
+    }
+    const float amount = float((push.flags >> 8u) & 255u) / 255.0;
+    float3 lms = float3(17.8824 * shown.r + 43.5161 * shown.g + 4.11935 * shown.b,
+                        3.45565 * shown.r + 27.1554 * shown.g + 3.86714 * shown.b,
+                        0.0299566 * shown.r + 0.184309 * shown.g + 1.46709 * shown.b);
+    if (kind == 1u) {
+        lms.x = 2.02344 * lms.y - 2.52581 * lms.z;
+    } else if (kind == 2u) {
+        lms.y = 0.494207 * lms.x + 1.24827 * lms.z;
+    } else {
+        lms.z = -0.0122449719 * lms.x + 0.0720345190 * lms.y;
+    }
+    const float3 seen = float3(0.0809444479 * lms.x - 0.130504409 * lms.y + 0.116721066 * lms.z,
+                               -0.0102485335 * lms.x + 0.0540193266 * lms.y - 0.113614708 * lms.z,
+                               -0.000365296938 * lms.x - 0.00412161469 * lms.y + 0.693511405 * lms.z);
+    const float3 lost = shown - seen;
+    const float3 moved = kind == 3u ? float3(0.7 * lost.b, 0.0, 0.0) : float3(0.0, 0.7 * lost.r + lost.g, 0.7 * lost.r + lost.b);
+    const float top = max(1.0, max(shown.r, max(shown.g, shown.b)));
+    return clamp(shown + amount * moved, float3(0.0, 0.0, 0.0), float3(top, top, top));
+}
+
 // The picture's look on the tone mapped colour (1: the paper white; an HDR
 // screen's highlights above it keep their range): lift, gamma and gain a
 // channel, the corners darkened, the grain.
@@ -322,7 +352,7 @@ float4 ps_main(float4 position : SV_Position) : SV_Target {
         // dust over a flat background) takes the look after its curve here,
         // the white balance too (on the shown colour: close, and one picture).
         const float3 as_is = look ? look_of(c.rgb * push.balance, position.xy) : c.rgb;
-        return float4(display_output(load_frame(push.frame, push.frame_offset), as_is), 1.0);
+        return float4(display_output(load_frame(push.frame, push.frame_offset), colour_filter(as_is)), 1.0);
     }
     const Frame f = load_frame(push.frame, push.frame_offset);
     float3 light = max(c.rgb, float3(0.0, 0.0, 0.0));
@@ -349,5 +379,5 @@ float4 ps_main(float4 position : SV_Position) : SV_Target {
     if (look) {
         shown = look_of(shown, position.xy);
     }
-    return float4(display_output(f, shown), 1.0);
+    return float4(display_output(f, colour_filter(shown)), 1.0);
 }

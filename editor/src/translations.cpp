@@ -55,6 +55,18 @@ ui::Values::Strings make_engine_strings() {
         {"key.pad_back", "Pad Back"}, {"key.pad_ls", "Left stick click"}, {"key.pad_rs", "Right stick click"},
         {"key.pad_up", "D-pad up"}, {"key.pad_down", "D-pad down"}, {"key.pad_left", "D-pad left"}, {"key.pad_right", "D-pad right"},
         {"settings.language_label", "Language"},
+        {"menu.access", "Accessibility"},
+        {"access.filter_label", "Colour-blind filter"},
+        {"access.filter.none", "Off"},
+        {"access.filter.protanopia", "Protanopia (red-weak)"},
+        {"access.filter.deuteranopia", "Deuteranopia (green-weak)"},
+        {"access.filter.tritanopia", "Tritanopia (blue-weak)"},
+        {"access.strength_label", "Filter strength"},
+        {"access.subtitles_label", "Subtitles"},
+        {"access.subtitle_size_label", "Subtitle size"},
+        {"access.subtitle_back_label", "Subtitle background"},
+        {"access.names_label", "Speaker names"},
+        {"access.run_label", "Run: press once"},
         // The Controls page ({what}: a move's or a bind's words; {key}, {other}: keys; {n}: a count). (Strings, apart
         // from the UI's values of like names: controls.title, controls.message.)
         {"controls.moving", "Moving"},

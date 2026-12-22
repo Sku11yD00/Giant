@@ -11361,6 +11361,22 @@ and load, settings), which also route the real mouse and keys to screens.
   saving what zones hold in a game save (a `once` zone fires again after
   loading), people gaining and losing entities as the camera moves
   counting as going in and out, and shapes other than boxes and spheres.
+- **Accessibility.** A colour-blind filter is part of the picture's last
+  pass (`post.slang` `colour_filter`, after the tone mapper and before
+  the display's encoding): the colour is taken to cone responses, what
+  the chosen eye loses is worked out (`render::colour_seen_by`) and that
+  lost difference is moved into the channels the eye still has
+  (`render::colour_filtered`), so greys stay grey and no extra pass or
+  target is used; kind and strength ride in `PostPush::flags` bits 6 to
+  15 (`colour_filter_bits`). `RenderSettings` holds the view's own; the
+  player's (`GameMenus::Settings`, the Accessibility page opened from the
+  settings menu) is laid over a frame's settings by
+  `GameMenus::lay_colour_filter` while the game is played, never over a
+  photo or an exported cutscene. The same page holds the subtitles (on,
+  size, band darkness, speaker names: applied to `GameUi::subtitles`,
+  which `set_subtitles` also writes through) and run pressed once
+  (`PlayState::run_toggles`: a press latches the run until the walk
+  stops). All are kept in the settings text only where changed.
 - **Gamepad.** `platform::Gamepad` (`engine/platform`, SDL's gamepad
   layer, so every common pad reads as one layout) is polled once a frame
   after the window's events. Its buttons are put among them as key events
