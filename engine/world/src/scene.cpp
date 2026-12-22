@@ -819,9 +819,10 @@ void write_look(Json& out, Shape shape, const std::string& mesh, const std::stri
     // Kept when the shape changes (as mesh and kit are), so written whenever set.
     const DecalSettings none;
     if (shape == Shape::decal || d.shape != none.shape || d.opacity != none.opacity ||
-        d.softness != none.softness || d.seed != none.seed) {
+        d.softness != none.softness || d.seed != none.seed || d.depth != none.depth) {
         out["decal"] = {{"shape", to_string(d.shape)}, {"opacity", d.opacity}, {"softness", d.softness},
                         {"seed", d.seed}};
+        if (d.depth != none.depth) out["decal"]["depth"] = d.depth;
     }
 }
 
@@ -1017,6 +1018,10 @@ Json cutscene_json(const Cutscene& c) {
     for (const CameraKey& k : c.camera) {
         Json key = {{"t", k.t}, {"position", dvec3_json(k.position)}, {"yaw", k.yaw_degrees}, {"pitch", k.pitch_degrees}};
         if (k.fov_degrees != 0.0f) key["vertical_fov_degrees"] = k.fov_degrees;
+        if (k.focus != 0.0f) {
+            key["focus"] = k.focus;
+            key["focus_blur"] = k.focus_blur;
+        }
         key["ease"] = to_string(k.ease);
         if (k.look_at.on()) key["look_at"] = camera_look_json(k.look_at);
         camera.push_back(std::move(key));
@@ -2953,6 +2958,8 @@ void read_one_cutscene(Reader& r, Cutscene& c, std::string& error) {
         kr.number("yaw", k.yaw_degrees, -360, 360);
         kr.number("pitch", k.pitch_degrees, -89, 89);
         kr.number("vertical_fov_degrees", k.fov_degrees, k_min_cutscene_fov, k_max_cutscene_fov);
+        kr.number("focus", k.focus, k_min_cutscene_focus, k_max_cutscene_focus);
+        kr.number("focus_blur", k.focus_blur, 0, 1);
         if (const auto e = read_ease(kr)) k.ease = *e;
         read_camera_look(kr, k.look_at, true, error);
         kr.finish();
@@ -3359,6 +3366,7 @@ void read_look(Reader& r, const std::string& path, Shape& shape, std::string& me
         }
         dr.number("opacity", decal.opacity, 0, 1);
         dr.number("softness", decal.softness, 0, 1);
+        dr.number("depth", decal.depth, 0, k_max_decal_depth);
         u64 seed = u64{decal.seed} + 1; // id() wants 1 or more
         if (const Json* v = dr.get("seed", false); v != nullptr && dr.ok()) {
             if (!v->is_number_unsigned() || v->get<u64>() > 0xFFFF'FFFFull) {

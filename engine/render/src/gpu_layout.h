@@ -149,7 +149,7 @@ struct Decal {
     float emissive_roughness[4];
     float metallic;
     float softness;
-    u32 shape;
+    u32 shape; // the shape in the low 16 bits, the hole's depth (centimetres) in the high 16
     u32 seed;
 };
 static_assert(sizeof(Decal) == 96);

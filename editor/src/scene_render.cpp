@@ -562,6 +562,7 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
         decal.softness = d.softness;
         decal.shape = decal_shape(d.shape);
         decal.seed = d.seed;
+        decal.depth = d.depth;
         cell.decals.push_back(decal);
         return;
     }
@@ -1629,7 +1630,8 @@ bool same_kit(const world::Kit& a, const world::Kit& b) {
             !(p.material.eye == q.material.eye) ||
             !(p.material.hair_cards == q.material.hair_cards) ||
             p.decal.shape != q.decal.shape || p.decal.opacity != q.decal.opacity ||
-            p.decal.softness != q.decal.softness || p.decal.seed != q.decal.seed || !(p.lamp == q.lamp)) {
+            p.decal.softness != q.decal.softness || p.decal.seed != q.decal.seed || p.decal.depth != q.decal.depth ||
+            !(p.lamp == q.lamp)) {
             return false;
         }
     }

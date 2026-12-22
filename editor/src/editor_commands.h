@@ -524,6 +524,9 @@ struct EditorState {
     // laid over render_settings for the frame, never written into them.
     world::ZoneLook look_now;
     usize look_zones_in = 0;
+    // The focus, metres, of the cutscene shot driving the view this frame (0: none): its depth of
+    // field is the frame's then, not the render settings'.
+    float shot_focus = 0.0f;
     // Last frame's renderer counts, updated by the main loop.
     render::RenderStats scene_stats;
     // The lightning bolt the last frame asked the sky to draw (get_weather's `bolt`): its top
@@ -739,6 +742,10 @@ void lay_zone_look(render::RenderSettings& settings, const world::ZoneLook& look
 // What a look's exposure stops multiply the frame's light by (Lighting::exposure): at once, in
 // every exposure mode, past auto exposure's limits.
 float zone_exposure(const world::ZoneLook& look);
+// A cutscene shot's own depth of field (its camera keys' `focus`) laid over one frame's settings:
+// sharp at pose.focus metres, the sharp band and its falloff in proportion to it (near focus, a thin
+// band), blurred as much as pose.focus_blur (less, focused past world::k_cutscene_focus_far). A pose without focus leaves the settings as they are.
+void lay_shot_focus(render::RenderSettings& settings, const world::CameraPose& pose);
 // Once a frame (main): finished copies said in the log, looked at again and picked in the Assets panel.
 void take_imports(EditorState& state);
 // The person's answer to EditorState::mods_scripts_request, given in the editor's window (the panels'

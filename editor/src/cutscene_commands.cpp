@@ -61,6 +61,17 @@ Json fov_schema() {
     return number(world::k_min_cutscene_fov, world::k_max_cutscene_fov,
                   "Vertical field of view, degrees, as set_camera's; on every key or none (none: the view's own).");
 }
+Json focus_schema() {
+    return number(world::k_min_cutscene_focus, world::k_max_cutscene_focus,
+                  "Depth of field in the shot: how far away the picture is sharp, metres (sharp within 15% of it "
+                  "either side, the blur whole 1.5 times it past that, and fading when focused beyond 20 m); on "
+                  "every key or none (none: the render settings'). Between keys it moves by ratio, as a lens is "
+                  "pulled.");
+}
+Json focus_blur_schema() {
+    return number(0.0, 1.0, "How strong the blur away from `focus` is (set_render_settings' dof_blur; 0: none). "
+                            "Default 0.5; needs `focus`.");
+}
 // A camera key's (or the cutscene's) look_at: an entity's id, {entity, offset} or a point; `key`
 // (a camera key's): "own" too; `clearable`: null takes it off.
 Json look_at_schema(bool key, bool clearable, const char* description) {
@@ -120,6 +131,8 @@ Json cutscene_properties() {
                                {"yaw", yaw_schema()},
                                {"pitch", pitch_schema()},
                                {"vertical_fov_degrees", fov_schema()},
+                               {"focus", focus_schema()},
+                               {"focus_blur", focus_blur_schema()},
                                {"ease", ease_schema()},
                                {"look_at", look_at_schema(true, false, "What it looks at: an entity's id (where it is drawn at "
                                                                        "that moment), {entity, offset}, or a point [x, y, z]; its "
@@ -258,6 +271,10 @@ Json state_json(const CutsceneState& s) {
         const world::CameraPose& p = s.camera_pose();
         j["camera"] = {{"position", {p.position.x, p.position.y, p.position.z}}, {"yaw", p.yaw_degrees}, {"pitch", p.pitch_degrees}};
         if (p.fov_degrees > 0.0f) j["camera"]["vertical_fov_degrees"] = p.fov_degrees;
+        if (p.focus > 0.0f) {
+            j["camera"]["focus"] = p.focus;
+            j["camera"]["focus_blur"] = p.focus_blur;
+        }
     }
     Json posed = Json::array();
     for (const world::EntityTrack& t : c.tracks) {
@@ -500,7 +517,8 @@ CommandResult set_key(EditorState& state, CommandContext& context, const Json& a
             const world::CameraPose p = world::sample_camera(c, t, &targets);
             const usize before = insert_at(keys, t);
             k = {t, p.position, p.yaw_degrees, p.pitch_degrees, p.fov_degrees, world::CutsceneEase::linear,
-                 before > 0 ? keys[before - 1].look_at : world::CameraLook{}};
+                 before > 0 ? keys[before - 1].look_at : world::CameraLook{}, p.focus,
+                 p.focus > 0.0f ? p.focus_blur : 0.5f};
         } else {
             if (!args.contains("position")) return CommandResult::failure("position is needed for the first camera key");
             k.t = t;
@@ -509,6 +527,33 @@ CommandResult set_key(EditorState& state, CommandContext& context, const Json& a
         k.yaw_degrees = args.value("yaw", k.yaw_degrees);
         k.pitch_degrees = args.value("pitch", k.pitch_degrees);
         k.fov_degrees = args.value("vertical_fov_degrees", k.fov_degrees);
+        if (args.contains("focus")) {
+            if (args["focus"].is_null()) {
+                // Taken off: off every key (a shot has a focus on all its keys or none).
+                if (args.contains("focus_blur")) return CommandResult::failure("focus_blur needs focus (focus is null: taken off)");
+                for (world::CameraKey& o : keys) {
+                    o.focus = 0.0f;
+                    o.focus_blur = world::CameraKey{}.focus_blur;
+                }
+                k.focus = 0.0f;
+                k.focus_blur = world::CameraKey{}.focus_blur;
+            } else {
+                k.focus = args["focus"].get<float>();
+                // A shot that had no focus has this one on every key from now (pulled by setting others).
+                if (!keys.empty() && keys[0].focus == 0.0f) {
+                    if (!at) k.focus_blur = world::CameraKey{}.focus_blur;
+                    const float blur = args.value("focus_blur", k.focus_blur);
+                    for (world::CameraKey& o : keys) {
+                        o.focus = k.focus;
+                        o.focus_blur = blur;
+                    }
+                }
+            }
+        }
+        if (args.contains("focus_blur")) {
+            if (k.focus == 0.0f) return CommandResult::failure("focus_blur needs focus");
+            k.focus_blur = args["focus_blur"].get<float>();
+        }
         if (look && !(*look == k.look_at)) {
             // Its look set or taken off: the facing it gets (set) or had (taken off) kept as its own yaw
             // and pitch (those not given), so taking the look off later keeps the view.
@@ -528,7 +573,7 @@ CommandResult set_key(EditorState& state, CommandContext& context, const Json& a
         }
         out = {{"camera_key", index}, {"replaced", at.has_value()}, {"looks_at", looks_at_json(k, c.look_at)}};
     } else {
-        for (const char* no : {"yaw", "pitch", "vertical_fov_degrees", "look_at"}) {
+        for (const char* no : {"yaw", "pitch", "vertical_fov_degrees", "focus", "focus_blur", "look_at"}) {
             if (args.contains(no)) return CommandResult::failure(std::string(no) + " is for a camera key (leave out entity and track)");
         }
         world::EntityTrack* track = nullptr;
@@ -615,6 +660,12 @@ Json key_properties(bool removing) {
     p["yaw"] = yaw_schema();
     p["pitch"] = pitch_schema();
     p["vertical_fov_degrees"] = fov_schema();
+    p["focus"] = focus_schema();
+    p["focus"]["type"] = {"number", "null"};
+    p["focus"]["description"] = "A camera key's: how far away the picture is sharp, metres (see set_cutscene). On a "
+                                "cutscene whose keys have none, every key gets it (then set others to pull it); null "
+                                "takes the focus off every key.";
+    p["focus_blur"] = focus_blur_schema();
     p["look_at"] = look_at_schema(true, true,
                                   "A camera key's: what it looks at, an entity's id (where it is drawn at that moment; it must "
                                   "be in the scene; aimed at the middle of a skinned character's body) or {entity, offset} "
@@ -1367,11 +1418,25 @@ CommandResult paste_markers(EditorState& state, CommandContext& context, const J
 
 } // namespace
 
+void lay_shot_focus(render::RenderSettings& settings, const world::CameraPose& pose) {
+    if (!(pose.focus > 0.0f) || !std::isfinite(pose.focus) || !std::isfinite(pose.focus_blur)) return;
+    const float focus = std::clamp(pose.focus, world::k_min_cutscene_focus, world::k_max_cutscene_focus);
+    settings.depth_of_field = true;
+    settings.dof_focus = focus;
+    // (As a lens's: what is sharp either side of the focus grows with how far off it is.)
+    settings.dof_range = world::k_cutscene_focus_band * focus;
+    settings.dof_falloff = world::k_cutscene_focus_falloff * focus;
+    // (Focused far off, a lens is sharp nearly everywhere: the blur fades past k_cutscene_focus_far.)
+    settings.dof_blur = std::clamp(pose.focus_blur, 0.0f, 1.0f) * std::min(1.0f, world::k_cutscene_focus_far / focus);
+}
+
 void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& state) {
     add(registry, state,
         {"set_cutscene",
          "Makes a cutscene, or replaces the one of its name whole: `seconds` long (0.01 to 600), its `camera` keys "
-         "(`yaw`, `pitch` and `vertical_fov_degrees` as set_camera's, the field of view on every key or none; the "
+         "(`yaw`, `pitch` and `vertical_fov_degrees` as set_camera's, the field of view on every key or none; "
+         "`focus`, metres, and `focus_blur` give the shot depth of field, pulled from key to key, on every key or "
+         "none; the "
          "view runs through their positions on a centripetal Catmull-Rom curve, turning the short way round; a "
          "key's `look_at`, an entity's id or a point [x, y, z], faces it from wherever the camera is instead of "
          "its yaw and pitch, following an entity as it is drawn (tracked or grown; {entity, offset} aims that far "
@@ -1443,7 +1508,8 @@ void register_cutscene_commands(ai::CommandRegistry& registry, EditorState& stat
     add(registry, state,
         {"set_cutscene_key",
          "Puts one key into a cutscene at `t` seconds, replacing the one there (within a microsecond): a camera "
-         "key (`position`, `yaw`, `pitch`, `vertical_fov_degrees`, `ease`, `look_at`: an entity's id, {entity, "
+         "key (`position`, `yaw`, `pitch`, `vertical_fov_degrees`, `focus` (given to every key of a cutscene that "
+         "had none; null takes it off them all), `focus_blur`, `ease`, `look_at`: an entity's id, {entity, "
          "offset}, a point, \"own\", or null to take it off; set or taken off, the way it faces is kept as its yaw "
          "and pitch), or with `entity` (its track, made if "
          "it has none) or `track` (its place in `tracks`) a track's key (`position`, `rotation` {pitch, yaw, "

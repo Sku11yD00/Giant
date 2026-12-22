@@ -36,6 +36,12 @@ gpu::Decal to_gpu(const Decal& d, const DVec3& camera) {
     // (A shape past the last known: cracks, as before wet was added.)
     const u32 shape = static_cast<u32>(d.shape);
     out.shape = shape <= static_cast<u32>(DecalShape::wet) ? shape : static_cast<u32>(DecalShape::cracks);
+    // A hole's depth, in whole centimetres (only the shapes that show one).
+    const bool holed = d.shape == DecalShape::disc || d.shape == DecalShape::rectangle || d.shape == DecalShape::splat;
+    if (holed && d.depth > 0.0f) {
+        const float cm = std::min(d.depth, k_max_decal_depth) * 100.0f;
+        out.shape |= static_cast<u32>(std::lround(cm)) << 16;
+    }
     out.seed = d.seed;
     return out;
 }

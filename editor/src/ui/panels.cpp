@@ -1814,6 +1814,12 @@ void EditorPanels::draw_properties() {
         if (ImGui::InputScalar("Seed", ImGuiDataType_U32, &seed, &step)) {
             set("decal", {{"seed", seed}});
         }
+        float hole = e->decal.depth;
+        if (ImGui::DragFloat("Hole depth (m)", &hole, 0.01f, 0.0f, world::k_max_decal_depth, "%.2f",
+                             ImGuiSliderFlags_AlwaysClamp)) {
+            set("decal", {{"depth", std::clamp(hole, 0.0f, world::k_max_decal_depth)}});
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("A pothole or crater seen in the stamp (disc, rectangle, splat); 0: flat");
     }
     if (e->shape == world::Shape::cloth) {
         float width = e->cloth.width;
@@ -2349,6 +2355,10 @@ void EditorPanels::draw_look() {
         run("set_render_settings", {{"film_grain", std::clamp(grain, 0.0f, 1.0f)}});
     }
     ImGui::SeparatorText("Depth of field");
+    if (m_state.shot_focus > 0.0f) {
+        ImGui::TextDisabled("The cutscene's shot is focused at %.2f m: its depth of field is shown, not these.",
+                            static_cast<double>(m_state.shot_focus));
+    }
     bool dof = r.depth_of_field;
     if (ImGui::Checkbox("Depth of field", &dof)) run("set_render_settings", {{"depth_of_field", dof}});
     ImGui::BeginDisabled(!r.depth_of_field);
