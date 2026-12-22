@@ -7121,6 +7121,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             extras.shore_z = static_cast<float>(m_shore_z - eye.z);
             extras.shore_cell = m_shore_cell;
             extras.shore_lift = static_cast<float>(eye.y - m_shore_base);
+            if (std::isfinite(shore.sea_level) && std::isfinite(shore.swash) && shore.swash > 0.0f) {
+                extras.shore_sea = static_cast<float>(shore.sea_level - m_shore_base);
+                extras.shore_swash = std::min(shore.swash, 10.0f);
+            }
             m_stats.water_shore = true;
         }
     }

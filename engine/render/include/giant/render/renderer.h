@@ -1613,7 +1613,15 @@ struct WaterShoreInput {
     double base = 0.0;
     float cell = 1.0f;
     u64 version = 0;
+    // The sea's swash: where the map's sea stands `swash` metres over its still level `sea_level` (world) for
+    // the breakers' sheet running up the beach (water_swash), the ground from the still level up to it is
+    // filmed with water, fading out toward its top: wet sand that mirrors the sky. 0: none.
+    double sea_level = 0.0;
+    float swash = 0.0f;
 };
+// How high over a sea's still level its breakers' swash runs up a beach (metres): by the sea's waves and surf
+// (WaterLook's) and the wind over it (water.slang's k_swash of a breaking wave's height).
+float water_swash(float waves, float surf, const Vec3& wind_velocity);
 inline constexpr u32 k_water_sim_cells = 512; // a window's side at most (its grid wider or taller: not started)
 struct WaterSimInput {
     bool on = false;

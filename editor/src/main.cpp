@@ -1360,7 +1360,34 @@ int run(const Options& options) {
             shore_scene = state.scene_generation;
             water_shore.clear(); // (another scene: the old one's water is not beside this one's ground)
         }
-        water_shore.update(state.scene.water, water_meshes.version(), state.camera.position, state.water_swell);
+        // (How high the sea wets its shore: its swell's crest, or, where the swell dies away over the shallows
+        // and breakers run in, their swash; and with the swell shoaling and no breakers, its still level.)
+        double sea_reach = state.water_swell;
+        double sea_still = 0.0;
+        bool swash = false;
+        if (input.settings.water && (input.settings.water_shoaling || input.settings.water_breakers) && !state.scene.terrain.empty()) {
+            bool found = false;
+            float most = 0.0f;
+            for (const world::Water& w : state.scene.water) {
+                if (w.kind != world::WaterKind::sea || !w.visible || !(world::swell_scale(w) > 0.0f)) continue;
+                if (!found || static_cast<double>(w.level) > sea_still) sea_still = static_cast<double>(w.level);
+                found = true;
+                most = std::max(most, render::water_swash(world::swell_scale(w), world::surf_share(w), weather.wind().velocity));
+            }
+            if (found) {
+                if (input.settings.water_breakers) {
+                    sea_reach = most;
+                    swash = true;
+                } else if (input.settings.water_shoaling) {
+                    sea_reach = 0.0;
+                }
+            }
+        }
+        water_shore.update(state.scene.water, water_meshes.version(), state.camera.position, sea_reach);
+        if (swash && water_shore.sea_rise() > 0.0) {
+            input.water_shore.sea_level = sea_still;
+            input.water_shore.swash = static_cast<float>(water_shore.sea_rise());
+        }
         input.water_shore.levels = water_shore.levels();
         input.water_shore.origin_x = water_shore.origin_x();
         input.water_shore.origin_z = water_shore.origin_z();

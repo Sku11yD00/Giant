@@ -176,6 +176,14 @@ float water_surf(const Vec3& velocity) {
     return std::clamp(std::sqrt(x * x + z * z) / 8.0f, 0.15f, 1.0f);
 }
 
+float water_swash(float waves, float surf, const Vec3& wind_velocity) {
+    // (water.slang: k_swash 0.35 of a breaking wave's height, k_breaker_height 0.7 of the breaking depth,
+    // k_break_depth 1.5 m times breaker_size.)
+    const float w = std::isfinite(waves) ? std::clamp(waves, 0.0f, 1.0f) : 0.0f;
+    const float s = std::isfinite(surf) ? std::clamp(surf, 0.0f, 1.0f) : 0.0f;
+    return 0.35f * 0.7f * 1.5f * w * s * (0.4f + 0.6f * water_surf(wind_velocity));
+}
+
 float water_whitecaps(const Vec3& velocity) {
     const float x = std::isfinite(velocity.x) ? velocity.x : 0.0f;
     const float z = std::isfinite(velocity.z) ? velocity.z : 0.0f;

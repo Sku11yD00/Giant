@@ -111,6 +111,8 @@ struct Extras {
     float2 shore_origin;
     float shore_cell;
     float shore_lift;
+    float shore_sea;   // the sea's still level, as the map's levels are; with
+    float shore_swash; // how far over it the map's sea stands for its swash (0: none)
 };
 
 Extras load_extras(uint descriptor, uint offset) {
@@ -267,6 +269,9 @@ Extras load_extras(uint descriptor, uint offset) {
     o.shore_origin = sp.xy;
     o.shore_cell = sp.z;
     o.shore_lift = sp.w;
+    const float2 ss = asfloat(b.Load2(at + 592));
+    o.shore_sea = ss.x;
+    o.shore_swash = ss.y;
     return o;
 }
 
@@ -328,7 +333,16 @@ float2 shore_wet(Extras e, float3 world, bool ground) {
     // (A film only where the water laps, k_shore_wet either side of the level: deeper the water itself is over
     // it, and higher the ground is damp, dark and matt. Filmed all the way up the band it mirrored the sky,
     // which from a standing eye made up for its darkening: no band was seen beside a lake or a river.)
-    const float film = saturate(1.0 - abs(above) / k_shore_wet);
+    float film = saturate(1.0 - abs(above) / k_shore_wet);
+    // A sea's beach, from its still level up to where its swash runs (the map's sea stands that much over
+    // the still level): the sheet comes over it every wave, and between two the sand is filmed and mirrors
+    // the sky, less toward the top, which the sheet seldom reaches.
+    if (ground && e.shore_swash > 0.0) {
+        const float over_sea = world.y + e.shore_lift - e.shore_sea;
+        if (abs(over_sea - e.shore_swash - above) < 0.02 && over_sea > -k_shore_wet) {
+            film = max(film, 1.0 - smoothstep(0.4, 1.0, over_sea / e.shore_swash));
+        }
+    }
     return float2(wet * film, wet * (1.0 - film));
 }
 

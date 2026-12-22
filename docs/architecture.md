@@ -7034,7 +7034,16 @@ none on the face before breaking, a cap along the crest as the lip
 starts out, the bore white from its foot over its crest with foam
 thinning out behind, patches left lying in the shallows; past the bed's
 reach the surf is the bands of foam by the pixel's own bed depth, as
-before. Physics knows none of it: a swimmer is not carried by a breaker. The water pass has no depth, so the
+before. Physics knows none of it: a swimmer is not carried by a breaker.
+The beach under the swash is wet sand: the editor builds the shore map
+with the sea standing its swash's run (`render::water_swash`, rounded to
+a tenth) over its still level instead of its swell's crest (which dies
+away there; with the shoaling on and no breakers, the still level), and
+gives the renderer that still level and the run
+(`WaterShoreInput::sea_level`, `swash`; `ResolveExtras::shore_sea`,
+`shore_swash`): `shore_wet` films the ground from the still level up to
+the run, fading out over its upper part, so the sand the sheet comes
+over mirrors the sky between two waves and is damp and dark above. The water pass has no depth, so the
 rings are drawn far to near (a nearer crest hides the sea behind it),
 after the water lower than the seas and before the rest
 (`FrameInput::water_indices_under_seas`). A surface is shaded as seen from

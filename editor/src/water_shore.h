@@ -36,8 +36,8 @@ public:
     static constexpr float k_none = -1.0e30f; // a cell with no water near
 
     // Moves the building on (once a frame). `version`: changes whenever `water` does (WaterMeshes::version).
-    // `sea_swell`: metres the sea's swell rises over its level at most (world::swell_most): its shore is wet
-    // as high as the waves reach.
+    // `sea_swell`: metres the sea reaches over its level at most (its swell's crest, world::swell_most, or its
+    // breakers' swash where the swell dies away at the shore): its shore is wet as high as the waves reach.
     void update(std::span<const world::Water> water, u64 version, const DVec3& camera, double sea_swell = 0.0);
     // Builds the whole map for here at once (tests).
     void build_now(std::span<const world::Water> water, u64 version, const DVec3& camera, double sea_swell = 0.0);
@@ -53,6 +53,8 @@ public:
     double origin_x() const { return m_origin_x; }
     double origin_z() const { return m_origin_z; }
     double base() const { return m_base; }
+    // How far over its still level the sea stands in the map in use (the `sea_swell` it was built with, rounded).
+    double sea_rise() const { return m_have ? static_cast<double>(m_built.sea) * k_sea_step : 0.0; }
     // Changes with each new map (0: none yet).
     u64 version() const { return m_version; }
     // Whether any cell of the map in use has water near (none: nothing for the ground to read).

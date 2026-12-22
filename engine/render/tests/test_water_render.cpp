@@ -1403,6 +1403,12 @@ GIANT_TEST("water render: the sea's rings are fine out to 2 km and reach past th
     GIANT_CHECK(renderer->last_stats().post_draws == bare + 4);
     GIANT_CHECK(renderer->last_stats().water_triangles == sea_triangles() + 2);
     frame.water_indices_under_seas = 0;
+    // The swash's run up a beach: 0.35 of a breaking wave's height (0.7 of 1.5 m in a strong wind), none
+    // on a sea without waves or surf.
+    GIANT_CHECK(std::abs(water_swash(1.0f, 1.0f, {8.0f, 0.0f, 0.0f}) - 0.3675f) < 1e-4f);
+    GIANT_CHECK(std::abs(water_swash(4.0f, 1.0f, {0.0f, 0.0f, 0.0f}) - 0.3675f * 0.49f) < 1e-4f);
+    GIANT_CHECK(water_swash(0.0f, 1.0f, {8.0f, 0.0f, 0.0f}) == 0.0f && water_swash(1.0f, 0.0f, {8.0f, 0.0f, 0.0f}) == 0.0f);
+    GIANT_CHECK(water_swash(std::nanf(""), 1.0f, {8.0f, 0.0f, 0.0f}) == 0.0f);
     // The sea's bed: read by the swell once the ground's heights are given (the foliage's tiles, with no
     // foliage grown), not with water_shoaling off, nor without a sea.
     GIANT_CHECK(!renderer->last_stats().water_bed);

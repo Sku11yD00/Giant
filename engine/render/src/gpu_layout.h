@@ -746,8 +746,12 @@ struct ResolveExtras {
     float shore_z;
     float shore_cell;
     float shore_lift;
+    // The sea's swash (WaterShoreInput::swash; 0: none): the sea's still level as the map's levels are, and
+    // how far over it the map's sea stands.
+    float shore_sea;
+    float shore_swash;
 };
-static_assert(sizeof(ResolveExtras) == 592);
+static_assert(sizeof(ResolveExtras) == 600);
 static_assert(offsetof(ResolveExtras, shore_on) == 568);
 // The edge pass's buffer (ResolveExtras::edges): a header (the count asked for, the count listed),
 // then a word a pixel, then the list (a word a surface: pixel x, y and which other), then each
