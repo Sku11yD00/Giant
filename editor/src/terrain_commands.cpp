@@ -1769,7 +1769,10 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                   {"maximum", 16},
                   {"description",
                    "Vertices a height sample each way (default 6: a vertex every 11 cm on 1 m samples, about "
-                   "300,000 triangles and 45 MB a tile; 4 for a weaker machine: under half both)."}}},
+                   "300,000 triangles and 45 MB a tile; 4 for a weaker machine: under half both). Over 6, a tile "
+                   "takes all of it only where the camera is within 24 m of it, half within 88 m and a quarter "
+                   "beyond (never under 6): a vertex 6 cm apart is a pixel at 60 m. Refused where relief would "
+                   "take over a quarter of the machine's memory (the answer's memory_mb: the most it takes)."}}},
                 {"reach",
                  {{"type", "integer"},
                   {"minimum", 0},
@@ -1794,10 +1797,29 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  }
                  state.terrain_meshes->coarse_far = coarse;
              }
+             // Relief's own memory at these settings: a quarter of the machine's at most (refused before
+             // anything of relief's is set, with the most detail that fits at that reach).
+             const u32 detail = args.value("detail", g.detail);
+             const i32 reach = args.value("reach", g.reach);
+             const u32 samples = state.scene.terrain.samples();
+             if (args.value("on", g.on) && state.machine_memory != 0 &&
+                 relief_memory(detail, reach, samples) > state.machine_memory / 4) {
+                 u32 most = 0;
+                 for (u32 d = 1; d <= 16; ++d) {
+                     if (relief_memory(d, reach, samples) <= state.machine_memory / 4) most = d;
+                 }
+                 char text[64];
+                 std::snprintf(text, sizeof(text), "%.1f", static_cast<double>(relief_memory(detail, reach, samples)) /
+                                                               static_cast<double>(u64{1} << 30));
+                 return CommandResult::failure("relief at detail " + std::to_string(detail) + " and reach " + std::to_string(reach) +
+                                               " would take about " + text + " GB, over a quarter of this machine's memory; at reach " +
+                                               std::to_string(reach) + " the most detail that fits is " + std::to_string(most));
+             }
              g.on = args.value("on", g.on);
-             g.detail = args.value("detail", g.detail);
-             g.reach = args.value("reach", g.reach);
-             return CommandResult::success(Json{{"on", g.on}, {"detail", g.detail}, {"reach", g.reach}});
+             g.detail = detail;
+             g.reach = reach;
+             return CommandResult::success(Json{{"on", g.on}, {"detail", g.detail}, {"reach", g.reach},
+                                                {"memory_mb", relief_memory(g.detail, g.reach, samples) >> 20}});
          }});
     GIANT_ASSERT(relief_added, "terrain command could not be registered");
 
@@ -1869,7 +1891,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                                   {"held", s.held},
                                   {"images", s.images},       {"failed_images", s.failed},
                                   {"built", s.built},         {"triangles", s.triangles},
-                                  {"last_build_ms", s.last_build_ms}};
+                                  {"last_build_ms", s.last_build_ms}, {"finest", s.finest}};
              }
              if (args.contains("points")) {
                  Json heights = Json::array();

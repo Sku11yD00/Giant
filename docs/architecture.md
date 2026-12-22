@@ -1605,12 +1605,39 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   meets one without behind the skirts. Normals stay the smooth ground's:
   the layers' normal maps shade the stones as before, and the mesh gives
   their outline, their shadows and their parallax (relief shaded twice
-  would be too strong). A build is `build_clusters` and
+  would be too strong). A build is `relief_clusters` and
   `Renderer::prepare_mesh` (the clusters packed and the mesh's tables
   made: all that handing a mesh to the renderer costs but the
-  bookkeeping, which `add_mesh(prepared)` does in the frame) on one of
-  four workers (0.6 s a tile here; one at a time in play, four behind a
-  loading screen, which waits for them), handed to the renderer one a
+  bookkeeping, which `add_mesh(prepared)` does in the frame) on four
+  workers of relief's own; the frame only takes what they finished when
+  their lock is free (`try_lock`), so a build never holds a frame up.
+  The cluster build is single-threaded and about two seconds a million
+  triangles (a tile at detail 6 took 0.57 s of one worker, at detail 16,
+  2.1 million triangles, 4.2 s), so `relief_clusters` cuts a surface of
+  400,000 triangles and more (detail 8 and up at 64 samples: under it
+  four whole tiles at once are quicker than one in quarters) into four
+  quarters, builds them at once on a second pool of three workers a step
+  behind the frame's threads (`JobSystem::Pace::deferred`; its own pool,
+  so a tile's job waiting for its quarters never runs another whole tile)
+  (the vertices on the cuts locked, as the tile's edges are, so the
+  quarters meet at every level) and joins them with
+  `geometry::merge_clusters` (vertices, clusters and groups one after
+  another, groups in increasing depth again, one tree over all): 0.17 s
+  and 1.15 s on four cores, for a coarsest level of some thousand
+  triangles more a tile. The setting's detail is only for the ground by
+  the camera (`relief_detail_at`: whole within 24 m of the tile, half
+  within 88 m, a quarter beyond, never under 6 or the setting if that is
+  less: 0.2 m of relief at 64 m is a pixel or two, which detail 6
+  draws), so at detail 16 and reach 2 a handful of tiles are 2.1 million
+  triangles and the rest 0.3 to 0.5 million, not all 25. A tile is built
+  again when the camera's distance asks for more and drawn as it was
+  until that is ready; it is never built again for less (walking back
+  and forth builds nothing), and one finer than a lowered setting is
+  dropped. `relief_memory(detail, reach, samples)` is what the settings
+  may hold (150 bytes a triangle); `set_terrain_relief` refuses settings
+  that would take over a quarter of the machine's memory and names the
+  most detail that fits. One tile at a time in play, four behind a
+  loading screen, which waits for them; handed to the renderer one a
   frame and drawn in the tile's place (`TerrainMeshes::draw_instead`)
   once it can draw, so nothing blinks. A tile comes into reach a whole
   tile away (64 m), where 0.2 m of relief is a pixel or two; one built

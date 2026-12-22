@@ -107,6 +107,13 @@ struct Growing {
 };
 ClusterMesh build_clusters(const TriangleMesh& mesh, std::span<const u8> locked = {}, const Growing& growing = {});
 
+// Several hierarchies as one mesh: the parts' vertices, clusters and groups one after another
+// (groups in increasing depth again), one tree over them all. For a big mesh cut into parts that
+// were built at the same time on several threads (build_clusters is single-threaded): where the
+// parts meet their shared vertices must have been locked, so the parts fit at every detail.
+// Parts' `grow` are kept only if every part has them.
+ClusterMesh merge_clusters(std::vector<ClusterMesh> parts);
+
 // Leaves: a mesh of many small separate pieces, each `piece_triangles`
 // triangles in a row of `mesh.indices` (make_tree's leaves). Simplifying
 // such a mesh as a surface finds nothing to collapse, and its far levels
