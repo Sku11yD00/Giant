@@ -6574,7 +6574,7 @@ speed from two starts half a turn of the 6 s surf clock apart, cross-faded
 (down its own course a river's speed is one, so nothing shears in that
 time; in the waves' 2 s a pattern moved less than its own length before
 it faded, coming and going where it lay). Its place is first pushed about
-by a slow noise (4 m along, 1.5 m across) and a finer one, then four
+by a slow noise (2.5 m along, 1.5 m across) and a finer one, then four
 octaves of froth read there (lumps 2 m by 0.75 m and halves to an eighth),
 the patches they gather in (16 m by 4 m) and the lace: thin lines where
 the two coarsest octaves cross their middle. Long thin cells laid straight
@@ -6598,10 +6598,47 @@ into the course's wrap and the length never changes from pixel to pixel;
 each a short arc (its crest bowed 0.7 of a length by two noises, standing
 only where a third lets it: crests straight across at one spacing were a
 ladder in the sky's reflection); their faces leaning the surface
-up to 0.1 along the flow, in the normal alone: what is under the surface,
+up to 0.06 along the flow, in the normal alone: what is under the surface,
 the bed's depth and the shore's edge go by the surface without them; their
 crests draw the white water's mats to them; each length gone by a pixel a
 quarter of it).
+The ground by the water is wet (`RenderSettings::wet_shores`). The editor
+keeps a shore map (`editor::WaterShore`, water_shore.h): 256 x 256 cells of
+1 m round the camera, its corner on a 32 m grid so it moves seldom, each
+cell the level of the water over it (lakes row by row from their shore's
+crossings, `world::lake_row`, the same answer as `world::water_part_at`'s;
+of a river's stretches the nearest as `water_at` takes it, the sea with its
+swell's crest; of two waters the higher; a stream thinner than the cells
+looked for round each cell's middle) or, up to 3 cells out, the mean level
+of its neighbours a ring nearer the water with the ring's number in the
+level's two lowest bits, or none (the sea is laid last, under all that is
+left and over any water lower: laid as a body it gave every cell a level,
+and no ring took a lake's level up its banks). It is built on the CPU from a copy of
+the water near the camera, body after body, a ration of work a frame
+(`k_work_a_frame`: one to three tenths of a millisecond; a lake's row
+costs its outline's points once, a river's stretch its own few cells),
+then the rings 64 rows a frame (a small map takes about 15 frames, 60
+lakes of 400 points and 12 rivers of 1,500 about 100), when the
+water, the swell's crest by a tenth of a metre or the camera's square
+changes; a map begun is built to its end, then the next begun (water that
+changes four times a second, a lake filling, would begin again for ever),
+and the map in use is kept until the next is whole (dropped at once with
+another scene). The renderer takes it as `FrameInput::water_shore`, writes
+each new one into the one of two r32 textures not in use (three frames
+apart at the least) and gives shading its place (`ResolveExtras::shore*`).
+`shore_wet` (shading_extras.slang) reads the level and ring between the
+four texels round a surface, those with water near: a film of water from
+just under the level to 6 cm over it, damp fading out by 0.4 m over it,
+and soaked under it (darker by its pores, its gloss left to the water over
+it). From the second ring out the band thins to nothing by the third, and
+what lies under the level there dries too, by a metre under it at the
+most, so the reach ends on no line and the dry side of a dam is not a
+bed; all of it fades out 88 to 104 m from the camera, whichever square
+the map is on. The film goes where a wet decal's does (`wet_surface`):
+porous ground, earth and sand, darkens, smooth ground glosses, metal
+neither, so a bank or beach shows its wet band by what it is made of,
+with nothing set by hand. The band over the water is the ground's and the
+static world's: skin, hair and grass are wet only in the water.
 A fall itself is a sheet (`WaterMeshes::fall_sheets`: every run of a
 flowing river's stretches dropping 0.35 m a metre or more, 1.5 m or more in
 all, is drawn as one, in place of its flat stretches): the water leaves

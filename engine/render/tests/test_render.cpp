@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
@@ -10543,5 +10544,173 @@ GIANT_TEST("render: d3d12 a near assembly draws its parts, a far one or one swit
     GIANT_CHECK(parts_drawn(50.0).assembly_parts == 0); // its error too small to see: the far mesh
     frame.settings.assemblies = false;
     GIANT_CHECK(parts_drawn(2.0).assembly_parts == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: the shore map is read when it is whole and the settings want it (null device)") {
+    NullScene s;
+    GIANT_CHECK(s.renderer != nullptr);
+    if (s.renderer == nullptr) return;
+    std::vector<Instance> instances(1);
+    instances[0].mesh = s.renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {16.0f, 1.0f, 16.0f};
+    std::vector<Material> materials(1);
+    FrameInput frame;
+    frame.view.position = {0.0, 1.5, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    frame.instances = instances;
+    frame.materials = materials;
+    GIANT_CHECK(!s.draw(frame).water_shore); // none given
+    std::vector<float> levels(static_cast<usize>(k_water_shore_cells) * k_water_shore_cells, 0.5f);
+    frame.water_shore.levels = levels;
+    frame.water_shore.origin_x = -128.0;
+    frame.water_shore.origin_z = -128.0;
+    frame.water_shore.version = 1;
+    GIANT_CHECK(s.draw(frame).water_shore);
+    // A new map is taken a few frames after the last at the soonest (the one in use until then).
+    frame.water_shore.version = 2;
+    for (int i = 0; i < 6; ++i) GIANT_CHECK(s.draw(frame).water_shore);
+    // Off by its setting, by the water's, by version 0, by the wrong count of levels (never read past).
+    frame.settings.wet_shores = false;
+    GIANT_CHECK(!s.draw(frame).water_shore);
+    frame.settings.wet_shores = true;
+    frame.settings.water = false;
+    GIANT_CHECK(!s.draw(frame).water_shore);
+    frame.settings.water = true;
+    frame.water_shore.version = 0;
+    GIANT_CHECK(!s.draw(frame).water_shore);
+    frame.water_shore.version = 3;
+    frame.water_shore.levels = std::span<const float>(levels.data(), levels.size() - 1);
+    GIANT_CHECK(!s.draw(frame).water_shore);
+    frame.water_shore.levels = levels;
+    frame.water_shore.cell = std::numeric_limits<float>::quiet_NaN();
+    frame.water_shore.origin_x = std::numeric_limits<double>::infinity();
+    for (int i = 0; i < 6; ++i) s.draw(frame);
+    GIANT_CHECK(!s.device->device_lost());
+}
+
+GIANT_TEST("render: d3d12 the ground under the water's level and just over it is wet by the shore map, dry higher up and with wet_shores off") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device, RendererDesc{});
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 64, k_h = 48;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // Rough grey ground far from the world's middle, the camera 1.5 m up looking straight down.
+    const DVec3 origin{12'000.0, 40.0, -9'000.0};
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = origin;
+    instances[0].scale = {16.0f, 1.0f, 16.0f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.35f, 0.35f, 0.35f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.view.position = origin + DVec3{0.0, 1.5, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    frame.view.vertical_fov_degrees = 50.0f;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.9f, 0.2f});
+    frame.lighting.sun_light = {2.5f, 2.5f, 2.5f};
+    frame.lighting.sky_light = {0.4f, 0.4f, 0.45f};
+    frame.lighting.ground_light = {0.2f, 0.2f, 0.2f};
+    frame.settings.physical_sky = false;
+    frame.settings.antialiasing = false;
+    frame.settings.gi = false;
+    frame.settings.shadows = false;
+    frame.settings.ambient_occlusion = false;
+    // The map round the camera: every cell's water `over` metres over the ground (under it: negative).
+    std::vector<float> levels(static_cast<usize>(k_water_shore_cells) * k_water_shore_cells);
+    frame.water_shore.origin_x = origin.x - 128.0;
+    frame.water_shore.origin_z = origin.z - 128.0;
+    frame.water_shore.base = 0.0;
+    u64 version = 0;
+    // (A level's two lowest bits: how many cells off its water is. `ring` 0: under it.)
+    const auto cell = [&](float over, u32 ring) {
+        return std::bit_cast<float>((std::bit_cast<u32>(static_cast<float>(origin.y) + over) & ~u32{3}) | ring);
+    };
+    // `split` 1: water only over the cells west of the camera (x less); 2: only north of it (z less).
+    const auto draw = [&](float over, bool none = false, u32 ring = 0, int split = 0) {
+        for (u32 z = 0; z < k_water_shore_cells; ++z) {
+            for (u32 x = 0; x < k_water_shore_cells; ++x) {
+                const bool dry = none || (split == 1 && x >= k_water_shore_cells / 2) || (split == 2 && z >= k_water_shore_cells / 2);
+                levels[static_cast<usize>(z) * k_water_shore_cells + x] = dry ? k_water_shore_none * 10.0f : cell(over, ring);
+            }
+        }
+        frame.water_shore.levels = levels;
+        frame.water_shore.version = ++version;
+        for (int i = 0; i < 8; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto under = draw(0.5f);    // the ground half a metre under the water
+    const auto lapped = draw(-0.03f); // 3 cm over it: wholly wet still, the film on it thinning
+    const auto damp = draw(-0.2f);    // 20 cm over it: damp
+    const auto high = draw(-1.0f);    // a metre over it: dry
+    const auto nothing = draw(0.0f, true); // no water near
+    const auto far_damp = draw(-0.2f, false, 3);  // 20 cm over water three cells off: the band has thinned to nothing there
+    const auto far_under = draw(0.5f, false, 3);  // under the level three cells from the water: not its bed
+    const auto west = draw(0.5f, false, 0, 1);
+    const auto north = draw(0.5f, false, 0, 2);
+    frame.settings.wet_shores = false;
+    const auto off = draw(0.5f);
+    const usize size = usize{k_w} * k_h * 4;
+    bool whole = true;
+    for (const auto* p : {&under, &lapped, &damp, &high, &nothing, &off, &far_damp, &far_under, &west, &north}) whole = whole && p->size() == size;
+    GIANT_CHECK(whole);
+    if (whole) {
+        const auto px = [](const std::vector<u8>& p) {
+            int sum = 0;
+            for (const u32 x : {k_w / 2 - 6, k_w / 2, k_w / 2 + 6}) {
+                const usize i = (static_cast<usize>(k_h / 2 + 5) * k_w + x) * 4;
+                sum += p[i] + p[i + 1] + p[i + 2];
+            }
+            return sum / 9;
+        };
+        std::printf("shore ground: under %d, lapped %d, damp %d, high %d, none %d, off %d\n", px(under), px(lapped), px(damp),
+                    px(high), px(nothing), px(off));
+        GIANT_CHECK(px(under) < px(high) - 8);  // wet ground is darker
+        // (As dark by its pores as the bed; half filmed there, so some of the light's shine on it too.)
+        GIANT_CHECK(px(lapped) >= px(under) - 1 && px(lapped) <= px(under) + 12 && px(lapped) < px(damp) - 8);
+        GIANT_CHECK(px(damp) > px(under) + 2 && px(damp) < px(high) - 2); // between
+        GIANT_CHECK(std::abs(px(nothing) - px(high)) <= 1 && std::abs(px(off) - px(high)) <= 1);
+        GIANT_CHECK(std::abs(px(far_damp) - px(high)) <= 1 && std::abs(px(far_under) - px(high)) <= 1);
+        // The map lies the right way round: water west of the camera wets the screen's left (the camera looks
+        // straight down, its up to the north: -z), water north of it the screen's top; the other side dry.
+        const auto at = [](const std::vector<u8>& p, u32 x, u32 y) {
+            const usize i = (static_cast<usize>(y) * k_w + x) * 4;
+            return (p[i] + p[i + 1] + p[i + 2]) / 3;
+        };
+        std::printf("shore sides: west %d | %d, north %d / %d\n", at(west, 6, k_h / 2), at(west, k_w - 7, k_h / 2), at(north, k_w / 2, 5),
+                    at(north, k_w / 2, k_h - 6));
+        GIANT_CHECK(at(west, 6, k_h / 2) < at(west, k_w - 7, k_h / 2) - 8 && std::abs(at(west, k_w - 7, k_h / 2) - px(high)) <= 2);
+        GIANT_CHECK(at(north, k_w / 2, 5) < at(north, k_w / 2, k_h - 6) - 8 && std::abs(at(north, k_w / 2, k_h - 6) - px(high)) <= 2);
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
 }

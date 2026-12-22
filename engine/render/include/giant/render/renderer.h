@@ -1399,6 +1399,9 @@ struct RenderSettings {
     bool precipitation = true;
     bool wet_surfaces = true;
     bool weather_cover = true;
+    // The ground by the water wet (FrameInput::water_shore: under it and in
+    // a band over its edge, darker and glossier by what it is made of).
+    bool wet_shores = true;
     // Swaying (materials with sway or flutter, in FrameInput::wind): out to
     // wind_distance metres from the camera, fading out over its last
     // third; further away they stand still (and the far field and the
@@ -1564,6 +1567,26 @@ struct WaterVertex {
 // legs: lift, its water pushed to its rim), the ground under it (dented
 // again) and what pours in or drains away are sent when their versions
 // change. Its surface is drawn in `look`.
+// The shore map (FrameInput::water_shore): how high the water stands near
+// each place round the camera, a square of k_water_shore_cells cells a side,
+// `cell` metres each, row after row along x (rows along z), cell (0, 0)'s
+// outer corner at (origin_x, origin_z): each the level of the water over it
+// or nearest it in metres over `base` (its two lowest bits how many cells
+// off that water is, 0 to 3), or under k_water_shore_none for none.
+// The ground within a band over that level is wet (darker where it is
+// porous, glossier: the banks and beaches by what they are made of), and
+// wholly under it. Read when `version` changes (0, or the wrong count of
+// levels: none), three frames after the last at the soonest.
+inline constexpr u32 k_water_shore_cells = 256;
+inline constexpr float k_water_shore_none = -1.0e29f;
+struct WaterShoreInput {
+    std::span<const float> levels;
+    double origin_x = 0.0;
+    double origin_z = 0.0;
+    double base = 0.0;
+    float cell = 1.0f;
+    u64 version = 0;
+};
 inline constexpr u32 k_water_sim_cells = 512; // a window's side at most (its grid wider or taller: not started)
 struct WaterSimInput {
     bool on = false;
@@ -1797,6 +1820,8 @@ struct FrameInput {
     Underwater underwater;
     // Water that moves (see WaterSimInput).
     WaterSimInput water_sim;
+    // The water's level near each place round the camera (see WaterShoreInput).
+    WaterShoreInput water_shore;
     // Small foliage the GPU grows (the first k_max_foliage_kinds), and the
     // crush clock's tick now (1 to k_foliage_crush_ticks; 0: nothing bent).
     std::span<const FoliageKind> foliage;
@@ -1940,6 +1965,7 @@ struct RenderStats {
     bool falling = false;       // rain or snow drawn falling
     bool wet_surfaces = false;  // wet or snowy surfaces
     bool weather_cover = false; // the cover map made (sheltered places stay dry)
+    bool water_shore = false;   // the shore map read by shading this frame (the ground wet by the water)
     u32 weather_cover_bodies = 0; // big bodies' capsules sheltering in it (k_cover_body_radius)
     u32 dust_puffs = 0;         // dust puffs drawn
     u32 foliage_kinds = 0;      // GPU foliage kinds grown this frame (their meshes ready)
@@ -3030,6 +3056,13 @@ private:
     std::vector<Reflector> m_reflectors; // the frame's and its seas' (kept between frames: no allocation)
     std::vector<float> m_reflector_cover; // the most of the screen each counts for (mirror.h's `cover`)
     bool m_mirror_sea = false;            // this frame's reflector is a sea's surface
+    // The shore map (FrameInput::water_shore): two, the one not in use written when a new map comes.
+    rhi::TextureHandle m_shore[2];
+    u32 m_shore_live = 0;
+    u64 m_shore_version = 0;       // the map in m_shore[m_shore_live] (0: none)
+    u64 m_shore_written_frame = ~u64{0}; // the frame the last was written in (none yet)
+    double m_shore_x = 0.0, m_shore_z = 0.0, m_shore_base = 0.0;
+    float m_shore_cell = 1.0f;
     rhi::BufferHandle m_water_seen;       // two u32: water pixels the water pass drew (one in 64), seas' and the rest's
     rhi::BufferHandle m_water_seen_readback[3];
     u64 m_water_seen_frame[3] = {~u64{0}, ~u64{0}, ~u64{0}};
