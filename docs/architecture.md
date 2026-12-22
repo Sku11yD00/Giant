@@ -497,7 +497,14 @@ an offline cooker can use it without a device.
   no shadows to match). Most pixels still take one sample a texture, the
   fading bands two (a facing hillside can be a third in a band: coarse
   mip levels). The CPU passes frac(camera / size) for the two larger
-  sizes, plain and turned (gpu::TerrainLayer is 144 bytes). A layer with
+  sizes, plain and turned (gpu::TerrainLayer is 144 bytes). Nearer, where
+  a layer's own size still shows, the same stone a repeat on gave rows of
+  stones over level ground: there the layer's colour is brightened and
+  darkened by its own image at the two larger sizes (near variation, 0.55
+  of the image against its average, held to 0.6 and 1.45), each blurred
+  to blotches no finer than a twelfth of its repeat so no large stones
+  ghost through: two samples of coarse mip levels and the average, from
+  above only, and none where far tiling is off. A layer with
   relief keeps its own size to 64 m (`render::TerrainLayer::far_from`:
   the tiles by the camera, where its stones are more than a pixel or two;
   all in by 80 m); layers' height-blended edges keep the layer's
