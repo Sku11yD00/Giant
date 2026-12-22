@@ -1280,7 +1280,7 @@ int run(const Options& options) {
             // (And the sea's bed: with a sea that swells, the ground's heights out to the bed's reach, for the
             // swell's shoaling. The masks keep to the foliage's own reach.)
             double ground_reach = reach;
-            if (input.settings.water && input.settings.water_shoaling) {
+            if (input.settings.water && (input.settings.water_shoaling || input.settings.water_breakers)) {
                 for (const world::Water& w : state.scene.water) {
                     if (w.kind == world::WaterKind::sea && w.visible && world::swell_scale(w) > 0.0f) {
                         ground_reach = std::max(ground_reach, static_cast<double>(render::k_water_bed_reach));

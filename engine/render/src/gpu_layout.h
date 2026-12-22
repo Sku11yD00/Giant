@@ -1406,7 +1406,7 @@ struct WaterPush {
     u32 swell_offset;   // bytes into `data`: the swell's waves
     u32 swell_count;    // 0: none
     u32 under_swell;    // 1: the camera's water rides the swell
-    u32 sea_on;         // 1: this draw is a sea's rings (made from the vertex id), not the vertices
+    u32 sea_on;         // 1: this draw is a sea's rings (made from the vertex id), not the vertices; 2: its breakers' lips
     u32 sea_radii_offset; // bytes into `data`: the rings' radii (floats, the first 0)
     u32 sea_rings;      // how many radii
     float sea_level;    // camera-relative

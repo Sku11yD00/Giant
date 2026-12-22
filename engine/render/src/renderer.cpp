@@ -7468,7 +7468,8 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     const double under_level = under.level - frame.view.position.y;
     // (The ground's heights for the sea's bed, in a frame the foliage pass did not run: nothing else drawn
     // on the GPU's own path.)
-    if (!m_bed_asked && !frame.seas.empty() && frame.settings.water_shoaling && m_foliage_heights->tiles() > 0) {
+    if (!m_bed_asked && !frame.seas.empty() && (frame.settings.water_shoaling || frame.settings.water_breakers) &&
+        m_foliage_heights->tiles() > 0) {
         GroundTileStore::Frame heights;
         m_bed_on = m_foliage_heights->update(cmd, std::max<u64>(m_desc.foliage_ground_bytes_per_frame, 1), true, heights);
         m_bed_asked = true;
@@ -7578,7 +7579,8 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         }
         std::memcpy(bytes + obstacles_at, &given, sizeof(u32));
     }
-    if (m_bed_on && m_foliage_heights->samples() > 0 && frame.settings.water_shoaling) {
+    const bool breakers = m_bed_on && m_foliage_heights->samples() > 0 && frame.settings.water_breakers;
+    if (m_bed_on && m_foliage_heights->samples() > 0 && (frame.settings.water_shoaling || frame.settings.water_breakers)) {
         const double tile = m_foliage_heights->tile_size();
         const double tx = std::clamp(std::floor(frame.view.position.x / tile), -2147483648.0, 2147483647.0);
         const double tz = std::clamp(std::floor(frame.view.position.z / tile), -2147483648.0, 2147483647.0);
@@ -7594,7 +7596,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         bed.corner_x = static_cast<float>(tx * tile - frame.view.position.x);
         bed.corner_z = static_cast<float>(tz * tile - frame.view.position.z);
         bed.eye_y = static_cast<float>(frame.view.position.y);
-        bed.on = 1;
+        bed.on = (frame.settings.water_shoaling ? 1u : 0u) | (frame.settings.water_breakers ? 2u : 0u);
         std::memcpy(bytes + bed_at, &bed, sizeof bed);
         m_stats.water_bed = true;
     }
@@ -7694,6 +7696,15 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         cmd.draw(3 * sea_triangles());
         triangles += sea_triangles();
         m_stats.post_draws += 1;
+        if (breakers) {
+            // Its breakers' lips, over it: the same rings again, the corners just ahead of each breaking
+            // crest laid along its lip and the rest left out (water.slang's `breaking`).
+            push.sea_on = 2u;
+            cmd.push(push);
+            cmd.draw(3 * sea_triangles());
+            m_stats.post_draws += 1;
+            m_stats.water_lips = true;
+        }
     }
     draw_indices(under_seas, static_cast<u32>(batch.indices.size()) - under_seas);
     if (sim_mesh.index_count > 0) {

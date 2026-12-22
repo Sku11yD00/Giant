@@ -1283,9 +1283,11 @@ GIANT_TEST("water render: d3d12 the sea rises with the swell over the horizon; t
     const auto shoaled = draw();
     GIANT_CHECK(renderer->last_stats().water_bed);
     frame.settings.water_shoaling = false;
+    frame.settings.water_breakers = false;
     const auto unshoaled = draw();
     GIANT_CHECK(!renderer->last_stats().water_bed);
     frame.settings.water_shoaling = true;
+    frame.settings.water_breakers = true;
     renderer->clear_foliage_ground();
     int shoaled_change = 0, unshoaled_change = 0;
     for (u32 y = 26; y < 31; ++y) {
@@ -1374,12 +1376,25 @@ GIANT_TEST("water render: the sea's rings are fine out to 2 km and reach past th
     renderer->set_foliage_ground_grid(64.0, 2);
     GIANT_CHECK(renderer->set_foliage_heights(0, 0, std::vector<float>(4, -3.0f)));
     draw();
+    const u32 no_bed = renderer->last_stats().post_draws;
     draw();
-    GIANT_CHECK(renderer->last_stats().water_bed);
+    // (With the bed, the breakers' lips: the sea's rings drawn once more.)
+    GIANT_CHECK(renderer->last_stats().water_bed && renderer->last_stats().water_lips);
+    GIANT_CHECK(renderer->last_stats().post_draws == no_bed + 1 || renderer->last_stats().post_draws == no_bed);
+    frame.settings.water_breakers = false;
+    draw();
+    GIANT_CHECK(renderer->last_stats().water_bed && !renderer->last_stats().water_lips);
+    frame.settings.water_breakers = true;
     frame.settings.water_shoaling = false;
+    draw();
+    GIANT_CHECK(renderer->last_stats().water_bed && renderer->last_stats().water_lips);
+    frame.settings.water_shoaling = true;
+    frame.settings.water_shoaling = false;
+    frame.settings.water_breakers = false;
     draw();
     GIANT_CHECK(!renderer->last_stats().water_bed);
     frame.settings.water_shoaling = true;
+    frame.settings.water_breakers = true;
     frame.seas = {};
     draw();
     GIANT_CHECK(!renderer->last_stats().water_bed);

@@ -1424,6 +1424,11 @@ struct RenderSettings {
     // The sea's swell dies away over shallows and on dry ground (within k_water_bed_reach of the camera,
     // where the ground's heights are given: set_foliage_heights). Off: the swell as over deep water everywhere.
     bool water_shoaling = true;
+    // The sea's waves run in to its shores as breakers made of its own surface (within k_water_bed_reach of
+    // the camera, where the ground's heights are given): rising and steepening as the bed comes up, a lip
+    // thrown out and curled over at the breaking depth, a bore after it, a thin sheet up the beach and back.
+    // Off: the surf as bands of foam on a flat sea.
+    bool water_breakers = true;
     // Swaying (materials with sway or flutter, in FrameInput::wind): out to
     // wind_distance metres from the camera, fading out over its last
     // third; further away they stand still (and the far field and the
@@ -1993,7 +1998,8 @@ struct RenderStats {
     bool wet_surfaces = false;  // wet or snowy surfaces
     bool weather_cover = false; // the cover map made (sheltered places stay dry)
     bool water_shore = false;   // the shore map read by shading this frame (the ground wet by the water)
-    bool water_bed = false;     // the sea's swell read the ground's heights this frame (its shoaling)
+    bool water_bed = false;     // the sea read the ground's heights this frame (its shoaling, its breakers)
+    bool water_lips = false;    // the seas' breakers' lips were drawn (water_breakers, with the bed read)
     u32 weather_cover_bodies = 0; // big bodies' capsules sheltering in it (k_cover_body_radius)
     u32 dust_puffs = 0;         // dust puffs drawn
     u32 foliage_kinds = 0;      // GPU foliage kinds grown this frame (their meshes ready)
