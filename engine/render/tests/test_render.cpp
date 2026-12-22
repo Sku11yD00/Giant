@@ -8936,9 +8936,10 @@ GIANT_TEST("render: d3d12 an eye: a black pupil in a coloured iris with a dark r
                         open[0], open[1], open[2], open[3]);
             GIANT_CHECK(most > 40 && others <= 4);
         }
-        // (Opposite angles, opposite sides; a quarter round, the other pair.)
-        GIANT_CHECK(darkest[0] != darkest[1] && darkest[0] / 2 == darkest[1] / 2);
-        GIANT_CHECK(darkest[2] != darkest[3] && darkest[2] / 2 == darkest[3] / 2 && darkest[2] / 2 != darkest[0] / 2);
+        // (The plane's u runs along +x, its v along +z; looking down, the image's right is +x
+        // and its bottom +z: 0 degrees (+v) the bottom, 180 the top, 90 (+u) the right, -90 the left.)
+        std::printf("    lid sides darkened: %d %d %d %d\n", darkest[0], darkest[1], darkest[2], darkest[3]);
+        GIANT_CHECK(darkest[0] == 3 && darkest[1] == 2 && darkest[2] == 1 && darkest[3] == 0);
     }
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);

@@ -136,24 +136,31 @@ bool named_as_lashes(std::string_view name) {
 
 // (By a least-squares plane of height over the uvs.)
 float uv_up_angle(const geometry::TriangleMesh& mesh, std::span<const u16> triangle_materials, u16 material) {
-    double su = 0, sv = 0, sy = 0, suu = 0, svv = 0, suv = 0, suy = 0, svy = 0, n = 0;
-    for (usize t = 0; t < triangle_materials.size() && 3 * t + 2 < mesh.indices.size(); ++t) {
-        if (triangle_materials[t] != material) continue;
-        for (usize k = 0; k < 3; ++k) {
-            const geometry::Vertex& v = mesh.vertices[mesh.indices[3 * t + k]];
-            const double u = v.uv.u, w = v.uv.v, y = v.position.y;
-            su += u, sv += w, sy += y, suu += u * u, svv += w * w, suv += u * w, suy += u * y, svy += w * y, n += 1;
+    // (Two passes: the means, then the centred products, so a flat mesh's slope is exactly none.)
+    const auto each = [&](auto&& f) {
+        for (usize t = 0; t < triangle_materials.size() && 3 * t + 2 < mesh.indices.size(); ++t) {
+            if (triangle_materials[t] != material) continue;
+            for (usize k = 0; k < 3; ++k) {
+                const geometry::Vertex& v = mesh.vertices[mesh.indices[3 * t + k]];
+                f(static_cast<double>(v.uv.u), static_cast<double>(v.uv.v), static_cast<double>(v.position.y));
+            }
         }
-    }
+    };
+    double mu = 0, mv = 0, my = 0, n = 0;
+    each([&](double u, double v, double y) { mu += u, mv += v, my += y, n += 1; });
     if (n < 3) return std::numeric_limits<float>::quiet_NaN();
-    // (Centred sums: the covariances.)
-    const double cuu = suu - su * su / n, cvv = svv - sv * sv / n, cuv = suv - su * sv / n;
-    const double cuy = suy - su * sy / n, cvy = svy - sv * sy / n;
+    mu /= n, mv /= n, my /= n;
+    double cuu = 0, cvv = 0, cuv = 0, cuy = 0, cvy = 0, cyy = 0;
+    each([&](double u, double v, double y) {
+        u -= mu, v -= mv, y -= my;
+        cuu += u * u, cvv += v * v, cuv += u * v, cuy += u * y, cvy += v * y, cyy += y * y;
+    });
     const double det = cuu * cvv - cuv * cuv;
     if (!(det > 1e-12 * std::max(cuu * cvv, 1e-30))) return std::numeric_limits<float>::quiet_NaN();
     const double a = (cuy * cvv - cvy * cuv) / det; // height a unit of u
     const double b = (cvy * cuu - cuy * cuv) / det; // and of v
-    if (!(a * a + b * b > 0.0)) return std::numeric_limits<float>::quiet_NaN();
+    // (What the plane explains of the height: none, or rounding's alone, says nothing.)
+    if (!(a * cuy + b * cvy > 1e-10 * cyy) || !(cyy > 0.0)) return std::numeric_limits<float>::quiet_NaN();
     return static_cast<float>(std::atan2(a, b) * 180.0 / 3.14159265358979323846);
 }
 

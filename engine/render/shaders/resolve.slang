@@ -1739,6 +1739,7 @@ Eye eye_surface(Extras e, inout Hit s, float3 view, inout float3 n) {
     const float depth = a.z * radius * saturate(1.0 - r * r);
     const float3 bent = refract(-view, cornea, 1.0 / k_cornea_index);
     const float3 into = float3(dot(bent, t), dot(bent, along_v), dot(bent, n));
+    const float2 surface_uv = s.uv; // (the lid's shade lies on the cornea: not moved with the iris)
     s.uv += into.xy * (depth / max(-into.z, 0.3));
     o.on = true;
     o.ring = length(s.uv - 0.5) / radius;
@@ -1762,7 +1763,7 @@ Eye eye_surface(Extras e, inout Hit s, float3 view, inout float3 n) {
     if (lid_shade > 0.0) {
         const float4 lid = asfloat(looks.Load4(at + 80)); // colour, from
         const float3 up = asfloat(looks.Load3(at + 96));  // toward the lid (uv), to
-        o.lid = lid_shade * smoothstep(lid.w, up.z + 1e-4, dot(s.uv - 0.5, up.xy));
+        o.lid = lid_shade * smoothstep(lid.w, up.z, dot(surface_uv - 0.5, up.xy));
         o.lid_color = lid.rgb;
     }
     // Its normal turns by about bulge / radius a uv over the iris: a small

@@ -8,6 +8,7 @@
 #include "giant/ai/commands.h"
 #include "giant/world/scene.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -327,6 +328,9 @@ inline void apply_eye(const ai::Json& json, std::optional<world::EyeLook>& eye) 
     e.lid_from = json.value("lid_from", e.lid_from);
     e.lid_to = json.value("lid_to", e.lid_to);
     e.lid_angle = json.value("lid_angle", e.lid_angle);
+    // (Each reach's start never past its end, which scene files refuse.)
+    e.shade_from = std::min(e.shade_from, e.shade_to);
+    e.lid_from = std::min(e.lid_from, e.lid_to);
     eye = e;
 }
 

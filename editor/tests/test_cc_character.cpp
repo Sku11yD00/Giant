@@ -737,7 +737,7 @@ GIANT_TEST("character creator: an eye's upper lid is found in its uvs from which
     }
     // Flat, or a material with no triangles: it says nothing.
     auto [flat, flat_materials] = grid(0.0f, 0.0f);
-    for (geometry::Vertex& v : flat.vertices) v.position.y = 2.0f;
+    for (geometry::Vertex& v : flat.vertices) v.position.y = 170.3f;
     GIANT_CHECK(std::isnan(uv_up_angle(flat, flat_materials, 0)));
     const auto [mesh, materials] = grid(0.0f, 0.0f);
     GIANT_CHECK(std::isnan(uv_up_angle(mesh, materials, 7)));
