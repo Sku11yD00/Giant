@@ -7035,6 +7035,13 @@ starts out, the bore white from its foot over its crest with foam
 thinning out behind, patches left lying in the shallows; past the bed's
 reach the surf is the bands of foam by the pixel's own bed depth, as
 before. Physics knows none of it: a swimmer is not carried by a breaker.
+The bed's slope under a breaker is taken over a 6 m span (`bed_shelf`), so
+a crest does not kink at each terrain cell. A lip's left-out corners clip
+their triangles (`SV_ClipDistance`), the lip rides the swell with the wave,
+is hidden from the sea side and under water, is drawn only on the rings
+within 136 m, and is glass from its root with a torn white edge lit by the
+sun from either side. The surf's foam is the river's froth (`course_foam`)
+standing still.
 The beach under the swash is wet sand: the editor builds the shore map
 with the sea standing its swash's run (`render::water_swash`, rounded to
 a tenth) over its still level instead of its swell's crest (which dies

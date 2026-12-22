@@ -1892,7 +1892,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         if (lip_drawn) {
             // The lip: glassy where it leaves the crest, torn white toward its edge.
             // (And where it joins the crest, the crest's cap.)
-            white = max(smoothstep(0.12, 0.5, i.lip.y + (froth - 0.5) * 0.3), 0.7 * (1.0 - smoothstep(0.0, 0.06, i.lip.y)));
+            // (White from a tenth along it, it was a grey band rolled over the wave: PC water_ocean3.)
+            white = max(smoothstep(0.45, 0.85, i.lip.y + (froth - 0.5) * 0.5), 0.7 * (1.0 - smoothstep(0.0, 0.06, i.lip.y)));
         } else if (x > 0.0 && x < 1.2) {
             const float broken = 1.0 - smoothstep(k_lip_to, 1.0, x);
             const float starting = 1.0 - smoothstep(1.0, 1.2, x);
@@ -2137,7 +2138,9 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float3 lamps = have ? lamp_highlights(e, f, i.position.xy, p, own_view_z, n, -v, n_dot_v, alpha) : float3(0.0, 0.0, 0.0);
     float3 foam_light = float3(0.0, 0.0, 0.0);
     if (foam > 0.0 || aerated > 0.0) {
-        foam_light = k_foam_albedo * (sky_up + f.sun_light.rgb * (saturate(dot(n, l)) * sun * 0.31830989));
+        // (A lip is a thin sheet of spray: the sun lights its white from either side.)
+        const float sunned = lip_drawn ? 0.4 + 0.6 * abs(dot(n, l)) : saturate(dot(n, l));
+        foam_light = k_foam_albedo * (sky_up + f.sun_light.rgb * (sunned * sun * 0.31830989));
         if (have) {
             foam_light += k_foam_albedo * lamp_diffuse(e, f, i.position.xy, p, own_view_z, n);
         }
