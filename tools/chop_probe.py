@@ -116,7 +116,7 @@ def shade_parts(editor, tool, label):
     after another turned off (each put back), so the dear part of a wood of leaves names itself."""
     base = tool("get_render_settings")
     tries = [("as it is", {}), ("no multisampling", {"multisampling": False}),
-             ("one surface a pixel", {"multisampling_surfaces": 1}), ("no shadows", {"shadows": False}),
+             ("two surfaces a pixel", {"multisampling_surfaces": 2}), ("no shadows", {"shadows": False}),
              ("no contact shadows", {"contact_shadows": False}), ("no bounce light", {"gi": False}),
              ("no reflections", {"reflections": False}), ("no ambient occlusion", {"ambient_occlusion": False}),
              ("no air light", {"air_light": False}), ("plain white", {"debug_view": "lighting"})]

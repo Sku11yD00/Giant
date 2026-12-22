@@ -80,6 +80,7 @@ GIANT_TEST("assembly meshes: an assembly file's parts of one material, the first
                     wood.mesh->material->canopy == 0.0f && wood.mesh->material->translucency == 0.0f);
         GIANT_CHECK(crown.mesh != nullptr && crown.mesh->material && crown.mesh->material->two_sided &&
                     crown.mesh->material->canopy > 0.0f && crown.mesh->material->translucency > 0.0f);
+        GIANT_CHECK(crown.mesh->material->roughness >= 0.6f); // (no reflections asked for by a leaf)
     }
     GIANT_CHECK(meshes.load(plant + "|stone").error.find("no parts of material \"stone\"") != std::string::npos);
     GIANT_CHECK(meshes.load((dir / "broken.assembly").string()).error.find("line 3") != std::string::npos);

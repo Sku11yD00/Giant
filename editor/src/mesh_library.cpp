@@ -690,6 +690,12 @@ std::optional<AssemblySource> read_assembly(const std::string& path, std::string
                 source.look->two_sided = true;
                 if (source.look->translucency <= 0.0f) source.look->translucency = 0.35f;
                 if (source.look->canopy <= 0.0f) source.look->canopy = 0.5f;
+                // And no leaf is a mirror: an Unreal leaf's "roughness amount" (0.34 on that maple)
+                // scales a map it does not carry here, and read as its roughness it gave every
+                // leaf a pixel a cone through the voxel world and a ray across the screen (the
+                // owner's machine, 2026-12-21, with the layers above in: still 31 ms of 46, and
+                // 5 ms with reflections off). From 0.6 a surface asks for neither (resolve.slang).
+                source.look->roughness = std::max(source.look->roughness, 0.6f);
             }
         } else if (source.look && !imported.materials.empty() && !source.assembly.parts.empty() &&
                    imported.materials[own].name != first_look_name) {

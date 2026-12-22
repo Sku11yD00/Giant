@@ -293,7 +293,7 @@ def name_glb_materials(path, record):
         m["name"] = name
         pbr = m.setdefault("pbrMetallicRoughness", {})
         scalars = {k.lower(): v for k, v in src.get("scalars", {}).items()}
-        rough = scalars.get("roughness amount", scalars.get("roughness"))
+        rough = scalars.get("roughness")  # (not "roughness amount": that scales a map, and alone made leaves glossy)
         if rough is None and "glossiness" in scalars:
             rough = 1.0 - scalars["glossiness"]
         pbr["roughnessFactor"] = min(1.0, max(0.05, rough if rough is not None else 0.8))
