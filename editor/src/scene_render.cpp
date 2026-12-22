@@ -711,12 +711,17 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
     // (Set while a falling tree's or a rolling log's pieces are put: render::Instance::moves,
     // so each frame of the fall costs the voxel world nothing; at rest it goes in, once.)
     bool put_moving = false;
+    // (Set where a fallen or notched tree stood: its instances are kept as holes, which draw
+    // nothing, so the cell's other instances stay where they were in the list. The shadows and
+    // the voxel world compare a cell made again one instance with the one before it: a list
+    // shifted by a tree gone was all of it other, and a blow redid the whole cell in both.)
+    bool put_hole = false;
     const auto put = [&](const world::Transform& t, render::MeshId mesh, u32 material) {
         render::Instance i;
         i.position = t.position;
         i.rotation = t.rotation;
         i.scale = t.scale;
-        i.mesh = mesh;
+        i.mesh = put_hole ? render::k_no_mesh : mesh;
         i.material = material;
         i.moves = put_moving;
         ++out.users[material];
@@ -844,7 +849,7 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
                 const world::Transform t = as.cut == Cut::log ? at : place(at, lp.piece->transform);
                 if (lp.mesh != render::k_no_mesh) {
                     put_cut(t, lp.mesh, lp.material, lp.chop, lp.cut_material, as);
-                } else if (lp.piece->shape == world::Shape::decal && as.cut != Cut::stump && as.cut != Cut::log) {
+                } else if (lp.piece->shape == world::Shape::decal && as.cut != Cut::stump && as.cut != Cut::log && !put_hole) {
                     emit(lp.piece->shape, lp.piece->mesh, t, lp.piece->material, lp.piece->decal, renderer, meshes,
                          out, cell);
                 }
@@ -857,13 +862,13 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
     for (u32 index = 0; index < placed.points.size() && !fallen_only; ++index) {
         if (cell.instances.size() + cell.decals.size() >= most) break;
         while (fallen != nullptr && next_fallen < fallen->size() && (*fallen)[next_fallen].point < index) ++next_fallen;
-        if (fallen != nullptr && next_fallen < fallen->size() && (*fallen)[next_fallen].point == index) continue;
+        bool hole = fallen != nullptr && next_fallen < fallen->size() && (*fallen)[next_fallen].point == index;
         while (chopped != nullptr && next_chopped < chopped->size() && (*chopped)[next_chopped].point < index) ++next_chopped;
-        if (chopped != nullptr && next_chopped < chopped->size() && (*chopped)[next_chopped].point == index &&
-            !(*chopped)[next_chopped].felled) {
-            continue;
-        }
+        hole = hole || (chopped != nullptr && next_chopped < chopped->size() && (*chopped)[next_chopped].point == index &&
+                        !(*chopped)[next_chopped].felled);
+        put_hole = hole; // (drawn after the rest, below, as it lies or notched)
         draw(placed.points[index], placed.points[index].transform, {});
+        put_hole = false;
     }
     cell.fallen_first = static_cast<u32>(cell.instances.size());
     cell.fallen_decals = static_cast<u32>(cell.decals.size());

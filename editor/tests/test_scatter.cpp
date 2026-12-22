@@ -464,6 +464,21 @@ GIANT_TEST("scatter trees: an axe notches an assembly tree stage by stage, then 
     draw({});
     const usize trees = count(wood.mesh);
     GIANT_CHECK(trees > 2 && count(leaves.mesh) == trees && count(chop.open) == 0 && count(chop.stump) == 0);
+    // (Where each standing tree's wood is in the list: felling one leaves the others there.)
+    const auto standing = [&] {
+        std::vector<std::pair<usize, DVec3>> at;
+        for (usize k = 0; k < frame.instances.size(); ++k) {
+            if (frame.instances[k].mesh != wood.mesh->id) continue;
+            // (From its cell's first: a cell that outgrew its room moves whole.)
+            usize first = 0;
+            for (const render::CellRange& c : frame.cells) {
+                if (c.first <= k && k < usize{c.first} + c.count) first = c.first;
+            }
+            at.emplace_back(k - first, frame.instances[k].position);
+        }
+        return at;
+    };
+    const std::vector<std::pair<usize, DVec3>> stood = standing();
     const auto live = [&] {
         usize n = 0;
         for (const render::Instance& i : frame.instances) n += i.mesh != render::k_no_mesh ? 1 : 0;
@@ -529,6 +544,16 @@ GIANT_TEST("scatter trees: an axe notches an assembly tree stage by stage, then 
     draw(redraw);
     GIANT_CHECK(count(chop.open) == 0 && count(chop.stump) == 1 && count(chop.stump_face) == 1);
     GIANT_CHECK(count(chop.top) == 1 && count(chop.top_face) == 1 && count(wood.mesh) == trees - 1 && count(leaves.mesh) == trees);
+    {
+        // The tree felled left holes where it stood: every other tree is the instance it was (the
+        // shadows and the voxel world compare by place in the list: none of them is redone).
+        const std::vector<std::pair<usize, DVec3>> now = standing();
+        usize kept = 0;
+        for (const auto& [k, position] : now) {
+            kept += std::find(stood.begin(), stood.end(), std::pair<usize, DVec3>{k, position}) != stood.end() ? 1u : 0u;
+        }
+        GIANT_CHECK(now.size() == trees - 1 && kept == now.size());
+    }
     for (const render::Instance& i : frame.instances) {
         if (i.mesh == chop.stump->id) GIANT_CHECK(i.position == foot.position);
         if (i.mesh == chop.top->id) {
