@@ -117,6 +117,7 @@ public:
     static constexpr float k_churn_most = 0.35f;
     static constexpr double k_churn_widths = 2.0;
     static constexpr double k_plume_piece = 0.125;
+    static constexpr double k_plume_fine = 2.0; // metres: a plume's corners apart on a sea (it rides the swell)
 
     // Follows the scene's water (bodies that changed made again).
     void update(std::span<const world::Water> water);

@@ -6419,7 +6419,9 @@ has fanned, so the pattern's lanes fan with it), so the river's foam
 thins out over the plume with its speed and does not end at a line
 across the mouth; its corners take the look of the still water they lie
 on (by its name, when the meshes are put together) and on a sea ride the
-swell as the sea under them does (`WaterVertex::swell`), so the plume is
+swell as the sea under them does (`WaterVertex::swell`; cut 2 m fine
+along and across there, at most 64 rows a stretch and 16 columns, to
+follow the waves as the sea's mesh does), so the plume is
 lit as that water and shows no edge where its current has died away; its
 sides are still and unwhitened 0.75 widths out (a fall's pool alone
 boils right across); a river with a plume is cut again

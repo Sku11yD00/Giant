@@ -988,11 +988,25 @@ GIANT_TEST("water meshes: a river running on into a lake or the sea carries its 
             if (c.position.x < 60.0 + 1e-3) continue;
             GIANT_CHECK(c.swell && c.look == 0);
             ++riding;
-            if (c.position.x > 60.0 + 6.0 * WaterMeshes::k_plume_side + 1e-3 && std::fabs(c.position.z - 20.0) > 1e-6) {
-                GIANT_CHECK(c.flow_x == 0.0f && c.flow_z == 0.0f && c.rapids == 0.0f);
-            }
         }
         GIANT_CHECK(riding >= 6);
+        // (Cut fine out there, to follow the waves: no corner more than k_plume_fine from the next along; and
+        // its outermost corners past one side-reach are still and unwhitened.)
+        std::vector<double> rows;
+        for (const render::WaterVertex& c : m4.vertices()) {
+            if (c.position.x > 60.0 + 1e-3 && std::fabs(c.position.z - 20.0) < 1e-6) rows.push_back(c.position.x);
+        }
+        std::sort(rows.begin(), rows.end());
+        for (usize k = 1; k < rows.size(); ++k) GIANT_CHECK(rows[k] - rows[k - 1] <= WaterMeshes::k_plume_fine + 1e-6);
+        for (const double x : rows) {
+            if (x < 60.0 + 6.0 * WaterMeshes::k_plume_side + 1e-3) continue;
+            const render::WaterVertex* outer = nullptr;
+            for (const render::WaterVertex& c : m4.vertices()) {
+                if (std::fabs(c.position.x - x) > 1e-6) continue;
+                if (outer == nullptr || std::fabs(c.position.z - 20.0) > std::fabs(outer->position.z - 20.0)) outer = &c;
+            }
+            GIANT_CHECK(outer != nullptr && outer->flow_x == 0.0f && outer->flow_z == 0.0f && outer->rapids == 0.0f);
+        }
     }
     // A river that ends 10 m into the lake (as the recipe's do): its plume runs on past its end
     // to its reach, 36 m out, still slowing steadily.

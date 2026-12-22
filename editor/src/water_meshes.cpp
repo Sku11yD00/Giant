@@ -399,7 +399,12 @@ void WaterMeshes::river_plume(const Plume& plume, const PlumeEnd& a, const Plume
     const double rise = 0.5 * plume.width;
     const double churn_reach = k_churn_widths * plume.width;
     const double within = std::fabs(std::min(c.into, reach) - std::min(a.into, reach));
-    const usize pieces = std::clamp<usize>(static_cast<usize>(std::ceil(within / (k_plume_piece * reach))), 1, 8);
+    // (Out on a sea it rides the swell: cut k_plume_fine metres fine along and across, so its surface follows
+    // the waves as the sea's own mesh does and does not lie on them as a flat sheet.)
+    const usize pieces = plume.swell ? std::clamp<usize>(static_cast<usize>(std::ceil(std::fabs(c.into - a.into) / k_plume_fine)), 1, 64)
+                                     : std::clamp<usize>(static_cast<usize>(std::ceil(within / (k_plume_piece * reach))), 1, 8);
+    const double widest = k_plume_fan * std::max({a.width, c.width, plume.width});
+    const u32 columns = plume.swell ? 2u * std::clamp<u32>(static_cast<u32>(std::ceil(0.5 * widest / k_plume_fine)), 1u, 8u) : 2u;
     const double run = std::hypot(c.x - a.x, c.z - a.z);
     const u32 first = static_cast<u32>(vertices.size());
     // (The river's course carried on over the piece, whole turns of it taken off: the pattern repeats each
@@ -470,14 +475,20 @@ void WaterMeshes::river_plume(const Plume& plume, const PlumeEnd& a, const Plume
             }
             vertices.push_back(v);
         };
-        put(-tz * half, tx * half, flow_side, side_rapids, 0.0);        // left
-        put(0.0, 0.0, flow_mid, middle_rapids, lane);                    // middle
-        put(tz * half, -tx * half, flow_side, side_rapids, 2.0 * lane);  // right
+        // Left to right (two columns: side, middle, side), the middle's flow and white fading out to the sides'.
+        for (u32 j = 0; j <= columns; ++j) {
+            const double s = static_cast<double>(j) / static_cast<double>(columns);
+            const double off = half * (1.0 - 2.0 * s);
+            const float m = static_cast<float>(1.0 - std::fabs(1.0 - 2.0 * s));
+            put(-tz * off, tx * off, flow_side + (flow_mid - flow_side) * m, side_rapids + (middle_rapids - side_rapids) * m,
+                2.0 * lane * s);
+        }
     }
+    const u32 stride = columns + 1;
     for (usize k = 0; k < pieces; ++k) {
-        const u32 at = first + static_cast<u32>(3 * k);
-        for (const u32 s : {0u, 1u}) {
-            indices.insert(indices.end(), {at + s, at + 3 + s, at + 1 + s, at + 1 + s, at + 3 + s, at + 4 + s});
+        const u32 at = first + static_cast<u32>(k) * stride;
+        for (u32 s = 0; s < columns; ++s) {
+            indices.insert(indices.end(), {at + s, at + stride + s, at + 1 + s, at + 1 + s, at + stride + s, at + stride + 1 + s});
         }
     }
 }
