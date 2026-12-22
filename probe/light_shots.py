@@ -61,6 +61,19 @@ def main():
                 except Exception as error:
                     say(f"{name}: weather {preset} refused ({error!r}); fair kept")
                 tool("set_time", {"on": True, "hours": hours, "speed": 0})
+                sun = None
+                if name == "low":
+                    # (The hour the sun stands 6 degrees up in the evening, and where it is.)
+                    best = None
+                    for tenth in range(150, 230):
+                        tool("set_time", {"on": True, "hours": tenth / 10.0, "speed": 0})
+                        got = tool("get_time")["sun"]
+                        off = abs(got["elevation_degrees"] - 6.0)
+                        if best is None or off < best[0]:
+                            best = (off, tenth / 10.0, got)
+                    tool("set_time", {"on": True, "hours": best[1], "speed": 0})
+                    sun = best[2]
+                    say(f"low: hours {best[1]}, sun {sun}")
                 for i, place in PLACES:
                     show.go(i)
                     tool("play", {"on": False})
@@ -81,8 +94,9 @@ def main():
                 if name == "low":
                     for i, place in ((6, "sea"), (3, "lake")):
                         eye = places[i][0]
-                        for way, (dx, dz) in (("n", (0, -1)), ("e", (1, 0)), ("s", (0, 1)), ("w", (-1, 0))):
-                            extra.append((f"li_{place}{way}_{name}", eye, [eye[0] + 200.0 * dx, eye[1] - 6.0, eye[2] + 200.0 * dz]))
+                        d = sun["direction"]
+                        extra.append((f"li_{place}sun_{name}", eye, [eye[0] + 200.0 * d[0], eye[1] - 4.0, eye[2] + 200.0 * d[2]]))
+                        extra.append((f"li_{place}sunhigh_{name}", [eye[0], eye[1] + 12.0, eye[2]], [eye[0] + 200.0 * d[0], eye[1] - 10.0, eye[2] + 200.0 * d[2]]))
                 if name in ("noon", "overcast"):
                     eye, look = places[5]
                     extra.append((f"li_plumetop_{name}", [look[0] - 20.0, look[1] + 45.0, look[2]], [look[0] + 15.0, look[1], look[2]]))
