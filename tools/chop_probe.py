@@ -190,14 +190,14 @@ def main() -> int:
         for k in range(72):
             a = 2.0 * math.pi * k / 72.0
             d = [math.cos(a), 0.0, math.sin(a)]
-            hit = tool("chop_tree", {"origin": [0.0, y + 1.1, 0.0], "direction": d, "reach": 12.0, "damage": 0.001})
+            hit = tool("chop_tree", {"origin": [0.0, y + 1.1, 0.0], "direction": d, "reach": max(12.0, 2.0 * spacing), "damage": 0.001})
             if hit.get("tree"):
                 aim = d
                 break
         if "one" not in os.environ.get("CHOP_STEPS", "one").split(","):
             pass
         elif aim is None:
-            print("chop_probe: WRONG: no trunk within 12 m of the camera to chop")
+            print(f"chop_probe: WRONG: no trunk within {max(12.0, 2.0 * spacing):.0f} m of the camera to chop")
         else:
             at = hit["at"]
             tool("set_camera", {"position": [at[0] - aim[0] * 3.0 - aim[2] * 1.5, y + 1.7, at[2] - aim[2] * 3.0 + aim[0] * 1.5],
@@ -205,7 +205,7 @@ def main() -> int:
             blows, slow_command, slow_frame, felled = 0, 0.0, 0.0, False
             shots = {4: "stage4", 8: "stage8"}
             while blows < 200 and not felled:
-                hit, ms = timed(tool, "chop_tree", {"origin": [0.0, y + 1.1, 0.0], "direction": aim, "reach": 12.0})
+                hit, ms = timed(tool, "chop_tree", {"origin": [0.0, y + 1.1, 0.0], "direction": aim, "reach": max(12.0, 2.0 * spacing)})
                 blows += 1
                 stats = frames(editor, 1)
                 slow_command = max(slow_command, ms)

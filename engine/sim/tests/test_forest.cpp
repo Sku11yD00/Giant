@@ -771,6 +771,31 @@ GIANT_TEST("forest: a falling tree set spinning about its own length is stopped 
     GIANT_CHECK(physics.state(body)->position.y < 2.0);
 }
 
+GIANT_TEST("forest: a glancing blow on a falling tree's bark barely spins it: its crown resists") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ground(physics);
+    Forest forest(physics);
+    TreeSpot a = tree(0, {10.0, 0.0, 10.0});
+    a.chop_at = 1.1f;
+    forest.set_cell({0, 0}, 1, {a});
+    forest.flush({0.0, 0.0, 0.0});
+    GIANT_CHECK(forest.chop({0, 0}, 0, {9.75, 1.1, 10.0}, {1.0f, 0.0f, 0.0f}, 1000.0f).felled);
+    run(physics, forest, 3);
+    const BodyId body = forest.body_of({0, 0}, 0);
+    GIANT_CHECK(body != k_no_body);
+    // Along the bark, across the trunk, at its middle: all of it goes to spin about its length.
+    // (The trunk alone, a capsule 0.25 m thick, takes some 3 radians a second from this.)
+    const BodyState s = *physics.state(body);
+    const Vec3 along = rotate(s.rotation, Vec3{0.0f, 1.0f, 0.0f});
+    const Vec3 out = normalize_or_zero(cross(along, Vec3{0.3f, 0.2f, 0.9f}));
+    const Vec3 side = cross(along, out);
+    const float mass = 1000.0f; // (about a trunk's: the blow is a tenth of its mass at 5 m/s)
+    physics.add_impulse(body, side * (0.5f * mass), s.position + DVec3{out.x * a.trunk_radius, out.y * a.trunk_radius, out.z * a.trunk_radius});
+    run(physics, forest, 1);
+    GIANT_CHECK(forest.stats().spin_peak < 0.5f);
+}
+
 GIANT_TEST("forest: a tree kept chopped down keeps its stump, and its logged top stays away") {
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);

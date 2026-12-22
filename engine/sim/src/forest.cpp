@@ -112,6 +112,12 @@ BodyDesc Forest::trunk(const TreeSpot& s, Motion motion, float cut) const {
     d.mass = std::max(1.0f, m_settings.density * volume);
     d.friction = 0.9f;
     d.restitution = 0.05f;
+    // The crown: about the trunk's length a tree is far harder to spin than its trunk alone, a
+    // thin capsule that a glancing touch set turning three times a second (the owner's machine,
+    // 2026-12-22: 20 radians a second seen in a felled wood, with the drag of settle() on).
+    // As a disc of the trunk's mass, an eighth of the tree's height in radius.
+    const float crown = 0.125f * std::max(s.height, 8.0f * r);
+    d.extra_inertia = Vec3{0.0f, 0.5f * d.mass * crown * crown, 0.0f};
     return d;
 }
 
