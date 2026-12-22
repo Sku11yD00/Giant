@@ -1,5 +1,7 @@
 #include "game_menus.h"
 
+#include "checkpoint_state.h"
+
 #include "photo_mode.h"
 
 #include "editor_commands.h"
@@ -70,6 +72,7 @@ Json pause_screen() {
                                       button("resume", "{#menu.resume}"),
                                       button("save", "{#menu.save_game}"),
                                       button("load", "{#menu.load_game}"),
+                                      button("respawn", "{#menu.respawn}"),
                                       button("photo", "{#menu.photo}"),
                                       button("controls", "{#menu.controls}"),
                                       button("settings", "{#menu.settings}"),
@@ -1317,6 +1320,11 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
         else if (id == "quit") m_state.quit_requested = true;
     } else if (screen == "menu.pause") {
         if (id == "resume") close();
+        else if (id == "respawn") {
+            // Back to the last checkpoint (the menu closed first: the loading screen may stand next).
+            close();
+            if (const std::string why = respawn_player(m_state, CheckpointState::k_default_fade); !why.empty()) open(Menu::pause);
+        }
         else if (id == "photo") {
             // (The game stays stopped: photo mode holds it from here.)
             close();

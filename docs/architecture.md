@@ -497,7 +497,25 @@ an offline cooker can use it without a device.
   no shadows to match). Most pixels still take one sample a texture, the
   fading bands two (a facing hillside can be a third in a band: coarse
   mip levels). The CPU passes frac(camera / size) for the two larger
-  sizes, plain and turned (gpu::TerrainLayer is 144 bytes). A layer with
+  sizes, plain and turned (gpu::TerrainLayer is 144 bytes). Nearer, where
+  a layer's own size still shows, the same stone a repeat on gave rows of
+  stones over level ground. There the ground from above lies in patches
+  (`world::terrain_patch`): two value noises of about 0.9 repeats a cell
+  (period 4096 m) cut it into irregular patches about a repeat across,
+  and a layer's images lie turned a quarter, moved about half a repeat,
+  both or neither from one patch to the next, so no stone is in line
+  with its copies. A pixel inside a patch takes one sample a texture as
+  before; over the patches' thin edges (0.02 of the noise either side of
+  its middle, its last hundredths counted as one way: about a seventh of
+  the ground) two ways are mixed, four where
+  two edges cross. The relief (GroundRelief's `relief_at`) reads its
+  image by the same rule, so a stone's colour stays on its bump, and its tiles are made again when a layer's far
+  tiling goes on or off; a layer's edge against the one under it is
+  sharpened by the image as it lies there; the
+  rule's numbers are pinned by a test on the CPU side and kept the same
+  in terrain.slang. A layer's `patches` (on by default; only with far tiling on) turns
+  them off for a pattern with a direction, which a quarter turn would
+  break: wind ripples in snow or sand, paving. A layer with
   relief keeps its own size to 64 m (`render::TerrainLayer::far_from`:
   the tiles by the camera, where its stones are more than a pixel or two;
   all in by 80 m); layers' height-blended edges keep the layer's
@@ -6525,7 +6543,12 @@ where the bent pixel shows something above the water), dimmed by
 Beer-Lambert over the distance the view travels in the water and
 replaced, as that grows, by the look's colour lit by the sky and the sun;
 the sky (its ambient light round the mirror direction) and the sun's
-glint (GGX) are mirrored by Fresnel's law (n 1.33). Seen from below: W3.
+glint (GGX) are mirrored by Fresnel's law (n 1.33). With a sky, what is
+mirrored is the sky view's table, which holds no clouds: under a cloud
+deck it gives way, by the deck's cover, to a grey as bright as the
+ambient table's light from overhead (which has the deck in it; by night
+the 0.33 of it the clouds are drawn at), so overcast water is grey, not
+the blue of the clear sky behind the clouds (`clouded_sky`, water.slang). Seen from below: W3.
 
 Lit as the scene is (W2b): the pass reads shading's own extras (the same
 `gpu::ResolveExtras` upload, shading_extras.slang shared with
@@ -6574,13 +6597,26 @@ land, or in the air), widening to 2.5 times from its banks at the mouth
 (its sides, where its middle is in that water, drawn in to stay inside
 it: the widest each side reaches that is in it, never narrower than the
 river), its sides
-slowing over 1.5 widths so they meet the still water with no seam; where
+slowing over 0.75 widths so they meet the still water with no seam; where
 it flows in (its last end) the water churns white by its speed (0.15 a
 metre a second, at most 0.35), from none at the mouth to the most half a
 width out, gone 2 widths out; where a river leaves a lake its current is
 drawn towards its mouth, with no churn; three corners across (side,
 middle, side) at each end and every eighth of the reach between, at most
-8 to a stretch, none past the reach; a river with a plume is cut again
+8 to a stretch, none past the reach; its corners carry the river's course
+on (down it from the mouth's place, up it at a lake's outlet, whole turns
+of the 512 m taken off and a piece cut where the course wraps, as the
+river is; across, as wide as the river at the mouth however far the plume
+has fanned, so the pattern's lanes fan with it), so the river's foam
+thins out over the plume with its speed and does not end at a line
+across the mouth; its corners take the look of the still water they lie
+on (by its name, when the meshes are put together) and on a sea ride the
+swell as the sea under them does (`WaterVertex::swell`; cut 2 m fine
+along and across there, at most 64 rows a stretch and 16 columns, to
+follow the waves as the sea's mesh does), so the plume is
+lit as that water and shows no edge where its current has died away; its
+sides are still and unwhitened 0.75 widths out (a fall's pool alone
+boils right across); a river with a plume is cut again
 when the still water its ends lie in changes, not for other water; a river wholly in a lake lies still), a sea is handed over as its level and look (the renderer
 draws its rings, W5a). The pass draws over itself in order, so bodies go
 lowest first (a
@@ -6734,7 +6770,9 @@ laid over the sun's share of the light from above (none under lamps with
 the sun and the moon down) where the sun reaches (its shadows and the clouds'): from above on the bed seen through the surface, from below in
 the copy pass. Approximations: the light already in the image keeps the
 air shading put over it (a few metres of fog under water); the
-in-scattered light is unshadowed; caustics also brighten what faces
+in-scattered light is unshadowed; the caustics' place is pushed about by
+two noises (3 m and 0.8 m) so the few waves do not gather the light into
+a regular lattice; caustics also brighten what faces
 away from the sun under water when shadows are off; no sun disc through
 the window, nor its radiance gain; the sky seen dimmed under water
 is exposed as drawn things are, a background's alpha set; what
@@ -6798,8 +6836,8 @@ A river's corners also know their own place (`WaterVertex::course_along`,
 `course_across`: metres down its course, wrapped every 512 m, and across
 from its left bank; in the look's spare bits, 13 for 8191ths of the 512 m
 down it and 8 for quarters across, up to 63.5 m, the far side of a wider
-river all lying at that; a lake's, the sea's, a mouth's plume's and a
-sheet's have none). Where the course wraps inside a stretch the mesh
+river all lying at that; a lake's, the sea's and a sheet's have none; a
+mouth's plume carries its river's on). Where the course wraps inside a stretch the mesh
 cuts it, corners either side, so no triangle spans the wrap. water.slang
 lays its foam and its standing waves out along it (`course_noise`: value
 noise that wraps with the course), so they follow the river's bends where
@@ -11043,8 +11081,8 @@ and load, settings), which also route the real mouse and keys to screens.
 - **Menus** (part 4, editor `game_menus.h`): screens made as JSON in code
   (`menu.pause`, `menu.saves`, `menu.settings`, layer 900) and driven by
   values. In play, Esc no longer stops play (`PlayState::escape_stops`
-  off): it opens the pause menu (resume, save, load, controls, settings,
-  quit to editor). Controls (`menu.controls`, from the main menu too)
+  off): it opens the pause menu (resume, save, load, respawn, photo, controls,
+  settings, quit to editor). Controls (`menu.controls`, from the main menu too)
   lists the player's own keys and, beside them, the world's binds that
   have a `label` (world::KeyBind), by key, 24 at most and the rest
   counted. Its words, the moves' names, the keys' names (`key.<name>`)
@@ -11489,6 +11527,26 @@ and load, settings), which also route the real mouse and keys to screens.
   world's bind on it runs while no point is shown. What a play did to the
   points (used, cooling, turned off) is forgotten when play stops or a
   game is loaded.
+- **Checkpoints and respawn.** While a world is played, `CheckpointState`
+  (editor `checkpoint_state.h`) holds the one checkpoint reached (a name,
+  where the eyes would be, a yaw) and a count of respawns. It belongs to
+  one play, told from the next by `PlayState::plays()` (a counter, so a
+  stop and a start within one frame, as a load does, is still another
+  play): `update` each frame forgets it when the play seen is another or
+  none, except what `restore` set for this very play (a game load, which
+  restores only when the load left a play running). A new game and a
+  game closed call `reset`. `set_checkpoint` with no place takes where
+  the player stands; in the air, on a wall or carried it takes where it
+  last stood on ground (`standing`), so a checkpoint never puts the
+  player back into a fall. `respawn_player` (the `respawn` command and
+  the pause menu's button share it: a command may not run another)
+  travels as `travel_player` does, then turns the view; the fade from
+  black is skipped while the game has a fade of its own standing, and in
+  a game the loading screen shows only for a respawn from more than 64 m
+  (`k_near`), where the world may not be in. Game saves write a
+  `checkpoint` section every time (none when not playing, so a slot
+  saved over keeps no old one). Nothing is made per frame: `update` reads
+  the player's state and writes three small values.
 - **Trigger zones.** A scene or world may hold zones that run commands
   as things go in or come out while it is played (`world::TriggerZone`,
   `Scene::triggers`, Godot's Area3D and s&box's triggers): a box (sides,

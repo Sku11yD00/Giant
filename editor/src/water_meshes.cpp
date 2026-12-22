@@ -374,14 +374,43 @@ void WaterMeshes::river_plume(const Plume& plume, const PlumeEnd& a, const Plume
     // out and fading by k_churn_widths. Three corners across (side, middle,
     // side) at both ends and every k_plume_piece of the reach between (none
     // past it: nothing changes there), so the middle's flow shows as a ridge.
+    const double period = static_cast<double>(render::k_water_course_period);
+    const double course_a = plume.course + plume.course_way * a.into, course_c = plume.course + plume.course_way * c.into;
+    if (plume.course >= 0.0) {
+        // Cut where the course wraps (as the river is), so no triangle spans a turn's end and its start.
+        const double wrap = period * std::ceil(std::min(course_a, course_c) / period + 1e-9);
+        if (wrap < std::max(course_a, course_c) - 1e-6 * period && wrap > std::min(course_a, course_c) + 1e-6 * period) {
+            const double t = (wrap - course_a) / (course_c - course_a);
+            PlumeEnd m = a;
+            m.x = a.x + (c.x - a.x) * t;
+            m.z = a.z + (c.z - a.z) * t;
+            m.level = a.level + (c.level - a.level) * static_cast<float>(t);
+            m.tx = a.tx + (c.tx - a.tx) * t;
+            m.tz = a.tz + (c.tz - a.tz) * t;
+            m.width = a.width + (c.width - a.width) * t;
+            m.into = (wrap - plume.course) / plume.course_way; // (exactly on the wrap from both sides)
+            river_plume(plume, a, m, vertices, indices, inside);
+            river_plume(plume, m, c, vertices, indices, inside);
+            return;
+        }
+    }
     const double reach = plume.reach;
     const double side_reach = k_plume_side * plume.width;
     const double rise = 0.5 * plume.width;
     const double churn_reach = k_churn_widths * plume.width;
     const double within = std::fabs(std::min(c.into, reach) - std::min(a.into, reach));
-    const usize pieces = std::clamp<usize>(static_cast<usize>(std::ceil(within / (k_plume_piece * reach))), 1, 8);
+    // (Out on a sea it rides the swell: cut k_plume_fine metres fine along and across, so its surface follows
+    // the waves as the sea's own mesh does and does not lie on them as a flat sheet.)
+    const usize pieces = plume.swell ? std::clamp<usize>(static_cast<usize>(std::ceil(std::fabs(c.into - a.into) / k_plume_fine)), 1, 64)
+                                     : std::clamp<usize>(static_cast<usize>(std::ceil(within / (k_plume_piece * reach))), 1, 8);
+    const double widest = k_plume_fan * std::max({a.width, c.width, plume.width});
+    const u32 columns = plume.swell ? 2u * std::clamp<u32>(static_cast<u32>(std::ceil(0.5 * widest / k_plume_fine)), 1u, 8u) : 2u;
     const double run = std::hypot(c.x - a.x, c.z - a.z);
     const u32 first = static_cast<u32>(vertices.size());
+    // (The river's course carried on over the piece, whole turns of it taken off: the pattern repeats each
+    // turn, up the river from its first point too. A piece the course wraps in was cut there, above.)
+    const bool coursed = plume.course >= 0.0;
+    const double turn = coursed ? period * std::floor((0.5 * (course_a + course_c)) / period) : 0.0;
     for (usize k = 0; k <= pieces; ++k) {
         const double t = static_cast<double>(k) / static_cast<double>(pieces);
         const double into = a.into + (c.into - a.into) * t;
@@ -400,7 +429,10 @@ void WaterMeshes::river_plume(const Plume& plume, const PlumeEnd& a, const Plume
             tz = 0.0;
         }
         const double own_half = 0.5 * std::max(a.width + (c.width - a.width) * t, 0.0);
-        double half = std::max(own_half, plume.half) * (1.0 + (k_plume_fan - 1.0) * smooth01(into / reach));
+        // (The pattern's lanes fan with the plume: across it as across the river at its mouth, which the
+        // vertex has the room for whatever the fan.)
+        const double lane = std::max(own_half, plume.half);
+        double half = lane * (1.0 + (k_plume_fan - 1.0) * smooth01(into / reach));
         if (inside && inside(x, z)) {
             // Drawn in to stay inside the still water (a small pool, a narrow
             // arm of a lake): the widest each side reaches that is still in it,
@@ -422,25 +454,41 @@ void WaterMeshes::river_plume(const Plume& plume, const PlumeEnd& a, const Plume
         // (A fall's pool out here: white right across, and gone by the plume's end whatever its own reach.)
         const float pool_white =
             static_cast<float>(plume.pool.white(std::max(into, 0.0)) * std::clamp((reach - into) / (0.25 * reach), 0.0, 1.0));
+        // (Its sides: as white as the river's banks at the mouth, none where the still water begins beside
+        // them, so the white is a tongue down the middle and nothing ends at the plume's edge; a fall's pool
+        // boils right across.)
         const float side_rapids = std::max(plume.rapids * static_cast<float>(side_carry), pool_white);
-        const float middle_rapids = std::max(side_rapids, plume.churn * static_cast<float>(white));
+        const float middle_rapids = std::max({side_rapids, plume.rapids * static_cast<float>(carry), pool_white,
+                                              plume.churn * static_cast<float>(white)});
         const float flow_mid = static_cast<float>(plume.speed * carry);
         const float flow_side = static_cast<float>(plume.speed * side_carry);
-        const auto put = [&](double ox, double oz, float flow, float rapids) {
+        const auto put = [&](double ox, double oz, float flow, float rapids, double across) {
             render::WaterVertex v = vertex(x + ox, level, z + oz, static_cast<float>(tx) * flow, static_cast<float>(tz) * flow);
             v.rapids = rapids;
             v.slope_x = plume.slope_x;
             v.slope_z = plume.slope_z;
+            v.look = plume.still; // (the still water's, put on when put together)
+            v.swell = plume.swell;
+            if (coursed) {
+                v.course_along = static_cast<float>(std::clamp(plume.course + plume.course_way * into - turn, 0.0, period));
+                v.course_across = static_cast<float>(across);
+            }
             vertices.push_back(v);
         };
-        put(-tz * half, tx * half, flow_side, side_rapids); // left
-        put(0.0, 0.0, flow_mid, middle_rapids);              // middle
-        put(tz * half, -tx * half, flow_side, side_rapids);  // right
+        // Left to right (two columns: side, middle, side), the middle's flow and white fading out to the sides'.
+        for (u32 j = 0; j <= columns; ++j) {
+            const double s = static_cast<double>(j) / static_cast<double>(columns);
+            const double off = half * (1.0 - 2.0 * s);
+            const float m = static_cast<float>(1.0 - std::fabs(1.0 - 2.0 * s));
+            put(-tz * off, tx * off, flow_side + (flow_mid - flow_side) * m, side_rapids + (middle_rapids - side_rapids) * m,
+                2.0 * lane * s);
+        }
     }
+    const u32 stride = columns + 1;
     for (usize k = 0; k < pieces; ++k) {
-        const u32 at = first + static_cast<u32>(3 * k);
-        for (const u32 s : {0u, 1u}) {
-            indices.insert(indices.end(), {at + s, at + 3 + s, at + 1 + s, at + 1 + s, at + 3 + s, at + 4 + s});
+        const u32 at = first + static_cast<u32>(k) * stride;
+        for (u32 s = 0; s < columns; ++s) {
+            indices.insert(indices.end(), {at + s, at + stride + s, at + 1 + s, at + 1 + s, at + stride + s, at + stride + 1 + s});
         }
     }
 }
@@ -644,14 +692,26 @@ void WaterMeshes::update(std::span<const world::Water> water) {
             for (usize j = 0; kept == taken.size() && j < m_bodies.size(); ++j) {
                 if (taken[j] == 0 && m_bodies[j].water.name == w.name && same_shape(m_bodies[j])) kept = j;
             }
+            // (The still water at its ends by name: looked up afresh, its look put on when put together.)
+            std::string still_name[2];
+            if (w.kind == world::WaterKind::river && !still.empty() && !w.path.empty()) {
+                for (const bool last : {false, true}) {
+                    const world::Water* body = still_at(water, last ? w.path.back() : w.path.front(), last);
+                    if (body != nullptr) still_name[last ? 1 : 0] = body->name;
+                }
+            }
             if (kept != taken.size()) {
                 taken[kept] = 1;
                 bodies.push_back(std::move(m_bodies[kept]));
                 bodies.back().water = w;
+                bodies.back().still_name[0] = still_name[0];
+                bodies.back().still_name[1] = still_name[1];
                 continue;
             }
             Body b;
             b.water = w;
+            b.still_name[0] = still_name[0];
+            b.still_name[1] = still_name[1];
             b.still = still;
             b.still_key = key;
             if (!w.visible) {
@@ -889,6 +949,11 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                     pl.speed = std::max(w.flow, 0.0f);
                     pl.churn = downstream ? std::min(k_churn_most, pl.speed * k_churn_per_speed) : 0.0f;
                     pl.rapids = point_rapids(mouth);
+                    pl.course = std::fmod(course[mouth], static_cast<double>(render::k_water_course_period));
+                    pl.course_way = downstream ? 1.0 : -1.0;
+                    const Still& lies = ends[downstream ? 1 : 0];
+                    pl.still = lies.body != nullptr ? (downstream ? 2u : 1u) : 0u;
+                    pl.swell = lies.body != nullptr && lies.body->kind == world::WaterKind::sea;
                     // (A fall that comes down at the mouth, or just above it: its pool goes on out over the still water.)
                     if (downstream)
                         for (const Pool& pool : pools[mouth])
@@ -1244,8 +1309,28 @@ void WaterMeshes::assemble() {
             r.water = true;
             m_reflectors.push_back(r);
         }
+        // (A plume's corners: the look of the still water they lie on, where it is drawn; riding the swell
+        // only on a sea that is.)
+        u32 still_look[2] = {look[i], look[i]};
+        bool still_sea[2] = {false, false};
+        for (const usize e : {usize{0}, usize{1}}) {
+            if (b.still_name[e].empty()) continue;
+            for (const usize j : order) {
+                if (m_bodies[j].water.name != b.still_name[e] || m_bodies[j].water.kind == world::WaterKind::river) continue;
+                still_look[e] = look[j];
+                still_sea[e] = m_bodies[j].water.kind == world::WaterKind::sea;
+                break;
+            }
+        }
         for (render::WaterVertex v : b.vertices) {
-            v.look = look[i];
+            if (v.look == 1 || v.look == 2) {
+                const usize e = v.look - 1;
+                v.swell = v.swell && still_sea[e];
+                v.look = still_look[e];
+            } else {
+                v.swell = false;
+                v.look = look[i];
+            }
             if (lake) v.position.y = b.water.level;
             m_vertices.push_back(v);
         }

@@ -469,6 +469,9 @@ struct TerrainLayer {
     // does not show over far ground. One size fades into the next, so most pixels take one
     // sample a texture as before. 1 (or under 1.5): off; else 2 to 16.
     float far_tiling = 5.0f;
+    // Near by, from above, the images lie in patches (world::terrain_patch: turned, moved, both or
+    // neither from one to the next), against rows of the same stones. Only with far tiling on.
+    bool patches = true;
     // No larger size nearer than this many metres (0: wherever the rule says): for a layer whose
     // relief stands near the camera at the layer's own tiling, so its stones keep their own picture.
     float far_from = 0.0f;
@@ -1566,7 +1569,7 @@ struct WaterVertex {
     float fall_width = 0.0f;    // A river's own place (its foam lines and standing waves are laid out
     // along its course, not over the ground: water.slang): metres down the
     // river, wrapped to k_water_course_period (under 0: none, as a lake's, the
-    // sea's, a mouth's plume's and a fall's sheet's), and metres across from
+    // sea's and a fall's sheet's; a mouth's plume carries its river's on), and metres across from
     // its left bank (0 to k_water_course_across_most: on a wider river the
     // far side all lies at the most, its pattern drawn out across).
     float course_along = -1.0f;

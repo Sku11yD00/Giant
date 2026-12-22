@@ -58,6 +58,8 @@ struct ReliefImage {
     float at(double u, double v, double span) const;
 };
 ReliefImage relief_image(const texture::Image& image);
+// What of the layers a relief mesh is made from (not their looks): tiles are made again when it changes.
+u64 relief_layers_key(const std::vector<world::TerrainLayer>& layers);
 bool load_relief_image(const std::string& path, ReliefImage& out, std::string& error);
 
 // What a tile's relief mesh is made from.

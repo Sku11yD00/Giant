@@ -317,6 +317,7 @@ Json layer_json(const world::TerrainLayer& l) {
             {"maps", maps_json(l.maps)},
             {"tiling", l.tiling},
             {"far_tiling", l.far_tiling},
+            {"patches", l.patches},
             {"min_slope", l.min_slope},
             {"max_slope", l.max_slope},
             {"slope_blend", l.slope_blend},
@@ -370,6 +371,12 @@ Json layer_schema() {
                                     "would show over a hillside, they are mapped this many times larger and turned (and that many "
                                     "times again farther still), one size fading into the next. 2 at least; 1 (or under 1.5): "
                                     "never. Default 5.")},
+              {"patches", {{"type", "boolean"},
+                           {"description",
+                            "Near by, the images lie in irregular patches about a repeat across: turned a quarter, moved, both "
+                            "or neither from one to the next, so the same stone does not stand in rows (the relief follows). "
+                            "False for a pattern with a direction (wind ripples in snow or sand, paving). Only with far "
+                            "tiling on. Default true."}}},
               {"min_slope", number(0, 90, "Lies where the ground is at least this steep, degrees from level. Default 0.")},
               {"max_slope", number(0, 90, "And at most this steep. Default 90.")},
               {"slope_blend", number(0, 90, "Degrees over which it fades in at the slope band's edges. Default 5.")},
@@ -1775,6 +1782,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  l.roughness = j.value("roughness", l.roughness);
                  l.tiling = j.value("tiling", l.tiling);
                  l.far_tiling = j.value("far_tiling", l.far_tiling);
+                 l.patches = j.value("patches", l.patches);
                  l.min_slope = j.value("min_slope", l.min_slope);
                  l.max_slope = j.value("max_slope", l.max_slope);
                  l.slope_blend = j.value("slope_blend", l.slope_blend);
