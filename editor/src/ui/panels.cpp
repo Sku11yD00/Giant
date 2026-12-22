@@ -1271,7 +1271,14 @@ void EditorPanels::draw_ground_recipe() {
     // A copy: an edit replaces the scene's recipe at once, mid-draw.
     const world::GroundRecipe recipe = m_state.scene.recipe;
     // All steps as set_ground_recipe takes them (it takes the whole list).
-    const auto all = [&recipe] { return ai::Json::parse(world::save_ground_recipe(recipe)); };
+    // (A path's baked stretches named by their step, not sent as text: set_ground_recipe's baked_from.)
+    const auto all = [&recipe] {
+        ai::Json list = ai::Json::parse(world::save_ground_recipe(recipe, false));
+        for (usize k = 0; k < recipe.steps.size() && k < list.size(); ++k) {
+            if (!recipe.steps[k].baked.empty()) list[k]["baked_from"] = k;
+        }
+        return list;
+    };
     // In an open world the ground the steps reach may have to be loaded first: the command says
     // so ("loading ground") and the same steps are given again, a few times a second, until taken.
     const auto give = [this](const ai::Json& list) {
@@ -1501,6 +1508,24 @@ void EditorPanels::draw_ground_recipe() {
                         number("Road roughness", "road.roughness", s.road_roughness, 0.01f, 0.0f, 1.0f, "%.2f");
                         number("Texture size (m)", "road.tiling", s.road_tiling, 0.05f, world::k_min_road_tiling, world::k_max_road_tiling, "%.2f");
                     }
+                }
+                // Baking: its wear and the things its along-path scatter places, frozen (bake_path).
+                if (s.baked.empty()) {
+                    ImGui::TextDisabled("Procedural all along");
+                } else {
+                    usize things = 0;
+                    for (const world::BakedStretch& b : s.baked) things += b.items.size() + b.decals.size();
+                    ImGui::Text("Baked: %u stretches to %.0f m, %u things", static_cast<unsigned>(s.baked.size()),
+                                s.baked.back().to, static_cast<unsigned>(things));
+                }
+                if (ImGui::SmallButton("Bake next 64 m")) run("bake_path", {{"step", i}, {"mode", "next"}, {"length", 64}}, 0);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Freeze its wear and scatter on from where the last baked stretch ends");
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Bake whole")) run("bake_path", {{"step", i}, {"mode", "whole"}}, 0);
+                if (!s.baked.empty()) {
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("Unbake")) run("unbake_path", {{"step", i}}, 0);
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Hand every baked stretch back to the rules");
                 }
                 break;
             }

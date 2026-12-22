@@ -103,6 +103,11 @@ public:
     void crush(std::span<const Crusher> dents);
     void clear_crush();
     usize crushers() const { return m_crushers.size(); }
+    std::span<const Crusher> crusher_list() const { return m_crushers; }
+    // The layers as placed (placed_layers of the scene's), or none before the first update.
+    std::span<const world::ScatterLayer> layers() const {
+        return m_layers ? std::span<const world::ScatterLayer>(*m_layers) : std::span<const world::ScatterLayer>();
+    }
     bool crush_full() const { return m_crush_full; } // dents past k_max_crushers this run crushed nothing
     float crush_depth = 0.25f; // metres of ground pressed down, per unit of a point's scale
     static constexpr usize k_max_crushers = 16384; // (over two hours of footprints at two a second)
