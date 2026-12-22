@@ -220,6 +220,20 @@ def main() -> int:
                     print(f"chop_probe: one: the felling blow took {ms:.1f} ms, the frames after {describe(stats)}")
             print(f"chop_probe: one: {blows} blows to fell it; slowest blow {slow_command:.1f} ms, "
                   f"slowest frame after a blow {slow_frame:.1f} ms")
+            # The fall as a run of pictures from further back (a tree spinning about its own length
+            # as it goes down shows in them: the crown's shape turns from one to the next).
+            tool("set_camera", {"position": [at[0] - aim[0] * 14.0 - aim[2] * 9.0, y + 5.0, at[2] - aim[2] * 14.0 + aim[0] * 9.0],
+                                "look_at": [at[0], y + 5.0, at[2]]})
+            spins = []
+            for k in range(12):
+                editor.hover(6)
+                spins.append(forest(tool).get("spin"))
+                tool("capture_screenshot", {"max_width": 1920, "file_name": f"chop_fall{k:02d}"})
+            print(f"chop_probe: one: the falling tree's turn about its own length, radians a second, picture by picture: "
+                  f"{[round(v, 2) if isinstance(v, (int, float)) else v for v in spins]}; fastest ever "
+                  f"{forest(tool).get('spin_peak')}")
+            tool("set_camera", {"position": [at[0] - aim[0] * 3.0 - aim[2] * 1.5, y + 1.7, at[2] - aim[2] * 3.0 + aim[0] * 1.5],
+                                "look_at": [at[0], y + 1.1, at[2]]})
             print(f"chop_probe: one: falling: {describe(frames(editor, 8))}")
             tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_felled"})
             # The top lies toward the first blow: strike down along where it fell.
@@ -289,6 +303,11 @@ def main() -> int:
             editor.end_frames(times)
             print(f"chop_probe: many: {felled} trees chopped down by {blows} blows in {time.perf_counter() - began:.0f} s; "
                   f"slowest blow {slowest:.1f} ms; frames meanwhile {describe(frame_stats(times))}")
+            for frame in sorted(editor.slow, key=lambda f: -f["ms"])[:5]:
+                longest = sorted(frame["phases"].items(), key=lambda v: -v[1])[:5]
+                print(f"chop_probe: many: chopping: a {frame['ms']:.1f} ms frame: " + ", ".join(f"{k} {v:.1f}" for k, v in longest))
+            print(f"chop_probe: many: the falling trees' fastest turn about their own length: {forest(tool).get('spin_peak')} "
+                  f"radians a second")
             print(f"chop_probe: many: falling: {describe(frames(editor, 12))}; forest {forest(tool)}")
             measure(editor, "many: from above, felled")
             tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_many_felled"})

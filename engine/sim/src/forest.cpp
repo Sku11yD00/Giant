@@ -628,6 +628,7 @@ void Forest::settle() {
     // Falling trees come to rest: asleep, they cost the steps nothing (and
     // wake, falling again, when what they rest on goes).
     std::vector<BodyId> still;
+    m_spin = 0.0f;
     for (const auto& [body, f] : m_falling) {
         const std::optional<BodyState> s = m_physics.state(body);
         if (!s || !s->active) {
@@ -640,10 +641,12 @@ void Forest::settle() {
         // air. So that spin is taken off each step; tipping and tumbling are left alone.
         const Vec3 along = rotate(s->rotation, Vec3{0.0f, 1.0f, 0.0f});
         const float spin = dot(s->angular_velocity, along);
+        if (std::isfinite(spin)) m_spin = std::max(m_spin, std::abs(spin));
         if (std::abs(spin) > k_trunk_spin_left) {
             m_physics.set_velocity(body, s->linear_velocity, s->angular_velocity - along * (spin * k_trunk_spin_drag));
         }
     }
+    m_spin_peak = std::max(m_spin_peak, m_spin);
     for (const BodyId body : still) m_falling.erase(body);
 }
 
@@ -868,6 +871,8 @@ void Forest::reset() {
         }
     }
     m_falling.clear();
+    m_spin = 0.0f;
+    m_spin_peak = 0.0f;
     m_blending.clear();
     m_shown_moving.clear();
     std::sort(moving.begin(), moving.end());
@@ -1307,6 +1312,8 @@ ForestStats Forest::stats() const {
     s.fallen = m_fallen_count;
     s.refused = m_refused;
     s.shrugged = m_shrugged;
+    s.spin = m_spin;
+    s.spin_peak = m_spin_peak;
     s.laid = m_laid;
     s.kept = m_kept;
     return s;

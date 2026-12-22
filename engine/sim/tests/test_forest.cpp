@@ -762,8 +762,10 @@ GIANT_TEST("forest: a falling tree set spinning about its own length is stopped 
     physics.set_velocity(body, s.linear_velocity, s.angular_velocity + along * 30.0f); // (a top)
     run(physics, forest, 1);
     GIANT_CHECK(std::abs(spin()) > 5.0f);
+    GIANT_CHECK(forest.stats().spin > 5.0f && forest.stats().spin_peak >= forest.stats().spin); // (and it is told)
     run(physics, forest, 10);
     GIANT_CHECK(std::abs(spin()) < 0.5f);
+    GIANT_CHECK(forest.stats().spin < 0.5f && forest.stats().spin_peak > 5.0f);
     // And it still falls over.
     run(physics, forest, 600);
     GIANT_CHECK(physics.state(body)->position.y < 2.0);
