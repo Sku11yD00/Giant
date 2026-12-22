@@ -6520,7 +6520,12 @@ where the bent pixel shows something above the water), dimmed by
 Beer-Lambert over the distance the view travels in the water and
 replaced, as that grows, by the look's colour lit by the sky and the sun;
 the sky (its ambient light round the mirror direction) and the sun's
-glint (GGX) are mirrored by Fresnel's law (n 1.33). Seen from below: W3.
+glint (GGX) are mirrored by Fresnel's law (n 1.33). With a sky, what is
+mirrored is the sky view's table, which holds no clouds: under a cloud
+deck it gives way, by the deck's cover, to a grey as bright as the
+ambient table's light from overhead (which has the deck in it; by night
+the 0.33 of it the clouds are drawn at), so overcast water is grey, not
+the blue of the clear sky behind the clouds (`clouded_sky`, water.slang). Seen from below: W3.
 
 Lit as the scene is (W2b): the pass reads shading's own extras (the same
 `gpu::ResolveExtras` upload, shading_extras.slang shared with
@@ -6569,13 +6574,26 @@ land, or in the air), widening to 2.5 times from its banks at the mouth
 (its sides, where its middle is in that water, drawn in to stay inside
 it: the widest each side reaches that is in it, never narrower than the
 river), its sides
-slowing over 1.5 widths so they meet the still water with no seam; where
+slowing over 0.75 widths so they meet the still water with no seam; where
 it flows in (its last end) the water churns white by its speed (0.15 a
 metre a second, at most 0.35), from none at the mouth to the most half a
 width out, gone 2 widths out; where a river leaves a lake its current is
 drawn towards its mouth, with no churn; three corners across (side,
 middle, side) at each end and every eighth of the reach between, at most
-8 to a stretch, none past the reach; a river with a plume is cut again
+8 to a stretch, none past the reach; its corners carry the river's course
+on (down it from the mouth's place, up it at a lake's outlet, whole turns
+of the 512 m taken off and a piece cut where the course wraps, as the
+river is; across, as wide as the river at the mouth however far the plume
+has fanned, so the pattern's lanes fan with it), so the river's foam
+thins out over the plume with its speed and does not end at a line
+across the mouth; its corners take the look of the still water they lie
+on (by its name, when the meshes are put together) and on a sea ride the
+swell as the sea under them does (`WaterVertex::swell`; cut 2 m fine
+along and across there, at most 64 rows a stretch and 16 columns, to
+follow the waves as the sea's mesh does), so the plume is
+lit as that water and shows no edge where its current has died away; its
+sides are still and unwhitened 0.75 widths out (a fall's pool alone
+boils right across); a river with a plume is cut again
 when the still water its ends lie in changes, not for other water; a river wholly in a lake lies still), a sea is handed over as its level and look (the renderer
 draws its rings, W5a). The pass draws over itself in order, so bodies go
 lowest first (a
@@ -6729,7 +6747,9 @@ laid over the sun's share of the light from above (none under lamps with
 the sun and the moon down) where the sun reaches (its shadows and the clouds'): from above on the bed seen through the surface, from below in
 the copy pass. Approximations: the light already in the image keeps the
 air shading put over it (a few metres of fog under water); the
-in-scattered light is unshadowed; caustics also brighten what faces
+in-scattered light is unshadowed; the caustics' place is pushed about by
+two noises (3 m and 0.8 m) so the few waves do not gather the light into
+a regular lattice; caustics also brighten what faces
 away from the sun under water when shadows are off; no sun disc through
 the window, nor its radiance gain; the sky seen dimmed under water
 is exposed as drawn things are, a background's alpha set; what
@@ -6793,8 +6813,8 @@ A river's corners also know their own place (`WaterVertex::course_along`,
 `course_across`: metres down its course, wrapped every 512 m, and across
 from its left bank; in the look's spare bits, 13 for 8191ths of the 512 m
 down it and 8 for quarters across, up to 63.5 m, the far side of a wider
-river all lying at that; a lake's, the sea's, a mouth's plume's and a
-sheet's have none). Where the course wraps inside a stretch the mesh
+river all lying at that; a lake's, the sea's and a sheet's have none; a
+mouth's plume carries its river's on). Where the course wraps inside a stretch the mesh
 cuts it, corners either side, so no triangle spans the wrap. water.slang
 lays its foam and its standing waves out along it (`course_noise`: value
 noise that wraps with the course), so they follow the river's bends where
