@@ -442,6 +442,12 @@ bool terrain_layers(const world::Scene& scene, SceneFrame& out) {
         r.base_color = l.base_color;
         r.roughness = l.roughness;
         r.tiling = l.tiling;
+        r.far_tiling = l.far_tiling;
+        // Relief (stones pushed out of the ground at the layer's own tiling) is drawn on the tiles
+        // by the camera: the larger sizes start a tile out (64 m, all in by 80 m), where its stones
+        // are a pixel or two. (Held to 256 m at first: on real scans the images' grid then showed
+        // from some 30 m all the way there.)
+        if (l.relief > 0.0f && !l.relief_map.empty()) r.far_from = static_cast<float>(world::k_cell_size);
         r.min_slope = l.min_slope;
         r.max_slope = l.max_slope;
         r.slope_blend = l.slope_blend;
@@ -563,6 +569,7 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
         decal.softness = d.softness;
         decal.shape = decal_shape(d.shape);
         decal.seed = d.seed;
+        decal.depth = d.depth;
         cell.decals.push_back(decal);
         return;
     }
@@ -921,7 +928,14 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
             i.mesh = p.mesh;
             i.material = material_index(look, out, true);
             i.always_mesh = true; // (as the ground under it; not the ground: its colour wins a voxel they share)
+            i.laid = true;
             cell.instances.push_back(i);
+        }
+    }
+    if (out.road_wear != nullptr && cell.ground) {
+        // Cracks, patches, potholes, ruts and mud holes along its roads and trails.
+        if (const std::vector<render::Decal>* wear = out.road_wear->on(coord)) {
+            cell.decals.insert(cell.decals.end(), wear->begin(), wear->end());
         }
     }
     if (out.road_scars != nullptr && cell.ground) {
@@ -1630,7 +1644,8 @@ bool same_kit(const world::Kit& a, const world::Kit& b) {
             !(p.material.eye == q.material.eye) || p.material.casts_shadow != q.material.casts_shadow ||
             !(p.material.hair_cards == q.material.hair_cards) ||
             p.decal.shape != q.decal.shape || p.decal.opacity != q.decal.opacity ||
-            p.decal.softness != q.decal.softness || p.decal.seed != q.decal.seed || !(p.lamp == q.lamp)) {
+            p.decal.softness != q.decal.softness || p.decal.seed != q.decal.seed || p.decal.depth != q.decal.depth ||
+            !(p.lamp == q.lamp)) {
             return false;
         }
     }
@@ -1843,6 +1858,11 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     if (out.road_scars != nullptr) {
         // (Only cells there are: a scar dropped from a cell gone needs none made.)
         for (const world::CellCoord c : out.road_scars->take_changed()) {
+            if (out.grid.count(c) != 0) roads.push_back(c);
+        }
+    }
+    if (out.road_wear != nullptr) {
+        for (const world::CellCoord c : out.road_wear->take_changed()) {
             if (out.grid.count(c) != 0) roads.push_back(c);
         }
     }

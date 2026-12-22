@@ -820,9 +820,10 @@ void write_look(Json& out, Shape shape, const std::string& mesh, const std::stri
     // Kept when the shape changes (as mesh and kit are), so written whenever set.
     const DecalSettings none;
     if (shape == Shape::decal || d.shape != none.shape || d.opacity != none.opacity ||
-        d.softness != none.softness || d.seed != none.seed) {
+        d.softness != none.softness || d.seed != none.seed || d.depth != none.depth) {
         out["decal"] = {{"shape", to_string(d.shape)}, {"opacity", d.opacity}, {"softness", d.softness},
                         {"seed", d.seed}};
+        if (d.depth != none.depth) out["decal"]["depth"] = d.depth;
     }
 }
 
@@ -1339,6 +1340,7 @@ Json recipe_json(const GroundRecipe& recipe) {
                 if (s.layer != none.layer) step["layer"] = s.layer;
                 if (s.edge != none.edge) step["edge"] = s.edge;
                 if (s.dip != none.dip) step["dip"] = s.dip;
+                if (s.wear != none.wear) step["wear"] = s.wear;
                 // (A road's look, when not the default.)
                 if (!(s.road_color == none.road_color) || s.road_roughness != none.road_roughness ||
                     !(s.road_maps == none.road_maps) || s.road_tiling != none.road_tiling) {
@@ -1585,7 +1587,7 @@ Json terrain_material_json(const TerrainMaterial& m) {
         Json layers = Json::array();
         for (const TerrainLayer& l : m.layers) {
             Json j{{"base_color", vec3_json(l.base_color)}, {"roughness", l.roughness},
-                   {"tiling", l.tiling},
+                   {"tiling", l.tiling}, {"far_tiling", l.far_tiling},
                    {"min_slope", l.min_slope}, {"max_slope", l.max_slope}, {"slope_blend", l.slope_blend},
                    {"min_height", l.min_height}, {"max_height", l.max_height}, {"height_blend", l.height_blend}};
             write_maps(j, l.maps);
@@ -3367,6 +3369,7 @@ void read_look(Reader& r, const std::string& path, Shape& shape, std::string& me
         }
         dr.number("opacity", decal.opacity, 0, 1);
         dr.number("softness", decal.softness, 0, 1);
+        dr.number("depth", decal.depth, 0, k_max_decal_depth);
         u64 seed = u64{decal.seed} + 1; // id() wants 1 or more
         if (const Json* v = dr.get("seed", false); v != nullptr && dr.ok()) {
             if (!v->is_number_unsigned() || v->get<u64>() > 0xFFFF'FFFFull) {
@@ -4179,6 +4182,7 @@ void read_terrain_layer(Reader& r, const std::string& path, TerrainLayer& l, std
     r.vec3("base_color", l.base_color, 0, 1);
     r.number("roughness", l.roughness, 0, 1);
     r.number("tiling", l.tiling, k_min_terrain_tiling, k_max_terrain_tiling);
+    r.number("far_tiling", l.far_tiling, 1, k_max_terrain_far_tiling);
     r.number("min_slope", l.min_slope, 0, 90);
     r.number("max_slope", l.max_slope, 0, 90);
     r.number("slope_blend", l.slope_blend, 0, 90);
@@ -4974,6 +4978,7 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
                 s.layer = static_cast<u32>(layer);
                 r.number("edge", s.edge, 0.0, k_max_path_edge);
                 r.number("dip", s.dip, 0.0, k_max_path_dip);
+                r.number("wear", s.wear, 0.0, 1.0);
                 if (const Json* road = r.get("road", false); road != nullptr && r.ok()) {
                     Reader rr(*road, path + ".road", error);
                     rr.vec3("color", s.road_color, 0, 1);

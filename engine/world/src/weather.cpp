@@ -408,12 +408,14 @@ std::size_t storm_cells(const Weather& w, double x, double z, const DVec3& cloud
             const float level = std::isfinite(w.ground_level) ? std::clamp(w.ground_level, -10000.0f, 10000.0f) : 0.0f;
             c.base += level;
             c.top += level;
+            c.ground = level;
             c.anvil = c.radius * (1.0f + (1.5f + 1.5f * size) * smooth01(0.2f, 0.55f, u));
             // Lightning: strikes begin in some quarter seconds, more often the stronger it is.
             const double rate = 0.5 * static_cast<double>(c.strength * c.strength); // a second
             const i64 slot = static_cast<i64>(std::floor(seconds / k_strike_slot));
             const u64 cell = storm_hash(i, j, life, 7);
             double newest = -1e300;
+            double newest_ground = -1e300;
             for (i64 s = slot - 3; s <= slot; ++s) {
                 const u64 h = storm_hash(static_cast<i64>(cell), s, 0, 8);
                 if (static_cast<double>(h >> 11) / 9007199254740992.0 >= rate * k_strike_slot) continue;
@@ -424,15 +426,25 @@ std::size_t storm_cells(const Weather& w, double x, double z, const DVec3& cloud
                 // The newest strike lit is the one named and placed (an older one's last
                 // flicker may still be the brighter: its light then shows where the new one
                 // is, for a few hundredths of a second), so none comes and goes unnamed.
-                if (lit > 0.0f && begun > newest) {
+                if (lit <= 0.0f) continue;
+                // Each strike somewhere of its own in the core's lower two thirds.
+                const float angle = static_cast<float>((h >> 20) & 1023u) / 1023.0f * 6.2831853f;
+                const float away = c.radius * 0.6f * static_cast<float>((h >> 30) & 1023u) / 1023.0f;
+                const float up = 0.15f + 0.55f * static_cast<float>((h >> 50) & 1023u) / 1023.0f;
+                const Vec3 at{std::cos(angle) * away, c.base + (c.top - c.base) * up, std::sin(angle) * away};
+                const bool grounded = ((h >> 3) & 3u) == 0; // one in four comes down to the ground
+                if (begun > newest) {
                     newest = begun;
-                    // Each strike somewhere of its own in the core's lower two thirds.
                     c.strike = h | 1u;
-                    c.to_ground = ((h >> 3) & 3u) == 0; // one in four comes down to the ground
-                    const float angle = static_cast<float>((h >> 20) & 1023u) / 1023.0f * 6.2831853f;
-                    const float away = c.radius * 0.6f * static_cast<float>((h >> 30) & 1023u) / 1023.0f;
-                    const float up = 0.15f + 0.55f * static_cast<float>((h >> 50) & 1023u) / 1023.0f;
-                    c.flash_at = {std::cos(angle) * away, c.base + (c.top - c.base) * up, std::sin(angle) * away};
+                    c.to_ground = grounded;
+                    c.flash_at = at;
+                }
+                // (The grounded one keeps its own light and place: the bolt drawn.)
+                if (grounded && begun > newest_ground) {
+                    newest_ground = begun;
+                    c.ground_flash = lit;
+                    c.ground_strike = h | 1u;
+                    c.ground_at = at;
                 }
             }
             // Keep the nearest (a full list drops its farthest).
@@ -529,6 +541,135 @@ float weather_level(const Weather& w) {
     const float p = std::isfinite(w.precipitation) ? std::clamp(w.precipitation, 0.0f, 1.0f) : 0.0f;
     const float by_fall = p <= 0.45f ? 3.0f + p / 0.45f : 4.0f + (p - 0.45f) / 0.55f;
     return std::max(by_cover, lerp(by_cover, by_fall, smooth01(0.0f, 0.05f, p)));
+}
+
+StrikeChannel strike_channel(const StormCell& c) {
+    const double x = c.x + static_cast<double>(c.ground_at.x);
+    const double z = c.z + static_cast<double>(c.ground_at.z);
+    const double level = std::isfinite(c.ground) ? static_cast<double>(c.ground) : 0.0;
+    const double base = (std::isfinite(c.base) ? static_cast<double>(c.base) : level) + 100.0;
+    const double height = std::clamp(base - level, 100.0, 30000.0);
+    // (The strike's number mixed again: its own bits already place flash_at.)
+    u64 h = c.ground_strike * 0x9E3779B97F4A7C15ull;
+    h ^= h >> 29;
+    h *= 0xBF58476D1CE4E5B9ull;
+    h ^= h >> 32;
+    const double ax = (static_cast<double>(h & 0xFFFFFu) / 1048575.0 - 0.5) * 0.4 * height;
+    const double az = (static_cast<double>((h >> 20) & 0xFFFFFu) / 1048575.0 - 0.5) * 0.4 * height;
+    return {{x, level + height, z}, {x + ax, level, z + az}};
+}
+
+DVec3 nearest_on(const StrikeChannel& ch, const DVec3& p) {
+    const DVec3 u = ch.foot - ch.top;
+    const double a = dot(u, u);
+    const double t = a > 1e-9 ? std::clamp(dot(p - ch.top, u) / a, 0.0, 1.0) : 0.0;
+    return std::isfinite(t) ? ch.top + u * t : ch.top;
+}
+
+DVec3 nearest_of_strike(const StormCell& c, const DVec3& p) {
+    const StrikeChannel ch = strike_channel(c);
+    const DVec3 low = nearest_on(ch, p);
+    const DVec3 in_cloud{ch.top.x, std::isfinite(c.ground_at.y) ? std::max(static_cast<double>(c.ground_at.y), ch.top.y) : ch.top.y,
+                         ch.top.z};
+    const DVec3 high = nearest_on({ch.top, in_cloud}, p);
+    return length_squared(high - p) < length_squared(low - p) ? high : low;
+}
+
+float lightning_on_land(std::span<const StormCell> cells, double x, double z) {
+    float most = 0.0f;
+    for (const StormCell& c : cells) {
+        const auto unit = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f; };
+        // (A strike kept in its cloud lights the land a quarter as much as one come down.)
+        const auto reach = [&](const Vec3& at) {
+            const double dx = c.x + static_cast<double>(at.x) - x;
+            const double dz = c.z + static_cast<double>(at.z) - z;
+            const double d2 = dx * dx + dz * dz;
+            if (!std::isfinite(d2)) return 0.0f;
+            const double q = d2 / (4000.0 * 4000.0);
+            return static_cast<float>(1.0 / (1.0 + q * q));
+        };
+        // (Each from its own place: the bolt's is not moved by a later strike in the cloud.)
+        most = std::max({most, unit(c.ground_flash) * reach(c.ground_at), 0.25f * unit(c.flash) * reach(c.flash_at)});
+    }
+    return most;
+}
+
+LightningLimit::Seen& LightningLimit::seen(std::uint64_t strike) {
+    for (Seen& e : m_seen)
+        if (e.strike == strike) return e;
+    // New: in the place of the one longest unseen (never one seen this frame or the last:
+    // there are more places than the cells listed can fill), and shown when the older of the
+    // last two shown began a second and more ago.
+    Seen* place = &m_seen[0];
+    for (Seen& e : m_seen)
+        if (std::max(e.in_cloud, e.on_ground) < std::max(place->in_cloud, place->on_ground)) place = &e;
+    Seen& e = *place;
+    e = {};
+    e.strike = strike;
+    double* oldest = &m_onsets[0];
+    for (double& o : m_onsets)
+        if (o < *oldest) oldest = &o;
+    if (m_clock - *oldest >= 1.0) {
+        *oldest = m_clock;
+        e.shown = true;
+    } else {
+        ++m_held;
+    }
+    return e;
+}
+
+void LightningLimit::step(std::span<StormCell> cells, double seconds) {
+    m_clock += std::isfinite(seconds) ? std::clamp(seconds, 0.0, 1.0) : 0.0;
+    ++m_frame;
+    const auto unit = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f; };
+    // A light followed down: never up again, and out for good once it was not there for a
+    // frame (another strike took its cell, the cell left the list, the clock went back).
+    const auto follow = [&](float& lowest, std::uint64_t& stamp, float now) {
+        if (stamp != 0 && stamp + 1 < m_frame) lowest = 0.0f;
+        stamp = m_frame;
+        lowest = std::min(lowest, now);
+        return lowest;
+    };
+    for (StormCell& c : cells) {
+        c.flash = unit(c.flash);
+        c.ground_flash = unit(c.ground_flash);
+        if (c.strike == 0 || c.flash <= 0.0f) {
+            c.flash = 0.0f;
+        } else {
+            Seen& e = seen(c.strike);
+            const float low = follow(e.flash, e.in_cloud, c.flash);
+            c.flash = e.shown ? low : 0.0f;
+        }
+        if (c.ground_strike == 0 || c.ground_flash <= 0.0f) {
+            c.ground_flash = 0.0f;
+        } else {
+            // (Its own light, kept apart from the cell's: the cell's may be a later strike's.)
+            Seen& e = seen(c.ground_strike);
+            const float low = follow(e.ground, e.on_ground, c.ground_flash);
+            c.ground_flash = e.shown ? low : 0.0f;
+        }
+    }
+}
+
+std::uint64_t LightningLimit::bolt(std::span<const std::uint64_t> lit) {
+    const auto among = [&](std::uint64_t strike) {
+        return strike != 0 && std::find(lit.begin(), lit.end(), strike) != lit.end();
+    };
+    if (!among(m_bolt)) {
+        m_bolt = 0;
+        for (const std::uint64_t strike : lit) {
+            if (strike == 0) continue;
+            const auto e = std::find_if(m_seen.begin(), m_seen.end(), [&](const Seen& x) { return x.strike == strike; });
+            if (e != m_seen.end() && e->shown && !e->passed) {
+                m_bolt = strike;
+                break;
+            }
+        }
+    }
+    // The rest lit now are never drawn: one drawn late would be a flash of its own.
+    for (Seen& e : m_seen)
+        if (e.strike != m_bolt && among(e.strike)) e.passed = true;
+    return m_bolt;
 }
 
 Weather changing_weather(const Weather& w, double seconds) {

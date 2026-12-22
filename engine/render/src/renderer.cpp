@@ -15,6 +15,7 @@
 #include "voxel_bodies.h"
 #include "voxel_lamps.h"
 #include "water.h"
+#include "bolt_shape.h"
 #include "brdf.h"
 #include "exposure.h"
 #include "instance_store.h"
@@ -180,6 +181,10 @@ float finite_in(float v, float lo, float hi, float fallback) {
     return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback;
 }
 
+// How far the two larger sizes of a layer's images are turned about y, radians (37 and 71
+// degrees: neither along the small grid's rows nor each other's).
+constexpr double k_terrain_far_turns[2] = {0.6457718232379019, 1.239183768915974};
+
 // A layer for the GPU, its uvs continued from where the camera is.
 template <class Descriptor>
 gpu::TerrainLayer to_gpu(const TerrainLayer& l, const DVec3& camera, Descriptor&& descriptor) {
@@ -210,6 +215,28 @@ gpu::TerrainLayer to_gpu(const TerrainLayer& l, const DVec3& camera, Descriptor&
     out.uv_offset[0] = frac(camera.x);
     out.uv_offset[1] = frac(camera.y);
     out.uv_offset[2] = frac(camera.z);
+    // Under 1.5 times is off (two sizes that near would only double the detail in a thin ring),
+    // and a step is 2 times at least (each size has faded out before the one after fades in).
+    out.far_tiling = finite_in(l.far_tiling, 1.0f, 16.0f, 5.0f);
+    out.far_tiling = out.far_tiling < 1.5f ? 1.0f : std::max(out.far_tiling, 2.0f);
+    out.uv_offset[3] = finite_in(l.far_from, 0.0f, 1.0e5f, 0.0f);
+    double size = tiling;
+    for (usize i = 0; i < 2; ++i) {
+        size *= out.far_tiling;
+        const auto frac_far = [size](double v) {
+            const double t = v / size;
+            return static_cast<float>(t - std::floor(t));
+        };
+        out.uv_offset_far[i][0] = frac_far(camera.x);
+        out.uv_offset_far[i][1] = frac_far(camera.y);
+        out.uv_offset_far[i][2] = frac_far(camera.z);
+        const double turn = k_terrain_far_turns[i];
+        const double turn_c = std::cos(turn), turn_s = std::sin(turn);
+        out.top_far[i][0] = frac_far(turn_c * camera.x - turn_s * camera.z);
+        out.top_far[i][1] = frac_far(turn_s * camera.x + turn_c * camera.z);
+        out.top_far[i][2] = static_cast<float>(turn_c);
+        out.top_far[i][3] = static_cast<float>(turn_s);
+    }
     return out;
 }
 
@@ -243,6 +270,12 @@ float supersampling_of(const RenderSettings& s) {
 }
 
 // The LOD error allowed, in the target's pixels (and a shadow's texels); 1 if it is no number.
+float lod_error_of(const RenderSettings& s);
+// Pixels a laid instance's depth is raised by (SceneInstance::laid): the ground's far triangles
+// are within the detail's error of the true ground, and a far ground tile made from fewer samples
+// within less than a pixel more. No more than that: what stands on a road loses as much of its
+// foot to it.
+float laid_pixels(const RenderSettings& s, float super_scale) { return (lod_error_of(s) + 1.0f) * super_scale; }
 float lod_error_of(const RenderSettings& s) {
     return std::isfinite(s.lod_error_pixels) ? std::clamp(s.lod_error_pixels, 0.01f, 1000.0f) : 1.0f;
 }
@@ -487,7 +520,7 @@ Renderer::~Renderer() {
                                       m_histogram_readback[2]}) {
         m_device.destroy(b);
     }
-    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_b, m_cover, m_cover_falling, m_sky_multi,
+    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_cover, m_cover_falling, m_sky_multi,
                                        m_sky_aerial, m_sky_aerial_through, m_sky_ambient, m_air_light}) {
         m_device.destroy(t);
     }
@@ -2304,9 +2337,11 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
     m_device.destroy(m_clouds_a); // half the frame's size: made again with the sky's
     m_device.destroy(m_clouds_b);
     m_device.destroy(m_clouds_raw);
+    m_device.destroy(m_clouds_raw_b);
     m_clouds_a = {};
     m_clouds_b = {};
     m_clouds_raw = {};
+    m_clouds_raw_b = {};
     rhi::TextureDesc desc;
     desc.width = width;
     desc.height = height;
@@ -4749,6 +4784,7 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
         k.grow[0] = float(texel) * grow_of(frame.settings);
         k.grow[1] = 0.0f;
         k.grow[2] = 0.0f;
+        k.grow[3] = 0.0f; // (a laid instance casts from where it is)
         k.threshold = lod_error_of(frame.settings); // (texels: supersampling is the view's alone)
         // Camera-relative world to the window's clip space: x right, y
         // down the texel rows, depth 0.5 - (z - anchor) / range (larger:
@@ -4995,6 +5031,7 @@ bool Renderer::raster_mirror(rhi::CommandList& cmd, const FrameData& all, const 
     // (Detail by the mirrored image's own pixels.)
     k.pixels_per_unit = 0.5f / tan_y * static_cast<float>(m_mirror_targets[m_mirror_set].height);
     k.grow[1] = grow_of(frame.settings) / k.pixels_per_unit;
+    k.grow[3] = laid_pixels(frame.settings, 1.0f) / k.pixels_per_unit;
     k.occlusion = 0;          // no depth pyramid of its own
     k.camera_delta[3] = 0.0f;
     m_mirror_frame = cmd.upload(bytes_of_one(k));
@@ -5065,6 +5102,7 @@ bool Renderer::shade_mirror(rhi::CommandList& cmd, const FrameData& data, const 
         p.atmosphere &= ~2u;    // nor the air over the view (its froxels are the frame's)
         p.fog_light_far = 0.0f; // nor the light in the air (the same)
         p.weather_flags &= ~1u; // nor rain or snow falling (the frame's falls over the mirror already)
+        p.bolt_light = 0.0f;    // nor a bolt (its points are from the frame's camera; the frame draws it over the mirror's part)
         const rhi::TransientMemory params = cmd.upload(bytes_of_one(p));
         e.sky_params = params.data != nullptr ? params.descriptor : data.frame.descriptor;
         e.sky_params_offset = params.data != nullptr ? params.offset : 0u;
@@ -5863,11 +5901,13 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     k.display[1] = m_display.paper;
     k.display[2] = m_display.peak / m_display.paper;
     k.exposure = update_exposure(frame, lit_view);
+    k.ground_light[3] = flash_seen(light.flash, k.exposure); // (common.slang ambient_light2)
     k.debug_view = static_cast<u32>(settings.debug_view);
     k.threshold = lod_error_of(settings) * m_super_scale; // (in the frame's pixels)
     k.pixels_per_unit = 0.5f * focal * static_cast<float>(height);
     k.grow[1] = grow_of(settings) / k.pixels_per_unit; // (a pixel d metres off is d / pixels_per_unit metres)
     k.grow[2] = m_super_scale; // (what goes by pixels on screen: by the target's, not the frame's)
+    k.grow[3] = laid_pixels(settings, m_super_scale) / k.pixels_per_unit;
     k.near_plane = near_plane;
     k.width = static_cast<float>(width);
     k.height = static_cast<float>(height);
@@ -8750,6 +8790,7 @@ bool Renderer::ensure_sky_targets() {
     make(m_clouds_a, hw, hh, rhi::Format::rgba16_float, "clouds: light");
     make(m_clouds_b, hw, hh, rhi::Format::rgba16_float, "clouds: distances");
     make(m_clouds_raw, hw, hh, rhi::Format::rgba16_float, "clouds: light as marched");
+    make(m_clouds_raw_b, hw, hh, rhi::Format::rgba16_float, "clouds: distances as marched");
     make(m_sky_multi, k_multi_size, k_multi_size, rhi::Format::rgba16_float, "sky: light scattered many times");
     make(m_sky_aerial, k_aerial_size * k_aerial_size, k_aerial_size, rhi::Format::rgba16_float, "sky: the air over the view");
     make(m_sky_aerial_through, k_aerial_size * k_aerial_size, k_aerial_size, rhi::Format::rgba16_float,
@@ -8764,7 +8805,7 @@ bool Renderer::ensure_sky_targets() {
     }
     make(m_sky_ambient, 9, 1, rhi::Format::rgba16_float, "sky: its light from all round");
     if (!m_sky_view.valid() || !m_cloud_map.valid() || !m_cloud_noise.valid() || !m_cloud_shadow.valid() || !m_cover.valid() || !m_cover_falling.valid() || !m_clouds_a.valid() ||
-        !m_clouds_b.valid() || !m_clouds_raw.valid() || !m_sky_multi.valid() || !m_sky_aerial.valid() || !m_sky_aerial_through.valid() ||
+        !m_clouds_b.valid() || !m_clouds_raw.valid() || !m_clouds_raw_b.valid() || !m_sky_multi.valid() || !m_sky_aerial.valid() || !m_sky_aerial_through.valid() ||
         !m_sky_ambient.valid() || !m_air_light.valid()) {
         m_sky_failed = true;
         log_error("render", "could not create the sky's textures (out of GPU memory?); the flat sky stays");
@@ -8888,11 +8929,36 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         g.radius = std::clamp(finite(c.radius, 3000.0f), 100.0f, 50000.0f);
         g.anvil = std::clamp(finite(c.anvil, g.radius), g.radius, 100000.0f);
         g.strength = std::clamp(finite(c.strength, 1.0f), 0.0f, 1.0f);
-        g.flash = std::clamp(finite(c.flash, 0.0f), 0.0f, 1.0f);
+        // (Its glow no brighter on the screen for a night's wide-open exposure.)
+        g.flash = std::clamp(finite(c.flash, 0.0f), 0.0f, 1.0f) * glare_seen(m_frame_exposure);
         g.flash_at[0] = std::clamp(finite(c.flash_at.x, 0.0f), -g.anvil, g.anvil);
         g.flash_at[1] = std::clamp(finite(c.flash_at.y, g.base), -20000.0f, g.top);
         g.flash_at[2] = std::clamp(finite(c.flash_at.z, 0.0f), -g.anvil, g.anvil);
     }
+    // A bolt to the ground: within 100 km and a real length, or none.
+    bool lightning = false;
+    if (settings.lightning && settings.clouds && std::isfinite(sky.bolt_light) && sky.bolt_light > 0.0f) {
+        const DVec3 top = sky.bolt_top - frame.view.position;
+        const DVec3 foot = sky.bolt_foot - frame.view.position;
+        const auto within = [](const DVec3& v) {
+            return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && std::abs(v.x) < 1e5 &&
+                   std::abs(v.y) < 1e5 && std::abs(v.z) < 1e5;
+        };
+        const double len = within(top) && within(foot) ? length(top - foot) : 0.0;
+        // (Its light as the screen shows it: one too faint to see is not drawn, nor paid for.)
+        const float light_now = std::min(sky.bolt_light, 4.0f) * glare_seen(m_frame_exposure);
+        if (len >= 1.0 && len <= 4e4 && light_now * m_frame_exposure * k_bolt_radiance >= 0.02f) {
+            const BoltShape shape = bolt_shape(sky.bolt_top, sky.bolt_foot, sky.bolt_seed, frame.view.position);
+            std::memcpy(p.bolt_points, shape.points, sizeof(p.bolt_points));
+            std::memcpy(p.bolt_balls, shape.balls, sizeof(p.bolt_balls));
+            std::memcpy(p.bolt_bound, shape.bound, sizeof(p.bolt_bound));
+            // (Nothing nearer than this can be behind it: its nearest point less its glow's reach.)
+            p.bolt_near = std::max(shape.nearest * 0.9f - 45.0f, 0.0f); // (sky_common.slang k_bolt_glow, and a little)
+            p.bolt_light = light_now;
+            lightning = true;
+        }
+    }
+    p.flash = flash_seen(light.flash, m_frame_exposure);
     // (Night vision for the sky's own: the clouds' light and the land past the scene's ground.)
     p.night = night_vision_amount(settings, light);
     const bool layer = p.cloud_cover > 0.0f && p.cloud_density > 0.0f;
@@ -9210,30 +9276,36 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         cmd.begin_timing("clouds");
         cmd.barrier(m_depth, rhi::ResourceState::shader_read);
         cmd.barrier(m_clouds_raw, rhi::ResourceState::shader_write);
-        cmd.barrier(m_clouds_b, rhi::ResourceState::shader_write);
+        cmd.barrier(m_clouds_raw_b, rhi::ResourceState::shader_write);
         cmd.set_pipeline(m_clouds_pass);
         push.target = m_device.write_descriptor(m_clouds_raw);
-        push.target_b = m_device.write_descriptor(m_clouds_b);
+        push.target_b = m_device.write_descriptor(m_clouds_raw_b);
         cmd.push(push);
         cmd.dispatch(groups(hw), groups(hh));
         cmd.barrier(m_clouds_raw, rhi::ResourceState::shader_read);
-        cmd.barrier(m_clouds_b, rhi::ResourceState::shader_read);
+        cmd.barrier(m_clouds_raw_b, rhi::ResourceState::shader_read);
         // The march's dither (a fixed pattern over each 3x3 texels, stepping
         // over thin cloud by up to most of a kilometre) averaged out over
         // the texels of like depth: thin cloud was hatched with its diagonals.
+        // Their distances with them (fog before the clouds showed the dither again).
         cmd.barrier(m_clouds_a, rhi::ResourceState::shader_write);
+        cmd.barrier(m_clouds_b, rhi::ResourceState::shader_write);
         cmd.set_pipeline(m_cloud_filter_pass);
         push.target = m_device.write_descriptor(m_clouds_a);
+        push.target_b = m_device.write_descriptor(m_clouds_b);
         push.bodies = m_device.read_descriptor(m_clouds_raw);
+        push.bodies_offset = m_device.read_descriptor(m_clouds_raw_b); // (the filter's second input)
         cmd.push(push);
         cmd.dispatch(groups(hw), groups(hh));
         cmd.barrier(m_clouds_a, rhi::ResourceState::shader_read);
+        cmd.barrier(m_clouds_b, rhi::ResourceState::shader_read);
         cmd.end_timing();
     }
     m_stats.sky = true;
     m_stats.physical_sky = physical;
     m_stats.clouds = clouds;
     m_stats.cloud_shadows = shadows;
+    m_stats.lightning = lightning;
     m_stats.falling = falling;
     m_stats.wet_surfaces = surfaces;
     m_stats.weather_cover = cover;

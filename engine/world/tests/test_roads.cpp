@@ -116,6 +116,7 @@ GIANT_TEST("roads: a road's look is checked, saved as text, partly given, and is
     road.road_roughness = 0.6f;
     road.road_tiling = 6.0f;
     road.road_maps.base_color = "textures/asphalt.png";
+    road.wear = 0.5f;
     GIANT_CHECK(!check_recipe_step(road).has_value());
     GroundRecipe recipe;
     recipe.steps = {road};
@@ -126,9 +127,14 @@ GIANT_TEST("roads: a road's look is checked, saved as text, partly given, and is
     RecipeStep other = road;
     other.road_color = {0.5f, 0.5f, 0.5f};
     GIANT_CHECK(recipe_steps_alike(road, other) && !(road == other));
+    other = road;
+    other.wear = 1.0f; // (wear too: a look)
+    GIANT_CHECK(recipe_steps_alike(road, other) && !(road == other));
+    GIANT_CHECK(save_ground_recipe(recipe).find("\"wear\": 0.5") != std::string::npos);
     for (const auto& bad_of : std::initializer_list<void (*)(RecipeStep&)>{
              [](RecipeStep& r) { r.road_color.x = 1.5f; }, [](RecipeStep& r) { r.road_roughness = -0.1f; },
-             [](RecipeStep& r) { r.road_tiling = 0.0f; }}) {
+             [](RecipeStep& r) { r.road_tiling = 0.0f; },
+             [](RecipeStep& r) { r.wear = 1.5f; }, [](RecipeStep& r) { r.wear = -0.1f; }}) {
         RecipeStep bad = road;
         bad_of(bad);
         GIANT_CHECK(check_recipe_step(bad).has_value());

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <string>
 #include <utility>
 
@@ -183,6 +184,7 @@ GIANT_TEST("nav: a search across tiles waits for each missing one, then goes on;
     // Too far: gives up after max_nodes samples.
     SearchLimits small;
     small.max_nodes = 200;
+    small.long_trip = std::numeric_limits<float>::infinity(); // (searched over the samples alone)
     PathSearch tired(map, {10.0, 10.0, 30.0}, {230.0, 10.0, 60.0}, small);
     for (int k = 0; k < 100 && tired.state() != SearchState::failed && tired.state() != SearchState::found; ++k) {
         tired.advance(64);
@@ -480,4 +482,208 @@ GIANT_TEST("nav: water too deep to wade is swum at a cost: a path goes round a p
         for (usize k = 1; k < over.path().size(); ++k) length += std::hypot(over.path()[k].x - over.path()[k - 1].x, over.path()[k].z - over.path()[k - 1].z);
         GIANT_CHECK(length < 46.0);
     }
+}
+
+namespace {
+
+// Whether every corner of the path stands on walkable ground and each leg between two is clear
+// (every half metre of it walkable).
+bool walked(const NavMap& map, const std::vector<DVec3>& path) {
+    for (usize k = 0; k < path.size(); ++k) {
+        if (!map.at(path[k].x, path[k].z).walkable) return false;
+        if (k == 0) continue;
+        const double d = std::hypot(path[k].x - path[k - 1].x, path[k].z - path[k - 1].z);
+        const int steps = static_cast<int>(d / 0.25) + 1;
+        for (int t = 0; t <= steps; ++t) {
+            const DVec3 p = path[k - 1] + (path[k] - path[k - 1]) * (static_cast<double>(t) / steps);
+            if (!map.at(p.x, p.z).walkable) return false;
+        }
+    }
+    return true;
+}
+
+SearchLimits plain_limits() {
+    SearchLimits l;
+    l.long_trip = std::numeric_limits<float>::infinity();
+    return l;
+}
+
+} // namespace
+
+GIANT_TEST("nav: a long way is searched over the tiles' coarse maps, then only along that way: a wall far across "
+           "the way costs a fraction of the samples, and the path is as good") {
+    // 640 m x 384 m of flat ground, a wall across it at x = 400 from z = 0 up to a gap at its far end (z > 360).
+    const world::Terrain t = ground(0, 9, 0, 5, flat);
+    const Obstacle wall[] = {box(400.0, 11.0, 180.0, 0.5f, 2.0f, 180.0f)};
+    NavMap map;
+    build(map, t, wall, 0, 9, 0, 5);
+    const DVec3 from{20.0, 10.0, 30.0}, to{620.0, 10.0, 30.0};
+    PathSearch plain(map, from, to, plain_limits());
+    GIANT_CHECK(run(plain) == SearchState::found && !plain.long_trip());
+    PathSearch layered(map, from, to);
+    GIANT_CHECK(run(layered) == SearchState::found && layered.long_trip());
+    GIANT_CHECK(layered.coarse_nodes() > 0 && layered.corridor_tiles() > 0);
+    GIANT_CHECK(walked(map, layered.path()));
+    GIANT_CHECK(layered.length() < plain.length() * 1.05);
+    GIANT_CHECK(layered.work() * 4 < plain.work());
+    GIANT_CHECK(layered.nodes() * 4 < plain.nodes());
+    // Each call bounded, as a short way's.
+    PathSearch sliced(map, from, to);
+    u64 before = 0;
+    int calls = 0;
+    while (sliced.state() == SearchState::searching && calls < 100000) {
+        sliced.advance(512);
+        GIANT_CHECK(sliced.work() - before <= 512 + 600); // (the last region or line looked along runs over)
+        before = sliced.work();
+        ++calls;
+    }
+    GIANT_CHECK(sliced.state() == SearchState::found && calls > 20);
+    GIANT_CHECK(std::fabs(sliced.length() - layered.length()) < 1e-6);
+    // A short way is searched as it was.
+    PathSearch near(map, from, {60.0, 10.0, 60.0});
+    GIANT_CHECK(run(near) == SearchState::found && !near.long_trip() && near.coarse_nodes() == 0);
+}
+
+GIANT_TEST("nav: a long way with no way there is known from the coarse maps: an end in a big pen, a start in one") {
+    const world::Terrain t = ground(0, 7, 0, 1, flat);
+    // A pen 40 m a side round (450, 64): too big for a short way's look round its end.
+    const Obstacle pen[] = {box(450.0, 11.0, 44.0, 20.3f, 2.0f, 0.3f), box(450.0, 11.0, 84.0, 20.3f, 2.0f, 0.3f),
+                            box(430.0, 11.0, 64.0, 0.3f, 2.0f, 20.3f), box(470.0, 11.0, 64.0, 0.3f, 2.0f, 20.3f)};
+    NavMap map;
+    build(map, t, pen, 0, 7, 0, 1);
+    PathSearch in(map, {20.0, 10.0, 64.0}, {450.0, 10.0, 64.0});
+    GIANT_CHECK(run(in) == SearchState::failed && in.long_trip());
+    GIANT_CHECK(in.walled_in() && std::string(in.reason()).find("walled in") != std::string::npos);
+    GIANT_CHECK(in.nodes() == 0 && in.work() < 4000); // no sample searched: the regions round the end closed
+    PathSearch plain(map, {20.0, 10.0, 64.0}, {450.0, 10.0, 64.0}, plain_limits());
+    GIANT_CHECK(run(plain) == SearchState::failed && plain.work() > in.work() * 20);
+    // Out of the pen: the start's regions are all there is to look over.
+    PathSearch out(map, {450.0, 10.0, 64.0}, {20.0, 10.0, 64.0});
+    GIANT_CHECK(run(out) == SearchState::failed && out.long_trip() && out.nodes() == 0);
+    GIANT_CHECK(std::string(out.reason()) == "no way there" && !out.walled_in());
+    // A gap in the pen: found, through it.
+    const Obstacle gapped[] = {box(450.0, 11.0, 44.0, 20.3f, 2.0f, 0.3f), box(450.0, 11.0, 84.0, 20.3f, 2.0f, 0.3f),
+                               box(430.0, 11.0, 54.0, 0.3f, 2.0f, 10.3f), box(470.0, 11.0, 64.0, 0.3f, 2.0f, 20.3f)};
+    NavMap open;
+    build(open, t, gapped, 0, 7, 0, 1);
+    PathSearch through(open, {20.0, 10.0, 64.0}, {450.0, 10.0, 64.0});
+    GIANT_CHECK(run(through) == SearchState::found && through.long_trip() && walked(open, through.path()));
+}
+
+GIANT_TEST("nav: a long way waits for the tiles its coarse search reaches, few of them; a tile of its corridor "
+           "rebuilt starts it again; too many tiles is too far") {
+    const world::Terrain t = ground(0, 15, -3, 3, flat);
+    NavMap map;
+    map.set_tile(build_tile({0, 0}, t, {}, map.settings()));
+    const DVec3 from{20.0, 10.0, 30.0}, to{1000.0, 10.0, 30.0};
+    PathSearch s(map, from, to);
+    int built = 0;
+    for (int k = 0; k < 100000 && s.state() != SearchState::found && s.state() != SearchState::failed; ++k) {
+        if (s.advance(4096) == SearchState::missing) {
+            GIANT_CHECK(map.find(s.missing_tile()) == nullptr);
+            map.set_tile(build_tile(s.missing_tile(), t, {}, map.settings()));
+            ++built;
+        }
+    }
+    GIANT_CHECK(s.state() == SearchState::found && s.long_trip());
+    // The 16 cells of the row and the rows beside it its ends and corridor look into: not the 7 rows there are.
+    GIANT_CHECK(built >= 15 && built <= 50);
+    GIANT_CHECK(std::fabs(s.length() - 980.0) < 1.0 && s.path().size() == 2);
+
+    // A wall put across the corridor once the coarse search is done: started again, and round it.
+    PathSearch again(map, from, to);
+    while (again.state() == SearchState::searching && again.corridor_tiles() == 0) again.advance(256);
+    GIANT_CHECK(again.state() == SearchState::searching && again.corridor_tiles() > 0);
+    const Obstacle wall[] = {box(500.0, 11.0, 30.0, 0.5f, 2.0f, 12.0f)};
+    map.set_tile(build_tile({7, 0}, t, wall, map.settings()));
+    for (int k = 0; k < 100000 && again.state() != SearchState::found && again.state() != SearchState::failed; ++k) {
+        if (again.advance(4096) == SearchState::missing) map.set_tile(build_tile(again.missing_tile(), t, {}, map.settings()));
+    }
+    GIANT_CHECK(again.state() == SearchState::found && again.restarts() == 1);
+    GIANT_CHECK(walked(map, again.path()) && again.length() > 981.0 && again.length() < 1000.0);
+
+    // Too far: more tiles than it may read.
+    SearchLimits few;
+    few.max_long_tiles = 4;
+    PathSearch far(map, from, to, few);
+    GIANT_CHECK(run(far) == SearchState::failed && std::string(far.reason()).find("too far") != std::string::npos);
+}
+
+GIANT_TEST("nav: where a corridor's regions join by a move taken one way only, the way is searched over all the "
+           "samples; regions are per block, split by walls inside it") {
+    // West of a wall at i = 64 the ground is at 0, east of it at -0.2. One move crosses: the diagonal from
+    // (63, 64) to (64, 65), its corners 0.3 up (a step from the west, too high from the east).
+    NavTile tile;
+    tile.cell = {0, 0};
+    tile.version = 91;
+    tile.height.assign(usize{k_nav_side} * k_nav_side, 0.0f);
+    tile.walkable.assign(usize{k_nav_side} * k_nav_side, 1);
+    const auto set = [&](int i, int j, bool walk, float h) {
+        const usize k = static_cast<usize>(j) * k_nav_side + static_cast<usize>(i);
+        tile.walkable[k] = walk ? 1 : 0;
+        tile.height[k] = h;
+    };
+    for (int j = 0; j < static_cast<int>(k_nav_side); ++j) {
+        set(64, j, false, 0.0f);
+        for (int i = 65; i < static_cast<int>(k_nav_side); ++i) set(i, j, true, -0.2f);
+    }
+    set(64, 64, true, 0.3f);
+    set(63, 65, true, 0.3f);
+    set(64, 65, true, -0.2f);
+    NavMap map;
+    map.set_tile(tile); // (its coarse map made here)
+    for (int cz = -1; cz <= 1; ++cz) {
+        for (int cx = -1; cx <= 1; ++cx) {
+            if (cx != 0 || cz != 0) map.set_tile(build_tile({cx, cz}, world::Terrain{}, {}, map.settings()));
+        }
+    }
+    const NavTile& kept = *map.find({0, 0});
+    GIANT_CHECK(kept.region.size() == usize{k_nav_side} * k_nav_side);
+    GIANT_CHECK(kept.coarse_first[k_coarse_side * k_coarse_side] == kept.coarse.size());
+    // Block (4, 4) holds the wall's column (its samples at i = 64): the crossing's two samples and the east
+    // side's are apart from each other there.
+    const usize b = 4 * k_coarse_side + 4;
+    GIANT_CHECK(kept.coarse_first[b + 1] - kept.coarse_first[b] >= 2);
+    GIANT_CHECK(kept.region[usize{64} * k_nav_side + 64] != kept.region[usize{65} * k_nav_side + 64]);
+    GIANT_CHECK(kept.region[usize{10} * k_nav_side + 64] == 0 && kept.region[usize{10} * k_nav_side + 10] == 1);
+    u32 samples = 0;
+    for (const NavTile::Region& r : kept.coarse) samples += r.samples;
+    GIANT_CHECK(samples == static_cast<u32>(std::count_if(kept.walkable.begin(), kept.walkable.end(), [](u8 w) { return w != 0; })));
+
+    SearchLimits always;
+    always.long_trip = 0.0f;
+    always.snap_distance = 0.0f;
+    // West to east: the move is taken, inside the corridor.
+    PathSearch east(map, {10.25, 0.0, 32.25}, {50.25, 0.0, 32.25}, always);
+    GIANT_CHECK(run(east) == SearchState::found && east.long_trip() && east.restarts() == 0);
+    // East to west: the regions join, the samples do not; searched again without the corridor, to the same end
+    // a short way's search comes to.
+    PathSearch west(map, {50.25, 0.0, 32.25}, {10.25, 0.0, 32.25}, always);
+    GIANT_CHECK(run(west) == SearchState::failed && !west.long_trip() && west.restarts() == 1);
+    PathSearch plain(map, {50.25, 0.0, 32.25}, {10.25, 0.0, 32.25}, plain_limits());
+    GIANT_CHECK(run(plain) == SearchState::failed && std::string(plain.reason()) == std::string(west.reason()));
+    // Searched again so, its tile is watched from the first sample on (a wall put up then starts it again).
+    PathSearch watched(map, {50.25, 0.0, 32.25}, {10.25, 0.0, 32.25}, always);
+    for (int k = 0; k < 10000 && watched.restarts() == 0 && watched.state() == SearchState::searching; ++k) watched.advance(64);
+    GIANT_CHECK(watched.restarts() == 1 && watched.state() == SearchState::searching);
+    watched.advance(64);
+    GIANT_CHECK(watched.tiles_read().count({0, 0}) == 1);
+
+    // A block whose every sample stands alone (steps too high all round): 255 regions, the last two samples
+    // sharing one, none left without (a walkable sample with no region would be no way's end).
+    NavTile rough;
+    rough.cell = {0, 0};
+    rough.version = 92;
+    rough.height.assign(usize{k_nav_side} * k_nav_side, 0.0f);
+    rough.walkable.assign(usize{k_nav_side} * k_nav_side, 1);
+    for (u32 j = 0; j < k_coarse_block; ++j) {
+        for (u32 i = 0; i < k_coarse_block; ++i) rough.height[usize{j} * k_nav_side + i] = static_cast<float>(i % 2 + 2 * (j % 2));
+    }
+    build_coarse(rough, 0.4f);
+    GIANT_CHECK(rough.coarse_first[1] - rough.coarse_first[0] == 255);
+    bool all = true;
+    for (u32 j = 0; j < k_coarse_block; ++j) {
+        for (u32 i = 0; i < k_coarse_block; ++i) all = all && rough.region[usize{j} * k_nav_side + i] != 0;
+    }
+    GIANT_CHECK(all && rough.region[usize{15} * k_nav_side + 15] == 255 && rough.coarse[rough.coarse_first[0] + 254u].samples == 2);
 }

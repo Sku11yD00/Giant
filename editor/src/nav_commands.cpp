@@ -44,7 +44,11 @@ void register_nav_commands(ai::CommandRegistry& registry, EditorState& state) {
          "failed with a `reason`, or missing: it needed more tiles than it may build, `missing` the cell), "
          "`path` (corners [x, y, z] where one stands, start to end), `length` (metres along it), `stale` "
          "(true: it crosses a tile older than the scene there that it could not build again within "
-         "max_tiles), `nodes` (samples looked at) and `tiles_built`. Hidden fixed bodies stand in the way "
+         "max_tiles), `nodes` (samples looked at) and `tiles_built`. A way of 128 m or more is searched "
+         "over the tiles' coarse maps first (8 m blocks of ground one can walk through), then over the "
+         "samples along that way only (`long`: true, `regions`: the blocks' regions looked at), so a way "
+         "across kilometres is found in the time a short one takes, as long as the tiles it crosses may be "
+         "built (a 2 km way crosses about 100: raise `max_tiles`). Hidden fixed bodies stand in the way "
          "(they collide); scatter trees count only where the scatter is placed (near the camera).",
          Json{{"type", "object"},
               {"additionalProperties", false},
@@ -65,6 +69,8 @@ void register_nav_commands(ai::CommandRegistry& registry, EditorState& state) {
                  state.scene, point_of(args["from"]), point_of(args["to"]), max_tiles, &built, &stale);
              Json out = {{"state", nav::to_string(search->state())},
                          {"nodes", search->nodes()},
+                         {"long", search->long_trip()},
+                         {"regions", search->coarse_nodes()},
                          {"tiles_built", built}};
              if (search->state() == nav::SearchState::found) {
                  Json path = Json::array();

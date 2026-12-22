@@ -114,3 +114,17 @@ GIANT_TEST("exposure: by day, the black of space far under the lit planet is not
     GIANT_CHECK(histogram_stops(bins, 0.1f, 0.9f, stops, 9.0f, 7.0f));
     GIANT_CHECK(std::isfinite(stops));
 }
+
+GIANT_TEST("exposure: lightning is capped by the exposure, the land's flash and a bolt's glare alike") {
+    // By day (a low exposure) a flash is what it is; at night it lights a white surface to 0.2 at most.
+    GIANT_CHECK(flash_seen(0.06f, 0.25f) == 0.06f);
+    GIANT_CHECK(std::abs(flash_seen(0.06f, 12.0f) * 12.0f - k_flash_most) < 1e-5f);
+    GIANT_CHECK(std::abs(flash_seen(1e9f, 1.0f) - k_flash_most) < 1e-6f);
+    GIANT_CHECK(flash_seen(1e9f, 1e-9f) <= 16.0f); // (an exposure of nothing: still a number)
+    GIANT_CHECK(flash_seen(0.0f, 1.0f) == 0.0f && flash_seen(-1.0f, 1.0f) == 0.0f);
+    GIANT_CHECK(flash_seen(std::nanf(""), 1.0f) == 0.0f && flash_seen(0.06f, std::nanf("")) == 0.06f);
+    // A bolt or a lit cloud: whole up to exposure 1, then as bright on the screen as there.
+    GIANT_CHECK(glare_seen(0.2f) == 1.0f && glare_seen(1.0f) == 1.0f);
+    GIANT_CHECK(std::abs(glare_seen(8.0f) * 8.0f - 1.0f) < 1e-6f && std::abs(glare_seen(274.0f) * 274.0f - 1.0f) < 1e-5f);
+    GIANT_CHECK(glare_seen(std::nanf("")) == 1.0f && glare_seen(0.0f) == 1.0f);
+}

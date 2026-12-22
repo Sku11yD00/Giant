@@ -1123,8 +1123,9 @@ u32 AudioState::thunder(std::span<const world::StormCell> cells, double seconds,
         m_strike_next = (m_strike_next + 1) % static_cast<u32>(m_strikes.size());
         DVec3 at{c.x + static_cast<double>(c.flash_at.x), static_cast<double>(c.flash_at.y),
                  c.z + static_cast<double>(c.flash_at.z)};
-        // One come down to the ground is heard from the nearest of its channel.
-        if (c.to_ground && m_listener.y < at.y) at.y = m_listener.y;
+        // One come down to the ground is heard from the nearest of its path (the bolt drawn, and up
+        // into the cloud to where it began).
+        if (c.to_ground && c.ground_strike == c.strike) at = world::nearest_of_strike(c, m_listener);
         const DVec3 to = at - m_listener;
         const double d = length(to);
         if (!std::isfinite(d) || d > k_thunder_reach) continue;

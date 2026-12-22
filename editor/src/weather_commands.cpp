@@ -244,15 +244,26 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                                            {"base", c.base},
                                            {"top", c.top},
                                            {"anvil", c.anvil},
-                                           {"strength", c.strength}});
+                                           {"strength", c.strength},
+                                           {"flash", c.flash},
+                                           {"ground_flash", c.ground_flash}});
                      }
                  }
                  out["storms"] = std::move(storms);
+             }
+             // The bolt the last frame drew (after the safety limit), for cameras and probes.
+             if (state.bolt_light > 0.0f) {
+                 out["bolt"] = {{"top", {state.bolt_top.x, state.bolt_top.y, state.bolt_top.z}},
+                                {"foot", {state.bolt_foot.x, state.bolt_foot.y, state.bolt_foot.z}},
+                                {"light", state.bolt_light}};
+             } else {
+                 out["bolt"] = nullptr;
              }
              const render::RenderStats& s = state.scene_stats;
              out["sky"] = {{"on", s.sky},
                            {"clouds", s.clouds},
                            {"cloud_shadows", s.cloud_shadows},
+                           {"lightning", s.lightning},
                            {"falling", s.falling},
                            {"wet_surfaces", s.wet_surfaces},
                            {"weather_cover", s.weather_cover}};

@@ -123,3 +123,55 @@ GIANT_TEST("kits: a placement draws its pieces where the kit is, sharing materia
     GIANT_CHECK(i.scale.x == 2.0f);
     GIANT_CHECK(frame.decals[3].size.x == 4.0f);
 }
+
+GIANT_TEST("decals: a hole's depth set, read back, refused out of range, kept and drawn") {
+    Fixture f;
+    const auto made = f.run("create_entity", {{"shape", "decal"}, {"scale", {2, 1, 2}},
+                                              {"decal", {{"shape", "splat"}, {"depth", 0.25}}}});
+    GIANT_CHECK(made.ok);
+    const u64 id = made.value["id"].get<u64>();
+    GIANT_CHECK(f.run("get_entity", {{"id", id}}).value["decal"]["depth"] == 0.25);
+    GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"decal", {{"depth", 150}}}}).ok);
+    GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"decal", {{"depth", -1}}}}).ok);
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"decal", {{"depth", 0.5}}}}).ok);
+    GIANT_CHECK(f.state.scene.find(id)->decal.depth == 0.5f);
+    // Kept when the shape changes away from decal, as the rest of the decal is.
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"shape", "cube"}}).ok);
+    GIANT_CHECK(f.run("get_entity", {{"id", id}}).value["decal"]["depth"] == 0.5);
+    GIANT_CHECK(f.commands.undo());
+
+    // Drawn with its depth, alone and as a kit's piece; a kit piece's new depth redraws.
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    world::Kit kit;
+    kit.name = "pit";
+    world::KitPiece pit;
+    pit.shape = world::Shape::decal;
+    pit.decal.depth = 1.5f;
+    kit.pieces = {pit};
+    f.state.scene.kits.push_back(kit);
+    world::Entity placed;
+    placed.shape = world::Shape::kit;
+    placed.kit = "pit";
+    placed.transform.position = {20.0, 0.0, 0.0};
+    f.state.scene.add(placed);
+    MeshLibrary meshes(renderer.get());
+    SceneFrame frame;
+    scene_frame(f.state.scene, *renderer, meshes, frame);
+    GIANT_CHECK(frame.decals.size() == 2);
+    bool alone = false, piece = false;
+    for (const render::Decal& d : frame.decals) {
+        alone = alone || d.depth == 0.5f;
+        piece = piece || d.depth == 1.5f;
+    }
+    GIANT_CHECK(alone && piece);
+    f.state.scene.kits[0].pieces[0].decal.depth = 3.0f;
+    scene_frame(f.state.scene, *renderer, meshes, frame);
+    bool redrawn = false;
+    for (const render::Decal& d : frame.decals) redrawn = redrawn || d.depth == 3.0f;
+    GIANT_CHECK(redrawn);
+}

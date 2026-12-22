@@ -1,0 +1,119 @@
+// Wear on roads and trails (roads piece 5): a surfaced path step's `wear` (0 to 1) scatters
+// decals along it, the same each time for the same path: on a road, cracks, patches of newer
+// asphalt and potholes (hole decals: Decal::depth); on a trail, wheel ruts and mud holes (shallow
+// hole decals, wet and dark). Each lies within the surface, turned along it, its box fitted to
+// the ground under it (a little under and over, so it stamps the road's mesh and the ground and
+// little else).
+//
+// Made a tile (64 m, as the cells) at a time, only near the camera (k_reach), nearest first
+// within a small budget a frame (a tile crossed by many paths is made over several frames, a
+// piece of a path at a time, and shown when whole), and at most k_cells_a_frame cells drawn
+// anew a frame for it (each one's ground is made again); a tile is made again when the paths
+// over it or their wear and look change, or its ground or a neighbour's does (TerrainChanges:
+// an edit, a dent), so its boxes follow the ground, and its cell drawn anew only when its decals
+// came out otherwise. While simulating, a dent (PhysicsState::take_dents) clears the wear wholly
+// inside its bowl (its own scar, road_scars.h, takes the place) and the rest is fitted to the
+// ground as it now is; the cleared marks are kept while the run lasts (a stop, a new run or
+// scene, and the wear is whole again, as the ground is).
+#pragma once
+
+#include "physics_state.h"
+
+#include "giant/render/renderer.h"
+#include "giant/world/cell.h"
+#include "giant/world/ground_recipe.h"
+#include "giant/world/roads.h"
+#include "giant/world/terrain.h"
+
+#include <chrono>
+#include <span>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace giant::editor {
+
+struct RoadWearStats {
+    usize tiles = 0;   // made, near the camera
+    usize decals = 0;  // on them
+    usize cleared = 0; // by dents this run
+    usize built = 0;   // tiles made since the start
+};
+
+class RoadWear {
+public:
+    // Once a frame: the recipe (its surfaced paths and their wear), the ground and what changed in
+    // it (TerrainMeshes::last_changes), the dents pressed since the last frame and whether
+    // simulating (as RoadScars::update), and the camera.
+    void update(const world::GroundRecipe& recipe, const world::Terrain& terrain,
+                const world::TerrainChanges& changed, std::span<const PhysicsState::DentMark> dents,
+                bool simulating, u64 runs, u64 scene, const DVec3& camera);
+    // The wear on a cell (null: none).
+    const std::vector<render::Decal>* on(world::CellCoord cell) const;
+    // Cells whose wear changed since the last call.
+    std::vector<world::CellCoord> take_changed();
+    RoadWearStats stats() const;
+    // Behind a loading screen: every tile near the camera at once.
+    void set_budgets(bool loading) { m_loading = loading; }
+
+    static constexpr double k_reach = 320.0;   // metres from the camera (a 1 m pothole is a few pixels there at 4K)
+    static constexpr double k_budget_ms = 0.25; // a frame's making
+    static constexpr usize k_cells_a_frame = 4;  // cells whose wear changed, drawn anew a frame
+    // Per metre of path, at wear 1: a road's cracks, patches and potholes; a trail's ruts (a
+    // pair) and mud holes.
+    static constexpr double k_road_cracks = 1.0 / 12.0, k_road_patches = 1.0 / 25.0, k_road_potholes = 1.0 / 30.0;
+    static constexpr double k_trail_ruts = 1.0 / 15.0, k_trail_mud = 1.0 / 30.0;
+
+private:
+    struct Style {
+        float wear = 0.0f;
+        Vec3 color{};
+        float roughness = 0.75f;
+        u64 seed = 0; // from where the path starts: the same path, the same wear
+        u64 key = 0;  // all of the above
+    };
+    struct Tile {
+        u64 key = 0; // what it was made from (0: to be made again)
+        std::vector<render::Decal> decals;
+        std::vector<u64> ids; // each decal's: its path, metre and kind (cleared by dents)
+    };
+    // A tile in the making: its runs' pieces gone through so far.
+    struct Making {
+        bool active = false;
+        world::CellCoord cell;
+        u64 key = 0;
+        usize run = 0, piece = 0;
+        std::vector<render::Decal> decals;
+        std::vector<u64> ids;
+    };
+    void follow(const world::GroundRecipe& recipe);
+    // What a tile is made from now (its pieces, their paths' styles and where along them they lie).
+    u64 key_of(const world::PathTile& tile) const;
+    // Goes on making m_making until it is whole (true) or the deadline passes.
+    bool make(const world::Terrain& terrain, std::chrono::steady_clock::time_point deadline);
+    // Lays the decals of one piece of a path that fall on the tile in the making.
+    void lay_piece(const world::Terrain& terrain, u32 path_index, usize s);
+    void finish_making();
+    void invalidate(world::CellCoord cell);
+    void clear_dent(const PhysicsState::DentMark& d);
+
+    std::vector<world::SurfacedPath> m_paths;
+    std::vector<Style> m_styles; // in m_paths' order
+    world::PathTiles m_path_tiles;
+    std::unordered_map<world::CellCoord, Tile, world::CellCoordHash> m_tiles;
+    std::unordered_set<u64> m_cleared;
+    // This run's dents (the newest k_kept_dents): a tile made later leaves out what lies in their
+    // bowls too; and those over the tile in the making.
+    std::vector<PhysicsState::DentMark> m_dents;
+    std::vector<PhysicsState::DentMark> m_tile_dents;
+    static constexpr usize k_kept_dents = 4096;
+    std::vector<world::CellCoord> m_changed;
+    std::vector<std::pair<double, world::CellCoord>> m_wanted; // scratch
+    u64 m_runs_seen = 0, m_scene_seen = 0;
+    Making m_making;
+    usize m_built = 0;
+    usize m_cells_now = 0; // cells drawn anew this frame
+    bool m_loading = false;
+};
+
+} // namespace giant::editor

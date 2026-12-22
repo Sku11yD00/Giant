@@ -314,6 +314,8 @@ void cs_prepare(uint3 id : SV_DispatchThreadID) {
         float3 below;
         float3 above;
         ambient_light2(f, float3(0.0, -1.0, 0.0), float3(0.0, 1.0, 0.0), below, above);
+        below += flash_light(f, float3(0.0, -1.0, 0.0)); // (lightning's flash: its own light, this frame's)
+        above += flash_light(f, float3(0.0, 1.0, 0.0));
         float3 round_light = lerp(below, above, 0.6);
         if (have && e.gi_on != 0u) {
             VoxelWorld w;
@@ -339,7 +341,8 @@ void cs_prepare(uint3 id : SV_DispatchThreadID) {
     if (sky_on) {
         float through;
         // (The drops in front lit as round it: the sun's shadow, the lamps.)
-        light = have ? under_sky_lit(sky, e, f, light, v, distance, pixel, through) : under_sky(sky, light, v, distance, pixel, through);
+        light = have ? under_sky_lit(sky, e, f, light, v, distance, pixel, through, false)
+                     : under_sky(sky, light, v, distance, pixel, through, false);
     }
     if (have) {
         float through = 1.0;

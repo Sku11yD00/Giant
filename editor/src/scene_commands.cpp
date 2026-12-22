@@ -64,7 +64,7 @@ std::string utf8_stem(const std::string& path) {
 
 Json decal_json(const world::DecalSettings& d) {
     return {{"shape", world::to_string(d.shape)}, {"opacity", d.opacity}, {"softness", d.softness},
-            {"seed", d.seed}};
+            {"seed", d.seed}, {"depth", d.depth}};
 }
 
 // The look an entity gives a part of its mesh (world::PartLook), as `parts` takes it.
@@ -144,7 +144,7 @@ Json entity_json(const Entity& e) {
     if (e.person != 0) j["person"] = e.person; // it stands for this person (get_people): made by the editor, never saved
     const world::DecalSettings none;
     if (e.shape == world::Shape::decal || e.decal.shape != none.shape || e.decal.opacity != none.opacity ||
-        e.decal.softness != none.softness || e.decal.seed != none.seed) {
+        e.decal.softness != none.softness || e.decal.seed != none.seed || e.decal.depth != none.depth) {
         j["decal"] = decal_json(e.decal); // kept when the shape changes, as mesh and kit are
     }
     if (e.shape == world::Shape::cloth || !(e.cloth == world::ClothSettings{})) {
@@ -314,7 +314,11 @@ Json entity_properties() {
             {"opacity", number(0, 1, "How much it covers the surface. Default 1.")},
             {"softness", number(0, 1, "Edge fade, as a fraction of the stamp. Default 0.1.")},
             {"seed", {{"type", "integer"}, {"minimum", 0}, {"maximum", 4294967295.0},
-                      {"description", "Varies splat and cracks. Default 0."}}}}},
+                      {"description", "Varies splat and cracks. Default 0."}}},
+            {"depth", number(0, world::k_max_decal_depth,
+                             "Metres: a hole this deep seen in a disc, rectangle or splat stamp (a pothole, a "
+                             "crater), by parallax: its walls slope over softness (small: steep). The surface "
+                             "itself does not change. Default 0 (flat).")}}},
           {"description", "Decal settings (shape decal). The box's scale is its size: x and z "
                           "the stamp, y how deep it reaches. Rotate it to stamp walls. Uses "
                           "base_color, roughness, metallic and emissive."}}},
@@ -700,6 +704,7 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
         e.decal.opacity = d.value("opacity", e.decal.opacity);
         e.decal.softness = d.value("softness", e.decal.softness);
         e.decal.seed = d.value("seed", e.decal.seed);
+        e.decal.depth = d.value("depth", e.decal.depth);
     }
     if (args.contains("cloth")) {
         const Json& c = args["cloth"];
@@ -1045,6 +1050,7 @@ Json render_settings_json(const EditorState& state) {
             {"clouds", state.render_settings.clouds},
             {"cloud_steps", state.render_settings.cloud_steps},
             {"cloud_shadows", state.render_settings.cloud_shadows},
+            {"lightning", state.render_settings.lightning},
             {"precipitation", state.render_settings.precipitation},
             {"wet_surfaces", state.render_settings.wet_surfaces},
             {"wind_distance", state.render_settings.wind_distance},
@@ -1149,6 +1155,7 @@ Json render_settings_json(const EditorState& state) {
                 {"physical", s.physical_sky},
                 {"clouds", s.clouds},
                 {"cloud_shadows", s.cloud_shadows},
+                {"lightning", s.lightning},
                 {"falling", s.falling},
                 {"wet_surfaces", s.wet_surfaces},
                 {"weather_cover", s.weather_cover}, {"cover_bodies", s.weather_cover_bodies}}}}}};
@@ -2777,6 +2784,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"cloud_steps", {{"type", "integer"}, {"minimum", 8}, {"maximum", 256},
                                  {"description", "Steps a cloud ray. Default 48."}}},
                 {"cloud_shadows", {{"type", "boolean"}}},
+                {"lightning", {{"type", "boolean"}, {"description", "Bolts to the ground drawn, and their flash on the land. Default on."}}},
                 {"precipitation", {{"type", "boolean"}}},
                 {"wet_surfaces", {{"type", "boolean"}}},
                 {"weather_cover", {{"type", "boolean"}}},
@@ -2940,6 +2948,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.clouds = args.value("clouds", r.clouds);
              r.cloud_steps = args.value("cloud_steps", r.cloud_steps);
              r.cloud_shadows = args.value("cloud_shadows", r.cloud_shadows);
+             r.lightning = args.value("lightning", r.lightning);
              r.precipitation = args.value("precipitation", r.precipitation);
              r.wet_surfaces = args.value("wet_surfaces", r.wet_surfaces);
              r.weather_cover = args.value("weather_cover", r.weather_cover);

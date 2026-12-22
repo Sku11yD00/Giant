@@ -318,6 +318,8 @@ void cs_light(uint3 id : SV_DispatchThreadID) {
     float3 below;
     float3 above;
     ambient_light2(f, float3(0.0, -1.0, 0.0), -from_eye, below, above);
+    below += flash_light(f, float3(0.0, -1.0, 0.0)); // (lightning's flash: its own light, this frame's)
+    above += flash_light(f, -from_eye);
     float3 round_light = lerp(below, above, 0.7);
     if (have && e.gi_on != 0u) {
         VoxelWorld w;

@@ -449,8 +449,8 @@ struct Material {
 // roughness and metallic: roughness multiplies roughness, metallic is not
 // used), mapped from above by world x and z, every `tiling` metres, and
 // from the sides too where the ground is steep (triplanar), so cliffs do
-// not stretch. A slow variation in brightness over tens of metres hides
-// the textures' repeats.
+// not stretch. A slow variation in brightness over tens of metres and
+// `far_tiling` (the images mapped larger far off) hide the textures' repeats.
 inline constexpr u32 k_max_terrain_layers = 8;
 // Painted layers (Renderer::set_terrain_paint): bytes a ground sample, the
 // weights (0 to 255) of layers 1 to 7, the last spare.
@@ -462,6 +462,15 @@ struct TerrainLayer {
     TextureId normal_texture = k_no_texture;
     TextureId roughness_metal_texture = k_no_texture;
     float tiling = 4.0f;    // metres (0.05 to 1000)
+    // Where a repeat of the images gets small on screen (from some 64 pixels across at 1080p,
+    // sooner on ground seen at a grazing angle), they are mapped this many times larger and
+    // turned, and that many times again where those repeats are that small: the images' grid
+    // does not show over far ground. One size fades into the next, so most pixels take one
+    // sample a texture as before. 1 (or under 1.5): off; else 2 to 16.
+    float far_tiling = 5.0f;
+    // No larger size nearer than this many metres (0: wherever the rule says): for a layer whose
+    // relief stands near the camera at the layer's own tiling, so its stones keep their own picture.
+    float far_from = 0.0f;
     float min_slope = 0.0f; // degrees from level (0 to 90)
     float max_slope = 90.0f;
     float slope_blend = 5.0f;   // degrees
@@ -486,6 +495,12 @@ struct Instance {
     // it: the road's colour, not a mix that changes from voxel to voxel with
     // how many of the ground's triangles each one holds).
     bool ground = false;
+    // Laid on the ground (a road's mesh, a few centimetres over it): in the eye's and mirrors'
+    // views its depth at each pixel is that of itself a few pixels higher (so by more metres
+    // the further off), and the ground's coarser far triangles do not show through it. Where it
+    // is drawn does not move, and shadows take its own depth. What stands on it loses as many
+    // pixels of its foot to it.
+    bool laid = false;
     // Moves often (a swinging lantern): kept out of the voxel world (as
     // skinned meshes are), so moving it each frame costs the voxels
     // nothing, and so drawn as a mesh at every distance (the far field
@@ -585,7 +600,17 @@ struct Decal {
     DecalShape shape = DecalShape::disc;
     float softness = 0.1f; // edge fade, as a fraction of the stamp
     u32 seed = 0;          // varies splat and cracks
+    // A hole this many metres deep seen in it (0: flat): disc, rectangle and splat stamps look
+    // sunk into the surface (a pothole, a crater) by parallax, their walls and floor shaded
+    // with the bent normal and darker deeper; the surface itself stays where it is (its
+    // outline, shadows and what stands on it do not change). The walls slope over `softness`
+    // of the stamp (small: a pothole's steep sides; large: a crater's bowl). Up to
+    // k_max_decal_depth. The hole is only seen, so the box need not be as tall as it is deep:
+    // keep it just tall enough to cover the surface (a taller one stamps the hole onto anything
+    // facing up inside it).
+    float depth = 0.0f;
 };
+inline constexpr float k_max_decal_depth = 100.0f;
 
 struct Lighting {
     Vec3 sun_direction{0.0f, 1.0f, 0.0f}; // unit, towards the sun
@@ -598,6 +623,13 @@ struct Lighting {
     // world/weather.h's WeatherLight::gloom), within its limits as
     // exposure_compensation is; nothing with auto exposure off.
     float gloom = 0.0f;
+    // Lightning's light on the land at this moment (ambient from above, as
+    // sky_light is measured, a cool white): on surfaces and in the fog for
+    // this frame only. Never in the voxel world's light (which would keep it
+    // for seconds) nor in what night vision goes by; never more than shows a
+    // mid-grey surface a little under mid-grey at the frame's exposure (so a
+    // night's flash lights the land without whiting the screen out).
+    float flash = 0.0f;
 };
 
 // A thunderstorm in the sky (world/weather.h StormCell): a tower of cloud
@@ -673,6 +705,16 @@ struct Sky {
     // Thunderstorms (the first storm_count; RenderSettings::clouds draws them).
     std::array<StormCloud, k_max_storms> storms{};
     u32 storm_count = 0;
+    // A lightning bolt come down to the ground (RenderSettings::lightning): a jagged
+    // channel with side branches from `bolt_top` (where it leaves the cloud) to
+    // `bolt_foot`, as bright as `bolt_light` (0: none; 1: a stroke at its
+    // brightest), its shape by `bolt_seed` (the same while the strike lasts).
+    // Hidden by what stands before it and by cloud, dimmed by the fog. The
+    // land's flash is the caller's (Lighting::flash).
+    DVec3 bolt_top{};
+    DVec3 bolt_foot{};
+    float bolt_light = 0.0f;
+    u32 bolt_seed = 0;
 };
 
 // A soft ball of dust in the air (a collapse's cloud): densest at its
@@ -1346,6 +1388,9 @@ struct RenderSettings {
     bool clouds = true;
     u32 cloud_steps = 48;
     bool cloud_shadows = true;
+    // Lightning that comes down to the ground drawn as a bolt (Sky::bolt_light),
+    // with the clouds on. Off: the storms still flash inside.
+    bool lightning = true;
     // Rain and snow (with FrameInput::sky on): falling (`precipitation`),
     // on surfaces (`wet_surfaces`: the weather's only; wet decals, what
     // went in the water, are decals), and kept off what is sheltered
@@ -1498,7 +1543,14 @@ struct WaterVertex {
     // The sheet's own `rapids` is not used (all of it white water).
     float fall_time = -1.0f;
     float fall_across = 0.0f;
-    float fall_width = 0.0f;
+    float fall_width = 0.0f;    // A river's own place (its foam lines and standing waves are laid out
+    // along its course, not over the ground: water.slang): metres down the
+    // river, wrapped to k_water_course_period (under 0: none, as a lake's, the
+    // sea's, a mouth's plume's and a fall's sheet's), and metres across from
+    // its left bank (0 to k_water_course_across_most: on a wider river the
+    // far side all lies at the most, its pattern drawn out across).
+    float course_along = -1.0f;
+    float course_across = 0.0f;
 };
 // Water that moves (FrameInput::water_sim; living ground, piece 3b): one
 // window of simulated water on the GPU (core's ShallowWater, step for step)
@@ -1637,6 +1689,8 @@ inline constexpr u32 k_max_far_tiles = 1u << 18;
 
 // What one frame draws at most (the rest are left out: RenderStats::water_overflow).
 inline constexpr u32 k_max_water_vertices = 1u << 18;
+inline constexpr float k_water_course_period = 512.0f;             // metres down a river its own place wraps at (WaterVertex::course_along)
+inline constexpr float k_water_course_across_most = 254.0f / 4.0f; // metres across it, at most
 inline constexpr u32 k_max_water_triangles = 1u << 18;
 inline constexpr u32 k_max_water_looks = 256;
 
@@ -1881,6 +1935,7 @@ struct RenderStats {
     float hdr_paper_white_nits = 0.0f;
     bool clouds = false;        // clouds marched
     bool cloud_shadows = false; // and their shadows cast
+    bool lightning = false;     // a bolt to the ground lit this frame
     bool falling = false;       // rain or snow drawn falling
     bool wet_surfaces = false;  // wet or snowy surfaces
     bool weather_cover = false; // the cover map made (sheltered places stay dry)
@@ -3042,7 +3097,7 @@ private:
     rhi::PipelineHandle m_cloud_stir_pass;
     rhi::PipelineHandle m_cover_pass;
     rhi::PipelineHandle m_clouds_pass;
-    rhi::PipelineHandle m_cloud_filter_pass; // the march's light over 3x3 texels of like depth (its dither's pattern gone)
+    rhi::PipelineHandle m_cloud_filter_pass; // the march's light and distances over 3x3 texels of like depth (its dither's pattern gone)
     rhi::PipelineHandle m_sky_multi_pass;
     rhi::PipelineHandle m_sky_aerial_pass;
     rhi::PipelineHandle m_sky_ambient_pass;
@@ -3086,6 +3141,7 @@ private:
     rhi::TextureHandle m_cover_falling; // the same with big bodies in it (what falls stops at a giant overhead too)
     rhi::TextureHandle m_clouds_a;     // rgba16_float, half resolution: the clouds' light and transmittance
     rhi::TextureHandle m_clouds_raw;   // rgba16_float, half resolution: m_clouds_a as the march leaves it (before the filter)
+    rhi::TextureHandle m_clouds_raw_b; // the same of m_clouds_b (the distances)
     rhi::TextureHandle m_clouds_b;     // rgba16_float, half resolution: their distance and the scene's
     bool m_cloud_map_made = false;
     bool m_sky_ambient_made = false; // filled by a frame before (global illumination reads it before the sky's passes)

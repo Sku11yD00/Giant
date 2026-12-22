@@ -1147,6 +1147,7 @@ void EditorPanels::draw_terrain_layers() {
                            {"roughness", l.roughness},
                            {"maps", std::move(maps)},
                            {"tiling", l.tiling},
+                           {"far_tiling", l.far_tiling},
                            {"min_slope", l.min_slope},
                            {"max_slope", l.max_slope},
                            {"slope_blend", l.slope_blend},
@@ -1188,6 +1189,15 @@ void EditorPanels::draw_terrain_layers() {
             if (ImGui::SliderFloat("Tiling (m)", &tiling, world::k_min_terrain_tiling, 64.0f, "%.2f",
                                    ImGuiSliderFlags_Logarithmic)) {
                 field("tiling", std::clamp(tiling, world::k_min_terrain_tiling, world::k_max_terrain_tiling));
+            }
+            float far_tiling = l.far_tiling;
+            if (ImGui::SliderFloat("Far tiling (x)", &far_tiling, 1.0f, world::k_max_terrain_far_tiling, "%.1f")) {
+                field("far_tiling", std::clamp(far_tiling, 1.0f, world::k_max_terrain_far_tiling));
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Far off the images are shown this many times larger (2 or more), turned, so their\n"
+                                  "repeats do not show as a grid. 1: off (for paving, cobbles and other ground whose\n"
+                                  "pieces have a size the eye knows).");
             }
             if (!l.relief_map.empty()) {
                 float relief = l.relief;
@@ -1466,6 +1476,9 @@ void EditorPanels::draw_ground_recipe() {
                     number("Edge (m)", "edge", s.edge, 0.05f, 0.0f, world::k_max_path_edge, "%.2f");
                     if (s.surface == world::PathSurface::trail) {
                         number("Worn dip (m)", "dip", s.dip, 0.01f, 0.0f, world::k_max_path_dip, "%.2f");
+                    }
+                    if (s.surface != world::PathSurface::plain) {
+                        number("Wear", "wear", s.wear, 0.01f, 0.0f, 1.0f, "%.2f");
                     }
                     if (s.surface == world::PathSurface::road) {
                         // The road mesh's look (its maps: the set_ground_recipe command's road.maps).
@@ -1814,6 +1827,12 @@ void EditorPanels::draw_properties() {
         if (ImGui::InputScalar("Seed", ImGuiDataType_U32, &seed, &step)) {
             set("decal", {{"seed", seed}});
         }
+        float hole = e->decal.depth;
+        if (ImGui::DragFloat("Hole depth (m)", &hole, 0.01f, 0.0f, world::k_max_decal_depth, "%.2f",
+                             ImGuiSliderFlags_AlwaysClamp)) {
+            set("decal", {{"depth", std::clamp(hole, 0.0f, world::k_max_decal_depth)}});
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("A pothole or crater seen in the stamp (disc, rectangle, splat); 0: flat");
     }
     if (e->shape == world::Shape::cloth) {
         float width = e->cloth.width;

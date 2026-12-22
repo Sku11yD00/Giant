@@ -183,6 +183,20 @@ float3 ambient_light(Frame f, float3 n) {
     return sh_irradiance(f.sky_ambient, n);
 }
 
+// A lightning flash's colour (a cool white).
+static const float3 k_flash_color = float3(0.8, 0.86, 1.0);
+// Lightning's flash on what faces `dir` (ground_light.w: Lighting::flash, capped by the
+// exposure): from above, over pi as the ambient light is. Added by what shades this frame's
+// pixels, after any bounce light takes the ambient's place; the voxel world's light
+// (ambient_light) never has it, so it is gone with the frame.
+float3 flash_light(Frame f, float3 dir) {
+    // (Steeper than the sky's: it comes from the storm's base overhead, so walls take a
+    // quarter and what faces down nothing, and the land keeps its shape under it; an even
+    // fill turned open ground one flat grey: pictures bolt1.)
+    const float up = dir.y * 0.5 + 0.5;
+    return k_flash_color * (f.ground_light.w * up * up);
+}
+
 // The same for two directions (shading's normal and reflection), the
 // table read once.
 void ambient_light2(Frame f, float3 n, float3 r, out float3 along_n, out float3 along_r) {
@@ -214,6 +228,7 @@ struct Instance {
     uint material;   // into the frame's material table
     float max_scale; // largest absolute axis scale: bounds and errors grow by it
     bool always_mesh; // never left to the far field (terrain tiles)
+    bool laid;        // on the ground (a road): its depth raised in the eye's views (raster.slang)
 };
 static const uint k_instance_bytes = 64;
 
@@ -222,8 +237,9 @@ Instance load_instance(ByteAddressBuffer b, uint at) {
     [unroll] for (uint r = 0; r < 3; ++r) { i.model[r] = load4(b, at + r * 16); }
     const uint4 tail = b.Load4(at + 48);
     i.mesh = tail.x;
-    i.material = tail.y & 0x7FFFFFFFu; // the top bit is always_mesh (gpu::k_always_mesh_bit)
+    i.material = tail.y & 0x3FFFFFFFu; // the top bits are always_mesh and laid (gpu::k_always_mesh_bit, k_laid_bit)
     i.always_mesh = (tail.y & 0x80000000u) != 0u;
+    i.laid = (tail.y & 0x40000000u) != 0u;
     i.max_scale = asfloat(tail.z);
     const float3 anchor = asfloat(b.Load3(tail.w));
     i.model[0].w += anchor.x;

@@ -20,6 +20,33 @@ constexpr u32 k_lookahead = 64; // samples a straight run is looked along when p
 // longer than the shortest.
 constexpr float k_tie_break = 1.001f;
 constexpr u32 k_max_restarts = 16; // started again after a tile it read changed, at most
+constexpr u32 k_coarse_walled = 256; // regions the ground reached from a long way's end is looked over for an enclosure
+constexpr u64 k_coarse_work = 24; // samples' worth of work looking round one region is counted as
+// How far off the straight line a long way's coarse search strays counts
+// this much a metre: among the many equal ways over a grid, the one along
+// the line (not a dog-leg hundreds of metres off it).
+constexpr float k_coarse_line = 0.02f;
+// In a corridor the estimate to the end counts double: the corridor bounds
+// how far off the shortest way the search can go (a few metres either side),
+// so it runs along it and does not look over all of it (on hills, where the
+// climbs make every way longer than the estimate, twenty times the samples).
+constexpr float k_corridor_weight = 2.0f;
+
+// Whether a step is taken between two samples either way round (the search's
+// move from `s` to `t` or from `t` to `s`; `a` and `b` the corners a diagonal
+// move passes).
+bool steps(const NavMap::Sample& a, const NavMap::Sample& b, float step) {
+    return (a.deep && b.deep) || std::fabs(b.height - a.height) <= step;
+}
+bool linked(const NavMap::Sample& s, const NavMap::Sample& t, const NavMap::Sample& a, const NavMap::Sample& b,
+            bool diagonal, float step) {
+    if (!s.walkable || !t.walkable || !steps(s, t, step)) return false;
+    if (!diagonal) return true;
+    if (!a.walkable || !b.walkable) return false;
+    return (steps(s, a, step) && steps(s, b, step)) || (steps(t, a, step) && steps(t, b, step));
+}
+constexpr int k_di[8] = {1, -1, 0, 0, 1, 1, -1, -1};
+constexpr int k_dj[8] = {0, 0, 1, -1, 1, -1, 1, -1};
 
 u64 new_version() {
     static std::atomic<u64> next{1};
@@ -243,11 +270,73 @@ NavTile build_tile(world::CellCoord cell, const world::Terrain& terrain, std::sp
         t.height[k] = static_cast<float>(ground[usize{k / n + 1} * m + (k % n + 1)]);
     }
     for (const u8 w : t.walkable) t.walkable_count += w != 0 ? 1u : 0u;
+    build_coarse(t, s.step_height);
     return t;
+}
+
+void build_coarse(NavTile& tile, float step_height) {
+    const u32 n = k_nav_side;
+    tile.region.assign(usize{n} * n, 0);
+    tile.coarse.clear();
+    tile.coarse_first.fill(0);
+    if (tile.walkable.size() != usize{n} * n || tile.height.size() != usize{n} * n) return;
+    const float step = std::isfinite(step_height) ? step_height : 0.0f;
+    const auto sample = [&](u32 i, u32 j) {
+        const usize k = usize{j} * n + i;
+        return NavMap::Sample{true, tile.walkable[k] != 0, tile.height[k], tile.walkable[k] == 2};
+    };
+    std::vector<std::pair<u32, u32>> todo;
+    struct Sum {
+        double x = 0.0, z = 0.0;
+        u32 count = 0, deep = 0;
+    };
+    std::vector<Sum> sums;
+    for (u32 b = 0; b < k_coarse_side * k_coarse_side; ++b) {
+        tile.coarse_first[b] = static_cast<u16>(tile.coarse.size());
+        const u32 i0 = (b % k_coarse_side) * k_coarse_block, j0 = (b / k_coarse_side) * k_coarse_block;
+        // (At most 255 regions a block: past that, samples each alone, the rest
+        // share the last. More joined than is, never less: the search finds out.)
+        sums.clear();
+        for (u32 j = j0; j < j0 + k_coarse_block; ++j) {
+            for (u32 i = i0; i < i0 + k_coarse_block; ++i) {
+                if (tile.walkable[usize{j} * n + i] == 0 || tile.region[usize{j} * n + i] != 0) continue;
+                // A region: what is reached from here inside the block.
+                if (sums.size() < 255) sums.emplace_back();
+                const u8 r = static_cast<u8>(sums.size());
+                Sum& sum = sums.back();
+                tile.region[usize{j} * n + i] = r;
+                todo.assign(1, {i, j});
+                while (!todo.empty()) {
+                    const auto [ci, cj] = todo.back();
+                    todo.pop_back();
+                    const NavMap::Sample here = sample(ci, cj);
+                    sum.x += ci + 0.5;
+                    sum.z += cj + 0.5;
+                    ++sum.count;
+                    sum.deep += here.deep ? 1u : 0u;
+                    for (int d = 0; d < 8; ++d) {
+                        const i64 ti = i64{ci} + k_di[d], tj = i64{cj} + k_dj[d];
+                        if (ti < i0 || tj < j0 || ti >= i0 + k_coarse_block || tj >= j0 + k_coarse_block) continue;
+                        const u32 ui = static_cast<u32>(ti), uj = static_cast<u32>(tj);
+                        if (tile.region[usize{uj} * n + ui] != 0) continue;
+                        if (!linked(here, sample(ui, uj), sample(ui, cj), sample(ci, uj), d >= 4, step)) continue;
+                        tile.region[usize{uj} * n + ui] = r;
+                        todo.emplace_back(ui, uj);
+                    }
+                }
+            }
+        }
+        for (const Sum& sum : sums) {
+            tile.coarse.push_back({static_cast<float>(sum.x / sum.count * k_nav_spacing), static_cast<float>(sum.z / sum.count * k_nav_spacing),
+                                   static_cast<u16>(sum.count), static_cast<u16>(sum.deep)});
+        }
+    }
+    tile.coarse_first[k_coarse_side * k_coarse_side] = static_cast<u16>(tile.coarse.size());
 }
 
 void NavMap::set_tile(NavTile tile) {
     const world::CellCoord c = tile.cell;
+    if (tile.region.size() != usize{k_nav_side} * k_nav_side) build_coarse(tile, m_settings.step_height);
     m_tiles[c] = std::move(tile);
     ++m_version;
 }
@@ -358,13 +447,25 @@ void PathSearch::restart() {
     m_started = false;
     m_phase = Phase::search;
     m_open = {};
-    m_blocks.clear();
+    m_chunks.clear();
+    m_block_count = 0;
+    m_tables.clear();
     m_block_of.clear();
     m_last_block = ~0u;
     m_cells.clear();
     m_path.clear();
     m_wall_todo.clear();
     m_flooded = false;
+    m_tile_version = ~u64{0}; // (the tile last looked at read again: watched from the first sample on)
+    m_coarse = CoarsePhase::none;
+    m_long = false;
+    m_cnodes.clear();
+    m_cslots.clear();
+    m_copen = {};
+    m_cflood.clear();
+    m_corridor.clear();
+    m_in = nullptr;
+    m_in_known = false;
 }
 
 DVec3 PathSearch::point(i64 i, i64 j) const {
@@ -405,11 +506,15 @@ SearchState PathSearch::advance(u32 nodes) {
             return spent();
         }
         m_started = true;
+        const double apart = std::hypot(static_cast<double>(m_gi - m_si), static_cast<double>(m_gj - m_sj)) * k_nav_spacing;
+        m_long = !m_no_long && apart >= m_limits.long_trip; // (a NaN long_trip: never)
+        m_coarse = CoarsePhase::none;
         m_checked_version = m_map.version();
         seen(m_gi, m_gj); // the end's tile watched too
         seen(m_si, m_sj).g = 0.0f;
         m_open.push({0.0f, m_si, m_sj});
     }
+    if (m_long && m_coarse != CoarsePhase::done && !coarse(looked, budget)) return spent();
     if (m_phase != Phase::search) {
         if (finish(looked, budget)) m_state = SearchState::found;
         return spent();
@@ -418,11 +523,12 @@ SearchState PathSearch::advance(u32 nodes) {
         const double dx = static_cast<double>(std::llabs(i - m_gi)), dz = static_cast<double>(std::llabs(j - m_gj));
         return static_cast<float>((std::max(dx, dz) + (std::sqrt(2.0) - 1.0) * std::min(dx, dz)) * k_nav_spacing);
     };
-    static constexpr int k_di[8] = {1, -1, 0, 0, 1, 1, -1, -1};
-    static constexpr int k_dj[8] = {0, 0, 1, -1, 1, -1, 1, -1};
+    const float weight = m_corridor.empty() ? k_tie_break : k_corridor_weight;
     while (!m_open.empty()) {
         if (looked >= budget) return spent();
-        if (m_nodes >= k_flood_after && !m_flooded) {
+        // (Not in a corridor: the coarse search has looked already, and the
+        // corridor closes round any end.)
+        if (m_nodes >= k_flood_after && !m_flooded && m_corridor.empty()) {
             // Long without reaching the end: is the end walled in? (Looked at
             // before the search goes on, within the budget; a short way never
             // pays.)
@@ -454,13 +560,13 @@ SearchState PathSearch::advance(u32 nodes) {
             if (finish(looked, budget)) m_state = SearchState::found;
             return spent();
         }
-        const NavMap::Sample hs = at(n.i, n.j);
+        const NavMap::Sample hs = at_in(n.i, n.j);
         // Every neighbour's tile there first (else wait for it, this node
         // kept open); inside a tile, they are.
         const i64 li = n.i - i64{m_tile_cell.x} * k_nav_side, lj = n.j - i64{m_tile_cell.z} * k_nav_side;
         const bool inside = li > 0 && lj > 0 && li < k_nav_side - 1 && lj < k_nav_side - 1;
         for (int d = 0; d < 8 && !inside; ++d) {
-            const NavMap::Sample s = at(n.i + k_di[d], n.j + k_dj[d]);
+            const NavMap::Sample s = at_in(n.i + k_di[d], n.j + k_dj[d]);
             if (!s.built) {
                 m_missing = NavMap::cell_of_sample(n.i + k_di[d], n.j + k_dj[d]);
                 m_state = SearchState::missing;
@@ -478,7 +584,7 @@ SearchState PathSearch::advance(u32 nodes) {
         }
         for (int d = 0; d < 8; ++d) {
             const i64 i = n.i + k_di[d], j = n.j + k_dj[d];
-            const NavMap::Sample s = at(i, j);
+            const NavMap::Sample s = at_in(i, j);
             // (From deep water to deep water no step is too high: the bed is swum over.)
             const auto steps = [&](const NavMap::Sample& to) {
                 return (hs.deep && to.deep) || std::fabs(to.height - hs.height) <= step;
@@ -486,7 +592,7 @@ SearchState PathSearch::advance(u32 nodes) {
             if (!s.walkable || !steps(s)) continue;
             if (d >= 4) {
                 // No corner cut past a blocked sample (or a step too high).
-                const NavMap::Sample a = at(n.i + k_di[d], n.j), b = at(n.i, n.j + k_dj[d]);
+                const NavMap::Sample a = at_in(n.i + k_di[d], n.j), b = at_in(n.i, n.j + k_dj[d]);
                 if (!a.walkable || !b.walkable || !steps(a) || !steps(b)) continue;
             }
             // (Into deep water: swum, k_swim_cost times as far.)
@@ -496,25 +602,290 @@ SearchState PathSearch::advance(u32 nodes) {
             if (there.closed != 0 || there.g <= cost) continue;
             there.g = cost;
             there.from = static_cast<u8>(d);
-            m_open.push({cost + heuristic(i, j) * k_tie_break, i, j});
+            m_open.push({cost + heuristic(i, j) * weight, i, j});
         }
+    }
+    if (!m_corridor.empty()) {
+        // No way in the corridor, though its regions join (a move taken one
+        // way only): searched over all the samples, as a short way is.
+        restart();
+        m_no_long = true;
+        m_state = SearchState::searching;
+        return spent();
     }
     m_state = SearchState::failed;
     m_reason = "no way there";
     return spent();
 }
 
+NavMap::Sample PathSearch::at_in(i64 i, i64 j) {
+    if (m_corridor.empty()) return at(i, j);
+    const world::CellCoord c = NavMap::cell_of_sample(i, j);
+    if (!m_in_known || !(c == m_in_cell)) {
+        const auto it = m_corridor.find(c);
+        m_in = it != m_corridor.end() ? &it->second : nullptr;
+        m_in_cell = c;
+        m_in_known = true;
+    }
+    const NavMap::Sample out{true, false, 0.0f, false};
+    if (m_in == nullptr) return out;
+    NavMap::Sample s = at(i, j);
+    if (!s.built) return out; // (its tile gone: the search starts again, next call)
+    if (!s.walkable) return s;
+    const i64 li = i - i64{c.x} * k_nav_side, lj = j - i64{c.z} * k_nav_side;
+    const usize k = static_cast<usize>(lj) * k_nav_side + static_cast<usize>(li);
+    const usize b = static_cast<usize>(lj / k_coarse_block) * k_coarse_side + static_cast<usize>(li / k_coarse_block);
+    const usize id = usize{m_tile->coarse_first[b]} + m_tile->region[k] - 1;
+    if (m_tile->region[k] == 0 || id >= m_in->size() || (*m_in)[id] == 0) s.walkable = false;
+    return s;
+}
+
+bool PathSearch::coarse_of(i64 i, i64 j, CoarseAt& out) {
+    const NavMap::Sample s = at(i, j);
+    if (!s.built || !s.walkable) return false;
+    const world::CellCoord c = NavMap::cell_of_sample(i, j);
+    const i64 li = i - i64{c.x} * k_nav_side, lj = j - i64{c.z} * k_nav_side;
+    const usize k = static_cast<usize>(lj) * k_nav_side + static_cast<usize>(li);
+    const usize b = static_cast<usize>(lj / k_coarse_block) * k_coarse_side + static_cast<usize>(li / k_coarse_block);
+    if (m_tile->region[k] == 0) return false;
+    out = {c, static_cast<u16>(m_tile->coarse_first[b] + m_tile->region[k] - 1)};
+    return true;
+}
+
+DVec3 PathSearch::coarse_point(const CoarseAt& at) {
+    const NavTile* t = m_map.find(at.cell);
+    if (t == nullptr || at.id >= t->coarse.size()) return {};
+    return {static_cast<double>(at.cell.x) * world::k_cell_size + t->coarse[at.id].x, 0.0,
+            static_cast<double>(at.cell.z) * world::k_cell_size + t->coarse[at.id].z};
+}
+
+u32& PathSearch::coarse_slot(const CoarseAt& at) {
+    std::vector<u32>& slots = m_cslots[at.cell];
+    if (slots.size() <= at.id) {
+        const NavTile* t = m_map.find(at.cell);
+        slots.resize(std::max<usize>(t != nullptr ? t->coarse.size() : 0, usize{at.id} + 1), 0);
+    }
+    return slots[at.id];
+}
+
+bool PathSearch::coarse_neighbours(const CoarseAt& from, std::vector<CoarseAt>& out) {
+    out.clear();
+    const NavTile* src = m_map.find(from.cell);
+    if (src == nullptr || from.id >= src->coarse.size()) return true; // (gone: the search starts again, next call)
+    const usize blocks = usize{k_coarse_side} * k_coarse_side;
+    const usize b = static_cast<usize>(std::upper_bound(src->coarse_first.begin(), src->coarse_first.begin() + blocks + 1, from.id) -
+                                       src->coarse_first.begin()) - 1;
+    const u8 r = static_cast<u8>(from.id - src->coarse_first[b] + 1);
+    const i64 l0 = static_cast<i64>(b % k_coarse_side) * k_coarse_block, m0 = static_cast<i64>(b / k_coarse_side) * k_coarse_block;
+    const i64 gi0 = i64{from.cell.x} * k_nav_side + l0, gj0 = i64{from.cell.z} * k_nav_side + m0;
+    const float step = m_map.settings().step_height;
+    const i64 last = k_coarse_block - 1;
+    for (i64 lj = 0; lj <= last; ++lj) {
+        for (i64 li = 0; li <= last; ++li) {
+            if (lj != 0 && lj != last && li != 0 && li != last) {
+                li = last - 1; // (to the row's far edge)
+                continue;
+            }
+            if (src->region[static_cast<usize>(m0 + lj) * k_nav_side + static_cast<usize>(l0 + li)] != r) continue;
+            const i64 gi = gi0 + li, gj = gj0 + lj;
+            const NavMap::Sample s = at(gi, gj);
+            for (int d = 0; d < 8; ++d) {
+                const i64 ti = li + k_di[d], tj = lj + k_dj[d];
+                if (ti >= 0 && tj >= 0 && ti <= last && tj <= last) continue; // inside the block: the same region or none
+                const NavMap::Sample t = at(gi + k_di[d], gj + k_dj[d]);
+                if (!t.built) {
+                    m_missing = NavMap::cell_of_sample(gi + k_di[d], gj + k_dj[d]);
+                    return false;
+                }
+                if (!t.walkable) continue;
+                NavMap::Sample a = t, c = t;
+                if (d >= 4) {
+                    a = at(gi + k_di[d], gj);
+                    c = at(gi, gj + k_dj[d]);
+                    if (!a.built || !c.built) {
+                        m_missing = !a.built ? NavMap::cell_of_sample(gi + k_di[d], gj) : NavMap::cell_of_sample(gi, gj + k_dj[d]);
+                        return false;
+                    }
+                }
+                if (!linked(s, t, a, c, d >= 4, step)) continue;
+                CoarseAt to;
+                if (coarse_of(gi + k_di[d], gj + k_dj[d], to) && std::find(out.begin(), out.end(), to) == out.end()) out.push_back(to);
+            }
+        }
+    }
+    return true;
+}
+
+void PathSearch::make_corridor(u32 end) {
+    // The way's blocks and the blocks round them: every region of each.
+    m_corridor.clear();
+    const usize blocks = usize{k_coarse_side} * k_coarse_side;
+    for (u32 k = end; k != ~0u; k = m_cnodes[k].from) {
+        const CoarseAt& n = m_cnodes[k].at;
+        const NavTile* t = m_map.find(n.cell);
+        if (t == nullptr) continue;
+        const i64 b = std::upper_bound(t->coarse_first.begin(), t->coarse_first.begin() + blocks + 1, n.id) - t->coarse_first.begin() - 1;
+        const i64 bi = i64{n.cell.x} * k_coarse_side + b % k_coarse_side, bj = i64{n.cell.z} * k_coarse_side + b / k_coarse_side;
+        for (i64 dj = -1; dj <= 1; ++dj) {
+            for (i64 di = -1; di <= 1; ++di) {
+                const world::CellCoord c = NavMap::cell_of_sample((bi + di) * k_coarse_block, (bj + dj) * k_coarse_block);
+                const NavTile* near = m_map.find(c);
+                if (near == nullptr || near->coarse.empty()) continue;
+                const i64 lb = (bj + dj - i64{c.z} * k_coarse_side) * k_coarse_side + (bi + di - i64{c.x} * k_coarse_side);
+                if (lb < 0 || lb >= static_cast<i64>(blocks)) continue; // past i32's cells
+                std::vector<u8>& in = m_corridor[c];
+                in.resize(near->coarse.size(), 0);
+                for (u16 id = near->coarse_first[static_cast<usize>(lb)]; id < near->coarse_first[static_cast<usize>(lb) + 1]; ++id) in[id] = 1;
+            }
+        }
+    }
+    // Only the corridor's tiles watched from here on (the coarse search read
+    // many more: one of those rebuilt changes nothing of it).
+    m_read.clear();
+    for (const auto& [c, in] : m_corridor) {
+        if (const NavTile* t = m_map.find(c)) m_read.emplace(c, t->version);
+    }
+    m_in = nullptr;
+    m_in_known = false;
+    m_cnodes = {};
+    m_cslots = {};
+    m_copen = {};
+    m_cflood = {};
+}
+
+bool PathSearch::coarse(u64& looked, u64 budget) {
+    if (m_coarse == CoarsePhase::none) {
+        if (!coarse_of(m_si, m_sj, m_cstart) || !coarse_of(m_gi, m_gj, m_cgoal)) {
+            m_long = false; // (never: both ends stand on walkable samples)
+            return true;
+        }
+        m_cslots.clear();
+        m_cnodes.clear();
+        m_cflood.assign(1, m_cgoal);
+        coarse_slot(m_cgoal) = 1;
+        m_coarse = CoarsePhase::walled;
+    }
+    if (m_coarse == CoarsePhase::walled) {
+        // The regions one can reach the end from: if they close, few, without
+        // the start's, there is no way there (known at once, and without the
+        // start's side of the world looked over). Ground not built: not known.
+        usize reached = 0;
+        for (const auto& [c, slots] : m_cslots) reached += static_cast<usize>(std::count(slots.begin(), slots.end(), 1u));
+        bool open = false;
+        while (!m_cflood.empty() && !open) {
+            if (looked >= budget) return false;
+            const CoarseAt here = m_cflood.back();
+            m_cflood.pop_back();
+            looked += k_coarse_work;
+            ++m_coarse_nodes;
+            if (here == m_cstart || !coarse_neighbours(here, m_cscratch)) {
+                open = true;
+                break;
+            }
+            for (const CoarseAt& to : m_cscratch) {
+                u32& slot = coarse_slot(to);
+                if (slot != 0) continue;
+                slot = 1;
+                if (++reached > k_coarse_walled) open = true;
+                m_cflood.push_back(to);
+            }
+        }
+        if (!open) {
+            m_state = SearchState::failed;
+            m_reason = "no way there (the end is walled in)";
+            m_walled_in = true;
+            return false;
+        }
+        m_cflood.clear();
+        m_cslots.clear();
+        m_cnodes.assign(1, CoarseNode{m_cstart, ~0u, 0.0f, 0});
+        coarse_slot(m_cstart) = 1;
+        m_copen = {};
+        m_copen.push({0.0f, 0});
+        m_coarse = CoarsePhase::search;
+    }
+    const DVec3 a = coarse_point(m_cstart), goal = coarse_point(m_cgoal);
+    const double line = std::max(1e-6, std::hypot(goal.x - a.x, goal.z - a.z));
+    while (!m_copen.empty()) {
+        if (looked >= budget) return false;
+        const u32 k = m_copen.top().node;
+        if (m_cnodes[k].closed != 0) {
+            m_copen.pop();
+            continue;
+        }
+        const CoarseAt here = m_cnodes[k].at;
+        if (here == m_cgoal) {
+            for (u32 n = k; n != ~0u; n = m_cnodes[n].from) looked += 4; // (the corridor's making, about)
+            make_corridor(k);
+            m_coarse = CoarsePhase::done;
+            return true;
+        }
+        if (!coarse_neighbours(here, m_cscratch)) {
+            m_state = SearchState::missing; // (this region kept open)
+            return false;
+        }
+        m_copen.pop();
+        m_cnodes[k].closed = 1;
+        looked += k_coarse_work;
+        ++m_coarse_nodes;
+        if (m_cslots.size() > m_limits.max_long_tiles) {
+            m_state = SearchState::failed;
+            m_reason = "too far (searched max_long_tiles tiles)";
+            return false;
+        }
+        const DVec3 p = coarse_point(here);
+        const float g = m_cnodes[k].g;
+        for (const CoarseAt& to : m_cscratch) {
+            const NavTile* t = m_map.find(to.cell);
+            if (t == nullptr || to.id >= t->coarse.size()) continue;
+            const DVec3 q = coarse_point(to);
+            const NavTile::Region& region = t->coarse[to.id];
+            // (Swum by the share of it that is deep: a pond's edge is not as cheap as its bank.)
+            const float swum = region.samples > 0 ? static_cast<float>(region.deep) / static_cast<float>(region.samples) : 0.0f;
+            const float cost = g + static_cast<float>(std::hypot(q.x - p.x, q.z - p.z)) * (1.0f + (k_swim_cost - 1.0f) * swum);
+            u32& slot = coarse_slot(to);
+            if (slot == 0) {
+                m_cnodes.push_back({to, k, cost, 0});
+                slot = static_cast<u32>(m_cnodes.size());
+            } else {
+                CoarseNode& known = m_cnodes[slot - 1];
+                if (known.closed != 0 || known.g <= cost) continue;
+                known.g = cost;
+                known.from = k;
+            }
+            const double off = std::fabs((q.x - a.x) * (goal.z - a.z) - (q.z - a.z) * (goal.x - a.x)) / line;
+            // (As the blocks are stepped, eight ways: a straight-line estimate
+            // is up to 8% under every way there is off the axes, and the
+            // search then looks over an ellipse of the map for it.)
+            const double hx = std::fabs(goal.x - q.x), hz = std::fabs(goal.z - q.z);
+            const float h = static_cast<float>(std::max(hx, hz) + (std::sqrt(2.0) - 1.0) * std::min(hx, hz));
+            m_copen.push({cost + h * k_tie_break + static_cast<float>(off) * k_coarse_line, slot - 1});
+        }
+    }
+    m_state = SearchState::failed;
+    m_reason = "no way there";
+    return false;
+}
+
 PathSearch::Seen& PathSearch::seen(i64 i, i64 j) {
     const world::CellCoord c = NavMap::cell_of_sample(i, j);
     if (m_last_block == ~0u || !(c == m_last_cell)) {
-        const auto [it, added] = m_block_of.try_emplace(c, static_cast<u32>(m_blocks.size()));
-        if (added) m_blocks.emplace_back(usize{k_nav_side} * k_nav_side);
+        const auto [it, added] = m_block_of.try_emplace(c, static_cast<u32>(m_tables.size()));
+        if (added) m_tables.emplace_back().fill(~0u);
         m_last_cell = c;
         m_last_block = it->second;
     }
-    const i64 li = std::clamp<i64>(i - i64{c.x} * k_nav_side, 0, k_nav_side - 1);
-    const i64 lj = std::clamp<i64>(j - i64{c.z} * k_nav_side, 0, k_nav_side - 1);
-    return m_blocks[m_last_block][static_cast<usize>(lj) * k_nav_side + static_cast<usize>(li)];
+    const usize li = static_cast<usize>(std::clamp<i64>(i - i64{c.x} * k_nav_side, 0, k_nav_side - 1));
+    const usize lj = static_cast<usize>(std::clamp<i64>(j - i64{c.z} * k_nav_side, 0, k_nav_side - 1));
+    u32& block = m_tables[m_last_block][(lj / k_coarse_block) * k_coarse_side + li / k_coarse_block];
+    constexpr usize k_block = usize{k_coarse_block} * k_coarse_block;
+    if (block == ~0u) {
+        // (Blocks by the chunk: one allocation for k_chunk of them, and what
+        // is handed out of a chunk never moves.)
+        if (m_block_count % k_chunk == 0) m_chunks.push_back(std::make_unique<Seen[]>(k_chunk * k_block));
+        block = m_block_count++;
+    }
+    return m_chunks[block / k_chunk][(block % k_chunk) * k_block + (lj % k_coarse_block) * k_coarse_block + li % k_coarse_block];
 }
 
 bool PathSearch::end_walled_in(u64& looked, u64 budget) {
@@ -524,8 +895,6 @@ bool PathSearch::end_walled_in(u64& looked, u64 budget) {
     // found now and not after the whole search space (a million samples) is
     // looked at. Ground not built yet: not known (the search finds out).
     // Done (or given up), m_wall_todo is left empty.
-    static constexpr int k_di[8] = {1, -1, 0, 0, 1, 1, -1, -1};
-    static constexpr int k_dj[8] = {0, 0, 1, -1, 1, -1, 1, -1};
     const float step = m_map.settings().step_height;
     const auto give_up = [&] {
         m_wall_todo = {};
@@ -617,8 +986,6 @@ bool PathSearch::clear_line(i64 ai, i64 aj, i64 bi, i64 bj) const {
 }
 
 bool PathSearch::finish(u64& looked, u64 budget) {
-    static constexpr int k_di[8] = {1, -1, 0, 0, 1, 1, -1, -1};
-    static constexpr int k_dj[8] = {0, 0, 1, -1, 1, -1, 1, -1};
     if (m_phase == Phase::walk) {
         // The samples from the end back to the start.
         while (looked < budget) {
@@ -695,7 +1062,9 @@ bool PathSearch::finish(u64& looked, u64 budget) {
     m_path = std::move(merged);
     m_cells = {};
     m_read.clear();
-    m_blocks.clear();
+    m_chunks.clear();
+    m_block_count = 0;
+    m_tables.clear();
     m_block_of.clear();
     m_last_block = ~0u;
     m_open = {};

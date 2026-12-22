@@ -10,6 +10,7 @@
 #include "giant/world/weather.h"
 #include "giant/world/wind.h"
 
+#include <functional>
 #include <optional>
 
 namespace giant::editor {
@@ -100,7 +101,20 @@ render::Sky weather_sky(const world::Lighting& lighting, const std::optional<wor
                         const DVec3& cloud_offset, const world::Ground& ground = {}, double time = 0.0);
 // The thunderstorms nearest `camera` under the weather (world::storm_cells,
 // at the weather's clock `time`) into the sky's list.
-void weather_storms(render::Sky& sky, const std::optional<world::Weather>& weather, const DVec3& storm_offset,
-                    const DVec3& camera, double time);
+// The light a lightning flash at its brightest and nearest gives the land
+// (render::Lighting::flash), as Lighting::sky_light is measured: a tenth and a
+// bit of an overcast noon's sky (0.5), which by day is a flicker and by night,
+// with the eye wide open, lights the whole land (the renderer caps what shows).
+inline constexpr float k_lightning_land = 0.06f;
+// The grounded strike that lights the land at `camera` most is the sky's bolt
+// (world::strike_channel; its foot set on `ground`(x, z) where that is given and
+// finite: the land's height there). Returns
+// world::lightning_on_land round the camera (0 to 1; times
+// k_lightning_land into Lighting::flash). With `limit`, the strikes go through it first
+// (`seconds` since the last call): the clouds' flashes, the bolt and the land's flash
+// are then safe to look at (world::LightningLimit).
+float weather_storms(render::Sky& sky, const std::optional<world::Weather>& weather, const DVec3& storm_offset,
+                     const DVec3& camera, double time, const std::function<double(double, double)>& ground = {},
+                     world::LightningLimit* limit = nullptr, double seconds = 0.0);
 
 } // namespace giant::editor

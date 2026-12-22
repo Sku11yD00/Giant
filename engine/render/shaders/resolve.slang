@@ -797,13 +797,22 @@ float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough
     const float3 sky_specular = ambient_specular;
     const float3 sun_part = color;
     const float3 sun_diffuse_part = diffuse_part;
+    float sky_open = 1.0;
     if (bounce.w > 0.0) {
         // The bounce light takes the flat colours' place; reflections of
         // the sky dim as much as the sky is hidden from here (until they
         // trace rays of their own).
         const float3 gi = lerp(ambient_diffuse, bounce.rgb, bounce.w);
-        ambient_specular *= saturate(luminance(gi) / max(luminance(ambient_diffuse), 1e-4));
+        const float open_sky = saturate(luminance(gi) / max(luminance(ambient_diffuse), 1e-4));
+        ambient_specular *= open_sky;
+        sky_open = open_sky; // (the bounce light's share is in it already)
         ambient_diffuse = gi;
+    }
+    // Lightning's flash: from above, as much as the sky is open from here (not in the
+    // bounce light, which would keep it; so added after it).
+    if (f.ground_light.w > 0.0) {
+        ambient_diffuse += flash_light(f, n) * sky_open;
+        ambient_specular += flash_light(f, r) * sky_open;
     }
     // The material's occlusion: small creases the voxels are too coarse to
     // see dim the ambient light, and the reflections by how much of the
@@ -2089,7 +2098,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float pixel_size = eye_distance * 2.0 / max(f.p11 * f.height, 1e-6);
     float decal_wet;
     apply_decals(push.decals, push.decal_offset, push.tile_offset, push.entry_offset, push.tile_columns,
-                 push.tile_rows, pixel, world, n, pixel_size, base, rough, metal, emissive, decal_wet);
+                 push.tile_rows, pixel, world, from_eye, n, pixel_size, base, rough, metal, emissive, decal_wet);
     // Voxel cones follow the dry surface: rain makes all open ground glossy,
     // and a cone on every wet pixel would cost the frame what a storm must
     // not (the wet gloss shows in the screen's reflections and the sky's).
