@@ -1,0 +1,40 @@
+water: beck (river, level 0.0), beck pool 1 (lake, level 27.936250686645508), beck 2 (river, level 0.0), sea (sea, level 0.0), pond (lake, level 55.70899963378906)
+lake: waterline at (38.1, -5.9), level 27.94, land towards (0.98, 0.19)
+river: waterline at (-857.1, -12.5), level 86.85, land towards (0.29, 0.96)
+sea: look-at wet False, eye wet False
+sea: waterline at (854.9, -61.1), level 0.00, land towards (-1.00, 0.00)
+lake_stand: eye [44.0, 30.5, -4.8] look at [37.1, 27.9, -6.1]
+sh_lake_stand_on.png GPU 4.43 ms, shore map read: True (gi 0.57, culling 0.09, raster 0.09, HZB 0.07, mirror 0.38, shadows 0.05, sky 0.06, clouds 0.06, ambient occlusion 0.07, bounce light 0.26, sun shadows 0.22, air light 0.12, edge surfaces 0.09, shading 1.14, screen reflections 0.06, water 0.81, particles 0.06, post 0.08)
+sh_lake_stand_off.png GPU 10.09 ms, shore map read: False (gi 0.52, culling 0.09, raster 0.10, HZB 0.07, mirror 0.37, shadows 0.06, sky 0.07, clouds 0.06, ambient occlusion 0.07, bounce light 0.26, sun shadows 0.22, air light 0.12, edge surfaces 0.11, shading 1.15, screen reflections 0.06, water 5.80, particles 0.07, post 0.08)
+lake_close: eye [40.1, 28.8, -5.5] look at [37.1, 27.9, -6.1]
+sh_lake_close_on.png GPU 4.44 ms, shore map read: True (gi 0.60, culling 0.10, raster 0.11, HZB 0.07, mirror 0.36, shadows 0.05, sky 0.06, clouds 0.06, ambient occlusion 0.07, bounce light 0.25, sun shadows 0.21, air light 0.12, edge surfaces 0.10, shading 1.13, screen reflections 0.06, water 0.82, particles 0.06, post 0.08)
+sh_lake_close_off.png GPU 4.45 ms, shore map read: False (gi 0.57, culling 0.10, raster 0.11, HZB 0.07, mirror 0.35, shadows 0.05, sky 0.06, clouds 0.06, ambient occlusion 0.07, bounce light 0.26, sun shadows 0.21, air light 0.12, edge surfaces 0.10, shading 1.12, screen reflections 0.06, water 0.87, particles 0.06, post 0.08)
+lake_along: eye [37.6, 29.1, -0.9] look at [39.3, 27.9, -11.8]
+sh_lake_along_on.png GPU 10.08 ms, shore map read: True (gi 0.60, culling 0.10, raster 0.07, HZB 0.07, mirror 0.41, shadows 0.10, sky 0.06, ambient occlusion 0.07, bounce light 0.20, sun shadows 0.20, air light 0.13, edge surfaces 0.09, shading 1.11, screen reflections 0.06, water 0.66, particles 5.16, post 0.09)
+sh_lake_along_off.png GPU 10.19 ms, shore map read: False (gi 0.55, culling 0.10, raster 0.07, HZB 0.07, mirror 0.39, shadows 0.13, sky 0.06, ambient occlusion 0.07, bounce light 0.20, sun shadows 0.21, air light 0.13, edge surfaces 0.08, shading 1.08, screen reflections 0.06, water 0.67, post 5.42)
+river_stand: eye [-855.4, 88.8, -6.8] look at [-857.4, 86.8, -13.5]
+sh_river_stand_on.png GPU 5.00 ms, shore map read: True (gi 0.55, culling 0.09, raster 0.08, HZB 0.07, shadows 0.15, sky 0.06, clouds 0.05, ambient occlusion 0.07, bounce light 0.23, sun shadows 0.23, air light 0.12, edge surfaces 0.08, shading 2.29, screen reflections 0.06, water 0.62, post 0.08)
+sh_river_stand_off.png GPU 4.70 ms, shore map read: False (gi 0.57, culling 0.08, raster 0.08, HZB 0.07, shadows 0.16, sky 0.06, clouds 0.05, ambient occlusion 0.07, bounce light 0.23, sun shadows 0.23, air light 0.12, edge surfaces 0.08, shading 1.92, screen reflections 0.07, water 0.65, post 0.08)
+river_close: eye [-856.6, 87.8, -10.6] look at [-857.4, 86.8, -13.5]
+sh_river_close_on.png GPU 4.89 ms, shore map read: True (gi 0.59, culling 0.08, raster 0.07, HZB 0.07, shadows 0.16, sky 0.07, ambient occlusion 0.08, bounce light 0.22, sun shadows 0.22, air light 0.13, edge surfaces 0.07, shading 1.19, screen reflections 0.05, water 1.60, post 0.09)
+sh_river_close_off.png GPU 4.84 ms, shore map read: False (gi 0.54, culling 0.09, raster 0.08, HZB 0.07, shadows 0.21, sky 0.07, ambient occlusion 0.08, bounce light 0.22, sun shadows 0.22, air light 0.13, edge surfaces 0.07, shading 1.16, screen reflections 0.05, water 1.57, post 0.09)
+river_along: eye [-861.8, 88.3, -10.6] look at [-851.4, 86.8, -14.3]
+sh_river_along_on.png GPU 11.40 ms, shore map read: True (gi 0.54, culling 0.12, raster 0.11, HZB 0.07, mirror 0.43, shadows 0.20, sky 0.06, clouds 0.08, ambient occlusion 0.06, bounce light 0.19, sun shadows 6.57, air light 0.12, edge surfaces 0.10, shading 1.04, screen reflections 0.05, water 1.39, particles 0.06, post 0.08)
+sh_river_along_off.png GPU 5.70 ms, shore map read: False (gi 0.55, culling 0.11, raster 0.11, HZB 0.07, mirror 0.43, shadows 0.21, sky 0.06, clouds 0.08, ambient occlusion 0.06, bounce light 0.19, sun shadows 0.18, air light 0.12, edge surfaces 0.09, shading 1.00, screen reflections 0.69, water 1.47, particles 0.05, post 0.08)
+sea_stand: eye [848.9, 2.7, -61.1] look at [855.9, 0.0, -61.1]
+sh_sea_stand_on.png GPU 10.54 ms, shore map read: True (gi 0.81, culling 0.09, raster 0.06, HZB 0.07, mirror 0.38, shadows 0.10, sky 0.06, clouds 0.07, ambient occlusion 0.07, bounce light 4.73, sun shadows 0.21, air light 0.13, edge surfaces 0.08, shading 1.17, screen reflections 0.05, water 2.22, post 0.09)
+sh_sea_stand_off.png GPU 6.65 ms, shore map read: False (gi 0.58, culling 0.09, raster 0.06, HZB 0.07, mirror 0.40, shadows 0.13, sky 0.07, clouds 0.07, ambient occlusion 0.07, bounce light 0.20, sun shadows 0.42, air light 0.12, edge surfaces 0.06, shading 1.11, screen reflections 0.06, water 2.92, post 0.08)
+sea_close: eye [852.9, 0.9, -61.1] look at [855.9, 0.0, -61.1]
+sh_sea_close_on.png GPU 6.09 ms, shore map read: True (gi 0.52, culling 0.09, raster 0.06, HZB 0.07, mirror 0.35, shadows 0.15, sky 0.07, clouds 0.06, ambient occlusion 0.07, bounce light 0.19, sun shadows 0.20, air light 0.12, edge surfaces 0.07, shading 1.12, screen reflections 0.06, water 2.30, post 0.08)
+sh_sea_close_off.png GPU 7.28 ms, shore map read: False (gi 0.84, culling 0.09, raster 0.06, HZB 0.07, mirror 0.33, shadows 0.14, sky 0.07, clouds 0.06, ambient occlusion 0.07, bounce light 0.41, sun shadows 0.20, air light 0.12, edge surfaces 0.06, shading 1.08, screen reflections 0.05, water 3.37, post 0.08)
+sea_along: eye [854.4, 1.4, -66.1] look at [854.9, 0.0, -55.1]
+sh_sea_along_on.png GPU 12.07 ms, shore map read: True (gi 0.54, culling 0.10, raster 0.09, HZB 0.07, mirror 0.40, shadows 0.18, sky 0.07, clouds 0.06, ambient occlusion 0.06, bounce light 0.23, sun shadows 0.20, air light 0.12, edge surfaces 0.11, shading 1.86, screen reflections 0.07, water 7.67, post 0.08)
+sh_sea_along_off.png GPU 12.48 ms, shore map read: False (gi 0.52, culling 0.10, raster 0.09, HZB 0.07, mirror 0.38, shadows 0.18, sky 0.06, clouds 0.06, ambient occlusion 0.06, bounce light 0.23, sun shadows 1.12, air light 0.12, edge surfaces 0.12, shading 1.07, screen reflections 0.06, water 8.00, post 0.09)
+weather: rain
+weather: a storm
+lake_stand_storm: eye [44.0, 30.5, -4.8] look at [37.1, 27.9, -6.1]
+sh_lake_stand_storm_on.png GPU 5.39 ms, shore map read: True (gi 0.55, culling 0.09, raster 0.10, HZB 0.07, mirror 0.36, shadows 0.13, sky 0.09, ambient occlusion 0.08, bounce light 0.26, sun shadows 0.22, air light 0.12, edge surfaces 0.12, shading 1.49, screen reflections 0.05, water 0.98, particles 0.07, post 0.42)
+sh_lake_stand_storm_off.png GPU 13.06 ms, shore map read: False (gi 0.60, culling 0.09, raster 0.10, HZB 0.07, mirror 0.36, shadows 0.13, sky 0.09, ambient occlusion 0.08, bounce light 0.26, sun shadows 0.98, air light 0.12, edge surfaces 0.13, shading 1.44, screen reflections 0.06, water 8.21, particles 0.07, post 0.08)
+lake_close_storm: eye [40.1, 28.8, -5.5] look at [37.1, 27.9, -6.1]
+sh_lake_close_storm_on.png GPU 6.63 ms, shore map read: True (gi 0.54, culling 0.10, raster 0.11, HZB 0.07, mirror 0.37, shadows 0.13, sky 0.09, ambient occlusion 0.08, bounce light 0.26, sun shadows 1.11, air light 0.12, edge surfaces 0.15, shading 1.44, screen reflections 0.06, water 1.70, particles 0.06, post 0.08)
+sh_lake_close_storm_off.png GPU 7.07 ms, shore map read: False (gi 0.51, culling 0.10, raster 0.11, HZB 0.07, mirror 0.39, shadows 0.16, sky 0.09, ambient occlusion 0.08, bounce light 0.25, sun shadows 0.46, air light 0.12, edge surfaces 0.15, shading 1.39, screen reflections 0.06, water 2.80, particles 0.07, post 0.09)
