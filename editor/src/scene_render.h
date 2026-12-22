@@ -157,6 +157,8 @@ struct SceneFrame {
     const std::unordered_map<world::EntityId, std::vector<render::MeshId>>* skinned_parts = nullptr;
     // Cloth entities' meshes (likewise).
     const std::unordered_map<world::EntityId, render::MeshId>* cloth = nullptr;
+    // Rope entities' meshes: set by the caller before scene_frame, for that call (it clears it).
+    const std::unordered_map<world::EntityId, render::MeshId>* ropes = nullptr;
     // Where swinging entities are drawn when the physics does not pose them (likewise).
     const std::unordered_map<world::EntityId, world::Transform>* swings = nullptr;
     const std::unordered_map<world::EntityId, world::Transform>* walkers = nullptr;

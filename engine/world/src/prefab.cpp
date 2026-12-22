@@ -13,6 +13,7 @@ namespace {
 constexpr std::array<const char*, k_prefab_field_count> k_field_names = {
     "name", "transform", "shape", "material", "decal", "cloth", "swing",
     "lamp", "mirror",    "effect", "hair",    "visible", "body", "animation",
+    "rope",
 };
 
 bool same_field(PrefabField field, const Entity& a, const Entity& b) {
@@ -23,6 +24,7 @@ bool same_field(PrefabField field, const Entity& a, const Entity& b) {
     case PrefabField::material: return a.material == b.material && a.parts == b.parts;
     case PrefabField::decal: return a.decal == b.decal;
     case PrefabField::cloth: return a.cloth == b.cloth;
+    case PrefabField::rope: return a.rope == b.rope;
     case PrefabField::swing: return a.swing == b.swing;
     case PrefabField::lamp: return a.lamp == b.lamp;
     case PrefabField::mirror: return a.mirror == b.mirror;
@@ -126,6 +128,7 @@ void copy_prefab_field(PrefabField field, const Entity& from, Entity& to) {
         break;
     case PrefabField::decal: to.decal = from.decal; break;
     case PrefabField::cloth: to.cloth = from.cloth; break;
+    case PrefabField::rope: to.rope = from.rope; break;
     case PrefabField::swing: to.swing = from.swing; break;
     case PrefabField::lamp: to.lamp = from.lamp; break;
     case PrefabField::mirror: to.mirror = from.mirror; break;

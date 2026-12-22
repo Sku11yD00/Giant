@@ -48,8 +48,12 @@ constexpr EntityId person_entity_id(PersonId person) { return k_person_entity_ba
 // its material onto the surfaces inside its box (1 m, scaled), from above.
 // `cloth` hangs a sheet of cloth (Entity::cloth) from its origin, which the
 // wind blows about (giant/sim/cloth.h); entities only, not kit pieces or
-// scatter items.
-enum class Shape { cube, sphere, plane, mesh, kit, decal, cloth };
+// scatter items. `rope` hangs a rope or a chain (Entity::rope) from its
+// origin (giant/sim/rope.h); entities only, as cloth.
+enum class Shape { cube, sphere, plane, mesh, kit, decal, cloth, rope };
+
+// Cloth and ropes: hung things with a mesh of their own, their scale unused, that nothing collides with.
+constexpr bool hangs(Shape shape) { return shape == Shape::cloth || shape == Shape::rope; }
 
 // Longest Entity::mesh path: k_max_mesh_path_bytes (material_maps.h).
 // Longest entity, kit or piece name, in bytes of UTF-8.
@@ -90,6 +94,35 @@ struct ClothSettings {
     float stiffness = 0.5f; // 0 (hangs in soft folds) to 1 (stiff)
     bool operator==(const ClothSettings&) const = default;
 };
+
+// A rope or a chain (Shape::rope): a washing line, a rope bridge's hand
+// line, a chain across a gate, a bell pull, a hanging chain. One end is
+// held at its entity's origin; the other `end` metres from it in the
+// entity's own space (turned with it, its scale unused), held there too
+// or, with `hold_end` false, hanging free (the rope then hangs from the
+// origin, as long as `end` is far times `slack`). It is `slack` times as
+// long as the two ends are apart (1: taut; more: it sags), `thickness`
+// metres across (a chain's links that wide), and drawn as a twisted rope
+// or as chain links (`look`). Heavier ones are blown about less. It
+// sags, swings in the wind, is thrown by blasts and lies on the ground
+// under it; it carries no load and nothing collides with it.
+enum class RopeLook { rope, chain };
+const char* to_string(RopeLook look);
+std::optional<RopeLook> rope_look_from_string(std::string_view name);
+
+constexpr float k_max_rope_span = 100.0f; // metres between its ends
+
+struct RopeSettings {
+    Vec3 end{2.0f, 0.0f, 0.0f}; // metres, in the entity's space: 0.05 to k_max_rope_span from the origin
+    bool hold_end = true;
+    float slack = 1.1f;         // 1 to 3
+    float thickness = 0.03f;    // metres, 0.005 to 0.5
+    RopeLook look = RopeLook::rope;
+    float weight = 0.3f;        // kilograms a metre, 0.01 (string) to 50 (ship's chain)
+    bool operator==(const RopeSettings&) const = default;
+};
+// What is wrong with it for a scene ("" nothing): its numbers and the ends' distance.
+std::string rope_problem(const RopeSettings& rope);
 
 // A hanging thing that swings (SwingSettings::on): a lantern, a sign, a
 // bell, a lamp on a chain. It hangs from a pivot `length` metres straight
@@ -495,6 +528,7 @@ struct Entity {
     std::vector<PartLook> parts; // when shape is `mesh` (kept otherwise): at most k_max_entity_parts
     DecalSettings decal; // used when shape is `decal`
     ClothSettings cloth; // used when shape is `cloth` (kept when the shape changes)
+    RopeSettings rope;   // used when shape is `rope` (kept when the shape changes)
     SwingSettings swing; // when on: cube, sphere, plane, mesh and kit entities swing (kept otherwise)
     Lamp lamp;           // when on: it gives light, any shape (hidden entities give none)
     Mirror mirror;       // when on: cube, sphere, plane and mesh entities carry a mirror (hidden ones none)

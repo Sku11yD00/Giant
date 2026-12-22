@@ -1,0 +1,118 @@
+// The editor's ropes and chains: rope entities (world::Shape::rope)
+// hanging, swinging in the weather's wind and lying on the ground
+// (giant/sim/rope.h), each drawn as its own skinned mesh in the renderer
+// whose joints are the line's points (render::Renderer::add_skinned_mesh),
+// posed when it moves: the path cloth takes, so nothing new is drawn.
+//
+// Each visible rope entity is a line from its entity's origin (its
+// rotation turns it; its scale is unused). Its mesh is made straight,
+// along `end`, as long as the rope: a three-strand rope (a tube whose
+// section turns along it) or chain links, each vertex carried by the two
+// points it lies between. Meshes are made a few a frame (making one
+// uploads it), and an entity draws nothing until its mesh is loaded. At
+// most k_max_ropes are drawn; the rest wait (lowest ids first).
+//
+// View state, as cloth: nothing of it is saved or undoable. The
+// simulation runs whether or not the physics plays, and only near the
+// camera (sim::RopeSettingsSim).
+#pragma once
+
+#include "giant/core/jobs.h"
+#include "giant/core/wind.h"
+#include "giant/geometry/mesh.h"
+#include "giant/render/renderer.h"
+#include "giant/sim/rope.h"
+#include "giant/world/scene.h"
+
+#include <map>
+#include <set>
+#include <unordered_map>
+#include <vector>
+
+namespace giant::editor {
+
+// The most rings along a rope's tube and links along a chain (a longer
+// one has longer pieces, not more).
+inline constexpr u32 k_max_rope_rings = 512;
+inline constexpr u32 k_max_chain_links = 384;
+
+// The line's mesh, straight along its `end` from the origin: a rope's
+// tube or a chain's links, each vertex weighted to the two points it lies
+// between (joint = point index).
+geometry::SkinnedTriangleMesh rope_mesh(const sim::Ropes::Line& line);
+
+class RopeState {
+public:
+    static constexpr usize k_max_ropes = 256;
+
+    // Without a renderer (tests) lines move but nothing draws them.
+    explicit RopeState(render::Renderer* renderer);
+    ~RopeState(); // the meshes leave the renderer
+    RopeState(const RopeState&) = delete;
+    RopeState& operator=(const RopeState&) = delete;
+
+    // The scene's changes followed (ropes added, changed, moved, gone):
+    // before the scene frame is built, with what it will take
+    // (Scene::untaken_changes).
+    void follow(const world::Scene& scene, const world::SceneChanges& changed);
+    // The same, but leaving the meshes drawn as they are (commands and
+    // blasts: the scene's latest edits seen first).
+    void catch_up(const world::Scene& scene, const world::SceneChanges& changed);
+    // Each frame: time moves on under `wind` over `ground` (null: none),
+    // meshes are made (at most meshes_per_frame) and those that moved
+    // posed. A rope given a new shape keeps showing its old mesh (still,
+    // in its last pose) until the new one is loaded.
+    void update(const WindState& wind, const DVec3& camera, double seconds, const sim::Ropes::Ground* ground = nullptr);
+    u32 meshes_per_frame = 4;
+
+    // What draws each rope entity (the scene frame's rope meshes), and
+    // which to draw again (taken by the frame).
+    const std::unordered_map<world::EntityId, render::MeshId>& meshes() const { return m_drawn; }
+    std::vector<world::EntityId> take_redraw();
+
+    sim::Ropes& ropes() { return m_ropes; }
+    const sim::Ropes& ropes() const { return m_ropes; }
+    usize waiting() const; // rope entities with no mesh yet
+    u64 poses() const { return m_poses; } // handed to the renderer, ever
+
+private:
+    // What of its settings its mesh is made from.
+    struct Form {
+        Vec3 end{};
+        float slack = 0.0f;
+        float thickness = 0.0f;
+        world::RopeLook look = world::RopeLook::rope;
+        bool operator==(const Form&) const = default;
+    };
+    static Form form_of(const world::RopeSettings& s) { return {s.end, s.slack, s.thickness, s.look}; }
+    struct Drawn {
+        render::MeshId mesh = render::k_no_mesh;
+        Form form;          // the line it was made for
+        u64 sent = 0;       // the line's version last posed
+        bool ready = false; // loaded and posed
+    };
+    struct Made {
+        Drawn current;     // drawn once ready
+        Drawn replacement; // for a new form, made while `current` still shows; swapped in once ready
+    };
+    void follow_one(const world::Scene& scene, world::EntityId id);
+    void drop(world::EntityId id);
+    // A mesh for the line as it is now, or k_no_mesh (refused: noted).
+    Drawn make(world::EntityId id, const sim::Ropes::Line& line);
+    void pose(Drawn& d, const sim::Ropes::Line& line);
+
+    render::Renderer* m_renderer;
+    JobSystem m_jobs{2};
+    sim::Ropes m_ropes;
+    std::set<world::EntityId> m_wanted;           // rope entities shown
+    std::map<world::EntityId, Made> m_made;       // with a mesh (made, maybe not loaded yet)
+    std::set<world::EntityId> m_refused;          // the renderer refused its mesh: not tried again until it changes
+    std::vector<world::EntityId> m_swaps;         // replacements ready, swapped in at the next follow
+    std::unordered_map<world::EntityId, render::MeshId> m_drawn;
+    std::vector<world::EntityId> m_redraw;
+    std::vector<Mat4> m_skin; // scratch
+    u64 m_scene = 0;          // identity as last followed
+    u64 m_poses = 0;
+};
+
+} // namespace giant::editor

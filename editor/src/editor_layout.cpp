@@ -245,6 +245,8 @@ std::vector<Placeable> default_placeables() {
           {"mirror", {{"on", true}, {"offset", {0.0, 0.0, 0.5}}}}}},
         // A red banner hanging from its top edge.
         {"Cloth", "Soft", {{"shape", "cloth"}, {"base_color", {0.6, 0.08, 0.06}}, {"roughness", 0.8}}},
+        {"Rope", "Soft", {{"shape", "rope"}, {"base_color", {0.55, 0.42, 0.26}}, {"roughness", 0.9}}},
+        {"Chain", "Soft", {{"shape", "rope"}, {"rope", {{"look", "chain"}, {"thickness", 0.06}, {"weight", 3.0}}}, {"base_color", {0.45, 0.45, 0.47}}, {"roughness", 0.45}, {"metallic", 1.0}}},
         // A head of brown hair to the shoulders (put hair on a character in its own settings).
         {"Hair",
          "Soft",

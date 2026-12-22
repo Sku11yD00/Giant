@@ -1028,6 +1028,26 @@ def player_gate(tool, call, check):
     check(look["colour_filter"] == "protanopia" and look["colour_filter_strength"] == 0.75, f"the view's own filter is set, got {look.get('colour_filter')}")
     call("ping")
     tool("set_render_settings", {"colour_filter": "none", "colour_filter_strength": 1.0})
+    # Ropes and chains: a rope between two points and a chain hanging free, drawn, pushed, gone.
+    rope = tool("create_entity", {"shape": "rope", "position": [3, 6, 3], "rope": {"end": [3, 0, 0], "slack": 1.2}})
+    chain = tool("create_entity", {"shape": "rope", "position": [3, 6, 4],
+                                   "rope": {"end": [0, -2, 0], "hold_end": False, "look": "chain", "thickness": 0.06, "weight": 3}})
+    check(rope["rope"]["look"] == "rope" and chain["rope"]["look"] == "chain" and chain["rope"]["hold_end"] is False,
+          f"rope entities are made, got {rope.get('rope')} and {chain.get('rope')}")
+    for _ in range(12):
+        call("ping")  # their meshes made and loaded, a few steps taken
+    ropes = tool("get_ropes", {"id": rope["id"]})
+    check(ropes["lines"] >= 2 and ropes["line"]["drawn"] and abs(ropes["line"]["metres"] - 3.6) < 1e-3 and ropes["resets"] == 0,
+          f"the rope hangs and is drawn, got {dict((k, v) for k, v in ropes.items() if k != 'line')}")
+    middle = ropes["line"]["points"][len(ropes["line"]["points"]) // 2]
+    check(middle[1] < -0.3, f"the rope sags between its ends, got {middle}")
+    tool("push_ropes", {"position": [3, 5, 4], "radius": 3, "velocity": [0, 0, 5]})
+    call("ping")
+    check(tool("get_ropes", {"id": chain["id"]})["line"]["asleep"] is False, "a pushed chain moves")
+    bad = call("tools/call", {"name": "create_entity", "arguments": {"shape": "rope", "rope": {"slack": 9}}})
+    check(bad.get("isError") is True, "a rope's numbers out of range are refused")
+    tool("delete_entities", {"ids": [rope["id"], chain["id"]]})
+    check(tool("get_ropes")["lines"] == ropes["lines"] - 2, "deleted ropes are gone")
     tool("open_menu", {"menu": "settings"})
     langs = tool("set_language", {"code": "en", "name": "English", "strings": {"line.hi": "Hi {n}"}})
     check(langs["languages"][0]["strings"] == 1, f"a language is added, got {langs}")

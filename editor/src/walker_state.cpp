@@ -302,7 +302,7 @@ std::string WalkerState::start(const world::Scene& scene, world::EntityId id, co
     if (!m_physics.simulating()) return "not simulating (simulate on first): walkers move with the physics";
     const world::Entity* e = scene.find(id);
     if (e == nullptr) return "no entity " + std::to_string(id);
-    if (e->shape == world::Shape::decal || e->shape == world::Shape::cloth) return "a decal or cloth cannot walk";
+    if (e->shape == world::Shape::decal || world::hangs(e->shape)) return "a decal or cloth cannot walk";
     if (e->body != world::BodyKind::none) {
         return "entity " + std::to_string(id) + " has a body (set body \"none\" first: it walks as a character)";
     }
@@ -785,7 +785,7 @@ void WalkerState::pose(world::EntityId id, const world::Transform& t) {
 bool WalkerState::hold(const world::Scene& scene, world::EntityId id, const DVec3& feet, float yaw) {
     const world::Entity* e = scene.find(id);
     if (e == nullptr || m_walkers.contains(id) || !std::isfinite(yaw)) return false;
-    if (e->body != world::BodyKind::none || e->shape == world::Shape::decal || e->shape == world::Shape::cloth) return false;
+    if (e->body != world::BodyKind::none || e->shape == world::Shape::decal || world::hangs(e->shape)) return false;
     if (scene.identity() != m_scene || m_physics.runs() != m_run) {
         clear();
         m_scene = scene.identity();

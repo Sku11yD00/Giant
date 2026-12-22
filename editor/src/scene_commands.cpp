@@ -150,6 +150,11 @@ Json entity_json(const Entity& e) {
         j["cloth"] = {{"width", c.width},   {"height", c.height},       {"pin", world::to_string(c.pin)},
                       {"weight", c.weight}, {"stiffness", c.stiffness}};
     }
+    if (e.shape == world::Shape::rope || !(e.rope == world::RopeSettings{})) {
+        const world::RopeSettings& p = e.rope; // kept when the shape changes, as cloth is
+        j["rope"] = {{"end", {p.end.x, p.end.y, p.end.z}}, {"hold_end", p.hold_end}, {"slack", p.slack},
+                     {"thickness", p.thickness},           {"look", world::to_string(p.look)}, {"weight", p.weight}};
+    }
     if (!(e.swing == world::SwingSettings{})) {
         const world::SwingSettings& w = e.swing;
         j["swing"] = {{"on", w.on},         {"length", w.length}, {"hinge", world::to_string(w.hinge)},
@@ -287,13 +292,14 @@ Json entity_properties() {
     return {
         {"name", {{"type", "string"}, {"maxLength", 128}}},
         {"shape",
-         {{"enum", {"cube", "sphere", "plane", "mesh", "kit", "decal", "cloth"}},
+         {{"enum", {"cube", "sphere", "plane", "mesh", "kit", "decal", "cloth", "rope"}},
           {"description", "cube (1 m), sphere (1 m wide), plane (1 m square facing up), mesh "
                           "(the file in `mesh`), kit (every piece of the kit named in `kit`; "
                           "create_kit makes kits), decal (stamps its colour and roughness "
                           "onto the surfaces inside its 1 m box, scaled, from above; see "
                           "`decal`), or cloth (a sheet hanging from its origin that the wind "
-                          "blows about: a flag, banner, curtain, washing; see `cloth`). Default cube."}}},
+                          "blows about: a flag, banner, curtain, washing; see `cloth`), or rope (a rope or a chain "
+                          "hanging from its origin to its `end`, or loose from it; see `rope`). Default cube."}}},
         {"kit",
          {{"type", "string"},
           {"minLength", 1},
@@ -333,6 +339,21 @@ Json entity_properties() {
                           "rotated with it; scale is unused. The weather's wind blows it (harder and faster in a "
                           "storm) within 60 m of the camera; farther off it holds still. Uses base_color, "
                           "roughness and metallic; seen from both sides."}}},
+        {"rope",
+         {{"type", "object"},
+          {"additionalProperties", false},
+          {"properties",
+           {{"end", {{"type", "array"}, {"items", {{"type", "number"}, {"minimum", -100}, {"maximum", 100}}}, {"minItems", 3}, {"maxItems", 3},
+                     {"description", "Where its other end is, metres from its origin in its own space (turned with the entity): 0.05 to 100 m away. Default [2, 0, 0]."}}},
+            {"hold_end", {{"type", "boolean"}, {"description", "True (the default): that end is held there, the rope sagging between. False: it hangs loose from its origin, as long as `end` is far times `slack`."}}},
+            {"slack", number(1, 3, "How many times longer it is than its ends are apart: 1 taut, 1.1 the default, 1.5 hangs deep.")},
+            {"thickness", number(0.005, 0.5, "Metres across (a chain: how wide its links are). Default 0.03.")},
+            {"look", {{"enum", {"rope", "chain"}}, {"description", "A three-strand rope (the default) or chain links."}}},
+            {"weight", number(0.01, 50, "Kilograms a metre: 0.01 string, 0.3 a rope (the default), 3 a chain, 50 a ship's chain. Lighter swings more in the wind.")}}},
+          {"description", "Rope settings (shape rope): a washing line, a chain across a gate, a bell pull, a hanging chain. It sags under its weight, "
+                          "swings in the weather's wind, is thrown by blasts (impact, push_ropes) and lies on the terrain under it, within 80 m of the "
+                          "camera; farther off it holds still. Scale is unused. It carries no load and nothing collides with it (it is seen, not climbed). "
+                          "Uses base_color, roughness and metallic."}}},
         {"swing",
          {{"type", "object"},
           {"additionalProperties", false},
@@ -703,6 +724,16 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
         }
         e.cloth.weight = c.value("weight", e.cloth.weight);
         e.cloth.stiffness = c.value("stiffness", e.cloth.stiffness);
+    }
+    if (args.contains("rope")) {
+        const Json& p = args["rope"];
+        if (p.contains("end")) e.rope.end = {p["end"][0].get<float>(), p["end"][1].get<float>(), p["end"][2].get<float>()};
+        e.rope.hold_end = p.value("hold_end", e.rope.hold_end);
+        e.rope.slack = p.value("slack", e.rope.slack);
+        e.rope.thickness = p.value("thickness", e.rope.thickness);
+        if (p.contains("look")) e.rope.look = world::rope_look_from_string(p["look"].get<std::string>()).value_or(e.rope.look);
+        e.rope.weight = p.value("weight", e.rope.weight);
+        if (const std::string why = world::rope_problem(e.rope); !why.empty()) return why;
     }
     if (args.contains("swing")) {
         const Json& w = args["swing"];
@@ -1438,6 +1469,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
     piece.erase("kit");
     piece.erase("visible");
     piece.erase("cloth");
+    piece.erase("rope");
     piece.erase("parts"); // (pieces draw their file's parts with the file's looks)
     piece.erase("swing"); // the kit entity swings, whole
     piece.erase("effect"); // the kit entity runs one, whole
@@ -1537,6 +1569,10 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                      if (e->shape == world::Shape::cloth) {
                          return CommandResult::failure("entity " + std::to_string(id) +
                                                        " is cloth, which hangs from entities alone");
+                     }
+                     if (e->shape == world::Shape::rope) {
+                         return CommandResult::failure("entity " + std::to_string(id) +
+                                                       " is a rope, which hangs from entities alone");
                      }
                      if (std::find(sources.begin(), sources.end(), id) == sources.end()) {
                          sources.push_back(id);
