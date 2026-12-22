@@ -74,7 +74,7 @@ GIANT_TEST("gamepad keys: every pad button has a name a bind can use, read back 
     GIANT_CHECK(keys.action_of(Key::pad_a) == PlayerAction::jump && keys.action_of(Key::pad_b) == PlayerAction::down &&
                 keys.action_of(Key::pad_left_stick) == PlayerAction::run && keys.action_of(Key::left_shift) == PlayerAction::run &&
                 keys.action_of(Key::right_shift) == PlayerAction::run && keys.actions[static_cast<usize>(PlayerAction::jump)][2] == Key::pad_a &&
-                !keys.action_of(Key::pad_x) && keys == keys.cleaned());
+                keys.action_of(Key::pad_x) == PlayerAction::use && keys == keys.cleaned());
     // A world's bind on a pad button, and the player moving a move onto another.
     std::vector<world::KeyBind> binds(1);
     binds[0].key = "pad_x";

@@ -26,7 +26,8 @@
 
 namespace giant::editor {
 
-enum class PlayerAction : u8 { forward, back, left, right, run, jump, down, count };
+// (`use`: what is looked at, use_state.h. Its key still runs a world's bind while no use point is shown.)
+enum class PlayerAction : u8 { forward, back, left, right, run, jump, down, use, count };
 inline constexpr usize k_player_actions = static_cast<usize>(PlayerAction::count);
 
 std::string_view player_action_name(PlayerAction action); // "forward", "back", ...
@@ -61,7 +62,7 @@ struct PlayerKeys {
     };
     std::vector<Moved> moved;
 
-    static PlayerKeys defaults(); // W S A D, Shift (either), Space, C; a gamepad: its left stick pressed, A, B
+    static PlayerKeys defaults(); // W S A D, Shift (either), Space, C, E; a gamepad: its left stick pressed, A, B, X
     bool operator==(const PlayerKeys&) const = default;
 
     // The move `key` presses (none: no move's).
@@ -70,7 +71,7 @@ struct PlayerKeys {
     // The key a bind authored on `authored` is pressed with now (unknown: none, or no such key).
     platform::Key bind_key(std::string_view authored) const;
     // The bind `key` presses among `binds` (by the keys they are pressed with now: one the player moved onto it first,
-    // else one authored on it not moved away; none: a move's key, or no bind's).
+    // else one authored on it not moved away; none: a move's key but use's, or no bind's).
     const world::KeyBind* bind_of(platform::Key key, std::span<const world::KeyBind> binds) const;
 
     // Puts `key` (unknown: none) on `action`'s `slot`; where it was (a move's slot, a bind among

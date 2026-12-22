@@ -69,6 +69,8 @@ public:
     // The player's keys (the game's settings, player_keys.h): a bind is pressed with the key the
     // player moved it to, and a key the player's moves take runs no bind.
     PlayerKeys keys = PlayerKeys::defaults();
+    // A use point is shown (use_state.h): the player's use key uses it and runs no bind this frame.
+    bool use_shown = false;
 
     const std::optional<Pressed>& last() const { return m_last; }
     u64 presses() const { return m_presses; }

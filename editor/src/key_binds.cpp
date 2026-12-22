@@ -86,7 +86,7 @@ constexpr std::string_view k_key_commands[] = {
     "impact", "chop_tree", "fire", "dent_ground", "spawn_effect", "push_cloth", "push_swing", "make_noise", "carry_player",
     "show_toast", "ui_set_values", "ui_fade", "save_game", "load_game", "open_menu", "set_player_view",
     "play_cutscene", "stop_cutscene", "play_sound_emitter", "use_camera_rig", "shake_camera", "enable_trigger",
-    "set_photo_mode", "rumble_gamepad",
+    "set_photo_mode", "rumble_gamepad", "enable_use",
 };
 
 // (With the args read already.)
@@ -158,12 +158,16 @@ u32 KeyBinds::handle_input(const std::vector<platform::InputEvent>& events, cons
     if (!ui_has_keyboard && !scene.key_binds.empty()) {
         for (const platform::InputEvent& e : events) {
             if (e.type != platform::InputEvent::Type::key || !e.down || e.repeat || (e.modifiers & k_held) != 0) continue;
+            if (use_shown && keys.held(PlayerAction::use, e.key)) continue;
             if (!may()) break;
             answer(e.key, scene, commands, answered);
         }
     }
     // What press_key put by (told, not typed: a text field with the keys does not hold it).
-    for (usize i = 0; i < m_waiting.size() && may(); ++i) answer(m_waiting[i], scene, commands, answered);
+    for (usize i = 0; i < m_waiting.size() && may(); ++i) {
+        if (use_shown && keys.held(PlayerAction::use, m_waiting[i])) continue; // (as a real press: the use point has it)
+        answer(m_waiting[i], scene, commands, answered);
+    }
     m_waiting.clear();
     return answered;
 }

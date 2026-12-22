@@ -75,6 +75,7 @@ ui::Values::Strings make_engine_strings() {
         {"controls.move.run", "run"},
         {"controls.move.jump", "jump (held in water: swim up)"},
         {"controls.move.down", "held in water: swim down"},
+        {"controls.move.use", "use what is looked at"},
         {"controls.press_for", "Press a key for \"{what}\" (Esc: leave it as it is)"},
         {"controls.cannot_use", "That key cannot be used: press another (Esc: leave it as it is)"},
         {"controls.reset_done", "Every key is back as the game made it."},
