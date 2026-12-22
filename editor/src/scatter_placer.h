@@ -17,6 +17,7 @@
 #include "giant/world/scatter.h"
 #include "giant/world/scatter_graph.h"
 #include "giant/world/scene.h"
+#include "giant/world/terrain_brush.h"
 
 #include <deque>
 #include <memory>
@@ -87,6 +88,24 @@ public:
     void finish(const world::Scene& scene, const world::TerrainChanges& changes);
 
     ScatterStats stats() const;
+
+    // Stomps while simulating (roads piece 6): what lies where a dent pressed the ground down at
+    // least crush_depth times its scale (the dents' lowering there added up) is crushed, gone from
+    // its cell; the rest is placed again on the dented ground (its tile changed), sinking with it.
+    // Trees are not crushed (they fall: sim::Forest), nor kits (buildings, fences). The dents are
+    // kept until clear_crush (a stop, a new run or scene), and the cells they reach are placed
+    // again, as are those when they go. At most k_max_crushers are kept; past that a run's dents
+    // crush nothing more (dropping old ones would bring back what they crushed).
+    struct Crusher {
+        world::Dent dent;
+        double x = 0.0, z = 0.0;
+    };
+    void crush(std::span<const Crusher> dents);
+    void clear_crush();
+    usize crushers() const { return m_crushers.size(); }
+    bool crush_full() const { return m_crush_full; } // dents past k_max_crushers this run crushed nothing
+    float crush_depth = 0.25f; // metres of ground pressed down, per unit of a point's scale
+    static constexpr usize k_max_crushers = 16384; // (over two hours of footprints at two a second)
     // Whether a cell is near enough to be placed (its centre within `radius` of the camera), and that distance squared.
     bool in_range(world::CellCoord cell) const;
     double distance2(world::CellCoord cell) const;
@@ -159,6 +178,10 @@ private:
     u64 m_kits = 0;         // the piece counts of the kits items name, as last seen
     bool m_freed = false;   // room freed this frame
     std::unordered_map<world::CellCoord, Placed, world::CellCoordHash> m_cells;
+    std::vector<Crusher> m_crushers;
+    bool m_crush_full = false;
+    std::unordered_map<world::CellCoord, u64, world::CellCoordHash> m_crushed; // cell: the newest dent reaching it
+    u64 m_crush_serial = 0;
     std::unordered_set<world::CellCoord, world::CellCoordHash> m_cut_short; // by the budget, or left out: retried
     std::unordered_set<world::CellCoord, world::CellCoordHash> m_capped;    // by the cell cap: not retried
     std::deque<world::CellCoord> m_queue;
