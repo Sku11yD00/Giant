@@ -170,7 +170,19 @@ float relief_at(const ReliefInput& in, double x, double z, float height, float s
         left -= shows;
         if (shows <= 0.0f || !in.layers[i].image || l.relief <= 0.0f) continue;
         const double tiling = std::max<double>(l.tiling, world::k_min_terrain_tiling);
-        lift += shows * (in.layers[i].image->at(wx / tiling, wz / tiling, grid / tiling) - 0.5f) * l.relief;
+        // The image lies as the ground is coloured (world::terrain_patch: terrain.slang's patches).
+        const world::TerrainPatch patch =
+            world::terrain_layer_patches(l) ? world::terrain_patch(wx, wz, static_cast<float>(tiling)) : world::TerrainPatch{};
+        float image = 0.0f;
+        for (u32 way = 0; way < 4; ++way) {
+            const float w = ((way & 1u) != 0 ? patch.turn : 1.0f - patch.turn) * ((way & 2u) != 0 ? patch.shift : 1.0f - patch.shift);
+            if (w <= 0.0f) continue;
+            double u = 0.0;
+            double v = 0.0;
+            world::terrain_patch_uv(way, wx, wz, tiling, u, v);
+            image += w * in.layers[i].image->at(u, v, grid / tiling);
+        }
+        lift += shows * (image - 0.5f) * l.relief;
     }
     return lift;
 }

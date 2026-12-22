@@ -119,6 +119,7 @@ GIANT_TEST("ground relief: a tile's surface is the ground's, finer, lifted, with
     ReliefInput::Layer stripes;
     stripes.layer.relief = 0.5f;
     stripes.layer.tiling = 8.0f;
+    stripes.layer.far_tiling = 1.0f; // (stripes may not be turned: no patches)
     stripes.image = shared(image_of(2, 1, [](u32 x, u32) { return static_cast<u8>(x == 0 ? 0 : 255); }));
     in.layers.push_back(stripes);
     const TileSurface s = relief_surface(in);
@@ -603,4 +604,34 @@ GIANT_TEST("ground relief: a tile takes the whole detail only by the camera, hal
     relief.finish(t, {32.0, 2.0, 32.0});
     s = relief.stats();
     GIANT_CHECK(s.tiles == 9 && s.built == 12 && s.finest == 6 && s.triangles == 9 * tile(6));
+}
+
+GIANT_TEST("ground relief: an image lies in the ground's patches (turned, moved), as the renderer colours it; not without far tiling") {
+    ReliefInput in = flat_input(8, 4);
+    ReliefInput::Layer rocks;
+    rocks.layer.relief = 1.0f;
+    rocks.layer.tiling = 4.0f;
+    // Brighter along u, so a turned or moved image reads another height.
+    const auto image = shared(image_of(64, 64, [](u32 x, u32) { return static_cast<u8>(x * 4); }));
+    rocks.image = image;
+    in.layers.push_back(rocks);
+    const double grid = in.heights.spacing / in.detail;
+    usize lying[4] = {};
+    for (double x = 0.3; x < 60.0; x += 0.7) {
+        const double z = 20.0;
+        const world::TerrainPatch patch = world::terrain_patch(x, z, 4.0f);
+        const bool whole = (patch.turn == 0.0f || patch.turn == 1.0f) && (patch.shift == 0.0f || patch.shift == 1.0f);
+        if (!whole) continue;
+        const u32 way = (patch.turn == 1.0f ? 1u : 0u) + (patch.shift == 1.0f ? 2u : 0u);
+        ++lying[way];
+        double u = 0.0, v = 0.0;
+        world::terrain_patch_uv(way, x, z, 4.0, u, v);
+        GIANT_CHECK(std::abs(relief_at(in, x, z, 0.0f, 0.0f) - (image->at(u, v, grid / 4.0) - 0.5f)) < 1e-6f);
+    }
+    GIANT_CHECK(lying[0] > 0 && lying[1] > 0 && lying[2] > 0 && lying[3] > 0);
+    // Far tiling off (a pattern that may not be turned): the image lies one way everywhere.
+    in.layers[0].layer.far_tiling = 1.0f;
+    for (double x = 0.3; x < 60.0; x += 0.7) {
+        GIANT_CHECK(std::abs(relief_at(in, x, 20.0, 0.0f, 0.0f) - (image->at(x / 4.0, 5.0, grid / 4.0) - 0.5f)) < 1e-6f);
+    }
 }
