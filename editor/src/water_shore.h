@@ -112,6 +112,7 @@ private:
     i32 m_ring_row = 0;
     u32 m_ring = 0;                      // 0: the bodies still; else the next ring out
     bool m_ring_any = false;
+    float m_sea = k_none; // the sea's level in the map being built (none: no sea)
     bool m_building = false;
 };
 

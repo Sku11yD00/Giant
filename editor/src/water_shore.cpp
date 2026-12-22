@@ -49,6 +49,7 @@ void WaterShore::start(std::span<const world::Water> water, const Key& key, doub
     m_body_x0 = m_body_z0 = 0;
     m_body_x1 = m_body_z1 = -1;
     m_building = true;
+    m_sea = k_none;
     const i32 last = static_cast<i32>(k_cells) - 1;
     const auto cells = [&](double lo, double hi, double origin, i32& c0, i32& c1) {
         // (The cells whose middles lie in lo..hi.)
@@ -84,9 +85,14 @@ void WaterShore::start(std::span<const world::Water> water, const Key& key, doub
                 if (!std::isfinite(x0 + z0 + x1 + z1)) continue;
                 if (!cells(x0, x1, key.x, part.x0, part.x1) || !cells(z0, z1, key.z, part.z0, part.z1)) continue;
             } else {
-                // (The sea: everywhere.)
-                part.x0 = part.z0 = 0;
-                part.x1 = part.z1 = last;
+                // The sea: everywhere no other water is or reaches, laid last (rings' end). Laid as a body it
+                // gave every cell a level, the banks of a lake over it too: no ring took the lake's level to
+                // them, and no bank far over the sea was ever wet.
+                if (std::isfinite(w.level)) {
+                    const double level = static_cast<double>(w.level) + static_cast<double>(key.sea) * k_sea_step;
+                    m_sea = std::max(m_sea, static_cast<float>(level - base));
+                }
+                continue;
             }
             m_parts.push_back(part);
         }
@@ -233,6 +239,14 @@ bool WaterShore::rings(i32 rows) {
         m_ring_found.clear();
         m_ring_row = 0;
         if (++m_ring <= static_cast<u32>(k_reach)) return false;
+    }
+    if (m_sea != k_none) {
+        // (The sea under all that is left, and over any water lower than it.)
+        const float sea = with_ring(m_sea, 0);
+        for (float& v : m_next) {
+            if (v == k_none || level_of(v) < m_sea) v = sea;
+        }
+        m_ring_any = true;
     }
     m_levels.swap(m_next);
     m_origin_x = m_next_key.x;

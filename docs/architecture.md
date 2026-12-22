@@ -6563,7 +6563,9 @@ of a river's stretches the nearest as `water_at` takes it, the sea with its
 swell's crest; of two waters the higher; a stream thinner than the cells
 looked for round each cell's middle) or, up to 3 cells out, the mean level
 of its neighbours a ring nearer the water with the ring's number in the
-level's two lowest bits, or none. It is built on the CPU from a copy of
+level's two lowest bits, or none (the sea is laid last, under all that is
+left and over any water lower: laid as a body it gave every cell a level,
+and no ring took a lake's level up its banks). It is built on the CPU from a copy of
 the water near the camera, body after body, a ration of work a frame
 (`k_work_a_frame`: one to three tenths of a millisecond; a lake's row
 costs its outline's points once, a river's stretch its own few cells),

@@ -131,6 +131,15 @@ GIANT_TEST("water shore: built a few rows a frame, the map in use kept until the
     water.push_back(sea);
     s.build_now(water, 4, DVec3{120.0, 10.0, 20.0});
     GIANT_CHECK(std::fabs(s.level_near(200.0, 100.0) - 2.0) < 1e-4 && std::fabs(s.level_near(25.0, 20.0) - 108.0) < 1e-4);
+    // The lake's banks have the lake's level still, by their rings (not the sea's far under them: a bank
+    // would never be wet); past them the sea, as water itself (ring 0).
+    {
+        double edge = 25.0;
+        while (s.ring_near(edge, 20.0) == 0 && std::fabs(s.level_near(edge, 20.0) - 108.0) < 1e-4) edge += 1.0;
+        GIANT_CHECK(edge < 80.0 && s.ring_near(edge, 20.0) == 1 && std::fabs(s.level_near(edge, 20.0) - 108.0) < 1e-4);
+        GIANT_CHECK(s.ring_near(edge + 2.0, 20.0) == 3 && std::fabs(s.level_near(edge + 2.0, 20.0) - 108.0) < 1e-4);
+        GIANT_CHECK(s.ring_near(edge + 3.0, 20.0) == 0 && std::fabs(s.level_near(edge + 3.0, 20.0) - 2.0) < 1e-4);
+    }
     // ...as high as its swell's crest (rounded to a tenth of a metre; a change builds anew), the lake's not.
     for (u32 k = 0; k < whole; ++k) s.update(water, 4, DVec3{120.0, 10.0, 20.0}, 1.23);
     GIANT_CHECK(std::fabs(s.level_near(200.0, 100.0) - 3.2) < 1e-4 && std::fabs(s.level_near(25.0, 20.0) - 108.0) < 1e-4);
