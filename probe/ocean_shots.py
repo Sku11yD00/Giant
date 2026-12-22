@@ -19,6 +19,17 @@ from n2_gate import settle, set_resolution
 from valley_gate import wait_scatter
 
 
+class Both(float):
+    """A frame's GPU time, printing with the water passes' share."""
+    def __new__(cls, frame, water):
+        v = super().__new__(cls, frame)
+        v.water = water
+        return v
+
+    def __format__(self, spec):
+        return f"{float(self):{spec}} (water {self.water:{spec}})"
+
+
 def main():
     editor = Editor(sys.argv[1], sys.argv[2:], "oc_shots", timeout=4000)
     tool = editor.tool
@@ -34,7 +45,14 @@ def main():
         editor.call("tools/call", {"name": "capture_screenshot", "arguments": {"max_width": 1920, "file_name": name}})
 
     def gpu_ms():
-        return tool("get_engine_info").get("gpu", {}).get("frame_ms", 0.0)
+        # (The frame's and the water passes' GPU time, each the mean of 12 readings over a second and a half.)
+        frame, water = 0.0, 0.0
+        for _ in range(12):
+            gpu = tool("get_engine_info").get("gpu", {})
+            frame += gpu.get("frame_ms", 0.0)
+            water += sum(p.get("ms", 0.0) for p in gpu.get("passes", []) if "water" in p.get("name", "").lower())
+            editor.hover(4)
+        return Both(frame / 12.0, water / 12.0)
 
     def wait(seconds):
         hold = time.monotonic()
