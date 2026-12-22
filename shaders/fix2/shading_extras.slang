@@ -1,0 +1,533 @@
+// What shading gets beside its push constants (gpu::ResolveExtras: the
+// far field, sun shadows, the voxel light, the sky, dust, lamps, ...), and
+// the air over what a pixel shows (the clear air, fog, clouds, what falls,
+// dust). resolve.slang shades with them; water.slang lights and fogs the
+// water's surface with the same.
+#pragma once
+#include "common.slang"
+#include "shadow_pages.slang"
+#include "lights.slang"
+#include "sky_common.slang"
+#include "hair_shadow.slang"
+
+// gpu::ResolveExtras.
+struct Extras {
+    // The far field: beyond far_start the voxel world stands in for the
+    // meshes left out there (voxel_level_count 0: off).
+    uint voxel_pool;
+    uint voxel_table;
+    uint voxel_levels;
+    uint voxel_levels_offset;
+    uint voxel_level_count;
+    uint voxel_bricks_per_axis;
+    float far_start;  // metres from the camera
+    float far_radius; // instances this small are stand-ins (RenderSettings::far_field_max_radius)
+    Shadows shadows;
+    uint far_on;      // bit 0: the far field marches; bits 8 to 15: how dark its stand-ins' shadows are, of 255 (0: none)
+    uint gi_on;       // 1: global illumination from the voxel light
+    uint gi_light;    // write descriptor of the voxel light pool
+    uint reflect_on;  // bit 0: voxel cone reflections; bit 1: mark pixels for the screen's; bit 2: those blurred by roughness (to rougher surfaces); bit 3: voxel reflections blend the voxels round a sample
+    uint sky_params;  // the sky's SkyParams (sky_on 0: the flat background)
+    uint sky_params_offset;
+    uint sky_on;
+    uint dust_puffs;  // dust_count puffs of 32 bytes at dust_offset (gpu::GpuDustPuff)
+    uint dust_offset;
+    uint dust_count;
+    uint texture_feedback;   // write descriptor: u32 per material (feedback_materials 0: off)
+    uint feedback_materials;
+    uint dfg;                // the split-sum BRDF table (src/brdf.h): dfg_size^2 float2; then the LTC table (src/ltc.h)
+    uint dfg_size;
+    uint ao;                 // ambient occlusion (ao.slang), half size (ao_on 0: off)
+    uint ao_on;
+    uint contact;            // contact shadows (ao.slang's cs_contact): the sun let through, full size (contact_on 0: off)
+    uint contact_on;
+    uint terrain_surface;    // terrain.slang's colour and roughness, full size (terrain_on 0: off)
+    uint terrain_normal;     // and its shading normal
+    uint terrain_on;
+    uint sample_groups;      // multisampling (samples.slang): each pixel's other surfaces, r32_uint (0xFFFFFFFF: off)
+    uint sample_vis;         // and the visibility buffer with its samples (four or eight a pixel)
+    LocalLights local;       // lamps (lights.slang; count 0: none)
+    uint gi_lamps;           // the lamp words beside the voxel light pool (gi_lamps_on 0: none)
+    uint gi_lamps_on;
+    uint occlusion;          // characters in the light (occluders.slang), full size rgba8 (occlusion_on 0: none)
+    uint occlusion_on;
+    uint skin_looks;         // gpu::SkinLook each (skin_look_count 0: none)
+    uint skin_looks_offset;
+    uint skin_look_count;
+    uint eye_look_count;     // gpu::EyeLook each, in eye_looks at eye_looks_offset (0: none)
+    uint eye_looks;
+    uint eye_looks_offset;
+    uint hair_grooms;        // gpu::HairGroom each at hair_grooms_offset: the frame's drawn grooms, nearest first
+    uint hair_grooms_offset;
+    uint hair_casters;       // the first so many of them shade the world by their tiles (0: none)
+    uint hair_depth;         // the hair shadows' tiles (hair_shadow.slang)
+    uint hair_opacity;
+    uint hair_card_looks;    // gpu::HairCardLook each at hair_card_looks_offset (hair_card_look_count 0: none)
+    uint hair_card_looks_offset;
+    uint hair_card_look_count;
+    // Bounce light from its own pass (resolve.slang's cs_bounce): each pixel's light and trust,
+    // the frame's size; bounce_on 0: none (each pixel works its own out).
+    uint bounce;
+    uint bounce_on;
+    uint sun;    // the sun's shadows from their own pass (r32_float; -1: look it up here)
+    uint sun_on;
+    // A mirror (planar reflections, src/mirror.h): the mirrored view's light,
+    // which the reflector's own pixels show (planar_on 0: none; 1: a
+    // mirror, shading's; 2: water's surface, the water pass's).
+    uint planar;
+    uint planar_on;
+    float planar_fade;    // 1 near; 0 at the distance it is left out from
+    float4 planar_plane;  // the reflector's plane, camera-relative: xyz . p + w, the metres p is in front of it
+    float3 planar_center; // its middle
+    float3 planar_across; // (p - middle) . this: -1 to 1 across it
+    float3 planar_up;     // and up it
+    float4 planar_box;    // what of the image was drawn, in its uv: left, top, right, bottom
+    uint planar_depth;    // the mirrored view's depth (0: nothing drawn there)
+    uint water_seen;      // two counts the water pass adds to: sea pixels, other water's
+    uint water_seen_on;
+    float planar_reach;   // water: metres from the plane within which it shows the image
+    float planar_far;     // how far from the mirrored eye the view drew (0: no limit)
+    // The grass's shade (foliage.slang's cs_shade; grass_on 0: none): float4 a texel (leaf a
+    // square metre, its top over the ground, the ground's height from the eye, 1: known),
+    // grass_side a side of grass_texel metres from camera-relative (grass_base_x, grass_base_z).
+    uint grass;
+    uint grass_on;
+    float grass_base_x;
+    float grass_base_z;
+    float grass_texel;
+    float grass_strength;
+    uint grass_side;
+    float grass_reach; // metres from the camera past which it shades nothing
+    // The edge pass (gpu::ResolveExtras::edges, resolve.slang's list_edges and cs_edges).
+    uint edges;
+    uint edges_write;
+    uint edge_on;
+    uint edge_room;
+    uint edge_width;
+    uint edge_height;
+};
+
+Extras load_extras(uint descriptor, uint offset) {
+    ByteAddressBuffer b = read_buffer(descriptor);
+    const uint at = offset;
+    const uint4 a = b.Load4(at);
+    const uint4 c = b.Load4(at + 16);
+    const uint4 d = b.Load4(at + 32);
+    const uint4 e = b.Load4(at + 48);
+    const float4 x = asfloat(b.Load4(at + 64));
+    const float4 y = asfloat(b.Load4(at + 80));
+    const float4 z = asfloat(b.Load4(at + 96));
+    Extras o;
+    o.voxel_pool = a.x;
+    o.voxel_table = a.y;
+    o.voxel_levels = a.z;
+    o.voxel_levels_offset = a.w;
+    o.voxel_level_count = c.x;
+    o.voxel_bricks_per_axis = c.y;
+    o.far_start = asfloat(c.z);
+    o.far_radius = asfloat(c.w);
+    o.shadows.atlas = d.x;
+    o.shadows.table = d.y;
+    o.shadows.table_offset = d.z;
+    o.shadows.levels = d.w;
+    o.shadows.levels_offset = e.x;
+    o.shadows.level_count = e.y;
+    o.shadows.requests = e.z;
+    o.shadows.texel = asfloat(e.w);
+    o.shadows.x = x.xyz;
+    o.shadows.depth_scale = x.w;
+    o.shadows.y = y.xyz;
+    o.shadows.soft = y.w;
+    o.shadows.z = z.xyz;
+    o.shadows.depth_offset = z.w;
+    const uint4 g = b.Load4(at + 112);
+    o.far_on = g.x;
+    o.gi_on = g.y;
+    o.gi_light = g.z;
+    o.reflect_on = g.w;
+    const uint4 k = b.Load4(at + 128);
+    o.sky_params = k.x;
+    o.sky_params_offset = k.y;
+    o.sky_on = k.z;
+    o.dust_puffs = k.w;
+    const uint4 m = b.Load4(at + 144);
+    o.dust_offset = m.x;
+    o.dust_count = m.y;
+    o.texture_feedback = m.z;
+    o.feedback_materials = m.w;
+    const uint4 q = b.Load4(at + 160);
+    o.dfg = q.x;
+    o.dfg_size = q.y;
+    o.ao = q.z;
+    o.ao_on = q.w;
+    const uint4 c2 = b.Load4(at + 176);
+    o.contact = c2.x;
+    o.contact_on = c2.y;
+    o.local.buffer = c2.z;
+    o.local.count = c2.w;
+    const uint4 t3 = b.Load4(at + 192);
+    o.terrain_surface = t3.x;
+    o.terrain_normal = t3.y;
+    o.terrain_on = t3.z;
+    o.sample_groups = t3.w;
+    const float4 px = asfloat(b.Load4(at + 208));
+    const float4 py = asfloat(b.Load4(at + 224));
+    const float4 pz = asfloat(b.Load4(at + 240));
+    o.shadows.prev_on = px.w > 0.5 ? 1u : 0u;
+    o.shadows.current_weight = px.w > 0.5 ? saturate(px.w - 1.0) : 1.0;
+    o.shadows.prev_x = px.xyz;
+    o.shadows.prev_y = py.xyz;
+    o.shadows.grow = py.w;
+    o.shadows.prev_z = pz.xyz;
+    o.shadows.prev_depth_offset = pz.w;
+    const uint4 lo = b.Load4(at + 256);
+    o.local.lights = lo.x;
+    o.local.clusters = lo.y;
+    o.local.entries = lo.z;
+    o.local.near_depth = asfloat(lo.w);
+    const uint4 ls = b.Load4(at + 272);
+    o.local.scale = asfloat(ls.x);
+    o.local.shadows = ls.y;
+    o.local.atlas = ls.z;
+    o.local.atlas_on = ls.w;
+    const uint4 gl = b.Load4(at + 288);
+    o.gi_lamps = gl.x;
+    o.gi_lamps_on = gl.y;
+    o.occlusion = gl.z;
+    o.occlusion_on = gl.w;
+    const uint4 sk = b.Load4(at + 304);
+    o.skin_looks = sk.x;
+    o.skin_looks_offset = sk.y;
+    o.skin_look_count = sk.z;
+    o.eye_look_count = sk.w;
+    const uint2 ey = b.Load2(at + 320);
+    o.eye_looks = ey.x;
+    o.eye_looks_offset = ey.y;
+    const uint2 hg = b.Load2(at + 328);
+    o.hair_grooms = hg.x;
+    o.hair_grooms_offset = hg.y;
+    const uint4 hc = b.Load4(at + 336);
+    o.hair_casters = hc.x;
+    o.hair_depth = hc.y;
+    o.hair_opacity = hc.z;
+    o.sample_vis = hc.w;
+    const uint4 cards = b.Load4(at + 352);
+    o.hair_card_looks = cards.x;
+    o.hair_card_looks_offset = cards.y;
+    o.hair_card_look_count = cards.z;
+    const uint4 bl = b.Load4(at + 496);
+    o.bounce = bl.x;
+    o.bounce_on = bl.z;
+    o.sun = bl.y;
+    o.sun_on = bl.w;
+    o.shadows.giant = asfloat(b.Load4(at + 480));
+    const uint4 pl = b.Load4(at + 368);
+    o.planar = pl.x;
+    o.planar_on = pl.y;
+    o.planar_fade = asfloat(pl.z);
+    o.planar_plane = asfloat(b.Load4(at + 384));
+    o.planar_center = asfloat(b.Load3(at + 400));
+    o.planar_across = asfloat(b.Load3(at + 416));
+    o.planar_up = asfloat(b.Load3(at + 432));
+    o.planar_box = asfloat(b.Load4(at + 448));
+    o.planar_depth = pl.w;
+    const uint4 seen = b.Load4(at + 464);
+    o.water_seen = seen.x;
+    o.water_seen_on = seen.y;
+    o.planar_reach = asfloat(seen.z);
+    o.planar_far = asfloat(seen.w);
+    const uint4 gr = b.Load4(at + 512);
+    const uint4 gs = b.Load4(at + 528);
+    o.grass = gr.x;
+    o.grass_on = gr.y;
+    o.grass_base_x = asfloat(gr.z);
+    o.grass_base_z = asfloat(gr.w);
+    o.grass_texel = asfloat(gs.x);
+    o.grass_strength = asfloat(gs.y);
+    o.grass_side = gs.z;
+    o.grass_reach = asfloat(gs.w);
+    const uint4 ed = b.Load4(at + 544);
+    const uint2 es = b.Load2(at + 560);
+    o.edges = ed.x;
+    o.edges_write = ed.y;
+    o.edge_on = ed.z;
+    o.edge_room = ed.w;
+    o.edge_width = es.x;
+    o.edge_height = es.y;
+    return o;
+}
+
+// How much of the sun (x) and of the sky (y) the grass lets through to `world` (camera-relative;
+// foliage.h foliage_sun_through and foliage_sky_through): the leaf over it, by the shade's grid
+// (bilinear between its texels' middles, those with ground known; the top weighted by the leaf),
+// over the ground there.
+float2 grass_through(Extras e, float3 world, float sun_up) {
+    if (e.grass_on == 0u || dot(world.xz, world.xz) >= e.grass_reach * e.grass_reach) {
+        return float2(1.0, 1.0);
+    }
+    const float2 g = (world.xz - float2(e.grass_base_x, e.grass_base_z)) / e.grass_texel - 0.5;
+    const float2 c = floor(g);
+    const float side = float(e.grass_side);
+    if (!(c.x >= 0.0 && c.y >= 0.0 && c.x + 1.0 < side && c.y + 1.0 < side)) {
+        return float2(1.0, 1.0);
+    }
+    const float2 t = g - c;
+    const uint row = e.grass_side;
+    ByteAddressBuffer b = read_buffer(e.grass);
+    const uint at = (uint(c.y) * row + uint(c.x)) * 16u;
+    const float4 a = asfloat(b.Load4(at));
+    const float4 bx = asfloat(b.Load4(at + 16u));
+    const float4 cz = asfloat(b.Load4(at + row * 16u));
+    const float4 d = asfloat(b.Load4(at + row * 16u + 16u));
+    const float4 w = float4((1.0 - t.x) * (1.0 - t.y) * a.w, t.x * (1.0 - t.y) * bx.w, (1.0 - t.x) * t.y * cz.w, t.x * t.y * d.w);
+    const float weight = w.x + w.y + w.z + w.w;
+    if (!(weight > 1e-4)) {
+        return float2(1.0, 1.0);
+    }
+    const float4 leaves = w * float4(a.x, bx.x, cz.x, d.x);
+    const float leaf_sum = leaves.x + leaves.y + leaves.z + leaves.w;
+    if (!(leaf_sum > 0.0)) {
+        return float2(1.0, 1.0);
+    }
+    const float leaf = leaf_sum / weight * e.grass_strength;
+    const float top = dot(leaves, float4(a.y, bx.y, cz.y, d.y)) / leaf_sum;
+    const float ground = dot(w, float4(a.z, bx.z, cz.z, d.z)) / weight;
+    if (!(top > 0.0)) {
+        return float2(1.0, 1.0);
+    }
+    // (Under the ground, fading out a top's height down: a cellar under a meadow is not in it.)
+    const float above = world.y - ground;
+    const float over = leaf * saturate(1.0 - above / top) * saturate(1.0 + above / top);
+    return float2(exp(-0.5 * over / max(sun_up, 0.15)), exp(-0.7 * over));
+}
+
+// How much of the sun the hair near `world` (camera-relative) lets
+// through to it: the nearest grooms' hair, each by its own tile (1: all).
+// A groom shades what lies in the column behind the ball round it, as the
+// sun sees it, and within the ball behind its hair.
+float hair_shade(Extras e, float3 sun_direction, float3 world) {
+    float before = 0.0;
+    if (e.hair_casters == 0u) {
+        return 1.0;
+    }
+    // (As hair.slang takes it for the tiles.)
+    const float3 l = safe_normalize(sun_direction, float3(0.0, 1.0, 0.0));
+    ByteAddressBuffer b = read_buffer(e.hair_grooms);
+    [loop] for (uint i = 0u; i < e.hair_casters; ++i) {
+        // (gpu::HairGroom is 160 bytes, its ball the last 16.)
+        const float4 ball = asfloat(b.Load4(e.hair_grooms_offset + i * 160u + 144u));
+        const float3 q = world - ball.xyz;
+        const float along = dot(q, l);
+        if (along >= ball.w || dot(q, q) - along * along >= ball.w * ball.w) {
+            continue;
+        }
+        // (Fading out by 40 balls' width behind it: so far off a tile's
+        // texels are finer than a pixel, and the head's own shadow is soft.)
+        const float fade = saturate(1.0 - max(-along - ball.w, 0.0) / (40.0 * ball.w));
+        before += fade * hair_before(e.hair_depth, e.hair_opacity, i, in_hair_tile(ball, l, world));
+    }
+    return exp(-before);
+}
+
+// The clouds in front of what a pixel shows `distance` metres away, then
+// the fog over it all (as far as 30 km: the sky's own air does the rest).
+// `first`: metres to the first cloud, `cloud_end`: to where the last ends; `cloud_through`: how much shows through them (1: none there).
+float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pixel, out float through, out float first,
+                      out float cloud_end, out float cloud_through) {
+    // The scene fogged over its whole distance, then the clouds over it,
+    // themselves fogged only over the sunlit air before their light (clouds_at's `air`).
+    // `through`: how much of the scene's own light comes through.
+    // The clear air first (the physical sky's aerial perspective), then the fog.
+    const Air air = aerial_at(s, pixel, distance < 1.0e30 ? distance : 0.0);
+    color = color * air.through + air.light;
+    const float air_through = (air.through.r + air.through.g + air.through.b) * (1.0 / 3.0);
+    const float t = fog_transmittance(s, dir, min(distance, 30000.0));
+    const float3 fog = fog_color(s, dir);
+    // The light in the air (fog_light.slang): the fog within its reach is
+    // darker by the share of it the sun does not reach (light shafts), and
+    // the lamps' and the dust's light is added over it all.
+    const float4 shaft = fog_light_at(s, pixel, distance);
+    const bool shaded = shaft.a < 0.9999;
+    const float shade = shaded ? fog_sun_share(s) * (1.0 - shaft.a) : 0.0;
+    const float reach_t = shaded ? fog_transmittance(s, dir, min(distance, s.fog_light_far)) : 1.0;
+    color = color * t + fog * (1.0 - t - shade * (1.0 - reach_t));
+    through = air_through * t;
+    float cloud_air; // the metres of sunlit air before the clouds' light
+    const float4 cloud = clouds_at(s, pixel, distance, first, cloud_end, cloud_air);
+    cloud_through = cloud.a;
+    if (cloud.a >= 0.9999) {
+        return color + shaft.rgb;
+    }
+    through = air_through * t * cloud.a;
+    const float near_t = fog_transmittance(s, dir, min(cloud_air, 30000.0));
+    const float near_reach_t = shaded ? fog_transmittance(s, dir, min(cloud_air, s.fog_light_far)) : 1.0;
+    // The clouds seen through the air before them (the scene's own air
+    // already holds that part's light, but only as much as the clouds let through).
+    const Air near_air = aerial_at(s, pixel, cloud_air);
+    // (By night as the rods see it: the air's tint over the moonlit clouds goes grey with them.)
+    // Over the sky the air before the clouds is the sky's own, as much of it as the air there
+    // takes out: far clouds fade into the sky behind them. (The air table's light at a
+    // distance does not meet the sky's past its reach: a far tower was a cut-out filled with a
+    // darker blue.) Over the scene, the table's.
+    const float3 veil = distance >= 1.0e30 ? color * (float3(1.0, 1.0, 1.0) - near_air.through) : near_air.light;
+    const float3 cloud_light = night_seen_by(s.night, cloud.rgb * near_air.through) + veil * (1.0 - cloud.a);
+    color = color * cloud.a + cloud_light * near_t +
+            fog * ((1.0 - near_t - shade * (1.0 - near_reach_t)) * (1.0 - cloud.a));
+    return color + shaft.rgb;
+}
+
+float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pixel, out float through) {
+    float first;
+    float cloud_end;
+    float cloud_through;
+    return clouds_and_fog(s, color, dir, distance, pixel, through, first, cloud_end, cloud_through);
+}
+
+// The sky's part over what a pixel shows: clouds, fog, a lightning bolt, then what falls.
+// (`bolt`: false for what is blended over a scene that holds the bolt already: particles.)
+float3 under_sky(Sky s, float3 color, float3 dir, float distance, uint2 pixel, out float through, bool bolt = true) {
+    float first;
+    float cloud_end;
+    float cloud_through;
+    color = clouds_and_fog(s, color, dir, distance, pixel, through, first, cloud_end, cloud_through);
+    if (bolt) {
+        color += bolt_glow(s, dir, distance, first, cloud_end, cloud_through);
+    }
+    return apply_falling(s, color, dir, distance);
+}
+
+// The lamps' light on a particle (or a raindrop or flake) at `p` (camera-relative), seen from the
+// camera along `v`: as a soft ball, lit a little on its far side too.
+float3 lamps_on_ball(Extras e, Frame f, float2 position, float3 p, float view_z, float3 v) {
+    float3 sum = float3(0.0, 0.0, 0.0);
+    if (e.local.count == 0u) {
+        return sum;
+    }
+    ByteAddressBuffer b = read_buffer(e.local.buffer);
+    const uint2 listed = light_cluster(e.local, b, position, f.width, f.height, view_z);
+    [loop] for (uint i = 0; i < listed.y; ++i) {
+        const uint index = b.Load(e.local.entries + (listed.x + i) * 4u);
+        const LocalLight lamp = load_light(b, e.local.lights + index * k_light_bytes);
+        const float3 to_light = lamp.position - p;
+        const float d2 = dot(to_light, to_light);
+        if (d2 >= lamp.range * lamp.range || d2 < 1e-8) {
+            continue;
+        }
+        const float3 l = to_light * rsqrt(d2);
+        float falloff = light_falloff(lamp, to_light, l);
+        if (falloff <= 0.0) {
+            continue;
+        }
+        if (lamp.shadow != 0u && e.local.atlas_on != 0u) {
+            falloff *= light_shadow(e.local, b, lamp, p, l);
+        }
+        const float wrap = 0.25 + 0.75 * saturate(0.5 - 0.5 * dot(v, l));
+        sum += lamp.color * (falloff * wrap / 3.14159265);
+    }
+    return sum;
+}
+
+// The same, the drops in the sun's shadow (a flake under a roof's eave, in
+// a wood) and lit by the lamps (snow round a street light at night): both
+// taken once a pixel, where drops are seen.
+float3 under_sky_lit(Sky s, Extras e, Frame f, float3 color, float3 dir, float distance, uint2 pixel, out float through,
+                     bool bolt = true) {
+    float first;
+    float cloud_end;
+    float cloud_through;
+    color = clouds_and_fog(s, color, dir, distance, pixel, through, first, cloud_end, cloud_through);
+    if (bolt) {
+        color += bolt_glow(s, dir, distance, first, cloud_end, cloud_through);
+    }
+    const Falling drops = falling_drops(s, color, dir, distance);
+    if (drops.seen <= 1.0 / 512.0) {
+        return drops.color;
+    }
+    const float3 at = drops.at / drops.seen;
+    float3 lit = drops.color;
+    // (The sun's shadow looked up only where its share shows: by night, under
+    // a deck, at a low sun, the sky's light alone; the plain lookup, unsoftened.)
+    if (dot(drops.sun - 0.05 * drops.color, float3(0.2126, 0.7152, 0.0722)) > 1e-5) {
+        const float3 l = f.sun_direction.xyz;
+        const float pixel_size = length(at) * 2.0 / max(f.p11 * f.height, 1e-6);
+        lit += drops.sun * sun_visibility(e.shadows, at, l, l, pixel_size * shown_pixels(f), false, false);
+    } else {
+        lit += drops.sun;
+    }
+    if (drops.lamp > 0.0) {
+        const float view_z = -dot(f.view_rows[2].xyz, at);
+        lit += lamps_on_ball(e, f, float2(pixel) + 0.5, at, view_z, dir) * drops.lamp;
+    }
+    return lit;
+}
+
+// Dust in the air: soft balls (gpu::GpuDustPuff, centres camera-relative)
+// whose density falls as (1 - r^2 / R^2)^2 from the centre, taken along the
+// ray exactly from the camera to what the pixel shows `scene_t` metres
+// away, over `color`, lit by the sun (scattered about evenly, a little
+// forward, and again inside the cloud) and by the sky and ground round it.
+// `through` (how much of the scene's own light comes through) thins alike.
+float dust_integral(float s, float a, float k) {
+    // The antiderivative of (a - s^2 k)^2.
+    const float s2k = s * s * k;
+    return s * (a * a - s2k * (2.0 * a / 3.0 - s2k / 5.0));
+}
+
+// The dust's part along a ray: `trans` of what is behind comes through,
+// and `scatter` (radiance) is added over it.
+void dust_along(Extras e, Frame f, float3 dir, float scene_t, out float trans, out float3 scatter) {
+    trans = 1.0;
+    scatter = float3(0.0, 0.0, 0.0);
+    if (e.dust_count == 0u) {
+        return;
+    }
+    ByteAddressBuffer puffs = read_buffer(e.dust_puffs);
+    float depth = 0.0;
+    float3 tint = float3(0.0, 0.0, 0.0);
+    const uint count = min(e.dust_count, 32u);
+    for (uint i = 0u; i < count; ++i) {
+        const uint at = e.dust_offset + i * 32u;
+        const float4 cr = asfloat(puffs.Load4(at));
+        const float4 cd = asfloat(puffs.Load4(at + 16u));
+        const float r2 = cr.w * cr.w;
+        const float tc = dot(cr.xyz, dir);
+        const float3 across = cr.xyz - dir * tc; // (not |c|^2 - tc^2: that cancels far off)
+        const float b2 = dot(across, across);
+        if (b2 >= r2) {
+            continue;
+        }
+        const float a = 1.0 - b2 / r2;
+        const float h = cr.w * sqrt(a);
+        const float s0 = max(-h, -tc);
+        const float s1 = min(h, scene_t - tc);
+        if (s1 <= s0) {
+            continue;
+        }
+        const float k = 1.0 / r2;
+        const float d = cd.w * max(dust_integral(s1, a, k) - dust_integral(s0, a, k), 0.0);
+        depth += d;
+        tint += cd.rgb * d;
+    }
+    if (!(depth > 1e-5)) {
+        return;
+    }
+    trans = exp(-min(depth, 60.0));
+    const float mu = dot(dir, f.sun_direction.xyz);
+    const float phase = (1.0 + 0.5 * mu) / (4.0 * 3.14159265);
+    float3 below;
+    float3 above;
+    ambient_light2(f, float3(0.0, -1.0, 0.0), float3(0.0, 1.0, 0.0), below, above);
+    below += flash_light(f, float3(0.0, -1.0, 0.0)); // (lightning's flash: its own light, this frame's)
+    above += flash_light(f, float3(0.0, 1.0, 0.0));
+    const float3 light = f.sun_light.rgb * (2.0 * phase) + lerp(below, above, 0.6);
+    scatter = (tint / depth) * light * (1.0 - trans);
+}
+
+float3 apply_dust(Extras e, Frame f, float3 color, float3 dir, float scene_t, inout float through) {
+    float trans;
+    float3 scatter;
+    dust_along(e, f, dir, scene_t, trans, scatter);
+    through *= trans;
+    return color * trans + scatter;
+}
+
