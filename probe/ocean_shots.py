@@ -102,17 +102,28 @@ def main():
             say(f"beach chosen: waterline ({wx:.0f}, {wz:.0f}), slope {slope:.3f}")
             out = min(1.2 / max(slope, 0.01), 60.0)  # metres out to about where a wave breaks
             ground = tool("get_terrain", {"points": [[wx - 6.0, wz]]})["heights"][0] or level
-            back = tool("get_terrain", {"points": [[wx - 14.0, wz]]})["heights"][0] or level
+            # The way out to sea here (down the bed's slope) and the way along the shore: the coast bends, and
+            # views laid along the map's axes looked at the land (PC water_ocean2).
+            g = tool("get_terrain", {"points": [[wx + 6.0, wz], [wx - 6.0, wz], [wx, wz + 6.0], [wx, wz - 6.0]]})["heights"]
+            g = [level if h is None else h for h in g]
+            sx, sz = g[1] - g[0], g[3] - g[2]
+            n = math.hypot(sx, sz) or 1.0
+            sx, sz = sx / n, sz / n
+            tx, tz = -sz, sx
+
+            def at(sea, along, up):
+                return [wx + sea * sx + along * tx, level + up, wz + sea * sz + along * tz]
+
+            back = tool("get_terrain", {"points": [at(-14.0, 0.0, 0.0)[0::2]]})["heights"][0] or level
             views = [
-                # (From the dry sand, 14 m back: the whole surf in front. From 6 m the foreground was all foam.)
-                ("beach", [wx - 14.0, max(back, level) + 2.0, wz], [wx + 40.0, level - 2.0, wz + 6.0]),
-                # (Standing in the surf a little outside where the waves break, looking along them: their profile.)
-                ("side", [wx + 0.8 * out, level + 0.9, wz - 12.0], [wx + 0.8 * out - 2.0, level + 0.3, wz + 30.0]),
-                ("sidein", [wx + 0.4 * out, level + 1.2, wz - 12.0], [wx + 0.4 * out + 2.0, level + 0.2, wz + 30.0]),
-                ("top", [wx + 0.5 * out, level + 24.0, wz - 1.0], [wx + 0.5 * out + 0.5, level, wz]),
-                # (From over the water, a gull's view down the surf.)
-                ("over", [wx + 6.0, level + 9.0, wz - 45.0], [wx + 0.6 * out, level, wz + 15.0]),
-                ("sea", [wx + 2.2 * out, level + 2.5, wz - 5.0], [wx, level, wz + 10.0]),
+                ("beach", at(-14.0, 0.0, max(back - level, 0.0) + 2.0), at(40.0, 6.0, -2.0)),
+                # (Standing in the surf looking along the waves: their profile, the fold if there is one.)
+                ("side", at(0.8 * out, -10.0, 0.9), at(0.8 * out, 30.0, 0.3)),
+                ("sidein", at(0.45 * out, -8.0, 1.1), at(0.6 * out, 30.0, 0.2)),
+                ("top", at(0.5 * out, -1.0, 24.0), at(0.5 * out + 0.5, 0.0, 0.0)),
+                # (A gull's view down the surf from over the water.)
+                ("over", at(1.3 * out, -40.0, 9.0), at(0.5 * out, 15.0, 0.0)),
+                ("sea", at(2.2 * out, -5.0, 2.5), at(0.0, 10.0, 0.0)),
             ]
             tool("set_time", {"on": True, "hours": 12.5, "speed": 0})
             for wind_name, speed in (("light", 2.0), ("fresh", 9.0)):
