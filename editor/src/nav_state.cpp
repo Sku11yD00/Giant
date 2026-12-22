@@ -510,7 +510,9 @@ void NavState::follow_loose(const world::Scene& scene) {
     }
 }
 
-void NavState::follow_links(const world::Scene& scene) {
+void NavState::follow_links(const world::Scene& scene, bool sure) {
+    if (!sure && m_links_frame == m_frame && scene.nav_links.size() == m_links.size()) return;
+    m_links_frame = m_frame;
     if (scene.nav_links == m_links) return; // (none in most worlds: two empty lists)
     m_links = scene.nav_links;
     std::vector<nav::Link> links;
@@ -753,7 +755,7 @@ const nav::NavTile* NavState::tile_now(const world::Scene& scene, world::CellCoo
 
 std::unique_ptr<nav::PathSearch> NavState::find_path_now(const world::Scene& scene, const DVec3& from, const DVec3& to,
                                                          u32 max_tiles_now, u32* built, bool* stale, u64 work_now, u64* work) {
-    follow_links(scene);
+    follow_links(scene, false);
     follow_water(scene);
     refollow(scene, m_refollow.size()); // a kit or mesh changed just now: its users as they are (a command)
     u32 made = 0;

@@ -56,9 +56,15 @@ Json walker_json(world::EntityId id, const WalkerState::Walker& w) {
                                {"seconds", w.crossing->seconds},
                                {"done", w.crossing->done}};
     }
+    // The links still ahead on its way (each its place in get_nav_links when the way was found).
     Json links = Json::array();
-    for (usize k = 0; k < w.link_kinds.size() && w.link_kinds.size() == w.follow.path().size(); ++k) {
-        if (w.link_kinds[k] != 0) links.push_back(Json{{"corner", k}, {"link", w.link_ids[k]}});
+    for (const u32 link : w.rest_links) {
+        if (link != nav::k_no_link) links.push_back(link);
+    }
+    if (w.crossing) {
+        for (usize k = 1; k < w.crossing->rest_links.size(); ++k) {
+            if (w.crossing->rest_links[k] != nav::k_no_link) links.push_back(w.crossing->rest_links[k]);
+        }
     }
     if (!links.empty()) out["links"] = std::move(links);
     if (w.size != 1.0f) {

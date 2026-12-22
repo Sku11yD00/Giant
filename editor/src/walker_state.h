@@ -94,10 +94,12 @@ public:
         float fall = 0.0f;      // striding: metres a second down
         bool grounded = false;  // striding: stood on the ground after its last step
         bool waiting = false; // striding: nothing under it at its last step (it waits; not stuck while ground there is on its way)
-        // Nav links on its way (world::NavLink): per corner of its path, 0 (walked to) or 1 + the
-        // kind of the link that comes to it, and the link's place in the scene's list.
-        std::vector<u8> link_kinds;
-        std::vector<u32> link_ids;
+        // Nav links on its way (world::NavLink): its path is walked a stretch at a time. `follow`
+        // has the stretch up to where the next link is taken; `rest` is its way from that link's
+        // far end on (empty: no link ahead), `rest_links` per corner of it the link that comes to
+        // it (its place in the scene's list; nav::k_no_link: walked).
+        std::vector<DVec3> rest;
+        std::vector<u32> rest_links;
         // Crossing one now: moved along it (not steered), from where it left the ground to the
         // link's far end.
         struct Crossing {
@@ -107,6 +109,8 @@ public:
             float arc = 0.0f;     // metres its hop rises over the straight line, at the middle
             world::NavLinkKind kind = world::NavLinkKind::jump;
             u32 link = 0;         // its place in the scene's list when taken
+            std::vector<DVec3> rest; // its way on from where it lands (emptied if it is given another meanwhile)
+            std::vector<u32> rest_links;
         };
         std::optional<Crossing> crossing;
         double link_wait = 0.0; // simulated seconds it has waited for the far end of the link before it to be free
@@ -248,6 +252,10 @@ private:
     void stride(Walker& w, u32 steps);
     // Its path's links, from the search that found it (after follow.set_path).
     static void take_links(const world::Scene& scene, const std::vector<u32>& links, Walker& w);
+    // Forgets the links ahead (its path is another's now, or none).
+    static void drop_way(Walker& w);
+    // Where a way looked for now starts: its feet, or where it lands if it is over a link.
+    static DVec3 from_where(const Walker& w);
     u64 m_crossed = 0;
 
     PhysicsState& m_physics;

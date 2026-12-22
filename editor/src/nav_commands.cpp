@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -81,12 +82,38 @@ Json links_report(EditorState& state, const Json& args = Json::object()) {
     return out;
 }
 
+// One link put at `index` in place of the one there (`before`; none: added there) or taken out
+// (`after` none); the undo history keeps that link alone, not the list.
+void put_link(EditorState& state, CommandContext& context, usize index, std::optional<world::NavLink> before,
+              std::optional<world::NavLink> after) {
+    const auto apply = [&state, index](const std::optional<world::NavLink>& from, const std::optional<world::NavLink>& to) {
+        std::vector<world::NavLink>& links = state.scene.nav_links;
+        if (index > links.size()) return;
+        const auto at = links.begin() + static_cast<std::ptrdiff_t>(index);
+        if (from && to && index < links.size()) links[index] = *to;
+        else if (!from && to) links.insert(at, *to);
+        else if (from && !to && index < links.size()) links.erase(at);
+        if (state.nav != nullptr) state.nav->follow_links(state.scene);
+    };
+    apply(before, after);
+    context.record(scene_change(
+        state, [apply, before, after] { apply(after, before); }, [apply, before, after] { apply(before, after); }));
+}
+
 void put_links(EditorState& state, CommandContext& context, std::vector<world::NavLink> to) {
     std::vector<world::NavLink> before = state.scene.nav_links;
     state.scene.nav_links = to;
+    if (state.nav != nullptr) state.nav->follow_links(state.scene);
     context.record(scene_change(
-        state, [&state, before = std::move(before)] { state.scene.nav_links = before; },
-        [&state, to = std::move(to)] { state.scene.nav_links = to; }));
+        state,
+        [&state, before = std::move(before)] {
+            state.scene.nav_links = before;
+            if (state.nav != nullptr) state.nav->follow_links(state.scene);
+        },
+        [&state, to = std::move(to)] {
+            state.scene.nav_links = to;
+            if (state.nav != nullptr) state.nav->follow_links(state.scene);
+        }));
 }
 
 Json link_name_schema() { return {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_name_bytes}}; }
@@ -98,16 +125,19 @@ void register_nav_commands(ai::CommandRegistry& registry, EditorState& state) {
         {"set_nav_link",
          "Makes or changes a nav link, by `name`: a way for walkers the ground does not give, from `from` to `to` "
          "([x, y, z] world metres: where one stands at each end; the ground's own height there is what the walkers "
-         "use), 0.5 to 64 m apart over the ground. `kind` says how a walker crosses: jump (default: a hop in an arc, "
-         "over a gap or up onto a ledge), drop (a step off and a fall: down a ledge), climb (straight along it at "
-         "half its walking pace: a ladder, a rope). `both_ways` (default false: taken from `from` only). `cost` (0 "
-         "to 10000, default 0): metres counted on top of its length, so walkers take it only where the way round is "
-         "that much longer. `enabled` false: as if it were not there (a drawbridge up). Paths (find_path, walk_to, "
-         "people) take a link as they take a step, short ways and long; each end must be on walkable ground to be "
-         "used (get_nav_links `stands`). Walkers on a way already found keep it. A walker crossing is moved along "
-         "the link (it collides with nothing meanwhile), then walks on; a giant that strides does not use links. "
-         "At most 4096 links. Fields left out of a change stay; a new link needs `from` and `to`. Saved with the "
-         "scene or world. Undoable. Returns the link as get_nav_links shows it.",
+         "use, the y given is not), 1 to 64 m apart over the ground. `kind` says how a walker crosses: jump (default: "
+         "a hop in an arc, over a gap or up onto a ledge), drop (a step off and a fall: down a ledge; taken upwards, "
+         "with `both_ways`, it is climbed), climb (straight along it at half its walking pace: a ladder, a rope). "
+         "`both_ways` (default false: taken from `from` only). `cost` (0 to 10000, default 0): metres counted on top "
+         "of its length, so walkers take it only where the way round is that much longer. `enabled` false: as if it "
+         "were not there (a drawbridge up). Paths (find_path, walk_to, followers) take a link as they take a step, "
+         "short ways and long; each end must be on walkable ground to be used (get_nav_links `stands`). With links a "
+         "way found may be a little longer than the shortest there is. People on their routes between places walk "
+         "the roads, not the links. Walkers on a way already found keep it. A walker crossing is moved along the "
+         "link whatever stands in between (walls do not stop it), then walks on; it waits up to 3 s for one walking "
+         "where it would land; a giant that strides does not use links. At most 4096 links. Fields left out of a "
+         "change stay; a new link needs `from` and `to`. Saved with the scene or world. Undoable. Returns the link "
+         "as get_nav_links shows it.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"name"}},
@@ -122,18 +152,21 @@ void register_nav_commands(ai::CommandRegistry& registry, EditorState& state) {
          false,
          [&state](const Json& args, CommandContext& context) {
              const std::string name = args["name"].get<std::string>();
-             std::vector<world::NavLink> to = state.scene.nav_links;
-             auto at = std::find_if(to.begin(), to.end(), [&](const world::NavLink& l) { return l.name == name; });
-             if (at == to.end()) {
+             const std::vector<world::NavLink>& have = state.scene.nav_links;
+             const auto at = std::find_if(have.begin(), have.end(), [&](const world::NavLink& o) { return o.name == name; });
+             const usize index = static_cast<usize>(at - have.begin());
+             std::optional<world::NavLink> before;
+             world::NavLink l;
+             if (at == have.end()) {
                  if (!args.contains("from") || !args.contains("to")) return CommandResult::failure("a new link needs `from` and `to`");
-                 if (to.size() >= world::k_max_nav_links) {
+                 if (have.size() >= world::k_max_nav_links) {
                      return CommandResult::failure("there are " + std::to_string(world::k_max_nav_links) + " links already (the most): remove one");
                  }
-                 to.push_back({});
-                 at = to.end() - 1;
-                 at->name = name;
+                 l.name = name;
+             } else {
+                 before = *at;
+                 l = *at;
              }
-             world::NavLink& l = *at;
              if (args.contains("from")) l.from = point_of(args["from"]);
              if (args.contains("to")) l.to = point_of(args["to"]);
              if (args.contains("kind")) l.kind = *world::nav_link_kind_from_string(args["kind"].get<std::string>());
@@ -142,8 +175,7 @@ void register_nav_commands(ai::CommandRegistry& registry, EditorState& state) {
              if (args.contains("enabled")) l.enabled = args["enabled"].get<bool>();
              if (std::string problem = world::nav_link_problem(l); !problem.empty()) return CommandResult::failure(std::move(problem));
              const world::NavLink made = l;
-             if (to != state.scene.nav_links) put_links(state, context, std::move(to));
-             if (state.nav != nullptr) state.nav->follow_links(state.scene);
+             if (!before || !(*before == l)) put_link(state, context, index, std::move(before), std::move(l));
              return CommandResult::success(link_json(state, made));
          }});
     add(registry,
@@ -155,19 +187,19 @@ void register_nav_commands(ai::CommandRegistry& registry, EditorState& state) {
               {"properties", {{"name", link_name_schema()}, {"all", {{"type", "boolean"}}}}}},
          false,
          [&state](const Json& args, CommandContext& context) {
-             std::vector<world::NavLink> to;
              if (args.value("all", false)) {
                  if (args.contains("name")) return CommandResult::failure("give `name` or `all`, not both");
+                 if (!state.scene.nav_links.empty()) put_links(state, context, {});
              } else {
                  if (!args.contains("name")) return CommandResult::failure("give the link's `name` (or `all` true)");
                  const std::string name = args["name"].get<std::string>();
-                 to = state.scene.nav_links;
-                 const auto at = std::find_if(to.begin(), to.end(), [&](const world::NavLink& l) { return l.name == name; });
-                 if (at == to.end()) return CommandResult::failure("there is no link '" + name + "'");
-                 to.erase(at);
+                 const std::vector<world::NavLink>& have = state.scene.nav_links;
+                 const auto at = std::find_if(have.begin(), have.end(), [&](const world::NavLink& o) { return o.name == name; });
+                 if (at == have.end()) return CommandResult::failure("there is no link '" + name + "'");
+                 const usize index = static_cast<usize>(at - have.begin());
+                 world::NavLink before = *at;
+                 put_link(state, context, index, std::move(before), std::nullopt);
              }
-             if (to != state.scene.nav_links) put_links(state, context, std::move(to));
-             if (state.nav != nullptr) state.nav->follow_links(state.scene);
              return CommandResult::success(links_report(state));
          }});
     add(registry,

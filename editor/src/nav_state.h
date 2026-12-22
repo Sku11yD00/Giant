@@ -126,7 +126,9 @@ public:
     // The scene's nav links (world::NavLink: those enabled) given to the map when they change; a link's
     // id in the map is its place in scene.nav_links. update does it each frame; a command that reads the
     // map just after changing them calls it first.
-    void follow_links(const world::Scene& scene);
+    // `sure` false: a second look within a frame goes by the links' count alone (three hundred walkers
+    // sent in one frame do not each compare four thousand links).
+    void follow_links(const world::Scene& scene, bool sure = true);
     usize building() const { return m_building.size(); }
     usize stale() const { return m_dirty.size(); }
     u64 tiles_built() const { return m_built; } // ever
@@ -173,6 +175,7 @@ private:
     JobSystem m_jobs{2};
     nav::NavMap m_map;
     std::vector<world::NavLink> m_links; // the scene's, as last given to the map
+    u64 m_links_frame = ~u64{0};         // the frame they were last compared whole
     u64 m_scene = 0;
     // Each entity's obstacles and the cells they reach; each cell's entities.
     struct Placed {

@@ -98,6 +98,13 @@ GIANT_TEST("nav links: set_nav_link makes a way over a wall that find_path takes
     r = f.run("remove_nav_link", {{"name", "ladder"}});
     GIANT_CHECK(r.ok && r.value["count"] == 1 && f.path(west, east)["state"] == "failed");
     GIANT_CHECK(f.run("remove_nav_link", {{"all", true}}).ok && f.state.scene.nav_links.empty());
+    // Undone and redone: one link at a time, in its place in the list.
+    GIANT_CHECK(f.commands.undo() && f.state.scene.nav_links.size() == 1 && f.state.scene.nav_links[0].name == "over");
+    GIANT_CHECK(f.commands.undo() && f.state.scene.nav_links.size() == 2 && f.state.scene.nav_links[1].name == "ladder");
+    GIANT_CHECK(f.path(west, east)["state"] == "found");
+    GIANT_CHECK(f.commands.undo() && f.state.scene.nav_links.size() == 1 && f.path(west, east)["state"] == "failed");
+    GIANT_CHECK(f.commands.redo() && f.state.scene.nav_links.size() == 2 && f.path(west, east)["state"] == "found");
+    GIANT_CHECK(f.commands.redo() && f.commands.redo() && f.state.scene.nav_links.empty());
     // Many links cost a search nothing it can notice: 2,000 far from the way, one on it.
     std::vector<world::NavLink> many;
     for (int k = 0; k < 2000; ++k) {
@@ -129,6 +136,10 @@ GIANT_TEST("nav links: a walker hops a jump link in an arc and walks on; a crowd
         highest = std::max(highest, y);
         if (w.contains("crossing")) {
             crossing_seen = true;
+            // (A save, or a way asked for now, goes by where it lands.)
+            const auto stands = f.walkers.standing(p);
+            GIANT_CHECK(stands && stands->feet.x > 33.0 && std::fabs(stands->feet.y) < 0.05);
+            GIANT_CHECK(f.walkers.feet_of(f.state.scene, p)->x > 33.0);
             GIANT_CHECK(w["crossing"]["kind"] == "jump" && w["crossing"]["to"][0].get<double>() > 33.0);
         } else if (std::fabs(x - 32.0) < 0.2 && y < 0.05) {
             in_wall_on_ground = true;
