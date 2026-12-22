@@ -610,6 +610,17 @@ usize Forest::lay(std::vector<Topple>& lays) {
     return laid;
 }
 
+Forest::Log* Forest::log_of(BodyId body, const LogAt& at) {
+    const auto cell = m_cells.find(at.cell);
+    if (cell == m_cells.end()) return nullptr;
+    std::vector<Log>& logs = cell->second.logs;
+    if (at.index < logs.size() && logs[at.index].body == body) return &logs[at.index];
+    for (Log& l : logs) { // (moved in the list since: found the long way)
+        if (l.body == body) return &l;
+    }
+    return nullptr;
+}
+
 void Forest::settle() {
     // Falling trees come to rest: asleep, they cost the steps nothing (and
     // wake, falling again, when what they rest on goes).
@@ -674,17 +685,16 @@ usize Forest::after_step() {
                 position = s->position;
                 rotation = s->rotation;
             }
-            for (Log& l : m_cells.at(log->second).logs) {
-                if (l.body != body) continue;
+            if (Log* const found = log_of(body, log->second)) {
+                Log& l = *found;
                 // (Woken where it lies and not moved: not shown as moving for that.)
                 const bool same = l.at.position == position && l.at.rotation == rotation;
                 if (l.moving || !same) m_now_moving.push_back(body);
-                if (same) break;
+                if (same) continue;
                 l.moving = true;
                 l.at.position = position;
                 l.at.rotation = rotation;
-                if (std::find(logs_moved.begin(), logs_moved.end(), log->second) == logs_moved.end()) logs_moved.push_back(log->second);
-                break;
+                if (std::find(logs_moved.begin(), logs_moved.end(), log->second.cell) == logs_moved.end()) logs_moved.push_back(log->second.cell);
             }
             continue;
         }
@@ -730,11 +740,9 @@ usize Forest::after_step() {
             continue;
         }
         if (const auto log = m_by_log.find(body); log != m_by_log.end()) {
-            for (Log& l : m_cells.at(log->second).logs) {
-                if (l.body != body) continue;
-                l.moving = false;
-                if (std::find(logs_moved.begin(), logs_moved.end(), log->second) == logs_moved.end()) logs_moved.push_back(log->second);
-                break;
+            if (Log* const l = log_of(body, log->second)) {
+                l->moving = false;
+                if (std::find(logs_moved.begin(), logs_moved.end(), log->second.cell) == logs_moved.end()) logs_moved.push_back(log->second.cell);
             }
             continue;
         }
@@ -881,7 +889,7 @@ void Forest::clear() {
             if (c.stump != k_no_body) gone.push_back(c.stump);
         }
     }
-    for (const auto& [body, coord] : m_by_log) gone.push_back(body);
+    for (const auto& [body, at] : m_by_log) gone.push_back(body);
     std::sort(gone.begin(), gone.end()); // the same order every run
     m_physics.remove_many(gone, false);
     forget();
@@ -1026,7 +1034,12 @@ void Forest::show_logs(world::CellCoord coord, const Cell& cell) {
     fc.serial = cell.serial;
     fc.logs.clear();
     fc.logs.reserve(cell.logs.size());
-    for (const Log& l : cell.logs) fc.logs.push_back({cell.trees[l.tree].spot.point, l.index, l.at, l.moving});
+    for (u32 k = 0; k < cell.logs.size(); ++k) {
+        const Log& l = cell.logs[k];
+        fc.logs.push_back({cell.trees[l.tree].spot.point, l.index, l.at, l.moving});
+        if (l.body == k_no_body) continue;
+        if (const auto at = m_by_log.find(l.body); at != m_by_log.end()) at->second = {coord, k};
+    }
 }
 
 void Forest::make_logs(world::CellCoord coord, Cell& cell, Chop& chop) {
@@ -1089,7 +1102,7 @@ void Forest::make_logs(world::CellCoord coord, Cell& cell, Chop& chop) {
             if (ids[k] == k_no_body) {
                 ++m_refused;
             } else {
-                m_by_log[ids[k]] = coord;
+                m_by_log[ids[k]] = {coord, 0}; // (its place: show_logs, below)
             }
         }
     }

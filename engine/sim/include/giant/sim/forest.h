@@ -360,7 +360,14 @@ private:
     std::vector<BodyId> m_now_moving;
     std::vector<BodyId> m_doomed; // bodies no tree has now, to go within the syncs' budget
     usize m_stumps = 0;           // stumps' bodies in the world (Chop::stump)
-    std::unordered_map<BodyId, world::CellCoord> m_by_log; // logs' bodies
+    // Logs' bodies: the cell, and where in its logs (kept by show_logs; looked at again where it
+    // is used: a wood of logs in one cell is not searched through for each that rolls).
+    struct LogAt {
+        world::CellCoord cell;
+        u32 index = 0;
+    };
+    std::unordered_map<BodyId, LogAt> m_by_log;
+    Log* log_of(BodyId body, const LogAt& at);
     u64 m_steps = 0;              // after_step calls
     u32 m_regrown = 0;
     FallenTrees m_fallen;
