@@ -5,6 +5,7 @@
 #include "mesh_library.h"
 #include "road_meshes.h"
 #include "road_scars.h"
+#include "road_wear.h"
 #include "terrain_meshes.h"
 
 #include "giant/core/jobs.h"
@@ -195,6 +196,8 @@ struct SceneFrame {
     // What stomps left on roads and trails (road_scars.h; null: none), drawn with their cells' ground.
     RoadScars* road_scars = nullptr;
     std::vector<const RoadScar*> scar_scratch;
+    // Wear along roads and trails near the camera (road_wear.h; null: none), with their cells' ground.
+    RoadWear* road_wear = nullptr;
     std::vector<std::array<u32, 4>> material_textures; // per material
     // Each material's own two_sided and alpha_cutoff (materials[i] has them
     // only while the material is used: each kind is a raster pass).

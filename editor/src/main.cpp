@@ -79,6 +79,7 @@
 #include "key_binds.h"
 #include "translations.h"
 #include "camera_rigs.h"
+#include "photo_mode.h"
 #include "trigger_state.h"
 #include "order_state.h"
 #include "ride_state.h"
@@ -676,6 +677,8 @@ int run(const Options& options) {
     road_scars.chunk_mesh = renderer->builtin(render::BuiltinMesh::cube);
     state.road_meshes = &road_meshes;
     state.road_scars = &road_scars;
+    editor::RoadWear road_wear; // cracks, patches, potholes, ruts and mud holes along roads and trails
+    state.road_wear = &road_wear;
     state.terrain_meshes = &terrain_meshes;
     state.machine_memory = platform::physical_memory();
     editor::TerrainPaintSync terrain_paint; // the tiles' paint, handed to the renderer
@@ -695,6 +698,7 @@ int run(const Options& options) {
     editor::FarScatter far_scatter(renderer.get()); // after the renderer: released first
     state.far_scatter = &far_scatter;
     editor::WeatherState weather;
+    world::LightningLimit lightning_limit; // the land's flashes, kept safe to look at
     state.weather = &weather;
     editor::ClockState time_of_day; // the time of day shown (play moves it on)
     state.clock = &time_of_day;
@@ -774,6 +778,12 @@ int run(const Options& options) {
     state.translations = &translations;
     editor::CameraRigs camera_rigs; // rigs and shake over the player's view (set_camera_rig)
     state.camera_rigs = &camera_rigs;
+    editor::PhotoMode photo; // the view flown round a stopped game (set_photo_mode)
+    state.photo = &photo;
+    editor::PhotoWriter photo_writer; // its pictures encoded and written off this thread
+    state.photo_writer = &photo_writer;
+    // (A game: beside the person's settings, a folder theirs to write; the editor: its working folder's.)
+    if (!kept_in.empty()) state.photo_folder = path_from_utf8(kept_in).parent_path() / "photos";
     editor::TriggerState triggers; // trigger zones while playing (set_trigger)
     state.triggers = &triggers;
     animation.grown = &growth.poses();
@@ -882,7 +892,7 @@ int run(const Options& options) {
     state.game_ui = &game_ui;
     editor::GameMenus menus(state); // the pause, saves and settings menus, on the game UI
     // (Made once: asked before each bound key's command, see key_binds.handle_input below.)
-    const std::function<bool()> keys_may_run = [&play, &menus] { return play.playing() && !menus.paused(); };
+    const std::function<bool()> keys_may_run = [&play, &menus, &photo] { return play.playing() && !menus.paused() && !photo.on(); };
     state.menus = &menus;
     if (!options.game.empty()) {
         menus.set_settings(kept);
@@ -897,6 +907,7 @@ int run(const Options& options) {
     scene_frame.textures = &textures;
     scene_frame.roads = &road_meshes;
     scene_frame.road_scars = &road_scars;
+    scene_frame.road_wear = &road_wear;
     physics.take_frame_changes = [&scene_frame] { return scene_frame.take_for_followers(); };
     editor::EditorPanels panels(commands, state, log_history);
     // After the registry, so scripts' OnStop can still run commands.
@@ -1031,6 +1042,7 @@ int run(const Options& options) {
             terrain_meshes.more_workers = loading ? editor::MoreWorkers::for_loading() : 0u;
             ground_relief.builds = loading ? 4u : 1u; // (its four workers: a build is most of a second of one)
             road_meshes.set_budgets(loading);
+            road_wear.set_budgets(loading);
         }
         terrain_meshes.set_camera(state.camera.position); // (far tiles coarser: TerrainMeshes::coarse_far)
         terrain_meshes.update(state.scene.terrain);
@@ -1121,6 +1133,8 @@ int run(const Options& options) {
             cutscenes.aim(state.scene);
             cutscenes.apply_camera(state.camera);
         }
+        // Photo mode: this frame is drawn from its view; the game's camera is the player's again after.
+        const editor::PhotoView photo_view(photo, state.camera);
         const std::vector<world::EntityId> grown_ids = growth.take_moved();
         moved.insert(moved.end(), grown_ids.begin(), grown_ids.end());
         const std::vector<world::CellCoord> tree_redraw = physics.take_tree_redraw();
@@ -1133,13 +1147,28 @@ int run(const Options& options) {
         mark(editor::FramePhase::scene);
         render::FrameInput input;
         input.view = editor::to_view(state.camera);
+        input.view.orientation = photo.tilted(input.view.orientation); // (photo mode's tilt: the picture's alone)
         // The sun (or at night the moon) where the clock puts it.
         const editor::ClockLight lit = editor::clock_light(state.scene.lighting, time_of_day.shown());
         input.lighting = editor::weather_lighting(lit.lighting, weather.shown(), lit.daylight);
         input.sky = editor::weather_sky(lit.lighting, weather.shown(), weather.cloud_offset(), weather.ground(),
                                         weather.time());
-        editor::weather_storms(input.sky, weather.shown(), weather.storm_offset(), input.view.position,
-                               weather.time());
+        const float lightning = editor::weather_storms(
+            input.sky, weather.shown(), weather.storm_offset(), input.view.position, weather.time(),
+            [&state](double x, double z) {
+                if (state.scene.terrain.empty()) return std::numeric_limits<double>::quiet_NaN();
+                return state.scene.terrain.height_at(x, z).value_or(std::numeric_limits<double>::quiet_NaN());
+            },
+            // (Every flash, in the clouds, the bolt's and the land's: at most two strikes shown a
+            // second, whatever the storms do.)
+            &lightning_limit, static_cast<double>(render_seconds));
+        const float flash = lightning;
+        state.bolt_top = input.sky.bolt_top;
+        state.bolt_foot = input.sky.bolt_foot;
+        state.bolt_light = input.sky.bolt_light;
+        if (state.render_settings.lightning && state.render_settings.clouds) {
+            input.lighting.flash = flash * editor::k_lightning_land;
+        }
         editor::clock_sky(input.sky, time_of_day.shown());
         if (!state.scene.terrain.empty()) {
             // (Past the ground's edge, from high up: land of the ground's own colour, not a step to grey.)
@@ -1157,6 +1186,13 @@ int run(const Options& options) {
         // (Flown away from, held: the shot's focus is no longer the view's.)
         state.shot_focus = cutscenes.drives_camera() ? cutscenes.camera_pose().focus : 0.0f;
         if (state.shot_focus > 0.0f) editor::lay_shot_focus(input.settings, cutscenes.camera_pose());
+        // Photo mode's own depth of field, as a shot's.
+        if (photo.on() && photo.shot().focus > 0.0f) {
+            world::CameraPose focused;
+            focused.focus = photo.shot().focus;
+            focused.focus_blur = photo.shot().focus_blur;
+            editor::lay_shot_focus(input.settings, focused);
+        }
         if (cutscene_export.taking_frames()) input.settings.supersampling = cutscene_export.job().supersampling; // (export_cutscene's)
         input.display_peak_nits = state.display.peak_nits;
         // (The far field begins where the far scatter's tiles do, if nearer: they have no mesh to show before it.)
@@ -1331,8 +1367,13 @@ int run(const Options& options) {
         thumbnails.upload();   // pictures finished on its worker, a few a frame
         ui->upload_textures(); // the font's new glyphs, before they are drawn
         ui_lists.clear();
-        if (game_ui.shown()) ui_lists.push_back(game_ui.list()); // under the panels
-        for (const rhi::UiDrawList& l : ui->frame().lists) ui_lists.push_back(l);
+        // (Photo mode may hide the game's UI; a picture being taken leaves the editor's panels out.)
+        if (game_ui.shown() && !(photo.on() && photo.shot().hide_ui) && !(state.picture_only && !state.picture_ui)) {
+            ui_lists.push_back(game_ui.list()); // under the panels
+        }
+        if (!state.picture_only) {
+            for (const rhi::UiDrawList& l : ui->frame().lists) ui_lists.push_back(l);
+        }
         cmd.draw_ui(ui_target, rhi::UiFrame{ui_lists, state.render_settings.hdr_paper_white_nits});
         ui->after_draw(cmd);
         thumbnails.after_draw(cmd);
@@ -1437,6 +1478,14 @@ int run(const Options& options) {
                 (void)commands.execute("show_assets", ai::Json::object(), {});
             }
         }
+        // A picture asked for by key in photo mode last frame: taken here, between frames.
+        if (photo.take_waiting()) {
+            const ai::CommandResult took = commands.execute("take_photo", {{"preview", false}}, {});
+            if (!took.ok) {
+                log_warning("editor", "take_photo: " + took.error);
+                photo.forget_take();
+            }
+        }
         if (window->minimized()) {
             // Nothing to show: idle instead of spinning a CPU core.
             window->wait_events(100);
@@ -1481,7 +1530,7 @@ int run(const Options& options) {
         cpu_mark = cpu_now;
         phase_ms = {};
 
-        scripts.update(menus.paused() ? 0.0f : delta); // (a menu over play: scripts stand still too)
+        scripts.update(menus.paused() || photo.on() ? 0.0f : delta); // (a menu over play, photo mode: scripts stand still too)
         chat.update(); // (a command Claude asked for, if one waits)
         state.chat_stamp = chat.stamp();
         state.chat_busy = chat.busy();
@@ -1540,9 +1589,25 @@ int run(const Options& options) {
                 menu_input.push_back(e);
             }
         }
-        const bool menu_took = menus.update(panels_free ? menu_input : *play_input, pixels_per_point);
-        // While a menu is open over play, the game stands still.
-        float game_delta = static_cast<float>(menus.game_seconds(delta));
+        // Photo mode: the keys and mouse fly its view (the menus and play get none of them; Esc leaves
+        // it, not opening the pause menu). Ended by what takes the view or the game from it.
+        bool photo_took = false;
+        if (photo.on()) {
+            if (!play.playing() || menus.menu() != editor::GameMenus::Menu::none || cutscenes.drives_camera() || export_step) {
+                photo.end();
+            } else {
+                photo_took = true;
+                const editor::PhotoMode::Asked asked = photo.handle_input(*play_input, menus.settings().keys, state.scene.key_binds);
+                photo.update(delta, menus.settings().look_sensitivity);
+                if (asked.leave) photo.end();
+            }
+        }
+        static const std::vector<platform::InputEvent> no_input;
+        const bool menu_took =
+            menus.update(photo_took ? no_input : (panels_free ? menu_input : *play_input), pixels_per_point) || photo_took;
+        // While a menu is open over play, or photo mode is on, the game stands still.
+        float game_delta = photo.on() ? 0.0f : static_cast<float>(menus.game_seconds(delta));
+        if (photo_took) play.release_keys(); // (nothing the player held moves them when it ends)
         if (!play.playing()) key_binds.drop_waiting();
         if (play.playing() && export_step) {
             play.release_keys(); // (an export under way: the player held still, no key binds run)
@@ -1592,7 +1657,7 @@ int run(const Options& options) {
         saves.update(state, game_delta); // a save or load's result, a load's cells a share a frame (before play)
         // (A game loaded behind the loading screen that was saved in play plays from here: held still
         // from this, its first frame, as it is by a menu over play.)
-        if (menus.paused()) game_delta = 0.0f;
+        if (menus.paused() || photo.on()) game_delta = 0.0f;
         // An export taking its frames, also one a command or the panels started in this frame (after
         // begin_frame: its step none, so 0): the game's time is the export's, under a pause menu too.
         const bool export_frames = cutscene_export.taking_frames();
@@ -1730,12 +1795,14 @@ int run(const Options& options) {
         // walkers. Over play's eyes and the editor's camera.)
         cutscenes.aim(state.scene);
         cutscenes.apply_camera(state.camera);
-        if (!menus.paused() || export_frames) (void)cutscenes.run_fired(commands); // (a menu over play: events wait)
+        // Photo mode: the player's figure shown (the picture's view has left its eyes).
+        if (photo.on()) play.seen_from_outside = true;
+        if (!(menus.paused() || photo.on()) || export_frames) (void)cutscenes.run_fired(commands); // (a menu over play: events wait)
         // Trigger zones: what each watches found in it or not, and the commands of those that went in or
         // came out run (a menu over play: they wait; play stopped: forgotten, no exits).
         if (!play.playing()) {
             triggers.stop();
-        } else if (!menus.paused()) {
+        } else if (!menus.paused() && !photo.on()) {
             editor::TriggerWatch watch;
             if (const auto p = play.player()) {
                 watch.player = p->position + DVec3{0.0, 0.5 * static_cast<double>(play.settings().body.height), 0.0};
@@ -1785,6 +1852,8 @@ int run(const Options& options) {
             const std::vector<editor::PhysicsState::DentMark> dents = physics.take_dents();
             road_scars.update(dents, state.scene.recipe, state.scene.terrain, physics.simulating(), physics.runs(),
                               state.scene.identity());
+            road_wear.update(state.scene.recipe, state.scene.terrain, terrain_meshes.last_changes(), dents,
+                             physics.simulating(), physics.runs(), state.scene.identity(), state.camera.position);
             water_wake.update(state.scene, dents, footfalls.feet_now(), game_delta, physics.simulating(), physics.runs());
         }
         // Live water in the editor: an edit to a lake or a river moves its water to the new shape, on

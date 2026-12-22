@@ -418,6 +418,12 @@ void NavState::want(world::CellCoord cell) {
 
 void NavState::evict() {
     if (m_map.size() <= max_tiles) return;
+    // (Over it with every tile in use, running searches' tiles: looked over
+    // again every few frames, not each one.)
+    if (m_evict_wait > 0) {
+        --m_evict_wait;
+        return;
+    }
     // Oldest used first; none used in the last few seconds (a search may be on them).
     constexpr u64 k_recent = 240;
     std::vector<std::pair<u64, world::CellCoord>> old;
@@ -432,6 +438,7 @@ void NavState::evict() {
                          [](const auto& a, const auto& b) { return a.first < b.first; });
         old.resize(over);
     }
+    if (old.size() < over) m_evict_wait = 15;
     for (const auto& [used, c] : old) {
         m_map.remove_tile(c);
         m_inputs.erase(c);
@@ -588,6 +595,11 @@ void NavState::update(const world::Scene& scene) {
                 m_used[world::cell_of(end)] = m_frame;
             }
         }
+        // And the tiles it goes by, every so often (a long way's coarse search
+        // and corridor cross a hundred: dropped under it, it would start again).
+        if ((m_frame + id) % k_keep_every == 0) {
+            for (const auto& [c, version] : entry.search->tiles_read()) m_used[c] = m_frame;
+        }
         const u64 work = entry.search->work();
         const bool long_one = work >= long_search_work;
         moving.emplace_back(long_one, long_one ? work : u64{id}, id);
@@ -675,6 +687,19 @@ NavState::SearchId NavState::find_path(const DVec3& from, const DVec3& to) {
     s.search = std::make_unique<nav::PathSearch>(m_map, from, to);
     s.from = from;
     s.to = to;
+    // A long way: the tiles along the straight line between its ends asked
+    // for now (the way most often goes there), so both workers build ahead
+    // of the search and it does not wait for each tile in turn.
+    const double apart = std::hypot(to.x - from.x, to.z - from.z);
+    const bool places = std::fabs(from.x) <= nav::k_max_nav_coordinate && std::fabs(from.z) <= nav::k_max_nav_coordinate &&
+                        std::fabs(to.x) <= nav::k_max_nav_coordinate && std::fabs(to.z) <= nav::k_max_nav_coordinate;
+    if (places && apart >= 128.0 && m_wanted.size() < k_ahead_tiles) { // (not onto a queue already long: a crowd sent at once)
+        const int steps = static_cast<int>(std::min(apart / (world::k_cell_size * 0.5), static_cast<double>(k_ahead_tiles)));
+        for (int k = 0; k <= steps; ++k) {
+            const world::CellCoord c = world::cell_of(from + (to - from) * (static_cast<double>(k) / std::max(steps, 1)));
+            if (m_map.find(c) == nullptr) want(c);
+        }
+    }
     return id;
 }
 

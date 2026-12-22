@@ -1042,6 +1042,7 @@ Json render_settings_json(const EditorState& state) {
             {"clouds", state.render_settings.clouds},
             {"cloud_steps", state.render_settings.cloud_steps},
             {"cloud_shadows", state.render_settings.cloud_shadows},
+            {"lightning", state.render_settings.lightning},
             {"precipitation", state.render_settings.precipitation},
             {"wet_surfaces", state.render_settings.wet_surfaces},
             {"wind_distance", state.render_settings.wind_distance},
@@ -1147,6 +1148,7 @@ Json render_settings_json(const EditorState& state) {
                 {"physical", s.physical_sky},
                 {"clouds", s.clouds},
                 {"cloud_shadows", s.cloud_shadows},
+                {"lightning", s.lightning},
                 {"falling", s.falling},
                 {"wet_surfaces", s.wet_surfaces},
                 {"weather_cover", s.weather_cover}, {"wet_shores", s.water_shore}, {"cover_bodies", s.weather_cover_bodies}}}}}};
@@ -2777,6 +2779,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"cloud_steps", {{"type", "integer"}, {"minimum", 8}, {"maximum", 256},
                                  {"description", "Steps a cloud ray. Default 48."}}},
                 {"cloud_shadows", {{"type", "boolean"}}},
+                {"lightning", {{"type", "boolean"}, {"description", "Bolts to the ground drawn, and their flash on the land. Default on."}}},
                 {"precipitation", {{"type", "boolean"}}},
                 {"wet_surfaces", {{"type", "boolean"}}},
                 {"weather_cover", {{"type", "boolean"}}},
@@ -2941,6 +2944,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.clouds = args.value("clouds", r.clouds);
              r.cloud_steps = args.value("cloud_steps", r.cloud_steps);
              r.cloud_shadows = args.value("cloud_shadows", r.cloud_shadows);
+             r.lightning = args.value("lightning", r.lightning);
              r.precipitation = args.value("precipitation", r.precipitation);
              r.wet_surfaces = args.value("wet_surfaces", r.wet_surfaces);
              r.weather_cover = args.value("weather_cover", r.weather_cover);

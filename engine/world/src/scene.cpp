@@ -1339,6 +1339,7 @@ Json recipe_json(const GroundRecipe& recipe) {
                 if (s.layer != none.layer) step["layer"] = s.layer;
                 if (s.edge != none.edge) step["edge"] = s.edge;
                 if (s.dip != none.dip) step["dip"] = s.dip;
+                if (s.wear != none.wear) step["wear"] = s.wear;
                 // (A road's look, when not the default.)
                 if (!(s.road_color == none.road_color) || s.road_roughness != none.road_roughness ||
                     !(s.road_maps == none.road_maps) || s.road_tiling != none.road_tiling) {
@@ -4974,6 +4975,7 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
                 s.layer = static_cast<u32>(layer);
                 r.number("edge", s.edge, 0.0, k_max_path_edge);
                 r.number("dip", s.dip, 0.0, k_max_path_dip);
+                r.number("wear", s.wear, 0.0, 1.0);
                 if (const Json* road = r.get("road", false); road != nullptr && r.ok()) {
                     Reader rr(*road, path + ".road", error);
                     rr.vec3("color", s.road_color, 0, 1);

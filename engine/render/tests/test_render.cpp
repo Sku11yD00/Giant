@@ -3282,6 +3282,23 @@ GIANT_TEST("render: the sky's passes run before shading in lit views, the clouds
     GIANT_CHECK(st.sky && st.clouds && st.cloud_shadows);
     GIANT_CHECK(names() ==
                 (std::vector<std::string>{"streaming", "voxels", "gi", "raster", "multisampling", "sky", "clouds", "ambient occlusion", "contact shadows", "bounce light", "air light", "shading", "screen reflections", "post"}));
+    // A bolt to the ground: drawn while it is lit, has a length and is near; not with the setting off.
+    GIANT_CHECK(!st.lightning);
+    frame.sky.bolt_top = {500.0, 1300.0, -3000.0};
+    frame.sky.bolt_foot = {560.0, 0.0, -3000.0};
+    frame.sky.bolt_light = 1.0f;
+    GIANT_CHECK(s.draw(frame).lightning);
+    frame.settings.lightning = false;
+    GIANT_CHECK(!s.draw(frame).lightning);
+    frame.settings.lightning = true;
+    frame.sky.bolt_light = NAN;
+    GIANT_CHECK(!s.draw(frame).lightning);
+    frame.sky.bolt_light = 1.0f;
+    frame.sky.bolt_foot = frame.sky.bolt_top; // (no length)
+    GIANT_CHECK(!s.draw(frame).lightning);
+    frame.sky.bolt_foot = {560.0, 0.0, 1e9}; // (past any horizon)
+    GIANT_CHECK(!s.draw(frame).lightning);
+    frame.sky.bolt_light = 0.0f;
     // Settings turn them off; a sun below the horizon casts no cloud shadows.
     frame.settings.cloud_shadows = false;
     st = s.draw(frame);
@@ -10202,6 +10219,223 @@ GIANT_TEST("render: d3d12 a thunderstorm far off stands grey against a clear sky
         std::printf("storm at night: middle %d without lightning, %d with\n", at(dark, mx, my, 1), at(lit, mx, my, 1));
         GIANT_CHECK(at(lit, mx, my, 1) > at(dark, mx, my, 1) + 8);
     }
+}
+
+// Thin, torn cloud stepped a few hundred metres at a time: some texels' steps miss a wisp
+// whole. Left clear among their neighbours (the filter kept every clear texel as marched)
+// they were a grid of dots over the cloud, lighter by night and darker under a flash
+// (pictures of 12-19); and each texel's cloud lay as far off as its own dithered steps met it.
+GIANT_TEST("render: d3d12 thin cloud stepped coarsely has no grid of dots (clear texels among cloudy ones are smoothed with them)") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 192, k_h = 128;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.physical_sky = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.cloud_steps = 8; // (long steps: wisps are missed)
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(25.0f));
+    frame.view.vertical_fov_degrees = 50.0f;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.6f, 0.5f});
+    frame.lighting.sun_light = {2.6f, 2.5f, 2.3f};
+    frame.lighting.sky_light = {0.15f, 0.25f, 0.45f};
+    frame.lighting.ground_light = {0.08f, 0.07f, 0.06f};
+    frame.lighting.background = {0.05f, 0.1f, 0.3f}; // a dark blue sky: white cloud stands well off it
+    frame.sky.on = true;
+    frame.sky.sun_top = {3.0f, 3.0f, 3.0f};
+    frame.sky.cloud_cover = 0.3f;
+    frame.sky.cloud_density = 0.5f;
+    const auto draw = [&] {
+        for (int i = 0; i < 6; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const std::vector<u8> image = draw();
+    GIANT_CHECK(renderer->last_stats().clouds);
+    frame.settings.clouds = false;
+    const std::vector<u8> bare = draw();
+    GIANT_CHECK(image.size() == usize{k_w} * k_h * 4 && bare.size() == image.size());
+    if (image.size() == usize{k_w} * k_h * 4 && bare.size() == image.size()) {
+        const auto grey = [&](u32 x, u32 y) {
+            const usize i = (usize{y} * k_w + x) * 4;
+            return (image[i] + image[i + 1] + image[i + 2]) / 3;
+        };
+        // A dot: a pixel that stands off four pixels three to each side of it (past its own
+        // cloud texel's 2x2 pixels) that agree with one another.
+        int dots = 0, cloudy = 0, low = 255, high = 0;
+        for (u32 y = 3; y + 3 < k_h; ++y) {
+            for (u32 x = 3; x + 3 < k_w; ++x) {
+                const int g = grey(x, y);
+                const int n[4] = {grey(x - 3, y), grey(x + 3, y), grey(x, y - 3), grey(x, y + 3)};
+                const int least = std::min({n[0], n[1], n[2], n[3]}), most = std::max({n[0], n[1], n[2], n[3]});
+                low = std::min(low, g);
+                high = std::max(high, g);
+                if (most - least <= 5 && (g > most + 8 || g < least - 8)) ++dots;
+                const usize at = (usize{y} * k_w + x) * 4;
+                if (std::abs(g - (bare[at] + bare[at + 1] + bare[at + 2]) / 3) > 10) ++cloudy;
+            }
+        }
+        std::printf("thin cloud: %d dots of %u pixels, %d cloudy, grey %d to %d\n", dots, (k_w - 6) * (k_h - 6), cloudy, low, high);
+        // There is cloud in it, and sky (against the same view with the clouds off).
+        GIANT_CHECK(high > low + 30);
+        GIANT_CHECK(cloudy * 20 > static_cast<int>((k_w - 6) * (k_h - 6)) && cloudy * 10 < static_cast<int>((k_w - 6) * (k_h - 6)) * 9);
+        GIANT_CHECK(dots * 400 < static_cast<int>((k_w - 6) * (k_h - 6))); // under a quarter of a hundredth
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+}
+
+GIANT_TEST("render: d3d12 a lightning bolt is a bright jagged line from the cloud to the ground, hidden behind a wall, off with its setting") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 128, k_h = 96;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.physical_sky = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    // Dusk, looking north (-z) a little up: the bolt 3 km off, from 1300 m up to the ground
+    // (the view spans 530 m under the eye's level to 1730 m over it there).
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(10.0f));
+    frame.view.vertical_fov_degrees = 40.0f;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.1f, 0.5f});
+    frame.lighting.sun_light = {0.2f, 0.2f, 0.2f};
+    frame.lighting.sky_light = {0.02f, 0.03f, 0.05f};
+    frame.lighting.ground_light = {0.01f, 0.01f, 0.01f};
+    frame.lighting.background = {0.02f, 0.03f, 0.05f};
+    frame.sky.on = true;
+    frame.sky.sun_top = {0.2f, 0.2f, 0.2f};
+    frame.sky.cloud_cover = 0.0f;
+    frame.sky.bolt_top = {0.0, 1300.0, -3000.0};
+    frame.sky.bolt_foot = {100.0, 0.0, -3000.0};
+    frame.sky.bolt_seed = 12345u;
+    std::vector<Instance> instances;
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.2f, 0.2f, 0.2f};
+    const auto draw = [&] {
+        frame.instances = instances;
+        frame.materials = materials;
+        for (int i = 0; i < 6; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const usize size = usize{k_w} * k_h * 4;
+    const auto dark = draw();
+    frame.sky.bolt_light = 1.0f;
+    const auto lit = draw();
+    GIANT_CHECK(renderer->last_stats().lightning);
+    frame.settings.lightning = false;
+    const auto off = draw();
+    frame.settings.lightning = true;
+    // A wall 3 m before the eye, across all the view.
+    instances.resize(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[0].position = {0.0, 2.0, -3.0};
+    instances[0].scale = {40.0f, 40.0f, 0.2f};
+    instances[0].always_mesh = true;
+    const auto walled = draw();
+    frame.sky.bolt_light = 0.0f;
+    const auto wall = draw();
+    // The land's flash: the wall lit by it for the frame (and no more than the exposure's cap lets).
+    frame.lighting.flash = 0.15f;
+    const auto flashed = draw();
+    frame.lighting.flash = 1e9f;
+    const auto capped = draw();
+    frame.lighting.flash = 0.0f;
+    if (wall.size() == size && flashed.size() == size && capped.size() == size) {
+        const usize mid = (usize{k_h / 2} * k_w + k_w / 2) * 4;
+        std::printf("flash on the wall: %d without, %d with, %d at the cap\n", wall[mid + 1], flashed[mid + 1], capped[mid + 1]);
+        GIANT_CHECK(flashed[mid + 1] > wall[mid + 1] + 2);
+        GIANT_CHECK(capped[mid + 1] > flashed[mid + 1] && capped[mid + 1] < 100); // (0.35 x half x albedo 0.2: far from white)
+    }
+    GIANT_CHECK(dark.size() == size && lit.size() == size && off.size() == size && walled.size() == size && wall.size() == size);
+    if (dark.size() == size && lit.size() == size && off.size() == size && walled.size() == size && wall.size() == size) {
+        const auto sum = [](const std::vector<u8>& p, u32 x, u32 y) {
+            const usize i = (static_cast<usize>(y) * k_w + x) * 4;
+            return p[i] + p[i + 1] + p[i + 2];
+        };
+        // Pixels far brighter than without it: a thin line, on most rows between the cloud and
+        // the ground (rows 17 to 69: 1300 m up is row 16, the ground row 71), its columns
+        // wandering (jagged), none at the picture's sides.
+        int bright = 0, rows = 0, sides = 0, changed_off = 0, through_wall = 0;
+        u32 leftmost = k_w, rightmost = 0;
+        for (u32 y = 0; y < k_h; ++y) {
+            bool row = false;
+            for (u32 x = 0; x < k_w; ++x) {
+                const bool on = sum(lit, x, y) > sum(dark, x, y) + 150;
+                bright += on ? 1 : 0;
+                row = row || on;
+                if (on) {
+                    leftmost = std::min(leftmost, x);
+                    rightmost = std::max(rightmost, x);
+                }
+                sides += on && (x < 16 || x >= k_w - 16) ? 1 : 0;
+                changed_off += std::abs(sum(off, x, y) - sum(dark, x, y)) > 6 ? 1 : 0;
+                through_wall += std::abs(sum(walled, x, y) - sum(wall, x, y)) > 6 ? 1 : 0;
+            }
+            rows += row && y >= 17 && y <= 69 ? 1 : 0;
+        }
+        std::printf("bolt: %d bright pixels on %d rows, columns %u to %u, %d at the sides; off %d changed; through a wall %d\n",
+                    bright, rows, leftmost, rightmost, sides, changed_off, through_wall);
+        GIANT_CHECK(rows >= 42);                          // top to bottom, few gaps
+        GIANT_CHECK(bright >= rows && bright < 1500);     // a line with a halo, not a wash
+        GIANT_CHECK(rightmost >= leftmost + 12);          // not straight (the line is some 4 wide, its foot 4 aside)
+        GIANT_CHECK(sides == 0);
+        GIANT_CHECK(changed_off == 0);                    // the setting: as if none
+        GIANT_CHECK(through_wall == 0);                   // hidden by what stands before it
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
 }
 
 GIANT_TEST("render: an assembly takes only plain live meshes and sane placements, and goes with its meshes") {

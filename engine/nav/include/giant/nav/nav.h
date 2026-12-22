@@ -35,6 +35,19 @@
 // (within snap_distance), then pulled straight where the way is clear
 // (corners only where it turns). A search that reaches a tile not built
 // says which (missing): build it and go on.
+//
+// A long way (SearchLimits::long_trip or more between its ends) is searched
+// in two layers. Each tile keeps a coarse map of itself: its samples in
+// blocks of k_coarse_block a side (8 m), each block's walkable samples in
+// regions one can walk through without leaving the block. The search first
+// goes over those regions (a few hundred times fewer than samples: 2 km of
+// hills in a few thousand), then over the samples of the blocks that way
+// passes and the blocks round them only (the corridor). So a way across a
+// whole world is found in the work a few hundred metres took, and a way
+// there is not is known from the regions alone. The regions join wherever a
+// sample's move either way does, so where they say there is no way, there is
+// none; where the samples then find none in the corridor (a move one way
+// only, at a step), the search goes on over all the samples as a short one.
 #pragma once
 
 #include "giant/core/math.h"
@@ -43,6 +56,7 @@
 #include "giant/world/scene.h"
 #include "giant/world/terrain.h"
 
+#include <array>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -64,6 +78,8 @@ struct NavSettings {
     float wade_depth = 1.2f;         // water this deep over the ground is swum, not walked (the physics swims from 1.3 m)
 };
 inline constexpr float k_swim_cost = 5.0f; // a metre swum counts as this many walked
+inline constexpr u32 k_coarse_block = 16; // samples a side of a block of the coarse map (8 m)
+inline constexpr u32 k_coarse_side = k_nav_side / k_coarse_block; // blocks a tile side
 
 // Something in the way (or stood on, if low enough): a box in the world.
 struct Obstacle {
@@ -79,6 +95,19 @@ struct NavTile {
     std::vector<u8> walkable;  // 1: can be stood on; 2: deep water there, swum (NavMap::Sample::deep)
     u32 walkable_count = 0;
     u64 version = 0; // new each build, unique in the process
+    // The coarse map (build_coarse; build_tile makes it): each sample's region
+    // within its block (0: not walkable; 1 up), and the regions, block by
+    // block (row by row along +z, each along +x): block b's are
+    // coarse[coarse_first[b]] to coarse[coarse_first[b + 1]] (region r of it
+    // the r - 1'th of them).
+    struct Region {
+        float x = 0.0f, z = 0.0f; // its samples' centre, metres from the tile's corner
+        u16 samples = 0;
+        u16 deep = 0; // of them, swum
+    };
+    std::vector<u8> region;
+    std::vector<Region> coarse;
+    std::array<u16, k_coarse_side * k_coarse_side + 1> coarse_first{};
     // Sample (i, j)'s centre, on the ground (x, z).
     static DVec3 sample_point(world::CellCoord cell, u32 i, u32 j);
 };
@@ -89,11 +118,16 @@ struct NavTile {
 NavTile build_tile(world::CellCoord cell, const world::Terrain& terrain, std::span<const Obstacle> obstacles,
                    const NavSettings& settings, std::span<const world::Water> waters = {});
 
+// The tile's coarse map from its samples (pure, any thread; `step_height` the settings').
+void build_coarse(NavTile& tile, float step_height);
+
 // The tiles there are, by cell.
 class NavMap {
 public:
     explicit NavMap(const NavSettings& settings = {}) : m_settings(settings) {}
 
+    // (A tile with no coarse map, one filled by hand, gets it here. One whose
+    // samples are changed after it has a coarse map: build_coarse again first.)
     void set_tile(NavTile tile);
     void remove_tile(world::CellCoord cell);
     void clear();
@@ -142,6 +176,11 @@ inline constexpr double k_max_nav_coordinate = 1e9;
 struct SearchLimits {
     float snap_distance = 2.0f; // metres an end may be moved to stand on walkable ground
     u32 max_nodes = 1u << 20;   // samples looked at in all, before it gives up (about 0.8 km x 0.8 km of open ground)
+    // Metres between the ends (as snapped, in a straight line) from which the
+    // way is searched over the tiles' coarse maps first (infinity: never).
+    float long_trip = 128.0f;
+    // Tiles a long way's coarse search may read before it gives up as too far.
+    u32 max_long_tiles = 384;
 };
 
 class PathSearch {
@@ -167,6 +206,14 @@ public:
     u32 nodes() const { return m_nodes; } // looked at so far
     u64 work() const { return m_work; }   // samples' worth of work so far (what advance's budget counts)
     u32 restarts() const { return m_restarts; } // started again after a tile it read changed
+    // Searched over the coarse maps first (a long way); the regions that
+    // search looked at, and the tiles its corridor crosses.
+    bool long_trip() const { return m_long; }
+    u32 coarse_nodes() const { return m_coarse_nodes; }
+    usize corridor_tiles() const { return m_corridor.size(); }
+    // The tiles it has read and goes by (a change to one starts it again:
+    // whoever drops tiles keeps these while it runs).
+    const std::unordered_map<world::CellCoord, u64, world::CellCoordHash>& tiles_read() const { return m_read; }
 
 private:
     struct Node {
@@ -209,11 +256,62 @@ private:
     Seen& seen(i64 i, i64 j);
     // m_map.sample, through the last tile looked at.
     NavMap::Sample at(i64 i, i64 j);
+    // The same within the corridor (a long way's fine search): samples out of
+    // it are built and not walkable, and their tiles are not read.
+    NavMap::Sample at_in(i64 i, i64 j);
+    // A long way's coarse search: the regions from the start's to the end's,
+    // then the corridor from them. False while there is more to do (or it
+    // waits for a tile, or has failed: m_state says).
+    bool coarse(u64& looked, u64 budget);
+    struct CoarseAt {
+        world::CellCoord cell{};
+        u16 id = 0; // into the tile's coarse
+        bool operator==(const CoarseAt&) const = default;
+    };
+    // The regions one can step to from `at` (false: a tile there is not built, m_missing).
+    bool coarse_neighbours(const CoarseAt& at, std::vector<CoarseAt>& out);
+    bool coarse_of(i64 i, i64 j, CoarseAt& out);
+    DVec3 coarse_point(const CoarseAt& at);
+    u32& coarse_slot(const CoarseAt& at); // into m_cnodes, plus one (0: not reached)
+    void make_corridor(u32 end);
+    struct CoarseNode {
+        CoarseAt at;
+        u32 from = ~0u; // into m_cnodes
+        float g = 0.0f;
+        u8 closed = 0;
+    };
+    struct CoarseOpen {
+        float f = 0.0f;
+        u32 node = 0;
+        bool operator>(const CoarseOpen& o) const { return f > o.f; }
+    };
+    enum class CoarsePhase : u8 { none, walled, search, done };
+    CoarsePhase m_coarse = CoarsePhase::none;
+    bool m_long = false;
+    bool m_no_long = false; // its corridor had no way: searched as a short one
+    std::vector<CoarseNode> m_cnodes;
+    std::unordered_map<world::CellCoord, std::vector<u32>, world::CellCoordHash> m_cslots;
+    std::priority_queue<CoarseOpen, std::vector<CoarseOpen>, std::greater<CoarseOpen>> m_copen;
+    std::vector<CoarseAt> m_cflood; // the end's regions still to look round (is it walled in?)
+    std::vector<CoarseAt> m_cscratch;
+    CoarseAt m_cstart{}, m_cgoal{};
+    u32 m_coarse_nodes = 0;
+    // The corridor: per tile, each of its regions in it or not.
+    std::unordered_map<world::CellCoord, std::vector<u8>, world::CellCoordHash> m_corridor;
+    world::CellCoord m_in_cell{};
+    const std::vector<u8>* m_in = nullptr; // m_corridor's of m_in_cell
+    bool m_in_known = false;
     const NavTile* m_tile = nullptr;
     world::CellCoord m_tile_cell{};
     u64 m_tile_version = ~u64{0}; // the map's, when m_tile was found
-    std::unordered_map<world::CellCoord, u32, world::CellCoordHash> m_block_of; // cell -> into m_blocks
-    std::vector<std::vector<Seen>> m_blocks;
+    // (Per tile, a table of its coarse blocks' samples, each made when first
+    // reached: a way along a corridor across a hundred tiles keeps a few
+    // megabytes, not a hundred tiles' worth.)
+    std::unordered_map<world::CellCoord, u32, world::CellCoordHash> m_block_of; // cell -> into m_tables
+    std::vector<std::array<u32, k_coarse_side * k_coarse_side>> m_tables;      // per coarse block: its block's number (~0: none yet)
+    static constexpr u32 k_chunk = 32; // blocks (k_coarse_block x k_coarse_block samples each) a chunk
+    std::vector<std::unique_ptr<Seen[]>> m_chunks;
+    u32 m_block_count = 0;
     // Each tile read, its version as read (tiles not there are not kept:
     // their coming is what a missing search waits for).
     std::unordered_map<world::CellCoord, u64, world::CellCoordHash> m_read;

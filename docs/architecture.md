@@ -2454,7 +2454,15 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   over 32 km about where the sun's rays from the ground near the camera meet the cloud base (snapped to texels; past it, the clouds' mean shade), and half-resolution
   volumetric clouds (a shell between base and top, a fixed dither, no
   temporal history: rule 2) written as light and transmittance plus the
-  distances to the first cloud and to the scene. The resolve upsamples the
+  distances to the first cloud and to the scene, then smoothed over each
+  texel's 3 x 3 neighbours of like depth (`cs_cloud_filter`: the light and
+  transmittance, and the distances as the mean of the cloudy texels' by how
+  much each hides; only a texel with no cloud in any of the nine stays as
+  marched). A texel whose long steps missed a thin wisp whole is so given its
+  neighbours' cloud, not left clear among them (a grid of dots over thin
+  cloud, lighter by night, darker under a flash), and the dither does not
+  show again through the fog and rain before the clouds or cut a lightning
+  bolt into dots where it goes up into the base. The resolve upsamples the
   clouds (the four half-resolution texels at the pixel's depth blended
   bilinearly), composites them over sky and scene, adds height
   fog (exponential in height, capped at 30 km) and darkens the sun by the
@@ -2518,7 +2526,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   it rains on the camera (`world::storm_rain`: its strength under the
   middle, none past the core; the 12 nearest as the sky lists them; WeatherState raises the shown weather's
   precipitation to it, so falling rain, wet ground and sound follow). Not
-  yet: the lightning lighting the ground, storms' shadows.
+  yet: storms' shadows.
 - **Weather that changes on its own** (`Weather::changes`, 0 to 1;
   `world::changing_weather`). The weather set is the middle of a ladder
   clear, fair, cloudy, overcast, rain, storm (`weather_level` says where a
@@ -2915,7 +2923,70 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   `WeatherLight::gloom` (stops, up to 1 under a storm by day) goes to the
   renderer as `Lighting::gloom`, taken off auto exposure's compensation
   (within its limits), so a storm is not lifted to a sunny day's brightness, and rain adds a grey haze to the fog
-  (`world::snow_haze`, a downpour about 1.2 km of sight). Voxel-cone reflections
+  (`world::snow_haze`, a downpour about 1.2 km of sight).
+  Lightning that comes down to the ground (`StormCell::to_ground`, one
+  strike in four) is drawn as a bolt. A cell keeps its newest grounded
+  strike apart from its newest strike of any kind (`ground_flash`,
+  `ground_strike`, `ground_at`), so a later flash in the cloud neither
+  hides nor relights the bolt. Its channel is `world::strike_channel`
+  (from just inside the cloud's base over the strike to the cell's ground
+  level, the foot aside by up to a fifth of its height each way by the
+  strike's number): the bolt drawn and the thunder heard
+  (`AudioState::thunder`, from `world::nearest_of_strike`: the channel and
+  the strike's part in the cloud over it) are the same line.
+  `world::LightningLimit` keeps it safe to look at, per strike and at the
+  source: of the strikes that begin, at most two in any second are shown
+  (one past that is not shown at all), and a strike shown only fades (its
+  later pulses are levelled, and one gone for a frame, as when another
+  strike takes its cell or the clock is put back, stays out), so the clouds' glow, the bolt and the land's
+  flash, all from the cells' `flash` and `ground_flash`, brighten at most
+  that often however many storms stand round. `editor::weather_storms`
+  runs it on the cells listed, then makes the grounded strike that lights
+  the land at the camera most the sky's, by `LightningLimit::bolt`: the
+  one drawn stays the one while it is lit, and one not taken the frame it
+  came is never drawn late (`Sky::bolt_top`, `bolt_foot` set
+  on the terrain under it, `bolt_light` the ground flash squared,
+  `bolt_seed` its number). The renderer makes its shape on the CPU the
+  frames it is lit and not too faint to see (src/bolt_shape.h: a main
+  channel of 97 points, wandering by 25 knots and crooked between them
+  (each piece halved twice, its middle thrown aside by up to a quarter of
+  its length: no straight run longer than a few tens of metres, as a real
+  channel), and three fainter side channels of 25, each from its own
+  stretch of the main one (two knots at least between two starts) and to
+  its own side (72 degrees at least between two, so they part at once), the same
+  all through the strike, with a ball round each run of 7 points, 28 in
+  all, one ball round the whole, and the camera's distance to its nearest
+  segment) and uploads them after the storms in SkyParams; `bolt_glow`
+  (sky_common.slang) draws it after the fog and clouds in `under_sky`: a
+  ray past the whole bolt's ball pays one test; else it tests the 28 balls
+  and only the segments of those it passes, takes
+  the brightest segment (no beads where two meet), each at least a pixel
+  wide and fainter by its width there (no crawl far off) with a soft glow
+  round it in metres (half at 4 m, gone at 40 m: the same band at any
+  picture size), hidden by anything nearer along the ray and by
+  the cloud before it (the share, by distance, of the cloud along the ray
+  that lies in front: a bolt down a rain shaft shows through the rain, the
+  tower behind it hides nothing), dimmed by the fog and by the air (half gone in about
+  5.5 km), and no brighter on screen for a night's exposure
+  (`glare_seen`, which holds the storms' cloud glow down the same way).
+  Nothing is paid with no bolt lit; particles draw none over themselves.
+  Not yet: a mirror's or water's image shows no bolt and water takes no
+  land flash.
+  The land's flash is its own light, `Lighting::flash`:
+  `world::lightning_on_land` (the brightest strike round the camera, one
+  kept in its cloud a quarter of a bolt, less by the fourth power of the
+  distance past 4 km) times `k_lightning_land`. It reaches shading as
+  `flash_light` (common.slang, FrameConstants `ground_light.w`: from overhead, steeper than the sky's light, so the land keeps its shape), added in
+  resolve.slang (and by hair, particles and scatter after their ambient
+  light) by how open the sky is after the voxel world's light is
+  mixed in (so it shows where that light is trusted too, and does not dim
+  reflections), and the fog in `fog_color`, for that frame only: never
+  the voxel world's light (which would keep it for seconds) nor what
+  night vision goes by, and the renderer caps it by the frame's exposure
+  (`flash_seen`: a white surface never past 0.2 before tone mapping),
+  so a night's flash lights the land without whiting the screen out and
+  a day's is a flicker. `RenderSettings::lightning` turns the bolt and
+  the land's flash off (`last_frame.sky.lightning`). Voxel-cone reflections
   follow the dry roughness, so rain does not put a cone on every open
   pixel (the wet gloss shows in screen and sky reflections). `apply_falling`
   draws rain streaks or snowflakes on five cylinders round the camera (1.5
@@ -3049,6 +3120,46 @@ moved, turned off or given other numbers, and the ground follows.
   is rebuilt whole (once a footprint on a road; a crater's frame, the few
   cells it scars). Ground changed by other than a dent (water wearing it)
   does not lay chunks again. `get_terrain`'s `roads` counts them.
+- **Worn roads and trails (roads piece 5).** A trail's or road's `wear`
+  (0, new, to 1) scatters decals along it (`editor/src/road_wear.h`): a
+  slot a metre of the path, rolled for each kind from a hash of where the
+  path starts (its first two points: roads branching from one point wear
+  apart) and the metre, so the same path wears the same each time,
+  however and in whatever order its tiles are made; an edit upstream
+  moves what lies past it (the tiles' keys hold where along the path
+  their pieces lie). At wear 1, a road has a crack
+  every 12 m (a cracks decal 1.5 to 4 m), a patch every 25 m (a
+  rectangle of newer, darker asphalt or an older, paler fill, turned
+  along it) and a pothole every 30 m (a splat hole decal 0.5 to 1.6 m,
+  6 to 18 cm deep); a trail has a pair of wheel ruts every 15 m (soft
+  disc holes 3 to 8 m long, 4 to 9 cm deep, a cart's track apart) and a
+  wet mud hole every 30 m. Each lies wholly on the surface, between the
+  path's ends (its stamp's reach across, a turned patch's corners and, on
+  a bend, how far a straight stamp strays: half its length times how far
+  the heading turns within 4 m; ruts shortened on bends; none where it
+  does not fit), its box fitted
+  to the ground under it from 0.5 m below to 0.3 m above (so it stamps
+  the road's mesh and the ground, not what stands on it). Made a 64 m
+  tile at a time, only within 320 m of the camera, nearest first, 0.25 ms
+  a frame (all at once behind a loading screen): a tile crossed by many
+  paths is made a piece of a path at a time over several frames and shown
+  only when whole, and at most 4 cells are drawn anew a frame for wear
+  that came out otherwise, came or went (each such cell's ground is made
+  again; one whose decals came out the same is left; a deleted worn road's
+  wear goes a few cells a frame). Tiles past the reach are
+  dropped once out of date, and all past it and a tile more. A tile is
+  made again when its paths, their wear or look (each path's own: a
+  change to one leaves the others' tiles), or its ground or a
+  neighbour's changes. While simulating, a dent clears the wear
+  wholly inside its bowl (its scar takes the place) and the tiles it
+  reaches are made again on the dented ground (the cleared ones left
+  out; its outline, a rectangle's corners, all inside the bowl's
+  ellipse). The run's dents (the newest 4,096) are kept, so a tile made
+  later (half made when the dent landed, or out of reach then) leaves out
+  what lies in their bowls too; a stop, a new run or another scene brings
+  it all back. Drawn with
+  the cell's ground as its decals, as the scars are. `get_terrain`'s
+  `roads.wear` counts the tiles, decals and those cleared.
 - **The water a river carries (piece 11b).** `recipe_waters`
   (`engine/world/include/giant/world/recipe_water.h`) makes, from each
   river step's channel and the ground as the recipe has just left it, a
@@ -8162,12 +8273,43 @@ wider than the tile for the slopes at its edges.
 step higher than `step_height`, no corner cut past a blocked sample), in
 slices of `advance(nodes)` (rule 9: about 0.45 us a sample, so a frame's
 1536 cost about 0.7 ms), from and to the nearest walkable samples within
-`snap_distance`. What it knows of each sample is kept densely per tile.
+`snap_distance`. What it knows of each sample is kept densely, per 8 m block of a tile reached.
 Reaching a tile not built it stops in `missing` (that cell): build it and
 advance again. A path found is pulled straight where the way is clear
 (corners only where it turns). It gives up at `max_nodes` samples (about
-0.8 km of open ground across); a hierarchy of tiles for longer ways is
-planned.
+0.8 km of open ground across, far less among hills and trees).
+
+A long way (`SearchLimits::long_trip`, 128 m, or more between its ends) is
+searched in two layers. Every tile carries a coarse map of itself
+(`build_coarse`, made by `build_tile` on the worker, about 0.1 ms): its
+samples in blocks of 16 a side (8 m), each block's walkable samples in
+regions one can walk through without leaving the block (about 60 a tile on
+open ground; 255 a block at most, the rest sharing the last). The search first asks whether the regions round the end close
+without the start's (256 of them at most: an end in a pen fails at once),
+then runs A* over the regions, a region's neighbours found by looking along
+its block's edge (counted as 24 samples' work each, about 8 us), the
+estimate to the end stepped eight ways as the blocks are (a straight-line
+one is up to 8% under every way off the axes, and the search looked over an
+ellipse of the map for it: ten times the regions), kept near the straight
+line between the ends, a region swum by the share of it that is deep; then A* over the samples of the
+`corridor` only: the blocks that way passes and the eight round each, with
+the estimate to the end counted double there (the corridor bounds how far
+off the shortest way it can go, so it runs along it and does not look over
+all of it). Measured on 2 km of hills with 4,000 boxes on them: the samples
+alone give up after a million samples and half a second; the layers find
+the 3.1 km way in 850 regions and 4,600 samples, 14 ms, no call over
+about 1.1 ms at a frame's 1536. Regions join wherever a sample's move either
+way does, so where they do not join there is no way, known without a sample
+searched; where the samples then find no way in the corridor (a diagonal
+move taken one way only), the search starts again over all the samples, as
+a short way's. The coarse search reads at most `max_long_tiles` (384)
+tiles; once the corridor is made only its tiles are watched for changes.
+What a search knows of each sample is kept per coarse block reached (handed
+out of chunks of 32 blocks), so a way along a corridor across a hundred
+tiles keeps a few megabytes. Not done yet: the estimate inside a corridor is
+still the straight line to the end, so a way that winds (a maze) looks over
+most of its corridor; many walkers sent the same long way each search it;
+and a way through a town past about 2.5 km can pass `max_long_tiles`.
 
 The editor's `NavState` (editor/src/nav_state.h) keeps the map for the
 scene: it follows the scene's changes (each fixed entity's boxes, shown or
@@ -8180,7 +8322,10 @@ frame: tiles whose inputs changed are built again, two at a time on its own
 two workers, from copies, so the scene changes freely meanwhile. Searches
 (`find_path`) move on within `nodes_per_frame` a frame, asking for the
 tiles they wait for first; the oldest unused tiles go past `max_tiles`
-(512, about 40 MB; a rebuild is not a use). A search found over a tile
+(512, about 50 MB; a rebuild is not a use; the tiles a running search has
+read are marked used every 32 frames, so a long way's are not dropped under
+it; `find_path` asks at once for the tiles along the straight line of a way
+of 128 m or more, so both workers build ahead of its search). A search found over a tile
 older than what it is built from is searched again once that tile is
 built. A search that read a tile since rebuilt or dropped starts again
 (`PathSearch` checks the versions of the tiles it read; at most 16
@@ -11092,6 +11237,20 @@ and load, settings), which also route the real mouse and keys to screens.
   saving what zones hold in a game save (a `once` zone fires again after
   loading), people gaining and losing entities as the camera moves
   counting as going in and out, and shapes other than boxes and spheres.
+- **Photo mode.** While the world is played, `set_photo_mode` (a game's
+  key may run it; the pause menu has an entry) stops the game the way a
+  menu does and gives the picture a view of its own, held by `PhotoMode`
+  (`editor/src/photo_mode.h`): flown with the player's own move keys and
+  the mouse within a reach of where it began, zoomed, tilted (a roll laid
+  on the frame's view), given depth of field through `lay_shot_focus` (the
+  same lens a cutscene's focus keys use), the game's UI hidden on request.
+  The game's camera is never moved: `PhotoView` swaps the view in only
+  while a frame is drawn, so streaming, sound, rigs and saves stay with
+  the player and leaving has nothing to undo. `take_photo` draws the frame
+  again without the editor's panels (in photo mode without the game's UI)
+  and hands the pixels to `PhotoWriter`, which encodes and writes the PNG
+  on a thread of its own; a picture asked for by key is taken between
+  frames. Flying allocates nothing a frame.
 - **Camera rigs.** A scene or world may hold camera rigs
   (`world::CameraRig`, `Scene::camera_rigs`; Cinemachine's virtual
   cameras, s&box's camera components): `follow` (an offset turned with
@@ -12741,6 +12900,22 @@ window is such a one, as Windows may give it less time than one in front). Where
   settling on the main thread (release, before the fits were limited to
   the decals a dent reaches); a per-cell index is the next step if it
   shows.
+- Known cost (worn roads, roads piece 5): a tile's wear is made on the
+  main thread within 0.25 ms a frame, a piece of a path at a time (a tile
+  of one road at full wear is a few dozen decals, about 16 us at -O2,
+  each box fitted from 26 height reads; 64 paths over one tile, the most
+  a recipe has, about 1.9 ms, spread over frames). A worn cell gaining or
+  losing wear is rebuilt whole (its scatter's instances emitted again),
+  at most 4 a frame; flying fast along a worn road rebuilds a cell or two
+  a frame as tiles come within 320 m. A crater on a worn road makes the
+  tiles it reaches again (0.2 ms for a 64-dent frame). Moving a path's
+  point works out every surfaced path and its tiles again, here as in
+  the road scars, the dense-foliage mask and the paint (about 5 ms each
+  for a 65 km road): a shared cache of them, kept up by changed tiles,
+  is the fix if long roads are edited live. Not measured yet: the GPU's
+  share (each wear decal box is listed in the screen tiles it covers;
+  at full wear a screen tile near the reach may list 20 to 50, and ruts
+  and potholes seen close march as hole decals).
 - Known wait (voxel bricks prepared on workers): once a frame
   `VoxelScene::update` takes the scene's lock whole to apply the frame's
   changes, and waits for the workers holding a share of it. Each share is
