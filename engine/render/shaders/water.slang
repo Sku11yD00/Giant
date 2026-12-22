@@ -1893,7 +1893,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             // The lip: glassy where it leaves the crest, torn white toward its edge.
             // (And where it joins the crest, the crest's cap.)
             // (White from a tenth along it, it was a grey band rolled over the wave: PC water_ocean3.)
-            white = max(smoothstep(0.45, 0.85, i.lip.y + (froth - 0.5) * 0.5), 0.7 * (1.0 - smoothstep(0.0, 0.06, i.lip.y)));
+            white = max(smoothstep(0.2, 0.55, i.lip.y + (froth - 0.5) * 0.6), 0.7 * (1.0 - smoothstep(0.0, 0.06, i.lip.y)));
         } else if (x > 0.0 && x < 1.2) {
             const float broken = 1.0 - smoothstep(k_lip_to, 1.0, x);
             const float starting = 1.0 - smoothstep(1.0, 1.2, x);
@@ -2209,7 +2209,11 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     if (lip_drawn) {
         // (A lip's edge is torn, and it comes out of the crest and breaks up as it lands.)
         const float torn = weather_noise(at, 0.5, 99u);
-        veil *= saturate(i.lip.x * 2.0) * (1.0 - smoothstep(0.7, 1.0, i.lip.y + (torn - 0.5) * 0.5)) * smoothstep(0.0, 0.1, i.lip.z) *
+        // (Whole to its edge it was a bent sheet of plastic from close by, PC water_ocean4: from a third along
+        // it thins to strands and drops of spray.)
+        const float fine = weather_noise(at, 0.13, 101u);
+        const float spray = i.lip.y + (torn - 0.5) * 0.6 + (fine - 0.5) * 0.5;
+        veil *= saturate(i.lip.x * 2.0) * (1.0 - smoothstep(0.35, 0.95, spray)) * smoothstep(0.0, 0.1, i.lip.z) *
                 (1.0 - smoothstep(0.85, 1.0, i.lip.z));
     }
     return float4(color, veil);
