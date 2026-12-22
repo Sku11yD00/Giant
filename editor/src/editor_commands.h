@@ -343,6 +343,24 @@ ai::Json frame_phases(const FrameTimes& times, usize since, float over_ms);
 std::vector<rhi::GpuTiming> gpu_passes(const rhi::Device& device);
 
 // What the commands read and change. Owned by main; outlives the registry.
+// Blocks to free a share a frame (free_some): ground heights and paint no undo step holds
+// any more. Past k_most waiting they are freed where they are let go of.
+struct FreeInShares {
+    static constexpr usize k_most = 65536;
+    static constexpr usize k_a_frame = 32;
+    std::vector<std::vector<float>> heights;
+    std::vector<std::vector<u8>> paint;
+    usize waiting() const { return heights.size() + paint.size(); }
+    void free_some(usize blocks = k_a_frame) {
+        for (; blocks > 0 && !paint.empty(); --blocks) paint.pop_back();
+        for (; blocks > 0 && !heights.empty(); --blocks) heights.pop_back();
+        if (waiting() == 0 && heights.capacity() + paint.capacity() > 1024) {
+            heights = {};
+            paint = {};
+        }
+    }
+};
+
 struct EditorState {
     // The computer's RAM in bytes (platform::physical_memory; 0: not known, as in tests): ground
     // that would fill half of it is refused (terrain_commands.cpp).
@@ -407,6 +425,11 @@ struct EditorState {
     TerrainMeshes* terrain_meshes = nullptr;
     // The workers big ground edits are spread over (terrain_commands.cpp: made at the first one).
     std::shared_ptr<JobSystem> edit_jobs;
+    // What dropped undo steps of many ground tiles held (terrain_commands.cpp): freed a share a
+    // frame by main, on this thread (4,096 tiles are 8,192 blocks and 200 MB; freed at once
+    // they stall the frame, and freed on another thread they stalled this one's allocations
+    // on the owner's PC).
+    std::shared_ptr<FreeInShares> ground_trash = std::make_shared<FreeInShares>();
     // The ground's relief near the camera (get_terrain reports it); set by main.
     GroundRelief* ground_relief = nullptr;
     // The recipe's road meshes and what stomps left on roads and trails (get_terrain reports them); set by main.

@@ -1641,6 +1641,63 @@ GIANT_TEST("terrain paint sync: hands the renderer only the tiles whose paint ch
     GIANT_CHECK(sync.path_tiles() == 0 && renderer->terrain_paint_tiles() == 1);
 }
 
+GIANT_TEST("terrain commands: a big removal, import and their undo and redo keep every height and weight; dropped steps are freed in shares") {
+    Fixture f;
+    Terrain& t = f.state.scene.terrain;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {639, 639}}, {"hills", {{"amplitude", 20}, {"seed", 3}}}}).ok);
+    GIANT_CHECK(t.size() == 100);
+    GIANT_CHECK(f.run("paint_terrain", {{"layer", 2}, {"points", {{320, 320}}}, {"radius", 500}, {"strength", 1}}).ok);
+    const Terrain was = t;
+    const auto same = [&] {
+        if (t.size() != was.size()) return false;
+        for (const auto& [c, h] : was.tiles()) {
+            const Terrain::Heights* now = t.find(c);
+            const Terrain::Paint* p = was.paint(c);
+            const Terrain::Paint* q = t.paint(c);
+            if (now == nullptr || *now != h || (p == nullptr) != (q == nullptr) || (p != nullptr && *p != *q)) return false;
+        }
+        return true;
+    };
+    GIANT_CHECK(t.paints().size() > 60);
+    // Removed (moved into the step), undone, redone, undone.
+    GIANT_CHECK(f.run("remove_terrain", {{"all", true}}).ok && t.empty() && t.paints().empty());
+    GIANT_CHECK(f.run("undo").ok && same());
+    GIANT_CHECK(f.run("redo").ok && t.empty());
+    GIANT_CHECK(f.run("undo").ok && same());
+    // A RAW map over it all: the step keeps no copy of what it made until it is undone.
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "giant_big_import.r16";
+    {
+        std::ofstream out(file, std::ios::binary);
+        for (u32 k = 0; k < 129u * 129u; ++k) {
+            const u16 v = static_cast<u16>((k * 2654435761u) >> 16);
+            out.put(static_cast<char>(v & 0xFF)).put(static_cast<char>(v >> 8));
+        }
+    }
+    const ai::CommandResult r =
+        f.run("import_height_map", {{"file", file.generic_string()}, {"from", {0, 0}}, {"to", {640, 640}}, {"low", -5}, {"high", 60}});
+    GIANT_CHECK(r.ok && r.value["tiles"] == 100 && r.value["ms"].contains("read") && r.value["ms"].contains("heights"));
+    const Terrain imported = t;
+    GIANT_CHECK(!same() && t.paints().size() == was.paints().size()); // (paint stays)
+    GIANT_CHECK(f.run("undo").ok && same());
+    GIANT_CHECK(f.run("redo").ok);
+    bool again = t.size() == imported.size();
+    for (const auto& [c, h] : imported.tiles()) again = again && t.find(c) != nullptr && *t.find(c) == h;
+    GIANT_CHECK(again);
+    GIANT_CHECK(f.run("undo").ok && same());
+    std::filesystem::remove(file);
+    // A new step drops the undone import: its ground waits to be freed, a share a frame.
+    GIANT_CHECK(f.state.ground_trash->waiting() >= 100); // (the import dropped the undone removal)
+    for (int k = 0; k < 100; ++k) f.state.ground_trash->free_some();
+    GIANT_CHECK(f.state.ground_trash->waiting() == 0);
+    GIANT_CHECK(f.run("remove_terrain", {{"from", {0, 0}}, {"to", {10, 10}}}).ok);
+    const usize waiting = f.state.ground_trash->waiting();
+    GIANT_CHECK(waiting >= 200); // 100 tiles' heights twice (before and after), and paint
+    f.state.ground_trash->free_some();
+    GIANT_CHECK(f.state.ground_trash->waiting() == waiting - FreeInShares::k_a_frame);
+    for (int k = 0; k < 100; ++k) f.state.ground_trash->free_some();
+    GIANT_CHECK(f.state.ground_trash->waiting() == 0);
+}
+
 GIANT_TEST("terrain paint: thousands of tiles painted, removed or put back reach the renderer a share a frame") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::null;

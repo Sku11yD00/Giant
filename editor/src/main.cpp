@@ -1091,6 +1091,7 @@ int run(const Options& options) {
             // The terrain's parts, within its phase (a screenshot's frame is the command's).
             const auto paint_began = clock::now();
             terrain_paint.update(state.scene.terrain, state.scene.recipe, *renderer);
+            state.ground_trash->free_some(); // (dropped undo steps' ground: a share a frame)
             if (!in_screenshot) {
                 const editor::TerrainMeshes::PartsMs& parts = terrain_meshes.last_parts_ms();
                 const auto part = [&](editor::TerrainPart p) -> float& {
