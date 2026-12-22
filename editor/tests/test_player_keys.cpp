@@ -44,7 +44,8 @@ bool sound(const PlayerKeys& k, const std::vector<world::KeyBind>& binds) {
 GIANT_TEST("player keys: moves and binds swap keys, what cannot take a key is refused, cleaned from text") {
     PlayerKeys k = PlayerKeys::defaults();
     const std::vector<world::KeyBind> binds = {{"g", "grow", "{}", "she grows"}, {"h", "speak", "{}", "hello"}};
-    GIANT_CHECK(k.action_of(Key::w) == PlayerAction::forward && k.action_of(Key::right_shift) == PlayerAction::run);
+    GIANT_CHECK(k.action_of(Key::w) == PlayerAction::forward && k.action_of(Key::right_shift) == PlayerAction::run &&
+                k.action_of(Key::pad_left_stick) == PlayerAction::run && k.action_of(Key::pad_a) == PlayerAction::jump);
     GIANT_CHECK(!k.action_of(Key::g) && k.bind_of(Key::g, binds) == &binds[0] && k.bind_of(Key::w, binds) == nullptr);
     // A move onto another move's key: they swap.
     GIANT_CHECK(k.set_action(PlayerAction::forward, 0, Key::s, binds).empty());

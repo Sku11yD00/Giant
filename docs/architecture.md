@@ -507,8 +507,23 @@ an offline cooker can use it without a device.
   normal. Painted splats and height-blended edges come in 5c.
 - **Terrain layers in worlds (photoreal part 5b).** `world::TerrainMaterial::layers`
   (`world::TerrainLayer`: colour, roughness, `MaterialMaps` without
-  occlusion, tiling, slope and height bands) save with scenes and in
-  world.json's terrain settings. The editor's `scene_frame` makes the
+  metallic and opacity, tiling, slope and height bands) save with scenes
+  and in world.json's terrain settings. A scan's separate grey
+  `roughness` and `occlusion` images are taken as they ship:
+  `TextureLibrary::request_ground` cooks them into the one
+  roughness_metal texture (BC5: roughness, and occlusion where the metal
+  would be: the ground is not metal), so terrain.slang reads both with
+  the sample it took for roughness (`gpu::TerrainLayer::textures[3]` bit
+  0 says the second channel is occlusion). The pass's normal target now
+  holds the normal folded onto a square (octahedral about +y, two
+  channels), the layers' occlusion and the far grass's light. In resolve
+  the occlusion joins the material occlusion as the darker of it and the
+  screen's ambient occlusion (where relief stands both know the same
+  hollows): less of the sky's, bounced and reflected light between a
+  scan's stones; and it shades the sun where it comes in low over a
+  hollow (micro shadows from occlusion, Chan 2018, at 0.7; the darker of
+  it and the contact shadow). Far grass, snow and standing water cover
+  it; the larger far tiling sizes count it less (0.5, 0.25). The editor's `scene_frame` makes the
   ground's material a terrain one when there are layers (terrain tiles and
   far ground chunks alike, so the layers reach the horizon) and hands the
   layers to the renderer each frame, their images cooked and streamed by
@@ -11223,6 +11238,24 @@ and load, settings), which also route the real mouse and keys to screens.
   saving what zones hold in a game save (a `once` zone fires again after
   loading), people gaining and losing entities as the camera moves
   counting as going in and out, and shapes other than boxes and spheres.
+- **Gamepad.** `platform::Gamepad` (`engine/platform`, SDL's gamepad
+  layer, so every common pad reads as one layout) is polled once a frame
+  after the window's events. Its buttons are put among them as key events
+  (`Key::pad_*`; the triggers past half way; Start as Esc), so the player's
+  moves, the world's binds, the Controls page and the menus take a pad with
+  no code of their own; in a menu the left stick's flicks count as the
+  d-pad. The sticks are read as numbers past a round dead zone: in play the
+  left walks (`PlayState::handle_sticks`, analog) and the right looks; in
+  photo mode they fly the view. `rumble_gamepad` and a shaken view shake
+  the pad unless the player's vibration setting is off. A pad plugged in or
+  pulled out while the program runs is taken up or let go (what it held is
+  released); none is looked for more than twice a second. A pad's buttons
+  reach the program only while the world is played (the editor's own tools
+  and panels take none), the sticks and the rumble rest while the window is
+  not the one in front, and the rumble stops when the game is held (a menu,
+  photo mode, play ended). Each move has a third key slot that is the
+  pad's; `pad_a`, `pad_b` and `pad_ls` are kept from the world's binds. The
+  look stick's speed and its inverted up and down are the player's settings.
 - **Photo mode.** While the world is played, `set_photo_mode` (a game's
   key may run it; the pause menu has an entry) stops the game the way a
   menu does and gives the picture a view of its own, held by `PhotoMode`

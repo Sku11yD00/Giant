@@ -4,6 +4,7 @@
 
 #include "giant/ai/commands.h"
 #include "giant/core/log_history.h"
+#include "giant/platform/gamepad.h"
 #include "giant/platform/window.h"
 #include "giant/render/renderer.h"
 #include "giant/rhi/rhi.h"
@@ -475,6 +476,7 @@ struct EditorState {
     OrderState* orders = nullptr; // what giants are told to do (order_state.h); set by main
     KeyBinds* key_binds = nullptr; // what the last bound key did (key_binds.h); set by main
     Translations* translations = nullptr; // the game's text in the player's language (translations.h); set by main
+    platform::Gamepad* gamepad = nullptr; // the gamepad (platform/gamepad.h); set by main
     PhotoMode* photo = nullptr; // photo mode while playing (photo_mode.h); set by main
     // A picture being taken (take_photo): the frame drawn without the editor's panels, and
     // (`picture_ui` false) without the game's UI.
@@ -710,6 +712,11 @@ void connect_orders(EditorState& state);
 void register_key_bind_commands(ai::CommandRegistry& registry, EditorState& state);
 // set_language, remove_language, get_languages: the game's text in other languages (language_commands.cpp).
 void register_language_commands(ai::CommandRegistry& registry, EditorState& state);
+// get_gamepad, rumble_gamepad (platform/gamepad.h).
+void register_gamepad_commands(ai::CommandRegistry& registry, EditorState& state);
+// The gamepad shaken for the game (rumble_gamepad, a shaken view): not when the player turned
+// vibration off. False: not felt.
+bool rumble_gamepad(EditorState& state, float low, float high, float seconds);
 // set_photo_mode, get_photo_mode, take_photo (photo_mode.h).
 void register_photo_commands(ai::CommandRegistry& registry, EditorState& state);
 // Photo mode begun from where the view is (the pause menu's entry, set_photo_mode), with what a

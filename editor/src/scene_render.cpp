@@ -457,8 +457,7 @@ bool terrain_layers(const world::Scene& scene, SceneFrame& out) {
                                 TextureLibrary::k_no_ref};
         if (out.textures != nullptr && !l.maps.empty()) {
             world::MaterialMaps maps = l.maps;
-            maps.occlusion.clear(); // (the ground has none)
-            refs = out.textures->request(maps);
+            refs = out.textures->request_ground(maps, r.occlusion_packed);
             r.base_color_texture = out.textures->id(refs[0]);
             r.normal_texture = out.textures->id(refs[1]);
             r.roughness_metal_texture = out.textures->id(refs[2]);

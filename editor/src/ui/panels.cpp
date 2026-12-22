@@ -1142,6 +1142,8 @@ void EditorPanels::draw_terrain_layers() {
             if (!l.maps.base_color.empty()) maps["base_color"] = l.maps.base_color;
             if (!l.maps.normal.empty()) maps["normal"] = l.maps.normal;
             if (!l.maps.roughness_metal.empty()) maps["roughness_metal"] = l.maps.roughness_metal;
+            if (!l.maps.roughness.empty()) maps["roughness"] = l.maps.roughness;
+            if (!l.maps.occlusion.empty()) maps["occlusion"] = l.maps.occlusion;
             if (l.maps.normal_green_down) maps["normal_green_down"] = true;
             out.push_back({{"base_color", triple_json(l.base_color)},
                            {"roughness", l.roughness},
@@ -1232,7 +1234,8 @@ void EditorPanels::draw_terrain_layers() {
             }
             if (!l.maps.empty()) {
                 std::string images;
-                for (const std::string* path : {&l.maps.base_color, &l.maps.normal, &l.maps.roughness_metal}) {
+                for (const std::string* path :
+                     {&l.maps.base_color, &l.maps.normal, &l.maps.roughness_metal, &l.maps.roughness, &l.maps.occlusion}) {
                     if (!path->empty()) images += (images.empty() ? "" : ", ") + *path;
                 }
                 ImGui::TextWrapped("Images: %s", images.c_str());

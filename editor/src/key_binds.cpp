@@ -24,7 +24,12 @@ constexpr std::array<std::string_view, static_cast<usize>(Key::count)> k_names =
     "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z",
     "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
     "left_ctrl", "left_shift", "left_alt", "left_super", "right_ctrl", "right_shift", "right_alt", "right_super",
+    // (A pad's: short, within a bind's 16 characters. lb/rb the shoulders, lt/rt the triggers, ls/rs the sticks pressed.)
+    "pad_a", "pad_b", "pad_x", "pad_y", "pad_lb", "pad_rb", "pad_lt", "pad_rt",
+    "pad_back", "pad_ls", "pad_rs", "pad_up", "pad_down", "pad_left", "pad_right",
 };
+static_assert(k_names[static_cast<usize>(Key::pad_a)] == "pad_a" && k_names[static_cast<usize>(Key::pad_right)] == "pad_right" &&
+              k_names[static_cast<usize>(Key::pad_back)] == "pad_back");
 static_assert(k_names[static_cast<usize>(Key::right_super)] == "right_super" && k_names[static_cast<usize>(Key::z)] == "z" &&
               k_names[static_cast<usize>(Key::n0)] == "0" && k_names[static_cast<usize>(Key::f12)] == "f12" &&
               k_names[static_cast<usize>(Key::tab)] == "tab" && k_names[static_cast<usize>(Key::del)] == "delete" &&
@@ -57,6 +62,9 @@ bool key_kept_from_binds(Key key) {
     case Key::c:
     case Key::space:
     case Key::escape:
+    case Key::pad_a:          // (a gamepad's own: jump, down, run)
+    case Key::pad_b:
+    case Key::pad_left_stick:
     case Key::left_ctrl:
     case Key::left_shift:
     case Key::left_alt:
@@ -78,14 +86,14 @@ constexpr std::string_view k_key_commands[] = {
     "impact", "chop_tree", "fire", "dent_ground", "spawn_effect", "push_cloth", "push_swing", "make_noise", "carry_player",
     "show_toast", "ui_set_values", "ui_fade", "save_game", "load_game", "open_menu", "set_player_view",
     "play_cutscene", "stop_cutscene", "play_sound_emitter", "use_camera_rig", "shake_camera", "enable_trigger",
-    "set_photo_mode",
+    "set_photo_mode", "rumble_gamepad",
 };
 
 // (With the args read already.)
 std::string refusal(const world::KeyBind& bind, const ai::Json& args) {
     const std::optional<Key> key = key_from_name(bind.key);
-    if (!key) return "no key is named '" + bind.key + "' (a letter, a digit, f1 to f12, tab, enter, left, right, up, down, ...)";
-    if (key_kept_from_binds(*key)) return "'" + bind.key + "' is the player's own key (w a s d, space, c, shift, escape) or a modifier";
+    if (!key) return "no key is named '" + bind.key + "' (a letter, a digit, f1 to f12, tab, enter, left, right, up, down, a gamepad's pad_x, pad_y, pad_lb, pad_rt, pad_up, ...)";
+    if (key_kept_from_binds(*key)) return "'" + bind.key + "' is the player's own key (w a s d, space, c, shift, escape; a gamepad's pad_a, pad_b, pad_ls) or a modifier";
     if (!key_may_run(bind.command)) {
         return bind.command + " is not for a key (a key runs what a game does as it is played: grow, order, ride, speak, show_toast, save_game, ...)";
     }

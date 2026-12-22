@@ -251,7 +251,17 @@ GIANT_TEST("terrain: layers save and load with their images, bands and tiling; b
     GIANT_CHECK(refused(R"({"a": 1})", "at most 8"));
     GIANT_CHECK(refused("[{}, {}, {}, {}, {}, {}, {}, {}, {}]", "at most 8"));
     GIANT_CHECK(refused(R"([{"maps": {"base_color": 3}}])", "base_color"));
-    GIANT_CHECK(refused(R"([{"maps": {"occlusion": "ao.png"}}])", "occlusion"));
+    // The ground is not metal and has no holes; a scan's own roughness and occlusion images are taken.
+    GIANT_CHECK(refused(R"([{"maps": {"metallic": "m.png"}}])", "metallic"));
+    GIANT_CHECK(refused(R"([{"maps": {"opacity": "o.png"}}])", "opacity"));
+    Scene scans;
+    GIANT_CHECK(!load_scene(R"({"format": "giant-scene", "version": 1, "terrain": {"samples": 8,
+        "material": {"base_color": [0.2, 0.2, 0.2], "roughness": 0.9,
+                     "layers": [{"maps": {"roughness": "dirt_Roughness.jpg", "occlusion": "dirt_AO.jpg"}}]}}})", scans).has_value());
+    GIANT_CHECK(scans.terrain.material.layers.size() == 1 && scans.terrain.material.layers[0].maps.roughness == "dirt_Roughness.jpg" &&
+                scans.terrain.material.layers[0].maps.occlusion == "dirt_AO.jpg");
+    Scene scans_back;
+    GIANT_CHECK(!load_scene(save_scene(scans), scans_back).has_value() && scans_back.terrain.material == scans.terrain.material);
 }
 
 GIANT_TEST("terrain: loading is strict") {

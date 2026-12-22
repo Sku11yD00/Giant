@@ -929,6 +929,10 @@ def player_gate(tool, call, check):
     left = tool("set_photo_mode", {"toggle": True})
     call("ping")
     check(not left["on"], f"photo mode left, got {left}")
+    # The gamepad: none on a test machine, and asking it to shake is no failure.
+    pad = tool("get_gamepad")
+    check("connected" in pad and pad["vibration"] is True and (pad["connected"] or tool("rumble_gamepad")["felt"] is False),
+          f"the gamepad is reported, got {pad}")
     # The pause menu's Photo mode: the menu closes and photo mode holds the game from there.
     tool("open_menu", {"menu": "pause"})
     call("ping")
@@ -996,9 +1000,9 @@ def player_gate(tool, call, check):
     tool("remove_language", {"code": "fr"})
     tool("remove_language", {"code": "en"})
     menu = tool("set_player_keys", {"move": "jump", "slot": 1, "key": "j"})
-    check(menu["keys"]["jump"] == ["space", "j"], f"a move gets a second key, got {menu['keys']}")
+    check(menu["keys"]["jump"] == ["space", "j", "pad_a"], f"a move gets a second key, got {menu['keys']}")
     menu = tool("set_player_keys", {"reset": True})
-    check(menu["keys"]["jump"] == ["space", ""] and menu["moved_keys"] == {}, f"the keys go back as the game made them, got {menu['keys']}")
+    check(menu["keys"]["jump"] == ["space", "", "pad_a"] and menu["moved_keys"] == {}, f"the keys go back as the game made them, got {menu['keys']}")
     check(tool("open_menu", {"menu": "none"})["menu"] == "none", "the menu closes")
     tool("set_player_input", {"forward": 1, "yaw": 0})  # down -z, onto the step
     # (Seven metres at a frame's capped step each: a slow runner's software frames take three
@@ -1458,7 +1462,7 @@ def main() -> int:
 
         names = {t["name"] for t in call("tools/list")["tools"]}
         for expected in ("get_engine_info", "get_profiler", "set_profiler", "save_profile", "set_clear_color", "undo", "get_log", "quit_editor", "get_animation",
-                         "get_swing", "find_path", "get_nav", "walk_to", "get_walker", "grow", "stop_growth", "get_growth", "growth_pulse", "set_growth_pulse", "get_growth_pulses", "set_footfalls", "follow", "stop_following", "get_followers", "offer_hand", "pick_up", "put_down", "withdraw_hand", "get_hands", "set_limbs", "get_limbs", "ride", "dismount", "get_ride", "order", "get_orders", "bind_key", "unbind_key", "press_key", "get_key_binds", "set_camera_rig", "remove_camera_rig", "get_camera_rigs", "use_camera_rig", "shake_camera", "set_photo_mode", "get_photo_mode", "take_photo", "set_trigger", "remove_trigger", "get_triggers", "enable_trigger", "get_footfalls", "play_sound", "speak",
+                         "get_swing", "find_path", "get_nav", "walk_to", "get_walker", "grow", "stop_growth", "get_growth", "growth_pulse", "set_growth_pulse", "get_growth_pulses", "set_footfalls", "follow", "stop_following", "get_followers", "offer_hand", "pick_up", "put_down", "withdraw_hand", "get_hands", "set_limbs", "get_limbs", "ride", "dismount", "get_ride", "order", "get_orders", "bind_key", "unbind_key", "press_key", "get_key_binds", "set_camera_rig", "remove_camera_rig", "get_camera_rigs", "use_camera_rig", "shake_camera", "set_photo_mode", "get_photo_mode", "take_photo", "get_gamepad", "rumble_gamepad", "set_trigger", "remove_trigger", "get_triggers", "enable_trigger", "get_footfalls", "play_sound", "speak",
                          "record_audio", "get_audio", "set_sound_emitter", "remove_sound_emitter", "get_sound_emitters", "play_sound_emitter",
                          "set_reverb_zone", "remove_reverb_zone", "get_reverb_zones", "set_look_zone", "remove_look_zone", "get_look_zones", "save_game", "load_game", "list_saves", "get_save",
                          "set_autosave", "travel_player", "set_player_view", "set_player_start", "get_player_start", "get_game_ui", "set_game_ui", "show_toast", "ui_load_screen",

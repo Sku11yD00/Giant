@@ -1261,9 +1261,11 @@ float wet_film(float wetness) { return saturate(wetness * 4.0); }
 // grain tilted it off flat in patches). `puddle`: how much of it is standing
 // water (0 to 1; its highlights' spread from the bumps under it gone too).
 // `pixel`: metres a pixel spans there (the puddles' edges a pixel soft).
+// `covered`: how much of it lies under standing water or snow (what was in its hollows is not seen).
 void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inout float rough, inout float metal,
-                     inout float3 n, float3 surface_n, float pixel, out float puddle) {
+                     inout float3 n, float3 surface_n, float pixel, out float puddle, out float covered) {
     puddle = 0.0;
+    covered = 0.0;
     if ((s.weather_flags & 2u) == 0u) {
         wet_surface(wet_already, base, rough, metal);
         return;
@@ -1338,6 +1340,7 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
     // (A little bluer than grey: under a low warm sun it read cream.)
     base = lerp(base, float3(0.88, 0.91, 0.97), snow);
     rough = lerp(rough, 0.7, snow);
+    covered = max(puddle, snow);
     // Snow blown off the ground in a gale: pale streaks a few metres long
     // snaking over it along the wind (two layers sliding downwind, each
     // faded out as it starts again, so they never jump).

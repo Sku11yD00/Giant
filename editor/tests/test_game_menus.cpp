@@ -1206,14 +1206,14 @@ GIANT_TEST("game menus: a game's settings as text and back; what is wrong in the
     stepped.window_width = 1280;
     stepped.window_height = 720;
     GIANT_CHECK(settings_text(stepped) == "{\n  \"ui_scale\": 1.1,\n  \"fov\": 70.0,\n  \"look_sensitivity\": 0.35,\n"
-                                          "  \"fullscreen\": false,\n  \"vsync\": true,\n  \"window\": [1280, 720]\n}\n");
+                                          "  \"fullscreen\": false,\n  \"vsync\": true,\n  \"vibration\": true,\n  \"window\": [1280, 720]\n}\n");
     // The keys only when changed: moves' as lists of names, the binds moved by their keys as authored.
     GameMenus::Settings rebound;
     GIANT_CHECK(rebound.keys.set_action(PlayerAction::jump, 1, platform::Key::j, {}).empty());
     const std::vector<world::KeyBind> binds = {{"g", "grow", "{}", ""}};
     GIANT_CHECK(rebound.keys.set_bind("g", platform::Key::f5, binds).empty());
     const std::string rebound_text = settings_text(rebound);
-    GIANT_CHECK(rebound_text.find("\"jump\":[\"space\",\"j\"]") != std::string::npos &&
+    GIANT_CHECK(rebound_text.find("\"jump\":[\"space\",\"j\",\"pad_a\"]") != std::string::npos &&
                 rebound_text.find("\"moved_keys\": {\"g\":\"f5\"}") != std::string::npos);
     GIANT_CHECK(settings_from_text(rebound_text, problems) == rebound && problems.empty());
     // Keys of no name, moves there are none of, a key on two moves: said, or cleaned.
