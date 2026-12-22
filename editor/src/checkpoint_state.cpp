@@ -9,39 +9,78 @@
 
 namespace giant::editor {
 
-bool CheckpointState::reach(const Checkpoint& checkpoint) {
+namespace {
+
+Checkpoint at_eyes(const PlayState& play, const sim::CharacterState& c) {
+    return Checkpoint{"", {c.position.x, c.position.y + static_cast<double>(play.settings().eye_height), c.position.z}, play.yaw()};
+}
+
+} // namespace
+
+bool CheckpointState::reach(const Checkpoint& checkpoint, bool placed) {
     if (m_reached && *m_reached == checkpoint) return false;
-    // (By its name too: the same zone, the player standing a step further in.)
-    if (m_reached && !checkpoint.name.empty() && m_reached->name == checkpoint.name) return false;
+    if (!placed && held(checkpoint.name)) return false;
     m_reached = checkpoint;
     return true;
 }
 
-void CheckpointState::restore(const std::optional<Checkpoint>& saved, u32 respawns) {
-    m_reached = saved;
-    m_respawns = respawns;
-    m_restored = true;
+void CheckpointState::reset() {
+    m_reached.reset();
+    m_began.reset();
+    m_stood.reset();
+    m_respawns = 0;
+    m_restored_for = 0;
+}
+
+void CheckpointState::restore(const EditorState& state, const std::optional<Checkpoint>& saved, u32 respawns) {
+    const bool playing = state.play != nullptr && state.play->playing();
+    m_reached = playing ? saved : std::nullopt;
+    m_respawns = playing ? respawns : 0;
+    m_restored_for = playing ? state.play->plays() : 0;
+    m_began.reset(); // (where the loaded play first stands)
+    m_stood.reset();
 }
 
 void CheckpointState::update(const EditorState& state) {
     const PlayState* play = state.play;
     const bool playing = play != nullptr && play->playing();
-    if (playing != m_was_playing) {
-        if (!m_restored) {
+    const u64 now = playing ? play->plays() : 0;
+    if (now != m_play) {
+        if (now == 0 || m_restored_for != now) {
             m_reached.reset();
             m_respawns = 0;
+            m_restored_for = 0;
         }
-        if (playing) m_restored = false; // (a load's lasts into the play it starts, no further)
         m_began.reset();
-        m_was_playing = playing;
+        m_stood.reset();
+        m_play = now;
     }
+    if (!playing) return;
+    if (play->waiting_for_ground() || play->travelling()) {
+        m_stood.reset(); // (put somewhere else: where it stood before is no place to take a checkpoint from)
+        return;
+    }
+    const std::optional<sim::CharacterState> c = play->player();
+    if (!c) return;
     // Where it first stood: once it is put down (not while the world under it is still coming).
-    if (playing && !m_began && !play->waiting_for_ground()) {
-        if (const std::optional<sim::CharacterState> c = play->player()) {
-            m_began = Checkpoint{"", {c->position.x, c->position.y + static_cast<double>(play->settings().eye_height), c->position.z},
-                                 play->yaw()};
-        }
+    if (!m_began) m_began = at_eyes(*play, *c);
+    if (c->on_ground && !c->climbing && play->carrier() == sim::k_no_body) m_stood = at_eyes(*play, *c);
+}
+
+std::optional<Checkpoint> CheckpointState::standing(const EditorState& state) const {
+    const PlayState* play = state.play;
+    if (play == nullptr || !play->playing()) return std::nullopt;
+    const std::optional<sim::CharacterState> c = play->player();
+    if (!c) return std::nullopt;
+    // Being put down: where it is held is where it will stand.
+    if (play->waiting_for_ground() || play->travelling()) return at_eyes(*play, *c);
+    if (c->on_ground && !c->climbing && play->carrier() == sim::k_no_body) return at_eyes(*play, *c);
+    if (m_stood && m_play == play->plays()) {
+        Checkpoint last = *m_stood;
+        last.yaw_degrees = play->yaw(); // (looking as it looks now)
+        return last;
     }
+    return std::nullopt;
 }
 
 std::optional<CheckpointState::Place> CheckpointState::place(const EditorState& state) const {
@@ -50,7 +89,7 @@ std::optional<CheckpointState::Place> CheckpointState::place(const EditorState& 
     if (state.scene.player_start) {
         return Place{Checkpoint{"", state.scene.player_start->position, state.scene.player_start->yaw_degrees}, "start"};
     }
-    if (m_began) return Place{*m_began, "began"};
+    if (m_began && m_play == state.play->plays()) return Place{*m_began, "began"};
     return std::nullopt;
 }
 
@@ -59,12 +98,21 @@ std::string respawn_player(EditorState& state, float fade_seconds) {
     if (!state.play->playing()) return "not playing: start with the play command";
     const std::optional<CheckpointState::Place> to = state.checkpoints->place(state);
     if (!to) return "the player is still being put down: there is nowhere to go back to yet";
-    state.play->look(to->at.yaw_degrees, 0.0f);
+    // How far it goes: a long way, a game's loading screen stands while the world there comes in.
+    double far = 0.0;
+    if (const std::optional<sim::CharacterState> c = state.play->player()) {
+        const DVec3 d = to->at.position - c->position;
+        far = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+    }
     if (!state.play->travel(state.scene, state.camera, to->at.position)) return "the player could not be put there";
+    state.play->look(to->at.yaw_degrees, 0.0f);
     state.checkpoints->count_respawn();
-    if (state.menus != nullptr) state.menus->player_travelled();
-    if (state.game_ui != nullptr && std::isfinite(fade_seconds) && fade_seconds > 0.0f) {
-        // Black at once, then the view comes back.
+    const bool screen = state.menus != nullptr && state.game_mode && state.game_ui != nullptr && far > CheckpointState::k_near;
+    if (screen) state.menus->player_travelled();
+    // Black at once, then the view comes back; not over a fade the game itself has standing (ui_fade), nor
+    // over the loading screen.
+    if (!screen && state.game_ui != nullptr && std::isfinite(fade_seconds) && fade_seconds > 0.0f &&
+        state.game_ui->fade_target() <= 0.0f) {
         state.game_ui->fade_to(0x000000u, 1.0f, 0.0);
         state.game_ui->fade_to(0x000000u, 0.0f, static_cast<double>(std::min(fade_seconds, CheckpointState::k_most_fade)));
     }

@@ -581,7 +581,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
          "`colour_filter`, `colour_filter_strength`, `subtitles`, `subtitle_size`, `subtitle_background`, `subtitle_names` and `run_toggle`, `kept_in` the file a game keeps them in, "
          "empty in the editor, and what the program has now: `fullscreen_now` its window's, `vsync_now` as it "
          "started). Its buttons are on the screens "
-         "menu.pause (resume, save, load, controls, settings, quit), menu.controls (key.<move>.0 and .1, bind.0 to bind.23, reset, back), menu.saves (slot.0 to slot.7, new, back) and "
+         "menu.pause (resume, save, load, respawn: back to the last checkpoint, photo, controls, settings, quit), menu.controls (key.<move>.0 and .1, bind.0 to bind.23, reset, back), menu.saves (slot.0 to slot.7, new, back) and "
          "menu.settings (ui_scale.down/up, fov.down/up, look.down/up, fullscreen.toggle, vsync.toggle, language.toggle, access, back) and "
          "menu.access (filter.toggle, strength.down/up, subtitles.toggle, subtitle_size.down/up, subtitle_back.down/up, names.toggle, run.toggle, back): press them with ui_click.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},

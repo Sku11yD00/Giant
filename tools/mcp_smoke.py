@@ -992,6 +992,8 @@ def player_gate(tool, call, check):
         call("ping")
         if not tool("get_player").get("waiting_for_ground"):
             break
+    moved = tool("set_checkpoint", {"name": "smoke gate", "yaw": 45})
+    check(moved["changed"] is True and moved["checkpoint"]["yaw"] == 45, f"a yaw given turns the checkpoint held, got {moved}")
     check(tool("set_checkpoint", {"clear": True})["checkpoint"] is None, "a checkpoint is cleared")
     screen = {"type": "panel", "stretch": [True, True], "children": [
         {"type": "text", "id": "ammo", "text": "Ammo {ammo}", "anchor": [1, 1], "offset": [-40, -40]},

@@ -50,12 +50,17 @@ void register_checkpoint_commands(ai::CommandRegistry& registry, EditorState& st
         {"set_checkpoint",
          "While playing, marks a place as reached: `respawn` (and the pause menu's Respawn) puts the player back "
          "there. For a trigger zone's `on_enter`, a use point's action or a key (`bind_key`). `position` ([x, y, z]: "
-         "where the player's eyes would be, so a point over the place) and `yaw` (degrees, the way it looks when "
-         "put back); left out, where the player stands and looks now. `name` (optional) tells checkpoints apart: "
-         "one set again under the name it already has changes nothing and shows nothing (a zone walked into twice). "
-         "`toast` (default true) says \"Checkpoint reached\" in the player's language when it is a new one. `clear` "
-         "true forgets it (a respawn then goes to the world's start). Kept by game saves; forgotten when play "
-         "stops. Returns get_checkpoint with `changed`.",
+         "where the player's eyes would be, so a point over the place) and `yaw` (degrees, kept as -180 to 180: the "
+         "way it looks when put back): give both for a zone, so the player comes back in a good spot facing the "
+         "right way. Left out, where the player stands and looks now; in the air, on a wall or carried, where it "
+         "last stood on ground this play (refused if it has not stood yet). `name` (optional, at most 128 bytes) "
+         "tells checkpoints apart: set again under the name it has with no `position` or `yaw`, nothing changes "
+         "and nothing is said (a zone walked into twice; with no name every entry is a new one). The last one set "
+         "is the one held: walking back through an earlier zone makes that the checkpoint again. `toast` (default "
+         "true) says \"Checkpoint reached\" in the player's language when it is a new one. `clear` true (alone) "
+         "forgets it (a respawn then goes to the world's start). Kept by game saves (a zone that lists "
+         "set_checkpoint before save_game saves it; loading that save runs the zone the player stands in again); "
+         "forgotten when play stops. Returns get_checkpoint with `changed`.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties",
@@ -79,27 +84,37 @@ void register_checkpoint_commands(ai::CommandRegistry& registry, EditorState& st
                  return CommandResult::success(std::move(out));
              }
              Checkpoint c;
-             c.name = args.value("name", std::string());
-             if (args.contains("position")) {
+             const std::string name = args.value("name", std::string());
+             const bool placed = args.contains("position");
+             if (placed) {
                  const Json& p = args["position"];
                  c.position = {p[0].get<double>(), p[1].get<double>(), p[2].get<double>()};
+                 c.yaw_degrees = state.play->yaw();
+             } else if (state.checkpoints->held(name) && !args.contains("yaw")) {
+                 // The one it has, where the player stands again: nothing changes (and nothing is asked of where it stands).
+                 Json out = report(state);
+                 out["changed"] = false;
+                 return CommandResult::success(std::move(out));
              } else {
-                 const std::optional<sim::CharacterState> player = state.play->player();
-                 if (!player || state.play->waiting_for_ground()) {
-                     return CommandResult::failure("the player is still being put down: give a position, or set it once it stands");
+                 // (The one it has, turned: its place stays.)
+                 const std::optional<Checkpoint> stands =
+                     state.checkpoints->held(name) ? state.checkpoints->reached() : state.checkpoints->standing(state);
+                 if (!stands) {
+                     return CommandResult::failure("the player has not stood on ground yet this play (in the air, on a wall or "
+                                                   "carried, a checkpoint is where it last stood): give a position");
                  }
-                 c.position = {player->position.x, player->position.y + static_cast<double>(state.play->settings().eye_height),
-                               player->position.z};
+                 c = *stands;
              }
+             c.name = name;
              if (!std::isfinite(c.position.x) || !std::isfinite(c.position.y) || !std::isfinite(c.position.z) ||
                  std::abs(c.position.x) > 1e7 || std::abs(c.position.y) > 1e7 || std::abs(c.position.z) > 1e7) {
                  return CommandResult::failure("position is no place (numbers within 10,000 km)");
              }
-             float yaw = args.contains("yaw") ? args["yaw"].get<float>() : state.play->yaw();
+             float yaw = args.contains("yaw") ? args["yaw"].get<float>() : c.yaw_degrees;
              if (!std::isfinite(yaw)) yaw = 0.0f;
              yaw = std::remainder(yaw, 360.0f); // -180 to 180
              c.yaw_degrees = yaw;
-             const bool changed = state.checkpoints->reach(c);
+             const bool changed = state.checkpoints->reach(c, placed || args.contains("yaw"));
              if (changed && args.value("toast", true) && state.game_ui != nullptr) {
                  state.game_ui->toast("{#checkpoint.reached}", 2.5);
              }
@@ -124,9 +139,10 @@ void register_checkpoint_commands(ai::CommandRegistry& registry, EditorState& st
     add(registry,
         {"respawn",
          "While playing, puts the player back at the last checkpoint (set_checkpoint); with none, at the world's "
-         "player start (set_player_start), else where this play began: standing still, off any wall or carrier, "
-         "looking the way the checkpoint says, as travel_player puts it (the world there waited for; a game shows "
-         "its loading screen meanwhile). The view fades in from black over `fade` seconds (default 0.6, 0: none). "
+         "player start (set_player_start), else where this play began: standing still, off any wall, carrier or "
+         "ride, looking level the way the checkpoint says, as travel_player puts it. The view fades in from black "
+         "over `fade` seconds (default 0.6, 0: none; not over a fade the game has standing from ui_fade). In a game, "
+         "from more than 64 m off the loading screen stands instead while the world there comes in. "
          "For a zone under the map (`set_trigger` with `on_enter` respawn: falling out of the world), a use "
          "point, a key or a game's own rules; the pause menu has it as a button. Refused while a menu or the "
          "loading screen is up. The world is not put back (use load_game for that). Returns get_checkpoint.",

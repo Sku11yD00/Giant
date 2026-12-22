@@ -529,12 +529,13 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
         sections["followers"] = Json{{"followers", std::move(list)}}.dump(1) + "\n";
     }
     // The checkpoint reached this play (set_checkpoint), and how often the player went back.
-    if (playing && state.checkpoints != nullptr) {
+    // (Written when not playing too, as none: a slot saved over does not keep the last play's.)
+    if (state.checkpoints != nullptr) {
         Json reached(nullptr);
-        if (const std::optional<Checkpoint>& c = state.checkpoints->reached()) {
+        if (const std::optional<Checkpoint>& c = state.checkpoints->reached(); c && playing) {
             reached = {{"name", c->name}, {"position", vec_json(c->position)}, {"yaw", c->yaw_degrees}};
         }
-        sections["checkpoint"] = Json{{"reached", std::move(reached)}, {"respawns", state.checkpoints->respawns()}}.dump(1) + "\n";
+        sections["checkpoint"] = Json{{"reached", std::move(reached)}, {"respawns", playing ? state.checkpoints->respawns() : 0u}}.dump(1) + "\n";
     }
     // The sound emitters the game turned on or off this play (play_sound_emitter).
     if (state.audio != nullptr) {
@@ -1253,6 +1254,7 @@ void GameSaves::close(EditorState& state) {
     forget_base();
     m_play_seconds = 0.0;
     m_autosaved_at = 0.0;
+    if (state.checkpoints != nullptr) state.checkpoints->reset(); // nothing of the game closed
 }
 
 void GameSaves::drop_weather() {
@@ -1462,7 +1464,8 @@ void GameSaves::finish_load(EditorState& state) {
         }
     }
     // The checkpoint the game had reached (none: a save from before any).
-    if (state.checkpoints != nullptr) state.checkpoints->restore(s.checkpoint, s.respawns);
+    // (For the play this load started; a load that left nothing playing: none.)
+    if (state.checkpoints != nullptr) state.checkpoints->restore(state, s.checkpoint, s.respawns);
     // The sound emitters the game had switched.
     if (state.audio != nullptr) {
         state.audio->clear_emitter_overrides();
