@@ -179,6 +179,10 @@ float finite_in(float v, float lo, float hi, float fallback) {
     return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback;
 }
 
+// How far the two larger sizes of a layer's images are turned about y, radians (37 and 71
+// degrees: neither along the small grid's rows nor each other's).
+constexpr double k_terrain_far_turns[2] = {0.6457718232379019, 1.239183768915974};
+
 // A layer for the GPU, its uvs continued from where the camera is.
 template <class Descriptor>
 gpu::TerrainLayer to_gpu(const TerrainLayer& l, const DVec3& camera, Descriptor&& descriptor) {
@@ -209,6 +213,28 @@ gpu::TerrainLayer to_gpu(const TerrainLayer& l, const DVec3& camera, Descriptor&
     out.uv_offset[0] = frac(camera.x);
     out.uv_offset[1] = frac(camera.y);
     out.uv_offset[2] = frac(camera.z);
+    // Under 1.5 times is off (two sizes that near would only double the detail in a thin ring),
+    // and a step is 2 times at least (each size has faded out before the one after fades in).
+    out.far_tiling = finite_in(l.far_tiling, 1.0f, 16.0f, 5.0f);
+    out.far_tiling = out.far_tiling < 1.5f ? 1.0f : std::max(out.far_tiling, 2.0f);
+    out.uv_offset[3] = finite_in(l.far_from, 0.0f, 1.0e5f, 0.0f);
+    double size = tiling;
+    for (usize i = 0; i < 2; ++i) {
+        size *= out.far_tiling;
+        const auto frac_far = [size](double v) {
+            const double t = v / size;
+            return static_cast<float>(t - std::floor(t));
+        };
+        out.uv_offset_far[i][0] = frac_far(camera.x);
+        out.uv_offset_far[i][1] = frac_far(camera.y);
+        out.uv_offset_far[i][2] = frac_far(camera.z);
+        const double turn = k_terrain_far_turns[i];
+        const double turn_c = std::cos(turn), turn_s = std::sin(turn);
+        out.top_far[i][0] = frac_far(turn_c * camera.x - turn_s * camera.z);
+        out.top_far[i][1] = frac_far(turn_s * camera.x + turn_c * camera.z);
+        out.top_far[i][2] = static_cast<float>(turn_c);
+        out.top_far[i][3] = static_cast<float>(turn_s);
+    }
     return out;
 }
 
@@ -242,6 +268,12 @@ float supersampling_of(const RenderSettings& s) {
 }
 
 // The LOD error allowed, in the target's pixels (and a shadow's texels); 1 if it is no number.
+float lod_error_of(const RenderSettings& s);
+// Pixels a laid instance's depth is raised by (SceneInstance::laid): the ground's far triangles
+// are within the detail's error of the true ground, and a far ground tile made from fewer samples
+// within less than a pixel more. No more than that: what stands on a road loses as much of its
+// foot to it.
+float laid_pixels(const RenderSettings& s, float super_scale) { return (lod_error_of(s) + 1.0f) * super_scale; }
 float lod_error_of(const RenderSettings& s) {
     return std::isfinite(s.lod_error_pixels) ? std::clamp(s.lod_error_pixels, 0.01f, 1000.0f) : 1.0f;
 }
@@ -4743,6 +4775,7 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
         k.grow[0] = float(texel) * grow_of(frame.settings);
         k.grow[1] = 0.0f;
         k.grow[2] = 0.0f;
+        k.grow[3] = 0.0f; // (a laid instance casts from where it is)
         k.threshold = lod_error_of(frame.settings); // (texels: supersampling is the view's alone)
         // Camera-relative world to the window's clip space: x right, y
         // down the texel rows, depth 0.5 - (z - anchor) / range (larger:
@@ -4987,6 +5020,7 @@ bool Renderer::raster_mirror(rhi::CommandList& cmd, const FrameData& all, const 
     // (Detail by the mirrored image's own pixels.)
     k.pixels_per_unit = 0.5f / tan_y * static_cast<float>(m_mirror_targets[m_mirror_set].height);
     k.grow[1] = grow_of(frame.settings) / k.pixels_per_unit;
+    k.grow[3] = laid_pixels(frame.settings, 1.0f) / k.pixels_per_unit;
     k.occlusion = 0;          // no depth pyramid of its own
     k.camera_delta[3] = 0.0f;
     m_mirror_frame = cmd.upload(bytes_of_one(k));
@@ -5860,6 +5894,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     k.pixels_per_unit = 0.5f * focal * static_cast<float>(height);
     k.grow[1] = grow_of(settings) / k.pixels_per_unit; // (a pixel d metres off is d / pixels_per_unit metres)
     k.grow[2] = m_super_scale; // (what goes by pixels on screen: by the target's, not the frame's)
+    k.grow[3] = laid_pixels(settings, m_super_scale) / k.pixels_per_unit;
     k.near_plane = near_plane;
     k.width = static_cast<float>(width);
     k.height = static_cast<float>(height);

@@ -143,7 +143,7 @@ Sorted sorted<let N : uint>(int2 pixel) {
         if (v[i].x != 0u) {
             instance[i] = read_buffer(push.visible).Load(push.visible_offset + (v[i].x - 1u) * 8u);
             if (push.layered != 0u) {
-                const uint material = read_buffer(push.instances).Load(push.instance_offset + instance[i] * k_instance_bytes + 52u) & 0x7FFFFFFFu;
+                const uint material = read_buffer(push.instances).Load(push.instance_offset + instance[i] * k_instance_bytes + 52u) & 0x3FFFFFFFu;
                 const uint look = read_buffer(push.materials).Load(push.material_offset + min(material, push.material_count) * k_material_bytes + 48u);
                 const float canopy = asfloat(read_buffer(push.materials).Load(push.material_offset + min(material, push.material_count) * k_material_bytes + 60u));
                 blade[i] = (push.layered & k_layered_leaves) != 0u && (look & k_material_blades) != 0u;

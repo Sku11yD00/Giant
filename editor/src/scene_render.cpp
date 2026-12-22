@@ -441,6 +441,12 @@ bool terrain_layers(const world::Scene& scene, SceneFrame& out) {
         r.base_color = l.base_color;
         r.roughness = l.roughness;
         r.tiling = l.tiling;
+        r.far_tiling = l.far_tiling;
+        // Relief (stones pushed out of the ground at the layer's own tiling) is drawn on the tiles
+        // by the camera: the larger sizes start a tile out (64 m, all in by 80 m), where its stones
+        // are a pixel or two. (Held to 256 m at first: on real scans the images' grid then showed
+        // from some 30 m all the way there.)
+        if (l.relief > 0.0f && !l.relief_map.empty()) r.far_from = static_cast<float>(world::k_cell_size);
         r.min_slope = l.min_slope;
         r.max_slope = l.max_slope;
         r.slope_blend = l.slope_blend;
@@ -921,6 +927,7 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
             i.mesh = p.mesh;
             i.material = material_index(look, out, true);
             i.always_mesh = true; // (as the ground under it; not the ground: its colour wins a voxel they share)
+            i.laid = true;
             cell.instances.push_back(i);
         }
     }

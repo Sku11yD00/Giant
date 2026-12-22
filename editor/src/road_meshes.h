@@ -94,19 +94,24 @@ public:
     // Tiles whose pieces (or their looks) changed since the last call.
     std::vector<world::CellCoord> take_changed();
     RoadMeshStats stats() const;
+    // The strips a tile's meshes would be made from now, of every road over it (tests and tools).
+    std::vector<RoadStrip> strips(const world::Terrain& terrain, world::CellCoord cell) const;
 
     // Whether a tile's road is wanted now (set by the owner: where the near ground's tile draws,
     // FarGround::draws_tile; empty: every tile with ground). A tile not wanted waits, marked,
     // until it is; one with no ground is not made (its ground arriving marks it).
     std::function<bool(world::CellCoord)> wanted;
 
-    // Metres the road floats over the ground (no flicker where the two meet), and its walls'
-    // depth.
+    // Metres the road floats over the ground (no flicker where the two meet; over the ground
+    // anywhere under a square of it, not only at its points), and its walls' depth.
     static constexpr float k_lift = 0.04f;
+    // The most a point is raised over its own ground to clear the ground between points.
+    static constexpr float k_most_raise = 0.25f;
     static constexpr float k_skirt = 0.35f;
     // Tiles whose heights are read a frame (the rest wait), the most made by one job, and the
     // most time (ms) a frame's reading may take (the first tile always read; a tile of a 12 m
-    // road is about 850 points, 0.06 ms). Behind a loading screen (set_budgets): no limit.
+    // road is about 850 points and ten times as many reads between them, some 0.5 ms: one
+    // such tile a frame). Behind a loading screen (set_budgets): no limit.
     static constexpr u32 k_starts_per_frame = 4;
     static constexpr float k_start_ms = 0.3f;
     u32 starts_per_frame = k_starts_per_frame;

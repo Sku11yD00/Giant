@@ -55,7 +55,9 @@ struct FrameConstants {
     // Growing (common.slang's grow_by): metres every vertex grows by along
     // the way it grows (x), and metres more for each metre it is in front
     // of the eye (y: half a pixel there), so nothing drawn is thinner than
-    // a pixel.
+    // a pixel. w: metres a laid instance's depth is raised by for each
+    // metre it is in front of the eye (raster.slang's clip_position; 0 in
+    // shadows' frames).
     float grow[4];
     // The tone mapper's look: white point, contrast, saturation (w unused).
     float tone[4];
@@ -73,13 +75,14 @@ inline constexpr float k_no_sea = -1.0e30f;
 struct Instance {
     float model[12]; // rows of the 3x4 model matrix, translation from the cell anchor
     u32 mesh;
-    u32 material; // into the frame's material table (checked on the CPU); top bit: k_always_mesh_bit
+    u32 material; // into the frame's material table (checked on the CPU); top bits: k_always_mesh_bit, k_laid_bit
     float max_scale;
     u32 anchor; // byte offset in the same buffer of the anchor's camera-relative xyz
 };
 static_assert(sizeof(Instance) == 64);
 // In Instance::material: render::Instance::always_mesh.
 inline constexpr u32 k_always_mesh_bit = 0x8000'0000u;
+inline constexpr u32 k_laid_bit = 0x4000'0000u; // Instance::material: Instance::laid (the index is the 30 bits under it)
 
 struct Material {
     float base_roughness[4];
@@ -129,10 +132,14 @@ struct TerrainLayer {
     float min_height; // metres above y = 0
     float max_height;
     float height_blend;
-    float pad;
-    float uv_offset[4]; // frac(camera / tiling) on x, y, z: world uvs continue as the camera moves
+    float far_tiling;   // the images this many times larger a step, far off (1: never)
+    float uv_offset[4]; // frac(camera / tiling) on x, y, z: world uvs continue as the camera moves; w: far_from
+    float uv_offset_far[2][4]; // the same for the two larger sizes (tiling * far_tiling, * far_tiling again)
+    // The larger sizes from above are turned about y (their grid does not run along the small
+    // one's): frac(turned camera xz / size), then the turn's cosine and sine.
+    float top_far[2][4];
 };
-static_assert(sizeof(TerrainLayer) == 80);
+static_assert(sizeof(TerrainLayer) == 144);
 
 // A material's wind (FrameConstants::wind_table), one per material.
 struct MaterialWind {

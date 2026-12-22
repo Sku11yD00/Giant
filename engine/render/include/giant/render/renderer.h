@@ -447,8 +447,8 @@ struct Material {
 // roughness and metallic: roughness multiplies roughness, metallic is not
 // used), mapped from above by world x and z, every `tiling` metres, and
 // from the sides too where the ground is steep (triplanar), so cliffs do
-// not stretch. A slow variation in brightness over tens of metres hides
-// the textures' repeats.
+// not stretch. A slow variation in brightness over tens of metres and
+// `far_tiling` (the images mapped larger far off) hide the textures' repeats.
 inline constexpr u32 k_max_terrain_layers = 8;
 // Painted layers (Renderer::set_terrain_paint): bytes a ground sample, the
 // weights (0 to 255) of layers 1 to 7, the last spare.
@@ -460,6 +460,15 @@ struct TerrainLayer {
     TextureId normal_texture = k_no_texture;
     TextureId roughness_metal_texture = k_no_texture;
     float tiling = 4.0f;    // metres (0.05 to 1000)
+    // Where a repeat of the images gets small on screen (from some 64 pixels across at 1080p,
+    // sooner on ground seen at a grazing angle), they are mapped this many times larger and
+    // turned, and that many times again where those repeats are that small: the images' grid
+    // does not show over far ground. One size fades into the next, so most pixels take one
+    // sample a texture as before. 1 (or under 1.5): off; else 2 to 16.
+    float far_tiling = 5.0f;
+    // No larger size nearer than this many metres (0: wherever the rule says): for a layer whose
+    // relief stands near the camera at the layer's own tiling, so its stones keep their own picture.
+    float far_from = 0.0f;
     float min_slope = 0.0f; // degrees from level (0 to 90)
     float max_slope = 90.0f;
     float slope_blend = 5.0f;   // degrees
@@ -484,6 +493,12 @@ struct Instance {
     // it: the road's colour, not a mix that changes from voxel to voxel with
     // how many of the ground's triangles each one holds).
     bool ground = false;
+    // Laid on the ground (a road's mesh, a few centimetres over it): in the eye's and mirrors'
+    // views its depth at each pixel is that of itself a few pixels higher (so by more metres
+    // the further off), and the ground's coarser far triangles do not show through it. Where it
+    // is drawn does not move, and shadows take its own depth. What stands on it loses as many
+    // pixels of its foot to it.
+    bool laid = false;
     // Moves often (a swinging lantern): kept out of the voxel world (as
     // skinned meshes are), so moving it each frame costs the voxels
     // nothing, and so drawn as a mesh at every distance (the far field

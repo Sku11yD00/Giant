@@ -156,6 +156,7 @@ float4 clip_at(Frame f, float3 world) {
     precise const float4 r = transform(f.view_proj[0], f.view_proj[1], f.view_proj[2], f.view_proj[3], float4(world, 1.0));
     return r;
 }
+static const float k_laid_most = 0.25; // of the way to the eye a laid instance's depth is brought
 float4 clip_position(Frame f, Drawn d, Swayer w, uint local_vertex) {
     const float3 p = world_at(d.inst, cluster_position(read_buffer(f.pool), d.base, d.cluster, local_vertex));
     const float3 swayed = p + wind_offset(f, w, p);
@@ -163,7 +164,23 @@ float4 clip_position(Frame f, Drawn d, Swayer w, uint local_vertex) {
     const float3 out_by = grown(d.inst, cluster_grow(read_buffer(f.pool), d.base, d.cluster, local_vertex),
                                 grow_by(f, depth_ahead(f, swayed)));
     const float4 moved = clip_at(f, swayed + out_by);
-    return float4(moved.xy, clip.zw);
+    // Laid on the ground (a road): the depth, at each of its pixels, of itself a few pixels
+    // higher (f.grow.w metres for each metre ahead; none in a shadow's frame), where it is drawn
+    // unmoved. The ground's far triangles are within a pixel or so of the true ground: without
+    // this, past where the road's few centimetres over it are a pixel, they show through. A
+    // surface `up` metres higher is met by the eye's ray the share up / (the eye's height over
+    // it) sooner, so the depth is as of the vertex slid that share of the way to the eye (clip z
+    // is the same for every point, the near plane's: math.cpp's projection; only the depth it is
+    // divided by is less). At most k_laid_most: seen along its own plane a road is not brought
+    // to the eye.
+    float depth = clip.z;
+    if (d.inst.laid && f.grow.w > 0.0) {
+        const float ahead = max(depth_ahead(f, swayed), 0.0);
+        const float over = abs(f.ray_y.w - swayed.y);
+        const float share = min(f.grow.w * ahead / max(over, 1.0e-3), k_laid_most);
+        depth = clip.z / (1.0 - share);
+    }
+    return float4(moved.xy, depth, clip.w);
 }
 
 // A lamp's shadow face (local_size set): whether the cluster is inside the

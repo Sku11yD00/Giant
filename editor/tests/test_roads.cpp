@@ -302,6 +302,70 @@ GIANT_TEST("road meshes: a sample just past a tile moved remakes the tile whose 
     GIANT_CHECK(roads.stats().built == built + 2);
 }
 
+GIANT_TEST("road meshes: a road clears the ground anywhere under it, in a footprint and on a crater's wall and rim; tiles agree on the row they share") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {127, 63}}, {"samples", 64},
+                                         {"hills", {{"base", 10}, {"amplitude", 6}, {"size", 60}, {"octaves", 3}, {"seed", 3}}}}).ok);
+    // (Sharp dents under the road, as stomps leave: a footprint, and a crater over the tiles' seam.)
+    GIANT_CHECK(f.run("sculpt_terrain", {{"op", "lower"}, {"points", {{30, 31}}}, {"radius", 1.5}, {"strength", 0.6}}).ok);
+    GIANT_CHECK(f.run("sculpt_terrain", {{"op", "lower"}, {"points", {{64, 30}}}, {"radius", 7}, {"strength", 3.0}}).ok);
+    world::GroundRecipe recipe;
+    world::RecipeStep road;
+    road.kind = world::RecipeStepKind::path;
+    road.surface = world::PathSurface::road;
+    road.path = {{6.0, 28.0, 7.0f}, {60.0, 32.0, 7.0f}, {120.0, 27.0, 7.0f}};
+    recipe.steps.push_back(road);
+    RoadMeshes roads(nullptr);
+    const world::Terrain& terrain = f.state.scene.terrain;
+    roads.finish(terrain, recipe);
+    double least = 1e9, most_lift = 0.0;
+    usize read = 0;
+    std::vector<Vec3> seam[2]; // the rows nearest x = 64, of each tile
+    for (const i32 tile : {0, 1}) {
+        const std::vector<RoadStrip> strips = roads.strips(terrain, {tile, 0});
+        GIANT_CHECK(!strips.empty());
+        for (const RoadStrip& s : strips) {
+            const usize rows = s.along.size(), n = s.across;
+            for (usize r = 0; r + 1 < rows; ++r) {
+                for (usize c = 0; c + 1 < n; ++c) {
+                    const Vec3 a = s.points[r * n + c], b = s.points[r * n + c + 1], d = s.points[(r + 1) * n + c], e = s.points[(r + 1) * n + c + 1];
+                    // (Read all over the square, its edges too.)
+                    for (int i = 0; i <= 16; ++i) {
+                        for (int j = 0; j <= 16; ++j) {
+                            const float u = static_cast<float>(i) / 16.0f, v = static_cast<float>(j) / 16.0f;
+                            const Vec3 p = u + v <= 1.0f ? a + (b - a) * u + (d - a) * v : e + (d - e) * (1.0f - u) + (b - e) * (1.0f - v);
+                            const std::optional<double> h = terrain.height_at(tile * 64.0 + static_cast<double>(p.x), static_cast<double>(p.z));
+                            if (!h) continue;
+                            least = std::min(least, static_cast<double>(p.y) - *h);
+                            ++read;
+                        }
+                    }
+                }
+            }
+            for (usize k = 0; k < s.points.size(); ++k) {
+                const std::optional<double> h = terrain.height_at(tile * 64.0 + static_cast<double>(s.points[k].x), static_cast<double>(s.points[k].z));
+                if (h) most_lift = std::max(most_lift, static_cast<double>(s.points[k].y) - *h);
+            }
+            const usize row = tile == 0 ? rows - 1 : 0;
+            for (usize c = 0; c < n; ++c) {
+                const Vec3 p = s.points[row * n + c];
+                seam[tile].push_back({p.x + static_cast<float>(tile) * 64.0f, p.y, p.z});
+            }
+        }
+    }
+    GIANT_CHECK(read > 50000);
+    std::printf("road over dents: least %.4f m over the ground, most %.4f m at a point\n", least, most_lift);
+    // Nowhere under the ground: the whole lift over it but for the points' rounding. Raised only
+    // as the dents' bends need, never past the limit.
+    GIANT_CHECK(least > static_cast<double>(RoadMeshes::k_lift) - 0.002);
+    GIANT_CHECK(most_lift > static_cast<double>(RoadMeshes::k_lift) + 0.01);
+    GIANT_CHECK(most_lift <= static_cast<double>(RoadMeshes::k_lift + RoadMeshes::k_most_raise) + 1e-4);
+    GIANT_CHECK(seam[0].size() == seam[1].size() && !seam[0].empty());
+    for (usize k = 0; k < seam[0].size() && k < seam[1].size(); ++k) {
+        GIANT_CHECK(std::fabs(seam[0][k].x - seam[1][k].x) < 1e-3f && seam[0][k].y == seam[1][k].y);
+    }
+}
+
 GIANT_TEST("ground recipe: a road's colour or wear changed alone is one undo step") {
     Fixture f;
     GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {127, 63}}, {"samples", 64}, {"height", 5}}).ok);
