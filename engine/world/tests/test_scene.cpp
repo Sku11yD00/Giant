@@ -132,7 +132,7 @@ GIANT_TEST("world: loading reports what is wrong and changes nothing") {
     check_error(R"({"format": "giant-scene", "version": 1, "entities": [{"name": "x"}]})",
                 "entities[0].id is missing");
     check_error(R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "cone"}]})",
-                "entities[0].shape must be cube, sphere, plane, mesh, kit, decal or cloth");
+                "entities[0].shape must be cube, sphere, plane, mesh, kit, decal, cloth or rope");
     check_error(R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1}, {"id": 1}]})",
                 "entities[1].id 1 is used twice");
     check_error(R"({"format": "giant-scene", "version": 1,
