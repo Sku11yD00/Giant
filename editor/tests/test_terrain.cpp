@@ -761,11 +761,15 @@ GIANT_TEST("terrain: tiles draw in their cells, as meshes at every distance") {
     world::TerrainLayer cliff;
     cliff.min_slope = 35.0f;
     cliff.tiling = 8.0f;
+    cliff.far_tiling = 3.0f;
     scene.terrain.material.layers = {grass, cliff};
     build();
     GIANT_CHECK(frame.cells_rebuilt == 2 && frame.terrain_layers.size() == 2);
     GIANT_CHECK(frame.terrain_layers[0].base_color == grass.base_color && frame.terrain_layers[1].min_slope == 35.0f &&
                 frame.terrain_layers[1].tiling == 8.0f);
+    // Far tiling goes as given; no relief, so from wherever the renderer's rule says.
+    GIANT_CHECK(frame.terrain_layers[0].far_tiling == 5.0f && frame.terrain_layers[1].far_tiling == 3.0f &&
+                frame.terrain_layers[1].far_from == 0.0f);
     GIANT_CHECK(frame.terrain_layers[0].base_color_texture == render::k_no_texture); // no images (and no library)
     for (const render::Instance& i : live()) {
         GIANT_CHECK(frame.materials[i.material].terrain == i.always_mesh); // the rock is not ground
@@ -880,7 +884,7 @@ GIANT_TEST("terrain commands: layers set as a whole, read back, undone, and thei
     Fixture f;
     ai::CommandResult r = f.run("set_terrain_layers",
                                 {{"layers", Json::array({Json{{"base_color", {0.1, 0.3, 0.05}}},
-                                                         Json{{"min_slope", 35}, {"tiling", 8}, {"roughness", 0.8}},
+                                                         Json{{"min_slope", 35}, {"tiling", 8}, {"far_tiling", 3}, {"roughness", 0.8}},
                                                          Json{{"min_height", 1500}, {"height_blend", 50}}})}});
     GIANT_CHECK(r.ok && r.value["layers"].size() == 3);
     const std::vector<world::TerrainLayer>& layers = f.state.scene.terrain.material.layers;
@@ -889,12 +893,17 @@ GIANT_TEST("terrain commands: layers set as a whole, read back, undone, and thei
                 layers[2].height_blend == 50.0f && layers[2].max_slope == 90.0f); // left out: the defaults
     r = f.run("get_terrain");
     GIANT_CHECK(r.ok && r.value["material"]["layers"].size() == 3 && r.value["material"]["layers"][1]["min_slope"] == 35.0);
+    // Far tiling: as given, or 5 times; 1 is off.
+    GIANT_CHECK(layers[1].far_tiling == 3.0f && layers[0].far_tiling == 5.0f &&
+                r.value["material"]["layers"][1]["far_tiling"] == 3.0 && r.value["material"]["layers"][0]["far_tiling"] == 5.0);
     // The plain look keeps the layers.
     GIANT_CHECK(f.run("set_terrain_material", {{"roughness", 0.5}}).ok && layers.size() == 3);
     GIANT_CHECK(f.commands.undo());
     // Out of range, too many, an image that is not there, occlusion: refused, nothing changed.
     GIANT_CHECK(!f.run("set_terrain_layers", {{"layers", Json::array({Json{{"max_slope", 95}}})}}).ok);
     GIANT_CHECK(!f.run("set_terrain_layers", {{"layers", Json::array({Json{{"tiling", 0}}})}}).ok);
+    GIANT_CHECK(!f.run("set_terrain_layers", {{"layers", Json::array({Json{{"far_tiling", 0.5}}})}}).ok);
+    GIANT_CHECK(!f.run("set_terrain_layers", {{"layers", Json::array({Json{{"far_tiling", 16.5}}})}}).ok);
     GIANT_CHECK(!f.run("set_terrain_layers", {{"layers", Json(std::vector<Json>(9, Json::object()))}}).ok);
     r = f.run("set_terrain_layers",
               {{"layers", Json::array({Json::object(), Json{{"maps", {{"base_color", "no/such/grass.png"}}}}})}});

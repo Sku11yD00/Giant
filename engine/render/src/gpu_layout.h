@@ -129,10 +129,14 @@ struct TerrainLayer {
     float min_height; // metres above y = 0
     float max_height;
     float height_blend;
-    float pad;
-    float uv_offset[4]; // frac(camera / tiling) on x, y, z: world uvs continue as the camera moves
+    float far_tiling;   // the images this many times larger a step, far off (1: never)
+    float uv_offset[4]; // frac(camera / tiling) on x, y, z: world uvs continue as the camera moves; w: far_from
+    float uv_offset_far[2][4]; // the same for the two larger sizes (tiling * far_tiling, * far_tiling again)
+    // The larger sizes from above are turned about y (their grid does not run along the small
+    // one's): frac(turned camera xz / size), then the turn's cosine and sine.
+    float top_far[2][4];
 };
-static_assert(sizeof(TerrainLayer) == 80);
+static_assert(sizeof(TerrainLayer) == 144);
 
 // A material's wind (FrameConstants::wind_table), one per material.
 struct MaterialWind {

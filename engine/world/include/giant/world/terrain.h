@@ -41,6 +41,10 @@ struct TerrainLayer {
     float roughness = 0.92f;             // multiplies the roughness map (its green, as glTF)
     MaterialMaps maps;                   // base_color, normal, roughness_metal (occlusion unused)
     float tiling = 4.0f;                 // metres a repeat of the images covers
+    // Far off, where a repeat is a few dozen pixels and the images' grid shows over a whole
+    // hillside, the images are mapped this many times larger (and that many again farther
+    // still), turned, fading from one size to the next. 2 at least; 1 (or under 1.5): never.
+    float far_tiling = 5.0f;
     float min_slope = 0.0f;
     float max_slope = 90.0f;
     float slope_blend = 5.0f;
@@ -69,6 +73,7 @@ inline float terrain_band(float x, float lo, float hi, float soft) {
 constexpr usize k_max_terrain_layers = 8; // render::k_max_terrain_layers
 constexpr float k_min_terrain_tiling = 0.05f;
 constexpr float k_max_terrain_tiling = 1000.0f;
+constexpr float k_max_terrain_far_tiling = 16.0f; // (1 to this)
 constexpr float k_max_terrain_layer_height = 20000.0f; // a band's edges, either side of 0 (metres)
 
 // How the ground looks: one material for all of it, or its layers. The

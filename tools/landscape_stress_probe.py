@@ -578,6 +578,17 @@ def main() -> int:
                 shot(f"G_fab_close_{u['surface']}")
                 cam([3, gy + 0.4, -2], [0, gy + 0.1, 3])
                 shot(f"G_fab_grazing_{u['surface']}")
+                # Far tiling: a hillside of the scan from above, its images at one size (1: off, the
+                # grid of repeats shows) and going sizes up with distance (5, the default); the
+                # terrain pass's GPU time for each.
+                for far in (1, 5):
+                    timed(f"G_fab_far{far}_{u['surface']}", "set_terrain_layers",
+                          {"layers": [dict(one, far_tiling=far)]}, hover=30)
+                    for view, pos, look in (("hill", [0, gy + 25, -60], [0, gy, 300]),
+                                            ("low", [0, gy + 1.7, -6], [0, gy + 1.0, 200])):
+                        cam(pos, look)
+                        shot(f"G_fab_far{far}_{view}_{u['surface']}")
+                        row(f"G_fab_far{far}_{view}_{u['surface']}_gpu", extra={"gpu": editor.gpu_passes(60)})
             timed("G_fab_layers_back", "set_terrain_layers", {"layers": layers}, hover=30)
             cam([0, gy + 1.7, -6], [0, gy, 4])
         for name, settings in [("default", {"on": True, "detail": 6, "reach": 1}),

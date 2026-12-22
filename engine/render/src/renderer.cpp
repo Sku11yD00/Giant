@@ -179,6 +179,10 @@ float finite_in(float v, float lo, float hi, float fallback) {
     return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback;
 }
 
+// How far the two larger sizes of a layer's images are turned about y, radians (37 and 71
+// degrees: neither along the small grid's rows nor each other's).
+constexpr double k_terrain_far_turns[2] = {0.6457718232379019, 1.239183768915974};
+
 // A layer for the GPU, its uvs continued from where the camera is.
 template <class Descriptor>
 gpu::TerrainLayer to_gpu(const TerrainLayer& l, const DVec3& camera, Descriptor&& descriptor) {
@@ -209,6 +213,28 @@ gpu::TerrainLayer to_gpu(const TerrainLayer& l, const DVec3& camera, Descriptor&
     out.uv_offset[0] = frac(camera.x);
     out.uv_offset[1] = frac(camera.y);
     out.uv_offset[2] = frac(camera.z);
+    // Under 1.5 times is off (two sizes that near would only double the detail in a thin ring),
+    // and a step is 2 times at least (each size has faded out before the one after fades in).
+    out.far_tiling = finite_in(l.far_tiling, 1.0f, 16.0f, 5.0f);
+    out.far_tiling = out.far_tiling < 1.5f ? 1.0f : std::max(out.far_tiling, 2.0f);
+    out.uv_offset[3] = finite_in(l.far_from, 0.0f, 1.0e5f, 0.0f);
+    double size = tiling;
+    for (usize i = 0; i < 2; ++i) {
+        size *= out.far_tiling;
+        const auto frac_far = [size](double v) {
+            const double t = v / size;
+            return static_cast<float>(t - std::floor(t));
+        };
+        out.uv_offset_far[i][0] = frac_far(camera.x);
+        out.uv_offset_far[i][1] = frac_far(camera.y);
+        out.uv_offset_far[i][2] = frac_far(camera.z);
+        const double turn = k_terrain_far_turns[i];
+        const double turn_c = std::cos(turn), turn_s = std::sin(turn);
+        out.top_far[i][0] = frac_far(turn_c * camera.x - turn_s * camera.z);
+        out.top_far[i][1] = frac_far(turn_s * camera.x + turn_c * camera.z);
+        out.top_far[i][2] = static_cast<float>(turn_c);
+        out.top_far[i][3] = static_cast<float>(turn_s);
+    }
     return out;
 }
 
