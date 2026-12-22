@@ -55,7 +55,9 @@ struct FrameConstants {
     // Growing (common.slang's grow_by): metres every vertex grows by along
     // the way it grows (x), and metres more for each metre it is in front
     // of the eye (y: half a pixel there), so nothing drawn is thinner than
-    // a pixel.
+    // a pixel. w: metres a laid instance's depth is raised by for each
+    // metre it is in front of the eye (raster.slang's clip_position; 0 in
+    // shadows' frames).
     float grow[4];
     // The tone mapper's look: white point, contrast, saturation (w unused).
     float tone[4];
@@ -73,13 +75,14 @@ inline constexpr float k_no_sea = -1.0e30f;
 struct Instance {
     float model[12]; // rows of the 3x4 model matrix, translation from the cell anchor
     u32 mesh;
-    u32 material; // into the frame's material table (checked on the CPU); top bit: k_always_mesh_bit
+    u32 material; // into the frame's material table (checked on the CPU); top bits: k_always_mesh_bit, k_laid_bit
     float max_scale;
     u32 anchor; // byte offset in the same buffer of the anchor's camera-relative xyz
 };
 static_assert(sizeof(Instance) == 64);
 // In Instance::material: render::Instance::always_mesh.
 inline constexpr u32 k_always_mesh_bit = 0x8000'0000u;
+inline constexpr u32 k_laid_bit = 0x4000'0000u; // Instance::material: Instance::laid (the index is the 30 bits under it)
 
 struct Material {
     float base_roughness[4];
