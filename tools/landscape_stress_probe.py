@@ -578,6 +578,9 @@ def main() -> int:
             for u in used:
                 one = dict(layers[u["layer"]])
                 one.update({"min_slope": 0, "max_slope": 90})
+                # (Snow and sand have wind ripples: a direction a quarter turn would break.)
+                if any(word in u["surface"].lower() for word in ("snow", "sand")):
+                    one["patches"] = False
                 one.pop("min_height", None)
                 one.pop("max_height", None)
                 one.pop("height_blend", None)

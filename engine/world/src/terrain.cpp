@@ -443,7 +443,7 @@ float patch_noise(double x, double z, u32 cells, u32 salt) {
 } // namespace
 
 bool terrain_layer_patches(const TerrainLayer& layer) {
-    return !std::isfinite(layer.far_tiling) || layer.far_tiling >= 1.5f;
+    return layer.patches && (!std::isfinite(layer.far_tiling) || layer.far_tiling >= 1.5f);
 }
 
 u32 terrain_patch_cells(float tiling) {

@@ -85,6 +85,7 @@ static const float k_far_graze = 2.0;
 static const float k_far_bump_1 = 0.6;
 static const float k_far_bump_2 = 0.35;
 static const uint k_layer_occlusion = 1u; // TerrainLayer::textures.w: the roughness texture's second channel is occlusion
+static const uint k_layer_patches = 2u;   // and: its images lie in patches near by
 // A larger size's occlusion counts this much (hollows metres wide have no stones to match).
 static const float k_far_occlusion_1 = 0.5;
 static const float k_far_occlusion_2 = 0.25;
@@ -331,7 +332,7 @@ float2 terrain_patch(float2 xz, float tiling) {
 
 // Whether a layer's images lie in patches (world::terrain_layer_patches), and it has any.
 bool terrain_patched(TerrainLayer l) {
-    return l.far_tiling > 1.01 && (l.textures.x != k_no_texture || l.textures.y != k_no_texture || l.textures.z != k_no_texture);
+    return (l.textures.w & k_layer_patches) != 0u && l.far_tiling > 1.01 && (l.textures.x != k_no_texture || l.textures.y != k_no_texture || l.textures.z != k_no_texture);
 }
 
 // A way's place from above (1: turned, 2: moved, 3: both) from the plain one's (offset u, v; cosine, sine).

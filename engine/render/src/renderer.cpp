@@ -194,7 +194,7 @@ gpu::TerrainLayer to_gpu(const TerrainLayer& l, const DVec3& camera, Descriptor&
     out.textures[0] = descriptor(l.base_color_texture, true);
     out.textures[1] = descriptor(l.normal_texture, false);
     out.textures[2] = descriptor(l.roughness_metal_texture, false);
-    out.textures[3] = l.occlusion_packed && out.textures[2] != rhi::k_no_descriptor ? 1u : 0u; // flags
+    out.textures[3] = (l.occlusion_packed && out.textures[2] != rhi::k_no_descriptor ? 1u : 0u) | (l.patches ? 2u : 0u); // flags
     out.tiling = finite_in(l.tiling, 0.05f, 1000.0f, 4.0f);
     // A band's edge at the end of the range is open (level ground and
     // sheer faces covered whole, not half by the soft edge's middle).

@@ -1150,6 +1150,7 @@ void EditorPanels::draw_terrain_layers() {
                            {"maps", std::move(maps)},
                            {"tiling", l.tiling},
                            {"far_tiling", l.far_tiling},
+                           {"patches", l.patches},
                            {"min_slope", l.min_slope},
                            {"max_slope", l.max_slope},
                            {"slope_blend", l.slope_blend},
@@ -1200,6 +1201,12 @@ void EditorPanels::draw_terrain_layers() {
                 ImGui::SetTooltip("Far off the images are shown this many times larger (2 or more), turned, so their\n"
                                   "repeats do not show as a grid. 1: off (for paving, cobbles and other ground whose\n"
                                   "pieces have a size the eye knows).");
+            }
+            bool patches = l.patches;
+            if (ImGui::Checkbox("Patches near by", &patches)) field("patches", patches);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Near by the images lie in irregular patches (turned, moved), so the same stone does not\n"
+                                  "stand in rows. Off for ground with a direction: wind ripples, paving. Needs far tiling on.");
             }
             if (!l.relief_map.empty()) {
                 float relief = l.relief;

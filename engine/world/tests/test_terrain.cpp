@@ -1086,4 +1086,6 @@ GIANT_TEST("terrain patches: a way's place in the images: turned a quarter, move
     GIANT_CHECK(!terrain_layer_patches(layer));
     layer.far_tiling = 1.5f;
     GIANT_CHECK(terrain_layer_patches(layer));
+    layer.patches = false; // (a pattern with a direction: wind ripples, paving)
+    GIANT_CHECK(!terrain_layer_patches(layer));
 }

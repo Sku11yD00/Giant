@@ -657,6 +657,9 @@ GIANT_TEST("ground relief: an image lies in the ground's patches (turned, moved)
     GIANT_CHECK(relief_layers_key(layers) == on);
     layers[0].far_tiling = 1.0f;
     GIANT_CHECK(relief_layers_key(layers) != on);
+    layers[0].far_tiling = 5.0f;
+    layers[0].patches = false;
+    GIANT_CHECK(relief_layers_key(layers) != on);
     // Far tiling off (a pattern that may not be turned): the image lies one way everywhere.
     in.layers[0].layer.far_tiling = 1.0f;
     for (double x = 0.3; x < 60.0; x += 0.7) {

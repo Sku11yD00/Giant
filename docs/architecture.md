@@ -513,8 +513,9 @@ an offline cooker can use it without a device.
   tiling goes on or off; a layer's edge against the one under it is
   sharpened by the image as it lies there; the
   rule's numbers are pinned by a test on the CPU side and kept the same
-  in terrain.slang. Only for layers with far tiling on: a pattern that
-  may not be turned (paving) has it off. A layer with
+  in terrain.slang. A layer's `patches` (on by default; only with far tiling on) turns
+  them off for a pattern with a direction, which a quarter turn would
+  break: wind ripples in snow or sand, paving. A layer with
   relief keeps its own size to 64 m (`render::TerrainLayer::far_from`:
   the tiles by the camera, where its stones are more than a pixel or two;
   all in by 80 m); layers' height-blended edges keep the layer's
