@@ -64,6 +64,9 @@ public:
     explicit PlayState(PhysicsState& physics, const PlayerSettings& settings = {});
 
     bool playing() const { return m_player != sim::k_no_character; }
+    // How many plays have started (this one included): what tells one play from the next, stopped and
+    // started again within a frame too.
+    u64 plays() const { return m_plays; }
     // Starts: the player stands on what is under the camera (or falls from
     // there, if nothing is), looking where the camera looks. Bodies still
     // being made (a world just opened, entities just added) are waited for
@@ -272,6 +275,7 @@ private:
     u64 m_generation = 0;
     EditorCamera m_saved_camera;
     bool m_was_simulating = false;
+    u64 m_plays = 0;
     PlayerInput m_input;
     float m_yaw = 0.0f;
     float m_pitch = 0.0f;

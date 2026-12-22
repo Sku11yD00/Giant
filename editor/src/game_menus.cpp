@@ -1323,7 +1323,7 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
         else if (id == "respawn") {
             // Back to the last checkpoint (the menu closed first: the loading screen may stand next).
             close();
-            (void)respawn_player(m_state, CheckpointState::k_default_fade);
+            if (const std::string why = respawn_player(m_state, CheckpointState::k_default_fade); !why.empty()) open(Menu::pause);
         }
         else if (id == "photo") {
             // (The game stays stopped: photo mode holds it from here.)

@@ -726,6 +726,29 @@ GIANT_TEST("game saves: the checkpoint reached and the respawns counted come bac
         settle();
         r = run("get_checkpoint");
         GIANT_CHECK(r.ok && r.value["checkpoint"].is_null() && r.value["respawns"] == 0 && r.value["from"] == "began");
+        // Loaded while playing on with another checkpoint: the save's, not the one the play before it had.
+        GIANT_CHECK(run("set_checkpoint", {{"name", "other"}, {"position", {12.0, 3.0, 12.0}}}).ok);
+        r = run("load_game", {{"slot", "late"}, {"wait", true}});
+        GIANT_CHECK(r.ok && play.playing());
+        settle();
+        r = run("get_checkpoint");
+        GIANT_CHECK(r.ok && r.value["checkpoint"]["name"] == "well" && r.value["respawns"] == 2);
+        // ... and it ends with that play: stopped, then played again, none.
+        GIANT_CHECK(run("play", {{"on", false}}).ok);
+        frame();
+        GIANT_CHECK(run("play", {{"on", true}}).ok);
+        settle();
+        GIANT_CHECK(!checkpoints.reached() && checkpoints.respawns() == 0);
+        // The slot saved over while not playing keeps nothing of the checkpoint it held.
+        GIANT_CHECK(run("play", {{"on", false}}).ok);
+        frame();
+        GIANT_CHECK(run("save_game", {{"slot", "late"}, {"wait", true}}).ok);
+        r = run("load_game", {{"slot", "late"}, {"wait", true}});
+        GIANT_CHECK(r.ok && !play.playing());
+        frame();
+        GIANT_CHECK(run("play", {{"on", true}}).ok);
+        settle();
+        GIANT_CHECK(!checkpoints.reached() && checkpoints.respawns() == 0);
         // A bad checkpoint section is refused whole.
         GIANT_CHECK(run("play", {{"on", false}}).ok);
         for (const auto& e : std::filesystem::directory_iterator(folder / "saves" / "late" / "sections")) {

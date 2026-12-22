@@ -91,12 +91,31 @@ GIANT_TEST("checkpoints: set where the player stands or at a place, told apart b
     GIANT_CHECK(f.run("set_checkpoint", {{"name", "tower"}, {"position", {-30.0, 6.0, 12.0}}}).ok);
     GIANT_CHECK(f.run("play", {{"on", false}}).ok);
     GIANT_CHECK(!f.checkpoints.reached() && f.checkpoints.respawns() == 0);
-    // What a load restored lasts into the play it starts, and no further.
-    f.checkpoints.restore(Checkpoint{"saved", {7.0, 2.0, 7.0}, 45.0f}, 3);
+    // What a load restored is for the play that load started, and no further.
     f.play_from({0.0, 10.0, 0.0});
+    f.checkpoints.restore(f.state, Checkpoint{"saved", {7.0, 2.0, 7.0}, 45.0f}, 3);
+    GIANT_CHECK(f.run("step_player", {{"seconds", 0.1}}).ok);
     GIANT_CHECK(f.checkpoints.reached() && f.checkpoints.reached()->name == "saved" && f.checkpoints.respawns() == 3);
     GIANT_CHECK(f.run("play", {{"on", false}}).ok);
     f.play_from({0.0, 10.0, 0.0});
+    GIANT_CHECK(!f.checkpoints.reached() && f.checkpoints.respawns() == 0);
+    // A load that left nothing playing restores none (and nothing lasts into the next play).
+    GIANT_CHECK(f.run("play", {{"on", false}}).ok);
+    f.checkpoints.restore(f.state, Checkpoint{"stale", {7.0, 2.0, 7.0}, 45.0f}, 9);
+    GIANT_CHECK(!f.checkpoints.reached() && f.checkpoints.respawns() == 0);
+    f.play_from({0.0, 10.0, 0.0});
+    GIANT_CHECK(!f.checkpoints.reached() && f.checkpoints.respawns() == 0);
+    // Stopped and started again with no frame between (as a load does): another play, so the last one's is gone.
+    GIANT_CHECK(f.run("set_checkpoint", {{"name", "old"}}).ok);
+    GIANT_CHECK(f.commands.execute("play", {{"on", false}}, {}).ok && f.commands.execute("play", {{"on", true}}, {}).ok);
+    f.checkpoints.update(f.state);
+    GIANT_CHECK(!f.checkpoints.reached());
+    // ... but what a load restored for that new play stays.
+    GIANT_CHECK(f.commands.execute("play", {{"on", false}}, {}).ok && f.commands.execute("play", {{"on", true}}, {}).ok);
+    f.checkpoints.restore(f.state, Checkpoint{"loaded", {7.0, 2.0, 7.0}, 45.0f}, 2);
+    f.checkpoints.update(f.state);
+    GIANT_CHECK(f.checkpoints.reached() && f.checkpoints.reached()->name == "loaded" && f.checkpoints.respawns() == 2);
+    f.checkpoints.reset(); // a new game
     GIANT_CHECK(!f.checkpoints.reached() && f.checkpoints.respawns() == 0);
     // A key or a zone may run both; nothing else of them.
     GIANT_CHECK(key_may_run("set_checkpoint") && key_may_run("respawn") && !key_may_run("get_checkpoint"));
@@ -138,4 +157,41 @@ GIANT_TEST("checkpoints: respawn puts the player back at the checkpoint, else th
     for (int i = 0; i < 200; ++i) GIANT_CHECK(f.run("respawn", {{"fade", 0}}).ok);
     p = f.feet();
     GIANT_CHECK(std::fabs(p.x - 60.0) < 0.05 && f.checkpoints.respawns() == 203);
+}
+
+GIANT_TEST("checkpoints: the last one set is held, a place given moves a held one, none is taken in the air") {
+    Fixture f;
+    f.play_from({5.0, 10.0, 5.0});
+    // A, B, then A again: walking back through an earlier zone makes it the checkpoint again.
+    GIANT_CHECK(f.run("set_checkpoint", {{"name", "a"}, {"position", {10.0, 2.0, 0.0}}}).value["changed"] == true);
+    GIANT_CHECK(f.run("set_checkpoint", {{"name", "b"}, {"position", {20.0, 2.0, 0.0}}}).value["changed"] == true);
+    ai::CommandResult r = f.run("set_checkpoint", {{"name", "a"}, {"position", {10.0, 2.0, 0.0}}});
+    GIANT_CHECK(r.ok && r.value["changed"] == true && r.value["checkpoint"]["name"] == "a");
+    // The very same again: nothing. Another place or yaw under the name it has: moved.
+    GIANT_CHECK(f.run("set_checkpoint", {{"name", "a"}, {"position", {10.0, 2.0, 0.0}}}).value["changed"] == false);
+    r = f.run("set_checkpoint", {{"name", "a"}, {"position", {12.0, 2.0, 0.0}}});
+    GIANT_CHECK(r.ok && r.value["changed"] == true);
+    GIANT_CHECK_NEAR(r.value["checkpoint"]["position"][0].get<double>(), 12.0, 1e-6);
+    r = f.run("set_checkpoint", {{"name", "a"}, {"yaw", 75}});
+    GIANT_CHECK(r.ok && r.value["changed"] == true && r.value["checkpoint"]["yaw"] == 75.0);
+    // In the air: the checkpoint is where it last stood, not the air it is in.
+    GIANT_CHECK(f.run("travel_player", {{"position", {50.0, 10.0, 50.0}}}).ok);
+    GIANT_CHECK(f.run("step_player", {{"seconds", 0.25}}).ok);
+    GIANT_CHECK(f.run("set_player_input", {{"forward", 1}, {"jump", true}}).ok);
+    GIANT_CHECK(f.run("step_player", {{"seconds", 0.3}}).ok);
+    r = f.run("get_player");
+    GIANT_CHECK(r.value["on_ground"] == false);
+    const double in_air = r.value["position"][1].get<double>();
+    GIANT_CHECK(in_air > 0.2);
+    r = f.run("set_checkpoint", {{"name", "leap"}});
+    GIANT_CHECK(r.ok && r.value["changed"] == true);
+    GIANT_CHECK_NEAR(r.value["checkpoint"]["position"][1].get<double>(), 1.65, 0.1); // eyes over the ground
+    GIANT_CHECK(r.value["checkpoint"]["position"][2].get<double>() < f.feet().z + 1e-6 ||
+                r.value["checkpoint"]["position"][2].get<double>() > f.feet().z - 5.0);
+    // Just put somewhere and still held there: where it is put is where it will stand.
+    GIANT_CHECK(f.run("set_player_input", {{"forward", 0}}).ok);
+    GIANT_CHECK(f.run("travel_player", {{"position", {-70.0, 10.0, 30.0}}}).ok);
+    r = f.run("set_checkpoint", {{"name", "put"}});
+    GIANT_CHECK(r.ok && r.value["changed"] == true);
+    GIANT_CHECK_NEAR(r.value["checkpoint"]["position"][0].get<double>(), -70.0, 0.05);
 }
