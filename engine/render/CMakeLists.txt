@@ -19,6 +19,7 @@ giant_module(render
     src/voxel_light.cpp
     src/voxel_bodies.cpp
     src/voxel_lamps.cpp
+    src/bolt_shape.cpp
     src/exposure.cpp
     src/brdf.cpp
     src/water.cpp
@@ -170,6 +171,7 @@ giant_module_tests(render
     tests/test_foliage.cpp
     tests/test_skin.cpp
     tests/test_exposure.cpp
+    tests/test_bolt_shape.cpp
     tests/test_brdf.cpp
     tests/test_subsurface.cpp
     tests/test_relief.cpp

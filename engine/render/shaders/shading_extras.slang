@@ -331,7 +331,9 @@ float hair_shade(Extras e, float3 sun_direction, float3 world) {
 
 // The clouds in front of what a pixel shows `distance` metres away, then
 // the fog over it all (as far as 30 km: the sky's own air does the rest).
-float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pixel, out float through) {
+// `first`: metres to the first cloud, `cloud_end`: to where the last ends; `cloud_through`: how much shows through them (1: none there).
+float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pixel, out float through, out float first,
+                      out float cloud_end, out float cloud_through) {
     // The scene fogged over its whole distance, then the clouds over it,
     // themselves fogged only over the distance to the first of them.
     // `through`: how much of the scene's own light comes through.
@@ -350,8 +352,8 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
     const float reach_t = shaded ? fog_transmittance(s, dir, min(distance, s.fog_light_far)) : 1.0;
     color = color * t + fog * (1.0 - t - shade * (1.0 - reach_t));
     through = air_through * t;
-    float first;
-    const float4 cloud = clouds_at(s, pixel, distance, first);
+    const float4 cloud = clouds_at(s, pixel, distance, first, cloud_end);
+    cloud_through = cloud.a;
     if (cloud.a >= 0.9999) {
         return color + shaft.rgb;
     }
@@ -368,9 +370,23 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
     return color + shaft.rgb;
 }
 
-// The sky's part over what a pixel shows: clouds, fog, then what falls.
-float3 under_sky(Sky s, float3 color, float3 dir, float distance, uint2 pixel, out float through) {
-    color = clouds_and_fog(s, color, dir, distance, pixel, through);
+float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pixel, out float through) {
+    float first;
+    float cloud_end;
+    float cloud_through;
+    return clouds_and_fog(s, color, dir, distance, pixel, through, first, cloud_end, cloud_through);
+}
+
+// The sky's part over what a pixel shows: clouds, fog, a lightning bolt, then what falls.
+// (`bolt`: false for what is blended over a scene that holds the bolt already: particles.)
+float3 under_sky(Sky s, float3 color, float3 dir, float distance, uint2 pixel, out float through, bool bolt = true) {
+    float first;
+    float cloud_end;
+    float cloud_through;
+    color = clouds_and_fog(s, color, dir, distance, pixel, through, first, cloud_end, cloud_through);
+    if (bolt) {
+        color += bolt_glow(s, dir, distance, first, cloud_end, cloud_through);
+    }
     return apply_falling(s, color, dir, distance);
 }
 
@@ -408,8 +424,15 @@ float3 lamps_on_ball(Extras e, Frame f, float2 position, float3 p, float view_z,
 // The same, the drops in the sun's shadow (a flake under a roof's eave, in
 // a wood) and lit by the lamps (snow round a street light at night): both
 // taken once a pixel, where drops are seen.
-float3 under_sky_lit(Sky s, Extras e, Frame f, float3 color, float3 dir, float distance, uint2 pixel, out float through) {
-    color = clouds_and_fog(s, color, dir, distance, pixel, through);
+float3 under_sky_lit(Sky s, Extras e, Frame f, float3 color, float3 dir, float distance, uint2 pixel, out float through,
+                     bool bolt = true) {
+    float first;
+    float cloud_end;
+    float cloud_through;
+    color = clouds_and_fog(s, color, dir, distance, pixel, through, first, cloud_end, cloud_through);
+    if (bolt) {
+        color += bolt_glow(s, dir, distance, first, cloud_end, cloud_through);
+    }
     const Falling drops = falling_drops(s, color, dir, distance);
     if (drops.seen <= 1.0 / 512.0) {
         return drops.color;
@@ -488,6 +511,8 @@ void dust_along(Extras e, Frame f, float3 dir, float scene_t, out float trans, o
     float3 below;
     float3 above;
     ambient_light2(f, float3(0.0, -1.0, 0.0), float3(0.0, 1.0, 0.0), below, above);
+    below += flash_light(f, float3(0.0, -1.0, 0.0)); // (lightning's flash: its own light, this frame's)
+    above += flash_light(f, float3(0.0, 1.0, 0.0));
     const float3 light = f.sun_light.rgb * (2.0 * phase) + lerp(below, above, 0.6);
     scatter = (tint / depth) * light * (1.0 - trans);
 }

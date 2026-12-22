@@ -694,6 +694,7 @@ int run(const Options& options) {
     editor::FarScatter far_scatter(renderer.get()); // after the renderer: released first
     state.far_scatter = &far_scatter;
     editor::WeatherState weather;
+    world::LightningLimit lightning_limit; // the land's flashes, kept safe to look at
     state.weather = &weather;
     editor::ClockState time_of_day; // the time of day shown (play moves it on)
     state.clock = &time_of_day;
@@ -1135,8 +1136,22 @@ int run(const Options& options) {
         input.lighting = editor::weather_lighting(lit.lighting, weather.shown(), lit.daylight);
         input.sky = editor::weather_sky(lit.lighting, weather.shown(), weather.cloud_offset(), weather.ground(),
                                         weather.time());
-        editor::weather_storms(input.sky, weather.shown(), weather.storm_offset(), input.view.position,
-                               weather.time());
+        const float lightning = editor::weather_storms(
+            input.sky, weather.shown(), weather.storm_offset(), input.view.position, weather.time(),
+            [&state](double x, double z) {
+                if (state.scene.terrain.empty()) return std::numeric_limits<double>::quiet_NaN();
+                return state.scene.terrain.height_at(x, z).value_or(std::numeric_limits<double>::quiet_NaN());
+            },
+            // (Every flash, in the clouds, the bolt's and the land's: at most two strikes shown a
+            // second, whatever the storms do.)
+            &lightning_limit, static_cast<double>(render_seconds));
+        const float flash = lightning;
+        state.bolt_top = input.sky.bolt_top;
+        state.bolt_foot = input.sky.bolt_foot;
+        state.bolt_light = input.sky.bolt_light;
+        if (state.render_settings.lightning && state.render_settings.clouds) {
+            input.lighting.flash = flash * editor::k_lightning_land;
+        }
         editor::clock_sky(input.sky, time_of_day.shown());
         if (!state.scene.terrain.empty()) {
             // (Past the ground's edge, from high up: land of the ground's own colour, not a step to grey.)

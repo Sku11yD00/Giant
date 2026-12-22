@@ -2454,7 +2454,15 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   over 32 km about where the sun's rays from the ground near the camera meet the cloud base (snapped to texels; past it, the clouds' mean shade), and half-resolution
   volumetric clouds (a shell between base and top, a fixed dither, no
   temporal history: rule 2) written as light and transmittance plus the
-  distances to the first cloud and to the scene. The resolve upsamples the
+  distances to the first cloud and to the scene, then smoothed over each
+  texel's 3 x 3 neighbours of like depth (`cs_cloud_filter`: the light and
+  transmittance, and the distances as the mean of the cloudy texels' by how
+  much each hides; only a texel with no cloud in any of the nine stays as
+  marched). A texel whose long steps missed a thin wisp whole is so given its
+  neighbours' cloud, not left clear among them (a grid of dots over thin
+  cloud, lighter by night, darker under a flash), and the dither does not
+  show again through the fog and rain before the clouds or cut a lightning
+  bolt into dots where it goes up into the base. The resolve upsamples the
   clouds (the four half-resolution texels at the pixel's depth blended
   bilinearly), composites them over sky and scene, adds height
   fog (exponential in height, capped at 30 km) and darkens the sun by the
@@ -2518,7 +2526,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   it rains on the camera (`world::storm_rain`: its strength under the
   middle, none past the core; the 12 nearest as the sky lists them; WeatherState raises the shown weather's
   precipitation to it, so falling rain, wet ground and sound follow). Not
-  yet: the lightning lighting the ground, storms' shadows.
+  yet: storms' shadows.
 - **Weather that changes on its own** (`Weather::changes`, 0 to 1;
   `world::changing_weather`). The weather set is the middle of a ladder
   clear, fair, cloudy, overcast, rain, storm (`weather_level` says where a
@@ -2915,7 +2923,70 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   `WeatherLight::gloom` (stops, up to 1 under a storm by day) goes to the
   renderer as `Lighting::gloom`, taken off auto exposure's compensation
   (within its limits), so a storm is not lifted to a sunny day's brightness, and rain adds a grey haze to the fog
-  (`world::snow_haze`, a downpour about 1.2 km of sight). Voxel-cone reflections
+  (`world::snow_haze`, a downpour about 1.2 km of sight).
+  Lightning that comes down to the ground (`StormCell::to_ground`, one
+  strike in four) is drawn as a bolt. A cell keeps its newest grounded
+  strike apart from its newest strike of any kind (`ground_flash`,
+  `ground_strike`, `ground_at`), so a later flash in the cloud neither
+  hides nor relights the bolt. Its channel is `world::strike_channel`
+  (from just inside the cloud's base over the strike to the cell's ground
+  level, the foot aside by up to a fifth of its height each way by the
+  strike's number): the bolt drawn and the thunder heard
+  (`AudioState::thunder`, from `world::nearest_of_strike`: the channel and
+  the strike's part in the cloud over it) are the same line.
+  `world::LightningLimit` keeps it safe to look at, per strike and at the
+  source: of the strikes that begin, at most two in any second are shown
+  (one past that is not shown at all), and a strike shown only fades (its
+  later pulses are levelled, and one gone for a frame, as when another
+  strike takes its cell or the clock is put back, stays out), so the clouds' glow, the bolt and the land's
+  flash, all from the cells' `flash` and `ground_flash`, brighten at most
+  that often however many storms stand round. `editor::weather_storms`
+  runs it on the cells listed, then makes the grounded strike that lights
+  the land at the camera most the sky's, by `LightningLimit::bolt`: the
+  one drawn stays the one while it is lit, and one not taken the frame it
+  came is never drawn late (`Sky::bolt_top`, `bolt_foot` set
+  on the terrain under it, `bolt_light` the ground flash squared,
+  `bolt_seed` its number). The renderer makes its shape on the CPU the
+  frames it is lit and not too faint to see (src/bolt_shape.h: a main
+  channel of 97 points, wandering by 25 knots and crooked between them
+  (each piece halved twice, its middle thrown aside by up to a quarter of
+  its length: no straight run longer than a few tens of metres, as a real
+  channel), and three fainter side channels of 25, each from its own
+  stretch of the main one (two knots at least between two starts) and to
+  its own side (72 degrees at least between two, so they part at once), the same
+  all through the strike, with a ball round each run of 7 points, 28 in
+  all, one ball round the whole, and the camera's distance to its nearest
+  segment) and uploads them after the storms in SkyParams; `bolt_glow`
+  (sky_common.slang) draws it after the fog and clouds in `under_sky`: a
+  ray past the whole bolt's ball pays one test; else it tests the 28 balls
+  and only the segments of those it passes, takes
+  the brightest segment (no beads where two meet), each at least a pixel
+  wide and fainter by its width there (no crawl far off) with a soft glow
+  round it in metres (half at 4 m, gone at 40 m: the same band at any
+  picture size), hidden by anything nearer along the ray and by
+  the cloud before it (the share, by distance, of the cloud along the ray
+  that lies in front: a bolt down a rain shaft shows through the rain, the
+  tower behind it hides nothing), dimmed by the fog and by the air (half gone in about
+  5.5 km), and no brighter on screen for a night's exposure
+  (`glare_seen`, which holds the storms' cloud glow down the same way).
+  Nothing is paid with no bolt lit; particles draw none over themselves.
+  Not yet: a mirror's or water's image shows no bolt and water takes no
+  land flash.
+  The land's flash is its own light, `Lighting::flash`:
+  `world::lightning_on_land` (the brightest strike round the camera, one
+  kept in its cloud a quarter of a bolt, less by the fourth power of the
+  distance past 4 km) times `k_lightning_land`. It reaches shading as
+  `flash_light` (common.slang, FrameConstants `ground_light.w`: from overhead, steeper than the sky's light, so the land keeps its shape), added in
+  resolve.slang (and by hair, particles and scatter after their ambient
+  light) by how open the sky is after the voxel world's light is
+  mixed in (so it shows where that light is trusted too, and does not dim
+  reflections), and the fog in `fog_color`, for that frame only: never
+  the voxel world's light (which would keep it for seconds) nor what
+  night vision goes by, and the renderer caps it by the frame's exposure
+  (`flash_seen`: a white surface never past 0.2 before tone mapping),
+  so a night's flash lights the land without whiting the screen out and
+  a day's is a flicker. `RenderSettings::lightning` turns the bolt and
+  the land's flash off (`last_frame.sky.lightning`). Voxel-cone reflections
   follow the dry roughness, so rain does not put a cone on every open
   pixel (the wet gloss shows in screen and sky reflections). `apply_falling`
   draws rain streaks or snowflakes on five cylinders round the camera (1.5

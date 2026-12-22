@@ -529,6 +529,11 @@ struct EditorState {
     float shot_focus = 0.0f;
     // Last frame's renderer counts, updated by the main loop.
     render::RenderStats scene_stats;
+    // The lightning bolt the last frame asked the sky to draw (get_weather's `bolt`): its top
+    // and foot in the world and its light (0: none).
+    DVec3 bolt_top{};
+    DVec3 bolt_foot{};
+    float bolt_light = 0.0f;
     // The screen the window is on (HDR mode, brightness), updated by the
     // main loop from the swap chain.
     rhi::DisplayInfo display;

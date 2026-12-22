@@ -48,6 +48,9 @@ static const float k_no_cloud_km = 60000.0;
 // at most this many, their cells this many bytes after the SkyParams.
 static const uint k_max_storms = 12u;
 static const uint k_storms_at = 432u; // (each 48 bytes)
+// A lightning bolt come down to the ground (gpu_layout.h SkyParams::bolt_light, after the
+// storms): its light and nearest distance, then k_bolt_points points and k_bolt_runs balls.
+static const uint k_bolt_at = k_storms_at + k_max_storms * 48u;
 // The physical sky's tables (sizes the CPU makes them): light scattered
 // many times by height and the sun's height; the air over the view
 // (k_aerial_size froxels across, up and deep, the slices side by side).
@@ -135,6 +138,11 @@ struct Sky {
     uint cloud_stir_last; // last frame's map
     uint cloud_bodies;    // bodies at the push's list
     uint storm_count;     // thunderstorms after the params (load_storm)
+    float bolt_light;     // a lightning bolt to the ground: how bright now (0: none)
+    float bolt_near;      // metres to its nearest point
+    uint bolt_buffer;     // its points and balls (bolt_glow): the params' buffer
+    uint bolt_offset;     // and where in it
+    float flash;          // lightning's light on the land now (the fog's share: fog_color)
     float night;          // night vision's amount (common.slang night_seen), for the sky's own
     float2 billow_xz;     // the camera's place in the billows (metres, wrapped at a whole number of each repeat)
     float fog_floor;      // metres above 0 the fog (and snow in the air) is measured up from
@@ -142,7 +150,6 @@ struct Sky {
     float fall_lift;      // the camera's height over the one what falls is leant from (metres, falling_kind)
     float place_y;        // the camera's height wrapped at k_weather_wrap metres (place's y)
 };
-static const uint k_sky_params_bytes = 432;
 // Light in the air (fog_light.slang): froxels across, up and deep, the
 // slices side by side (gpu: renderer.cpp's of the same names).
 static const uint k_fog_light_width = 160;
@@ -275,6 +282,12 @@ Sky load_sky(uint descriptor, uint offset) {
     s.drift_place = float2(r25.w, r26.x);
     s.fall_lift = r26.y;
     s.place_y = r26.z;
+    s.flash = r26.w;
+    const float4 r27 = load4(b, offset + k_bolt_at);
+    s.bolt_light = r27.x;
+    s.bolt_near = r27.y;
+    s.bolt_buffer = descriptor;
+    s.bolt_offset = offset + k_bolt_at + 16u;
     return s;
 }
 
@@ -936,7 +949,8 @@ float3 fog_color(Sky s, float3 dir) {
     const float3 level = normalize(float3(dir.x, max(dir.y, 0.03), dir.z));
     // (The sun's glow through the fog shaded as the air round the camera is: under a shut deck
     // it lit a blizzard's snow haze orange towards a low sun.)
-    return sample_sky(s, level) * 0.6 + sky_light_of(s) * 0.4 +
+    // (Lightning's flash lights the fog as it does the land.)
+    return sample_sky(s, level) * 0.6 + (sky_light_of(s) + float3(0.8, 0.86, 1.0) * s.flash) * 0.4 +
            s.sun_light * (hg_phase(dot(dir, s.sun_direction), 0.6) * 0.15 * cloud_air_shade(s, s.cam_alt));
 }
 
@@ -1013,8 +1027,9 @@ Air aerial_at(Sky s, uint2 pixel, float distance) {
 // whose own distance matches best (so the clouds keep to silhouettes).
 // Returns their light (rgb) and transmittance (a), and in `first` the
 // distance to the first of them (metres).
-float4 clouds_at(Sky s, uint2 pixel, float distance, out float first) {
+float4 clouds_at(Sky s, uint2 pixel, float distance, out float first, out float end) {
     first = 3.0e38;
+    end = 3.0e38;
     if ((s.flags & 1u) == 0u) {
         return float4(0.0, 0.0, 0.0, 1.0);
     }
@@ -1060,12 +1075,17 @@ float4 clouds_at(Sky s, uint2 pixel, float distance, out float first) {
     a /= total;
     // Nearer than where the march ended (the far field's voxels are not in
     // depth): only the share of the clouds in front of it, by distance.
-    const float end = b.z * 1000.0;
+    end = b.z * 1000.0;
     if (distance < end) {
         const float share = saturate((distance - first) / max(end - first, 1.0));
         a = float4(a.rgb * share, lerp(1.0, a.a, share));
     }
     return a;
+}
+
+float4 clouds_at(Sky s, uint2 pixel, float distance, out float first) {
+    float end;
+    return clouds_at(s, pixel, distance, first, end);
 }
 
 // --- Rain and snow ---------------------------------------------------------------
@@ -1597,6 +1617,121 @@ Falling falling_drops(Sky s, float3 color, float3 dir, float distance) {
         falling_kind(s, f, dir, distance, true, s.snow * below_clouds);
     }
     return f;
+}
+
+// --- Lightning ---------------------------------------------------------------
+
+static const float k_bolt_radiance = 4000.0; // the channel's brightness at bolt_light 1 (the sun's disc is 2000 x sun_light)
+static const float k_bolt_core = 0.5;        // metres: the channel's seen radius (the glare of a few centimetres of plasma)
+static const float k_bolt_glow = 40.0;       // metres: the glow round it (its light in the air and the rain) ends this far out
+static const float k_bolt_glow_core = 4.0;   // metres: where the glow has fallen to half
+static const float k_bolt_glow_light = 0.0003; // the glow's brightness beside the channel, of the channel's own (at 0.0015 a bolt 100 m off had a white halo a fifth of the view wide)
+// The bolt's shape, made on the CPU (src/bolt_shape.h): the main channel's 97
+// points, then three side channels of 25; a point's w is how bright the segment
+// from the one before it is (0: a channel's first). Balls round runs of 7
+// points (6 segments): the main channel's sixteen, then four of each side
+// channel; after them one ball round it all.
+static const uint k_bolt_main = 97u;
+static const uint k_bolt_branch = 25u;
+static const uint k_bolt_points = 172u;
+static const uint k_bolt_main_runs = 16u;
+static const uint k_bolt_branch_runs = 4u;
+static const uint k_bolt_runs = 28u;
+static const uint k_bolt_run = 7u; // points of a run (6 segments)
+static const float k_bolt_air = 8000.0; // metres of air its light fades to 1/e over (a far bolt is fainter)
+
+// How bright a segment from `p0` to `p1` is along the unit view ray `dir`
+// (from the camera, hidden by what the pixel shows `distance` off): the
+// channel a pixel wide at least (fainter by its width there, so a far
+// bolt is a thin steady line, never a crawl), and a glow round it that
+// ends k_bolt_glow metres out (in metres, not pixels: the same soft band
+// at any picture size). `along`: how far along the ray it is.
+float bolt_segment(float3 p0, float3 p1, float3 dir, float distance, float pixel_angle, out float along) {
+    const float3 u = p1 - p0;
+    const float a = dot(u, u);
+    const float b = dot(u, dir);
+    const float d = dot(u, p0);
+    const float e = dot(dir, p0);
+    const float denom = a - b * b;
+    const float sc = denom > 1e-6 * a ? saturate((b * e - d) / denom) : 0.0;
+    const float3 q = p0 + u * sc;
+    along = dot(q, dir);
+    if (along <= 0.0 || along >= distance) {
+        return 0.0;
+    }
+    const float off = length(q - dir * along);
+    const float wide = max(k_bolt_core, 0.75 * pixel_angle * along);
+    const float x = off / wide;
+    // (Less what it is at three widths, where it ends: no step in the glow there.)
+    const float core = x < 3.0 ? (exp(-x * x) - 1.2341e-4) * (k_bolt_core / wide) : 0.0;
+    const float out_to = saturate(1.0 - off / k_bolt_glow);
+    const float g = off / k_bolt_glow_core;
+    return core + k_bolt_glow_light * out_to * out_to / (1.0 + g * g);
+}
+
+// A lightning bolt's light along a view ray (`distance`: to what the pixel
+// shows): added over the scene, after the fog and the clouds, dimmed by
+// the fog up to it and hidden by cloud before it (`cloud_first` metres off,
+// letting `cloud_through` of what is behind show). Nothing unless a bolt is
+// lit; a ray that passes the ball round all of it pays one test, one that
+// passes none of its runs' balls twenty-eight more.
+float3 bolt_glow(Sky s, float3 dir, float distance, float cloud_first, float cloud_end, float cloud_through) {
+    if (s.bolt_light <= 0.0 || distance <= s.bolt_near) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    ByteAddressBuffer b = read_buffer(s.bolt_buffer);
+    const uint balls = s.bolt_offset + k_bolt_points * 16u;
+    {
+        const float4 all = asfloat(b.Load4(balls + k_bolt_runs * 16u));
+        const float mid = dot(all.xyz, dir);
+        const float reach = all.w + max(k_bolt_glow, 3.0 * 0.75 * s.pixel_angle * max(mid + all.w, 0.0));
+        const float3 off = all.xyz - dir * max(mid, 0.0);
+        if (mid + reach <= 0.0 || mid - reach >= distance || dot(off, off) >= reach * reach) {
+            return float3(0.0, 0.0, 0.0);
+        }
+    }
+    float most = 0.0;
+    float at = 3.0e38;
+    [loop] for (uint r = 0u; r < k_bolt_runs; ++r) {
+        const float4 ball = asfloat(b.Load4(balls + r * 16u));
+        const float mid = dot(ball.xyz, dir);
+        const float reach = ball.w + max(k_bolt_glow, 3.0 * 0.75 * s.pixel_angle * max(mid + ball.w, 0.0));
+        if (mid + reach <= 0.0 || mid - reach >= distance) {
+            continue;
+        }
+        const float3 off = ball.xyz - dir * max(mid, 0.0);
+        if (dot(off, off) >= reach * reach) {
+            continue;
+        }
+        const uint first = r < k_bolt_main_runs ? r * (k_bolt_run - 1u)
+                                                : k_bolt_main + ((r - k_bolt_main_runs) / k_bolt_branch_runs) * k_bolt_branch +
+                                                      ((r - k_bolt_main_runs) % k_bolt_branch_runs) * (k_bolt_run - 1u);
+        float4 last = asfloat(b.Load4(s.bolt_offset + first * 16u));
+        [loop] for (uint i = first + 1u; i < first + k_bolt_run; ++i) {
+            const float4 p = asfloat(b.Load4(s.bolt_offset + i * 16u));
+            float along;
+            const float seen = bolt_segment(last.xyz, p.xyz, dir, distance, s.pixel_angle, along) * p.w;
+            if (seen > most) {
+                most = seen;
+                at = along;
+            }
+            last = p;
+        }
+    }
+    if (most <= 0.0) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    // In or behind cloud: what the cloud before it lets through, the share of the cloud along
+    // the ray that lies before it (by distance, as clouds_at shares it out; `cloud_through` is
+    // of all the cloud before what the pixel shows, the tower behind the bolt too). A bolt
+    // down a storm's rain shaft shows through the rain before it, and its top goes up into
+    // the base.
+    const float cloud_last = min(cloud_end, distance);
+    const float before = saturate((at - cloud_first) / max(cloud_last - cloud_first, 100.0));
+    const float hidden = pow(max(cloud_through, 1e-4), before);
+    return float3(0.8, 0.86, 1.0) *
+           (min(most, 1.0) * hidden * s.bolt_light * k_bolt_radiance * exp(-at / k_bolt_air) *
+            fog_transmittance(s, dir, min(at, 30000.0)));
 }
 
 // The same with the sun unshadowed and no lamps (where neither can be found).

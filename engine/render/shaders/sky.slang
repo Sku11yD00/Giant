@@ -549,7 +549,7 @@ static const uint k_storm_near_steps = 64u;   // shorter clear steps within reac
 // The lightning's light inside a storm: this many times the sky's light from
 // above, or k_lightning_least at night (some 25 full moons).
 static const float k_lightning = 12.0;
-static const float k_lightning_least = 1.5;
+static const float k_lightning_least = 3.0;
 
 // How far (metres) the anvil's top is carried downwind of the tower.
 float2 storm_lean(Sky s, Storm c) {
@@ -1141,6 +1141,14 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
 // steps at a fixed dither, even over every 3x3 texels: over thin cloud,
 // stepped hundreds of metres at a time, that pattern itself showed, as
 // diagonal hatching that crawled as the clouds drifted (no frames blended).
+// Their distances too (push.bodies_offset: the march's, a read descriptor;
+// push.target_b: Sky::clouds_b): where the clouds begin and end is the mean
+// of the cloudy texels', by how much each hides. Left as marched, the
+// dither showed again through them wherever fog or rain lay before the
+// clouds (each texel's cloud fogged over its own dithered distance: a weave
+// over the whole night sky), and a texel whose steps had missed a thin
+// cloud whole stood clear among its neighbours, a grid of dots; a bolt
+// going up into the base was cut into dots by the same.
 [numthreads(8, 8, 1)]
 void cs_cloud_filter(uint3 id : SV_DispatchThreadID) {
     const Sky s = load_sky(push.params, push.params_offset);
@@ -1148,30 +1156,49 @@ void cs_cloud_filter(uint3 id : SV_DispatchThreadID) {
         return;
     }
     Texture2D<float4> raw = read_texture(push.bodies);
-    Texture2D<float4> tb = read_texture(s.clouds_b);
+    Texture2D<float4> raw_b = read_texture(push.bodies_offset);
     const int2 hsize = int2(s.half_size);
     const int2 at = int2(id.xy);
     const float4 own = raw.Load(int3(at, 0));
-    // (Clear sky stays exactly clear: no cloud's light spread from a neighbour into a ring
-    // round its outline, there taken as far off as nothing met, and fogged so.)
-    if (own.a >= 0.9999) {
-        write_texture(push.target)[id.xy] = own;
-        return;
-    }
-    const float want = log2(tb.Load(int3(at, 0)).y + 1.0);
+    const float4 own_b = raw_b.Load(int3(at, 0));
+    const float want = log2(own_b.y + 1.0);
     float4 sum = float4(0.0, 0.0, 0.0, 0.0);
     float total = 0.0;
+    float2 begin = float2(0.0, 0.0); // km to the first cloud times its weight; the weights
+    float2 finish = float2(0.0, 0.0);
+    bool cloudy = false;
     [unroll] for (int y = -1; y <= 1; ++y) {
         [unroll] for (int x = -1; x <= 1; ++x) {
             const int2 q = clamp(at + int2(x, y), int2(0, 0), hsize - 1);
             const float4 a = raw.Load(int3(q, 0));
-            const float d = log2(tb.Load(int3(q, 0)).y + 1.0);
-            const float w = abs(d - want) <= 0.1 ? 1.0 : 0.0;
-            sum += a * w;
-            total += w;
+            const float4 b = raw_b.Load(int3(q, 0));
+            if (abs(log2(b.y + 1.0) - want) > 0.1) {
+                continue;
+            }
+            sum += a;
+            total += 1.0;
+            cloudy = cloudy || a.a < 0.999; // (as the march: above that it calls a texel clear, no distance kept)
+            const float hides = max(1.0 - a.a, 1e-3);
+            if (b.x < k_no_cloud_km) {
+                begin += float2(b.x, 1.0) * hides;
+            }
+            if (b.z < k_no_cloud_km) {
+                finish += float2(b.z, 1.0) * hides;
+            }
         }
     }
-    write_texture(push.target)[id.xy] = total <= 0.0 ? own : sum / total;
+    // (Clear sky stays exactly clear, and as far off as nothing met.)
+    if (!cloudy || total <= 0.0) {
+        write_texture(push.target)[id.xy] = own;
+        write_texture(push.target_b)[id.xy] = own_b;
+        return;
+    }
+    write_texture(push.target)[id.xy] = sum / total;
+    // (No farther than the texel's own scene: a hillside in the cloud is not put before the
+    // mean of its neighbours' and so shown clear.)
+    const float first = begin.y > 0.0 ? min(begin.x / begin.y, own_b.y) : k_no_cloud_km;
+    const float last = finish.y > 0.0 ? max(finish.x / finish.y, min(first, k_no_cloud_km)) : k_no_cloud_km;
+    write_texture(push.target_b)[id.xy] = float4(first, own_b.y, min(last, k_no_cloud_km), 0.0);
 }
 
 // --- The cloud stir map: where big bodies push the clouds aside ---------------

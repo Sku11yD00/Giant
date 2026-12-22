@@ -110,4 +110,15 @@ float ease_exposure(float current, float target, float up, float down, float sec
     return current + std::clamp(target - current, -fall, rise);
 }
 
+float flash_seen(float flash, float exposure) {
+    if (!std::isfinite(flash) || flash <= 0.0f) return 0.0f;
+    const float e = std::isfinite(exposure) && exposure > 1e-6f ? exposure : 1.0f;
+    return std::min({flash, k_flash_most / e, 16.0f});
+}
+
+float glare_seen(float exposure) {
+    if (!std::isfinite(exposure) || exposure <= 1.0f) return 1.0f;
+    return 1.0f / exposure;
+}
+
 } // namespace giant::render

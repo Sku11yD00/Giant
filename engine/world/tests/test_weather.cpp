@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 #include <cstdio>
 #include <string>
 
@@ -447,6 +448,267 @@ GIANT_TEST("weather: a ground level lifts its storms, is checked, blends and is 
         GIANT_CHECK(!load_scene(text, older).has_value());
         GIANT_CHECK(older.weather && older.weather->ground_level == 0.0f);
     }
+}
+
+namespace {
+// Counts flashes as an eye does: a rise of more than a tenth over the lowest since the last
+// one turned down a tenth (so a rise spread over frames is one, a second pulse another).
+struct FlashCounter {
+    bool up = false;
+    float low = 0.0f, high = 0.0f;
+    bool step(float v) {
+        if (!up) {
+            low = std::min(low, v);
+            if (v > low + 0.1001f) {
+                up = true;
+                high = v;
+                return true;
+            }
+        } else {
+            high = std::max(high, v);
+            if (v < high - 0.1001f) {
+                up = false;
+                low = v;
+            }
+        }
+        return false;
+    }
+};
+
+} // namespace
+
+GIANT_TEST("weather: a strike's channel is one line for the bolt and the thunder, the land's flash falls off fast, and flashes are limited") {
+    StormCell c;
+    c.x = 1000.0;
+    c.z = -2000.0;
+    c.base = 1500.0f;
+    c.ground = 300.0f;
+    c.flash = 1.0f;
+    c.flash_at = {500.0f, 4000.0f, 250.0f};
+    c.strike = 0x1234567890abcdefull;
+    c.to_ground = true;
+    c.ground_flash = 1.0f;
+    c.ground_strike = c.strike;
+    c.ground_at = c.flash_at;
+    const StrikeChannel ch = strike_channel(c);
+    GIANT_CHECK(ch.top.x == 1500.0 && ch.top.z == -1750.0 && ch.top.y == 1600.0 && ch.foot.y == 300.0);
+    GIANT_CHECK(std::hypot(ch.foot.x - ch.top.x, ch.foot.z - ch.top.z) <= 0.3 * 1300.0);
+    // The same strike, the same channel; another, another foot.
+    const StrikeChannel again = strike_channel(c);
+    GIANT_CHECK(again.foot.x == ch.foot.x && again.foot.z == ch.foot.z);
+    StormCell other = c;
+    other.ground_strike += 2;
+    GIANT_CHECK(strike_channel(other).foot.x != ch.foot.x);
+    // The nearest point: the foot from the ground far off, the top from above, between from beside.
+    GIANT_CHECK(length(nearest_on(ch, {9000.0, 300.0, 0.0}) - ch.foot) < 1.0);
+    GIANT_CHECK(length(nearest_on(ch, {1500.0, 9000.0, -1750.0}) - ch.top) < 1e-6);
+    const DVec3 mid = nearest_on(ch, {ch.top.x + 3000.0, 900.0, ch.top.z});
+    GIANT_CHECK(mid.y > 400.0 && mid.y < 1500.0);
+    // The thunder's path goes on up into the cloud to where the strike began: from high beside it,
+    // the nearest is up there, not the channel's top.
+    const DVec3 in_cloud_point = nearest_of_strike(c, {ch.top.x + 500.0, 3900.0, ch.top.z});
+    GIANT_CHECK(std::abs(in_cloud_point.y - 3900.0) < 1.0 && std::abs(in_cloud_point.x - ch.top.x) < 1e-6);
+    GIANT_CHECK(length(nearest_of_strike(c, {9000.0, 300.0, 0.0}) - ch.foot) < 1.0);
+    // A cell with nothing sensible in it: still a line of numbers.
+    StormCell bad;
+    bad.base = std::numeric_limits<float>::quiet_NaN();
+    bad.ground = std::numeric_limits<float>::infinity();
+    const StrikeChannel b = strike_channel(bad);
+    GIANT_CHECK(std::isfinite(b.top.y) && std::isfinite(b.foot.y) && b.top.y - b.foot.y >= 100.0);
+
+    // The land's flash: full under it, half at 4 km, next to nothing at 12; a quarter kept in the cloud.
+    const std::array<StormCell, 1> cells{c};
+    GIANT_CHECK(lightning_on_land(cells, 1500.0, -1750.0) == 1.0f);
+    GIANT_CHECK(std::abs(lightning_on_land(cells, 5500.0, -1750.0) - 0.5f) < 1e-4f);
+    GIANT_CHECK(lightning_on_land(cells, 13500.0, -1750.0) < 0.02f);
+    std::array<StormCell, 1> in_cloud{c};
+    in_cloud[0].to_ground = false;
+    in_cloud[0].ground_flash = 0.0f;
+    GIANT_CHECK(lightning_on_land(in_cloud, 1500.0, -1750.0) == 0.25f);
+    // (A bolt's last glow under a brighter flash in the cloud: the greater of the two.)
+    in_cloud[0].ground_flash = 0.1f;
+    GIANT_CHECK(lightning_on_land(in_cloud, 1500.0, -1750.0) == 0.25f);
+    in_cloud[0].ground_flash = 0.6f;
+    GIANT_CHECK(lightning_on_land(in_cloud, 1500.0, -1750.0) == 0.6f);
+    in_cloud[0].ground_flash = std::numeric_limits<float>::quiet_NaN();
+    in_cloud[0].flash = std::numeric_limits<float>::quiet_NaN();
+    GIANT_CHECK(lightning_on_land(in_cloud, 1500.0, -1750.0) == 0.0f);
+    GIANT_CHECK(lightning_on_land({}, 0.0, 0.0) == 0.0f);
+
+    // The limiter: a lone strike passes whole, its later pulse levelled (it only fades).
+    LightningLimit limit;
+    std::array<StormCell, 2> two{c, c};
+    two[1].x += 30000.0;
+    two[1].flash = two[1].ground_flash = 0.0f;
+    two[1].strike = two[1].ground_strike = 0;
+    const auto show = [&](float flash, float ground, double dt) {
+        std::array<StormCell, 2> now = two;
+        now[0].flash = flash;
+        now[0].ground_flash = ground;
+        limit.step(now, dt);
+        GIANT_CHECK(now[1].flash == 0.0f && now[1].ground_flash == 0.0f);
+        return std::pair<float, float>{now[0].flash, now[0].ground_flash};
+    };
+    GIANT_CHECK(show(1.0f, 1.0f, 0.016) == (std::pair<float, float>{1.0f, 1.0f}));
+    GIANT_CHECK(show(0.5f, 0.4f, 0.016) == (std::pair<float, float>{0.5f, 0.4f}));
+    GIANT_CHECK(show(0.7f, 0.7f, 0.016) == (std::pair<float, float>{0.5f, 0.4f})); // (the second pulse: no brighter)
+    GIANT_CHECK(show(0.2f, 0.0f, 0.016) == (std::pair<float, float>{0.2f, 0.0f}));
+    GIANT_CHECK(limit.held_back() == 0);
+    // A strobe (a new strike every 50 ms, each at full): two a second are shown, the rest not at all.
+    limit.reset();
+    int shown_strikes = 0;
+    for (int i = 0; i < 1000; ++i) { // 10 s at 100 Hz
+        two[0].strike = two[0].ground_strike = (static_cast<std::uint64_t>(i / 5) << 1) | 1u;
+        const auto [flash, ground] = show(i % 5 == 0 ? 1.0f : 0.3f, i % 5 == 0 ? 1.0f : 0.3f, 0.01);
+        GIANT_CHECK((flash == 0.0f) == (ground == 0.0f));
+        shown_strikes += i % 5 == 0 && flash > 0.0f ? 1 : 0;
+        if (i % 5 != 0) GIANT_CHECK(flash == 0.0f || flash == 0.3f);
+    }
+    GIANT_CHECK(shown_strikes >= 19 && shown_strikes <= 21 && limit.held_back() == 200u - static_cast<unsigned>(shown_strikes));
+    // A real storm's own strikes through it (every cell listed, at 60 Hz for ten minutes): the
+    // brightest cloud flash and the land's flash each brighten at most twice in any second.
+    {
+        Weather w = *weather_preset("thunderheads");
+        w.storms = 1.0f;
+        std::array<StormCell, k_storm_cells> near_cells{};
+        GIANT_CHECK(storm_cells(w, 0.0, 0.0, {}, 4900.0, near_cells) >= 1);
+        const double ex = near_cells[0].x, ez = near_cells[0].z;
+        limit.reset();
+        std::array<int, 60> cloud_window{}, land_window{};
+        int total = 0, raw_total = 0, land_total = 0;
+        FlashCounter cloud_eye, land_eye, raw_eye;
+        for (int i = 0; i < 36000; ++i) {
+            std::array<StormCell, k_storm_cells> now{};
+            const std::size_t n = storm_cells(w, ex, ez, {}, 4000.0 + i / 60.0, now);
+            float raw = 0.0f;
+            for (std::size_t k = 0; k < n; ++k) {
+                raw = std::max(raw, now[k].flash);
+                // (The grounded strike's own light is one of the cell's.)
+                GIANT_CHECK(now[k].ground_flash >= 0.0f && now[k].ground_flash <= now[k].flash);
+                GIANT_CHECK((now[k].ground_flash > 0.0f) == (now[k].ground_strike != 0));
+                if (now[k].to_ground) GIANT_CHECK(now[k].ground_strike == now[k].strike);
+            }
+            const std::array<StormCell, k_storm_cells> asked = now;
+            limit.step(std::span<StormCell>(now.data(), n), 1.0 / 60.0);
+            float cloud = 0.0f;
+            int onsets = 0;
+            for (std::size_t k = 0; k < n; ++k) {
+                GIANT_CHECK(now[k].flash <= asked[k].flash && now[k].ground_flash <= asked[k].ground_flash);
+                cloud = std::max(cloud, now[k].flash);
+            }
+            const float land = lightning_on_land(std::span<const StormCell>(now.data(), n), ex, ez);
+            const std::size_t at = static_cast<std::size_t>(i % 60);
+            cloud_window[at] = cloud_eye.step(cloud) ? 1 : 0;
+            land_window[at] = land_eye.step(land) ? 1 : 0;
+            for (int v : cloud_window) onsets += v;
+            GIANT_CHECK(onsets <= k_lightning_onsets);
+            onsets = 0;
+            for (int v : land_window) onsets += v;
+            GIANT_CHECK(onsets <= k_lightning_onsets);
+            total += cloud_window[at];
+            land_total += land_window[at];
+            raw_total += raw_eye.step(raw) ? 1 : 0;
+        }
+        std::printf("ten minutes under the storms: %d flashes asked, %d shown in the clouds, %d on the land, %u strikes held back\n",
+                    raw_total, total, land_total, limit.held_back());
+        GIANT_CHECK(total >= 100 && total <= raw_total && land_total >= 20);
+    }
+    // Bad numbers: a granted strike's light of no number is 0, one past 1 is 1.
+    limit.reset();
+    two[0] = {};
+    two[0].strike = 77;
+    const auto odd_light = show(std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
+                          std::numeric_limits<double>::quiet_NaN());
+    GIANT_CHECK(odd_light.first == 0.0f && limit.held_back() == 0);
+    two[0].strike = 79;
+    two[0].flash = 5.0f;
+    limit.step(two, 2.0);
+    GIANT_CHECK(two[0].flash == 1.0f && limit.held_back() == 0);
+    limit.step({}, 1.0);
+}
+
+GIANT_TEST("weather: no flash brightens without leave: a strike gone for a frame stays out, the bolt keeps its place, one bolt is drawn") {
+    LightningLimit limit;
+    const auto cell = [](std::uint64_t strike, float flash, std::uint64_t ground_strike = 0, float ground_flash = 0.0f) {
+        StormCell c;
+        c.radius = 6000.0f;
+        c.base = 1200.0f;
+        c.top = 9000.0f;
+        c.strength = 1.0f;
+        c.strike = strike;
+        c.flash = flash;
+        c.ground_strike = ground_strike;
+        c.ground_flash = ground_flash;
+        c.to_ground = ground_strike != 0 && ground_strike == strike;
+        return c;
+    };
+    const double frame = 1.0 / 60.0;
+    // A shown, then B takes the cell and is held back (two shown this second: A and Z).
+    std::array<StormCell, 2> cells = {cell(11, 0.9f), cell(13, 0.8f)};
+    limit.step(cells, frame);
+    GIANT_CHECK(cells[0].flash == 0.9f && cells[1].flash == 0.8f);
+    cells = {cell(15, 1.0f), cell(13, 0.7f)};
+    limit.step(cells, frame);
+    GIANT_CHECK(cells[0].flash == 0.0f && cells[1].flash == 0.7f && limit.held_back() == 1);
+    // The clock put back (or B over before A): the cell is A's again. It stays out.
+    for (int i = 0; i < 5; ++i) {
+        cells = {cell(11, 0.6f), cell(13, 0.6f)};
+        limit.step(cells, frame);
+        GIANT_CHECK(cells[0].flash == 0.0f && cells[1].flash == 0.6f);
+    }
+    // A cell that leaves the list for a frame and comes back: out too.
+    std::array<StormCell, 1> one = {cell(13, 0.5f)};
+    limit.step(std::span<StormCell>(one.data(), 0), frame);
+    limit.step(one, frame);
+    GIANT_CHECK(one[0].flash == 0.0f);
+
+    // Many new strikes (a clock thrown about) never push a lit one out of the limit's
+    // memory: it only fades, and the held ones are held once each.
+    limit.reset();
+    std::array<StormCell, 12> many{};
+    float last = 1.0f;
+    for (int i = 0; i < 200; ++i) {
+        const float asked = i % 7 == 0 ? 1.0f : 0.9f - 0.004f * static_cast<float>(i);
+        many[0] = cell(1001, asked, 1001, asked);
+        for (std::size_t k = 1; k < many.size(); ++k)
+            many[k] = cell(5000 + static_cast<std::uint64_t>(i) * 16 + k, 1.0f);
+        limit.step(many, frame);
+        GIANT_CHECK(many[0].flash <= last && many[0].flash > 0.0f && many[0].ground_flash == many[0].flash);
+        last = many[0].flash;
+    }
+    GIANT_CHECK(limit.held_back() >= 200 * 11 - 8 && limit.held_back() <= 200 * 11);
+
+    // The bolt's light on the land stays where the bolt is when a later strike flashes
+    // elsewhere in the cloud (even one held back).
+    StormCell far_cloud = cell(21, 0.0f, 19, 0.8f);
+    far_cloud.ground_at = {0.0f, 1500.0f, 0.0f};
+    far_cloud.flash_at = {5500.0f, 3000.0f, 0.0f};
+    const float before = lightning_on_land(std::span<const StormCell>(&far_cloud, 1), 5500.0, 0.0);
+    StormCell same_place = far_cloud;
+    same_place.flash_at = far_cloud.ground_at;
+    GIANT_CHECK(before == lightning_on_land(std::span<const StormCell>(&same_place, 1), 5500.0, 0.0));
+    GIANT_CHECK(before < 0.8f * 0.25f && before > 0.0f);
+    GIANT_CHECK(std::abs(lightning_on_land(std::span<const StormCell>(&far_cloud, 1), 0.0, 0.0) - 0.8f) < 1e-6f);
+
+    // One bolt: the one drawn stays while it is lit; one lit meanwhile is never drawn late;
+    // a new one is.
+    limit.reset();
+    std::array<StormCell, 3> g = {cell(31, 1.0f, 31, 1.0f), cell(33, 1.0f, 33, 1.0f), cell(0, 0.0f)};
+    limit.step(g, 2.0);
+    std::array<std::uint64_t, 2> lit = {31, 33};
+    GIANT_CHECK(limit.bolt(lit) == 31);
+    lit = {33, 31}; // (33 is the better one now: no matter)
+    GIANT_CHECK(limit.bolt(lit) == 31);
+    GIANT_CHECK(limit.bolt(std::span<const std::uint64_t>(lit.data(), 1)) == 0); // 31 out: 33 not taken up
+    GIANT_CHECK(limit.bolt({}) == 0);
+    g = {cell(0, 0.0f), cell(33, 0.5f, 33, 0.5f), cell(35, 1.0f, 35, 1.0f)};
+    limit.step(g, 2.0);
+    GIANT_CHECK(g[2].ground_flash == 1.0f);
+    lit = {33, 35};
+    GIANT_CHECK(limit.bolt(lit) == 35);
+    // (One the limit never showed, or never saw, is none.)
+    const std::array<std::uint64_t, 1> unknown = {999};
+    GIANT_CHECK(limit.bolt(unknown) == 0);
 }
 
 GIANT_TEST("weather: light, haze, ground and storms stay numbers in range whatever the weather holds (a fuzz)") {

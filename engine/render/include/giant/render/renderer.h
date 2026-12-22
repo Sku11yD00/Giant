@@ -621,6 +621,13 @@ struct Lighting {
     // world/weather.h's WeatherLight::gloom), within its limits as
     // exposure_compensation is; nothing with auto exposure off.
     float gloom = 0.0f;
+    // Lightning's light on the land at this moment (ambient from above, as
+    // sky_light is measured, a cool white): on surfaces and in the fog for
+    // this frame only. Never in the voxel world's light (which would keep it
+    // for seconds) nor in what night vision goes by; never more than shows a
+    // mid-grey surface a little under mid-grey at the frame's exposure (so a
+    // night's flash lights the land without whiting the screen out).
+    float flash = 0.0f;
 };
 
 // A thunderstorm in the sky (world/weather.h StormCell): a tower of cloud
@@ -696,6 +703,16 @@ struct Sky {
     // Thunderstorms (the first storm_count; RenderSettings::clouds draws them).
     std::array<StormCloud, k_max_storms> storms{};
     u32 storm_count = 0;
+    // A lightning bolt come down to the ground (RenderSettings::lightning): a jagged
+    // channel with side branches from `bolt_top` (where it leaves the cloud) to
+    // `bolt_foot`, as bright as `bolt_light` (0: none; 1: a stroke at its
+    // brightest), its shape by `bolt_seed` (the same while the strike lasts).
+    // Hidden by what stands before it and by cloud, dimmed by the fog. The
+    // land's flash is the caller's (Lighting::flash).
+    DVec3 bolt_top{};
+    DVec3 bolt_foot{};
+    float bolt_light = 0.0f;
+    u32 bolt_seed = 0;
 };
 
 // A soft ball of dust in the air (a collapse's cloud): densest at its
@@ -1369,6 +1386,9 @@ struct RenderSettings {
     bool clouds = true;
     u32 cloud_steps = 48;
     bool cloud_shadows = true;
+    // Lightning that comes down to the ground drawn as a bolt (Sky::bolt_light),
+    // with the clouds on. Off: the storms still flash inside.
+    bool lightning = true;
     // Rain and snow (with FrameInput::sky on): falling (`precipitation`),
     // on surfaces (`wet_surfaces`: the weather's only; wet decals, what
     // went in the water, are decals), and kept off what is sheltered
@@ -1913,6 +1933,7 @@ struct RenderStats {
     float hdr_paper_white_nits = 0.0f;
     bool clouds = false;        // clouds marched
     bool cloud_shadows = false; // and their shadows cast
+    bool lightning = false;     // a bolt to the ground lit this frame
     bool falling = false;       // rain or snow drawn falling
     bool wet_surfaces = false;  // wet or snowy surfaces
     bool weather_cover = false; // the cover map made (sheltered places stay dry)
@@ -3074,7 +3095,7 @@ private:
     rhi::PipelineHandle m_cloud_stir_pass;
     rhi::PipelineHandle m_cover_pass;
     rhi::PipelineHandle m_clouds_pass;
-    rhi::PipelineHandle m_cloud_filter_pass; // the march's light over 3x3 texels of like depth (its dither's pattern gone)
+    rhi::PipelineHandle m_cloud_filter_pass; // the march's light and distances over 3x3 texels of like depth (its dither's pattern gone)
     rhi::PipelineHandle m_sky_multi_pass;
     rhi::PipelineHandle m_sky_aerial_pass;
     rhi::PipelineHandle m_sky_ambient_pass;
@@ -3118,6 +3139,7 @@ private:
     rhi::TextureHandle m_cover_falling; // the same with big bodies in it (what falls stops at a giant overhead too)
     rhi::TextureHandle m_clouds_a;     // rgba16_float, half resolution: the clouds' light and transmittance
     rhi::TextureHandle m_clouds_raw;   // rgba16_float, half resolution: m_clouds_a as the march leaves it (before the filter)
+    rhi::TextureHandle m_clouds_raw_b; // the same of m_clouds_b (the distances)
     rhi::TextureHandle m_clouds_b;     // rgba16_float, half resolution: their distance and the scene's
     bool m_cloud_map_made = false;
     bool m_sky_ambient_made = false; // filled by a frame before (global illumination reads it before the sky's passes)
