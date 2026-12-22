@@ -339,8 +339,9 @@ float2 shore_wet(Extras e, float3 world, bool ground) {
     // the sky, less toward the top, which the sheet seldom reaches.
     if (ground && e.shore_swash > 0.0) {
         const float over_sea = world.y + e.shore_lift - e.shore_sea;
-        if (abs(over_sea - e.shore_swash - above) < 0.02 && over_sea > -k_shore_wet) {
-            film = max(film, 1.0 - smoothstep(0.4, 1.0, over_sea / e.shore_swash));
+        if (abs(over_sea - e.shore_swash - above) < 0.02) {
+            // (Not the film at the map's level, which here is the top of the run: a glossy stripe there.)
+            film = (1.0 - smoothstep(0.4, 1.0, over_sea / e.shore_swash)) * saturate(over_sea / k_shore_wet + 1.0);
         }
     }
     return float2(wet * film, wet * (1.0 - film));

@@ -2007,7 +2007,7 @@ struct RenderStats {
     bool weather_cover = false; // the cover map made (sheltered places stay dry)
     bool water_shore = false;   // the shore map read by shading this frame (the ground wet by the water)
     bool water_bed = false;     // the sea read the ground's heights this frame (its shoaling, its breakers)
-    bool water_lips = false;    // the seas' breakers' lips were drawn (water_breakers, with the bed read)
+    bool water_lips = false;    // the seas' breakers' lips' drawing was made (water_breakers, with the bed read; not from under water)
     u32 weather_cover_bodies = 0; // big bodies' capsules sheltering in it (k_cover_body_radius)
     u32 dust_puffs = 0;         // dust puffs drawn
     u32 foliage_kinds = 0;      // GPU foliage kinds grown this frame (their meshes ready)
@@ -3112,6 +3112,8 @@ private:
     u32 m_bed_table = 0, m_bed_table_offset = 0, m_bed_mask = 0;
     rhi::BufferHandle m_bed_pool;
     bool m_bed_on = false;
+    double m_shore_sea = 0.0;  // the sea's still level and its swash's run, as given with the shore map in use
+    float m_shore_swash = 0.0f;
     bool m_bed_asked = false; // the heights' store moved on this frame (once a frame)
     rhi::TextureHandle m_shore[2];
     u32 m_shore_live = 0;

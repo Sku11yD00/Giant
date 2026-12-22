@@ -95,6 +95,11 @@ float water_clock(double seconds, float period);
 // How high the surf runs under wind `velocity` (m/s): a calm's ripples
 // lap (0.15) to a strong wind's breakers (1, from 8 m/s over the water).
 float water_surf(const Vec3& velocity);
+// The breakers' sizes (water.slang's k_break_depth, k_breaker_height, k_swash: keep in step).
+inline constexpr float k_water_break_depth = 1.5f;    // metres of water a whole wave breaks in
+inline constexpr float k_water_breaker_height = 0.7f; // a wave's height there, of that depth
+inline constexpr float k_water_lip_reach = 136.0f;    // metres from the camera past which no lip is thrown (water.slang: 0.22 of a 40 m wave a triangle)
+inline constexpr float k_water_swash = 0.35f;         // the swash's run up the beach, of that height
 // The share of open water whose crests foam under wind `velocity` (m/s
 // over the water): whitecaps, by Monahan and O'Muircheartaigh's fit
 // (3.84e-6 U^3.41: about 1 % at 10 m/s, 10 % at 20 m/s), at most 0.3;

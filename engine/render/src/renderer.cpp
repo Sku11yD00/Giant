@@ -3517,7 +3517,8 @@ void Renderer::grow_foliage(rhi::CommandList& cmd, const FrameData& data, const 
     const auto rest = [&](const GroundTileStore::Frame& f) { budget = std::max<u64>(budget - std::min(budget, f.sent), 1); };
     GroundTileStore::Frame heights, crush, mask;
     // (The table also for a sea with no foliage grown: its swell reads the bed from it.)
-    const bool bed = !frame.seas.empty() && m_foliage_heights->tiles() > 0;
+    const bool bed = !frame.seas.empty() && m_foliage_heights->tiles() > 0 && frame.settings.water &&
+                     (frame.settings.water_shoaling || frame.settings.water_breakers);
     const bool have_heights = m_foliage_heights->update(cmd, budget, growing || bed, heights);
     m_bed_asked = true;
     m_bed_on = have_heights && (growing || bed);
@@ -7110,6 +7111,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 m_shore_x = shore.origin_x;
                 m_shore_z = shore.origin_z;
                 m_shore_base = shore.base;
+                const bool swash = std::isfinite(shore.sea_level) && std::isfinite(shore.swash) && shore.swash > 0.0f;
+                m_shore_sea = swash ? shore.sea_level : 0.0;
+                m_shore_swash = swash ? std::min(shore.swash, 10.0f) : 0.0f;
                 m_shore_cell = std::clamp(std::isfinite(shore.cell) ? shore.cell : 1.0f, 0.01f, 1000.0f);
             }
         }
@@ -7121,9 +7125,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             extras.shore_z = static_cast<float>(m_shore_z - eye.z);
             extras.shore_cell = m_shore_cell;
             extras.shore_lift = static_cast<float>(eye.y - m_shore_base);
-            if (std::isfinite(shore.sea_level) && std::isfinite(shore.swash) && shore.swash > 0.0f) {
-                extras.shore_sea = static_cast<float>(shore.sea_level - m_shore_base);
-                extras.shore_swash = std::min(shore.swash, 10.0f);
+            // (As they were given with the map in use: a new map is not read for a few frames.)
+            if (m_shore_swash > 0.0f) {
+                extras.shore_sea = static_cast<float>(m_shore_sea - m_shore_base);
+                extras.shore_swash = m_shore_swash;
             }
             m_stats.water_shore = true;
         }
@@ -7700,12 +7705,18 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         cmd.draw(3 * sea_triangles());
         triangles += sea_triangles();
         m_stats.post_draws += 1;
-        if (breakers) {
+        if (breakers && !under_on) {
             // Its breakers' lips, over it: the same rings again, the corners just ahead of each breaking
-            // crest laid along its lip and the rest left out (water.slang's `breaking`).
+            // crest laid along its lip and the rest left out (water.slang's `breaking`). Only the rings near
+            // enough to carry a lip (the first radii: they are made far to near from however many are given);
+            // not from under water (a lip is no surface seen from below).
+            const u32 all = push.sea_rings;
+            const u32 near = std::max<u32>(2, static_cast<u32>(std::upper_bound(radii.begin(), radii.end(), k_water_lip_reach) - radii.begin()));
             push.sea_on = 2u;
+            push.sea_rings = std::min(near, all);
             cmd.push(push);
-            cmd.draw(3 * sea_triangles());
+            cmd.draw(3 * ((push.sea_rings - 2) * 2 * k_sea_segments + k_sea_segments));
+            push.sea_rings = all;
             m_stats.post_draws += 1;
             m_stats.water_lips = true;
         }

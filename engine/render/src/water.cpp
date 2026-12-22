@@ -181,7 +181,7 @@ float water_swash(float waves, float surf, const Vec3& wind_velocity) {
     // k_break_depth 1.5 m times breaker_size.)
     const float w = std::isfinite(waves) ? std::clamp(waves, 0.0f, 1.0f) : 0.0f;
     const float s = std::isfinite(surf) ? std::clamp(surf, 0.0f, 1.0f) : 0.0f;
-    return 0.35f * 0.7f * 1.5f * w * s * (0.4f + 0.6f * water_surf(wind_velocity));
+    return k_water_swash * k_water_breaker_height * k_water_break_depth * w * s * (0.4f + 0.6f * water_surf(wind_velocity));
 }
 
 float water_whitecaps(const Vec3& velocity) {

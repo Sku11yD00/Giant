@@ -743,6 +743,7 @@ int run(const Options& options) {
     state.weather_effects = &weather_effects;
     editor::WaterFalls water_falls; // mist and spray at the foot of every waterfall
     editor::WaterShore water_shore; // the water's level near each place: the banks and beaches wet by it
+    double swash_kept = 0.0;        // the sea's swash as the shore map was last asked for it
     u64 shore_scene = 0;            // the scene it is of (EditorState::scene_generation)
     state.water_falls = &water_falls;
     editor::WaterRocks water_rocks; // what stands in running water, parting it
@@ -1376,15 +1377,18 @@ int run(const Options& options) {
             }
             if (found) {
                 if (input.settings.water_breakers) {
-                    sea_reach = most;
+                    // (Held until it has changed by most of a step of the map's: a wind wavering about a
+                    // step's edge would build the map again and again.)
+                    if (std::abs(static_cast<double>(most) - swash_kept) > 0.07) swash_kept = static_cast<double>(most);
+                    sea_reach = swash_kept;
                     swash = true;
                 } else if (input.settings.water_shoaling) {
                     sea_reach = 0.0;
                 }
             }
         }
-        water_shore.update(state.scene.water, water_meshes.version(), state.camera.position, sea_reach);
-        if (swash && water_shore.sea_rise() > 0.0) {
+        water_shore.update(state.scene.water, water_meshes.version(), state.camera.position, sea_reach, swash);
+        if (water_shore.sea_swash() && water_shore.sea_rise() > 0.0) {
             input.water_shore.sea_level = sea_still;
             input.water_shore.swash = static_cast<float>(water_shore.sea_rise());
         }
@@ -1396,8 +1400,22 @@ int run(const Options& options) {
         input.water_shore.version = water_shore.any() ? water_shore.version() : 0;
         if (input.settings.water && input.settings.debug_view == render::DebugView::lit) {
             // The water the camera is in (not in a room under it).
-            const float crest = world::swell_most(swell);
+            // (Over the shallows the drawn sea's swell has died away, water.slang's shoaling: there the
+            // camera's water does not ride it either, or a camera on the beach is under a crest that is not drawn.)
+            float crest = world::swell_most(swell);
+            bool shoaled = false;
+            if (input.settings.water_shoaling && crest > 0.0f) {
+                const std::optional<double> ground = state.scene.terrain.height_at(state.camera.position.x, state.camera.position.z);
+                for (const world::Water& w : state.scene.water) {
+                    if (ground && w.kind == world::WaterKind::sea && w.visible &&
+                        static_cast<double>(w.level) - *ground < 1.25 * std::max(static_cast<double>(world::swell_scale(w)), 0.25)) {
+                        shoaled = true; // (less than half the depth the swell dies away over: under half of it left)
+                    }
+                }
+            }
+            if (shoaled) crest = 0.0f;
             input.underwater = editor::camera_water(state.scene.water, state.camera.position, crest);
+            if (shoaled) input.underwater.swell = false;
             const double top = input.underwater.level +
                                (input.underwater.swell ? crest * static_cast<double>(input.underwater.look.waves) : 0.0);
             if (input.underwater.on && !physics.world().water_reaches(state.camera.position, top)) {

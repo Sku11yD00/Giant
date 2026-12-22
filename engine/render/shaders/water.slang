@@ -404,8 +404,8 @@ static const float k_lip_from = 1.1;        // times the breaking depth at which
 static const float k_lip_to = 0.55;         // and at which it has fallen
 static const float k_lip_window = 0.25;     // waves ahead of the crest whose corners make the lip
 static const float k_lip_throw = 1.6;       // wave heights the lip's edge has gone out ahead of the crest when it lands
-static const float k_swash = 0.35;          // the swash's run up the beach, of a breaking wave's height
-static const float k_swash_film = 0.02;     // metres of water at the swash's edge
+static const float k_swash = 0.35;          // the swash's run up the beach, of a breaking wave's height (water.h's k_water_swash: keep in step, with k_breaker_height and k_break_depth)
+static const float k_swash_film = 0.04;     // metres of water at the swash's edge
 
 struct Breaking {
     float3 move;     // metres the corner moves (the wave, or the swash's sheet)
@@ -488,7 +488,11 @@ Breaking breaking(WaterBed w, float2 xz, float level, float waves, float surf, f
         const float bell = exp(-(a * a) / (width * width));
         const float bell_rise = -2.0 * a / (width * width) * bell; // a wave of phase
         // (The crest pushed on: at 1.166 widths its front would stand upright.)
-        const float lean = k_breaker_lean * width * shaped * pushed;
+        // (By the crest's own width, not the width the triangles widen it to: a crest's place must not move
+        // with the camera's distance; far off its front is only less steep. And none where the wave is none:
+        // a corner pushed on with no height beside one unmoved folds the sea.)
+        const float narrow = lerp(k_breaker_wide, k_breaker_width, shaped);
+        const float lean = k_breaker_lean * narrow * shaped * pushed * held * (1.0 - smoothstep(0.2, 0.35, coarse));
         const float push_on = lean * wavelength * bell;
         o.move = float3(shoreward.x * push_on, crest * bell, shoreward.y * push_on);
         // (Toward the shore the phase falls: the height's rise a metre, over how the corners were gathered.)
@@ -502,8 +506,8 @@ Breaking breaking(WaterBed w, float2 xz, float level, float waves, float surf, f
         // (The crest's place is worked out from each corner's own bed, less surely the further ahead of the
         // crest it is: so the corners just behind the crest stay on the wave itself, where the lip joins it,
         // and only a strip past the window lies along the lip's edge.)
-        if (x < k_lip_from && x > k_lip_to && fine > 0.0 && a < 0.05 && a > -(k_lip_window + 0.05) && crest > 0.08 &&
-            pushed >= 1.0) {
+        const float thrown_whole = fine * saturate((crest - 0.08) / 0.08) * saturate((pushed - 0.8) / 0.2);
+        if (x < k_lip_from && x > k_lip_to && thrown_whole > 0.0 && a < 0.05 && a > -(k_lip_window + 0.05)) {
             const float thrown = saturate((k_lip_from - x) / (k_lip_from - k_lip_to));
             const float u = saturate(-a / k_lip_window);
             const float out_by = k_lip_throw * full * thrown * u;
@@ -515,7 +519,13 @@ Breaking breaking(WaterBed w, float2 xz, float level, float waves, float surf, f
             o.lip_slope = a >= 0.0 ? along : -clamp(2.0 * crest * thrown * u / max(k_lip_throw * full, 1e-3), 0.0, 6.0);
             o.lip_along = u;
             o.lip_thrown = thrown;
-            o.lip_on = fine;
+            o.lip_on = thrown_whole;
+            // (Seen from the sea side the wave hides its lip: the water has no depth to tell, so a corner the
+            // eye's ray reaches only under the crest is left out.)
+            const float past = dot(shoreward, apex);
+            if (a < 0.0 && past > 0.0 && o.lip.y * past / (past + out_by) < level + crest) {
+                o.lip_on = 0.0;
+            }
         }
     }
     // The swash: after each crest comes to the water's edge a thin sheet runs up the beach and back.
@@ -525,6 +535,10 @@ Breaking breaking(WaterBed w, float2 xz, float level, float waves, float surf, f
     const float over = ground - level;
     if (over > -0.05 && over < top) {
         o.move.y = max(o.move.y, over + k_swash_film + 0.05 * saturate(1.0 - max(over, 0.0) / max(top, 1e-3)));
+    } else if (over >= top && over < top + 0.3 && top > 0.0) {
+        // (Past its edge the sheet goes into the ground along the ground: its edge lies on the beach's
+        // contour, not along the sea's triangles.)
+        o.move.y = max(o.move.y, over + k_swash_film - (over - top) * 0.6);
     }
     return o;
 }
@@ -606,7 +620,8 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
         if (bedded && (bed.on & 1u) != 0u) {
             shoal = shoaling(r, still, waves, ground);
         }
-        p.y += swell_at(p.xz, waves).height * shoal;
+        const float rode = swell_at(p.xz, waves).height * shoal;
+        p.y += rode;
         if (push.sea_on == 2u && !bedded) {
             gone = true;
         }
@@ -618,6 +633,7 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
                 // The lips' drawing: a corner on its wave's lip, or left out.
                 gone = k.lip_on == 0.0;
                 p = k.lip;
+                p.y += rode; // (the lip rides the swell its wave does)
                 breaker.xy = k.shoreward * k.lip_slope;
                 lip = float4(k.on * k.lip_on, k.lip_along, k.lip_thrown, gone ? 1.0 : 0.0);
             } else {
@@ -1821,7 +1837,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         float white = 0.0;
         if (lip_drawn) {
             // The lip: glassy where it leaves the crest, torn white toward its edge.
-            white = smoothstep(0.12, 0.5, i.lip.y + (froth - 0.5) * 0.3);
+            // (And where it joins the crest, the crest's cap.)
+            white = max(smoothstep(0.12, 0.5, i.lip.y + (froth - 0.5) * 0.3), 0.7 * (1.0 - smoothstep(0.0, 0.06, i.lip.y)));
         } else if (x > 0.0 && x < 1.2) {
             const float broken = 1.0 - smoothstep(k_lip_to, 1.0, x);
             const float starting = 1.0 - smoothstep(1.0, 1.2, x);
