@@ -594,8 +594,11 @@ def main() -> int:
                  "road": {"soft_edge": soft, "color": [0.2, 0.19, 0.18]},
                  "path": [{"x": 20 + 25 * math.sin(k * 0.25), "z": -210 + 10.5 * k, "width": 5} for k in range(41)]},
             ]
+        # (A soft edge frays into the ground's layers: the ground needs some.)
+        tool("set_terrain_layers", {"layers": [{"base_color": [0.16, 0.32, 0.08], "tiling": 4.0},
+                                               {"base_color": [0.45, 0.36, 0.24], "tiling": 4.0}]})
         _, ms = timed("set_ground_recipe", {"steps": steps(1.0)})
-        row("J roads made", ms=round(ms))
+        row("J roads made", ms=round(ms), layers=len(tool("get_terrain").get("layers", [])))
         tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
 
         def shot(name, position, look):
