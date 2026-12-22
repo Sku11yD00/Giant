@@ -4,6 +4,7 @@
 // of view and the look speed; held keys act once, focus does not carry
 // over, the menus' screens are their own; quitting stops play; outside
 // play or with the game UI hidden, menus take no input.
+#include "../src/checkpoint_state.h"
 #include "../src/editor_commands.h"
 #include "../src/game_menus.h"
 #include "../src/game_saves.h"
@@ -1295,6 +1296,43 @@ GIANT_TEST("game menus: the Accessibility page sets the colour-blind filter, the
     }
     std::error_code ec;
     std::filesystem::remove_all(folder, ec);
+}
+
+GIANT_TEST("game menus: the pause menu's Respawn puts the player back at the checkpoint and play goes on; respawn is refused under a menu") {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "giant_menus_respawn";
+    std::error_code gone;
+    std::filesystem::remove_all(folder, gone);
+    {
+        Stage st(folder, false);
+        if (st.device == nullptr) return;
+        CheckpointState checkpoints;
+        st.state.checkpoints = &checkpoints;
+        register_checkpoint_commands(st.commands, st.state);
+        const auto frame = [&] {
+            st.frame();
+            checkpoints.update(st.state);
+        };
+        GIANT_CHECK(st.run("play", {{"on", true}}).ok);
+        for (int i = 0; i < 30; ++i) frame();
+        const usize toasts = st.game_ui->toasts();
+        GIANT_CHECK(st.run("set_checkpoint", {{"name", "door"}, {"position", {12.0, 2.0, -9.0}}, {"yaw", 45}}).ok);
+        GIANT_CHECK(st.game_ui->toasts() == toasts + 1); // "Checkpoint reached"
+        GIANT_CHECK(st.run("set_checkpoint", {{"name", "door"}}).ok && st.game_ui->toasts() == toasts + 1); // (again: nothing said)
+        // Paused: the command waits for play; the button does it and closes the menu.
+        GIANT_CHECK(st.run("open_menu", {{"menu", "pause"}}).ok);
+        frame();
+        GIANT_CHECK(st.menus->paused() && !st.run("respawn").ok && checkpoints.respawns() == 0);
+        GIANT_CHECK(st.game_ui->screen("menu.pause")->shown("respawn"));
+        GIANT_CHECK(st.run("ui_click", {{"screen", "menu.pause"}, {"id", "respawn"}}).ok);
+        frame();
+        GIANT_CHECK(st.menus->menu() == GameMenus::Menu::none && checkpoints.respawns() == 1);
+        GIANT_CHECK(st.game_ui->fade_alpha() > 0.5f && st.game_ui->fade_target() == 0.0f); // from black, coming back
+        for (int i = 0; i < 60; ++i) frame();
+        const sim::CharacterState me = *st.play.player();
+        GIANT_CHECK(std::fabs(me.position.x - 12.0) < 0.05 && std::fabs(me.position.z + 9.0) < 0.05 && me.on_ground);
+        GIANT_CHECK(st.play.yaw() == 45.0f && st.game_ui->fade_alpha() == 0.0f);
+    }
+    std::filesystem::remove_all(folder, gone);
 }
 
 GIANT_TEST("game menus: a game's settings as text and back; what is wrong in the text is named and left at its default") {

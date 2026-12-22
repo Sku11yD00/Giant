@@ -12,6 +12,8 @@ ui::Values::Strings make_engine_strings() {
         {"menu.load_game", "Load game"},
         {"menu.controls", "Controls"},
         {"menu.photo", "Photo mode"},
+        {"menu.respawn", "Respawn at checkpoint"},
+        {"checkpoint.reached", "Checkpoint reached"},
         {"photo.help", "Photo mode. Move keys fly, mouse turns, wheel zooms, Z V tilt, F focus, H hides this, Enter takes a picture, Esc leaves. Gamepad: sticks fly, Y takes a picture, X hides this, Start leaves."},
         {"photo.saved", "Picture saved"},
         {"menu.settings", "Settings"},
