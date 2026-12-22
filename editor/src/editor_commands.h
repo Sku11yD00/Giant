@@ -130,6 +130,8 @@ class Thumbnails;
 class TextureLibrary;
 class TerrainMeshes;
 class GroundRelief;
+class RoadMeshes;
+class RoadScars;
 class FarGround;
 class ScatterPlacer;
 class FarScatter;
@@ -398,6 +400,9 @@ struct EditorState {
     TerrainMeshes* terrain_meshes = nullptr;
     // The ground's relief near the camera (get_terrain reports it); set by main.
     GroundRelief* ground_relief = nullptr;
+    // The recipe's road meshes and what stomps left on roads and trails (get_terrain reports them); set by main.
+    RoadMeshes* road_meshes = nullptr;
+    RoadScars* road_scars = nullptr;
     // The streamed world's far ground (get_terrain reports it; save_world
     // hands it the chunks written); set by main.
     FarGround* far_ground = nullptr;
@@ -701,6 +706,10 @@ void register_ragdoll_commands(ai::CommandRegistry& registry, EditorState& state
 void register_chat_commands(ai::CommandRegistry& registry, EditorState& state);
 // load_scripts, unload_scripts, get_scripts (script_commands.cpp).
 void register_script_commands(ai::CommandRegistry& registry, EditorState& state);
+// A command a script asked for, with its arguments as JSON text: run as game logic (out of the undo
+// history). Loading and unloading scripts is not for the scripts themselves (one that unloaded its own
+// file would end every script of it from inside one's update): refused.
+ai::CommandResult run_for_script(ai::CommandRegistry& registry, std::string_view command, std::string_view arguments);
 // take_snapshot, list_snapshots, compare_snapshots, clear_snapshots: what is
 // alive now, for finding leaks (live_snapshot.h, snapshot_commands.cpp).
 void register_snapshot_commands(ai::CommandRegistry& registry, EditorState& state);

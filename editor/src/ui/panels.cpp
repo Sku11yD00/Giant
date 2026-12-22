@@ -2348,6 +2348,22 @@ void EditorPanels::draw_look() {
     if (ImGui::SliderFloat("Film grain", &grain, 0.0f, 1.0f, "%.2f")) {
         run("set_render_settings", {{"film_grain", std::clamp(grain, 0.0f, 1.0f)}});
     }
+    ImGui::SeparatorText("Depth of field");
+    bool dof = r.depth_of_field;
+    if (ImGui::Checkbox("Depth of field", &dof)) run("set_render_settings", {{"depth_of_field", dof}});
+    ImGui::BeginDisabled(!r.depth_of_field);
+    const auto focus_slider = [&](const char* label, const char* key, float now, float lo, float hi, const char* format) {
+        float v = now;
+        if (ImGui::SliderFloat(label, &v, lo, hi, format, ImGuiSliderFlags_Logarithmic)) {
+            run("set_render_settings", {{key, std::clamp(v, lo, hi)}});
+        }
+    };
+    focus_slider("Focus", "dof_focus", r.dof_focus, 0.05f, 1000.0f, "%.2f m");
+    focus_slider("Sharp either side", "dof_range", r.dof_range, 0.0f, 1000.0f, "%.2f m");
+    focus_slider("Falloff", "dof_falloff", r.dof_falloff, 0.01f, 1000.0f, "%.2f m");
+    float dof_blur = r.dof_blur;
+    if (ImGui::SliderFloat("Blur", &dof_blur, 0.0f, 1.0f, "%.2f")) run("set_render_settings", {{"dof_blur", std::clamp(dof_blur, 0.0f, 1.0f)}});
+    ImGui::EndDisabled();
     if (m_state.look_zones_in > 0) {
         // (The picture shown has their look over these settings: said, so the sliders are not a puzzle.)
         ImGui::TextDisabled("%zu look zone%s here lay%s a look over these (get_look_zones).", m_state.look_zones_in,
@@ -2369,7 +2385,8 @@ void EditorPanels::draw_look() {
                                     {"grade_gain", ai::Json::array({1.0, 1.0, 1.0})},
                                     {"vignette", 0.0},
                                     {"vignette_start", 0.4},
-                                    {"film_grain", 0.0}});
+                                    {"film_grain", 0.0},
+                                    {"depth_of_field", false}});
     }
 }
 

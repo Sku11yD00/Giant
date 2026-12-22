@@ -134,6 +134,9 @@ Json physics_json(const EditorState& state) {
                        {"waiting", f.waiting},
                        {"falling", f.falling},
                        {"fallen", f.fallen},
+                       {"chopped", f.chopped},
+                       {"logs", f.logs},
+                       {"regrown", f.regrown},
                        {"laid", f.laid},
                        {"refused", f.refused},
                        {"shrugged", f.shrugged}}},
@@ -433,6 +436,61 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
              }
              if (const auto tree = state.physics->forest().tree_of(hit->body)) {
                  out["tree"] = {{"cell", {tree->cell.x, tree->cell.z}}, {"point", tree->point}, {"fallen", tree->fallen}};
+             }
+             return CommandResult::success(out);
+         }});
+
+    add(registry,
+        {"chop_tree",
+         "While simulating, an axe's blow along a ray from `origin` along `direction` (left out: from the "
+         "camera, the way it looks): if the first thing within `reach` metres (default 3) is a scatter "
+         "tree's trunk (an item with `tree`, at least 23 cm through), `damage` (default 25) comes off its "
+         "health (375 for a trunk half a metre through, by its cross-section) and its notch deepens, cut "
+         "1.1 m up its trunk (by its scale) and opening toward where the first blow came from, in 12 "
+         "stages. The blow that takes the last of it fells the tree toward its notch: its stump stays, "
+         "the rest falls as a body. A tree whose wood is an assembly with a trunk (`@assembly/...` or an "
+         "`.assembly` file) is drawn notched and as stump and top; any other tree falls whole. Blows on "
+         "such a tree's fallen top cut it into logs once it has taken 75: up to 6 logs 2 m long, as thick "
+         "as the trunk was, that roll as bodies. Five minutes after it fell a chopped tree stands again "
+         "whole. Stopping the simulation heals every notch and stands every tree up. Returns `hit`, `tree` "
+         "(the blow counted), and for a tree `cell`, `point`, `stage`, `health` left, `felled` and `logged`.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"origin", triple(1e8, "World metres. Default: the camera.")},
+                {"direction", triple(1e6, "Need not be unit length; not zero. Default: the way the camera looks.")},
+                {"reach", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 1000}, {"description", "Metres. Default 3."}}},
+                {"damage", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 1e6}, {"description", "Default 25."}}}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (state.physics == nullptr) return no_physics();
+             if (!state.physics->simulating()) return CommandResult::failure("not simulating (simulate on first)");
+             DVec3 origin = state.camera.position;
+             Vec3 direction = rotate(quat_from_euler({state.camera.pitch_degrees, state.camera.yaw_degrees, 0.0f}),
+                                     Vec3{0.0f, 0.0f, -1.0f});
+             if (args.contains("origin")) {
+                 const Json& o = args["origin"];
+                 origin = {o[0].get<double>(), o[1].get<double>(), o[2].get<double>()};
+             }
+             if (args.contains("direction")) {
+                 const Json& d = args["direction"];
+                 const double dx = d[0].get<double>(), dy = d[1].get<double>(), dz = d[2].get<double>();
+                 const double length = std::sqrt(dx * dx + dy * dy + dz * dz);
+                 if (!(length > 1e-9)) return CommandResult::failure("direction is zero");
+                 direction = {static_cast<float>(dx / length), static_cast<float>(dy / length), static_cast<float>(dz / length)};
+             }
+             state.physics->flush(state.scene);
+             const PhysicsState::ChopHit hit =
+                 state.physics->chop(origin, direction, args.value("reach", 3.0f), args.value("damage", 25.0f));
+             Json out{{"hit", hit.hit}, {"tree", hit.tree}};
+             if (hit.hit) out["at"] = vec(hit.point);
+             if (hit.tree) {
+                 out["cell"] = {hit.cell.x, hit.cell.z};
+                 out["point"] = hit.tree_point;
+                 out["stage"] = hit.chop.stage;
+                 out["health"] = hit.chop.health;
+                 out["felled"] = hit.chop.felled;
+                 out["logged"] = hit.chop.logged;
              }
              return CommandResult::success(out);
          }});

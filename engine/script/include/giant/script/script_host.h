@@ -74,10 +74,15 @@ public:
     ScriptHost(const ScriptHost&) = delete;
     ScriptHost& operator=(const ScriptHost&) = delete;
 
-    // Loads a script assembly (replacing the one loaded before, which is
-    // stopped and unloaded first; those added stay) and starts its scripts.
-    // False on failure (logged).
+    // Loads a script assembly and starts its scripts, in place of the one
+    // loaded before (stopped and unloaded once the new one has loaded; those
+    // added stay). False on failure (logged): a file that cannot load (not
+    // an assembly, a name mistyped) leaves the scripts loaded before
+    // running, and kept_scripts() says so.
     [[nodiscard]] bool load_scripts(const std::filesystem::path& assembly);
+    // After a load_scripts or reload_scripts that failed: whether the
+    // scripts loaded before it run on (false: none is loaded now).
+    bool kept_scripts() const { return m_kept; }
     // Loads the assembly again (rebuilt) keeping the running scripts' state:
     // each script of the same class gets its old fields (those of plain
     // kinds: numbers, text, vectors, lists of them; enums by name) and
@@ -125,6 +130,7 @@ public:
 
 private:
     std::unique_ptr<Api> m_api;
+    bool m_kept = false;
 };
 
 // Where .NET would be looked for, for messages and tests.

@@ -5,6 +5,7 @@
 #include "giant_test.h"
 #include "gltf_test_files.h"
 
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <random>
@@ -72,4 +73,43 @@ GIANT_TEST("assembly meshes: an assembly file's parts of one material, the first
     }
     std::error_code ignored;
     fs::remove_all(dir, ignored);
+}
+
+GIANT_TEST("assembly meshes: a wood assembly brings the meshes that draw it notched and chopped down") {
+    MeshLibrary meshes{nullptr};
+    const MeshLibrary::Loaded wood = meshes.load("@assembly/broadleaf/3/wood");
+    const MeshLibrary::Loaded leaves = meshes.load("@assembly/broadleaf/3/leaves");
+    GIANT_CHECK(wood.mesh != nullptr && leaves.mesh != nullptr);
+    if (wood.mesh == nullptr || leaves.mesh == nullptr) return;
+    GIANT_CHECK(leaves.mesh->chop == nullptr);
+    const std::shared_ptr<const MeshLibrary::Mesh::Chop> chop = wood.mesh->chop;
+    GIANT_CHECK(chop != nullptr);
+    if (chop == nullptr) return;
+    GIANT_CHECK(chop->height > 0.5f && chop->radius > 0.05f && chop->radius < 1.0f);
+    GIANT_CHECK(chop->open != nullptr && chop->top != nullptr && chop->stump != nullptr && chop->stump_face != nullptr &&
+                chop->top_face != nullptr);
+    GIANT_CHECK(chop->bark.size() == 11 && chop->wood.size() == 11);
+    // Open and top are assemblies still (their branches placed); the rest plain meshes with their looks.
+    GIANT_CHECK(chop->open->assembly_placements == wood.mesh->assembly_placements);
+    GIANT_CHECK(chop->top->assembly_placements > 0 && chop->top->assembly_placements <= wood.mesh->assembly_placements);
+    GIANT_CHECK(chop->stump->assembly_placements == 0 && chop->stump->box_max.y < chop->height + 1e-3f);
+    GIANT_CHECK(chop->top->path == "@assembly/broadleaf/3/wood#chop/top" && meshes.find(chop->top->path) == chop->top);
+    GIANT_CHECK(chop->stump->material && wood.mesh->material && chop->stump->material->base_color == wood.mesh->material->base_color);
+    GIANT_CHECK(chop->stump_face->material && chop->stump_face->material->base_color.x > 0.5f); // pale cut wood
+    for (usize k = 0; k < chop->bark.size(); ++k) {
+        GIANT_CHECK(chop->bark[k] != nullptr && chop->wood[k] != nullptr);
+        if (chop->bark[k] == nullptr || chop->wood[k] == nullptr) return;
+        GIANT_CHECK(chop->wood[k]->material && chop->wood[k]->material->base_color.x > 0.5f);
+        GIANT_CHECK(chop->bark[k]->box_min.y > chop->height - 1e-3f);
+    }
+    // A reload makes them again where they are; nothing is added.
+    const usize count = meshes.meshes().size();
+    const MeshLibrary::Loaded again = meshes.reload("@assembly/broadleaf/3/wood");
+    GIANT_CHECK(again.mesh == wood.mesh && again.mesh->chop != nullptr && meshes.meshes().size() == count);
+    if (again.mesh->chop != nullptr) GIANT_CHECK(again.mesh->chop->top == chop->top);
+    // Asked for by hand: of an assembly only, and only the ones there are.
+    GIANT_CHECK(meshes.load("@assembly/broadleaf/3/wood#chop/bark99").mesh == nullptr);
+    GIANT_CHECK(meshes.load("@assembly/broadleaf/3/leaves#chop/open").mesh == nullptr);
+    GIANT_CHECK(meshes.load("@tree/broadleaf/3/wood#chop/open").mesh == nullptr);
+    std::printf("  wood import %.2f s (with its chop meshes)\n", static_cast<double>(wood.mesh->import_seconds));
 }

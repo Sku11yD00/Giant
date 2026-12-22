@@ -7008,6 +7008,43 @@ GIANT_TEST("render: d3d12 bloom spreads a bright light round it; AgX keeps grey 
     }
     std::printf("grain: %d of 32 moved, %d differ frame to frame, mean %+.2f\n", moved, differ, sum / 32.0);
     GIANT_CHECK(moved >= 16 && differ >= 16 && std::abs(sum) <= 32 * 8);
+    // Depth of field. Everything in its sharp band: the image as without it. The focus right at the
+    // camera: the blazing ball's light spreads over the ground beside it, the flat ground far from
+    // it stays as it was (a blur of one colour is that colour), and the pass is drawn.
+    frame.settings.depth_of_field = true;
+    frame.settings.dof_range = 100000.0f;
+    const u32 draws_before = w.renderer->last_stats().post_draws;
+    const auto all_sharp = w.draw(frame, 2);
+    int sharp_differ = 0;
+    for (u32 x = 0; x < WarpScene::k_w; ++x) sharp_differ += WarpScene::px(all_sharp, x, cy) != WarpScene::px(plain, x, cy) ? 1 : 0;
+    GIANT_CHECK(sharp_differ == 0);
+    frame.settings.dof_focus = 0.05f;
+    frame.settings.dof_range = 0.0f;
+    frame.settings.dof_falloff = 0.01f;
+    frame.settings.dof_blur = 1.0f;
+    const auto blurred = w.draw(frame, 2);
+    int blur_differ = 0;
+    for (u32 x = 0; x < WarpScene::k_w; ++x) blur_differ += std::abs(WarpScene::px(blurred, x, cy)[1] - WarpScene::px(plain, x, cy)[1]) > 1 ? 1 : 0;
+    std::printf("depth of field: %d of %u pixels on the ball's row changed, %u draws against %u\n", blur_differ, WarpScene::k_w,
+                w.renderer->last_stats().post_draws, draws_before);
+    GIANT_CHECK(blur_differ >= 2 && w.renderer->last_stats().post_draws == draws_before + 1);
+    GIANT_CHECK(std::abs(WarpScene::px(blurred, 2, 2)[1] - plain_ground[1]) <= 1);
+    // (Bad numbers: as their defaults; off again: the draw gone.)
+    frame.settings.dof_focus = NAN;
+    frame.settings.dof_falloff = NAN;
+    frame.settings.dof_range = NAN;
+    w.draw(frame, 1);
+    GIANT_CHECK(w.renderer->last_stats().post_draws == draws_before + 1);
+    frame.settings.dof_blur = NAN; // (no blur: off)
+    w.draw(frame, 1);
+    GIANT_CHECK(w.renderer->last_stats().post_draws == draws_before);
+    frame.settings.depth_of_field = false;
+    frame.settings.dof_focus = 10.0f;
+    frame.settings.dof_falloff = 10.0f;
+    frame.settings.dof_blur = 0.5f;
+    frame.settings.dof_range = 1.0f;
+    w.draw(frame, 1);
+    GIANT_CHECK(w.renderer->last_stats().post_draws == draws_before);
     // Bad numbers: as the neutral values.
     frame.settings.grade_temperature = NAN;
     frame.settings.grade_gamma = {NAN, 100.0f, 100.0f};
@@ -7047,6 +7084,34 @@ GIANT_TEST("render: the picture's look is neutral by default, keeps a white's br
     s = RenderSettings{};
     s.film_grain = 0.2f;
     GIANT_CHECK(!picture_look(s).neutral);
+}
+
+GIANT_TEST("render: depth of field is off by default; its sharp band, falloff and limits; bad numbers held") {
+    RenderSettings s;
+    GIANT_CHECK(!focus_look(s).on);
+    s.depth_of_field = true;
+    FocusLook look = focus_look(s); // focus 10, range 1, falloff 10, blur 0.5
+    GIANT_CHECK(look.on && look.near_edge == 9.0f && look.far_edge == 11.0f && look.near_falloff == 9.0f && look.far_falloff == 10.0f);
+    GIANT_CHECK(std::abs(look.radius - 0.0075f) < 1e-7f);
+    GIANT_CHECK(focus_blur(look, 10.0f) == 0.0f && focus_blur(look, 9.0f) == 0.0f && focus_blur(look, 11.0f) == 0.0f);
+    GIANT_CHECK(std::abs(focus_blur(look, 16.0f) - 0.5f) < 1e-6f && focus_blur(look, 21.0f) == 1.0f && focus_blur(look, 1e30f) == 1.0f);
+    GIANT_CHECK(std::abs(focus_blur(look, 4.5f) - 0.5f) < 1e-6f && focus_blur(look, 0.0f) == 1.0f && focus_blur(look, NAN) == 0.0f);
+    // No blur: off. A range past the focus: sharp from the camera on. Bad numbers: their defaults or limits.
+    s.dof_blur = 0.0f;
+    GIANT_CHECK(!focus_look(s).on);
+    s.dof_blur = 1.0f;
+    s.dof_range = 50.0f;
+    look = focus_look(s);
+    GIANT_CHECK(look.on && look.near_edge == 0.0f && look.near_falloff == 0.01f && focus_blur(look, 0.0f) == 0.0f);
+    s.dof_focus = NAN;
+    s.dof_range = -4.0f;
+    s.dof_falloff = 0.0f;
+    s.dof_blur = 9.0f;
+    look = focus_look(s);
+    GIANT_CHECK(look.on && look.near_edge == 10.0f && look.far_edge == 10.0f && look.far_falloff == 0.01f &&
+                std::abs(look.radius - 0.015f) < 1e-7f);
+    s.dof_blur = NAN;
+    GIANT_CHECK(!focus_look(s).on);
 }
 
 namespace {

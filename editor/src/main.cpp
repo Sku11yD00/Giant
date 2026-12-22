@@ -410,16 +410,22 @@ public:
                 };
                 const bool keep = !m_state.scripts_fresh && !m_state.scripts_loaded.empty() && same_file();
                 m_state.scripts_fresh = false;
+                bool kept = false; // (the load failed and the scripts loaded before run on as they were)
                 if (keep) {
                     // (Named as it was loaded, so the host knows it for the same file however it was spelled now.)
                     const std::filesystem::path loaded(std::u8string(m_state.scripts_loaded.begin(), m_state.scripts_loaded.end()));
-                    if (!m_host->reload_scripts(loaded) && m_host->running_scripts() == 0) {
-                        m_state.scripts_loaded.clear(); // (the reload failed past the point the old ones could run on)
+                    if (!m_host->reload_scripts(loaded)) {
+                        kept = m_host->kept_scripts();
+                        if (!kept) m_state.scripts_loaded.clear(); // (the reload failed past the point the old ones could run on)
                     }
+                } else if (m_host->load_scripts(file)) {
+                    m_state.scripts_loaded = path;
                 } else {
-                    m_state.scripts_loaded = m_host->load_scripts(file) ? path : std::string();
+                    // (A file that could not load: the scripts loaded before run on and stay listed.)
+                    kept = m_host->kept_scripts();
+                    if (!kept) m_state.scripts_loaded.clear();
                 }
-                if (m_state.mods_scripts_loaded.empty()) {
+                if (m_state.mods_scripts_loaded.empty() && !kept) {
                     // (Scripts hear of what happens from when they are loaded; beside mods' scripts, what those have yet to hear too.)
                     m_events_told = m_state.routines != nullptr ? m_state.routines->changes() : 0;
                     m_events_missed = false;
@@ -513,11 +519,7 @@ private:
         desc.managed_dir = find_managed_dir();
         // Scripts are game logic: their changes skip the editor's undo history.
         desc.commands = [this](std::string_view name, std::string_view args) {
-            const auto parsed = ai::parse_json(args);
-            if (!parsed) {
-                return script::CommandReply{false, "arguments are not valid JSON"};
-            }
-            const ai::CommandResult result = m_commands.execute(name, *parsed, {0, false});
+            const ai::CommandResult result = editor::run_for_script(m_commands, name, args);
             return result.ok ? script::CommandReply{true, ai::to_json_text(result.value)}
                              : script::CommandReply{false, result.error};
         };
@@ -669,6 +671,10 @@ int run(const Options& options) {
     state.world = &world_streaming;
     editor::TerrainMeshes terrain_meshes(renderer.get()); // after the renderer: released first
     editor::RoadMeshes road_meshes(renderer.get());
+    editor::RoadScars road_scars; // what stomps leave on roads and trails
+    road_scars.chunk_mesh = renderer->builtin(render::BuiltinMesh::cube);
+    state.road_meshes = &road_meshes;
+    state.road_scars = &road_scars;
     state.terrain_meshes = &terrain_meshes;
     state.machine_memory = platform::physical_memory();
     editor::TerrainPaintSync terrain_paint; // the tiles' paint, handed to the renderer
@@ -888,6 +894,7 @@ int run(const Options& options) {
     scene_frame.mask_bits = &foliage_mask.bits(); // (the bits its tiles are made with)
     scene_frame.textures = &textures;
     scene_frame.roads = &road_meshes;
+    scene_frame.road_scars = &road_scars;
     physics.take_frame_changes = [&scene_frame] { return scene_frame.take_for_followers(); };
     editor::EditorPanels panels(commands, state, log_history);
     // After the registry, so scripts' OnStop can still run commands.
@@ -1120,7 +1127,7 @@ int run(const Options& options) {
                             &physics.poses(), redraw, &physics.piece_poses(), &physics.fallen_trees(), tree_redraw,
                             &animation.copies(), &cloth.meshes(), moved, &swing.poses(), &walkers.poses(),
                             &physics.moving(), &ragdolls.poses(), &animation.part_copies(), &figures.draws(),
-                            &growth.poses(), &growth.changing());
+                            &growth.poses(), &growth.changing(), &physics.chopped_trees());
         mark(editor::FramePhase::scene);
         render::FrameInput input;
         input.view = editor::to_view(state.camera);
@@ -1766,8 +1773,12 @@ int run(const Options& options) {
         growth.update(state.scene, physics.simulating(), physics.runs(), game_delta); // drawn at its new size next frame
         pulses.update(state.scene, physics.simulating(), physics.runs(), game_delta);
         footfalls.update(state.scene, physics, growth, &walkers, &animation, game_delta); // what its steps do to the world
-        water_wake.update(state.scene, physics.take_dents(), footfalls.feet_now(), game_delta, physics.simulating(),
-                          physics.runs());
+        {
+            const std::vector<editor::PhysicsState::DentMark> dents = physics.take_dents();
+            road_scars.update(dents, state.scene.recipe, state.scene.terrain, physics.simulating(), physics.runs(),
+                              state.scene.identity());
+            water_wake.update(state.scene, dents, footfalls.feet_now(), game_delta, physics.simulating(), physics.runs());
+        }
         // Live water in the editor: an edit to a lake or a river moves its water to the new shape, on
         // the editor's clock (the game's stands still while not simulating), then bakes when still.
         water_wake.follow_edits(state.scene, static_cast<double>(delta), physics.simulating(),
