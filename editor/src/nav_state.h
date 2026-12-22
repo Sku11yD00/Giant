@@ -123,6 +123,10 @@ public:
     const nav::NavTile* tile_now(const world::Scene& scene, world::CellCoord cell);
 
     const nav::NavMap& map() const { return m_map; }
+    // The scene's nav links (world::NavLink: those enabled) given to the map when they change; a link's
+    // id in the map is its place in scene.nav_links. update does it each frame; a command that reads the
+    // map just after changing them calls it first.
+    void follow_links(const world::Scene& scene);
     usize building() const { return m_building.size(); }
     usize stale() const { return m_dirty.size(); }
     u64 tiles_built() const { return m_built; } // ever
@@ -168,6 +172,7 @@ private:
     const ScatterPlacer* m_scatter;
     JobSystem m_jobs{2};
     nav::NavMap m_map;
+    std::vector<world::NavLink> m_links; // the scene's, as last given to the map
     u64 m_scene = 0;
     // Each entity's obstacles and the cells they reach; each cell's entities.
     struct Placed {

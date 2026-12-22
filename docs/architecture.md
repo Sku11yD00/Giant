@@ -8133,6 +8133,32 @@ advance again. A path found is pulled straight where the way is clear
 (corners only where it turns). It gives up at `max_nodes` samples (about
 0.8 km of open ground across, far less among hills and trees).
 
+Links (`nav::Link`, `NavMap::set_links`; authored as `world::NavLink`, saved
+with the scene or world under `nav_links`, and made with `set_nav_link`) are
+moves the ground does not give: a jump over a gap, a drop off a ledge, a
+climb. Each joins the sample under one point to the sample under another,
+one way or both, costing the distance and `cost` metres more. The map keeps
+them by the sample they leave, the sample they come to and the coarse block
+of either end, plus the set of cells that hold an end, so a search in a world
+with no links (or in a tile with none) pays one test a node. The fine search
+takes a link when it closes the sample it leaves (`Seen::from` 8, the sample
+it came from kept in a small map), waiting for the far end's tile like any
+neighbour's; the walk back and the pull keep a corner at both ends
+(`path_links()` marks the far one) and never pull a line straight across
+one. The coarse map joins the two ends' regions both ways, one-way link or
+not: it may join more than there is, never less, and the fine search falls
+back to all the samples where the corridor then has no way. The look round
+a walled-in end steps back over the links that come to it. A change to the
+links starts running searches again (`links_version`). `NavState::follow_links`
+gives the scene's enabled links to the map when the list changes (a compare
+a frame: two empty lists in most worlds). `WalkerState` crosses one when
+the corner it walks to is a link's far end: the character is moved along a
+line (`crossing_point`: an arc for a jump, a fall for a drop, straight for a
+climb) for as long as the crossing takes at its pace, steering and the
+stuck test off meanwhile, then walks on. A walker waits up to 3 s while
+someone walks where it would land. Cost: 2,000 links far from a way change
+nothing a search can measure; nothing is allocated per frame.
+
 A long way (`SearchLimits::long_trip`, 128 m, or more between its ends) is
 searched in two layers. Every tile carries a coarse map of itself
 (`build_coarse`, made by `build_tile` on the worker, about 0.1 ms): its

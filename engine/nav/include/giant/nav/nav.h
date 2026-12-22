@@ -107,8 +107,8 @@ struct Link {
     float cost = 0.0f; // metres on top of its length (0 to 10,000): how much a walker would rather walk round
     u32 id = 0;        // the caller's, given back by PathSearch::path_links
 };
-inline constexpr float k_max_link_length = 64.0f; // metres between a link's ends, over the ground
-inline constexpr usize k_max_links = 4096;
+inline constexpr float k_max_link_length = world::k_max_nav_link_length; // metres between a link's ends, over the ground
+inline constexpr usize k_max_links = world::k_max_nav_links;
 inline constexpr u32 k_no_link = 0xffffffffu;
 
 // One world cell's walkable ground.
