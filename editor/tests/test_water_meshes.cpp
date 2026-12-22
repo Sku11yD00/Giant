@@ -908,6 +908,14 @@ GIANT_TEST("water meshes: a river running on into a lake or the sea carries its 
         if (c.position.x > 50.0 + 1e-3) ++on_plume;
     }
     GIANT_CHECK(on_plume >= 6);
+    // Out on the lake the plume's corners have the lake's look (lit as the water they lie on: no edge where
+    // the current has died away) and none rides a swell; the river's own keep the river's.
+    for (const render::WaterVertex& c : m.vertices()) {
+        if (std::fabs(c.position.z - 20.0) > 20.0 || c.course_along < 0.0f) continue;
+        GIANT_CHECK(!c.swell);
+        if (c.position.x > 50.0 + 1e-3) GIANT_CHECK(c.look == 0);  // the lake's (first in the scene)
+        if (c.position.x < 50.0 - 1e-3) GIANT_CHECK(c.look == 1);
+    }
     // A longer river, its mouth 500 m down its course: the course wraps 12 m out on the plume, which is cut
     // there (a row at the turn's end and one at its start, as the river's own wrap), every corner in the turn,
     // no triangle across it; and the pattern's lanes fan with the plume, as wide as the river at its mouth.
@@ -972,6 +980,20 @@ GIANT_TEST("water meshes: a river running on into a lake or the sea carries its 
     WaterMeshes m4;
     m4.update(std::vector<world::Water>{sea, higher});
     GIANT_CHECK(across(m4, 0.0).side == 2.0f && across(m4, 60.0).middle > 1.5f && across(m4, 140.0).middle == 0.0f);
+    // Out on the sea its corners ride the swell with the sea's look, and by one side-reach out its sides
+    // are still and unwhitened: nothing ends at the plume's edge.
+    {
+        usize riding = 0;
+        for (const render::WaterVertex& c : m4.vertices()) {
+            if (c.position.x < 60.0 + 1e-3) continue;
+            GIANT_CHECK(c.swell && c.look == 0);
+            ++riding;
+            if (c.position.x > 60.0 + 6.0 * WaterMeshes::k_plume_side + 1e-3 && std::fabs(c.position.z - 20.0) > 1e-6) {
+                GIANT_CHECK(c.flow_x == 0.0f && c.flow_z == 0.0f && c.rapids == 0.0f);
+            }
+        }
+        GIANT_CHECK(riding >= 6);
+    }
     // A river that ends 10 m into the lake (as the recipe's do): its plume runs on past its end
     // to its reach, 36 m out, still slowing steadily.
     world::Water short_run = r;

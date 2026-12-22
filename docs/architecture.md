@@ -6365,7 +6365,7 @@ land, or in the air), widening to 2.5 times from its banks at the mouth
 (its sides, where its middle is in that water, drawn in to stay inside
 it: the widest each side reaches that is in it, never narrower than the
 river), its sides
-slowing over 1.5 widths so they meet the still water with no seam; where
+slowing over 0.75 widths so they meet the still water with no seam; where
 it flows in (its last end) the water churns white by its speed (0.15 a
 metre a second, at most 0.35), from none at the mouth to the most half a
 width out, gone 2 widths out; where a river leaves a lake its current is
@@ -6377,7 +6377,12 @@ of the 512 m taken off and a piece cut where the course wraps, as the
 river is; across, as wide as the river at the mouth however far the plume
 has fanned, so the pattern's lanes fan with it), so the river's foam
 thins out over the plume with its speed and does not end at a line
-across the mouth; a river with a plume is cut again
+across the mouth; its corners take the look of the still water they lie
+on (by its name, when the meshes are put together) and on a sea ride the
+swell as the sea under them does (`WaterVertex::swell`), so the plume is
+lit as that water and shows no edge where its current has died away; its
+sides are still and unwhitened 0.75 widths out (a fall's pool alone
+boils right across); a river with a plume is cut again
 when the still water its ends lie in changes, not for other water; a river wholly in a lake lies still), a sea is handed over as its level and look (the renderer
 draws its rings, W5a). The pass draws over itself in order, so bodies go
 lowest first (a
@@ -6531,7 +6536,9 @@ laid over the sun's share of the light from above (none under lamps with
 the sun and the moon down) where the sun reaches (its shadows and the clouds'): from above on the bed seen through the surface, from below in
 the copy pass. Approximations: the light already in the image keeps the
 air shading put over it (a few metres of fog under water); the
-in-scattered light is unshadowed; caustics also brighten what faces
+in-scattered light is unshadowed; the caustics' place is pushed about by
+two noises (3 m and 0.8 m) so the few waves do not gather the light into
+a regular lattice; caustics also brighten what faces
 away from the sun under water when shadows are off; no sun disc through
 the window, nor its radiance gain; the sky seen dimmed under water
 is exposed as drawn things are, a background's alpha set; what

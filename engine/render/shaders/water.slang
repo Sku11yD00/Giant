@@ -422,7 +422,11 @@ float caustic(float2 xz, float depth, float footprint, float scale, float3 l) {
     }
     // The sun's ray, bent by the still surface, came through it here.
     const float3 t = refract(-l, float3(0.0, 1.0, 0.0), 1.0 / 1.33);
-    const float2 at = xz + t.xz * (depth / min(t.y, -1e-3));
+    float2 at = xz + t.xz * (depth / min(t.y, -1e-3));
+    // (Pushed about a little, by more than the shortest waves' length: a few sines alone gather the light
+    // into a lattice as regular as a net's, which the sea's bed never shows.)
+    at += (float2(weather_noise(at, 5.0, 83u), weather_noise(at, 5.0, 89u)) - 0.5) * 3.0 +
+          (float2(weather_noise(at, 1.7, 97u), weather_noise(at, 1.7, 101u)) - 0.5) * 0.8;
     ByteAddressBuffer b = read_buffer(push.data);
     // The waves' curvature there (each wave's slope changing across it).
     float3 m = float3(0.0, 0.0, 0.0); // xx, xz, zz
@@ -1446,7 +1450,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // water_rivers3: it only draws the mats to it.)
     float white_all = white;
     if (course.x >= 0.0 && course_face < 1.0) {
-        const float share = saturate(k_froth_share * saturate((speed - 2.0) / (k_froth_full - 2.0)) + rapids * 1.2 + stand_crest * 0.15);
+        // (Never all of it: the whitest rapids keep dark water showing between their mats, as real ones do.)
+        const float share = min(saturate(k_froth_share * saturate((speed - 2.0) / (k_froth_full - 2.0)) + rapids * 1.2 + stand_crest * 0.15), 0.92);
         const float mat = saturate((course.y + (course.x - 0.5) * 0.5 - (1.0 - share)) / 0.12);
         const float mats = mat * saturate(0.45 + (course.x - 0.5) * 2.2 + (course.z - 0.7)) * saturate(rapids * 20.0 + (speed - 2.0)) * sheet_white;
         white_all = lerp(mats, white, course_face);

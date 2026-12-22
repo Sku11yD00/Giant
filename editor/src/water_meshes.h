@@ -21,6 +21,7 @@
 
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace giant::editor {
@@ -111,7 +112,7 @@ public:
     static constexpr double k_plume_least = 20.0;
     static constexpr double k_plume_most = 300.0;
     static constexpr double k_plume_fan = 2.5;
-    static constexpr double k_plume_side = 1.5;
+    static constexpr double k_plume_side = 0.75;
     static constexpr float k_churn_per_speed = 0.15f;
     static constexpr float k_churn_most = 0.35f;
     static constexpr double k_churn_widths = 2.0;
@@ -154,6 +155,10 @@ private:
         bool broken = false;
         std::vector<u8> still; // its points out in a lake (or the sea, at its last end) at its ends (rivers; empty: none)
         u64 still_key = 0;     // the still water its plume is kept inside (rivers with a plume; else 0)
+        // The still water its first end and its last lie in, by name (rivers; none: empty): a plume's corners
+        // take that water's look when put together (WaterVertex::look 1 and 2 until then), so a plume is
+        // lit as the lake or the sea it lies on and shows no edge where its current has died away.
+        std::string still_name[2];
     };
     void assemble();
     // A river's plume out in a lake or the sea from its mouth (river_plume):
@@ -183,6 +188,10 @@ private:
         // way it runs on out (1 downstream, -1 up, where the course goes on under 0: a turn is added): the plume keeps the river's foam pattern, so the river's
         // white thins out over it with its speed and does not end at a line across the mouth.
         double course = -1.0, course_way = 1.0;
+        // The still water it lies on: which of its river's ends (1 the first, 2 the last; 0: none known), and
+        // whether that is a sea (its corners ride the swell, as the sea under them).
+        u32 still = 0;
+        bool swell = false;
     };
     // One end of a piece of plume: where, its level and width, which way is
     // downstream there, and how far out from the mouth.
