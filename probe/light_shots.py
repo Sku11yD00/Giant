@@ -94,9 +94,17 @@ def main():
                 if name == "low":
                     for i, place in ((6, "sea"), (3, "lake")):
                         eye = places[i][0]
+                        # (Standing back from the water away from the sun, so the water lies between the eye and it.)
                         d = sun["direction"]
-                        extra.append((f"li_{place}sun_{name}", eye, [eye[0] + 200.0 * d[0], eye[1] - 4.0, eye[2] + 200.0 * d[2]]))
-                        extra.append((f"li_{place}sunhigh_{name}", [eye[0], eye[1] + 12.0, eye[2]], [eye[0] + 200.0 * d[0], eye[1] - 10.0, eye[2] + 200.0 * d[2]]))
+                        over = places[i][1]
+                        back = 160.0 if place == "sea" else 70.0
+                        level = over[1]
+                        for tag, up in (("sun", 3.0), ("sunhigh", 14.0)):
+                            at = [over[0] - back * d[0], level + up, over[2] - back * d[2]]
+                            ground = tool("get_terrain", {"points": [[at[0], at[2]]]})["heights"][0]
+                            if ground is not None:
+                                at[1] = max(at[1], ground + 2.0)
+                            extra.append((f"li_{place}{tag}_{name}", at, [at[0] + 300.0 * d[0], at[1] - 0.04 * 300.0, at[2] + 300.0 * d[2]]))
                 if name in ("noon", "overcast"):
                     eye, look = places[5]
                     extra.append((f"li_plumetop_{name}", [look[0] - 20.0, look[1] + 45.0, look[2]], [look[0] + 15.0, look[1], look[2]]))
