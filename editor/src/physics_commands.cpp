@@ -133,6 +133,8 @@ Json physics_json(const EditorState& state) {
             {"trees", {{"trunks", f.trunks},
                        {"waiting", f.waiting},
                        {"falling", f.falling},
+                       {"spin", f.spin},
+                       {"spin_peak", f.spin_peak},
                        {"fallen", f.fallen},
                        {"chopped", f.chopped},
                        {"logs", f.logs},

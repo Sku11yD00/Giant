@@ -190,14 +190,14 @@ def main() -> int:
         for k in range(72):
             a = 2.0 * math.pi * k / 72.0
             d = [math.cos(a), 0.0, math.sin(a)]
-            hit = tool("chop_tree", {"origin": [0.0, y + 1.1, 0.0], "direction": d, "reach": 12.0, "damage": 0.001})
+            hit = tool("chop_tree", {"origin": [0.0, y + 1.1, 0.0], "direction": d, "reach": max(12.0, 2.0 * spacing), "damage": 0.001})
             if hit.get("tree"):
                 aim = d
                 break
         if "one" not in os.environ.get("CHOP_STEPS", "one").split(","):
             pass
         elif aim is None:
-            print("chop_probe: WRONG: no trunk within 12 m of the camera to chop")
+            print(f"chop_probe: WRONG: no trunk within {max(12.0, 2.0 * spacing):.0f} m of the camera to chop")
         else:
             at = hit["at"]
             tool("set_camera", {"position": [at[0] - aim[0] * 3.0 - aim[2] * 1.5, y + 1.7, at[2] - aim[2] * 3.0 + aim[0] * 1.5],
@@ -205,7 +205,7 @@ def main() -> int:
             blows, slow_command, slow_frame, felled = 0, 0.0, 0.0, False
             shots = {4: "stage4", 8: "stage8"}
             while blows < 200 and not felled:
-                hit, ms = timed(tool, "chop_tree", {"origin": [0.0, y + 1.1, 0.0], "direction": aim, "reach": 12.0})
+                hit, ms = timed(tool, "chop_tree", {"origin": [0.0, y + 1.1, 0.0], "direction": aim, "reach": max(12.0, 2.0 * spacing)})
                 blows += 1
                 stats = frames(editor, 1)
                 slow_command = max(slow_command, ms)
@@ -220,6 +220,20 @@ def main() -> int:
                     print(f"chop_probe: one: the felling blow took {ms:.1f} ms, the frames after {describe(stats)}")
             print(f"chop_probe: one: {blows} blows to fell it; slowest blow {slow_command:.1f} ms, "
                   f"slowest frame after a blow {slow_frame:.1f} ms")
+            # The fall as a run of pictures from further back (a tree spinning about its own length
+            # as it goes down shows in them: the crown's shape turns from one to the next).
+            tool("set_camera", {"position": [at[0] - aim[0] * 14.0 - aim[2] * 9.0, y + 5.0, at[2] - aim[2] * 14.0 + aim[0] * 9.0],
+                                "look_at": [at[0], y + 5.0, at[2]]})
+            spins = []
+            for k in range(12):
+                editor.hover(6)
+                spins.append(forest(tool).get("spin"))
+                tool("capture_screenshot", {"max_width": 1920, "file_name": f"chop_fall{k:02d}"})
+            print(f"chop_probe: one: the falling tree's turn about its own length, radians a second, picture by picture: "
+                  f"{[round(v, 2) if isinstance(v, (int, float)) else v for v in spins]}; fastest ever "
+                  f"{forest(tool).get('spin_peak')}")
+            tool("set_camera", {"position": [at[0] - aim[0] * 3.0 - aim[2] * 1.5, y + 1.7, at[2] - aim[2] * 3.0 + aim[0] * 1.5],
+                                "look_at": [at[0], y + 1.1, at[2]]})
             print(f"chop_probe: one: falling: {describe(frames(editor, 8))}")
             tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_felled"})
             # The top lies toward the first blow: strike down along where it fell.
@@ -289,6 +303,11 @@ def main() -> int:
             editor.end_frames(times)
             print(f"chop_probe: many: {felled} trees chopped down by {blows} blows in {time.perf_counter() - began:.0f} s; "
                   f"slowest blow {slowest:.1f} ms; frames meanwhile {describe(frame_stats(times))}")
+            for frame in sorted(editor.slow, key=lambda f: -f["ms"])[:5]:
+                longest = sorted(frame["phases"].items(), key=lambda v: -v[1])[:5]
+                print(f"chop_probe: many: chopping: a {frame['ms']:.1f} ms frame: " + ", ".join(f"{k} {v:.1f}" for k, v in longest))
+            print(f"chop_probe: many: the falling trees' fastest turn about their own length: {forest(tool).get('spin_peak')} "
+                  f"radians a second")
             print(f"chop_probe: many: falling: {describe(frames(editor, 12))}; forest {forest(tool)}")
             measure(editor, "many: from above, felled")
             tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_many_felled"})

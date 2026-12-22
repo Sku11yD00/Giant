@@ -147,6 +147,11 @@ struct ForestStats {
     u32 trunks = 0;   // standing as bodies
     u32 waiting = 0;  // trees in reach waiting for their trunk
     u32 falling = 0;  // falling (moving)
+    // The falling trees' turn about their own length, radians a second: the fastest in the last
+    // step (as the step left it, before the crown's drag takes it off) and the fastest ever seen
+    // since reset(). A tree spinning like a top as it goes down shows here, where pictures cannot.
+    float spin = 0.0f;
+    float spin_peak = 0.0f;
     u32 fallen = 0;   // falling or fallen
     u32 refused = 0;  // trunks the physics world refused (bad numbers, or full), in all
     u32 shrugged = 0; // blows enough to fell a tree left out (the caps), in all
@@ -379,6 +384,8 @@ private:
     u32 m_fallen_count = 0;
     u32 m_refused = 0;
     u32 m_shrugged = 0;
+    float m_spin = 0.0f;
+    float m_spin_peak = 0.0f;
     u32 m_laid = 0;
     u32 m_kept = 0;
     Dust* m_dust = nullptr;
