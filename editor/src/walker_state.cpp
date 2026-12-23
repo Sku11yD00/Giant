@@ -643,6 +643,33 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 const DVec3& start = w.follow.path().back();
                 const double off = std::hypot(w.feet.x - start.x, w.feet.z - start.z);
                 if (st.arrived || off <= k_link_reach * static_cast<double>(std::max(w.size, 1.0f))) {
+                    // The link its way was found over may be gone since (taken away, switched off, moved,
+                    // another in its place in the list): then it does not leap into the air where the link
+                    // was. Its way is looked for again from here.
+                    const u32 index = w.rest_links.front();
+                    bool stands = index < scene.nav_links.size() && scene.nav_links[index].enabled;
+                    if (stands) {
+                        const world::NavLink& link = scene.nav_links[index];
+                        const DVec3& land = w.rest.front();
+                        const auto near = [](const DVec3& a, const DVec3& b) {
+                            return std::hypot(a.x - b.x, a.z - b.z) < 0.5 && std::fabs(a.y - b.y) < 2.0;
+                        };
+                        stands = (near(link.from, start) && near(link.to, land)) || (link.both_ways && near(link.to, start) && near(link.from, land));
+                    }
+                    if (!stands) {
+                        if (w.searches >= k_max_searches) {
+                            w.phase = Phase::failed;
+                            w.reason = "no way";
+                        } else {
+                            ++w.searches;
+                            drop_way(w);
+                            w.follow.clear();
+                            seek(w);
+                        }
+                        w.velocity = {};
+                        world.set_character_input(w.character, {});
+                        continue;
+                    }
                     Walker::Crossing hop;
                     hop.from = w.feet;
                     hop.to = w.rest.front();

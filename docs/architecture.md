@@ -8617,7 +8617,12 @@ arc for a jump, a fall for a drop, straight for a climb, a drop taken
 upwards climbed) for as long as that takes at its pace, with no steering and
 no stuck test meanwhile, then it is given the rest and walks on. It waits up
 to 3 s while someone walks where it would land. Over a link, a save or a new
-way asked for goes by where it lands (`standing`, `from_where`). Limits: the
+way asked for goes by where it lands (`standing`, `from_where`). A link
+taken away, switched off or moved before a walker reaches it is not
+leapt: at its start the walker checks that the link in that place of the
+list is on and still joins where it stands to where it would land, and
+otherwise looks for its way again from there (failing with `no way` when
+there is none); one already in the air lands. Limits: the
 crossing is drawn at the physics' steps (not eased between them), the
 character still stands in the world as it is moved, and animation sees only
 its speed over the ground. Cost: 2,000 links far from a way change nothing a
