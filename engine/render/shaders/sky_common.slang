@@ -670,8 +670,8 @@ float4 cloud_pattern(Sky s, float2 xz, float scale) {
 // a how much of what is behind it it hides (never all: the sun and the
 // brightest stars show through). Its shape is the clouds' own pattern (so it
 // drifts with them, a sixth as fast to the eye at six times the height) drawn
-// out along the wind: seven reads along it for the broad bands, seven closer
-// together for the fibres in them, so the wisps lie along the wind whichever
+// out along the wind: seven reads along it for the broad bands, seven two
+// texels apart for the fibres in them, so the wisps lie along the wind whichever
 // way it blows and turn with it smoothly. Lit by the sun as it is up there
 // (white when the ground's light is already orange, the last cloud lit after
 // sunset), brightest round the sun (ice scatters forward), plus the sky's
@@ -681,7 +681,9 @@ float4 cloud_pattern(Sky s, float2 xz, float scale) {
 static const float k_high_cloud_height = 9000.0; // metres above y = 0
 static const float k_high_cloud_most = 0.65;     // of what is behind, hidden where it is thickest
 float4 high_clouds(Sky s, float3 dir, float mu) {
-    if (s.high_clouds <= 0.0 || dir.y <= 0.0 || s.cam_alt >= k_high_cloud_height - 100.0) {
+    // (Under a shut deck nothing of it shows: not looked up.)
+    if (s.high_clouds <= 0.0 || dir.y <= 0.0 || s.cam_alt >= k_high_cloud_height ||
+        ((s.flags & 1u) != 0u && s.cloud_cover > 0.85)) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
     const float t = sphere_hits(s.cam_alt, k_high_cloud_height, dir.y).y;
@@ -691,29 +693,37 @@ float4 high_clouds(Sky s, float3 dir, float mu) {
     const float2 at = dir.xz * t;
     const float speed = length(s.wind);
     const float2 along = speed > 0.05 ? s.wind / speed : float2(1.0, 0.0);
+    // The pattern's texel (62 m at a 32 km tile). The broad shapes are some 3 km across:
+    // read 2.4 km apart they smear into bands five times as long as wide. The fine grain
+    // is a few texels across: read two texels apart it smears into fibres of the same cut.
+    const float texel = s.cloud_tile / 512.0;
     float broad = 0.0;
     float fibre = 0.0;
     for (int k = -3; k <= 3; ++k) {
         const float w = (4.0 - abs(float(k))) / 16.0; // (a tent: the weights sum to 1)
-        broad += cloud_pattern(s, at + along * (float(k) * 900.0) + float2(11300.0, 5100.0), 1.0).r * w;
-        fibre += cloud_pattern(s, at + along * (float(k) * 240.0) + float2(2900.0, 17700.0), 5.0).b * w;
+        broad += cloud_pattern(s, at + along * (float(k) * 2400.0) + float2(11300.0, 5100.0), 1.0).r * w;
+        fibre += cloud_pattern(s, at + along * (float(k) * 2.0 * texel) + float2(2900.0, 17700.0), 1.0).b * w;
     }
-    // Towards the horizon a pixel spans many of the pattern's texels (62 m the broad, 12 m the
-    // fibres at a 32 km tile): each gives way to its mean there, a veil and no shimmer (no
+    // Towards the horizon a pixel spans the pattern's texels: the fibres, then the bands,
+    // give way to their means there (0.54 and 0.53 of the map), a veil and no shimmer (no
     // frames blended).
     const float spans = t * s.pixel_angle / max(dir.y, 0.02);
-    const float texel = s.cloud_tile / 512.0;
-    broad = lerp(0.5, broad, saturate(2.0 - spans / texel));
-    fibre = lerp(0.5, fibre, saturate(2.0 - spans / (texel * 0.2)));
-    const float v = broad * 0.6 + fibre * 0.4;
-    // (More of it: the pattern's level falls, the wisps widen into a veil.)
-    const float level = lerp(0.85, 0.3, s.high_clouds);
-    const float cover = smoothstep(level, level + 0.3, v) * sqrt(s.high_clouds);
+    fibre = lerp(0.54, fibre, saturate(2.0 - spans / texel));
+    broad = lerp(0.53, broad, saturate(2.0 - spans / (texel * 8.0)));
+    // (The fibres' swing is a fifth of the bands' once smeared: weighed up to show in them.)
+    const float v = broad + (fibre - 0.54) * 1.5;
+    // (More of it: the pattern's level falls, the wisps widen into a veil. The smeared
+    // pattern's mean is 0.53, a quarter of it over 0.62: a twentieth of the sky at 0.15,
+    // a fifth at 0.3, most of it at 1.)
+    const float level = lerp(0.68, 0.3, s.high_clouds);
+    const float cover = smoothstep(level, level + 0.25, v) * sqrt(s.high_clouds);
     if (cover <= 0.0) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
-    // The air between: beyond some 150 km of it the cloud is the horizon's haze.
-    const float seen = exp(-t * (1.0 + 0.5 * s.haze) / 150000.0);
+    // The air between: beyond some 150 km of it the cloud is the horizon's haze; nothing of
+    // it cut off on the horizon's line or as the camera climbs to it.
+    const float seen = exp(-t * (1.0 + 0.5 * s.haze) / 150000.0) * smoothstep(0.0, 0.04, dir.y) *
+                       saturate((k_high_cloud_height - s.cam_alt) / 1500.0);
     const float3 sun = s.sun_top * sun_transmittance(k_high_cloud_height, s.sun_direction, s.haze);
     const float3 lit = sun * (0.2 + 0.35 * min(hg_phase(mu, 0.75), 2.0)) + sky_light_of(s) * 0.25;
     return float4(lit, cover * seen * k_high_cloud_most);

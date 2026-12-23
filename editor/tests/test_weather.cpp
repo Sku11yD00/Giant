@@ -51,6 +51,11 @@ GIANT_TEST("weather commands: set from a preset and fields, get, clear, all undo
     GIANT_CHECK(!f.run("set_weather", {{"preset", "sunny with frogs"}}).ok);
     GIANT_CHECK(!f.run("set_weather", {{"cloud_cover", 3}}).ok);
     GIANT_CHECK(!f.run("set_weather", {{"weather", 1}}).ok);
+    // The high clouds: a field as the rest, read back, refused out of range, undone.
+    GIANT_CHECK(f.run("set_weather", {{"high_clouds", 0.75}}).ok && f.state.scene.weather->high_clouds == 0.75f);
+    GIANT_CHECK(f.run("get_weather").value["weather"]["high_clouds"].get<float>() == 0.75f);
+    GIANT_CHECK(!f.run("set_weather", {{"high_clouds", 1.5}}).ok && f.state.scene.weather->high_clouds == 0.75f);
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.weather->high_clouds == world::Weather{}.high_clouds);
     GIANT_CHECK(f.state.scene.weather->fog_density == 0.5f);
     r = f.run("get_weather");
     GIANT_CHECK(r.ok && r.value["weather"]["fog_density"].get<float>() == 0.5f && r.value["presets"].size() == world::weather_preset_names().size());
