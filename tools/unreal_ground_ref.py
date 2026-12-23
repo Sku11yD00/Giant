@@ -147,6 +147,10 @@ try:
     actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
     plane = actors.spawn_actor_from_object(unreal.load_asset("/Engine/BasicShapes/Plane"), unreal.Vector(0, 0, 0), unreal.Rotator(0, 0, 0))
     plane.set_actor_scale3d(unreal.Vector(5000, 5000, 1))  # 5 km: to the horizon
+    block = setup.get("block")
+    if block:  # (a block whose shadow shows what the sky alone leaves of the ground)
+        cube = actors.spawn_actor_from_object(unreal.load_asset("/Engine/BasicShapes/Cube"), ue(block[0]), unreal.Rotator(0, 0, 0))
+        cube.set_actor_scale3d(unreal.Vector(block[1][0], block[1][2], block[1][1]))
     away = unreal.Vector(-to_sun[0], -to_sun[2], -to_sun[1])  # the way the light travels, in Unreal's axes
     sun_turn = unreal.MathLibrary.find_look_at_rotation(unreal.Vector(0, 0, 0), away)
     sun = actors.spawn_actor_from_class(unreal.DirectionalLight, unreal.Vector(0, 0, 3000), sun_turn)

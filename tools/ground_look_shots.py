@@ -6,6 +6,7 @@ they were made for (tools/unreal_ground_ref.py takes those, same views and sun).
 Env: GROUND_SETS: a folder with one folder a surface (unpacked texture sets: local test files,
 never committed), GROUND_TILING metres a repeat (default 2), GROUND_RELIEF metres (default 0.3;
 0: none), GROUND_ONLY: surface names to take, comma separated (default all, at most 8),
+GROUND_WEATHER: the weather preset the sky comes from (default clear; none: the flat sky colours),
 GROUND_DIAG=1: after the plain views, the same with one light or setting changed at a time.
 Run beside gate_common.py. Pictures go to screenshots/ground_<surface>_<view>[_<variant>].png;
 the views and the sun are printed, and written to ground_views.json for the other engine."""
@@ -18,12 +19,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gate_common import Editor  # noqa: E402
 
 # (name, eye, look at): metres, y up, the ground at y = 0.
+BLOCK = ([20.0, 2.0, 0.0], [4.0, 4.0, 4.0])  # (where, how big: metres)
 VIEWS = [
     ("down", [0.0, 3.0, 0.0], [0.0, 0.0, 0.05]),        # straight down from 3 m: colour and sharpness
     ("stand", [0.0, 1.7, -6.0], [0.0, 0.0, 4.0]),       # a standing eye looking at the ground ahead
     ("graze", [3.0, 0.4, -2.0], [0.0, 0.1, 3.0]),       # a low eye along the ground: relief, gloss
     ("far", [0.0, 1.7, -6.0], [0.0, 1.0, 200.0]),       # a standing eye to the horizon: the repeat
     ("sun", [0.0, 1.2, 5.0], [0.0, 0.0, -3.0]),         # against the sun: highlights
+    # A 4 m block at x 20 throws its shadow here: how dark and what colour the sky alone leaves the ground.
+    ("shade", [19.0, 3.0, -4.5], [19.0, 0.0, -4.45]),
 ]
 SUN = {"sun_elevation_degrees": 40.0, "sun_azimuth_degrees": 150.0}
 FOV = 60.0  # the editor camera's vertical field of view, degrees
@@ -55,11 +59,15 @@ def main() -> int:
         tool("create_terrain", {"from": [-256, -256], "to": [255, 255], "samples": 64,
                                 "hills": {"base": 0, "amplitude": 0.0, "size": 500, "octaves": 1, "seed": 1}})
         tool("set_lighting", SUN)
+        weather = os.environ.get("GROUND_WEATHER", "clear")
+        if weather != "none":  # (none: the flat sky colours of set_lighting, as a scene without weather has)
+            tool("set_weather", {"preset": weather, "changes": 0})
+        tool("create_entity", {"name": "shade block", "shape": "cube", "position": BLOCK[0], "scale": BLOCK[1]})
         light = tool("get_lighting")
         y = tool("get_terrain", {"points": [[0.0, 0.0]]})["heights"][0] or 0.0
         with open(os.path.join(here, "ground_views.json"), "w") as f:
             json.dump({"views": VIEWS, "fov_vertical_degrees": FOV, "tiling": tiling, "relief": relief,
-                       "lighting": light, "ground_y": y}, f, indent=1)
+                       "lighting": light, "ground_y": y, "block": BLOCK, "weather": weather}, f, indent=1)
         print(f"ground: lighting {json.dumps(light)}", flush=True)
 
         def wait():
@@ -91,7 +99,7 @@ def main() -> int:
                 try:
                     change()
                     editor.hover(120)
-                    shots(surface, "diag_" + name, ("down", "stand", "graze"))
+                    shots(surface, "diag_" + name, ("down", "stand", "graze", "shade"))
                 except Exception as e:  # noqa: BLE001
                     print(f"ground: diag {name}: {e}", flush=True)
                 finally:
