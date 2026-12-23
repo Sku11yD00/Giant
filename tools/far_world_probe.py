@@ -1,0 +1,333 @@
+#!/usr/bin/env python3
+"""Far-from-the-centre stress probe: builds the same small world at the centre and far out, plays it, and
+compares. Anything that loses precision far out shows as a difference from the centre's run.
+
+Each place gets: hilly ground 512 m a side, a lake, a stack of 6 dynamic crates and a floating crate, a
+giant (the stand-in person grown 40 times) walking past, and the player walking. Read back each time:
+  ground   heights (finite, in the hills' range), a raycast down onto it
+  crates   where the stack settles (relative to its place), how still it rests (mm per frame), the
+           floating crate's height over the lake
+  player   metres walked in 2 s, how even its steps are (spread of per-frame steps), on the ground
+  giant    where she walks to, her footfalls
+  frames   frame times while all of that runs
+  pictures one wide and one close (0.6 m from a crate), and a camera moved 1 mm between two pictures (what
+           shakes: the pictures differ more than the centre's do)
+  save     save_scene and load_scene: the crates' and her places come back the same to the millimetre
+Then the edges: a place past each limit is refused, not taken wrongly.
+
+    python far_world_probe.py giant_editor [distances km ...] [--backend null --hidden ...]
+Distances default to 0 100 1000 9000 30000 90000 (water stops at 10,000 km, the rest at 100,000); 0 always runs first, as the reference.
+Rows to far_world_out/rows.jsonl, pictures to the editor's screenshot folder (far_<km>_*)."""
+import json
+import math
+import os
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gate_common import Editor, decode_png  # noqa: E402
+from gate_person import write_person  # noqa: E402
+
+if os.environ.get("PROBE_SOUND") != "1":
+    os.environ["SDL_AUDIO_DRIVER"] = "dummy"
+
+HALF = 256.0
+LAKE = (40.0, 0.0, 14.0)  # (dx, dz, half side): a square lake east of the middle
+STACK = (0.0, 12.0)       # the crates' stack
+HER = (-60.0, -40.0)      # where the giant starts; she walks to HER_TO
+HER_TO = (-60.0, 60.0)
+HER_SIZE = 40.0
+STACK_N = 6  # (taller stacks can sway forever wherever they stand: a separate finding)
+
+
+def place_of(km):
+    """The world point a distance's world is built round: along x, and 0.7 of it along -z (both axes far)."""
+    d = km * 1000.0
+    return d, -0.7 * d
+
+
+def main() -> int:
+    exe = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "giant_editor.exe")
+    options, kms, args = [], [], sys.argv[2:]
+    for i, a in enumerate(args):
+        if a.startswith("--"):
+            options.append(a)
+        elif i > 0 and args[i - 1] in ("--backend", "--frames"):
+            options.append(a)
+        else:
+            kms.append(float(a))
+    kms = [0.0] + [k for k in (kms or [100.0, 1000.0, 9000.0, 30000.0, 90000.0]) if k != 0.0]
+    here = os.path.dirname(os.path.abspath(__file__))
+    out = os.path.join(here, "far_world_out")
+    os.makedirs(out, exist_ok=True)
+    folder = tempfile.mkdtemp(prefix="far_world_")
+    person = os.path.join(folder, "person.glb").replace("\\", "/")
+    write_person(person, detail=1.0)
+    editor = Editor(exe, options, "far_world_probe", timeout=3600, cwd=here)
+    tool = editor.tool
+    real = editor.real_gpu()
+    log = open(os.path.join(out, "rows.jsonl"), "a", encoding="utf-8")
+    failures, notes = [], []
+    state = {"recorded": tool("get_engine_info")["frame_times"]["recorded"]}
+
+    def frames_since():
+        ft = tool("get_engine_info")["frame_times"]
+        new = ft["recorded"] - state["recorded"]
+        state["recorded"] = ft["recorded"]
+        recent = ft["recent_ms"]
+        return recent[-new:] if 0 < new <= len(recent) else (recent if new > 0 else [])
+
+    def row(r):
+        log.write(json.dumps(r) + "\n")
+        log.flush()
+        print("far:", json.dumps(r), flush=True)
+
+    def try_tool(name, arguments=None):
+        try:
+            return tool(name, arguments), None
+        except Exception as e:  # noqa: BLE001
+            return None, str(e)[:300]
+
+    def shot(name, settle=30):
+        """A picture, decoded (None where the backend draws none)."""
+        editor.hover(settle)
+        r, err = try_tool("capture_screenshot", {"max_width": 1920 if real else 320, "file_name": name})
+        if err:
+            notes.append(f"{name}: {err}")
+            return None
+        path = r.get("path") or r.get("file")
+        if not path or not os.path.exists(path):
+            return None
+        with open(path, "rb") as f:
+            return decode_png(f.read())
+
+    def picture_diff(a, b):
+        """Mean absolute difference of two pictures' colour, 0-255 (None: not comparable)."""
+        if a is None or b is None or a[:2] != b[:2]:
+            return None
+        pa, pb = a[2], b[2]
+        step = max(1, len(pa) // 4 // 200000) * 4
+        total, n = 0, 0
+        for i in range(0, len(pa) - 3, step):
+            total += abs(pa[i] - pb[i]) + abs(pa[i + 1] - pb[i + 1]) + abs(pa[i + 2] - pb[i + 2])
+            n += 3
+        return round(total / max(1, n), 3)
+
+    reference = {}
+    pictures = {}
+    for km in kms:
+        ox, oz = place_of(km)
+        r = {"km": km, "x": ox, "z": oz}
+        t_start = time.perf_counter()
+        tool("simulate", {"on": False})
+        tool("new_scene")
+        # --- ground --------------------------------------------------------------------------------------
+        _, err = try_tool("create_terrain", {"from": [ox - HALF, oz - HALF], "to": [ox + HALF - 1, oz + HALF - 1],
+                                             "samples": 64, "hills": {"base": 20, "amplitude": 6, "size": 200,
+                                                                       "octaves": 4, "seed": 7}})
+        if err:
+            failures.append(f"{km} km: create_terrain: {err}")
+            row(dict(r, error=err))
+            continue
+        tool("sculpt_terrain", {"op": "flatten", "points": [[ox - 30, oz]], "radius": 120, "strength": 1, "height": 20})
+        lake_x, lake_z = ox + LAKE[0], oz + LAKE[1]
+        tool("sculpt_terrain", {"op": "flatten", "points": [[lake_x, lake_z]], "radius": LAKE[2] + 6, "strength": 1,
+                                "height": 17})
+        heights = tool("get_terrain", {"points": [[ox + dx, oz + dz] for dx in (-200, -50, 0, 50, 200)
+                                                  for dz in (-200, 0, 200)]})["heights"]
+        good = [h for h in heights if h is not None and math.isfinite(h)]
+        r["ground"] = {"min": round(min(good), 3) if good else None, "max": round(max(good), 3) if good else None,
+                       "missing": len(heights) - len(good)}
+        if len(good) != len(heights) or not all(8.0 <= h <= 32.0 for h in good):
+            failures.append(f"{km} km: ground heights wrong: {heights}")
+        centre_h = tool("get_terrain", {"points": [[ox, oz]]})["heights"][0] or 20.0
+        # --- water and things ----------------------------------------------------------------------------
+        s = LAKE[2]
+        _, err = try_tool("create_water", {"name": "Lake", "kind": "lake", "level": 18.0, "waves": 0.2,
+                                           "outline": [[lake_x - s, lake_z - s], [lake_x + s, lake_z - s],
+                                                       [lake_x + s, lake_z + s], [lake_x - s, lake_z + s]]})
+        if err and max(abs(lake_x), abs(lake_z)) + s > 1e7:
+            notes.append(f"{km} km: no lake (water's 10,000 km limit): {err}")
+        elif err:
+            failures.append(f"{km} km: create_water: {err}")
+        stack_h = tool("get_terrain", {"points": [[ox + STACK[0], oz + STACK[1]]]})["heights"][0]
+        r["stack_ground_over_centre_m"] = round(stack_h - centre_h, 3)
+        crates = []
+        for i in range(STACK_N):
+            crates.append({"name": f"crate{i}", "shape": "cube", "body": "dynamic",
+                           "position": [ox + STACK[0] + (i % 2) * 0.02, centre_h + 0.5 + i * 1.02, oz + STACK[1]],
+                           "base_color": [0.6, 0.45, 0.3]})
+        crates.append({"name": "floater", "shape": "cube", "body": "dynamic", "mass": 300.0,
+                       "position": [lake_x, 19.5, lake_z], "base_color": [0.8, 0.2, 0.2]})
+        made, err = try_tool("create_entities", {"entities": crates})
+        ids = list((made or {}).get("ids", []))
+        if err or len(ids) != len(crates):
+            failures.append(f"{km} km: create_entities: {err or made}")
+        tool("import_mesh", {"path": person})
+        her = tool("create_entity", {"name": "Giant", "shape": "mesh", "mesh": person, "body": "none",
+                                     "position": [ox + HER[0], centre_h, oz + HER[1]]})["id"]
+        # --- simulate: crates settle, she grows and walks ------------------------------------------------
+        tool("simulate", {"on": True})
+        try_tool("set_footfalls", {"on": True})
+        if os.environ.get("FAR_NO_GIANT") == "1":
+            tool("set_entity", {"id": her, "position": [ox + HER[0] - 150, centre_h, oz + HER[1]]})
+        tool("grow", {"id": her, "size": HER_SIZE, "seconds": 0})
+        _, err = try_tool("walk_to", {"id": her, "to": [ox + HER_TO[0], centre_h, oz + HER_TO[1]], "speed": 1.4})
+        if err:
+            failures.append(f"{km} km: walk_to: {err}")
+        tool("set_camera", {"position": [ox - 45, centre_h + 25, oz - 45], "look_at": [ox, centre_h + 4, oz + 10]})
+        frames_since()
+        editor.hover(240)  # 4 s: the stack settles, she walks
+        times = frames_since()
+
+        def where(i):
+            e = tool("get_entity", {"id": i})
+            p = (e.get("simulated") or {}).get("position") or e["position"]
+            return [p[0] - ox, p[1], p[2] - oz]
+
+        stack = [where(i) for i in ids[:STACK_N]]
+        editor.hover(10)
+        stack2 = [where(i) for i in ids[:STACK_N]]
+        if os.environ.get("FAR_DEBUG"):
+            print("stack:", [[round(v, 3) for v in a] + [round(math.dist(a, b) * 1000, 1)] for a, b in zip(stack, stack2)])
+        rest_mm = max(math.dist(a, b) for a, b in zip(stack, stack2)) * 1000.0 if stack else None
+        floater = where(ids[STACK_N])[1] if len(ids) > STACK_N else None
+        walker, _ = try_tool("get_walker", {"id": her})
+        feet = (walker or {}).get("feet") or (walker or {}).get("walker", {}).get("feet")
+        her_at = [feet[0] - ox, feet[1], feet[2] - oz] if feet else where(her)
+        footfalls, _ = try_tool("get_footfalls")
+        r["crates"] = {"top": [round(v, 3) for v in stack[-1]] if stack else None,
+                       "rest_mm_per_10_frames": None if rest_mm is None else round(rest_mm, 3),
+                       "floater_y": None if floater is None else round(floater, 3)}
+        under = tool("get_terrain", {"points": [[her_at[0] + ox, her_at[2] + oz]]})["heights"][0]
+        r["giant"] = {"at": [round(v, 2) for v in her_at], "footfalls": (footfalls or {}).get("count"),
+                      "over_ground_m": None if under is None else round(her_at[1] - under, 3)}
+        # Down onto the ground through nothing: the raycast's distance against the height read.
+        ray, err = try_tool("raycast", {"origin": [ox + 100.5, 60.0, oz - 100.5], "direction": [0, -1, 0]})
+        h = tool("get_terrain", {"points": [[ox + 100.5, oz - 100.5]]})["heights"][0]
+        if ray and ray.get("hit") and h is not None:
+            r["raycast_error_mm"] = round(abs((60.0 - ray["distance"]) - h) * 1000.0, 3)
+        else:
+            failures.append(f"{km} km: raycast down: {err or ray}")
+        # --- pictures ------------------------------------------------------------------------------------
+        name = f"far_{int(km)}"
+        wide = shot(name + "_wide")
+        cpos = [ox + STACK[0] - 0.6 - 0.5, centre_h + 0.9, oz + STACK[1] - 0.4]
+        tool("simulate", {"on": False})  # still crates for the close pair (the scene's places: exact)
+        tool("set_camera", {"position": cpos, "look_at": [ox + STACK[0], centre_h + 0.6, oz + STACK[1]]})
+        close = shot(name + "_close")
+        tool("set_camera", {"position": [cpos[0] + 0.001, cpos[1], cpos[2]],
+                            "look_at": [ox + STACK[0] + 0.001, centre_h + 0.6, oz + STACK[1]]})
+        close2 = shot(name + "_close_1mm")
+        r["shake_1mm"] = picture_diff(close, close2)
+        if km == 0.0:
+            pictures["wide"], pictures["close"] = wide, close
+        else:
+            r["vs_centre"] = {"wide": picture_diff(wide, pictures.get("wide")),
+                              "close": picture_diff(close, pictures.get("close"))}
+        # --- the player ----------------------------------------------------------------------------------
+        _, err = try_tool("set_player_start", {"position": [ox - 20, centre_h + 2, oz - 20], "yaw": 180})
+        if not err:
+            _, err = try_tool("play", {"on": True})
+        if err and max(abs(ox), abs(oz)) > 1e7:
+            notes.append(f"{km} km: no player (its 10,000 km limit): {err}")
+        elif err:
+            failures.append(f"{km} km: play: {err}")
+        else:
+            editor.hover(30)
+            tool("set_player_input", {"forward": 1.0})
+            steps, last, speeds = [], None, []
+            for _ in range(40):
+                editor.hover(3)
+                p = tool("get_player")
+                if last is not None:
+                    steps.append(math.dist(p["position"], last))
+                last = p["position"]
+                speeds.append(math.hypot(p["velocity"][0], p["velocity"][2]))
+            tool("set_player_input", {"forward": 0.0})
+            start = [ox - 20, None, oz - 20]
+            mean = sum(steps) / len(steps)
+            spread = math.sqrt(sum((x - mean) ** 2 for x in steps) / len(steps))
+            r["player"] = {"walked_m": round(math.hypot(last[0] - start[0], last[2] - start[2]), 3),
+                           "speed_m_s": round(sum(speeds[10:]) / len(speeds[10:]), 3),
+                           "unevenness": round(spread / mean, 3) if mean else None,
+                           "on_ground": p.get("on_ground")}
+            try_tool("play", {"on": False})
+        # --- save and load -------------------------------------------------------------------------------
+        scene = os.path.join(folder, f"far_{int(km)}.scene").replace("\\", "/")
+        _, err = try_tool("save_scene", {"path": scene})
+        if err:
+            failures.append(f"{km} km: save_scene: {err}")
+        else:
+            before = [tool("get_entity", {"id": i})["position"] for i in ids[:3]]
+            loaded, err = try_tool("load_scene", {"path": scene})
+            if err:
+                failures.append(f"{km} km: load_scene: {err}")
+            else:
+                after = [e["position"] for e in tool("list_entities").get("entities", [])
+                         if e.get("name", "").startswith("crate")][:3]
+                r["save_error_mm"] = round(max(math.dist(a, b) for a, b in zip(before, after)) * 1000.0, 4) \
+                    if len(after) == len(before) else None
+        if times:
+            s2 = sorted(times)
+            r["frames"] = {"n": len(s2), "median_ms": round(s2[len(s2) // 2], 2),
+                           "p99_ms": round(s2[min(len(s2) - 1, int(len(s2) * 0.99))], 2), "worst_ms": round(s2[-1], 2)}
+        r["took_s"] = round(time.perf_counter() - t_start, 1)
+        row(r)
+        if km == 0.0:
+            reference = r
+            continue
+        # --- against the centre ------------------------------------------------------------------------
+        ref = reference
+
+        def off(label, a, b, limit):
+            if a is None or b is None:
+                return
+            if abs(a - b) > limit:
+                failures.append(f"{km} km: {label} {a} against {b} at the centre (limit {limit})")
+
+        if ref.get("crates") and r.get("crates") and ref["crates"]["top"] and r["crates"]["top"]:
+            off("stack top's height", r["crates"]["top"][1], ref["crates"]["top"][1], 0.05)
+            off("stack top across", math.hypot(r["crates"]["top"][0], r["crates"]["top"][2] - STACK[1]),
+                math.hypot(ref["crates"]["top"][0], ref["crates"]["top"][2] - STACK[1]), 0.1)
+            off("stack's rest (mm)", r["crates"]["rest_mm_per_10_frames"], ref["crates"]["rest_mm_per_10_frames"], 2.0)
+            if not any(f"{km} km: no lake" in n for n in notes):
+                off("floater's height", r["crates"]["floater_y"], ref["crates"]["floater_y"], 0.1)
+        if ref.get("player") and r.get("player"):
+            # (Per-frame steps hang on the frames' times; their spread against their mean does not.)
+            off("player's speed", r["player"]["speed_m_s"], ref["player"]["speed_m_s"], 0.1)
+            off("player's unevenness", r["player"]["unevenness"], ref["player"]["unevenness"], 0.1)
+        if r.get("giant"):
+            # (How far she got hangs on the frames' times: only that she stands on the ground and steps.)
+            off("her feet over the ground", r["giant"]["over_ground_m"], 0.0, 0.3)
+            if not r["giant"]["footfalls"]:
+                failures.append(f"{km} km: her steps made no footfalls")
+        off("raycast (mm)", r.get("raycast_error_mm"), 0.0, 5.0)
+        off("saved places (mm)", r.get("save_error_mm"), 0.0, 1.0)
+        if r.get("shake_1mm") is not None and ref.get("shake_1mm") is not None:
+            off("1 mm camera move's picture change", r["shake_1mm"], ref["shake_1mm"], max(1.0, ref["shake_1mm"] * 2))
+
+    # --- past the limits: refused cleanly, not taken wrongly ----------------------------------------------
+    edge = {}
+    for label, call, arguments in (
+            ("water at 20,000 km", "create_water",
+             {"name": "Far", "kind": "lake", "level": 0, "outline": [[2e7, 0], [2e7 + 10, 0], [2e7, 10]]}),
+            ("entity at 200,000 km", "create_entity", {"name": "x", "shape": "cube", "position": [2e8, 0, 0]}),
+            ("ground at 200,000 km", "create_terrain", {"from": [2e8, 0], "to": [2e8 + 64, 64], "samples": 65})):
+        res, err = try_tool(call, arguments)
+        edge[label] = "refused" if err else "TAKEN"
+        if not err:
+            failures.append(f"edge: {label} was taken")
+    row({"edges": edge})
+    editor.close()
+    print("\nfar world probe:", "PASS" if not failures else "FAIL")
+    for f in failures:
+        print("  -", f)
+    for n in notes:
+        print("  note:", n)
+    return 0 if not failures else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
