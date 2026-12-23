@@ -4000,7 +4000,7 @@ GIANT_TEST("render: d3d12 after rain the flat ground holds mirror puddles that g
     damp_levels.reserve(k_w * k_h);
     for (u32 y = 0; y < k_h; ++y)
         for (u32 x = 0; x < k_w; ++x) damp_levels.push_back(at(damp_down, x, y));
-    std::nth_element(damp_levels.begin(), damp_levels.begin() + damp_levels.size() / 2, damp_levels.end());
+    std::nth_element(damp_levels.begin(), damp_levels.begin() + static_cast<std::ptrdiff_t>(damp_levels.size() / 2), damp_levels.end());
     const int damp_level = damp_levels[damp_levels.size() / 2];
     int differ = 0, holes = 0;
     for (u32 y = 0; y < k_h; ++y) {
