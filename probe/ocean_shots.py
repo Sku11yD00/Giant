@@ -144,6 +144,12 @@ def main():
                 try:
                     tool("set_weather", {"preset": "fair"})
                     tool("set_weather", {"wind_speed": speed, "wind_direction_degrees": 270.0})
+                    # (The weather and then the chop ease into a new wind: whitecaps need it arrived, and seconds to lie.)
+                    wait(22.0)
+                    try:
+                        say(f"{wind_name}: weather now {tool('get_weather')}"[:400])
+                    except Exception as error:
+                        say(f"{wind_name}: no weather read ({error!r})")
                 except Exception as error:
                     say(f"{wind_name}: wind refused ({error!r})")
                 tool("set_render_settings", {"water_breakers": True, "water_shoaling": True})
