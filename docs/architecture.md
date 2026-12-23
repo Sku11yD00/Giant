@@ -512,7 +512,16 @@ an offline cooker can use it without a device.
   of its middle, about 6 cm at 2 m tiling, its last hundredths counted
   as one way: about a tenth of the ground; at 0.02 it was a fifth, and
   a scan of fine detail looked softer near the eye, with doubled spots) two ways are mixed, four where
-  two edges cross (a third rule's edge there is whole: four ways at most). The relief (GroundRelief's `relief_at`) reads its
+  two edges cross (a third rule's edge there is whole: four ways at most).
+  They are not mixed evenly: each way's share is weighed by how high its
+  image stands there (its brightness against its average, as a layer's
+  edge is; `terrain_patch_shares`, the same on both sides and tested on
+  the CPU's), so over most of an edge the higher stone covers the other
+  and two different stones are not seen through each other (with an
+  even mix a scan of big flat stones showed half see-through ones along
+  the edges). Where an edge is under 8 pixels wide the plain shares come
+  back, all of them under 2: no hard line to crawl far off. The relief
+  keeps the plain shares (its heights are mixed, not picked). The relief (GroundRelief's `relief_at`) reads its
   image by the same rule, so a stone's colour stays on its bump, and its tiles are made again when a layer's far
   tiling goes on or off; a layer's edge against the one under it is
   sharpened by the image as it lies there; the
