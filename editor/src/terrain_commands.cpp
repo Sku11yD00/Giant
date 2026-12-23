@@ -116,11 +116,11 @@ void for_tiles(JobSystem* jobs, usize count, const std::function<void(usize, usi
 
 // What an undo step keeps of many tiles is freed a share a frame once the history lets go of
 // it (EditorState::ground_trash: 4,096 tiles are 8,192 blocks, 200 MB).
-std::shared_ptr<const TileStates> keep(EditorState& state, TileStates states) {
-    if (states.size() < k_parallel_tiles) return std::make_shared<const TileStates>(std::move(states));
-    return std::shared_ptr<const TileStates>(
-        new TileStates(std::move(states)), [bin = std::weak_ptr<FreeInShares>(state.ground_trash)](const TileStates* held) {
-            const std::unique_ptr<TileStates> own(const_cast<TileStates*>(held)); // (made above, not const)
+std::shared_ptr<TileStates> keep(EditorState& state, TileStates states) {
+    if (states.size() < k_parallel_tiles) return std::make_shared<TileStates>(std::move(states));
+    return std::shared_ptr<TileStates>(
+        new TileStates(std::move(states)), [bin = std::weak_ptr<FreeInShares>(state.ground_trash)](TileStates* held) {
+            const std::unique_ptr<TileStates> own(held);
             if (const std::shared_ptr<FreeInShares> to = bin.lock(); to && to->waiting() < FreeInShares::k_most) {
                 for (TileState& s : *own) {
                     if (s.heights && s.heights->capacity() != 0) to->heights.push_back(std::move(*s.heights));
@@ -128,6 +128,22 @@ std::shared_ptr<const TileStates> keep(EditorState& state, TileStates states) {
                 }
             }
         });
+}
+
+// Takes the tiles of `cells` out of the terrain with what they held (heights, paint and their
+// versions), moved: no copy made and nothing freed.
+TileStates take_tiles(Terrain& t, const std::vector<CellCoord>& cells) {
+    TileStates held(cells.size());
+    for (usize k = 0; k < cells.size(); ++k) {
+        const CellCoord c = cells[k];
+        TileState& s = held[k];
+        s.cell = c;
+        s.version = t.version(c);
+        s.paint_version = t.paint_version(c);
+        s.paint = t.take_paint(c);
+        s.heights = t.remove(c);
+    }
+    return held;
 }
 
 // (The copies are most of a big edit's time on one thread: 4,096 tiles are 67 MB of heights.)
@@ -821,20 +837,47 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  return CommandResult::failure("give from and to, or all");
              }
              if (auto refused = ground_not_loaded(state, cells)) return CommandResult::failure(*refused);
-             // What the tiles held is moved into the undo step: no copy made, nothing freed here.
-             TileStates held(cells.size());
-             for (usize k = 0; k < cells.size(); ++k) {
-                 const CellCoord c = cells[k];
-                 TileState& s = held[k];
-                 s.cell = c;
-                 s.version = t.version(c);
-                 s.paint_version = t.paint_version(c);
-                 s.paint = t.take_paint(c);
-                 s.heights = t.remove(c);
-             }
-             auto before = keep(state, std::move(held));
-             auto after = keep(state, snapshot(t, cells, edit_jobs(state)));
-             record(state, context, std::move(before), std::move(after), t.samples(), t.samples());
+             // What the tiles held is moved into the undo step, back into the terrain when the
+             // step is undone and into the step again when it is redone: no copy made and
+             // nothing freed, however many tiles (4,096 are 200 MB).
+             const std::shared_ptr<TileStates> held = keep(state, take_tiles(t, cells));
+             const auto out = std::make_shared<bool>(false); // the terrain has them (undone)
+             context.record(scene_change(
+                 state,
+                 [&state, held, out, samples = t.samples()] {
+                     Terrain& ground = state.scene.terrain;
+                     if (ground.empty()) ground.set_samples(samples);
+                     const usize n = ground.samples();
+                     bool fits = !*out;
+                     for (const TileState& s : *held) {
+                         fits = fits && s.heights && s.heights->size() == n * n && ground.find(s.cell) == nullptr &&
+                                (s.paint.empty() || s.paint.size() == n * n * world::k_paint_channels);
+                     }
+                     if (!fits) {
+                         // (Another spacing since, or ground there: as any step puts tiles back, by copies.)
+                         if (!*out) put_back(ground, *held, edit_jobs(state));
+                         return;
+                     }
+                     for (TileState& s : *held) {
+                         ground.restore(s.cell, std::move(*s.heights), s.version);
+                         s.heights.reset();
+                         if (!s.paint.empty()) ground.restore_paint(s.cell, std::move(s.paint), s.paint_version);
+                         s.paint = {};
+                     }
+                     *out = true;
+                 },
+                 [&state, held, out] {
+                     Terrain& ground = state.scene.terrain;
+                     if (*out) {
+                         std::vector<CellCoord> again;
+                         again.reserve(held->size());
+                         for (const TileState& s : *held) again.push_back(s.cell);
+                         *held = take_tiles(ground, again);
+                         *out = false;
+                     } else {
+                         for (const TileState& s : *held) ground.remove(s.cell);
+                     }
+                 }));
              return CommandResult::success({{"removed", cells.size()}, {"terrain_tiles", t.size()}});
          }});
 

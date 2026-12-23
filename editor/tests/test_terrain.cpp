@@ -1664,6 +1664,22 @@ GIANT_TEST("terrain commands: a big removal, import and their undo and redo keep
     GIANT_CHECK(f.run("undo").ok && same());
     GIANT_CHECK(f.run("redo").ok && t.empty());
     GIANT_CHECK(f.run("undo").ok && same());
+    {
+        // Undo and redo move the tiles: the very blocks go out of the terrain and come back.
+        const float* block = t.find({3, 4})->data();
+        const u8* paint = t.paint({5, 5}) != nullptr ? t.paint({5, 5})->data() : nullptr;
+        const u64 version = t.version({3, 4});
+        GIANT_CHECK(f.run("redo").ok && t.empty() && t.paints().empty());
+        GIANT_CHECK(f.run("undo").ok && same());
+        GIANT_CHECK(t.find({3, 4})->data() == block && t.version({3, 4}) == version);
+        GIANT_CHECK(paint == nullptr || t.paint({5, 5})->data() == paint);
+        // Ground come there meanwhile (outside the history): put back by copies, all as it was.
+        GIANT_CHECK(f.run("redo").ok && t.empty());
+        t.set({0, 0}, Terrain::Heights(usize{t.samples()} * t.samples(), 7.0f));
+        GIANT_CHECK(f.run("undo").ok && same());
+        GIANT_CHECK(f.run("redo").ok && t.empty());
+        GIANT_CHECK(f.run("undo").ok && same());
+    }
     // A RAW map over it all: the step keeps no copy of what it made until it is undone.
     const std::filesystem::path file = std::filesystem::temp_directory_path() / "giant_big_import.r16";
     {
