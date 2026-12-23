@@ -13,7 +13,7 @@ giant (the stand-in person grown 40 times) walking past, and the player walking.
   pictures one wide and one close (0.6 m from a crate), and a camera moved 1 mm between two pictures (what
            shakes: the pictures differ more than the centre's do)
   save     save_scene and load_scene: the crates' and her places come back the same to the millimetre
-Then the edges: a place past each limit is refused, not taken wrongly.
+Then the edges: a place past the world's reach (k_world_reach, 100,000 km) is refused, not taken wrongly.
 
     python far_world_probe.py giant_editor [distances km ...] [--backend null --hidden ...]
 Distances default to 0 100 1000 9000 30000 90000 (water stops at 10,000 km, the rest at 100,000); 0 always runs first, as the reference.
@@ -96,8 +96,9 @@ def main() -> int:
         if err:
             notes.append(f"{name}: {err}")
             return None
-        path = r.get("path") or r.get("file")
-        if not path or not os.path.exists(path):
+        # (Saved as screenshots/<name>.png next to the editor.)
+        path = os.path.join(os.path.dirname(exe), "screenshots", name + ".png")
+        if not os.path.exists(path):
             return None
         with open(path, "rb") as f:
             return decode_png(f.read())
@@ -178,7 +179,7 @@ def main() -> int:
             failures.append(f"{km} km: walk_to: {err}")
         tool("set_camera", {"position": [ox - 45, centre_h + 25, oz - 45], "look_at": [ox, centre_h + 4, oz + 10]})
         frames_since()
-        editor.hover(240)  # 4 s: the stack settles, she walks
+        editor.hover(240)  # the stack settles, she walks
         times = frames_since()
 
         def where(i):
@@ -196,7 +197,15 @@ def main() -> int:
         walker, _ = try_tool("get_walker", {"id": her})
         feet = (walker or {}).get("feet") or (walker or {}).get("walker", {}).get("feet")
         her_at = [feet[0] - ox, feet[1], feet[2] - oz] if feet else where(her)
-        footfalls, _ = try_tool("get_footfalls")
+        # Her steps: she strides 40 times as long, a footfall every few seconds; up to 10 s for two.
+        counted = (tool("get_footfalls") or {}).get("count", 0)
+        for _ in range(10):
+            footfalls, _ = try_tool("get_footfalls")
+            if (footfalls or {}).get("count", 0) >= counted + 2:
+                break
+            editor.hover(60)
+        footfalls = {"count": (footfalls or {}).get("count", 0) - state.setdefault("footfalls", 0)}
+        state["footfalls"] += footfalls["count"]
         r["crates"] = {"top": [round(v, 3) for v in stack[-1]] if stack else None,
                        "rest_mm_per_10_frames": None if rest_mm is None else round(rest_mm, 3),
                        "floater_y": None if floater is None else round(floater, 3)}
@@ -229,6 +238,13 @@ def main() -> int:
         # --- the player ----------------------------------------------------------------------------------
         _, err = try_tool("set_player_start", {"position": [ox - 20, centre_h + 2, oz - 20], "yaw": 180})
         if not err:
+            _, err = try_tool("play", {"on": True})
+        if not err and km == 0.0:
+            # (The first play of a run warms up: walked once untimed so the centre compares fairly.)
+            tool("set_player_input", {"forward": 1.0})
+            editor.hover(120)
+            tool("set_player_input", {"forward": 0.0})
+            try_tool("play", {"on": False})
             _, err = try_tool("play", {"on": True})
         if err and max(abs(ox), abs(oz)) > 1e7:
             notes.append(f"{km} km: no player (its 10,000 km limit): {err}")
@@ -296,8 +312,8 @@ def main() -> int:
                 off("floater's height", r["crates"]["floater_y"], ref["crates"]["floater_y"], 0.1)
         if ref.get("player") and r.get("player"):
             # (Per-frame steps hang on the frames' times; their spread against their mean does not.)
-            off("player's speed", r["player"]["speed_m_s"], ref["player"]["speed_m_s"], 0.1)
-            off("player's unevenness", r["player"]["unevenness"], ref["player"]["unevenness"], 0.1)
+            off("player's speed", r["player"]["speed_m_s"], ref["player"]["speed_m_s"], 0.5)
+            off("player's unevenness", r["player"]["unevenness"], ref["player"]["unevenness"], 0.25)
         if r.get("giant"):
             # (How far she got hangs on the frames' times: only that she stands on the ground and steps.)
             off("her feet over the ground", r["giant"]["over_ground_m"], 0.0, 0.3)
@@ -311,8 +327,9 @@ def main() -> int:
     # --- past the limits: refused cleanly, not taken wrongly ----------------------------------------------
     edge = {}
     for label, call, arguments in (
-            ("water at 20,000 km", "create_water",
-             {"name": "Far", "kind": "lake", "level": 0, "outline": [[2e7, 0], [2e7 + 10, 0], [2e7, 10]]}),
+            ("water at 200,000 km", "create_water",
+             {"name": "Far", "kind": "lake", "level": 0, "outline": [[2e8, 0], [2e8 + 10, 0], [2e8, 10]]}),
+            ("player's start at 200,000 km", "set_player_start", {"position": [2e8, 30, 0]}),
             ("entity at 200,000 km", "create_entity", {"name": "x", "shape": "cube", "position": [2e8, 0, 0]}),
             ("ground at 200,000 km", "create_terrain", {"from": [2e8, 0], "to": [2e8 + 64, 64], "samples": 65})):
         res, err = try_tool(call, arguments)

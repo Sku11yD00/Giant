@@ -197,7 +197,7 @@ std::optional<std::string> check_baked(const RecipeStep& step) {
         decals += b.decals.size();
         items += b.items.size();
         for (const BakedDecal& d : b.decals) {
-            const bool fits = std::isfinite(d.x) && std::isfinite(d.z) && std::abs(d.x) <= 1.0e7 && std::abs(d.z) <= 1.0e7 &&
+            const bool fits = std::isfinite(d.x) && std::isfinite(d.z) && std::abs(d.x) <= k_world_reach && std::abs(d.z) <= k_world_reach &&
                               std::isfinite(d.yaw) && d.along > 0.0f && d.along <= 64.0f && d.across > 0.0f &&
                               d.across <= 64.0f && d.shape <= 4 && d.opacity >= 0.0f && d.opacity <= 1.0f &&
                               d.roughness >= 0.0f && d.roughness <= 1.0f && d.softness >= 0.0f && d.softness <= 1.0f &&
@@ -215,7 +215,7 @@ std::optional<std::string> check_baked(const RecipeStep& step) {
         }
         for (const BakedItem& it : b.items) {
             const bool fits = it.layer < b.layers.size() && std::isfinite(it.x) && std::isfinite(it.z) &&
-                              std::abs(it.x) <= 1.0e7 && std::abs(it.z) <= 1.0e7 && it.scale > 0.0f && it.scale <= 1000.0f &&
+                              std::abs(it.x) <= k_world_reach && std::abs(it.z) <= k_world_reach && it.scale > 0.0f && it.scale <= 1000.0f &&
                               std::isfinite(it.yaw) && it.align >= 0.0f && it.align <= 1.0f && std::isfinite(it.sink) &&
                               std::abs(it.sink) <= 1000.0f;
             if (!fits) return "a baked item is out of range (or names no layer of its stretch)";
@@ -241,15 +241,15 @@ std::optional<std::string> check_recipe_step(const RecipeStep& step) {
         return "outline must be 3 to " + std::to_string(k_max_recipe_outline) + " points (or none)";
     }
     for (const GroundPoint& p : step.outline) {
-        if (!finite(p.x) || !finite(p.z) || std::abs(p.x) > 1.0e7 || std::abs(p.z) > 1.0e7) {
-            return "outline points must be within 10000 km of the origin";
+        if (!finite(p.x) || !finite(p.z) || std::abs(p.x) > k_world_reach || std::abs(p.z) > k_world_reach) {
+            return "outline points must be within 100,000 km of the origin";
         }
     }
     const auto height_ok = [](float v) { return std::isfinite(v) && std::abs(v) <= 10000.0f; };
     if (takes_map(step.kind)) {
         if (step.file.empty() || step.file.size() > 1024) return "file must be 1 to 1024 characters";
         for (const double v : {step.from.x, step.from.z, step.to.x, step.to.z}) {
-            if (!finite(v) || std::abs(v) > 1.0e7) return "from and to must be within 10000 km of the origin";
+            if (!finite(v) || std::abs(v) > k_world_reach) return "from and to must be within 100,000 km of the origin";
         }
         if (step.from.x == step.to.x || step.from.z == step.to.z) return "from and to must differ on x and on z";
         if (!height_ok(step.low) || !height_ok(step.high)) return "low and high must be within 10000 metres";
@@ -274,8 +274,8 @@ std::optional<std::string> check_recipe_step(const RecipeStep& step) {
         double length = 0.0;
         for (usize i = 0; i < step.path.size(); ++i) {
             const RecipePathPoint& p = step.path[i];
-            if (!finite(p.x) || !finite(p.z) || std::abs(p.x) > 1.0e7 || std::abs(p.z) > 1.0e7) {
-                return "path points must be within 10000 km of the origin";
+            if (!finite(p.x) || !finite(p.z) || std::abs(p.x) > k_world_reach || std::abs(p.z) > k_world_reach) {
+                return "path points must be within 100,000 km of the origin";
             }
             if (!(p.width >= 0.5f && p.width <= k_max_recipe_path_width)) {
                 return "a path point's width must be 0.5 to " + std::to_string(static_cast<int>(k_max_recipe_path_width)) +

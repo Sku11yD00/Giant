@@ -3502,7 +3502,12 @@ moved, turned off or given other numbers, and the ground follows.
 and kept private: callers see plain types (`BodyDesc` of box, sphere,
 capsule, convex hull and height-field parts; `BodyId`; `RayHit`). Jolt is
 built in double precision, so bodies sit at world positions tens of
-kilometres out without a moving origin. Steps are fixed at 1/60 s, at most
+kilometres out without a moving origin. A world reaches `k_world_reach`
+(core/math.h: 100,000 km from the origin along each axis) and every
+system refuses places past it alike; `tools/far_world_probe.py` builds
+and plays the same small world at the centre and out to there and
+compares (ground, bodies at rest, a lake, the player, a giant, pictures,
+saving). Steps are fixed at 1/60 s, at most
 four a call (the rest is dropped and counted, so a slow frame never
 snowballs into more work), and run on a `JobSystem` of their own: the
 editor gives physics half the cores, two to four, so it never waits on
