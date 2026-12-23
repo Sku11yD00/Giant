@@ -17,6 +17,7 @@
 #include "giant/core/types.h"
 #include "giant/geometry/mesh.h"
 
+#include <algorithm>
 #include <array>
 #include <span>
 #include <vector>
@@ -136,8 +137,15 @@ inline constexpr float k_piece_error_per_radius = 0.2f;
 inline constexpr usize k_piece_fewest = 4;
 // The fewest triangles a merged piece is thinned to (pieces of fewer keep theirs).
 inline constexpr usize k_piece_fewest_triangles = 2;
-// And how much of the way its originals' middles moved counts.
-inline constexpr float k_piece_error_per_move = 0.25f;
+// And how much of the way its originals' middles moved counts: a leaf may stand eight pixels from
+// where the two it stands for were, about its own size there. (At a quarter, a Fab maple's far
+// crown of 15,000 leaves stayed at its second level out to 100 m, 69,000 triangles for a crown
+// 130 pixels wide, the moves and not the size holding every level back: 2026-12-23.)
+inline constexpr float k_piece_error_per_move = 0.12f;
+// A merged piece's own error: by its size, and by how far its originals' middles moved.
+inline float piece_error(float radius, float moved) {
+    return std::max(k_piece_error_per_radius * radius, k_piece_error_per_move * moved);
+}
 // The share of a pair's area the merged piece takes: spread out, fewer, larger pieces overlap
 // less than the many they stand for, so the whole of both would cover more of the screen.
 inline constexpr float k_piece_area_kept = 0.95f;

@@ -35,6 +35,11 @@ inline constexpr float k_chop_deepest = 0.85f; // of the trunk's width, the stag
 // The part of a mesh between two heights (y; an infinite one: no cut that side): triangles
 // crossing a cut end there, their new corners shared along it.
 TriangleMesh slice_mesh(const TriangleMesh& mesh, float low, float high);
+// What of a cut mesh must stay in place at every detail, so its pieces go on meeting (one a vertex,
+// k_vertex_locked or 0; for build_clusters and simplify_part): the vertices at either height
+// (a trunk's cut edges), or those on an open edge (a notch's band and its wood, a stump).
+std::vector<u8> locks_at(const TriangleMesh& mesh, float low, float high, float within = 1e-4f);
+std::vector<u8> locks_on_edges(const TriangleMesh& mesh);
 
 // Where a trunk crosses a height: the middle of its outline there and its mean radius, from
 // the triangles crossing within `reach` metres of the y axis (then within twice the radius

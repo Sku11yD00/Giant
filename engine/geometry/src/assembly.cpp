@@ -130,7 +130,7 @@ TriangleMesh merge_leaves(const TriangleMesh& part, float error_limit, u32 leaf_
             for (const Vertex& v : big.corners) reach = std::max(reach, length(v.position - big.center));
             // (build_piece_clusters' measure: a merged leaf's size and how far its originals moved.)
             const float moved = std::max(a.moved + length(middle - a.center), b.moved + length(middle - b.center));
-            const float error = std::max({a.error, b.error, k_piece_error_per_radius * reach * grow, k_piece_error_per_move * moved});
+            const float error = std::max({a.error, b.error, piece_error(reach * grow, moved)});
             if (error > error_limit) { // this pair would show: both kept
                 next.push_back(std::move(a));
                 next.push_back(std::move(b));
@@ -268,7 +268,7 @@ u32 leaf_pieces(TriangleMesh& part, u32 most) {
     return static_cast<u32>(per);
 }
 
-TriangleMesh simplify_part(const TriangleMesh& part, float error, u32 leaf_triangles) {
+TriangleMesh simplify_part(const TriangleMesh& part, float error, u32 leaf_triangles, std::span<const u8> locked) {
     if (part.indices.size() < 3 || part.vertices.empty()) return part;
     if (!(error > 0.0f) || !std::isfinite(error)) return part;
     if (leaf_triangles > 0 && part.indices.size() % (3 * static_cast<usize>(leaf_triangles)) == 0) {
@@ -286,11 +286,20 @@ TriangleMesh simplify_part(const TriangleMesh& part, float error, u32 leaf_trian
     meshopt_remapIndexBuffer(indices.data(), part.indices.data(), n, remap.data());
     std::vector<u32> kept(n);
     float got = 0.0f;
-    usize count = meshopt_simplify(kept.data(), indices.data(), n, &vertices[0].position.x, unique, sizeof(Vertex), 0, error,
-                                   meshopt_SimplifyErrorAbsolute | meshopt_SimplifyPrune, &got);
+    // (Locked vertices by their welded places: locked if any corner there is.)
+    std::vector<unsigned char> stay;
+    if (locked.size() == part.vertices.size()) {
+        stay.assign(unique, 0);
+        for (usize v = 0; v < locked.size(); ++v) {
+            if (locked[v] != 0) stay[remap[v]] = 1;
+        }
+    }
+    usize count = meshopt_simplifyWithAttributes(kept.data(), indices.data(), n, &vertices[0].position.x, unique, sizeof(Vertex),
+                                                 nullptr, 0, nullptr, 0, stay.empty() ? nullptr : stay.data(), 0, error,
+                                                 meshopt_SimplifyErrorAbsolute | meshopt_SimplifyPrune, &got);
     // A part of many loose pieces (needles, small twigs) collapses little as a surface: sloppily
     // then, if that stays within the error.
-    if (count * 5 > n * 3 && n >= 3 * 64) {
+    if (count * 5 > n * 3 && n >= 3 * 64 && stay.empty()) {
         const float scale = meshopt_simplifyScale(&vertices[0].position.x, unique, sizeof(Vertex));
         if (scale > 0.0f) {
             std::vector<u32> sloppy(n);
@@ -327,7 +336,8 @@ TriangleMesh assembly_far_mesh(const Assembly& assembly, std::vector<u32>* trian
     for (usize p = 0; p < assembly.parts.size(); ++p) {
         const u32 leaf = p < assembly.leaf_triangles.size() ? assembly.leaf_triangles[p] : 0u;
         const float error = biggest[p] > 0.0f ? assembly.far_error / biggest[p] : 0.0f; // (unplaced: kept, unused)
-        simple.push_back(biggest[p] > 0.0f ? simplify_part(assembly.parts[p], error, leaf) : TriangleMesh{});
+        simple.push_back(biggest[p] > 0.0f ? simplify_part(assembly.parts[p], error, leaf, p < assembly.locked.size() ? std::span<const u8>(assembly.locked[p]) : std::span<const u8>{})
+                                           : TriangleMesh{});
     }
     if (triangles_kept != nullptr) {
         triangles_kept->clear();

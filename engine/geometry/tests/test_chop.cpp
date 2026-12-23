@@ -280,3 +280,47 @@ GIANT_TEST("chop: a trunk that is not round keeps its own bark round the notch")
         GIANT_CHECK(before < 0.9f * band && before > 0.3f * band);
     }
 }
+
+GIANT_TEST("chop: a cut trunk's edges stay in place when it is simplified, so the notch's band still meets it") {
+    // A bumpy trunk of many triangles: simplified to centimetres, its cut edges would wander.
+    TriangleMesh trunk = tube(0.3f, 0.25f, 6.0f, 0.0f, 0.0f, 96, 240);
+    for (Vertex& v : trunk.vertices) {
+        const float bump = 1.0f + 0.04f * std::sin(40.0f * v.position.y) * std::sin(9.0f * std::atan2(v.position.z, v.position.x));
+        v.position.x *= bump;
+        v.position.z *= bump;
+    }
+    const ChopMeshes c = make_chop_meshes(trunk);
+    GIANT_CHECK(c.ok);
+    const std::vector<u8> locks = locks_at(c.open, c.cut.center.y, c.over.center.y);
+    usize on_cut = 0;
+    for (const u8 l : locks) on_cut += l != 0;
+    GIANT_CHECK(on_cut >= 2 * 96);
+    const auto missing = [&](const TriangleMesh& simple) {
+        usize gone = 0;
+        for (usize v = 0; v < c.open.vertices.size(); ++v) {
+            if (locks[v] == 0) continue;
+            const Vec3 p = c.open.vertices[v].position;
+            bool found = false;
+            for (const Vertex& s : simple.vertices) {
+                const Vec3 d = s.position - p;
+                if (dot(d, d) < 1e-10f) {
+                    found = true;
+                    break;
+                }
+            }
+            gone += !found;
+        }
+        return gone;
+    };
+    const TriangleMesh held = simplify_part(c.open, 0.05f, 0, locks);
+    const TriangleMesh loose = simplify_part(c.open, 0.05f);
+    GIANT_CHECK(held.indices.size() * 4 < c.open.indices.size()); // (still simplified)
+    GIANT_CHECK(missing(held) == 0);
+    GIANT_CHECK(missing(loose) > 0); // (what the lock is for)
+    // A band's open edges are found: its foot and top rings and the wedge's lips, nothing inside.
+    const TriangleMesh& bark = c.notches[3].bark;
+    const std::vector<u8> edges = locks_on_edges(bark);
+    usize open = 0;
+    for (const u8 l : edges) open += l != 0;
+    GIANT_CHECK(edges.size() == bark.vertices.size() && open > 0 && open < bark.vertices.size());
+}

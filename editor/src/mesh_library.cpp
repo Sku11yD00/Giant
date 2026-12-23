@@ -973,6 +973,9 @@ bool apply_chop(const ChopName& name, std::optional<AssemblySource>& assembly, g
             kept.push_back(at);
         }
         a.placements = std::move(kept);
+        // Its cut edges stay where the notch's band and the cut faces meet them, at every detail.
+        a.locked.assign(a.parts.size(), {});
+        a.locked[source->part] = geometry::locks_at(a.parts[source->part], c.cut.center.y, c.over.center.y);
         return true;
     }
     const std::optional<world::Material> bark = assembly->look;
@@ -1076,6 +1079,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
     const std::optional<ChopName> chop = chop_name(path);
     const std::string& source_path = chop ? chop->base : path;
     std::optional<world::Material> chop_look;
+    std::vector<u8> chop_locks;
     bool choppable = false;
     if (source_path.starts_with(k_assembly_prefix) || is_assembly_file(source_path)) {
         std::string why;
@@ -1089,6 +1093,8 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
         imported.warnings.insert(imported.warnings.end(), assembly->warnings.begin(), assembly->warnings.end());
         if (chop) {
             if (!apply_chop(*chop, assembly, imported.mesh, chop_look, why)) return {nullptr, path + ": " + why};
+            // (A piece of the cut trunk keeps its open edges in place: they meet the other pieces'.)
+            if (!assembly) chop_locks = geometry::locks_on_edges(imported.mesh);
         } else {
             choppable = leaf_triangles == 0 && chop_source(path, assembly->assembly, true) != nullptr;
             if (choppable) chop_assembly(path, std::make_shared<const AssemblySource>(*assembly), true);
@@ -1217,7 +1223,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
     }
     // (A tree's leaves merge into fewer, larger ones far away, rather than simplify as a surface.)
     geometry::ClusterMesh clusters = leaf_triangles > 0 ? geometry::build_piece_clusters(imported.mesh, leaf_triangles)
-                                                        : geometry::build_clusters(imported.mesh);
+                                                        : geometry::build_clusters(imported.mesh, chop_locks.size() == imported.mesh.vertices.size() ? std::span<const u8>(chop_locks) : std::span<const u8>{});
     // (A Character Creator eye's upper lid, which way in its uvs: worked out while the
     // triangles are at hand.)
     // (And how far its opening reaches along that way: the eye occlusion shell over it, not drawn.)
@@ -1637,7 +1643,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
             const geometry::Assembly& a = assembly->assembly;
             for (usize p = 0; p < a.parts.size(); ++p) {
                 const u32 leaf = p < a.leaf_triangles.size() ? a.leaf_triangles[p] : 0u;
-                geometry::ClusterMesh part = leaf > 0 ? geometry::build_piece_clusters(a.parts[p], leaf) : geometry::build_clusters(a.parts[p]);
+                geometry::ClusterMesh part = leaf > 0 ? geometry::build_piece_clusters(a.parts[p], leaf) : geometry::build_clusters(a.parts[p], p < a.locked.size() ? std::span<const u8>(a.locked[p]) : std::span<const u8>{});
                 const render::MeshId id = part.empty() ? render::k_no_mesh : m_renderer->add_mesh(std::move(part));
                 if (id == render::k_no_mesh) {
                     m_renderer->remove_mesh(mesh->id);

@@ -883,7 +883,7 @@ ClusterMesh build_piece_clusters(const TriangleMesh& source, u32 piece_triangles
                     // pixel or two (the cover is kept): the error grows with the piece's size, and
                     // with how far the originals' middles moved.
                     const float moved = std::max(length(a.center - center), length(b.center - center));
-                    merged.error = std::max({a.error, b.error, k_piece_error_per_radius * merged.radius, k_piece_error_per_move * moved});
+                    merged.error = std::max({a.error, b.error, piece_error(merged.radius, moved)});
                     error = std::max(error, merged.error);
                     next.push_back(std::move(merged));
                     next_made_in.push_back(static_cast<i32>(group_index));

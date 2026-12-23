@@ -431,6 +431,51 @@ NotchMeshes make_notch(const TriangleMesh& band, const TrunkSection& low, const 
     return out;
 }
 
+std::vector<u8> locks_at(const TriangleMesh& mesh, float low, float high, float within) {
+    std::vector<u8> out(mesh.vertices.size(), 0);
+    for (usize v = 0; v < mesh.vertices.size(); ++v) {
+        const float y = mesh.vertices[v].position.y;
+        if (std::fabs(y - low) <= within || std::fabs(y - high) <= within) out[v] = 1;
+    }
+    return out;
+}
+
+std::vector<u8> locks_on_edges(const TriangleMesh& mesh) {
+    // Corners at one place count as one (a seam of normals or uvs is no open edge): an edge with
+    // one triangle is open.
+    struct Place {
+        i64 x, y, z;
+        bool operator==(const Place&) const = default;
+    };
+    struct Hash {
+        usize operator()(const Place& p) const {
+            return static_cast<usize>(p.x * 73856093) ^ static_cast<usize>(p.y * 19349663) ^ static_cast<usize>(p.z * 83492791);
+        }
+    };
+    std::unordered_map<Place, u32, Hash> places;
+    std::vector<u32> place(mesh.vertices.size());
+    for (usize v = 0; v < mesh.vertices.size(); ++v) {
+        const Vec3 p = mesh.vertices[v].position;
+        const Place key{std::llround(p.x * 1e4), std::llround(p.y * 1e4), std::llround(p.z * 1e4)};
+        place[v] = places.try_emplace(key, static_cast<u32>(places.size())).first->second;
+    }
+    std::unordered_map<u64, u32> edges;
+    const auto edge = [](u32 a, u32 b) { return (static_cast<u64>(std::min(a, b)) << 32) | std::max(a, b); };
+    for (usize t = 0; t + 2 < mesh.indices.size(); t += 3) {
+        for (usize k = 0; k < 3; ++k) {
+            const u32 a = place[mesh.indices[t + k]], b = place[mesh.indices[t + (k + 1) % 3]];
+            if (a != b) ++edges[edge(a, b)];
+        }
+    }
+    std::vector<u8> open(places.size(), 0);
+    for (const auto& [key, count] : edges) {
+        if (count == 1) open[key >> 32] = open[key & 0xffffffffu] = 1;
+    }
+    std::vector<u8> out(mesh.vertices.size(), 0);
+    for (usize v = 0; v < mesh.vertices.size(); ++v) out[v] = open[place[v]];
+    return out;
+}
+
 ChopMeshes make_chop_meshes(const TriangleMesh& trunk, float height, float notch, u32 stages) {
     ChopMeshes out;
     if (!std::isfinite(height) || !std::isfinite(notch) || !(notch > 0.0f) || stages < 2 || stages > 255) return out;
