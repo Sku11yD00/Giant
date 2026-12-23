@@ -7074,10 +7074,11 @@ it is edited. Wakes and rings round floating bodies wait
 for the effects part.
 
 Where a lip lands the surf throws up spray (`editor::WaterSurf`): each frame
-a few places round the camera (2,400 a second, within 90 m, thicker near)
+a few places round the camera (2,400 a second, within 60 m, evenly)
 are tried against the same numbers the shader draws the breakers from
 (`render::water_breakers`); one over the band of depths a lip lands in
-(0.45 to 0.8 of the breaking depth), on a bed that shelves 0.02 to 0.5,
+(0.55 to 0.85 of the breaking depth), on a bed that shelves 0.02 to 0.5,
+where the sea's mesh is fine enough for the shader to throw a lip,
 with a crest on it now, gives a burst of the built-in `splash` or `spray`
 thrown up and toward the shore, within the water's share of the particles.
 It does not follow the crests' wavering (a noise the shader alone has).

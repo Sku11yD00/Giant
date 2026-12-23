@@ -36,15 +36,16 @@ void WaterSurf::update(EffectsState& effects, const Ground& ground, double level
         const u32 seed = mix(static_cast<u32>(m_count) ^ mix(static_cast<u32>(m_count >> 32) + 0x51u));
         ++m_count;
         ++m_stats.tried;
-        // (Evenly by distance, so thicker near the camera.)
-        const double r = k_reach * unit(seed, 1);
+        // (Evenly over the ground: by distance they lay ten deep at the camera's feet.)
+        const double r = k_reach * std::sqrt(unit(seed, 1));
         const double angle = 6.283185307179586 * unit(seed, 2);
         const double x = camera.x + r * std::cos(angle);
         const double z = camera.z + r * std::sin(angle);
         const std::optional<double> here = ground(x, z);
         if (!here) continue;
         const double water = level - *here;
-        if (!(water > k_band_from * depth) || !(water < k_band_to * depth)) continue;
+        const double lands = static_cast<double>(breakers.lands);
+        if (!(water > lands * depth) || !(water < (lands + k_band) * depth)) continue;
         // The bed's rise over a few metres: the way to the shore, and whether a wave stands up on it.
         const double span = 3.0;
         const std::optional<double> east = ground(x + span, z);
@@ -56,6 +57,12 @@ void WaterSurf::update(EffectsState& effects, const Ground& ground, double level
         const double rise_z = (*south - *north) / (2.0 * span);
         const double shelving = std::sqrt(rise_x * rise_x + rise_z * rise_z);
         if (!(shelving >= k_shelving) || !(shelving <= k_steep)) continue;
+        // (As the shader: no lip where the sea's triangles are too coarse for the wave, and a wave no
+        // steeper than k_steepest of its length.)
+        const double wavelength = spacing / shelving;
+        if (!(2.2 * (0.03 * r + 0.02) / wavelength < k_coarse)) continue;
+        const double stands = std::min(height, k_steepest * wavelength);
+        if (!(stands >= k_least)) continue;
         // A crest here now? (Crests stand where depth / spacing + cycles is whole.)
         const double cycles = water / spacing + static_cast<double>(breakers.cycles);
         double a = cycles - std::floor(cycles);
@@ -63,24 +70,32 @@ void WaterSurf::update(EffectsState& effects, const Ground& ground, double level
         if (!(std::abs(a) < k_crest)) continue;
         const float shore_x = static_cast<float>(rise_x / shelving);
         const float shore_z = static_cast<float>(rise_z / shelving);
-        const float h = static_cast<float>(height);
+        const float h = static_cast<float>(stands);
         // (What a lip throws up as it lands: by the root of the height it fell.)
         const float speed = std::sqrt(2.0f * 9.81f * h);
         render::ParticleBurst b;
-        b.count = 3;
-        b.position = {x, level + 0.3 * height, z};
+        // (Mostly the white billows of the churned water, one in three a handful of drops.)
+        const bool drops = (seed >> 7) % 3u == 0u;
+        b.count = drops ? 9 : 3;
         b.spread = 0.35f * h + 0.15f;
+        // Where the lip lands: ahead of the crest by its lean and its throw, if that is still over water.
+        const double on = k_lean * wavelength + k_throw * stands;
+        const double ax = x + static_cast<double>(shore_x) * on;
+        const double az = z + static_cast<double>(shore_z) * on;
+        const std::optional<double> ahead = ground(ax, az);
+        const bool wet = ahead && *ahead < level - 0.05;
+        // (Born over the water, its spread with it: none under it.)
+        b.position = {wet ? ax : x, level + static_cast<double>(b.spread), wet ? az : z};
         const float lean = 0.7f; // (up, and on toward the shore as the wave runs)
         const float len = std::sqrt(1.0f + lean * lean);
         b.direction = {shore_x * lean / len, 1.0f / len, shore_z * lean / len};
         b.cone_degrees = 40.0f;
         b.speed_min = 0.35f * speed;
         b.speed_max = 0.8f * speed;
-        b.size_scale = std::clamp(0.5f + 0.6f * h, 0.5f, 1.6f);
+        // (Billows the wave's size: the look's own are a waterfall's, metres across.)
+        b.size_scale = drops ? 1.0f : std::clamp(0.6f * h, 0.15f, 0.7f);
         b.ground = level - 0.02;
         b.seed = seed;
-        // (Mostly the white billows of the churned water, one in three the drops.)
-        const bool drops = (seed >> 7) % 3u == 0u;
         if (effects.add_burst(drops ? "spray" : "splash", b, EffectsState::Share::water)) {
             ++m_stats.bursts;
             m_stats.spray += b.count;

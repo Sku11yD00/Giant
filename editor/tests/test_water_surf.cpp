@@ -16,6 +16,10 @@ namespace {
 WaterSurf::Ground beach(double slope) {
     return [slope](double x, double) { return std::optional<double>(-slope * x); };
 }
+// The same turned a quarter: falling south (z), the shore to the north.
+WaterSurf::Ground beach_south(double slope) {
+    return [slope](double, double z) { return std::optional<double>(-slope * z); };
+}
 
 struct Born {
     u32 particles = 0;
@@ -28,7 +32,7 @@ struct Born {
 };
 
 Born run(WaterSurf& surf, const WaterSurf::Ground& ground, const render::WaterBreakers& b, const DVec3& camera,
-         u32 frames = 120, double seconds = 1.0 / 60.0, double slope = 0.07) {
+         u32 frames = 120, double seconds = 1.0 / 60.0, double slope = 0.07, bool south = false) {
     EffectsState fx;
     world::Scene scene;
     Born out;
@@ -39,17 +43,26 @@ Born run(WaterSurf& surf, const WaterSurf::Ground& ground, const render::WaterBr
         for (const render::ParticleBurst& p : fx.take()) {
             ++out.bursts;
             out.particles += p.count;
-            const double water = slope * p.position.x;
-            if (water <= WaterSurf::k_band_from * b.depth || water >= WaterSurf::k_band_to * b.depth) out.in_band = false;
+            if (p.count != 3 && p.count != 9) out.in_band = false;
+            // (Born where the lip lands: on from the crest by its lean and throw. The crest is that far back.)
+            const double wavelength = b.spacing / slope;
+            const double stands = std::min(static_cast<double>(b.height), WaterSurf::k_steepest * wavelength);
+            const double on = WaterSurf::k_lean * wavelength + WaterSurf::k_throw * stands;
+            const double along = south ? p.position.z : p.position.x;
+            const double across_way = south ? p.direction.x : p.direction.z;
+            const double shore_way = south ? p.direction.z : p.direction.x;
+            const double water = slope * (along + on);
+            if (water <= b.lands * b.depth || water >= (b.lands + WaterSurf::k_band) * b.depth) out.in_band = false;
             const double cycles = water / b.spacing + b.cycles;
             double a = cycles - std::floor(cycles);
             if (a > 0.5) a -= 1.0;
             if (std::fabs(a) >= WaterSurf::k_crest) out.on_crest = false;
-            // (The shore is west: thrown up and toward it.)
-            if (!(p.direction.x < 0.0f) || !(p.direction.y > 0.5f) || std::fabs(p.direction.z) > 1e-4f) out.shoreward = false;
-            if (p.position.y < 0.0 || p.ground > 0.0) out.over_water = false;
-            out.x_min = std::min(out.x_min, p.position.x);
-            out.x_max = std::max(out.x_max, p.position.x);
+            // (The shore is where the ground rises, x or z falling: thrown up and toward it.)
+            if (!(shore_way < 0.0) || !(p.direction.y > 0.5f) || std::fabs(across_way) > 1e-4) out.shoreward = false;
+            if (p.position.y - static_cast<double>(p.spread) < -1e-6 || p.ground > 0.0 || slope * along <= 0.0) out.over_water = false;
+            if (p.size_scale > 1.0f) out.over_water = false;
+            out.x_min = std::min(out.x_min, along);
+            out.x_max = std::max(out.x_max, along);
         }
     }
     return out;
@@ -61,7 +74,8 @@ render::WaterBreakers breakers_at(double seconds) { return render::water_breaker
 
 GIANT_TEST("water surf: the breakers' numbers follow the sea's waves, its surf and the wind") {
     const render::WaterBreakers full = breakers_at(0.0);
-    GIANT_CHECK(std::fabs(full.depth - 1.5f) < 1e-5f && std::fabs(full.height - 1.05f) < 1e-5f && full.spacing == 0.8f);
+    // (water.slang's k_break_depth 1.5, k_breaker_height 0.7, k_surf_spacing 0.8, k_lip_to 0.55, k_surf_period 6.)
+    GIANT_CHECK(std::fabs(full.depth - 1.5f) < 1e-5f && std::fabs(full.height - 1.05f) < 1e-5f && full.spacing == 0.8f && full.lands == 0.55f);
     GIANT_CHECK(std::fabs(full.cycles + 0.25f) < 1e-6f);
     // (The surf's clock: a wave every 6 seconds.)
     GIANT_CHECK(std::fabs(breakers_at(3.0).cycles - 0.25f) < 1e-5f && std::fabs(breakers_at(6.0).cycles + 0.25f) < 1e-5f);
@@ -79,13 +93,25 @@ GIANT_TEST("water surf: spray is born on the band a lip lands in, under a crest,
     // (Over two seconds with the clock held: the crests stand still, the spray along them.)
     const render::WaterBreakers b = breakers_at(1.0);
     const Born born = run(surf, beach(0.07), b, {12.0, 2.0, 0.0});
-    GIANT_CHECK(born.bursts > 20 && born.particles == born.bursts * 3);
+    GIANT_CHECK(born.bursts > 20 && born.particles >= born.bursts * 3 && born.particles <= born.bursts * 9);
     GIANT_CHECK(born.in_band && born.on_crest && born.shoreward && born.over_water);
     GIANT_CHECK(surf.stats().tried > 0 && surf.stats().tried <= WaterSurf::k_most_tries);
     // The same again from the start: deterministic.
     WaterSurf again;
     const Born twin = run(again, beach(0.07), b, {12.0, 2.0, 0.0});
     GIANT_CHECK(twin.bursts == born.bursts && twin.x_min == born.x_min && twin.x_max == born.x_max);
+    // A beach facing the other way round the compass: the same, toward its own shore.
+    WaterSurf turned;
+    const Born south = run(turned, beach_south(0.07), b, {0.0, 2.0, 12.0}, 120, 1.0 / 60.0, 0.07, true);
+    GIANT_CHECK(south.bursts > 20 && south.in_band && south.on_crest && south.shoreward && south.over_water);
+    // As much a second whatever the frame rate (two seconds at 30 and at 120 frames a second).
+    WaterSurf slow, fast;
+    const Born at30 = run(slow, beach(0.07), b, {12.0, 2.0, 0.0}, 60, 1.0 / 30.0);
+    const Born at120 = run(fast, beach(0.07), b, {12.0, 2.0, 0.0}, 240, 1.0 / 120.0);
+    GIANT_CHECK(at30.bursts == born.bursts && at120.bursts == born.bursts);
+    // None where the sea's mesh is too coarse to carry a lip: from 50 m out at sea (still within reach).
+    WaterSurf far;
+    GIANT_CHECK(run(far, beach(0.07), b, {70.0, 2.0, 0.0}).bursts == 0);
 }
 
 GIANT_TEST("water surf: none paused, with no breakers, over a flat or sheer bed, far from the surf, or with bad numbers") {

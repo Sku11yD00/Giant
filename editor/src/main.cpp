@@ -2136,7 +2136,7 @@ int run(const Options& options) {
                 bool found = false;
                 for (const world::Water& w : state.scene.water) {
                     if (w.kind != world::WaterKind::sea || !w.visible || !(world::swell_scale(w) > 0.0f)) continue;
-                    if (found && static_cast<double>(w.level) <= sea) continue;
+                    if (!(world::surf_share(w) > 0.0f) || (found && static_cast<double>(w.level) <= sea)) continue;
                     found = true;
                     sea = static_cast<double>(w.level);
                     breakers = render::water_breakers(world::swell_scale(w), world::surf_share(w), weather.wind().velocity, water_seconds);
