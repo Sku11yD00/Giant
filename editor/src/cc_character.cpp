@@ -606,7 +606,13 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         // as they are, her 0.65 and 0.8 drew both darker than Character Creator 5 does), the white
         // darkening toward the corners toward its Eye Corner Darkness Color (bytes, taken as linear as
         // hair's colours are), and the whole eye wet at its sclera's and iris's roughness.
-        eye.white_brightness = unit(std::pow(std::max(cc.number("ScleraBrightness", 1.0), 0.0), 0.65), 0.0, 2.0);
+        // (The white x1.25 over that: her white against her iris then matches the owner's Character
+        // Creator 5 close-up best, of 0.756 to 0.95 tried with the iris at 1.2, 1 and 0.9, measured
+        // across the eye on his PC, 2026-12-23.)
+        // (A file with no ScleraBrightness: the engine's 1.)
+        if (const double sclera = cc.number("ScleraBrightness", -1.0); sclera >= 0.0) {
+            eye.white_brightness = unit(1.25 * std::pow(sclera, 0.65), 0.0, 2.0);
+        }
         // (A file with no Iris Color Brightness: the engine's 1, not Character Creator's default 1 x 1.5.)
         eye.iris_brightness = unit(1.5 * cc.number("Iris Color Brightness", 1.0 / 1.5), 0.0, 2.0);
         // The corners' shade as its shader masks it: wholly that colour from Shadow Radius x

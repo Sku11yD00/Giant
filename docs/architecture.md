@@ -4406,7 +4406,8 @@ parts):
   the white at "ScleraBrightness" to the power 0.65 and the iris at 1.5 x
   "Iris Color Brightness" (0.65 and 0.8 on the owner's character, drawn at
   0.76 and 1.2; taken as they are, both drew darker than Character Creator
-  5), the iris darkened as that importer darkens it by "Limbus Dark Scale"
+  5), the white then x1.25 (0.95 for her: her white against her iris
+  matched his Character Creator 5 close-up best, measured across the eye), the iris darkened as that importer darkens it by "Limbus Dark Scale"
   (wholly, smoothly from 0.01^0.2 / scale of its 0.15 iris out over
   2 (0.5^0.2 - 0.01^0.2) / scale: 0.53 to 1.79 iris radii for the owner's
   scale of 5, a soft dark edge inside the iris; taken as one depth where

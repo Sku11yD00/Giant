@@ -237,7 +237,7 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
         GIANT_CHECK(std::abs(cornea.eye->limbal - 0.04f / 0.15f) < 1e-6f);
         GIANT_CHECK(cornea.eye->shade == 1.0f && std::abs(cornea.eye->shade_to - 0.279f * 0.93f) < 1e-5f &&
                     std::abs(cornea.eye->shade_from - 0.5f * 0.279f * 0.93f) < 1e-5f);
-        GIANT_CHECK(std::abs(cornea.eye->white_brightness - static_cast<float>(std::pow(0.65, 0.65))) < 1e-6f &&
+        GIANT_CHECK(std::abs(cornea.eye->white_brightness - static_cast<float>(1.25 * std::pow(0.65, 0.65))) < 1e-6f &&
                     std::abs(cornea.eye->iris_brightness - 1.2f) < 1e-6f);
         GIANT_CHECK(std::abs(cornea.eye->shade_color.x - 134.0f / 255.0f) < 1e-6f &&
                     std::abs(cornea.eye->shade_color.z - 109.0f / 255.0f) < 1e-6f);
