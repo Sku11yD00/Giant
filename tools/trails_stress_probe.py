@@ -627,12 +627,51 @@ def main() -> int:
         row("J hard", ms=round(ms))
         views("hard")
 
+    def section_k():
+        """What a dark streak on a road's surface is made by (a real GPU): the same view with shadows, occlusion,
+        bounce light and edge samples off in turn, and each debug view."""
+        if not real:
+            row("K skipped", why="no real GPU")
+            return
+        ground(size=256)
+        main_path = [{"x": -220 + 11 * k, "z": 50 * math.sin(k * 0.22), "width": 7} for k in range(41)]
+        tool("set_terrain_layers", {"layers": [{"base_color": [0.16, 0.32, 0.08], "tiling": 4.0},
+                                               {"base_color": [0.45, 0.36, 0.24], "tiling": 4.0}]})
+        tool("set_ground_recipe", {"steps": [{"kind": "path", "name": "main road", "path": main_path,
+                                              "surface": "road", "layer": 1, "falloff": 6}]})
+        tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
+        b = main_path[14]
+
+        def shot(name, position=None, look=None):
+            position = position or [b["x"] - 1, 1.0, b["z"] - 6.5]
+            look = look or [b["x"] + 3, 0, b["z"] - 3.5]
+            h = heights([[position[0], position[2]], [look[0], look[2]]])
+            eye = [position[0], (h[0] or 0) + position[1], position[2]]
+            tool("set_camera", {"position": eye, "look_at": [look[0], (h[1] or 0) + 0.2, look[2]]})
+            time.sleep(1.0)
+            editor.hover(40)
+            tool("capture_screenshot", {"max_width": 1920, "file_name": f"streak_{name}"})
+            row(f"K {name}")
+        shot("base")
+        shot("nearer", [b["x"] - 0.5, 0.6, b["z"] - 4.5], [b["x"] + 2, 0, b["z"] - 1.5])
+        shot("above", [b["x"] + 1, 5, b["z"] - 2.1], [b["x"] + 1.3, 0, b["z"] - 2])
+        for key in ("shadows", "ambient_occlusion", "gi", "multisampling", "reflections", "screen_space_reflections"):
+            try:
+                tool("set_render_settings", {key: False})
+                shot(f"no_{key}")
+                tool("set_render_settings", {key: True})
+            except Exception as error:  # (a setting this build does not know)
+                row(f"K {key} refused", why=str(error)[:120])
+        for hours in (9, 12):
+            tool("set_time", {"on": True, "hours": hours, "day": 172, "latitude": 48, "speed": 1.0})
+            shot(f"hour_{hours}")
+
     try:
         info = tool("get_engine_info")
         row("start", adapter=info.get("adapter"), backend=info.get("backend"), version=info.get("version"))
         for letter, fn in (("A", section_a), ("B", section_b), ("C", section_c), ("D", section_d),
                            ("E", section_e), ("F", section_f), ("G", section_g), ("H", section_h),
-                           ("I", section_i), ("J", section_j)):
+                           ("I", section_i), ("J", section_j), ("K", section_k)):
             if letter in sections:
                 safe(letter, fn)
         errors = [line for line in tool("get_log").get("lines", []) if "error" in str(line).lower()][:20]
