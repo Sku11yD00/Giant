@@ -4371,10 +4371,8 @@ parts):
   scatter the JSON's radius (read as centimetres). `RLSSS`: the same at
   half strength;
 - eyes (`RLEye`): the engine's eye look with the painted iris, at the
-  share of the image Character Creator paints it to: measured in the
-  colour map where its iris meets the white (cc_painted_iris_radius), else
-  0.147 of the JSON's "Sclera UV Radius" (the owner's export: 0.124
-  measured, 0.158 by the formula). The cornea's mesh is drawn as the eye when it has
+  share of the image Character Creator paints it to (0.147 of the JSON's
+  "Sclera UV Radius"). The cornea's mesh is drawn as the eye when it has
   a colour map, and the eyeball under it is then no part at all; else
   the eyeball is the eye and the cornea no part. As Character Creator
   draws it: the white at "ScleraBrightness" and the iris at "Iris Color
