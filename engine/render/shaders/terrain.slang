@@ -104,7 +104,7 @@ static const float k_macro_period = 4096.0;   // metres: camera_xz's (renderer.c
 // again and turned a half in patches of their own: sixteen places and four directions, so the same stone does not stand in
 // rows a repeat apart. One sample a texture inside a patch, two over its thin edges (four where two cross).
 static const float k_patch_repeats = 0.9;
-static const float k_patch_edge = 0.02;
+static const float k_patch_edge = 0.01;
 static const float2 k_patch_turned = float2(0.37, 0.61);
 static const float2 k_patch_moved = float2(0.47, 0.53);
 static const float2 k_patch_moved_again = float2(0.25, 0.75);

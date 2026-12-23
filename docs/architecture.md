@@ -508,9 +508,10 @@ an offline cooker can use it without a device.
   stone is in line with its copies (with the first two rules alone one
   big stone an image still showed as a grid a repeat apart from a low
   eye at 5 to 20 m). A pixel inside a patch takes one sample a texture
-  as before; over the patches' thin edges (0.02 of the noise either side
-  of its middle, its last hundredths counted as one way: about a quarter
-  of the ground) two ways are mixed, four where
+  as before; over the patches' thin edges (0.01 of the noise either side
+  of its middle, about 6 cm at 2 m tiling, its last hundredths counted
+  as one way: about a tenth of the ground; at 0.02 it was a fifth, and
+  a scan of fine detail looked softer near the eye, with doubled spots) two ways are mixed, four where
   two edges cross (a third rule's edge there is whole: four ways at most). The relief (GroundRelief's `relief_at`) reads its
   image by the same rule, so a stone's colour stays on its bump, and its tiles are made again when a layer's far
   tiling goes on or off; a layer's edge against the one under it is
