@@ -711,6 +711,7 @@ ClusterMesh build_piece_clusters(const TriangleMesh& source, u32 piece_triangles
     std::vector<i32> made_in(piece_count, -1);
     std::vector<clodGroup> clod_groups;
     u32 depth = 0;
+    usize pieces_before = std::numeric_limits<usize>::max();
     for (;;) {
         // Clusters of nearby pieces.
         std::vector<Vec3> centers(pieces.size());
@@ -747,7 +748,12 @@ ClusterMesh build_piece_clusters(const TriangleMesh& source, u32 piece_triangles
             }
             groups.push_back(std::move(clusters));
         }
-        const bool last = groups.size() <= 1;
+        // The coarsest level: one group whose pieces are few, or would not merge further. (It used
+        // to be the first level of one group, whatever it held: a twig of sixteen leaves had no
+        // coarser level at all, and a crown never fewer than a group's worth of leaves, some
+        // hundreds of triangles a tree however far.)
+        const bool last = groups.size() <= 1 && (pieces.size() <= k_piece_fewest || pieces.size() >= pieces_before);
+        pieces_before = pieces.size();
         std::vector<Piece> next;
         std::vector<i32> next_made_in;
         for (std::vector<Made>& clusters : groups) {

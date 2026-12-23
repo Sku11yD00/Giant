@@ -225,6 +225,14 @@ GIANT_TEST("assembly: a pack's twig of separate leaves is found as pieces, stalk
     // As pieces it merges two by two; as a surface it kept every leaf.
     const TriangleMesh far = simplify_part(pieces, 0.5f, 5);
     GIANT_CHECK(far.indices.size() % 15 == 0 && far.indices.size() <= pieces.indices.size() / 2);
+    // And a twig that small has coarser levels of its own, down to a few leaves (a mesh of one
+    // group of pieces had none: a crown of such twigs drew every leaf at any distance).
+    const ClusterMesh levels = build_piece_clusters(pieces, 5);
+    u32 coarsest = 0;
+    for (const Cluster& c : levels.clusters) {
+        if (levels.groups[c.group].depth + 1 == levels.levels) coarsest += c.triangle_count;
+    }
+    GIANT_CHECK(levels.levels >= 2 && coarsest <= 5 * k_piece_fewest && coarsest >= 5);
     // Not a twig of leaves: one joined surface, leaves of unlike counts, leaves too big.
     TriangleMesh sheet = grid(4);
     GIANT_CHECK(leaf_pieces(sheet) == 0);

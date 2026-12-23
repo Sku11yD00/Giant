@@ -132,6 +132,8 @@ ClusterMesh build_piece_clusters(const TriangleMesh& mesh, u32 piece_triangles);
 // move drew a wood's edge with 70 million triangles at 4K; at half of each it is 20 million and
 // the crowns looked the same at 40, 100 and 250 m: the owner's machine, 2026-12-08.)
 inline constexpr float k_piece_error_per_radius = 0.2f;
+// The fewest pieces a mesh of pieces is merged down to (its coarsest level).
+inline constexpr usize k_piece_fewest = 4;
 // And how much of the way its originals' middles moved counts.
 inline constexpr float k_piece_error_per_move = 0.25f;
 // The share of a pair's area the merged piece takes: spread out, fewer, larger pieces overlap
