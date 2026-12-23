@@ -5,7 +5,8 @@ they were made for (tools/unreal_ground_ref.py takes those, same views and sun).
 
 Env: GROUND_SETS: a folder with one folder a surface (unpacked texture sets: local test files,
 never committed), GROUND_TILING metres a repeat (default 2), GROUND_RELIEF metres (default 0.3;
-0: none), GROUND_ONLY: surface names to take, comma separated (default all, at most 8).
+0: none), GROUND_ONLY: surface names to take, comma separated (default all, at most 8),
+GROUND_DIAG=1: after the plain views, the same with one light or setting changed at a time.
 Run beside gate_common.py. Pictures go to screenshots/ground_<surface>_<view>[_<variant>].png;
 the views and the sun are printed, and written to ground_views.json for the other engine."""
 import json
@@ -73,13 +74,57 @@ def main() -> int:
                 if not pending and not r.get("building"):
                     return
 
-        def shots(surface, variant):
+        def shots(surface, variant, only=()):
             for name, eye, look in VIEWS:
+                if only and name not in only:
+                    continue
                 tool("set_camera", {"position": [eye[0], y + eye[1], eye[2]], "look_at": [look[0], y + look[1], look[2]]})
                 editor.hover(240)
                 file = f"ground_{surface}_{name}" + (f"_{variant}" if variant else "")
                 tool("capture_screenshot", {"max_width": 3840, "file_name": file})
                 print(f"ground: took {file}", flush=True)
+
+        def diagnose(surface, plain):
+            """Where the look comes from (GROUND_DIAG=1): the plain views again with one thing changed
+            at a time, each put back after its pictures."""
+            def step(name, change, back):
+                try:
+                    change()
+                    editor.hover(120)
+                    shots(surface, "diag_" + name, ("down", "stand", "graze"))
+                except Exception as e:  # noqa: BLE001
+                    print(f"ground: diag {name}: {e}", flush=True)
+                finally:
+                    back()
+                    editor.hover(60)
+
+            def render(name, on, off):
+                step(name, lambda: tool("set_render_settings", on), lambda: tool("set_render_settings", off))
+
+            now = tool("get_render_settings")
+            print(f"ground: render settings {json.dumps(now)}", flush=True)
+            for view in ("diffuse_light", "specular_light", "bounce_light", "lighting"):
+                render(view, {"debug_view": view}, {"debug_view": "lit"})
+            render("linear", {"tone_mapper": "linear"}, {"tone_mapper": "pbr_neutral"})
+            for off in ("reflections", "gi", "ambient_occlusion", "physical_sky", "bloom", "auto_exposure",
+                        "contact_shadows"):
+                if now.get(off, True):
+                    render("no_" + off, {off: False}, {off: True})
+            step("no_ambient", lambda: tool("set_lighting", {"ambient_intensity": 0.0}),
+                 lambda: tool("set_lighting", {"ambient_intensity": light.get("ambient_intensity", 0.6)}))
+            maps = plain["maps"]
+            for name, without in (("no_rough_ao", ("roughness", "roughness_metal", "occlusion")), ("no_normal", ("normal",))):
+                less = dict(plain, maps={k: v for k, v in maps.items() if k not in without})
+
+                def put(layer=less):
+                    tool("set_terrain_layers", {"layers": [layer]})
+                    wait()
+
+                def put_back():
+                    tool("set_terrain_layers", {"layers": [plain]})
+                    wait()
+
+                step(name, put, put_back)
 
         for surface in surfaces:
             folder = os.path.join(base, surface)
@@ -113,9 +158,13 @@ def main() -> int:
             shots(surface, "")
             # Against the other engine's plain tiled plane: no relief, images one way everywhere.
             tool("set_terrain_relief", {"on": False})
-            tool("set_terrain_layers", {"layers": [dict(layer, patches=False, far_tiling=1)]})
+            plain = dict(layer, patches=False, far_tiling=1)
+            tool("set_terrain_layers", {"layers": [plain]})
             wait()
             shots(surface, "plain")
+            if os.environ.get("GROUND_DIAG"):
+                diagnose(surface, plain)
+                continue
             # The other engine's tone curve is nearer ACES than ours: the same plain views with it.
             tool("set_render_settings", {"tone_mapper": "aces"})
             shots(surface, "plain_aces")
