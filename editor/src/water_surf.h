@@ -1,5 +1,5 @@
 // A sea's breakers throw up spray (water realism: the current water): where
-// a wave's lip lands on the water ahead of it, white billows and drops are
+// a wave's lip lands on the water ahead of it, a veil of fine spray and drops are
 // thrown up and on toward the shore, made by itself from the sea and the
 // ground under it, nothing placed by hand.
 //
