@@ -171,6 +171,26 @@ std::vector<ParticleLook> make_looks() {
         out.push_back(l);
     }
     {
+        // What a breaker throws off its crest as it lands: a thin white veil of fine spray, gone in a second
+        // (the fall's `splash`, billows metres across that hang for three, stood over the surf as a row of
+        // round puffs: PC water_ocean11).
+        ParticleLook l = look("surf_spray");
+        l.life_min = 0.45f;
+        l.life_max = 1.1f;
+        l.size_start = 0.3f;
+        l.size_end = 1.4f;
+        l.color_start = {0.97f, 0.98f, 1.0f};
+        l.color_end = {0.93f, 0.96f, 1.0f};
+        l.opacity_start = 0.55f;
+        l.opacity_end = 0.0f;
+        l.gravity = 0.55f;
+        l.drag = 2.2f;
+        l.wind = 0.8f;
+        l.wobble = 0.15f;
+        l.soft = 0.35f;
+        out.push_back(l);
+    }
+    {
         ParticleLook l = look("embers"); // glowing flecks drifting up from a fire
         l.life_min = 2.0f;
         l.life_max = 4.0f;
@@ -366,6 +386,12 @@ std::vector<Effect> make_effects() {
         out.push_back({"dust_kick", {e}, 0.0f, {}});
     }
     out.push_back({"spray", {emitter("spray", 0.0f, 60, 25.0f, 3.0f, 6.0f, true)}, 0.0f, {}});
+    {
+        Emitter e = emitter("surf_spray", 0.0f, 8, 45.0f, 1.5f, 4.0f, true);
+        e.shape = EmitterShape::sphere;
+        e.size = {0.5f, 0.0f, 0.0f};
+        out.push_back({"surf_spray", {e}, 0.0f, {}});
+    }
     {
         Emitter e = emitter("mist", 8.0f, 0, 180.0f, 0.1f, 0.4f, false);
         e.shape = EmitterShape::box;

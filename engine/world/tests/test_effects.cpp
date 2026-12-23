@@ -56,7 +56,7 @@ Effect vent() {
 } // namespace
 
 GIANT_TEST("effects: the built-in library is whole, valid, and every look its effects name is there") {
-    const std::set<std::string> names = {"smoke", "fire", "sparks", "dust_kick", "spray", "mist", "splash", "embers", "debris_chips",
+    const std::set<std::string> names = {"smoke", "fire", "sparks", "dust_kick", "spray", "surf_spray", "mist", "splash", "embers", "debris_chips",
                                            "splinters", "leaves", "rain_splash", "grit", "pulse_sparkle", "pulse_aura"};
     std::set<std::string> looks, effects;
     for (const ParticleLook& l : built_in_particle_looks()) {
