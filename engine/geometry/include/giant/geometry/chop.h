@@ -35,6 +35,11 @@ inline constexpr float k_chop_deepest = 0.85f; // of the trunk's width, the stag
 // The part of a mesh between two heights (y; an infinite one: no cut that side): triangles
 // crossing a cut end there, their new corners shared along it.
 TriangleMesh slice_mesh(const TriangleMesh& mesh, float low, float high);
+// What of a cut mesh must stay in place at every detail, so its pieces go on meeting (one a vertex,
+// k_vertex_locked or 0; for build_clusters and simplify_part): the vertices at either height
+// (a trunk's cut edges), or those on an open edge (a notch's band and its wood, a stump).
+std::vector<u8> locks_at(const TriangleMesh& mesh, float low, float high, float within = 1e-4f);
+std::vector<u8> locks_on_edges(const TriangleMesh& mesh);
 
 // Where a trunk crosses a height: the middle of its outline there and its mean radius, from
 // the triangles crossing within `reach` metres of the y axis (then within twice the radius
@@ -62,6 +67,11 @@ struct NotchMeshes {
 // outlines, so one made for a yaw is not another's turned unless the trunk is round.
 NotchMeshes make_notch(const TrunkSection& low, const TrunkSection& high, u32 stage, u32 stages = k_chop_stages,
                        u32 sides = k_chop_sides, float yaw = 0.0f);
+// The same, its bark the trunk's own: `band` (the trunk between the two sections, as slice_mesh
+// gives it) without what the wedge takes, so the bark round a notch is the tree's, shape and
+// texture, with no seam where the band meets the trunk above and below.
+NotchMeshes make_notch(const TriangleMesh& band, const TrunkSection& low, const TrunkSection& high, u32 stage,
+                       u32 stages = k_chop_stages, u32 sides = k_chop_sides, float yaw = 0.0f);
 // Whether a section is round enough that a notch's band made for one yaw can be turned to any.
 bool round_enough(const TrunkSection& s);
 // The ways a notch opens on a trunk that is not round (even steps of yaw; the nearest is drawn).

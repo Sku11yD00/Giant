@@ -64,6 +64,173 @@ def export_asset(obj, filename, options=None):
     return bool(ok) and os.path.exists(filename)
 
 
+def read_radiance(path):
+    """A Radiance .hdr file as (width, height, rows of (r, g, b, e) bytes objects per row)."""
+    with open(path, "rb") as f:
+        data = f.read()
+    at = data.index(b"\n\n") + 2
+    end = data.index(b"\n", at)
+    words = data[at:end].split()
+    height, width = int(words[1]), int(words[3])
+    at = end + 1
+    rows = []
+    for _ in range(height):
+        if width < 8 or width > 32767 or data[at] != 2 or data[at + 1] != 2:
+            raise ValueError("not a run-length Radiance file")
+        at += 4
+        channels = []
+        for _c in range(4):
+            out = bytearray()
+            while len(out) < width:
+                n = data[at]
+                if n > 128:
+                    out += bytes([data[at + 1]]) * (n - 128)
+                    at += 2
+                else:
+                    out += data[at + 1:at + 1 + n]
+                    at += 1 + n
+            channels.append(bytes(out))
+        rows.append(channels)
+    return width, height, rows
+
+
+def write_png(path, width, height, rows):
+    import struct
+    import zlib
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+
+    raw = b"".join(b"\x00" + row for row in rows)
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) +
+                chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+
+
+def read_exr(path):
+    """An OpenEXR file of scan lines, not compressed or zip (what Unreal writes): (width, height,
+    {channel: list of floats, rows top down}). Raises ValueError for any other kind."""
+    import itertools
+    import struct
+    import zlib
+
+    with open(path, "rb") as f:
+        data = f.read()
+    if struct.unpack_from("<I", data, 0)[0] != 20000630 or data[5] & 0x1A:
+        raise ValueError("not a plain scan line OpenEXR file")
+    at = 8
+    head = {}
+    while data[at] != 0:
+        end = data.index(b"\0", at)
+        name = data[at:end].decode("ascii")
+        at = end + 1
+        end = data.index(b"\0", at)
+        at = end + 1
+        size = struct.unpack_from("<i", data, at)[0]
+        head[name] = data[at + 4:at + 4 + size]
+        at += 4 + size
+    at += 1
+    compression = head["compression"][0]
+    if compression not in (0, 2, 3):
+        raise ValueError("OpenEXR compression %d is not read here" % compression)
+    x0, y0, x1, y1 = struct.unpack("<4i", head["dataWindow"])
+    width, height = x1 - x0 + 1, y1 - y0 + 1
+    channels = []  # (name, bytes a value, struct letter), in the file's order
+    c = head["channels"]
+    i = 0
+    while c[i] != 0:
+        end = c.index(b"\0", i)
+        kind, _linear, xs, ys = struct.unpack_from("<iB3xii", c, end + 1)
+        if xs != 1 or ys != 1 or kind not in (0, 1, 2):
+            raise ValueError("a channel sampled apart")
+        channels.append((c[i:end].decode("ascii"), (4, 2, 4)[kind], ("I", "e", "f")[kind]))
+        i = end + 17
+    row_bytes = width * sum(n for _, n, _ in channels)
+    per_chunk = 16 if compression == 3 else 1
+    chunks = (height + per_chunk - 1) // per_chunk
+    offsets = struct.unpack_from("<%dQ" % chunks, data, at)
+    out = {name: [0.0] * (width * height) for name, _, _ in channels}
+    for offset in offsets:
+        y, size = struct.unpack_from("<ii", data, offset)
+        raw = data[offset + 8:offset + 8 + size]
+        lines = min(per_chunk, y1 - y + 1)
+        if compression and size < lines * row_bytes:
+            packed = zlib.decompress(raw)
+            # (Zip's own filter undone: each byte a step from the last, then the halves woven.)
+            summed = bytes(itertools.accumulate(packed, lambda a, b: (a + b - 128) & 255))
+            half = (len(summed) + 1) // 2
+            raw = bytearray(len(summed))
+            raw[0::2] = summed[:half]
+            raw[1::2] = summed[half:]
+            raw = bytes(raw)
+        p = 0
+        for line in range(lines):
+            row = (y - y0 + line) * width
+            for name, n, letter in channels:
+                out[name][row:row + width] = struct.unpack_from("<%d%s" % (width, letter), raw, p)
+                p += width * n
+    return width, height, out
+
+
+def float_rows(width, height, red, green, blue):
+    """Rows of 8-bit RGB from three lists of floats: 0 to 1 as they are, or -1 to 1 (a normal kept
+    signed) moved to 0 to 1."""
+    def finite(channel):  # (a pixel that is no number, or endless: 0)
+        return [v if -1e30 < v < 1e30 else 0.0 for v in channel]
+
+    red, green, blue = finite(red), finite(green), finite(blue)
+    low = min(min(red), min(green), min(blue))
+    scale, offset = (127.5, 127.5) if low < -0.01 else (255.0, 0.0)
+    rows = []
+    for y in range(height):
+        row = bytearray(3 * width)
+        for k, channel in enumerate((red, green, blue)):
+            row[k::3] = bytes(min(255, max(0, int(v * scale + offset + 0.5))) for v in channel[y * width:(y + 1) * width])
+        rows.append(bytes(row))
+    return rows
+
+
+def export_float_texture(texture, filename, note=None):
+    """A texture the PNG exporter refuses (kept as floats: a normal or roughness map marked HDR): out as
+    OpenEXR or Radiance .hdr, whichever Unreal has an exporter for, then written as an 8-bit PNG of
+    its values as they are (no curve). `note`: a list that gets a line for each way that failed."""
+    stem = os.path.splitext(filename)[0]
+    for extension in (".exr", ".hdr"):
+        between = stem + extension
+        try:
+            if not export_asset(texture, between):
+                if note is not None:
+                    note.append("no %s export" % extension)
+                continue
+            if extension == ".exr":
+                width, height, found = read_exr(between)
+                red = found.get("R") or found.get("Y")
+                if red is None:
+                    raise ValueError("no R or Y channel (%s)" % ",".join(sorted(found)))
+                rows = float_rows(width, height, red, found.get("G", red), found.get("B", red))
+            else:
+                width, height, lines = read_radiance(between)
+                tables = {}
+                rows = []
+                for r, g, b, e in lines:
+                    row = bytearray(3 * width)
+                    for x in range(width):
+                        scale = tables.get(e[x])
+                        if scale is None:
+                            scale = tables[e[x]] = 255.0 * 2.0 ** (e[x] - 136) if e[x] else 0.0
+                        row[3 * x] = min(255, int(r[x] * scale + 0.5))
+                        row[3 * x + 1] = min(255, int(g[x] * scale + 0.5))
+                        row[3 * x + 2] = min(255, int(b[x] * scale + 0.5))
+                    rows.append(bytes(row))
+            write_png(filename, width, height, rows)
+            os.remove(between)
+            return os.path.exists(filename)
+        except Exception as e:  # (the file between is left beside, to be looked at)
+            if note is not None:
+                note.append("%s: %s" % (extension, e))
+    return False
+
+
 def gltf_options(lod):
     o = unreal.GLTFExportOptions()
     for key, value in [("export_uniform_scale", 0.01), ("export_vertex_colors", True),
@@ -421,7 +588,16 @@ def main():
                 ok = export_asset(texture, os.path.join(out_dir, file))
             except Exception as e:
                 report["errors"].append("%s: %s" % (path, e))
-            rec = {"asset": path, "file": file, "ok": ok}
+            floats = False
+            tried = []
+            if not ok:
+                try:
+                    ok = floats = export_float_texture(texture, os.path.join(out_dir, file), tried)
+                except Exception as e:
+                    report["errors"].append("%s: as floats: %s" % (path, e))
+            rec = {"asset": path, "file": file, "ok": ok, "from_floats": floats}
+            if tried:
+                rec["float_notes"] = tried
             try:
                 rec["size"] = [texture.blueprint_get_size_x(), texture.blueprint_get_size_y()]
                 rec["srgb"] = bool(texture.get_editor_property("srgb"))

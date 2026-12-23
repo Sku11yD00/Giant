@@ -17,6 +17,7 @@
 #include "giant/core/types.h"
 #include "giant/geometry/mesh.h"
 
+#include <algorithm>
 #include <array>
 #include <span>
 #include <vector>
@@ -123,7 +124,7 @@ ClusterMesh merge_clusters(std::vector<ClusterMesh> parts);
 // the larger, scaled to the area of both, so the crown keeps about the
 // cover it had, in half as many triangles. Its error is how far the
 // original pieces' middles moved plus how much it grew. Clusters hold up
-// to k_cluster_max_triangles / piece_triangles pieces; no vertex grows
+// to k_cluster_max_triangles triangles of whole pieces (a merged piece keeps only its largest triangles); no vertex grows
 // (`grow` is empty: a flat leaf has no outside to grow towards).
 ClusterMesh build_piece_clusters(const TriangleMesh& mesh, u32 piece_triangles);
 
@@ -132,8 +133,19 @@ ClusterMesh build_piece_clusters(const TriangleMesh& mesh, u32 piece_triangles);
 // move drew a wood's edge with 70 million triangles at 4K; at half of each it is 20 million and
 // the crowns looked the same at 40, 100 and 250 m: the owner's machine, 2026-12-08.)
 inline constexpr float k_piece_error_per_radius = 0.2f;
-// And how much of the way its originals' middles moved counts.
-inline constexpr float k_piece_error_per_move = 0.25f;
+// The fewest pieces a mesh of pieces is merged down to (its coarsest level).
+inline constexpr usize k_piece_fewest = 4;
+// The fewest triangles a merged piece is thinned to (pieces of fewer keep theirs).
+inline constexpr usize k_piece_fewest_triangles = 2;
+// And how much of the way its originals' middles moved counts: a leaf may stand eight pixels from
+// where the two it stands for were, about its own size there. (At a quarter, a Fab maple's far
+// crown of 15,000 leaves stayed at its second level out to 100 m, 69,000 triangles for a crown
+// 130 pixels wide, the moves and not the size holding every level back: 2026-12-23.)
+inline constexpr float k_piece_error_per_move = 0.12f;
+// A merged piece's own error: by its size, and by how far its originals' middles moved.
+inline float piece_error(float radius, float moved) {
+    return std::max(k_piece_error_per_radius * radius, k_piece_error_per_move * moved);
+}
 // The share of a pair's area the merged piece takes: spread out, fewer, larger pieces overlap
 // less than the many they stand for, so the whole of both would cover more of the screen.
 inline constexpr float k_piece_area_kept = 0.95f;

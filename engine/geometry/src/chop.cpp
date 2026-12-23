@@ -1,6 +1,7 @@
 #include "giant/geometry/chop.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <unordered_map>
@@ -23,12 +24,17 @@ Vertex between(const Vertex& a, const Vertex& b, float t) {
     return v;
 }
 
-// The mesh on one side of a height: at or above it (`above`), or at or below.
-TriangleMesh clip(const TriangleMesh& mesh, float y, bool above) {
+// The mesh where `inside` (of a place) is not negative: triangles crossing its zero end there,
+// their new corners shared along it and handed to `land` to be put exactly on it.
+// `edges`, when given, gets each kept triangle's new edge along the zero (two of the mesh
+// returned's vertices), in no order.
+template <typename Inside, typename Land>
+TriangleMesh clip_by(const TriangleMesh& mesh, const Inside& inside, const Land& land,
+                     std::vector<std::array<u32, 2>>* edges = nullptr) {
     TriangleMesh out;
     std::vector<u32> kept(mesh.vertices.size(), k_none);
     std::unordered_map<u64, u32> cuts; // by the edge cut (its two vertices, low first)
-    const auto side = [&](u32 v) { return above ? mesh.vertices[v].position.y - y : y - mesh.vertices[v].position.y; };
+    const auto side = [&](u32 v) { return inside(mesh.vertices[v].position); };
     const auto keep = [&](u32 v) {
         if (kept[v] == k_none) {
             kept[v] = static_cast<u32>(out.vertices.size());
@@ -42,7 +48,7 @@ TriangleMesh clip(const TriangleMesh& mesh, float y, bool above) {
         if (found != cuts.end()) return found->second;
         const float da = side(a), db = side(b);
         Vertex v = between(mesh.vertices[a], mesh.vertices[b], da / (da - db));
-        v.position.y = y;
+        land(v.position);
         const u32 index = static_cast<u32>(out.vertices.size());
         out.vertices.push_back(v);
         cuts.emplace(key, index);
@@ -60,11 +66,17 @@ TriangleMesh clip(const TriangleMesh& mesh, float y, bool above) {
         }
         u32 polygon[4];
         u32 n = 0;
+        u32 made[2];
+        u32 made_count = 0;
         for (u32 k = 0; k < 3; ++k) {
             const u32 a = tri[k], b = tri[(k + 1) % 3];
             if (in[k]) polygon[n++] = keep(a);
-            if (in[k] != in[(k + 1) % 3]) polygon[n++] = in[k] ? cut(a, b) : cut(b, a);
+            if (in[k] != in[(k + 1) % 3]) {
+                polygon[n++] = in[k] ? cut(a, b) : cut(b, a);
+                if (made_count < 2) made[made_count++] = polygon[n - 1];
+            }
         }
+        if (edges != nullptr && made_count == 2 && made[0] != made[1]) edges->push_back({made[0], made[1]});
         for (u32 k = 1; k + 1 < n; ++k) {
             if (polygon[0] == polygon[k] || polygon[k] == polygon[k + 1] || polygon[0] == polygon[k + 1]) continue;
             out.indices.push_back(polygon[0]);
@@ -73,6 +85,12 @@ TriangleMesh clip(const TriangleMesh& mesh, float y, bool above) {
         }
     }
     return out;
+}
+
+// The mesh on one side of a height: at or above it (`above`), or at or below.
+TriangleMesh clip(const TriangleMesh& mesh, float y, bool above) {
+    return clip_by(
+        mesh, [&](const Vec3& p) { return above ? p.y - y : y - p.y; }, [&](Vec3& p) { p.y = y; });
 }
 
 void append(TriangleMesh& to, const TriangleMesh& more) {
@@ -347,6 +365,117 @@ NotchMeshes make_notch(const TrunkSection& low, const TrunkSection& high, u32 st
     return out;
 }
 
+NotchMeshes make_notch(const TriangleMesh& band, const TrunkSection& low, const TrunkSection& high, u32 stage, u32 stages,
+                       u32 sides, float yaw) {
+    const float tall = high.center.y - low.center.y;
+    if (band.indices.empty() || !usable(low) || !usable(high) || !(tall > 1e-4f) || stages < 2) {
+        return make_notch(low, high, stage, stages, sides, yaw);
+    }
+    stage = std::clamp(stage, 1u, stages - 1);
+    // The wedge here is two planes, so the bark ends exactly where the wood begins whatever the
+    // trunk's shape: the floor, level at the cut, from where the wedge's back is (`back` metres from the
+    // middle toward `yaw`) outward; and the face sloping up from that line.
+    const float deep = k_chop_deepest * static_cast<float>(stage) / static_cast<float>(stages - 1);
+    const Vec3 toward{std::sin(yaw), 0.0f, std::cos(yaw)};
+    // How deep: a part of the trunk's width along the blows' way, from the bark on that side.
+    const float front = low.reach(yaw), rear = low.reach(yaw + k_pi);
+    const float back = front - deep * (front + rear); // metres from the middle to the wedge's back
+    float widest = low.radius;
+    for (const float r : low.outline) widest = std::max(widest, r);
+    // (A metre a metre, less where the band is too low for it: the face stays under the band's top.)
+    const float slope = std::min(1.0f, 0.9f * tall / std::max(1.05f * front - back, 1e-4f));
+    const auto depth = [&](const Vec3& p) { return (p.x - low.center.x) * toward.x + (p.z - low.center.z) * toward.z; };
+    const auto over_face = [&](const Vec3& p) { return (p.y - low.center.y) - (depth(p) - back) * slope; };
+    NotchMeshes out;
+    std::vector<std::array<u32, 2>> lip; // the bark's new edges along the sloping face
+    out.bark = clip_by(band, over_face, [](Vec3&) {}, &lip);
+    if (out.bark.indices.empty()) return make_notch(low, high, stage, stages, sides, yaw);
+    // The wood: fans from the middle of the wedge's back line (on both planes) to the bark's edge.
+    const Vec3 hinge = low.center + toward * back;
+    const Vec3 up{0.0f, 1.0f, 0.0f};
+    const Vec3 under = normalize_or_zero(toward * slope - up);
+    const float reach = 1.8f * widest; // (a branch passing through the band beyond the bark is no part of the cut)
+    const auto wood = [&](const Vec3& p, const Vec3& normal) {
+        Vertex v;
+        v.position = p;
+        v.normal = normal;
+        v.uv = {p.x - low.center.x, p.z - low.center.z};
+        return v;
+    };
+    const auto near_trunk = [&](const Vec3& p) {
+        const float dx = p.x - low.center.x, dz = p.z - low.center.z;
+        return dx * dx + dz * dz < reach * reach;
+    };
+    for (const std::array<u32, 2>& e : lip) {
+        const Vec3& a = out.bark.vertices[e[0]].position;
+        const Vec3& b = out.bark.vertices[e[1]].position;
+        if (!near_trunk(a) || !near_trunk(b)) continue;
+        add_triangle(out.wood, wood(hinge, under), wood(a, under), wood(b, under), under);
+    }
+    // The floor: the band's foot (its edges at the cut's height) from the wedge's back outward.
+    const float foot = low.center.y;
+    for (usize t = 0; t + 2 < band.indices.size(); t += 3) {
+        for (u32 k = 0; k < 3; ++k) {
+            Vec3 a = band.vertices[band.indices[t + k]].position;
+            Vec3 b = band.vertices[band.indices[t + (k + 1) % 3]].position;
+            if (std::fabs(a.y - foot) > 1e-5f || std::fabs(b.y - foot) > 1e-5f) continue;
+            if (!near_trunk(a) || !near_trunk(b)) continue;
+            const float da = depth(a) - back, db = depth(b) - back;
+            if (da <= 0.0f && db <= 0.0f) continue;
+            if (da < 0.0f) a = lerp(a, b, da / (da - db));
+            if (db < 0.0f) b = lerp(b, a, db / (db - da));
+            add_triangle(out.wood, wood(hinge, up), wood(a, up), wood(b, up), up);
+        }
+    }
+    generate_tangents(out.wood);
+    return out;
+}
+
+std::vector<u8> locks_at(const TriangleMesh& mesh, float low, float high, float within) {
+    std::vector<u8> out(mesh.vertices.size(), 0);
+    for (usize v = 0; v < mesh.vertices.size(); ++v) {
+        const float y = mesh.vertices[v].position.y;
+        if (std::fabs(y - low) <= within || std::fabs(y - high) <= within) out[v] = 1;
+    }
+    return out;
+}
+
+std::vector<u8> locks_on_edges(const TriangleMesh& mesh) {
+    // Corners at one place count as one (a seam of normals or uvs is no open edge): an edge with
+    // one triangle is open.
+    struct Place {
+        i64 x, y, z;
+        bool operator==(const Place&) const = default;
+    };
+    struct Hash {
+        usize operator()(const Place& p) const {
+            return static_cast<usize>(p.x * 73856093) ^ static_cast<usize>(p.y * 19349663) ^ static_cast<usize>(p.z * 83492791);
+        }
+    };
+    std::unordered_map<Place, u32, Hash> places;
+    std::vector<u32> place(mesh.vertices.size());
+    for (usize v = 0; v < mesh.vertices.size(); ++v) {
+        const Vec3 p = mesh.vertices[v].position;
+        const Place key{std::llround(p.x * 1e4), std::llround(p.y * 1e4), std::llround(p.z * 1e4)};
+        place[v] = places.try_emplace(key, static_cast<u32>(places.size())).first->second;
+    }
+    std::unordered_map<u64, u32> edges;
+    const auto edge = [](u32 a, u32 b) { return (static_cast<u64>(std::min(a, b)) << 32) | std::max(a, b); };
+    for (usize t = 0; t + 2 < mesh.indices.size(); t += 3) {
+        for (usize k = 0; k < 3; ++k) {
+            const u32 a = place[mesh.indices[t + k]], b = place[mesh.indices[t + (k + 1) % 3]];
+            if (a != b) ++edges[edge(a, b)];
+        }
+    }
+    std::vector<u8> open(places.size(), 0);
+    for (const auto& [key, count] : edges) {
+        if (count == 1) open[key >> 32] = open[key & 0xffffffffu] = 1;
+    }
+    std::vector<u8> out(mesh.vertices.size(), 0);
+    for (usize v = 0; v < mesh.vertices.size(); ++v) out[v] = open[place[v]];
+    return out;
+}
+
 ChopMeshes make_chop_meshes(const TriangleMesh& trunk, float height, float notch, u32 stages) {
     ChopMeshes out;
     if (!std::isfinite(height) || !std::isfinite(notch) || !(notch > 0.0f) || stages < 2 || stages > 255) return out;
@@ -361,11 +490,34 @@ ChopMeshes make_chop_meshes(const TriangleMesh& trunk, float height, float notch
     if (out.stump.indices.empty() || out.top.indices.empty()) return out;
     out.stump_face = make_cut_face(out.cut, true);
     out.top_face = make_cut_face(out.cut, false);
-    out.turns = round_enough(out.cut) && round_enough(out.over) ? 1 : k_chop_turns;
+    // One set of notches, turned to where the blows came from, only for a trunk a made-up ring
+    // stands in for unseen: round, and its bark in the band nowhere off the ring by more than a
+    // hundredth of its radius. (A Fab maple's trunk passed as round, and the ring showed round it
+    // as a collar with a step at its top: the owner's machine, 2026-12-23.) Any other keeps its own
+    // bark, a set for each way the notch opens.
+    const TriangleMesh band = slice_mesh(trunk, height, height + notch);
+    bool ring = round_enough(out.cut) && round_enough(out.over);
+    for (usize v = 0; ring && v < band.vertices.size(); ++v) {
+        const Vec3& p = band.vertices[v].position;
+        const float t = std::clamp((p.y - height) / notch, 0.0f, 1.0f);
+        const Vec3 c = lerp(out.cut.center, out.over.center, t);
+        const float dx = p.x - c.x, dz = p.z - c.z;
+        const float far = std::sqrt(dx * dx + dz * dz);
+        const float angle = std::atan2(dx, dz);
+        const float r0 = out.cut.reach(angle);
+        const float on_ring = r0 + (out.over.reach(angle) - r0) * t;
+        if (far > 1.6f * out.cut.radius) continue; // (a branch passing by)
+        ring = std::fabs(far - on_ring) <= 0.01f * out.cut.radius;
+    }
+    out.turns = ring ? 1 : k_chop_turns;
     for (u32 turn = 0; turn < out.turns; ++turn) {
         const float yaw = 2.0f * k_pi * static_cast<float>(turn) / static_cast<float>(out.turns);
         for (u32 stage = 1; stage < stages; ++stage) {
-            out.notches.push_back(make_notch(out.cut, out.over, stage, stages, k_chop_sides, yaw));
+            // A trunk that is not round keeps its own bark round the notch (its shape, its
+            // texture's lie): a ring made up for it stood out past the bark as a collar, with
+            // a seam above and below. A round one's ring is turned to any yaw, so it stays made.
+            out.notches.push_back(out.turns > 1 ? make_notch(band, out.cut, out.over, stage, stages, k_chop_sides, yaw)
+                                                : make_notch(out.cut, out.over, stage, stages, k_chop_sides, yaw));
         }
     }
     out.ok = true;

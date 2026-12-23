@@ -37,6 +37,7 @@
 
 #include <string>
 #include <string_view>
+#include <span>
 #include <vector>
 
 namespace giant::geometry {
@@ -61,6 +62,11 @@ struct Assembly {
     std::vector<u32> leaf_triangles;
     std::vector<AssemblyPlacement> placements;
     float far_error = k_default_far_error;
+    // Per part (or none), one a vertex: not zero where the part's vertex stays where it is at every
+    // detail (a chopped trunk's cut edge, which the notch's band meets: the owner's machine,
+    // 2026-12-23, showed a pale line round a notched Fab maple, the far trunk's cut edge having
+    // moved by up to the far error).
+    std::vector<std::vector<u8>> locked;
 };
 
 // A vertex moved by a placement: its position, normal and tangent (the normal by the inverse
@@ -74,7 +80,15 @@ void place_part(const TriangleMesh& part, const AssemblyPlacement& at, TriangleM
 // A part simplified until its error would pass `error` metres (meshoptimizer, borders free: a part
 // is drawn whole far off; with `leaf_triangles`, leaves merged two by two nearest first as
 // build_piece_clusters' levels are, so a far crown keeps its cover). Never empty for a non-empty part.
-TriangleMesh simplify_part(const TriangleMesh& part, float error, u32 leaf_triangles = 0);
+// `locked`: one a vertex or none, not zero where the vertex stays in place (a surface only).
+TriangleMesh simplify_part(const TriangleMesh& part, float error, u32 leaf_triangles = 0, std::span<const u8> locked = {});
+
+// A pack's leaves as pieces: a part of many small separate leaves (found as its triangles joined
+// at corners in one place) has its triangles put in rows, one leaf after another, and the count a
+// leaf is returned, for Assembly::leaf_triangles. A leaf's small loose bits (a stalk of one triangle
+// beside a blade of ten) go with the blade nearest. 0, the part untouched: not such a part (leaves
+// of unlike counts, one joined surface, or leaves over `most` triangles each).
+u32 leaf_pieces(TriangleMesh& part, u32 most = 32);
 
 // The merged far mesh: each part simplified once (simplify_part, at the assembly's far_error), then
 // every placement of it joined. `triangles_kept`, when given, gets each part's simplified count.
