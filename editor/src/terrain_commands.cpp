@@ -428,8 +428,8 @@ Json layer_schema() {
                                     "never. Default 5.")},
               {"patches", {{"type", "boolean"},
                            {"description",
-                            "Near by, the images lie in irregular patches about a repeat across: turned a quarter, moved, both "
-                            "or neither from one to the next, so the same stone does not stand in rows (the relief follows). "
+                            "Near by, the images lie in irregular patches about a repeat across: turned and moved, one of "
+                            "sixteen ways, from one to the next, so the same stone does not stand in rows (the relief follows). "
                             "False for a pattern with a direction (wind ripples in snow or sand, paving). Only with far "
                             "tiling on. Default true."}}},
               {"min_slope", number(0, 90, "Lies where the ground is at least this steep, degrees from level. Default 0.")},

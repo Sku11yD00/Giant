@@ -109,7 +109,6 @@ static const float2 k_patch_turned = float2(0.37, 0.61);
 static const float2 k_patch_moved = float2(0.47, 0.53);
 static const float2 k_patch_moved_again = float2(0.25, 0.75);
 static const float2 k_patch_half = float2(0.19, 0.71);
-static const uint k_patch_ways = 16u;
 static const float k_terrain_min_weight = 0.004;
 
 struct TerrainLayer {
@@ -721,7 +720,7 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
             float3 nb = float3(0.0, 0.0, 0.0);
             float ao = 0.0;
             const bool has_ao = (l.textures.w & k_layer_occlusion) != 0u;
-            // Patches: the layer's own size from above, where far tiling is on (x: turned, y: moved).
+            // Patches: the layer's own size from above, where far tiling is on (x: turned a quarter, y: moved, z: moved again, w: turned a half).
             const float4 patch = size == 0u && b.y > 0.0 && terrain_patched(l) ? terrain_patch(world.xz + push.camera_xz, l.tiling) : float4(0.0, 0.0, 0.0, 0.0);
             // (The ways a pixel has any of: the one most of it lies, and over one or two rules' edges the other side's.)
             const uint main_way = terrain_patch_way(patch);

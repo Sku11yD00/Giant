@@ -426,13 +426,14 @@ u32 patch_hash(u32 v) {
     return (word >> 22u) ^ word;
 }
 
+// (x and z within the period: patch_wrapped's.)
+double patch_wrapped(double v) {
+    const double m = std::fmod(v, k_terrain_patch_period);
+    return m < 0.0 ? m + k_terrain_patch_period : m;
+}
 float patch_noise(double x, double z, u32 cells, u32 salt) {
-    const auto wrapped = [](double v) {
-        const double m = std::fmod(v, k_terrain_patch_period);
-        return m < 0.0 ? m + k_terrain_patch_period : m;
-    };
-    const double qx = wrapped(x) * (static_cast<double>(cells) / k_terrain_patch_period);
-    const double qz = wrapped(z) * (static_cast<double>(cells) / k_terrain_patch_period);
+    const double qx = x * (static_cast<double>(cells) / k_terrain_patch_period);
+    const double qz = z * (static_cast<double>(cells) / k_terrain_patch_period);
     const double ix = std::floor(qx);
     const double iz = std::floor(qz);
     const auto tx = static_cast<float>(qx - ix);
@@ -471,6 +472,8 @@ TerrainPatch terrain_patch(double x, double z, float tiling) {
         return s < 0.02f ? 0.0f : (s > 0.98f ? 1.0f : s);
     };
     // (The second: other cells' numbers, and cells a little larger, so its edges are not the first's.)
+    x = patch_wrapped(x);
+    z = patch_wrapped(z);
     float p[4] = {edge(patch_noise(x, z, cells, 0x51u)), edge(patch_noise(x, z, std::max(cells * 7u / 9u, 4u), 0xA3u)),
                   edge(patch_noise(x, z, std::min(cells * 11u / 9u, 16384u), 0x1Du)), edge(patch_noise(x, z, std::min(cells * 10u / 9u, 16384u), 0x77u))};
     // (Two rules' edges at most cross at a place: a third and fourth there are whole, so four ways at most.)

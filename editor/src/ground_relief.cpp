@@ -176,7 +176,14 @@ float relief_at(const ReliefInput& in, double x, double z, float height, float s
         const world::TerrainPatch patch =
             world::terrain_layer_patches(l) ? world::terrain_patch(wx, wz, static_cast<float>(tiling)) : world::TerrainPatch{};
         float image = 0.0f;
+        // (Four ways at most have any of a place: the one most of it lies and those across one or two edges.)
+        const bool mid[4] = {patch.turn > 0.0f && patch.turn < 1.0f, patch.shift > 0.0f && patch.shift < 1.0f,
+                             patch.shift2 > 0.0f && patch.shift2 < 1.0f, patch.half > 0.0f && patch.half < 1.0f};
+        const u32 open = (mid[0] ? 1u : 0u) | (mid[1] ? 2u : 0u) | (mid[2] ? 4u : 0u) | (mid[3] ? 8u : 0u);
+        const u32 main = (patch.turn == 1.0f ? 1u : 0u) | (patch.shift == 1.0f ? 2u : 0u) | (patch.shift2 == 1.0f ? 4u : 0u) |
+                         (patch.half == 1.0f ? 8u : 0u);
         for (u32 way = 0; way < world::k_terrain_patch_ways; ++way) {
+            if ((way & ~open) != main) continue;
             const float w = patch.weight(way);
             if (w <= 0.0f) continue;
             double u = 0.0;

@@ -1106,7 +1106,7 @@ GIANT_TEST("terrain patches: a patch is one of sixteen ways to lie, its edges th
             }
         }
     }
-    // (The edges are where the renderer samples twice: kept to a fifth of the ground.)
+    // (The edges are where the renderer samples twice: kept to a quarter of the ground.)
     GIANT_CHECK(edges * 4 < samples);
     for (const usize w : ways) GIANT_CHECK(w * 40 > samples && w * 10 < samples);
     // The patches repeat with the renderer's period (its camera offset wraps there), on both axes.
