@@ -177,6 +177,16 @@ float water_surf(const Vec3& velocity) {
     return std::clamp(std::sqrt(x * x + z * z) / 8.0f, 0.15f, 1.0f);
 }
 
+WaterBreakers water_breakers(float waves, float surf, const Vec3& wind_velocity, double water_seconds) {
+    // (water.slang: breaker_size, k_break_depth, k_breaker_height, k_surf_spacing, k_lip_to, and the surf's phase.)
+    const float w = std::isfinite(waves) ? std::clamp(waves, 0.0f, 1.0f) : 0.0f;
+    const float s = std::isfinite(surf) ? std::clamp(surf, 0.0f, 1.0f) : 0.0f;
+    WaterBreakers b;
+    b.depth = k_water_break_depth * w * s * (0.4f + 0.6f * water_surf(wind_velocity));
+    b.height = k_water_breaker_height * b.depth;
+    b.cycles = water_clock(water_seconds, k_water_surf_period) / k_water_surf_period - 0.25f;
+    return b;
+}
 float water_swash(float waves, float surf, const Vec3& wind_velocity) {
     // (water.slang: k_swash 0.35 of a breaking wave's height, k_breaker_height 0.7 of the breaking depth,
     // k_break_depth 1.5 m times breaker_size.)

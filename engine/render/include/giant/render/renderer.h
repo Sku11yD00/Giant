@@ -1624,6 +1624,18 @@ struct WaterShoreInput {
 // How high over a sea's still level its breakers' swash runs up a beach (metres): by the sea's waves and surf
 // (WaterLook's) and the wind over it (water.slang's k_swash of a breaking wave's height).
 float water_swash(float waves, float surf, const Vec3& wind_velocity);
+// A sea's breakers as water.slang's `breaking` makes them now, for what is made on the CPU along them (their
+// spray): a crest stands wherever `depth_of_water / spacing + cycles` is a whole number (crests lie along the
+// bed's contours and run in), a whole wave breaks in `depth` metres of water and stands `height` high there,
+// its lip landing by the time its crest is in `lands` of that depth. `depth` 0: no breakers.
+struct WaterBreakers {
+    float depth = 0.0f;
+    float height = 0.0f;
+    float spacing = 0.8f;
+    float cycles = 0.0f;
+    float lands = 0.55f;
+};
+WaterBreakers water_breakers(float waves, float surf, const Vec3& wind_velocity, double water_seconds);
 inline constexpr u32 k_water_sim_cells = 512; // a window's side at most (its grid wider or taller: not started)
 struct WaterSimInput {
     bool on = false;

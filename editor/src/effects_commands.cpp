@@ -3,6 +3,7 @@
 #include "editor_commands.h"
 #include "effects_state.h"
 #include "water_falls.h"
+#include "water_surf.h"
 #include "water_rocks.h"
 #include "weather_effects.h"
 #include "world_streaming.h"
@@ -389,6 +390,11 @@ Json water_falls_json(const WaterFalls& falls, std::span<const world::Water> wat
             {"cut", st.cut},
             {"falls", std::move(list)}};
 }
+// (A sea's breakers' spray, as of the last frame: water_surf.h.)
+Json water_surf_json(const WaterSurf* surf) {
+    const WaterSurf::Stats st = surf != nullptr ? surf->stats() : WaterSurf::Stats{};
+    return {{"tried", st.tried}, {"bursts", st.bursts}, {"particles", st.spray}, {"cut", st.cut}};
+}
 
 void register_effects_commands(ai::CommandRegistry& registry, EditorState& state) {
     Json look_props = look_properties();
@@ -698,7 +704,9 @@ void register_effects_commands(ai::CommandRegistry& registry, EditorState& state
          [&state](const Json& args, CommandContext&) {
              if (state.water_falls == nullptr) return CommandResult::failure("waterfalls are not available");
              const usize most = args.contains("most") ? args["most"].get<usize>() : 64;
-             return CommandResult::success(water_falls_json(*state.water_falls, state.scene.water, most));
+             Json out = water_falls_json(*state.water_falls, state.scene.water, most);
+             out["surf"] = water_surf_json(state.water_surf);
+             return CommandResult::success(std::move(out));
          }});
     add(registry,
         {"set_water_rocks",

@@ -48,6 +48,7 @@
 #include "particle_world.h"
 #include "event_effects.h"
 #include "water_falls.h"
+#include "water_surf.h"
 #include "water_rocks.h"
 #include "weather_effects.h"
 #include "ui/imgui_layer.h"
@@ -746,6 +747,8 @@ int run(const Options& options) {
     double swash_kept = 0.0;        // the sea's swash as the shore map was last asked for it
     u64 shore_scene = 0;            // the scene it is of (EditorState::scene_generation)
     state.water_falls = &water_falls;
+    editor::WaterSurf water_surf; // spray where a sea's breakers' lips land
+    state.water_surf = &water_surf;
     editor::WaterRocks water_rocks; // what stands in running water, parting it
     state.water_rocks = &water_rocks;
     editor::NavState nav(renderer.get(), &meshes, &scatter); // after what it reads
@@ -2124,6 +2127,24 @@ int run(const Options& options) {
         water_falls.update(effects, state.scene.water, water_meshes.version(), state.camera.position, game_delta,
                            {river_below.running() ? std::string_view(river_below.river()) : std::string_view(),
                             [&river_below](usize point) { return river_below.flow_at(point); }});
+        // Spray where the breakers' lips land (the highest visible sea with surf; the waterfalls' setting and
+        // amount switch it too: it is their kind of water).
+        {
+            render::WaterBreakers breakers;
+            double sea = 0.0;
+            if (state.render_settings.water && state.render_settings.water_breakers && water_falls.settings().on && !state.scene.terrain.empty()) {
+                bool found = false;
+                for (const world::Water& w : state.scene.water) {
+                    if (w.kind != world::WaterKind::sea || !w.visible || !(world::swell_scale(w) > 0.0f)) continue;
+                    if (found && static_cast<double>(w.level) <= sea) continue;
+                    found = true;
+                    sea = static_cast<double>(w.level);
+                    breakers = render::water_breakers(world::swell_scale(w), world::surf_share(w), weather.wind().velocity, water_seconds);
+                }
+            }
+            water_surf.update(effects, [&state](double x, double z) { return state.scene.terrain.height_at(x, z); }, sea, breakers,
+                              state.camera.position, game_delta * static_cast<double>(std::min(water_falls.settings().amount, 1.0f)));
+        }
         // The pulses' sparkles, stones and dust (after the weather's: they never take its share), sound, shake, swell.
         editor::pulse_world(state);
         mark(editor::FramePhase::effects);
