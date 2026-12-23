@@ -7093,7 +7093,13 @@ swell draws what is longer) down to 10 cm. Each wave turns at deep water's
 speed for its length and moves the water toward its crest, so crests pinch
 and troughs flatten; an inverse Fourier transform (two a cascade) gives
 each square's heights and moves, and central differences their slopes and
-the moves' own (the fold). The wind eases in over 8 seconds; a wave's
+how far the moves draw the surface together. Where a cascade's surface
+is drawn to under a share of its still area that rises with the wind
+(0.70 in a calm, 0.86 in a gale) its waves break and lay foam, which stays
+in the field where it was laid and fades over about five seconds: a breeze
+leaves the sea dark, a fresh wind whitens about a hundredth of it and a
+gale several times that, in patches that trail off behind the crests that
+made them. The wind eases in over 8 seconds; a wave's
 phase only ever moves by its own speed, so nothing jumps. The editor
 begins it on two worker threads when the waves' clock moves and waits for
 it when the frame is recorded (about 2.5 ms of work a frame, on one slow
@@ -7104,9 +7110,10 @@ three sets of textures in turn (2.1 MB a frame, in the frame's uploads).
 In `water.slang` the sea's corners move by them where the mesh's triangles
 can follow a cascade's waves (`chop_move`); shading takes their slopes at
 the place the water came from (`chop_at`, the level by the pixel's
-footprint), draws whitecaps where the moves draw the surface together to
-under 0.62 of its still area, and smears the mirrored view by what the
-pixel cannot show. The chop dies away over shallows with the swell.
+footprint), draws the fields' foam through the rivers' foam pattern
+(whole where it was just laid, torn to lace as it fades), and smears the
+mirrored view by the slopes the pixel cannot show (each cascade's own
+steepness, by the level read). The chop dies away over shallows with the swell.
 Physics floats bodies on the swell alone, and the camera's waterline does
 not follow the chop: both are known gaps. Not timed on a GPU yet.
 

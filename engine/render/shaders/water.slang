@@ -281,7 +281,7 @@ static const uint k_chop_bytes = 64u;      // gpu::WaterChop
 static const float k_chop_samples = 128.0; // a side (renderer.h's k_water_chop_size)
 static const float k_chop_mesh = 5.0;      // of the mesh's triangles across a cascade's middling wave for it to move the mesh (half that: not at all)
 static const float3 k_chop_middling = float3(0.09, 0.075, 0.075); // each cascade's middling wave, of its tile
-static const float k_chop_fold = 0.62;     // the surface drawn together to this share of its still area: whitecaps start
+static const float k_chop_rough = 0.5;     // of the slopes a pixel cannot show, as its reflection's tilt (one way of the two)
 static const float k_chop_ripples = 0.3;   // what is left of the made-up ripples under the chop (they stand for what is finer than its samples)
 struct WaterChop {
     uint3 move;
@@ -324,37 +324,42 @@ float3 chop_move(WaterChop c, float2 xz, float spacing) {
     }
     return sum;
 }
-// The chop's surface at `xz` for a pixel `footprint` metres across: its slopes, how much of its still area
-// the surface there is drawn together to (1 flat; under k_chop_fold it folds and breaks), and how rough
-// what the pixel cannot show of it is (the slopes averaged away, as a tilt).
+// The chop's surface at `xz` for a pixel `footprint` metres across: its slopes, the foam lying there (0 to 1:
+// laid where its waves folded and broke, fading since; world/chop.h), and how rough what the pixel cannot
+// show of it is (the slopes averaged away, as a tilt: each cascade's own steepness, by how much of it the
+// level read has lost).
 struct ChopHere {
     float2 slope;
-    float area;
+    float foam;
     float rough;
 };
 ChopHere chop_at(WaterChop c, float2 xz, float footprint) {
     ChopHere h;
     h.slope = float2(0.0, 0.0);
-    h.rough = 0.0;
-    float2 spread = float2(0.0, 0.0);
-    float shear = 0.0;
+    h.foam = 0.0;
+    float pinch = 0.0;
+    float lost = 0.0;
     SamplerState wrap = get_sampler(k_sampler_linear_wrap);
     [unroll]
     for (uint k = 0u; k < 3u; ++k) {
         const float level = clamp(log2(max(footprint, 1e-4) * k_chop_samples / c.tile[k]), 0.0, 7.0);
         const float2 uv = chop_uv(c, k, xz);
         Texture2D<float4> lean = read_texture(c.lean[k]);
-        Texture2D<float4> move = read_texture(c.move[k]);
         const float4 l = lean.SampleLevel(wrap, uv, level);
         h.slope += l.xy;
-        spread += l.zw;
-        shear += move.SampleLevel(wrap, uv, level).w;
+        pinch += l.z;
         // (Each level up loses about a third of the cascade's slopes: by the fifth they are all roughness.)
-        h.rough += 0.02 * saturate(level / 5.0);
+        const float gone = l.w * saturate(level / 5.0);
+        lost += gone * gone;
+        // (Ripples lay no foam: the last cascade's is not read.)
+        if (k < 2u) {
+            Texture2D<float4> move = read_texture(c.move[k]);
+            h.foam = max(h.foam, move.SampleLevel(wrap, uv, level).w);
+        }
     }
-    h.area = (1.0 + spread.x) * (1.0 + spread.y) - shear * shear;
+    h.rough = k_chop_rough * sqrt(lost);
     // Where the water is drawn together its slopes steepen with it.
-    h.slope /= clamp(1.0 + 0.5 * (spread.x + spread.y), 0.5, 1.5);
+    h.slope /= clamp(1.0 + 0.5 * pinch, 0.5, 1.5);
     return h;
 }
 
@@ -1741,12 +1746,12 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // water came from (the made-up ripples left only for what is finer than the fields' samples).
     ChopHere wind_sea;
     wind_sea.slope = float2(0.0, 0.0);
-    wind_sea.area = 1.0;
+    wind_sea.foam = 0.0;
     wind_sea.rough = 0.0;
     if (i.chop.z > 0.0) {
         wind_sea = chop_at(load_chop(), i.chop.xy, footprint);
         wind_sea.slope *= i.chop.z;
-        wind_sea.area = lerp(1.0, wind_sea.area, i.chop.z);
+        wind_sea.foam *= i.chop.z;
         wind_sea.rough *= i.chop.z;
     }
     float3 n = flowing_normal(p.xz, (i.look & k_swell_bit) != 0u ? float2(0.0, 0.0) : flow, footprint,
@@ -2029,10 +2034,14 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     }
     float caps = whitecap_foam(push.whitecaps, push.whitecap_z, crest, look.waves, footprint, at, sky_on, sky.wind,
                                push.rain_clock);
-    // Where the chop folds the surface over itself it breaks: white on the crests that pinch, broken up.
-    if (i.chop.z > 0.0) {
-        const float folded = smoothstep(k_chop_fold, k_chop_fold - 0.3, wind_sea.area);
-        caps = max(caps, saturate(folded * 1.6 - 0.3 + (weather_noise(at, 0.35, 93u) - 0.5) * 0.8) * saturate(folded * 4.0));
+    // Where the chop folded the surface over itself it broke: the foam it laid (thick and whole where it
+    // has just broken, thinning to torn lace as it fades) lies on the water it was laid on, drawn through the
+    // rivers' foam pattern there.
+    if (wind_sea.foam > 0.01) {
+        const float2 lies = sky.place + i.chop.xy;
+        const float3 torn = course_foam(lies - k_course_period * floor(lies / k_course_period), 0.0, footprint);
+        const float holes = 1.0 - saturate(0.55 * torn.x + 0.55 * torn.z);
+        caps = max(caps, saturate((wind_sea.foam * 1.35 - holes) * 3.0) * saturate(wind_sea.foam * 6.0));
     }
     // Round what stands in it: broken up by lumps of froth carried off with the flow.
     float parted_foam = 0.0;

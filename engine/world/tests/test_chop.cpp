@@ -145,7 +145,7 @@ GIANT_TEST("chop: crests are pinched and troughs spread; the fold's numbers are 
     u32 lows = 0;
     const double d = deviation(f, 1, f.move);
     for (usize i = 0; i < static_cast<usize>(n) * n; ++i) {
-        const double spread = static_cast<double>(f.lean[i * 4 + 2]) + f.lean[i * 4 + 3];
+        const double spread = static_cast<double>(f.lean[i * 4 + 2]);
         if (f.move[i * 4 + 1] > d) {
             high += spread;
             ++highs;
@@ -159,8 +159,8 @@ GIANT_TEST("chop: crests are pinched and troughs spread; the fold's numbers are 
     // lean's third number is x's move's slope along x.
     const usize at = 40 * n + 50;
     const float per = static_cast<float>(n) / (2.0f * f.tile);
-    GIANT_CHECK(std::fabs(f.lean[at * 4 + 2] - (f.move[(at + 1) * 4] - f.move[(at - 1) * 4]) * per) < 1e-5f);
-    GIANT_CHECK(std::fabs(f.move[at * 4 + 3] - (f.move[(at + n) * 4] - f.move[(at - n) * 4]) * per) < 1e-5f);
+    GIANT_CHECK(std::fabs(f.lean[at * 4 + 2] - ((f.move[(at + 1) * 4] - f.move[(at - 1) * 4]) +
+                                                (f.move[(at + n) * 4 + 2] - f.move[(at - n) * 4 + 2])) * per) < 1e-5f);
     // The height at a sample's place is the three cascades' read there, each between its own samples; halfway
     // to the next sample of the finest, the mean of the two; a tile of each on (their product), the same again.
     const auto read = [&](u32 c, double x, double z) {
@@ -205,4 +205,49 @@ GIANT_TEST("chop: made on other threads it is the same sea") {
     there.begin({7.0f, 0.0f, -2.0f}, 20.3, jobs);
     there.finish(jobs);
     GIANT_CHECK(there.version() == version);
+}
+
+GIANT_TEST("chop: foam is laid where waves fold, more in a gale, and fades where it was left") {
+    const auto lying = [](const Chop& c, u32 cascade) {
+        double sum = 0.0;
+        const ChopField& f = c.field(cascade);
+        for (usize i = 3; i < f.move.size(); i += 4) {
+            GIANT_CHECK(f.move[i] >= 0.0f && f.move[i] <= 1.0f);
+            sum += f.move[i];
+        }
+        return sum / static_cast<double>(f.move.size() / 4);
+    };
+    Chop breeze, fresh, gale;
+    for (u32 i = 0; i < 40; ++i) {
+        const double seconds = 100.0 + i / 10.0;
+        breeze.update({3.0f, 0.0f, 0.0f}, seconds);
+        fresh.update({9.0f, 0.0f, 0.0f}, seconds);
+        gale.update({20.0f, 0.0f, 0.0f}, seconds);
+    }
+    // A breeze leaves the sea dark; a fresh wind whitens a little of it and a gale a good deal more, never most.
+    GIANT_CHECK(lying(breeze, 0) < 0.002);
+    GIANT_CHECK(lying(fresh, 0) > 0.001 && lying(fresh, 0) < 0.08);
+    GIANT_CHECK(lying(gale, 0) > 2.0 * lying(fresh, 0) && lying(gale, 0) < 0.4);
+    // Ripples lay none.
+    GIANT_CHECK(lying(gale, 2) == 0.0);
+    // Each cascade's steepness is told in every sample, and there is some once the wind blows.
+    for (u32 c = 0; c < k_chop_cascades; ++c) {
+        GIANT_CHECK(gale.steepness(c) > 0.02f && gale.steepness(c) < 0.5f);
+        GIANT_CHECK(gale.field(c).lean[3] == gale.steepness(c) && gale.field(c).lean[4 * 777 + 3] == gale.steepness(c));
+    }
+    // Foam outlasts the fold that laid it: a moment on most of it still lies; a minute on, with the wind
+    // dropped to a breeze, it is gone.
+    const double had = lying(gale, 0);
+    const std::vector<float> was = gale.field(0).move;
+    gale.update({20.0f, 0.0f, 0.0f}, 104.0 + 1.0 / 30.0);
+    usize kept = 0, laid = 0;
+    for (usize i = 3; i < was.size(); i += 4) {
+        if (was[i] > 0.5f) {
+            ++laid;
+            kept += gale.field(0).move[i] > 0.4f ? 1u : 0u;
+        }
+    }
+    GIANT_CHECK(laid > 0 && kept == laid);
+    for (u32 i = 0; i < 40; ++i) gale.update({0.5f, 0.0f, 0.0f}, 104.1 + i * 3.0);
+    GIANT_CHECK(lying(gale, 0) < 0.01 * had + 1e-4);
 }

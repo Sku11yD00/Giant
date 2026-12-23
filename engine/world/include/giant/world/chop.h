@@ -34,15 +34,25 @@ inline constexpr u32 k_chop_size = 128; // samples a side (a power of two)
 inline constexpr std::array<float, k_chop_cascades> k_chop_tiles{97.0f, 17.0f, 3.1f};
 inline constexpr float k_chop_longest = 26.0f; // metres: the first cascade's longest waves (longer: the swell's)
 inline constexpr float k_chop_pinch = 1.0f;    // how far the water moves sideways, of the circles' full radius
+// Whitecaps: a cascade's surface drawn together to under `fold` of its still area breaks (all foam
+// k_chop_fold_soft further). The fold rises with the wind, 0.70 + 0.006 a m/s (to 0.86), so a breeze leaves
+// the sea dark, a fresh wind about a hundredth of it white and a gale a twentieth (as seas are measured).
+// The longest cascade's waves break, and the next's a little; ripples do not.
+inline constexpr float k_chop_fold_calm = 0.70f;
+inline constexpr float k_chop_fold_wind = 0.006f;
+inline constexpr float k_chop_fold_most = 0.86f;
+inline constexpr float k_chop_fold_soft = 0.06f;
+inline constexpr double k_chop_foam_life = 5.0; // seconds foam takes to fade to about a third
 inline constexpr double k_chop_ease = 8.0;     // seconds the chop takes to come most of the way to a new wind
 
 // One cascade's surface at one moment, k_chop_size squared samples, row by
 // row (z), four numbers a sample.
-//   move: metres the water there is moved along x, up, along z, and how far
-//         x's move grows a metre along z (the shear, for the fold).
-//   lean: the height's rise a metre along x and along z, and how far x's
-//         move grows a metre along x, z's along z (both under 0 where the
-//         surface is pinched; the two summed under -1: folded over).
+//   move: metres the water there is moved along x, up, along z, and the foam lying there (0 to 1): laid
+//         where this cascade's waves draw the surface together to under the wind's fold of its still area
+//         (they fold and break), then fading over k_chop_foam_life seconds where it was left.
+//   lean: the height's rise a metre along x and along z, how far x's move grows a metre along x plus
+//         z's along z (under 0 where the surface is pinched), and how steep the cascade is over all
+//         (the root mean square of its slopes, the same number in every sample).
 struct ChopField {
     std::vector<float> move;
     std::vector<float> lean;
@@ -79,11 +89,13 @@ public:
     float height(double x, double z) const;
     // How rough it is: the standard deviation of its height (metres).
     float roughness() const { return m_rough; }
+    // How steep a cascade is: the root mean square of its slopes.
+    float steepness(u32 cascade) const { return m_steep[cascade]; }
 
 private:
-    bool ready(const Vec3& velocity, double seconds);
+    bool ready(const Vec3& velocity, double seconds, double& passed);
     void spectrum();
-    void build(u32 cascade, double seconds);
+    void build(u32 cascade, double seconds, double passed);
 
     std::array<std::vector<std::complex<float>>, k_chop_cascades> m_seed;  // each wave's fixed random part
     std::array<std::vector<std::complex<float>>, k_chop_cascades> m_start; // its height at 0 seconds
@@ -97,6 +109,8 @@ private:
     float m_spectrum_x = 0.0f; // the wind m_start was made for
     float m_spectrum_z = 0.0f;
     float m_rough = 0.0f;
+    float m_fold = 0.0f; // the fold at the wind the spectrum stands at
+    std::array<float, k_chop_cascades> m_steep{}; // each cascade's slopes' root mean square, by the spectrum
     double m_seconds = 0.0;
     bool m_started = false;
     u64 m_version = 0;

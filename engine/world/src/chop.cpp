@@ -162,9 +162,12 @@ void Chop::spectrum() {
     m_spectrum_z = m_wind_z;
     const double speed = std::min(std::hypot(static_cast<double>(m_wind_x), static_cast<double>(m_wind_z)),
                                   static_cast<double>(k_most_wind));
+    m_fold = std::min(k_chop_fold_calm + k_chop_fold_wind * static_cast<float>(speed), k_chop_fold_most);
     double variance = 0.0;
     for (u32 c = 0; c < k_chop_cascades; ++c) {
         std::fill(m_start[c].begin(), m_start[c].end(), std::complex<float>{});
+        m_steep[c] = 0.0f;
+        double steep = 0.0;
         if (!(speed > k_calm)) continue;
         const double wx = m_wind_x / std::hypot(static_cast<double>(m_wind_x), static_cast<double>(m_wind_z));
         const double wz = m_wind_z / std::hypot(static_cast<double>(m_wind_x), static_cast<double>(m_wind_z));
@@ -190,15 +193,17 @@ void Chop::spectrum() {
                 const double spread = (1.0 - k_wide) * ahead + k_wide / k_two_pi;
                 const double share = by_number * spread / k * dk * dk * grown * grown;
                 variance += share;
+                steep += share * k * k;
                 const float size = static_cast<float>(std::sqrt(share) * 0.5);
                 m_start[c][at] = m_seed[c][at] * size;
             }
         }
+        m_steep[c] = static_cast<float>(std::sqrt(steep));
     }
     m_rough = static_cast<float>(std::sqrt(variance));
 }
 
-void Chop::build(u32 c, double seconds) {
+void Chop::build(u32 c, double seconds, double passed) {
     const u32 n = k_chop_size;
     const float tile = k_chop_tiles[c];
     std::vector<std::complex<float>>& a = m_work[c];  // the height, and x's move as its imaginary part
@@ -235,6 +240,10 @@ void Chop::build(u32 c, double seconds) {
     chop_transform(b, n);
     ChopField& f = m_fields[c];
     const float per = static_cast<float>(n) / (2.0f * tile); // central differences: 1 / (2 samples)
+    const float fade = static_cast<float>(std::exp(-std::clamp(passed, 0.0, 60.0) / k_chop_foam_life));
+    const float steep = m_steep[c];
+    // (The longest waves break, the next a little less readily, ripples not at all.)
+    const float fold = c == 0 ? m_fold : c == 1 ? m_fold - 0.03f : -1.0f;
     for (u32 j = 0; j < n; ++j) {
         const u32 j0 = (j + n - 1) % n;
         const u32 j1 = (j + 1) % n;
@@ -251,17 +260,25 @@ void Chop::build(u32 c, double seconds) {
             move[0] = a[at].imag();
             move[1] = a[at].real();
             move[2] = b[at].real();
-            move[3] = (a[north].imag() - a[south].imag()) * per;
+            const float xx = (a[east].imag() - a[west].imag()) * per;
+            const float zz = (b[north].real() - b[south].real()) * per;
+            const float xz = (a[north].imag() - a[south].imag()) * per;
+            // The share of its still area the surface here is drawn together to: under the fold it breaks,
+            // and the foam it leaves lies where it was laid, fading.
+            const float area = (1.0f + xx) * (1.0f + zz) - xz * xz;
+            const float laid = std::clamp((fold - area) / k_chop_fold_soft, 0.0f, 1.0f);
+            move[3] = std::max(move[3] * fade, laid);
             lean[0] = (a[east].real() - a[west].real()) * per;
             lean[1] = (a[north].real() - a[south].real()) * per;
-            lean[2] = (a[east].imag() - a[west].imag()) * per;
-            lean[3] = (b[north].real() - b[south].real()) * per;
+            lean[2] = xx + zz;
+            lean[3] = steep;
         }
     }
 }
 
 // The wind eased on to `seconds` and the spectrum made for it: false when there is nothing new to build.
-bool Chop::ready(const Vec3& velocity, double seconds) {
+bool Chop::ready(const Vec3& velocity, double seconds, double& passed) {
+    passed = 0.0;
     if (!std::isfinite(velocity.x) || !std::isfinite(velocity.z) || !std::isfinite(seconds)) return false;
     if (m_started && seconds == m_seconds) return false;
     if (!m_started) {
@@ -271,6 +288,7 @@ bool Chop::ready(const Vec3& velocity, double seconds) {
         spectrum();
     } else {
         const double dt = std::clamp(seconds - m_seconds, 0.0, 60.0);
+        passed = dt;
         const float ease = static_cast<float>(1.0 - std::exp(-dt * 3.0 / k_chop_ease));
         m_wind_x += (velocity.x - m_wind_x) * ease;
         m_wind_z += (velocity.z - m_wind_z) * ease;
@@ -283,14 +301,16 @@ bool Chop::ready(const Vec3& velocity, double seconds) {
 }
 
 void Chop::update(const Vec3& velocity, double seconds) {
-    if (!ready(velocity, seconds)) return;
-    for (u32 c = 0; c < k_chop_cascades; ++c) build(c, seconds);
+    double passed = 0.0;
+    if (!ready(velocity, seconds, passed)) return;
+    for (u32 c = 0; c < k_chop_cascades; ++c) build(c, seconds, passed);
 }
 
 void Chop::begin(const Vec3& velocity, double seconds, JobSystem& jobs) {
-    if (!ready(velocity, seconds)) return;
+    double passed = 0.0;
+    if (!ready(velocity, seconds, passed)) return;
     for (u32 c = 0; c < k_chop_cascades; ++c) {
-        jobs.submit(m_making, [this, c, seconds] { build(c, seconds); });
+        jobs.submit(m_making, [this, c, seconds, passed] { build(c, seconds, passed); });
     }
 }
 

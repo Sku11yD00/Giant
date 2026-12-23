@@ -1643,9 +1643,9 @@ struct WaterBreakers {
 WaterBreakers water_breakers(float waves, float surf, const Vec3& wind_velocity, double water_seconds);
 // The sea's chop (world::Chop's fields, by whoever keeps one): k_water_chop_cascades squares of
 // k_water_chop_size samples a side that repeat over `tiles` metres each (world x and z from 0), four
-// floats a sample row by row: `move` the water's move along x, up, along z (metres) and x's move's
-// slope along z; `lean` the height's slopes along x and z, then x's move's slope along x and z's
-// along z. `version` 0, a span of another size or a tile not over 0: no chop. A new version: the
+// floats a sample row by row: `move` the water's move along x, up, along z (metres) and the foam lying there
+// (0 to 1); `lean` the height's slopes along x and z, how far the moves draw the surface apart (under 0:
+// together), and the cascade's steepness over all (the same in every sample). `version` 0, a span of another size or a tile not over 0: no chop. A new version: the
 // fields have changed (they are copied to the GPU that frame, k_water_chop_bytes_a_frame).
 inline constexpr u32 k_water_chop_cascades = 3;
 inline constexpr u32 k_water_chop_size = 128;
