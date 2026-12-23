@@ -1799,8 +1799,13 @@ void eye_colors(Eye o, inout float3 base, inout float rough, inout float metal) 
         base = lerp(iris, base, smoothstep(0.97, 1.03, o.ring));
     }
     // (The white's and the iris's brightness, as Character Creator's eye draws them.)
-    base = min(base * lerp(o.iris_brightness, o.white_brightness, smoothstep(0.97, 1.03, o.ring)), 1.0);
-    const float ring = smoothstep(1.0 - o.limbal - 1e-3, 1.0, o.ring) * (1.0 - smoothstep(1.0, 1.0 + 0.5 * o.limbal + 1e-3, o.ring));
+    // (As Character Creator draws it: the iris gives way to the white over the limbus's width inside
+    // its edge, the limbal ring darkening the iris there and never the white past it. Darkened out
+    // to 1.18 radii, it laid a grey band round her iris: the owner's PC against Character Creator 5,
+    // 2026-12-23.)
+    const float sclera = smoothstep(1.0 - max(o.limbal, 0.06), 1.0, o.ring);
+    base = min(base * lerp(o.iris_brightness, o.white_brightness, sclera), 1.0);
+    const float ring = smoothstep(1.0 - o.limbal - 1e-3, 1.0 - 0.5 * o.limbal, o.ring) * (1.0 - sclera);
     base *= (1.0 - o.limbal_darkness * ring);
     base *= lerp(float3(1.0, 1.0, 1.0), o.shade_color, o.shade * o.corner);
     base *= lerp(float3(1.0, 1.0, 1.0), o.lid_color, o.lid);

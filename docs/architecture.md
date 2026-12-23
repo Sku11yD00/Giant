@@ -4378,7 +4378,10 @@ parts):
   draws it: the white at "ScleraBrightness" and the iris at "Iris Color
   Brightness" (0.65 and 0.8 on the owner's character), the limbal ring
   "Limbus UV Width Color" of its 0.15 iris wide (Reallusion's Unity
-  importer scales both by its iris scale), the white darkening toward its
+  importer scales both by its iris scale): the iris giving way to the
+  white over that width inside its edge, the ring darkening the iris
+  there and never the white past it (as Character Creator 5 shows her
+  eyes; darkened past the edge it laid a grey band round the iris), the white darkening toward its
   corners to "Eye Corner Darkness Color" (bytes as linear) wholly from
   "Shadow Radius" x "Sclera UV Radius" out from the centre, fading in
   from "Shadow Hardness" of that, and wet at "_Iris Roughness" (0.045 at
