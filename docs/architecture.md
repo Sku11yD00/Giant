@@ -3121,7 +3121,16 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   take over, falling down a span over the eye (12.8 m; 2 m under it looking
   down, where they reach out to 49 degrees: the nearest cylinder is under
   the ground at the feet), a whole number of spans a cycle, new drops each
-  pass: a sheet coming down at the eye spreads as real drops do. Settings `precipitation`, `wet_surfaces`,
+  pass: a sheet coming down at the eye spreads as real drops do. By day a
+  drop against something as bright as its own light (the sky, a shining wet
+  road) is drawn dark and up to three times plainer (`drop_look`, once a
+  pixel from the colour before any drops: half of what is behind it; a flake
+  against the sky a grey speck), light against anything darker or far
+  brighter (a sunlit wall, a lamp), so it is seldom drawn at the brightness
+  behind it; at night as lit. A streak seen from under is as long as a drop
+  falls in a tenth of a second. Under a
+  storm's middle its rain and the cloud's base take less of the sky's light
+  (`k_storm_core_dark`). Settings `precipitation`, `wet_surfaces`,
   `weather_cover`. Not yet: ripples, splashes, drips, wet voxel colours for
   GI, snow depth (it is a coat, not a volume).
 
