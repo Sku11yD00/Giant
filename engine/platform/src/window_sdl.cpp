@@ -16,6 +16,7 @@
 
 #include <array>
 #include <string>
+#include <string_view>
 
 namespace giant::platform {
 
@@ -146,14 +147,31 @@ u32 Window::point_height() const {
 
 u32 Window::sdl_window_id_for_tests() const { return SDL_GetWindowID(m_impl->window); }
 
+namespace {
+// The dummy video driver (tests, machines with no screen) has no minimise and sends no event for one:
+// the window keeps the state itself there, so what hangs on it can be tried.
+bool driver_minimises() {
+    const char* driver = SDL_GetCurrentVideoDriver();
+    return driver == nullptr || std::string_view(driver) != "dummy";
+}
+} // namespace
+
 void Window::request_minimize() {
     SDL_MinimizeWindow(m_impl->window);
     SDL_SyncWindow(m_impl->window);
+    if (!driver_minimises()) {
+        m_minimized = true;
+        m_handled = true;
+    }
 }
 
 void Window::request_restore() {
     SDL_RestoreWindow(m_impl->window);
     SDL_SyncWindow(m_impl->window);
+    if (!driver_minimises()) {
+        m_minimized = false;
+        m_handled = true;
+    }
 }
 
 namespace {

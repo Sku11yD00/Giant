@@ -177,6 +177,22 @@ def main():
         check(False, "frames missed between reads raise")
     except RuntimeError as error:
         check("not timed" in str(error), f"and say so: {error}")
+    # Frames nobody saw (the window minimised or not drawable) are refused at the flight's end; a
+    # flight with none, and an older editor that tells no count, pass.
+    class Seen(Fake):
+        def tool(self, name, arguments=None):
+            return self.replies.pop(0)
+
+    for before, after, refused in ((3, 3, False), (3, 9, True), (None, None, False)):
+        def window(count):
+            return {} if count is None else {"window": {"unseen_frames": count}}
+        seen = Seen([dict(window(before), frame_times={"recorded": 100}), window(after)])
+        seen.begin_frames()
+        try:
+            seen.end_frames([8.0, 8.0])
+            check(not refused, "frames drawn unseen refuse the flight")
+        except RuntimeError as error:
+            check(refused and "6 of the timed frames were drawn unseen" in str(error), f"and say so: {error}")
     # GIANT_GATE_SLOW_MS keeps more frames, never fewer; nonsense is said.
     check(slow_over(None, 25.0) == 25.0 and slow_over("", 25.0) == 25.0 and slow_over("0.5", 25.0) == 0.5, "asked lower")
     check(slow_over("90", 25.0) == 25.0, "never higher than usual")

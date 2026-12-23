@@ -5,6 +5,7 @@
 #include <SDL3/SDL.h>
 
 #include <memory>
+#include <string_view>
 
 using namespace giant;
 using namespace giant::platform;
@@ -151,6 +152,14 @@ GIANT_TEST("platform: minimise and restore are tracked") {
     push_window_event(*window, SDL_EVENT_WINDOW_RESTORED);
     GIANT_CHECK(window->poll_events());
     GIANT_CHECK(!window->minimized());
+    // Asked for on a driver that has no minimise (the dummy one, which sends no event): the window
+    // keeps the state itself, so what hangs on it can be tried with no screen.
+    if (std::string_view(SDL_GetCurrentVideoDriver()) == "dummy") {
+        window->request_minimize();
+        GIANT_CHECK(window->poll_events() && window->minimized() && window->take_handled());
+        window->request_restore();
+        GIANT_CHECK(window->poll_events() && !window->minimized());
+    }
 }
 
 GIANT_TEST("platform: a close request ends the loop") {
