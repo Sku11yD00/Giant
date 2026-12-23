@@ -27,6 +27,7 @@
 #include <map>
 #include <set>
 #include <unordered_map>
+#include <optional>
 #include <vector>
 
 namespace giant::editor {
@@ -44,6 +45,10 @@ inline constexpr usize k_vertices_per_frame = 4096;
 geometry::SkinnedTriangleMesh rope_mesh(const sim::Ropes::Line& line);
 // How many vertices that mesh has.
 usize rope_vertices(const sim::Ropes::Line& line);
+
+// What `entity` is to a rope: a box or a ball it cannot pass (a fixed cube
+// or evenly scaled sphere), or nothing.
+std::optional<sim::RopeSolid> rope_solid(const world::Entity& entity);
 
 class RopeState {
 public:

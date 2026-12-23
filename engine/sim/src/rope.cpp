@@ -24,6 +24,7 @@ constexpr u32 k_look_steps[2] = {97, 61}; // steps between looks at where it lie
 constexpr float k_look_still = 0.01f;     // metres: no point further from where it lay at the last look: it rests
 constexpr float k_ground_change = 0.01f;  // metres: the ground under a sleeping line moved this much: it wakes
 constexpr float k_no_floor = -1.0e30f;
+constexpr float k_skin = 1.0e-4f;         // metres: this little inside a solid's face is on it
 
 bool finite(const Vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
@@ -118,6 +119,7 @@ void Ropes::Line::reset(const Vec3& down_in) {
     m_look_steps = 0;
     m_looks_still = 0;
     m_grounded = 0;
+    m_touching = 0;
     m_time = 0.0f;
     m_run = {1.0f, 0.0f, 0.0f};
     m_turn = {};
@@ -194,6 +196,104 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
         }
         return lying;
     };
+    // The solids: a point that came in from outside stops at the face it
+    // came through (found along its step, so a thin wall is not jumped)
+    // and keeps its slide along it; one that began inside (a solid put
+    // over it) leaves by the nearest face, gaining no speed. Against a
+    // solid it grips as on the ground.
+    // (Those its points could meet this step: within its sphere as it lay, and a step's move more.)
+    m_active.clear();
+    for (u32 k = 0; k < static_cast<u32>(m_solids.size()); ++k) {
+        const float far = m_radius + most + m_solids[k].reach;
+        if (length_squared(m_solids[k].center - m_center) < far * far) m_active.push_back(k);
+    }
+    const auto on_solids = [&](bool grips) {
+        u32 against = 0;
+        if (m_active.empty()) return against;
+        for (u32 i = 0; i < n; ++i) {
+            if (m_inverse_mass[i] == 0.0f) continue;
+            bool met = false;
+            for (const u32 which : m_active) {
+                const Solid& solid = m_solids[which];
+                const Vec3 from_centre = m_points[i] - solid.center;
+                // (Where it was is a step's move from here at most: one test for both.)
+                const float most_far = solid.reach + half + most;
+                if (length_squared(from_centre) >= most_far * most_far) continue;
+                Vec3 normal{}; // in the line's space, out of the solid
+                if (solid.round) {
+                    const float r = solid.half.x + half;
+                    const float d2 = length_squared(from_centre);
+                    if (d2 >= r * r) continue;
+                    const float d = std::sqrt(d2);
+                    normal = d > 1e-6f ? from_centre * (1.0f / d) : up;
+                    const Vec3 out = solid.center + normal * r;
+                    const bool was_in = length_squared(m_previous[i] - solid.center) < r * r;
+                    if (was_in) m_previous[i] = m_previous[i] + (out - m_points[i]);
+                    m_points[i] = out;
+                } else {
+                    const Vec3 q = rotate(solid.to_box, from_centre);
+                    const Vec3 q0 = rotate(solid.to_box, m_previous[i] - solid.center);
+                    const float e[3] = {solid.half.x + half, solid.half.y + half, solid.half.z + half};
+                    const float now[3] = {q.x, q.y, q.z}, was[3] = {q0.x, q0.y, q0.z};
+                    // Where its step first enters the box (grown by half its thickness), if it does.
+                    float enter = -1.0e30f, leave = 1.0f;
+                    int face = -1;
+                    // (A point lying against a face is outside it: a hair inside by rounding, it is not
+                    // let through as one leaving.)
+                    bool was_in = true;
+                    for (int a = 0; a < 3; ++a) {
+                        if (std::fabs(was[a]) >= e[a] - k_skin) was_in = false;
+                        const float d = now[a] - was[a];
+                        if (std::fabs(d) < 1e-9f) {
+                            if (std::fabs(was[a]) >= e[a]) leave = -1.0f; // beside it all the way
+                            continue;
+                        }
+                        float t0 = (-e[a] - was[a]) / d, t1 = (e[a] - was[a]) / d;
+                        if (t0 > t1) std::swap(t0, t1);
+                        if (t0 > enter) {
+                            enter = t0;
+                            face = a;
+                        }
+                        leave = std::min(leave, t1);
+                    }
+                    float put[3] = {now[0], now[1], now[2]};
+                    if (was_in) {
+                        const bool in = std::fabs(now[0]) < e[0] && std::fabs(now[1]) < e[1] && std::fabs(now[2]) < e[2];
+                        if (!in) continue; // on its way out
+                        face = 0;
+                        for (int a = 1; a < 3; ++a) {
+                            if (e[a] - std::fabs(now[a]) < e[face] - std::fabs(now[face])) face = a;
+                        }
+                        put[face] = now[face] < 0.0f ? -e[face] : e[face];
+                        Vec3 push{};
+                        (face == 0 ? push.x : face == 1 ? push.y : push.z) = put[face] - now[face];
+                        m_previous[i] = m_previous[i] + rotate(conjugate(solid.to_box), push);
+                    } else {
+                        if (face < 0 || enter > leave || enter > 1.0f || leave < 0.0f) continue; // it misses
+                        if ((now[face] - was[face]) * was[face] >= 0.0f) continue;               // moving off that face
+                        put[face] = was[face] < 0.0f ? -e[face] : e[face];
+                    }
+                    Vec3 out_of{};
+                    (face == 0 ? out_of.x : face == 1 ? out_of.y : out_of.z) = put[face] < 0.0f ? -1.0f : 1.0f;
+                    const Quat from_box = conjugate(solid.to_box);
+                    normal = rotate(from_box, out_of);
+                    m_points[i] = solid.center + rotate(from_box, Vec3{put[0], put[1], put[2]});
+                }
+                met = true;
+                if (!grips) continue;
+                const Vec3 slid = m_points[i] - m_previous[i];
+                const Vec3 along = slid - normal * dot(slid, normal);
+                if (length_squared(along) <= stick * stick && dot(normal, up) > 0.7f) {
+                    m_points[i] = m_points[i] - along; // lying on top of it: held as on the ground
+                } else {
+                    m_previous[i] = m_previous[i] + along * k_ground_grip;
+                }
+            }
+            if (met) ++against;
+        }
+        return against;
+    };
+    (void)on_solids(true);
     (void)on_ground(true); // before the pieces pull on each other: a point pressed into it would push its neighbours along it
     for (u32 k = 0; k < iterations; ++k) {
         for (u32 i = 0; i + 1 < n; ++i) {
@@ -205,7 +305,10 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
             m_points[i] = m_points[i] + fix * wa;
             m_points[i + 1] = m_points[i + 1] - fix * wb;
         }
-        if (k + 1 == iterations || (k & 3u) == 3u) (void)on_ground(false);
+        if (k + 1 == iterations || (k & 3u) == 3u) {
+            (void)on_solids(false);
+            (void)on_ground(false);
+        }
     }
     // No point farther from a held end than the rope between them is long
     // (so a taut rope is straight whatever the passes above left).
@@ -262,6 +365,7 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
             m_points[i] = m_scratch[i] * (1.0f - t) + m_points[i] * t;
         }
     }
+    m_touching = on_solids(true);
     m_grounded = on_ground(true); // (its grip as it lands and as it ends the step, not at each pass between)
     for (u32 i = 0; i < n; ++i) {
         if (!finite(m_points[i])) return -1.0f;
@@ -327,6 +431,7 @@ void Ropes::set(world::EntityId id, const world::RopeSettings& settings, const w
         m_places[id] = t;
         it->second.wake();
     }
+    it->second.m_solids_of = 0; // made again or moved: its solids gathered afresh
 }
 
 void Ropes::remove(world::EntityId id) {
@@ -339,11 +444,91 @@ void Ropes::clear() {
     m_places.clear();
 }
 
+void Ropes::wake_near(const RopeSolid& solid) {
+    const float reach = solid.round ? solid.half.x : length(solid.half);
+    for (auto& [id, line] : m_lines) {
+        const world::Transform& place = m_places.at(id);
+        const DVec3 d = solid.center - place.position;
+        const double most = static_cast<double>(reach + line.m_length) + 1.0;
+        if (d.x * d.x + d.y * d.y + d.z * d.z <= most * most) line.wake();
+    }
+}
+
+bool Ropes::set_solid(world::EntityId id, const RopeSolid& solid) {
+    RopeSolid s = solid;
+    s.rotation = normalize(s.rotation);
+    s.half = {std::fabs(s.half.x), std::fabs(s.half.y), std::fabs(s.half.z)};
+    const bool good = std::isfinite(s.center.x) && std::isfinite(s.center.y) && std::isfinite(s.center.z) && finite(s.half) &&
+                      std::isfinite(s.rotation.w) && std::isfinite(s.rotation.x) && std::isfinite(s.rotation.y) &&
+                      std::isfinite(s.rotation.z) && std::max({s.half.x, s.half.y, s.half.z}) <= 1.0e6f;
+    const auto it = m_solid_list.find(id);
+    if (!good || (it == m_solid_list.end() && m_solid_list.size() >= k_max_rope_solids)) {
+        remove_solid(id);
+        return false;
+    }
+    if (it != m_solid_list.end()) {
+        const RopeSolid& was = it->second;
+        if (was.center == s.center && was.rotation == s.rotation && was.half == s.half && was.round == s.round) return true;
+        wake_near(was); // what leant on it where it was
+        it->second = s;
+    } else {
+        m_solid_list.emplace(id, s);
+    }
+    wake_near(s);
+    ++m_solids_changed;
+    return true;
+}
+
+void Ropes::remove_solid(world::EntityId id) {
+    const auto it = m_solid_list.find(id);
+    if (it == m_solid_list.end()) return;
+    wake_near(it->second);
+    m_solid_list.erase(it);
+    ++m_solids_changed;
+}
+
+void Ropes::clear_solids() {
+    if (m_solid_list.empty()) return;
+    m_solid_list.clear();
+    ++m_solids_changed;
+    for (auto& [id, line] : m_lines) line.wake();
+}
+
+void Ropes::gather(Line& line, const world::Transform& place) {
+    line.m_solids_of = m_solids_changed;
+    line.m_solids.clear();
+    m_solids_near.clear();
+    // What a point of it can reach: no further from its first than it is long.
+    const float length_of = line.m_length + line.m_settings.thickness;
+    for (const auto& [id, solid] : m_solid_list) {
+        const float reach = solid.round ? solid.half.x : length(solid.half);
+        const DVec3 d = solid.center - place.position;
+        const float far = static_cast<float>(std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z)) - reach;
+        if (far <= length_of) m_solids_near.push_back({far, &solid});
+    }
+    if (m_solids_near.size() > k_max_line_solids) {
+        std::partial_sort(m_solids_near.begin(), m_solids_near.begin() + k_max_line_solids, m_solids_near.end());
+        m_solids_near.resize(k_max_line_solids);
+    }
+    const Quat back = conjugate(place.rotation);
+    for (const auto& [far, solid] : m_solids_near) {
+        const DVec3 d = solid->center - place.position;
+        Line::Solid local;
+        local.center = rotate(back, Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)});
+        local.to_box = normalize(conjugate(solid->rotation) * place.rotation);
+        local.half = solid->half;
+        local.round = solid->round;
+        local.reach = solid->round ? solid->half.x : length(solid->half);
+        line.m_solids.push_back(local);
+    }
+}
+
 void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, const Ground* ground, JobSystem* jobs) {
     m_stats.simulated = 0;
     m_stats.asleep = 0;
     m_stats.steps = 0;
     m_stats.grounded = 0;
+    m_stats.touching = 0;
     if (!std::isfinite(seconds) || seconds <= 0.0) return;
     const float dt = clamp_or(m_settings.step_seconds, 1.0f / 480.0f, 1.0f / 15.0f, 1.0f / 60.0f);
     const float most = dt * static_cast<float>(std::max(m_settings.max_steps, 1u));
@@ -372,6 +557,7 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
             if (s.m_asleep) {
                 ++m_stats.asleep;
                 m_stats.grounded += s.m_grounded; // (lying still, it lies there yet)
+                m_stats.touching += s.m_touching;
             }
             continue;
         }
@@ -402,6 +588,7 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
         if (s.m_asleep) {
             ++m_stats.asleep;
             m_stats.grounded += s.m_grounded;
+            m_stats.touching += s.m_touching;
             continue;
         }
         const u32 count = static_cast<u32>(s.m_points.size());
@@ -413,6 +600,7 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
         if (std::min(s.m_time, dt) + added >= dt) {
             for (u32 i = 0; i < count; ++i) s.m_floor[i] = has_ground ? floor_under(i) : k_no_floor;
         }
+        if (s.m_solids_of != m_solids_changed) gather(s, place);
         m_moving.push_back(&s);
         m_wind.push_back(local_wind);
         m_down.push_back(up * -clamp_or(m_settings.gravity, 0.0f, 100.0f, 9.81f));
@@ -480,6 +668,7 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
         m_stats.steps += steps[k];
         m_stats.resets += broke[k];
         m_stats.grounded += m_moving[k]->m_grounded;
+        m_stats.touching += m_moving[k]->m_touching;
     }
 }
 
@@ -549,6 +738,7 @@ const world::Transform* Ropes::place(world::EntityId id) const {
 RopeStats Ropes::stats() const {
     RopeStats s = m_stats;
     s.lines = static_cast<u32>(m_lines.size());
+    s.solids = static_cast<u32>(m_solid_list.size());
     return s;
 }
 

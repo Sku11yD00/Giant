@@ -24,8 +24,12 @@
 // hold their last pose), in fixed steps of `step_seconds`, at most
 // max_steps a frame (time past that is dropped). A line that has come to
 // rest in calm air sleeps until the wind rises, it is pushed, or it is
-// moved. It carries no load and nothing collides with it: what it looks
-// like, not what it holds. View state: nothing of it is saved.
+// moved. It carries no load and pushes nothing: what it looks like,
+// not what it holds. Solids (set_solid: boxes and balls that stand still,
+// a house's walls, a crate at rest) keep it out: a point that would enter
+// one stops at its face and slides along it, so a rope drapes over a
+// roof's edge and lies on a table. Only its points are kept out: between
+// two of them (15 cm) it may cut a corner by that much. View state: nothing of it is saved.
 #pragma once
 
 #include "giant/core/jobs.h"
@@ -64,6 +68,8 @@ struct RopeStats {
     u32 asleep = 0;    // last step: within reach but resting
     u32 steps = 0;     // last step: fixed steps taken
     u32 grounded = 0;  // last step: points lying on the ground, of the lines in reach (those asleep too)
+    u32 touching = 0;  // and points against a solid, of the same lines
+    u32 solids = 0;    // solids known
     u64 resets = 0;    // in all: lines put back at rest after going wrong (numbers not finite)
 };
 
@@ -78,6 +84,20 @@ u32 rope_points(const world::RopeSettings& settings);
 // there, unit). Between held ends a sag about as long as the rope; an end
 // free, straight down.
 void rope_at_rest(const world::RopeSettings& settings, const Vec3& down, std::span<Vec3> out);
+
+// A thing a rope cannot pass: a box (its half sizes along its own axes)
+// or, `round`, a ball (its radius in half.x), where it stands in the world.
+struct RopeSolid {
+    DVec3 center{};
+    Quat rotation;
+    Vec3 half{0.5f, 0.5f, 0.5f};
+    bool round = false;
+};
+
+// The most solids kept (more are refused), and the most one line minds at
+// once (the nearest its length can reach).
+inline constexpr u32 k_max_rope_solids = 8192;
+inline constexpr u32 k_max_line_solids = 24;
 
 class Ropes {
 public:
@@ -109,6 +129,9 @@ public:
         u64 version() const { return m_version; }
         bool asleep() const { return m_asleep; }
         u32 grounded() const { return m_grounded; }
+        // Points against a solid at the last step, and the solids in its reach.
+        u32 touching() const { return m_touching; }
+        u32 solids() const { return static_cast<u32>(m_solids.size()); }
 
     private:
         friend class Ropes;
@@ -143,6 +166,19 @@ public:
         Vec3 m_run{1.0f, 0.0f, 0.0f}; // the way it ran from its first point when last bounded,
         Quat m_turn;                  // and its pose's frame there
         u32 m_grounded = 0;
+        // The solids its length can reach, in its space (gathered when it
+        // or they change: `m_solids_of` is the Ropes' count of changes then).
+        struct Solid {
+            Vec3 center{};
+            Quat to_box; // from the line's space to the solid's own
+            Vec3 half{};
+            float reach = 0.0f; // the sphere round it
+            bool round = false;
+        };
+        std::vector<Solid> m_solids;
+        std::vector<u32> m_active; // scratch: those of them near enough to meet this step
+        u64 m_solids_of = 0;
+        u32 m_touching = 0;
         float m_time = 0.0f; // seconds of steps not yet taken
     };
 
@@ -153,6 +189,12 @@ public:
     void set(world::EntityId id, const world::RopeSettings& settings, const world::Transform& place);
     void remove(world::EntityId id);
     void clear();
+    // A solid added or changed (false: bad numbers or too many, and it is
+    // not kept), or taken away. Lines it could touch wake.
+    bool set_solid(world::EntityId id, const RopeSolid& solid);
+    void remove_solid(world::EntityId id);
+    void clear_solids();
+    usize solid_count() const { return m_solid_list.size(); }
     // Time moves on: the nearest lines in reach move under `wind`, over
     // `ground` (null: none). With `jobs`, lines step on its workers
     // (`ground` is only called here, on the caller's thread).
@@ -184,6 +226,11 @@ private:
     std::vector<u32> m_steps;                                // scratch
     std::vector<u8> m_broke;                                 // scratch
     u32 m_looked = 0; // which sleeping line's ground is looked at next
+    std::map<world::EntityId, RopeSolid> m_solid_list;
+    u64 m_solids_changed = 1; // counts every change to the list
+    std::vector<std::pair<float, const RopeSolid*>> m_solids_near; // scratch
+    void wake_near(const RopeSolid& solid);
+    void gather(Line& line, const world::Transform& place);
     RopeStats m_stats;
 };
 
