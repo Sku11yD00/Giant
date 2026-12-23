@@ -1959,12 +1959,13 @@ static const float k_rainbow_light = 0.024; // of the sun's light, at the bow's 
 static const float k_rainbow_from = 150.0;  // metres: nearer than this no bow is seen before a thing
 static const float k_rainbow_whole = 1500.0; // and from here it is whole (rain enough before it)
 static const float k_rainbow_tint = 0.45;    // how far what is behind a band is tinted its colour
+static const float k_rainbow_tint_warm = 0.75; // and behind its yellow to red
 
 // The colour across a bow: `u` 0 at its violet edge to 1 at its red.
 float3 rainbow_colors(float u) {
     // (Red, orange and yellow take the outer half, as the eye sees a bow: with the red only at
     // the rim and a violet's red inside, it was pink, green and blue on the PC, and too wide.)
-    const float r = smoothstep(0.38, 0.62, u) + 0.12 * saturate(1.0 - abs(u - 0.04) / 0.1);
+    const float r = 1.25 * smoothstep(0.38, 0.62, u) + 0.12 * saturate(1.0 - abs(u - 0.04) / 0.1);
     const float g = smoothstep(0.2, 0.42, u) * smoothstep(1.12, 0.68, u); // (some left at the rim: an orange red, not a rose)
     const float b = smoothstep(0.5, 0.26, u);
     return float3(r, g, b) * (smoothstep(-0.06, 0.08, u) * smoothstep(1.06, 0.92, u));
@@ -2026,7 +2027,9 @@ float3 rainbow(Sky s, float3 color, float3 dir, float distance) {
     if (most > 0.0) {
         const float3 weights = float3(0.2126, 0.7152, 0.0722);
         const float before = dot(color, weights);
-        color *= lerp(float3(1.0, 1.0, 1.0), lerp(float3(1.0, 1.0, 1.0), bands / most, k_rainbow_tint), saturate(w * most));
+        // (The warm bands more than the blue: over a blue sky the yellow and the red were grey on the PC.)
+        const float tint = lerp(k_rainbow_tint, k_rainbow_tint_warm, saturate(bands.r / most));
+        color *= lerp(float3(1.0, 1.0, 1.0), lerp(float3(1.0, 1.0, 1.0), min(bands / most, 1.0), tint), saturate(w * most));
         color *= min(before / max(dot(color, weights), 1e-6), 2.0);
     }
     return color + s.sun_light * bow * (k_rainbow_light * w);
