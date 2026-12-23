@@ -291,7 +291,7 @@ TriangleMesh simplify_part(const TriangleMesh& part, float error, u32 leaf_trian
     if (locked.size() == part.vertices.size()) {
         stay.assign(unique, 0);
         for (usize v = 0; v < locked.size(); ++v) {
-            if (locked[v] != 0) stay[remap[v]] = 1;
+            if (locked[v] != 0 && remap[v] < unique) stay[remap[v]] = 1; // (a vertex no triangle uses has no place)
         }
     }
     usize count = meshopt_simplifyWithAttributes(kept.data(), indices.data(), n, &vertices[0].position.x, unique, sizeof(Vertex),

@@ -1,6 +1,6 @@
 """Pictures of a file's tree standing alone, by scatter and as plain entities, with what was drawn: python tree_shots.py giant_editor.exe
 Env: CHOP_ASSEMBLY, CHOP_MATERIALS (as chop_probe.py), CHOP_EDITOR_OPTIONS. Run from the package folder
-(it uses chop_probe.py and gate_common.py there). Pictures go to screenshots/maple_<name>.png."""
+(it uses chop_probe.py and gate_common.py there). Pictures go to screenshots/crown2_<how>_<view>.png."""
 import math
 import os
 import sys

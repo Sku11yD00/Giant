@@ -124,7 +124,7 @@ ClusterMesh merge_clusters(std::vector<ClusterMesh> parts);
 // the larger, scaled to the area of both, so the crown keeps about the
 // cover it had, in half as many triangles. Its error is how far the
 // original pieces' middles moved plus how much it grew. Clusters hold up
-// to k_cluster_max_triangles / piece_triangles pieces; no vertex grows
+// to k_cluster_max_triangles triangles of whole pieces (a merged piece keeps only its largest triangles); no vertex grows
 // (`grow` is empty: a flat leaf has no outside to grow towards).
 ClusterMesh build_piece_clusters(const TriangleMesh& mesh, u32 piece_triangles);
 

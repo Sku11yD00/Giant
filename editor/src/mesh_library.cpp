@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -951,7 +952,7 @@ world::Material cut_wood_look() {
 // assembly with its trunk cut (it stays one); else a plain mesh into `mesh` with its look
 // (`assembly` is let go). False with why.
 bool apply_chop(const ChopName& name, std::optional<AssemblySource>& assembly, geometry::TriangleMesh& mesh,
-                std::optional<world::Material>& look, std::string& error) {
+                std::optional<world::Material>& look, std::string& error, std::array<float, 2>& cut_heights) {
     const std::shared_ptr<const ChopSource> source = chop_source(name.base, assembly->assembly, false);
     if (source == nullptr) {
         error = "the assembly has no trunk to chop (a part placed once that stands through " +
@@ -976,6 +977,7 @@ bool apply_chop(const ChopName& name, std::optional<AssemblySource>& assembly, g
         // Its cut edges stay where the notch's band and the cut faces meet them, at every detail.
         a.locked.assign(a.parts.size(), {});
         a.locked[source->part] = geometry::locks_at(a.parts[source->part], c.cut.center.y, c.over.center.y);
+        cut_heights = {c.cut.center.y, c.over.center.y};
         return true;
     }
     const std::optional<world::Material> bark = assembly->look;
@@ -1080,6 +1082,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
     const std::string& source_path = chop ? chop->base : path;
     std::optional<world::Material> chop_look;
     std::vector<u8> chop_locks;
+    std::array<float, 2> cut_heights{std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::quiet_NaN()};
     bool choppable = false;
     if (source_path.starts_with(k_assembly_prefix) || is_assembly_file(source_path)) {
         std::string why;
@@ -1092,7 +1095,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
         leaf_triangles = assembly->leaf_triangles;
         imported.warnings.insert(imported.warnings.end(), assembly->warnings.begin(), assembly->warnings.end());
         if (chop) {
-            if (!apply_chop(*chop, assembly, imported.mesh, chop_look, why)) return {nullptr, path + ": " + why};
+            if (!apply_chop(*chop, assembly, imported.mesh, chop_look, why, cut_heights)) return {nullptr, path + ": " + why};
             // (A piece of the cut trunk keeps its open edges in place: they meet the other pieces'.)
             if (!assembly) chop_locks = geometry::locks_on_edges(imported.mesh);
         } else {
@@ -1100,6 +1103,10 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
             if (choppable) chop_assembly(path, std::make_shared<const AssemblySource>(*assembly), true);
         }
         if (assembly) imported.mesh = geometry::assembly_far_mesh(assembly->assembly);
+        // (The whole cut tree's far mesh too: its trunk stands where it was cut, so the heights hold.)
+        if (assembly && std::isfinite(cut_heights[0])) {
+            chop_locks = geometry::locks_at(imported.mesh, cut_heights[0], cut_heights[1]);
+        }
         imported.has_uvs = true;
     } else if (chop) {
         return {nullptr, path + ": only an assembly has chop meshes"};
