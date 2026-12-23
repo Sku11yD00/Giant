@@ -7083,6 +7083,33 @@ with a crest on it now, gives a burst of the built-in `splash` or `spray`
 thrown up and toward the shore, within the water's share of the particles.
 It does not follow the crests' wavering (a noise the shader alone has).
 
+The chop (`RenderSettings::water_chop`, on by default). Under the swell's
+few long waves the wind raises thousands of shorter ones, made as oceans
+are in films and games (Tessendorf's method): `world::Chop` samples a
+fully grown sea's spectrum (Pierson-Moskowitz, spread about the wind) on
+three grids of wave numbers, three squares of 128 samples that repeat over
+97, 17 and 3.1 m, each holding its own band of wave lengths from 26 m (the
+swell draws what is longer) down to 10 cm. Each wave turns at deep water's
+speed for its length and moves the water toward its crest, so crests pinch
+and troughs flatten; an inverse Fourier transform (two a cascade) gives
+each square's heights and moves, and central differences their slopes and
+the moves' own (the fold). The wind eases in over 8 seconds; a wave's
+phase only ever moves by its own speed, so nothing jumps. The editor
+begins it on two worker threads when the waves' clock moves and waits for
+it when the frame is recorded (about 2.5 ms of work a frame, on one slow
+core, off the frame's thread); the same clock again, a calm, or no visible
+sea with waves makes nothing. The fields go to the renderer in
+`FrameInput::water_chop` and are written, with their smaller levels, into
+three sets of textures in turn (2.1 MB a frame, in the frame's uploads).
+In `water.slang` the sea's corners move by them where the mesh's triangles
+can follow a cascade's waves (`chop_move`); shading takes their slopes at
+the place the water came from (`chop_at`, the level by the pixel's
+footprint), draws whitecaps where the moves draw the surface together to
+under 0.62 of its still area, and smears the mirrored view by what the
+pixel cannot show. The chop dies away over shallows with the swell.
+Physics floats bodies on the swell alone, and the camera's waterline does
+not follow the chop: both are known gaps. Not timed on a GPU yet.
+
 Water in the voxel world (W5b). Lakes and rivers become voxels: the
 renderer hands the frame's water triangles to the voxel scene
 (`VoxelScene::set_water`; with the water setting off it hands none, so the

@@ -185,3 +185,24 @@ GIANT_TEST("chop: crests are pinched and troughs spread; the fold's numbers are 
     GIANT_CHECK(std::isfinite(sea.height(-1234567.25, 7654321.5)));
     GIANT_CHECK(sea.height(std::nan(""), 0.0) == 0.0f);
 }
+
+GIANT_TEST("chop: made on other threads it is the same sea") {
+    JobSystem jobs(2);
+    Chop here;
+    Chop there;
+    for (int step = 0; step < 4; ++step) {
+        const double seconds = 20.0 + step * 0.1;
+        here.update({7.0f, 0.0f, -2.0f}, seconds);
+        there.begin({7.0f, 0.0f, -2.0f}, seconds, jobs);
+        there.finish(jobs);
+    }
+    GIANT_CHECK(here.version() == there.version());
+    for (u32 c = 0; c < k_chop_cascades; ++c) {
+        GIANT_CHECK(here.field(c).move == there.field(c).move && here.field(c).lean == there.field(c).lean);
+    }
+    // The same seconds again: nothing begun, finish comes straight back.
+    const u64 version = there.version();
+    there.begin({7.0f, 0.0f, -2.0f}, 20.3, jobs);
+    there.finish(jobs);
+    GIANT_CHECK(there.version() == version);
+}

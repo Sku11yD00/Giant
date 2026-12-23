@@ -1027,6 +1027,8 @@ int run(const Options& options) {
     double water_seconds = 0.0;          // the waves' clock (the game's time)
     world::SwellTrack swell_track;       // the sea's swell following the wind
     world::Chop sea_chop;                // the wind's shorter waves over it (made only while a sea with waves shows)
+    JobSystem chop_jobs{2};              // (made beside the frame's own work: begun when the waves' clock moves, waited for when the frame is recorded)
+    bool chop_begun = false;
     static_assert(render::k_water_chop_cascades == world::k_chop_cascades && render::k_water_chop_size == world::k_chop_size);
     static_assert(render::k_swell_waves == world::k_swell_waves);
     // `scene_target`: where the scene is drawn (none: not drawn this frame, an export's frame that
@@ -1323,13 +1325,26 @@ int run(const Options& options) {
         if (!pulses.pulsing().empty()) input.lights = frame_lights;
         input.skin_glows = scene_frame.skin_glows;
         // The wind's chop over the seas, at the waves' clock: made while a sea with waves shows.
+        if (chop_begun && !(input.settings.water && input.settings.water_chop)) {
+            sea_chop.finish(chop_jobs);
+            chop_begun = false;
+        }
         if (input.settings.water && input.settings.water_chop) {
             bool sea_shows = false;
             for (const world::Water& w : state.scene.water) {
                 sea_shows = sea_shows || (w.kind == world::WaterKind::sea && w.visible && world::swell_scale(w) > 0.0f);
             }
+            if (!sea_shows && chop_begun) {
+                sea_chop.finish(chop_jobs);
+                chop_begun = false;
+            }
             if (sea_shows) {
-                sea_chop.update(weather.wind().velocity, water_seconds);
+                if (chop_begun) {
+                    sea_chop.finish(chop_jobs);
+                    chop_begun = false;
+                } else {
+                    sea_chop.update(weather.wind().velocity, water_seconds); // (a frame recorded with no step before it)
+                }
                 // (A calm: no chop, the sea drawn as without it.)
                 if (sea_chop.roughness() > 0.0f) {
                     for (u32 c = 0; c < world::k_chop_cascades; ++c) {
@@ -1931,6 +1946,16 @@ int run(const Options& options) {
         physics.world().set_swell(swell_track.swell(), water_seconds);
         physics.world().set_water_obstacles(water_rocks.near_physics());
         water_seconds += game_delta;
+        // The wind's chop for the frame about to be recorded, begun now beside the rest of the frame's work.
+        if (!chop_begun && state.render_settings.water && state.render_settings.water_chop) {
+            for (const world::Water& w : state.scene.water) {
+                if (w.kind == world::WaterKind::sea && w.visible && world::swell_scale(w) > 0.0f) {
+                    sea_chop.begin(weather.wind().velocity, water_seconds, chop_jobs);
+                    chop_begun = true;
+                    break;
+                }
+            }
+        }
         // What floats rides the water that moves, as the GPU last finished it.
         const bool water_surface_read = water_wake.awake() && renderer->water_sim_surface(water_sim_surface);
         water_wake.float_on(physics.world(), water_surface_read ? &water_sim_surface : nullptr);

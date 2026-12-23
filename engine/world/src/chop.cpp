@@ -260,9 +260,10 @@ void Chop::build(u32 c, double seconds) {
     }
 }
 
-void Chop::update(const Vec3& velocity, double seconds) {
-    if (!std::isfinite(velocity.x) || !std::isfinite(velocity.z) || !std::isfinite(seconds)) return;
-    if (m_started && seconds == m_seconds) return;
+// The wind eased on to `seconds` and the spectrum made for it: false when there is nothing new to build.
+bool Chop::ready(const Vec3& velocity, double seconds) {
+    if (!std::isfinite(velocity.x) || !std::isfinite(velocity.z) || !std::isfinite(seconds)) return false;
+    if (m_started && seconds == m_seconds) return false;
     if (!m_started) {
         m_started = true;
         m_wind_x = velocity.x;
@@ -277,9 +278,23 @@ void Chop::update(const Vec3& velocity, double seconds) {
         if (off > std::max(0.02f, k_respectrum * std::hypot(m_spectrum_x, m_spectrum_z))) spectrum();
     }
     m_seconds = seconds;
-    for (u32 c = 0; c < k_chop_cascades; ++c) build(c, seconds);
     ++m_version;
+    return true;
 }
+
+void Chop::update(const Vec3& velocity, double seconds) {
+    if (!ready(velocity, seconds)) return;
+    for (u32 c = 0; c < k_chop_cascades; ++c) build(c, seconds);
+}
+
+void Chop::begin(const Vec3& velocity, double seconds, JobSystem& jobs) {
+    if (!ready(velocity, seconds)) return;
+    for (u32 c = 0; c < k_chop_cascades; ++c) {
+        jobs.submit(m_making, [this, c, seconds] { build(c, seconds); });
+    }
+}
+
+void Chop::finish(JobSystem& jobs) { jobs.wait(m_making); }
 
 float Chop::height(double x, double z) const {
     if (!std::isfinite(x) || !std::isfinite(z)) return 0.0f;

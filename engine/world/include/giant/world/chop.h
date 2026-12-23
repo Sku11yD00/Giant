@@ -15,6 +15,7 @@
 // every machine's own floating point to within rounding.
 #pragma once
 
+#include "giant/core/jobs.h"
 #include "giant/core/math.h"
 #include "giant/core/types.h"
 
@@ -63,6 +64,10 @@ public:
     // so nothing jumps. A bad number: as it was.
     // The same seconds again: nothing is made and the version stands.
     void update(const Vec3& velocity, double seconds);
+    // The same, made on `jobs`' threads: begin() starts it (a cascade a job) and comes straight back;
+    // finish() waits for what is left. Between the two nothing else of the chop may be called.
+    void begin(const Vec3& velocity, double seconds, JobSystem& jobs);
+    void finish(JobSystem& jobs);
     const ChopField& field(u32 cascade) const { return m_fields[cascade]; }
     // Counts up whenever the fields change.
     u64 version() const { return m_version; }
@@ -76,6 +81,7 @@ public:
     float roughness() const { return m_rough; }
 
 private:
+    bool ready(const Vec3& velocity, double seconds);
     void spectrum();
     void build(u32 cascade, double seconds);
 
@@ -94,6 +100,7 @@ private:
     double m_seconds = 0.0;
     bool m_started = false;
     u64 m_version = 0;
+    WaitGroup m_making;
 };
 
 } // namespace giant::world
