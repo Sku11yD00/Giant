@@ -146,6 +146,12 @@ def main():
                     on = gpu_ms()
                     stats = tool("get_engine_info").get("last_frame", {})
                     say(f"oc_{name}_{wind_name}: GPU {on:.2f} ms, eye {[round(v, 1) for v in eye]} look {[round(v, 1) for v in look]}")
+                    try:
+                        surf = tool("get_water_falls").get("surf")
+                        if surf is not None:
+                            say(f"oc_{name}_{wind_name}: surf spray {surf}, particles alive {tool('get_engine_info').get('particles', {})}")
+                    except Exception as error:  # an older build
+                        say(f"oc_{name}_{wind_name}: no surf stats ({error})")
                     if name in ("beach", "side", "top"):
                         tool("set_render_settings", {"water_breakers": False})
                         wait(1.5)
