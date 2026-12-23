@@ -258,8 +258,7 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
         world::EyeLook left = *cornea.eye;
         cc_lid_shade(*cc, "Std_Cornea_L", -90.0f, left);
         GIANT_CHECK(std::abs(left.lid_shade - 0.312f) < 1e-6f && left.lid_angle == -90.0f &&
-                    std::abs(left.lid_from - 0.5f * left.iris_radius) < 1e-6f &&
-                    std::abs(left.lid_to - std::min(left.shade_to, 2.0f * left.iris_radius)) < 1e-6f);
+                    left.lid_from == 0.0f && std::abs(left.lid_to - left.iris_radius) < 1e-6f);
         world::EyeLook right = *cornea.eye;
         cc_lid_shade(*cc, "Std_Cornea_R", 0.0f, right);
         GIANT_CHECK(right == *cornea.eye && right.lid_shade == 0.0f);

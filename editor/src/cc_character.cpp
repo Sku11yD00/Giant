@@ -439,11 +439,11 @@ void cc_lid_shade(const CcCharacter& cc, std::string_view eye_name, float lid_an
     eye.lid_shade = unit(shell->number("Shadow Strength", 0.312), 0.0, 1.0);
     const auto color = shell->triple("Shadow Color", {127.5, 127.5, 127.5});
     eye.lid_color = {unit(color[0] / 255.0, 0.0, 1.0), unit(color[1] / 255.0, 0.0, 1.0), unit(color[2] / 255.0, 0.0, 1.0)};
-    eye.lid_from = unit(eye.iris_radius * 0.5, 0.0, 1.0);
-    // (Whole by an iris's width above the centre, where the lid lies over an open eye, or where
-    // the white's corner shade is whole if sooner.)
-    const double whole = 2.0 * eye.iris_radius;
-    eye.lid_to = unit(eye.shade_to > 0.0f ? std::min<double>(eye.shade_to, whole) : whole, eye.lid_from + 0.02, 1.0);
+    // (An open eye shows about an iris's height between its lids, the white beside the iris: the
+    // shade grows from the eye's middle up to the iris's top, where the upper lid lies. Starting
+    // past the middle it fell above the lid, on nothing seen: the owner's PC, 2026-12-22.)
+    eye.lid_from = 0.0f;
+    eye.lid_to = unit(eye.iris_radius, 0.02, 1.0);
     eye.lid_angle = unit(lid_angle, -180.0, 180.0);
 }
 

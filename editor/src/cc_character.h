@@ -116,8 +116,8 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
 // An eye's upper-lid shade (world::EyeLook::lid_*) from the character's eye
 // occlusion shell on its side ("Std_Eye_Occlusion_L" for "Std_Cornea_L"; the
 // only one when the names have no side): its Shadow Strength and Shadow
-// Color, from half the iris's radius up to its width (or where the white's
-// corner shade is whole, if sooner), the lid `lid_angle` degrees round its uvs (from its mesh). No shell,
+// Color, from the eye's middle up to the iris's top (where the upper lid lies
+// over an open eye), the lid `lid_angle` degrees round its uvs (from its mesh). No shell,
 // no change.
 void cc_lid_shade(const CcCharacter& cc, std::string_view eye_name, float lid_angle, world::EyeLook& eye);
 
