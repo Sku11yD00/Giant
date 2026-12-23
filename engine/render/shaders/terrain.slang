@@ -87,7 +87,8 @@ static const float k_far_bump_2 = 0.35;
 static const uint k_layer_occlusion = 1u; // TerrainLayer::textures.w: the roughness texture's second channel is occlusion
 static const uint k_layer_patches = 2u;   // and: its images lie in patches near by
 // A larger size's occlusion keeps this much of its pattern (hollows metres wide have no stones to
-// match); the rest is the image's average, so the far ground takes as much of the sky as the near.
+// match); the rest is the image's average, so the far ground takes as much of the sky, and of a low
+// sun (resolve's micro shadows), as the layer's own size would out there.
 static const float k_far_occlusion_1 = 0.5;
 static const float k_far_occlusion_2 = 0.25;
 
@@ -777,6 +778,11 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
             float3 nb = float3(0.0, 0.0, 0.0);
             float ao = 0.0;
             const bool has_ao = (l.textures.w & k_layer_occlusion) != 0u;
+            // (The occlusion image's average, its coarsest level: what a larger size keeps of it.)
+            float mean_ao = 1.0;
+            if (has_ao && (size > 0u || next > 0.0)) {
+                mean_ao = read_texture_nonuniform(l.textures.z).SampleLevel(get_sampler(k_sampler_anisotropic_wrap), float2(0.5, 0.5), 16.0).g;
+            }
             // Patches: the layer's own size from above, where far tiling is on (x: turned a quarter, y: moved, z: moved again, w: turned a half).
             const float4 patch = size == 0u && b.y > 0.0 && terrain_patched(l) ? terrain_patch(world.xz + push.camera_xz, l.tiling) : float4(0.0, 0.0, 0.0, 0.0);
             // (The ways a pixel has any of: the one most of it lies, and over one or two rules' edges the other side's.)
@@ -833,15 +839,7 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                             if (l.textures.z != k_no_texture) {
                                 const float2 ra = terrain_sample(l.textures.z, uv, ux, uy).rg;
                                 rk *= ra.x;
-                                if (has_ao) {
-                                    ak = ra.y;
-                                    if (at != 0u) {
-                                        const float mean = read_texture_nonuniform(l.textures.z)
-                                                               .SampleLevel(get_sampler(k_sampler_anisotropic_wrap), uv, 16.0)
-                                                               .g;
-                                        ak = lerp(mean, ak, hollow);
-                                    }
-                                }
+                                if (has_ao) ak = lerp(mean_ao, ra.y, hollow);
                             }
                             if (l.textures.y != k_no_texture) {
                                 // Green up: +y is up the texture (-v). Turned into the world along the plane's axes

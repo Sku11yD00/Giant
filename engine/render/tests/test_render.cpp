@@ -9829,7 +9829,8 @@ GIANT_TEST("render: d3d12 terrain occlusion: far tiling's larger sizes leave the
     const std::vector<u8> own = draw(1.0f, true);    // far tiling off: the layer's own size to the horizon
     const std::vector<u8> larger = draw(5.0f, true); // its larger sizes from a few metres on
     const std::vector<u8> open = draw(5.0f, false);  // no occlusion in the image
-    // Rows from near the horizon (about 60 m off) down to the ground a few metres ahead.
+    // Rows from near the horizon (about 50 m off: the second larger size) down to the ground a few metres
+    // ahead (row 112: the first).
     for (const u32 y : {68u, 70u, 74u, 80u, 92u, 112u}) {
         std::printf("    row %u: own size %d, larger sizes %d, without occlusion %d\n", y, green(own, y), green(larger, y),
                     green(open, y));

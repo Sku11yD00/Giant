@@ -12,7 +12,9 @@ GROUND_REF_OUT (folder for the pictures), GROUND_ONLY (surface names, comma sepa
 GROUND_REF_EXPOSURE (manual exposure bias, default 10: higher is darker), GROUND_REF_WARM seconds
 before the first picture (default 120: shaders and textures), GROUND_REF_SIZE "width,height"
 (default 1920,1080), GROUND_REF_GREEN_UP (default 1: the sets' normal maps have green up, as
-OpenGL; 0 for sets exported for Unreal). The plane has no displacement: compare with Giant's
+OpenGL; 0 for sets exported for Unreal), GROUND_REF_CVARS (console commands to run first, ";"
+between), GROUND_REF_SOURCE (the capture's source, default SCS_FINAL_TONE_CURVE_HDR). A scene
+capture takes next to nothing of the sky light (shade comes out black): judge colour in the sun. The plane has no displacement: compare with Giant's
 "plain" pictures first."""
 import json
 import math

@@ -546,7 +546,9 @@ an offline cooker can use it without a device.
   hollow (micro shadows from occlusion, Chan 2018, at 0.7; the darker of
   it and the contact shadow). Far grass, snow and standing water cover
   it; the larger far tiling sizes keep less of its pattern (0.5, 0.25) and
-  the image's average for the rest, so far ground is as dark as near. The editor's `scene_frame` makes the
+  the image's average for the rest (one read of its coarsest level a
+  layer), so far ground takes the sky's light and a low sun's micro
+  shadows as the layer's own size would out there. The editor's `scene_frame` makes the
   ground's material a terrain one when there are layers (terrain tiles and
   far ground chunks alike, so the layers reach the horizon) and hands the
   layers to the renderer each frame, their images cooked and streamed by
