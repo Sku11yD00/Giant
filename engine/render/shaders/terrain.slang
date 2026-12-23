@@ -86,7 +86,8 @@ static const float k_far_bump_1 = 0.6;
 static const float k_far_bump_2 = 0.35;
 static const uint k_layer_occlusion = 1u; // TerrainLayer::textures.w: the roughness texture's second channel is occlusion
 static const uint k_layer_patches = 2u;   // and: its images lie in patches near by
-// A larger size's occlusion counts this much (hollows metres wide have no stones to match).
+// A larger size's occlusion keeps this much of its pattern (hollows metres wide have no stones to
+// match); the rest is the image's average, so the far ground takes as much of the sky as the near.
 static const float k_far_occlusion_1 = 0.5;
 static const float k_far_occlusion_2 = 0.25;
 
@@ -832,7 +833,15 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                             if (l.textures.z != k_no_texture) {
                                 const float2 ra = terrain_sample(l.textures.z, uv, ux, uy).rg;
                                 rk *= ra.x;
-                                if (has_ao) ak = lerp(1.0, ra.y, hollow);
+                                if (has_ao) {
+                                    ak = ra.y;
+                                    if (at != 0u) {
+                                        const float mean = read_texture_nonuniform(l.textures.z)
+                                                               .SampleLevel(get_sampler(k_sampler_anisotropic_wrap), uv, 16.0)
+                                                               .g;
+                                        ak = lerp(mean, ak, hollow);
+                                    }
+                                }
                             }
                             if (l.textures.y != k_no_texture) {
                                 // Green up: +y is up the texture (-v). Turned into the world along the plane's axes
