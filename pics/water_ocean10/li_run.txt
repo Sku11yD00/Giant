@@ -1,0 +1,88 @@
+﻿python : [info] editor: the main thread runs a step ahead of the worker threads
+At line:5 char:1
++ python light_shots.py $exe --muted 2>&1 | Tee-Object li_run.txt | Sel ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([info] editor: ... worker threads:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on dummy
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] platform: gamepad: Xbox One Controller
+[info] editor: first frame drawn
+[info] editor: frame time 14.455049 ms
+[info] editor: frame time 8.980876 ms
+li_shots: li_fall_noon.png GPU 3.85 ms, eye [-411.3, 60.6, -65.0] look [-441.3, 63.0, -67.4]
+[info] editor: frame time 8.606380 ms
+li_shots: li_fall2_noon.png GPU 3.93 ms, eye [-270.8, 42.1, -88.2] look [-299.4, 42.7, -99.2]
+li_shots: li_mouth_noon.png GPU 5.97 ms, eye [-228.3, 32.9, -107.8] look [-185.8, 27.9, -77.3]
+[info] editor: frame time 8.807914 ms
+li_shots: li_lake_noon.png GPU 3.98 ms, eye [32.5, 85.8, -244.5] look [169.0, 27.9, -33.0]
+[info] editor: frame time 8.645771 ms
+[info] editor: frame time 8.778990 ms
+li_shots: li_rocks_noon.png GPU 5.34 ms, eye [616.1, 13.1, 95.8] look [634.5, 9.5, 80.2]
+li_shots: li_seamouth_noon.png GPU 7.53 ms, eye [828.8, 6.5, 8.7] look [864.7, 0.0, -28.8]
+[info] editor: frame time 8.830230 ms
+li_shots: li_sea_noon.png GPU 4.63 ms, eye [817.4, 6.6, -58.6] look [1147.4, 0.0, 41.4]
+[info] editor: frame time 8.611771 ms
+li_shots: li_plumetop_noon.png GPU 8.57 ms, eye [844.7, 45.0, -28.8] look [879.7, 0.0, -28.8]
+[info] editor: frame time 8.802069 ms
+li_shots: li_plumelow_noon.png GPU 7.71 ms, eye [828.8, 10.5, 8.7] look [864.7, 0.0, -28.8]
+[info] editor: frame time 9.099589 ms
+li_shots: li_fall_afternoon.png GPU 4.12 ms, eye [-411.3, 60.6, -65.0] look [-441.3, 63.0, -67.4]
+[info] editor: frame time 8.591186 ms
+li_shots: li_fall2_afternoon.png GPU 4.02 ms, eye [-270.8, 42.1, -88.2] look [-299.4, 42.7, -99.2]
+[info] editor: frame time 8.491719 ms
+li_shots: li_mouth_afternoon.png GPU 5.91 ms, eye [-228.3, 32.9, -107.8] look [-185.8, 27.9, -77.3]
+[info] editor: frame time 8.798745 ms
+li_shots: li_lake_afternoon.png GPU 4.02 ms, eye [32.5, 85.8, -244.5] look [169.0, 27.9, -33.0]
+[info] editor: frame time 8.819773 ms
+li_shots: li_rocks_afternoon.png GPU 5.46 ms, eye [616.1, 13.1, 95.8] look [634.5, 9.5, 80.2]
+[info] editor: frame time 8.729665 ms
+li_shots: li_seamouth_afternoon.png GPU 7.45 ms, eye [828.8, 6.5, 8.7] look [864.7, 0.0, -28.8]
+[info] editor: frame time 8.692574 ms
+li_shots: li_sea_afternoon.png GPU 5.20 ms, eye [817.4, 6.6, -58.6] look [1147.4, 0.0, 41.4]
+li_shots: low: hours 19.1, sun {'azimuth_degrees': 297.88226318359375, 'direction': [-0.8797491788864136, 0.09691965579986572, -0.4654546082019806], 'elevation_degrees': 5.5618181228637695}
+[info] editor: frame time 8.973468 ms
+li_shots: li_fall_low.png GPU 4.30 ms, eye [-411.3, 60.6, -65.0] look [-441.3, 63.0, -67.4]
+[info] editor: frame time 8.591146 ms
+li_shots: li_fall2_low.png GPU 4.25 ms, eye [-270.8, 42.1, -88.2] look [-299.4, 42.7, -99.2]
+[info] editor: frame time 8.492173 ms
+li_shots: li_mouth_low.png GPU 6.10 ms, eye [-228.3, 32.9, -107.8] look [-185.8, 27.9, -77.3]
+[info] editor: frame time 8.831478 ms
+li_shots: li_lake_low.png GPU 4.45 ms, eye [32.5, 85.8, -244.5] look [169.0, 27.9, -33.0]
+[info] editor: frame time 8.788705 ms
+li_shots: li_rocks_low.png GPU 5.90 ms, eye [616.1, 13.1, 95.8] look [634.5, 9.5, 80.2]
+[info] editor: frame time 8.760757 ms
+li_shots: li_seamouth_low.png GPU 7.47 ms, eye [828.8, 6.5, 8.7] look [864.7, 0.0, -28.8]
+[info] editor: frame time 8.659178 ms
+li_shots: li_sea_low.png GPU 5.52 ms, eye [817.4, 6.6, -58.6] look [1147.4, 0.0, 41.4]
+[info] editor: frame time 8.743028 ms
+li_shots: li_seasun_low.png GPU 5.64 ms, eye [1288.2, 3.0, 115.8] look [1024.3, -9.0, -23.8]
+li_shots: li_seasunhigh_low.png GPU 5.44 ms, eye [1288.2, 14.0, 115.8] look [1024.3, 2.0, -23.8]
+[info] editor: frame time 8.741719 ms
+li_shots: li_lakesun_low.png GPU 3.83 ms, eye [230.6, 37.4, -0.4] look [-33.3, 25.4, -140.1]
+[info] editor: frame time 9.254043 ms
+li_shots: li_lakesunhigh_low.png GPU 3.61 ms, eye [230.6, 41.9, -0.4] look [-33.3, 29.9, -140.1]
+[info] editor: frame time 8.788221 ms
+li_shots: li_fall_overcast.png GPU 3.87 ms, eye [-411.3, 60.6, -65.0] look [-441.3, 63.0, -67.4]
+[info] editor: frame time 8.576641 ms
+li_shots: li_fall2_overcast.png GPU 3.98 ms, eye [-270.8, 42.1, -88.2] look [-299.4, 42.7, -99.2]
+[info] editor: frame time 8.491508 ms
+li_shots: li_mouth_overcast.png GPU 6.14 ms, eye [-228.3, 32.9, -107.8] look [-185.8, 27.9, -77.3]
+[info] editor: frame time 8.813865 ms
+li_shots: li_lake_overcast.png GPU 3.97 ms, eye [32.5, 85.8, -244.5] look [169.0, 27.9, -33.0]
+[info] editor: frame time 8.804572 ms
+li_shots: li_rocks_overcast.png GPU 4.84 ms, eye [616.1, 13.1, 95.8] look [634.5, 9.5, 80.2]
+[info] editor: frame time 8.714702 ms
+li_shots: li_seamouth_overcast.png GPU 7.02 ms, eye [828.8, 6.5, 8.7] look [864.7, 0.0, -28.8]
+[info] editor: frame time 8.646867 ms
+li_shots: li_sea_overcast.png GPU 4.58 ms, eye [817.4, 6.6, -58.6] look [1147.4, 0.0, 41.4]
+[info] editor: frame time 8.686771 ms
+li_shots: li_plumetop_overcast.png GPU 8.25 ms, eye [844.7, 45.0, -28.8] look [879.7, 0.0, -28.8]
+li_shots: li_plumelow_overcast.png GPU 7.90 ms, eye [828.8, 10.5, 8.7] look [864.7, 0.0, -28.8]
+[info] editor: rendered 19810 frames

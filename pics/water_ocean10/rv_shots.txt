@@ -1,0 +1,24 @@
+0 falls at x [] drops []
+river beck: 311 points x -1000..-210, fields ['absorption', 'color', 'flow', 'from_recipe', 'kind', 'level', 'name', 'turbidity', 'visible', 'waves'], flow 3.9759254455566406; point fields ['level', 'width', 'x', 'z']
+river beck 2: 226 points x 273..847, fields ['absorption', 'color', 'flow', 'from_recipe', 'kind', 'level', 'name', 'turbidity', 'visible', 'waves'], flow 4.859427452087402; point fields ['level', 'width', 'x', 'z']
+level stretch: beck point 6 at (-954.8, 23.9) level 89.37 width 9.3, drop 0.54 m over the next 40 m, current 3.98 m/s
+fastest water off the falls: beck 2 point 186 at (776.0, 24.9) level 5.39 width 15.6, current 4.86 m/s
+fastest anywhere (m/s at x): 4.9 at 776, 4.9 at 586, 4.9 at 448, 4.9 at 391, 4.9 at 814, 4.9 at 632, 4.9 at 348, 4.9 at 565
+  eye [-954.8, 91.9, 23.9] look at [-947.1, 86.9, 20.0]
+rv_close.png camera [-954.8, 91.9, 23.9] GPU 18.38 ms, water passes 3.49 ms (voxels 0.11, gi 0.42, culling 0.21, raster 0.15, HZB 0.16, shadows 0.22, multisampling 0.10, ambient occlusion 0.08, bounce light 0.49, sun shadows 0.15, edge surfaces 0.52, shading 0.89, screen reflections 4.26, water 3.49, post 0.27, anti-aliasing 0.16)
+rv_close_t1.png camera [-954.8, 91.9, 23.9] GPU 3.94 ms, water passes 2.72 ms (gi 0.30, HZB 0.06, shadows 0.07, edge surfaces 0.06, shading 0.36, water 2.72, post 0.07)
+  taken 0.75 s after the one it follows
+rv_close_t2.png camera [-954.8, 91.9, 23.9] GPU 5.65 ms, water passes 3.32 ms (gi 0.47, HZB 0.06, mirror 0.21, bounce light 0.06, edge surfaces 0.06, shading 0.40, water 3.32, post 0.07)
+  taken 1.50 s after the one it follows
+  eye [-954.8, 91.9, 23.9] look at [-947.1, 86.9, 20.0]
+rv_close_b0.png camera [-954.8, 91.9, 23.9] GPU 11.87 ms, water passes 3.23 ms (voxels 0.20, gi 0.55, culling 0.23, raster 0.12, HZB 0.15, mirror 1.27, shadows 3.23, multisampling 0.14, ambient occlusion 0.10, contact shadows 0.06, bounce light 0.19, sun shadows 0.25, edge surfaces 0.47, shading 0.91, screen reflections 0.19, water 3.23, post 0.26, anti-aliasing 0.11)
+rv_close_b1.png camera [-954.8, 91.9, 23.9] GPU 12.10 ms, water passes 3.58 ms (voxels 0.08, gi 0.56, culling 0.23, raster 0.12, HZB 0.15, mirror 1.41, shadows 3.19, multisampling 0.13, ambient occlusion 0.09, bounce light 0.20, sun shadows 0.26, edge surfaces 0.47, shading 0.86, screen reflections 0.19, water 3.58, post 0.25, anti-aliasing 0.09)
+  taken 0.45 s after the one it follows
+rv_close_b2.png camera [-954.8, 91.9, 23.9] GPU 9.50 ms, water passes 3.49 ms (voxels 0.32, gi 0.57, culling 0.28, raster 0.14, HZB 0.19, mirror 1.44, shadows 0.44, multisampling 0.06, ambient occlusion 0.08, bounce light 0.16, sun shadows 0.26, edge surfaces 0.42, shading 0.88, screen reflections 0.16, water 3.49, post 0.24, anti-aliasing 0.10)
+  taken 0.89 s after the one it follows
+rv_close_b3.png camera [-954.8, 91.9, 23.9] GPU 6.53 ms, water passes 3.02 ms (voxels 0.13, gi 0.54, culling 0.13, raster 0.07, HZB 0.11, mirror 0.73, shadows 0.29, bounce light 0.10, sun shadows 0.13, edge surfaces 0.22, shading 0.59, screen reflections 0.08, water 3.02, post 0.14, anti-aliasing 0.05)
+  taken 1.32 s after the one it follows
+rv_close_b4.png camera [-954.8, 91.9, 23.9] GPU 13.42 ms, water passes 7.12 ms (voxels 0.20, gi 0.58, culling 0.27, raster 0.14, HZB 0.19, mirror 1.52, shadows 0.51, multisampling 0.06, ambient occlusion 0.08, bounce light 0.20, sun shadows 0.28, edge surfaces 0.43, shading 0.89, screen reflections 0.15, water 7.12, post 0.45, anti-aliasing 0.10)
+  taken 1.76 s after the one it follows
+rv_close_b5.png camera [-954.8, 91.9, 23.9] GPU 18.86 ms, water passes 8.38 ms (voxels 0.11, gi 0.61, culling 0.23, raster 0.13, HZB 0.15, mirror 1.28, shadows 1.01, multisampling 0.05, ambient occlusion 0.06, bounce light 0.28, sun shadows 3.72, edge surfaces 0.58, shading 1.24, screen reflections 0.19, water 8.38, post 0.47, anti-aliasing 0.10)
+  taken 2.20 s after the one it follows
