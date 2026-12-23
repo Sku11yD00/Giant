@@ -23,12 +23,14 @@ Vertex between(const Vertex& a, const Vertex& b, float t) {
     return v;
 }
 
-// The mesh on one side of a height: at or above it (`above`), or at or below.
-TriangleMesh clip(const TriangleMesh& mesh, float y, bool above) {
+// The mesh where `inside` (of a place) is not negative: triangles crossing its zero end there,
+// their new corners shared along it and handed to `land` to be put exactly on it.
+template <typename Inside, typename Land>
+TriangleMesh clip_by(const TriangleMesh& mesh, const Inside& inside, const Land& land) {
     TriangleMesh out;
     std::vector<u32> kept(mesh.vertices.size(), k_none);
     std::unordered_map<u64, u32> cuts; // by the edge cut (its two vertices, low first)
-    const auto side = [&](u32 v) { return above ? mesh.vertices[v].position.y - y : y - mesh.vertices[v].position.y; };
+    const auto side = [&](u32 v) { return inside(mesh.vertices[v].position); };
     const auto keep = [&](u32 v) {
         if (kept[v] == k_none) {
             kept[v] = static_cast<u32>(out.vertices.size());
@@ -42,7 +44,7 @@ TriangleMesh clip(const TriangleMesh& mesh, float y, bool above) {
         if (found != cuts.end()) return found->second;
         const float da = side(a), db = side(b);
         Vertex v = between(mesh.vertices[a], mesh.vertices[b], da / (da - db));
-        v.position.y = y;
+        land(v.position);
         const u32 index = static_cast<u32>(out.vertices.size());
         out.vertices.push_back(v);
         cuts.emplace(key, index);
@@ -73,6 +75,12 @@ TriangleMesh clip(const TriangleMesh& mesh, float y, bool above) {
         }
     }
     return out;
+}
+
+// The mesh on one side of a height: at or above it (`above`), or at or below.
+TriangleMesh clip(const TriangleMesh& mesh, float y, bool above) {
+    return clip_by(
+        mesh, [&](const Vec3& p) { return above ? p.y - y : y - p.y; }, [&](Vec3& p) { p.y = y; });
 }
 
 void append(TriangleMesh& to, const TriangleMesh& more) {
@@ -347,6 +355,32 @@ NotchMeshes make_notch(const TrunkSection& low, const TrunkSection& high, u32 st
     return out;
 }
 
+NotchMeshes make_notch(const TriangleMesh& band, const TrunkSection& low, const TrunkSection& high, u32 stage, u32 stages,
+                       u32 sides, float yaw) {
+    NotchMeshes out = make_notch(low, high, stage, stages, sides, yaw);
+    if (out.wood.indices.empty() || band.indices.empty()) return out;
+    // The same wedge as above, as a height over the cut at each place round the trunk.
+    stage = std::clamp(stage, 1u, stages - 1);
+    const float tall = high.center.y - low.center.y;
+    const float deep = k_chop_deepest * static_cast<float>(stage) / static_cast<float>(stages - 1);
+    const float back = 1.0f - 2.0f * deep;
+    const float slope = std::min(1.0f, 0.9f * tall / (2.0f * deep * low.radius));
+    TriangleMesh bark = clip_by(
+        band,
+        [&](const Vec3& p) {
+            const float dx = p.x - low.center.x, dz = p.z - low.center.z;
+            const float far = std::sqrt(dx * dx + dz * dz);
+            // (Only the trunk is cut: a branch passing through the band beyond the bark stays whole.)
+            if (!(far > 1e-6f) || far > 1.6f * low.radius) return 1.0f;
+            const float toward = (dx * std::sin(yaw) + dz * std::cos(yaw)) / far; // cos of its angle from the wedge's middle
+            return (p.y - low.center.y) - std::max(toward - back, 0.0f) * low.radius * slope;
+        },
+        [](Vec3&) {});
+    if (bark.indices.empty()) return out; // (nothing of the trunk in the band: the ring made above)
+    out.bark = std::move(bark);
+    return out;
+}
+
 ChopMeshes make_chop_meshes(const TriangleMesh& trunk, float height, float notch, u32 stages) {
     ChopMeshes out;
     if (!std::isfinite(height) || !std::isfinite(notch) || !(notch > 0.0f) || stages < 2 || stages > 255) return out;
@@ -362,10 +396,15 @@ ChopMeshes make_chop_meshes(const TriangleMesh& trunk, float height, float notch
     out.stump_face = make_cut_face(out.cut, true);
     out.top_face = make_cut_face(out.cut, false);
     out.turns = round_enough(out.cut) && round_enough(out.over) ? 1 : k_chop_turns;
+    const TriangleMesh band = out.turns > 1 ? slice_mesh(trunk, height, height + notch) : TriangleMesh{};
     for (u32 turn = 0; turn < out.turns; ++turn) {
         const float yaw = 2.0f * k_pi * static_cast<float>(turn) / static_cast<float>(out.turns);
         for (u32 stage = 1; stage < stages; ++stage) {
-            out.notches.push_back(make_notch(out.cut, out.over, stage, stages, k_chop_sides, yaw));
+            // A trunk that is not round keeps its own bark round the notch (its shape, its
+            // texture's lie): a ring made up for it stood out past the bark as a collar, with
+            // a seam above and below. A round one's ring is turned to any yaw, so it stays made.
+            out.notches.push_back(out.turns > 1 ? make_notch(band, out.cut, out.over, stage, stages, k_chop_sides, yaw)
+                                                : make_notch(out.cut, out.over, stage, stages, k_chop_sides, yaw));
         }
     }
     out.ok = true;

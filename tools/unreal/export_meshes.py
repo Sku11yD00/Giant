@@ -64,6 +64,76 @@ def export_asset(obj, filename, options=None):
     return bool(ok) and os.path.exists(filename)
 
 
+def read_radiance(path):
+    """A Radiance .hdr file as (width, height, rows of (r, g, b, e) bytes objects per row)."""
+    with open(path, "rb") as f:
+        data = f.read()
+    at = data.index(b"\n\n") + 2
+    end = data.index(b"\n", at)
+    words = data[at:end].split()
+    height, width = int(words[1]), int(words[3])
+    at = end + 1
+    rows = []
+    for _ in range(height):
+        if width < 8 or width > 32767 or data[at] != 2 or data[at + 1] != 2:
+            raise ValueError("not a run-length Radiance file")
+        at += 4
+        channels = []
+        for _c in range(4):
+            out = bytearray()
+            while len(out) < width:
+                n = data[at]
+                if n > 128:
+                    out += bytes([data[at + 1]]) * (n - 128)
+                    at += 2
+                else:
+                    out += data[at + 1:at + 1 + n]
+                    at += 1 + n
+            channels.append(bytes(out))
+        rows.append(channels)
+    return width, height, rows
+
+
+def write_png(path, width, height, rows):
+    import struct
+    import zlib
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+
+    raw = b"".join(b"\x00" + row for row in rows)
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) +
+                chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+
+
+def export_float_texture(texture, filename):
+    """A texture the PNG exporter refuses (kept as floats: a normal or roughness map marked HDR): out as
+    Radiance .hdr, then written as an 8-bit PNG of its values as they are, 0 to 1 (no curve)."""
+    hdr = os.path.splitext(filename)[0] + ".hdr"
+    if not export_asset(texture, hdr):
+        return False
+    width, height, rows = read_radiance(hdr)
+    tables = {}
+    out = []
+    for r, g, b, e in rows:
+        row = bytearray(3 * width)
+        for x in range(width):
+            scale = tables.get(e[x])
+            if scale is None:
+                scale = tables[e[x]] = 255.0 * 2.0 ** (e[x] - 136) if e[x] else 0.0
+            row[3 * x] = min(255, int(r[x] * scale + 0.5))
+            row[3 * x + 1] = min(255, int(g[x] * scale + 0.5))
+            row[3 * x + 2] = min(255, int(b[x] * scale + 0.5))
+        out.append(bytes(row))
+    write_png(filename, width, height, out)
+    try:
+        os.remove(hdr)
+    except OSError:
+        pass
+    return os.path.exists(filename)
+
+
 def gltf_options(lod):
     o = unreal.GLTFExportOptions()
     for key, value in [("export_uniform_scale", 0.01), ("export_vertex_colors", True),
@@ -421,7 +491,13 @@ def main():
                 ok = export_asset(texture, os.path.join(out_dir, file))
             except Exception as e:
                 report["errors"].append("%s: %s" % (path, e))
-            rec = {"asset": path, "file": file, "ok": ok}
+            floats = False
+            if not ok:
+                try:
+                    ok = floats = export_float_texture(texture, os.path.join(out_dir, file))
+                except Exception as e:
+                    report["errors"].append("%s: as floats: %s" % (path, e))
+            rec = {"asset": path, "file": file, "ok": ok, "from_floats": floats}
             try:
                 rec["size"] = [texture.blueprint_get_size_x(), texture.blueprint_get_size_y()]
                 rec["srgb"] = bool(texture.get_editor_property("srgb"))

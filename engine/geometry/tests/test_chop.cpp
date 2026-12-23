@@ -216,3 +216,32 @@ GIANT_TEST("chop: an assembly tree's trunk gives a stump, a top, an open trunk a
     GIANT_CHECK(!make_chop_meshes(tube(0.3f, 0.2f, 6.0f), 1.1f, 0.35f, 1).ok);
     GIANT_CHECK(!make_chop_meshes(tube(0.3f, 0.2f, 6.0f), std::nanf("")).ok);
 }
+
+GIANT_TEST("chop: a trunk that is not round keeps its own bark round the notch") {
+    // An oval trunk, half as wide again along x.
+    TriangleMesh trunk = tube(0.3f, 0.3f, 6.0f, 0.0f, 0.0f, 48, 60);
+    for (Vertex& v : trunk.vertices) v.position.x *= 1.5f;
+    const ChopMeshes c = make_chop_meshes(trunk);
+    GIANT_CHECK(c.ok && c.turns == k_chop_turns);
+    const float band = area(slice_mesh(trunk, k_chop_height, k_chop_height + k_chop_notch));
+    for (u32 turn = 0; turn < c.turns; ++turn) {
+        float before = band;
+        for (u32 stage = 1; stage < k_chop_stages; ++stage) {
+            const TriangleMesh& bark = c.notches[turn * (k_chop_stages - 1) + stage - 1].bark;
+            GIANT_CHECK(!bark.indices.empty());
+            // Every corner lies on the trunk itself (the made-up ring stood out past it), in the band.
+            float off = 0.0f, lo = 0.0f, hi = 0.0f;
+            for (const Vertex& v : bark.vertices) {
+                const float x = v.position.x / 1.5f;
+                off = std::max(off, std::fabs(std::sqrt(x * x + v.position.z * v.position.z) - 0.3f));
+            }
+            heights(bark, lo, hi);
+            GIANT_CHECK(off < 2e-3f && lo > k_chop_height - 1e-4f && hi < k_chop_height + k_chop_notch + 1e-4f);
+            // And the wedge takes more of it stage by stage.
+            const float left = area(bark);
+            GIANT_CHECK(left < before);
+            before = left;
+        }
+        GIANT_CHECK(before < 0.9f * band && before > 0.3f * band);
+    }
+}

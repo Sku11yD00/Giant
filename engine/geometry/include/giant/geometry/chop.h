@@ -62,6 +62,11 @@ struct NotchMeshes {
 // outlines, so one made for a yaw is not another's turned unless the trunk is round.
 NotchMeshes make_notch(const TrunkSection& low, const TrunkSection& high, u32 stage, u32 stages = k_chop_stages,
                        u32 sides = k_chop_sides, float yaw = 0.0f);
+// The same, its bark the trunk's own: `band` (the trunk between the two sections, as slice_mesh
+// gives it) without what the wedge takes, so the bark round a notch is the tree's, shape and
+// texture, with no seam where the band meets the trunk above and below.
+NotchMeshes make_notch(const TriangleMesh& band, const TrunkSection& low, const TrunkSection& high, u32 stage,
+                       u32 stages = k_chop_stages, u32 sides = k_chop_sides, float yaw = 0.0f);
 // Whether a section is round enough that a notch's band made for one yaw can be turned to any.
 bool round_enough(const TrunkSection& s);
 // The ways a notch opens on a trunk that is not round (even steps of yaw; the nearest is drawn).
