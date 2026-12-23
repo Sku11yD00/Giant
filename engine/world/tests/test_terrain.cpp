@@ -1106,7 +1106,7 @@ GIANT_TEST("terrain patches: a patch is one of sixteen ways to lie, its edges th
             }
         }
     }
-    // (The edges are where the renderer samples twice: kept to a seventh of the ground (about a ninth).)
+    // (The edges are where the renderer samples twice: kept to a seventh of the ground (about a tenth).)
     GIANT_CHECK(edges * 7 < samples);
     for (const usize w : ways) GIANT_CHECK(w * 40 > samples && w * 10 < samples);
     // The patches repeat with the renderer's period (its camera offset wraps there), on both axes.
@@ -1124,7 +1124,7 @@ GIANT_TEST("terrain patches: a patch is one of sixteen ways to lie, its edges th
         return std::abs(p.turn - turn) < 2e-3f && std::abs(p.shift - shift) < 2e-3f;
     };
     // (Both noises, each on an edge and off it, and a place under zero.)
-    GIANT_CHECK(is(7.5, 0.0f, 0.5916f) && is(7.7, 0.0f, 0.1367f) && is(2.2, 1.0f, 0.5266f) && is(20.0, 1.0f, 1.0f));
+    GIANT_CHECK(is(7.5, 0.0f, 0.5916f) && is(7.7, 0.0f, 0.1367f) && is(2.2, 1.0f, 0.5266f) && is(20.0, 1.0f, 1.0f) && is(35.4, 0.7184f, 1.0f));
     GIANT_CHECK(is(18.0, 1.0f, 0.0f) && is(4.5, 0.0f, 1.0f) && is(-3.3, 1.0f, 0.0f));
     const auto more = [](double x, float shift2, float half) {
         const TerrainPatch p = terrain_patch(x, 20.0, 4.0f);
