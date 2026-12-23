@@ -25,9 +25,10 @@ inline constexpr int k_mcp_last_replies_ms = 5000;
 
 // Answers every MCP message that arrived since the last frame. Returns false
 // once the client can no longer receive replies. Messages after a quit
-// request are not run.
+// request are not run. `handled`, if given, is raised by each message run.
 inline bool pump_mcp(platform::LineReader& reader, platform::LineWriter& writer, ai::McpServer& server,
-                     const bool& quit_requested, usize most_waiting_bytes = k_mcp_most_waiting_bytes) {
+                     const bool& quit_requested, usize most_waiting_bytes = k_mcp_most_waiting_bytes,
+                     usize* handled = nullptr) {
     if (writer.waiting_bytes() > most_waiting_bytes) {
         return writer.ok(); // (the lines stay with the reader)
     }
@@ -38,6 +39,7 @@ inline bool pump_mcp(platform::LineReader& reader, platform::LineWriter& writer,
         if (line.empty()) {
             continue;
         }
+        if (handled != nullptr) ++*handled; // (how many messages this call ran: who asks is driving the editor)
         if (auto reply = server.handle(line)) {
             writer.send(std::move(*reply));
         }

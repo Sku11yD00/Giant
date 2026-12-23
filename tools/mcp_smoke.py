@@ -219,8 +219,6 @@ def unseen_frames_gate(tool, call, check):
     """Minimised with this client driving it, the editor's frames go on unseen: they are counted, ground
     made meanwhile is built, a screenshot is taken, and the window is drawn to again once restored. (It
     once idled there: the world never streamed in and whatever waited on frames hung.)"""
-    if tool("get_engine_info")["backend"] != "null":
-        return  # (a real window may refuse to minimise while hidden: the null backend's keeps the state itself)
 
     def counts():
         info = tool("get_engine_info")
@@ -228,7 +226,15 @@ def unseen_frames_gate(tool, call, check):
 
     before = counts()
     check(not before[2], f"the window starts restored, got {before}")
-    check(tool("set_window_minimized", {"on": True})["minimized"], "the window is minimised")
+    check(tool("set_window_minimized", {"on": True})["requested"] is True, "asked to minimise")
+    for _ in range(10):
+        call("ping")
+    if not counts()[2]:
+        # (A hidden window on a real desktop may not minimise; SDL's dummy driver, which the tests
+        # run on elsewhere, keeps the state itself.)
+        print("mcp_smoke: the window did not minimise here; unseen frames not tried")
+        tool("set_window_minimized", {"on": False})
+        return
     tool("new_scene")
     tool("create_terrain", {"from": [-128, -128], "to": [127, 127], "samples": 64})
     built = {}
@@ -242,12 +248,15 @@ def unseen_frames_gate(tool, call, check):
     check(during[0] >= before[0] + 10 and during[1] >= before[1] + 10, f"frames go on unseen, got {before} then {during}")
     check(built.get("built", 0) >= 16 and not built.get("building"), f"the ground is built behind a minimised window, got {built}")
     tool("capture_screenshot", {"max_width": 64})
-    check(not tool("set_window_minimized", {"on": False})["minimized"], "the window is restored")
+    check(tool("set_window_minimized", {"on": False})["requested"] is False, "asked to restore")
+    for _ in range(10):
+        call("ping")
+    restored = counts()
     for _ in range(10):
         call("ping")
     after = counts()
-    check(not after[2] and after[0] >= during[0] + 5 and after[1] <= during[1] + 2,
-          f"drawn to the window again, got {during} then {after}")
+    check(not after[2] and after[0] >= restored[0] + 5 and after[1] == restored[1],
+          f"drawn to the window again, got {restored} then {after}")
     tool("new_scene")
 
 

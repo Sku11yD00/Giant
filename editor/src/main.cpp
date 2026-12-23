@@ -32,6 +32,7 @@
 // --muted starts the run with every sound muted (the gates and probes, beside someone's own
 // work): the toolbar's speaker button, Ctrl+M or mute_sounds lets them be heard again. Not kept.
 #include "chat_bridge.h"
+#include "unseen_frames.h"
 #include "editor_commands.h"
 #include "lakes_filling.h"
 #include "live_snapshot.h"
@@ -1540,7 +1541,8 @@ int run(const Options& options) {
     auto report_start = clock::now();
     u64 report_frames = 0;
     // With --frames, give up after this many frames in a row could not be
-    // drawn, so a broken swap chain fails the run instead of hanging it.
+    // drawn, so a broken swap chain fails the run instead of hanging it (no
+    // unseen frames stand in for them: the run's count is of frames shown).
     // Minimised time does not count.
     constexpr u64 k_max_skipped_frames = 1000;
     u64 skipped_in_a_row = 0;
@@ -1548,6 +1550,8 @@ int run(const Options& options) {
     rhi::TextureHandle unseen_image;
     u32 unseen_width = 0, unseen_height = 0;
     bool was_unseen = false;
+    bool unseen_failed = false;
+    auto mcp_spoke = clock::now(); // when the MCP client's last message was run (it drives a minimised window's frames)
     bool first_frame_said = false;
 
     double cpu_mark = thread_cpu_ms(); // (on Windows its first call calibrates: 5 ms)
@@ -1557,8 +1561,11 @@ int run(const Options& options) {
         mark(editor::FramePhase::events);
         const bool window_handled = window->take_handled();
         if (mcp_reader != nullptr) {
-            if (!editor::pump_mcp(*mcp_reader, *mcp_writer, *mcp_server, state.quit_requested) ||
-                mcp_reader->finished()) {
+            usize handled = 0;
+            const bool going = editor::pump_mcp(*mcp_reader, *mcp_writer, *mcp_server, state.quit_requested,
+                                                editor::k_mcp_most_waiting_bytes, &handled);
+            if (handled > 0) mcp_spoke = clock::now();
+            if (!going || mcp_reader->finished()) {
                 log_info("editor", "MCP client disconnected; closing");
                 break;
             }
@@ -1618,11 +1625,15 @@ int run(const Options& options) {
             }
         }
         // Minimised with nobody driving it: nothing to show, so idle instead of spinning a CPU core.
-        // With an MCP client (a gate, a probe, an assistant at work) the frames go on unseen instead:
-        // its commands wait on frames, and a world that never streams in fails them. (The same for a
-        // window Windows calls minimised behind a sleeping display.)
+        // With something that waits on frames (an MCP client that speaks: a gate, a probe, an
+        // assistant; the in-editor assistant at work; an export; a --frames run) the frames go on
+        // unseen instead: a world that never streams in fails them. (unseen_frames.h.)
         const bool minimised = window->minimized();
-        const bool unseen_wanted = minimised && mcp_reader != nullptr && window->pixel_width() != 0 && window->pixel_height() != 0;
+        const bool unseen_wanted =
+            minimised && editor::unseen_frames_wanted(
+                             {window->pixel_width() != 0 && window->pixel_height() != 0, mcp_reader != nullptr,
+                              std::chrono::duration<double>(clock::now() - mcp_spoke).count(), chat.busy(),
+                              cutscene_export.running(), options.max_frames != 0});
         if (minimised && !unseen_wanted) {
             window->wait_events(100);
             chat.update(); // (Claude's work goes on behind a minimised window)
@@ -2204,14 +2215,15 @@ int run(const Options& options) {
         // (Only a plain window's size is the one to open with next time.)
         if (state.game_mode && !menus.settings().fullscreen && !window->fullscreen() && !window->maximized())
             menus.note_window(window->point_width(), window->point_height());
-        if (window->take_resized()) {
+        // (Not behind a minimised window: its screen and size are looked at again once it is restored.)
+        if (!unseen_wanted && window->take_resized()) {
             swap_chain->resize(window->pixel_width(), window->pixel_height());
         }
         // HDR output as the setting asks, and the screen looked at again once a second (the
         // window may have moved to another, or HDR been switched in Windows): the back
         // buffers are made again only when what they should be changes.
-        swap_chain->set_hdr(state.render_settings.hdr_output);
-        if (const auto now = std::chrono::steady_clock::now(); now - display_checked >= std::chrono::seconds(1)) {
+        if (!unseen_wanted) swap_chain->set_hdr(state.render_settings.hdr_output);
+        if (const auto now = std::chrono::steady_clock::now(); !unseen_wanted && now - display_checked >= std::chrono::seconds(1)) {
             display_checked = now;
             swap_chain->refresh_display();
             state.display = swap_chain->display();
@@ -2227,9 +2239,19 @@ int run(const Options& options) {
                 return 1;
             }
             window->wait_events(16);
+            mark(editor::FramePhase::tail); // (the pacing's wait, as the null device's)
             if (!unseen_wanted) {
+                // With --frames a swap chain that stays broken fails the run, as it did when its
+                // frames were skipped: a run that showed nothing is no pass.
                 // (The swap chain: tried again at the current size, each frame until it takes.)
                 swap_chain->resize(window->pixel_width(), window->pixel_height());
+                if (options.max_frames != 0) {
+                    if (++skipped_in_a_row > k_max_skipped_frames) {
+                        log_error("editor", "--frames: frames keep failing to draw; giving up");
+                        return 1;
+                    }
+                    continue; // (none drawn unseen in its place: the run's count is of frames shown)
+                }
             }
             const u32 width = window->pixel_width(), height = window->pixel_height();
             if (width != 0 && height != 0 && (!unseen_image.valid() || unseen_width != width || unseen_height != height)) {
@@ -2246,19 +2268,23 @@ int run(const Options& options) {
             }
             cmd = unseen_image.valid() && width != 0 && height != 0 ? device->begin_frame(nullptr) : nullptr;
             if (cmd == nullptr) {
-                if (options.max_frames != 0 && ++skipped_in_a_row > k_max_skipped_frames) {
+                // (No image to draw into either: said once, tried again each turn.)
+                if (!unseen_failed) log_warning("editor", "an unseen frame could not be drawn (no image for it); trying on");
+                unseen_failed = true;
+                if (unseen_wanted && options.max_frames != 0 && ++skipped_in_a_row > k_max_skipped_frames) {
                     log_error("editor", "--frames: frames keep failing to draw; giving up");
                     return 1;
                 }
                 mark(editor::FramePhase::tail);
                 continue;
             }
+            unseen_failed = false;
             unseen = true;
             ++state.unseen_frames;
         }
         mark(editor::FramePhase::begin_frame);
         if (unseen != was_unseen) {
-            log_info("editor", unseen ? (unseen_wanted ? "the window is minimised: frames go on unseen while an MCP client drives"
+            log_info("editor", unseen ? (unseen_wanted ? "the window is minimised: frames go on unseen while the editor is driven"
                                                        : "the window cannot be drawn to: frames go on unseen until it can")
                                       : "drawing to the window again");
             was_unseen = unseen;

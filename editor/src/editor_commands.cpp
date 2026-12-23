@@ -264,11 +264,15 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
 
     add(registry,
         {"set_window_minimized",
-         "Minimises the editor window (`on` true) or restores it. Minimised with nobody driving it the "
-         "editor idles; while an MCP client is connected its frames go on unseen at about 60 a second "
-         "(the world streams in, time passes, commands that wait on frames are answered; get_engine_info's "
-         "window.unseen_frames counts them), and their times say nothing of the speed on screen. "
-         "capture_screenshot still works. View state, not undoable.",
+         "Asks for the editor window to be minimised (`on` true) or restored; get_engine_info's "
+         "window.minimized says once it is (from the next frame; a hidden window may not minimise). "
+         "Minimised with nobody driving it the editor idles. While something waits on frames (an MCP client "
+         "that sent a message in the last minute, the in-editor assistant at work, a cutscene export, a "
+         "--frames run) its frames go on unseen, 60 a second at most: the world streams in, time passes, "
+         "commands that wait on frames are answered, and get_engine_info's window.unseen_frames counts "
+         "them. The same while the window cannot be drawn to (a swap chain that failed to resize). Unseen "
+         "frames' times say nothing of the speed on screen: the gates refuse them. capture_screenshot "
+         "still works. View state, not undoable.",
          Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["on"],
              "properties": {"on": {"type": "boolean"}}})"),
          false,
@@ -278,7 +282,7 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
              } else {
                  state.window->request_restore();
              }
-             return CommandResult::success({{"minimized", state.window->minimized()}});
+             return CommandResult::success({{"requested", args["on"].get<bool>()}});
          }});
 
     add(registry,
