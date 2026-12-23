@@ -289,6 +289,7 @@ static const float k_lip_far = 88.0;       // metres from the camera past which 
 static const float k_ripple_still = 0.05;   // still water's ripples' slopes (root mean square) at waves 1
 static const float k_ripple_run = 0.12;    // and water's running at k_ripple_full m/s or more
 static const float k_ripple_full = 3.0;
+static const float k_ripple_turn = 0.93;   // radians the still water's second reading of each field is turned by
 static const float k_ripple_left = 0.4;    // what is left of the made-up waves under the ripples
 static const float k_chop_ripples = 0.3;   // what is left of the made-up ripples under the chop (they stand for what is finer than its samples)
 struct WaterChop {
@@ -346,14 +347,12 @@ float3 chop_move(WaterChop c, float2 xz, float spacing) {
 // level read has lost).
 struct ChopHere {
     float2 slope;
-    float foam;
     float rough;
     float pinch; // how far the moves draw the surface apart there (under 0: together, a crest)
 };
 ChopHere chop_at(WaterChop c, float2 xz, float footprint) {
     ChopHere h;
     h.slope = float2(0.0, 0.0);
-    h.foam = 0.0;
     float pinch = 0.0;
     float lost = 0.0;
     SamplerState wrap = get_sampler(k_sampler_linear_wrap);
@@ -384,41 +383,47 @@ float2 ripple_read(WaterChop c, uint r, float2 place, float footprint) {
     const float4 l = field.SampleLevel(get_sampler(k_sampler_linear_wrap), place / c.ripple_tile[r] + 0.5 / k_chop_samples, level);
     return l.xy / max(l.w, 1e-4);
 }
-// The ripples on water that is no wind sea, at `xz` (camera-relative) where it runs at `flow`: slopes (of a
-// root mean square of about one: the caller's to scale) read from a real sea's (world/chop.h's
-// chop_ripples), not made up of a few sines. Still water: each field twice, slid one way and, turned a quarter,
-// the other, a tile every turn of the surf's clock (so nothing jumps as it starts again), which is about
-// the speed waves of their lengths run at. Running water: carried down with the flow from two starts half a
-// turn of the flow's clock apart, cross-faded, as flowing_normal's waves are.
-float2 ripple_slope(WaterChop c, float2 xz, float2 flow, float footprint) {
+// The ripples on water that is no wind sea, at `xz` (camera-relative; `world` its place in the world, wrapped
+// as the sky's) where it runs at `flow`: slopes (of a root mean square of about one: the caller's to scale)
+// read from a real sea's (world/chop.h's chop_ripples), not made up of a few sines. Still water: each field
+// slid one way a tile every turn of the surf's clock (so nothing jumps as it starts again; about the speed
+// waves of their lengths run at), and again smaller, turned and slid the other way, so the two never repeat
+// together within sight. Running water: carried down with the flow from two starts half a turn of the
+// flow's clock apart, cross-faded, as flowing_normal's waves are; slow water is both, by its speed (so
+// nothing stands still or jumps where a river slows into a lake).
+float2 ripple_slope(WaterChop c, float2 xz, float2 world, float2 flow, float footprint) {
     const float speed = length(flow);
-    float2 sum = float2(0.0, 0.0);
+    const float running = smoothstep(0.0, 1.5, speed);
     const float2 share = float2(0.75, 0.65);
-    if (speed < 1e-3) {
+    float2 still = float2(0.0, 0.0);
+    float2 carried = float2(0.0, 0.0);
+    if (running < 1.0) {
         const float t = saturate(push.surf_clock / k_surf_period);
+        // (Turned by k_ripple_turn and 0.73 the size: its slopes turned back and as much steeper.)
+        const float2 turn = float2(cos(k_ripple_turn), sin(k_ripple_turn));
+        const float2 turned = float2(turn.x * world.x + turn.y * world.y, turn.x * world.y - turn.y * world.x) / 0.73;
         [unroll]
         for (uint r = 0u; r < 2u; ++r) {
-            const float2 here = xz + float2(c.ripple_at_x[r], c.ripple_at_z[r]);
             const float2 slid = float2(t * c.ripple_tile[r], 0.0);
-            const float2 a = ripple_read(c, r, here + slid, footprint);
-            // (Turned a quarter: its x is the world's -z, its z the world's x.)
-            const float2 b = ripple_read(c, r, float2(-here.y, here.x) + float2(0.37, 0.61) * c.ripple_tile[r] + slid, footprint);
-            sum += (a + float2(b.y, -b.x)) * (0.70710678 * share[r]);
+            const float2 a = ripple_read(c, r, xz + float2(c.ripple_at_x[r], c.ripple_at_z[r]) + slid, footprint);
+            const float2 b = ripple_read(c, r, turned - slid, footprint / 0.73);
+            still += (a + float2(turn.x * b.x - turn.y * b.y, turn.y * b.x + turn.x * b.y)) * (0.70710678 * share[r]);
         }
-        return sum;
     }
-    const float t0 = saturate(push.flow_clock / k_flow_period);
-    const float t1 = frac(t0 + 0.5);
-    const float w = abs(2.0 * t0 - 1.0);
-    const float running = smoothstep(0.0, 1.5, speed);
-    const float2 xz0 = xz - flow * ((t0 - 0.5) * k_flow_period);
-    const float2 xz1 = xz - flow * ((t1 - 0.5) * k_flow_period) + float2(3.7, -2.3) * running;
-    [unroll]
-    for (uint r = 0u; r < 2u; ++r) {
-        const float2 at = float2(c.ripple_at_x[r], c.ripple_at_z[r]);
-        sum += lerp(ripple_read(c, r, xz0 + at, footprint), ripple_read(c, r, xz1 + at, footprint), w) * share[r];
+    if (running > 0.0) {
+        const float t0 = saturate(push.flow_clock / k_flow_period);
+        const float t1 = frac(t0 + 0.5);
+        const float w = abs(2.0 * t0 - 1.0);
+        const float2 xz0 = xz - flow * ((t0 - 0.5) * k_flow_period);
+        const float2 xz1 = xz - flow * ((t1 - 0.5) * k_flow_period) + float2(3.7, -2.3);
+        [unroll]
+        for (uint r = 0u; r < 2u; ++r) {
+            const float2 at = float2(c.ripple_at_x[r], c.ripple_at_z[r]);
+            carried += lerp(ripple_read(c, r, xz0 + at, footprint), ripple_read(c, r, xz1 + at, footprint), w) * share[r];
+        }
+        carried *= rsqrt(max((1.0 - w) * (1.0 - w) + w * w, 0.5));
     }
-    return sum * lerp(1.0, rsqrt(max((1.0 - w) * (1.0 - w) + w * w, 0.5)), running);
+    return lerp(still, carried, running);
 }
 
 struct WaterBed {
@@ -1058,7 +1063,7 @@ float whitecap_foam(float share, float z, float crest, float waves, float footpr
     const float resolved = smoothstep(0.2, 0.25, spread);
     const float on_crest = saturate((crest - line) / 0.02) * strength;
     float foam = lerp(share, on_crest, resolved);
-    if (placed) {
+    if (placed && foam > 0.0) {
         const float f = clock / k_rain_cycle;
         const float2 drift = wind * 0.6; // metres a second the breakup drifts
         const float2 at0 = at - drift * clock;
@@ -1406,10 +1411,11 @@ float3 course_foam(float2 place, float speed, float footprint) {
         const float fine = course_noise(p, float2(2.0, 1.0), 73u) - 0.5;
         const float2 q = p + k_course_warp * float2(course_noise(p, float2(8.0, 4.0), 71u) - 0.5 + 0.3 * fine,
                                                     course_noise(p, float2(8.0, 4.0), 75u) - 0.5 - 0.3 * fine);
-        const float o0 = lerp(0.5, course_noise(q, k_froth_cell, 93u), seen.x);
-        const float o1 = lerp(0.5, course_noise(q + float2(0.0, 3.1), 0.5 * k_froth_cell, 95u), seen.y);
-        const float o2 = lerp(0.5, course_noise(q + float2(0.0, 6.2), 0.25 * k_froth_cell, 97u), seen.z);
-        const float o3 = lerp(0.5, course_noise(q + float2(0.0, 9.3), 0.125 * k_froth_cell, 99u), seen.w);
+        // (An octave the pixel has outgrown is its mean: not worked out.)
+        const float o0 = seen.x > 0.0 ? lerp(0.5, course_noise(q, k_froth_cell, 93u), seen.x) : 0.5;
+        const float o1 = seen.y > 0.0 ? lerp(0.5, course_noise(q + float2(0.0, 3.1), 0.5 * k_froth_cell, 95u), seen.y) : 0.5;
+        const float o2 = seen.z > 0.0 ? lerp(0.5, course_noise(q + float2(0.0, 6.2), 0.25 * k_froth_cell, 97u), seen.z) : 0.5;
+        const float o3 = seen.w > 0.0 ? lerp(0.5, course_noise(q + float2(0.0, 9.3), 0.125 * k_froth_cell, 99u), seen.w) : 0.5;
         froth[k] = o0 * 0.4 + o1 * 0.27 + o2 * 0.19 + o3 * 0.14;
         patch[k] = lerp(0.5, course_noise(q, k_froth_patch, 91u), patch_seen);
         lace[k] = 1.0 - abs(2.0 * (0.6 * o0 + 0.4 * o1) - 1.0);
@@ -1426,10 +1432,11 @@ float3 lying_foam(float2 place, float footprint) {
     const float fine = course_noise(place, float2(2.0, 1.0), 73u) - 0.5;
     const float2 q = place + k_course_warp * float2(course_noise(place, float2(8.0, 4.0), 71u) - 0.5 + 0.3 * fine,
                                                     course_noise(place, float2(8.0, 4.0), 75u) - 0.5 - 0.3 * fine);
-    const float o0 = lerp(0.5, course_noise(q, k_froth_cell, 93u), seen.x);
-    const float o1 = lerp(0.5, course_noise(q + float2(0.0, 3.1), 0.5 * k_froth_cell, 95u), seen.y);
-    const float o2 = lerp(0.5, course_noise(q + float2(0.0, 6.2), 0.25 * k_froth_cell, 97u), seen.z);
-    const float o3 = lerp(0.5, course_noise(q + float2(0.0, 9.3), 0.125 * k_froth_cell, 99u), seen.w);
+    // (An octave the pixel has outgrown is its mean: not worked out.)
+    const float o0 = seen.x > 0.0 ? lerp(0.5, course_noise(q, k_froth_cell, 93u), seen.x) : 0.5;
+    const float o1 = seen.y > 0.0 ? lerp(0.5, course_noise(q + float2(0.0, 3.1), 0.5 * k_froth_cell, 95u), seen.y) : 0.5;
+    const float o2 = seen.z > 0.0 ? lerp(0.5, course_noise(q + float2(0.0, 6.2), 0.25 * k_froth_cell, 97u), seen.z) : 0.5;
+    const float o3 = seen.w > 0.0 ? lerp(0.5, course_noise(q + float2(0.0, 9.3), 0.125 * k_froth_cell, 99u), seen.w) : 0.5;
     const float froth = saturate(0.5 + (o0 * 0.4 + o1 * 0.27 + o2 * 0.19 + o3 * 0.14 - 0.5) * 1.3);
     return float3(froth, lerp(0.5, 1.0 - abs(2.0 * (0.6 * o0 + 0.4 * o1) - 1.0), seen.x * seen.y), seen.x);
 }
@@ -1822,13 +1829,11 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // water came from (the made-up ripples left only for what is finer than the fields' samples).
     ChopHere wind_sea;
     wind_sea.slope = float2(0.0, 0.0);
-    wind_sea.foam = 0.0;
     wind_sea.pinch = 0.0;
     wind_sea.rough = 0.0;
     if (i.chop.z > 0.0) {
         wind_sea = chop_at(load_chop(), i.chop.xy, footprint);
         wind_sea.slope *= i.chop.z;
-        wind_sea.foam *= i.chop.z;
         wind_sea.pinch *= i.chop.z;
         wind_sea.rough *= i.chop.z;
     }
@@ -1836,14 +1841,16 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // the made-up waves left only for the longer ones.
     const WaterChop fields = load_chop();
     const float2 carried = (i.look & k_swell_bit) != 0u ? float2(0.0, 0.0) : flow;
-    const float rippled = (fields.on & 2u) != 0u ? 1.0 - saturate(i.chop.z) : 0.0;
+    // (Not a sea's own water with the chop off: that is the swell's few long waves alone.)
+    const bool plain_sea = (i.look & k_swell_bit) != 0u && (fields.on & 1u) == 0u;
+    const float rippled = (fields.on & 2u) != 0u && !plain_sea ? 1.0 - saturate(i.chop.z) : 0.0;
     float3 n = flowing_normal(p.xz, carried, footprint,
                               scale * lerp(1.0, k_chop_ripples, saturate(i.chop.z)) * lerp(1.0, k_ripple_left, rippled), crest);
     if (i.chop.z > 0.0) {
         n = normalize(n / max(n.y, 1e-3) - float3(wind_sea.slope.x, 0.0, wind_sea.slope.y));
     }
     if (rippled > 0.0 && scale > 0.0) {
-        const float2 ripples = ripple_slope(fields, p.xz, carried, footprint) *
+        const float2 ripples = ripple_slope(fields, p.xz, sky.place + p.xz, carried, footprint) *
                                (rippled * scale * lerp(k_ripple_still, k_ripple_run, saturate(length(carried) / k_ripple_full)));
         n = normalize(n / max(n.y, 1e-3) - float3(ripples.x, 0.0, ripples.y));
     }
@@ -2120,8 +2127,10 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float theirs = saturate(max(white, lying) * 1.7 - 0.55 + (froth - 0.5) * 1.8) * saturate(look.waves) * look.surf;
         surf_foam = lerp(surf_foam, theirs, saturate(i.lip.x * 3.0));
     }
-    float caps = whitecap_foam(push.whitecaps, push.whitecap_z, crest, look.waves, footprint, at, sky_on, sky.wind,
-                               push.rain_clock);
+    // (Under the chop the whitecaps are the foam its own waves lay, below: the made-up ones, soft patches by
+    // the made-up waves' crests, lay over them as smooth grey ovals, PC water_ocean9.)
+    float caps = i.chop.z < 1.0 ? whitecap_foam(push.whitecaps, push.whitecap_z, crest, look.waves, footprint, at, sky_on, sky.wind,
+                                                push.rain_clock) * (1.0 - saturate(i.chop.z)) : 0.0;
     // Where the chop folded the surface over itself it broke: the foam it laid (thick and whole where it
     // has just broken, thinning to torn lace as it fades) lies on the water it was laid on, drawn through the
     // rivers' foam pattern there. More of it under some gusts than others (the fields repeat; the gusts do
@@ -2131,18 +2140,30 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         // (The fields' samples are three quarters of a metre apart, and foam read straight from them lay in
         // smooth grey ovals, PC water_ocean9: the place read is pushed about by a metre of noise so its edges
         // tear, and even the thickest foam is drawn through the lace, never as a whole sheet.)
-        const float2 torn_at = i.chop.xy + (float2(weather_noise(lies, 1.7, 85u), weather_noise(lies, 1.7, 87u)) - 0.5) * 2.4 +
-                               (float2(weather_noise(lies, 0.45, 81u), weather_noise(lies, 0.45, 83u)) - 0.5) * 0.7;
-        const WaterChop foamed = load_chop();
         SamplerState wrap = get_sampler(k_sampler_linear_wrap);
-        float lying = 0.0;
+        // (First whether any foam lies near at all, read where it is two levels coarser: most of the sea has
+        // none, and the rest is not worked out there.)
+        float near_foam = 0.0;
         [unroll]
-        for (uint k = 0u; k < 2u; ++k) {
-            const float level = clamp(log2(max(footprint, 1e-4) * k_chop_samples / foamed.tile[k]), 0.0, 7.0);
-            Texture2D<float4> move = read_texture(foamed.move[k]);
-            lying = max(lying, move.SampleLevel(wrap, chop_uv(foamed, k, torn_at), level).w);
+        for (uint g = 0u; g < 2u; ++g) {
+            const float level = clamp(log2(max(footprint, 1e-4) * k_chop_samples / fields.tile[g]), 0.0, 7.0);
+            Texture2D<float4> move = read_texture(fields.move[g]);
+            near_foam = max(near_foam, move.SampleLevel(wrap, chop_uv(fields, g, i.chop.xy), min(level + 2.0, 7.0)).w);
         }
-        const float lain = saturate(lying * i.chop.z * (0.4 + 1.2 * weather_noise(lies, 160.0, 89u)));
+        float lying = 0.0;
+        if (near_foam > 0.002) {
+            // (The push fades as a pixel outgrows it: there it only made noise.)
+            const float2 torn_at = i.chop.xy +
+                (float2(weather_noise(lies, 1.7, 85u), weather_noise(lies, 1.7, 87u)) - 0.5) * (2.4 * saturate(2.0 - footprint / 0.85)) +
+                (float2(weather_noise(lies, 0.45, 81u), weather_noise(lies, 0.45, 83u)) - 0.5) * (0.7 * saturate(2.0 - footprint / 0.22));
+            [unroll]
+            for (uint k = 0u; k < 2u; ++k) {
+                const float level = clamp(log2(max(footprint, 1e-4) * k_chop_samples / fields.tile[k]), 0.0, 7.0);
+                Texture2D<float4> move = read_texture(fields.move[k]);
+                lying = max(lying, move.SampleLevel(wrap, chop_uv(fields, k, torn_at), level).w);
+            }
+        }
+        const float lain = lying > 0.0 ? saturate(lying * i.chop.z * (0.4 + 1.2 * weather_noise(lies, 160.0, 89u))) : 0.0;
         const float seen = saturate(2.0 - footprint / k_froth_cell.y);
         float white = lain;
         if (seen > 0.0) {
