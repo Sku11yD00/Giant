@@ -1,0 +1,129 @@
+"""Pictures of ground texture sets (scans) in Giant, to lay beside the same sets in the engine
+they were made for (tools/unreal_ground_ref.py takes those, same views and sun).
+
+    python ground_look_shots.py <path to giant_editor.exe> [editor options]
+
+Env: GROUND_SETS: a folder with one folder a surface (unpacked texture sets: local test files,
+never committed), GROUND_TILING metres a repeat (default 2), GROUND_RELIEF metres (default 0.3;
+0: none), GROUND_ONLY: surface names to take, comma separated (default all, at most 8).
+Run beside gate_common.py. Pictures go to screenshots/ground_<surface>_<view>[_<variant>].png;
+the views and the sun are printed, and written to ground_views.json for the other engine."""
+import json
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gate_common import Editor  # noqa: E402
+
+# (name, eye, look at): metres, y up, the ground at y = 0.
+VIEWS = [
+    ("down", [0.0, 3.0, 0.0], [0.0, 0.0, 0.05]),        # straight down from 3 m: colour and sharpness
+    ("stand", [0.0, 1.7, -6.0], [0.0, 0.0, 4.0]),       # a standing eye looking at the ground ahead
+    ("graze", [3.0, 0.4, -2.0], [0.0, 0.1, 3.0]),       # a low eye along the ground: relief, gloss
+    ("far", [0.0, 1.7, -6.0], [0.0, 1.0, 200.0]),       # a standing eye to the horizon: the repeat
+    ("sun", [0.0, 1.2, 5.0], [0.0, 0.0, -3.0]),         # against the sun: highlights
+]
+SUN = {"sun_elevation_degrees": 40.0, "sun_azimuth_degrees": 150.0}
+FOV = 60.0  # the editor camera's vertical field of view, degrees
+
+
+def find(folder, words, here):
+    for root, _, names in os.walk(folder):
+        for name in sorted(names):
+            low = name.lower()
+            if low.endswith((".png", ".jpg", ".jpeg")) and any(w in low for w in words):
+                return os.path.relpath(os.path.join(root, name), here).replace("\\", "/")
+    return ""
+
+
+def main() -> int:
+    here = os.getcwd()
+    base = os.path.abspath(os.environ["GROUND_SETS"])
+    tiling = float(os.environ.get("GROUND_TILING", "2"))
+    relief = float(os.environ.get("GROUND_RELIEF", "0.3"))
+    only = [s for s in os.environ.get("GROUND_ONLY", "").split(",") if s]
+    surfaces = sorted(d for d in os.listdir(base) if os.path.isdir(os.path.join(base, d)))
+    surfaces = [s for s in surfaces if not only or s in only][:8]
+    editor = Editor(sys.argv[1], sys.argv[2:], "ground_look_shots", timeout=1800, cwd=here)
+    try:
+        tool = editor.tool
+        info = tool("get_engine_info")
+        print(f"ground: {info['adapter']} ({info['backend']})", flush=True)
+        tool("new_scene")
+        tool("create_terrain", {"from": [-256, -256], "to": [255, 255], "samples": 64,
+                                "hills": {"base": 0, "amplitude": 0.0, "size": 500, "octaves": 1, "seed": 1}})
+        tool("set_lighting", SUN)
+        light = tool("get_lighting")
+        y = tool("get_terrain", {"points": [[0.0, 0.0]]})["heights"][0] or 0.0
+        with open(os.path.join(here, "ground_views.json"), "w") as f:
+            json.dump({"views": VIEWS, "fov_vertical_degrees": FOV, "tiling": tiling, "relief": relief,
+                       "lighting": light, "ground_y": y}, f, indent=1)
+        print(f"ground: lighting {json.dumps(light)}", flush=True)
+
+        def wait():
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < 240:
+                editor.hover(60)
+                try:
+                    pending = tool("get_textures").get("pending")
+                    r = tool("get_terrain").get("relief") or {}
+                except Exception:  # noqa: BLE001
+                    return
+                if not pending and not r.get("building"):
+                    return
+
+        def shots(surface, variant):
+            for name, eye, look in VIEWS:
+                tool("set_camera", {"position": [eye[0], y + eye[1], eye[2]], "look_at": [look[0], y + look[1], look[2]]})
+                editor.hover(240)
+                file = f"ground_{surface}_{name}" + (f"_{variant}" if variant else "")
+                tool("capture_screenshot", {"max_width": 3840, "file_name": file})
+                print(f"ground: took {file}", flush=True)
+
+        for surface in surfaces:
+            folder = os.path.join(base, surface)
+            col = find(folder, ("basecolor", "albedo", "diffuse"), here)
+            if not col:
+                print(f"ground: {surface}: no colour image, left out", flush=True)
+                continue
+            maps = {"base_color": col}
+            nor = find(folder, ("normal",), here)
+            orm = find(folder, ("_orm", "_arm"), here)
+            rgh = find(folder, ("_roughness.",), here)
+            amb = find(folder, ("_ao", "occlusion"), here)
+            rel = find(folder, ("displacement", "height"), here)
+            if nor:
+                maps["normal"] = nor
+            if orm:
+                maps["roughness_metal"] = orm
+            elif rgh:
+                maps["roughness"] = rgh
+            if amb:
+                maps["occlusion"] = amb
+            layer = {"base_color": [1, 1, 1], "tiling": tiling, "maps": maps, "min_slope": 0, "max_slope": 90}
+            print(f"ground: {surface}: {json.dumps(maps)} relief image {rel or 'none'}", flush=True)
+            # As it ships: patches and far tiling on, relief where the set has a height image.
+            full = dict(layer)
+            if rel and relief > 0.0:
+                full.update({"relief": relief, "relief_map": rel})
+                tool("set_terrain_relief", {"on": True, "detail": 6, "reach": 1})
+            tool("set_terrain_layers", {"layers": [full]})
+            wait()
+            shots(surface, "")
+            # Against the other engine's plain tiled plane: no relief, images one way everywhere.
+            tool("set_terrain_relief", {"on": False})
+            tool("set_terrain_layers", {"layers": [dict(layer, patches=False, far_tiling=1)]})
+            wait()
+            shots(surface, "plain")
+            # The other engine's tone curve is nearer ACES than ours: the same plain views with it.
+            tool("set_render_settings", {"tone_mapper": "aces"})
+            shots(surface, "plain_aces")
+            tool("set_render_settings", {"tone_mapper": "pbr_neutral"})
+        return 0
+    finally:
+        editor.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
