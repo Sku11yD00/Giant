@@ -519,8 +519,10 @@ an offline cooker can use it without a device.
   the CPU's), so over most of an edge the higher stone covers the other
   and two different stones are not seen through each other (with an
   even mix a scan of big flat stones showed half see-through ones along
-  the edges; a way with under three tenths of a pixel reaches less
-  far, and not at all where it ends, so no line is cut there). Where an
+  the edges; a height counts fully mid-edge and not at all where
+  its way ends, and the step from one way to the next widens there,
+  so a stone that reaches over a patch's rim fades out and is not cut
+  off on a line). Where an
   edge is under 12 pixels wide the plain shares come back, all of them
   under 4: no hard line to crawl far off. The relief keeps the plain
   shares (its heights are mixed, not picked: within an edge a stone's

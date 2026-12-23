@@ -362,15 +362,18 @@ float terrain_patch_weight(float4 patch, uint way) {
 // two different stones are not seen through each other. `sharp` 0: the plain shares (where the
 // edge is a pixel or two wide, far off: no hard line to crawl), 1: all of it. As
 // world::terrain_patch_shares.
-static const float k_patch_height = 1.0; // how far a way a whole image higher reaches into the other's side, in shares
-static const float k_patch_soft = 0.25;  // the shares over which one way gives over to the next
-static const float k_patch_reach = 0.3;  // a way with less than this share reaches less far, none at none: no line where it ends
+static const float k_patch_height = 1.0;    // how far a way a whole image higher reaches into the other's side mid-edge, in shares
+static const float k_patch_soft = 0.25;     // the shares over which one way gives over to the next, mid-edge
+static const float k_patch_soft_rim = 0.6;  // and towards where a way ends: a stone there fades out, not cut off on a line
 float4 terrain_patch_shares(float4 w, float4 h, float sharp) {
     const float4 there = step(1e-6, w);
-    const float4 e = w + k_patch_height * h * saturate(w / k_patch_reach);
+    // (A height counts fully mid-edge and not at all where its way ends or holds everything.)
+    const float4 middle = saturate(4.0 * w * (1.0 - w));
+    const float4 e = w + k_patch_height * h * middle;
     const float4 held = lerp(float4(-1.0, -1.0, -1.0, -1.0), e, there);
     const float top = max(max(held.x, held.y), max(held.z, held.w));
-    const float4 over = max(e - (top - k_patch_soft), 0.0) * there;
+    const float soft = lerp(k_patch_soft_rim, k_patch_soft, max(max(middle.x, middle.y), max(middle.z, middle.w)));
+    const float4 over = max(e - (top - soft), 0.0) * there;
     const float sum = over.x + over.y + over.z + over.w;
     return sum > 0.0 ? lerp(w, over / sum, saturate(sharp)) : w;
 }

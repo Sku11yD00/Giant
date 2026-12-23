@@ -1157,11 +1157,14 @@ GIANT_TEST("terrain patches: across an edge the higher image wins, shares add up
     GIANT_CHECK(s[1] == 1.0f && s[0] == 0.0f);
     s = terrain_patch_shares({0.02f, 0.98f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 0.0f}, 1.0f);
     GIANT_CHECK(s[1] == 1.0f && s[0] == 0.0f);
-    // (Nearer the middle the highest stone does reach over: all of it from three tenths on.)
+    // (Nearer the middle the highest stone does reach over: all of it from three tenths on; before
+    // that it fades in over a wide step, so it ends softly and not on a line.)
     s = terrain_patch_shares({0.3f, 0.7f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 0.0f}, 1.0f);
     GIANT_CHECK(s[0] > 0.999f);
+    s = terrain_patch_shares({0.15f, 0.85f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 0.0f}, 1.0f);
+    GIANT_CHECK(s[0] > 0.1f && s[0] < 0.9f);
     // Four ways with heights close together: all within the soft step show, adding up to 1.
-    s = terrain_patch_shares({0.25f, 0.25f, 0.25f, 0.25f}, {0.5f, 0.45f, 0.4f, 0.1f}, 1.0f);
+    s = terrain_patch_shares({0.25f, 0.25f, 0.25f, 0.25f}, {0.5f, 0.45f, 0.4f, 0.0f}, 1.0f);
     GIANT_CHECK(s[0] > s[1] && s[1] > s[2] && s[2] > 0.0f && s[3] == 0.0f && std::abs(sum(s) - 1.0f) < 1e-5f);
     // One way alone: all of it. Not sharp: the plain shares; half sharp: half way there.
     s = terrain_patch_shares({1.0f, 0.0f, 0.0f, 0.0f}, {0.1f, 0.9f, 0.9f, 0.9f}, 1.0f);

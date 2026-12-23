@@ -103,9 +103,9 @@ constexpr u32 k_terrain_patch_ways = 16;
 // shares): up to four ways' shares of a point (`w`: adding up to 1, 0 for a way not there) by how
 // high each way's image stands there (`h`: 0 to 1), so the higher one covers the other over most
 // of the edge. `sharp` 0: the plain shares, 1: all of it. As terrain.slang's.
-constexpr float k_terrain_patch_height = 1.0f; // how far a way a whole image higher reaches into the other's side, in shares
-constexpr float k_terrain_patch_soft = 0.25f;  // the shares over which one way gives over to the next
-constexpr float k_terrain_patch_reach = 0.3f;  // a way with less than this share reaches less far, none at none: no line where it ends
+constexpr float k_terrain_patch_height = 1.0f;   // how far a way a whole image higher reaches into the other's side mid-edge, in shares
+constexpr float k_terrain_patch_soft = 0.25f;    // the shares over which one way gives over to the next, mid-edge
+constexpr float k_terrain_patch_soft_rim = 0.6f; // and towards where a way ends: a stone there fades out, not cut off on a line
 std::array<float, 4> terrain_patch_shares(const std::array<float, 4>& w, const std::array<float, 4>& h, float sharp);
 TerrainPatch terrain_patch(double x, double z, float tiling);
 u32 terrain_patch_cells(float tiling); // the first noise's cells a period (the others: 7/9, 11/9 and 10/9 of them)
