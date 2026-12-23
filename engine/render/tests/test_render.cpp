@@ -9869,6 +9869,102 @@ GIANT_TEST("render: d3d12 painted terrain: a painted layer covers the ground as 
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 terrain occlusion: far tiling's larger sizes leave the ground as dark as its own size") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 128, k_h = 128;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // An even image: roughness 0.9, half the sky's light everywhere (so only the average counts).
+    std::vector<u8> even;
+    for (u32 size = 8; size >= 1; size /= 2) {
+        for (u32 i = 0; i < size * size; ++i) even.insert(even.end(), {230, 128, 0, 255});
+    }
+    rhi::TextureDesc even_desc;
+    even_desc.width = 8;
+    even_desc.height = 8;
+    even_desc.mips = 4;
+    even_desc.format = rhi::Format::rgba8_unorm;
+    even_desc.usage = rhi::TextureUsage::sampled;
+    const TextureId hollows = renderer->add_texture(even_desc, even);
+    GIANT_CHECK(hollows != k_no_texture);
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {400.0f, 1.0f, 400.0f};
+    std::vector<Material> materials(1);
+    materials[0].terrain = true;
+    std::vector<TerrainLayer> layers(1);
+    layers[0].base_color = {0.5f, 0.5f, 0.5f};
+    layers[0].roughness_metal_texture = hollows;
+    layers[0].occlusion_packed = true;
+    layers[0].tiling = 0.1f; // (so both larger sizes come in within a few tens of metres)
+    layers[0].patches = false;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.settings.antialiasing = false;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f}; // the sky alone: what occlusion dims
+    frame.lighting.sky_light = {1.0f, 1.0f, 1.0f};
+    frame.lighting.ground_light = {1.0f, 1.0f, 1.0f};
+    frame.view.position = DVec3{0.0, 2.0, 0.0}; // looking level along -z
+    const auto draw = [&](float far_tiling, bool occlusion) {
+        layers[0].far_tiling = far_tiling;
+        layers[0].occlusion_packed = occlusion;
+        frame.terrain_layers = layers;
+        int quiet = 0;
+        for (int i = 0; i < 64 && (i < 3 || quiet < 4); ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+            const RenderStats& st = renderer->last_stats();
+            quiet = st.streamed_in == 0 && st.waiting == 0 ? quiet + 1 : 0;
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto green = [](const std::vector<u8>& image, u32 y) {
+        const usize i = (static_cast<usize>(y) * k_w + 64) * 4;
+        return i + 3 < image.size() ? static_cast<int>(image[i + 1]) : -1;
+    };
+    const std::vector<u8> own = draw(1.0f, true);    // far tiling off: the layer's own size to the horizon
+    const std::vector<u8> larger = draw(5.0f, true); // its larger sizes from a few metres on
+    const std::vector<u8> open = draw(5.0f, false);  // no occlusion in the image
+    // Rows from near the horizon (about 50 m off: the second larger size) down to the ground a few metres
+    // ahead (row 112: the first).
+    for (const u32 y : {68u, 70u, 74u, 80u, 92u, 112u}) {
+        std::printf("    row %u: own size %d, larger sizes %d, without occlusion %d\n", y, green(own, y), green(larger, y),
+                    green(open, y));
+        GIANT_CHECK(green(own, y) > 0 && std::abs(green(larger, y) - green(own, y)) <= 4);
+        GIANT_CHECK(green(open, y) > green(larger, y) + 15); // (the occlusion does count out there)
+    }
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: two-sided materials draw visibility in a second pass, only when a frame has them") {
     NullScene s;
     if (s.renderer == nullptr) return;
