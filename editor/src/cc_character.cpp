@@ -593,7 +593,8 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         // scale 5 drew 0.02 deep and no dark edge inside her iris, which Character Creator 5 shows:
         // the owner's PC, 2026-12-23.)
         {
-            const double dark_scale = std::max(cc.number("Limbus Dark Scale", 9.0), 0.1);
+            const double read_scale = cc.number("Limbus Dark Scale", 9.0);
+            const double dark_scale = std::isfinite(read_scale) ? std::max(read_scale, 0.1) : 9.0;
             const double from = std::pow(0.01, 0.2) / dark_scale / 0.15; // iris radii
             const double over = 2.0 * (std::pow(0.5, 0.2) - std::pow(0.01, 0.2)) / dark_scale / 0.15;
             eye.limbal_darkness = 1.0f;
