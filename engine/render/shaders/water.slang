@@ -387,6 +387,19 @@ float2 ripple_read(WaterChop c, uint r, float2 place, float footprint) {
     const float4 l = field.SampleLevel(get_sampler(k_sampler_linear_wrap), place / c.ripple_tile[r] + 0.5 / k_chop_samples, level);
     return l.xy / max(l.w, 1e-4);
 }
+// The foam's pattern at `place` (metres, the world's), a pixel `footprint` wide: its lace (x: bright along the
+// walls of a froth's cells, read at two sizes, the larger turned so the two never line up) and its body's
+// shade (y). Far off the pattern's smaller levels are its mean. Only where `c.on` has bit 4.
+float2 foam_cells(WaterChop c, float2 place, float footprint) {
+    Texture2D<float4> cells = read_texture(c.foam);
+    SamplerState wrap = get_sampler(k_sampler_linear_wrap);
+    const float level = clamp(log2(max(footprint, 1e-4) * k_chop_samples / c.foam_tile), 0.0, 7.0);
+    const float2 turned = float2(place.x * 0.819 - place.y * 0.574, place.x * 0.574 + place.y * 0.819);
+    const float3 fine = cells.SampleLevel(wrap, place / c.foam_tile, level).xyz;
+    const float3 wide = cells.SampleLevel(wrap, turned / (c.foam_tile * 2.7), max(level - 1.43, 0.0)).xyz;
+    return float2(max(max(fine.x, 0.8 * fine.z), max(wide.x, wide.z)), fine.y * (0.75 + 0.25 * wide.y));
+}
+
 // The ripples on water that is no wind sea, at `xz` (camera-relative; `world` its place in the world, wrapped
 // as the sky's) where it runs at `flow`: slopes (of a root mean square of about one: the caller's to scale)
 // read from a real sea's (world/chop.h's chop_ripples), not made up of a few sines. Still water: each field
@@ -2114,7 +2127,12 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         // (One pattern that stays as it lies, lying_foam: half course_foam's noise, and it does not re-form.)
         const float2 surf_at = float2(at.x - k_course_period * floor(at.x / k_course_period), at.y);
         const float3 wisps = lying_foam(surf_at, footprint);
-        const float froth = saturate(wisps.x + (wisps.y - 0.6) * 0.5);
+        float froth = saturate(wisps.x + (wisps.y - 0.6) * 0.5);
+        if ((fields.on & 4u) != 0u) {
+            // (Through the same cells as the chop's foam: lace where the white thins, bubbles where it is thick.)
+            const float2 cells = foam_cells(fields, sky.place + p.xz, footprint);
+            froth = lerp(froth, (0.2 + 0.8 * cells.x) * cells.y, 0.7);
+        }
         const float patch_seen = saturate(2.0 - footprint / k_froth_patch.y);
         const float patch = patch_seen > 0.0 ? lerp(0.5, saturate(0.5 + (course_noise(surf_at, k_froth_patch, 91u) - 0.5) * 1.2), patch_seen) : 0.5;
         float white = 0.0;
@@ -2192,19 +2210,14 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             // foam is whole but for its bubbles' shading, and as it thins only the lace along the cells' walls
             // is left, the coarse lace last. Far off the pattern's smaller levels are its mean: an even share.
             if (broken > 0.01) {
-                Texture2D<float4> cells = read_texture(fields.foam);
-                const float tile = fields.foam_tile;
-                const float level = clamp(log2(max(footprint, 1e-4) * k_chop_samples / tile), 0.0, 7.0);
-                const float2 turned = float2(lies.x * 0.819 - lies.y * 0.574, lies.x * 0.574 + lies.y * 0.819);
-                const float3 fine = cells.SampleLevel(wrap, lies / tile, level).xyz;
-                const float3 wide = cells.SampleLevel(wrap, turned / (tile * 2.7), max(level - 1.43, 0.0)).xyz;
-                const float lace = max(max(fine.x, 0.8 * fine.z), max(wide.x, wide.z));
+                const float2 cells = foam_cells(fields, lies, footprint);
+                const float lace = cells.x;
                 // (The foam's amount rises over a metre at a patch's edge (the fields' samples): steep gains on it
                 // drew every patch as a flat white shape with a crisp edge and a few strands, PC water_ocean16.
                 // Over the thin half of that rise only the lace shows, then the cells fill in.)
                 const float web = lace * smoothstep(0.02, 0.3, broken);
                 const float fill = smoothstep(0.35, 0.9, broken);
-                white = max(web, fill) * (fine.y * (0.75 + 0.25 * wide.y));
+                white = max(web, fill) * cells.y;
                 white *= sqrt(white); // (foam in the sun is far brighter than the water: a fifth of it shows as white)
             } else {
                 white = 0.0;

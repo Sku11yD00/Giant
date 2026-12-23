@@ -7206,6 +7206,16 @@ in two textures written once, and `water.slang`'s `ripple_slope` slides
 them over still water (a tile every turn of the surf's clock, each field
 twice, crossing) and carries them down running water from two starts
 cross-faded, scaled by the water's own waves and speed.
+The foam the chop lays and the breakers' froth are drawn through one
+pattern, a square of a froth's cells (`renderer.cpp`'s `foam_pattern`:
+the distances to the nearest two of points scattered one to a grid cell,
+wrapped, giving a lace along the cells' walls, a body shaded by finer
+cells and a coarser lace; made once and written to a texture with its
+smaller levels the first frame water is drawn, 4 m a tile, read at two
+sizes with the larger turned). Over the thin half of a patch's edge only
+the lace shows, then the cells fill in toward its core; a breaker's froth
+is the same cells. A spilling lip's spray is the built-in effect
+`surf_spray`, a veil of fine puffs gone in a second, with drops.
 Physics floats bodies on the swell alone, and the camera's waterline does
 not follow the chop: both are known gaps. Not timed on a GPU yet.
 
