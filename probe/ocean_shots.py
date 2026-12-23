@@ -140,7 +140,7 @@ def main():
                 ("opendown", at(6.0 * out, 0.0, 3.0), at(6.0 * out + 3.0, 2.0, 0.0)),
             ]
             tool("set_time", {"on": True, "hours": 12.5, "speed": 0})
-            for wind_name, speed in (("light", 2.0), ("fresh", 9.0), ("gale", 16.0)):
+            for wind_name, speed in (("light", 2.0), ("fresh", 18.0), ("gale", 32.0)):  # (the sea feels half the wind set: PC water_ocean12)
                 try:
                     tool("set_weather", {"preset": "fair"})
                     tool("set_weather", {"wind_speed": speed, "wind_direction_degrees": 270.0})
