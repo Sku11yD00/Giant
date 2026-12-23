@@ -1193,7 +1193,8 @@ struct PhysicsWorld::Impl {
     void wake_in_water(usize only = ~usize{0}) {
         for (const WaterPart& part : water_parts) {
             if (only != ~usize{0} && part.water != only) continue;
-            constexpr float far = 1.0e7f;
+            // (Past the world's reach each way: the sea is under every body there is.)
+            constexpr float far = static_cast<float>(2.0 * k_world_reach);
             const bool sea = water[part.water].kind == world::WaterKind::sea;
             const float top = std::isfinite(part.top) ? part.top + (sea ? static_cast<float>(swell_reach()) : 0.0f) : far;
             const JPH::AABox box = part.everywhere

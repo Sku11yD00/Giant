@@ -203,6 +203,12 @@ GIANT_TEST("ground recipe: steps out of their limits are refused") {
     s.kind = RecipeStepKind::terrace;
     s.amount = 0.0f;
     GIANT_CHECK(check_recipe_step(s).has_value());
+    // As far out as the world reaches (k_world_reach), and no farther.
+    s = {};
+    s.outline = {{9.0e7, -9.0e7}, {9.0e7 + 50.0, -9.0e7}, {9.0e7, -9.0e7 + 50.0}};
+    GIANT_CHECK(!check_recipe_step(s));
+    s.outline[1].x = k_world_reach + 1.0;
+    GIANT_CHECK(check_recipe_step(s).has_value());
     for (const char* name : {"import", "stamp", "noise", "terrace", "raise", "flatten", "river", "path"}) {
         const auto kind = recipe_step_kind_of(name);
         GIANT_CHECK(kind.has_value() && std::string(recipe_step_kind_name(*kind)) == name);
