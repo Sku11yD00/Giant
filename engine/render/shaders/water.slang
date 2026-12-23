@@ -139,6 +139,9 @@ static const float k_mirror_margin = 0.005;    // mirror.h's: the mirrored view'
 static const float k_planar_ray_least = 1.0;  // metres: the nearest the mirrored view's image is looked up along the ray
 static const float k_planar_ray_sky = 400.0;  // and the farthest (the sky, or what is that far)
 static const float k_planar_ray = 20.0;      // metres along the mirror direction at which the mirrored view is looked up (what a wave's lean moves the image by)
+static const float k_streak_still = 0.004;   // the tilt (radians, about) still water's unseen ripples smear its mirror by
+static const float k_streak_lean = 0.6;      // and this much of the surface's own lean on top
+static const float k_streak_most = 0.2;
 static const float k_flow_period = 2.0;      // seconds running water carries its waves before they start again (water.h's k_water_flow_period)
 static const float k_streak = 4.0;           // fast water's froth this many times as long (along the flow) as wide
 static const float k_trail_streak = 3.0; // a fall's foam trail's lumps: this many times as long as wide
@@ -2031,36 +2034,67 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                     ray = clamp(1.0 / max(nearness, 1e-9) - to_here, k_planar_ray_least, k_planar_ray_sky);
                 }
             }
-            const float3 along = p + r_up * ray;
-            const float3 under = along - e.planar_plane.xyz * (2.0 * (dot(e.planar_plane.xyz, along) + e.planar_plane.w));
-            const float4 clip = to_clip(f, under);
-            if (clip.w > 1e-4) {
-                const float2 uv = clamp(float2(0.5 - 0.5 * clip.x / clip.w, 0.5 - 0.5 * clip.y / clip.w), e.planar_box.xy, e.planar_box.zw);
+            // The mirrored view along the waves' mirror direction, smeared by the ripples too small to draw:
+            // seven looks, five spread up and down the way the surface's tilt throws the image (twice the
+            // tilt: a reflection on rough water is a streak toward the eye) and two to the sides, by how much
+            // the surface leans here. (One sharp look, moved about by the swell's lean, drew the trees over
+            // the sea as swirls of camouflage, PC water_ocean2 to 7; the owner: "still doesn't look
+            // realistic". Still water leans nowhere: its mirror stays sharp.)
+            {
+                const float tilt = length(n.xz) / max(n.y, 0.2);
+                const float rough = min(k_streak_still + k_streak_lean * tilt, k_streak_most);
+                const float3 side = normalize(float3(-v.z, 0.0, v.x) + float3(1e-6, 0.0, 0.0));
                 Texture2D<float4> image = read_texture(e.planar);
                 Texture2D<float> image_depth = read_texture_float(e.planar_depth);
                 uint image_w, image_h;
                 image.GetDimensions(image_w, image_h);
                 const float2 size = float2(image_w, image_h);
-                // (Texel middles; the box holds the uv half a texel inside what was drawn.)
-                const float2 at_texel = uv * size - 0.5;
-                const int2 corner = int2(floor(at_texel));
-                const float2 part = at_texel - float2(corner);
                 const int2 first = int2(floor(e.planar_box.xy * size));
                 const int2 last = int2(floor(e.planar_box.zw * size));
                 float3 sum = float3(0.0, 0.0, 0.0);
                 float drawn = 0.0;
-                for (int tap = 0; tap < 4; ++tap) {
-                    const int2 step = int2(tap & 1, tap >> 1);
-                    const int2 texel = clamp(corner + step, first, last);
-                    const float weight = (step.x != 0 ? part.x : 1.0 - part.x) * (step.y != 0 ? part.y : 1.0 - part.y);
-                    const float covered = image_depth.Load(int3(texel, 0)) > 0.0 ? weight : 0.0;
-                    sum += image.Load(int3(texel, 0)).rgb * covered;
-                    drawn += covered;
+                float weighed = 0.0;
+                for (int look_at = 0; look_at < 7; ++look_at) {
+                    // (Up and down: -1.5, -0.75, 0, 0.75, 1.5 of it; to the sides 0.6.)
+                    const float up_by = look_at < 5 ? (float(look_at) - 2.0) * 0.75 : 0.0;
+                    const float side_by = look_at < 5 ? 0.0 : (look_at == 5 ? -0.6 : 0.6);
+                    const float share = look_at < 5 ? exp(-0.5 * up_by * up_by) : 0.6;
+                    float3 way = r_up + float3(0.0, 2.0 * rough * up_by, 0.0) + side * (2.0 * rough * side_by);
+                    way = normalize(float3(way.x, max(way.y, 0.01), way.z));
+                    const float3 along = p + way * ray;
+                    const float3 under = along - e.planar_plane.xyz * (2.0 * (dot(e.planar_plane.xyz, along) + e.planar_plane.w));
+                    const float4 clip = to_clip(f, under);
+                    if (!(clip.w > 1e-4)) {
+                        continue;
+                    }
+                    const float2 uv = clamp(float2(0.5 - 0.5 * clip.x / clip.w, 0.5 - 0.5 * clip.y / clip.w), e.planar_box.xy, e.planar_box.zw);
+                    // (Texel middles; the box holds the uv half a texel inside what was drawn. The middle look
+                    // weighs the four texels round it, so a still mirror is as sharp as before; the others
+                    // take the nearest.)
+                    const float2 at_texel = uv * size - 0.5;
+                    const int2 corner = int2(floor(at_texel));
+                    const float2 part = at_texel - float2(corner);
+                    weighed += share;
+                    if (look_at == 2) {
+                        for (int tap = 0; tap < 4; ++tap) {
+                            const int2 step = int2(tap & 1, tap >> 1);
+                            const int2 texel = clamp(corner + step, first, last);
+                            const float weight = (step.x != 0 ? part.x : 1.0 - part.x) * (step.y != 0 ? part.y : 1.0 - part.y);
+                            const float covered = image_depth.Load(int3(texel, 0)) > 0.0 ? weight * share : 0.0;
+                            sum += image.Load(int3(texel, 0)).rgb * covered;
+                            drawn += covered;
+                        }
+                    } else {
+                        const int2 texel = clamp(int2(floor(at_texel + 0.5)), first, last);
+                        const float covered = image_depth.Load(int3(texel, 0)) > 0.0 ? share : 0.0;
+                        sum += image.Load(int3(texel, 0)).rgb * covered;
+                        drawn += covered;
+                    }
                 }
                 if (drawn > 1e-4) {
                     // (Faded out over the image's last tenth: its box's edge was a hard line where the voxel
-                    // cone's blocky light took over.)
-                    planar = e.planar_fade * on_plane * drawn * saturate((1.0 - box) * 10.0);
+                    // cone's blocky light took over. Looks that saw nothing drawn leave their share to the sky.)
+                    planar = e.planar_fade * on_plane * (drawn / max(weighed, 1e-4)) * saturate((1.0 - box) * 10.0);
                     planar_light = min(sum / drawn, float3(60000.0, 60000.0, 60000.0));
                 }
             }
