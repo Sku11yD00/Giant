@@ -1921,6 +1921,10 @@ bool Renderer::set_terrain_paint(i32 tile_x, i32 tile_z, std::vector<u8> weights
     return m_paint->set(tile_x, tile_z, std::move(weights));
 }
 
+bool Renderer::copy_terrain_paint(i32 tile_x, i32 tile_z, std::span<const u8> weights) {
+    return m_paint->set_copy(tile_x, tile_z, weights);
+}
+
 void Renderer::clear_terrain_paint() { m_paint->clear(); }
 
 usize Renderer::terrain_paint_tiles() const { return m_paint->tiles(); }

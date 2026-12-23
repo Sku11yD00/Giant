@@ -1081,6 +1081,7 @@ int run(const Options& options) {
                 far_meshes.start_ms_per_frame = start_ms;
             }
             terrain_meshes.more_workers = loading ? editor::MoreWorkers::for_loading() : 0u;
+            terrain_paint.send_bytes = loading ? editor::TerrainPaintSync::k_loading_send_bytes : editor::TerrainPaintSync::k_send_bytes;
             ground_relief.builds = loading ? 4u : 1u; // (its four workers: a build is most of a second of one)
             road_meshes.set_budgets(loading);
             road_wear.set_budgets(loading);
@@ -1093,6 +1094,7 @@ int run(const Options& options) {
             // The terrain's parts, within its phase (a screenshot's frame is the command's).
             const auto paint_began = clock::now();
             terrain_paint.update(state.scene.terrain, state.scene.recipe, *renderer);
+            state.ground_trash->free_some(); // (dropped undo steps' ground: a share a frame)
             if (!in_screenshot) {
                 const editor::TerrainMeshes::PartsMs& parts = terrain_meshes.last_parts_ms();
                 const auto part = [&](editor::TerrainPart p) -> float& {

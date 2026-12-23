@@ -2377,6 +2377,10 @@ public:
     // none, until then). False (nothing changes) for the wrong size or
     // before a grid is set. From the thread that calls render().
     bool set_terrain_paint(i32 tile_x, i32 tile_z, std::vector<u8> weights);
+    // The same from weights that stay the caller's (not empty): copied into
+    // a buffer kept from a tile uploaded before, so tiles sent every frame
+    // allocate nothing.
+    bool copy_terrain_paint(i32 tile_x, i32 tile_z, std::span<const u8> weights);
     void clear_terrain_paint();
     // GPU foliage's ground (FoliageKind): heights on the same grid as the
     // terrain (tiles `tile_size` metres square, `samples` a side, sample
