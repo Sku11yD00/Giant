@@ -52,7 +52,7 @@ constexpr EntityId person_entity_id(PersonId person) { return k_person_entity_ba
 // origin (giant/sim/rope.h); entities only, as cloth.
 enum class Shape { cube, sphere, plane, mesh, kit, decal, cloth, rope };
 
-// Cloth and ropes: hung things with a mesh of their own, their scale unused, that nothing collides with.
+// Cloth and ropes: hung things with a mesh of their own, their scale unused, that are no bodies (ropes are kept out of fixed cubes and balls: giant/sim/rope.h).
 constexpr bool hangs(Shape shape) { return shape == Shape::cloth || shape == Shape::rope; }
 
 // Longest Entity::mesh path: k_max_mesh_path_bytes (material_maps.h).
@@ -110,7 +110,8 @@ struct ClothSettings {
 // metres across (a chain's links that wide), and drawn as a twisted rope
 // or as chain links (`look`). Heavier ones are blown about less. It
 // sags, swings in the wind, is thrown by blasts and lies on the ground
-// under it; it carries no load and nothing collides with it.
+// under it and on the fixed cubes and balls it meets; it carries no load
+// and pushes nothing.
 enum class RopeLook { rope, chain };
 const char* to_string(RopeLook look);
 std::optional<RopeLook> rope_look_from_string(std::string_view name);

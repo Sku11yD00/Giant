@@ -294,3 +294,41 @@ GIANT_TEST("rope: many ropes are made a few a frame and at most k_max_ropes are 
     GIANT_CHECK(got.value["simulated"].get<u32>() <= f.ropes->ropes().settings().max_simulated);
     GIANT_CHECK(got.value["resets"] == 0);
 }
+
+GIANT_TEST("rope: the scene's fixed cubes and balls keep a rope out, and follow edits") {
+    Fixture f;
+    // A tall crate under a loose rope whose end dangles into it; a ball; an egg, a crate that falls and a
+    // swinging sign keep nothing out.
+    const auto table = f.run("create_entity", {{"shape", "cube"}, {"position", {0.0, 1.25, 0.0}}, {"scale", {2.0, 2.5, 2.0}}});
+    const auto ball = f.run("create_entity", {{"shape", "sphere"}, {"position", {30.0, 1.0, 0.0}}, {"scale", {2.0, 2.0, 2.0}}});
+    const auto egg = f.run("create_entity", {{"shape", "sphere"}, {"position", {40.0, 1.0, 0.0}}, {"scale", {2.0, 1.0, 2.0}}});
+    const auto loose = f.run("create_entity", {{"shape", "cube"}, {"position", {50.0, 1.0, 0.0}}, {"body", "dynamic"}});
+    const auto sign = f.run("create_entity", {{"shape", "cube"}, {"position", {60.0, 1.0, 0.0}}, {"swing", {{"on", true}}}});
+    GIANT_CHECK(table.ok && ball.ok && egg.ok && loose.ok && sign.ok);
+    const auto made = f.run("create_entity", {{"shape", "rope"},
+                                              {"position", {0.0, 4.0, 0.0}},
+                                              {"rope", {{"end", {2.0, 0.0, 0.0}}, {"hold_end", false}, {"slack", 1.1}}}});
+    GIANT_CHECK(made.ok);
+    const world::EntityId id = made.value["id"].get<world::EntityId>();
+    int frames = 0;
+    for (; frames < 3000 && !(f.ropes->ropes().find(id) != nullptr && f.ropes->ropes().find(id)->asleep()); ++frames) f.frame_step();
+    std::printf("    a rope's end on a crate: asleep after %d frames\n", frames);
+    auto got = f.run("get_ropes", {{"id", id}});
+    GIANT_CHECK(got.ok && got.value["solids"] == 2 && got.value["line"]["solids"] == 1);
+    GIANT_CHECK(got.value["line"]["asleep"] == true && got.value["line"]["touching"].get<u32>() >= 2 && got.value["touching"] == got.value["line"]["touching"]);
+    // No point of it is in the crate (its top 1.5 m under the rope's origin): its last 0.7 m lies on it.
+    for (const auto& p : got.value["line"]["points"]) GIANT_CHECK(p[1].get<float>() > -1.501f);
+    // The crate moved away (undoable as any edit): the rope wakes and hangs down past where it stood.
+    const world::EntityId crate = table.value["id"].get<world::EntityId>();
+    GIANT_CHECK(f.run("set_entity", {{"id", crate}, {"position", {20.0, 1.25, 0.0}}}).ok);
+    got = f.run("get_ropes", {{"id", id}});
+    GIANT_CHECK(got.ok && got.value["line"]["asleep"] == false);
+    for (int i = 0; i < 600; ++i) f.frame_step();
+    got = f.run("get_ropes", {{"id", id}});
+    GIANT_CHECK(got.value["line"]["solids"] == 0 && got.value["line"]["touching"] == 0 && got.value["line"]["points"].back()[1].get<float>() < -2.0f);
+    // Made to fall, it keeps nothing out; deleted, it is forgotten.
+    GIANT_CHECK(f.run("set_entity", {{"id", crate}, {"body", "dynamic"}}).ok);
+    GIANT_CHECK(f.run("get_ropes", Json::object()).value["solids"] == 1);
+    GIANT_CHECK(f.run("delete_entities", {{"ids", {ball.value["id"].get<world::EntityId>()}}}).ok);
+    GIANT_CHECK(f.run("get_ropes", Json::object()).value["solids"] == 0);
+}
