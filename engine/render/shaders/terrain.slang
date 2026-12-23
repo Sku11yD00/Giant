@@ -364,9 +364,10 @@ float terrain_patch_weight(float4 patch, uint way) {
 // world::terrain_patch_shares.
 static const float k_patch_height = 1.0; // how far a way a whole image higher reaches into the other's side, in shares
 static const float k_patch_soft = 0.25;  // the shares over which one way gives over to the next
+static const float k_patch_reach = 0.3;  // a way with less than this share reaches less far, none at none: no line where it ends
 float4 terrain_patch_shares(float4 w, float4 h, float sharp) {
     const float4 there = step(1e-6, w);
-    const float4 e = w + k_patch_height * h;
+    const float4 e = w + k_patch_height * h * saturate(w / k_patch_reach);
     const float4 held = lerp(float4(-1.0, -1.0, -1.0, -1.0), e, there);
     const float top = max(max(held.x, held.y), max(held.z, held.w));
     const float4 over = max(e - (top - k_patch_soft), 0.0) * there;
@@ -824,8 +825,9 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
             if (stones) {
                 mean_luma = dot(read_texture_nonuniform(l.textures.x).SampleLevel(get_sampler(k_sampler_anisotropic_wrap), float2(0.5, 0.5), 16.0).rgb,
                                 float3(0.2126, 0.7152, 0.0722));
-                // (All of it where the edge is 8 pixels wide and more, none under 2.)
-                stones_sharp = saturate((k_patch_edge_repeats * l.tiling / max(pick_size, 1e-6) - 2.0) / 6.0);
+                // (All of it where the edge is 12 pixels wide and more, none under 4: the step from one way to the
+                // next is a sixth of the edge, and under a pixel or two it would crawl as the eye moves.)
+                stones_sharp = saturate((k_patch_edge_repeats * l.tiling / max(pick_size, 1e-6) - 4.0) / 8.0);
             }
             float3 way_c[4];
             float3 way_n[4];
@@ -905,7 +907,7 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                                 way_r[j] = rk;
                                 way_a[j] = ak;
                                 way_w[j] = bw;
-                                way_h[j] = saturate(0.5 * luma / max(mean_luma, 1e-4));
+                                way_h[j] = saturate(0.5 * luma / max(mean_luma, 1e-3));
                             } else {
                                 c += bw * ck;
                                 r += bw * rk;

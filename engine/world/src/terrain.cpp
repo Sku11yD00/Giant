@@ -458,14 +458,17 @@ bool terrain_layer_patches(const TerrainLayer& layer) {
 }
 
 std::array<float, 4> terrain_patch_shares(const std::array<float, 4>& w, const std::array<float, 4>& h, float sharp) {
+    const auto stands = [&](usize i) {
+        return w[i] + k_terrain_patch_height * h[i] * std::clamp(w[i] / k_terrain_patch_reach, 0.0f, 1.0f);
+    };
     float top = -1.0f;
     for (usize i = 0; i < 4; ++i) {
-        if (w[i] > 1e-6f) top = std::max(top, w[i] + k_terrain_patch_height * h[i]);
+        if (w[i] >= 1e-6f) top = std::max(top, stands(i));
     }
     std::array<float, 4> over{};
     float sum = 0.0f;
     for (usize i = 0; i < 4; ++i) {
-        if (w[i] > 1e-6f) over[i] = std::max(w[i] + k_terrain_patch_height * h[i] - (top - k_terrain_patch_soft), 0.0f);
+        if (w[i] >= 1e-6f) over[i] = std::max(stands(i) - (top - k_terrain_patch_soft), 0.0f);
         sum += over[i];
     }
     if (!(sum > 0.0f)) return w;

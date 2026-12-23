@@ -519,10 +519,13 @@ an offline cooker can use it without a device.
   the CPU's), so over most of an edge the higher stone covers the other
   and two different stones are not seen through each other (with an
   even mix a scan of big flat stones showed half see-through ones along
-  the edges). Where an edge is under 8 pixels wide the plain shares come
-  back, all of them under 2: no hard line to crawl far off. The relief
-  keeps the plain shares (its heights are mixed, not picked). The relief (GroundRelief's `relief_at`) reads its
-  image by the same rule, so a stone's colour stays on its bump, and its tiles are made again when a layer's far
+  the edges; a way with under three tenths of a pixel reaches less
+  far, and not at all where it ends, so no line is cut there). Where an
+  edge is under 12 pixels wide the plain shares come back, all of them
+  under 4: no hard line to crawl far off. The relief keeps the plain
+  shares (its heights are mixed, not picked: within an edge a stone's
+  colour can stand on half its own bump and half the other's). The relief (GroundRelief's `relief_at`) reads its
+  image by the same patches, so inside a patch a stone's colour stays on its bump, and its tiles are made again when a layer's far
   tiling goes on or off; a layer's edge against the one under it is
   sharpened by the image as it lies there; the
   rule's numbers are pinned by a test on the CPU side and kept the same
