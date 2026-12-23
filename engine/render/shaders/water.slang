@@ -2180,7 +2180,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             const float2 patch_seen = saturate(2.0 - footprint / float2(1.6, 0.55));
             const float gaps = lerp(0.5, weather_noise(lies, 3.2, 91u), patch_seen.x) * 0.6 +
                                lerp(0.5, weather_noise(lies + float2(7.3, 2.9), 1.1, 93u), patch_seen.y) * 0.4;
-            broken = lerp(lain, saturate((lain * 1.55 - gaps * 0.95) * 2.4), patch_seen.x);
+            broken = lerp(lain, saturate((lain * 1.55 - gaps * 0.95) * 1.5), patch_seen.x);
         }
         float white = broken;
         if (seen > 0.0) {
@@ -2188,7 +2188,10 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             // (Under this the lace's holes take it all: the pattern is not read.)
             if (broken > 0.06) {
                 const float3 lace = lying_foam(float2(lies.x - k_course_period * floor(lies.x / k_course_period), lies.y), footprint);
-                torn = saturate((broken * 1.15 - (1.0 - saturate(0.55 * lace.x + 0.55 * lace.y)) * 1.35) * 3.0);
+                // (Even the thickest is no flat white sheet with a hard edge, PC water_ocean13: its edge feathers
+                // out through the lace, and within it the froth is thicker and thinner, the water showing through.)
+                torn = saturate((broken * 1.25 - (1.0 - saturate(0.55 * lace.x + 0.55 * lace.y)) * 1.1) * 1.8) *
+                       (0.55 + 0.45 * lace.x);
             }
             white = lerp(broken, torn, seen);
         }
