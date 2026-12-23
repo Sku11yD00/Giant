@@ -595,10 +595,6 @@ def main():
             if tried:
                 rec["float_notes"] = tried
             try:
-                rec["source_format"] = str(texture.get_editor_property("source").get_editor_property("format"))
-            except Exception:
-                pass
-            try:
                 rec["size"] = [texture.blueprint_get_size_x(), texture.blueprint_get_size_y()]
                 rec["srgb"] = bool(texture.get_editor_property("srgb"))
                 rec["compression"] = str(texture.get_editor_property("compression_settings"))
