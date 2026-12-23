@@ -1330,12 +1330,15 @@ int run(const Options& options) {
             }
             if (sea_shows) {
                 sea_chop.update(weather.wind().velocity, water_seconds);
-                for (u32 c = 0; c < world::k_chop_cascades; ++c) {
-                    input.water_chop.move[c] = sea_chop.field(c).move;
-                    input.water_chop.lean[c] = sea_chop.field(c).lean;
-                    input.water_chop.tiles[c] = sea_chop.field(c).tile;
+                // (A calm: no chop, the sea drawn as without it.)
+                if (sea_chop.roughness() > 0.0f) {
+                    for (u32 c = 0; c < world::k_chop_cascades; ++c) {
+                        input.water_chop.move[c] = sea_chop.field(c).move;
+                        input.water_chop.lean[c] = sea_chop.field(c).lean;
+                        input.water_chop.tiles[c] = sea_chop.field(c).tile;
+                    }
+                    input.water_chop.version = sea_chop.version();
                 }
-                input.water_chop.version = sea_chop.version();
             }
         }
         // The sea's swell (floated on by physics at this same clock).

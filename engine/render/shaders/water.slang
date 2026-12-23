@@ -280,7 +280,7 @@ static const float k_shoal_rise = 0.3;     // how much higher the swell stands a
 static const uint k_chop_bytes = 64u;      // gpu::WaterChop
 static const float k_chop_samples = 128.0; // a side (renderer.h's k_water_chop_size)
 static const float k_chop_mesh = 5.0;      // of the mesh's triangles across a cascade's middling wave for it to move the mesh (half that: not at all)
-static const float3 k_chop_middling = float3(0.12, 0.06, 0.06); // each cascade's middling wave, of its tile
+static const float3 k_chop_middling = float3(0.09, 0.075, 0.075); // each cascade's middling wave, of its tile
 static const float k_chop_fold = 0.62;     // the surface drawn together to this share of its still area: whitecaps start
 static const float k_chop_ripples = 0.3;   // what is left of the made-up ripples under the chop (they stand for what is finer than its samples)
 struct WaterChop {
@@ -304,7 +304,8 @@ WaterChop load_chop() {
     return c;
 }
 float2 chop_uv(WaterChop c, uint k, float2 xz) {
-    return (xz + float2(c.at_x[k], c.at_z[k])) / c.tile[k];
+    // (Sample i stands at i samples along, as world::Chop::height reads them: a texel's middle is half a sample on.)
+    return (xz + float2(c.at_x[k], c.at_z[k])) / c.tile[k] + 0.5 / k_chop_samples;
 }
 // How far the water at camera-relative `xz` is moved (the mesh's corners, `spacing` metres apart there):
 // a cascade whose waves the mesh cannot follow is left to the shading.
@@ -774,7 +775,8 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
             gone = true;
         }
         if (bedded) {
-            const Breaking k = breaking(bed, p.xz, still, waves, asfloat(b.Load(look_at + 32u)), ground, rise);
+            // (The breakers at the corner's own place: where the chop moved it is not where its wave is.)
+            const Breaking k = breaking(bed, chop.xy, still, waves, asfloat(b.Load(look_at + 32u)), ground, rise);
             breaker = float4(k.slope, k.cycles, k.deep);
             lip = float4(k.on, 0.0, 0.0, 0.0);
             if (push.sea_on == 2u) {

@@ -86,6 +86,8 @@ GIANT_TEST("chop: a calm is flat, a wind raises waves, a stronger wind higher on
     }
     // A bad wind or time: as it was.
     const u64 version = fresh.version();
+    fresh.update({9.0f, 0.0f, 0.0f}, 5.0); // (the same seconds again: nothing made)
+    GIANT_CHECK(fresh.version() == version);
     fresh.update({std::nanf(""), 0.0f, 0.0f}, 6.0);
     fresh.update({1.0f, 0.0f, 0.0f}, std::nan(""));
     GIANT_CHECK(fresh.version() == version);
@@ -159,11 +161,27 @@ GIANT_TEST("chop: crests are pinched and troughs spread; the fold's numbers are 
     const float per = static_cast<float>(n) / (2.0f * f.tile);
     GIANT_CHECK(std::fabs(f.lean[at * 4 + 2] - (f.move[(at + 1) * 4] - f.move[(at - 1) * 4]) * per) < 1e-5f);
     GIANT_CHECK(std::fabs(f.move[at * 4 + 3] - (f.move[(at + n) * 4] - f.move[(at - n) * 4]) * per) < 1e-5f);
-    // The height at a sample's place is the three cascades' samples there; a tile on, the first's again.
-    const double x = 50.0 * f.tile / n;
-    const double z = 40.0 * f.tile / n;
-    const float others = sea.height(x, z) - f.move[at * 4 + 1];
-    GIANT_CHECK(std::fabs(others) < 4.0f * sea.roughness() + 0.01f);
+    // The height at a sample's place is the three cascades' read there, each between its own samples; halfway
+    // to the next sample of the finest, the mean of the two; a tile of each on (their product), the same again.
+    const auto read = [&](u32 c, double x, double z) {
+        const ChopField& g = sea.field(c);
+        const double u = (x / g.tile - std::floor(x / g.tile)) * n;
+        const double v = (z / g.tile - std::floor(z / g.tile)) * n;
+        const u32 i0 = static_cast<u32>(u) % n, j0 = static_cast<u32>(v) % n, i1 = (i0 + 1) % n, j1 = (j0 + 1) % n;
+        const double fu = u - std::floor(u), fv = v - std::floor(v);
+        const auto h = [&](u32 i, u32 j) { return static_cast<double>(g.move[(static_cast<usize>(j) * n + i) * 4 + 1]); };
+        return (h(i0, j0) * (1 - fu) + h(i1, j0) * fu) * (1 - fv) + (h(i0, j1) * (1 - fu) + h(i1, j1) * fu) * fv;
+    };
+    const double x = 50.0 * f.tile / n + 0.013;
+    const double z = 40.0 * f.tile / n + 0.007;
+    GIANT_CHECK(std::fabs(sea.height(x, z) - (read(0, x, z) + read(1, x, z) + read(2, x, z))) < 1e-4);
+    GIANT_CHECK(std::fabs(sea.height(-x, -z) - (read(0, -x, -z) + read(1, -x, -z) + read(2, -x, -z))) < 1e-4);
+    const ChopField& fine = sea.field(2);
+    const double step = static_cast<double>(fine.tile) / n;
+    const float here = fine.move[(7 * n + 9) * 4 + 1], next = fine.move[(7 * n + 10) * 4 + 1];
+    GIANT_CHECK(std::fabs(read(2, 9.5 * step, 7.0 * step) - 0.5 * (here + next)) < 1e-4);
+    GIANT_CHECK(std::fabs(read(2, 9.0 * step - fine.tile, 7.0 * step) - here) < 1e-4);
+    GIANT_CHECK(sea.roughness() > 0.0f);
     GIANT_CHECK(std::isfinite(sea.height(-1234567.25, 7654321.5)));
     GIANT_CHECK(sea.height(std::nan(""), 0.0) == 0.0f);
 }

@@ -4,7 +4,7 @@
 // of wave numbers, each wave turned by its own speed, the surface built from
 // them by an inverse Fourier transform. Three squares of k_chop_size samples
 // that repeat (cascades), each for its own band of wave lengths, so the eye
-// finds no repeat and the detail runs from tens of metres down to a few
+// finds little repeat and the detail runs from tens of metres down to a few
 // centimetres. Every wave also moves the water sideways toward its crest
 // (the circles water moves in), which pinches crests and flattens troughs:
 // where it would fold the surface over itself the water breaks (whitecaps).
@@ -30,7 +30,7 @@ inline constexpr u32 k_chop_size = 128; // samples a side (a power of two)
 // Metres a side each cascade repeats over (no two a whole multiple of each
 // other), and the wave lengths it holds: from its `longest` down to four of
 // its samples, where the next takes over.
-inline constexpr std::array<float, k_chop_cascades> k_chop_tiles{53.0f, 13.7f, 3.1f};
+inline constexpr std::array<float, k_chop_cascades> k_chop_tiles{97.0f, 17.0f, 3.1f};
 inline constexpr float k_chop_longest = 26.0f; // metres: the first cascade's longest waves (longer: the swell's)
 inline constexpr float k_chop_pinch = 1.0f;    // how far the water moves sideways, of the circles' full radius
 inline constexpr double k_chop_ease = 8.0;     // seconds the chop takes to come most of the way to a new wind
@@ -61,6 +61,7 @@ public:
     // (m/s, its level part): the wind eases in over k_chop_ease, each wave's
     // height following it while its phase only ever moves by its own speed,
     // so nothing jumps. A bad number: as it was.
+    // The same seconds again: nothing is made and the version stands.
     void update(const Vec3& velocity, double seconds);
     const ChopField& field(u32 cascade) const { return m_fields[cascade]; }
     // Counts up whenever the fields change.
@@ -81,6 +82,7 @@ private:
     std::array<std::vector<std::complex<float>>, k_chop_cascades> m_seed;  // each wave's fixed random part
     std::array<std::vector<std::complex<float>>, k_chop_cascades> m_start; // its height at 0 seconds
     std::array<std::vector<float>, k_chop_cascades> m_turn;                // radians a second it turns by
+    std::array<std::vector<u32>, k_chop_cascades> m_waves;                 // the samples of its band (the rest stay 0)
     std::array<std::vector<std::complex<float>>, k_chop_cascades> m_work;
     std::array<std::vector<std::complex<float>>, k_chop_cascades> m_work2;
     std::array<ChopField, k_chop_cascades> m_fields;

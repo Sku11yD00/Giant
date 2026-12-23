@@ -7541,14 +7541,13 @@ void Renderer::water_chop(const FrameInput& frame, gpu::WaterChop& out) {
                 }
             }
         }
-        if (!written) {
-            // Half a set must not be read: none until a whole one is in.
-            m_chop_version = 0;
-            return;
+        if (written) {
+            m_chop_live = next;
+            m_chop_version = chop.version;
+            m_chop_tiles = chop.tiles;
+        } else if (m_chop_version == 0) {
+            return; // (half a set must not be read: none until a whole one is in; a whole one before it stays)
         }
-        m_chop_live = next;
-        m_chop_version = chop.version;
-        m_chop_tiles = chop.tiles;
     }
     for (u32 c = 0; c < k_water_chop_cascades; ++c) {
         const double tile = m_chop_tiles[c];

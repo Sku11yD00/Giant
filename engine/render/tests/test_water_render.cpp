@@ -1285,7 +1285,7 @@ GIANT_TEST("water render: d3d12 the sea rises with the swell over the horizon; t
         const std::vector<float> none(move.size(), 0.0f);
         frame.water_chop.move = {move, none, none};
         frame.water_chop.lean = {lean, none, none};
-        frame.water_chop.tiles = {53.0f, 13.7f, 3.1f};
+        frame.water_chop.tiles = {97.0f, 17.0f, 3.1f};
         frame.water_chop.version = 1;
         const auto chopped = draw();
         GIANT_CHECK(renderer->last_stats().water_chop);
@@ -1485,7 +1485,7 @@ GIANT_TEST("water render: the sea's rings are fine out to 2 km and reach past th
             chop.move[c] = field;
             chop.lean[c] = field;
         }
-        chop.tiles = {53.0f, 13.7f, 3.1f};
+        chop.tiles = {97.0f, 17.0f, 3.1f};
         chop.version = 1;
         frame.water_chop = chop;
         draw();

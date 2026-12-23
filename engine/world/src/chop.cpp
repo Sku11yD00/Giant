@@ -50,24 +50,46 @@ void band(u32 c, double& low, double& high) {
 
 } // namespace
 
-void chop_transform(std::span<std::complex<float>> data, u32 size) {
-    if (size < 2 || (size & (size - 1)) != 0 || data.size() < static_cast<usize>(size) * size) return;
+namespace {
+
+// The turns each stage steps by, stage after stage (1, 2, 4... of them: each stage reads straight on),
+// and the sample each swaps with first, for one size: made once and kept.
+struct Turns {
+    u32 size = 0;
+    std::vector<std::complex<float>> turn;
+    std::vector<u32> swap_with;
+};
+Turns make_turns(u32 size) {
+    Turns t;
+    t.size = size;
     u32 bits = 0;
     while ((1U << bits) < size) ++bits;
-    // The turns each stage steps by, stage after stage (1, 2, 4... of them), so each stage reads straight on.
-    std::vector<std::complex<float>> turn(size);
+    t.turn.resize(size);
     for (u32 half = 1; half < size; half *= 2) {
         for (u32 i = 0; i < half; ++i) {
             const double a = k_two_pi * i / (2.0 * half);
-            turn[half + i] = {static_cast<float>(std::cos(a)), static_cast<float>(std::sin(a))};
+            t.turn[half + i] = {static_cast<float>(std::cos(a)), static_cast<float>(std::sin(a))};
         }
     }
-    std::vector<u32> swap_with(size);
+    t.swap_with.resize(size);
     for (u32 i = 0; i < size; ++i) {
         u32 r = 0;
         for (u32 b = 0; b < bits; ++b) r |= ((i >> b) & 1U) << (bits - 1 - b);
-        swap_with[i] = r;
+        t.swap_with[i] = r;
     }
+    return t;
+}
+
+} // namespace
+
+void chop_transform(std::span<std::complex<float>> data, u32 size) {
+    if (size < 2 || (size & (size - 1)) != 0 || data.size() < static_cast<usize>(size) * size) return;
+    // (The chop's own size from a table made once; another size's made for the call.)
+    static const Turns chops = make_turns(k_chop_size);
+    Turns other;
+    if (size != k_chop_size) other = make_turns(size);
+    const std::vector<std::complex<float>>& turn = size == k_chop_size ? chops.turn : other.turn;
+    const std::vector<u32>& swap_with = size == k_chop_size ? chops.swap_with : other.swap_with;
     const auto line = [&](std::complex<float>* at) {
         for (u32 i = 0; i < size; ++i) {
             if (swap_with[i] > i) std::swap(at[i], at[swap_with[i]]);
@@ -125,6 +147,9 @@ Chop::Chop() {
                 // Deep water: a wave of k radians a metre turns sqrt(g k) radians a second.
                 m_turn[c][static_cast<usize>(j) * k_chop_size + i] =
                     k >= low && k < high ? static_cast<float>(std::sqrt(k_gravity * k)) : 0.0f;
+                if (k >= low && k < high && i != k_chop_size / 2 && j != k_chop_size / 2) {
+                    m_waves[c].push_back(static_cast<u32>(j * k_chop_size + i));
+                }
             }
         }
     }
@@ -178,39 +203,33 @@ void Chop::build(u32 c, double seconds) {
     const float tile = k_chop_tiles[c];
     std::vector<std::complex<float>>& a = m_work[c];  // the height, and x's move as its imaginary part
     std::vector<std::complex<float>>& b = m_work2[c]; // z's move
-    for (u32 j = 0; j < n; ++j) {
-        const u32 jm = (n - j) % n;
+    std::fill(a.begin(), a.end(), std::complex<float>{});
+    std::fill(b.begin(), b.end(), std::complex<float>{});
+    for (const u32 at : m_waves[c]) {
+        const u32 i = at % n;
+        const u32 j = at / n;
+        const usize mirror = static_cast<usize>((n - j) % n) * n + (n - i) % n;
+        const float turn = m_turn[c][at];
+        // The phase in double (hours in, a float's would stumble), within one turn.
+        const float phase = static_cast<float>(std::fmod(static_cast<double>(turn) * seconds, k_two_pi));
+        const float co = std::cos(phase);
+        const float si = std::sin(phase);
+        // This wave running its way, and the one running the other way seen from here:
+        // start(k) e^(-i w t) + conj(start(-k)) e^(+i w t).
+        const std::complex<float> s = m_start[c][at];
+        const std::complex<float> m = std::conj(m_start[c][mirror]);
+        const std::complex<float> h{s.real() * co + s.imag() * si + m.real() * co - m.imag() * si,
+                                    s.imag() * co - s.real() * si + m.imag() * co + m.real() * si};
+        const float kx = static_cast<float>(wave_number(i, tile));
         const float kz = static_cast<float>(wave_number(j, tile));
-        for (u32 i = 0; i < n; ++i) {
-            const u32 im = (n - i) % n;
-            const usize at = static_cast<usize>(j) * n + i;
-            const usize mirror = static_cast<usize>(jm) * n + im;
-            const float turn = m_turn[c][at];
-            if (!(turn > 0.0f) || i == n / 2 || j == n / 2) {
-                a[at] = {};
-                b[at] = {};
-                continue;
-            }
-            // The phase in double (hours in, a float's would stumble), within one turn.
-            const double phase = std::fmod(static_cast<double>(turn) * seconds, k_two_pi);
-            const float co = static_cast<float>(std::cos(phase));
-            const float si = static_cast<float>(std::sin(phase));
-            // This wave running its way, and the one running the other way seen from here:
-            // start(k) e^(-i w t) + conj(start(-k)) e^(+i w t).
-            const std::complex<float> s = m_start[c][at];
-            const std::complex<float> m = std::conj(m_start[c][mirror]);
-            const std::complex<float> h{s.real() * co + s.imag() * si + m.real() * co - m.imag() * si,
-                                        s.imag() * co - s.real() * si + m.imag() * co + m.real() * si};
-            const float kx = static_cast<float>(wave_number(i, tile));
-            const float k = std::sqrt(kx * kx + kz * kz);
-            // The water moves toward the crests: i k / |k| h (for h = A cos kx: -A sin kx).
-            const std::complex<float> ih{-h.imag(), h.real()};
-            const std::complex<float> dx = ih * (k_chop_pinch * kx / k);
-            const std::complex<float> dz = ih * (k_chop_pinch * kz / k);
-            // h + i dx: both come out real, so one transform carries the two.
-            a[at] = {h.real() - dx.imag(), h.imag() + dx.real()};
-            b[at] = dz;
-        }
+        const float k = std::sqrt(kx * kx + kz * kz);
+        // The water moves toward the crests: i k / |k| h (for h = A cos kx: -A sin kx).
+        const std::complex<float> ih{-h.imag(), h.real()};
+        const std::complex<float> dx = ih * (k_chop_pinch * kx / k);
+        const std::complex<float> dz = ih * (k_chop_pinch * kz / k);
+        // h + i dx: both come out real, so one transform carries the two.
+        a[at] = {h.real() - dx.imag(), h.imag() + dx.real()};
+        b[at] = dz;
     }
     chop_transform(a, n);
     chop_transform(b, n);
@@ -243,6 +262,7 @@ void Chop::build(u32 c, double seconds) {
 
 void Chop::update(const Vec3& velocity, double seconds) {
     if (!std::isfinite(velocity.x) || !std::isfinite(velocity.z) || !std::isfinite(seconds)) return;
+    if (m_started && seconds == m_seconds) return;
     if (!m_started) {
         m_started = true;
         m_wind_x = velocity.x;
