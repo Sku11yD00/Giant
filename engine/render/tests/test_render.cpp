@@ -3995,18 +3995,21 @@ GIANT_TEST("render: d3d12 after rain the flat ground holds mirror puddles that g
     frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(-89.0f));
     const auto damp_down = draw(0.3f);
     const auto soaked_down = draw(1.0f);
-    i64 damp_sum = 0;
+    // (Against the damp ground's median: the sun's broad sheen on it lifts a corner's mean.)
+    std::vector<int> damp_levels;
+    damp_levels.reserve(k_w * k_h);
     for (u32 y = 0; y < k_h; ++y)
-        for (u32 x = 0; x < k_w; ++x) damp_sum += at(damp_down, x, y);
-    const int damp_level = static_cast<int>(damp_sum / (k_w * k_h));
+        for (u32 x = 0; x < k_w; ++x) damp_levels.push_back(at(damp_down, x, y));
+    std::nth_element(damp_levels.begin(), damp_levels.begin() + damp_levels.size() / 2, damp_levels.end());
+    const int damp_level = damp_levels[damp_levels.size() / 2];
     int differ = 0, holes = 0;
     for (u32 y = 0; y < k_h; ++y) {
         for (u32 x = 0; x < k_w; ++x) {
             differ += std::abs(at(soaked_down, x, y) - at(damp_down, x, y)) > 4 ? 1 : 0;
-            holes += at(soaked_down, x, y) * 100 < damp_level * 80 ? 1 : 0;
+            holes += at(soaked_down, x, y) * 100 < damp_level * 75 ? 1 : 0;
         }
     }
-    std::printf("puddles from above: damp ground %d, %d pixels differ soaked, %d of them under four fifths of it\n", damp_level,
+    std::printf("puddles from above: damp ground %d, %d pixels differ soaked, %d of them under three quarters of it\n", damp_level,
                 differ, holes);
     GIANT_CHECK(damp_level > 30);
     GIANT_CHECK(differ > 50); // (the pools are there)
