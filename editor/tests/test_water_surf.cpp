@@ -43,7 +43,7 @@ Born run(WaterSurf& surf, const WaterSurf::Ground& ground, const render::WaterBr
         for (const render::ParticleBurst& p : fx.take()) {
             ++out.bursts;
             out.particles += p.count;
-            if (p.count != 3 && p.count != 9) out.in_band = false;
+            if (p.count != 6 && p.count != 12) out.in_band = false;
             // (Born where the lip lands: on from the crest by its lean and throw. The crest is that far back.)
             const double wavelength = b.spacing / slope;
             const double stands = std::min(static_cast<double>(b.height), WaterSurf::k_steepest * wavelength);
@@ -93,7 +93,7 @@ GIANT_TEST("water surf: spray is born on the band a lip lands in, under a crest,
     // (Over two seconds with the clock held: the crests stand still, the spray along them.)
     const render::WaterBreakers b = breakers_at(1.0);
     const Born born = run(surf, beach(0.07), b, {12.0, 2.0, 0.0});
-    GIANT_CHECK(born.bursts > 20 && born.particles >= born.bursts * 3 && born.particles <= born.bursts * 9);
+    GIANT_CHECK(born.bursts > 20 && born.particles >= born.bursts * 6 && born.particles <= born.bursts * 12);
     GIANT_CHECK(born.in_band && born.on_crest && born.shoreward && born.over_water);
     GIANT_CHECK(surf.stats().tried > 0 && surf.stats().tried <= WaterSurf::k_most_tries);
     GIANT_CHECK(surf.stats().given == born.bursts);
