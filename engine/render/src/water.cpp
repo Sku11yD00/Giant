@@ -117,7 +117,8 @@ const std::vector<float>& sea_radii() {
     static const std::vector<float> radii = [] {
         std::vector<float> r{0.0f};
         double at = k_sea_first;
-        for (; at < k_sea_fine; at *= k_sea_fine_step) r.push_back(static_cast<float>(at));
+        for (; at < k_sea_near / 1.02; at *= k_sea_near_step) r.push_back(static_cast<float>(at));
+        for (at = k_sea_near; at < k_sea_fine; at *= k_sea_fine_step) r.push_back(static_cast<float>(at));
         for (at = k_sea_fine; static_cast<double>(r.back()) < k_sea_radius; at *= 1.5) {
             r.push_back(static_cast<float>(std::min(at, k_sea_radius)));
         }

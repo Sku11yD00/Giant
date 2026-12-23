@@ -1352,11 +1352,12 @@ GIANT_TEST("water render: d3d12 the sea rises with the swell over the horizon; t
 
 GIANT_TEST("water render: the sea's rings are fine out to 2 km and reach past the horizon; seas drawn first (null device)") {
     const std::vector<float>& radii = sea_radii();
-    GIANT_CHECK(radii.size() > 200 && radii[0] == 0.0f && radii.back() == static_cast<float>(k_sea_edge));
+    GIANT_CHECK(radii.size() > 200 && radii[0] == 0.0f && radii[1] == static_cast<float>(k_sea_first) && radii.back() == static_cast<float>(k_sea_edge));
     for (usize i = 2; i < radii.size(); ++i) {
         GIANT_CHECK(radii[i] > radii[i - 1]);
         // Within 2 km: each about 3 % past the last, 256 round (water.slang's k_swell_mesh).
-        if (radii[i] <= k_sea_fine) GIANT_CHECK(radii[i] / radii[i - 1] <= 1.0301f);
+        // (Within 4 m of the eye about 5 %: centimetres.)
+        if (radii[i] <= k_sea_fine) GIANT_CHECK(radii[i] / radii[i - 1] <= (radii[i] > k_sea_near ? 1.0301f : 1.0501f));
     }
     GIANT_CHECK(6.2831853 / k_sea_segments < 0.03 && sea_triangles() == (radii.size() - 2) * 512 + 256);
     rhi::DeviceDesc desc;
