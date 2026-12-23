@@ -154,6 +154,7 @@ class CutsceneExport;
 class ExportFrames;
 class WeatherEffects;
 class WaterFalls;
+class WaterSurf;
 class WaterRocks;
 class NavState;
 class WalkerState;
@@ -484,6 +485,8 @@ struct EditorState {
     WeatherEffects* weather_effects = nullptr;
     // Waterfalls' mist and spray (water_falls.h); set by main (and tests). Null: none.
     WaterFalls* water_falls = nullptr;
+    // A sea's breakers' spray (water_surf.h); set by main. Null: none.
+    WaterSurf* water_surf = nullptr;
     // What stands in running water (water_rocks.h); set by main (and tests). Null: none.
     WaterRocks* water_rocks = nullptr;
     // Where people can walk and paths over it; set by main (and tests).

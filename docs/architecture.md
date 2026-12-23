@@ -7148,6 +7148,60 @@ still with what floats on it; a sea's `waves` reaches physics as soon as
 it is edited. Wakes and rings round floating bodies wait
 for the effects part.
 
+Where a lip lands the surf throws up spray (`editor::WaterSurf`): each frame
+a few places round the camera (9,600 a second, within 60 m, evenly)
+are tried against the same numbers the shader draws the breakers from
+(`render::water_breakers`); one over the band of depths a lip lands in
+(0.55 to 0.85 of the breaking depth), on a bed that shelves 0.02 to 0.5,
+where the sea's mesh is fine enough for the shader to throw a lip,
+with a crest on it now, gives a burst of the built-in `splash` or `spray`
+thrown up and toward the shore, within the water's share of the particles.
+It does not follow the crests' wavering (a noise the shader alone has).
+
+The chop (`RenderSettings::water_chop`, on by default). Under the swell's
+few long waves the wind raises thousands of shorter ones, made as oceans
+are in films and games (Tessendorf's method): `world::Chop` samples a
+fully grown sea's spectrum (Pierson-Moskowitz, spread about the wind) on
+three grids of wave numbers, three squares of 128 samples that repeat over
+97, 17 and 3.1 m, each holding its own band of wave lengths from 26 m (the
+swell draws what is longer) down to 10 cm. Each wave turns at deep water's
+speed for its length and moves the water toward its crest, so crests pinch
+and troughs flatten; an inverse Fourier transform (two a cascade) gives
+each square's heights and moves, and central differences their slopes and
+how far the moves draw the surface together. Where a cascade's surface
+is drawn to under a share of its still area that rises with the wind
+(0.72 in a calm, 0.86 from 20 m/s) its waves break and lay foam, which stays
+in the field where it was laid and fades over about five seconds: a breeze
+leaves the sea dark, a fresh wind whitens about a hundredth of it and a
+gale about a fifteenth, in patches that trail off behind the crests that
+made them. The wind eases in over 8 seconds; a wave's
+phase only ever moves by its own speed, so nothing jumps. The editor
+begins it on two worker threads when the waves' clock moves and waits for
+it when the frame is recorded (about 2.5 ms of work a frame, on one slow
+core, off the frame's thread); the same clock again, a calm, or no visible
+sea with waves makes nothing. The fields go to the renderer in
+`FrameInput::water_chop` and are written, with their smaller levels, into
+three sets of textures in turn (2.1 MB a frame, in the frame's uploads).
+In `water.slang` the sea's corners move by them where the mesh's triangles
+can follow a cascade's waves (`chop_move`); shading takes their slopes at
+the place the water came from (`chop_at`, the level by the pixel's
+footprint), draws the fields' foam through the rivers' foam pattern
+(whole where it was just laid, torn to lace as it fades; its plain share
+where a pixel outgrows the pattern), lets the sun glow through peaks
+leaning to the eye, and smears the
+mirrored view by the slopes the pixel cannot show (each cascade's own
+steepness, by the level read). The chop dies away over shallows with the swell.
+Water that is no wind sea (lakes, ponds, rivers, a sea's shallows) takes
+its ripples from the same source (`RenderSettings::water_ripples`):
+`world::chop_ripples` makes the two finer cascades once, under two winds
+at right angles so they run no one way; the renderer keeps their slopes
+in two textures written once, and `water.slang`'s `ripple_slope` slides
+them over still water (a tile every turn of the surf's clock, each field
+twice, crossing) and carries them down running water from two starts
+cross-faded, scaled by the water's own waves and speed.
+Physics floats bodies on the swell alone, and the camera's waterline does
+not follow the chop: both are known gaps. Not timed on a GPU yet.
+
 Water in the voxel world (W5b). Lakes and rivers become voxels: the
 renderer hands the frame's water triangles to the voxel scene
 (`VoxelScene::set_water`; with the water setting off it hands none, so the

@@ -1272,6 +1272,39 @@ GIANT_TEST("water render: d3d12 the sea rises with the swell over the horizon; t
     for (u32 c = 0; c < 3; ++c) sky_change = std::max(sky_change, std::abs(pixel(swollen, 32, 4, c) - pixel(flat, 32, 4, c)));
     std::printf("    swell: rows over the horizon changed by %d, the sky by %d\n", crest_change, sky_change);
     GIANT_CHECK(crest_change > 10 && sky_change <= 2);
+    // The chop: fields that lift the sea a quarter metre everywhere and lean it along z change what is seen
+    // of it (the swell off), and no more with water_chop off.
+    {
+        frame.swell[0] = {};
+        std::vector<float> move(static_cast<usize>(k_water_chop_size) * k_water_chop_size * 4, 0.0f);
+        std::vector<float> lean(move.size(), 0.0f);
+        for (usize i = 0; i < move.size(); i += 4) {
+            move[i + 1] = 0.25f;
+            lean[i + 1] = 0.4f;
+        }
+        const std::vector<float> none(move.size(), 0.0f);
+        frame.water_chop.move = {move, none, none};
+        frame.water_chop.lean = {lean, none, none};
+        frame.water_chop.tiles = {97.0f, 17.0f, 3.1f};
+        frame.water_chop.version = 1;
+        const auto chopped = draw();
+        GIANT_CHECK(renderer->last_stats().water_chop);
+        frame.settings.water_chop = false;
+        const auto unchopped = draw();
+        GIANT_CHECK(!renderer->last_stats().water_chop);
+        frame.settings.water_chop = true;
+        frame.water_chop = {};
+        int chop_change = 0, off_change = 0;
+        for (u32 y = 34; y < 64; ++y) {
+            for (u32 c = 0; c < 3; ++c) {
+                chop_change = std::max(chop_change, std::abs(pixel(chopped, 32, y, c) - pixel(flat, 32, y, c)));
+                off_change = std::max(off_change, std::abs(pixel(unchopped, 32, y, c) - pixel(flat, 32, y, c)));
+            }
+        }
+        std::printf("    chop: the sea below the horizon changed by %d with the fields, %d with them off\n", chop_change, off_change);
+        GIANT_CHECK(chop_change > 6 && off_change <= 2);
+        frame.swell[0] = wave;
+    }
     // Shoaling: with the ground's heights given (the foliage's tiles) and standing over the sea's level all
     // round, the swell has died away there and the sea lies as flat as with no swell; with water_shoaling
     // off it swells as over deep water again.
@@ -1442,6 +1475,77 @@ GIANT_TEST("water render: the sea's rings are fine out to 2 km and reach past th
     renderer->clear_foliage_ground();
     draw();
     GIANT_CHECK(!renderer->last_stats().water_bed);
+    // The ripples: read once sound fields are given (copied once: later frames need not give them again in
+    // full), not with water_ripples off, and not from spans of another size.
+    {
+        const std::vector<float> field(static_cast<usize>(k_water_chop_size) * k_water_chop_size * 4, 0.01f);
+        GIANT_CHECK(!renderer->last_stats().water_ripples);
+        frame.water_ripples.lean = {std::span<const float>(field).first(16), field};
+        frame.water_ripples.tiles = {17.0f, 3.1f};
+        draw();
+        GIANT_CHECK(!renderer->last_stats().water_ripples);
+        frame.water_ripples.lean = {field, field};
+        frame.water_ripples.tiles = {17.0f, 0.0f};
+        draw();
+        GIANT_CHECK(!renderer->last_stats().water_ripples);
+        frame.water_ripples.tiles = {17.0f, 3.1f};
+        draw();
+        GIANT_CHECK(renderer->last_stats().water_ripples);
+        frame.settings.water_ripples = false;
+        draw();
+        GIANT_CHECK(!renderer->last_stats().water_ripples);
+        frame.settings.water_ripples = true;
+        frame.water_ripples = {};
+        draw();
+        GIANT_CHECK(renderer->last_stats().water_ripples);
+    }
+    // The chop: drawn with once sound fields are given, not with water_chop off, without a sea, or from
+    // fields of another size, a bad tile or no version.
+    {
+        GIANT_CHECK(!renderer->last_stats().water_chop);
+        const std::vector<float> field(static_cast<usize>(k_water_chop_size) * k_water_chop_size * 4, 0.01f);
+        WaterChopInput chop;
+        for (u32 c = 0; c < k_water_chop_cascades; ++c) {
+            chop.move[c] = field;
+            chop.lean[c] = field;
+        }
+        chop.tiles = {97.0f, 17.0f, 3.1f};
+        chop.version = 1;
+        frame.water_chop = chop;
+        draw();
+        GIANT_CHECK(renderer->last_stats().water_chop);
+        frame.water_chop.version = 2; // (new fields: written into the next textures)
+        draw();
+        GIANT_CHECK(renderer->last_stats().water_chop);
+        frame.settings.water_chop = false;
+        draw();
+        GIANT_CHECK(!renderer->last_stats().water_chop);
+        frame.settings.water_chop = true;
+        frame.seas = {};
+        draw();
+        GIANT_CHECK(!renderer->last_stats().water_chop);
+        frame.seas = seas;
+        frame.water_chop.lean[1] = std::span<const float>(field).first(16);
+        draw();
+        GIANT_CHECK(!renderer->last_stats().water_chop);
+        frame.water_chop = chop;
+        frame.water_chop.tiles[2] = 0.0f;
+        draw();
+        GIANT_CHECK(!renderer->last_stats().water_chop);
+        frame.water_chop = chop;
+        frame.water_chop.tiles[0] = std::nanf("");
+        draw();
+        GIANT_CHECK(!renderer->last_stats().water_chop);
+        frame.water_chop = chop;
+        frame.water_chop.version = 0;
+        draw();
+        GIANT_CHECK(!renderer->last_stats().water_chop);
+        frame.water_chop = chop;
+        frame.water_chop.version = 3;
+        draw();
+        GIANT_CHECK(renderer->last_stats().water_chop);
+        frame.water_chop = {};
+    }
     // Packed: the split counts only what was kept before it.
     {
         std::vector<WaterVertex> three(3);

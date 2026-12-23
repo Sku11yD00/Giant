@@ -48,6 +48,7 @@
 #include "particle_world.h"
 #include "event_effects.h"
 #include "water_falls.h"
+#include "water_surf.h"
 #include "water_rocks.h"
 #include "weather_effects.h"
 #include "ui/imgui_layer.h"
@@ -95,6 +96,7 @@
 #include "water_shore.h"
 #include "river_below.h"
 #include "water_wake.h"
+#include "giant/world/chop.h"
 #include "giant/world/water.h"
 #include "weather_state.h"
 #include "path_draw_tool.h"
@@ -746,6 +748,8 @@ int run(const Options& options) {
     double swash_kept = 0.0;        // the sea's swash as the shore map was last asked for it
     u64 shore_scene = 0;            // the scene it is of (EditorState::scene_generation)
     state.water_falls = &water_falls;
+    editor::WaterSurf water_surf; // spray where a sea's breakers' lips land
+    state.water_surf = &water_surf;
     editor::WaterRocks water_rocks; // what stands in running water, parting it
     state.water_rocks = &water_rocks;
     editor::NavState nav(renderer.get(), &meshes, &scatter); // after what it reads
@@ -1022,6 +1026,13 @@ int run(const Options& options) {
     editor::WaterMeshes water_meshes;    // the scene's lakes, rivers and sea, drawn
     double water_seconds = 0.0;          // the waves' clock (the game's time)
     world::SwellTrack swell_track;       // the sea's swell following the wind
+    world::Chop sea_chop;                // the wind's shorter waves over it (made only while a sea with waves shows)
+    JobSystem chop_jobs{2};              // (made beside the frame's own work: begun when the waves' clock moves, waited for when the frame is recorded)
+    bool chop_begun = false;
+    // Ripples for water that is no wind sea: made once (the renderer copies them the first frame it draws water).
+    const std::array<world::ChopField, world::k_ripple_fields> water_ripples = world::chop_ripples();
+    static_assert(render::k_water_ripple_fields == world::k_ripple_fields);
+    static_assert(render::k_water_chop_cascades == world::k_chop_cascades && render::k_water_chop_size == world::k_chop_size);
     static_assert(render::k_swell_waves == world::k_swell_waves);
     // `scene_target`: where the scene is drawn (none: not drawn this frame, an export's frame that
     // waits); `ui_target`: where the panels are (the window). Another than the scene's (an export's
@@ -1316,6 +1327,42 @@ int run(const Options& options) {
         editor::pulse_glows(state, scene_frame.glow_entities, scene_frame.skin_glows, frame_lights);
         if (!pulses.pulsing().empty()) input.lights = frame_lights;
         input.skin_glows = scene_frame.skin_glows;
+        for (u32 r = 0; r < world::k_ripple_fields; ++r) {
+            input.water_ripples.lean[r] = water_ripples[r].lean;
+            input.water_ripples.tiles[r] = water_ripples[r].tile;
+        }
+        // The wind's chop over the seas, at the waves' clock: made while a sea with waves shows.
+        if (chop_begun && !(input.settings.water && input.settings.water_chop)) {
+            sea_chop.finish(chop_jobs);
+            chop_begun = false;
+        }
+        if (input.settings.water && input.settings.water_chop) {
+            bool sea_shows = false;
+            for (const world::Water& w : state.scene.water) {
+                sea_shows = sea_shows || (w.kind == world::WaterKind::sea && w.visible && world::swell_scale(w) > 0.0f);
+            }
+            if (!sea_shows && chop_begun) {
+                sea_chop.finish(chop_jobs);
+                chop_begun = false;
+            }
+            if (sea_shows) {
+                if (chop_begun) {
+                    sea_chop.finish(chop_jobs);
+                    chop_begun = false;
+                } else {
+                    sea_chop.update(weather.wind().velocity, water_seconds); // (a frame recorded with no step before it)
+                }
+                // (A calm: no chop, the sea drawn as without it.)
+                if (sea_chop.roughness() > 0.0f || sea_chop.foam() > 0.01f) { // (foam outlasts the wind that laid it)
+                    for (u32 c = 0; c < world::k_chop_cascades; ++c) {
+                        input.water_chop.move[c] = sea_chop.field(c).move;
+                        input.water_chop.lean[c] = sea_chop.field(c).lean;
+                        input.water_chop.tiles[c] = sea_chop.field(c).tile;
+                    }
+                    input.water_chop.version = sea_chop.version();
+                }
+            }
+        }
         // The sea's swell (floated on by physics at this same clock).
         const world::Swell& swell = swell_track.swell();
         for (u32 i = 0; i < world::k_swell_waves; ++i) {
@@ -1906,6 +1953,16 @@ int run(const Options& options) {
         physics.world().set_swell(swell_track.swell(), water_seconds);
         physics.world().set_water_obstacles(water_rocks.near_physics());
         water_seconds += game_delta;
+        // The wind's chop for the frame about to be recorded, begun now beside the rest of the frame's work.
+        if (!chop_begun && state.render_settings.water && state.render_settings.water_chop) {
+            for (const world::Water& w : state.scene.water) {
+                if (w.kind == world::WaterKind::sea && w.visible && world::swell_scale(w) > 0.0f) {
+                    sea_chop.begin(weather.wind().velocity, water_seconds, chop_jobs);
+                    chop_begun = true;
+                    break;
+                }
+            }
+        }
         // What floats rides the water that moves, as the GPU last finished it.
         const bool water_surface_read = water_wake.awake() && renderer->water_sim_surface(water_sim_surface);
         water_wake.float_on(physics.world(), water_surface_read ? &water_sim_surface : nullptr);
@@ -2124,6 +2181,24 @@ int run(const Options& options) {
         water_falls.update(effects, state.scene.water, water_meshes.version(), state.camera.position, game_delta,
                            {river_below.running() ? std::string_view(river_below.river()) : std::string_view(),
                             [&river_below](usize point) { return river_below.flow_at(point); }});
+        // Spray where the breakers' lips land (the highest visible sea with surf; the waterfalls' setting and
+        // amount switch it too: it is their kind of water).
+        {
+            render::WaterBreakers breakers;
+            double sea = 0.0;
+            if (state.render_settings.water && state.render_settings.water_breakers && water_falls.settings().on && !state.scene.terrain.empty()) {
+                bool found = false;
+                for (const world::Water& w : state.scene.water) {
+                    if (w.kind != world::WaterKind::sea || !w.visible || !(world::swell_scale(w) > 0.0f)) continue;
+                    if (!(world::surf_share(w) > 0.0f) || (found && static_cast<double>(w.level) <= sea)) continue;
+                    found = true;
+                    sea = static_cast<double>(w.level);
+                    breakers = render::water_breakers(world::swell_scale(w), world::surf_share(w), weather.wind().velocity, water_seconds);
+                }
+            }
+            water_surf.update(effects, [&state](double x, double z) { return state.scene.terrain.height_at(x, z); }, sea, breakers,
+                              state.camera.position, game_delta * static_cast<double>(std::min(water_falls.settings().amount, 1.0f)));
+        }
         // The pulses' sparkles, stones and dust (after the weather's: they never take its share), sound, shake, swell.
         editor::pulse_world(state);
         mark(editor::FramePhase::effects);
