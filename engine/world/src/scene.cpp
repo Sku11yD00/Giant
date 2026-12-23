@@ -20,6 +20,7 @@
 #include <limits>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace giant::world {
 
@@ -338,7 +339,7 @@ Scene::Scene(const Scene& other)
     : lighting(other.lighting), kits(other.kits), prefabs(other.prefabs), terrain(other.terrain), scatter(other.scatter), scatter_graphs(other.scatter_graphs),
       recipe(other.recipe),
       weather(other.weather), clock(other.clock), player_start(other.player_start), camera_rigs(other.camera_rigs), key_binds(other.key_binds),
-      languages(other.languages), languages_revision(other.languages_revision), triggers(other.triggers), uses(other.uses),
+      languages(other.languages), languages_revision(other.languages_revision), triggers(other.triggers), uses(other.uses), nav_links(other.nav_links),
       water(other.water), places(other.places),
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
       routines(other.routines), behaviours(other.behaviours), routes(other.routes),
@@ -353,7 +354,7 @@ Scene::Scene(const Scene& other)
 Scene::Scene(Scene&& other) noexcept
     : lighting(other.lighting), kits(std::move(other.kits)), prefabs(std::move(other.prefabs)), terrain(std::move(other.terrain)),
       scatter(std::move(other.scatter)), scatter_graphs(std::move(other.scatter_graphs)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start),
-      camera_rigs(std::move(other.camera_rigs)), key_binds(std::move(other.key_binds)), languages(std::move(other.languages)), languages_revision(other.languages_revision), triggers(std::move(other.triggers)), uses(std::move(other.uses)),
+      camera_rigs(std::move(other.camera_rigs)), key_binds(std::move(other.key_binds)), languages(std::move(other.languages)), languages_revision(other.languages_revision), triggers(std::move(other.triggers)), uses(std::move(other.uses)), nav_links(std::move(other.nav_links)),
       water(std::move(other.water)), places(std::move(other.places)), person_looks(std::move(other.person_looks)),
       people(std::move(other.people)), next_person_id(other.next_person_id),
       routines(std::move(other.routines)), behaviours(std::move(other.behaviours)), routes(std::move(other.routes)),
@@ -405,6 +406,7 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         languages_revision = other.languages_revision;
         triggers = std::move(other.triggers);
         uses = std::move(other.uses);
+        nav_links = std::move(other.nav_links);
         m_character_animations = std::move(other.m_character_animations);
         m_character_animations_stamp = other.m_character_animations_stamp;
         other.m_character_animations.clear();
@@ -1256,6 +1258,20 @@ Json trigger_actions_json(const std::vector<TriggerAction>& actions) {
     return list;
 }
 
+Json nav_links_json(const std::vector<NavLink>& links) {
+    Json list = Json::array();
+    for (const NavLink& l : links) {
+        Json one{{"name", l.name},
+                 {"from", Json::array({l.from.x, l.from.y, l.from.z})},
+                 {"to", Json::array({l.to.x, l.to.y, l.to.z})}};
+        if (l.both_ways) one["both_ways"] = true;
+        if (l.kind != NavLinkKind::jump) one["kind"] = to_string(l.kind);
+        if (l.cost != 0.0f) one["cost"] = l.cost;
+        if (!l.enabled) one["enabled"] = false;
+        list.push_back(std::move(one));
+    }
+    return list;
+}
 Json triggers_json(const std::vector<TriggerZone>& zones) {
     Json list = Json::array();
     for (const TriggerZone& z : zones) {
@@ -2127,6 +2143,38 @@ std::optional<TriggerWho> trigger_who_from_string(std::string_view name) {
     return std::nullopt;
 }
 
+const char* to_string(NavLinkKind kind) {
+    switch (kind) {
+    case NavLinkKind::jump: return "jump";
+    case NavLinkKind::drop: return "drop";
+    case NavLinkKind::climb: return "climb";
+    }
+    return "jump";
+}
+std::optional<NavLinkKind> nav_link_kind_from_string(std::string_view text) {
+    if (text == "jump") return NavLinkKind::jump;
+    if (text == "drop") return NavLinkKind::drop;
+    if (text == "climb") return NavLinkKind::climb;
+    return std::nullopt;
+}
+std::string nav_link_problem(const NavLink& link) {
+    if (link.name.empty() || link.name.size() > k_max_name_bytes) {
+        return "name must be 1 to " + std::to_string(k_max_name_bytes) + " bytes";
+    }
+    if (link.name.find_first_of("\r\n") != std::string::npos) return "name must be on one line";
+    const auto place = [](const DVec3& p) {
+        return std::fabs(p.x) <= 1e8 && std::fabs(p.y) <= 1e8 && std::fabs(p.z) <= 1e8; // (false for NaN)
+    };
+    if (!place(link.from) || !place(link.to)) return "from and to must be finite places within 1e8";
+    const double run = std::hypot(link.to.x - link.from.x, link.to.z - link.from.z);
+    if (run < 1.0) return "from and to must be at least a metre apart over the ground (a link straight up is no move)";
+    if (run > static_cast<double>(k_max_nav_link_length)) {
+        return "from and to must be no more than " + std::to_string(static_cast<int>(k_max_nav_link_length)) + " m apart over the ground";
+    }
+    if (!(link.cost >= 0.0f && link.cost <= k_max_nav_link_cost)) return "cost must be 0 to " + std::to_string(static_cast<int>(k_max_nav_link_cost));
+    return "";
+}
+
 std::string trigger_problem(const TriggerZone& zone) {
     if (zone.name.empty() || zone.name.size() > k_max_name_bytes) {
         return "a name of 1 to " + std::to_string(k_max_name_bytes) + " bytes is needed";
@@ -2233,6 +2281,7 @@ std::string save_scene(const Scene& scene) {
     if (!scene.camera_rigs.empty()) out["camera_rigs"] = camera_rigs_json(scene.camera_rigs);
     if (!scene.triggers.empty()) out["triggers"] = triggers_json(scene.triggers);
     if (!scene.uses.empty()) out["uses"] = uses_json(scene.uses);
+    if (!scene.nav_links.empty()) out["nav_links"] = nav_links_json(scene.nav_links);
     if (!scene.key_binds.empty()) {
         out["key_binds"] = key_binds_json(scene.key_binds);
     }
@@ -2760,6 +2809,45 @@ void read_uses(Reader& root, std::vector<UsePoint>& out, std::string& error) {
         points.push_back(std::move(u));
     }
     if (error.empty()) out = std::move(points);
+}
+
+void read_nav_links(Reader& root, std::vector<NavLink>& out, std::string& error) {
+    const Json* list = root.get("nav_links", false);
+    if (list == nullptr || !root.ok()) return;
+    if (!list->is_array() || list->size() > k_max_nav_links) {
+        root.fail("nav_links", "must be an array of at most " + std::to_string(k_max_nav_links) + " links");
+        return;
+    }
+    std::vector<NavLink> links;
+    std::unordered_set<std::string> names;
+    for (usize i = 0; i < list->size() && error.empty(); ++i) {
+        Reader r((*list)[i], "nav_links[" + std::to_string(i) + "]", error);
+        NavLink l;
+        r.string("name", l.name, true, k_max_name_bytes);
+        r.vec3("from", l.from, -1e8, 1e8);
+        r.vec3("to", l.to, -1e8, 1e8);
+        r.boolean("both_ways", l.both_ways);
+        std::string kind = to_string(l.kind);
+        r.string("kind", kind);
+        if (r.ok()) {
+            if (const auto parsed = nav_link_kind_from_string(kind)) l.kind = *parsed;
+            else r.fail("kind", "must be jump, drop or climb");
+        }
+        r.number("cost", l.cost, 0, k_max_nav_link_cost);
+        r.boolean("enabled", l.enabled);
+        r.finish();
+        if (!r.ok()) return;
+        if (const std::string problem = nav_link_problem(l); !problem.empty()) {
+            r.fail("", problem);
+            return;
+        }
+        if (!names.insert(l.name).second) {
+            r.fail("name", "is used twice");
+            return;
+        }
+        links.push_back(std::move(l));
+    }
+    if (error.empty()) out = std::move(links);
 }
 
 void read_key_binds(Reader& root, std::vector<KeyBind>& out, std::string& error) {
@@ -5480,6 +5568,7 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     read_camera_rigs(root, scene.camera_rigs, error);
     read_triggers(root, scene.triggers, error);
     read_uses(root, scene.uses, error);
+    read_nav_links(root, scene.nav_links, error);
     std::vector<CharacterAnimations> animated;
     read_character_animations(root, animated, error);
     if (!animated.empty()) scene.set_character_animations(std::move(animated));
@@ -5637,6 +5726,7 @@ std::string save_world_index(const WorldIndex& world) {
     if (!world.camera_rigs.empty()) out["camera_rigs"] = camera_rigs_json(world.camera_rigs);
     if (!world.triggers.empty()) out["triggers"] = triggers_json(world.triggers);
     if (!world.uses.empty()) out["uses"] = uses_json(world.uses);
+    if (!world.nav_links.empty()) out["nav_links"] = nav_links_json(world.nav_links);
     if (!world.key_binds.empty()) {
         out["key_binds"] = key_binds_json(world.key_binds);
     }
@@ -5731,6 +5821,7 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
     read_camera_rigs(root, world.camera_rigs, error);
     read_triggers(root, world.triggers, error);
     read_uses(root, world.uses, error);
+    read_nav_links(root, world.nav_links, error);
     read_character_animations(root, world.character_animations, error);
     read_kits(root, world.kits, error);
     read_prefabs(root, world.prefabs, error);

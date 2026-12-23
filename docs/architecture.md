@@ -8579,6 +8579,41 @@ advance again. A path found is pulled straight where the way is clear
 (corners only where it turns). It gives up at `max_nodes` samples (about
 0.8 km of open ground across, far less among hills and trees).
 
+Links (`nav::Link`, `NavMap::set_links`; authored as `world::NavLink`, saved
+with the scene or world under `nav_links`, and made with `set_nav_link`) are
+moves the ground does not give: a jump over a gap, a drop off a ledge, a
+climb. Each joins the sample under one point to the sample under another,
+one way or both, costing the distance and `cost` metres more. The map keeps
+them by the sample they leave, the sample they come to and the coarse block
+of either end, plus the set of cells that hold an end, so a search in a world
+with no links (or in a tile with none) pays one test a node. The same links
+set again change nothing; a real change starts running searches again
+(`links_version`), without counting against the times a search may start
+over. The fine search takes a link when it closes the sample it leaves
+(`Seen::from` 8, the sample it came from kept in a small map), waiting for
+the far end's tile like any neighbour's; the walk back and the pull keep a
+corner at both ends (`path_links()` marks the far one) and never pull a line
+straight across one. The coarse map joins the two ends' regions the ways the
+link goes, with its `cost` on that step, so a long trip takes or leaves a
+link as a short one does and one against a one-way link goes round at once.
+The look round a walled-in end steps back over the links that come to it.
+`NavState::follow_links` gives the scene's enabled links to the map when the
+list changes (a compare a frame: two empty lists in most worlds; commands
+that send many walkers in one frame compare once). A link's id in the map
+is its place in the scene's list. `WalkerState` walks a way with links a
+stretch at a time: the follower gets the corners up to where the next link
+is taken, the rest waits (`Walker::rest`). Arrived at the link's start, the
+walker crosses: the character is moved along a line (`crossing_point`: an
+arc for a jump, a fall for a drop, straight for a climb, a drop taken
+upwards climbed) for as long as that takes at its pace, with no steering and
+no stuck test meanwhile, then it is given the rest and walks on. It waits up
+to 3 s while someone walks where it would land. Over a link, a save or a new
+way asked for goes by where it lands (`standing`, `from_where`). Limits: the
+crossing is drawn at the physics' steps (not eased between them), the
+character still stands in the world as it is moved, and animation sees only
+its speed over the ground. Cost: 2,000 links far from a way change nothing a
+search can measure; nothing is allocated per frame.
+
 A long way (`SearchLimits::long_trip`, 128 m, or more between its ends) is
 searched in two layers. Every tile carries a coarse map of itself
 (`build_coarse`, made by `build_tile` on the worker, about 0.1 ms): its

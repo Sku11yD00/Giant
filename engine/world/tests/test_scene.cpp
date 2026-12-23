@@ -2301,6 +2301,64 @@ GIANT_TEST("world: use points save and load with a scene and a world, only when 
     GIANT_CHECK(!use_problem(odd).empty());
 }
 
+GIANT_TEST("world: nav links save and load with a scene and a world, only when there are some, and are checked") {
+    Scene scene;
+    GIANT_CHECK(!contains(save_scene(scene), "nav_links"));
+    NavLink a;
+    a.name = "gap by the mill";
+    a.from = {1.5, 12.0, 3e6};
+    a.to = {7.5, 12.0, 3e6 + 2.0};
+    NavLink b;
+    b.name = "ledge";
+    b.from = {10.0, 8.0, 0.0};
+    b.to = {12.0, 2.0, 0.0};
+    b.kind = NavLinkKind::drop;
+    b.cost = 4.0f;
+    b.enabled = false;
+    NavLink c = a;
+    c.name = "ladder";
+    c.kind = NavLinkKind::climb;
+    c.both_ways = true;
+    scene.nav_links = {a, b, c};
+    const std::string text = save_scene(scene);
+    GIANT_CHECK(contains(text, "\"nav_links\"") && contains(text, "gap by the mill") && contains(text, "\"kind\": \"drop\"") &&
+                contains(text, "\"both_ways\": true") && contains(text, "\"enabled\": false"));
+    Scene loaded;
+    GIANT_CHECK(!load_scene(text, loaded).has_value() && loaded.nav_links == scene.nav_links);
+    Scene copy(scene);
+    GIANT_CHECK(copy.nav_links == scene.nav_links);
+    Scene moved(std::move(copy));
+    GIANT_CHECK(moved.nav_links == scene.nav_links);
+    Scene assigned;
+    assigned = std::move(moved);
+    GIANT_CHECK(assigned.nav_links == scene.nav_links);
+    GIANT_CHECK(!load_scene(save_scene(Scene{}), assigned).has_value() && assigned.nav_links.empty());
+    WorldIndex world;
+    GIANT_CHECK(!contains(save_world_index(world), "nav_links"));
+    world.nav_links = scene.nav_links;
+    WorldIndex back;
+    GIANT_CHECK(!load_world_index(save_world_index(world), back).has_value() && back.nav_links == world.nav_links);
+    GIANT_CHECK(nav_link_problem(a).empty() && nav_link_kind_from_string("climb") == NavLinkKind::climb && !nav_link_kind_from_string("swim"));
+    NavLink wrong = a;
+    wrong.to = a.from + DVec3(0.0, 5.0, 0.1);
+    GIANT_CHECK(contains(nav_link_problem(wrong), "a metre apart"));
+    wrong.to = a.from + DVec3(65.0, 0.0, 0.0);
+    GIANT_CHECK(contains(nav_link_problem(wrong), "64 m"));
+    wrong = a;
+    wrong.cost = std::nanf("");
+    GIANT_CHECK(contains(nav_link_problem(wrong), "cost"));
+    for (const char* bad : {R"({})", R"([{}])", R"([{"name": "x", "from": [0, 0, 0], "to": [0, 0, 0]}])",
+                            R"([{"name": "x", "from": [0, 0, 0], "to": [3, 0, 0], "kind": "swim"}])",
+                            R"([{"name": "x", "from": [0, 0, 0], "to": [3, 0, 0], "cost": -1}])",
+                            R"([{"name": "x", "from": [0, 0, 0], "to": [3, 0, 0], "speed": 2}])",
+                            R"([{"name": "x", "from": [0, 0, 0], "to": [300, 0, 0]}])",
+                            R"([{"name": "x", "from": [0, 0, 0], "to": [3, 0, 0]}, {"name": "x", "from": [0, 0, 0], "to": [3, 0, 0]}])"}) {
+        Scene refused;
+        const auto error = load_scene(std::string(R"({"format": "giant-scene", "version": 1, "nav_links": )") + bad + "}", refused);
+        GIANT_CHECK(error.has_value() && contains(error->message, "nav_links"));
+    }
+}
+
 GIANT_TEST("world: trigger zones save and load with a scene and a world, only when there are some, and are checked") {
     Scene scene;
     GIANT_CHECK(!contains(save_scene(scene), "triggers"));
