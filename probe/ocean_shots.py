@@ -124,9 +124,14 @@ def main():
                 # (A gull's view down the surf from over the water.)
                 ("over", at(1.3 * out, -40.0, 9.0), at(0.5 * out, 15.0, 0.0)),
                 ("sea", at(2.2 * out, -5.0, 2.5), at(0.0, 10.0, 0.0)),
+                # (Open water: out past the surf looking along the coast and out to sea, at head height in a
+                # boat and from a cliff's height.)
+                ("open", at(6.0 * out, 0.0, 1.8), at(14.0 * out, 60.0, 0.0)),
+                ("openhigh", at(6.0 * out, 0.0, 12.0), at(20.0 * out, 40.0, 0.0)),
+                ("opendown", at(6.0 * out, 0.0, 3.0), at(6.0 * out + 3.0, 2.0, 0.0)),
             ]
             tool("set_time", {"on": True, "hours": 12.5, "speed": 0})
-            for wind_name, speed in (("light", 2.0), ("fresh", 9.0)):
+            for wind_name, speed in (("light", 2.0), ("fresh", 9.0), ("gale", 16.0)):
                 try:
                     tool("set_weather", {"preset": "fair"})
                     tool("set_weather", {"wind_speed": speed, "wind_direction_degrees": 270.0})
@@ -134,12 +139,14 @@ def main():
                     say(f"{wind_name}: wind refused ({error!r})")
                 tool("set_render_settings", {"water_breakers": True, "water_shoaling": True})
                 for name, eye, look in views:
+                    if wind_name == "gale" and not name.startswith("open") and name != "beach":
+                        continue
                     tool("set_camera", {"position": [round(v, 2) for v in eye], "look_at": [round(v, 2) for v in look]})
                     tool("set_render_settings", {"voxel_ms_per_frame": 8.0})
                     wait_scatter(editor, 3000)
                     settle(editor, 6000)
                     wait(3.0)
-                    frames = 6 if name in ("beach", "side") else 3
+                    frames = 4 if name in ("beach", "side") else 2
                     for n in range(frames):
                         shot(f"oc_{name}_{wind_name}_{n}")
                         wait(0.75)
@@ -152,7 +159,17 @@ def main():
                             say(f"oc_{name}_{wind_name}: surf spray {surf}, particles alive {tool('get_engine_info').get('particles', {})}")
                     except Exception as error:  # an older build
                         say(f"oc_{name}_{wind_name}: no surf stats ({error})")
-                    if name in ("beach", "side", "top"):
+                    # The wind's chop off: the same view on the swell alone.
+                    try:
+                        tool("set_render_settings", {"water_chop": False})
+                        wait(1.0)
+                        shot(f"oc_{name}_{wind_name}_nochop")
+                        without = gpu_ms()
+                        tool("set_render_settings", {"water_chop": True})
+                        say(f"oc_{name}_{wind_name}: GPU chop off {without:.2f} ms (on {on:.2f}); last frame {stats.get('sky', {}).get('water_chop')}")
+                    except Exception as error:  # an older build
+                        say(f"oc_{name}_{wind_name}: no chop setting ({error})")
+                    if name in ("beach", "side", "top") and wind_name != "gale":
                         tool("set_render_settings", {"water_breakers": False})
                         wait(1.5)
                         shot(f"oc_{name}_{wind_name}_off")
