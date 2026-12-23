@@ -1423,6 +1423,14 @@ struct RenderSettings {
     // The ground by the water wet (FrameInput::water_shore: under it and in
     // a band over its edge, darker and glossier by what it is made of).
     bool wet_shores = true;
+    // The sea's swell dies away over shallows and on dry ground (within k_water_bed_reach of the camera,
+    // where the ground's heights are given: set_foliage_heights). Off: the swell as over deep water everywhere.
+    bool water_shoaling = true;
+    // The sea's waves run in to its shores as breakers made of its own surface (within k_water_bed_reach of
+    // the camera, where the ground's heights are given): rising and steepening as the bed comes up, a lip
+    // thrown out and curled over at the breaking depth, a bore after it, a thin sheet up the beach and back.
+    // Off: the surf as bands of foam on a flat sea.
+    bool water_breakers = true;
     // Swaying (materials with sway or flutter, in FrameInput::wind): out to
     // wind_distance metres from the camera, fading out over its last
     // third; further away they stand still (and the far field and the
@@ -1607,7 +1615,15 @@ struct WaterShoreInput {
     double base = 0.0;
     float cell = 1.0f;
     u64 version = 0;
+    // The sea's swash: where the map's sea stands `swash` metres over its still level `sea_level` (world) for
+    // the breakers' sheet running up the beach (water_swash), the ground from the still level up to it is
+    // filmed with water, fading out toward its top: wet sand that mirrors the sky. 0: none.
+    double sea_level = 0.0;
+    float swash = 0.0f;
 };
+// How high over a sea's still level its breakers' swash runs up a beach (metres): by the sea's waves and surf
+// (WaterLook's) and the wind over it (water.slang's k_swash of a breaking wave's height).
+float water_swash(float waves, float surf, const Vec3& wind_velocity);
 inline constexpr u32 k_water_sim_cells = 512; // a window's side at most (its grid wider or taller: not started)
 struct WaterSimInput {
     bool on = false;
@@ -1663,6 +1679,11 @@ struct SeaSurface {
     u32 look = 0;       // index into FrameInput::water_looks (past it: the default look)
 };
 inline constexpr u32 k_max_seas = 4;
+// The sea's bed: within this many metres of the camera the sea's swell knows how deep the water is under it
+// (the ground's heights the GPU foliage's tiles hold: give set_foliage_heights the tiles that far out in a
+// scene with a sea), and dies away over shallows and on dry ground (water.slang's shoaling); past it, as
+// over deep water.
+inline constexpr float k_water_bed_reach = 192.0f;
 // Something standing in running water (world::WaterObstacle, the same
 // numbers): the water's flow parts round it, piles at its nose, dips at its
 // sides, runs slow behind it with eddies shed from either side in turn,
@@ -1987,6 +2008,8 @@ struct RenderStats {
     bool wet_surfaces = false;  // wet or snowy surfaces
     bool weather_cover = false; // the cover map made (sheltered places stay dry)
     bool water_shore = false;   // the shore map read by shading this frame (the ground wet by the water)
+    bool water_bed = false;     // the sea read the ground's heights this frame (its shoaling, its breakers)
+    bool water_lips = false;    // the seas' breakers' lips' drawing was made (water_breakers, with the bed read; not from under water)
     u32 weather_cover_bodies = 0; // big bodies' capsules sheltering in it (k_cover_body_radius)
     u32 dust_puffs = 0;         // dust puffs drawn
     u32 foliage_kinds = 0;      // GPU foliage kinds grown this frame (their meshes ready)
@@ -3091,6 +3114,13 @@ private:
     std::vector<float> m_reflector_cover; // the most of the screen each counts for (mirror.h's `cover`)
     bool m_mirror_sea = false;            // this frame's reflector is a sea's surface
     // The shore map (FrameInput::water_shore): two, the one not in use written when a new map comes.
+    // The ground's heights as the foliage pass left them this frame, for the sea's bed (draw_water).
+    u32 m_bed_table = 0, m_bed_table_offset = 0, m_bed_mask = 0;
+    rhi::BufferHandle m_bed_pool;
+    bool m_bed_on = false;
+    double m_shore_sea = 0.0;  // the sea's still level and its swash's run, as given with the shore map in use
+    float m_shore_swash = 0.0f;
+    bool m_bed_asked = false; // the heights' store moved on this frame (once a frame)
     rhi::TextureHandle m_shore[2];
     u32 m_shore_live = 0;
     u64 m_shore_version = 0;       // the map in m_shore[m_shore_live] (0: none)

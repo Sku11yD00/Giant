@@ -743,6 +743,7 @@ int run(const Options& options) {
     state.weather_effects = &weather_effects;
     editor::WaterFalls water_falls; // mist and spray at the foot of every waterfall
     editor::WaterShore water_shore; // the water's level near each place: the banks and beaches wet by it
+    double swash_kept = 0.0;        // the sea's swash as the shore map was last asked for it
     u64 shore_scene = 0;            // the scene it is of (EditorState::scene_generation)
     state.water_falls = &water_falls;
     editor::WaterRocks water_rocks; // what stands in running water, parting it
@@ -1279,8 +1280,18 @@ int run(const Options& options) {
                 reach = std::min(reach * std::clamp(static_cast<double>(input.settings.foliage_distance), 0.25, 2.0),
                                  static_cast<double>(render::k_max_foliage_reach));
             }
+            // (And the sea's bed: with a sea that swells, the ground's heights out to the bed's reach, for the
+            // swell's shoaling. The masks keep to the foliage's own reach.)
+            double ground_reach = reach;
+            if (input.settings.water && (input.settings.water_shoaling || input.settings.water_breakers)) {
+                for (const world::Water& w : state.scene.water) {
+                    if (w.kind == world::WaterKind::sea && w.visible && world::swell_scale(w) > 0.0f) {
+                        ground_reach = std::max(ground_reach, static_cast<double>(render::k_water_bed_reach));
+                    }
+                }
+            }
             const std::vector<world::CellCoord> crushed = physics.take_crushed();
-            foliage_ground.update(state.scene.terrain, physics.crush(), crushed, state.camera.position, reach, *renderer);
+            foliage_ground.update(state.scene.terrain, physics.crush(), crushed, state.camera.position, ground_reach, *renderer);
             foliage_mask.update(state.scene, state.camera.position, reach, *renderer);
             input.foliage = scene_frame.foliage;
             input.foliage_coming = scene_frame.foliage_coming;
@@ -1352,7 +1363,37 @@ int run(const Options& options) {
             shore_scene = state.scene_generation;
             water_shore.clear(); // (another scene: the old one's water is not beside this one's ground)
         }
-        water_shore.update(state.scene.water, water_meshes.version(), state.camera.position, state.water_swell);
+        // (How high the sea wets its shore: its swell's crest, or, where the swell dies away over the shallows
+        // and breakers run in, their swash; and with the swell shoaling and no breakers, its still level.)
+        double sea_reach = state.water_swell;
+        double sea_still = 0.0;
+        bool swash = false;
+        if (input.settings.water && (input.settings.water_shoaling || input.settings.water_breakers) && !state.scene.terrain.empty()) {
+            bool found = false;
+            float most = 0.0f;
+            for (const world::Water& w : state.scene.water) {
+                if (w.kind != world::WaterKind::sea || !w.visible || !(world::swell_scale(w) > 0.0f)) continue;
+                if (!found || static_cast<double>(w.level) > sea_still) sea_still = static_cast<double>(w.level);
+                found = true;
+                most = std::max(most, render::water_swash(world::swell_scale(w), world::surf_share(w), weather.wind().velocity));
+            }
+            if (found) {
+                if (input.settings.water_breakers) {
+                    // (Held until it has changed by most of a step of the map's: a wind wavering about a
+                    // step's edge would build the map again and again.)
+                    if (std::abs(static_cast<double>(most) - swash_kept) > 0.07) swash_kept = static_cast<double>(most);
+                    sea_reach = swash_kept;
+                    swash = true;
+                } else if (input.settings.water_shoaling) {
+                    sea_reach = 0.0;
+                }
+            }
+        }
+        water_shore.update(state.scene.water, water_meshes.version(), state.camera.position, sea_reach, swash);
+        if (water_shore.sea_swash() && water_shore.sea_rise() > 0.0) {
+            input.water_shore.sea_level = sea_still;
+            input.water_shore.swash = static_cast<float>(water_shore.sea_rise());
+        }
         input.water_shore.levels = water_shore.levels();
         input.water_shore.origin_x = water_shore.origin_x();
         input.water_shore.origin_z = water_shore.origin_z();
@@ -1361,8 +1402,22 @@ int run(const Options& options) {
         input.water_shore.version = water_shore.any() ? water_shore.version() : 0;
         if (input.settings.water && input.settings.debug_view == render::DebugView::lit) {
             // The water the camera is in (not in a room under it).
-            const float crest = world::swell_most(swell);
+            // (Over the shallows the drawn sea's swell has died away, water.slang's shoaling: there the
+            // camera's water does not ride it either, or a camera on the beach is under a crest that is not drawn.)
+            float crest = world::swell_most(swell);
+            bool shoaled = false;
+            if (input.settings.water_shoaling && crest > 0.0f) {
+                const std::optional<double> ground = state.scene.terrain.height_at(state.camera.position.x, state.camera.position.z);
+                for (const world::Water& w : state.scene.water) {
+                    if (ground && w.kind == world::WaterKind::sea && w.visible &&
+                        static_cast<double>(w.level) - *ground < 1.25 * std::max(static_cast<double>(world::swell_scale(w)), 0.25)) {
+                        shoaled = true; // (less than half the depth the swell dies away over: under half of it left)
+                    }
+                }
+            }
+            if (shoaled) crest = 0.0f;
             input.underwater = editor::camera_water(state.scene.water, state.camera.position, crest);
+            if (shoaled) input.underwater.swell = false;
             const double top = input.underwater.level +
                                (input.underwater.swell ? crest * static_cast<double>(input.underwater.look.waves) : 0.0);
             if (input.underwater.on && !physics.world().water_reaches(state.camera.position, top)) {
