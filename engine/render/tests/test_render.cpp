@@ -6847,26 +6847,28 @@ GIANT_TEST("render: d3d12 shaded ground at a trunk's foot is no paler than the g
     const auto lit = device->read_texture(target);
     const RenderStats st = renderer->last_stats();
     GIANT_CHECK(st.gi && st.gi_lit > 0 && st.gi_waiting == 0 && st.voxel_pending == 0);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     GIANT_CHECK(lit.size() == k_w * k_h * 4);
-    if (lit.size() != k_w * k_h * 4) {
-        return;
+    if (lit.size() == k_w * k_h * 4) {
+        // About 0.108 m a pixel on the ground, the post's middle at the picture's: the ground on
+        // the voxel beside the post's faces away from the sun's side and along the wall (0.38 m
+        // from its middle), and the open shaded ground a metre and a half off.
+        const auto blue = [&](u32 x, u32 y) {
+            return int{lit[(static_cast<usize>(y) * k_w + x) * 4 + 2]};
+        };
+        const u32 cx = k_w / 2, cy = k_h / 2;
+        const int foot = std::max(blue(cx - 4, cy), blue(cx, cy - 4));
+        int open = 0;
+        for (const u32 d : {13u, 14u, 15u}) {
+            open = std::max({open, blue(cx - d, cy), blue(cx, cy - d), blue(cx, cy + d)});
+        }
+        // (To be read on the Windows software GPU: the numbers without the fix are not known.)
+        std::printf("trunk foot: the ground at the foot %d, the open shaded ground %d (blue, of 255)\n",
+                    foot, open);
+        GIANT_CHECK(open > 0 && open < 250);
+        GIANT_CHECK(foot <= open + 4);
+        GIANT_CHECK(foot >= open / 2); // (nor a dark ring in its place)
     }
-    // About 0.108 m a pixel on the ground, the post's middle at the picture's: the ground a fifth
-    // to a third of a metre from the post's faces (the row through its middle, and the column),
-    // and the open shaded ground a metre and a half off.
-    const auto blue = [&](u32 x, u32 y) { return int{lit[(static_cast<usize>(y) * k_w + x) * 4 + 2]}; };
-    const u32 cx = k_w / 2, cy = k_h / 2;
-    int foot = 0;
-    for (const u32 d : {4u, 5u}) {
-        foot = std::max({foot, blue(cx - d, cy), blue(cx + d, cy), blue(cx, cy - d), blue(cx, cy + d)});
-    }
-    int open = 0;
-    for (const u32 d : {13u, 14u, 15u}) {
-        open = std::max({open, blue(cx - d, cy), blue(cx, cy - d), blue(cx, cy + d)});
-    }
-    std::printf("trunk foot: the ground at the foot %d, the open shaded ground %d (blue, of 255)\n", foot, open);
-    GIANT_CHECK(open > 0);
-    GIANT_CHECK(foot <= open + open / 8 + 2);
     device->destroy(target);
 }
 
