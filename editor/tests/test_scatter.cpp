@@ -505,17 +505,35 @@ GIANT_TEST("scatter trees: an axe notches an assembly tree stage by stage, then 
     draw(redraw);
     GIANT_CHECK(frame.cells_rebuilt == 1);
     GIANT_CHECK(count(wood.mesh) == trees - 1 && count(leaves.mesh) == trees && count(chop.open) == 1);
-    GIANT_CHECK(count(chop.bark[0]) == 1 && count(chop.wood[0]) == 1 && live() == whole + 2);
+    // (Whichever way it opens: a trunk not a made-up ring's has a set of notches for each.)
+    const usize stages = chop.bark.size() / chop.turns;
+    const auto notched = [&](const auto& set, usize stage) {
+        usize n = 0;
+        for (usize turn = 0; turn < chop.turns; ++turn) n += count(set[turn * stages + stage]);
+        return n;
+    };
+    const auto is_band = [&](render::MeshId id, usize stage) {
+        for (usize turn = 0; turn < chop.turns; ++turn) {
+            if (chop.bark[turn * stages + stage]->id == id) return true;
+        }
+        return false;
+    };
+    GIANT_CHECK(notched(chop.bark, 0) == 1 && notched(chop.wood, 0) == 1 && live() == whole + 2);
     // The band is turned to face the blow (it came from +Z) about the trunk's middle at the cut,
     // which stays where the whole trunk has it.
     for (const render::Instance& i : frame.instances) {
-        if (i.mesh != chop.bark[0]->id) continue;
+        if (!is_band(i.mesh, 0)) continue;
         const Vec3 middle = chop.center * foot.scale.x;
         const Vec3 on_band = rotate(i.rotation, middle);
         const Vec3 on_tree = rotate(foot.rotation, middle);
         GIANT_CHECK(std::fabs(i.position.x + on_band.x - foot.position.x - on_tree.x) < 1e-3);
         GIANT_CHECK(std::fabs(i.position.z + on_band.z - foot.position.z - on_tree.z) < 1e-3);
-        GIANT_CHECK(rotate(i.rotation, Vec3{0.0f, 0.0f, 1.0f}).z > 0.99f); // the wedge's mouth toward +Z
+        // The wedge's mouth toward +Z: turned there, or the nearest of the trunk's own sets drawn
+        // as the tree stands (within half a step of yaw).
+        usize turn = 0;
+        while (chop.bark[turn * stages]->id != i.mesh) ++turn;
+        const float yaw = 2.0f * k_pi * static_cast<float>(turn) / static_cast<float>(chop.turns);
+        GIANT_CHECK(rotate(i.rotation, Vec3{std::sin(yaw), 0.0f, std::cos(yaw)}).z > (chop.turns > 1 ? 0.9f : 0.99f));
     }
     // Deeper: made again in place (the same instances, only the band's two meshes other: those alone are told of).
     u32 blows = 1;
@@ -535,7 +553,7 @@ GIANT_TEST("scatter trees: an axe notches an assembly tree stage by stage, then 
         if (c.prev_version != 0 && c.changed_count == 2) ++in_place;
     }
     GIANT_CHECK(in_place == 1);
-    GIANT_CHECK(count(chop.bark[0]) == 0 && count(chop.bark[3]) == 1 && count(chop.wood[3]) == 1 && count(chop.open) == 1);
+    GIANT_CHECK(notched(chop.bark, 0) == 0 && notched(chop.bark, 3) == 1 && notched(chop.wood, 3) == 1 && count(chop.open) == 1);
     // Through: it falls, its stump stays where it stood with its cut face, the top lies with its own.
     while (!hit.chop.felled && blows < 100) {
         hit = physics.chop(eye, aim, 5.0f, 25.0f);
