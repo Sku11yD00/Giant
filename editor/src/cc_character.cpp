@@ -1,11 +1,14 @@
 #include "cc_character.h"
 
 #include "giant/ai/json.h"
+#include "giant/texture/texture.h"
 #include "mesh_library.h"
 
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <iterator>
+#include <limits>
 #include <system_error>
 
 namespace giant::editor {
@@ -424,6 +427,40 @@ bool cc_is_file(const std::string& folder, const std::string& named) {
     return path.size() <= world::k_max_mesh_path_bytes && std::filesystem::is_regular_file(from_utf8(path), ec);
 }
 
+float cc_painted_iris_radius(u32 width, u32 height, const std::vector<u8>& rgba) {
+    constexpr float none = std::numeric_limits<float>::quiet_NaN();
+    if (width < 32 || height < 32 || rgba.size() < static_cast<usize>(width) * height * 4) return none;
+    const auto level = [&](double u, double v) {
+        const usize x = static_cast<usize>(std::clamp(u * width, 0.0, width - 1.0));
+        const usize y = static_cast<usize>(std::clamp(v * height, 0.0, height - 1.0));
+        const u8* p = &rgba[(y * width + x) * 4];
+        return 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+    };
+    constexpr int k_ways = 16;
+    const double step = 1.0 / static_cast<double>(std::min(width, height));
+    std::array<double, k_ways> found{};
+    double strongest = 0.0;
+    for (int w = 0; w < k_ways; ++w) {
+        const double a = 2.0 * 3.14159265358979323846 * (w + 0.5) / k_ways;
+        const double du = std::cos(a), dv = std::sin(a);
+        const auto at = [&](double r) { return level(0.5 + r * du, 0.5 + r * dv); };
+        double best = -1.0, best_r = 0.0;
+        for (double r = 0.04; r <= 0.4; r += step) {
+            // (Two texels either side: a JPEG's speckle is not the iris's edge.)
+            const double jump = (at(r + step) + at(r + 2 * step)) - (at(r - step) + at(r - 2 * step));
+            if (jump > best) best = jump, best_r = r;
+        }
+        found[static_cast<usize>(w)] = best_r;
+        strongest = std::max(strongest, best * 0.5);
+    }
+    std::array<double, k_ways> sorted = found;
+    std::sort(sorted.begin(), sorted.end());
+    const double middle = 0.5 * (sorted[k_ways / 2 - 1] + sorted[k_ways / 2]);
+    const auto agree = std::count_if(found.begin(), found.end(), [&](double r) { return std::abs(r - middle) <= 0.012; });
+    if (agree < 12 || strongest < 12.0) return none;
+    return static_cast<float>(middle);
+}
+
 const CcMaterial* cc_lid_shell(const CcCharacter& cc, std::string_view eye_name) {
     const auto side = [](std::string_view name) -> char {
         if (name.size() < 2 || name[name.size() - 2] != '_') return '\0';
@@ -580,6 +617,19 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         // (Character Creator scales the image to it): 0.147 of the sclera's share of the uv.
         eye.iris_radius = eye.painted ? unit(0.147 / std::clamp(cc.number("Sclera UV Radius", 0.93), 0.3, 1.0), 0.02, 0.5)
                                       : unit(cc.number("Iris UV Radius", 0.15), 0.02, 0.5);
+        // (Better, where it is painted: where the map's own iris ends. Her export's ends at 0.121,
+        // the formula's 0.158: its iris brightness spilled onto the white, the owner's PC, 12-22.)
+        if (eye.painted) {
+            std::ifstream in(from_utf8(maps.base_color), std::ios::binary);
+            const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            const std::vector<u8> bytes(text.begin(), text.end());
+            texture::Image image;
+            std::string error;
+            if (!bytes.empty() && texture::decode_image(bytes, image, error)) {
+                const float painted = cc_painted_iris_radius(image.width, image.height, image.rgba);
+                if (std::isfinite(painted)) eye.iris_radius = unit(painted, 0.02, 0.5);
+            }
+        }
         eye.limbal_darkness = unit(cc.number("Limbus Dark Scale", 9.0) / 10.0, 0.0, 1.0);
         // Its ring's width: Character Creator's Limbus UV Width Color, in the uvs as its Iris UV
         // Radius is.

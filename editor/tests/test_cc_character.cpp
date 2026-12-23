@@ -786,3 +786,25 @@ GIANT_TEST("character creator: an eye's opening is measured in its uvs from the 
     GIANT_CHECK(std::isnan(uv_opening(mesh, materials, 0, 1, std::numeric_limits<float>::quiet_NaN())[0]));
     GIANT_CHECK(std::isnan(uv_opening(mesh, materials, 7, 1, 180.0f)[1]));
 }
+
+GIANT_TEST("character creator: a painted eye's iris is measured where its map's iris ends") {
+    // A dark iris of radius 0.12 on a light white, a little noise over both.
+    const u32 size = 256;
+    std::vector<u8> rgba(static_cast<usize>(size) * size * 4);
+    for (u32 y = 0; y < size; ++y) {
+        for (u32 x = 0; x < size; ++x) {
+            const float u = (static_cast<float>(x) + 0.5f) / size - 0.5f, v = (static_cast<float>(y) + 0.5f) / size - 0.5f;
+            const bool iris = u * u + v * v < 0.12f * 0.12f;
+            const u8 level = static_cast<u8>((iris ? 90 : 210) + static_cast<int>((x * 7 + y * 13) % 9) - 4);
+            u8* p = &rgba[(static_cast<usize>(y) * size + x) * 4];
+            p[0] = p[1] = p[2] = level;
+            p[3] = 255;
+        }
+    }
+    const float r = cc_painted_iris_radius(size, size, rgba);
+    GIANT_CHECK(std::abs(r - 0.12f) < 0.01f);
+    // All one colour, or too small: it can't be told.
+    std::vector<u8> flat(rgba.size(), 200);
+    GIANT_CHECK(std::isnan(cc_painted_iris_radius(size, size, flat)));
+    GIANT_CHECK(std::isnan(cc_painted_iris_radius(16, 16, rgba)));
+}
