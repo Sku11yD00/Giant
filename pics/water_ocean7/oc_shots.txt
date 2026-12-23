@@ -1,0 +1,40 @@
+beach at z -59: waterline x 853, falls 0.069 a metre over 40 m (depth 10 m out 0.84, 20 m 1.56, 40 m 2.76)
+beach at z -99: waterline x 879, falls 0.072 a metre over 40 m (depth 10 m out 1.11, 20 m 1.72, 40 m 2.89)
+beach at z -139: waterline x 925, falls 0.105 a metre over 40 m (depth 10 m out 0.98, 20 m 2.08, 40 m 4.19)
+beach at z -179: waterline x 983, falls 0.102 a metre over 40 m (depth 10 m out 1.17, 20 m 2.11, 40 m 4.06)
+beach at z -19: waterline x 835, falls 0.033 a metre over 40 m (depth 10 m out 1.68, 20 m 1.36, 40 m 1.33)
+beach at z 21: waterline x 859, falls 0.015 a metre over 40 m (depth 10 m out 0.20, 20 m 0.29, 40 m 0.62)
+beach chosen: waterline (853, -59), slope 0.069
+oc_beach_light: GPU 4.78 (water 1.35) ms, eye [840.0, 3.2, -62.6] look [890.1, -2.0, -41.6]
+oc_beach_light: surf spray {'bursts': 0, 'cut': 0, 'particles': 0, 'tried': 20}, particles alive {}
+oc_beach_light: GPU breakers off 4.48 (water 1.03) ms, shoaling off too 4.37 (water 1.06) ms (on 4.78 (water 1.35))
+oc_side_light: GPU 5.22 (water 1.58) ms, eye [869.6, 0.9, -64.3] look [858.4, 0.3, -25.9]
+oc_side_light: surf spray {'bursts': 0, 'cut': 0, 'particles': 0, 'tried': 22}, particles alive {}
+oc_side_light: GPU breakers off 5.10 (water 1.48) ms, shoaling off too 5.08 (water 1.50) ms (on 5.22 (water 1.58))
+oc_sidein_light: GPU 5.33 (water 1.70) ms, eye [863.2, 1.1, -64.1] look [855.0, 0.2, -26.9]
+oc_sidein_light: surf spray {'bursts': 0, 'cut': 0, 'particles': 0, 'tried': 21}, particles alive {}
+oc_top_light: GPU 6.29 (water 2.86) ms, eye [862.1, 24.0, -57.1] look [862.3, 0.0, -56.0]
+oc_top_light: surf spray {'bursts': 0, 'cut': 0, 'particles': 0, 'tried': 19}, particles alive {}
+oc_top_light: GPU breakers off 5.86 (water 2.50) ms, shoaling off too 5.80 (water 2.42) ms (on 6.29 (water 2.86))
+oc_over_light: GPU 5.65 (water 1.78) ms, eye [886.4, 9.0, -90.6] look [857.6, 0.0, -41.8]
+oc_over_light: surf spray {'bursts': 0, 'cut': 0, 'particles': 0, 'tried': 19}, particles alive {}
+oc_sea_light: GPU 6.30 (water 2.63) ms, eye [891.6, 2.5, -52.6] look [850.6, 0.0, -49.0]
+oc_sea_light: surf spray {'bursts': 0, 'cut': 0, 'particles': 0, 'tried': 20}, particles alive {}
+oc_beach_fresh: GPU 4.91 (water 1.39) ms, eye [840.0, 3.2, -62.6] look [890.1, -2.0, -41.6]
+oc_beach_fresh: surf spray {'bursts': 0, 'cut': 0, 'particles': 0, 'tried': 22}, particles alive {}
+oc_beach_fresh: GPU breakers off 4.69 (water 1.21) ms, shoaling off too 4.64 (water 1.20) ms (on 4.91 (water 1.39))
+oc_side_fresh: GPU 5.87 (water 2.03) ms, eye [869.6, 0.9, -64.3] look [858.4, 0.3, -25.9]
+oc_side_fresh: surf spray {'bursts': 0, 'cut': 0, 'particles': 0, 'tried': 21}, particles alive {}
+oc_side_fresh: GPU breakers off 5.47 (water 1.67) ms, shoaling off too 5.63 (water 1.75) ms (on 5.87 (water 2.03))
+oc_sidein_fresh: GPU 6.15 (water 2.34) ms, eye [863.2, 1.1, -64.1] look [855.0, 0.2, -26.9]
+oc_sidein_fresh: surf spray {'bursts': 0, 'cut': 0, 'particles': 0, 'tried': 22}, particles alive {}
+oc_top_fresh: GPU 7.19 (water 3.60) ms, eye [862.1, 24.0, -57.1] look [862.3, 0.0, -56.0]
+oc_top_fresh: surf spray {'bursts': 0, 'cut': 0, 'particles': 0, 'tried': 21}, particles alive {}
+oc_top_fresh: GPU breakers off 6.61 (water 3.04) ms, shoaling off too 6.68 (water 3.14) ms (on 7.19 (water 3.60))
+oc_over_fresh: GPU 6.06 (water 2.11) ms, eye [886.4, 9.0, -90.6] look [857.6, 0.0, -41.8]
+oc_over_fresh: surf spray {'bursts': 0, 'cut': 0, 'particles': 0, 'tried': 19}, particles alive {}
+oc_sea_fresh: GPU 6.73 (water 2.88) ms, eye [891.6, 2.5, -52.6] look [850.6, 0.0, -49.0]
+oc_sea_fresh: surf spray {'bursts': 0, 'cut': 0, 'particles': 0, 'tried': 22}, particles alive {}
+morning: hours 5.1, sun {'azimuth_degrees': 64.1263198852539, 'direction': [0.8921473622322083, 0.1297929883003235, -0.43269720673561096], 'elevation_degrees': 7.457630157470703}
+oc_sunsand: GPU 5.65 (water 2.09) ms, eye [847.4, 2.1, -58.6] look [1115.1, -12.9, -188.4]
+oc_sunhigh: GPU 5.77 (water 2.24) ms, eye [847.4, 9.4, -58.6] look [1115.1, -5.6, -188.4]
