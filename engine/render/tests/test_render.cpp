@@ -3869,7 +3869,9 @@ GIANT_TEST("render: d3d12 rain and snow by day can be told from the sky behind t
             GIANT_CHECK(a_pixel > 0.05); // seen (darker or lighter than the sky)
             // (Rain: plainly darker pixels. Drawn in its own light, a little under the sky's, as
             // it was, no pixel was this much darker: its streaks cover a sixth of a pixel.)
-            if (!snow) {
+            // (Snow straight overhead too: flakes seen from under, their shaded side, grey
+            // against the sky. Under a pixel across and at the sky's brightness, they were lost.)
+            if (!snow || pitch > 60.0f) {
                 GIANT_CHECK(darker > 20);
             }
         }

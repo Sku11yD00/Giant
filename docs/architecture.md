@@ -3128,7 +3128,15 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   against the sky a grey speck), light against anything darker or far
   brighter (a sunlit wall, a lamp), so it is seldom drawn at the brightness
   behind it; at night as lit. A streak seen from under is as long as a drop
-  falls in a tenth of a second. Under a
+  falls in a tenth of a second. Snow looking up falls down a short span
+  (3.2 m) as clumps of 2.5 to 9 mm, near enough to be several pixels
+  across (radii; the cylinders' flakes up to 1.7 times theirs looking up);
+  a flake is dark from under against a sky over half as bright as its own
+  light, and under cloud takes none of the sun's light then (added over the
+  dark it came out at the sky's own brightness); its glow towards the sun
+  is bounded. The sheets stand in the world (the camera's wrapped place and
+  height are in their cells and fall), and in a gale their flakes smear
+  along the wind. Under a
   storm's middle its rain and the cloud's base take less of the sky's light
   (`k_storm_core_dark`). Settings `precipitation`, `wet_surfaces`,
   `weather_cover`. Not yet: ripples, splashes, drips, wet voxel colours for
