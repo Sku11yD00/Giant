@@ -471,8 +471,8 @@ struct TerrainLayer {
     // does not show over far ground. One size fades into the next, so most pixels take one
     // sample a texture as before. 1 (or under 1.5): off; else 2 to 16.
     float far_tiling = 5.0f;
-    // Near by, from above, the images lie in patches (world::terrain_patch: turned, moved, both or
-    // neither from one to the next), against rows of the same stones. Only with far tiling on.
+    // Near by, from above, the images lie in patches (world::terrain_patch: turned and moved, one
+    // of sixteen ways, from one to the next), against rows of the same stones. Only with far tiling on.
     bool patches = true;
     // No larger size nearer than this many metres (0: wherever the rule says): for a layer whose
     // relief stands near the camera at the layer's own tiling, so its stones keep their own picture.

@@ -1074,7 +1074,7 @@ GIANT_TEST("height maps: a big RAW map read on the workers is the map read on on
     GIANT_CHECK(one.width == side && many.width == side && one.values == many.values);
 }
 
-GIANT_TEST("terrain patches: a patch is one of four ways to lie, its edges thin, each way a fair share, the same a period on") {
+GIANT_TEST("terrain patches: a patch is one of sixteen ways to lie, its edges thin, each way a fair share, the same a period on") {
     usize ways[k_terrain_patch_ways] = {};
     usize edges = 0;
     usize samples = 0;
@@ -1114,6 +1114,7 @@ GIANT_TEST("terrain patches: a patch is one of four ways to lie, its edges thin,
         const TerrainPatch a = terrain_patch(x, 17.75, 4.0f);
         const TerrainPatch b = terrain_patch(x + k_terrain_patch_period, 17.75 - 2.0 * k_terrain_patch_period, 4.0f);
         GIANT_CHECK(std::abs(a.turn - b.turn) < 1e-3f && std::abs(a.shift - b.shift) < 1e-3f);
+        GIANT_CHECK(std::abs(a.shift2 - b.shift2) < 1e-3f && std::abs(a.half - b.half) < 1e-3f);
     }
     // A patch is about a repeat across whatever the tiling: 0.9 repeats a cell (1138 cells a period at 4 m).
     GIANT_CHECK(terrain_patch_cells(4.0f) == 1138 && terrain_patch_cells(1.0f) == 4551 && terrain_patch_cells(1000.0f) == 5);
@@ -1129,12 +1130,14 @@ GIANT_TEST("terrain patches: a patch is one of four ways to lie, its edges thin,
         const TerrainPatch p = terrain_patch(x, 20.0, 4.0f);
         return std::abs(p.shift2 - shift2) < 2e-3f && std::abs(p.half - half) < 2e-3f;
     };
-    GIANT_CHECK(more(4.4, 0.5581f, 1.0f) && more(11.4, 1.0f, 0.5668f) && more(20.0, 0.0f, 1.0f) && more(-3.3, 0.0f, 0.0f) && more(77.7, 1.0f, 0.0f));
+    GIANT_CHECK(more(4.4, 0.5581f, 0.0f) && more(24.8, 1.0f, 0.3504f) && more(20.0, 0.0f, 1.0f) && more(-3.3, 0.0f, 0.0f) && more(77.7, 1.0f, 1.0f));
     // The last hundredths of an edge are one way (no second sample for them).
     for (double x = 0.0; x < 80.0; x += 0.013) {
         const TerrainPatch p = terrain_patch(x, 33.3, 4.0f);
         GIANT_CHECK((p.turn == 0.0f || p.turn >= 0.02f) && (p.turn == 1.0f || p.turn <= 0.98f));
         GIANT_CHECK((p.shift == 0.0f || p.shift >= 0.02f) && (p.shift == 1.0f || p.shift <= 0.98f));
+        GIANT_CHECK((p.shift2 == 0.0f || p.shift2 >= 0.02f) && (p.shift2 == 1.0f || p.shift2 <= 0.98f));
+        GIANT_CHECK((p.half == 0.0f || p.half >= 0.02f) && (p.half == 1.0f || p.half <= 0.98f));
     }
 }
 

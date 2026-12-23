@@ -330,15 +330,19 @@ float patch_noise(float2 p, uint cells, uint salt) {
 float4 terrain_patch(float2 xz, float tiling) {
     const uint cells = uint(clamp(round(k_macro_period / (k_patch_repeats * tiling)), 4.0, 16384.0));
     const float4 n = float4(patch_noise(xz, cells, 0x51u), patch_noise(xz, max(cells * 7u / 9u, 4u), 0xA3u),
-                            patch_noise(xz, min(cells * 11u / 9u, 16384u), 0x1Du), patch_noise(xz, max(cells * 8u / 9u, 4u), 0x77u));
+                            patch_noise(xz, min(cells * 11u / 9u, 16384u), 0x1Du), patch_noise(xz, min(cells * 10u / 9u, 16384u), 0x77u));
     const float4 s = smoothstep(0.5 - k_patch_edge, 0.5 + k_patch_edge, n);
     // (The last hundredths are one way: no second sample for a weight nobody sees.)
-    float4 p = lerp(s, round(s), float4(abs(s - 0.5) > 0.48));
+    float4 p = float4(s.x < 0.02 ? 0.0 : (s.x > 0.98 ? 1.0 : s.x), s.y < 0.02 ? 0.0 : (s.y > 0.98 ? 1.0 : s.y),
+                      s.z < 0.02 ? 0.0 : (s.z > 0.98 ? 1.0 : s.z), s.w < 0.02 ? 0.0 : (s.w > 0.98 ? 1.0 : s.w));
     // (Two rules' edges at most cross at a place: a third and fourth there are whole, so four ways at most.)
     uint edges = 0u;
     [unroll]
     for (uint k = 0; k < 4; ++k) {
-        if (p[k] > 0.0 && p[k] < 1.0 && ++edges > 2u) p[k] = round(p[k]);
+        if (p[k] > 0.0 && p[k] < 1.0) {
+            edges += 1u;
+            if (edges > 2u) p[k] = p[k] >= 0.5 ? 1.0 : 0.0;
+        }
     }
     return p;
 }

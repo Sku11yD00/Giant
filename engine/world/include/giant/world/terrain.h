@@ -46,8 +46,8 @@ struct TerrainLayer {
     // hillside, the images are mapped this many times larger (and that many again farther
     // still), turned, fading from one size to the next. 2 at least; 1 (or under 1.5): never.
     float far_tiling = 5.0f;
-    // Near by, the images lie in patches (terrain_patch below): turned, moved, both or neither
-    // from one to the next, so the same stone does not stand in rows. Off for a pattern with a
+    // Near by, the images lie in patches (terrain_patch below): turned and moved, one of sixteen
+    // ways, from one to the next, so the same stone does not stand in rows. Off for a pattern with a
     // direction (wind ripples, paving), which a quarter turn would break. Only with far tiling on.
     bool patches = true;
     float min_slope = 0.0f;
@@ -99,7 +99,7 @@ struct TerrainPatch {
 };
 constexpr u32 k_terrain_patch_ways = 16;
 TerrainPatch terrain_patch(double x, double z, float tiling);
-u32 terrain_patch_cells(float tiling); // the first noise's cells a period (the others: 7/9, 11/9 and 8/9 of them)
+u32 terrain_patch_cells(float tiling); // the first noise's cells a period (the others: 7/9, 11/9 and 10/9 of them)
 // A layer's images' place at world (x, z) in a patch's variant (bits: 1 turned a quarter, 2 moved,
 // 4 moved again, 8 turned a half), in repeats.
 inline void terrain_patch_uv(u32 variant, double x, double z, double tiling, double& u, double& v) {
