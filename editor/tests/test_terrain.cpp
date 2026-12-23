@@ -1664,6 +1664,34 @@ GIANT_TEST("terrain commands: a big removal, import and their undo and redo keep
     GIANT_CHECK(f.run("undo").ok && same());
     GIANT_CHECK(f.run("redo").ok && t.empty());
     GIANT_CHECK(f.run("undo").ok && same());
+    {
+        // Undo and redo move the tiles: the very blocks go out of the terrain and come back.
+        const float* block = t.find({3, 4})->data();
+        const u8* paint = t.paint({5, 5}) != nullptr ? t.paint({5, 5})->data() : nullptr;
+        const u64 version = t.version({3, 4});
+        GIANT_CHECK(f.run("redo").ok && t.empty() && t.paints().empty());
+        GIANT_CHECK(f.run("undo").ok && same());
+        GIANT_CHECK(t.find({3, 4})->data() == block && t.version({3, 4}) == version);
+        GIANT_CHECK(paint != nullptr && t.paint({5, 5})->data() == paint && t.paint_version({5, 5}) == was.paint_version({5, 5}));
+        // Ground come there meanwhile (outside the history): put back by copies, all as it was.
+        GIANT_CHECK(f.run("redo").ok && t.empty());
+        t.set({0, 0}, Terrain::Heights(usize{t.samples()} * t.samples(), 7.0f));
+        GIANT_CHECK(f.run("undo").ok && same());
+        GIANT_CHECK(f.run("redo").ok && t.empty());
+        GIANT_CHECK(f.run("undo").ok && same());
+        // A tile gone meanwhile (streamed out) is not the step's any more: redo takes the rest,
+        // and undo leaves what is there then (the tile loaded again) alone.
+        const Terrain::Heights gone = *t.find({7, 7});
+        GIANT_CHECK(t.remove({7, 7}).has_value());
+        GIANT_CHECK(f.run("redo").ok && t.empty());
+        t.set({7, 7}, gone);
+        GIANT_CHECK(f.run("undo").ok && t.size() == 100 && *t.find({7, 7}) == gone && *t.find({3, 4}) == *was.find({3, 4}));
+        GIANT_CHECK(f.run("redo").ok && t.size() == 1); // (not the step's: stays)
+        GIANT_CHECK(f.run("undo").ok && t.size() == 100);
+        GIANT_CHECK(same() || t.paint({7, 7}) == nullptr);
+        if (was.paint({7, 7}) != nullptr) GIANT_CHECK(t.restore_paint({7, 7}, *was.paint({7, 7}), was.paint_version({7, 7})));
+        GIANT_CHECK(same());
+    }
     // A RAW map over it all: the step keeps no copy of what it made until it is undone.
     const std::filesystem::path file = std::filesystem::temp_directory_path() / "giant_big_import.r16";
     {
@@ -1686,7 +1714,7 @@ GIANT_TEST("terrain commands: a big removal, import and their undo and redo keep
     GIANT_CHECK(f.run("undo").ok && same());
     std::filesystem::remove(file);
     // A new step drops the undone import: its ground waits to be freed, a share a frame.
-    GIANT_CHECK(f.state.ground_trash->waiting() >= 100); // (the import dropped the undone removal)
+    GIANT_CHECK(f.state.ground_trash->waiting() >= 100); // (the import's own steps and the copies of the removal's fall back)
     for (int k = 0; k < 100; ++k) f.state.ground_trash->free_some();
     GIANT_CHECK(f.state.ground_trash->waiting() == 0);
     GIANT_CHECK(f.run("remove_terrain", {{"from", {0, 0}}, {"to", {10, 10}}}).ok);
