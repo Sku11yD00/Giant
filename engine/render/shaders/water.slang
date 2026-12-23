@@ -277,7 +277,7 @@ static const float k_shoal_rise = 0.3;     // how much higher the swell stands a
 // samples that repeat, each a band of wave lengths; `move` how far the water there is moved (along x, up,
 // along z; and x's move's slope along z), `lean` the height's slopes (x, z) and the moves' own (x's along
 // x, z's along z: under 0 where the surface is drawn together). Right before the bed in the upload.
-static const uint k_chop_bytes = 96u;      // gpu::WaterChop
+static const uint k_chop_bytes = 104u;      // gpu::WaterChop
 static const float k_chop_samples = 128.0; // a side (renderer.h's k_water_chop_size)
 static const float k_chop_mesh = 5.0;      // of the mesh's triangles across a cascade's middling wave for it to move the mesh (half that: not at all)
 static const float3 k_chop_middling = float3(0.09, 0.075, 0.075); // each cascade's middling wave, of its tile
@@ -298,11 +298,13 @@ struct WaterChop {
     float3 tile;
     float3 at_x;
     float3 at_z;
-    uint on;            // bit 1: the chop's fields, bit 2: the ripples'
+    uint on;            // bit 1: the chop's fields, bit 2: the ripples', bit 4: the foam's pattern
     uint2 ripple;       // the ripples' slopes (world/chop.h's chop_ripples)
     float2 ripple_tile;
     float2 ripple_at_x;
     float2 ripple_at_z;
+    uint foam;          // the foam's pattern (renderer.cpp's foam_pattern): lace, body, coarse lace; `on` bit 4
+    float foam_tile;
 };
 WaterChop load_chop() {
     ByteAddressBuffer b = read_buffer(push.data);
@@ -318,6 +320,8 @@ WaterChop load_chop() {
     c.ripple_tile = asfloat(b.Load2(at + 72u));
     c.ripple_at_x = asfloat(b.Load2(at + 80u));
     c.ripple_at_z = asfloat(b.Load2(at + 88u));
+    c.foam = b.Load(at + 96u);
+    c.foam_tile = asfloat(b.Load(at + 100u));
     return c;
 }
 float2 chop_uv(WaterChop c, uint k, float2 xz) {
@@ -2183,7 +2187,23 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             broken = lerp(lain, saturate((lain * 1.55 - gaps * 0.95) * 1.5), patch_seen.x);
         }
         float white = broken;
-        if (seen > 0.0) {
+        if ((fields.on & 4u) != 0u) {
+            // Drawn through a froth's cells (the foam's pattern, read at two sizes, the larger turned): thick
+            // foam is whole but for its bubbles' shading, and as it thins only the lace along the cells' walls
+            // is left, the coarse lace last. Far off the pattern's smaller levels are its mean: an even share.
+            if (broken > 0.01) {
+                Texture2D<float4> cells = read_texture(fields.foam);
+                const float tile = fields.foam_tile;
+                const float level = clamp(log2(max(footprint, 1e-4) * k_chop_samples / tile), 0.0, 7.0);
+                const float2 turned = float2(lies.x * 0.819 - lies.y * 0.574, lies.x * 0.574 + lies.y * 0.819);
+                const float3 fine = cells.SampleLevel(wrap, lies / tile, level).xyz;
+                const float3 wide = cells.SampleLevel(wrap, turned / (tile * 2.7), max(level - 1.43, 0.0)).xyz;
+                const float lace = max(max(fine.x, 0.8 * fine.z), max(wide.x, wide.z));
+                white = saturate((lace + broken * 2.2 - 1.0) * 1.6) * saturate(broken * 6.0) * (fine.y * (0.75 + 0.25 * wide.y));
+            } else {
+                white = 0.0;
+            }
+        } else if (seen > 0.0) {
             float torn = 0.0;
             // (Under this the lace's holes take it all: the pattern is not read.)
             if (broken > 0.06) {
@@ -2194,11 +2214,9 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                        (0.3 + 0.7 * lace.x * lace.x);
             }
             white = lerp(broken, torn, seen);
+            white *= white; // (foam in the sun is far brighter than the water: a fifth of it already shows as white)
         }
-        // (Foam in the sun is many times brighter than the water under it: a fifth of it already showed as
-        // white, so its soft edge and thin places read as a hard-edged flat sheet, PC water_ocean14. Its
-        // share squared: thin foam is the water seen through it.)
-        caps = max(caps, white * white);
+        caps = max(caps, white);
     }
     // Round what stands in it: broken up by lumps of froth carried off with the flow.
     float parted_foam = 0.0;

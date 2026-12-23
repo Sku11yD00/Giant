@@ -1403,14 +1403,16 @@ struct WaterChop {
     float tile[3]; // metres each repeats over
     float at_x[3]; // the camera's place in each, metres (0 to its tile)
     float at_z[3];
-    u32 on;             // bit 1: the chop's fields, bit 2: the ripples'
+    u32 on;             // bit 1: the chop's fields, bit 2: the ripples', bit 4: the foam's pattern
     u32 ripple[2];      // descriptors (rgba32_float): the ripples' slopes
     float ripple_tile[2];
     float ripple_at_x[2]; // the camera's place in each
     float ripple_at_z[2];
+    u32 foam;        // descriptor (rgba32_float): the foam's pattern (renderer.cpp's foam_pattern), `on` bit 4
+    float foam_tile; // metres it repeats over
 };
-static_assert(sizeof(WaterChop) == 96);
-inline constexpr u32 k_water_chop_bytes = 96;
+static_assert(sizeof(WaterChop) == 104);
+inline constexpr u32 k_water_chop_bytes = 104;
 struct WaterPush {
     u32 frame;
     u32 frame_offset;
