@@ -3043,7 +3043,19 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   An overcast's fill of its gaps follows the cloud pattern (`k_deck_fill`,
   `k_deck_swell`) and its base hangs lower where it is thick
   (`k_deck_base`), so a deck is mottled from below; what its thin
-  places let through is taken as cloud light (no sun's disc through them). The scene's
+  places let through is taken as cloud light (no sun's disc through them). High clouds
+  (`Weather::high_clouds`, 0.3 by default, 5 bits of the sky's `atmosphere`) are one flat
+  layer at `k_high_cloud_height` (9 km) behind everything else in the sky
+  (`high_clouds` in sky_common.slang, sky pixels only): the clouds' pattern
+  read four times in a frame of its own, eight times as long as wide and
+  turned 20 degrees from +x (a mask, two sizes of fibre, a slow bend across
+  them), the camera's place in it wrapped on the CPU (`SkyParams::high_cloud_at`:
+  no seam, carried by the wind with the rest); smears of the pattern along
+  the wind were round puffs on the PC. Lit by the sun as it is up there (the
+  moon's light at night) plus a little of the sky's, brightest round the
+  sun, never hiding all behind them, each fibre size given way to the map's
+  mean where a pixel spans its texels (no shimmer at the horizon), off with
+  the clouds, under a shut deck and from above their height. The scene's
   `sun_color` is the sun's on the ground on a clear day:
   `world::sun_above_air` puts back what the air takes at 60 degrees for
   the sky's `sun_top` and `weather_light`, so noon is not reddened twice.

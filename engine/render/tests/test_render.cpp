@@ -4019,6 +4019,130 @@ GIANT_TEST("render: d3d12 after rain the flat ground holds mirror puddles that g
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 high clouds are pale wisps over a clear sky, drawn out one way, the same whatever the wind, off with the clouds and from above them") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 192, k_h = 128;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.air_light = false;
+    frame.settings.air_dust = 0.0f;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.view.vertical_fov_degrees = 60.0f;
+    // (Looking straight up, the sun well off to one side: no disc in view.)
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(89.0f));
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.8f, 0.5f, 0.3f});
+    frame.lighting.sun_light = {2.0f, 1.9f, 1.8f};
+    frame.lighting.sky_light = {0.5f, 0.6f, 0.8f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    frame.sky.on = true;
+    frame.sky.sun_top = {3.0f, 3.0f, 3.0f};
+    frame.sky.cloud_cover = 0.0f; // (a clear sky: the high clouds are there without the layer)
+    frame.sky.time = 10.0;
+    frame.sky.wind = {12.0f, 0.0f, 0.0f};
+    const auto draw = [&] {
+        for (int i = 0; i < 6; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto at = [](const std::vector<u8>& p, u32 x, u32 y) {
+        const usize i = (static_cast<usize>(y) * k_w + x) * 4;
+        return i + 2 < p.size() ? p[i] + p[i + 1] + p[i + 2] : 0;
+    };
+    struct Seen {
+        long differ = 0;  // pixels plainly not the bare sky's
+        long lighter = 0; // of them, lighter than it
+        long across = 0;  // the steps between neighbours along the picture's x
+        long down = 0;    // and along its y
+    };
+    const auto compare = [&](const std::vector<u8>& with, const std::vector<u8>& bare) {
+        Seen seen;
+        if (with.size() != usize{k_w} * k_h * 4 || bare.size() != with.size()) return seen;
+        for (u32 y = 0; y + 1 < k_h; ++y) {
+            for (u32 x = 0; x + 1 < k_w; ++x) {
+                const int d = at(with, x, y) - at(bare, x, y);
+                seen.differ += std::abs(d) > 6 ? 1 : 0;
+                seen.lighter += d > 6 ? 1 : 0;
+                // (Of what the clouds add, less two levels: the bare sky's own grain, a level
+                // a pixel on the first run, was most of both sums.)
+                const int right = at(with, x + 1, y) - at(bare, x + 1, y);
+                const int below = at(with, x, y + 1) - at(bare, x, y + 1);
+                seen.across += std::max(std::abs(right - d) - 2, 0);
+                seen.down += std::max(std::abs(below - d) - 2, 0);
+            }
+        }
+        return seen;
+    };
+    frame.sky.high_clouds = 0.0f;
+    const std::vector<u8> bare = draw();
+    frame.sky.high_clouds = 1.0f;
+    const std::vector<u8> full = draw();
+    frame.sky.high_clouds = 0.6f;
+    const std::vector<u8> some = draw();
+    GIANT_CHECK(bare.size() == usize{k_w} * k_h * 4);
+    const long pixels = long{k_w - 1} * (k_h - 1); // (those compared)
+    const Seen all = compare(full, bare);
+    const Seen few = compare(some, bare);
+    // The ground's wind turned a quarter: the wisps keep their lie (the high winds' own).
+    frame.sky.high_clouds = 1.0f;
+    frame.sky.wind = {0.0f, 0.0f, 12.0f};
+    const Seen turned = compare(draw(), full);
+    frame.sky.wind = {12.0f, 0.0f, 0.0f};
+    // Off with the clouds; nothing of them from above their height.
+    frame.settings.clouds = false;
+    const std::vector<u8> with_off = draw();
+    frame.sky.high_clouds = 0.0f;
+    const Seen off = compare(with_off, draw());
+    frame.sky.high_clouds = 1.0f;
+    frame.settings.clouds = true;
+    frame.view.position = {0.0, 9500.0, 0.0};
+    frame.sky.high_clouds = 0.0f;
+    const std::vector<u8> bare_above = draw();
+    frame.sky.high_clouds = 1.0f;
+    const Seen above = compare(draw(), bare_above);
+    std::printf("high clouds: of %ld pixels %ld differ at 1 (%ld lighter), %ld at 0.6; steps across %ld down %ld; wind turned %ld, "
+                "clouds off %ld, from above %ld\n",
+                pixels, all.differ, all.lighter, few.differ, all.across, all.down, turned.differ, off.differ, above.differ);
+    GIANT_CHECK(all.differ > pixels / 10);           // there, over a good part of the sky
+    GIANT_CHECK(few.differ < pixels / 2);            // at 0.6 gaps of blue, not one even sheet (24252 of 24257 at 1, 5791 at 0.6)
+    GIANT_CHECK(all.lighter * 10 >= all.differ * 9); // pale against the blue, not dark
+    GIANT_CHECK(few.differ < all.differ);            // fewer of them at less
+    // Drawn out one way (20 degrees off the picture's x, looking up): far smoother along it
+    // than across it (2.7 times in a model of the pattern), not round puffs.
+    GIANT_CHECK(all.across > 0 && all.across * 5 < all.down * 4);
+    GIANT_CHECK(turned.differ == 0);
+    GIANT_CHECK(off.differ == 0);
+    GIANT_CHECK(above.differ == 0);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 ground above a cloud deck is not in its shadow; fog stands on its floor") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
