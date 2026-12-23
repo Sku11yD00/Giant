@@ -2172,15 +2172,25 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         }
         const float lain = lying > 0.0 ? saturate(lying * i.chop.z * (0.4 + 1.2 * weather_noise(lies, 160.0, 89u))) : 0.0;
         const float seen = saturate(2.0 - footprint / k_froth_cell.y);
-        float white = lain;
+        // (From thirty metres off a pixel has outgrown the lace, and the foam lay as smooth white blobs with
+        // soft edges, PC water_ocean11: before the lace it is broken into patches and streaks a metre or
+        // three across, which a pixel shows from much further; thick foam keeps its core, thin foam its scraps.)
+        float broken = lain;
+        if (lain > 0.03) {
+            const float2 patch_seen = saturate(2.0 - footprint / float2(1.6, 0.55));
+            const float gaps = lerp(0.5, weather_noise(lies, 3.2, 91u), patch_seen.x) * 0.6 +
+                               lerp(0.5, weather_noise(lies + float2(7.3, 2.9), 1.1, 93u), patch_seen.y) * 0.4;
+            broken = lerp(lain, saturate((lain * 1.55 - gaps * 0.95) * 2.4), patch_seen.x);
+        }
+        float white = broken;
         if (seen > 0.0) {
             float torn = 0.0;
             // (Under this the lace's holes take it all: the pattern is not read.)
-            if (lain > 0.06) {
+            if (broken > 0.06) {
                 const float3 lace = lying_foam(float2(lies.x - k_course_period * floor(lies.x / k_course_period), lies.y), footprint);
-                torn = saturate((lain * 1.15 - (1.0 - saturate(0.55 * lace.x + 0.55 * lace.y)) * 1.35) * 3.0);
+                torn = saturate((broken * 1.15 - (1.0 - saturate(0.55 * lace.x + 0.55 * lace.y)) * 1.35) * 3.0);
             }
-            white = lerp(lain, torn, seen);
+            white = lerp(broken, torn, seen);
         }
         caps = max(caps, white);
     }
