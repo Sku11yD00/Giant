@@ -7570,6 +7570,7 @@ constexpr float k_foam_pattern_tile = 4.0f;
 // one to a cell of a grid (wrapped). x: the lace, bright along the cells' walls (what is left of foam as it
 // thins); y: the froth's body, darker toward the walls of finer cells (thick foam is not one flat white);
 // z: a coarser lace (cells two and a half times the size), for the foam's larger tears.
+// Both laces are bent, uneven in width and torn (lace_of below).
 std::vector<float> foam_pattern() {
     const u32 n = k_water_chop_size;
     std::vector<float> out(static_cast<usize>(n) * n * 4);
@@ -7612,17 +7613,52 @@ std::vector<float> foam_pattern() {
         const float t = std::clamp((x - from) / (to - from), 0.0f, 1.0f);
         return t * t * (3.0f - 2.0f * t);
     };
+    // Smooth noise over the square, `cells` a side (wrapped), 0 to 1.
+    const auto noise = [&unit](float u, float v, u32 cells, u32 seed) {
+        const float x = u * static_cast<float>(cells);
+        const float y = v * static_cast<float>(cells);
+        const float fx0 = std::floor(x);
+        const float fy0 = std::floor(y);
+        const u32 x0 = static_cast<u32>(fx0) % cells;
+        const u32 y0 = static_cast<u32>(fy0) % cells;
+        const u32 x1 = (x0 + 1u) % cells;
+        const u32 y1 = (y0 + 1u) % cells;
+        float fx = x - fx0;
+        float fy = y - fy0;
+        fx = fx * fx * (3.0f - 2.0f * fx);
+        fy = fy * fy * (3.0f - 2.0f * fy);
+        const float low = unit(x0, y0, seed) + (unit(x1, y0, seed) - unit(x0, y0, seed)) * fx;
+        const float high = unit(x0, y1, seed) + (unit(x1, y1, seed) - unit(x0, y1, seed)) * fx;
+        return low + (high - low) * fy;
+    };
+    // A lace of `cells` cells a side at (u, v). A plain net of cells' walls is straight lines of one width,
+    // which reads as wire netting, not foam: so the place read is pushed about by noise (the walls bend),
+    // the walls' width wanders from hair thin to broad, and noise takes stretches of them away (foam's
+    // lace is torn, with strands ending in nothing).
+    const auto lace_of = [&](float u, float v, u32 cells, u32 seed, float bend, float thin, float broad) {
+        const u32 coarse_cells = std::max(2u, cells / 2u);
+        const float per = bend / static_cast<float>(cells);
+        const float du = per * ((noise(u, v, coarse_cells, seed + 50u) - 0.5f) * 2.0f +
+                                (noise(u, v, coarse_cells * 3u, seed + 52u) - 0.5f) * 0.7f);
+        const float dv = per * ((noise(u, v, coarse_cells, seed + 51u) - 0.5f) * 2.0f +
+                                (noise(u, v, coarse_cells * 3u, seed + 53u) - 0.5f) * 0.7f);
+        const float uu = u + du - std::floor(u + du);
+        const float vv = v + dv - std::floor(v + dv);
+        float a = 0.0f, b = 0.0f;
+        nearest(uu, vv, cells, seed, a, b);
+        const float width = noise(u, v, coarse_cells, seed + 60u);
+        const float kept = ramp(0.25f, 0.5f, noise(u, v, coarse_cells + 2u, seed + 61u) + 0.25f * width);
+        return (1.0f - ramp(0.015f, thin + broad * width, b - a)) * kept;
+    };
     for (u32 j = 0; j < n; ++j) {
         for (u32 i = 0; i < n; ++i) {
             const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(n);
             const float v = (static_cast<float>(j) + 0.5f) / static_cast<float>(n);
             float a = 0.0f, b = 0.0f;
-            nearest(u, v, 10u, 11u, a, b);
-            const float lace = 1.0f - ramp(0.03f, 0.2f, b - a);
+            const float lace = lace_of(u, v, 10u, 11u, 0.45f, 0.05f, 0.16f);
             nearest(u, v, 23u, 23u, a, b);
             const float body = 0.55f + 0.45f * ramp(0.0f, 0.3f, b - a);
-            nearest(u, v, 4u, 37u, a, b);
-            const float coarse = 1.0f - ramp(0.04f, 0.22f, b - a);
+            const float coarse = lace_of(u, v, 4u, 37u, 0.5f, 0.06f, 0.14f);
             float* o = out.data() + (static_cast<usize>(j) * n + i) * 4;
             o[0] = lace;
             o[1] = body;
