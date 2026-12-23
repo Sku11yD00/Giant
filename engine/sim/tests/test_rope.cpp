@@ -605,7 +605,30 @@ GIANT_TEST("rope solids: a line strung over a pitched roof, its slack starting i
     float top = 0.0f;
     for (u32 i = 0; i < line.points().size(); ++i) top = std::max(top, at(line, i, held).y);
     std::printf("    over the roof: %u points against it, highest %.2f m, asleep %d\n", line.touching(), static_cast<double>(top), int(line.asleep()));
-    GIANT_CHECK(top < 4.21f); // nowhere above where it is held: it has come down onto the roof
+    GIANT_CHECK(top < 4.21f); // nowhere above where it is held: it has come down
+    // And onto the roof's slabs, not through them onto the shed's flat top (2.5 m) under them.
+    u32 over_roof = 0;
+    for (u32 i = 0; i < line.points().size(); ++i) {
+        const Vec3 p = at(line, i, held);
+        if (std::fabs(p.z) > 1.2f) continue;
+        ++over_roof;
+        GIANT_CHECK(p.y > 2.9f);
+    }
+    GIANT_CHECK(over_roof >= 10);
+    // The same roof under a thin ceiling (thinner than a piece of rope is long): no slack is laid up through it.
+    RopeSolid ceiling;
+    ceiling.center = {40.0, 5.0, 0.0};
+    ceiling.half = {2.0f, 0.02f, 2.4f};
+    RopeSolid shed2 = shed, near2 = near_slab, far2 = far_slab;
+    shed2.center.x = near2.center.x = far2.center.x = 40.0;
+    GIANT_CHECK(ropes.set_solid(14, ceiling) && ropes.set_solid(15, shed2) && ropes.set_solid(16, near2) && ropes.set_solid(17, far2));
+    world::Transform beamed = held;
+    beamed.position.x = 39.0;
+    ropes.set(3, s, beamed);
+    run(ropes, {}, 0.05f, &flat);
+    float highest = 0.0f;
+    for (u32 i = 0; i < ropes.find(3)->points().size(); ++i) highest = std::max(highest, at(*ropes.find(3), i, beamed).y);
+    GIANT_CHECK(highest < 4.9f);
     // The same line with a wall standing in the straight way between its ends runs through that wall still.
     RopeSolid wall;
     wall.center = {20.0, 4.0, 0.0};

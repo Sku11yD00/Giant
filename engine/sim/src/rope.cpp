@@ -658,6 +658,11 @@ void Ropes::thread(Line& line) {
     // the other way up, mirrored in that straight way (each piece keeps its length), where that lies free, and
     // falls onto what is under it from there.
     const auto crossed = [&](const Line::Solid& solid, const Vec3& a, const Vec3& b) {
+        // (Far from all of it: no turning into its space needed.)
+        const Vec3 to = solid.center - a, span = b - a;
+        const float whole = length_squared(span), out = solid.reach + half;
+        const float nearest = whole > 0.0f ? std::clamp(dot(to, span) / whole, 0.0f, 1.0f) : 0.0f;
+        if (length_squared(to - span * nearest) >= out * out) return false;
         const Vec3 from = rotate(solid.to_box, a - solid.center), way = rotate(solid.to_box, b - solid.center) - from;
         if (solid.round) {
             const float along = length_squared(way);
@@ -693,6 +698,18 @@ void Ropes::thread(Line& line) {
         u32 j = i;
         while (j < n && m_free[j] == 0) ++j;
         if (j == n) break; // an end in a solid: no free rope after it
+        // Only a stretch that would be taken to run through a box: one that dips in by a face both its sides
+        // are beyond is put out by that face below, as it lies.
+        bool through = false;
+        for (u32 k = 0; k < m_solids_near.size() && !through; ++k) {
+            const Line::Solid& solid = m_solids_local[m_solids_near[k].local];
+            if (solid.round || (beyond(solid, line.m_points[i - 1]) & beyond(solid, line.m_points[j])) != 0) continue;
+            for (u32 p = i; p < j && !through; ++p) through = beyond(solid, line.m_points[p]) == 0;
+        }
+        if (!through) {
+            i = j;
+            continue;
+        }
         // Between the free points either side of the stretch first, then between ones further out along the
         // rope (twice as far each try: the rope beside a ridge is free and still under the straight way over it).
         u32 lo = i - 1, hi = j, grow = 0;
@@ -707,6 +724,11 @@ void Ropes::thread(Line& line) {
                 const Vec3 on = a + way * (dot(line.m_points[k] - a, way) / along);
                 m_scratch_points[k] = on * 2.0f - line.m_points[k];
                 clear = line.m_inverse_mass[k] != 0.0f && is_free(m_scratch_points[k]);
+            }
+            // Nor may a piece of it lie across something thinner than a piece is long (a beam over the line).
+            for (u32 k = lo; k < hi && clear; ++k) {
+                const Vec3 from = k == lo ? a : m_scratch_points[k], to = k + 1 == hi ? line.m_points[hi] : m_scratch_points[k + 1];
+                for (u32 q = 0; q < m_solids_near.size() && clear; ++q) clear = !crossed(m_solids_local[m_solids_near[q].local], from, to);
             }
             if (clear) {
                 for (u32 k = lo + 1; k < hi; ++k) {
