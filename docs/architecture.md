@@ -6434,7 +6434,14 @@ points are kept out: between two (15 cm) it cuts a corner by that much.
 A line minds the 48 solids nearest where it lies, of those its length
 can reach, and each step only those near its points; at most 8,192
 solids are kept (more are left out, with a warning in the log). As a
-rope is made or moved, a stretch of it found inside a box with free rope
+rope is made or moved, a stretch that would be taken to run through a
+box, while the straight way between free points either side of it
+(those next to it first, then ones twice as far along the rope each
+try) is clear of every solid, is turned about that straight way to its
+other side (free points between them too; none of them held), where
+every point and piece of it then lies free: a line strung over a roof,
+its slack starting inside it, comes down onto it. Else a
+stretch of it found inside a box with free rope
 on both sides that shares no face to be beyond runs through that box (a
 rope through a wall, a chain through a crate): it stays threaded and
 that box keeps it out no more, until it is moved again; a stretch that
