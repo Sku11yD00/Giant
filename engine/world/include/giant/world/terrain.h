@@ -82,16 +82,35 @@ inline float terrain_band(float x, float lo, float hi, float soft) {
 // colours the ground by the same rule as the relief (GroundRelief) lifts it, so a stone's colour
 // stays on its bump. For layers with far tiling on (a pattern that may not be turned, as paving,
 // has it off).
+// Two more rules of the same kind lie over those two: moved again by another part of a repeat
+// (`shift2`) and turned a half (`half`), each in patches of its own size, so a stone stands in
+// sixteen places and four directions rather than four and two: one big stone or bare spot an
+// image no longer shows as a grid a repeat apart from a low eye.
 struct TerrainPatch {
     float turn = 0.0f;
     float shift = 0.0f;
+    float shift2 = 0.0f;
+    float half = 0.0f;
+    // How much of the ground lies a way there (terrain_patch_uv's variant, 0 to 15): the sixteen add up to 1.
+    float weight(u32 way) const {
+        return ((way & 1u) != 0 ? turn : 1.0f - turn) * ((way & 2u) != 0 ? shift : 1.0f - shift) *
+               ((way & 4u) != 0 ? shift2 : 1.0f - shift2) * ((way & 8u) != 0 ? half : 1.0f - half);
+    }
 };
+constexpr u32 k_terrain_patch_ways = 16;
 TerrainPatch terrain_patch(double x, double z, float tiling);
-u32 terrain_patch_cells(float tiling); // the first noise's cells a period (the second: 7/9 of them)
-// A layer's images' place at world (x, z) in a patch's variant (1: turned, 2: moved, 3: both), in repeats.
+u32 terrain_patch_cells(float tiling); // the first noise's cells a period (the others: 7/9, 11/9 and 8/9 of them)
+// A layer's images' place at world (x, z) in a patch's variant (bits: 1 turned a quarter, 2 moved,
+// 4 moved again, 8 turned a half), in repeats.
 inline void terrain_patch_uv(u32 variant, double x, double z, double tiling, double& u, double& v) {
-    u = ((variant & 1u) != 0 ? z / tiling + 0.37 : x / tiling) + ((variant & 2u) != 0 ? 0.47 : 0.0);
-    v = ((variant & 1u) != 0 ? -x / tiling + 0.61 : z / tiling) + ((variant & 2u) != 0 ? 0.53 : 0.0);
+    u = (variant & 1u) != 0 ? z / tiling + 0.37 : x / tiling;
+    v = (variant & 1u) != 0 ? -x / tiling + 0.61 : z / tiling;
+    if ((variant & 8u) != 0) {
+        u = 0.19 - u;
+        v = 0.71 - v;
+    }
+    u += ((variant & 2u) != 0 ? 0.47 : 0.0) + ((variant & 4u) != 0 ? 0.25 : 0.0);
+    v += ((variant & 2u) != 0 ? 0.53 : 0.0) + ((variant & 4u) != 0 ? 0.75 : 0.0);
 }
 // Whether a layer's images lie in patches: its `patches`, with far tiling on (as the renderer reads it: 1.5 times and more).
 bool terrain_layer_patches(const TerrainLayer& layer);

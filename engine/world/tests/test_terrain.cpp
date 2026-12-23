@@ -1075,7 +1075,7 @@ GIANT_TEST("height maps: a big RAW map read on the workers is the map read on on
 }
 
 GIANT_TEST("terrain patches: a patch is one of four ways to lie, its edges thin, each way a fair share, the same a period on") {
-    usize ways[4] = {};
+    usize ways[k_terrain_patch_ways] = {};
     usize edges = 0;
     usize samples = 0;
     for (double z = -200.0; z < 200.0; z += 0.37) {
@@ -1083,17 +1083,32 @@ GIANT_TEST("terrain patches: a patch is one of four ways to lie, its edges thin,
             const TerrainPatch p = terrain_patch(x, z, 4.0f);
             GIANT_CHECK(p.turn >= 0.0f && p.turn <= 1.0f && p.shift >= 0.0f && p.shift <= 1.0f);
             ++samples;
-            const bool whole = (p.turn == 0.0f || p.turn == 1.0f) && (p.shift == 0.0f || p.shift == 1.0f);
-            if (!whole) {
+            GIANT_CHECK(p.shift2 >= 0.0f && p.shift2 <= 1.0f && p.half >= 0.0f && p.half <= 1.0f);
+            const float four[4] = {p.turn, p.shift, p.shift2, p.half};
+            u32 between = 0;
+            u32 way = 0;
+            float sum = 0.0f;
+            for (u32 k = 0; k < 4; ++k) {
+                between += four[k] != 0.0f && four[k] != 1.0f ? 1u : 0u;
+                way |= four[k] == 1.0f ? 1u << k : 0u;
+            }
+            u32 lying = 0;
+            for (u32 w = 0; w < k_terrain_patch_ways; ++w) {
+                sum += p.weight(w);
+                lying += p.weight(w) > 0.0f ? 1u : 0u;
+            }
+            // Two rules' edges at most cross: four ways at most at a place (the renderer's four samples).
+            GIANT_CHECK(between <= 2 && lying == (1u << between) && std::abs(sum - 1.0f) < 1e-5f);
+            if (between != 0) {
                 ++edges;
             } else {
-                ++ways[(p.turn == 1.0f ? 1u : 0u) + (p.shift == 1.0f ? 2u : 0u)];
+                ++ways[way];
             }
         }
     }
     // (The edges are where the renderer samples twice: kept to a fifth of the ground.)
-    GIANT_CHECK(edges * 5 < samples);
-    for (const usize w : ways) GIANT_CHECK(w * 8 > samples && w * 3 < samples);
+    GIANT_CHECK(edges * 4 < samples);
+    for (const usize w : ways) GIANT_CHECK(w * 40 > samples && w * 10 < samples);
     // The patches repeat with the renderer's period (its camera offset wraps there), on both axes.
     for (const double x : {-37.25, 3.5, 911.125}) {
         const TerrainPatch a = terrain_patch(x, 17.75, 4.0f);
@@ -1110,6 +1125,11 @@ GIANT_TEST("terrain patches: a patch is one of four ways to lie, its edges thin,
     // (Both noises, each on an edge and off it, and a place under zero.)
     GIANT_CHECK(is(7.5, 0.0f, 0.546f) && is(7.7, 0.0f, 0.304f) && is(2.2, 1.0f, 0.5133f) && is(20.0, 0.9601f, 1.0f));
     GIANT_CHECK(is(18.0, 1.0f, 0.0f) && is(4.5, 0.0f, 1.0f) && is(-3.3, 1.0f, 0.0f));
+    const auto more = [](double x, float shift2, float half) {
+        const TerrainPatch p = terrain_patch(x, 20.0, 4.0f);
+        return std::abs(p.shift2 - shift2) < 2e-3f && std::abs(p.half - half) < 2e-3f;
+    };
+    GIANT_CHECK(more(4.4, 0.5581f, 1.0f) && more(11.4, 1.0f, 0.5668f) && more(20.0, 0.0f, 1.0f) && more(-3.3, 0.0f, 0.0f) && more(77.7, 1.0f, 0.0f));
     // The last hundredths of an edge are one way (no second sample for them).
     for (double x = 0.0; x < 80.0; x += 0.013) {
         const TerrainPatch p = terrain_patch(x, 33.3, 4.0f);
@@ -1128,6 +1148,12 @@ GIANT_TEST("terrain patches: a way's place in the images: turned a quarter, move
     GIANT_CHECK(std::abs(u - 1.97) < 1e-12 && std::abs(v - 3.03) < 1e-12);
     terrain_patch_uv(3, 6.0, 10.0, 4.0, u, v);
     GIANT_CHECK(std::abs(u - 3.34) < 1e-12 && std::abs(v + 0.36) < 1e-12);
+    terrain_patch_uv(4, 6.0, 10.0, 4.0, u, v); // moved again
+    GIANT_CHECK(std::abs(u - 1.75) < 1e-12 && std::abs(v - 3.25) < 1e-12);
+    terrain_patch_uv(8, 6.0, 10.0, 4.0, u, v); // turned a half: u along -x, v along -z
+    GIANT_CHECK(std::abs(u + 1.31) < 1e-12 && std::abs(v + 1.79) < 1e-12);
+    terrain_patch_uv(15, 6.0, 10.0, 4.0, u, v); // all four: u along -z, v along +x
+    GIANT_CHECK(std::abs(u - (0.19 - 2.87 + 0.72)) < 1e-12 && std::abs(v - (0.71 + 0.89 + 1.28)) < 1e-12);
     TerrainLayer layer;
     GIANT_CHECK(terrain_layer_patches(layer)); // (far tiling is 5 by default)
     layer.far_tiling = 1.0f;

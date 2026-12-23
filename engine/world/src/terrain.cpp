@@ -471,7 +471,14 @@ TerrainPatch terrain_patch(double x, double z, float tiling) {
         return s < 0.02f ? 0.0f : (s > 0.98f ? 1.0f : s);
     };
     // (The second: other cells' numbers, and cells a little larger, so its edges are not the first's.)
-    return {edge(patch_noise(x, z, cells, 0x51u)), edge(patch_noise(x, z, std::max(cells * 7u / 9u, 4u), 0xA3u))};
+    float p[4] = {edge(patch_noise(x, z, cells, 0x51u)), edge(patch_noise(x, z, std::max(cells * 7u / 9u, 4u), 0xA3u)),
+                  edge(patch_noise(x, z, std::min(cells * 11u / 9u, 16384u), 0x1Du)), edge(patch_noise(x, z, std::max(cells * 8u / 9u, 4u), 0x77u))};
+    // (Two rules' edges at most cross at a place: a third and fourth there are whole, so four ways at most.)
+    u32 edges = 0;
+    for (float& v : p) {
+        if (v > 0.0f && v < 1.0f && ++edges > 2) v = std::round(v);
+    }
+    return {p[0], p[1], p[2], p[3]};
 }
 
 float hills_height(const HillsSettings& hills, double x, double z) {
