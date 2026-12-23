@@ -1964,8 +1964,11 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         // (A pixel's width on a level bed there.)
         const float bed_footprint = bed_distance * 2.0 / max(f.p11 * f.height, 1e-6) /
                                     max(abs(bed_point.y) / max(bed_distance, 1e-6), 0.05);
-        gather = lerp(1.0, caustic(bed_point.xz, bed_under, bed_footprint, scale, l), caustic_weight(f, sun));
-        gather = lerp(gather, 1.0, frozen); // (no waves on ice to gather it)
+        // (Not worked out under ice, nor so deep that under a hundredth of it is left.)
+        if (frozen < 1.0 && bed_under < 5.0 * k_caustic_fade) {
+            gather = lerp(1.0, caustic(bed_point.xz, bed_under, bed_footprint, scale, l), caustic_weight(f, sun));
+            gather = lerp(gather, 1.0, frozen); // (no waves on ice to gather it)
+        }
     }
     // The water's own colour, lit by the sun and the sky (as a rough
     // surface would be lit under the surface), where its depth hides what is under it.
@@ -1979,7 +1982,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float shore = saturate(1.0 - bed_depth / (push.sea_on != 0u ? k_foam_depth : k_foam_still_depth));
     // The edge, lapping (with waves only; in and out at a place's own phase along the shore).
     // (k_lap_period is surf_clock's wrap: the lap runs on smoothly over it.)
-    const float lap = 0.5 + 0.5 * sin(6.2831853 * (push.surf_clock / k_lap_period + weather_noise(at, 3.0, 71u)));
+    // (Its phase only where the water is shallow enough for the edge to reach.)
+    const float lap = 0.5 + 0.5 * sin(6.2831853 * (push.surf_clock / k_lap_period + (bed_depth < 2.0 * k_edge_depth ? weather_noise(at, 3.0, 71u) : 0.0)));
     const float edge_depth = k_edge_depth * lerp(1.0, lerp(1.0 - k_lap, 1.0 + k_lap, lap), saturate(look.waves));
     // (Never on running white water or a steep face: a fall's foot on its rocks stays white.)
     const float edge = max(smoothstep(0.0, 1.0, bed_depth / max(edge_depth, 1e-3)),
@@ -2103,9 +2107,12 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         }
         const float x = i.breaker.w - a * k_surf_spacing / break_depth;
         // (The river's froth, standing: bent wisps and lace, not the soft blobs plain noise gave, PC water_ocean1.)
-        const float3 wisps = course_foam(at - k_course_period * floor(at / k_course_period), 0.0, footprint);
-        const float froth = saturate(wisps.x + (wisps.z - 0.6) * 0.5);
-        const float patch = wisps.y;
+        // (One pattern that stays as it lies, lying_foam: half course_foam's noise, and it does not re-form.)
+        const float2 surf_at = float2(at.x - k_course_period * floor(at.x / k_course_period), at.y);
+        const float3 wisps = lying_foam(surf_at, footprint);
+        const float froth = saturate(wisps.x + (wisps.y - 0.6) * 0.5);
+        const float patch_seen = saturate(2.0 - footprint / k_froth_patch.y);
+        const float patch = patch_seen > 0.0 ? lerp(0.5, saturate(0.5 + (course_noise(surf_at, k_froth_patch, 91u) - 0.5) * 1.2), patch_seen) : 0.5;
         float white = 0.0;
         if (lip_drawn) {
             // The lip: glassy where it leaves the crest, torn white toward its edge.
