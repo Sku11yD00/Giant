@@ -500,15 +500,18 @@ an offline cooker can use it without a device.
   sizes, plain and turned (gpu::TerrainLayer is 144 bytes). Nearer, where
   a layer's own size still shows, the same stone a repeat on gave rows of
   stones over level ground. There the ground from above lies in patches
-  (`world::terrain_patch`): two value noises of about 0.9 repeats a cell
-  (period 4096 m) cut it into irregular patches about a repeat across,
-  and a layer's images lie turned a quarter, moved about half a repeat,
-  both or neither from one patch to the next, so no stone is in line
-  with its copies. A pixel inside a patch takes one sample a texture as
-  before; over the patches' thin edges (0.02 of the noise either side of
-  its middle, its last hundredths counted as one way: about a seventh of
-  the ground) two ways are mixed, four where
-  two edges cross. The relief (GroundRelief's `relief_at`) reads its
+  (`world::terrain_patch`): four value noises of about 0.7 to 1.2
+  repeats a cell (period 4096 m) each cut it into irregular patches, and
+  a layer's images lie turned a quarter or not, moved about half a
+  repeat or not, moved again by a quarter or not, turned a half or not
+  from one patch to the next: sixteen places and four directions, so no
+  stone is in line with its copies (with the first two rules alone one
+  big stone an image still showed as a grid a repeat apart from a low
+  eye at 5 to 20 m). A pixel inside a patch takes one sample a texture
+  as before; over the patches' thin edges (0.02 of the noise either side
+  of its middle, its last hundredths counted as one way: about a quarter
+  of the ground) two ways are mixed, four where
+  two edges cross (a third rule's edge there is whole: four ways at most). The relief (GroundRelief's `relief_at`) reads its
   image by the same rule, so a stone's colour stays on its bump, and its tiles are made again when a layer's far
   tiling goes on or off; a layer's edge against the one under it is
   sharpened by the image as it lies there; the

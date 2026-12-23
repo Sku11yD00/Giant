@@ -100,12 +100,15 @@ float2 terrain_fold(float3 n) {
 static const float k_macro_period = 4096.0;   // metres: camera_xz's (renderer.cpp)
 // Patches (world::terrain_patch, kept the same: the relief lifts the ground by it): where a layer's
 // own size shows from above, its images lie turned a quarter, moved about half a repeat, both or
-// neither from one irregular patch to the next, so the same stone does not stand in rows a repeat
-// apart. One sample a texture inside a patch, two over its thin edges (four where two edges cross).
+// neither from one irregular patch to the next, and by two more such rules in larger patches moved
+// again and turned a half in patches of their own: sixteen places and four directions, so the same stone does not stand in
+// rows a repeat apart. One sample a texture inside a patch, two over its thin edges (four where two cross).
 static const float k_patch_repeats = 0.9;
 static const float k_patch_edge = 0.02;
 static const float2 k_patch_turned = float2(0.37, 0.61);
 static const float2 k_patch_moved = float2(0.47, 0.53);
+static const float2 k_patch_moved_again = float2(0.25, 0.75);
+static const float2 k_patch_half = float2(0.19, 0.71);
 static const float k_terrain_min_weight = 0.004;
 
 struct TerrainLayer {
@@ -321,13 +324,34 @@ float patch_noise(float2 p, uint cells, uint salt) {
     return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
 }
 
-// How much a layer of `tiling` lies turned (x) and moved (y) at xz (metres, camera_xz added).
-float2 terrain_patch(float2 xz, float tiling) {
+// How much a layer of `tiling` lies turned a quarter (x), moved (y), moved again (z) and turned a
+// half (w) at xz (metres, camera_xz added).
+float4 terrain_patch(float2 xz, float tiling) {
     const uint cells = uint(clamp(round(k_macro_period / (k_patch_repeats * tiling)), 4.0, 16384.0));
-    const float2 n = float2(patch_noise(xz, cells, 0x51u), patch_noise(xz, max(cells * 7u / 9u, 4u), 0xA3u));
-    const float2 s = smoothstep(0.5 - k_patch_edge, 0.5 + k_patch_edge, n);
+    const float4 n = float4(patch_noise(xz, cells, 0x51u), patch_noise(xz, max(cells * 7u / 9u, 4u), 0xA3u),
+                            patch_noise(xz, min(cells * 11u / 9u, 16384u), 0x1Du), patch_noise(xz, min(cells * 10u / 9u, 16384u), 0x77u));
+    const float4 s = smoothstep(0.5 - k_patch_edge, 0.5 + k_patch_edge, n);
     // (The last hundredths are one way: no second sample for a weight nobody sees.)
-    return float2(s.x < 0.02 ? 0.0 : (s.x > 0.98 ? 1.0 : s.x), s.y < 0.02 ? 0.0 : (s.y > 0.98 ? 1.0 : s.y));
+    float4 p = float4(s.x < 0.02 ? 0.0 : (s.x > 0.98 ? 1.0 : s.x), s.y < 0.02 ? 0.0 : (s.y > 0.98 ? 1.0 : s.y),
+                      s.z < 0.02 ? 0.0 : (s.z > 0.98 ? 1.0 : s.z), s.w < 0.02 ? 0.0 : (s.w > 0.98 ? 1.0 : s.w));
+    // (Two rules' edges at most cross at a place: a third and fourth there are whole, so four ways at most.)
+    uint edges = 0u;
+    [unroll]
+    for (uint k = 0; k < 4; ++k) {
+        if (p[k] > 0.0 && p[k] < 1.0) {
+            edges += 1u;
+            if (edges > 2u) p[k] = p[k] >= 0.5 ? 1.0 : 0.0;
+        }
+    }
+    return p;
+}
+// The way most of a patch lies (terrain_patch's), and how much of the ground lies a way there.
+uint terrain_patch_way(float4 patch) {
+    return (patch.x > 0.5 ? 1u : 0u) | (patch.y > 0.5 ? 2u : 0u) | (patch.z > 0.5 ? 4u : 0u) | (patch.w > 0.5 ? 8u : 0u);
+}
+float terrain_patch_weight(float4 patch, uint way) {
+    return ((way & 1u) != 0u ? patch.x : 1.0 - patch.x) * ((way & 2u) != 0u ? patch.y : 1.0 - patch.y) *
+           ((way & 4u) != 0u ? patch.z : 1.0 - patch.z) * ((way & 8u) != 0u ? patch.w : 1.0 - patch.w);
 }
 
 // Whether a layer's images lie in patches (world::terrain_layer_patches), and it has any.
@@ -335,11 +359,14 @@ bool terrain_patched(TerrainLayer l) {
     return (l.textures.w & k_layer_patches) != 0u && l.far_tiling > 1.01 && (l.textures.x != k_no_texture || l.textures.y != k_no_texture || l.textures.z != k_no_texture);
 }
 
-// A way's place from above (1: turned, 2: moved, 3: both) from the plain one's (offset u, v; cosine, sine).
+// A way's place from above (bits: 1 turned a quarter, 2 moved, 4 moved again, 8 turned a half:
+// world::terrain_patch_uv) from the plain one's (offset u, v; cosine, sine).
 float4 terrain_patch_lie(float4 plain, uint way) {
     float4 lie = plain;
     if ((way & 1u) != 0u) lie = float4(plain.y + k_patch_turned.x, k_patch_turned.y - plain.x, 0.0, -1.0);
+    if ((way & 8u) != 0u) lie = float4(k_patch_half - lie.xy, -lie.zw);
     if ((way & 2u) != 0u) lie.xy += k_patch_moved;
+    if ((way & 4u) != 0u) lie.xy += k_patch_moved_again;
     return lie;
 }
 
@@ -706,8 +733,7 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                     const float inv = 1.0 / l.tiling;
                     uint way = 0u;
                     if (terrain_patched(l)) {
-                        const float2 patch = terrain_patch(world.xz + push.camera_xz, l.tiling);
-                        way = (patch.x > 0.5 ? 1u : 0u) | (patch.y > 0.5 ? 2u : 0u);
+                        way = terrain_patch_way(terrain_patch(world.xz + push.camera_xz, l.tiling));
                     }
                     const float4 lie = terrain_patch_lie(float4(l.uv_offset.xz, 1.0, 0.0), way);
                     const float2 uv = terrain_turn(world.xz, lie.zw) * inv + lie.xy;
@@ -750,8 +776,19 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
             float3 nb = float3(0.0, 0.0, 0.0);
             float ao = 0.0;
             const bool has_ao = (l.textures.w & k_layer_occlusion) != 0u;
-            // Patches: the layer's own size from above, where far tiling is on (x: turned, y: moved).
-            const float2 patch = size == 0u && b.y > 0.0 && terrain_patched(l) ? terrain_patch(world.xz + push.camera_xz, l.tiling) : float2(0.0, 0.0);
+            // Patches: the layer's own size from above, where far tiling is on (x: turned a quarter, y: moved, z: moved again, w: turned a half).
+            const float4 patch = size == 0u && b.y > 0.0 && terrain_patched(l) ? terrain_patch(world.xz + push.camera_xz, l.tiling) : float4(0.0, 0.0, 0.0, 0.0);
+            // (The ways a pixel has any of: the one most of it lies, and over one or two rules' edges the other side's.)
+            const uint main_way = terrain_patch_way(patch);
+            uint edge_a = 0u;
+            uint edge_b = 0u;
+            [unroll]
+            for (uint e = 0; e < 4; ++e) {
+                if (patch[e] > 0.0 && patch[e] < 1.0) {
+                    if (edge_a == 0u) edge_a = 1u << e;
+                    else edge_b = 1u << e;
+                }
+            }
             // (One size for most pixels; the next one too where it is fading in.)
             [unroll]
             for (uint s = 0; s < 2; ++s) {
@@ -767,14 +804,16 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                     const float3 p = world * inv + offset;
                     const float3 gx = dpdx * inv;
                     const float3 gy = dpdy * inv;
-                    // (Three planes, and from above a patch's four ways to lie: most pixels one of them.)
+                    // (Three planes, and from above the ways a patch and those across its edges lie: most pixels one of them.)
                     [unroll]
                     for (uint k = 0; k < (s == 0u ? 6u : 3u); ++k) { // (the second of two sizes is never the layer's own)
-                        const uint way = k < 3u ? 0u : k - 2u; // (1: turned, 2: moved, 3: both; from above only)
+                        // (From above only: the main way, across the first edge, across the second, across both.)
+                        const uint way = at != 0u ? 0u : main_way ^ (k == 3u || k == 5u ? edge_a : 0u) ^ (k >= 4u ? edge_b : 0u);
                         const bool above = k == 0u || k >= 3u;
                         float bw = share * (above ? b.y : (k == 1u ? b.x : b.z));
                         if (at == 0u) {
-                            if (above) bw *= ((way & 1u) != 0u ? patch.x : 1.0 - patch.x) * ((way & 2u) != 0u ? patch.y : 1.0 - patch.y);
+                            if (above) bw *= terrain_patch_weight(patch, way);
+                            if ((k == 3u && edge_a == 0u) || (k == 4u && edge_b == 0u) || (k == 5u && (edge_a == 0u || edge_b == 0u))) bw = 0.0;
                         } else if (k >= 3u) {
                             bw = 0.0;
                         }
