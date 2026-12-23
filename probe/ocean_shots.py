@@ -21,13 +21,17 @@ from valley_gate import wait_scatter
 
 class Both(float):
     """A frame's GPU time, printing with the water passes' share."""
-    def __new__(cls, frame, water):
+    def __new__(cls, frame, water, passes=0.0, least=0.0, most=0.0):
         v = super().__new__(cls, frame)
         v.water = water
+        v.passes = passes
+        v.least = least
+        v.most = most
         return v
 
     def __format__(self, spec):
-        return f"{float(self):{spec}} (water {self.water:{spec}})"
+        return (f"{float(self):{spec}} (water {self.water:{spec}}, all passes {self.passes:{spec}}, "
+                f"frame {self.least:{spec}}-{self.most:{spec}})")
 
 
 def main():
@@ -46,13 +50,18 @@ def main():
 
     def gpu_ms():
         # (The frame's and the water passes' GPU time, each the mean of 12 readings over a second and a half.)
-        frame, water = 0.0, 0.0
+        # (Also every pass summed, and the least and most frame read: the frame's own number spans from the
+        # first upload to the frame's end, and read a steady 8.2 ms with the chop's uploads, PC water_ocean8.)
+        frame, water, passes, least, most = 0.0, 0.0, 0.0, 1e9, 0.0
         for _ in range(12):
             gpu = tool("get_engine_info").get("gpu", {})
-            frame += gpu.get("frame_ms", 0.0)
+            ms = gpu.get("frame_ms", 0.0)
+            frame += ms
+            least, most = min(least, ms), max(most, ms)
             water += sum(p.get("ms", 0.0) for p in gpu.get("passes", []) if "water" in p.get("name", "").lower())
+            passes += sum(p.get("ms", 0.0) for p in gpu.get("passes", []))
             editor.hover(4)
-        return Both(frame / 12.0, water / 12.0)
+        return Both(frame / 12.0, water / 12.0, passes / 12.0, least, most)
 
     def wait(seconds):
         hold = time.monotonic()
