@@ -878,7 +878,15 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                          std::erase_if(*held, [](const TileState& s) { return !s.heights.has_value(); });
                          *out = false;
                      } else {
-                         for (const TileState& s : *held) ground.remove(s.cell);
+                         // (After a put back by copies: the ground's own blocks go, freed a share a frame.)
+                         FreeInShares& trash = *state.ground_trash;
+                         for (const TileState& s : *held) {
+                             Terrain::Paint paint = ground.take_paint(s.cell);
+                             std::optional<Terrain::Heights> heights = ground.remove(s.cell);
+                             if (trash.waiting() >= FreeInShares::k_most) continue;
+                             if (paint.capacity() != 0) trash.paint.push_back(std::move(paint));
+                             if (heights) trash.heights.push_back(std::move(*heights));
+                         }
                      }
                  }));
              return CommandResult::success({{"removed", cells.size()}, {"terrain_tiles", t.size()}});

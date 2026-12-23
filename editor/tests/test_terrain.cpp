@@ -1714,7 +1714,7 @@ GIANT_TEST("terrain commands: a big removal, import and their undo and redo keep
     GIANT_CHECK(f.run("undo").ok && same());
     std::filesystem::remove(file);
     // A new step drops the undone import: its ground waits to be freed, a share a frame.
-    GIANT_CHECK(f.state.ground_trash->waiting() >= 100); // (the import dropped the undone removal)
+    GIANT_CHECK(f.state.ground_trash->waiting() >= 100); // (the import's own steps and the copies of the removal's fall back)
     for (int k = 0; k < 100; ++k) f.state.ground_trash->free_some();
     GIANT_CHECK(f.state.ground_trash->waiting() == 0);
     GIANT_CHECK(f.run("remove_terrain", {{"from", {0, 0}}, {"to", {10, 10}}}).ok);
