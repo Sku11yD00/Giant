@@ -666,12 +666,55 @@ def main() -> int:
             tool("set_time", {"on": True, "hours": hours, "day": 172, "latitude": 48, "speed": 1.0})
             shot(f"hour_{hours}")
 
+    def section_l():
+        """More on the dark streak (a real GPU): the view in each debug view, from other heights, and with the
+        road's far part left out."""
+        if not real:
+            row("L skipped", why="no real GPU")
+            return
+        ground(size=256)
+        main_path = [{"x": -220 + 11 * k, "z": 50 * math.sin(k * 0.22), "width": 7} for k in range(41)]
+        tool("set_terrain_layers", {"layers": [{"base_color": [0.16, 0.32, 0.08], "tiling": 4.0},
+                                               {"base_color": [0.45, 0.36, 0.24], "tiling": 4.0}]})
+
+        def road(path):
+            tool("set_ground_recipe", {"steps": [{"kind": "path", "name": "main road", "path": path,
+                                                  "surface": "road", "layer": 1, "falloff": 6}]})
+        road(main_path)
+        tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
+        b = main_path[14]
+
+        def shot(name, up=1.0):
+            position = [b["x"] - 1, up, b["z"] - 6.5]
+            look = [b["x"] + 3, 0, b["z"] - 3.5]
+            h = heights([[position[0], position[2]], [look[0], look[2]]])
+            eye = [position[0], (h[0] or 0) + position[1], position[2]]
+            tool("set_camera", {"position": eye, "look_at": [look[0], (h[1] or 0) + 0.2, look[2]]})
+            time.sleep(1.0)
+            editor.hover(40)
+            tool("capture_screenshot", {"max_width": 1920, "file_name": f"streak2_{name}"})
+            row(f"L {name}", eye=eye, ground=h)
+        shot("base")
+        for view in ("clusters", "triangles", "lod_levels", "lighting"):
+            tool("set_render_settings", {"debug_view": view})
+            shot(view)
+        tool("set_render_settings", {"debug_view": "lit"})
+        for up in (0.7, 1.3, 1.6, 2.5):
+            shot(f"up_{str(up).replace('.', 'p')}", up)
+        road(main_path[:19])
+        shot("near_part_only")
+        road(main_path[8:19])
+        shot("short")
+        road(main_path)
+        tool("set_water", {"on": False}) if False else None
+        row("L terrain", terrain={k: v for k, v in tool("get_terrain").items() if k in ("roads", "water", "tiles", "spacing")})
+
     try:
         info = tool("get_engine_info")
         row("start", adapter=info.get("adapter"), backend=info.get("backend"), version=info.get("version"))
         for letter, fn in (("A", section_a), ("B", section_b), ("C", section_c), ("D", section_d),
                            ("E", section_e), ("F", section_f), ("G", section_g), ("H", section_h),
-                           ("I", section_i), ("J", section_j), ("K", section_k)):
+                           ("I", section_i), ("J", section_j), ("K", section_k), ("L", section_l)):
             if letter in sections:
                 safe(letter, fn)
         errors = [line for line in tool("get_log").get("lines", []) if "error" in str(line).lower()][:20]
