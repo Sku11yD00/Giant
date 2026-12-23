@@ -1486,7 +1486,7 @@ static const float k_drop_dark = 0.5;   // a raindrop against something brighter
 static const float k_drop_plain = 3.0;  // and how much plainer it is drawn there
 static const float k_flake_dark = 0.62; // a flake against a brighter sky (on the PC 0.55 read as soot, 0.7 as too faint)
 static const float k_drop_wide = 1.5;   // a raindrop's streak that much wider where dark (thin, hard to see at full size)
-static const float k_flake_near_angle = 0.006; // radians: an overhead flake wider across than this thins (out of focus)
+static const float k_flake_near_angle = 0.006; // radians: an overhead flake of a wider radius than this thins (out of focus)
 static const float k_flake_plain = 3.0; // and how much plainer it is drawn there
 // The flat length of a view direction from which the upright cylinders ease out and to
 // which the level sheets do (30 and 15 degrees off the vertical).
@@ -1830,8 +1830,8 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
             const float2 d = float2(dot(d0, downwind) / stretch, dot(d0, float2(-downwind.y, downwind.x)));
             const float body = saturate(1.0 - dot(d, d) / (drawn * drawn));
             alpha = (0.9 - 0.3 * gale) * faint * body * body;
-            // (A big clump close over the eye is out of focus: past a third of a degree across
-            // it thins, by its area. Plain, it was a soft dark disc on the sky, dirt on a lens.)
+            // (A big clump close over the eye is out of focus: past two thirds of a degree
+            // across it thins, by its area. Plain, it was a soft dark disc on the sky, dirt on a lens.)
             if (up) {
                 const float small = saturate(k_flake_near_angle * t / r);
                 alpha *= small * small;
@@ -1971,11 +1971,14 @@ float3 rainbow_colors(float u) {
 // falls in the sun's light, round the point opposite the sun: the bow at 40.6 (violet) to
 // 42.4 degrees (red), the second, fainter and the other way round, at 50.4 to 53.6, and the
 // sky a little lighter inside the first. Added over the scene: the drops that make it are
-// between the eye and what lies far off, so near things stand before it. By the sun alone
+// between the eye and what lies far off, so near things stand before it (`distance` no
+// further than the first cloud on the ray: a cloud hides what is behind it). By the sun alone
 // (the moon's is too faint to be seen in colour), and only in the sun: under a shut deck
 // there is none, in a shower's gap there is.
 float3 rainbow(Sky s, float3 dir, float distance) {
-    if (s.rainbow <= 0.0 || s.rain <= 0.0 || s.moon > 0.5 || distance <= k_rainbow_from) {
+    // (None with the rain not drawn, by the moon, with the sun under the horizon.)
+    if (s.rainbow <= 0.0 || s.rain <= 0.0 || (s.weather_flags & 1u) == 0u || s.moon > 0.5 || s.sun_direction.y <= 0.0 ||
+        distance <= k_rainbow_from) {
         return float3(0.0, 0.0, 0.0);
     }
     const float c = dot(dir, -s.sun_direction);
@@ -1986,11 +1989,20 @@ float3 rainbow(Sky s, float3 dir, float distance) {
     float3 bow = rainbow_colors((a - 40.6) / 1.8);
     bow += rainbow_colors((53.6 - a) / 3.2) * 0.3;
     bow += float3(1.0, 1.0, 1.0) * (0.06 * smoothstep(36.0, 40.4, a) * smoothstep(41.2, 40.4, a));
-    const float rain = saturate(s.rain * 3.0);
+    // (Rain as it is drawn: none from over the clouds' top, a peak or a giant's head out of a deck.)
+    const float thick = max(s.cloud_top - s.cloud_base, 1.0);
+    const float below_clouds = s.cloud_cover > 0.0 ? 1.0 - smoothstep(s.cloud_top - 0.3 * thick, s.cloud_top, s.cam_alt) : 1.0;
+    const float rain = saturate(s.rain * 3.0) * below_clouds * saturate(s.sun_direction.y * 20.0);
+    if (rain <= 0.0) {
+        return float3(0.0, 0.0, 0.0);
+    }
     const float depth = saturate((min(distance, k_rainbow_whole) - k_rainbow_from) / (k_rainbow_whole - k_rainbow_from));
     // (The sun on the rain out there, a kilometre along the ray: a deck's shade ends it.)
     // (Whole in the open sun, none in a deck's grey light: a thin deck's tenth of sun makes no bow.)
-    const float lit = smoothstep(0.3, 0.8, cloud_shadow(s, dir * 1000.0));
+    // (With no cloud shadows drawn, the clouds' mean shade: a shut deck still makes none.)
+    const float sun_through = (s.flags & 2u) != 0u ? cloud_shadow(s, dir * min(distance, 1000.0))
+                                                   : ((s.flags & 1u) != 0u ? cloud_mean_shade(s) : 1.0);
+    const float lit = smoothstep(0.3, 0.8, sun_through);
     const float seen = fog_transmittance(s, dir, 600.0);
     return s.sun_light * bow * (k_rainbow_light * s.rainbow * rain * depth * lit * seen);
 }
