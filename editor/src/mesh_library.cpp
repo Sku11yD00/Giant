@@ -834,9 +834,21 @@ std::optional<AssemblySource> read_assembly(const std::string& path, std::string
                                       "\"); drawn with \"" + first_look_name + "\" (one look a material group)");
         }
         if (first_look_name.empty() && !imported.materials.empty()) first_look_name = imported.materials[own].name;
+        // A pack's leaves are leaves to the levels of detail too: as a joined surface nothing of a
+        // twig of separate leaves can be collapsed, so a far crown kept every leaf it has (the
+        // owner's machine, 2026-12-23: a wood of 2,304 Fab maples from above drew 13 million
+        // triangles into 2 million pixels). As pieces they merge two by two, the cover kept.
+        const bool leaves = !imported.materials.empty() && named_as_leaves(imported.materials[own].name);
+        const u32 leaf = leaves ? geometry::leaf_pieces(imported.mesh) : 0u;
         part_of[p] = static_cast<u32>(source.assembly.parts.size());
         source.assembly.parts.push_back(std::move(imported.mesh));
-        source.assembly.leaf_triangles.push_back(0);
+        source.assembly.leaf_triangles.push_back(leaf);
+    }
+    // (The far mesh, every part joined, merges leaves only when all its parts' leaves are alike.)
+    if (!source.assembly.leaf_triangles.empty() && source.assembly.leaf_triangles.front() > 0 &&
+        std::all_of(source.assembly.leaf_triangles.begin(), source.assembly.leaf_triangles.end(),
+                    [&](u32 n) { return n == source.assembly.leaf_triangles.front(); })) {
+        source.leaf_triangles = source.assembly.leaf_triangles.front();
     }
     for (const geometry::AssemblyPlacement& at : read.file.placements) {
         if (part_of[at.part] == ~0u) continue;

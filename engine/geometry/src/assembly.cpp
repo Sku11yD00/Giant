@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <limits>
 #include <numeric>
 #include <sstream>
 #include <unordered_map>
@@ -162,6 +163,99 @@ TriangleMesh merge_leaves(const TriangleMesh& part, float error_limit, u32 leaf_
 }
 
 } // namespace
+
+u32 leaf_pieces(TriangleMesh& part, u32 most) {
+    const usize triangles = part.indices.size() / 3;
+    if (triangles < 2 || part.indices.size() % 3 != 0 || most == 0) return 0;
+    for (const u32 i : part.indices) {
+        if (i >= part.vertices.size()) return 0;
+    }
+    // Corners in one place are one corner (a leaf's own seams of normal or uv do not part it).
+    struct Place {
+        i64 x, y, z;
+        bool operator==(const Place&) const = default;
+    };
+    struct PlaceHash {
+        usize operator()(const Place& p) const {
+            return static_cast<usize>(static_cast<u64>(p.x) * 73856093ull ^ static_cast<u64>(p.y) * 19349663ull ^
+                                      static_cast<u64>(p.z) * 83492791ull);
+        }
+    };
+    std::unordered_map<Place, u32, PlaceHash> first;
+    std::vector<u32> group(part.vertices.size());
+    for (u32 v = 0; v < part.vertices.size(); ++v) {
+        const Vec3& p = part.vertices[v].position;
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return 0;
+        const Place at{std::llround(static_cast<double>(p.x) * 1e4), std::llround(static_cast<double>(p.y) * 1e4),
+                       std::llround(static_cast<double>(p.z) * 1e4)};
+        group[v] = first.try_emplace(at, v).first->second;
+    }
+    const auto find = [&](u32 v) {
+        while (group[v] != v) v = group[v] = group[group[v]];
+        return v;
+    };
+    for (usize t = 0; t < triangles; ++t) {
+        const u32 a = find(part.indices[3 * t]);
+        group[find(part.indices[3 * t + 1])] = a;
+        group[find(part.indices[3 * t + 2])] = a;
+    }
+    struct Island {
+        std::vector<u32> triangles;
+        Vec3 sum{};
+        Vec3 center{};
+    };
+    std::unordered_map<u32, u32> island_of;
+    std::vector<Island> islands;
+    for (usize t = 0; t < triangles; ++t) {
+        const u32 root = find(part.indices[3 * t]);
+        const auto [it, added] = island_of.try_emplace(root, static_cast<u32>(islands.size()));
+        if (added) islands.emplace_back();
+        Island& island = islands[it->second];
+        island.triangles.push_back(static_cast<u32>(t));
+        for (usize k = 0; k < 3; ++k) island.sum = island.sum + part.vertices[part.indices[3 * t + k]].position;
+    }
+    if (islands.size() < 2) return 0;
+    usize largest = 0;
+    for (Island& island : islands) {
+        island.center = island.sum / static_cast<float>(3 * island.triangles.size());
+        largest = std::max(largest, island.triangles.size());
+    }
+    // The blades (islands of the largest count's kind) and the bits that go with them.
+    std::vector<u32> blades, bits;
+    for (u32 i = 0; i < islands.size(); ++i) (2 * islands[i].triangles.size() > largest ? blades : bits).push_back(i);
+    std::vector<std::vector<u32>> pieces(blades.size());
+    for (usize b = 0; b < blades.size(); ++b) pieces[b] = islands[blades[b]].triangles;
+    if (blades.size() * bits.size() > 50'000'000ull) return 0; // (not a twig of leaves: too many to pair here)
+    usize loose = 0;
+    for (const u32 bit : bits) loose += islands[bit].triangles.size();
+    const usize share = (loose + blades.size() - 1) / blades.size(); // a blade's bits, in triangles, at most
+    for (const u32 bit : bits) {
+        usize nearest = blades.size();
+        float best = std::numeric_limits<float>::max();
+        for (usize b = 0; b < blades.size(); ++b) {
+            if (pieces[b].size() + islands[bit].triangles.size() > islands[blades[b]].triangles.size() + share) continue;
+            const float d = length_squared(islands[blades[b]].center - islands[bit].center);
+            if (d < best) {
+                best = d;
+                nearest = b;
+            }
+        }
+        if (nearest == blades.size()) return 0;
+        pieces[nearest].insert(pieces[nearest].end(), islands[bit].triangles.begin(), islands[bit].triangles.end());
+    }
+    const usize per = pieces.front().size();
+    if (per > most) return 0;
+    for (const std::vector<u32>& piece : pieces) {
+        if (piece.size() != per) return 0;
+    }
+    std::vector<u32> indices;
+    indices.reserve(part.indices.size());
+    for (const std::vector<u32>& piece : pieces) {
+        for (const u32 t : piece) indices.insert(indices.end(), part.indices.begin() + 3 * t, part.indices.begin() + 3 * t + 3);
+    }
+    part.indices = std::move(indices);
+    return static_cast<u32>(per);
+}
 
 TriangleMesh simplify_part(const TriangleMesh& part, float error, u32 leaf_triangles) {
     if (part.indices.size() < 3 || part.vertices.empty()) return part;
