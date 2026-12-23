@@ -1410,9 +1410,10 @@ struct WaterChop {
     float ripple_at_z[2];
     u32 foam;        // descriptor (rgba32_float): the foam's pattern (renderer.cpp's foam_pattern), `on` bit 4
     float foam_tile; // metres it repeats over
+    u32 unused[2];   // (to 16 bytes: the blocks after it stay aligned)
 };
-static_assert(sizeof(WaterChop) == 104);
-inline constexpr u32 k_water_chop_bytes = 104;
+static_assert(sizeof(WaterChop) == 112);
+inline constexpr u32 k_water_chop_bytes = 112;
 struct WaterPush {
     u32 frame;
     u32 frame_offset;

@@ -7474,7 +7474,7 @@ editor turns one into the other). An `Effect` is a named list of up to 16
 cone round a direction, at a speed, stopping on the ground or not. A spawned
 effect runs its rates for its `duration` after its bursts; an entity's
 `EntityEffect` (on, effect name, rate scale) runs it while on, turned with
-the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, mist, splash,
+the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, surf_spray, mist, splash,
 embers, debris_chips, splinters, leaves, rain_splash, grit: a look and an effect of each name, made once per
 process) is always there; the scene's own of a name stands in for the
 built-in one (`find_particle_look`, `find_effect`), so a world can retune

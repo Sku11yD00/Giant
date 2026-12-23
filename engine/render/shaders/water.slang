@@ -277,7 +277,7 @@ static const float k_shoal_rise = 0.3;     // how much higher the swell stands a
 // samples that repeat, each a band of wave lengths; `move` how far the water there is moved (along x, up,
 // along z; and x's move's slope along z), `lean` the height's slopes (x, z) and the moves' own (x's along
 // x, z's along z: under 0 where the surface is drawn together). Right before the bed in the upload.
-static const uint k_chop_bytes = 104u;      // gpu::WaterChop
+static const uint k_chop_bytes = 112u;      // gpu::WaterChop
 static const float k_chop_samples = 128.0; // a side (renderer.h's k_water_chop_size)
 static const float k_chop_mesh = 5.0;      // of the mesh's triangles across a cascade's middling wave for it to move the mesh (half that: not at all)
 static const float3 k_chop_middling = float3(0.09, 0.075, 0.075); // each cascade's middling wave, of its tile
@@ -393,10 +393,14 @@ float2 ripple_read(WaterChop c, uint r, float2 place, float footprint) {
 float2 foam_cells(WaterChop c, float2 place, float footprint) {
     Texture2D<float4> cells = read_texture(c.foam);
     SamplerState wrap = get_sampler(k_sampler_linear_wrap);
-    const float level = clamp(log2(max(footprint, 1e-4) * k_chop_samples / c.foam_tile), 0.0, 7.0);
-    const float2 turned = float2(place.x * 0.819 - place.y * 0.574, place.x * 0.574 + place.y * 0.819);
-    const float3 fine = cells.SampleLevel(wrap, place / c.foam_tile, level).xyz;
-    const float3 wide = cells.SampleLevel(wrap, turned / (c.foam_tile * 2.7), max(level - 1.43, 0.0)).xyz;
+    // (The larger read: turned 35 degrees and 2.7 times the size, by whole turns over the place's wrap, so it
+    // has no seam where the place wraps; its level that much finer, clamped on its own so it too reaches
+    // the pattern's mean far off.)
+    const float raw = log2(max(footprint, 1e-4) * k_chop_samples / c.foam_tile);
+    const float2 q = place / k_weather_wrap;
+    const float2 turned = float2(q.x * 311.0 - q.y * 218.0, q.x * 218.0 + q.y * 311.0);
+    const float3 fine = cells.SampleLevel(wrap, place / c.foam_tile, clamp(raw, 0.0, 7.0)).xyz;
+    const float3 wide = cells.SampleLevel(wrap, turned, clamp(raw - 1.431, 0.0, 7.0)).xyz;
     return float2(max(max(fine.x, 0.8 * fine.z), max(wide.x, wide.z)), fine.y * (0.75 + 0.25 * wide.y));
 }
 
@@ -2126,12 +2130,14 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         // (The river's froth, standing: bent wisps and lace, not the soft blobs plain noise gave, PC water_ocean1.)
         // (One pattern that stays as it lies, lying_foam: half course_foam's noise, and it does not re-form.)
         const float2 surf_at = float2(at.x - k_course_period * floor(at.x / k_course_period), at.y);
-        const float3 wisps = lying_foam(surf_at, footprint);
-        float froth = saturate(wisps.x + (wisps.y - 0.6) * 0.5);
+        float froth = 0.5;
         if ((fields.on & 4u) != 0u) {
             // (Through the same cells as the chop's foam: lace where the white thins, bubbles where it is thick.)
             const float2 cells = foam_cells(fields, sky.place + p.xz, footprint);
-            froth = lerp(froth, (0.2 + 0.8 * cells.x) * cells.y, 0.7);
+            froth = (0.25 + 0.75 * cells.x) * cells.y;
+        } else {
+            const float3 wisps = lying_foam(surf_at, footprint);
+            froth = saturate(wisps.x + (wisps.y - 0.6) * 0.5);
         }
         const float patch_seen = saturate(2.0 - footprint / k_froth_patch.y);
         const float patch = patch_seen > 0.0 ? lerp(0.5, saturate(0.5 + (course_noise(surf_at, k_froth_patch, 91u) - 0.5) * 1.2), patch_seen) : 0.5;
@@ -2193,15 +2199,15 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             }
         }
         const float lain = lying > 0.0 ? saturate(lying * i.chop.z * (0.4 + 1.2 * weather_noise(lies, 160.0, 89u))) : 0.0;
-        const float seen = saturate(2.0 - footprint / k_froth_cell.y);
         // (From thirty metres off a pixel has outgrown the lace, and the foam lay as smooth white blobs with
         // soft edges, PC water_ocean11: before the lace it is broken into patches and streaks a metre or
         // three across, which a pixel shows from much further; thick foam keeps its core, thin foam its scraps.)
         float broken = lain;
-        if (lain > 0.03) {
-            const float2 patch_seen = saturate(2.0 - footprint / float2(1.6, 0.55));
-            const float gaps = lerp(0.5, weather_noise(lies, 3.2, 91u), patch_seen.x) * 0.6 +
-                               lerp(0.5, weather_noise(lies + float2(7.3, 2.9), 1.1, 93u), patch_seen.y) * 0.4;
+        if (lain > 0.03 && footprint < 4.0) {
+            // (Cells that go into the place's wrap a whole number of times: no jump where it wraps.)
+            const float2 patch_seen = saturate(2.0 - footprint / float2(2.0, 0.5));
+            const float small = patch_seen.y > 0.0 ? lerp(0.5, weather_noise(lies + float2(7.0, 3.0), 1.0, 93u), patch_seen.y) : 0.5;
+            const float gaps = lerp(0.5, weather_noise(lies, 4.0, 91u), patch_seen.x) * 0.6 + small * 0.4;
             broken = lerp(lain, saturate(lain * 1.55 - gaps * 0.95), patch_seen.x);
         }
         float white = broken;
@@ -2209,7 +2215,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             // Drawn through a froth's cells (the foam's pattern, read at two sizes, the larger turned): thick
             // foam is whole but for its bubbles' shading, and as it thins only the lace along the cells' walls
             // is left, the coarse lace last. Far off the pattern's smaller levels are its mean: an even share.
-            if (broken > 0.01) {
+            if (broken > 0.02) {
                 const float2 cells = foam_cells(fields, lies, footprint);
                 const float lace = cells.x;
                 // (The foam's amount rises over a metre at a patch's edge (the fields' samples): steep gains on it
@@ -2222,19 +2228,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             } else {
                 white = 0.0;
             }
-        } else if (seen > 0.0) {
-            float torn = 0.0;
-            // (Under this the lace's holes take it all: the pattern is not read.)
-            if (broken > 0.06) {
-                const float3 lace = lying_foam(float2(lies.x - k_course_period * floor(lies.x / k_course_period), lies.y), footprint);
-                // (Even the thickest is no flat white sheet with a hard edge, PC water_ocean13: its edge feathers
-                // out through the lace, and within it the froth is thicker and thinner, the water showing through.)
-                torn = saturate((broken * 1.25 - (1.0 - saturate(0.55 * lace.x + 0.55 * lace.y)) * 1.1) * 1.8) *
-                       (0.3 + 0.7 * lace.x * lace.x);
-            }
-            white = lerp(broken, torn, seen);
-            white *= white; // (foam in the sun is far brighter than the water: a fifth of it already shows as white)
         }
+        // (With no pattern yet, its first frames: the foam as it lies.)
         caps = max(caps, white);
     }
     // Round what stands in it: broken up by lumps of froth carried off with the flow.
