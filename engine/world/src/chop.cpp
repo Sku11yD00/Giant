@@ -242,6 +242,7 @@ void Chop::build(u32 c, double seconds, double passed) {
     const float per = static_cast<float>(n) / (2.0f * tile); // central differences: 1 / (2 samples)
     const float fade = static_cast<float>(std::exp(-std::clamp(passed, 0.0, 60.0) / k_chop_foam_life));
     const float steep = m_steep[c];
+    float most = 0.0f;
     // (The longest waves break, the next a little less readily, ripples not at all.)
     const float fold = c == 0 ? m_fold : c == 1 ? m_fold - 0.03f : -1.0f;
     for (u32 j = 0; j < n; ++j) {
@@ -268,12 +269,14 @@ void Chop::build(u32 c, double seconds, double passed) {
             const float area = (1.0f + xx) * (1.0f + zz) - xz * xz;
             const float laid = std::clamp((fold - area) / k_chop_fold_soft, 0.0f, 1.0f);
             move[3] = std::max(move[3] * fade, laid);
+            most = std::max(most, move[3]);
             lean[0] = (a[east].real() - a[west].real()) * per;
             lean[1] = (a[north].real() - a[south].real()) * per;
             lean[2] = xx + zz;
             lean[3] = steep;
         }
     }
+    m_foam[c] = most;
 }
 
 // The wind eased on to `seconds` and the spectrum made for it: false when there is nothing new to build.
@@ -287,7 +290,8 @@ bool Chop::ready(const Vec3& velocity, double seconds, double& passed) {
         m_wind_z = velocity.z;
         spectrum();
     } else {
-        const double dt = std::clamp(seconds - m_seconds, 0.0, 60.0);
+        // (The wind eases and foam fades whichever way the clock went.)
+        const double dt = std::clamp(std::fabs(seconds - m_seconds), 0.0, 60.0);
         passed = dt;
         const float ease = static_cast<float>(1.0 - std::exp(-dt * 3.0 / k_chop_ease));
         m_wind_x += (velocity.x - m_wind_x) * ease;

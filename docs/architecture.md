@@ -7095,10 +7095,10 @@ and troughs flatten; an inverse Fourier transform (two a cascade) gives
 each square's heights and moves, and central differences their slopes and
 how far the moves draw the surface together. Where a cascade's surface
 is drawn to under a share of its still area that rises with the wind
-(0.70 in a calm, 0.86 in a gale) its waves break and lay foam, which stays
+(0.70 in a calm, 0.82 in a gale, 0.86 at most) its waves break and lay foam, which stays
 in the field where it was laid and fades over about five seconds: a breeze
-leaves the sea dark, a fresh wind whitens about a hundredth of it and a
-gale several times that, in patches that trail off behind the crests that
+leaves the sea dark, a fresh wind whitens about a two-hundredth of it and a
+gale about a fifteenth, in patches that trail off behind the crests that
 made them. The wind eases in over 8 seconds; a wave's
 phase only ever moves by its own speed, so nothing jumps. The editor
 begins it on two worker threads when the waves' clock moves and waits for
@@ -7111,7 +7111,9 @@ In `water.slang` the sea's corners move by them where the mesh's triangles
 can follow a cascade's waves (`chop_move`); shading takes their slopes at
 the place the water came from (`chop_at`, the level by the pixel's
 footprint), draws the fields' foam through the rivers' foam pattern
-(whole where it was just laid, torn to lace as it fades), and smears the
+(whole where it was just laid, torn to lace as it fades; its plain share
+where a pixel outgrows the pattern), lets the sun glow through peaks
+leaning to the eye, and smears the
 mirrored view by the slopes the pixel cannot show (each cascade's own
 steepness, by the level read). The chop dies away over shallows with the swell.
 Physics floats bodies on the swell alone, and the camera's waterline does

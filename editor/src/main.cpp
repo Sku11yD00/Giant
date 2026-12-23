@@ -1346,7 +1346,7 @@ int run(const Options& options) {
                     sea_chop.update(weather.wind().velocity, water_seconds); // (a frame recorded with no step before it)
                 }
                 // (A calm: no chop, the sea drawn as without it.)
-                if (sea_chop.roughness() > 0.0f) {
+                if (sea_chop.roughness() > 0.0f || sea_chop.foam() > 0.01f) { // (foam outlasts the wind that laid it)
                     for (u32 c = 0; c < world::k_chop_cascades; ++c) {
                         input.water_chop.move[c] = sea_chop.field(c).move;
                         input.water_chop.lean[c] = sea_chop.field(c).lean;

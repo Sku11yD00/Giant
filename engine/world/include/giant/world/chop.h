@@ -19,6 +19,7 @@
 #include "giant/core/math.h"
 #include "giant/core/types.h"
 
+#include <algorithm>
 #include <array>
 #include <complex>
 #include <span>
@@ -36,7 +37,8 @@ inline constexpr float k_chop_longest = 26.0f; // metres: the first cascade's lo
 inline constexpr float k_chop_pinch = 1.0f;    // how far the water moves sideways, of the circles' full radius
 // Whitecaps: a cascade's surface drawn together to under `fold` of its still area breaks (all foam
 // k_chop_fold_soft further). The fold rises with the wind, 0.70 + 0.006 a m/s (to 0.86), so a breeze leaves
-// the sea dark, a fresh wind about a hundredth of it white and a gale a twentieth (as seas are measured).
+// the sea dark, a fresh wind about a two-hundredth of it white, a gale (20 m/s) about a fifteenth and a storm a quarter.
+// (The cascades are as steep in any wind over a breeze, so the fold alone makes the wind's difference.).
 // The longest cascade's waves break, and the next's a little; ripples do not.
 inline constexpr float k_chop_fold_calm = 0.70f;
 inline constexpr float k_chop_fold_wind = 0.006f;
@@ -91,6 +93,8 @@ public:
     float roughness() const { return m_rough; }
     // How steep a cascade is: the root mean square of its slopes.
     float steepness(u32 cascade) const { return m_steep[cascade]; }
+    // The most foam lying anywhere in the fields (0 to 1): it outlasts the wind that laid it.
+    float foam() const { return std::max({m_foam[0], m_foam[1], m_foam[2]}); }
 
 private:
     bool ready(const Vec3& velocity, double seconds, double& passed);
@@ -110,6 +114,7 @@ private:
     float m_spectrum_z = 0.0f;
     float m_rough = 0.0f;
     float m_fold = 0.0f; // the fold at the wind the spectrum stands at
+    std::array<float, k_chop_cascades> m_foam{};  // each cascade's most foam, by its last build
     std::array<float, k_chop_cascades> m_steep{}; // each cascade's slopes' root mean square, by the spectrum
     double m_seconds = 0.0;
     bool m_started = false;
