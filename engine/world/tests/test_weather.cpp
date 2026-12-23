@@ -132,6 +132,49 @@ GIANT_TEST("weather: saved with scenes and worlds, strictly") {
     GIANT_CHECK(load_scene(unknown, loaded).has_value());
 }
 
+GIANT_TEST("weather: high clouds are a value of their own: on by default, few on a clear day, checked, blended and saved") {
+    const Weather plain;
+    GIANT_CHECK(plain.high_clouds > 0.0f && plain.high_clouds <= 1.0f); // (there by default)
+    const Weather clear = *weather_preset("clear");
+    GIANT_CHECK(clear.high_clouds > 0.0f && clear.high_clouds < plain.high_clouds); // (a few wisps, not a bare backdrop)
+    for (const std::string_view name : weather_preset_names()) {
+        const Weather w = *weather_preset(name);
+        GIANT_CHECK(w.high_clouds >= 0.0f && w.high_clouds <= 1.0f);
+    }
+    Weather a = plain, b = plain;
+    a.high_clouds = 0.0f;
+    b.high_clouds = 1.0f;
+    GIANT_CHECK(blend(a, b, 0.0f).high_clouds == 0.0f);
+    GIANT_CHECK(std::abs(blend(a, b, 0.25f).high_clouds - 0.25f) < 1e-6f);
+    GIANT_CHECK(blend(a, b, 1.0f).high_clouds == 1.0f);
+    Weather bad = plain;
+    for (const float v : {-0.1f, 1.1f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+        bad.high_clouds = v;
+        GIANT_CHECK(check_weather(bad).has_value());
+    }
+    GIANT_CHECK(!check_weather(a).has_value() && !check_weather(b).has_value());
+    Scene scene;
+    scene.weather = plain;
+    scene.weather->high_clouds = 0.75f;
+    Scene loaded;
+    GIANT_CHECK(!load_scene(save_scene(scene), loaded).has_value());
+    GIANT_CHECK(loaded.weather.has_value() && loaded.weather->high_clouds == 0.75f);
+    // A scene saved before there were any has the default's.
+    std::string old = save_scene(scene);
+    const usize at = old.find("\"high_clouds\"");
+    GIANT_CHECK(at != std::string::npos);
+    if (at != std::string::npos) {
+        const usize end = old.find(',', at);
+        old.erase(at, end - at + 1);
+        Scene before;
+        GIANT_CHECK(!load_scene(old, before).has_value());
+        GIANT_CHECK(before.weather.has_value() && before.weather->high_clouds == plain.high_clouds);
+        std::string over = save_scene(scene);
+        over.replace(over.find("\"high_clouds\": 0.75"), 19, "\"high_clouds\": 1.75");
+        GIANT_CHECK(load_scene(over, before).has_value());
+    }
+}
+
 GIANT_TEST("weather: rain or snow by temperature; the ground wets, dries, is covered and thaws") {
     Weather w;
     w.precipitation = 0.8f;
@@ -740,6 +783,7 @@ GIANT_TEST("weather: light, haze, ground and storms stay numbers in range whatev
         Weather w;
         w.cloud_cover = value(0.0f, 1.0f);
         w.cloud_density = value(0.0f, 1.0f);
+        w.high_clouds = value(0.0f, 1.0f);
         w.cloud_base = value(100.0f, 10000.0f);
         w.cloud_thickness = value(100.0f, 10000.0f);
         w.haze = value(0.0f, 10.0f);

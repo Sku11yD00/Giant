@@ -1120,6 +1120,7 @@ std::string character_animations_problem(const std::vector<CharacterAnimations>&
 struct Weather {
     float cloud_cover = 0.35f;      // 0 clear to 1 overcast: how much of the sky the clouds fill
     float cloud_density = 0.5f;     // 0 to 1: how thick they are (light and dark)
+    float high_clouds = 0.3f;       // 0 to 1: thin ice cloud far above the rest (wisps drawn out along the wind)
     float cloud_base = 1500.0f;     // metres above 0, 100 to 10000
     float cloud_thickness = 1500.0f; // metres, 100 to 10000
     float cloud_scale = 1.0f;       // 0.25 to 4: the clouds' size (1: about 3 km across)
