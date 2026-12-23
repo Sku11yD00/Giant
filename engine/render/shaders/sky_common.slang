@@ -1966,9 +1966,11 @@ float3 rainbow_colors(float u) {
     // (Red, orange and yellow take the outer half, as the eye sees a bow: with the red only at
     // the rim and a violet's red inside, it was pink, green and blue on the PC, and too wide.)
     const float r = 1.25 * smoothstep(0.38, 0.62, u) + 0.12 * saturate(1.0 - abs(u - 0.04) / 0.1);
-    const float g = smoothstep(0.2, 0.42, u) * smoothstep(1.12, 0.68, u); // (some left at the rim: an orange red, not a rose)
+    // (Green gone by the rim, and the rim whole to its edge: a bow ends in a clear red stripe.
+    // Fading through the red, the rim was a mauve on a blue sky.)
+    const float g = smoothstep(0.2, 0.42, u) * smoothstep(0.92, 0.6, u);
     const float b = smoothstep(0.5, 0.26, u);
-    return float3(r, g, b) * (smoothstep(-0.06, 0.08, u) * smoothstep(1.06, 0.92, u));
+    return float3(r, g, b) * (smoothstep(-0.06, 0.08, u) * smoothstep(1.1, 0.98, u));
 }
 
 // The rainbow's light along a view ray (`distance`: to what the pixel shows): where rain
