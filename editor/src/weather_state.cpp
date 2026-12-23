@@ -142,6 +142,7 @@ render::Sky weather_sky(const world::Lighting& lighting, const std::optional<wor
     sky.cloud_cover = w.cloud_cover;
     sky.cloud_density = w.cloud_density;
     sky.high_clouds = w.high_clouds;
+    sky.rainbow = w.rainbow;
     // (Heights from the weather's ground level: a mountain map's clouds over its passes.)
     const float level = std::isfinite(w.ground_level) ? std::clamp(w.ground_level, -10000.0f, 10000.0f) : 0.0f;
     sky.cloud_base = level + w.cloud_base;

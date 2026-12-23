@@ -3055,7 +3055,15 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   moon's light at night) plus a little of the sky's, brightest round the
   sun, never hiding all behind them, each fibre size given way to the map's
   mean where a pixel spans its texels (no shimmer at the horizon), off with
-  the clouds, under a shut deck and from above their height. The scene's
+  the clouds, under a shut deck and from above their height. The rainbow
+  (`Weather::rainbow`, 1 by default; `rainbow` in sky_common.slang, after the
+  clouds and fog in `under_sky`) is light added round the point opposite the
+  sun where rain falls (`Sky::rain`) in the sun's light (the cloud shadow a
+  kilometre along the ray: none under a shut deck, one in a shower's gap):
+  the bow at 40.6 to 42.4 degrees, red outside, a fainter second at 50.4 to
+  53.6 the other way round, the sky a little lighter inside the first; whole
+  past 2.5 km of rain, nothing before things nearer than 150 m, none by the
+  moon. No texture, a few lines a pixel inside the two rings. The scene's
   `sun_color` is the sun's on the ground on a clear day:
   `world::sun_above_air` puts back what the air takes at 60 degrees for
   the sky's `sun_top` and `weather_light`, so noon is not reddened twice.

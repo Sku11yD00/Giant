@@ -51,6 +51,8 @@ static const uint k_storms_at = 432u; // (each 48 bytes)
 // A lightning bolt come down to the ground (gpu_layout.h SkyParams::bolt_light, after the
 // storms): its light and nearest distance, then k_bolt_points points and k_bolt_runs balls.
 static const uint k_bolt_at = k_storms_at + k_max_storms * 48u;
+// (After the bolt's light, its 172 points, 28 balls and bound: gpu_layout.h's SkyParams::rainbow.)
+static const uint k_rainbow_at = k_bolt_at + 16u + 172u * 16u + 28u * 16u + 16u;
 // The physical sky's tables (sizes the CPU makes them): light scattered
 // many times by height and the sun's height; the air over the view
 // (k_aerial_size froxels across, up and deep, the slices side by side).
@@ -144,6 +146,7 @@ struct Sky {
     float bolt_near;      // metres to its nearest point
     uint bolt_buffer;     // its points and balls (bolt_glow): the params' buffer
     uint bolt_offset;     // and where in it
+    float rainbow;        // 0 to 1: how plain the rainbow is where rain falls in the sun
     float flash;          // lightning's light on the land now (the fog's share: fog_color)
     float night;          // night vision's amount (common.slang night_seen), for the sky's own
     float2 billow_xz;     // the camera's place in the billows (metres, wrapped at a whole number of each repeat)
@@ -293,6 +296,7 @@ Sky load_sky(uint descriptor, uint offset) {
     s.high_at = r27.zw;
     s.bolt_buffer = descriptor;
     s.bolt_offset = offset + k_bolt_at + 16u;
+    s.rainbow = load4(b, offset + k_rainbow_at).x;
     return s;
 }
 
@@ -1947,6 +1951,48 @@ float bolt_segment(float3 p0, float3 p1, float3 dir, float distance, float pixel
     const float out_to = saturate(1.0 - off / k_bolt_glow);
     const float g = off / k_bolt_glow_core;
     return core + k_bolt_glow_light * out_to * out_to / (1.0 + g * g);
+}
+
+// --- The rainbow --------------------------------------------------------------
+
+static const float k_rainbow_light = 0.05;  // of the sun's light, at the bow's brightest
+static const float k_rainbow_from = 150.0;  // metres: nearer than this no bow is seen before a thing
+static const float k_rainbow_whole = 2500.0; // and from here it is whole (rain enough before it)
+
+// The colour across a bow: `u` 0 at its violet edge to 1 at its red.
+float3 rainbow_colors(float u) {
+    const float r = smoothstep(0.4, 0.8, u) + 0.35 * saturate(1.0 - abs(u - 0.02) / 0.14);
+    const float g = saturate(1.0 - abs(u - 0.52) / 0.36);
+    const float b = saturate(1.0 - abs(u - 0.2) / 0.3);
+    return float3(r, g * g * (3.0 - 2.0 * g), b) * (smoothstep(-0.15, 0.12, u) * smoothstep(1.2, 0.9, u));
+}
+
+// The rainbow's light along a view ray (`distance`: to what the pixel shows): where rain
+// falls in the sun's light, round the point opposite the sun: the bow at 40.6 (violet) to
+// 42.4 degrees (red), the second, fainter and the other way round, at 50.4 to 53.6, and the
+// sky a little lighter inside the first. Added over the scene: the drops that make it are
+// between the eye and what lies far off, so near things stand before it. By the sun alone
+// (the moon's is too faint to be seen in colour), and only in the sun: under a shut deck
+// there is none, in a shower's gap there is.
+float3 rainbow(Sky s, float3 dir, float distance) {
+    if (s.rainbow <= 0.0 || s.rain <= 0.0 || s.moon > 0.5 || distance <= k_rainbow_from) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    const float c = dot(dir, -s.sun_direction);
+    if (c < 0.57 || c > 0.81) {
+        return float3(0.0, 0.0, 0.0); // (within 36 to 55 degrees of the point opposite the sun)
+    }
+    const float a = acos(c) * 57.29578;
+    float3 bow = rainbow_colors((a - 40.6) / 1.8);
+    bow += rainbow_colors((53.6 - a) / 3.2) * 0.3;
+    bow += float3(1.0, 1.0, 1.0) * (0.06 * smoothstep(36.0, 40.4, a) * smoothstep(41.2, 40.4, a));
+    const float rain = saturate(s.rain * 3.0);
+    const float depth = saturate((min(distance, k_rainbow_whole) - k_rainbow_from) / (k_rainbow_whole - k_rainbow_from));
+    // (The sun on the rain out there, a kilometre along the ray: a deck's shade ends it.)
+    // (Whole in the open sun, none in a deck's grey light: a thin deck's tenth of sun makes no bow.)
+    const float lit = smoothstep(0.3, 0.8, cloud_shadow(s, dir * 1000.0));
+    const float seen = fog_transmittance(s, dir, 600.0);
+    return s.sun_light * bow * (k_rainbow_light * s.rainbow * rain * depth * lit * seen);
 }
 
 // A lightning bolt's light along a view ray (`distance`: to what the pixel

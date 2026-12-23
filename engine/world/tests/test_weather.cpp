@@ -132,6 +132,40 @@ GIANT_TEST("weather: saved with scenes and worlds, strictly") {
     GIANT_CHECK(load_scene(unknown, loaded).has_value());
 }
 
+GIANT_TEST("weather: the rainbow is a value of its own: whole by default, checked, blended and saved") {
+    const Weather plain;
+    GIANT_CHECK(plain.rainbow == 1.0f);
+    for (const std::string_view name : weather_preset_names()) {
+        GIANT_CHECK(weather_preset(name)->rainbow == 1.0f); // (where rain meets sun is the sky's business, not a preset's)
+    }
+    Weather a = plain, b = plain;
+    a.rainbow = 0.0f;
+    GIANT_CHECK(blend(a, b, 0.0f).rainbow == 0.0f && blend(a, b, 1.0f).rainbow == 1.0f);
+    GIANT_CHECK(std::abs(blend(a, b, 0.25f).rainbow - 0.25f) < 1e-6f);
+    Weather bad = plain;
+    for (const float v : {-0.1f, 1.1f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+        bad.rainbow = v;
+        GIANT_CHECK(check_weather(bad).has_value());
+    }
+    GIANT_CHECK(!check_weather(a).has_value());
+    Scene scene;
+    scene.weather = plain;
+    scene.weather->rainbow = 0.25f;
+    Scene loaded;
+    GIANT_CHECK(!load_scene(save_scene(scene), loaded).has_value());
+    GIANT_CHECK(loaded.weather.has_value() && loaded.weather->rainbow == 0.25f);
+    // A scene saved before there was one has the default's.
+    std::string old = save_scene(scene);
+    const usize at = old.find("\"rainbow\"");
+    GIANT_CHECK(at != std::string::npos);
+    if (at != std::string::npos) {
+        old.erase(at, old.find(',', at) - at + 1);
+        Scene before;
+        GIANT_CHECK(!load_scene(old, before).has_value());
+        GIANT_CHECK(before.weather.has_value() && before.weather->rainbow == 1.0f);
+    }
+}
+
 GIANT_TEST("weather: high clouds are a value of their own: on by default, few on a clear day, checked, blended and saved") {
     const Weather plain;
     GIANT_CHECK(plain.high_clouds > 0.0f && plain.high_clouds <= 1.0f); // (there by default)
@@ -784,6 +818,7 @@ GIANT_TEST("weather: light, haze, ground and storms stay numbers in range whatev
         w.cloud_cover = value(0.0f, 1.0f);
         w.cloud_density = value(0.0f, 1.0f);
         w.high_clouds = value(0.0f, 1.0f);
+        w.rainbow = value(0.0f, 1.0f);
         w.cloud_base = value(100.0f, 10000.0f);
         w.cloud_thickness = value(100.0f, 10000.0f);
         w.haze = value(0.0f, 10.0f);

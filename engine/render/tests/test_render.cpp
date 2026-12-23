@@ -4143,6 +4143,123 @@ GIANT_TEST("render: d3d12 high clouds are pale wisps over a clear sky, drawn out
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 a rainbow stands round the point opposite the sun where rain falls in its light: red outside, none without rain, at 0, or by the moon") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 192, k_h = 128;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.air_light = false;
+    frame.settings.air_dust = 0.0f;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.view.vertical_fov_degrees = 100.0f;
+    // (The sun straight overhead and the view straight down: the point opposite the sun is
+    // the picture's middle, the bow a ring round it, 42 degrees out: 47 pixels of the 64 to
+    // the picture's top at this field of view.)
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(-90.0f));
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {2.0f, 1.9f, 1.8f};
+    frame.lighting.sky_light = {0.5f, 0.6f, 0.8f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    frame.sky.on = true;
+    frame.sky.sun_top = {3.0f, 3.0f, 3.0f};
+    frame.sky.cloud_cover = 0.0f;
+    frame.sky.time = 10.0;
+    frame.sky.rain = 0.6f;
+    const auto draw = [&] {
+        for (int i = 0; i < 6; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    struct Seen {
+        long differ = 0;   // pixels plainly not as without the bow
+        long lighter = 0;  // of them, lighter
+        long inside = 0;   // of them, well inside the ring (under 30 pixels from the middle)
+        double red_at = 0.0;  // how far out the bow's red lies, in pixels (weighted by red over blue)
+        double blue_at = 0.0; // and its blue
+    };
+    const auto compare = [&](const std::vector<u8>& with, const std::vector<u8>& bare) {
+        Seen seen;
+        if (with.size() != usize{k_w} * k_h * 4 || bare.size() != with.size()) return seen;
+        double red = 0.0, blue = 0.0;
+        for (u32 y = 0; y < k_h; ++y) {
+            for (u32 x = 0; x < k_w; ++x) {
+                const usize i = (static_cast<usize>(y) * k_w + x) * 4;
+                const int dr = with[i] - bare[i], dg = with[i + 1] - bare[i + 1], db = with[i + 2] - bare[i + 2];
+                const int d = dr + dg + db;
+                const double out = std::hypot(static_cast<double>(x) + 0.5 - k_w * 0.5, static_cast<double>(y) + 0.5 - k_h * 0.5);
+                seen.differ += std::abs(d) > 6 ? 1 : 0;
+                seen.lighter += d > 6 ? 1 : 0;
+                seen.inside += std::abs(d) > 6 && out < 30.0 ? 1 : 0;
+                // (The first bow alone, 40 to 56 pixels out: the second's colours run the other way.)
+                if (out > 40.0 && out < 56.0) {
+                    const double r = std::max(dr - db, 0), b = std::max(db - dr, 0);
+                    red += r;
+                    blue += b;
+                    seen.red_at += r * out;
+                    seen.blue_at += b * out;
+                }
+            }
+        }
+        seen.red_at = red > 0.0 ? seen.red_at / red : 0.0;
+        seen.blue_at = blue > 0.0 ? seen.blue_at / blue : 0.0;
+        return seen;
+    };
+    frame.sky.rainbow = 0.0f;
+    const std::vector<u8> none = draw();
+    frame.sky.rainbow = 1.0f;
+    const std::vector<u8> full = draw();
+    GIANT_CHECK(none.size() == usize{k_w} * k_h * 4);
+    const Seen bow = compare(full, none);
+    // No rain: none. (Against the same sky with the rainbow at 0.)
+    frame.sky.rain = 0.0f;
+    const std::vector<u8> dry_with = draw();
+    frame.sky.rainbow = 0.0f;
+    const Seen dry = compare(dry_with, draw());
+    // By the moon: none.
+    frame.sky.rain = 0.6f;
+    frame.sky.moon = true;
+    const std::vector<u8> moon_none = draw();
+    frame.sky.rainbow = 1.0f;
+    const Seen moon = compare(draw(), moon_none);
+    std::printf("rainbow: %ld pixels differ (%ld lighter, %ld inside the ring), red %.1f pixels out, blue %.1f; without rain %ld, by the moon %ld\n",
+                bow.differ, bow.lighter, bow.inside, bow.red_at, bow.blue_at, dry.differ, moon.differ);
+    GIANT_CHECK(bow.differ > 300);            // a ring of it (the first bow alone is some 600 pixels)
+    GIANT_CHECK(bow.lighter == bow.differ);   // light added, nothing darkened
+    GIANT_CHECK(bow.inside == 0);             // a ring, not a disc
+    GIANT_CHECK(bow.red_at > bow.blue_at + 0.5 && bow.blue_at > 40.0); // red on the outside
+    GIANT_CHECK(dry.differ == 0);
+    GIANT_CHECK(moon.differ == 0);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 ground above a cloud deck is not in its shadow; fog stands on its floor") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
