@@ -7095,9 +7095,9 @@ and troughs flatten; an inverse Fourier transform (two a cascade) gives
 each square's heights and moves, and central differences their slopes and
 how far the moves draw the surface together. Where a cascade's surface
 is drawn to under a share of its still area that rises with the wind
-(0.70 in a calm, 0.82 in a gale, 0.86 at most) its waves break and lay foam, which stays
+(0.72 in a calm, 0.86 from 20 m/s) its waves break and lay foam, which stays
 in the field where it was laid and fades over about five seconds: a breeze
-leaves the sea dark, a fresh wind whitens about a two-hundredth of it and a
+leaves the sea dark, a fresh wind whitens about a hundredth of it and a
 gale about a fifteenth, in patches that trail off behind the crests that
 made them. The wind eases in over 8 seconds; a wave's
 phase only ever moves by its own speed, so nothing jumps. The editor

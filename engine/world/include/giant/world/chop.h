@@ -36,12 +36,12 @@ inline constexpr std::array<float, k_chop_cascades> k_chop_tiles{97.0f, 17.0f, 3
 inline constexpr float k_chop_longest = 26.0f; // metres: the first cascade's longest waves (longer: the swell's)
 inline constexpr float k_chop_pinch = 1.0f;    // how far the water moves sideways, of the circles' full radius
 // Whitecaps: a cascade's surface drawn together to under `fold` of its still area breaks (all foam
-// k_chop_fold_soft further). The fold rises with the wind, 0.70 + 0.006 a m/s (to 0.86), so a breeze leaves
-// the sea dark, a fresh wind about a two-hundredth of it white, a gale (20 m/s) about a fifteenth and a storm a quarter.
+// k_chop_fold_soft further). The fold rises with the wind, 0.72 + 0.007 a m/s (to 0.86), so a breeze leaves
+// the sea dark, a fresh wind (9 m/s) about a hundredth of it white, a gale (16 m/s) about a fifteenth.
 // (The cascades are as steep in any wind over a breeze, so the fold alone makes the wind's difference.).
 // The longest cascade's waves break, and the next's a little; ripples do not.
-inline constexpr float k_chop_fold_calm = 0.70f;
-inline constexpr float k_chop_fold_wind = 0.006f;
+inline constexpr float k_chop_fold_calm = 0.72f;
+inline constexpr float k_chop_fold_wind = 0.007f;
 inline constexpr float k_chop_fold_most = 0.86f;
 inline constexpr float k_chop_fold_soft = 0.06f;
 inline constexpr double k_chop_foam_life = 5.0; // seconds foam takes to fade to about a third

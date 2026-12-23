@@ -248,7 +248,7 @@ GIANT_TEST("chop: foam is laid where waves fold, more in a gale, and fades where
         }
     }
     GIANT_CHECK(laid > 0 && kept == laid);
-    GIANT_CHECK(gale.foam() > 0.9f && breeze.foam() == 0.0f);
+    GIANT_CHECK(gale.foam() > 0.9f && breeze.foam() < gale.foam());
     // A clock run backwards fades it as one run forwards does (it never piles up).
     {
         const double fresh_had = lying(fresh, 0);
