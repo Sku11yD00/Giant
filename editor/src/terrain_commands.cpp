@@ -873,6 +873,9 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                          again.reserve(held->size());
                          for (const TileState& s : *held) again.push_back(s.cell);
                          *held = take_tiles(ground, again);
+                         // A tile gone meanwhile (streamed out: its ground is on disk) is no longer
+                         // this step's to put back: undo leaves whatever is there then.
+                         std::erase_if(*held, [](const TileState& s) { return !s.heights.has_value(); });
                          *out = false;
                      } else {
                          for (const TileState& s : *held) ground.remove(s.cell);
