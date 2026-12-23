@@ -1,0 +1,200 @@
+(the window is a background one: never focused, so Windows may give it less time than a window in front; the budgets were set in front)
+{
+  "adapter": "NVIDIA GeForce RTX 5090 (d3d12)",
+  "pixels": [
+    2560,
+    1440
+  ],
+  "shed": 54,
+  "roof near": 55,
+  "roof far": 56,
+  "table": 57,
+  "ball": 58,
+  "create probe roof rope": 59,
+  "create probe roof chain": 60,
+  "create probe table chain": 61,
+  "create probe ball rope": 62,
+  "create probe through rope": 63,
+  "ropes_settled": {
+    "ropes": null,
+    "simulated": 5,
+    "asleep": 0,
+    "grounded": 44,
+    "solids": 6,
+    "touching": 0,
+    "resets": 0
+  },
+  "line probe roof rope": {
+    "asleep": false,
+    "drawn": true,
+    "grounded": 0,
+    "id": 59,
+    "metres": 7.700000286102295,
+    "solids": 6,
+    "spacing": 0.14807692170143127,
+    "touching": 0
+  },
+  "line probe roof chain": {
+    "asleep": false,
+    "drawn": true,
+    "grounded": 0,
+    "id": 60,
+    "metres": 7.700000286102295,
+    "solids": 6,
+    "spacing": 0.14807692170143127,
+    "touching": 0
+  },
+  "line probe table chain": {
+    "asleep": false,
+    "drawn": true,
+    "grounded": 20,
+    "id": 61,
+    "metres": 7.5,
+    "solids": 4,
+    "spacing": 0.15000000596046448,
+    "touching": 0
+  },
+  "line probe ball rope": {
+    "asleep": false,
+    "drawn": true,
+    "grounded": 0,
+    "id": 62,
+    "metres": 3.6000001430511475,
+    "solids": 2,
+    "spacing": 0.15000000596046448,
+    "touching": 0
+  },
+  "line probe through rope": {
+    "asleep": false,
+    "drawn": true,
+    "grounded": 24,
+    "id": 63,
+    "metres": 7.200000286102295,
+    "solids": 4,
+    "spacing": 0.15000000596046448,
+    "touching": 0
+  },
+  "picture_front": {
+    "saved_to": "C:\\Users\\gagem\\Downloads\\giant-editor-windows\\ropes2\\pkg\\screenshots\\rope_roof_front.png",
+    "median_ms": 8.35,
+    "worst_ms": 10.1
+  },
+  "camera_side": {
+    "fly_speed": 8.0,
+    "pitch": -10.635092735290527,
+    "position": [
+      3.0,
+      24.829999923706055,
+      22.5
+    ],
+    "vertical_fov_degrees": 60.0,
+    "yaw": 55.71311950683594
+  },
+  "picture_side": {
+    "saved_to": "C:\\Users\\gagem\\Downloads\\giant-editor-windows\\ropes2\\pkg\\screenshots\\rope_roof_side.png",
+    "median_ms": 9.35,
+    "worst_ms": 10.48
+  },
+  "camera_top": {
+    "fly_speed": 8.0,
+    "pitch": -47.50265884399414,
+    "position": [
+      -10.0,
+      31.329999923706055,
+      22.5
+    ],
+    "vertical_fov_degrees": 60.0,
+    "yaw": -14.036242485046387
+  },
+  "picture_top": {
+    "saved_to": "C:\\Users\\gagem\\Downloads\\giant-editor-windows\\ropes2\\pkg\\screenshots\\rope_roof_top.png",
+    "median_ms": 8.45,
+    "worst_ms": 10.32
+  },
+  "camera_back": {
+    "fly_speed": 8.0,
+    "pitch": -5.9061408042907715,
+    "position": [
+      -18.0,
+      23.829999923706055,
+      26.0
+    ],
+    "vertical_fov_degrees": 60.0,
+    "yaw": -43.602813720703125
+  },
+  "push": {
+    "pushed": true
+  },
+  "picture_pushed": {
+    "saved_to": "C:\\Users\\gagem\\Downloads\\giant-editor-windows\\ropes2\\pkg\\screenshots\\rope_roof_pushed.png",
+    "median_ms": 8.47,
+    "worst_ms": 9.87
+  },
+  "ropes_after_push": {
+    "ropes": null,
+    "simulated": 5,
+    "asleep": 0,
+    "grounded": 44,
+    "solids": 6,
+    "touching": 9,
+    "resets": 0
+  },
+  "table_moved": {
+    "alpha_cutoff": 0.0,
+    "base_color": [
+      0.800000011920929,
+      0.800000011920929,
+      0.800000011920929
+    ],
+    "body": "fixed",
+    "canopy": 0.0,
+    "casts_shadow": true,
+    "emissive": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "flutter": 0.0,
+    "glass": false,
+    "id": 57,
+    "metallic": 0.0,
+    "name": "probe table",
+    "position": [
+      -3.0,
+      20.829999923706055,
+      25.5
+    ],
+    "refraction": 0.05000000074505806,
+    "rotation": {
+      "pitch": -0.0,
+      "roll": 0.0,
+      "yaw": 0.0
+    },
+    "roughness": 0.5,
+    "scale": [
+      2.0,
+      1.0,
+      1.2000000476837158
+    ],
+    "shape": "cube",
+    "surface": "standard",
+    "sway": 0.0,
+    "translucency": 0.0,
+    "two_sided": false,
+    "visible": true
+  },
+  "picture_table_gone": {
+    "saved_to": "C:\\Users\\gagem\\Downloads\\giant-editor-windows\\ropes2\\pkg\\screenshots\\rope_roof_table_gone.png",
+    "median_ms": 8.51,
+    "worst_ms": 12.94
+  },
+  "ropes_last": {
+    "ropes": null,
+    "simulated": 5,
+    "asleep": 0,
+    "grounded": 44,
+    "solids": 6,
+    "touching": 0,
+    "resets": 0
+  }
+}
