@@ -356,6 +356,26 @@ float terrain_patch_weight(float4 patch, uint way) {
            ((way & 4u) != 0u ? patch.z : 1.0 - patch.z) * ((way & 8u) != 0u ? patch.w : 1.0 - patch.w);
 }
 
+// Across a patch's edge whole stones win: the ways' shares of a pixel (`w`: up to four, adding up
+// to 1, 0 for a way not there) by how high each way's image stands there (`h`: 0 to 1, its
+// brightness against its average), so the higher one covers the other over most of the edge and
+// two different stones are not seen through each other. `sharp` 0: the plain shares (where the
+// edge is a pixel or two wide, far off: no hard line to crawl), 1: all of it. As
+// world::terrain_patch_shares.
+static const float k_patch_height = 1.0; // how far a way a whole image higher reaches into the other's side, in shares
+static const float k_patch_soft = 0.25;  // the shares over which one way gives over to the next
+float4 terrain_patch_shares(float4 w, float4 h, float sharp) {
+    const float4 there = step(1e-6, w);
+    const float4 e = w + k_patch_height * h;
+    const float4 held = lerp(float4(-1.0, -1.0, -1.0, -1.0), e, there);
+    const float top = max(max(held.x, held.y), max(held.z, held.w));
+    const float4 over = max(e - (top - k_patch_soft), 0.0) * there;
+    const float sum = over.x + over.y + over.z + over.w;
+    return sum > 0.0 ? lerp(w, over / sum, saturate(sharp)) : w;
+}
+// How wide a patch's edge is, in repeats (about: the noise crosses k_patch_edge either side in this much).
+static const float k_patch_edge_repeats = 0.03;
+
 // Whether a layer's images lie in patches (world::terrain_layer_patches), and it has any.
 bool terrain_patched(TerrainLayer l) {
     return (l.textures.w & k_layer_patches) != 0u && l.far_tiling > 1.01 && (l.textures.x != k_no_texture || l.textures.y != k_no_texture || l.textures.z != k_no_texture);
@@ -796,6 +816,30 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                     else edge_b = 1u << e;
                 }
             }
+            // Over a patch's edge the ways are weighed by their images' heights (terrain_patch_shares): kept
+            // here until all of a pixel's ways are read. (Only with a colour image: its brightness is the height.)
+            const bool stones = edge_a != 0u && l.textures.x != k_no_texture;
+            float mean_luma = 1.0;
+            float stones_sharp = 0.0;
+            if (stones) {
+                mean_luma = dot(read_texture_nonuniform(l.textures.x).SampleLevel(get_sampler(k_sampler_anisotropic_wrap), float2(0.5, 0.5), 16.0).rgb,
+                                float3(0.2126, 0.7152, 0.0722));
+                // (All of it where the edge is 8 pixels wide and more, none under 2.)
+                stones_sharp = saturate((k_patch_edge_repeats * l.tiling / max(pick_size, 1e-6) - 2.0) / 6.0);
+            }
+            float3 way_c[4];
+            float3 way_n[4];
+            float way_r[4];
+            float way_a[4];
+            float4 way_w = float4(0.0, 0.0, 0.0, 0.0);
+            float4 way_h = float4(0.0, 0.0, 0.0, 0.0);
+            [unroll]
+            for (uint j = 0; j < 4; ++j) {
+                way_c[j] = float3(0.0, 0.0, 0.0);
+                way_n[j] = float3(0.0, 0.0, 0.0);
+                way_r[j] = 0.0;
+                way_a[j] = 0.0;
+            }
             // (One size for most pixels; the next one too where it is fading in.)
             [unroll]
             for (uint s = 0; s < 2; ++s) {
@@ -833,7 +877,12 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                             const float2 ux = above ? terrain_turn(gx.xz, lie.zw) : (k == 1u ? float2(gx.z, -gx.y) : float2(gx.x, -gx.y));
                             const float2 uy = above ? terrain_turn(gy.xz, lie.zw) : (k == 1u ? float2(gy.z, -gy.y) : float2(gy.x, -gy.y));
                             float3 ck = l.color;
-                            if (l.textures.x != k_no_texture) ck *= terrain_sample(l.textures.x, uv, ux, uy).rgb;
+                            float luma = 0.0;
+                            if (l.textures.x != k_no_texture) {
+                                const float3 image = terrain_sample(l.textures.x, uv, ux, uy).rgb;
+                                luma = dot(image, float3(0.2126, 0.7152, 0.0722));
+                                ck *= image;
+                            }
                             float rk = l.rough;
                             float ak = 1.0;
                             if (l.textures.z != k_no_texture) {
@@ -841,18 +890,41 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                                 rk *= ra.x;
                                 if (has_ao) ak = lerp(mean_ao, ra.y, hollow);
                             }
+                            float3 nk = float3(0.0, 0.0, 0.0);
                             if (l.textures.y != k_no_texture) {
                                 // Green up: +y is up the texture (-v). Turned into the world along the plane's axes
                                 // (above: u runs along (cosine, -sine) on x and z, v along (sine, cosine)).
                                 const float2 t = (terrain_sample(l.textures.y, uv, ux, uy).rg * 2.0 - 1.0) * bend;
-                                nb += bw * (above ? float3(t.x * lie.z - t.y * lie.w, 0.0, -t.x * lie.w - t.y * lie.z)
-                                                  : (k == 1u ? float3(0.0, t.y, t.x) : float3(t.x, t.y, 0.0)));
+                                nk = above ? float3(t.x * lie.z - t.y * lie.w, 0.0, -t.x * lie.w - t.y * lie.z)
+                                           : (k == 1u ? float3(0.0, t.y, t.x) : float3(t.x, t.y, 0.0));
                             }
-                            c += bw * ck;
-                            r += bw * rk;
-                            ao += bw * ak;
+                            if (stones && at == 0u && above) {
+                                const uint j = k == 0u ? 0u : k - 2u;
+                                way_c[j] = ck;
+                                way_n[j] = nk;
+                                way_r[j] = rk;
+                                way_a[j] = ak;
+                                way_w[j] = bw;
+                                way_h[j] = saturate(0.5 * luma / max(mean_luma, 1e-4));
+                            } else {
+                                c += bw * ck;
+                                r += bw * rk;
+                                nb += bw * nk;
+                                ao += bw * ak;
+                            }
                         }
                     }
+                }
+            }
+            const float ways = way_w.x + way_w.y + way_w.z + way_w.w;
+            if (ways > 0.0) {
+                const float4 shares = terrain_patch_shares(way_w / ways, way_h, stones_sharp) * ways;
+                [unroll]
+                for (uint j = 0; j < 4; ++j) {
+                    c += shares[j] * way_c[j];
+                    r += shares[j] * way_r[j];
+                    nb += shares[j] * way_n[j];
+                    ao += shares[j] * way_a[j];
                 }
             }
             color += w[i] * c;

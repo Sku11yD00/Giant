@@ -1141,6 +1141,46 @@ GIANT_TEST("terrain patches: a patch is one of sixteen ways to lie, its edges th
     }
 }
 
+GIANT_TEST("terrain patches: across an edge the higher image wins, shares add up to 1, plain where not sharp") {
+    const auto sum = [](const std::array<float, 4>& a) { return a[0] + a[1] + a[2] + a[3]; };
+    // Mid-edge, two ways: the higher image takes it all; the same height shares it evenly.
+    std::array<float, 4> s = terrain_patch_shares({0.5f, 0.5f, 0.0f, 0.0f}, {0.8f, 0.3f, 0.0f, 0.0f}, 1.0f);
+    GIANT_CHECK(s[0] > 0.999f && s[1] < 0.001f && s[2] == 0.0f && s[3] == 0.0f);
+    s = terrain_patch_shares({0.5f, 0.5f, 0.0f, 0.0f}, {0.4f, 0.4f, 0.0f, 0.0f}, 1.0f);
+    GIANT_CHECK(std::abs(s[0] - 0.5f) < 1e-5f && std::abs(s[1] - 0.5f) < 1e-5f);
+    // A way not there never shows, however high its (unread) image.
+    s = terrain_patch_shares({0.7f, 0.3f, 0.0f, 0.0f}, {0.2f, 0.2f, 1.0f, 1.0f}, 1.0f);
+    GIANT_CHECK(s[2] == 0.0f && s[3] == 0.0f && std::abs(sum(s) - 1.0f) < 1e-5f);
+    // Deep in its own patch a way keeps it against any stone of the other's (shares further apart than a whole image's height).
+    s = terrain_patch_shares({0.05f, 0.95f, 0.0f, 0.0f}, {1.0f, 0.2f, 0.0f, 0.0f}, 1.0f);
+    GIANT_CHECK(s[1] > 0.3f); // (0.05 + 1 against 0.95 + 0.2: within the soft step, both show)
+    s = terrain_patch_shares({0.02f, 0.98f, 0.0f, 0.0f}, {0.6f, 0.4f, 0.0f, 0.0f}, 1.0f);
+    GIANT_CHECK(s[1] > 0.999f);
+    // One way alone: all of it. Not sharp: the plain shares; half sharp: half way there.
+    s = terrain_patch_shares({1.0f, 0.0f, 0.0f, 0.0f}, {0.1f, 0.9f, 0.9f, 0.9f}, 1.0f);
+    GIANT_CHECK(s[0] == 1.0f && s[1] == 0.0f);
+    const std::array<float, 4> plain{0.4f, 0.3f, 0.2f, 0.1f}, heights{0.1f, 0.9f, 0.5f, 0.5f};
+    s = terrain_patch_shares(plain, heights, 0.0f);
+    GIANT_CHECK(s == plain);
+    const std::array<float, 4> full = terrain_patch_shares(plain, heights, 1.0f);
+    s = terrain_patch_shares(plain, heights, 0.5f);
+    GIANT_CHECK(full[1] > 0.99f && std::abs(sum(full) - 1.0f) < 1e-5f); // (four ways: the highest takes it)
+    for (usize i = 0; i < 4; ++i) GIANT_CHECK(std::abs(s[i] - 0.5f * (plain[i] + full[i])) < 1e-5f);
+    // No jump along the way across an edge: a small step in the shares moves the result by little
+    // (at most the step over the soft part, and a bit).
+    float worst = 0.0f;
+    std::array<float, 4> before = terrain_patch_shares({0.0f, 1.0f, 0.0f, 0.0f}, {0.7f, 0.3f, 0.0f, 0.0f}, 1.0f);
+    for (int i = 1; i <= 1000; ++i) {
+        const float a = static_cast<float>(i) / 1000.0f;
+        const std::array<float, 4> now = terrain_patch_shares({a, 1.0f - a, 0.0f, 0.0f}, {0.7f, 0.3f, 0.0f, 0.0f}, 1.0f);
+        worst = std::max(worst, std::abs(now[0] - before[0]));
+        GIANT_CHECK(now[0] >= before[0] - 1e-6f); // (more of a way's patch never shows less of it)
+        before = now;
+    }
+    std::printf("    largest step across an edge in 1000: %.4f\n", static_cast<double>(worst));
+    GIANT_CHECK(worst < 0.012f);
+}
+
 GIANT_TEST("terrain patches: a way's place in the images: turned a quarter, moved, both; off without far tiling") {
     double u = 0.0, v = 0.0;
     terrain_patch_uv(0, 6.0, 10.0, 4.0, u, v);
