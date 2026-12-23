@@ -520,7 +520,7 @@ Renderer::~Renderer() {
                                       m_histogram_readback[2]}) {
         m_device.destroy(b);
     }
-    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_sky_multi,
+    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_sky_multi,
                                        m_sky_aerial, m_sky_aerial_through, m_sky_ambient, m_air_light}) {
         m_device.destroy(t);
     }
@@ -7488,6 +7488,73 @@ rhi::TextureHandle Renderer::draw_glass(rhi::CommandList& cmd, const FrameData& 
 // The chop's fields for this frame's seas: new ones (WaterChopInput::version) written into the textures
 // not read for longest (three sets in turn: the frames still on the GPU read the others), then where
 // they are and how they lie about the camera. `out.on` 0: no chop this frame.
+// A chop field into its texture with its smaller levels, each the mean of the four samples over it (far off
+// the waves average out).
+bool Renderer::write_chop_levels(rhi::TextureHandle t, std::span<const float> from) {
+    const usize floats = static_cast<usize>(k_water_chop_size) * k_water_chop_size * 4;
+    const std::span<const u8> bytes(reinterpret_cast<const u8*>(from.data()), from.size_bytes());
+    bool written = m_device.write_texture(t, 0, 0, bytes);
+    const float* above = from.data();
+    u32 side = k_water_chop_size;
+    usize at = 0;
+    m_chop_levels.resize(floats / 3 + 8);
+    for (u32 mip = 1; written && side > 1; ++mip) {
+        const u32 half = side / 2;
+        float* out_level = m_chop_levels.data() + at;
+        for (u32 j = 0; j < half; ++j) {
+            for (u32 i = 0; i < half; ++i) {
+                const float* a = above + (static_cast<usize>(2 * j) * side + 2 * i) * 4;
+                const float* b = a + static_cast<usize>(side) * 4;
+                float* o = out_level + (static_cast<usize>(j) * half + i) * 4;
+                for (u32 k = 0; k < 4; ++k) o[k] = 0.25f * (a[k] + a[k + 4] + b[k] + b[k + 4]);
+            }
+        }
+        const std::span<const u8> level(reinterpret_cast<const u8*>(out_level), static_cast<usize>(half) * half * 4 * sizeof(float));
+        written = m_device.write_texture(t, mip, 0, level);
+        above = out_level;
+        at += static_cast<usize>(half) * half * 4;
+        side = half;
+    }
+    return written;
+}
+
+// The ripples' fields (FrameInput::water_ripples) into `out`: written once, read from then on.
+void Renderer::water_ripples(const FrameInput& frame, gpu::WaterChop& out) {
+    if (!(frame.settings.water && frame.settings.water_ripples)) return;
+    if (!m_ripples_in) {
+        const WaterRipplesInput& in = frame.water_ripples;
+        const usize floats = static_cast<usize>(k_water_chop_size) * k_water_chop_size * 4;
+        for (u32 r = 0; r < k_water_ripple_fields; ++r) {
+            if (in.lean[r].size() != floats || !std::isfinite(in.tiles[r]) || !(in.tiles[r] > 0.001f) || !(in.tiles[r] < 1e5f)) return;
+        }
+        bool written = true;
+        for (u32 r = 0; r < k_water_ripple_fields; ++r) {
+            if (!m_ripples[r].valid()) {
+                rhi::TextureDesc desc;
+                desc.width = k_water_chop_size;
+                desc.height = k_water_chop_size;
+                desc.format = rhi::Format::rgba32_float;
+                desc.usage = rhi::TextureUsage::sampled;
+                desc.mips = rhi::full_mip_count(k_water_chop_size, k_water_chop_size);
+                desc.name = "water: ripples";
+                m_ripples[r] = m_device.create_texture(desc);
+            }
+            written = m_ripples[r].valid() && write_chop_levels(m_ripples[r], in.lean[r]) && written;
+        }
+        if (!written) return; // (asked again next frame)
+        m_ripples_in = true;
+        m_ripple_tiles = in.tiles;
+    }
+    for (u32 r = 0; r < k_water_ripple_fields; ++r) {
+        const double tile = m_ripple_tiles[r];
+        out.ripple[r] = m_device.read_descriptor(m_ripples[r]);
+        out.ripple_tile[r] = m_ripple_tiles[r];
+        out.ripple_at_x[r] = static_cast<float>(frame.view.position.x - std::floor(frame.view.position.x / tile) * tile);
+        out.ripple_at_z[r] = static_cast<float>(frame.view.position.z - std::floor(frame.view.position.z / tile) * tile);
+    }
+    out.on |= 2u;
+}
+
 void Renderer::water_chop(const FrameInput& frame, gpu::WaterChop& out) {
     out = {};
     const WaterChopInput& chop = frame.water_chop;
@@ -7514,31 +7581,7 @@ void Renderer::water_chop(const FrameInput& frame, gpu::WaterChop& out) {
                     desc.name = lean ? "water: chop's lean" : "water: chop's move";
                     t = m_device.create_texture(desc);
                 }
-                // Its levels, each the mean of the four samples over it (far off the waves average out).
-                const std::span<const float> from = lean ? chop.lean[c] : chop.move[c];
-                const std::span<const u8> bytes(reinterpret_cast<const u8*>(from.data()), from.size_bytes());
-                written = t.valid() && m_device.write_texture(t, 0, 0, bytes) && written;
-                const float* above = from.data();
-                u32 side = k_water_chop_size;
-                usize at = 0;
-                m_chop_levels.resize(floats / 3 + 8);
-                for (u32 mip = 1; written && side > 1; ++mip) {
-                    const u32 half = side / 2;
-                    float* out_level = m_chop_levels.data() + at;
-                    for (u32 j = 0; j < half; ++j) {
-                        for (u32 i = 0; i < half; ++i) {
-                            const float* a = above + (static_cast<usize>(2 * j) * side + 2 * i) * 4;
-                            const float* b = a + static_cast<usize>(side) * 4;
-                            float* o = out_level + (static_cast<usize>(j) * half + i) * 4;
-                            for (u32 k = 0; k < 4; ++k) o[k] = 0.25f * (a[k] + a[k + 4] + b[k] + b[k + 4]);
-                        }
-                    }
-                    const std::span<const u8> level(reinterpret_cast<const u8*>(out_level), static_cast<usize>(half) * half * 4 * sizeof(float));
-                    written = m_device.write_texture(t, mip, 0, level);
-                    above = out_level;
-                    at += static_cast<usize>(half) * half * 4;
-                    side = half;
-                }
+                written = t.valid() && write_chop_levels(t, lean ? chop.lean[c] : chop.move[c]) && written;
             }
         }
         if (written) {
@@ -7701,9 +7744,15 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         std::memcpy(bytes + bed_at, &bed, sizeof bed);
         m_stats.water_bed = true;
     }
-    if (gpu::WaterChop chop{}; water_chop(frame, chop), chop.on != 0u) {
-        std::memcpy(bytes + chop_at, &chop, sizeof chop);
-        m_stats.water_chop = true;
+    {
+        gpu::WaterChop chop{};
+        water_chop(frame, chop);
+        water_ripples(frame, chop);
+        if (chop.on != 0u) {
+            std::memcpy(bytes + chop_at, &chop, sizeof chop);
+            m_stats.water_chop = (chop.on & 1u) != 0u;
+            m_stats.water_ripples = (chop.on & 2u) != 0u;
+        }
     }
     std::memcpy(bytes + swell_at, swell.data(), swell.size() * sizeof(gpu::SwellWave));
     std::memcpy(bytes + radii_at, radii.data(), radii.size() * sizeof(float));

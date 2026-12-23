@@ -7116,6 +7116,14 @@ where a pixel outgrows the pattern), lets the sun glow through peaks
 leaning to the eye, and smears the
 mirrored view by the slopes the pixel cannot show (each cascade's own
 steepness, by the level read). The chop dies away over shallows with the swell.
+Water that is no wind sea (lakes, ponds, rivers, a sea's shallows) takes
+its ripples from the same source (`RenderSettings::water_ripples`):
+`world::chop_ripples` makes the two finer cascades once, under two winds
+at right angles so they run no one way; the renderer keeps their slopes
+in two textures written once, and `water.slang`'s `ripple_slope` slides
+them over still water (a tile every turn of the surf's clock, each field
+twice, crossing) and carries them down running water from two starts
+cross-faded, scaled by the water's own waves and speed.
 Physics floats bodies on the swell alone, and the camera's waterline does
 not follow the chop: both are known gaps. Not timed on a GPU yet.
 

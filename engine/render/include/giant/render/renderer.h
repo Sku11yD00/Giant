@@ -1436,6 +1436,10 @@ struct RenderSettings {
     // water moved sideways under them so crests pinch, their slopes in its shine, whitecaps where they fold.
     // Off: the swell's few long waves alone.
     bool water_chop = true;
+    // Ripples on water that is no wind sea (FrameInput::water_ripples): lakes, ponds and rivers take their
+    // fine waves from a real sea's slopes, sliding over still water and carried down running water, in place
+    // of most of the few made-up waves. Off: those alone.
+    bool water_ripples = true;
     // Swaying (materials with sway or flutter, in FrameInput::wind): out to
     // wind_distance metres from the camera, fading out over its last
     // third; further away they stand still (and the far field and the
@@ -1651,6 +1655,15 @@ inline constexpr u32 k_water_chop_cascades = 3;
 inline constexpr u32 k_water_chop_size = 128;
 inline constexpr u64 k_water_chop_bytes_a_frame =
     u64{k_water_chop_cascades} * 2 * k_water_chop_size * k_water_chop_size * 4 * sizeof(float);
+// Ripples for water that is no wind sea (world::chop_ripples): k_water_ripple_fields squares of
+// k_water_chop_size samples a side repeating over `tiles` metres, four floats a sample: the rise a metre
+// along x and z, 0, and the slopes' root mean square. Copied to the GPU once (the first frame they are given
+// sound; later ones are taken to be the same). A span of another size or a tile not over 0: none.
+inline constexpr u32 k_water_ripple_fields = 2;
+struct WaterRipplesInput {
+    std::array<std::span<const float>, k_water_ripple_fields> lean;
+    std::array<float, k_water_ripple_fields> tiles{};
+};
 struct WaterChopInput {
     std::array<std::span<const float>, k_water_chop_cascades> move;
     std::array<std::span<const float>, k_water_chop_cascades> lean;
@@ -1899,6 +1912,7 @@ struct FrameInput {
     WaterShoreInput water_shore;
     // The seas' chop (see WaterChopInput).
     WaterChopInput water_chop;
+    WaterRipplesInput water_ripples;
     // Small foliage the GPU grows (the first k_max_foliage_kinds), and the
     // crush clock's tick now (1 to k_foliage_crush_ticks; 0: nothing bent).
     std::span<const FoliageKind> foliage;
@@ -2045,6 +2059,7 @@ struct RenderStats {
     bool water_shore = false;   // the shore map read by shading this frame (the ground wet by the water)
     bool water_bed = false;     // the sea read the ground's heights this frame (its shoaling, its breakers)
     bool water_chop = false;    // the seas were drawn with the chop's fields this frame
+    bool water_ripples = false; // the water was drawn with the ripples' fields this frame
     bool water_lips = false;    // the seas' breakers' lips' drawing was made (water_breakers, with the bed read; not from under water)
     u32 weather_cover_bodies = 0; // big bodies' capsules sheltering in it (k_cover_body_radius)
     u32 dust_puffs = 0;         // dust puffs drawn
@@ -2765,6 +2780,8 @@ private:
                                  rhi::TextureHandle light);
     void step_water_sim(rhi::CommandList& cmd, const FrameInput& frame);
     void water_chop(const FrameInput& frame, gpu::WaterChop& out);
+    void water_ripples(const FrameInput& frame, gpu::WaterChop& out);
+    bool write_chop_levels(rhi::TextureHandle t, std::span<const float> from);
     rhi::TextureHandle draw_water(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
                                   rhi::TextureHandle light);
     // Glass over `light` (resolve.slang's ps_glass, from the glass's own visibility buffer): the light to draw over next.
@@ -3167,6 +3184,9 @@ private:
     u32 m_chop_live = 0;
     u64 m_chop_version = 0; // the fields in [m_chop_live] (0: none)
     std::array<float, k_water_chop_cascades> m_chop_tiles{};
+    rhi::TextureHandle m_ripples[k_water_ripple_fields]; // WaterRipplesInput's, once written
+    bool m_ripples_in = false;
+    std::array<float, k_water_ripple_fields> m_ripple_tiles{};
     u32 m_shore_live = 0;
     u64 m_shore_version = 0;       // the map in m_shore[m_shore_live] (0: none)
     u64 m_shore_written_frame = ~u64{0}; // the frame the last was written in (none yet)

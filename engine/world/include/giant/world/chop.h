@@ -67,6 +67,15 @@ struct ChopField {
 // `size` a power of two, at least 2.
 void chop_transform(std::span<std::complex<float>> data, u32 size);
 
+// Ripples for water that is not a wind sea (lakes, ponds, rivers): the slopes of the chop's two finer
+// cascades (index 0: k_chop_tiles[1], 1: k_chop_tiles[2]) under a k_ripple_wind wind, made once, two seas
+// from winds at right angles laid over each other so they run no one way. Four floats a sample as a field's
+// `lean`: the rise a metre along x, along z, 0, and their root mean square (the same in every sample:
+// whoever reads them scales them to the ripples wanted). The same every time.
+inline constexpr u32 k_ripple_fields = 2;
+inline constexpr float k_ripple_wind = 6.0f;
+std::array<ChopField, k_ripple_fields> chop_ripples();
+
 class Chop {
 public:
     Chop();

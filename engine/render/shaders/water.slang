@@ -277,7 +277,7 @@ static const float k_shoal_rise = 0.3;     // how much higher the swell stands a
 // samples that repeat, each a band of wave lengths; `move` how far the water there is moved (along x, up,
 // along z; and x's move's slope along z), `lean` the height's slopes (x, z) and the moves' own (x's along
 // x, z's along z: under 0 where the surface is drawn together). Right before the bed in the upload.
-static const uint k_chop_bytes = 64u;      // gpu::WaterChop
+static const uint k_chop_bytes = 96u;      // gpu::WaterChop
 static const float k_chop_samples = 128.0; // a side (renderer.h's k_water_chop_size)
 static const float k_chop_mesh = 5.0;      // of the mesh's triangles across a cascade's middling wave for it to move the mesh (half that: not at all)
 static const float3 k_chop_middling = float3(0.09, 0.075, 0.075); // each cascade's middling wave, of its tile
@@ -285,6 +285,10 @@ static const float k_peak_glow = 0.1;      // of the sun's light a wave's peak p
 static const float k_peak_water = 1.5;     // metres of water that light crossed
 static const float k_peak_slope = 0.3;     // a face leaning this much toward the eye glows in full
 static const float k_chop_rough = 0.5;     // of the slopes a pixel cannot show, as its reflection's tilt (one way of the two)
+static const float k_ripple_still = 0.05;   // still water's ripples' slopes (root mean square) at waves 1
+static const float k_ripple_run = 0.12;    // and water's running at k_ripple_full m/s or more
+static const float k_ripple_full = 3.0;
+static const float k_ripple_left = 0.4;    // what is left of the made-up waves under the ripples
 static const float k_chop_ripples = 0.3;   // what is left of the made-up ripples under the chop (they stand for what is finer than its samples)
 struct WaterChop {
     uint3 move;
@@ -292,7 +296,11 @@ struct WaterChop {
     float3 tile;
     float3 at_x;
     float3 at_z;
-    uint on;
+    uint on;            // bit 1: the chop's fields, bit 2: the ripples'
+    uint2 ripple;       // the ripples' slopes (world/chop.h's chop_ripples)
+    float2 ripple_tile;
+    float2 ripple_at_x;
+    float2 ripple_at_z;
 };
 WaterChop load_chop() {
     ByteAddressBuffer b = read_buffer(push.data);
@@ -304,6 +312,10 @@ WaterChop load_chop() {
     c.at_x = asfloat(b.Load3(at + 36u));
     c.at_z = asfloat(b.Load3(at + 48u));
     c.on = b.Load(at + 60u);
+    c.ripple = b.Load2(at + 64u);
+    c.ripple_tile = asfloat(b.Load2(at + 72u));
+    c.ripple_at_x = asfloat(b.Load2(at + 80u));
+    c.ripple_at_z = asfloat(b.Load2(at + 88u));
     return c;
 }
 float2 chop_uv(WaterChop c, uint k, float2 xz) {
@@ -366,6 +378,51 @@ ChopHere chop_at(WaterChop c, float2 xz, float footprint) {
     // Where the water is drawn together its slopes steepen with it.
     h.slope /= clamp(1.0 + 0.5 * pinch, 0.5, 1.5);
     return h;
+}
+
+// One of the ripples' fields at a place in it (metres), a pixel `footprint` wide: its slopes, of a root
+// mean square of one (far off they average away with the levels).
+float2 ripple_read(WaterChop c, uint r, float2 place, float footprint) {
+    Texture2D<float4> field = read_texture(c.ripple[r]);
+    const float level = clamp(log2(max(footprint, 1e-4) * k_chop_samples / c.ripple_tile[r]), 0.0, 7.0);
+    const float4 l = field.SampleLevel(get_sampler(k_sampler_linear_wrap), place / c.ripple_tile[r] + 0.5 / k_chop_samples, level);
+    return l.xy / max(l.w, 1e-4);
+}
+// The ripples on water that is no wind sea, at `xz` (camera-relative) where it runs at `flow`: slopes (of a
+// root mean square of about one: the caller's to scale) read from a real sea's (world/chop.h's
+// chop_ripples), not made up of a few sines. Still water: each field twice, slid one way and, turned a quarter,
+// the other, a tile every turn of the surf's clock (so nothing jumps as it starts again), which is about
+// the speed waves of their lengths run at. Running water: carried down with the flow from two starts half a
+// turn of the flow's clock apart, cross-faded, as flowing_normal's waves are.
+float2 ripple_slope(WaterChop c, float2 xz, float2 flow, float footprint) {
+    const float speed = length(flow);
+    float2 sum = float2(0.0, 0.0);
+    const float2 share = float2(0.75, 0.65);
+    if (speed < 1e-3) {
+        const float t = saturate(push.surf_clock / k_surf_period);
+        [unroll]
+        for (uint r = 0u; r < 2u; ++r) {
+            const float2 here = xz + float2(c.ripple_at_x[r], c.ripple_at_z[r]);
+            const float2 slid = float2(t * c.ripple_tile[r], 0.0);
+            const float2 a = ripple_read(c, r, here + slid, footprint);
+            // (Turned a quarter: its x is the world's -z, its z the world's x.)
+            const float2 b = ripple_read(c, r, float2(-here.y, here.x) + float2(0.37, 0.61) * c.ripple_tile[r] + slid, footprint);
+            sum += (a + float2(b.y, -b.x)) * (0.70710678 * share[r]);
+        }
+        return sum;
+    }
+    const float t0 = saturate(push.flow_clock / k_flow_period);
+    const float t1 = frac(t0 + 0.5);
+    const float w = abs(2.0 * t0 - 1.0);
+    const float running = smoothstep(0.0, 1.5, speed);
+    const float2 xz0 = xz - flow * ((t0 - 0.5) * k_flow_period);
+    const float2 xz1 = xz - flow * ((t1 - 0.5) * k_flow_period) + float2(3.7, -2.3) * running;
+    [unroll]
+    for (uint r = 0u; r < 2u; ++r) {
+        const float2 at = float2(c.ripple_at_x[r], c.ripple_at_z[r]);
+        sum += lerp(ripple_read(c, r, xz0 + at, footprint), ripple_read(c, r, xz1 + at, footprint), w) * share[r];
+    }
+    return sum * lerp(1.0, rsqrt(max((1.0 - w) * (1.0 - w) + w * w, 0.5)), running);
 }
 
 struct WaterBed {
@@ -774,7 +831,7 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
         chop = float3(p.xz, 0.0);
         const WaterChop wind_sea = load_chop();
         float3 chopped = float3(0.0, 0.0, 0.0);
-        if (wind_sea.on != 0u) {
+        if ((wind_sea.on & 1u) != 0u) {
             // The wind's shorter waves over the swell, dying away over the shallows with it (what rides the
             // swell without being the sea's own mesh, a river's plume: as its 2 m triangles can follow).
             chop.z = shoal * saturate(waves);
@@ -1777,10 +1834,20 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         wind_sea.pinch *= i.chop.z;
         wind_sea.rough *= i.chop.z;
     }
-    float3 n = flowing_normal(p.xz, (i.look & k_swell_bit) != 0u ? float2(0.0, 0.0) : flow, footprint,
-                              scale * lerp(1.0, k_chop_ripples, saturate(i.chop.z)), crest);
+    // Water that is no wind sea here (a lake, a river, a sea's shallows): ripples from a real sea's slopes,
+    // the made-up waves left only for the longer ones.
+    const WaterChop fields = load_chop();
+    const float2 carried = (i.look & k_swell_bit) != 0u ? float2(0.0, 0.0) : flow;
+    const float rippled = (fields.on & 2u) != 0u ? 1.0 - saturate(i.chop.z) : 0.0;
+    float3 n = flowing_normal(p.xz, carried, footprint,
+                              scale * lerp(1.0, k_chop_ripples, saturate(i.chop.z)) * lerp(1.0, k_ripple_left, rippled), crest);
     if (i.chop.z > 0.0) {
         n = normalize(n / max(n.y, 1e-3) - float3(wind_sea.slope.x, 0.0, wind_sea.slope.y));
+    }
+    if (rippled > 0.0 && scale > 0.0) {
+        const float2 ripples = ripple_slope(fields, p.xz, carried, footprint) *
+                               (rippled * scale * lerp(k_ripple_still, k_ripple_run, saturate(length(carried) / k_ripple_full)));
+        n = normalize(n / max(n.y, 1e-3) - float3(ripples.x, 0.0, ripples.y));
     }
     // Rain's rings where the sky is open over the water (the cover map's
     // shelter, where it is made; push.rain is 0 with the sky's weather off

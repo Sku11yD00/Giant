@@ -1029,6 +1029,9 @@ int run(const Options& options) {
     world::Chop sea_chop;                // the wind's shorter waves over it (made only while a sea with waves shows)
     JobSystem chop_jobs{2};              // (made beside the frame's own work: begun when the waves' clock moves, waited for when the frame is recorded)
     bool chop_begun = false;
+    // Ripples for water that is no wind sea: made once (the renderer copies them the first frame it draws water).
+    const std::array<world::ChopField, world::k_ripple_fields> water_ripples = world::chop_ripples();
+    static_assert(render::k_water_ripple_fields == world::k_ripple_fields);
     static_assert(render::k_water_chop_cascades == world::k_chop_cascades && render::k_water_chop_size == world::k_chop_size);
     static_assert(render::k_swell_waves == world::k_swell_waves);
     // `scene_target`: where the scene is drawn (none: not drawn this frame, an export's frame that
@@ -1324,6 +1327,10 @@ int run(const Options& options) {
         editor::pulse_glows(state, scene_frame.glow_entities, scene_frame.skin_glows, frame_lights);
         if (!pulses.pulsing().empty()) input.lights = frame_lights;
         input.skin_glows = scene_frame.skin_glows;
+        for (u32 r = 0; r < world::k_ripple_fields; ++r) {
+            input.water_ripples.lean[r] = water_ripples[r].lean;
+            input.water_ripples.tiles[r] = water_ripples[r].tile;
+        }
         // The wind's chop over the seas, at the waves' clock: made while a sea with waves shows.
         if (chop_begun && !(input.settings.water && input.settings.water_chop)) {
             sea_chop.finish(chop_jobs);

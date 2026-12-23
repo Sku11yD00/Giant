@@ -1475,6 +1475,30 @@ GIANT_TEST("water render: the sea's rings are fine out to 2 km and reach past th
     renderer->clear_foliage_ground();
     draw();
     GIANT_CHECK(!renderer->last_stats().water_bed);
+    // The ripples: read once sound fields are given (copied once: later frames need not give them again in
+    // full), not with water_ripples off, and not from spans of another size.
+    {
+        const std::vector<float> field(static_cast<usize>(k_water_chop_size) * k_water_chop_size * 4, 0.01f);
+        GIANT_CHECK(!renderer->last_stats().water_ripples);
+        frame.water_ripples.lean = {std::span<const float>(field).first(16), field};
+        frame.water_ripples.tiles = {17.0f, 3.1f};
+        draw();
+        GIANT_CHECK(!renderer->last_stats().water_ripples);
+        frame.water_ripples.lean = {field, field};
+        frame.water_ripples.tiles = {17.0f, 0.0f};
+        draw();
+        GIANT_CHECK(!renderer->last_stats().water_ripples);
+        frame.water_ripples.tiles = {17.0f, 3.1f};
+        draw();
+        GIANT_CHECK(renderer->last_stats().water_ripples);
+        frame.settings.water_ripples = false;
+        draw();
+        GIANT_CHECK(!renderer->last_stats().water_ripples);
+        frame.settings.water_ripples = true;
+        frame.water_ripples = {};
+        draw();
+        GIANT_CHECK(renderer->last_stats().water_ripples);
+    }
     // The chop: drawn with once sound fields are given, not with water_chop off, without a sea, or from
     // fields of another size, a bad tile or no version.
     {

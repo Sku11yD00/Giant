@@ -1100,6 +1100,7 @@ Json render_settings_json(const EditorState& state) {
             {"water_shoaling", state.render_settings.water_shoaling},
             {"water_breakers", state.render_settings.water_breakers},
             {"water_chop", state.render_settings.water_chop},
+            {"water_ripples", state.render_settings.water_ripples},
             {"last_frame",
              {{"instances", s.instances}, {"draws", s.draws}, {"post_draws", s.post_draws}, {"multisampled", s.multisampled}, {"samples", s.samples},
               {"clusters", s.clusters},
@@ -1195,7 +1196,7 @@ Json render_settings_json(const EditorState& state) {
                 {"lightning", s.lightning},
                 {"falling", s.falling},
                 {"wet_surfaces", s.wet_surfaces},
-                {"weather_cover", s.weather_cover}, {"wet_shores", s.water_shore}, {"water_bed", s.water_bed}, {"water_lips", s.water_lips}, {"water_chop", s.water_chop},
+                {"weather_cover", s.weather_cover}, {"wet_shores", s.water_shore}, {"water_bed", s.water_bed}, {"water_lips", s.water_lips}, {"water_chop", s.water_chop}, {"water_ripples", s.water_ripples},
                  {"cover_bodies", s.weather_cover_bodies}}}}}};
 }
 
@@ -2733,6 +2734,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "water_chop: the wind's thousands of shorter waves over the sea's swell, from a wind sea's spectrum: "
          "crests pinch, the surface glitters with their slopes, whitecaps where they fold (default on; off: the "
          "swell's few long waves alone; last_frame.sky.water_chop says whether seas were drawn with it). "
+         "water_ripples: lakes, ponds and rivers take their fine waves from a real sea's slopes, sliding over still "
+         "water and carried down running water (default on; off: a few made-up waves alone; "
+         "last_frame.sky.water_ripples says whether water was drawn with them). "
          "debug_view lighting shows the lit view in plain white (the light alone); shadow_search and "
          "shadow_filter show how the sun's soft shadow edge was found and filtered (see docs). "
          "View state: not undoable.",
@@ -2852,6 +2856,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"water_shoaling", {{"type", "boolean"}}},
                 {"water_breakers", {{"type", "boolean"}}},
                 {"water_chop", {{"type", "boolean"}}},
+                {"water_ripples", {{"type", "boolean"}}},
                 {"wind_distance", number(0, 100000, "Metres from the camera that swaying materials move in the "
                                                     "wind, fading out over the last third. 0: nothing sways. "
                                                     "Default 150.")},
@@ -3031,6 +3036,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.water_shoaling = args.value("water_shoaling", r.water_shoaling);
              r.water_breakers = args.value("water_breakers", r.water_breakers);
              r.water_chop = args.value("water_chop", r.water_chop);
+             r.water_ripples = args.value("water_ripples", r.water_ripples);
              r.wind_distance = args.value("wind_distance", r.wind_distance);
              r.grow_pixels = args.value("grow_pixels", r.grow_pixels);
              r.supersampling = args.value("supersampling", r.supersampling);

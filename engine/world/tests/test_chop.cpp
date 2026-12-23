@@ -258,3 +258,26 @@ GIANT_TEST("chop: foam is laid where waves fold, more in a gale, and fades where
     for (u32 i = 0; i < 40; ++i) gale.update({0.5f, 0.0f, 0.0f}, 104.1 + i * 3.0);
     GIANT_CHECK(lying(gale, 0) < 0.01 * had + 1e-4 && gale.foam() < 0.01f);
 }
+
+GIANT_TEST("chop: the ripples for lakes and rivers run no one way, are told their steepness, and are the same every time") {
+    const auto a = chop_ripples();
+    const auto b = chop_ripples();
+    for (u32 r = 0; r < k_ripple_fields; ++r) {
+        const ChopField& f = a[r];
+        GIANT_CHECK(f.tile == k_chop_tiles[r + 1]);
+        GIANT_CHECK(f.lean.size() == static_cast<usize>(k_chop_size) * k_chop_size * 4);
+        GIANT_CHECK(f.lean == b[r].lean);
+        double xx = 0.0, zz = 0.0;
+        for (usize i = 0; i < f.lean.size(); i += 4) {
+            GIANT_CHECK(std::isfinite(f.lean[i]) && std::isfinite(f.lean[i + 1]));
+            xx += static_cast<double>(f.lean[i]) * f.lean[i];
+            zz += static_cast<double>(f.lean[i + 1]) * f.lean[i + 1];
+            GIANT_CHECK(f.lean[i + 2] == 0.0f && f.lean[i + 3] == f.lean[3]);
+        }
+        const double samples = static_cast<double>(f.lean.size() / 4);
+        // (As steep along x as along z, within a fifth; and the steepness told is theirs together.)
+        GIANT_CHECK(xx > 0.8 * zz && zz > 0.8 * xx);
+        GIANT_CHECK(f.lean[3] > 0.03f && f.lean[3] < 0.5f);
+        GIANT_CHECK(std::fabs(std::sqrt((xx + zz) / samples) - f.lean[3]) < 1e-4);
+    }
+}

@@ -339,4 +339,30 @@ float Chop::height(double x, double z) const {
     return sum;
 }
 
+std::array<ChopField, k_ripple_fields> chop_ripples() {
+    Chop along, across;
+    along.update({k_ripple_wind, 0.0f, 0.0f}, 0.0);
+    across.update({0.0f, 0.0f, k_ripple_wind}, 0.0);
+    // (Eased in from a calm: asked again a minute on, the wind has all but arrived.)
+    along.update({k_ripple_wind, 0.0f, 0.0f}, 60.0);
+    across.update({0.0f, 0.0f, k_ripple_wind}, 77.0);
+    std::array<ChopField, k_ripple_fields> out;
+    for (u32 r = 0; r < k_ripple_fields; ++r) {
+        const ChopField& a = along.field(r + 1);
+        const ChopField& b = across.field(r + 1);
+        ChopField& f = out[r];
+        f.tile = a.tile;
+        f.lean.assign(a.lean.size(), 0.0f);
+        double squares = 0.0;
+        for (usize i = 0; i < f.lean.size(); i += 4) {
+            f.lean[i] = a.lean[i] + b.lean[i];
+            f.lean[i + 1] = a.lean[i + 1] + b.lean[i + 1];
+            squares += static_cast<double>(f.lean[i]) * f.lean[i] + static_cast<double>(f.lean[i + 1]) * f.lean[i + 1];
+        }
+        const float steep = static_cast<float>(std::sqrt(squares / static_cast<double>(f.lean.size() / 4)));
+        for (usize i = 3; i < f.lean.size(); i += 4) f.lean[i] = steep;
+    }
+    return out;
+}
+
 } // namespace giant::world
