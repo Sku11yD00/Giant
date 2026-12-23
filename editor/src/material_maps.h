@@ -263,9 +263,9 @@ inline ai::Json eye_schema() {
                                                "(Character Creator's Eye Corner Darkness Color). Default "
                                                "black."}}},
               {"white_brightness", number(0, 2, "How bright the white is drawn, of its colour "
-                                                "(Character Creator's ScleraBrightness). Default 1.")},
+                                                "(a Character Creator import: its ScleraBrightness^0.65). Default 1.")},
               {"iris_brightness", number(0, 2, "How bright the iris is drawn, of its colour "
-                                               "(Character Creator's Iris Color Brightness). Default 1.")},
+                                               "(a Character Creator import: 1.5 x its Iris Color Brightness). Default 1.")},
               {"shade_to", number(0, 1, "Where the shade is whole: uv from the eye's centre (0.02 "
                                         "and up), fading in from shade_from. 0 (default): from 1.5 "
                                         "iris radii out to the edge.")},

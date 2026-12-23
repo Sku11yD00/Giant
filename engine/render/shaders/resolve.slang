@@ -1802,7 +1802,9 @@ void eye_colors(Eye o, inout float3 base, inout float rough, inout float metal) 
         base = lerp(iris, base, sclera);
     }
     // (The white's and the iris's brightness, as Character Creator's eye draws them.)
-    base = min(base * lerp(o.iris_brightness, o.white_brightness, sclera), 1.0);
+    // (Past 1, all three scaled down together: a pale iris brightened keeps its hue.)
+    base *= lerp(o.iris_brightness, o.white_brightness, sclera);
+    base /= max(1.0, max(base.r, max(base.g, base.b)));
     // (The limbal ring: whole where the white starts to take over, fading out with the iris, so it
     // darkens the iris and never the white past its edge. Darkened out to 1.18 radii, it laid a grey
     // band round her iris: the owner's PC against Character Creator 5, 2026-12-23.)
