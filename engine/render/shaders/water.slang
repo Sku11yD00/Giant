@@ -281,6 +281,9 @@ static const uint k_chop_bytes = 64u;      // gpu::WaterChop
 static const float k_chop_samples = 128.0; // a side (renderer.h's k_water_chop_size)
 static const float k_chop_mesh = 5.0;      // of the mesh's triangles across a cascade's middling wave for it to move the mesh (half that: not at all)
 static const float3 k_chop_middling = float3(0.09, 0.075, 0.075); // each cascade's middling wave, of its tile
+static const float k_peak_glow = 0.1;      // of the sun's light a wave's peak passes on to the eye, looking straight toward the sun
+static const float k_peak_water = 2.5;     // metres of water that light crossed
+static const float k_peak_slope = 0.3;     // a face leaning this much toward the eye glows in full
 static const float k_chop_rough = 0.5;     // of the slopes a pixel cannot show, as its reflection's tilt (one way of the two)
 static const float k_chop_ripples = 0.3;   // what is left of the made-up ripples under the chop (they stand for what is finer than its samples)
 struct WaterChop {
@@ -2314,7 +2317,17 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // The water's own light (all but what comes from under it).
     // (At the edge the surface fades into the bed seen through it: mirror, glint and lamps with it.)
     const float fresnel_e = fresnel * edge;
-    const float3 body = lerp(deep, foam_light * k_aerated_light, aerated * k_aerated);
+    // The sun through the waves' peaks: looking toward it, a face tilted to the eye is a thin wedge of water
+    // the light comes through, coloured by the couple of metres of water it crossed (the glow along the
+    // crests of a backlit sea).
+    float3 through_peaks = float3(0.0, 0.0, 0.0);
+    if (i.chop.z > 0.0 && sun > 0.0) {
+        const float toward = pow(saturate(dot(v, l)), 3.0);
+        const float facing = saturate(-(n.x * v.x + n.z * v.z) / max(n.y, 0.05) / k_peak_slope);
+        through_peaks = f.sun_light.rgb * exp(-extinction * k_peak_water) *
+                        (k_peak_glow * sun * toward * facing * facing * i.chop.z * (1.0 - saturate(foam)));
+    }
+    const float3 body = lerp(deep + through_peaks, foam_light * k_aerated_light, aerated * k_aerated);
     float3 own = lerp(body * (1.0 - fresnel_e) + (mirrored * fresnel + glint + lamps) * edge, foam_light, foam);
     // Ice over it: lit as a rough surface (clear ice darker: the light goes
     // on into the water), a mirror where no snow lies, the sun's glint a
