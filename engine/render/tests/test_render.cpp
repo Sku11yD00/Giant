@@ -3988,6 +3988,32 @@ GIANT_TEST("render: d3d12 after rain the flat ground holds mirror puddles that g
     // Far off the pools' share is blended in (most pixels change a little), but the ground
     // is no sheet of mirror: on the whole it stays near the damp ground's brightness.
     GIANT_CHECK(std::abs(far_mean(soaked) - far_mean(damp)) < 120);
+    // From straight above, where the water mirrors next to nothing, a puddle shows its bed:
+    // about as dark as the wet ground round it, never a black hole in the road (its bed at
+    // 0.45 of the wet ground's colour drew at about seven tenths of its brightness).
+    frame.view.position = {36.0, 6.0, 28.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(-89.0f));
+    const auto damp_down = draw(0.3f);
+    const auto soaked_down = draw(1.0f);
+    // (Against the damp ground's median: the sun's broad sheen on it lifts a corner's mean.)
+    std::vector<int> damp_levels;
+    damp_levels.reserve(k_w * k_h);
+    for (u32 y = 0; y < k_h; ++y)
+        for (u32 x = 0; x < k_w; ++x) damp_levels.push_back(at(damp_down, x, y));
+    std::nth_element(damp_levels.begin(), damp_levels.begin() + static_cast<std::ptrdiff_t>(damp_levels.size() / 2), damp_levels.end());
+    const int damp_level = damp_levels[damp_levels.size() / 2];
+    int differ = 0, holes = 0;
+    for (u32 y = 0; y < k_h; ++y) {
+        for (u32 x = 0; x < k_w; ++x) {
+            differ += std::abs(at(soaked_down, x, y) - at(damp_down, x, y)) > 4 ? 1 : 0;
+            holes += at(soaked_down, x, y) * 100 < damp_level * 75 ? 1 : 0;
+        }
+    }
+    std::printf("puddles from above: damp ground %d, %d pixels differ soaked, %d of them under three quarters of it\n", damp_level,
+                differ, holes);
+    GIANT_CHECK(damp_level > 30);
+    GIANT_CHECK(differ > 50); // (the pools are there)
+    GIANT_CHECK(holes == 0);
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);

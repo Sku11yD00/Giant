@@ -3036,6 +3036,9 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   roughness `k_wet_rough` 0.4, walls half; the rest of the way the
   puddles' level rises from `k_puddle_low` to `k_puddle_high` (a hundredth
   of flat ground under water to a sixth: separate pools, not one sheet).
+  A puddle's bed is as dark as the soaked ring round it (`k_puddle_bed`),
+  so from straight above, where water mirrors next to nothing, it is no
+  black hole in the road.
   An overcast's fill of its gaps follows the cloud pattern (`k_deck_fill`,
   `k_deck_swell`) and its base hangs lower where it is thick
   (`k_deck_base`), so a deck is mottled from below; what its thin
