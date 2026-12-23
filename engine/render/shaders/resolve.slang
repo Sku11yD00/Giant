@@ -173,6 +173,8 @@ struct Hit {
     float radius;
     float scale; // the instance's largest scale
     bool always_mesh; // never a far-field stand-in (terrain tiles)
+    float laid_soft; // a laid mesh's soft edge here (common.slang's laid_uv), 0: none
+    bool laid;       // a laid mesh's (a road's: its drawn depth is raised toward the eye, raster.slang)
     float detail_variance; // skin's detail bumps too fine to draw, as normal_variance's (skin_detail sets it)
 };
 
@@ -182,6 +184,8 @@ Hit no_hit() {
     h.shadow_world = h.world;
     h.n = float3(0.0, 1.0, 0.0);
     h.uv = float2(0.0, 0.0);
+    h.laid_soft = 0.0;
+    h.laid = false;
     h.uv_dx = float2(0.0, 0.0);
     h.uv_dy = float2(0.0, 0.0);
     h.tangent = float4(1.0, 0.0, 0.0, 1.0);
@@ -284,6 +288,7 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
     float4 t0;
     float4 t1;
     float4 t2;
+    float3 laid_soft = float3(0.0, 0.0, 0.0); // each corner's soft edge (a laid mesh's)
     float3 flat0 = float3(0.0, 0.0, 0.0);
     float3 flat1 = float3(0.0, 0.0, 0.0);
     float3 flat2 = float3(0.0, 0.0, 0.0);
@@ -342,6 +347,11 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
         uv0 = cluster_uv(pool, geometry, cluster, corners.x);
         uv1 = cluster_uv(pool, geometry, cluster, corners.y);
         uv2 = cluster_uv(pool, geometry, cluster, corners.z);
+        if (inst.laid) {
+            uv0 = laid_uv(uv0, laid_soft.x);
+            uv1 = laid_uv(uv1, laid_soft.y);
+            uv2 = laid_uv(uv2, laid_soft.z);
+        }
         t0 = cluster_tangent(pool, geometry, cluster, corners.x);
         t1 = cluster_tangent(pool, geometry, cluster, corners.y);
         t2 = cluster_tangent(pool, geometry, cluster, corners.z);
@@ -409,6 +419,8 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
                                               safe_normalize(to_world_normal(inst, n2), h.n), w);
         }
     }
+    h.laid_soft = dot(laid_soft, w);
+    h.laid = inst.laid;
     const bool skin = (h.flags & (k_material_skin | k_material_eye | k_material_hair_cards)) != 0u;
     if (any(h.textures != k_no_texture) || skin) {
         // How far the uv moves to the neighbouring pixels: their rays met
@@ -2095,9 +2107,28 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         const float4 tn = read_texture(extras.terrain_normal).Load(int3(int2(pixel), 0));
         n = safe_normalize(ao_octahedral(tn.xy).xzy, surface_n);
         layer_occlusion = saturate(tn.b);
-        far_grass_light = saturate(tn.a);
+        far_grass_light = tn.a < 0.0 ? 1.0 : saturate(tn.a); // (negative: a road's soft edge over it, terrain.slang)
         n = from_behind ? -n : n;
         metal = 0.0;
+    } else if (extras.terrain_on != 0u && s.laid_soft > 0.0) {
+        // A road's soft edge: the ground's own shading there (terrain.slang's pass shades it as the
+        // ground under it, and gives how much of it shows), so the surface frays into the ground.
+        const float4 tn = read_texture(extras.terrain_normal).Load(int3(int2(pixel), 0));
+        // (Kept negative, apart from the ground's own far grass light. Over 1: nothing of the
+        // ground's was shaded here. Else the pixel's own surface is the ground and this the
+        // road's share of the pixel, at its very edge: the ground's look by its softness, or
+        // the edge shows as a dotted dark line.)
+        const float ground = tn.a < 0.0 ? saturate(-tn.a) : (tn.a > 1.5 ? 0.0 : s.laid_soft);
+        if (ground > 0.0) {
+            const float4 sr = read_texture(extras.terrain_surface).Load(int3(int2(pixel), 0));
+            base = lerp(base, sr.rgb, ground);
+            rough = lerp(rough, sr.a, ground);
+            metal *= 1.0 - ground;
+            emissive *= 1.0 - ground;
+            const float3 ground_n = safe_normalize(ao_octahedral(tn.xy).xzy, surface_n);
+            n = safe_normalize(lerp(n, from_behind ? -ground_n : ground_n, ground), n);
+            layer_occlusion = lerp(1.0, saturate(tn.b), ground);
+        }
     }
     if (own) {
         texture_feedback(extras, f, s, pixel);
@@ -2277,7 +2308,10 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         const float aperture = 2.0 * layer_occlusion * layer_occlusion;
         small_shadow = lerp(1.0, saturate(saturate(dot(n, f.sun_direction.xyz)) + aperture - 1.0), k_micro_shadow);
     }
-    if (screen && extras.contact_on != 0u && sun > 0.0 && dot(surface_n, f.sun_direction.xyz) > 0.0) {
+    // (Not on a laid mesh: contact shadows are found in the drawn depth, and a road's is raised
+    // toward the eye by more the further it is, so seen low along it the road shadowed itself in
+    // a dark stippled streak. The sun's own shadows still fall on it.)
+    if (screen && !s.laid && extras.contact_on != 0u && sun > 0.0 && dot(surface_n, f.sun_direction.xyz) > 0.0) {
         small_shadow = min(small_shadow, read_texture_float(extras.contact).Load(int3(int2(pixel), 0)));
     }
     sun *= small_shadow;

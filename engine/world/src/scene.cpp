@@ -1448,8 +1448,10 @@ Json recipe_json(const GroundRecipe& recipe, bool with_baked = true) {
                 if (s.wear != none.wear) step["wear"] = s.wear;
                 // (A road's look, when not the default.)
                 if (!(s.road_color == none.road_color) || s.road_roughness != none.road_roughness ||
-                    !(s.road_maps == none.road_maps) || s.road_tiling != none.road_tiling) {
+                    !(s.road_maps == none.road_maps) || s.road_tiling != none.road_tiling ||
+                    s.road_soft_edge != none.road_soft_edge) {
                     Json road = {{"color", vec3_json(s.road_color)}, {"roughness", s.road_roughness}, {"tiling", s.road_tiling}};
+                    if (s.road_soft_edge != none.road_soft_edge) road["soft_edge"] = s.road_soft_edge;
                     write_maps(road, s.road_maps);
                     step["road"] = std::move(road);
                 }
@@ -5379,6 +5381,7 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
                     rr.vec3("color", s.road_color, 0, 1);
                     rr.number("roughness", s.road_roughness, 0.0, 1.0);
                     rr.number("tiling", s.road_tiling, k_min_road_tiling, k_max_road_tiling);
+                    rr.number("soft_edge", s.road_soft_edge, 0.0, 1.0);
                     read_maps(rr, path + ".road", s.road_maps, error);
                     rr.finish();
                     if (!error.empty()) return;

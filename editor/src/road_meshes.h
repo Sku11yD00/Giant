@@ -52,7 +52,19 @@ struct RoadStrip {
     std::vector<float> along;
     std::vector<float> half;
     std::vector<Vec3> side; // unit, horizontal: from the left edge to the right
+    // Each row's left and right edge (rows * 2; empty: none): 0 hard, else how far it frays into
+    // the ground, 1 to k_road_soft_levels (the step's road_soft_edge; 0 where the edge lies on
+    // another road).
+    std::vector<u8> soft;
 };
+// A soft edge's mark, read by the renderer's shaders (common.slang's laid_uv): the edge's
+// vertices (and its wall's) have their u moved a whole k_road_soft_shift repeats out for each
+// level, which a wrapped texture does not see; the surface between such a vertex and the next
+// one in fades into the ground's own shading. (Levels of detail keep it: the simplifier only
+// ever joins a vertex to another, it makes none between two; and a soft edge's vertices and the
+// next ones in are locked, so the strip between them stays as wide.)
+inline constexpr u32 k_road_soft_levels = 7;
+inline constexpr float k_road_soft_shift = 4096.0f;
 // The strips' surface (two triangles a square, facing up), a wall `skirt` metres down from each
 // side, uvs in metres / tiling (u across from the middle, v along), normals and tangents. Into
 // `locked` (when given): geometry::k_vertex_locked for each strip's first and last rows (walls
@@ -105,6 +117,10 @@ public:
     // Metres the road floats over the ground (no flicker where the two meet; over the ground
     // anywhere under a square of it, not only at its points), and its walls' depth.
     static constexpr float k_lift = 0.04f;
+    // A road lies this much higher for each road given before it (of every k_over_roads), so
+    // crossing roads' surfaces do not share a height.
+    static constexpr float k_over = 0.012f;
+    static constexpr u32 k_over_roads = 5;
     // The most a point is raised over its own ground to clear the ground between points.
     static constexpr float k_most_raise = 0.25f;
     static constexpr float k_skirt = 0.35f;
@@ -136,6 +152,7 @@ private:
     struct Road {
         std::vector<world::RecipePathPoint> points;
         float tiling = 4.0f;
+        float soft = 1.0f; // road_soft_edge
         RoadLook look;
         std::vector<world::RecipePathSample> spline;
         std::vector<Stretch> stretches;
