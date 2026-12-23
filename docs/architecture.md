@@ -4403,9 +4403,11 @@ parts):
   the white at "ScleraBrightness" to the power 0.65 and the iris at 1.5 x
   "Iris Color Brightness" (0.65 and 0.8 on the owner's character, drawn at
   0.76 and 1.2; taken as they are, both drew darker than Character Creator
-  5), the ring darkened as that importer darkens it by "Limbus Dark Scale"
-  (its darkening where the ring is whole: 0.52 for a scale of 8 and a ring
-  0.04 wide), the limbal ring
+  5), the iris darkened as that importer darkens it by "Limbus Dark Scale"
+  (wholly, smoothly from 0.01^0.2 / scale of its 0.15 iris out over
+  2 (0.5^0.2 - 0.01^0.2) / scale: 0.53 to 1.79 iris radii for the owner's
+  scale of 5, a soft dark edge inside the iris; taken as one depth where
+  the ring is whole it was 0.02 and drew none), the limbal ring
   "Limbus UV Width Color" of its 0.15 iris wide (Reallusion's Unity
   importer scales both by its iris scale): the iris giving way to the
   white over that width inside its edge, the ring darkening the iris

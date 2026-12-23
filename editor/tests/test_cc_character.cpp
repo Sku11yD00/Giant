@@ -225,9 +225,11 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     if (cornea.eye) {
         // (Painted: where the iris lies in the image, 0.147 of the sclera's 0.93, not the eye's own size.)
         GIANT_CHECK(cornea.eye->painted && std::abs(cornea.eye->iris_radius - 0.147f / 0.93f) < 1e-5f);
-        // (The ring's darkness as Reallusion's Unity importer has it for a Limbus Dark Scale of 8,
-        // where the ring is whole: 1 - 0.04 / 0.15 iris radii.)
-        GIANT_CHECK(std::abs(cornea.eye->limbal_darkness - 0.515f) < 0.002f && cornea.eye->bulge == 0.1f);
+        // (The darkening as Reallusion's Unity importer has it for a Limbus Dark Scale of 8: whole,
+        // from 0.01^0.2 / 8 / 0.15 = 0.332 iris radii out to 0.332 + 2 (0.5^0.2 - 0.01^0.2) / 8 /
+        // 0.15 = 1.119.)
+        GIANT_CHECK(cornea.eye->limbal_darkness == 1.0f && cornea.eye->bulge == 0.1f);
+        GIANT_CHECK(std::abs(cornea.eye->limbal_from - 0.3318f) < 1e-3f && std::abs(cornea.eye->limbal_to - 1.1193f) < 1e-3f);
         // As Character Creator draws it: the ring 0.04 of its 0.15 iris wide, the white and iris
         // dimmer, the corners darkening toward a warm grey wholly from 0.279 (its Shadow Radius'
         // default) x 0.93 (Sclera UV Radius') of the uv out, fading in from half that, wet at the

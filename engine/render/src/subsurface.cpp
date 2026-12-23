@@ -126,6 +126,10 @@ gpu::EyeLook to_gpu(const EyeLook& look) {
     out.iris_color[2] = finite_in(look.iris_color.z, 0.0f, 1.0f, d.iris_color.z);
     out.painted = look.painted ? 1.0f : 0.0f;
     out.limbal_darkness = finite_in(look.limbal_darkness, 0.0f, 1.0f, d.limbal_darkness);
+    // (Over 0.02 of the iris radius at least: no hard edge.)
+    out.limbal_to = finite_in(look.limbal_to, 0.0f, 4.0f, 0.0f);
+    if (out.limbal_to > 0.0f) out.limbal_to = std::max(out.limbal_to, 0.02f);
+    out.limbal_from = out.limbal_to > 0.0f ? finite_in(look.limbal_from, 0.0f, out.limbal_to - 0.02f, 0.0f) : 0.0f;
     out.cornea_roughness = finite_in(look.cornea_roughness, 0.045f, 1.0f, d.cornea_roughness);
     out.bulge = finite_in(look.bulge, 0.0f, 1.0f, d.bulge);
     out.shade = finite_in(look.shade, 0.0f, 1.0f, d.shade);

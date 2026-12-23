@@ -1675,7 +1675,7 @@ void hair_cards(Extras e, Hit s, float3 n, float depth, inout Lobes k, inout flo
     k.strand2 = safe_normalize(strand + out_n * (vary * 0.2 * moved + own + a.z), strand);
 }
 
-static const uint k_eye_look_bytes = 112; // gpu::EyeLook
+static const uint k_eye_look_bytes = 128; // gpu::EyeLook
 static const float k_cornea_index = 1.376;
 static const float k_eye_lid_occlusion = 0.4; // of an eye's ambient light and reflections the lids hide at its corners
 
@@ -1687,6 +1687,7 @@ struct Eye {
     float pupil_radius;
     float limbal;
     float limbal_darkness;
+    float2 limbal_reach; // (from, to: iris radii; to 0, the ring)
     float3 iris_color;
     bool painted;
     float roughness;
@@ -1714,6 +1715,7 @@ Eye eye_surface(Extras e, inout Hit s, float3 view, inout float3 n) {
     o.pupil_radius = 0.0;
     o.limbal = 0.0;
     o.limbal_darkness = 0.0;
+    o.limbal_reach = float2(0.0, 0.0);
     o.iris_color = float3(0.0, 0.0, 0.0);
     o.painted = true;
     o.roughness = 1.0;
@@ -1759,6 +1761,7 @@ Eye eye_surface(Extras e, inout Hit s, float3 view, inout float3 n) {
     o.pupil_radius = a.y;
     o.limbal = a.w;
     o.limbal_darkness = c.x;
+    o.limbal_reach = asfloat(looks.Load2(at + 108)); // limbal from, to
     o.iris_color = b.rgb;
     o.painted = b.a > 0.5;
     o.roughness = c.y;
@@ -1808,7 +1811,12 @@ void eye_colors(Eye o, inout float3 base, inout float rough, inout float metal) 
     // (The limbal ring: whole where the white starts to take over, fading out with the iris, so it
     // darkens the iris and never the white past its edge. Darkened out to 1.18 radii, it laid a grey
     // band round her iris: the owner's PC against Character Creator 5, 2026-12-23.)
-    const float ring = smoothstep(1.0 - 1.5 * o.limbal - 1e-3, 1.0 - o.limbal, o.ring) * (1.0 - sclera);
+    // (Or, as Character Creator draws its Limbus Dark Scale, the iris darkening smoothly from
+    // limbal_from out to limbal_to: taken as one value where its ring is whole, her darkening's
+    // start fell before it and her iris drew no dark edge, the owner's PC 2026-12-23.)
+    const float ring = (o.limbal_reach.y > 0.0 ? smoothstep(o.limbal_reach.x, o.limbal_reach.y, o.ring)
+                                               : smoothstep(1.0 - 1.5 * o.limbal - 1e-3, 1.0 - o.limbal, o.ring)) *
+                       (1.0 - sclera);
     base *= (1.0 - o.limbal_darkness * ring);
     base *= lerp(float3(1.0, 1.0, 1.0), o.shade_color, o.shade * o.corner);
     base *= lerp(float3(1.0, 1.0, 1.0), o.lid_color, o.lid);

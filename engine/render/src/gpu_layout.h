@@ -830,10 +830,12 @@ struct EyeLook {
     float lid_from;
     float lid_up[2]; // uv, unit: toward the upper lid
     float lid_to;
-    float pad;
+    float limbal_from; // iris radii; limbal_to 0: the ring over the outer `limbal`
+    float limbal_to;
+    float pad[3];
 };
-static_assert(sizeof(EyeLook) == 112);
-inline constexpr u32 k_eye_look_bytes = 112; // resolve.slang's
+static_assert(sizeof(EyeLook) == 128 && offsetof(EyeLook, limbal_from) == 108);
+inline constexpr u32 k_eye_look_bytes = 128; // resolve.slang's
 
 // A skin look (render::SkinLook, cleaned): resolve.slang's two-lobe
 // highlight and subsurface.slang's spread.

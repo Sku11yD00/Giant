@@ -587,17 +587,18 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         if (const double width = cc.number("Limbus UV Width Color", -1.0); width >= 0.0) {
             eye.limbal = unit(width / 0.15, 0.0, 0.5);
         }
-        // How dark the ring: as Reallusion's Unity importer reads Limbus Dark Scale, a darkening
-        // that grows (smoothly) from 0.01^0.2 / scale of its 0.15 iris out over 2 (0.5^0.2 -
-        // 0.01^0.2) / scale, taken where the engine's ring is whole, where the white starts to take
-        // over (1 - limbal radii). (Scale / 10 drew her iris a sixth darker than Character Creator
-        // 5 does: the owner's PC, 2026-12-23.)
+        // How dark: as Reallusion's Unity importer reads Limbus Dark Scale, the iris darkening wholly
+        // (toward its black Limbus Color), smoothly from 0.01^0.2 / scale of its 0.15 iris out over
+        // 2 (0.5^0.2 - 0.01^0.2) / scale. (Taken as one depth where the engine's ring is whole, her
+        // scale 5 drew 0.02 deep and no dark edge inside her iris, which Character Creator 5 shows:
+        // the owner's PC, 2026-12-23.)
         {
             const double dark_scale = std::max(cc.number("Limbus Dark Scale", 9.0), 0.1);
             const double from = std::pow(0.01, 0.2) / dark_scale / 0.15; // iris radii
             const double over = 2.0 * (std::pow(0.5, 0.2) - std::pow(0.01, 0.2)) / dark_scale / 0.15;
-            const double t = std::clamp((1.0 - eye.limbal - from) / over, 0.0, 1.0);
-            eye.limbal_darkness = unit(t * t * (3.0 - 2.0 * t), 0.0, 1.0);
+            eye.limbal_darkness = 1.0f;
+            eye.limbal_to = unit(from + over, 0.02, 4.0);
+            eye.limbal_from = unit(std::min(from, double{eye.limbal_to} - 0.02), 0.0, 4.0);
         }
         // Character Creator draws the white and the iris by their ScleraBrightness and Iris Color
         // Brightness as Reallusion's Unity importer reads them (the white ^0.65, the iris x1.5: taken

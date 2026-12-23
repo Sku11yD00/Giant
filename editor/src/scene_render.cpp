@@ -24,7 +24,7 @@ constexpr usize k_skin_gloss_word = 56 + SceneFrame::k_hair_key_more_words;
 // SceneFrame::eye_key's words a look: MaterialKey bits 29 to 40, then the k_eye_more_words from
 // k_eye_more_word (MaterialKey's last).
 constexpr usize k_eye_more_word = k_skin_gloss_word + 1;
-constexpr usize k_eye_more_words = 14;
+constexpr usize k_eye_more_words = 16;
 constexpr usize k_eye_key_words = 12 + k_eye_more_words;
 // A hair card look's key words: MaterialKey bits 42 to 51, then from k_hair_key_more on
 // (SceneFrame::k_hair_key_more_words of them: Character Creator's numbers and maps).
@@ -214,7 +214,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         const float more[k_eye_more_words] = {e.shade_color.x,      e.shade_color.y,     e.shade_color.z, e.white_brightness,
                                               e.iris_brightness,    e.shade_from,        e.shade_to,
                                               e.lid_shade,          e.lid_color.x,       e.lid_color.y,   e.lid_color.z,
-                                              e.lid_from,           e.lid_to,            e.lid_angle};
+                                              e.lid_from,           e.lid_to,            e.lid_angle,
+                                              e.limbal_from,        e.limbal_to};
         std::memcpy(&key.bits[k_eye_more_word], more, sizeof(more));
     }
     std::array<u32, 3> hair_maps{TextureLibrary::k_no_ref, TextureLibrary::k_no_ref, TextureLibrary::k_no_ref};
@@ -335,6 +336,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
                 look.iris_depth = e.iris_depth;
                 look.limbal = e.limbal;
                 look.limbal_darkness = e.limbal_darkness;
+                look.limbal_from = e.limbal_from;
+                look.limbal_to = e.limbal_to;
                 look.iris_color = e.iris_color;
                 look.painted = e.painted;
                 look.cornea_roughness = e.cornea_roughness;

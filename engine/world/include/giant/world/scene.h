@@ -320,7 +320,10 @@ struct SkinLook {
 // iris and pupil; else they are drawn, `iris_color` with a black pupil
 // `pupil_radius` (0 to 0.95 of the iris) wide over the material's base
 // colour as the white. A dark ring `limbal` wide (0 to 0.5 of the iris
-// radius), `limbal_darkness` deep (0 to 1), rims the iris. The eye is wet:
+// radius), `limbal_darkness` deep (0 to 1), rims the iris; or, with
+// `limbal_to` (iris radii from the centre, 0 to 4; 0: that ring), the iris
+// darkens that deep from `limbal_from` (0 to limbal_to) smoothly out to
+// limbal_to, as Character Creator's Limbus Dark Scale. The eye is wet:
 // its highlight at `cornea_roughness` (0.045 to 1) off a cornea bulging by
 // `bulge` (0 to 1); `shade` (0 to 1) darkens the white toward the lids,
 // toward `shade_color` (linear; black: darker alone, Character Creator's
@@ -357,6 +360,8 @@ struct EyeLook {
     float lid_from = 0.05f;
     float lid_to = 0.3f;
     float lid_angle = 0.0f;
+    float limbal_from = 0.0f;
+    float limbal_to = 0.0f;
     bool operator==(const EyeLook&) const = default;
 };
 

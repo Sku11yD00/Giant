@@ -169,6 +169,10 @@ struct EyeLook {
     float lid_from = 0.05f;
     float lid_to = 0.3f;
     float lid_angle = 0.0f;
+    // With limbal_to (iris radii, 0 to 4; 0: the ring over the outer `limbal`): the iris darkened
+    // limbal_darkness deep, smoothly from limbal_from (0 to limbal_to) out to limbal_to.
+    float limbal_from = 0.0f;
+    float limbal_to = 0.0f;
 };
 
 inline constexpr u32 k_no_hair_card_look = ~0u;
