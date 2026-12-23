@@ -2208,7 +2208,9 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             const float2 patch_seen = saturate(2.0 - footprint / float2(2.0, 0.5));
             const float small = patch_seen.y > 0.0 ? lerp(0.5, weather_noise(lies + float2(7.0, 3.0), 1.0, 93u), patch_seen.y) : 0.5;
             const float gaps = lerp(0.5, weather_noise(lies, 4.0, 91u), patch_seen.x) * 0.6 + small * 0.4;
-            broken = lerp(lain, saturate(lain * 1.55 - gaps * 0.95), patch_seen.x);
+            // (Thinned and thickened by them, never cut: taking them from the foam's amount left none of the thin
+            // foam that lingers behind a crest, a third of a gale's sea, and with it none of the lace.)
+            broken = lerp(lain, saturate(lain * (1.45 - 0.9 * gaps)), patch_seen.x);
         }
         float white = broken;
         if ((fields.on & 4u) != 0u) {
