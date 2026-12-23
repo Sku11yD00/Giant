@@ -3230,7 +3230,10 @@ moved, turned off or given other numbers, and the ground follows.
   depth as if slid towards the eye by that height over the eye's height
   above it, a quarter of the way at most), since past where
   its lift is a pixel the ground's far triangles would otherwise show
-  through. Where it is drawn does not move; shadows take its own depth.
+  through. Where it is drawn does not move; shadows take its own depth. Contact shadows,
+  found in the drawn depth, are left off a laid mesh's own surface (seen
+  low along it, the raised depth shadowed the road with itself in a dark
+  stippled streak); the sun's shadow pages still fall on it.
   A road's side frays into the ground (`road.soft_edge`, 0 to 1): the
   mesh's edge vertices, and its wall's, carry a mark in their u, a whole
   4096 texture repeats out for each of up to 7 levels (`k_road_soft_shift`;

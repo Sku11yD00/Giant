@@ -174,6 +174,7 @@ struct Hit {
     float scale; // the instance's largest scale
     bool always_mesh; // never a far-field stand-in (terrain tiles)
     float laid_soft; // a laid mesh's soft edge here (common.slang's laid_uv), 0: none
+    bool laid;       // a laid mesh's (a road's: its drawn depth is raised toward the eye, raster.slang)
     float detail_variance; // skin's detail bumps too fine to draw, as normal_variance's (skin_detail sets it)
 };
 
@@ -184,6 +185,7 @@ Hit no_hit() {
     h.n = float3(0.0, 1.0, 0.0);
     h.uv = float2(0.0, 0.0);
     h.laid_soft = 0.0;
+    h.laid = false;
     h.uv_dx = float2(0.0, 0.0);
     h.uv_dy = float2(0.0, 0.0);
     h.tangent = float4(1.0, 0.0, 0.0, 1.0);
@@ -418,6 +420,7 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
         }
     }
     h.laid_soft = dot(laid_soft, w);
+    h.laid = inst.laid;
     const bool skin = (h.flags & (k_material_skin | k_material_eye | k_material_hair_cards)) != 0u;
     if (any(h.textures != k_no_texture) || skin) {
         // How far the uv moves to the neighbouring pixels: their rays met
@@ -2305,7 +2308,10 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         const float aperture = 2.0 * layer_occlusion * layer_occlusion;
         small_shadow = lerp(1.0, saturate(saturate(dot(n, f.sun_direction.xyz)) + aperture - 1.0), k_micro_shadow);
     }
-    if (screen && extras.contact_on != 0u && sun > 0.0 && dot(surface_n, f.sun_direction.xyz) > 0.0) {
+    // (Not on a laid mesh: contact shadows are found in the drawn depth, and a road's is raised
+    // toward the eye by more the further it is, so seen low along it the road shadowed itself in
+    // a dark stippled streak. The sun's own shadows still fall on it.)
+    if (screen && !s.laid && extras.contact_on != 0u && sun > 0.0 && dot(surface_n, f.sun_direction.xyz) > 0.0) {
         small_shadow = min(small_shadow, read_texture_float(extras.contact).Load(int3(int2(pixel), 0)));
     }
     sun *= small_shadow;
