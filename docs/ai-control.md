@@ -434,6 +434,7 @@ request, Claude's service retries it on the model it recommends instead
 | `probe_voxels` | no | What the voxel world holds at a world `position`, per clipmap level finest first (`level`, `voxel_size`, `state`: `outside` the level's window, `building` (the next coarser level stands in), `empty` or `solid`); settled once `voxels.pending` is 0 |
 | `get_camera`, `set_camera` | view only, not undoable | The viewport camera; `look_at` aims it |
 | `set_window_size` | view only, not undoable | Resizes the window (screen points) |
+| `set_window_minimized` | view only, not undoable | Minimises or restores the window (`on`). Minimised with nobody driving it the editor idles; while an MCP client is connected its frames go on unseen at about 60 a second (the world streams in, time passes, commands that wait on frames are answered; `get_engine_info`'s `window.unseen_frames` counts them). The same when the window cannot be drawn to (a swap chain that failed to resize): frames go on unseen until it can. Their times say nothing of the speed on screen |
 | `undo`, `redo` | yes | Walks the change history |
 | `get_history` | no | What can be undone and redone |
 | `capture_screenshot` | no | A PNG of the editor as it looks now, so the AI can see it |

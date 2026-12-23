@@ -181,6 +181,8 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
                               {"point_width", state.window->point_width()},
                               {"point_height", state.window->point_height()},
                               {"minimized", state.window->minimized()},
+                              // (frames drawn unseen so far: minimised with an MCP client, or no usable swap chain)
+                              {"unseen_frames", state.unseen_frames},
                               // (--background: never focused, so the desktop may give it less time)
                               {"background", !state.window->focusable()}}}});
              if (!info.empty()) {
@@ -258,6 +260,25 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
              const u32 h = args["height"].get<u32>();
              state.window->request_size(w, h);
              return CommandResult::success({{"requested", {{"width", w}, {"height", h}}}});
+         }});
+
+    add(registry,
+        {"set_window_minimized",
+         "Minimises the editor window (`on` true) or restores it. Minimised with nobody driving it the "
+         "editor idles; while an MCP client is connected its frames go on unseen at about 60 a second "
+         "(the world streams in, time passes, commands that wait on frames are answered; get_engine_info's "
+         "window.unseen_frames counts them), and their times say nothing of the speed on screen. "
+         "capture_screenshot still works. View state, not undoable.",
+         Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["on"],
+             "properties": {"on": {"type": "boolean"}}})"),
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (args["on"].get<bool>()) {
+                 state.window->request_minimize();
+             } else {
+                 state.window->request_restore();
+             }
+             return CommandResult::success({{"minimized", state.window->minimized()}});
          }});
 
     add(registry,
