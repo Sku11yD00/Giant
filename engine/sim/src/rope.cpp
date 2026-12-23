@@ -232,8 +232,10 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
                     m_points[i] = out;
                 } else {
                     const Vec3 q = rotate(solid.to_box, from_centre);
-                    const Vec3 q0 = rotate(solid.to_box, m_previous[i] - solid.center);
                     const float e[3] = {solid.half.x + half, solid.half.y + half, solid.half.z + half};
+                    // (Further from a face than a step's move: it neither is in nor came through.)
+                    if (std::fabs(q.x) >= e[0] + most || std::fabs(q.y) >= e[1] + most || std::fabs(q.z) >= e[2] + most) continue;
+                    const Vec3 q0 = rotate(solid.to_box, m_previous[i] - solid.center);
                     const float now[3] = {q.x, q.y, q.z}, was[3] = {q0.x, q0.y, q0.z};
                     // Where its step first enters the box (grown by half its thickness), if it does.
                     float enter = -1.0e30f, leave = 1.0f;
