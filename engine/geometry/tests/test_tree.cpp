@@ -180,6 +180,9 @@ GIANT_TEST("tree: far away its leaves cover about as much as close up") {
             GIANT_CHECK(drawn > 0.8 * full && drawn < 1.8 * full);
             // And far fewer triangles far away.
             if (d >= 200.0f) GIANT_CHECK(cut.size() * 20 < all.size());
+            // (And already at 100 m, where a wood's cost is: under a hundredth of them, 1,054 and
+            // 1,208 of some 180,000 and 200,000. At the errors of before 2026-12-23 it was a fiftieth.)
+            if (d >= 100.0f) GIANT_CHECK(cut.size() * 100 < all.size());
         }
     }
 }
