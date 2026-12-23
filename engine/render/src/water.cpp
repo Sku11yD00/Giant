@@ -117,7 +117,8 @@ const std::vector<float>& sea_radii() {
     static const std::vector<float> radii = [] {
         std::vector<float> r{0.0f};
         double at = k_sea_first;
-        for (; at < k_sea_fine; at *= k_sea_fine_step) r.push_back(static_cast<float>(at));
+        for (; at < k_sea_near / 1.02; at *= k_sea_near_step) r.push_back(static_cast<float>(at));
+        for (at = k_sea_near; at < k_sea_fine; at *= k_sea_fine_step) r.push_back(static_cast<float>(at));
         for (at = k_sea_fine; static_cast<double>(r.back()) < k_sea_radius; at *= 1.5) {
             r.push_back(static_cast<float>(std::min(at, k_sea_radius)));
         }
@@ -174,6 +175,14 @@ float water_surf(const Vec3& velocity) {
     const float x = std::isfinite(velocity.x) ? velocity.x : 0.0f;
     const float z = std::isfinite(velocity.z) ? velocity.z : 0.0f;
     return std::clamp(std::sqrt(x * x + z * z) / 8.0f, 0.15f, 1.0f);
+}
+
+float water_swash(float waves, float surf, const Vec3& wind_velocity) {
+    // (water.slang: k_swash 0.35 of a breaking wave's height, k_breaker_height 0.7 of the breaking depth,
+    // k_break_depth 1.5 m times breaker_size.)
+    const float w = std::isfinite(waves) ? std::clamp(waves, 0.0f, 1.0f) : 0.0f;
+    const float s = std::isfinite(surf) ? std::clamp(surf, 0.0f, 1.0f) : 0.0f;
+    return k_water_swash * k_water_breaker_height * k_water_break_depth * w * s * (0.4f + 0.6f * water_surf(wind_velocity));
 }
 
 float water_whitecaps(const Vec3& velocity) {

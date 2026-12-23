@@ -36,11 +36,11 @@ public:
     static constexpr float k_none = -1.0e30f; // a cell with no water near
 
     // Moves the building on (once a frame). `version`: changes whenever `water` does (WaterMeshes::version).
-    // `sea_swell`: metres the sea's swell rises over its level at most (world::swell_most): its shore is wet
-    // as high as the waves reach.
-    void update(std::span<const world::Water> water, u64 version, const DVec3& camera, double sea_swell = 0.0);
+    // `sea_swell`: metres the sea reaches over its level at most (its swell's crest, world::swell_most, or its
+    // breakers' swash where the swell dies away at the shore): its shore is wet as high as the waves reach.
+    void update(std::span<const world::Water> water, u64 version, const DVec3& camera, double sea_swell = 0.0, bool swash = false);
     // Builds the whole map for here at once (tests).
-    void build_now(std::span<const world::Water> water, u64 version, const DVec3& camera, double sea_swell = 0.0);
+    void build_now(std::span<const world::Water> water, u64 version, const DVec3& camera, double sea_swell = 0.0, bool swash = false);
     // Forgets the map (another scene: its ground is not the old scene's water's).
     void clear();
     // A level as the map holds it, without its ring; and the ring (0: water over the cell).
@@ -53,6 +53,10 @@ public:
     double origin_x() const { return m_origin_x; }
     double origin_z() const { return m_origin_z; }
     double base() const { return m_base; }
+    // How far over its still level the sea stands in the map in use (the `sea_swell` it was built with, rounded).
+    double sea_rise() const { return m_have ? static_cast<double>(m_built.sea) * k_sea_step : 0.0; }
+    // Whether that rise was given as the breakers' swash (`swash`), not the swell's crest.
+    bool sea_swash() const { return m_have && m_built.swash; }
     // Changes with each new map (0: none yet).
     u64 version() const { return m_version; }
     // Whether any cell of the map in use has water near (none: nothing for the ground to read).
@@ -75,6 +79,7 @@ private:
         u64 water = 0;
         double x = 0.0, z = 0.0;
         i64 sea = 0; // the swell's crest in k_sea_step
+        bool swash = false; // that rise is the breakers' swash (`swash` as given)
         bool operator==(const Key&) const = default;
     };
     void start(std::span<const world::Water> water, const Key& key, double base);

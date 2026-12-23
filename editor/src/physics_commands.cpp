@@ -128,6 +128,7 @@ Json physics_json(const EditorState& state) {
             {"refused", s.refused},
             {"waiting", s.waiting},
             {"ground_waiting", s.tiles_waiting},
+            {"ground_leaving", s.tiles_leaving},
             {"moved", s.posed},
             {"broken_kits", s.broken_kits},
             {"loose_pieces", s.loose_pieces},

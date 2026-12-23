@@ -94,6 +94,26 @@ public:
         float fall = 0.0f;      // striding: metres a second down
         bool grounded = false;  // striding: stood on the ground after its last step
         bool waiting = false; // striding: nothing under it at its last step (it waits; not stuck while ground there is on its way)
+        // Nav links on its way (world::NavLink): its path is walked a stretch at a time. `follow`
+        // has the stretch up to where the next link is taken; `rest` is its way from that link's
+        // far end on (empty: no link ahead), `rest_links` per corner of it the link that comes to
+        // it (its place in the scene's list; nav::k_no_link: walked).
+        std::vector<DVec3> rest;
+        std::vector<u32> rest_links;
+        // Crossing one now: moved along it (not steered), from where it left the ground to the
+        // link's far end.
+        struct Crossing {
+            DVec3 from{}, to{};
+            double seconds = 0.0; // the whole crossing's
+            double done = 0.0;    // of them
+            float arc = 0.0f;     // metres its hop rises over the straight line, at the middle
+            world::NavLinkKind kind = world::NavLinkKind::jump;
+            u32 link = 0;         // its place in the scene's list when taken
+            std::vector<DVec3> rest; // its way on from where it lands (emptied if it is given another meanwhile)
+            std::vector<u32> rest_links;
+        };
+        std::optional<Crossing> crossing;
+        double link_wait = 0.0; // simulated seconds it has waited for the far end of the link before it to be free
         float radius() const { return settings.radius * size; }
     };
 
@@ -121,6 +141,12 @@ public:
     // Whether `id` would stride at the size it has now (walking or not): its way is not the map's.
     bool strides(const world::Scene& scene, world::EntityId id) const;
 
+    // Where one crossing a link is, `t` (0 to 1) of the way over.
+    static DVec3 crossing_point(const Walker::Crossing& c, double t);
+    // A climb's pace, times its walk's.
+    static constexpr double k_climb_pace = 0.5;
+    // Links crossed by walkers, ever.
+    u64 crossed() const { return m_crossed; }
     static constexpr usize k_max_walkers = 512;
     static constexpr u32 k_max_searches = 4;
 
@@ -141,6 +167,9 @@ public:
     // or not walking, is sent as walk_to sends it. How far it has got is kept, so one held up
     // is still found stuck. Empty: done; else why not.
     std::string head_for(const world::Scene& scene, world::EntityId id, const DVec3& to, float speed);
+    // The nav links on the path one was just sent along with walk_to's `path` (the search's
+    // path_links, one a corner): it crosses them as one that found its own way does.
+    void set_path_links(const world::Scene& scene, world::EntityId id, const std::vector<u32>& links);
     // Stops one where it is, at once and with no way looked for (arrived there). False: no walker.
     bool halt(world::EntityId id);
     // Turns one standing (arrived or failed) to face `yaw` (radians about +y). False: not
@@ -221,6 +250,13 @@ private:
     // Looks for the way from its feet (striding: straight there).
     void seek(Walker& w);
     void stride(Walker& w, u32 steps);
+    // Its path's links, from the search that found it (after follow.set_path).
+    static void take_links(const world::Scene& scene, const std::vector<u32>& links, Walker& w);
+    // Forgets the links ahead (its path is another's now, or none).
+    static void drop_way(Walker& w);
+    // Where a way looked for now starts: its feet, or where it lands if it is over a link.
+    static DVec3 from_where(const Walker& w);
+    u64 m_crossed = 0;
 
     PhysicsState& m_physics;
     NavState& m_nav;

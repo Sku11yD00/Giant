@@ -268,7 +268,7 @@ void WaterShore::step(u64 budget) {
     rings(budget == ~u64{0} ? 0 : k_ring_rows);
 }
 
-void WaterShore::update(std::span<const world::Water> water, u64 version, const DVec3& camera, double sea_swell) {
+void WaterShore::update(std::span<const world::Water> water, u64 version, const DVec3& camera, double sea_swell, bool swash) {
     if (!std::isfinite(camera.x + camera.y + camera.z)) return;
     if (m_building) {
         // (Built to its end whatever has changed since: see the header.)
@@ -276,16 +276,16 @@ void WaterShore::update(std::span<const world::Water> water, u64 version, const 
         return;
     }
     const double swell = std::isfinite(sea_swell) ? std::clamp(sea_swell, 0.0, 100.0) : 0.0;
-    const Key key{version, snapped(camera.x), snapped(camera.z), static_cast<i64>(std::lround(swell / k_sea_step))};
+    const Key key{version, snapped(camera.x), snapped(camera.z), static_cast<i64>(std::lround(swell / k_sea_step)), swash};
     if (m_have && m_built == key) return;
     // (Heights from a round number near the camera: a float holds a level by a river's millimetres there.)
     start(water, key, std::floor(camera.y / 64.0) * 64.0);
 }
 
-void WaterShore::build_now(std::span<const world::Water> water, u64 version, const DVec3& camera, double sea_swell) {
+void WaterShore::build_now(std::span<const world::Water> water, u64 version, const DVec3& camera, double sea_swell, bool swash) {
     if (!std::isfinite(camera.x + camera.y + camera.z)) return;
     const double swell = std::isfinite(sea_swell) ? std::clamp(sea_swell, 0.0, 100.0) : 0.0;
-    start(water, Key{version, snapped(camera.x), snapped(camera.z), static_cast<i64>(std::lround(swell / k_sea_step))},
+    start(water, Key{version, snapped(camera.x), snapped(camera.z), static_cast<i64>(std::lround(swell / k_sea_step)), swash},
           std::floor(camera.y / 64.0) * 64.0);
     while (m_building) step(~u64{0});
 }

@@ -385,7 +385,9 @@ Open-world systems:
   no terrain under them count), built on two workers near what asks and
   rebuilt when what it was built from changes. Paths are searched in
   bounded slices a frame (A*, pulled straight), so a long one never
-  stutters a frame (`find_path`, `get_nav`).
+  stutters a frame (`find_path`, `get_nav`). Nav links (`set_nav_link`)
+  add the ways the ground does not give: a jump over a gap, a drop off a
+  ledge, a climb; walkers hop, fall or climb across and walk on.
 - E2b: walkers. An entity sent walking (`walk_to`, while simulating)
   becomes a physics character that follows the way: corners in turn,
   facing where it goes, slowing to stop at the end, stepping to its right

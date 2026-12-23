@@ -1,0 +1,7 @@
+beach at z -61: waterline x 856, falls 0.161 a metre over 40 m (depth 10 m out 1.77, 20 m 3.52, 40 m 6.43)
+beach at z -101: waterline x 872, falls 0.146 a metre over 40 m (depth 10 m out 2.22, 20 m 3.97, 40 m 5.82)
+beach at z -141: waterline x 902, falls 0.119 a metre over 40 m (depth 10 m out 1.38, 20 m 2.71, 40 m 4.75)
+beach at z -181: waterline x 972, falls 0.073 a metre over 40 m (depth 10 m out 1.03, 20 m 1.81, 40 m 2.91)
+beach at z -21: waterline x 848, falls 0.101 a metre over 40 m (depth 10 m out 1.32, 20 m 1.70, 40 m 4.05)
+beach at z 19: waterline x 858, falls 0.107 a metre over 40 m (depth 10 m out 1.25, 20 m 2.21, 40 m 4.28)
+beach chosen: waterline (972, -181), slope 0.073

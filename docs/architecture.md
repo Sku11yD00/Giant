@@ -3121,7 +3121,16 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   take over, falling down a span over the eye (12.8 m; 2 m under it looking
   down, where they reach out to 49 degrees: the nearest cylinder is under
   the ground at the feet), a whole number of spans a cycle, new drops each
-  pass: a sheet coming down at the eye spreads as real drops do. Settings `precipitation`, `wet_surfaces`,
+  pass: a sheet coming down at the eye spreads as real drops do. By day a
+  drop against something as bright as its own light (the sky, a shining wet
+  road) is drawn dark and up to three times plainer (`drop_look`, once a
+  pixel from the colour before any drops: half of what is behind it; a flake
+  against the sky a grey speck), light against anything darker or far
+  brighter (a sunlit wall, a lamp), so it is seldom drawn at the brightness
+  behind it; at night as lit. A streak seen from under is as long as a drop
+  falls in a tenth of a second. Under a
+  storm's middle its rain and the cloud's base take less of the sky's light
+  (`k_storm_core_dark`). Settings `precipitation`, `wet_surfaces`,
   `weather_cover`. Not yet: ripples, splashes, drips, wet voxel colours for
   GI, snow depth (it is a coat, not a volume).
 
@@ -6988,7 +6997,69 @@ their distance across), then coarse to the horizon, about 113 thousand
 triangles a sea; each wave fades out where the mesh cannot follow it
 (under 6 triangles a wave, none under 3, and all of it from 1.5 to 2 km).
 Physics keeps the whole swell everywhere, so a body far out bobs a little
-against a sea drawn calmer there. The water pass has no depth, so the
+against a sea drawn calmer there. The swell knows the bed
+(`RenderSettings::water_shoaling`, on by default): the ground's heights
+the GPU already holds as tiles for dense foliage (`GroundTileStore`,
+`Renderer::set_foliage_heights`) are bound to the water pass too (a 48
+byte block before the swell's in the water's data, `gpu::WaterBed`), the
+editor feeding tiles out to `k_water_bed_reach` (192 m) round the camera
+while a visible sea swells, with or without foliage. The sea's vertex
+shader reads the ground under each corner (`shoaling` in water.slang):
+the swell's height fades to nothing over the last `k_shoal_depth` (2.5 m,
+times the sea's `waves`) of water and on dry ground, rising a little
+(`k_shoal_rise`) just before, and fades back to the open sea's by the
+reach's edge and where no tile is held; the pixel's lean takes the same
+factor. `RenderStats::water_bed` says the bed was read. Physics does not
+shoal yet: a body afloat in the last metres off a beach bobs against a
+sea drawn flat.
+
+Breakers (`RenderSettings::water_breakers`, on by default; `breaking` in
+water.slang). Where the bed shelves the surf's waves (one every
+`k_surf_period`, `k_surf_spacing` of depth apart, crests along the
+depth's contours) are made of the sea's own corners, from the same
+ground heights (one look a corner for the shoaling and this; the bed's
+rise gives the way to the shore). A wave starts to rise at twice the
+breaking depth (1.5 m times the sea's waves, surf and the wind's surf),
+to 0.7 of that depth at breaking and never more than 0.14 of its length;
+its crest, a bell that narrows from 0.22 to 0.09 of a wave, is pushed on
+toward the shore by up to 1.107 of its width, which stands its front
+upright (a height alone cannot, and the push gathers the corners where
+the face is steep). A crest is never narrower than 2.2 of the sea's
+triangles there, so waves far off are rounder and fade out. Between 1.1
+and 0.55 breaking depths the lip is thrown: the seas' rings are drawn
+once more (`WaterPush::sea_on` 2, `RenderStats::water_lips`), the corners
+up to a quarter wave ahead of each such crest laid along a sheet that
+leaves the crest level and falls to the water 1.6 wave heights ahead of
+it, all other corners left out (off the screen, their pixels dropped);
+the sheet is glassy at the crest, torn and white toward its edge, seen
+from both sides, and only drawn where a few rows of triangles lie along
+it (to about 40 m on a 1 in 20 beach). After that the crest falls to a
+bore 0.79 of the depth high, and after each crest reaches the water's
+edge a film runs up the beach to 0.35 of a breaking wave's height and
+back (the swash: corners over ground lower than its top ride 2 to 7 cm
+over the ground). The pixel shader takes the wave's slope, its phase
+and its depth from the corners, so the foam lies where the shape is:
+none on the face before breaking, a cap along the crest as the lip
+starts out, the bore white from its foot over its crest with foam
+thinning out behind, patches left lying in the shallows; past the bed's
+reach the surf is the bands of foam by the pixel's own bed depth, as
+before. Physics knows none of it: a swimmer is not carried by a breaker.
+The bed's slope under a breaker is taken over a 6 m span (`bed_shelf`), so
+a crest does not kink at each terrain cell. A lip's left-out corners clip
+their triangles (`SV_ClipDistance`), the lip rides the swell with the wave,
+is hidden from the sea side and under water, is drawn only on the rings
+within 136 m, and is glass from its root with a torn white edge lit by the
+sun from either side. The surf's foam is the river's froth (`course_foam`)
+standing still.
+The beach under the swash is wet sand: the editor builds the shore map
+with the sea standing its swash's run (`render::water_swash`, rounded to
+a tenth) over its still level instead of its swell's crest (which dies
+away there; with the shoaling on and no breakers, the still level), and
+gives the renderer that still level and the run
+(`WaterShoreInput::sea_level`, `swash`; `ResolveExtras::shore_sea`,
+`shore_swash`): `shore_wet` films the ground from the still level up to
+the run, fading out over its upper part, so the sand the sheet comes
+over mirrors the sky between two waves and is damp and dark above. The water pass has no depth, so the
 rings are drawn far to near (a nearer crest hides the sea behind it),
 after the water lower than the seas and before the rest
 (`FrameInput::water_indices_under_seas`). A surface is shaded as seen from
@@ -8578,6 +8649,41 @@ Reaching a tile not built it stops in `missing` (that cell): build it and
 advance again. A path found is pulled straight where the way is clear
 (corners only where it turns). It gives up at `max_nodes` samples (about
 0.8 km of open ground across, far less among hills and trees).
+
+Links (`nav::Link`, `NavMap::set_links`; authored as `world::NavLink`, saved
+with the scene or world under `nav_links`, and made with `set_nav_link`) are
+moves the ground does not give: a jump over a gap, a drop off a ledge, a
+climb. Each joins the sample under one point to the sample under another,
+one way or both, costing the distance and `cost` metres more. The map keeps
+them by the sample they leave, the sample they come to and the coarse block
+of either end, plus the set of cells that hold an end, so a search in a world
+with no links (or in a tile with none) pays one test a node. The same links
+set again change nothing; a real change starts running searches again
+(`links_version`), without counting against the times a search may start
+over. The fine search takes a link when it closes the sample it leaves
+(`Seen::from` 8, the sample it came from kept in a small map), waiting for
+the far end's tile like any neighbour's; the walk back and the pull keep a
+corner at both ends (`path_links()` marks the far one) and never pull a line
+straight across one. The coarse map joins the two ends' regions the ways the
+link goes, with its `cost` on that step, so a long trip takes or leaves a
+link as a short one does and one against a one-way link goes round at once.
+The look round a walled-in end steps back over the links that come to it.
+`NavState::follow_links` gives the scene's enabled links to the map when the
+list changes (a compare a frame: two empty lists in most worlds; commands
+that send many walkers in one frame compare once). A link's id in the map
+is its place in the scene's list. `WalkerState` walks a way with links a
+stretch at a time: the follower gets the corners up to where the next link
+is taken, the rest waits (`Walker::rest`). Arrived at the link's start, the
+walker crosses: the character is moved along a line (`crossing_point`: an
+arc for a jump, a fall for a drop, straight for a climb, a drop taken
+upwards climbed) for as long as that takes at its pace, with no steering and
+no stuck test meanwhile, then it is given the rest and walks on. It waits up
+to 3 s while someone walks where it would land. Over a link, a save or a new
+way asked for goes by where it lands (`standing`, `from_where`). Limits: the
+crossing is drawn at the physics' steps (not eased between them), the
+character still stands in the world as it is moved, and animation sees only
+its speed over the ground. Cost: 2,000 links far from a way change nothing a
+search can measure; nothing is allocated per frame.
 
 A long way (`SearchLimits::long_trip`, 128 m, or more between its ends) is
 searched in two layers. Every tile carries a coarse map of itself

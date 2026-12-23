@@ -53,6 +53,11 @@ struct ScenePhysicsSettings {
     // a body made counting each of its parts (a kit of 40 pieces counts 40).
     u32 entities_per_sync = 1024;
     u32 tiles_per_sync = 16;      // ground tiles copied out per sync (their shapes are made on a worker)
+    // Bodies of ground tiles taken away let go per sync (each wakes what
+    // rested on it): ground removed all at once (4,096 tiles) leaves over
+    // a second or so, not in one frame. The tiles themselves are forgotten
+    // at once (state().tile_bodies, a new tile in the same place).
+    u32 tile_removals_per_sync = 64;
     // Loose pieces fall as bodies within `simulate_radius` metres of the
     // camera (set_camera), at most `max_loose` at once; past either they
     // come down as rubble: no body, laid flat on what is under them (where
@@ -76,6 +81,7 @@ struct ScenePhysicsStats {
     u32 refused = 0;        // entities the physics world refused (bad numbers, or full)
     u32 waiting = 0;        // entities waiting to be looked at
     u32 tiles_waiting = 0;  // ground tiles waiting to be copied out or for their shape
+    u32 tiles_leaving = 0;  // bodies of ground tiles taken away, not let go yet (tile_removals_per_sync)
     u32 posed = 0;          // dynamic entities drawn where the simulation moved them
     u32 broken_kits = 0;    // breakable kit placements with pieces loose
     u32 loose_pieces = 0;   // their pieces falling (or fallen) as bodies of their own
@@ -260,7 +266,7 @@ private:
     // Returns its cost against the budget.
     u32 sync_entity(const world::Scene& scene, world::EntityId id, std::vector<Made>& made, std::vector<BodyId>& gone);
     void sync_entities(const world::Scene& scene, u32 budget);
-    void sync_tiles(world::Terrain& terrain, u32 budget);
+    void sync_tiles(world::Terrain& terrain, u32 budget, u32 removals);
     void finish_tiles(bool wait);
     void drop_pose(world::EntityId id);
     // update_poses' start: an update further for what moves (moving()).
@@ -364,6 +370,7 @@ private:
     std::deque<world::CellCoord> m_tile_queue;
     std::unordered_set<world::CellCoord, world::CellCoordHash> m_tile_queued;
     std::vector<world::CellCoord> m_building;
+    std::deque<BodyId> m_tiles_leaving; // of tiles taken away: let go a share a sync
     WaitGroup m_builds;
     JobSystem m_builder{1}; // last: its jobs end before the rest goes
 };

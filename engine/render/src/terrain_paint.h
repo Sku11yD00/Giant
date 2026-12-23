@@ -5,12 +5,19 @@
 // tile, and each frame a small table from tile to block (open addressing,
 // terrain.slang's paint_block), so a shader finds a sample by its tile. Tiles changed are
 // uploaded whole, within a byte budget a frame (at least one): a tile not
-// uploaded yet draws as it was (or unpainted).
+// uploaded yet draws as it was (or unpainted). In a store given copies
+// (set_copy: the terrain's paint), the bytes a tile waits with are kept for
+// the next once uploaded (`k_spare` of them: no allocation a tile while as
+// many are set a frame as are uploaded), and those past that are freed a
+// few an update (thousands of tiles gone at once free nothing in their
+// frame; past `k_most_freeing` waiting, at once). A store only ever given
+// its vectors (set) frees them as they are uploaded or taken away.
 #pragma once
 
 #include "giant/render/renderer.h"
 #include "giant/rhi/rhi.h"
 
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -30,9 +37,16 @@ public:
     double tile_size() const { return m_tile_size; }
     u32 samples() const { return m_samples; }
     bool set(i32 x, i32 z, std::vector<u8> weights);
+    // The same from bytes that stay the caller's (copied into a kept buffer; not empty).
+    bool set_copy(i32 x, i32 z, std::span<const u8> weights);
     void clear();
+    static constexpr usize k_spare = 256;         // buffers kept for the next tiles
+    static constexpr usize k_frees_per_frame = 16; // of those past that, freed an update
+    static constexpr usize k_most_freeing = 8192;  // waiting to be freed at most (updates may stop)
+    usize spare() const { return m_spare.size(); }
+    usize freeing() const { return m_trash.size(); }
     usize tiles() const { return m_tiles.size(); }
-    usize waiting() const { return m_waiting.size(); }
+    usize waiting() const { return m_waiting.size() - m_waiting_gone; }
 
     // Inside a frame, before the terrain pass: uploads what changed (within
     // `budget` bytes), then, with `table`, the table. False: nothing to draw
@@ -64,6 +78,7 @@ private:
     };
     u64 block_bytes() const { return u64{m_samples} * m_samples * m_sample_bytes; }
     bool grow(rhi::CommandList& cmd, u32 blocks);
+    void let_go(std::vector<u8>& weights); // kept for the next tile, or freed a later frame
 
     rhi::Device& m_device;
     u64 m_max_pool_bytes;
@@ -72,7 +87,13 @@ private:
     double m_tile_size = 0.0;
     u32 m_samples = 0;
     std::unordered_map<Key, Tile, KeyHash> m_tiles;
-    std::vector<Key> m_waiting;  // tiles to upload, oldest first (each once)
+    // Tiles to upload, oldest first; a tile removed since stays listed until
+    // passed over (Tile::waiting says whether a key still counts).
+    std::vector<Key> m_waiting;
+    usize m_waiting_gone = 0;                 // of m_waiting: removed since
+    bool m_keeps = false;                     // set_copy was called: buffers are kept and freed in shares
+    std::vector<std::vector<u8>> m_spare;     // block_bytes() each, for the next tiles set
+    std::vector<std::vector<u8>> m_trash;     // to free, k_frees_per_frame an update
     std::vector<u32> m_free;     // blocks no tile has
     u32 m_blocks = 0;            // blocks the pool holds
     rhi::BufferHandle m_pool;
