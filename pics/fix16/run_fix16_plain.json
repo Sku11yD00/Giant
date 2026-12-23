@@ -1,0 +1,199 @@
+{
+ "mode": "plain",
+ "shader_dir": null,
+ "errors": [],
+ "shots": {
+  "snow_noon_plain_p75": {
+   "pitch": 75,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": -1.5707963267948966,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 15.535
+  }
+ },
+ "foreground_hits": 0,
+ "adapter": "NVIDIA GeForce RTX 5090",
+ "audio_device": "dummy",
+ "player_start": {
+  "camera": [
+   0.0,
+   22.01961656195723,
+   36.0
+  ],
+  "carried_by": null,
+  "climbing": false,
+  "eye": [
+   0.0,
+   22.01961656195723,
+   36.0
+  ],
+  "figure": 0,
+  "input": {
+   "climb": true,
+   "forward": 0.0,
+   "right": 0.0,
+   "sprint": false,
+   "up": 0.0
+  },
+  "mantling": false,
+  "on_ground": false,
+  "pitch": 5.9940924644470215,
+  "playing": true,
+  "position": [
+   0.0,
+   20.367274932982397,
+   36.0
+  ],
+  "sliding": false,
+  "standing_on": null,
+  "swimming": false,
+  "velocity": [
+   0.0,
+   -0.16350001096725464,
+   0.0
+  ],
+  "view": "first",
+  "view_back": 0.0,
+  "view_distance": 4.0,
+  "waiting_for_ground": false,
+  "wall": null,
+  "wall_normal": null,
+  "water_depth": 0.0,
+  "yaw": -0.0
+ },
+ "weather": {
+  "snow_noon_plain": {
+   "bolt": null,
+   "changing": {
+    "home_level": 4.090909004211426,
+    "level": 4.090909004211426,
+    "seconds": 11.452438496984541,
+    "spell_seconds": 0.0
+   },
+   "cloud_offset": [
+    51.58623635675758,
+    -17.99999774509406
+   ],
+   "falling": {
+    "rain": 0.0,
+    "snow": 0.5
+   },
+   "ground": {
+    "ice": 0.0011129662161692977,
+    "snow_cover": 0.010379803366959095,
+    "wetness": 0.0
+   },
+   "presets": [
+    "clear",
+    "fair",
+    "cloudy",
+    "overcast",
+    "rain",
+    "storm",
+    "thunderheads",
+    "snow",
+    "blizzard",
+    "fog"
+   ],
+   "progress": 1.0,
+   "shown": {
+    "changes": 0.0,
+    "cloud_base": 900.0,
+    "cloud_cover": 0.8999999761581421,
+    "cloud_density": 0.550000011920929,
+    "cloud_scale": 1.5,
+    "cloud_thickness": 2000.0,
+    "fog_density": 0.05000000074505806,
+    "fog_height": 300.0,
+    "ground_level": 20.329999923706055,
+    "haze": 2.0,
+    "ice": 0.699999988079071,
+    "precipitation": 0.5,
+    "snow_cover": 1.0,
+    "storms": 0.0,
+    "temperature": -4.0,
+    "wetness": 0.0,
+    "wind_direction_degrees": 90.0,
+    "wind_speed": 3.0
+   },
+   "sky": {
+    "cloud_shadows": true,
+    "clouds": true,
+    "falling": true,
+    "lightning": false,
+    "on": true,
+    "weather_cover": true,
+    "wet_surfaces": true
+   },
+   "storm_rain": 0.0,
+   "storms": [],
+   "weather": {
+    "changes": 0.0,
+    "cloud_base": 900.0,
+    "cloud_cover": 0.8999999761581421,
+    "cloud_density": 0.550000011920929,
+    "cloud_scale": 1.5,
+    "cloud_thickness": 2000.0,
+    "fog_density": 0.05000000074505806,
+    "fog_height": 300.0,
+    "ground_level": 20.329999923706055,
+    "haze": 2.0,
+    "ice": 0.699999988079071,
+    "precipitation": 0.5,
+    "snow_cover": 1.0,
+    "storms": 0.0,
+    "temperature": -4.0,
+    "wetness": 0.0,
+    "wind_direction_degrees": 90.0,
+    "wind_speed": 3.0
+   },
+   "wind": {
+    "gustiness": 0.25999999046325684,
+    "speed": 1.5,
+    "velocity": [
+     1.5,
+     0.0,
+     6.556707887739321e-08
+    ]
+   }
+  }
+ },
+ "gpu": {
+  "snow_noon_plain_p75": {
+   "gpu_frame_ms_avg": 3.305562671025594,
+   "passes_median_ms": {
+    "streaming": 6.399999983841553e-05,
+    "skin": 0.043136000633239746,
+    "voxels": 6.399999983841553e-05,
+    "gi": 0.8153600096702576,
+    "culling": 0.06137600168585777,
+    "raster": 0.01385599933564663,
+    "HZB": 0.057920001447200775,
+    "shadows": 0.43487998843193054,
+    "multisampling": 0.020479999482631683,
+    "sky": 0.08441600203514099,
+    "clouds": 0.21011200547218323,
+    "ambient occlusion": 0.008128000423312187,
+    "contact shadows": 0.01648000068962574,
+    "bounce light": 0.015904000028967857,
+    "sun shadows": 0.020416000857949257,
+    "air light": 0.12940800189971924,
+    "edge surfaces": 0.003648000070825219,
+    "shading": 0.7076799869537354,
+    "screen reflections": 0.04335999861359596,
+    "water": 0.013088000006973743,
+    "post": 0.06310400366783142,
+    "anti-aliasing": 0.01679999940097332,
+    "UI": 0.013856000266969204
+   }
+  }
+ },
+ "total_seconds": 17
+}
