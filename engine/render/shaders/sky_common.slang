@@ -1955,7 +1955,7 @@ float bolt_segment(float3 p0, float3 p1, float3 dir, float distance, float pixel
 
 // --- The rainbow --------------------------------------------------------------
 
-static const float k_rainbow_light = 0.035; // of the sun's light, at the bow's brightest (0.05 was near neon on the PC)
+static const float k_rainbow_light = 0.024; // of the sun's light, at the bow's brightest (0.05 was near neon on the PC, 0.035 with the tint too strong)
 static const float k_rainbow_from = 150.0;  // metres: nearer than this no bow is seen before a thing
 static const float k_rainbow_whole = 1500.0; // and from here it is whole (rain enough before it)
 static const float k_rainbow_tint = 0.45;    // how far what is behind a band is tinted its colour
@@ -1965,7 +1965,7 @@ float3 rainbow_colors(float u) {
     // (Red, orange and yellow take the outer half, as the eye sees a bow: with the red only at
     // the rim and a violet's red inside, it was pink, green and blue on the PC, and too wide.)
     const float r = smoothstep(0.38, 0.62, u) + 0.12 * saturate(1.0 - abs(u - 0.04) / 0.1);
-    const float g = smoothstep(0.2, 0.42, u) * smoothstep(0.98, 0.66, u);
+    const float g = smoothstep(0.2, 0.42, u) * smoothstep(1.12, 0.68, u); // (some left at the rim: an orange red, not a rose)
     const float b = smoothstep(0.5, 0.26, u);
     return float3(r, g, b) * (smoothstep(-0.06, 0.08, u) * smoothstep(1.06, 0.92, u));
 }
@@ -2021,8 +2021,13 @@ float3 rainbow(Sky s, float3 color, float3 dir, float distance) {
     // too (the rain curtain a bow stands on is darker than clear sky): light only added over
     // a blue sky, the red was pink and the yellow pale grey on the PC.
     const float most = max(bands.r, max(bands.g, bands.b));
+    // (As bright as it was: tinted alone, the blue band was a dark stripe along the bow's inner
+    // edge on the PC, darker than the sky either side of it.)
     if (most > 0.0) {
+        const float3 weights = float3(0.2126, 0.7152, 0.0722);
+        const float before = dot(color, weights);
         color *= lerp(float3(1.0, 1.0, 1.0), lerp(float3(1.0, 1.0, 1.0), bands / most, k_rainbow_tint), saturate(w * most));
+        color *= min(before / max(dot(color, weights), 1e-6), 2.0);
     }
     return color + s.sun_light * bow * (k_rainbow_light * w);
 }
