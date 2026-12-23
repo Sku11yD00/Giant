@@ -318,6 +318,12 @@ constexpr u32 k_fog_light_width = 160; // its k_fog_light_width, _height, _slice
 constexpr u32 k_fog_light_height = 90;
 constexpr u32 k_fog_light_slices = 64;
 constexpr u32 k_cloud_map_size = 512;
+// The high clouds' frame (sky_common.slang's k_high_cloud_*: the same numbers): the way
+// their wisps lie (20 degrees round from +x) and the pattern's repeat along and across it.
+constexpr double k_high_cloud_cos = 0.9396926207859084;
+constexpr double k_high_cloud_sin = 0.3420201433256687;
+constexpr double k_high_cloud_along = 256000.0;
+constexpr double k_high_cloud_across = 64000.0;
 // The cloud stir map (sky.slang cs_cloud_stir): texels a side and the metres
 // it covers round the camera; how long its cleared share and piled-up rim
 // take to heal to 1/e (seconds of the sky's clock); how long it is kept
@@ -9024,6 +9030,22 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     p.cam_z = static_cast<float>(wrap(cam.z - sky.cloud_offset.z));
     p.cam_alt = static_cast<float>(cam.y);
     p.cloud_tile = static_cast<float>(tile);
+    // The high clouds' pattern has a frame of its own: drawn out along one way of the sky
+    // (k_high_cloud_turn from +x), a repeat k_high_cloud_along long and k_high_cloud_across
+    // wide, carried by the wind with the rest. The camera's place in it, in repeats, wrapped
+    // in doubles: exact however far out, and no seam where the clouds' own tile wraps.
+    {
+        const double hx = cam.x - sky.cloud_offset.x;
+        const double hz = cam.z - sky.cloud_offset.z;
+        const double along = (hx * k_high_cloud_cos + hz * k_high_cloud_sin) / k_high_cloud_along;
+        const double across = (hz * k_high_cloud_cos - hx * k_high_cloud_sin) / k_high_cloud_across;
+        const auto part = [](double v) {
+            const double f = v - std::floor(v);
+            return std::isfinite(f) ? static_cast<float>(f) : 0.0f;
+        };
+        p.high_cloud_at[0] = part(along);
+        p.high_cloud_at[1] = part(across);
+    }
     // The billows' place: their own carry (never rescaled), wrapped in doubles.
     const auto billow_wrap = [](double v) {
         const double m = std::fmod(v, k_billow_period);

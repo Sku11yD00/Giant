@@ -81,7 +81,7 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                {{"preset", {{"enum", presets}, {"description", "A weather to start from."}}},
                 {"cloud_cover", number(0, 1, "0 clear to 1 overcast.")},
                 {"cloud_density", number(0, 1, "How thick and dark the clouds are.")},
-                {"high_clouds", number(0, 1, "Thin ice cloud far above the rest: wisps drawn out along the wind.")},
+                {"high_clouds", number(0, 1, "Thin ice cloud far above the rest: long wisps.")},
                 {"cloud_base", number(100, 10000, "Metres above 0.")},
                 {"cloud_thickness", number(100, 10000, "Metres from base to top.")},
                 {"cloud_scale", number(0.25, 4, "The clouds' size (1: about 3 km across).")},
