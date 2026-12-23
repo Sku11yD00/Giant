@@ -606,7 +606,12 @@ inline void take_file_look(const MeshLibrary::Mesh& mesh, world::Material& mater
     // A tree made from rules says the rest of a leaf's look too (a file cannot): two-sided, the
     // sun through it, lit as a crown, fluttering. Without these its leaves are drawn from above
     // only, dark from below, and the voxel world does not take them for leaves.
-    if (mesh.path.starts_with(MeshLibrary::k_tree_prefix)) {
+    // An assembly's leaf parts say it the same way (read_assembly, by their material's name): taken
+    // only for rule-made trees, a Fab maple's leaves were drawn from their upper sides alone, so its
+    // crown showed a third of the leaves Unreal draws, fewer still from below (the owner's machine,
+    // 2026-12-23).
+    const bool leaf = file.two_sided && (file.canopy > 0.0f || file.translucency > 0.0f);
+    if (mesh.path.starts_with(MeshLibrary::k_tree_prefix) || leaf) {
         if (!args.contains("two_sided")) material.two_sided = file.two_sided;
         if (!args.contains("translucency")) material.translucency = file.translucency;
         if (!args.contains("canopy")) material.canopy = file.canopy;

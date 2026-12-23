@@ -1,5 +1,6 @@
 // Assemblies as the mesh library's meshes: "@assembly/<kind>/<seed>/<wood|leaves>" (a tree made
 // as parts) and ".assembly" files (geometry/assembly.h), each drawn far as its merged mesh.
+#include "../src/material_maps.h"
 #include "../src/mesh_library.h"
 
 #include "giant_test.h"
@@ -81,6 +82,17 @@ GIANT_TEST("assembly meshes: an assembly file's parts of one material, the first
         GIANT_CHECK(crown.mesh != nullptr && crown.mesh->material && crown.mesh->material->two_sided &&
                     crown.mesh->material->canopy > 0.0f && crown.mesh->material->translucency > 0.0f);
         GIANT_CHECK(crown.mesh->material->roughness >= 0.6f); // (no reflections asked for by a leaf)
+        // And what draws them takes those: an entity's or a kit piece's look from the file (drawn
+        // from one side, the crown showed a third of its leaves), for the whole mesh too (scatter).
+        for (const bool whole : {false, true}) {
+            world::Material leaves, trunk;
+            if (crown.mesh != nullptr) take_file_look(*crown.mesh, leaves, ai::Json::object(), whole);
+            if (wood.mesh != nullptr) take_file_look(*wood.mesh, trunk, ai::Json::object(), whole);
+            GIANT_CHECK(leaves.two_sided && leaves.canopy > 0.0f && leaves.translucency > 0.0f && !trunk.two_sided);
+            world::Material kept;
+            if (crown.mesh != nullptr) take_file_look(*crown.mesh, kept, ai::Json{{"two_sided", false}}, whole);
+            GIANT_CHECK(!kept.two_sided); // (what is given stays)
+        }
     }
     GIANT_CHECK(meshes.load(plant + "|stone").error.find("no parts of material \"stone\"") != std::string::npos);
     GIANT_CHECK(meshes.load((dir / "broken.assembly").string()).error.find("line 3") != std::string::npos);
