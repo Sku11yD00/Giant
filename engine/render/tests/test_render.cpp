@@ -4286,8 +4286,9 @@ GIANT_TEST("render: d3d12 a rainbow stands round the point opposite the sun wher
     std::printf("rainbow: %ld pixels differ (%ld lighter, %ld inside the ring), red %.1f pixels out, blue %.1f; without rain %ld, by the moon %ld\n",
                 bow.differ, bow.lighter, bow.inside, bow.red_at, bow.blue_at, dry.differ, moon.differ);
     GIANT_CHECK(bow.differ > 300);            // a ring of it (the first bow alone is some 600 pixels)
-    // Light added. (A few darker let be: a drop before the bow is drawn by what is behind it.)
-    GIANT_CHECK(bow.lighter * 20 >= bow.differ * 19);
+    // Light added on the whole (a band holds back a little of the other colours behind it, and
+    // a drop before the bow is drawn by what is behind it: some pixels may come out darker).
+    GIANT_CHECK(bow.lighter * 2 >= bow.differ);
     GIANT_CHECK(bow.inside == 0);             // a ring, not a disc
     GIANT_CHECK(bow.red_at > bow.blue_at + 0.5 && bow.blue_at > 40.0); // red on the outside
     std::printf("rainbow: the red crosses the middle column at rows %d and %d; tilted 5 degrees at %d and %d\n", level.first, level.second,

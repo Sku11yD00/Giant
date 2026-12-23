@@ -481,7 +481,7 @@ float3 under_sky(Sky s, float3 color, float3 dir, float distance, uint2 pixel, o
     float cloud_through;
     color = clouds_and_fog(s, color, dir, distance, pixel, through, first, cloud_end, cloud_through);
     if (bolt) {
-        color += rainbow(s, dir, min(distance, first));
+        color = rainbow(s, color, dir, min(distance, first));
         color += bolt_glow(s, dir, distance, first, cloud_end, cloud_through);
     }
     return apply_falling(s, color, dir, distance);
@@ -528,7 +528,7 @@ float3 under_sky_lit(Sky s, Extras e, Frame f, float3 color, float3 dir, float d
     float cloud_through;
     color = clouds_and_fog(s, color, dir, distance, pixel, through, first, cloud_end, cloud_through);
     if (bolt) {
-        color += rainbow(s, dir, min(distance, first));
+        color = rainbow(s, color, dir, min(distance, first));
         color += bolt_glow(s, dir, distance, first, cloud_end, cloud_through);
     }
     const Falling drops = falling_drops(s, color, dir, distance);

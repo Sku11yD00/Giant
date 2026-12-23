@@ -3061,8 +3061,9 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   sun where rain falls (`Sky::rain`) in the sun's light (the cloud shadow a
   kilometre along the ray: none under a shut deck, one in a shower's gap):
   the bow at 40.6 to 42.4 degrees, red outside, a fainter second at 50.4 to
-  53.6 the other way round, the sky a little lighter inside the first; whole
-  past 2.5 km of rain, nothing before things nearer than 150 m, none by the
+  53.6 the other way round, the sky a little lighter inside the first, and what
+  is behind a band tinted a little its colour (`k_rainbow_tint`; added light alone was pastel on a blue sky); whole
+  past 1.5 km of rain, nothing before things nearer than 150 m, none by the
   moon, with the sun down, from over the clouds or with the rain not drawn;
   dimmed by the fog's first 600 m. No texture of its own (the cloud shadow
   map, read once), a few lines a pixel inside the two rings. The scene's
