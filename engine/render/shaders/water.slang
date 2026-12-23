@@ -2191,11 +2191,14 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                 // (Even the thickest is no flat white sheet with a hard edge, PC water_ocean13: its edge feathers
                 // out through the lace, and within it the froth is thicker and thinner, the water showing through.)
                 torn = saturate((broken * 1.25 - (1.0 - saturate(0.55 * lace.x + 0.55 * lace.y)) * 1.1) * 1.8) *
-                       (0.55 + 0.45 * lace.x);
+                       (0.3 + 0.7 * lace.x * lace.x);
             }
             white = lerp(broken, torn, seen);
         }
-        caps = max(caps, white);
+        // (Foam in the sun is many times brighter than the water under it: a fifth of it already showed as
+        // white, so its soft edge and thin places read as a hard-edged flat sheet, PC water_ocean14. Its
+        // share squared: thin foam is the water seen through it.)
+        caps = max(caps, white * white);
     }
     // Round what stands in it: broken up by lumps of froth carried off with the flow.
     float parted_foam = 0.0;
