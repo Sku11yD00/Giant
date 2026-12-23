@@ -83,6 +83,11 @@ GIANT_TEST("checkpoints: set where the player stands or at a place, told apart b
     r = f.run("set_checkpoint", {{"name", "tower"}, {"position", {-30.0, 6.0, 12.0}}, {"yaw", 270}, {"toast", false}});
     GIANT_CHECK(r.ok && r.value["changed"] == true && r.value["checkpoint"]["yaw"] == -90.0);
     GIANT_CHECK(!f.run("set_checkpoint", {{"position", {1e9, 0.0, 0.0}}}).ok);
+    // (As far out as the world reaches, and no farther.)
+    GIANT_CHECK(!f.run("set_checkpoint", {{"name", "far"}, {"position", {k_world_reach + 1.0, 0.0, 0.0}}}).ok);
+    r = f.run("set_checkpoint", {{"name", "far"}, {"position", {9.0e7, 6.0, -9.0e7}}, {"toast", false}});
+    GIANT_CHECK(r.ok && r.value["checkpoint"]["position"][0] == 9.0e7);
+    GIANT_CHECK(f.run("set_checkpoint", {{"name", "tower"}, {"position", {-30.0, 6.0, 12.0}}, {"yaw", 270}, {"toast", false}}).ok);
     GIANT_CHECK(!f.run("set_checkpoint", {{"clear", true}, {"name", "x"}}).ok);
     GIANT_CHECK(f.checkpoints.reached() && f.checkpoints.reached()->name == "tower");
     // Cleared: back to none. Set again, then play stops: forgotten.

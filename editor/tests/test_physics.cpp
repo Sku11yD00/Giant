@@ -247,6 +247,7 @@ GIANT_TEST("play commands: the player stands under the camera, walks where it lo
     GIANT_CHECK(r.value["on_ground"] == true && std::fabs(triple(r.value["position"]).x + 60.0) < 0.05);
     // (Not a place: refused, the player where it was.)
     GIANT_CHECK(!f.run("travel_player", {{"position", {1e9, 0.0, 0.0}}}).ok);
+    GIANT_CHECK(!f.run("travel_player", {{"position", {k_world_reach + 1.0, 0.0, 0.0}}}).ok);
     GIANT_CHECK(std::fabs(triple(f.run("get_player").value["position"]).x + 60.0) < 0.05);
     // Stopping: the camera back, simulating as it was (off), the scene untouched.
     r = f.run("play", {{"on", false}});
@@ -279,6 +280,10 @@ GIANT_TEST("play commands: a world's player start is set from the view or by num
     GIANT_CHECK(f.run("undo").ok && f.state.scene.player_start->position == DVec3(12.0, 3.0, -7.5));
     GIANT_CHECK(f.run("redo").ok && f.state.scene.player_start->position == DVec3(100.0, 50.0, 200.0));
     GIANT_CHECK(!f.run("set_player_start", {{"position", {1e9, 0.0, 0.0}}}).ok);
+    // (As far out as the world reaches, and no farther.)
+    GIANT_CHECK(!f.run("set_player_start", {{"position", {k_world_reach + 1.0, 0.0, 0.0}}}).ok);
+    GIANT_CHECK(f.run("set_player_start", {{"position", {9.0e7, 50.0, -9.0e7}}}).ok &&
+                f.state.scene.player_start->position == DVec3(9.0e7, 50.0, -9.0e7) && f.run("undo").ok);
     GIANT_CHECK(!f.run("set_player_start", {{"clear", true}, {"yaw", 3}}).ok);
     GIANT_CHECK(f.state.scene.player_start->position == DVec3(100.0, 50.0, 200.0));
     r = f.run("set_player_start", {{"clear", true}});

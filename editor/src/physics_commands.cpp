@@ -980,8 +980,8 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
                  }
                  // (Within what a scene's text may hold.)
                  if (!std::isfinite(s.position.x) || !std::isfinite(s.position.y) || !std::isfinite(s.position.z) ||
-                     std::abs(s.position.x) > 1e7 || std::abs(s.position.y) > 1e7 || std::abs(s.position.z) > 1e7) {
-                     return CommandResult::failure("position is no place (numbers within 10,000 km)");
+                     std::abs(s.position.x) > k_world_reach || std::abs(s.position.y) > k_world_reach || std::abs(s.position.z) > k_world_reach) {
+                     return CommandResult::failure("position is no place (numbers within 100,000 km)");
                  }
                  const float yaw = args.value("yaw", state.camera.yaw_degrees);
                  if (!std::isfinite(yaw)) return CommandResult::failure("yaw is no number");
@@ -1075,9 +1075,9 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
              }
              const Json& p = args["position"];
              const DVec3 to{p[0].get<double>(), p[1].get<double>(), p[2].get<double>()};
-             if (!std::isfinite(to.x) || !std::isfinite(to.y) || !std::isfinite(to.z) || std::abs(to.x) > 1e7 ||
-                 std::abs(to.y) > 1e7 || std::abs(to.z) > 1e7) {
-                 return CommandResult::failure("position is no place (numbers within 10,000 km)");
+             if (!std::isfinite(to.x) || !std::isfinite(to.y) || !std::isfinite(to.z) || std::abs(to.x) > k_world_reach ||
+                 std::abs(to.y) > k_world_reach || std::abs(to.z) > k_world_reach) {
+                 return CommandResult::failure("position is no place (numbers within 100,000 km)");
              }
              state.play->look(args.value("yaw", state.play->yaw()), state.play->pitch());
              if (!state.play->travel(state.scene, state.camera, to)) {

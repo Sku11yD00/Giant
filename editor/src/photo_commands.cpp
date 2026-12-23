@@ -140,7 +140,7 @@ void register_photo_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"toggle", {{"type", "boolean"}, {"description", "Turn it on if off, off if on (not with `on`)."}}},
                 {"reach", number(0.5, PhotoMode::k_max_reach, "How far from where it began the view may go, metres.")},
                 {"position",
-                 {{"type", "array"}, {"minItems", 3}, {"maxItems", 3}, {"items", {{"type", "number"}, {"minimum", -1e7}, {"maximum", 1e7}}},
+                 {{"type", "array"}, {"minItems", 3}, {"maxItems", 3}, {"items", {{"type", "number"}, {"minimum", -k_world_reach}, {"maximum", k_world_reach}}},
                   {"description", "Where the view is, world metres (held within reach)."}}},
                 {"yaw", number(-360, 360, "Degrees, as set_camera's.")},
                 {"pitch", number(-89, 89, "Degrees, up positive.")},

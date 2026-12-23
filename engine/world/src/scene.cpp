@@ -3005,8 +3005,8 @@ void read_water(Reader& root, std::vector<Water>& out, std::string& error) {
                 Reader pr((*points)[k], path + ".path[" + std::to_string(k) + "]", error);
                 RiverPoint p;
                 for (const char* key : {"x", "z", "width", "level"}) pr.get(key, true); // (all four, as the commands ask)
-                pr.number("x", p.x, -1e7, 1e7);
-                pr.number("z", p.z, -1e7, 1e7);
+                pr.number("x", p.x, -k_world_reach, k_world_reach);
+                pr.number("z", p.z, -k_world_reach, k_world_reach);
                 pr.number("width", p.width, 0.5, 2000);
                 pr.number("level", p.level, -k_max_terrain_height, k_max_terrain_height);
                 pr.finish();
@@ -5414,8 +5414,8 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
                 RecipePathPoint along;
                 pr.get("x", true);
                 pr.get("z", true);
-                pr.number("x", along.x, -1.0e7, 1.0e7);
-                pr.number("z", along.z, -1.0e7, 1.0e7);
+                pr.number("x", along.x, -k_world_reach, k_world_reach);
+                pr.number("z", along.z, -k_world_reach, k_world_reach);
                 pr.number("width", along.width, 0.5, k_max_recipe_path_width);
                 pr.finish();
                 s.path.push_back(along);
