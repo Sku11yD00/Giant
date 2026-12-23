@@ -1399,6 +1399,11 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
 // with the hash repeating to match: the time wraps without a jump, and the
 // numbers stay small. The wind leans the drops.
 static const float k_fall_cycle = 64.0; // seconds
+static const float k_drop_dark = 0.5;   // a raindrop against something brighter: this share of it
+static const float k_drop_plain = 3.0;  // and how much plainer it is drawn there
+static const float k_flake_dark = 0.72; // a flake against a brighter sky (darker read as soot on the PC)
+static const float k_drop_wide = 1.5;   // a raindrop's streak that much wider where dark (thin, hard to see at full size)
+static const float k_flake_plain = 3.0; // and how much plainer it is drawn there
 // The flat length of a view direction from which the upright cylinders ease out and to
 // which the level sheets do (30 and 15 degrees off the vertical).
 static const float k_fall_steep_from = 0.25;
@@ -1420,9 +1425,44 @@ struct Falling {
     float seen;    // how much of the pixel the drops cover
 };
 
+// How what falls is drawn over `behind` (the view's colour before any drops; taken once a
+// pixel, so drops over each other and each drop's own shade all go the same way).
+// By day a drop against something about as bright as its own light (the sky, a wet road
+// shining) is seen dark: a raindrop shows the sky bent through it and, round its rim, the
+// darker world under it; a flake against the sky is a grey speck. At its own light there it
+// could not be told from the sky at all (a PC look: no rain to be seen from 45 degrees up at
+// noon). Against anything darker it is light, as it was; against anything far brighter (a
+// sunlit wall, the sun's glare, a lamp) too: its own light is dark enough there, and half of
+// that at three times the cover was black scratches. The change is quick (0.7 to 0.82 of
+// its own light), so it is seldom drawn at the brightness behind it. A flake looking down is
+// never darker than the ground behind it (dark specks on fresh snow, in a PC look). Not at
+// night (the moon's either): lamp-lit walls keep their light streaks.
+struct DropLook {
+    float against; // 0: drawn in its own light, 1: dark against what is behind it
+    float plain;   // how much plainer it is drawn
+    float3 dark;   // its colour where dark
+    float lift;    // its own light raised by this (a flake over brighter ground)
+};
+
+DropLook drop_look(Sky s, float3 behind, float3 own, bool flakes, float up) {
+    const float3 w = float3(0.2126, 0.7152, 0.0722);
+    const float ratio = dot(behind, w) / max(dot(own, w), 1e-5);
+    const float day = smoothstep(0.0, 0.3, saturate(s.sun_direction.y * 2.0 + 0.2)) * (1.0 - sky_night(s));
+    const float not_far_brighter = 1.0 - smoothstep(1.5, 3.0, ratio);
+    DropLook look;
+    look.against = smoothstep(0.7, 0.82, ratio) * not_far_brighter * day * (flakes ? smoothstep(0.0, 0.2, up) : 1.0);
+    // (Plainer too where it is light but what is behind it is nearly as light: a storm's
+    // dark base, a pale wall. A PC look: a storm's rain very faint at every pitch.)
+    const float near_own = flakes ? 0.0 : smoothstep(0.4, 0.65, ratio) * not_far_brighter * day;
+    look.plain = lerp(lerp(1.0, k_drop_plain, near_own), flakes ? k_flake_plain : k_drop_plain, look.against);
+    look.dark = behind * (flakes ? k_flake_dark : k_drop_dark);
+    look.lift = flakes ? lerp(clamp(ratio, 1.0, 4.0), 1.0, smoothstep(-0.2, 0.0, up)) : 1.0;
+    return look;
+}
+
 // One kind of what falls (`flakes`: snow, else rain) at `amount` (0 to 1)
 // over `f` (see falling_drops).
-void falling_kind(Sky s, inout Falling f, float3 dir, float distance, bool flakes, float amount) {
+void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float distance, bool flakes, float amount) {
     const float flat = length(dir.xz);
     const float2 dh = flat > 1e-4 ? dir.xz / flat : float2(0.0, -1.0);
     const float turn = atan2(dh.x, -dh.y) * (0.5 / k_pi_sky) + 0.5; // 0 to 1 round the camera
@@ -1455,6 +1495,7 @@ void falling_kind(Sky s, inout Falling f, float3 dir, float distance, bool flake
         from_sky = lerp(from_sky, dot(from_sky, float3(0.2126, 0.7152, 0.0722)).xxx, 0.6);
     }
     const float albedo = flakes ? 0.85 : 0.12; // (of the lamps' light: what the caller adds)
+    const DropLook look = drop_look(s, behind, from_sky * (flakes ? 0.875 : 0.85), flakes, dir.y); // (a middling drop's shade)
     // (How much of the view is the level sheets' below: steeply up or down.)
     const float steep = dir.y >= 0.0 ? 1.0 - smoothstep(k_fall_steep_from, k_fall_steep_to, flat)
                                      : 1.0 - smoothstep(k_fall_steep_down_from, k_fall_steep_down_to, flat);
@@ -1591,7 +1632,7 @@ void falling_kind(Sky s, inout Falling f, float3 dir, float distance, bool flake
                 const float width = lerp(0.00025, 0.001, u_size * u_size); // half its width (m)
                 // (Drawn at least a pixel and a half across: thinner, a noon rain was all
                 // but lost on the PC.)
-                const float drawn = max(width, 0.7 * px) + 0.5 * px;
+                const float drawn = (max(width, 0.7 * px) + 0.5 * px) * lerp(1.0, k_drop_wide, look.against);
                 const float faint = max(saturate(width / drawn), 0.2); // (a thin far streak: faint, not grey hatching)
                 const float len = half_len * lerp(0.8, 1.1, u_size); // (bigger drops fall faster)
                 const float2 centre = float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u)));
@@ -1615,7 +1656,7 @@ void falling_kind(Sky s, inout Falling f, float3 dir, float distance, bool flake
             continue;
         }
         const float3 sun_on = s.sun_light * (sun_scatter * sun_up * cloud_shadow(s, p) * shade);
-        f.color = lerp(f.color, from_sky * shade, alpha);
+        f.color = lerp(f.color, lerp(from_sky * (shade * look.lift), look.dark, look.against), min(alpha * look.plain, 1.0));
         f.sun = lerp(f.sun, sun_on, alpha);
         f.lamp = lerp(f.lamp, albedo * shade, alpha);
         // (The drops' place, weighted as they are seen: the lamps and the shadow taken there.)
@@ -1682,9 +1723,12 @@ void falling_kind(Sky s, inout Falling f, float3 dir, float distance, bool flake
             // (A drop's streak is along its fall: from under it, a short one out from the
             // view's middle, as long as its 16 cm shows from there.)
             const float width = lerp(0.00025, 0.001, u_size * u_size);
-            const float drawn = min(max(width, 0.7 * px) + 0.5 * px, 0.45 * cell_m);
+            const float drawn = min((max(width, 0.7 * px) + 0.5 * px) * lerp(1.0, k_drop_wide, look.against), 0.45 * cell_m);
             const float faint = max(saturate(width / drawn), 0.2);
-            const float len = min(0.08 * flat / max(abs(dir.y), 0.5) + drawn, 0.45 * cell_m);
+            // (Looking up, as far as it falls in the tenth of a second the eye holds a dark
+            // streak on a bright sky, and never a dot: short dashes read as dust on the lens.
+            // At most 0.3 of its cell: longer, every streak sat at its cell's middle, a lattice.)
+            const float len = min(max((up ? 0.3 : 0.08) * flat / max(abs(dir.y), 0.5), (up ? 4.0 : 2.0) * drawn) + drawn, (up ? 0.3 : 0.45) * cell_m);
             const float margin = min(len / cell_m, 0.45);
             const float2 centre = margin + float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u))) * (1.0 - 2.0 * margin);
             const float2 d = (g - gi - centre) * cell_m;
@@ -1700,7 +1744,7 @@ void falling_kind(Sky s, inout Falling f, float3 dir, float distance, bool flake
             continue;
         }
         const float3 sun_on = s.sun_light * (sun_scatter * sun_up * cloud_shadow(s, p) * shade);
-        f.color = lerp(f.color, from_sky * shade, alpha);
+        f.color = lerp(f.color, lerp(from_sky * (shade * look.lift), look.dark, look.against), min(alpha * look.plain, 1.0));
         f.sun = lerp(f.sun, sun_on, alpha);
         f.lamp = lerp(f.lamp, albedo * shade, alpha);
         f.at = lerp(f.at, p, alpha);
@@ -1731,10 +1775,10 @@ Falling falling_drops(Sky s, float3 color, float3 dir, float distance) {
         return f;
     }
     if (s.rain > 0.0) {
-        falling_kind(s, f, dir, distance, false, s.rain * below_clouds);
+        falling_kind(s, f, color, dir, distance, false, s.rain * below_clouds);
     }
     if (s.snow > 0.0) {
-        falling_kind(s, f, dir, distance, true, s.snow * below_clouds);
+        falling_kind(s, f, color, dir, distance, true, s.snow * below_clouds);
     }
     return f;
 }

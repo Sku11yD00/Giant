@@ -896,6 +896,9 @@ float3 through_air(Sky s, AirAlong a, float3 in_light, float t) {
     return seen;
 }
 
+// The share of the sky's light that reaches the rain and the base under a storm's middle.
+static const float k_storm_core_dark = 0.45;
+
 // One storm along a camera ray `dir` up to `scene` metres: its light
 // (rgb) and transmittance (a), in `first` the metres to where it begins
 // (3e38: missed) and in `end` where its march ended.
@@ -971,11 +974,17 @@ float4 march_storm(Sky s, Storm c, float3 dir, float scene, float jitter, float3
                 first = max(t - step, t0);
             }
             const float hn = saturate((y - c.base) / (c.top - c.base));
+            // How near the storm's side (1) or deep under its middle (0): the sky's light
+            // comes in under a storm from its sides, and its middle is the darkest. (Lit the
+            // same all the way in, the kilometres of rain before the base added up as pale
+            // as the open sky: no dark base seen from in the rain, towards the sun least.)
+            const float side = smoothstep(0.35, 1.0, length(p.xz - c.xz) / max(storm_core(c, 0.0), 1.0));
             float3 in_light;
             if (shape > 0.0) {
                 // Dark below, bright where the sun meets its top; the
                 // lightning lights it from inside.
-                const float3 ambient = lerp(below * 0.5 + above * 0.3, above, hn) * lerp(0.45, 1.0, hn);
+                const float3 ambient = lerp(below * 0.5 + above * 0.3, above, hn) * lerp(0.45, 1.0, hn) *
+                                       lerp(lerp(k_storm_core_dark, 1.0, side), 1.0, smoothstep(0.0, 0.3, hn));
                 in_light = s.sun_light * cloud_sun_scatter(storm_tau_to_sun(s, c, p, y, lean, lumps), phases) + ambient * 0.33;
                 // (From the strike's own place, dimming through the cloud round it.)
                 // (Stretched up and down along the channel, broken up by the billows: not a round disc.)
@@ -984,7 +993,8 @@ float4 march_storm(Sky s, Storm c, float3 dir, float scene, float jitter, float3
                 in_light += flash_light * exp(-near * near) * saturate(lumps * 2.5 - 0.5);
             } else {
                 // The rain's grey: the light under the storm.
-                in_light = above * 0.22 + below * 0.15 + s.sun_light * 0.01 + flash_light * 0.01;
+                in_light = (above * 0.22 + below * 0.15 + s.sun_light * 0.01) * lerp(k_storm_core_dark, 1.0, side) +
+                           flash_light * 0.01;
             }
             in_light = through_air(s, air, in_light, t);
             const float step_t = exp(-sigma * step);

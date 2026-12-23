@@ -88,6 +88,7 @@ CcMaterial read_material(const Json& m) {
     if (const Json* node = member(m, "Node Type"); node != nullptr && node->is_string()) {
         const std::string type = node->get<std::string>();
         out.hair_node = type == "Hair" || type == "Eyelash" || type == "Brow" || type == "Beard";
+        out.lash_node = type == "Eyelash";
     }
     if (const Json* textures = member(m, "Textures")) {
         out.base_color = inside(member(*textures, "Base Color"));

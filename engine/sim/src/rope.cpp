@@ -369,7 +369,10 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
     for (const auto& [far, id] : m_near) {
         Line& s = m_lines.at(id);
         if (m_moving.size() >= m_settings.max_simulated) {
-            if (s.m_asleep) ++m_stats.asleep;
+            if (s.m_asleep) {
+                ++m_stats.asleep;
+                m_stats.grounded += s.m_grounded; // (lying still, it lies there yet)
+            }
             continue;
         }
         const world::Transform& place = m_places.at(id);
@@ -398,6 +401,7 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
         }
         if (s.m_asleep) {
             ++m_stats.asleep;
+            m_stats.grounded += s.m_grounded;
             continue;
         }
         const u32 count = static_cast<u32>(s.m_points.size());

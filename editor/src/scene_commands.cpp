@@ -74,6 +74,7 @@ Json part_look_json(const world::Material& m) {
               {"metallic", m.metallic},
               {"emissive", vec3_json(m.emissive)},
               {"two_sided", m.two_sided},
+              {"casts_shadow", m.casts_shadow},
               {"translucency", m.translucency},
               {"glass", m.glass},
               {"refraction", m.refraction},
@@ -102,6 +103,7 @@ Json entity_json(const Entity& e) {
             {"sway", e.material.sway},
             {"flutter", e.material.flutter},
             {"two_sided", e.material.two_sided},
+            {"casts_shadow", e.material.casts_shadow},
             {"translucency", e.material.translucency},
             {"glass", e.material.glass},
             {"refraction", e.material.refraction},
@@ -568,6 +570,9 @@ Json entity_properties() {
         {"two_sided", {{"type", "boolean"},
                        {"description", "Drawn from both sides, the back lit as the side facing the viewer (leaves, "
                                        "grass, cloth, thin sheets). Default false."}}},
+        {"casts_shadow", {{"type", "boolean"},
+                          {"description", "In the sun's and lamps' shadows. Default true; false for what should "
+                                          "shade nothing (eyelashes over the eye)."}}},
         {"translucency", number(0, 1, "How much sun shines through it to the side away from the sun, tinted by its "
                                       "colour (leaves 0.3 to 0.6). Default 0.")},
         {"glass", {{"type", "boolean"},
@@ -598,6 +603,7 @@ Json entity_properties() {
               {"metallic", number(0, 1, "0 for non-metals, 1 for metals.")},
               {"emissive", triple(0, 1000, "Linear RGB light it gives off.")},
               {"two_sided", {{"type", "boolean"}, {"description", "Drawn from both sides (hair cards, lashes)."}}},
+              {"casts_shadow", {{"type", "boolean"}, {"description", "In the sun's and lamps' shadows (false: eyelashes, as imported)."}}},
               {"translucency", number(0, 1, "How much sun shines through it.")},
               {"glass", {{"type", "boolean"}, {"description", "Glass: seen through (as the entity's)."}}},
               {"refraction", number(0, 1, "Glass: how far it bends what is behind it.")},
@@ -674,6 +680,7 @@ std::string apply_parts(const Json& parts, Entity& e, EditorState& state) {
         if (given.contains("metallic")) look.metallic = given["metallic"].get<float>();
         if (given.contains("emissive")) look.emissive = vec3_from(given["emissive"]);
         if (given.contains("two_sided")) look.two_sided = given["two_sided"].get<bool>();
+        if (given.contains("casts_shadow")) look.casts_shadow = given["casts_shadow"].get<bool>();
         if (given.contains("translucency")) look.translucency = given["translucency"].get<float>();
         if (given.contains("glass")) look.glass = given["glass"].get<bool>();
         if (given.contains("refraction")) look.refraction = given["refraction"].get<float>();
@@ -840,6 +847,7 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
     if (args.contains("sway")) e.material.sway = args["sway"].get<float>();
     if (args.contains("flutter")) e.material.flutter = args["flutter"].get<float>();
     if (args.contains("two_sided")) e.material.two_sided = args["two_sided"].get<bool>();
+    if (args.contains("casts_shadow")) e.material.casts_shadow = args["casts_shadow"].get<bool>();
     if (args.contains("translucency")) e.material.translucency = args["translucency"].get<float>();
     if (args.contains("glass")) e.material.glass = args["glass"].get<bool>();
     if (args.contains("refraction")) e.material.refraction = args["refraction"].get<float>();
@@ -1089,6 +1097,8 @@ Json render_settings_json(const EditorState& state) {
             {"giant_shadow_pages_per_frame", state.render_settings.giant_shadow_pages_per_frame},
             {"weather_cover", state.render_settings.weather_cover},
             {"wet_shores", state.render_settings.wet_shores},
+            {"water_shoaling", state.render_settings.water_shoaling},
+            {"water_breakers", state.render_settings.water_breakers},
             {"last_frame",
              {{"instances", s.instances}, {"draws", s.draws}, {"post_draws", s.post_draws}, {"multisampled", s.multisampled}, {"samples", s.samples},
               {"clusters", s.clusters},
@@ -1184,7 +1194,8 @@ Json render_settings_json(const EditorState& state) {
                 {"lightning", s.lightning},
                 {"falling", s.falling},
                 {"wet_surfaces", s.wet_surfaces},
-                {"weather_cover", s.weather_cover}, {"wet_shores", s.water_shore}, {"cover_bodies", s.weather_cover_bodies}}}}}};
+                {"weather_cover", s.weather_cover}, {"wet_shores", s.water_shore}, {"water_bed", s.water_bed}, {"water_lips", s.water_lips},
+                 {"cover_bodies", s.weather_cover_bodies}}}}}};
 }
 
 Json camera_json(const EditorCamera& c) {
@@ -2713,6 +2724,11 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "world keeps both off what is sheltered (all default on). "
          "wet_shores: the ground under the water and in a band over its edge wet, darker and glossier by what "
          "it is made of (default on; last_frame.sky.wet_shores says whether a shore map was read). "
+         "water_shoaling: the sea's swell dies away over shallows and on dry ground within 192 m of the camera "
+         "(default on; off: the swell as over deep water everywhere; last_frame.sky.water_bed says whether the "
+         "ground's heights were read, water_lips whether breakers' lips were drawn). "
+         "water_breakers: the sea's waves run in to its shores as breakers of its own surface there too "
+         "(rising, a lip curling over, a bore, a sheet up the beach; default on; off: bands of foam on a flat sea). "
          "debug_view lighting shows the lit view in plain white (the light alone); shadow_search and "
          "shadow_filter show how the sun's soft shadow edge was found and filtered (see docs). "
          "View state: not undoable.",
@@ -2829,6 +2845,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"wet_surfaces", {{"type", "boolean"}}},
                 {"weather_cover", {{"type", "boolean"}}},
                 {"wet_shores", {{"type", "boolean"}}},
+                {"water_shoaling", {{"type", "boolean"}}},
+                {"water_breakers", {{"type", "boolean"}}},
                 {"wind_distance", number(0, 100000, "Metres from the camera that swaying materials move in the "
                                                     "wind, fading out over the last third. 0: nothing sways. "
                                                     "Default 150.")},
@@ -3005,6 +3023,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.wet_surfaces = args.value("wet_surfaces", r.wet_surfaces);
              r.weather_cover = args.value("weather_cover", r.weather_cover);
              r.wet_shores = args.value("wet_shores", r.wet_shores);
+             r.water_shoaling = args.value("water_shoaling", r.water_shoaling);
+             r.water_breakers = args.value("water_breakers", r.water_breakers);
              r.wind_distance = args.value("wind_distance", r.wind_distance);
              r.grow_pixels = args.value("grow_pixels", r.grow_pixels);
              r.supersampling = args.value("supersampling", r.supersampling);

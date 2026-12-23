@@ -198,6 +198,16 @@ bool Terrain::restore_paint(CellCoord cell, Paint paint, u64 version) {
     return true;
 }
 
+Terrain::Paint Terrain::take_paint(CellCoord cell) {
+    const auto it = m_paint.find(cell);
+    if (it == m_paint.end()) return {};
+    Paint out = std::move(it->second);
+    m_paint.erase(it);
+    m_paint_versions.erase(cell);
+    paint_changed(cell);
+    return out;
+}
+
 u64 Terrain::paint_version(CellCoord cell) const {
     const auto it = m_paint_versions.find(cell);
     return it == m_paint_versions.end() ? 0 : it->second;

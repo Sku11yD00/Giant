@@ -157,6 +157,7 @@ gpu::Material to_gpu(const Material& m, Descriptor&& descriptor, usize skin_look
         out.alpha_cutoff = cutoff;
     }
     out.canopy = std::isfinite(m.canopy) ? std::clamp(m.canopy, 0.0f, 1.0f) : 0.0f;
+    if (!m.casts_shadow && !m.terrain) out.flags |= gpu::k_material_no_shadow;
     if (m.glass && glass_on && !m.terrain) {
         // Glass: from both sides, never cut out, and nothing else; how far it bends what is behind it in translucency's place.
         out.flags = gpu::k_material_glass | gpu::k_material_two_sided;
@@ -349,6 +350,8 @@ struct Renderer::FrameData {
     rhi::TransientMemory materials; // the frame's, then the default
     u32 material_count = 0;         // the frame's
     u32 kinds = 1;                  // bit k: a material of gpu::material_kind k (each kind is a visibility pass)
+    bool table_glass = false;       // glass in the material table, in view or not (shadow passes leave it out)
+    bool no_shadow = false;         // a material left out of shadows (gpu::k_material_no_shadow): shadow passes check
     bool skin = false;              // a skin material this frame (with its looks)
     bool spread = false;            // one whose look spreads its light (strength over 0)
     bool relief = false;            // skin relief's lists made and drawn this frame (main view, GPU culling)
@@ -1916,6 +1919,10 @@ void Renderer::set_terrain_paint_grid(double tile_size, u32 samples) {
 
 bool Renderer::set_terrain_paint(i32 tile_x, i32 tile_z, std::vector<u8> weights) {
     return m_paint->set(tile_x, tile_z, std::move(weights));
+}
+
+bool Renderer::copy_terrain_paint(i32 tile_x, i32 tile_z, std::span<const u8> weights) {
+    return m_paint->set_copy(tile_x, tile_z, weights);
 }
 
 void Renderer::clear_terrain_paint() { m_paint->clear(); }
@@ -3516,7 +3523,16 @@ void Renderer::grow_foliage(rhi::CommandList& cmd, const FrameData& data, const 
     u64 budget = std::max<u64>(m_desc.foliage_ground_bytes_per_frame, 1);
     const auto rest = [&](const GroundTileStore::Frame& f) { budget = std::max<u64>(budget - std::min(budget, f.sent), 1); };
     GroundTileStore::Frame heights, crush, mask;
-    const bool have_heights = m_foliage_heights->update(cmd, budget, growing, heights);
+    // (The table also for a sea with no foliage grown: its swell reads the bed from it.)
+    const bool bed = !frame.seas.empty() && m_foliage_heights->tiles() > 0 && frame.settings.water &&
+                     (frame.settings.water_shoaling || frame.settings.water_breakers);
+    const bool have_heights = m_foliage_heights->update(cmd, budget, growing || bed, heights);
+    m_bed_asked = true;
+    m_bed_on = have_heights && (growing || bed);
+    m_bed_table = heights.table.descriptor;
+    m_bed_table_offset = heights.table.offset;
+    m_bed_mask = heights.table_mask;
+    m_bed_pool = heights.pool;
     rest(heights);
     const bool have_crush = m_foliage_crush->update(cmd, budget, growing, crush);
     rest(crush);
@@ -4255,8 +4271,10 @@ void Renderer::draw_local_shadows(rhi::CommandList& cmd, FrameData& data, const 
             const bool cut = draw == 1;
             cmd.set_pipeline(mesh ? (cut ? m_shadow_mesh_cut : m_shadow_mesh)
                                   : (cut ? m_shadow_vertex_cut : m_shadow_vertex));
-            // (Never glass, a kind past these: it casts no shadow.)
-            r.kinds = !cuts && data.kinds < 16u ? 0u : cut ? k_cut_kinds : ~k_cut_kinds & 0b1111u;
+            // (Never glass, a kind past these: it casts no shadow; nor what casts none.)
+            // (Glass out of view is still in the table: it is left out too.)
+            r.kinds = !cuts && !data.table_glass ? 0u : cut ? k_cut_kinds : ~k_cut_kinds & 0b1111u;
+            if (data.no_shadow) r.kinds = (r.kinds == 0u ? 0b1111u : r.kinds) | gpu::k_kinds_shadow;
             cmd.push(r);
             if (mesh) {
                 cmd.dispatch_mesh_indirect(c.args, gpu::k_args_raster);
@@ -4324,9 +4342,10 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
     // Nor does glass cast (one made glass, or solid again, changes here: its pages are drawn again).
     const bool glass_on = frame.settings.glass && frame.settings.debug_view == DebugView::lit;
     m_casts.assign(frame.instances.size(), 0);
+    // (Nor one that casts none: eyelashes.)
     const auto glass_of = [&](u32 material) {
-        return glass_on && material < frame.materials.size() && frame.materials[material].glass &&
-               !frame.materials[material].terrain;
+        if (material >= frame.materials.size() || frame.materials[material].terrain) return false;
+        return (glass_on && frame.materials[material].glass) || !frame.materials[material].casts_shadow;
     };
     const auto one = [&](u32 i) { m_casts[i] = glass_of(frame.instances[i].material) ? 0 : 1; };
     each_valid(
@@ -4883,8 +4902,10 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
             const bool cut = draw == 1;
             cmd.set_pipeline(mesh ? (cut ? m_shadow_mesh_cut : m_shadow_mesh)
                                   : (cut ? m_shadow_vertex_cut : m_shadow_vertex));
-            // (Never glass, a kind past these: it casts no shadow.)
-            r.kinds = !cuts && data.kinds < 16u ? 0u : cut ? k_cut_kinds : ~k_cut_kinds & 0b1111u;
+            // (Never glass, a kind past these: it casts no shadow; nor what casts none.)
+            // (Glass out of view is still in the table: it is left out too.)
+            r.kinds = !cuts && !data.table_glass ? 0u : cut ? k_cut_kinds : ~k_cut_kinds & 0b1111u;
+            if (data.no_shadow) r.kinds = (r.kinds == 0u ? 0b1111u : r.kinds) | gpu::k_kinds_shadow;
             cmd.push(r);
             if (mesh) {
                 cmd.dispatch_mesh_indirect(c.args, gpu::k_args_raster);
@@ -5266,6 +5287,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     };
     m_stats = {};
     m_stats.foliage_room = m_desc.foliage_instances;
+    m_bed_on = false; // (the ground's heights for the sea's bed: this frame's, or none)
+    m_bed_asked = false;
     m_shadow_draws = 0;
     m_shading_extras = {}; // until shading uploads this frame's
     m_grass_shaded = false; // until the grass's shade is made this frame
@@ -6045,12 +6068,14 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     m_gpu_materials.push_back(to_gpu(Material{}, texture_descriptor, 0, 0, 0));
     data.kinds = 0;
+    data.no_shadow = false;
     data.skin = false;
     data.spread = false;
     bool eyes = false;
     bool hair_cards = false;
     for (const gpu::Material& m : m_gpu_materials) {
         data.kinds |= 1u << gpu::material_kind(m.flags);
+        data.no_shadow = data.no_shadow || (m.flags & gpu::k_material_no_shadow) != 0u;
         eyes = eyes || (m.flags & gpu::k_material_eye) != 0u;
         hair_cards = hair_cards || (m.flags & gpu::k_material_hair_cards) != 0u;
         if ((m.flags & gpu::k_material_skin) == 0u) continue;
@@ -6059,6 +6084,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         data.spread = data.spread || to_gpu(frame.skin_looks[look], rhi::k_no_descriptor).strength > 0.0f;
     }
     // (Glass with none of it in the view: no pass of its own this frame.)
+    data.table_glass = (data.kinds & (1u << gpu::k_material_kind_glass)) != 0u;
     if (!m_glass_in_view) data.kinds &= ~(1u << gpu::k_material_kind_glass);
     // Skin looks (only with skin to use them).
     data.skin_look_count = 0;
@@ -7100,6 +7126,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 m_shore_x = shore.origin_x;
                 m_shore_z = shore.origin_z;
                 m_shore_base = shore.base;
+                const bool swash = std::isfinite(shore.sea_level) && std::isfinite(shore.swash) && shore.swash > 0.0f;
+                m_shore_sea = swash ? shore.sea_level : 0.0;
+                m_shore_swash = swash ? std::min(shore.swash, 10.0f) : 0.0f;
                 m_shore_cell = std::clamp(std::isfinite(shore.cell) ? shore.cell : 1.0f, 0.01f, 1000.0f);
             }
         }
@@ -7111,6 +7140,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             extras.shore_z = static_cast<float>(m_shore_z - eye.z);
             extras.shore_cell = m_shore_cell;
             extras.shore_lift = static_cast<float>(eye.y - m_shore_base);
+            // (As they were given with the map in use: a new map is not read for a few frames.)
+            if (m_shore_swash > 0.0f) {
+                extras.shore_sea = static_cast<float>(m_shore_sea - m_shore_base);
+                extras.shore_swash = m_shore_swash;
+            }
             m_stats.water_shore = true;
         }
     }
@@ -7456,6 +7490,18 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     // The water the camera is in: on where some of the near plane is under it.
     const Underwater& under = frame.underwater;
     const double under_level = under.level - frame.view.position.y;
+    // (The ground's heights for the sea's bed, in a frame the foliage pass did not run: nothing else drawn
+    // on the GPU's own path.)
+    if (!m_bed_asked && !frame.seas.empty() && (frame.settings.water_shoaling || frame.settings.water_breakers) &&
+        m_foliage_heights->tiles() > 0) {
+        GroundTileStore::Frame heights;
+        m_bed_on = m_foliage_heights->update(cmd, std::max<u64>(m_desc.foliage_ground_bytes_per_frame, 1), true, heights);
+        m_bed_asked = true;
+        m_bed_table = heights.table.descriptor;
+        m_bed_table_offset = heights.table.offset;
+        m_bed_mask = heights.table_mask;
+        m_bed_pool = heights.pool;
+    }
     // The sea's swell, as the GPU takes it.
     u32 swell_count = 0;
     const std::array<gpu::SwellWave, k_swell_waves> swell = water_swell(frame.swell, frame.water_seconds,
@@ -7520,7 +7566,10 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     const usize obstacles_at = aligned(waves_at + waves.size() * sizeof(gpu::WaterWave));
     const u32 obstacle_count =
         static_cast<u32>(std::min<usize>(frame.water_obstacles.size(), k_max_water_obstacles));
-    const usize swell_at = aligned(obstacles_at + 16 + obstacle_count * sizeof(gpu::WaterObstacle));
+    // The sea's bed (k_water_bed_bytes, right before the swell: the shader finds it there): where the
+    // ground's heights are, for the swell's shoaling.
+    const usize bed_at = aligned(obstacles_at + 16 + obstacle_count * sizeof(gpu::WaterObstacle));
+    const usize swell_at = bed_at + gpu::k_water_bed_bytes;
     const std::vector<float>& radii = sea_radii();
     const usize radii_at = aligned(swell_at + swell.size() * sizeof(gpu::SwellWave));
     const usize total = radii_at + radii.size() * sizeof(float);
@@ -7553,6 +7602,27 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
                             std::max(o.covered, 0.0f), o.phase - std::floor(o.phase), static_cast<float>(level)};
         }
         std::memcpy(bytes + obstacles_at, &given, sizeof(u32));
+    }
+    const bool breakers = m_bed_on && m_foliage_heights->samples() > 0 && frame.settings.water_breakers;
+    if (m_bed_on && m_foliage_heights->samples() > 0 && (frame.settings.water_shoaling || frame.settings.water_breakers)) {
+        const double tile = m_foliage_heights->tile_size();
+        const double tx = std::clamp(std::floor(frame.view.position.x / tile), -2147483648.0, 2147483647.0);
+        const double tz = std::clamp(std::floor(frame.view.position.z / tile), -2147483648.0, 2147483647.0);
+        gpu::WaterBed bed;
+        bed.table = m_bed_table;
+        bed.table_offset = m_bed_table_offset;
+        bed.mask = m_bed_mask;
+        bed.pool = m_device.read_descriptor(m_bed_pool);
+        bed.samples = m_foliage_heights->samples();
+        bed.spacing = static_cast<float>(tile / m_foliage_heights->samples());
+        bed.tile_x = static_cast<i32>(tx);
+        bed.tile_z = static_cast<i32>(tz);
+        bed.corner_x = static_cast<float>(tx * tile - frame.view.position.x);
+        bed.corner_z = static_cast<float>(tz * tile - frame.view.position.z);
+        bed.eye_y = static_cast<float>(frame.view.position.y);
+        bed.on = (frame.settings.water_shoaling ? 1u : 0u) | (frame.settings.water_breakers ? 2u : 0u);
+        std::memcpy(bytes + bed_at, &bed, sizeof bed);
+        m_stats.water_bed = true;
     }
     std::memcpy(bytes + swell_at, swell.data(), swell.size() * sizeof(gpu::SwellWave));
     std::memcpy(bytes + radii_at, radii.data(), radii.size() * sizeof(float));
@@ -7650,6 +7720,21 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         cmd.draw(3 * sea_triangles());
         triangles += sea_triangles();
         m_stats.post_draws += 1;
+        if (breakers && !under_on) {
+            // Its breakers' lips, over it: the same rings again, the corners just ahead of each breaking
+            // crest laid along its lip and the rest left out (water.slang's `breaking`). Only the rings near
+            // enough to carry a lip (the first radii: they are made far to near from however many are given);
+            // not from under water (a lip is no surface seen from below).
+            const u32 all = push.sea_rings;
+            const u32 near = std::max<u32>(2, static_cast<u32>(std::upper_bound(radii.begin(), radii.end(), k_water_lip_reach) - radii.begin()));
+            push.sea_on = 2u;
+            push.sea_rings = std::min(near, all);
+            cmd.push(push);
+            cmd.draw(3 * ((push.sea_rings - 2) * 2 * k_sea_segments + k_sea_segments));
+            push.sea_rings = all;
+            m_stats.post_draws += 1;
+            m_stats.water_lips = true;
+        }
     }
     draw_indices(under_seas, static_cast<u32>(batch.indices.size()) - under_seas);
     if (sim_mesh.index_count > 0) {

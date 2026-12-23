@@ -168,7 +168,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     const std::array<u32, 4> refs = texture_refs(m, textured, out);
     std::copy(refs.begin(), refs.end(), key.bits + 10);
     key.bits[14] = terrain ? 1u : 0u;
-    key.bits[15] = w.two_sided ? 1u : 0u;
+    key.bits[15] = (w.two_sided ? 1u : 0u) | (w.casts_shadow ? 0u : 2u);
     std::memcpy(&key.bits[16], &w.translucency, 4);
     std::memcpy(&key.bits[17], &w.alpha_cutoff, 4);
     std::memcpy(&key.bits[18], &w.canopy, 4);
@@ -259,6 +259,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         r.terrain = terrain;
         r.skin_sized = (key.bits[14] & 4u) != 0u;
         r.two_sided = w.two_sided;
+        r.casts_shadow = w.casts_shadow;
         r.translucency = w.translucency;
         r.alpha_cutoff = w.alpha_cutoff;
         r.canopy = w.canopy;
@@ -404,7 +405,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         if (out.textures != nullptr) set_textures(r, refs, *out.textures, w.alpha_cutoff);
         out.materials.push_back(r);
         out.material_textures.push_back(refs);
-        out.material_kind.push_back({w.two_sided, w.alpha_cutoff, r.skin_look, r.eye_look, r.hair_card_look, r.glass});
+        out.material_kind.push_back({w.two_sided, w.alpha_cutoff, w.casts_shadow, r.skin_look, r.eye_look, r.hair_card_look, r.glass});
         out.users.push_back(0);
     }
     ++out.users[it->second];
@@ -1680,7 +1681,7 @@ bool same_kit(const world::Kit& a, const world::Kit& b) {
             p.material.glass != q.material.glass || p.material.refraction != q.material.refraction ||
             p.material.alpha_cutoff != q.material.alpha_cutoff || p.material.canopy != q.material.canopy ||
             !(p.material.maps == q.material.maps) || !(p.material.skin == q.material.skin) ||
-            !(p.material.eye == q.material.eye) ||
+            !(p.material.eye == q.material.eye) || p.material.casts_shadow != q.material.casts_shadow ||
             !(p.material.hair_cards == q.material.hair_cards) ||
             p.decal.shape != q.decal.shape || p.decal.opacity != q.decal.opacity ||
             p.decal.softness != q.decal.softness || p.decal.seed != q.decal.seed || p.decal.depth != q.decal.depth ||
@@ -2184,6 +2185,8 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     for (usize i = 0; i < out.materials.size(); ++i) {
         const bool used = out.users[i] > 0;
         out.materials[i].two_sided = used && out.material_kind[i].two_sided;
+        // (one left out of shadows makes shadow passes read every caster's material)
+        out.materials[i].casts_shadow = !used || out.material_kind[i].casts_shadow;
         // (nor is one cut out whose map, now here, has no texel under its cutoff: files often
         // mark solid surfaces as blended, and a cut-out gives up early depth)
         const bool holes = out.materials[i].base_color_texture == render::k_no_texture || out.materials[i].coverage < 1.0f;
@@ -2346,7 +2349,7 @@ void TerrainPaintSync::take_made(render::Renderer& renderer) {
     }
 }
 
-void TerrainPaintSync::start(const world::Terrain& terrain, render::Renderer& renderer) {
+void TerrainPaintSync::start(const world::Terrain& terrain) {
     if (m_waiting.empty()) return;
     auto job = std::make_shared<Job>();
     job->paths = m_paths;
@@ -2370,9 +2373,7 @@ void TerrainPaintSync::start(const world::Terrain& terrain, render::Renderer& re
     }
     for (const world::CellCoord c : gone) {
         m_waiting.erase(c);
-        const world::Terrain::Paint* own = terrain.find(c) != nullptr ? terrain.paint(c) : nullptr;
-        renderer.set_terrain_paint(c.x, c.z, own != nullptr ? *own : world::Terrain::Paint{});
-        ++m_sent;
+        queue(c); // (with the other tiles of no path: a share an update)
     }
     if (job->tiles.empty()) return;
     m_job = job;
@@ -2445,23 +2446,44 @@ void TerrainPaintSync::update(world::Terrain& terrain, const world::GroundRecipe
             }
         }
     }
-    const auto send = [&](world::CellCoord c) {
+    // Tiles a path reaches are painted on the worker; the rest wait their turn here.
+    const auto changed = [&](world::CellCoord c) {
         if (m_tiles.contains(c)) {
             mark(c);
-            return;
+        } else {
+            queue(c);
         }
-        const world::Terrain::Paint* p = terrain.find(c) != nullptr ? terrain.paint(c) : nullptr;
-        renderer.set_terrain_paint(c.x, c.z, p != nullptr ? *p : world::Terrain::Paint{});
-        ++m_sent;
     };
     if (changes.all) {
         renderer.clear_terrain_paint();
-        for (const auto& [cell, paint] : terrain.paints()) send(cell);
+        m_to_send.clear();
+        m_to_send_set.clear();
+        for (const auto& [cell, paint] : terrain.paints()) changed(cell);
         for (const auto& [cell, t] : m_tiles) mark(cell);
     } else {
-        for (const world::CellCoord c : changes.tiles) send(c);
+        for (const world::CellCoord c : changes.tiles) changed(c);
     }
-    if (m_job == nullptr) start(terrain, renderer);
+    usize bytes = 0;
+    while (!m_to_send.empty()) {
+        const world::CellCoord c = m_to_send.front();
+        const world::Terrain::Paint* p = terrain.find(c) != nullptr ? terrain.paint(c) : nullptr;
+        const usize cost = p != nullptr && !p->empty() ? p->size() : usize{m_samples} * m_samples * world::k_paint_channels / 16;
+        if (bytes > 0 && bytes + cost > send_bytes) break; // at least one an update
+        m_to_send.pop_front();
+        m_to_send_set.erase(c);
+        bytes += cost;
+        if (m_tiles.contains(c) && terrain.find(c) != nullptr) {
+            mark(c); // a path reaches it since: the worker's (which hands back only tiles with no ground)
+            continue;
+        }
+        if (p != nullptr && !p->empty()) {
+            renderer.copy_terrain_paint(c.x, c.z, *p);
+        } else {
+            renderer.set_terrain_paint(c.x, c.z, {});
+        }
+        ++m_sent;
+    }
+    if (m_job == nullptr) start(terrain);
 }
 
 void TerrainPaintSync::finish(world::Terrain& terrain, const world::GroundRecipe& recipe, render::Renderer& renderer) {
@@ -2469,8 +2491,8 @@ void TerrainPaintSync::finish(world::Terrain& terrain, const world::GroundRecipe
     for (;;) {
         update(terrain, recipe, renderer);
         sent += m_sent;
-        if (m_job == nullptr && m_waiting.empty()) break;
-        m_jobs.wait(m_done);
+        if (m_job == nullptr && m_waiting.empty() && m_to_send.empty()) break;
+        if (m_job != nullptr) m_jobs.wait(m_done);
     }
     m_sent = sent;
 }

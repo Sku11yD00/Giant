@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <deque>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -206,6 +207,7 @@ struct SceneFrame {
     struct MaterialKind {
         bool two_sided = false;
         float alpha_cutoff = 0.0f;
+        bool casts_shadow = true;
         u32 skin_look = render::k_no_skin_look; // (materials[i] has it only while used)
         u32 eye_look = render::k_no_eye_look;   // (the same)
         u32 hair_card_look = render::k_no_hair_card_look; // (the same)
@@ -448,6 +450,14 @@ public:
     // Updates until no tile waits (tests and tools; never in a frame). sent() counts all it sent.
     void finish(world::Terrain& terrain, const world::GroundRecipe& recipe, render::Renderer& renderer);
     usize sent() const { return m_sent; }                 // tiles handed over by the last update
+    usize to_send() const { return m_to_send.size(); }    // changed tiles not handed over yet (k_send_bytes a frame)
+    // The terrain's own paint is handed over within this many bytes an update (at least a tile;
+    // tiles taken away count a sixteenth of one): ground painted, put back or removed by the
+    // thousand tiles at once reaches the renderer over the next frames, in the order it
+    // changed.
+    static constexpr usize k_send_bytes = usize{4} << 20;
+    static constexpr usize k_loading_send_bytes = usize{64} << 20; // behind a loading screen
+    usize send_bytes = k_send_bytes;
     usize path_tiles() const { return m_tiles.size(); }   // tiles some painted trail or road reaches
     usize waiting() const { return m_waiting.size(); }    // of those, not painted as they are yet
     static constexpr usize k_batch = 16;                  // tiles a worker's batch
@@ -471,8 +481,11 @@ private:
         std::vector<u8> own;                      // whether the terrain had paint there
     };
     void mark(world::CellCoord c) { m_waiting[c] = ++m_count; }
+    void queue(world::CellCoord c) {
+        if (m_to_send_set.insert(c).second) m_to_send.push_back(c);
+    }
     void take_made(render::Renderer& renderer);
-    void start(const world::Terrain& terrain, render::Renderer& renderer);
+    void start(const world::Terrain& terrain);
 
     u64 m_identity = 0;
     u64 m_edits = ~u64{0};
@@ -483,6 +496,8 @@ private:
     world::PathTiles m_tiles;
     std::unordered_map<world::CellCoord, bool, world::CellCoordHash> m_present; // path tiles: had ground when looked at
     std::unordered_map<world::CellCoord, u64, world::CellCoordHash> m_waiting;  // the count each was marked at
+    std::deque<world::CellCoord> m_to_send; // tiles with no path whose paint changed, oldest first
+    std::unordered_set<world::CellCoord, world::CellCoordHash> m_to_send_set;
     u64 m_count = 0;
     std::shared_ptr<Job> m_job; // in flight
     WaitGroup m_done;

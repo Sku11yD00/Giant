@@ -49,6 +49,24 @@ Json walker_json(world::EntityId id, const WalkerState::Walker& w) {
                 {"remaining", w.follow.remaining(w.feet)},
                 {"searches", w.searches}};
     if (w.phase == WalkerState::Phase::failed) out["reason"] = w.reason;
+    if (w.crossing) {
+        out["crossing"] = Json{{"link", w.crossing->link},
+                               {"kind", world::to_string(w.crossing->kind)},
+                               {"to", dvec(w.crossing->to)},
+                               {"seconds", w.crossing->seconds},
+                               {"done", w.crossing->done}};
+    }
+    // The links still ahead on its way (each its place in get_nav_links when the way was found).
+    Json links = Json::array();
+    for (const u32 link : w.rest_links) {
+        if (link != nav::k_no_link) links.push_back(link);
+    }
+    if (w.crossing) {
+        for (usize k = 1; k < w.crossing->rest_links.size(); ++k) {
+            if (w.crossing->rest_links[k] != nav::k_no_link) links.push_back(w.crossing->rest_links[k]);
+        }
+    }
+    if (!links.empty()) out["links"] = std::move(links);
     if (w.size != 1.0f) {
         out["size"] = w.size;
         out["pace"] = WalkerState::sized(w).speed; // m/s it walks at, at its size
@@ -104,6 +122,7 @@ void register_walker_commands(ai::CommandRegistry& registry, EditorState& state)
              state.nav->follow(state.scene, state.scene.untaken_changes());
              // The way now, if it is near enough to find at once.
              std::vector<DVec3> path;
+             std::vector<u32> links;
              const std::optional<DVec3> feet = state.walkers->feet_of(state.scene, id);
              // Within the frame's share of searching at once: past it (many
              // sent in one frame, or a far or walled-in `to`) it searches over
@@ -122,13 +141,17 @@ void register_walker_commands(ai::CommandRegistry& registry, EditorState& state)
                  const std::unique_ptr<nav::PathSearch> s =
                      state.nav->find_path_now(state.scene, *feet, to, tiles, &built, &stale, now, &work);
                  state.nav->spend_search_now(std::max<u64>(1, work + u64{built} * state.nav->tile_now_work));
-                 if (s->state() == nav::SearchState::found && !stale) path = s->path(); // (stale: searched over frames)
+                 if (s->state() == nav::SearchState::found && !stale) {
+                     path = s->path(); // (stale: searched over frames)
+                     links = s->path_links();
+                 }
                  if (s->state() == nav::SearchState::failed) {
                      return CommandResult::failure(std::string("no way there: ") + s->reason());
                  }
              }
              const std::string error = state.walkers->walk_to(state.scene, id, to, speed, path.empty() ? nullptr : &path);
              if (!error.empty()) return CommandResult::failure(error);
+             if (!path.empty()) state.walkers->set_path_links(state.scene, id, links);
              return CommandResult::success(walker_json(id, *state.walkers->find(id)));
          }});
     add(registry,

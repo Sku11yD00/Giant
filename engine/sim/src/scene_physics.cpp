@@ -276,6 +276,7 @@ bool ScenePhysics::clear(usize others) {
         if (tile.body != k_no_body) gone.push_back(tile.body);
         if (tile.building != nullptr) tile.building->superseded.store(true, std::memory_order_relaxed);
     }
+    gone.insert(gone.end(), m_tiles_leaving.begin(), m_tiles_leaving.end());
     bool whole = false;
     if (!m_closing && gone.size() + others > 0 && gone.size() + others == m_physics.size()) {
         m_physics.clear(); // all of them ours (and the others'): a fresh world, the old let go off the frame
@@ -321,6 +322,7 @@ bool ScenePhysics::clear(usize others) {
     m_tile_queue.clear();
     m_tile_queued.clear();
     m_building.clear();
+    m_tiles_leaving.clear();
     m_kits.clear();
     m_whole.clear();
     m_scene = 0;
@@ -597,7 +599,7 @@ void ScenePhysics::sync_entities(const world::Scene& scene, u32 budget) {
     m_physics.remove_many(gone);
 }
 
-void ScenePhysics::sync_tiles(world::Terrain& terrain, u32 budget) {
+void ScenePhysics::sync_tiles(world::Terrain& terrain, u32 budget, u32 removals) {
     const world::TerrainChanges changes = terrain.take_physics_changes();
     if (changes.all) {
         for (const auto& [cell, heights] : terrain.tiles()) enqueue_tile(cell);
@@ -621,7 +623,8 @@ void ScenePhysics::sync_tiles(world::Terrain& terrain, u32 budget) {
         if (own == nullptr) {
             const auto it = m_tiles.find(cell);
             if (it != m_tiles.end()) {
-                if (it->second.body != k_no_body) gone.push_back(it->second.body);
+                // (Its body goes with a later sync's share: no budget is spent here.)
+                if (it->second.body != k_no_body) m_tiles_leaving.push_back(it->second.body);
                 if (it->second.building != nullptr) it->second.building->superseded.store(true, std::memory_order_relaxed);
                 m_tiles.erase(it); // a build on its way finishes into nothing
             }
@@ -670,6 +673,10 @@ void ScenePhysics::sync_tiles(world::Terrain& terrain, u32 budget) {
             build->desc.parts.clear(); // the samples are in the shape now
             build->done.store(true, std::memory_order_release);
         });
+    }
+    for (; removals > 0 && !m_tiles_leaving.empty(); --removals) {
+        gone.push_back(m_tiles_leaving.front());
+        m_tiles_leaving.pop_front();
     }
     m_physics.remove_many(gone);
 }
@@ -739,13 +746,13 @@ void ScenePhysics::sync(world::Scene& scene, std::span<const world::EntityId> ch
         for (const world::EntityId id : changed) enqueue(scene, id);
     }
     finish_tiles(false);
-    sync_tiles(scene.terrain, m_settings.tiles_per_sync);
+    sync_tiles(scene.terrain, m_settings.tiles_per_sync, m_settings.tile_removals_per_sync);
     sync_entities(scene, m_settings.entities_per_sync);
 }
 
 void ScenePhysics::flush(world::Scene& scene, std::span<const world::EntityId> changed, bool all) {
     sync(scene, changed, all);
-    sync_tiles(scene.terrain, ~u32{0});
+    sync_tiles(scene.terrain, ~u32{0}, ~u32{0});
     finish_tiles(true);
     sync_entities(scene, ~u32{0});
 }
@@ -1123,6 +1130,7 @@ ScenePhysicsStats ScenePhysics::stats() const {
     for (const auto& [cell, tile] : m_tiles) s.tile_bodies += tile.body != k_no_body ? 1u : 0u;
     s.waiting = static_cast<u32>(m_queued.size() + m_dynamic_queue.size() + (m_scan.size() - m_scan_at));
     s.tiles_waiting = static_cast<u32>(m_tile_queued.size() + m_building.size());
+    s.tiles_leaving = static_cast<u32>(m_tiles_leaving.size());
     s.posed = static_cast<u32>(m_poses.size());
     s.broken_kits = static_cast<u32>(m_broken.size());
     s.loose_pieces = static_cast<u32>(m_piece_bodies.size());

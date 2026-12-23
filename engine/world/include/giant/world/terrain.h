@@ -218,6 +218,9 @@ public:
     // Puts paint back as it was with the paint version it had (an undo; 0
     // takes a new one).
     bool restore_paint(CellCoord cell, Paint paint, u64 version);
+    // Takes a tile's paint away and gives it back (empty: it had none), with
+    // no copy made: for a history that keeps what a removed tile held.
+    Paint take_paint(CellCoord cell);
     // New each time a tile's paint changes (0: none), kept by copies.
     u64 paint_version(CellCoord cell) const;
     const std::unordered_map<CellCoord, Paint, CellCoordHash>& paints() const { return m_paint; }

@@ -109,6 +109,10 @@ inline constexpr u32 k_material_look_shift = 8;
 // Material::flags (set by the renderer, not a Material's own): a GPU foliage kind's two-sided
 // material (FoliageKind), shaded and multisampled as blades (samples.slang, resolve.slang).
 inline constexpr u32 k_material_blades = 1u << 16;
+// Material::flags: not drawn into shadow pages (render::Material::casts_shadow false).
+inline constexpr u32 k_material_no_shadow = 1u << 17;
+// RasterPush::kinds: the pass draws a shadow (its materials with k_material_no_shadow left out).
+inline constexpr u32 k_kinds_shadow = 1u << 8;
 // A material's kind, as the visibility raster draws it in its own pass
 // (RasterPush::kinds): opaque one-sided 0, opaque two-sided 1, cut-out
 // one-sided 2, cut-out two-sided 3.
@@ -746,8 +750,12 @@ struct ResolveExtras {
     float shore_z;
     float shore_cell;
     float shore_lift;
+    // The sea's swash (WaterShoreInput::swash; 0: none): the sea's still level as the map's levels are, and
+    // how far over it the map's sea stands.
+    float shore_sea;
+    float shore_swash;
 };
-static_assert(sizeof(ResolveExtras) == 592);
+static_assert(sizeof(ResolveExtras) == 600);
 static_assert(offsetof(ResolveExtras, shore_on) == 568);
 // The edge pass's buffer (ResolveExtras::edges): a header (the count asked for, the count listed),
 // then a word a pixel, then the list (a word a surface: pixel x, y and which other), then each
@@ -1364,6 +1372,24 @@ struct WaterObstacle {
     float level; // its water's surface, camera-relative
 };
 static_assert(sizeof(WaterObstacle) == 32);
+// The sea's bed (water.slang's WaterBed): where the ground's heights are (the foliage's tiles: a hashed
+// table of tiles and their pool, GroundTileStore), right before the swell in the water's upload. All 0: none.
+struct WaterBed {
+    u32 table;        // descriptor
+    u32 table_offset; // bytes into it
+    u32 mask;         // its entries - 1
+    u32 pool;         // descriptor
+    u32 samples;      // a tile's side
+    float spacing;    // metres between samples
+    i32 tile_x;       // the camera's tile
+    i32 tile_z;
+    float corner_x;   // that tile's corner, camera-relative
+    float corner_z;
+    float eye_y;      // the camera's height (the heights are the world's)
+    u32 on;
+};
+static_assert(sizeof(WaterBed) == 48);
+inline constexpr u32 k_water_bed_bytes = 48;
 struct WaterPush {
     u32 frame;
     u32 frame_offset;
@@ -1388,7 +1414,7 @@ struct WaterPush {
     u32 swell_offset;   // bytes into `data`: the swell's waves
     u32 swell_count;    // 0: none
     u32 under_swell;    // 1: the camera's water rides the swell
-    u32 sea_on;         // 1: this draw is a sea's rings (made from the vertex id), not the vertices
+    u32 sea_on;         // 1: this draw is a sea's rings (made from the vertex id), not the vertices; 2: its breakers' lips
     u32 sea_radii_offset; // bytes into `data`: the rings' radii (floats, the first 0)
     u32 sea_rings;      // how many radii
     float sea_level;    // camera-relative

@@ -51,12 +51,17 @@ inline constexpr u32 k_water_course_along_shift = 9;
 inline constexpr u32 k_water_course_along_mask = 0x1fffu;
 inline constexpr u32 k_water_course_across_shift = 22;
 inline constexpr u32 k_water_course_across_mask = 0xffu;
-// The sea's rings (SeaSurface): from k_sea_first out to k_sea_fine each
+// The sea's rings (SeaSurface): from k_sea_first out to k_sea_near each
+// k_sea_near_step times the last (within that the first ring was one fan
+// of 4 m triangles, and a breaker's lip there a few flat facets: PC
+// water_ocean3 to 5), from there out to k_sea_fine each
 // k_sea_fine_step times the last (water.slang's k_swell_mesh and
 // k_swell_reach fade the swell by them), then half again each to
 // k_sea_radius, then one more at k_sea_edge (past where a flat sea's edge
 // shows from any height); k_sea_segments round.
-inline constexpr double k_sea_first = 4.0;
+inline constexpr double k_sea_first = 0.5;
+inline constexpr double k_sea_near = 4.0;
+inline constexpr double k_sea_near_step = 1.05;
 inline constexpr double k_sea_fine = 2000.0;
 inline constexpr double k_sea_fine_step = 1.03;
 inline constexpr double k_sea_radius = 40000.0;
@@ -95,6 +100,11 @@ float water_clock(double seconds, float period);
 // How high the surf runs under wind `velocity` (m/s): a calm's ripples
 // lap (0.15) to a strong wind's breakers (1, from 8 m/s over the water).
 float water_surf(const Vec3& velocity);
+// The breakers' sizes (water.slang's k_break_depth, k_breaker_height, k_swash: keep in step).
+inline constexpr float k_water_break_depth = 1.5f;    // metres of water a whole wave breaks in
+inline constexpr float k_water_breaker_height = 0.7f; // a wave's height there, of that depth
+inline constexpr float k_water_lip_reach = 136.0f;    // metres from the camera past which no lip is thrown (water.slang: 0.22 of a 40 m wave a triangle)
+inline constexpr float k_water_swash = 0.35f;         // the swash's run up the beach, of that height
 // The share of open water whose crests foam under wind `velocity` (m/s
 // over the water): whitecaps, by Monahan and O'Muircheartaigh's fit
 // (3.84e-6 U^3.41: about 1 % at 10 m/s, 10 % at 20 m/s), at most 0.3;
