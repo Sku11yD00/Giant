@@ -1893,7 +1893,10 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             // The lip: glassy where it leaves the crest, torn white toward its edge.
             // (And where it joins the crest, the crest's cap.)
             // (White from a tenth along it, it was a grey band rolled over the wave: PC water_ocean3.)
-            white = max(smoothstep(0.2, 0.55, i.lip.y + (froth - 0.5) * 0.6), 0.7 * (1.0 - smoothstep(0.0, 0.06, i.lip.y)));
+            // (With the mesh fine near the eye the lip is a smooth curl, PC water_ocean6: glass from its root
+            // to past its top, white from there, sooner the further it has been thrown.)
+            white = max(smoothstep(0.4 - 0.2 * i.lip.z, 0.75 - 0.2 * i.lip.z, i.lip.y + (froth - 0.5) * 0.6),
+                        0.7 * (1.0 - smoothstep(0.0, 0.06, i.lip.y)));
         } else if (x > 0.0 && x < 1.2) {
             const float broken = 1.0 - smoothstep(k_lip_to, 1.0, x);
             const float starting = 1.0 - smoothstep(1.0, 1.2, x);
