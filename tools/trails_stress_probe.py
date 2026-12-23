@@ -709,12 +709,48 @@ def main() -> int:
         tool("set_water", {"on": False}) if False else None
         row("L terrain", terrain={k: v for k, v in tool("get_terrain").items() if k in ("roads", "water", "tiles", "spacing")})
 
+    def section_m():
+        """The dark streak with every on/off render setting flipped in turn (a real GPU)."""
+        if not real:
+            row("M skipped", why="no real GPU")
+            return
+        ground(size=256)
+        main_path = [{"x": -220 + 11 * k, "z": 50 * math.sin(k * 0.22), "width": 7} for k in range(8, 19)]
+        tool("set_terrain_layers", {"layers": [{"base_color": [0.16, 0.32, 0.08], "tiling": 4.0},
+                                               {"base_color": [0.45, 0.36, 0.24], "tiling": 4.0}]})
+        tool("set_ground_recipe", {"steps": [{"kind": "path", "name": "main road", "path": main_path,
+                                              "surface": "road", "layer": 1, "falloff": 6}]})
+        tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
+        b = main_path[6]
+        position = [b["x"] - 1, 1.0, b["z"] - 6.5]
+        look = [b["x"] + 3, 0, b["z"] - 3.5]
+        h = heights([[position[0], position[2]], [look[0], look[2]]])
+        eye = [position[0], (h[0] or 0) + position[1], position[2]]
+        tool("set_camera", {"position": eye, "look_at": [look[0], (h[1] or 0) + 0.2, look[2]]})
+
+        def shot(name):
+            time.sleep(0.8)
+            editor.hover(40)
+            tool("capture_screenshot", {"max_width": 1920, "file_name": f"streak3_{name}"})
+        shot("base")
+        settings = tool("get_render_settings")
+        flags = sorted(k for k, v in settings.items() if isinstance(v, bool))
+        row("M flags", flags=flags)
+        for key in flags:
+            try:
+                tool("set_render_settings", {key: not settings[key]})
+                shot(key)
+                tool("set_render_settings", {key: settings[key]})
+            except Exception as error:
+                row(f"M {key} refused", why=str(error)[:120])
+        shot("base_again")
+
     try:
         info = tool("get_engine_info")
         row("start", adapter=info.get("adapter"), backend=info.get("backend"), version=info.get("version"))
         for letter, fn in (("A", section_a), ("B", section_b), ("C", section_c), ("D", section_d),
                            ("E", section_e), ("F", section_f), ("G", section_g), ("H", section_h),
-                           ("I", section_i), ("J", section_j), ("K", section_k), ("L", section_l)):
+                           ("I", section_i), ("J", section_j), ("K", section_k), ("L", section_l), ("M", section_m)):
             if letter in sections:
                 safe(letter, fn)
         errors = [line for line in tool("get_log").get("lines", []) if "error" in str(line).lower()][:20]
