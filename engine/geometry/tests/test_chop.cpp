@@ -200,10 +200,9 @@ GIANT_TEST("chop: an assembly tree's trunk gives a stump, a top, an open trunk a
         const AssemblyTree tree = make_assembly_tree(kind, 7);
         const TriangleMesh& trunk = tree.wood.parts[0];
         const ChopMeshes c = make_chop_meshes(trunk);
-        // (A conifer's trunk is round here: one set, turned. A broadleaf's first branch leaves it by
-        // the notch's top: a set for each way it opens.)
+        // (A set for each way the notch opens, of the trunk's own bark: a made-up ring turned to
+        // any yaw stands in only for a trunk whose bark lies on it to a hundredth of its radius.)
         GIANT_CHECK(c.ok && c.notches.size() == c.turns * (k_chop_stages - 1) && (c.turns == 1 || c.turns == k_chop_turns));
-        GIANT_CHECK(kind != TreeKind::conifer || c.turns == 1);
         GIANT_CHECK(c.cut.radius > 0.5f * tree.trunk_radius && c.cut.radius < 1.2f * tree.trunk_radius);
         GIANT_CHECK(std::fabs(area(c.stump) + area(c.top) - area(trunk)) < 1e-3f * area(trunk));
         GIANT_CHECK(area(c.open) < area(trunk) && area(c.open) > area(trunk) - 2.0f * k_pi * c.cut.radius * k_chop_notch * 1.2f);
@@ -215,6 +214,8 @@ GIANT_TEST("chop: an assembly tree's trunk gives a stump, a top, an open trunk a
         GIANT_CHECK(c.stump_face.indices.size() == 3 * k_chop_sides && c.stump_face.vertices[0].normal.y == 1.0f);
         GIANT_CHECK(c.top_face.vertices[0].normal.y == -1.0f && faces_out(c.stump_face) && faces_out(c.top_face));
     }
+    // A finely made round tube is its own ring: one set, turned.
+    GIANT_CHECK(make_chop_meshes(tube(0.3f, 0.3f, 6.0f, 0.0f, 0.0f, 96, 60)).turns == 1);
     // A mesh the cut misses: nothing made.
     GIANT_CHECK(!make_chop_meshes(tube(0.3f, 0.2f, 1.2f)).ok);
     GIANT_CHECK(!make_chop_meshes(tube(0.3f, 0.2f, 6.0f), 1.1f, 0.35f, 1).ok);

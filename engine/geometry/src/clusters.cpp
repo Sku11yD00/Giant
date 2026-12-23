@@ -703,8 +703,6 @@ ClusterMesh build_piece_clusters(const TriangleMesh& source, u32 piece_triangles
         most_corners = std::max<usize>(most_corners, static_cast<usize>(std::unique(distinct.begin(), distinct.end()) - distinct.begin()));
     }
     // Pieces a cluster (within its triangle and vertex limits) and clusters a group.
-    const usize per_cluster = std::max<usize>(1, std::min<usize>(k_cluster_max_triangles / piece_triangles,
-                                                                 k_cluster_max_vertices / most_corners));
     const usize per_group = 8;
 
     // The current level: its pieces, each with the group it was made in (-1: the original's).
@@ -713,6 +711,11 @@ ClusterMesh build_piece_clusters(const TriangleMesh& source, u32 piece_triangles
     u32 depth = 0;
     usize pieces_before = std::numeric_limits<usize>::max();
     for (;;) {
+        // (Coarser levels' pieces have fewer triangles each: more of them fit a cluster.)
+        usize level_triangles = 1;
+        for (const Piece& piece : pieces) level_triangles = std::max(level_triangles, piece.indices.size() / 3);
+        const usize per_cluster = std::max<usize>(
+            1, std::min<usize>(k_cluster_max_triangles / level_triangles, k_cluster_max_vertices / std::min(most_corners, 3 * level_triangles)));
         // Clusters of nearby pieces.
         std::vector<Vec3> centers(pieces.size());
         for (usize p = 0; p < pieces.size(); ++p) centers[p] = pieces[p].center;
@@ -773,7 +776,7 @@ ClusterMesh build_piece_clusters(const TriangleMesh& source, u32 piece_triangles
                     out.indices.insert(out.indices.end(), pieces[p].indices.begin(), pieces[p].indices.end());
                     members.push_back(p);
                 }
-                cluster.triangle_count = static_cast<u32>(m.pieces.size()) * piece_triangles;
+                cluster.triangle_count = (static_cast<u32>(out.indices.size()) - cluster.first_index) / 3;
                 std::vector<u32> distinct(out.indices.begin() + cluster.first_index, out.indices.end());
                 std::sort(distinct.begin(), distinct.end());
                 cluster.vertex_count = static_cast<u32>(std::unique(distinct.begin(), distinct.end()) - distinct.begin());
@@ -832,11 +835,39 @@ ClusterMesh build_piece_clusters(const TriangleMesh& source, u32 piece_triangles
                     const Piece& big = a.area >= b.area ? a : b;
                     const float total = a.area + b.area;
                     const Vec3 center = total > 0.0f ? (a.center * a.area + b.center * b.area) / total : (a.center + b.center) * 0.5f;
-                    const float scale = big.area > 0.0f ? std::sqrt(k_piece_area_kept * total / big.area) : 1.0f;
+                    // A leaf that stands for several is seen small (a few pixels across, or it
+                    // would not have been merged): it keeps only its largest triangles, three in
+                    // four at first and then half each time, down to two, grown to the same
+                    // area. (All of a pack's leaf's eleven kept at every level, a far wood of them
+                    // drew three times the triangles of the same wood thinned as a surface: the
+                    // owner's machine, 2026-12-23.)
+                    const usize had = big.indices.size() / 3;
+                    const usize keep = std::max<usize>(std::min<usize>(had, k_piece_fewest_triangles),
+                                                       big.error > 0.0f ? had / 2 : (3 * had + 3) / 4);
+                    std::vector<u32> shape = big.indices;
+                    float shape_area = big.area;
+                    if (keep < had) {
+                        std::vector<std::pair<float, u32>> by_area; // (area, triangle)
+                        for (u32 t = 0; t < had; ++t) {
+                            const Vec3& p = out.vertices[big.indices[3 * t]].position;
+                            by_area.push_back({0.5f * length(cross(out.vertices[big.indices[3 * t + 1]].position - p,
+                                                                  out.vertices[big.indices[3 * t + 2]].position - p)),
+                                               t});
+                        }
+                        std::stable_sort(by_area.begin(), by_area.end(), [](const auto& x, const auto& y) { return x.first > y.first; });
+                        shape.clear();
+                        shape_area = 0.0f;
+                        for (usize k = 0; k < keep; ++k) {
+                            const u32 t = by_area[k].second;
+                            shape.insert(shape.end(), big.indices.begin() + 3 * t, big.indices.begin() + 3 * t + 3);
+                            shape_area += by_area[k].first;
+                        }
+                    }
+                    const float scale = shape_area > 0.0f ? std::sqrt(k_piece_area_kept * total / shape_area) : 1.0f;
                     Piece merged;
-                    merged.indices.reserve(big.indices.size());
+                    merged.indices.reserve(shape.size());
                     std::vector<std::pair<u32, u32>> copied; // big's vertex -> the new one
-                    for (const u32 v : big.indices) {
+                    for (const u32 v : shape) {
                         auto it = std::find_if(copied.begin(), copied.end(), [v](const auto& c) { return c.first == v; });
                         if (it == copied.end()) {
                             Vertex vertex = out.vertices[v];

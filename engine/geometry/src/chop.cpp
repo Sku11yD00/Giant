@@ -445,8 +445,26 @@ ChopMeshes make_chop_meshes(const TriangleMesh& trunk, float height, float notch
     if (out.stump.indices.empty() || out.top.indices.empty()) return out;
     out.stump_face = make_cut_face(out.cut, true);
     out.top_face = make_cut_face(out.cut, false);
-    out.turns = round_enough(out.cut) && round_enough(out.over) ? 1 : k_chop_turns;
-    const TriangleMesh band = out.turns > 1 ? slice_mesh(trunk, height, height + notch) : TriangleMesh{};
+    // One set of notches, turned to where the blows came from, only for a trunk a made-up ring
+    // stands in for unseen: round, and its bark in the band nowhere off the ring by more than a
+    // hundredth of its radius. (A Fab maple's trunk passed as round, and the ring showed round it
+    // as a collar with a step at its top: the owner's machine, 2026-12-23.) Any other keeps its own
+    // bark, a set for each way the notch opens.
+    const TriangleMesh band = slice_mesh(trunk, height, height + notch);
+    bool ring = round_enough(out.cut) && round_enough(out.over);
+    for (usize v = 0; ring && v < band.vertices.size(); ++v) {
+        const Vec3& p = band.vertices[v].position;
+        const float t = std::clamp((p.y - height) / notch, 0.0f, 1.0f);
+        const Vec3 c = lerp(out.cut.center, out.over.center, t);
+        const float dx = p.x - c.x, dz = p.z - c.z;
+        const float far = std::sqrt(dx * dx + dz * dz);
+        const float angle = std::atan2(dx, dz);
+        const float r0 = out.cut.reach(angle);
+        const float on_ring = r0 + (out.over.reach(angle) - r0) * t;
+        if (far > 1.6f * out.cut.radius) continue; // (a branch passing by)
+        ring = std::fabs(far - on_ring) <= 0.01f * out.cut.radius;
+    }
+    out.turns = ring ? 1 : k_chop_turns;
     for (u32 turn = 0; turn < out.turns; ++turn) {
         const float yaw = 2.0f * k_pi * static_cast<float>(turn) / static_cast<float>(out.turns);
         for (u32 stage = 1; stage < stages; ++stage) {

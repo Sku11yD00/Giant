@@ -134,6 +134,8 @@ ClusterMesh build_piece_clusters(const TriangleMesh& mesh, u32 piece_triangles);
 inline constexpr float k_piece_error_per_radius = 0.2f;
 // The fewest pieces a mesh of pieces is merged down to (its coarsest level).
 inline constexpr usize k_piece_fewest = 4;
+// The fewest triangles a merged piece is thinned to (pieces of fewer keep theirs).
+inline constexpr usize k_piece_fewest_triangles = 2;
 // And how much of the way its originals' middles moved counts.
 inline constexpr float k_piece_error_per_move = 0.25f;
 // The share of a pair's area the merged piece takes: spread out, fewer, larger pieces overlap
