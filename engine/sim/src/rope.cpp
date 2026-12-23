@@ -623,6 +623,8 @@ void Ropes::gather(Line& line, const world::Transform& place) {
 // a chain through a crate): it stays threaded, that solid keeping it out
 // no more. A stretch that only dips in (both sides beyond one face, or an
 // end dangling in) is put out by that face here, at rest, so it lies on it.
+// Before either, slack that starts inside solids under a clear straight
+// way is laid over them instead (see below).
 void Ropes::thread(Line& line) {
     const u32 n = static_cast<u32>(line.m_points.size());
     const float half = 0.5f * line.m_settings.thickness;
@@ -650,6 +652,77 @@ void Ropes::thread(Line& line) {
                 break;
             }
         }
+    }
+    // A stretch that sags into solids while the straight way between the free rope at both its ends is clear
+    // of them all (a line strung over a roof, its slack hanging into it) is not through anything: it is laid
+    // the other way up, mirrored in that straight way (each piece keeps its length), where that lies free, and
+    // falls onto what is under it from there.
+    const auto crossed = [&](const Line::Solid& solid, const Vec3& a, const Vec3& b) {
+        const Vec3 from = rotate(solid.to_box, a - solid.center), way = rotate(solid.to_box, b - solid.center) - from;
+        if (solid.round) {
+            const float along = length_squared(way);
+            const float t = along > 0.0f ? std::clamp(-dot(from, way) / along, 0.0f, 1.0f) : 0.0f;
+            return length_squared(from + way * t) < (solid.half.x + half) * (solid.half.x + half);
+        }
+        const float at[3] = {from.x, from.y, from.z}, by[3] = {way.x, way.y, way.z};
+        const float e[3] = {solid.half.x + half, solid.half.y + half, solid.half.z + half};
+        float enter = 0.0f, leave = 1.0f;
+        for (u32 axis = 0; axis < 3; ++axis) {
+            if (std::fabs(by[axis]) < 1.0e-9f) {
+                if (at[axis] <= -e[axis] || at[axis] >= e[axis]) return false;
+                continue;
+            }
+            float t0 = (-e[axis] - at[axis]) / by[axis], t1 = (e[axis] - at[axis]) / by[axis];
+            if (t0 > t1) std::swap(t0, t1);
+            enter = std::max(enter, t0);
+            leave = std::min(leave, t1);
+        }
+        return enter < leave;
+    };
+    const auto is_free = [&](const Vec3& p) {
+        for (const NearSolid& near : m_solids_near) {
+            const Line::Solid& solid = m_solids_local[near.local];
+            const float out = solid.reach + half;
+            if (length_squared(p - solid.center) < out * out && beyond(solid, p) == 0) return false;
+        }
+        return true;
+    };
+    m_scratch_points.resize(n);
+    for (u32 i = 1; i < n; ++i) {
+        if (m_free[i] != 0 || m_free[i - 1] == 0) continue;
+        u32 j = i;
+        while (j < n && m_free[j] == 0) ++j;
+        if (j == n) break; // an end in a solid: no free rope after it
+        // Between the free points either side of the stretch first, then between ones further out along the
+        // rope (twice as far each try: the rope beside a ridge is free and still under the straight way over it).
+        u32 lo = i - 1, hi = j, grow = 0;
+        for (;;) {
+            bool clear = m_free[lo] != 0 && m_free[hi] != 0;
+            const Vec3 a = line.m_points[lo], way = line.m_points[hi] - a;
+            const float along = length_squared(way);
+            clear = clear && along > 0.0f;
+            for (u32 k = 0; k < m_solids_near.size() && clear; ++k) clear = !crossed(m_solids_local[m_solids_near[k].local], a, line.m_points[hi]);
+            // (The mirrored stretch is kept in m_scratch_points until all of it is known to lie free.)
+            for (u32 k = lo + 1; k < hi && clear; ++k) {
+                const Vec3 on = a + way * (dot(line.m_points[k] - a, way) / along);
+                m_scratch_points[k] = on * 2.0f - line.m_points[k];
+                clear = line.m_inverse_mass[k] != 0.0f && is_free(m_scratch_points[k]);
+            }
+            if (clear) {
+                for (u32 k = lo + 1; k < hi; ++k) {
+                    line.m_points[k] = m_scratch_points[k];
+                    line.m_previous[k] = m_scratch_points[k];
+                    m_free[k] = 1;
+                }
+                j = hi;
+                break;
+            }
+            if (lo == 0 && hi == n - 1) break;
+            grow = std::max(grow * 2, 1u);
+            lo -= std::min(grow, lo);
+            hi += std::min(grow, n - 1 - hi);
+        }
+        i = j;
     }
     m_scratch_points = line.m_points; // as it lay: what is asked of each solid does not depend on the order they come in
     for (const NearSolid& near : m_solids_near) {
