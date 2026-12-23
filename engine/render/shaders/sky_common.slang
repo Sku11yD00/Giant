@@ -1482,6 +1482,7 @@ static const float k_drop_dark = 0.5;   // a raindrop against something brighter
 static const float k_drop_plain = 3.0;  // and how much plainer it is drawn there
 static const float k_flake_dark = 0.62; // a flake against a brighter sky (on the PC 0.55 read as soot, 0.7 as too faint)
 static const float k_drop_wide = 1.5;   // a raindrop's streak that much wider where dark (thin, hard to see at full size)
+static const float k_flake_near_angle = 0.006; // radians: an overhead flake wider across than this thins (out of focus)
 static const float k_flake_plain = 3.0; // and how much plainer it is drawn there
 // The flat length of a view direction from which the upright cylinders ease out and to
 // which the level sheets do (30 and 15 degrees off the vertical).
@@ -1825,6 +1826,12 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
             const float2 d = float2(dot(d0, downwind) / stretch, dot(d0, float2(-downwind.y, downwind.x)));
             const float body = saturate(1.0 - dot(d, d) / (drawn * drawn));
             alpha = (0.9 - 0.3 * gale) * faint * body * body;
+            // (A big clump close over the eye is out of focus: past a third of a degree across
+            // it thins, by its area. Plain, it was a soft dark disc on the sky, dirt on a lens.)
+            if (up) {
+                const float small = saturate(k_flake_near_angle * t / r);
+                alpha *= small * small;
+            }
             shade = lerp(0.75, 1.0, frac(u_size * 13.7));
             most = 1.0 / faint;
         } else {
