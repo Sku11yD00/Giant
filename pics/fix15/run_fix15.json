@@ -1,0 +1,1142 @@
+{
+ "shader_dir": "C:\\Users\\gagem\\Downloads\\giant-editor-windows\\haze3\\fix15",
+ "errors": [],
+ "shots": {
+  "snow_noon_p89": {
+   "pitch": 89,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": -1.5707963267948966,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 16.069
+  },
+  "snow_noon_p80": {
+   "pitch": 80,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": -1.5707963267948966,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 18.467
+  },
+  "snow_noon_p75": {
+   "pitch": 75,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": -1.5707963267948966,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 20.85
+  },
+  "snow_noon_p75_s0": {
+   "pitch": 75,
+   "gap": 0.0,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 21.229
+  },
+  "snow_noon_p75_s1": {
+   "pitch": 75,
+   "gap": 0.251,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 21.479
+  },
+  "snow_noon_p75_s2": {
+   "pitch": 75,
+   "gap": 0.502,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 21.731
+  },
+  "snow_noon_p70": {
+   "pitch": 70,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": -1.5707963267948966,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 24.742
+  },
+  "snow_noon_p65": {
+   "pitch": 65,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": -1.5707963267948966,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 27.126
+  },
+  "snow_noon_p60": {
+   "pitch": 60,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": -1.5707963267948966,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 29.499
+  },
+  "snow_noon_p50": {
+   "pitch": 50,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": -1.5707963267948966,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 31.875
+  },
+  "snow_noon_p45": {
+   "pitch": 45,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": -1.5707963267948966,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 34.258
+  },
+  "snow_noon_p20": {
+   "pitch": 20,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": -1.5707963267948966,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 36.634
+  },
+  "snow_noon_p0": {
+   "pitch": 0,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": -1.5707963267948966,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 39.001
+  },
+  "snow_noon_p-45": {
+   "pitch": -45,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": -1.5707963267948966,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 41.376
+  },
+  "snow_noon_p-89": {
+   "pitch": -89,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": -1.5707963267948966,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 43.752
+  },
+  "blizzard_noon_p89": {
+   "pitch": 89,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": -1.5707963267948966,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 56.16
+  },
+  "blizzard_noon_p75": {
+   "pitch": 75,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": -1.5707963267948966,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 58.567
+  },
+  "blizzard_noon_p45": {
+   "pitch": 45,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": -1.5707963267948966,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 60.968
+  },
+  "blizzard_noon_p0": {
+   "pitch": 0,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": -1.5707963267948966,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 63.359
+  },
+  "blizzard_noon_p-89": {
+   "pitch": -89,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": -1.5707963267948966,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 65.744
+  },
+  "snow_night_p75": {
+   "pitch": 75,
+   "camera": [
+    0.6,
+    22.029999999999998,
+    8.0
+   ],
+   "yaw": 0.0,
+   "where": "4 m from lantern x4.6 z8, facing +x",
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 78.152
+  },
+  "snow_night_p45": {
+   "pitch": 45,
+   "camera": [
+    0.6,
+    22.029999999999998,
+    8.0
+   ],
+   "yaw": 0.0,
+   "where": "4 m from lantern x4.6 z8, facing +x",
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 80.541
+  },
+  "snow_evening_p75": {
+   "pitch": 75,
+   "camera": [
+    0.6,
+    22.029999999999998,
+    8.0
+   ],
+   "yaw": 0.0,
+   "where": "4 m from lantern, 18:30",
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 92.935
+  },
+  "snow_evening_p45": {
+   "pitch": 45,
+   "camera": [
+    0.6,
+    22.029999999999998,
+    8.0
+   ],
+   "yaw": 0.0,
+   "where": "4 m from lantern, 18:30",
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 95.309
+  },
+  "snow_lowcloud_p75_sun": {
+   "pitch": 75,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": 1.5707963267948963,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 107.727
+  },
+  "snow_lowcloud_p0_sun": {
+   "pitch": 0,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": 1.5707963267948963,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 110.125
+  },
+  "snow_lowcloud_p75_away": {
+   "pitch": 75,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": 4.71238898038469,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 112.502
+  },
+  "snow_lowcloud_p45_sun": {
+   "pitch": 45,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": 1.5707963267948963,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 114.884
+  },
+  "rain_noon_p89": {
+   "pitch": 89,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": -1.5707963267948966,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 127.301
+  },
+  "rain_noon_p45": {
+   "pitch": 45,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": -1.5707963267948966,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 129.693
+  },
+  "rain_noon_p-89": {
+   "pitch": -89,
+   "camera": [
+    0.0,
+    22.029999999999998,
+    36.0
+   ],
+   "yaw": -1.5707963267948966,
+   "size": [
+    1600,
+    900
+   ],
+   "call_t": 132.06
+  }
+ },
+ "foreground_hits": 0,
+ "adapter": "NVIDIA GeForce RTX 5090",
+ "audio_device": "dummy",
+ "player_start": {
+  "camera": [
+   0.0,
+   22.01987785120902,
+   36.0
+  ],
+  "carried_by": null,
+  "climbing": false,
+  "eye": [
+   0.0,
+   22.01987785120902,
+   36.0
+  ],
+  "figure": 0,
+  "input": {
+   "climb": true,
+   "forward": 0.0,
+   "right": 0.0,
+   "sprint": false,
+   "up": 0.0
+  },
+  "mantling": false,
+  "on_ground": false,
+  "pitch": 5.9940924644470215,
+  "playing": true,
+  "position": [
+   0.0,
+   20.367274932982397,
+   36.0
+  ],
+  "sliding": false,
+  "standing_on": null,
+  "swimming": false,
+  "velocity": [
+   0.0,
+   -0.16350001096725464,
+   0.0
+  ],
+  "view": "first",
+  "view_back": 0.0,
+  "view_distance": 4.0,
+  "waiting_for_ground": false,
+  "wall": null,
+  "wall_normal": null,
+  "water_depth": 0.0,
+  "yaw": -0.0
+ },
+ "weather": {
+  "snow_noon": {
+   "bolt": null,
+   "changing": {
+    "home_level": 4.090909004211426,
+    "level": 4.090909004211426,
+    "seconds": 11.473763886839151,
+    "spell_seconds": 0.0
+   },
+   "cloud_offset": [
+    51.908756012097,
+    -17.999997730996235
+   ],
+   "falling": {
+    "rain": 0.0,
+    "snow": 0.5
+   },
+   "ground": {
+    "ice": 0.0011129414197057486,
+    "snow_cover": 0.010379575192928314,
+    "wetness": 0.0
+   },
+   "presets": [
+    "clear",
+    "fair",
+    "cloudy",
+    "overcast",
+    "rain",
+    "storm",
+    "thunderheads",
+    "snow",
+    "blizzard",
+    "fog"
+   ],
+   "progress": 1.0,
+   "shown": {
+    "changes": 0.0,
+    "cloud_base": 900.0,
+    "cloud_cover": 0.8999999761581421,
+    "cloud_density": 0.550000011920929,
+    "cloud_scale": 1.5,
+    "cloud_thickness": 2000.0,
+    "fog_density": 0.05000000074505806,
+    "fog_height": 300.0,
+    "ground_level": 20.329999923706055,
+    "haze": 2.0,
+    "ice": 0.699999988079071,
+    "precipitation": 0.5,
+    "snow_cover": 1.0,
+    "storms": 0.0,
+    "temperature": -4.0,
+    "wetness": 0.0,
+    "wind_direction_degrees": 90.0,
+    "wind_speed": 3.0
+   },
+   "sky": {
+    "cloud_shadows": true,
+    "clouds": true,
+    "falling": true,
+    "lightning": false,
+    "on": true,
+    "weather_cover": true,
+    "wet_surfaces": true
+   },
+   "storm_rain": 0.0,
+   "storms": [],
+   "weather": {
+    "changes": 0.0,
+    "cloud_base": 900.0,
+    "cloud_cover": 0.8999999761581421,
+    "cloud_density": 0.550000011920929,
+    "cloud_scale": 1.5,
+    "cloud_thickness": 2000.0,
+    "fog_density": 0.05000000074505806,
+    "fog_height": 300.0,
+    "ground_level": 20.329999923706055,
+    "haze": 2.0,
+    "ice": 0.699999988079071,
+    "precipitation": 0.5,
+    "snow_cover": 1.0,
+    "storms": 0.0,
+    "temperature": -4.0,
+    "wetness": 0.0,
+    "wind_direction_degrees": 90.0,
+    "wind_speed": 3.0
+   },
+   "wind": {
+    "gustiness": 0.25999999046325684,
+    "speed": 1.5,
+    "velocity": [
+     1.5,
+     0.0,
+     6.556707887739321e-08
+    ]
+   }
+  },
+  "blizzard_noon": {
+   "bolt": null,
+   "changing": {
+    "home_level": 5.0,
+    "level": 5.0,
+    "seconds": 51.56535711348988,
+    "spell_seconds": 0.0
+   },
+   "cloud_offset": [
+    389.85868112836033,
+    -35.99998295873572
+   ],
+   "falling": {
+    "rain": 0.0,
+    "snow": 1.0
+   },
+   "ground": {
+    "ice": 0.007793687283992767,
+    "snow_cover": 0.060709841549396515,
+    "wetness": 0.0
+   },
+   "presets": [
+    "clear",
+    "fair",
+    "cloudy",
+    "overcast",
+    "rain",
+    "storm",
+    "thunderheads",
+    "snow",
+    "blizzard",
+    "fog"
+   ],
+   "progress": 1.0,
+   "shown": {
+    "changes": 0.0,
+    "cloud_base": 500.0,
+    "cloud_cover": 1.0,
+    "cloud_density": 0.8500000238418579,
+    "cloud_scale": 2.0,
+    "cloud_thickness": 4000.0,
+    "fog_density": 0.3499999940395355,
+    "fog_height": 200.0,
+    "ground_level": 20.329999923706055,
+    "haze": 4.0,
+    "ice": 1.0,
+    "precipitation": 1.0,
+    "snow_cover": 1.0,
+    "storms": 0.0,
+    "temperature": -12.0,
+    "wetness": 0.0,
+    "wind_direction_degrees": 90.0,
+    "wind_speed": 20.0
+   },
+   "sky": {
+    "cloud_shadows": true,
+    "clouds": true,
+    "falling": true,
+    "lightning": false,
+    "on": true,
+    "weather_cover": true,
+    "wet_surfaces": true
+   },
+   "storm_rain": 0.0,
+   "storms": [],
+   "weather": {
+    "changes": 0.0,
+    "cloud_base": 500.0,
+    "cloud_cover": 1.0,
+    "cloud_density": 0.8500000238418579,
+    "cloud_scale": 2.0,
+    "cloud_thickness": 4000.0,
+    "fog_density": 0.3499999940395355,
+    "fog_height": 200.0,
+    "ground_level": 20.329999923706055,
+    "haze": 4.0,
+    "ice": 1.0,
+    "precipitation": 1.0,
+    "snow_cover": 1.0,
+    "storms": 0.0,
+    "temperature": -12.0,
+    "wetness": 0.0,
+    "wind_direction_degrees": 90.0,
+    "wind_speed": 20.0
+   },
+   "wind": {
+    "gustiness": 0.6000000238418579,
+    "speed": 10.0,
+    "velocity": [
+     10.0,
+     0.0,
+     4.37113897078234e-07
+    ]
+   }
+  },
+  "snow_night": {
+   "bolt": null,
+   "changing": {
+    "home_level": 4.090909004211426,
+    "level": 4.090909004211426,
+    "seconds": 73.55742121092044,
+    "spell_seconds": 0.0
+   },
+   "cloud_offset": [
+    502.0690367028583,
+    -17.999978053865178
+   ],
+   "falling": {
+    "rain": 0.0,
+    "snow": 0.5
+   },
+   "ground": {
+    "ice": 0.012898351065814495,
+    "snow_cover": 0.09336307644844055,
+    "wetness": 0.0
+   },
+   "presets": [
+    "clear",
+    "fair",
+    "cloudy",
+    "overcast",
+    "rain",
+    "storm",
+    "thunderheads",
+    "snow",
+    "blizzard",
+    "fog"
+   ],
+   "progress": 1.0,
+   "shown": {
+    "changes": 0.0,
+    "cloud_base": 900.0,
+    "cloud_cover": 0.8999999761581421,
+    "cloud_density": 0.550000011920929,
+    "cloud_scale": 1.5,
+    "cloud_thickness": 2000.0,
+    "fog_density": 0.05000000074505806,
+    "fog_height": 300.0,
+    "ground_level": 20.329999923706055,
+    "haze": 2.0,
+    "ice": 0.699999988079071,
+    "precipitation": 0.5,
+    "snow_cover": 1.0,
+    "storms": 0.0,
+    "temperature": -4.0,
+    "wetness": 0.0,
+    "wind_direction_degrees": 90.0,
+    "wind_speed": 3.0
+   },
+   "sky": {
+    "cloud_shadows": false,
+    "clouds": true,
+    "falling": true,
+    "lightning": false,
+    "on": true,
+    "weather_cover": true,
+    "wet_surfaces": true
+   },
+   "storm_rain": 0.0,
+   "storms": [],
+   "weather": {
+    "changes": 0.0,
+    "cloud_base": 900.0,
+    "cloud_cover": 0.8999999761581421,
+    "cloud_density": 0.550000011920929,
+    "cloud_scale": 1.5,
+    "cloud_thickness": 2000.0,
+    "fog_density": 0.05000000074505806,
+    "fog_height": 300.0,
+    "ground_level": 20.329999923706055,
+    "haze": 2.0,
+    "ice": 0.699999988079071,
+    "precipitation": 0.5,
+    "snow_cover": 1.0,
+    "storms": 0.0,
+    "temperature": -4.0,
+    "wetness": 0.0,
+    "wind_direction_degrees": 90.0,
+    "wind_speed": 3.0
+   },
+   "wind": {
+    "gustiness": 0.25999999046325684,
+    "speed": 1.5,
+    "velocity": [
+     1.5,
+     0.0,
+     6.556707887739321e-08
+    ]
+   }
+  },
+  "snow_evening": {
+   "bolt": null,
+   "changing": {
+    "home_level": 4.090909004211426,
+    "level": 4.090909004211426,
+    "seconds": 88.3417798972223,
+    "spell_seconds": 0.0
+   },
+   "cloud_offset": [
+    546.4221127617639,
+    -17.9999761151308
+   ],
+   "falling": {
+    "rain": 0.0,
+    "snow": 0.5
+   },
+   "ground": {
+    "ice": 0.01454107090830803,
+    "snow_cover": 0.1072186529636383,
+    "wetness": 0.0
+   },
+   "presets": [
+    "clear",
+    "fair",
+    "cloudy",
+    "overcast",
+    "rain",
+    "storm",
+    "thunderheads",
+    "snow",
+    "blizzard",
+    "fog"
+   ],
+   "progress": 1.0,
+   "shown": {
+    "changes": 0.0,
+    "cloud_base": 900.0,
+    "cloud_cover": 0.8999999761581421,
+    "cloud_density": 0.550000011920929,
+    "cloud_scale": 1.5,
+    "cloud_thickness": 2000.0,
+    "fog_density": 0.05000000074505806,
+    "fog_height": 300.0,
+    "ground_level": 20.329999923706055,
+    "haze": 2.0,
+    "ice": 0.699999988079071,
+    "precipitation": 0.5,
+    "snow_cover": 1.0,
+    "storms": 0.0,
+    "temperature": -4.0,
+    "wetness": 0.0,
+    "wind_direction_degrees": 90.0,
+    "wind_speed": 3.0
+   },
+   "sky": {
+    "cloud_shadows": true,
+    "clouds": true,
+    "falling": true,
+    "lightning": false,
+    "on": true,
+    "weather_cover": true,
+    "wet_surfaces": true
+   },
+   "storm_rain": 0.0,
+   "storms": [],
+   "weather": {
+    "changes": 0.0,
+    "cloud_base": 900.0,
+    "cloud_cover": 0.8999999761581421,
+    "cloud_density": 0.550000011920929,
+    "cloud_scale": 1.5,
+    "cloud_thickness": 2000.0,
+    "fog_density": 0.05000000074505806,
+    "fog_height": 300.0,
+    "ground_level": 20.329999923706055,
+    "haze": 2.0,
+    "ice": 0.699999988079071,
+    "precipitation": 0.5,
+    "snow_cover": 1.0,
+    "storms": 0.0,
+    "temperature": -4.0,
+    "wetness": 0.0,
+    "wind_direction_degrees": 90.0,
+    "wind_speed": 3.0
+   },
+   "wind": {
+    "gustiness": 0.25999999046325684,
+    "speed": 1.5,
+    "velocity": [
+     1.5,
+     0.0,
+     6.556707887739321e-08
+    ]
+   }
+  },
+  "snow_lowcloud": {
+   "bolt": null,
+   "changing": {
+    "home_level": 4.090909004211426,
+    "level": 4.090909004211426,
+    "seconds": 103.1322093794588,
+    "spell_seconds": 0.0
+   },
+   "cloud_offset": [
+    590.7934012084734,
+    -17.999974175600265
+   ],
+   "falling": {
+    "rain": 0.0,
+    "snow": 0.5
+   },
+   "ground": {
+    "ice": 0.01618444174528122,
+    "snow_cover": 0.12086789309978485,
+    "wetness": 0.0
+   },
+   "presets": [
+    "clear",
+    "fair",
+    "cloudy",
+    "overcast",
+    "rain",
+    "storm",
+    "thunderheads",
+    "snow",
+    "blizzard",
+    "fog"
+   ],
+   "progress": 1.0,
+   "shown": {
+    "changes": 0.0,
+    "cloud_base": 900.0,
+    "cloud_cover": 0.20000000298023224,
+    "cloud_density": 0.550000011920929,
+    "cloud_scale": 1.5,
+    "cloud_thickness": 2000.0,
+    "fog_density": 0.05000000074505806,
+    "fog_height": 300.0,
+    "ground_level": 20.329999923706055,
+    "haze": 2.0,
+    "ice": 0.699999988079071,
+    "precipitation": 0.5,
+    "snow_cover": 1.0,
+    "storms": 0.0,
+    "temperature": -4.0,
+    "wetness": 0.0,
+    "wind_direction_degrees": 90.0,
+    "wind_speed": 3.0
+   },
+   "sky": {
+    "cloud_shadows": true,
+    "clouds": true,
+    "falling": true,
+    "lightning": false,
+    "on": true,
+    "weather_cover": true,
+    "wet_surfaces": true
+   },
+   "storm_rain": 0.0,
+   "storms": [],
+   "weather": {
+    "changes": 0.0,
+    "cloud_base": 900.0,
+    "cloud_cover": 0.20000000298023224,
+    "cloud_density": 0.550000011920929,
+    "cloud_scale": 1.5,
+    "cloud_thickness": 2000.0,
+    "fog_density": 0.05000000074505806,
+    "fog_height": 300.0,
+    "ground_level": 20.329999923706055,
+    "haze": 2.0,
+    "ice": 0.699999988079071,
+    "precipitation": 0.5,
+    "snow_cover": 1.0,
+    "storms": 0.0,
+    "temperature": -4.0,
+    "wetness": 0.0,
+    "wind_direction_degrees": 90.0,
+    "wind_speed": 3.0
+   },
+   "wind": {
+    "gustiness": 0.25999999046325684,
+    "speed": 1.5,
+    "velocity": [
+     1.5,
+     0.0,
+     6.556707887739321e-08
+    ]
+   }
+  },
+  "rain_noon": {
+   "bolt": null,
+   "changing": {
+    "home_level": 4.0,
+    "level": 4.0,
+    "seconds": 122.70748626999557,
+    "spell_seconds": 0.0
+   },
+   "cloud_offset": [
+    699.6043363837525,
+    -17.999969419323268
+   ],
+   "falling": {
+    "rain": 0.44999998807907104,
+    "snow": 0.0
+   },
+   "ground": {
+    "ice": 0.015716060996055603,
+    "snow_cover": 0.0,
+    "wetness": 0.9984942078590393
+   },
+   "presets": [
+    "clear",
+    "fair",
+    "cloudy",
+    "overcast",
+    "rain",
+    "storm",
+    "thunderheads",
+    "snow",
+    "blizzard",
+    "fog"
+   ],
+   "progress": 1.0,
+   "shown": {
+    "changes": 0.0,
+    "cloud_base": 800.0,
+    "cloud_cover": 0.8999999761581421,
+    "cloud_density": 0.6499999761581421,
+    "cloud_scale": 1.5,
+    "cloud_thickness": 2500.0,
+    "fog_density": 0.03999999910593033,
+    "fog_height": 300.0,
+    "ground_level": 20.329999923706055,
+    "haze": 2.5,
+    "ice": 0.0,
+    "precipitation": 0.44999998807907104,
+    "snow_cover": 0.0,
+    "storms": 0.30000001192092896,
+    "temperature": 11.0,
+    "wetness": 1.0,
+    "wind_direction_degrees": 90.0,
+    "wind_speed": 8.0
+   },
+   "sky": {
+    "cloud_shadows": true,
+    "clouds": true,
+    "falling": true,
+    "lightning": false,
+    "on": true,
+    "weather_cover": true,
+    "wet_surfaces": true
+   },
+   "storm_rain": 0.0,
+   "storms": [
+    {
+     "anvil": 5880.2978515625,
+     "base": 820.3300170898438,
+     "distance": 42234.480471274896,
+     "flash": 0.0,
+     "ground_flash": 0.0,
+     "radius": 5880.2978515625,
+     "strength": 0.4638700485229492,
+     "top": 7044.24755859375,
+     "x": 30442.270274854323,
+     "z": 29310.895750304924
+    },
+    {
+     "anvil": 11981.7080078125,
+     "base": 820.3300170898438,
+     "distance": 67370.22974280996,
+     "flash": 0.0,
+     "ground_flash": 0.0,
+     "radius": 4147.8076171875,
+     "strength": 0.3584110140800476,
+     "top": 12261.0732421875,
+     "x": 59356.53872677396,
+     "z": -31831.682155688366
+    },
+    {
+     "anvil": 3558.103759765625,
+     "base": 820.3300170898438,
+     "distance": 84364.20804883863,
+     "flash": 0.0,
+     "ground_flash": 0.0,
+     "radius": 3558.103759765625,
+     "strength": 0.06286601722240448,
+     "top": 4630.8681640625,
+     "x": -18046.123298526516,
+     "z": 82447.51032229725
+    },
+    {
+     "anvil": 4837.48583984375,
+     "base": 820.3300170898438,
+     "distance": 102326.56219654555,
+     "flash": 0.0,
+     "ground_flash": 0.0,
+     "radius": 4837.48583984375,
+     "strength": 0.035997387021780014,
+     "top": 4338.24169921875,
+     "x": -6079.331883617734,
+     "z": -102109.81271306393
+    },
+    {
+     "anvil": 3826.195068359375,
+     "base": 820.3300170898438,
+     "distance": 102562.09268419979,
+     "flash": 0.0,
+     "ground_flash": 0.0,
+     "radius": 3826.195068359375,
+     "strength": 0.5580325126647949,
+     "top": 7241.6943359375,
+     "x": -101320.68181511966,
+     "z": -15873.188925953014
+    },
+    {
+     "anvil": 15856.7138671875,
+     "base": 820.3300170898438,
+     "distance": 107606.51040986947,
+     "flash": 0.0,
+     "ground_flash": 0.0,
+     "radius": 5769.1796875,
+     "strength": 0.769389271736145,
+     "top": 11690.384765625,
+     "x": -33073.51548057264,
+     "z": -102361.77173525638
+    },
+    {
+     "anvil": 14355.9326171875,
+     "base": 820.3300170898438,
+     "distance": 114659.20695810739,
+     "flash": 0.0,
+     "ground_flash": 0.0,
+     "radius": 5601.21875,
+     "strength": 0.0469740629196167,
+     "top": 10514.9228515625,
+     "x": 82288.0046913684,
+     "z": 79882.21483937376
+    }
+   ],
+   "weather": {
+    "changes": 0.0,
+    "cloud_base": 800.0,
+    "cloud_cover": 0.8999999761581421,
+    "cloud_density": 0.6499999761581421,
+    "cloud_scale": 1.5,
+    "cloud_thickness": 2500.0,
+    "fog_density": 0.03999999910593033,
+    "fog_height": 300.0,
+    "ground_level": 20.329999923706055,
+    "haze": 2.5,
+    "ice": 0.0,
+    "precipitation": 0.44999998807907104,
+    "snow_cover": 0.0,
+    "storms": 0.30000001192092896,
+    "temperature": 11.0,
+    "wetness": 1.0,
+    "wind_direction_degrees": 90.0,
+    "wind_speed": 8.0
+   },
+   "wind": {
+    "gustiness": 0.36000001430511475,
+    "speed": 4.0,
+    "velocity": [
+     4.0,
+     0.0,
+     1.7484555314695172e-07
+    ]
+   }
+  }
+ },
+ "sun_dir": [
+  8.673617379884035e-17,
+  0.9299998879432678,
+  0.3675597608089447
+ ],
+ "total_seconds": 132
+}
