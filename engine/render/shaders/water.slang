@@ -285,6 +285,7 @@ static const float k_peak_glow = 0.1;      // of the sun's light a wave's peak p
 static const float k_peak_water = 1.5;     // metres of water that light crossed
 static const float k_peak_slope = 0.3;     // a face leaning this much toward the eye glows in full
 static const float k_chop_rough = 0.5;     // of the slopes a pixel cannot show, as its reflection's tilt (one way of the two)
+static const float k_lip_far = 88.0;       // metres from the camera past which no lip is drawn (water.h's k_water_lip_reach)
 static const float k_ripple_still = 0.05;   // still water's ripples' slopes (root mean square) at waves 1
 static const float k_ripple_run = 0.12;    // and water's running at k_ripple_full m/s or more
 static const float k_ripple_full = 3.0;
@@ -367,11 +368,6 @@ ChopHere chop_at(WaterChop c, float2 xz, float footprint) {
         // (Each level up loses about a third of the cascade's slopes: by the fifth they are all roughness.)
         const float gone = l.w * saturate(level / 5.0);
         lost += gone * gone;
-        // (Ripples lay no foam: the last cascade's is not read.)
-        if (k < 2u) {
-            Texture2D<float4> move = read_texture(c.move[k]);
-            h.foam = max(h.foam, move.SampleLevel(wrap, uv, level).w);
-        }
     }
     h.rough = k_chop_rough * sqrt(lost);
     h.pinch = pinch;
@@ -848,7 +844,9 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
             lip = float4(k.on, 0.0, 0.0, 0.0);
             if (push.sea_on == 2u) {
                 // The lips' drawing: a corner on its wave's lip, or left out.
-                gone = k.lip_on == 0.0;
+                // (Past k_lip_far the mesh's triangles are metres long: a lip there was a row of white ticks
+                // standing off the shore, PC water_ocean9.)
+                gone = k.lip_on == 0.0 || r > k_lip_far;
                 p = k.lip + chopped;
                 p.y += rode; // (the lip rides the swell and the chop its wave does)
                 breaker.xy = k.shoreward * k.lip_slope;
@@ -2128,9 +2126,23 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // has just broken, thinning to torn lace as it fades) lies on the water it was laid on, drawn through the
     // rivers' foam pattern there. More of it under some gusts than others (the fields repeat; the gusts do
     // not), and past where a pixel shows the pattern the sea carries the foam's share evenly.
-    if (wind_sea.foam > 0.0) {
+    if (i.chop.z > 0.0) {
         const float2 lies = sky.place + i.chop.xy;
-        const float lain = saturate(wind_sea.foam * (0.4 + 1.2 * weather_noise(lies, 160.0, 89u)));
+        // (The fields' samples are three quarters of a metre apart, and foam read straight from them lay in
+        // smooth grey ovals, PC water_ocean9: the place read is pushed about by a metre of noise so its edges
+        // tear, and even the thickest foam is drawn through the lace, never as a whole sheet.)
+        const float2 torn_at = i.chop.xy + (float2(weather_noise(lies, 1.7, 85u), weather_noise(lies, 1.7, 87u)) - 0.5) * 2.4 +
+                               (float2(weather_noise(lies, 0.45, 81u), weather_noise(lies, 0.45, 83u)) - 0.5) * 0.7;
+        const WaterChop foamed = load_chop();
+        SamplerState wrap = get_sampler(k_sampler_linear_wrap);
+        float lying = 0.0;
+        [unroll]
+        for (uint k = 0u; k < 2u; ++k) {
+            const float level = clamp(log2(max(footprint, 1e-4) * k_chop_samples / foamed.tile[k]), 0.0, 7.0);
+            Texture2D<float4> move = read_texture(foamed.move[k]);
+            lying = max(lying, move.SampleLevel(wrap, chop_uv(foamed, k, torn_at), level).w);
+        }
+        const float lain = saturate(lying * i.chop.z * (0.4 + 1.2 * weather_noise(lies, 160.0, 89u)));
         const float seen = saturate(2.0 - footprint / k_froth_cell.y);
         float white = lain;
         if (seen > 0.0) {
@@ -2138,7 +2150,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             // (Under this the lace's holes take it all: the pattern is not read.)
             if (lain > 0.06) {
                 const float3 lace = lying_foam(float2(lies.x - k_course_period * floor(lies.x / k_course_period), lies.y), footprint);
-                torn = saturate((lain * 1.35 - (1.0 - saturate(0.55 * lace.x + 0.55 * lace.y))) * 3.0);
+                torn = saturate((lain * 1.15 - (1.0 - saturate(0.55 * lace.x + 0.55 * lace.y)) * 1.35) * 3.0);
             }
             white = lerp(lain, torn, seen);
         }
