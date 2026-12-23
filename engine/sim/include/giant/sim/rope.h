@@ -95,9 +95,9 @@ struct RopeSolid {
 };
 
 // The most solids kept (more are refused), and the most one line minds at
-// once (the nearest its length can reach).
+// once (the nearest to where it lies, of those its length can reach).
 inline constexpr u32 k_max_rope_solids = 8192;
-inline constexpr u32 k_max_line_solids = 24;
+inline constexpr u32 k_max_line_solids = 48;
 
 class Ropes {
 public:
@@ -167,7 +167,7 @@ public:
         Quat m_turn;                  // and its pose's frame there
         u32 m_grounded = 0;
         // The solids its length can reach, in its space (gathered when it
-        // or they change: `m_solids_of` is the Ropes' count of changes then).
+        // or one in its reach changes).
         struct Solid {
             Vec3 center{};
             Quat to_box; // from the line's space to the solid's own
@@ -176,8 +176,13 @@ public:
             bool round = false;
         };
         std::vector<Solid> m_solids;
+        // Solids it was made (or moved) running through, in one face and out another:
+        // it stays threaded through them, and they do not keep it out.
+        std::vector<world::EntityId> m_threaded;
+        bool m_placed = true;       // made, put back at rest or moved since its solids were last gathered
+        bool m_solids_stale = true; // a solid in its reach changed, or it did
         std::vector<u32> m_active; // scratch: those of them near enough to meet this step
-        u64 m_solids_of = 0;
+        std::vector<int> m_exit;   // scratch: the face a rope inside each leaves by (-1: not yet asked)
         u32 m_touching = 0;
         float m_time = 0.0f; // seconds of steps not yet taken
     };
@@ -227,10 +232,20 @@ private:
     std::vector<u8> m_broke;                                 // scratch
     u32 m_looked = 0; // which sleeping line's ground is looked at next
     std::map<world::EntityId, RopeSolid> m_solid_list;
-    u64 m_solids_changed = 1; // counts every change to the list
-    std::vector<std::pair<float, const RopeSolid*>> m_solids_near; // scratch
+    struct NearSolid {
+        float far = 0.0f;
+        world::EntityId id = 0;
+        u32 local = 0; // which of m_solids_local
+        bool operator<(const NearSolid& o) const { return far != o.far ? far < o.far : id < o.id; }
+    };
+    std::vector<NearSolid> m_solids_near;      // scratch
+    std::vector<Line::Solid> m_solids_local;   // scratch: those, in the line's space
+    std::vector<u8> m_free;                    // scratch: a line's points outside every solid
+    std::vector<Vec3> m_scratch_points;        // scratch: a line as it lay
+    bool m_solids_all_stale = false;      // every line is to gather afresh (the list was cleared): no need to look for which
     void wake_near(const RopeSolid& solid);
     void gather(Line& line, const world::Transform& place);
+    void thread(Line& line);
     RopeStats m_stats;
 };
 
