@@ -2883,7 +2883,8 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
 // material seen from behind), and taken up by every pixel about it that shows the same surface;
 // a pixel none of whose nearest match works its own out. Bounce light changes over metres (a
 // voxel is a quarter metre near and about a 128th of the distance beyond): the light is the
-// pixel's own, at a point within half a voxel of it. No frame is blended with another.
+// pixel's own, at a point within half a voxel of it (a leaf's: a voxel, k_bounce_leaf_near). No frame
+// is blended with another.
 // A group is 8 x 8 pixels and its 5 x 5 points (the next group's first row and column too, so an
 // odd pixel at the edge has both its neighbours). Out of the shading pass, whose size keeps few
 // of its waves in flight, the lookups' reads one after another cost a fraction (the owner's PC at
