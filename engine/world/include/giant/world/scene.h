@@ -332,8 +332,8 @@ struct SkinLook {
 // The upper lid shades the white under it (Character Creator's eye
 // occlusion shell, its Shadow Strength and Colour): `lid_shade` (0 to 1,
 // 0 none) of the way toward `lid_color` (linear), fading in from
-// `lid_from` to `lid_to` (uv from the eye's centre, 0 to 1, measured
-// toward the upper lid), the lid lying `lid_angle` degrees (-180 to 180)
+// `lid_from` to `lid_to` (uv from the eye's centre, -1 to 1, measured
+// toward the upper lid: negative below the centre), the lid lying `lid_angle` degrees (-180 to 180)
 // from the uvs' +v toward +u (imports work it out from the mesh).
 struct EyeLook {
     float iris_radius = 0.15f;

@@ -280,10 +280,10 @@ inline ai::Json eye_schema() {
                              {"maxItems", 3},
                              {"description", "The colour the lid's shade darkens the white toward, linear "
                                              "RGB. Default grey 0.5."}}},
-              {"lid_from", number(0, 1, "Where the lid's shade starts, uv from the eye's centre toward "
-                                        "the upper lid. Default 0.05.")},
-              {"lid_to", number(0, 1, "Where the lid's shade is whole, uv toward the upper lid (from "
-                                      "lid_from). Default 0.3.")},
+              {"lid_from", number(-1, 1, "Where the lid's shade starts, uv from the eye's centre toward "
+                                         "the upper lid (negative: below the centre). Default 0.05.")},
+              {"lid_to", number(-1, 1, "Where the lid's shade is whole, uv toward the upper lid (from "
+                                       "lid_from). Default 0.3.")},
               {"lid_angle", number(-180, 180, "Which way the upper lid lies in the uvs: degrees from +v "
                                               "toward +u. Default 0 (imports work it out from the "
                                               "mesh).")}}},

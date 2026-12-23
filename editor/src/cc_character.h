@@ -68,6 +68,8 @@ struct CcMaterial {
     std::map<std::string, double, std::less<>> numbers;
     // And its triples ("RootColor": [26, 13, 8], colours in bytes): the finite ones.
     std::map<std::string, std::array<double, 3>, std::less<>> triples;
+    // And its pairs ("Shadow Top Range": [0.26, 0.58]): the finite ones.
+    std::map<std::string, std::array<double, 2>, std::less<>> pairs;
     std::optional<double> scatter_radius; // "Subsurface Scatter"."Radius", centimetres
     bool two_sided = false;
     std::optional<CcWrinkles> wrinkles; // a head's ("Wrinkle"), when it has rules and a map
@@ -75,6 +77,7 @@ struct CcMaterial {
     bool lash_node = false; // "Node Type" says a lash
     double number(std::string_view name, double otherwise) const;
     std::array<double, 3> triple(std::string_view name, std::array<double, 3> otherwise) const;
+    std::array<double, 2> pair(std::string_view name, std::array<double, 2> otherwise) const;
 };
 
 struct CcCharacter {
@@ -113,13 +116,20 @@ struct CcPart {
 CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std::string& folder, bool cornea_drawn,
                          bool hair_named, world::Material& material, std::vector<std::string>& warnings);
 
-// An eye's upper-lid shade (world::EyeLook::lid_*) from the character's eye
-// occlusion shell on its side ("Std_Eye_Occlusion_L" for "Std_Cornea_L"; the
-// only one when the names have no side): its Shadow Strength and Shadow
-// Color, from the eye's middle up to the iris's top (where the upper lid lies
-// over an open eye), the lid `lid_angle` degrees round its uvs (from its mesh). No shell,
-// no change.
-void cc_lid_shade(const CcCharacter& cc, std::string_view eye_name, float lid_angle, world::EyeLook& eye);
+// The character's eye occlusion shell on an eye's side ("Std_Eye_Occlusion_L"
+// for "Std_Cornea_L"; the only one when the names have no side): its material
+// name, or null for none.
+const std::string* cc_lid_shell(const CcCharacter& cc, std::string_view eye_name);
+
+// An eye's upper-lid shade (world::EyeLook::lid_*) from its eye occlusion shell
+// (cc_lid_shell): its Shadow Strength and Shadow Color, the lid `lid_angle`
+// degrees round its uvs (from its mesh). Where the eye's opening reaches up to
+// `open_top` and down to `open_bottom` (uv from the eye's centre toward the lid:
+// mesh_library's uv_opening), whole down its Shadow Top Range's first share of
+// the opening's height from the lid and gone by its second, as the shell lays it;
+// unknown (NaN), from the eye's middle up to the iris's top. No shell, no change.
+void cc_lid_shade(const CcCharacter& cc, std::string_view eye_name, float lid_angle, float open_top, float open_bottom,
+                  world::EyeLook& eye);
 
 // True if `named` (a path the JSON or the FBX gives, from `folder`) is a file.
 bool cc_is_file(const std::string& folder, const std::string& named);

@@ -164,6 +164,64 @@ float uv_up_angle(const geometry::TriangleMesh& mesh, std::span<const u16> trian
     return static_cast<float>(std::atan2(a, b) * 180.0 / 3.14159265358979323846);
 }
 
+std::array<float, 2> uv_opening(const geometry::TriangleMesh& mesh, std::span<const u16> triangle_materials, u16 eye,
+                                u16 shell, float lid_angle) {
+    constexpr float none = std::numeric_limits<float>::quiet_NaN();
+    if (!std::isfinite(lid_angle)) return {none, none};
+    const auto each = [&](u16 material, auto&& f) {
+        for (usize t = 0; t < triangle_materials.size() && 3 * t + 2 < mesh.indices.size(); ++t) {
+            if (triangle_materials[t] != material) continue;
+            for (usize k = 0; k < 3; ++k) f(mesh.vertices[mesh.indices[3 * t + k]]);
+        }
+    };
+    const auto at = [](const geometry::Vertex& v) {
+        return std::array<double, 3>{static_cast<double>(v.position.x), static_cast<double>(v.position.y),
+                                     static_cast<double>(v.position.z)};
+    };
+    // The eye's plane: its mesh's place as a uv's (P = mean + (u - mu) eu + (v - mv) ev, least squares).
+    double mu = 0, mv = 0, n = 0;
+    std::array<double, 3> mp{};
+    each(eye, [&](const geometry::Vertex& v) {
+        mu += v.uv.u, mv += v.uv.v, n += 1;
+        for (usize k = 0; k < 3; ++k) mp[k] += at(v)[k];
+    });
+    if (n < 3) return {none, none};
+    mu /= n, mv /= n;
+    for (double& c : mp) c /= n;
+    double cuu = 0, cvv = 0, cuv = 0;
+    std::array<double, 3> cup{}, cvp{};
+    each(eye, [&](const geometry::Vertex& v) {
+        const double u = v.uv.u - mu, w = v.uv.v - mv;
+        cuu += u * u, cvv += w * w, cuv += u * w;
+        for (usize k = 0; k < 3; ++k) cup[k] += u * (at(v)[k] - mp[k]), cvp[k] += w * (at(v)[k] - mp[k]);
+    });
+    const double det = cuu * cvv - cuv * cuv;
+    if (!(det > 1e-12 * std::max(cuu * cvv, 1e-30))) return {none, none};
+    std::array<double, 3> eu{}, ev{};
+    for (usize k = 0; k < 3; ++k) {
+        eu[k] = (cup[k] * cvv - cvp[k] * cuv) / det;
+        ev[k] = (cvp[k] * cuu - cup[k] * cuv) / det;
+    }
+    const auto dot = [](const std::array<double, 3>& a, const std::array<double, 3>& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    const double guu = dot(eu, eu), gvv = dot(ev, ev), guv = dot(eu, ev);
+    const double g = guu * gvv - guv * guv;
+    if (!(g > 1e-12 * std::max(guu * gvv, 1e-300))) return {none, none};
+    // Each shell vertex set onto it, measured along the lid's way.
+    const double radians = static_cast<double>(lid_angle) * 3.14159265358979323846 / 180.0;
+    const double up_u = std::sin(radians), up_v = std::cos(radians);
+    double top = -std::numeric_limits<double>::infinity(), bottom = std::numeric_limits<double>::infinity();
+    each(shell, [&](const geometry::Vertex& v) {
+        const std::array<double, 3> p = at(v);
+        const std::array<double, 3> d{p[0] - mp[0], p[1] - mp[1], p[2] - mp[2]};
+        const double ru = dot(eu, d), rv = dot(ev, d);
+        const double u = mu + (ru * gvv - rv * guv) / g, w = mv + (rv * guu - ru * guv) / g;
+        const double along = (u - 0.5) * up_u + (w - 0.5) * up_v;
+        top = std::max(top, along), bottom = std::min(bottom, along);
+    });
+    if (!std::isfinite(top) || !std::isfinite(bottom)) return {none, none};
+    return {static_cast<float>(top), static_cast<float>(bottom)};
+}
+
 namespace {
 
 // A clear shell named as glass (one of its name's words, parted as hair's
@@ -1127,12 +1185,21 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
                                                         : geometry::build_clusters(imported.mesh);
     // (A Character Creator eye's upper lid, which way in its uvs: worked out while the
     // triangles are at hand.)
+    // (And how far its opening reaches along that way: the eye occlusion shell over it, not drawn.)
     std::vector<float> lid_angles(sources.size(), std::numeric_limits<float>::quiet_NaN());
+    std::vector<std::array<float, 2>> openings(sources.size(), {std::numeric_limits<float>::quiet_NaN(),
+                                                                std::numeric_limits<float>::quiet_NaN()});
     if (cc && in_parts) {
         for (usize p = 0; p < sources.size(); ++p) {
             const CcMaterial* material = sources[p].material != geometry::k_default_material ? cc_of(sources[p].material) : nullptr;
             if (material != nullptr && material->shader == CcShader::eye) {
                 lid_angles[p] = uv_up_angle(imported.mesh, imported.triangle_materials, sources[p].material);
+                const std::string* shell = cc_lid_shell(*cc, imported.materials[sources[p].material].name);
+                for (usize m = 0; shell != nullptr && m < imported.materials.size() && m < geometry::k_default_material; ++m) {
+                    if (imported.materials[m].name != *shell) continue;
+                    openings[p] = uv_opening(imported.mesh, imported.triangle_materials, sources[p].material, static_cast<u16>(m), lid_angles[p]);
+                    break;
+                }
             }
         }
     }
@@ -1417,7 +1484,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
                 // An eye takes its side's eye occlusion shell's shade from its upper lid (the shell
                 // itself is not drawn: blended over the eye), the lid's way read off its uvs.
                 if (part.material->eye && !part.hidden && !std::isnan(lid_angles[p])) {
-                    cc_lid_shade(*cc, name, lid_angles[p], *part.material->eye);
+                    cc_lid_shade(*cc, name, lid_angles[p], openings[p][0], openings[p][1], *part.material->eye);
                 }
                 // Eyelashes cast no shadow (world::Material::casts_shadow); drawn solid they keep theirs.
                 part.material->casts_shadow = !(part.cut_out && (material->lash_node || named_as_lashes(name)));

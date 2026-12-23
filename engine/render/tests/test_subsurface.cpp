@@ -226,8 +226,10 @@ GIANT_TEST("eyes: an eye look for the GPU keeps its values in range, the default
         GIANT_CHECK(std::abs(to_gpu(lid).lid_up[0] + 1.0f) < 1e-6f && std::abs(to_gpu(lid).lid_up[1]) < 1e-6f);
         lid.lid_angle = std::numeric_limits<float>::infinity();
         GIANT_CHECK(to_gpu(lid).lid_up[1] == 1.0f);
-        lid.lid_to = 0.0f;
-        GIANT_CHECK(to_gpu(lid).lid_to == 0.02f && to_gpu(lid).lid_from == 0.0f);
+        lid.lid_to = 0.0f; // (below the centre is allowed)
+        GIANT_CHECK(to_gpu(lid).lid_to == 0.0f && to_gpu(lid).lid_from == -0.02f);
+        lid.lid_to = -5.0f;
+        GIANT_CHECK(to_gpu(lid).lid_to == -0.98f && to_gpu(lid).lid_from == -1.0f);
     }
     look.iris_radius = 9.0f;
     look.pupil_radius = 2.0f;

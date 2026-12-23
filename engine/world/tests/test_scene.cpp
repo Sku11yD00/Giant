@@ -1575,7 +1575,7 @@ GIANT_TEST("world: an eye saves and loads, only when set, is checked, and is nev
                                 R"({"iris_color": [1, 1]})", R"({"cornea_roughness": 0.01})", R"({"lashes": 1})",
                                 R"({"white_brightness": 3})", R"({"shade_color": [0, 0, 2]})",
                                 R"({"shade_from": 0.3, "shade_to": 0.2})", R"({"shade_to": 0.01})", R"({"lid_shade": 2})",
-                                R"({"lid_from": 0.4, "lid_to": 0.2})", R"({"lid_angle": 270})"}) {
+                                R"({"lid_from": 0.4, "lid_to": 0.2})", R"({"lid_from": -1.5})", R"({"lid_angle": 270})"}) {
         Scene bad;
         const std::string json = std::string(R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "material": {"eye": )") +
                                  bad_eye + "}}]}";

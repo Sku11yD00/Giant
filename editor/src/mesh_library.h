@@ -56,6 +56,15 @@ namespace giant::editor {
 // (world::EyeLook::lid_angle).
 float uv_up_angle(const geometry::TriangleMesh& mesh, std::span<const u16> triangle_materials, u16 material);
 
+// How far an eye's opening reaches toward its upper lid and away from it: the
+// furthest and nearest a shell lying over the opening (`shell`'s triangles; a
+// Character Creator eye occlusion shell) comes along the lid's way, `lid_angle`
+// degrees from +v toward +u, in uv from the eye's (`eye`'s) centre. The shell is
+// set into the eye's uvs by the plane its uvs best map onto its mesh. NaNs when
+// either says nothing (no triangles, uvs all in a line).
+std::array<float, 2> uv_opening(const geometry::TriangleMesh& mesh, std::span<const u16> triangle_materials, u16 eye,
+                                u16 shell, float lid_angle);
+
 class LiveReport;
 
 class MeshLibrary {

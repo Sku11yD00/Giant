@@ -3441,8 +3441,8 @@ void read_eye(Reader& r, const std::string& path, Material& material, std::strin
         if (e.shade_to > 0.0f && e.shade_to < 0.02f) er.fail("shade_to", "must be 0 or from 0.02 to 1");
         er.number("lid_shade", e.lid_shade, 0, 1);
         er.vec3("lid_color", e.lid_color, 0, 1);
-        er.number("lid_from", e.lid_from, 0, 1);
-        er.number("lid_to", e.lid_to, 0, 1);
+        er.number("lid_from", e.lid_from, -1, 1);
+        er.number("lid_to", e.lid_to, -1, 1);
         er.number("lid_angle", e.lid_angle, -180, 180);
         if (e.lid_from > e.lid_to) er.fail("lid_from", "must not be past lid_to");
         er.finish();
