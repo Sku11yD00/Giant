@@ -2893,18 +2893,10 @@ static const float k_bounce_near = 0.15;   // metres apart a point may be at the
 static const float k_bounce_far = 0.006;   // of the distance, beyond
 static const float k_bounce_facing = 0.7;  // the normals' dot (a leaf's: k_bounce_leaf)
 static const float k_bounce_leaf = 0.5;
-// A leaf takes another leaf's light whichever way the two face, from a voxel away (a quarter metre
-// near, a 128th of the distance beyond): a crown is lit as one rounded mass (shade_surface lends a
-// pixel's other leaves its own the same way), and its leaves, each its own triangle at its own
-// tilt and depth, fitted no point about them: most of a crown's pixels looked up for themselves
-// (the owner's machine, 2026-12-23: bounce light 2.6 ms of a maple wood's 18 at 4K).
-static const float k_bounce_leaf_near = 0.25;
-static const float k_bounce_leaf_far = 1.0 / 128.0;
 
 groupshared float4 gs_bounce_light[25];
 groupshared float4 gs_bounce_at[25]; // xyz the point (camera-relative), w its normal packed (0: nothing)
 groupshared uint2 gs_bounce_vis[25]; // the point's triangle (vis), 0: nothing
-groupshared uint gs_bounce_leaf[25];  // 1: the point is on a leaf
 groupshared uint gs_bounce_misses;  // pixels no point fits, queued
 groupshared float4 gs_bounce_miss_at[64];
 groupshared uint gs_bounce_miss_pixel[64];
@@ -2971,7 +2963,7 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
         const uint2 at = first + uint2(index % 5u, index / 5u) * 2u;
         float3 p;
         float3 pn;
-        bool on_leaf = false;
+        bool unused;
         float4 light = float4(0.0, 0.0, 0.0, 0.0);
         float4 where = float4(0.0, 0.0, 0.0, 0.0);
         uint2 vis = uint2(0u, 0u);
@@ -2979,13 +2971,10 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
             vis = read_texture_uint2(push.vis).Load(int3(int2(at), 0));
         }
         gs_bounce_vis[index] = vis;
-        if (vis.x != 0u && bounce_surface(f, extras, at, p, pn, on_leaf)) {
+        if (vis.x != 0u && bounce_surface(f, extras, at, p, pn, unused)) {
             light = voxel_bounce(w, write_buffer(extras.gi_light), p, pn);
             where = float4(p, asfloat(pack_vertex_normal(pn) | 1u)); // (never 0)
-        } else {
-            on_leaf = false;
         }
-        gs_bounce_leaf[index] = on_leaf ? 1u : 0u;
         gs_bounce_light[index] = light;
         gs_bounce_at[index] = where;
     }
@@ -3041,7 +3030,6 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
             // The four points about it, those close enough and facing the same way, by their trust.
             const float most = max(k_bounce_near, k_bounce_far * length(world));
             const float facing = leaf ? k_bounce_leaf : k_bounce_facing;
-            const float most_leaf = max(k_bounce_leaf_near, k_bounce_leaf_far * length(world));
             float3 sum = float3(0.0, 0.0, 0.0);
             float trust = 0.0;
             float count = 0.0;
@@ -3053,11 +3041,7 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
                     continue;
                 }
                 const float3 an = unpack_vertex_normal(asuint(at.w));
-                if (leaf && gs_bounce_leaf[i] != 0u) {
-                    if (length(at.xyz - world) > most_leaf) {
-                        continue;
-                    }
-                } else if (dot(an, n) < facing || length(at.xyz - world) > most) {
+                if (dot(an, n) < facing || length(at.xyz - world) > most) {
                     continue;
                 }
                 const float4 got = gs_bounce_light[i];
