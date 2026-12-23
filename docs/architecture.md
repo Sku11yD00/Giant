@@ -6300,7 +6300,7 @@ distance, 1 to 3; `thickness`; `look` rope or chain; `weight` kg a
 metre). Saved with the entity (`rope`, only when set), a prefab field of
 its own; kit pieces and scatter items cannot be ropes, and the entity's
 scale is unused. What it looks like, not what it holds: it carries no
-load and nothing collides with it (`world::hangs` is true of cloth and
+load and pushes nothing (`world::hangs` is true of cloth and
 ropes: neither is a body, a walker's floor, a follower or grown).
 
 `giant/sim/rope.h` moves it: points about 0.15 m apart (3 to 64; a longer
@@ -6369,10 +6369,35 @@ twist comes in and nothing spins however it swings or whichever way its
 and `push_ropes` follow the scene's latest edits first; `push_ropes` is
 on the keys' allow-list; the `impact` command's blasts throw ropes as
 they do cloth (`Ropes::blast`: the impulse over the line's weight).
+Solids keep it out (`Ropes::set_solid`, `RopeSolid`: a box or a ball in
+the world; `RopeState` gives it the scene's entities with `body` fixed
+that are cubes or evenly scaled spheres, hidden ones too, following
+edits and undo; a cube with `swing` on is left out, it does not stand
+still). A point that would enter one stops at the face it came through
+(found along its step, so a 4 cm wall is not jumped at 25 m/s, nor a
+small ball) and slides along it, gripping as on the ground; lying on a
+face it stays on that face, so it slides over the seam between boxes
+set flush. So a rope drapes over a roof's edge, lies on a table and
+falls when the table is taken away (lines a changed solid could touch
+wake and gather their solids again; others are left asleep). Only its
+points are kept out: between two (15 cm) it cuts a corner by that much.
+A line minds the 48 solids nearest where it lies, of those its length
+can reach, and each step only those near its points; at most 8,192
+solids are kept (more are left out, with a warning in the log). As a
+rope is made or moved, a stretch of it found inside a box with free rope
+on both sides that shares no face to be beyond runs through that box (a
+rope through a wall, a chain through a crate): it stays threaded and
+that box keeps it out no more, until it is moved again; a stretch that
+only dips in (or an end dangling in) is put out by the face both sides
+are beyond. A solid put over a rope later moves all of the rope inside
+it out by one face. `get_ropes` gives `solids` and `touching`. Cost:
+32 chains of 64 points among 2,000 boxes in a storm, each minding 48,
+about 0.6 ms a frame more on one core (release build).
 Known limits: it holds nothing up (no joint between bodies yet: hang the
-load as a swinging thing beside it); it lies on the terrain only,
-passing through floors, walls and bodies, and does not slide down a
-slope; shots pass through it; the wind is sampled once for each line;
+load as a swinging thing beside it); of the scene it is kept out of
+fixed cubes and evenly scaled spheres only (below), passing through
+kits, meshes, things that fall or swing and characters, and does not
+slide down a slope; shots pass through it; the wind is sampled once for each line;
 picking uses the rest curve, not where the wind or the ground has it; a
 line that has never been near the camera shows its rest curve, which
 ignores the ground; cluster building for a new mesh runs on the main

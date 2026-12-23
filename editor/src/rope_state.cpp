@@ -167,7 +167,7 @@ std::optional<sim::RopeSolid> rope_solid(const world::Entity& e) {
     // What stands still and has a plain shape: a wall, a roof, a crate at
     // rest, a ball. (Things that fall or are pushed, kits, meshes and
     // unevenly scaled balls keep no rope out yet.)
-    if (e.body != world::BodyKind::fixed) return std::nullopt;
+    if (e.body != world::BodyKind::fixed || e.swing.on) return std::nullopt; // (swinging: it does not stand still)
     const Vec3 size{std::fabs(e.transform.scale.x), std::fabs(e.transform.scale.y), std::fabs(e.transform.scale.z)};
     sim::RopeSolid solid;
     solid.center = e.transform.position;
@@ -186,11 +186,22 @@ std::optional<sim::RopeSolid> rope_solid(const world::Entity& e) {
     return std::nullopt;
 }
 
+void RopeState::warn_solids_full() {
+    if (m_ropes.solid_count() < sim::k_max_rope_solids || m_warned_solids) return;
+    m_warned_solids = true;
+    log_warning("editor", "ropes: more than " + std::to_string(sim::k_max_rope_solids) +
+                              " fixed cubes and spheres: the rest keep no rope out");
+}
+
 void RopeState::follow_one(const world::Scene& scene, world::EntityId id) {
     m_refused.erase(id); // changed: tried again
     const world::Entity* e = scene.find(id);
     const std::optional<sim::RopeSolid> solid = e != nullptr ? rope_solid(*e) : std::nullopt;
-    if (!solid || !m_ropes.set_solid(id, *solid)) m_ropes.remove_solid(id);
+    if (!solid) {
+        m_ropes.remove_solid(id);
+    } else if (!m_ropes.set_solid(id, *solid)) {
+        warn_solids_full();
+    }
     if (e == nullptr || !e->visible || e->shape != world::Shape::rope) {
         m_wanted.erase(id);
         m_ropes.remove(id);
@@ -226,7 +237,9 @@ void RopeState::catch_up(const world::Scene& scene, const world::SceneChanges& c
         m_ropes.clear_solids();
         for (const world::Entity& e : scene.entities()) {
             if (e.shape == world::Shape::rope) ids.push_back(e.id);
-            if (const std::optional<sim::RopeSolid> solid = rope_solid(e)) (void)m_ropes.set_solid(e.id, *solid);
+            if (const std::optional<sim::RopeSolid> solid = rope_solid(e)) {
+                if (!m_ropes.set_solid(e.id, *solid)) warn_solids_full();
+            }
         }
         std::sort(ids.begin(), ids.end());
         ids.erase(std::unique(ids.begin(), ids.end()), ids.end());

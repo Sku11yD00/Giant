@@ -38,11 +38,12 @@ void register_rope_commands(ai::CommandRegistry& registry, EditorState& state) {
          "step (the nearest within `distance` metres of the camera, at most `max_simulated`, and at most "
          "`max_points` points between them; farther ones hold still), how many rest asleep (calm air, "
          "nothing pushing), fixed steps taken, `grounded` points lying on the ground, `touching` points against a solid "
-         "(of the `solids` known: the scene's fixed cubes and evenly scaled spheres, which keep ropes out; things that "
-         "move, kits and meshes do not yet), lines put back at rest after "
+         "(of the `solids` known: the scene's cubes and evenly scaled spheres whose `body` is fixed, hidden ones "
+         "too, at most 8192, which keep ropes out; things that fall or swing, kits and meshes do not yet; a rope made "
+         "running through a box stays threaded through it), lines put back at rest after "
          "going wrong, meshes drawn and waiting, poses handed to the renderer. With `id`, that line too: how long it is "
          "(`metres`), its points' `spacing`, whether it is asleep, how many of its points lie on the ground and against solids (`touching`; `solids`: those "
-         "in its reach, the nearest 24 at most), and where its "
+         "in its reach it minds, the nearest 48 at most), and where its "
          "points are (`points`, in its entity's own space, from the end at its origin).",
          Json{{"type", "object"},
               {"additionalProperties", false},
