@@ -225,7 +225,10 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     if (cornea.eye) {
         // (Painted: where the iris lies in the image, 0.147 of the sclera's 0.93, not the eye's own size.)
         GIANT_CHECK(cornea.eye->painted && std::abs(cornea.eye->iris_radius - 0.147f / 0.93f) < 1e-5f);
-        GIANT_CHECK(std::abs(cornea.eye->limbal_darkness - 0.8f) < 1e-6f && cornea.eye->bulge == 0.1f);
+        // (The ring's darkness as Reallusion's Unity importer has it, halfway through the ring.)
+        const double from = std::pow(0.01, 0.2) / 8.0 / 0.15, over = 2.0 * (std::pow(0.5, 0.2) - std::pow(0.01, 0.2)) / 8.0 / 0.15;
+        GIANT_CHECK(std::abs(cornea.eye->limbal_darkness - static_cast<float>((1.0 - 0.5 * 0.04 / 0.15 - from) / over)) < 1e-5f &&
+                    cornea.eye->bulge == 0.1f);
         // As Character Creator draws it: the ring 0.04 of its 0.15 iris wide, the white and iris
         // dimmer, the corners darkening toward a warm grey wholly from 0.279 (its Shadow Radius'
         // default) x 0.93 (Sclera UV Radius') of the uv out, fading in from half that, wet at the
@@ -233,7 +236,8 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
         GIANT_CHECK(std::abs(cornea.eye->limbal - 0.04f / 0.15f) < 1e-6f);
         GIANT_CHECK(cornea.eye->shade == 1.0f && std::abs(cornea.eye->shade_to - 0.279f * 0.93f) < 1e-5f &&
                     std::abs(cornea.eye->shade_from - 0.5f * 0.279f * 0.93f) < 1e-5f);
-        GIANT_CHECK(std::abs(cornea.eye->white_brightness - 0.65f) < 1e-6f && std::abs(cornea.eye->iris_brightness - 0.8f) < 1e-6f);
+        GIANT_CHECK(std::abs(cornea.eye->white_brightness - static_cast<float>(std::pow(0.65, 0.65))) < 1e-6f &&
+                    std::abs(cornea.eye->iris_brightness - 1.2f) < 1e-6f);
         GIANT_CHECK(std::abs(cornea.eye->shade_color.x - 134.0f / 255.0f) < 1e-6f &&
                     std::abs(cornea.eye->shade_color.z - 109.0f / 255.0f) < 1e-6f);
         GIANT_CHECK(std::abs(cornea.eye->cornea_roughness - 0.05f) < 1e-6f);
