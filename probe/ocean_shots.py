@@ -147,7 +147,7 @@ def main():
                     # (The weather and then the chop ease into a new wind: whitecaps need it arrived, and seconds to lie.)
                     wait(22.0)
                     try:
-                        say(f"{wind_name}: weather now {tool('get_weather')}"[:400])
+                        w = tool('get_weather'); say(f"{wind_name}: wind now {w.get('wind')} shown {w.get('shown', {}).get('wind') if isinstance(w.get('shown'), dict) else None}")
                     except Exception as error:
                         say(f"{wind_name}: no weather read ({error!r})")
                 except Exception as error:
