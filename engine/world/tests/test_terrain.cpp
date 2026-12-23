@@ -1106,8 +1106,8 @@ GIANT_TEST("terrain patches: a patch is one of sixteen ways to lie, its edges th
             }
         }
     }
-    // (The edges are where the renderer samples twice: kept to a quarter of the ground.)
-    GIANT_CHECK(edges * 4 < samples);
+    // (The edges are where the renderer samples twice: kept to a seventh of the ground (about a ninth).)
+    GIANT_CHECK(edges * 7 < samples);
     for (const usize w : ways) GIANT_CHECK(w * 40 > samples && w * 10 < samples);
     // The patches repeat with the renderer's period (its camera offset wraps there), on both axes.
     for (const double x : {-37.25, 3.5, 911.125}) {
@@ -1124,13 +1124,13 @@ GIANT_TEST("terrain patches: a patch is one of sixteen ways to lie, its edges th
         return std::abs(p.turn - turn) < 2e-3f && std::abs(p.shift - shift) < 2e-3f;
     };
     // (Both noises, each on an edge and off it, and a place under zero.)
-    GIANT_CHECK(is(7.5, 0.0f, 0.546f) && is(7.7, 0.0f, 0.304f) && is(2.2, 1.0f, 0.5133f) && is(20.0, 0.9601f, 1.0f));
+    GIANT_CHECK(is(7.5, 0.0f, 0.5916f) && is(7.7, 0.0f, 0.1367f) && is(2.2, 1.0f, 0.5266f) && is(20.0, 1.0f, 1.0f));
     GIANT_CHECK(is(18.0, 1.0f, 0.0f) && is(4.5, 0.0f, 1.0f) && is(-3.3, 1.0f, 0.0f));
     const auto more = [](double x, float shift2, float half) {
         const TerrainPatch p = terrain_patch(x, 20.0, 4.0f);
         return std::abs(p.shift2 - shift2) < 2e-3f && std::abs(p.half - half) < 2e-3f;
     };
-    GIANT_CHECK(more(4.4, 0.5581f, 0.0f) && more(24.8, 1.0f, 0.3504f) && more(20.0, 0.0f, 1.0f) && more(-3.3, 0.0f, 0.0f) && more(77.7, 1.0f, 1.0f));
+    GIANT_CHECK(more(4.4, 0.6155f, 0.0f) && more(24.8, 1.0f, 0.2132f) && more(20.0, 0.0f, 1.0f) && more(-3.3, 0.0f, 0.0f) && more(77.7, 1.0f, 1.0f));
     // The last hundredths of an edge are one way (no second sample for them).
     for (double x = 0.0; x < 80.0; x += 0.013) {
         const TerrainPatch p = terrain_patch(x, 33.3, 4.0f);
