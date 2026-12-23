@@ -117,9 +117,9 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
                          bool hair_named, world::Material& material, std::vector<std::string>& warnings);
 
 // The character's eye occlusion shell on an eye's side ("Std_Eye_Occlusion_L"
-// for "Std_Cornea_L"; the only one when the names have no side): its material
-// name, or null for none.
-const std::string* cc_lid_shell(const CcCharacter& cc, std::string_view eye_name);
+// for "Std_Cornea_L"; the only one when the names have no side), or null for
+// none.
+const CcMaterial* cc_lid_shell(const CcCharacter& cc, std::string_view eye_name);
 
 // An eye's upper-lid shade (world::EyeLook::lid_*) from its eye occlusion shell
 // (cc_lid_shell): its Shadow Strength and Shadow Color, the lid `lid_angle`

@@ -261,7 +261,7 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
         GIANT_CHECK(std::abs(left.lid_shade - 0.312f) < 1e-6f && left.lid_angle == -90.0f &&
                     left.lid_from == 0.0f && std::abs(left.lid_to - left.iris_radius) < 1e-6f);
         // Its opening known (0.125 up, 0.185 down: her eye's): whole from the lid down the shell's
-        // Shadow Top Range's first share of its height, none past the second (both below the centre
+        // Shadow Top Range's first share of its height, none past the second (below the centre
         // here).
         world::EyeLook open = *cornea.eye;
         cc_lid_shade(*cc, "Std_Cornea_L", 180.0f, 0.125f, -0.185f, open);
@@ -271,8 +271,7 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
         world::EyeLook shut = *cornea.eye;
         cc_lid_shade(*cc, "Std_Cornea_L", 180.0f, 0.01f, 0.0f, shut);
         GIANT_CHECK(shut.lid_from == 0.0f && std::abs(shut.lid_to - shut.iris_radius) < 1e-6f);
-        GIANT_CHECK(cc_lid_shell(*cc, "Std_Cornea_L") != nullptr && *cc_lid_shell(*cc, "Std_Cornea_L") == "Std_Eye_Occlusion_L" &&
-                    cc_lid_shell(*cc, "Std_Cornea_R") == nullptr);
+        GIANT_CHECK(cc_lid_shell(*cc, "Std_Cornea_L") == cc->find("Std_Eye_Occlusion_L") && cc_lid_shell(*cc, "Std_Cornea_R") == nullptr);
         world::EyeLook right = *cornea.eye;
         cc_lid_shade(*cc, "Std_Cornea_R", 0.0f, unknown_open, unknown_open, right);
         GIANT_CHECK(right == *cornea.eye && right.lid_shade == 0.0f);
@@ -770,7 +769,13 @@ GIANT_TEST("character creator: an eye's opening is measured in its uvs from the 
         if (mesh.indices.size() % 3 == 0) materials.push_back(material);
     };
     for (const auto& [u, v] : std::array<std::pair<float, float>, 6>{{{0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1}}}) put(u, v, 0.0f, 0);
+    for (const auto& [u, v] : std::array<std::pair<float, float>, 3>{{{0.4f, 0.4f}, {0.6f, 0.4f}, {0.5f, 0.6f}}}) put(u, v, 0.0f, 0);
     for (const auto& [u, v] : std::array<std::pair<float, float>, 3>{{{0.3f, 0.4f}, {0.7f, 0.5f}, {0.5f, 0.65f}}}) put(u, v, 0.01f, 1);
+    // (And a back, far out in its uvs, curling away: not fitted.)
+    for (const auto& [u, v] : std::array<std::pair<float, float>, 3>{{{0.0f, 0.0f}, {0.02f, 0.5f}, {0.0f, 1.0f}}}) {
+        put(u, v, 0.0f, 0);
+        mesh.vertices.back().position = {0.3f, -1.0f + v, -1.0f};
+    }
     const auto [top, bottom] = uv_opening(mesh, materials, 0, 1, 180.0f);
     GIANT_CHECK(std::abs(top - 0.1f) < 1e-4f && std::abs(bottom + 0.15f) < 1e-4f);
     // The lid the other way round: up and down swap.

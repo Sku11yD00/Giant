@@ -1530,7 +1530,7 @@ GIANT_TEST("world: an eye saves and loads, only when set, is checked, and is nev
     eye.shade_to = 0.25f;
     eye.lid_shade = 0.3f;
     eye.lid_color = {0.5f, 0.4f, 0.4f};
-    eye.lid_from = 0.1f;
+    eye.lid_from = -0.1f; // (below the centre)
     eye.lid_to = 0.35f;
     eye.lid_angle = -90.0f;
     ball.material.eye = eye;

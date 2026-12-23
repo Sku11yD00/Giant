@@ -811,7 +811,10 @@ void write_wind(Json& material, const Material& m) {
             eye["shade_from"] = e.shade_from;
             eye["shade_to"] = e.shade_to;
         }
-        if (e.lid_shade != 0.0f) {
+        // (Any of them set, all: set while its shade is off, they keep for when it is on.)
+        const EyeLook plain;
+        if (e.lid_shade != plain.lid_shade || e.lid_color != plain.lid_color || e.lid_from != plain.lid_from ||
+            e.lid_to != plain.lid_to || e.lid_angle != plain.lid_angle) {
             eye["lid_shade"] = e.lid_shade;
             eye["lid_color"] = vec3_json(e.lid_color);
             eye["lid_from"] = e.lid_from;
