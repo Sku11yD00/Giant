@@ -7614,7 +7614,7 @@ std::vector<float> foam_pattern() {
             nearest(u, v, 10u, 11u, a, b);
             const float lace = 1.0f - ramp(0.03f, 0.2f, b - a);
             nearest(u, v, 23u, 23u, a, b);
-            const float body = 0.7f + 0.3f * ramp(0.0f, 0.3f, b - a);
+            const float body = 0.55f + 0.45f * ramp(0.0f, 0.3f, b - a);
             nearest(u, v, 4u, 37u, a, b);
             const float coarse = 1.0f - ramp(0.04f, 0.22f, b - a);
             float* o = out.data() + (static_cast<usize>(j) * n + i) * 4;

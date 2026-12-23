@@ -2184,7 +2184,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             const float2 patch_seen = saturate(2.0 - footprint / float2(1.6, 0.55));
             const float gaps = lerp(0.5, weather_noise(lies, 3.2, 91u), patch_seen.x) * 0.6 +
                                lerp(0.5, weather_noise(lies + float2(7.3, 2.9), 1.1, 93u), patch_seen.y) * 0.4;
-            broken = lerp(lain, saturate((lain * 1.55 - gaps * 0.95) * 1.5), patch_seen.x);
+            broken = lerp(lain, saturate(lain * 1.55 - gaps * 0.95), patch_seen.x);
         }
         float white = broken;
         if ((fields.on & 4u) != 0u) {
@@ -2199,7 +2199,13 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                 const float3 fine = cells.SampleLevel(wrap, lies / tile, level).xyz;
                 const float3 wide = cells.SampleLevel(wrap, turned / (tile * 2.7), max(level - 1.43, 0.0)).xyz;
                 const float lace = max(max(fine.x, 0.8 * fine.z), max(wide.x, wide.z));
-                white = saturate((lace + broken * 2.2 - 1.0) * 1.6) * saturate(broken * 6.0) * (fine.y * (0.75 + 0.25 * wide.y));
+                // (The foam's amount rises over a metre at a patch's edge (the fields' samples): steep gains on it
+                // drew every patch as a flat white shape with a crisp edge and a few strands, PC water_ocean16.
+                // Over the thin half of that rise only the lace shows, then the cells fill in.)
+                const float web = lace * smoothstep(0.02, 0.3, broken);
+                const float fill = smoothstep(0.35, 0.9, broken);
+                white = max(web, fill) * (fine.y * (0.75 + 0.25 * wide.y));
+                white *= sqrt(white); // (foam in the sun is far brighter than the water: a fifth of it shows as white)
             } else {
                 white = 0.0;
             }
