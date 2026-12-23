@@ -35,8 +35,9 @@ namespace giant::editor {
 class WaterSurf {
 public:
     static constexpr double k_reach = 60.0;     // metres from the camera (past it the sea's mesh carries no lip)
-    static constexpr double k_tries = 2400.0;   // places tried a second
-    static constexpr u32 k_most_tries = 96;     // a frame
+    // (2,400 a second gave a handful of bursts a second along a whole beach, a few stray puffs: PC water_ocean7.)
+    static constexpr double k_tries = 9600.0;   // places tried a second
+    static constexpr u32 k_most_tries = 320;    // a frame
     static constexpr double k_shelving = 0.02;  // metres a metre the bed rises, at least (water.slang: a wave 40 m long)
     static constexpr double k_steep = 0.5;      // and at most (an edge: no surf)
     static constexpr double k_band = 0.3;       // of the breaking depth: a lip lands on water from WaterBreakers::lands of it deep to this much deeper
@@ -54,6 +55,7 @@ public:
         u32 bursts = 0; // given
         u32 spray = 0;  // particles given
         u32 cut = 0;    // left out by the budgets
+        u64 given = 0;  // bursts given since the start (a frame's are few: most frames none)
     };
 
     // `level`: the sea's still level. `breakers`: as drawn (render::water_breakers; depth 0: none).

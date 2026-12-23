@@ -96,6 +96,7 @@ GIANT_TEST("water surf: spray is born on the band a lip lands in, under a crest,
     GIANT_CHECK(born.bursts > 20 && born.particles >= born.bursts * 3 && born.particles <= born.bursts * 9);
     GIANT_CHECK(born.in_band && born.on_crest && born.shoreward && born.over_water);
     GIANT_CHECK(surf.stats().tried > 0 && surf.stats().tried <= WaterSurf::k_most_tries);
+    GIANT_CHECK(surf.stats().given == born.bursts);
     // The same again from the start: deterministic.
     WaterSurf again;
     const Born twin = run(again, beach(0.07), b, {12.0, 2.0, 0.0});

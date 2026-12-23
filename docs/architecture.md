@@ -7074,7 +7074,7 @@ it is edited. Wakes and rings round floating bodies wait
 for the effects part.
 
 Where a lip lands the surf throws up spray (`editor::WaterSurf`): each frame
-a few places round the camera (2,400 a second, within 60 m, evenly)
+a few places round the camera (9,600 a second, within 60 m, evenly)
 are tried against the same numbers the shader draws the breakers from
 (`render::water_breakers`); one over the band of depths a lip lands in
 (0.55 to 0.85 of the breaking depth), on a bed that shelves 0.02 to 0.5,

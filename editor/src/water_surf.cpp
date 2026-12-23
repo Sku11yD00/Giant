@@ -20,7 +20,9 @@ double unit(u32 seed, u32 salt) { return static_cast<double>(mix(seed ^ (salt * 
 
 void WaterSurf::update(EffectsState& effects, const Ground& ground, double level, const render::WaterBreakers& breakers,
                        const DVec3& camera, double seconds) {
+    const u64 given = m_stats.given;
     m_stats = {};
+    m_stats.given = given;
     const double depth = static_cast<double>(breakers.depth);
     const double height = static_cast<double>(breakers.height);
     const double spacing = static_cast<double>(breakers.spacing);
@@ -98,6 +100,7 @@ void WaterSurf::update(EffectsState& effects, const Ground& ground, double level
         b.seed = seed;
         if (effects.add_burst(drops ? "spray" : "splash", b, EffectsState::Share::water)) {
             ++m_stats.bursts;
+            ++m_stats.given;
             m_stats.spray += b.count;
         } else {
             m_stats.cut += b.count;

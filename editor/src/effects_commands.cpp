@@ -393,7 +393,7 @@ Json water_falls_json(const WaterFalls& falls, std::span<const world::Water> wat
 // (A sea's breakers' spray, as of the last frame: water_surf.h.)
 Json water_surf_json(const WaterSurf* surf) {
     const WaterSurf::Stats st = surf != nullptr ? surf->stats() : WaterSurf::Stats{};
-    return {{"tried", st.tried}, {"bursts", st.bursts}, {"particles", st.spray}, {"cut", st.cut}};
+    return {{"tried", st.tried}, {"bursts", st.bursts}, {"particles", st.spray}, {"cut", st.cut}, {"given", st.given}};
 }
 
 void register_effects_commands(ai::CommandRegistry& registry, EditorState& state) {
