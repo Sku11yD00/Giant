@@ -131,12 +131,6 @@ const CcMaterial* cc_lid_shell(const CcCharacter& cc, std::string_view eye_name)
 void cc_lid_shade(const CcCharacter& cc, std::string_view eye_name, float lid_angle, float open_top, float open_bottom,
                   world::EyeLook& eye);
 
-// The painted iris's radius in an eye's colour map (uv from the image's centre):
-// where it brightens most going out from the centre (0.04 to 0.4), alike all
-// round (12 of 16 ways within 0.012 of their middle, by 12 levels at least);
-// NaN when it can't be told.
-float cc_painted_iris_radius(u32 width, u32 height, const std::vector<u8>& rgba);
-
 // True if `named` (a path the JSON or the FBX gives, from `folder`) is a file.
 bool cc_is_file(const std::string& folder, const std::string& named);
 
