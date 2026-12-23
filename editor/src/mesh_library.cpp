@@ -840,6 +840,11 @@ std::optional<AssemblySource> read_assembly(const std::string& path, std::string
         // triangles into 2 million pixels). As pieces they merge two by two, the cover kept.
         const bool leaves = !imported.materials.empty() && named_as_leaves(imported.materials[own].name);
         const u32 leaf = leaves ? geometry::leaf_pieces(imported.mesh) : 0u;
+        if (leaves && leaf == 0) {
+            source.warnings.push_back("part \"" + part.name + "\": its leaves are not separate pieces of one size, so they "
+                                      "will hardly thin far away (leaves that touch each other or their twig, or of unlike "
+                                      "triangle counts)");
+        }
         part_of[p] = static_cast<u32>(source.assembly.parts.size());
         source.assembly.parts.push_back(std::move(imported.mesh));
         source.assembly.leaf_triangles.push_back(leaf);
@@ -849,6 +854,8 @@ std::optional<AssemblySource> read_assembly(const std::string& path, std::string
         std::all_of(source.assembly.leaf_triangles.begin(), source.assembly.leaf_triangles.end(),
                     [&](u32 n) { return n == source.assembly.leaf_triangles.front(); })) {
         source.leaf_triangles = source.assembly.leaf_triangles.front();
+    } else if (std::any_of(source.assembly.leaf_triangles.begin(), source.assembly.leaf_triangles.end(), [](u32 n) { return n > 0; })) {
+        source.warnings.push_back("its leaf parts' leaves are of unlike triangle counts: the far mesh keeps every leaf");
     }
     for (const geometry::AssemblyPlacement& at : read.file.placements) {
         if (part_of[at.part] == ~0u) continue;

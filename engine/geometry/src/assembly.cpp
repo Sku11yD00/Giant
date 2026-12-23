@@ -215,14 +215,25 @@ u32 leaf_pieces(TriangleMesh& part, u32 most) {
         for (usize k = 0; k < 3; ++k) island.sum = island.sum + part.vertices[part.indices[3 * t + k]].position;
     }
     if (islands.size() < 2) return 0;
-    usize largest = 0;
+    // A blade's count: the one that holds most of the part's triangles (two leaves grown into each
+    // other, or one touching its twig, are then a blade of another count and the part is refused
+    // below, not taken for the measure of all).
+    std::unordered_map<usize, usize> held; // by an island's count, the triangles in islands of it
     for (Island& island : islands) {
         island.center = island.sum / static_cast<float>(3 * island.triangles.size());
-        largest = std::max(largest, island.triangles.size());
+        held[island.triangles.size()] += island.triangles.size();
     }
-    // The blades (islands of the largest count's kind) and the bits that go with them.
+    usize largest = 0, most_held = 0;
+    for (const auto& [count, sum] : held) {
+        if (sum > most_held || (sum == most_held && count > largest)) {
+            most_held = sum;
+            largest = count;
+        }
+    }
+    // The blades and the bits that go with them.
     std::vector<u32> blades, bits;
     for (u32 i = 0; i < islands.size(); ++i) (2 * islands[i].triangles.size() > largest ? blades : bits).push_back(i);
+    if (blades.size() < 2) return 0;
     std::vector<std::vector<u32>> pieces(blades.size());
     for (usize b = 0; b < blades.size(); ++b) pieces[b] = islands[blades[b]].triangles;
     if (blades.size() * bits.size() > 50'000'000ull) return 0; // (not a twig of leaves: too many to pair here)

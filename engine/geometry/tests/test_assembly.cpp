@@ -232,6 +232,15 @@ GIANT_TEST("assembly: a pack's twig of separate leaves is found as pieces, stalk
     odd.indices.resize(odd.indices.size() - 3); // (a blade one triangle short)
     const std::vector<u32> before = odd.indices;
     GIANT_CHECK(leaf_pieces(odd) == 0 && odd.indices == before);
+    // Two leaves grown into each other among the rest: refused (the far mesh must not take one
+    // double leaf for the size of all), as is a part of a single leaf.
+    TriangleMesh grown = twig;
+    grown.vertices[grown.indices[3 * 8 + 1]].position = grown.vertices[grown.indices[3 * 8 + 12 + 1]].position;
+    GIANT_CHECK(leaf_pieces(grown) == 0);
+    TriangleMesh single = twig;
+    single.indices.erase(single.indices.begin() + 3 * 8 + 12, single.indices.end());
+    single.indices.erase(single.indices.begin() + 3, single.indices.begin() + 3 * 8);
+    GIANT_CHECK(leaf_pieces(single) == 0);
     TriangleMesh big = twig;
     GIANT_CHECK(leaf_pieces(big, 4) == 0);
 }

@@ -175,6 +175,10 @@ def read_exr(path):
 def float_rows(width, height, red, green, blue):
     """Rows of 8-bit RGB from three lists of floats: 0 to 1 as they are, or -1 to 1 (a normal kept
     signed) moved to 0 to 1."""
+    def finite(channel):  # (a pixel that is no number, or endless: 0)
+        return [v if -1e30 < v < 1e30 else 0.0 for v in channel]
+
+    red, green, blue = finite(red), finite(green), finite(blue)
     low = min(min(red), min(green), min(blue))
     scale, offset = (127.5, 127.5) if low < -0.01 else (255.0, 0.0)
     rows = []

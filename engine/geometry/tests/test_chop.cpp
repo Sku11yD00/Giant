@@ -1,6 +1,10 @@
 #include "giant/geometry/assembly.h"
 #include "giant/geometry/chop.h"
 
+#include <array>
+
+#include <map>
+
 #include "giant_test.h"
 
 #include <cmath>
@@ -237,6 +241,36 @@ GIANT_TEST("chop: a trunk that is not round keeps its own bark round the notch")
             }
             heights(bark, lo, hi);
             GIANT_CHECK(off < 2e-3f && lo > k_chop_height - 1e-4f && hi < k_chop_height + k_chop_notch + 1e-4f);
+            // It is the trunk's mesh, not a ring made up, and with its wood it is closed: every
+            // edge only one triangle has lies at the band's foot or its top, where the trunk
+            // goes on (a made-up wood face left gaps of centimetres to the real bark).
+            GIANT_CHECK(bark.indices.size() > 3 * 4 * k_chop_sides);
+            const TriangleMesh& wood = c.notches[turn * (k_chop_stages - 1) + stage - 1].wood;
+            GIANT_CHECK(!wood.indices.empty());
+            std::map<std::pair<std::array<i64, 3>, std::array<i64, 3>>, int> edges;
+            const auto key = [](const Vec3& p) {
+                return std::array<i64, 3>{std::llround(p.x * 2e4), std::llround(p.y * 2e4), std::llround(p.z * 2e4)};
+            };
+            for (const TriangleMesh* m : {&bark, &wood}) {
+                for (usize t = 0; t + 2 < m->indices.size(); t += 3) {
+                    for (u32 k = 0; k < 3; ++k) {
+                        auto a = key(m->vertices[m->indices[t + k]].position);
+                        auto b = key(m->vertices[m->indices[t + (k + 1) % 3]].position);
+                        if (a == b) continue;
+                        if (b < a) std::swap(a, b);
+                        ++edges[{a, b}];
+                    }
+                }
+            }
+            u32 open_edges = 0;
+            const auto on_rim = [](i64 y) {
+                return std::llabs(y - std::llround(k_chop_height * 2e4)) <= 1 ||
+                       std::llabs(y - std::llround((k_chop_height + k_chop_notch) * 2e4)) <= 1;
+            };
+            for (const auto& [e, count] : edges) {
+                if (count == 1 && !(on_rim(e.first[1]) && on_rim(e.second[1]))) ++open_edges;
+            }
+            GIANT_CHECK(open_edges == 0);
             // And the wedge takes more of it stage by stage.
             const float left = area(bark);
             GIANT_CHECK(left < before);
