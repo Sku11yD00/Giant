@@ -96,6 +96,7 @@
 #include "water_shore.h"
 #include "river_below.h"
 #include "water_wake.h"
+#include "giant/world/chop.h"
 #include "giant/world/water.h"
 #include "weather_state.h"
 #include "path_draw_tool.h"
@@ -1025,6 +1026,8 @@ int run(const Options& options) {
     editor::WaterMeshes water_meshes;    // the scene's lakes, rivers and sea, drawn
     double water_seconds = 0.0;          // the waves' clock (the game's time)
     world::SwellTrack swell_track;       // the sea's swell following the wind
+    world::Chop sea_chop;                // the wind's shorter waves over it (made only while a sea with waves shows)
+    static_assert(render::k_water_chop_cascades == world::k_chop_cascades && render::k_water_chop_size == world::k_chop_size);
     static_assert(render::k_swell_waves == world::k_swell_waves);
     // `scene_target`: where the scene is drawn (none: not drawn this frame, an export's frame that
     // waits); `ui_target`: where the panels are (the window). Another than the scene's (an export's
@@ -1319,6 +1322,22 @@ int run(const Options& options) {
         editor::pulse_glows(state, scene_frame.glow_entities, scene_frame.skin_glows, frame_lights);
         if (!pulses.pulsing().empty()) input.lights = frame_lights;
         input.skin_glows = scene_frame.skin_glows;
+        // The wind's chop over the seas, at the waves' clock: made while a sea with waves shows.
+        if (input.settings.water && input.settings.water_chop) {
+            bool sea_shows = false;
+            for (const world::Water& w : state.scene.water) {
+                sea_shows = sea_shows || (w.kind == world::WaterKind::sea && w.visible && world::swell_scale(w) > 0.0f);
+            }
+            if (sea_shows) {
+                sea_chop.update(weather.wind().velocity, water_seconds);
+                for (u32 c = 0; c < world::k_chop_cascades; ++c) {
+                    input.water_chop.move[c] = sea_chop.field(c).move;
+                    input.water_chop.lean[c] = sea_chop.field(c).lean;
+                    input.water_chop.tiles[c] = sea_chop.field(c).tile;
+                }
+                input.water_chop.version = sea_chop.version();
+            }
+        }
         // The sea's swell (floated on by physics at this same clock).
         const world::Swell& swell = swell_track.swell();
         for (u32 i = 0; i < world::k_swell_waves; ++i) {

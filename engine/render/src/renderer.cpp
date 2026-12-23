@@ -520,7 +520,7 @@ Renderer::~Renderer() {
                                       m_histogram_readback[2]}) {
         m_device.destroy(b);
     }
-    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_cover, m_cover_falling, m_shore[0], m_shore[1], m_sky_multi,
+    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_sky_multi,
                                        m_sky_aerial, m_sky_aerial_through, m_sky_ambient, m_air_light}) {
         m_device.destroy(t);
     }
@@ -7485,6 +7485,82 @@ rhi::TextureHandle Renderer::draw_glass(rhi::CommandList& cmd, const FrameData& 
     return m_glass_light;
 }
 
+// The chop's fields for this frame's seas: new ones (WaterChopInput::version) written into the textures
+// not read for longest (three sets in turn: the frames still on the GPU read the others), then where
+// they are and how they lie about the camera. `out.on` 0: no chop this frame.
+void Renderer::water_chop(const FrameInput& frame, gpu::WaterChop& out) {
+    out = {};
+    const WaterChopInput& chop = frame.water_chop;
+    const usize floats = static_cast<usize>(k_water_chop_size) * k_water_chop_size * 4;
+    bool sound = chop.version != 0 && frame.settings.water && frame.settings.water_chop && !frame.seas.empty();
+    for (u32 c = 0; sound && c < k_water_chop_cascades; ++c) {
+        sound = chop.move[c].size() == floats && chop.lean[c].size() == floats && std::isfinite(chop.tiles[c]) &&
+                chop.tiles[c] > 0.001f && chop.tiles[c] < 1e5f;
+    }
+    if (!sound) return;
+    if (chop.version != m_chop_version) {
+        const u32 next = m_chop_version == 0 ? 0u : (m_chop_live + 1u) % 3u;
+        bool written = true;
+        for (u32 c = 0; c < k_water_chop_cascades; ++c) {
+            for (const bool lean : {false, true}) {
+                rhi::TextureHandle& t = lean ? m_chop_lean[next][c] : m_chop_move[next][c];
+                if (!t.valid()) {
+                    rhi::TextureDesc desc;
+                    desc.width = k_water_chop_size;
+                    desc.height = k_water_chop_size;
+                    desc.format = rhi::Format::rgba32_float;
+                    desc.usage = rhi::TextureUsage::sampled;
+                    desc.mips = rhi::full_mip_count(k_water_chop_size, k_water_chop_size);
+                    desc.name = lean ? "water: chop's lean" : "water: chop's move";
+                    t = m_device.create_texture(desc);
+                }
+                // Its levels, each the mean of the four samples over it (far off the waves average out).
+                const std::span<const float> from = lean ? chop.lean[c] : chop.move[c];
+                const std::span<const u8> bytes(reinterpret_cast<const u8*>(from.data()), from.size_bytes());
+                written = t.valid() && m_device.write_texture(t, 0, 0, bytes) && written;
+                const float* above = from.data();
+                u32 side = k_water_chop_size;
+                usize at = 0;
+                m_chop_levels.resize(floats / 3 + 8);
+                for (u32 mip = 1; written && side > 1; ++mip) {
+                    const u32 half = side / 2;
+                    float* out_level = m_chop_levels.data() + at;
+                    for (u32 j = 0; j < half; ++j) {
+                        for (u32 i = 0; i < half; ++i) {
+                            const float* a = above + (static_cast<usize>(2 * j) * side + 2 * i) * 4;
+                            const float* b = a + static_cast<usize>(side) * 4;
+                            float* o = out_level + (static_cast<usize>(j) * half + i) * 4;
+                            for (u32 k = 0; k < 4; ++k) o[k] = 0.25f * (a[k] + a[k + 4] + b[k] + b[k + 4]);
+                        }
+                    }
+                    const std::span<const u8> level(reinterpret_cast<const u8*>(out_level), static_cast<usize>(half) * half * 4 * sizeof(float));
+                    written = m_device.write_texture(t, mip, 0, level);
+                    above = out_level;
+                    at += static_cast<usize>(half) * half * 4;
+                    side = half;
+                }
+            }
+        }
+        if (!written) {
+            // Half a set must not be read: none until a whole one is in.
+            m_chop_version = 0;
+            return;
+        }
+        m_chop_live = next;
+        m_chop_version = chop.version;
+        m_chop_tiles = chop.tiles;
+    }
+    for (u32 c = 0; c < k_water_chop_cascades; ++c) {
+        const double tile = m_chop_tiles[c];
+        out.move[c] = m_device.read_descriptor(m_chop_move[m_chop_live][c]);
+        out.lean[c] = m_device.read_descriptor(m_chop_lean[m_chop_live][c]);
+        out.tile[c] = m_chop_tiles[c];
+        out.at_x[c] = static_cast<float>(frame.view.position.x - std::floor(frame.view.position.x / tile) * tile);
+        out.at_z[c] = static_cast<float>(frame.view.position.z - std::floor(frame.view.position.z / tile) * tile);
+    }
+    out.on = 1u;
+}
+
 rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
                                         rhi::TextureHandle light) {
     // The water the camera is in: on where some of the near plane is under it.
@@ -7568,7 +7644,9 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         static_cast<u32>(std::min<usize>(frame.water_obstacles.size(), k_max_water_obstacles));
     // The sea's bed (k_water_bed_bytes, right before the swell: the shader finds it there): where the
     // ground's heights are, for the swell's shoaling.
-    const usize bed_at = aligned(obstacles_at + 16 + obstacle_count * sizeof(gpu::WaterObstacle));
+    // The chop's fields (k_water_chop_bytes) right before the bed.
+    const usize chop_at = aligned(obstacles_at + 16 + obstacle_count * sizeof(gpu::WaterObstacle));
+    const usize bed_at = chop_at + gpu::k_water_chop_bytes;
     const usize swell_at = bed_at + gpu::k_water_bed_bytes;
     const std::vector<float>& radii = sea_radii();
     const usize radii_at = aligned(swell_at + swell.size() * sizeof(gpu::SwellWave));
@@ -7623,6 +7701,10 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         bed.on = (frame.settings.water_shoaling ? 1u : 0u) | (frame.settings.water_breakers ? 2u : 0u);
         std::memcpy(bytes + bed_at, &bed, sizeof bed);
         m_stats.water_bed = true;
+    }
+    if (gpu::WaterChop chop{}; water_chop(frame, chop), chop.on != 0u) {
+        std::memcpy(bytes + chop_at, &chop, sizeof chop);
+        m_stats.water_chop = true;
     }
     std::memcpy(bytes + swell_at, swell.data(), swell.size() * sizeof(gpu::SwellWave));
     std::memcpy(bytes + radii_at, radii.data(), radii.size() * sizeof(float));

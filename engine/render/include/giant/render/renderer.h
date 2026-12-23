@@ -48,6 +48,7 @@ namespace giant::render {
 
 namespace gpu {
 struct MeshEntry; // src/gpu_layout.h
+struct WaterChop;
 struct FoliageGrow;
 struct AssemblyPlacement;
 struct Material;
@@ -1431,6 +1432,10 @@ struct RenderSettings {
     // thrown out and curled over at the breaking depth, a bore after it, a thin sheet up the beach and back.
     // Off: the surf as bands of foam on a flat sea.
     bool water_breakers = true;
+    // The sea's chop (FrameInput::water_chop): the wind's thousands of shorter waves over the swell, the
+    // water moved sideways under them so crests pinch, their slopes in its shine, whitecaps where they fold.
+    // Off: the swell's few long waves alone.
+    bool water_chop = true;
     // Swaying (materials with sway or flutter, in FrameInput::wind): out to
     // wind_distance metres from the camera, fading out over its last
     // third; further away they stand still (and the far field and the
@@ -1636,6 +1641,22 @@ struct WaterBreakers {
     float lands = 0.55f;
 };
 WaterBreakers water_breakers(float waves, float surf, const Vec3& wind_velocity, double water_seconds);
+// The sea's chop (world::Chop's fields, by whoever keeps one): k_water_chop_cascades squares of
+// k_water_chop_size samples a side that repeat over `tiles` metres each (world x and z from 0), four
+// floats a sample row by row: `move` the water's move along x, up, along z (metres) and x's move's
+// slope along z; `lean` the height's slopes along x and z, then x's move's slope along x and z's
+// along z. `version` 0, a span of another size or a tile not over 0: no chop. A new version: the
+// fields have changed (they are copied to the GPU that frame, k_water_chop_bytes_a_frame).
+inline constexpr u32 k_water_chop_cascades = 3;
+inline constexpr u32 k_water_chop_size = 128;
+inline constexpr u64 k_water_chop_bytes_a_frame =
+    u64{k_water_chop_cascades} * 2 * k_water_chop_size * k_water_chop_size * 4 * sizeof(float);
+struct WaterChopInput {
+    std::array<std::span<const float>, k_water_chop_cascades> move;
+    std::array<std::span<const float>, k_water_chop_cascades> lean;
+    std::array<float, k_water_chop_cascades> tiles{};
+    u64 version = 0;
+};
 inline constexpr u32 k_water_sim_cells = 512; // a window's side at most (its grid wider or taller: not started)
 struct WaterSimInput {
     bool on = false;
@@ -1876,6 +1897,8 @@ struct FrameInput {
     WaterSimInput water_sim;
     // The water's level near each place round the camera (see WaterShoreInput).
     WaterShoreInput water_shore;
+    // The seas' chop (see WaterChopInput).
+    WaterChopInput water_chop;
     // Small foliage the GPU grows (the first k_max_foliage_kinds), and the
     // crush clock's tick now (1 to k_foliage_crush_ticks; 0: nothing bent).
     std::span<const FoliageKind> foliage;
@@ -2021,6 +2044,7 @@ struct RenderStats {
     bool weather_cover = false; // the cover map made (sheltered places stay dry)
     bool water_shore = false;   // the shore map read by shading this frame (the ground wet by the water)
     bool water_bed = false;     // the sea read the ground's heights this frame (its shoaling, its breakers)
+    bool water_chop = false;    // the seas were drawn with the chop's fields this frame
     bool water_lips = false;    // the seas' breakers' lips' drawing was made (water_breakers, with the bed read; not from under water)
     u32 weather_cover_bodies = 0; // big bodies' capsules sheltering in it (k_cover_body_radius)
     u32 dust_puffs = 0;         // dust puffs drawn
@@ -2740,6 +2764,7 @@ private:
     rhi::TextureHandle draw_hair(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
                                  rhi::TextureHandle light);
     void step_water_sim(rhi::CommandList& cmd, const FrameInput& frame);
+    void water_chop(const FrameInput& frame, gpu::WaterChop& out);
     rhi::TextureHandle draw_water(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
                                   rhi::TextureHandle light);
     // Glass over `light` (resolve.slang's ps_glass, from the glass's own visibility buffer): the light to draw over next.
@@ -3134,6 +3159,14 @@ private:
     float m_shore_swash = 0.0f;
     bool m_bed_asked = false; // the heights' store moved on this frame (once a frame)
     rhi::TextureHandle m_shore[2];
+    // The chop's fields (WaterChopInput): three of each, written in turn (a frame still on the GPU
+    // reads the one before).
+    rhi::TextureHandle m_chop_move[3][k_water_chop_cascades];
+    rhi::TextureHandle m_chop_lean[3][k_water_chop_cascades];
+    std::vector<float> m_chop_levels; // a field's smaller levels, worked out here before they are written
+    u32 m_chop_live = 0;
+    u64 m_chop_version = 0; // the fields in [m_chop_live] (0: none)
+    std::array<float, k_water_chop_cascades> m_chop_tiles{};
     u32 m_shore_live = 0;
     u64 m_shore_version = 0;       // the map in m_shore[m_shore_live] (0: none)
     u64 m_shore_written_frame = ~u64{0}; // the frame the last was written in (none yet)

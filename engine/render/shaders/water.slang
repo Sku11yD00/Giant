@@ -273,6 +273,90 @@ static const float k_bed_reach = 192.0;    // renderer.h's k_water_bed_reach; fa
 static const float k_shoal_depth = 2.5;    // metres of water, times the sea's waves, under which the swell dies away
 static const float k_shoal_rise = 0.3;     // how much higher the swell stands as it starts to feel the bed
 
+// The sea's chop (world/chop.h, FrameInput::water_chop): the wind's shorter waves as three squares of
+// samples that repeat, each a band of wave lengths; `move` how far the water there is moved (along x, up,
+// along z; and x's move's slope along z), `lean` the height's slopes (x, z) and the moves' own (x's along
+// x, z's along z: under 0 where the surface is drawn together). Right before the bed in the upload.
+static const uint k_chop_bytes = 64u;      // gpu::WaterChop
+static const float k_chop_samples = 128.0; // a side (renderer.h's k_water_chop_size)
+static const float k_chop_mesh = 5.0;      // of the mesh's triangles across a cascade's middling wave for it to move the mesh (half that: not at all)
+static const float3 k_chop_middling = float3(0.12, 0.06, 0.06); // each cascade's middling wave, of its tile
+static const float k_chop_fold = 0.62;     // the surface drawn together to this share of its still area: whitecaps start
+static const float k_chop_ripples = 0.3;   // what is left of the made-up ripples under the chop (they stand for what is finer than its samples)
+struct WaterChop {
+    uint3 move;
+    uint3 lean;
+    float3 tile;
+    float3 at_x;
+    float3 at_z;
+    uint on;
+};
+WaterChop load_chop() {
+    ByteAddressBuffer b = read_buffer(push.data);
+    const uint at = push.swell_offset - k_bed_bytes - k_chop_bytes;
+    WaterChop c;
+    c.move = b.Load3(at);
+    c.lean = b.Load3(at + 12u);
+    c.tile = asfloat(b.Load3(at + 24u));
+    c.at_x = asfloat(b.Load3(at + 36u));
+    c.at_z = asfloat(b.Load3(at + 48u));
+    c.on = b.Load(at + 60u);
+    return c;
+}
+float2 chop_uv(WaterChop c, uint k, float2 xz) {
+    return (xz + float2(c.at_x[k], c.at_z[k])) / c.tile[k];
+}
+// How far the water at camera-relative `xz` is moved (the mesh's corners, `spacing` metres apart there):
+// a cascade whose waves the mesh cannot follow is left to the shading.
+float3 chop_move(WaterChop c, float2 xz, float spacing) {
+    float3 sum = float3(0.0, 0.0, 0.0);
+    SamplerState wrap = get_sampler(k_sampler_linear_wrap);
+    [unroll]
+    for (uint k = 0u; k < 3u; ++k) {
+        const float seen = saturate(2.0 * k_chop_middling[k] * c.tile[k] / (k_chop_mesh * spacing) - 1.0);
+        if (seen > 0.0) {
+            Texture2D<float4> t = read_texture(c.move[k]);
+            // (The level whose samples are as far apart as the mesh's corners: nothing finer wobbles them.)
+            const float level = max(log2(spacing * k_chop_samples / c.tile[k]), 0.0);
+            sum += t.SampleLevel(wrap, chop_uv(c, k, xz), level).xyz * seen;
+        }
+    }
+    return sum;
+}
+// The chop's surface at `xz` for a pixel `footprint` metres across: its slopes, how much of its still area
+// the surface there is drawn together to (1 flat; under k_chop_fold it folds and breaks), and how rough
+// what the pixel cannot show of it is (the slopes averaged away, as a tilt).
+struct ChopHere {
+    float2 slope;
+    float area;
+    float rough;
+};
+ChopHere chop_at(WaterChop c, float2 xz, float footprint) {
+    ChopHere h;
+    h.slope = float2(0.0, 0.0);
+    h.rough = 0.0;
+    float2 spread = float2(0.0, 0.0);
+    float shear = 0.0;
+    SamplerState wrap = get_sampler(k_sampler_linear_wrap);
+    [unroll]
+    for (uint k = 0u; k < 3u; ++k) {
+        const float level = clamp(log2(max(footprint, 1e-4) * k_chop_samples / c.tile[k]), 0.0, 7.0);
+        const float2 uv = chop_uv(c, k, xz);
+        Texture2D<float4> lean = read_texture(c.lean[k]);
+        Texture2D<float4> move = read_texture(c.move[k]);
+        const float4 l = lean.SampleLevel(wrap, uv, level);
+        h.slope += l.xy;
+        spread += l.zw;
+        shear += move.SampleLevel(wrap, uv, level).w;
+        // (Each level up loses about a third of the cascade's slopes: by the fifth they are all roughness.)
+        h.rough += 0.02 * saturate(level / 5.0);
+    }
+    h.area = (1.0 + spread.x) * (1.0 + spread.y) - shear * shear;
+    // Where the water is drawn together its slopes steepen with it.
+    h.slope /= clamp(1.0 + 0.5 * (spread.x + spread.y), 0.5, 1.5);
+    return h;
+}
+
 struct WaterBed {
     uint table;
     uint table_offset;
@@ -606,6 +690,7 @@ struct WaterVaryings {
     float shoal : SHOAL;    // the swell's share left here (1 over deep water; none on dry ground)
     float4 breaker : BREAKER; // a sea's breakers: the wave's rise a metre along x, z; waves by depth and clock; depth in breaking depths
     float4 lip : LIP;       // how much of the breakers holds; a lip's drawing: along it (0 crest to 1 edge), thrown (0 to 1), 1 where left out
+    float3 chop : CHOP;     // a sea's place before the chop moved it (camera-relative x, z), and the chop's share there (0: none)
     float kept : SV_ClipDistance0; // under 0 at a corner left out of the lips' drawing: its triangles are cut away there
 };
 
@@ -654,6 +739,7 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
     float shoal = 1.0;
     float4 breaker = float4(0.0, 0.0, 0.0, 0.0);
     float4 lip = float4(0.0, 0.0, 0.0, 0.0);
+    float3 chop = float3(0.0, 0.0, 0.0);
     bool gone = false;
     if ((look & k_swell_bit) != 0u) {
         // Risen or fallen with the swell, by its look's waves.
@@ -674,6 +760,16 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
         }
         const float rode = swell_at(p.xz, waves).height * shoal;
         p.y += rode;
+        chop = float3(p.xz, 0.0);
+        const WaterChop wind_sea = load_chop();
+        float3 chopped = float3(0.0, 0.0, 0.0);
+        if (wind_sea.on != 0u) {
+            // The wind's shorter waves over the swell, dying away over the shallows with it (what rides the
+            // swell without being the sea's own mesh, a river's plume: as its 2 m triangles can follow).
+            chop.z = shoal * saturate(waves);
+            chopped = chop_move(wind_sea, p.xz, push.sea_on != 0u ? max(k_swell_mesh * r, 0.025) : 2.0) * chop.z;
+            p += chopped;
+        }
         if (push.sea_on == 2u && !bedded) {
             gone = true;
         }
@@ -684,8 +780,8 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
             if (push.sea_on == 2u) {
                 // The lips' drawing: a corner on its wave's lip, or left out.
                 gone = k.lip_on == 0.0;
-                p = k.lip;
-                p.y += rode; // (the lip rides the swell its wave does)
+                p = k.lip + chopped;
+                p.y += rode; // (the lip rides the swell and the chop its wave does)
                 breaker.xy = k.shoreward * k.lip_slope;
                 lip = float4(k.on * k.lip_on, k.lip_along, k.lip_thrown, gone ? 1.0 : 0.0);
             } else {
@@ -715,6 +811,7 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
     o.shoal = shoal;
     o.breaker = breaker;
     o.lip = lip;
+    o.chop = chop;
     // (A triangle with a corner left out is cut back to nearly nothing at its kept corners: stretched to
     // that corner off the screen it lay over the sea as a sheet, PC water_ocean1.)
     o.kept = gone ? -1.0 : 1.0e-4;
@@ -1638,7 +1735,23 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // (A river's plume out on a sea, riding its swell: the sea's waves stay the sea's, not carried by the
     // plume's current. Carried, the pattern slid metres within the plume's edge, where the current starts,
     // and the plume showed as a slab with a rim on the sea, PC water_light4.)
-    float3 n = flowing_normal(p.xz, (i.look & k_swell_bit) != 0u ? float2(0.0, 0.0) : flow, footprint, scale, crest);
+    // A sea under the wind's chop: its slopes and where it folds from the chop's fields, at the place the
+    // water came from (the made-up ripples left only for what is finer than the fields' samples).
+    ChopHere wind_sea;
+    wind_sea.slope = float2(0.0, 0.0);
+    wind_sea.area = 1.0;
+    wind_sea.rough = 0.0;
+    if (i.chop.z > 0.0) {
+        wind_sea = chop_at(load_chop(), i.chop.xy, footprint);
+        wind_sea.slope *= i.chop.z;
+        wind_sea.area = lerp(1.0, wind_sea.area, i.chop.z);
+        wind_sea.rough *= i.chop.z;
+    }
+    float3 n = flowing_normal(p.xz, (i.look & k_swell_bit) != 0u ? float2(0.0, 0.0) : flow, footprint,
+                              scale * lerp(1.0, k_chop_ripples, saturate(i.chop.z)), crest);
+    if (i.chop.z > 0.0) {
+        n = normalize(n / max(n.y, 1e-3) - float3(wind_sea.slope.x, 0.0, wind_sea.slope.y));
+    }
     // Rain's rings where the sky is open over the water (the cover map's
     // shelter, where it is made; push.rain is 0 with the sky's weather off
     // or rain not drawn falling).
@@ -1912,8 +2025,13 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float theirs = saturate(max(white, lying) * 1.7 - 0.55 + (froth - 0.5) * 1.8) * saturate(look.waves) * look.surf;
         surf_foam = lerp(surf_foam, theirs, saturate(i.lip.x * 3.0));
     }
-    const float caps = whitecap_foam(push.whitecaps, push.whitecap_z, crest, look.waves, footprint, at, sky_on, sky.wind,
-                                     push.rain_clock);
+    float caps = whitecap_foam(push.whitecaps, push.whitecap_z, crest, look.waves, footprint, at, sky_on, sky.wind,
+                               push.rain_clock);
+    // Where the chop folds the surface over itself it breaks: white on the crests that pinch, broken up.
+    if (i.chop.z > 0.0) {
+        const float folded = smoothstep(k_chop_fold, k_chop_fold - 0.3, wind_sea.area);
+        caps = max(caps, saturate(folded * 1.6 - 0.3 + (weather_noise(at, 0.35, 93u) - 0.5) * 0.8) * saturate(folded * 4.0));
+    }
     // Round what stands in it: broken up by lumps of froth carried off with the flow.
     float parted_foam = 0.0;
     if (obstacle_foam > 0.02) {
@@ -2041,7 +2159,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             // the sea as swirls of camouflage, PC water_ocean2 to 7; the owner: "still doesn't look
             // realistic". Still water leans nowhere: its mirror stays sharp.)
             {
-                const float tilt = length(n.xz) / max(n.y, 0.2);
+                const float tilt = length(n.xz) / max(n.y, 0.2) + wind_sea.rough;
                 const float rough = min(k_streak_still + k_streak_lean * tilt, k_streak_most);
                 const float3 side = normalize(float3(-v.z, 0.0, v.x) + float3(1e-6, 0.0, 0.0));
                 Texture2D<float4> image = read_texture(e.planar);
