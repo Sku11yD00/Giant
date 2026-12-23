@@ -5,8 +5,9 @@
 
 Builds the sandbox's town, stands a shed with a pitched roof, a table and a ball
 in front of the camera, and lets ropes and chains fall over them: a loose rope
-across the roof, a chain held at both ends that sags onto the table, a loose
-chain over the ball and a rope spawned straight through the shed. Takes pictures
+and chain onto the roof's slopes, a rope held either side of the ridge, a chain
+held at both ends that sags onto the table, a loose rope onto the ball and a
+rope spawned straight through the shed. Takes pictures
 from two sides, pushes the ropes, moves the table away and takes more. Prints a
 JSON summary (get_ropes, frame times) last. A step that fails is noted and the
 rest go on.
@@ -58,7 +59,7 @@ def main():
         sandbox.build_town(tool, clock=16.5)
         tool("set_time", {"on": False})
         x, z = LOOK[0], LOOK[2]
-        spots = [[AT[0], AT[2]], [x, z], [x + 5.0, z + 4.0], [x - 4.0, z + 5.0]]
+        spots = [[AT[0], AT[2]], [x, z], [x + 1.5, z + 5.0], [x - 3.0, z + 5.0]]
         heights = tool("get_terrain", {"points": spots})["heights"]
         ground = heights[1]
         eye = [AT[0], heights[0] + AT[1], AT[2]]
@@ -78,18 +79,21 @@ def main():
                 "probe roof " + side, {"shape": "cube",
                                        "position": [x, ground + 3.0, z + (0.8 if lean > 0 else -0.8)],
                                        "rotation": {"pitch": lean}, "scale": [4.4, 0.2, 2.0]}))
-        attempt("table", lambda: make("probe table", {"shape": "cube", "position": [x + 5.0, heights[2] + 0.5, z + 4.0],
+        attempt("table", lambda: make("probe table", {"shape": "cube", "position": [x + 1.5, heights[2] + 0.5, z + 5.0],
                                                       "scale": [2.0, 1.0, 1.2]}))
-        attempt("ball", lambda: make("probe ball", {"shape": "sphere", "position": [x - 4.0, heights[3] + 0.9, z + 5.0],
+        attempt("ball", lambda: make("probe ball", {"shape": "sphere", "position": [x - 3.0, heights[3] + 0.9, z + 5.0],
                                                     "scale": [1.8, 1.8, 1.8]}))
         ropes = [
-            # Held over the near eaves, its free end thrown across the ridge.
-            ("probe roof rope", [x - 1.0, ground + 4.6, z + 2.6], [0.0, 0.0, -7.0], False, 1.1, 0.05, "rope"),
-            ("probe roof chain", [x + 1.0, ground + 4.6, z + 2.6], [0.0, 0.0, -7.0], False, 1.1, 0.08, "chain"),
+            # A rope with a free end starts hanging straight down from where it is held: these two are held
+            # above the roof's slopes, so they fall onto them and slide down over the eaves.
+            ("probe roof rope", [x - 1.0, ground + 5.5, z + 0.5], [0.0, -6.0, 0.0], False, 1.0, 0.05, "rope"),
+            ("probe roof chain", [x + 1.0, ground + 5.5, z - 0.4], [0.0, -6.0, 0.0], False, 1.0, 0.08, "chain"),
+            # Held at both ends either side of the roof, high enough that it starts clear of it.
+            ("probe ridge rope", [x, ground + 5.2, z + 2.6], [0.0, 0.0, -5.2], True, 1.25, 0.05, "rope"),
             # Held at both ends either side of the table, long enough to lie on it.
-            ("probe table chain", [x + 2.5, heights[2] + 1.8, z + 4.0], [5.0, 0.0, 0.0], True, 1.5, 0.08, "chain"),
+            ("probe table chain", [x - 0.5, heights[2] + 2.4, z + 5.0], [4.0, 0.0, 0.0], True, 1.3, 0.08, "chain"),
             # Held above the ball, the rest falls over it.
-            ("probe ball rope", [x - 4.0, heights[3] + 3.2, z + 5.0], [3.0, 0.0, 0.0], False, 1.2, 0.05, "rope"),
+            ("probe ball rope", [x - 2.8, heights[3] + 3.2, z + 5.0], [0.0, -3.0, 0.0], False, 1.0, 0.05, "rope"),
             # Spawned straight through the shed's walls: it is threaded and hangs still.
             ("probe through rope", [x - 3.0, ground + 1.2, z - 0.5], [6.0, 0.0, 0.0], True, 1.2, 0.05, "rope"),
         ]
@@ -105,7 +109,7 @@ def main():
                 attempt("line " + name, lambda name=name: {
                     key: value for key, value in tool("get_ropes", {"id": ids[name]})["line"].items() if key != "points"})
         attempt("picture_front", lambda: picture("front"))
-        attempt("camera_side", lambda: tool("set_camera", {"position": [x + 11.0, ground + 4.5, z + 9.0],
+        attempt("camera_side", lambda: tool("set_camera", {"position": [x + 9.0, ground + 4.5, z + 7.0],
                                                            "look_at": [x, ground + 2.0, z + 1.5]}))
         attempt("picture_side", lambda: picture("side"))
         attempt("camera_top", lambda: tool("set_camera", {"position": [x - 2.0, ground + 11.0, z + 9.0],
@@ -121,7 +125,7 @@ def main():
         # The table taken away: the chain that lay on it wakes and hangs.
         if isinstance(ids.get("probe table"), int):
             attempt("table_moved", lambda: tool("set_entity", {"id": ids["probe table"],
-                                                               "position": [x + 5.0, heights[2] + 0.5, z + 12.0]}))
+                                                               "position": [x + 1.5, heights[2] + 0.5, z + 9.0]}))
         editor.hover(240)
         attempt("picture_table_gone", lambda: picture("table_gone"))
         attempt("ropes_last", brief)
