@@ -616,39 +616,45 @@ GIANT_TEST("ground relief: an image lies in the ground's patches (turned, moved)
     rocks.image = image;
     in.layers.push_back(rocks);
     const double grid = in.heights.spacing / in.detail;
-    usize lying[4] = {};
+    usize lying[world::k_terrain_patch_ways] = {};
     for (double x = 0.3; x < 60.0; x += 0.7) {
         const double z = 20.0;
         const world::TerrainPatch patch = world::terrain_patch(x, z, 4.0f);
-        const bool whole = (patch.turn == 0.0f || patch.turn == 1.0f) && (patch.shift == 0.0f || patch.shift == 1.0f);
-        if (!whole) continue;
-        const u32 way = (patch.turn == 1.0f ? 1u : 0u) + (patch.shift == 1.0f ? 2u : 0u);
+        u32 way = world::k_terrain_patch_ways;
+        for (u32 w = 0; w < world::k_terrain_patch_ways; ++w) way = patch.weight(w) == 1.0f ? w : way;
+        if (way == world::k_terrain_patch_ways) continue; // (on an edge)
         ++lying[way];
         double u = 0.0, v = 0.0;
         world::terrain_patch_uv(way, x, z, 4.0, u, v);
         GIANT_CHECK(std::abs(relief_at(in, x, z, 0.0f, 0.0f) - (image->at(u, v, grid / 4.0) - 0.5f)) < 1e-6f);
     }
-    GIANT_CHECK(lying[0] > 0 && lying[1] > 0 && lying[2] > 0 && lying[3] > 0);
+    usize kinds = 0;
+    for (const usize l : lying) kinds += l > 0 ? 1 : 0;
+    GIANT_CHECK(kinds >= 8 && (lying[4] + lying[5] + lying[6] + lying[7]) > 0 && (lying[8] + lying[9] + lying[10] + lying[11]) > 0);
     // On a patch's edge the ways are mixed by the patch's weights; far from the origin and under zero too.
     usize mixed = 0;
+    usize crossed = 0; // (two rules' edges at once: four ways mixed)
     for (const world::CellCoord cell : {world::CellCoord{0, 0}, world::CellCoord{-70, 1000}}) {
         in.cell = cell;
-        for (double x = 0.05; x < 60.0; x += 0.11) {
+        for (double x = 0.05; x < 60.0; x += 0.011) {
             const double wx = cell.x * world::k_cell_size + x;
             const double wz = cell.z * world::k_cell_size + 20.0;
             const world::TerrainPatch patch = world::terrain_patch(wx, wz, 4.0f);
             float expected = 0.0f;
-            for (u32 way = 0; way < 4; ++way) {
-                const float w = ((way & 1u) != 0 ? patch.turn : 1.0f - patch.turn) * ((way & 2u) != 0 ? patch.shift : 1.0f - patch.shift);
+            for (u32 way = 0; way < world::k_terrain_patch_ways; ++way) {
+                const float w = patch.weight(way);
                 double u = 0.0, v = 0.0;
                 world::terrain_patch_uv(way, wx, wz, 4.0, u, v);
                 expected += w * image->at(u, v, grid / 4.0);
             }
             if (patch.turn > 0.0f && patch.turn < 1.0f) ++mixed;
+            u32 between = 0;
+            for (const float v : {patch.turn, patch.shift, patch.shift2, patch.half}) between += v > 0.0f && v < 1.0f ? 1u : 0u;
+            if (between == 2) ++crossed;
             GIANT_CHECK(std::abs(relief_at(in, x, 20.0, 0.0f, 0.0f) - (expected - 0.5f)) < 1e-5f);
         }
     }
-    GIANT_CHECK(mixed > 0);
+    GIANT_CHECK(mixed > 0 && crossed > 0);
     in.cell = {0, 0};
     // Tiles are made again when a layer's far tiling goes on or off (its image lies otherwise), not when it only changes.
     std::vector<world::TerrainLayer> layers = {in.layers[0].layer};

@@ -120,6 +120,22 @@ GIANT_TEST("water: bodies out of their limits are refused") {
     GIANT_CHECK(check_water(sea).has_value());
 }
 
+GIANT_TEST("water: placed as far out as the world reaches, refused past it") {
+    // (Water once stopped at 10,000 km while entities, ground and the player's start went on to
+    // k_world_reach: a world out there had no lakes. One reach for everything.)
+    for (const double out : {9.0e6, 3.0e7, 9.0e7, k_world_reach - 100.0}) {
+        Water w = lake("a", 1.0f);
+        for (WaterPoint& p : w.outline) p.x += out, p.z -= out;
+        GIANT_CHECK(!check_water(w));
+        Water r = river();
+        for (RiverPoint& p : r.path) p.x -= out, p.z += out;
+        GIANT_CHECK(!check_water(r));
+    }
+    Water w = lake("a", 1.0f);
+    for (WaterPoint& p : w.outline) p.x += k_world_reach + 1.0;
+    GIANT_CHECK(check_water(w).has_value());
+}
+
 GIANT_TEST("water: saved and loaded with the scene and the world, refused when bad or named twice") {
     Scene scene;
     scene.water = {lake("pond", 2.5f), river()};

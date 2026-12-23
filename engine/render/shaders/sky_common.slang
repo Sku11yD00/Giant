@@ -167,6 +167,7 @@ static const float k_deck_base_metres = 400.0; // and at most
 static const float k_wet_rough = 0.4;    // a wet surface's roughness at most (wet tarmac: dark with a soft sheen, shapes only at a shallow angle; a puddle is the mirror. 0.14 made the whole road one, 0.26 still showed the tree line: pictures look1, look2)
 static const float k_puddle_low = 0.2;   // the puddles' level in the ground's hollows (0 to 1) as they start
 static const float k_puddle_high = 0.36; // and on soaked ground
+static const float k_puddle_bed = 0.75;  // a puddle's bed against the wet ground round it (the soaked ring's own share)
 static const float k_weather_wrap = 4096.0; // metres: ground patterns repeat this far
 static const float k_drift_cycle = 4.0; // seconds: blown snow's layers start again (3584 s of wrapped time holds a whole number)
 
@@ -1336,10 +1337,14 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
         puddle = lerp(share * share, smoothstep(-edge, edge, depth), keep4) * smoothstep(0.985, 0.998, surface_n.y) * open;
         const float rim = smoothstep(-0.04, 0.0, depth) * (1.0 - puddle); // (the soaked ring round it)
         base *= lerp(1.0, 0.75, rim);
-        // Clear water over the ground: the ground under it darker, its
-        // surface a mirror (smoothest where deepest), flat whatever the
-        // road's grain under it.
-        base = lerp(base, base * 0.45, puddle);
+        // Clear water over the ground: the ground under it as dark as the
+        // soaked ring round it, its surface a mirror (smoothest where
+        // deepest), flat whatever the road's grain under it.
+        // (At 0.45, on top of the wet ground's own 0.45, the bed kept a fifth
+        // of its colour: from straight above, where the mirror gives back a
+        // fiftieth of the sky, a puddle was a black hole in the road. Clear
+        // water a few centimetres deep hides nothing of its bed.)
+        base = lerp(base, base * k_puddle_bed, puddle);
         rough = lerp(rough, lerp(0.05, 0.02, saturate(depth / 0.04)), puddle);
         metal = lerp(metal, 0.0, puddle);
         n = normalize(lerp(n, float3(0.0, 1.0, 0.0), saturate(puddle * 1.2)));

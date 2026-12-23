@@ -500,15 +500,19 @@ an offline cooker can use it without a device.
   sizes, plain and turned (gpu::TerrainLayer is 144 bytes). Nearer, where
   a layer's own size still shows, the same stone a repeat on gave rows of
   stones over level ground. There the ground from above lies in patches
-  (`world::terrain_patch`): two value noises of about 0.9 repeats a cell
-  (period 4096 m) cut it into irregular patches about a repeat across,
-  and a layer's images lie turned a quarter, moved about half a repeat,
-  both or neither from one patch to the next, so no stone is in line
-  with its copies. A pixel inside a patch takes one sample a texture as
-  before; over the patches' thin edges (0.02 of the noise either side of
-  its middle, its last hundredths counted as one way: about a seventh of
-  the ground) two ways are mixed, four where
-  two edges cross. The relief (GroundRelief's `relief_at`) reads its
+  (`world::terrain_patch`): four value noises of about 0.7 to 1.2
+  repeats a cell (period 4096 m) each cut it into irregular patches, and
+  a layer's images lie turned a quarter or not, moved about half a
+  repeat or not, moved again by a quarter or not, turned a half or not
+  from one patch to the next: sixteen places and four directions, so no
+  stone is in line with its copies (with the first two rules alone one
+  big stone an image still showed as a grid a repeat apart from a low
+  eye at 5 to 20 m). A pixel inside a patch takes one sample a texture
+  as before; over the patches' thin edges (0.01 of the noise either side
+  of its middle, about 6 cm at 2 m tiling, its last hundredths counted
+  as one way: about a tenth of the ground; at 0.02 it was a fifth, and
+  a scan of fine detail looked softer near the eye, with doubled spots) two ways are mixed, four where
+  two edges cross (a third rule's edge there is whole: four ways at most). The relief (GroundRelief's `relief_at`) reads its
   image by the same rule, so a stone's colour stays on its bump, and its tiles are made again when a layer's far
   tiling goes on or off; a layer's edge against the one under it is
   sharpened by the image as it lies there; the
@@ -3033,6 +3037,9 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   roughness `k_wet_rough` 0.4, walls half; the rest of the way the
   puddles' level rises from `k_puddle_low` to `k_puddle_high` (a hundredth
   of flat ground under water to a sixth: separate pools, not one sheet).
+  A puddle's bed is as dark as the soaked ring round it (`k_puddle_bed`),
+  so from straight above, where water mirrors next to nothing, it is no
+  black hole in the road.
   An overcast's fill of its gaps follows the cloud pattern (`k_deck_fill`,
   `k_deck_swell`) and its base hangs lower where it is thick
   (`k_deck_base`), so a deck is mottled from below; what its thin
@@ -3532,7 +3539,12 @@ moved, turned off or given other numbers, and the ground follows.
 and kept private: callers see plain types (`BodyDesc` of box, sphere,
 capsule, convex hull and height-field parts; `BodyId`; `RayHit`). Jolt is
 built in double precision, so bodies sit at world positions tens of
-kilometres out without a moving origin. Steps are fixed at 1/60 s, at most
+kilometres out without a moving origin. A world reaches `k_world_reach`
+(core/math.h: 100,000 km from the origin along each axis) and every
+system refuses places past it alike; `tools/far_world_probe.py` builds
+and plays the same small world at the centre and out to there and
+compares (ground, bodies at rest, a lake, the player, a giant, pictures,
+saving). Steps are fixed at 1/60 s, at most
 four a call (the rest is dropped and counted, so a slow frame never
 snowballs into more work), and run on a `JobSystem` of their own: the
 editor gives physics half the cores, two to four, so it never waits on
@@ -6425,7 +6437,14 @@ points are kept out: between two (15 cm) it cuts a corner by that much.
 A line minds the 48 solids nearest where it lies, of those its length
 can reach, and each step only those near its points; at most 8,192
 solids are kept (more are left out, with a warning in the log). As a
-rope is made or moved, a stretch of it found inside a box with free rope
+rope is made or moved, a stretch that would be taken to run through a
+box, while the straight way between free points either side of it
+(those next to it first, then ones twice as far along the rope each
+try) is clear of every solid, is turned about that straight way to its
+other side (free points between them too; none of them held), where
+every point and piece of it then lies free: a line strung over a roof,
+its slack starting inside it, comes down onto it. Else a
+stretch of it found inside a box with free rope
 on both sides that shares no face to be beyond runs through that box (a
 rope through a wall, a chain through a crate): it stays threaded and
 that box keeps it out no more, until it is moved again; a stretch that
@@ -7138,6 +7157,60 @@ surface's. The editor's water clock is the game's: paused, the sea stands
 still with what floats on it; a sea's `waves` reaches physics as soon as
 it is edited. Wakes and rings round floating bodies wait
 for the effects part.
+
+Where a lip lands the surf throws up spray (`editor::WaterSurf`): each frame
+a few places round the camera (9,600 a second, within 60 m, evenly)
+are tried against the same numbers the shader draws the breakers from
+(`render::water_breakers`); one over the band of depths a lip lands in
+(0.55 to 0.85 of the breaking depth), on a bed that shelves 0.02 to 0.5,
+where the sea's mesh is fine enough for the shader to throw a lip,
+with a crest on it now, gives a burst of the built-in `splash` or `spray`
+thrown up and toward the shore, within the water's share of the particles.
+It does not follow the crests' wavering (a noise the shader alone has).
+
+The chop (`RenderSettings::water_chop`, on by default). Under the swell's
+few long waves the wind raises thousands of shorter ones, made as oceans
+are in films and games (Tessendorf's method): `world::Chop` samples a
+fully grown sea's spectrum (Pierson-Moskowitz, spread about the wind) on
+three grids of wave numbers, three squares of 128 samples that repeat over
+97, 17 and 3.1 m, each holding its own band of wave lengths from 26 m (the
+swell draws what is longer) down to 10 cm. Each wave turns at deep water's
+speed for its length and moves the water toward its crest, so crests pinch
+and troughs flatten; an inverse Fourier transform (two a cascade) gives
+each square's heights and moves, and central differences their slopes and
+how far the moves draw the surface together. Where a cascade's surface
+is drawn to under a share of its still area that rises with the wind
+(0.72 in a calm, 0.86 from 20 m/s) its waves break and lay foam, which stays
+in the field where it was laid and fades over about five seconds: a breeze
+leaves the sea dark, a fresh wind whitens about a hundredth of it and a
+gale about a fifteenth, in patches that trail off behind the crests that
+made them. The wind eases in over 8 seconds; a wave's
+phase only ever moves by its own speed, so nothing jumps. The editor
+begins it on two worker threads when the waves' clock moves and waits for
+it when the frame is recorded (about 2.5 ms of work a frame, on one slow
+core, off the frame's thread); the same clock again, a calm, or no visible
+sea with waves makes nothing. The fields go to the renderer in
+`FrameInput::water_chop` and are written, with their smaller levels, into
+three sets of textures in turn (2.1 MB a frame, in the frame's uploads).
+In `water.slang` the sea's corners move by them where the mesh's triangles
+can follow a cascade's waves (`chop_move`); shading takes their slopes at
+the place the water came from (`chop_at`, the level by the pixel's
+footprint), draws the fields' foam through the rivers' foam pattern
+(whole where it was just laid, torn to lace as it fades; its plain share
+where a pixel outgrows the pattern), lets the sun glow through peaks
+leaning to the eye, and smears the
+mirrored view by the slopes the pixel cannot show (each cascade's own
+steepness, by the level read). The chop dies away over shallows with the swell.
+Water that is no wind sea (lakes, ponds, rivers, a sea's shallows) takes
+its ripples from the same source (`RenderSettings::water_ripples`):
+`world::chop_ripples` makes the two finer cascades once, under two winds
+at right angles so they run no one way; the renderer keeps their slopes
+in two textures written once, and `water.slang`'s `ripple_slope` slides
+them over still water (a tile every turn of the surf's clock, each field
+twice, crossing) and carries them down running water from two starts
+cross-faded, scaled by the water's own waves and speed.
+Physics floats bodies on the swell alone, and the camera's waterline does
+not follow the chop: both are known gaps. Not timed on a GPU yet.
 
 Water in the voxel world (W5b). Lakes and rivers become voxels: the
 renderer hands the frame's water triangles to the voxel scene

@@ -403,6 +403,25 @@ GIANT_TEST("water: a body on the sea rides the swell, up and down with the surfa
     GIANT_CHECK(std::fabs(physics.swell_seconds() - (500.0 - physics.step_fraction() / 60.0)) < 1e-9);
 }
 
+GIANT_TEST("water: a sea that comes wakes what sleeps far out too") {
+    // (The sea's box once ended 10,000 km out: a crate asleep past it stayed on the bed under the new sea.)
+    for (const double out : {0.0, 3.0e7, 9.0e7}) {
+        JobSystem jobs(2);
+        PhysicsWorld physics(jobs);
+        physics.add(box({out, -0.5, -out}, {50.0f, 0.5f, 50.0f}));
+        const BodyId crate = physics.add(box({out, 0.5, -out}, {0.5f, 0.5f, 0.5f}, Motion::dynamic, 300.0f));
+        run(physics, 4.0);
+        GIANT_CHECK(physics.stats().active == 0); // (asleep on the bed)
+        world::Water sea;
+        sea.name = "sea";
+        sea.kind = world::WaterKind::sea;
+        sea.level = 5.0f;
+        physics.set_water(std::vector<world::Water>{sea});
+        run(physics, 8.0);
+        GIANT_CHECK(physics.state(crate)->position.y > 3.0); // (300 kg a cubic metre: up it floats)
+    }
+}
+
 GIANT_TEST("water: a body or a character falling in is one splash where it broke the surface; one bobbing or set in is none") {
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);

@@ -139,6 +139,9 @@ static const float k_mirror_margin = 0.005;    // mirror.h's: the mirrored view'
 static const float k_planar_ray_least = 1.0;  // metres: the nearest the mirrored view's image is looked up along the ray
 static const float k_planar_ray_sky = 400.0;  // and the farthest (the sky, or what is that far)
 static const float k_planar_ray = 20.0;      // metres along the mirror direction at which the mirrored view is looked up (what a wave's lean moves the image by)
+static const float k_streak_still = 0.004;   // the tilt (radians, about) still water's unseen ripples smear its mirror by
+static const float k_streak_lean = 0.6;      // and this much of the surface's own lean on top
+static const float k_streak_most = 0.2;
 static const float k_flow_period = 2.0;      // seconds running water carries its waves before they start again (water.h's k_water_flow_period)
 static const float k_streak = 4.0;           // fast water's froth this many times as long (along the flow) as wide
 static const float k_trail_streak = 3.0; // a fall's foam trail's lumps: this many times as long as wide
@@ -269,6 +272,159 @@ static const uint k_bed_empty = 0xFFFFFFFFu;
 static const float k_bed_reach = 192.0;    // renderer.h's k_water_bed_reach; faded out over its last third
 static const float k_shoal_depth = 2.5;    // metres of water, times the sea's waves, under which the swell dies away
 static const float k_shoal_rise = 0.3;     // how much higher the swell stands as it starts to feel the bed
+
+// The sea's chop (world/chop.h, FrameInput::water_chop): the wind's shorter waves as three squares of
+// samples that repeat, each a band of wave lengths; `move` how far the water there is moved (along x, up,
+// along z; and x's move's slope along z), `lean` the height's slopes (x, z) and the moves' own (x's along
+// x, z's along z: under 0 where the surface is drawn together). Right before the bed in the upload.
+static const uint k_chop_bytes = 96u;      // gpu::WaterChop
+static const float k_chop_samples = 128.0; // a side (renderer.h's k_water_chop_size)
+static const float k_chop_mesh = 5.0;      // of the mesh's triangles across a cascade's middling wave for it to move the mesh (half that: not at all)
+static const float3 k_chop_middling = float3(0.09, 0.075, 0.075); // each cascade's middling wave, of its tile
+static const float k_peak_glow = 0.1;      // of the sun's light a wave's peak passes on to the eye, looking straight toward the sun
+static const float k_peak_water = 1.5;     // metres of water that light crossed
+static const float k_peak_slope = 0.3;     // a face leaning this much toward the eye glows in full
+static const float k_chop_rough = 0.5;     // of the slopes a pixel cannot show, as its reflection's tilt (one way of the two)
+static const float k_lip_far = 88.0;       // metres from the camera past which no lip is drawn (water.h's k_water_lip_reach)
+static const float k_ripple_still = 0.05;   // still water's ripples' slopes (root mean square) at waves 1
+static const float k_ripple_run = 0.12;    // and water's running at k_ripple_full m/s or more
+static const float k_ripple_full = 3.0;
+static const float k_ripple_turn = 0.93;   // radians the still water's second reading of each field is turned by
+static const float k_ripple_left = 0.4;    // what is left of the made-up waves under the ripples
+static const float k_chop_ripples = 0.3;   // what is left of the made-up ripples under the chop (they stand for what is finer than its samples)
+struct WaterChop {
+    uint3 move;
+    uint3 lean;
+    float3 tile;
+    float3 at_x;
+    float3 at_z;
+    uint on;            // bit 1: the chop's fields, bit 2: the ripples'
+    uint2 ripple;       // the ripples' slopes (world/chop.h's chop_ripples)
+    float2 ripple_tile;
+    float2 ripple_at_x;
+    float2 ripple_at_z;
+};
+WaterChop load_chop() {
+    ByteAddressBuffer b = read_buffer(push.data);
+    const uint at = push.swell_offset - k_bed_bytes - k_chop_bytes;
+    WaterChop c;
+    c.move = b.Load3(at);
+    c.lean = b.Load3(at + 12u);
+    c.tile = asfloat(b.Load3(at + 24u));
+    c.at_x = asfloat(b.Load3(at + 36u));
+    c.at_z = asfloat(b.Load3(at + 48u));
+    c.on = b.Load(at + 60u);
+    c.ripple = b.Load2(at + 64u);
+    c.ripple_tile = asfloat(b.Load2(at + 72u));
+    c.ripple_at_x = asfloat(b.Load2(at + 80u));
+    c.ripple_at_z = asfloat(b.Load2(at + 88u));
+    return c;
+}
+float2 chop_uv(WaterChop c, uint k, float2 xz) {
+    // (Sample i stands at i samples along, as world::Chop::height reads them: a texel's middle is half a sample on.)
+    return (xz + float2(c.at_x[k], c.at_z[k])) / c.tile[k] + 0.5 / k_chop_samples;
+}
+// How far the water at camera-relative `xz` is moved (the mesh's corners, `spacing` metres apart there):
+// a cascade whose waves the mesh cannot follow is left to the shading.
+float3 chop_move(WaterChop c, float2 xz, float spacing) {
+    float3 sum = float3(0.0, 0.0, 0.0);
+    SamplerState wrap = get_sampler(k_sampler_linear_wrap);
+    [unroll]
+    for (uint k = 0u; k < 3u; ++k) {
+        const float seen = saturate(2.0 * k_chop_middling[k] * c.tile[k] / (k_chop_mesh * spacing) - 1.0);
+        if (seen > 0.0) {
+            Texture2D<float4> t = read_texture(c.move[k]);
+            // (The level whose samples are as far apart as the mesh's corners: nothing finer wobbles them.)
+            const float level = max(log2(spacing * k_chop_samples / c.tile[k]), 0.0);
+            sum += t.SampleLevel(wrap, chop_uv(c, k, xz), level).xyz * seen;
+        }
+    }
+    return sum;
+}
+// The chop's surface at `xz` for a pixel `footprint` metres across: its slopes, the foam lying there (0 to 1:
+// laid where its waves folded and broke, fading since; world/chop.h), and how rough what the pixel cannot
+// show of it is (the slopes averaged away, as a tilt: each cascade's own steepness, by how much of it the
+// level read has lost).
+struct ChopHere {
+    float2 slope;
+    float rough;
+    float pinch; // how far the moves draw the surface apart there (under 0: together, a crest)
+};
+ChopHere chop_at(WaterChop c, float2 xz, float footprint) {
+    ChopHere h;
+    h.slope = float2(0.0, 0.0);
+    float pinch = 0.0;
+    float lost = 0.0;
+    SamplerState wrap = get_sampler(k_sampler_linear_wrap);
+    [unroll]
+    for (uint k = 0u; k < 3u; ++k) {
+        const float level = clamp(log2(max(footprint, 1e-4) * k_chop_samples / c.tile[k]), 0.0, 7.0);
+        const float2 uv = chop_uv(c, k, xz);
+        Texture2D<float4> lean = read_texture(c.lean[k]);
+        const float4 l = lean.SampleLevel(wrap, uv, level);
+        h.slope += l.xy;
+        pinch += l.z;
+        // (Each level up loses about a third of the cascade's slopes: by the fifth they are all roughness.)
+        const float gone = l.w * saturate(level / 5.0);
+        lost += gone * gone;
+    }
+    h.rough = k_chop_rough * sqrt(lost);
+    h.pinch = pinch;
+    // Where the water is drawn together its slopes steepen with it.
+    h.slope /= clamp(1.0 + 0.5 * pinch, 0.5, 1.5);
+    return h;
+}
+
+// One of the ripples' fields at a place in it (metres), a pixel `footprint` wide: its slopes, of a root
+// mean square of one (far off they average away with the levels).
+float2 ripple_read(WaterChop c, uint r, float2 place, float footprint) {
+    Texture2D<float4> field = read_texture(c.ripple[r]);
+    const float level = clamp(log2(max(footprint, 1e-4) * k_chop_samples / c.ripple_tile[r]), 0.0, 7.0);
+    const float4 l = field.SampleLevel(get_sampler(k_sampler_linear_wrap), place / c.ripple_tile[r] + 0.5 / k_chop_samples, level);
+    return l.xy / max(l.w, 1e-4);
+}
+// The ripples on water that is no wind sea, at `xz` (camera-relative; `world` its place in the world, wrapped
+// as the sky's) where it runs at `flow`: slopes (of a root mean square of about one: the caller's to scale)
+// read from a real sea's (world/chop.h's chop_ripples), not made up of a few sines. Still water: each field
+// slid one way a tile every turn of the surf's clock (so nothing jumps as it starts again; about the speed
+// waves of their lengths run at), and again smaller, turned and slid the other way, so the two never repeat
+// together within sight. Running water: carried down with the flow from two starts half a turn of the
+// flow's clock apart, cross-faded, as flowing_normal's waves are; slow water is both, by its speed (so
+// nothing stands still or jumps where a river slows into a lake).
+float2 ripple_slope(WaterChop c, float2 xz, float2 world, float2 flow, float footprint) {
+    const float speed = length(flow);
+    const float running = smoothstep(0.0, 1.5, speed);
+    const float2 share = float2(0.75, 0.65);
+    float2 still = float2(0.0, 0.0);
+    float2 carried = float2(0.0, 0.0);
+    if (running < 1.0) {
+        const float t = saturate(push.surf_clock / k_surf_period);
+        // (Turned by k_ripple_turn and 0.73 the size: its slopes turned back and as much steeper.)
+        const float2 turn = float2(cos(k_ripple_turn), sin(k_ripple_turn));
+        const float2 turned = float2(turn.x * world.x + turn.y * world.y, turn.x * world.y - turn.y * world.x) / 0.73;
+        [unroll]
+        for (uint r = 0u; r < 2u; ++r) {
+            const float2 slid = float2(t * c.ripple_tile[r], 0.0);
+            const float2 a = ripple_read(c, r, xz + float2(c.ripple_at_x[r], c.ripple_at_z[r]) + slid, footprint);
+            const float2 b = ripple_read(c, r, turned - slid, footprint / 0.73);
+            still += (a + float2(turn.x * b.x - turn.y * b.y, turn.y * b.x + turn.x * b.y)) * (0.70710678 * share[r]);
+        }
+    }
+    if (running > 0.0) {
+        const float t0 = saturate(push.flow_clock / k_flow_period);
+        const float t1 = frac(t0 + 0.5);
+        const float w = abs(2.0 * t0 - 1.0);
+        const float2 xz0 = xz - flow * ((t0 - 0.5) * k_flow_period);
+        const float2 xz1 = xz - flow * ((t1 - 0.5) * k_flow_period) + float2(3.7, -2.3);
+        [unroll]
+        for (uint r = 0u; r < 2u; ++r) {
+            const float2 at = float2(c.ripple_at_x[r], c.ripple_at_z[r]);
+            carried += lerp(ripple_read(c, r, xz0 + at, footprint), ripple_read(c, r, xz1 + at, footprint), w) * share[r];
+        }
+        carried *= rsqrt(max((1.0 - w) * (1.0 - w) + w * w, 0.5));
+    }
+    return lerp(still, carried, running);
+}
 
 struct WaterBed {
     uint table;
@@ -603,6 +759,7 @@ struct WaterVaryings {
     float shoal : SHOAL;    // the swell's share left here (1 over deep water; none on dry ground)
     float4 breaker : BREAKER; // a sea's breakers: the wave's rise a metre along x, z; waves by depth and clock; depth in breaking depths
     float4 lip : LIP;       // how much of the breakers holds; a lip's drawing: along it (0 crest to 1 edge), thrown (0 to 1), 1 where left out
+    float3 chop : CHOP;     // a sea's place before the chop moved it (camera-relative x, z), and the chop's share there (0: none)
     float kept : SV_ClipDistance0; // under 0 at a corner left out of the lips' drawing: its triangles are cut away there
 };
 
@@ -651,6 +808,7 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
     float shoal = 1.0;
     float4 breaker = float4(0.0, 0.0, 0.0, 0.0);
     float4 lip = float4(0.0, 0.0, 0.0, 0.0);
+    float3 chop = float3(0.0, 0.0, 0.0);
     bool gone = false;
     if ((look & k_swell_bit) != 0u) {
         // Risen or fallen with the swell, by its look's waves.
@@ -671,18 +829,31 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
         }
         const float rode = swell_at(p.xz, waves).height * shoal;
         p.y += rode;
+        chop = float3(p.xz, 0.0);
+        const WaterChop wind_sea = load_chop();
+        float3 chopped = float3(0.0, 0.0, 0.0);
+        if ((wind_sea.on & 1u) != 0u) {
+            // The wind's shorter waves over the swell, dying away over the shallows with it (what rides the
+            // swell without being the sea's own mesh, a river's plume: as its 2 m triangles can follow).
+            chop.z = shoal * saturate(waves);
+            chopped = chop_move(wind_sea, p.xz, push.sea_on != 0u ? max(k_swell_mesh * r, 0.025) : 2.0) * chop.z;
+            p += chopped;
+        }
         if (push.sea_on == 2u && !bedded) {
             gone = true;
         }
         if (bedded) {
-            const Breaking k = breaking(bed, p.xz, still, waves, asfloat(b.Load(look_at + 32u)), ground, rise);
+            // (The breakers at the corner's own place: where the chop moved it is not where its wave is.)
+            const Breaking k = breaking(bed, chop.xy, still, waves, asfloat(b.Load(look_at + 32u)), ground, rise);
             breaker = float4(k.slope, k.cycles, k.deep);
             lip = float4(k.on, 0.0, 0.0, 0.0);
             if (push.sea_on == 2u) {
                 // The lips' drawing: a corner on its wave's lip, or left out.
-                gone = k.lip_on == 0.0;
-                p = k.lip;
-                p.y += rode; // (the lip rides the swell its wave does)
+                // (Past k_lip_far the mesh's triangles are metres long: a lip there was a row of white ticks
+                // standing off the shore, PC water_ocean9.)
+                gone = k.lip_on == 0.0 || r > k_lip_far;
+                p = k.lip + chopped;
+                p.y += rode; // (the lip rides the swell and the chop its wave does)
                 breaker.xy = k.shoreward * k.lip_slope;
                 lip = float4(k.on * k.lip_on, k.lip_along, k.lip_thrown, gone ? 1.0 : 0.0);
             } else {
@@ -712,6 +883,7 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
     o.shoal = shoal;
     o.breaker = breaker;
     o.lip = lip;
+    o.chop = chop;
     // (A triangle with a corner left out is cut back to nearly nothing at its kept corners: stretched to
     // that corner off the screen it lay over the sea as a sheet, PC water_ocean1.)
     o.kept = gone ? -1.0 : 1.0e-4;
@@ -891,7 +1063,7 @@ float whitecap_foam(float share, float z, float crest, float waves, float footpr
     const float resolved = smoothstep(0.2, 0.25, spread);
     const float on_crest = saturate((crest - line) / 0.02) * strength;
     float foam = lerp(share, on_crest, resolved);
-    if (placed) {
+    if (placed && foam > 0.0) {
         const float f = clock / k_rain_cycle;
         const float2 drift = wind * 0.6; // metres a second the breakup drifts
         const float2 at0 = at - drift * clock;
@@ -1239,16 +1411,34 @@ float3 course_foam(float2 place, float speed, float footprint) {
         const float fine = course_noise(p, float2(2.0, 1.0), 73u) - 0.5;
         const float2 q = p + k_course_warp * float2(course_noise(p, float2(8.0, 4.0), 71u) - 0.5 + 0.3 * fine,
                                                     course_noise(p, float2(8.0, 4.0), 75u) - 0.5 - 0.3 * fine);
-        const float o0 = lerp(0.5, course_noise(q, k_froth_cell, 93u), seen.x);
-        const float o1 = lerp(0.5, course_noise(q + float2(0.0, 3.1), 0.5 * k_froth_cell, 95u), seen.y);
-        const float o2 = lerp(0.5, course_noise(q + float2(0.0, 6.2), 0.25 * k_froth_cell, 97u), seen.z);
-        const float o3 = lerp(0.5, course_noise(q + float2(0.0, 9.3), 0.125 * k_froth_cell, 99u), seen.w);
+        // (An octave the pixel has outgrown is its mean: not worked out.)
+        const float o0 = seen.x > 0.0 ? lerp(0.5, course_noise(q, k_froth_cell, 93u), seen.x) : 0.5;
+        const float o1 = seen.y > 0.0 ? lerp(0.5, course_noise(q + float2(0.0, 3.1), 0.5 * k_froth_cell, 95u), seen.y) : 0.5;
+        const float o2 = seen.z > 0.0 ? lerp(0.5, course_noise(q + float2(0.0, 6.2), 0.25 * k_froth_cell, 97u), seen.z) : 0.5;
+        const float o3 = seen.w > 0.0 ? lerp(0.5, course_noise(q + float2(0.0, 9.3), 0.125 * k_froth_cell, 99u), seen.w) : 0.5;
         froth[k] = o0 * 0.4 + o1 * 0.27 + o2 * 0.19 + o3 * 0.14;
         patch[k] = lerp(0.5, course_noise(q, k_froth_patch, 91u), patch_seen);
         lace[k] = 1.0 - abs(2.0 * (0.6 * o0 + 0.4 * o1) - 1.0);
     }
     return float3(course_faded(froth[0], froth[1], second, 1.3), course_faded(patch[0], patch[1], second, 1.2),
                   lerp(0.5, lerp(lace[0], lace[1], second), seen.x * seen.y));
+}
+
+// Foam lying on still water at `place` (x wrapped at the course's period): course_foam's froth (x) and lace
+// (y) from one pattern that stays as it is (course_foam's two, cross-faded on the surf's clock, re-form where
+// they lie every few seconds), and how much of the pattern a pixel `footprint` wide still shows (z).
+float3 lying_foam(float2 place, float footprint) {
+    const float4 seen = saturate(2.0 - footprint / (float4(1.0, 0.5, 0.25, 0.125) * k_froth_cell.y));
+    const float fine = course_noise(place, float2(2.0, 1.0), 73u) - 0.5;
+    const float2 q = place + k_course_warp * float2(course_noise(place, float2(8.0, 4.0), 71u) - 0.5 + 0.3 * fine,
+                                                    course_noise(place, float2(8.0, 4.0), 75u) - 0.5 - 0.3 * fine);
+    // (An octave the pixel has outgrown is its mean: not worked out.)
+    const float o0 = seen.x > 0.0 ? lerp(0.5, course_noise(q, k_froth_cell, 93u), seen.x) : 0.5;
+    const float o1 = seen.y > 0.0 ? lerp(0.5, course_noise(q + float2(0.0, 3.1), 0.5 * k_froth_cell, 95u), seen.y) : 0.5;
+    const float o2 = seen.z > 0.0 ? lerp(0.5, course_noise(q + float2(0.0, 6.2), 0.25 * k_froth_cell, 97u), seen.z) : 0.5;
+    const float o3 = seen.w > 0.0 ? lerp(0.5, course_noise(q + float2(0.0, 9.3), 0.125 * k_froth_cell, 99u), seen.w) : 0.5;
+    const float froth = saturate(0.5 + (o0 * 0.4 + o1 * 0.27 + o2 * 0.19 + o3 * 0.14 - 0.5) * 1.3);
+    return float3(froth, lerp(0.5, 1.0 - abs(2.0 * (0.6 * o0 + 0.4 * o1) - 1.0), seen.x * seen.y), seen.x);
 }
 
 // A fall's sheet's pattern where the water `across` metres from its left edge left the lip at `left` seconds
@@ -1635,7 +1825,35 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // (A river's plume out on a sea, riding its swell: the sea's waves stay the sea's, not carried by the
     // plume's current. Carried, the pattern slid metres within the plume's edge, where the current starts,
     // and the plume showed as a slab with a rim on the sea, PC water_light4.)
-    float3 n = flowing_normal(p.xz, (i.look & k_swell_bit) != 0u ? float2(0.0, 0.0) : flow, footprint, scale, crest);
+    // A sea under the wind's chop: its slopes and the foam lying on it from the chop's fields, at the place the
+    // water came from (the made-up ripples left only for what is finer than the fields' samples).
+    ChopHere wind_sea;
+    wind_sea.slope = float2(0.0, 0.0);
+    wind_sea.pinch = 0.0;
+    wind_sea.rough = 0.0;
+    if (i.chop.z > 0.0) {
+        wind_sea = chop_at(load_chop(), i.chop.xy, footprint);
+        wind_sea.slope *= i.chop.z;
+        wind_sea.pinch *= i.chop.z;
+        wind_sea.rough *= i.chop.z;
+    }
+    // Water that is no wind sea here (a lake, a river, a sea's shallows): ripples from a real sea's slopes,
+    // the made-up waves left only for the longer ones.
+    const WaterChop fields = load_chop();
+    const float2 carried = (i.look & k_swell_bit) != 0u ? float2(0.0, 0.0) : flow;
+    // (Not a sea's own water with the chop off: that is the swell's few long waves alone.)
+    const bool plain_sea = (i.look & k_swell_bit) != 0u && (fields.on & 1u) == 0u;
+    const float rippled = (fields.on & 2u) != 0u && !plain_sea ? 1.0 - saturate(i.chop.z) : 0.0;
+    float3 n = flowing_normal(p.xz, carried, footprint,
+                              scale * lerp(1.0, k_chop_ripples, saturate(i.chop.z)) * lerp(1.0, k_ripple_left, rippled), crest);
+    if (i.chop.z > 0.0) {
+        n = normalize(n / max(n.y, 1e-3) - float3(wind_sea.slope.x, 0.0, wind_sea.slope.y));
+    }
+    if (rippled > 0.0 && scale > 0.0) {
+        const float2 ripples = ripple_slope(fields, p.xz, sky.place + p.xz, carried, footprint) *
+                               (rippled * scale * lerp(k_ripple_still, k_ripple_run, saturate(length(carried) / k_ripple_full)));
+        n = normalize(n / max(n.y, 1e-3) - float3(ripples.x, 0.0, ripples.y));
+    }
     // Rain's rings where the sky is open over the water (the cover map's
     // shelter, where it is made; push.rain is 0 with the sky's weather off
     // or rain not drawn falling).
@@ -1746,8 +1964,11 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         // (A pixel's width on a level bed there.)
         const float bed_footprint = bed_distance * 2.0 / max(f.p11 * f.height, 1e-6) /
                                     max(abs(bed_point.y) / max(bed_distance, 1e-6), 0.05);
-        gather = lerp(1.0, caustic(bed_point.xz, bed_under, bed_footprint, scale, l), caustic_weight(f, sun));
-        gather = lerp(gather, 1.0, frozen); // (no waves on ice to gather it)
+        // (Not worked out under ice, nor so deep that under a hundredth of it is left.)
+        if (frozen < 1.0 && bed_under < 5.0 * k_caustic_fade) {
+            gather = lerp(1.0, caustic(bed_point.xz, bed_under, bed_footprint, scale, l), caustic_weight(f, sun));
+            gather = lerp(gather, 1.0, frozen); // (no waves on ice to gather it)
+        }
     }
     // The water's own colour, lit by the sun and the sky (as a rough
     // surface would be lit under the surface), where its depth hides what is under it.
@@ -1761,7 +1982,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float shore = saturate(1.0 - bed_depth / (push.sea_on != 0u ? k_foam_depth : k_foam_still_depth));
     // The edge, lapping (with waves only; in and out at a place's own phase along the shore).
     // (k_lap_period is surf_clock's wrap: the lap runs on smoothly over it.)
-    const float lap = 0.5 + 0.5 * sin(6.2831853 * (push.surf_clock / k_lap_period + weather_noise(at, 3.0, 71u)));
+    // (Its phase only where the water is shallow enough for the edge to reach.)
+    const float lap = 0.5 + 0.5 * sin(6.2831853 * (push.surf_clock / k_lap_period + (bed_depth < 2.0 * k_edge_depth ? weather_noise(at, 3.0, 71u) : 0.0)));
     const float edge_depth = k_edge_depth * lerp(1.0, lerp(1.0 - k_lap, 1.0 + k_lap, lap), saturate(look.waves));
     // (Never on running white water or a steep face: a fall's foot on its rocks stays white.)
     const float edge = max(smoothstep(0.0, 1.0, bed_depth / max(edge_depth, 1e-3)),
@@ -1885,15 +2107,21 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         }
         const float x = i.breaker.w - a * k_surf_spacing / break_depth;
         // (The river's froth, standing: bent wisps and lace, not the soft blobs plain noise gave, PC water_ocean1.)
-        const float3 wisps = course_foam(at - k_course_period * floor(at / k_course_period), 0.0, footprint);
-        const float froth = saturate(wisps.x + (wisps.z - 0.6) * 0.5);
-        const float patch = wisps.y;
+        // (One pattern that stays as it lies, lying_foam: half course_foam's noise, and it does not re-form.)
+        const float2 surf_at = float2(at.x - k_course_period * floor(at.x / k_course_period), at.y);
+        const float3 wisps = lying_foam(surf_at, footprint);
+        const float froth = saturate(wisps.x + (wisps.y - 0.6) * 0.5);
+        const float patch_seen = saturate(2.0 - footprint / k_froth_patch.y);
+        const float patch = patch_seen > 0.0 ? lerp(0.5, saturate(0.5 + (course_noise(surf_at, k_froth_patch, 91u) - 0.5) * 1.2), patch_seen) : 0.5;
         float white = 0.0;
         if (lip_drawn) {
             // The lip: glassy where it leaves the crest, torn white toward its edge.
             // (And where it joins the crest, the crest's cap.)
             // (White from a tenth along it, it was a grey band rolled over the wave: PC water_ocean3.)
-            white = max(smoothstep(0.2, 0.55, i.lip.y + (froth - 0.5) * 0.6), 0.7 * (1.0 - smoothstep(0.0, 0.06, i.lip.y)));
+            // (With the mesh fine near the eye the lip is a smooth curl, PC water_ocean6: glass from its root
+            // to past its top, white from there, sooner the further it has been thrown.)
+            white = max(smoothstep(0.4 - 0.2 * i.lip.z, 0.75 - 0.2 * i.lip.z, i.lip.y + (froth - 0.5) * 0.6),
+                        0.7 * (1.0 - smoothstep(0.0, 0.06, i.lip.y)));
         } else if (x > 0.0 && x < 1.2) {
             const float broken = 1.0 - smoothstep(k_lip_to, 1.0, x);
             const float starting = 1.0 - smoothstep(1.0, 1.2, x);
@@ -1906,8 +2134,56 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float theirs = saturate(max(white, lying) * 1.7 - 0.55 + (froth - 0.5) * 1.8) * saturate(look.waves) * look.surf;
         surf_foam = lerp(surf_foam, theirs, saturate(i.lip.x * 3.0));
     }
-    const float caps = whitecap_foam(push.whitecaps, push.whitecap_z, crest, look.waves, footprint, at, sky_on, sky.wind,
-                                     push.rain_clock);
+    // (Under the chop the whitecaps are the foam its own waves lay, below: the made-up ones, soft patches by
+    // the made-up waves' crests, lay over them as smooth grey ovals, PC water_ocean9.)
+    float caps = i.chop.z < 1.0 ? whitecap_foam(push.whitecaps, push.whitecap_z, crest, look.waves, footprint, at, sky_on, sky.wind,
+                                                push.rain_clock) * (1.0 - saturate(i.chop.z)) : 0.0;
+    // Where the chop folded the surface over itself it broke: the foam it laid (thick and whole where it
+    // has just broken, thinning to torn lace as it fades) lies on the water it was laid on, drawn through the
+    // rivers' foam pattern there. More of it under some gusts than others (the fields repeat; the gusts do
+    // not), and past where a pixel shows the pattern the sea carries the foam's share evenly.
+    if (i.chop.z > 0.0) {
+        const float2 lies = sky.place + i.chop.xy;
+        // (The fields' samples are three quarters of a metre apart, and foam read straight from them lay in
+        // smooth grey ovals, PC water_ocean9: the place read is pushed about by a metre of noise so its edges
+        // tear, and even the thickest foam is drawn through the lace, never as a whole sheet.)
+        SamplerState wrap = get_sampler(k_sampler_linear_wrap);
+        // (First whether any foam lies near at all, read where it is two levels coarser: most of the sea has
+        // none, and the rest is not worked out there.)
+        float near_foam = 0.0;
+        [unroll]
+        for (uint g = 0u; g < 2u; ++g) {
+            const float level = clamp(log2(max(footprint, 1e-4) * k_chop_samples / fields.tile[g]), 0.0, 7.0);
+            Texture2D<float4> move = read_texture(fields.move[g]);
+            near_foam = max(near_foam, move.SampleLevel(wrap, chop_uv(fields, g, i.chop.xy), min(level + 2.0, 7.0)).w);
+        }
+        float lying = 0.0;
+        if (near_foam > 0.002) {
+            // (The push fades as a pixel outgrows it: there it only made noise.)
+            const float2 torn_at = i.chop.xy +
+                (float2(weather_noise(lies, 1.7, 85u), weather_noise(lies, 1.7, 87u)) - 0.5) * (2.4 * saturate(2.0 - footprint / 0.85)) +
+                (float2(weather_noise(lies, 0.45, 81u), weather_noise(lies, 0.45, 83u)) - 0.5) * (0.7 * saturate(2.0 - footprint / 0.22));
+            [unroll]
+            for (uint k = 0u; k < 2u; ++k) {
+                const float level = clamp(log2(max(footprint, 1e-4) * k_chop_samples / fields.tile[k]), 0.0, 7.0);
+                Texture2D<float4> move = read_texture(fields.move[k]);
+                lying = max(lying, move.SampleLevel(wrap, chop_uv(fields, k, torn_at), level).w);
+            }
+        }
+        const float lain = lying > 0.0 ? saturate(lying * i.chop.z * (0.4 + 1.2 * weather_noise(lies, 160.0, 89u))) : 0.0;
+        const float seen = saturate(2.0 - footprint / k_froth_cell.y);
+        float white = lain;
+        if (seen > 0.0) {
+            float torn = 0.0;
+            // (Under this the lace's holes take it all: the pattern is not read.)
+            if (lain > 0.06) {
+                const float3 lace = lying_foam(float2(lies.x - k_course_period * floor(lies.x / k_course_period), lies.y), footprint);
+                torn = saturate((lain * 1.15 - (1.0 - saturate(0.55 * lace.x + 0.55 * lace.y)) * 1.35) * 3.0);
+            }
+            white = lerp(lain, torn, seen);
+        }
+        caps = max(caps, white);
+    }
     // Round what stands in it: broken up by lumps of froth carried off with the flow.
     float parted_foam = 0.0;
     if (obstacle_foam > 0.02) {
@@ -2028,36 +2304,67 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                     ray = clamp(1.0 / max(nearness, 1e-9) - to_here, k_planar_ray_least, k_planar_ray_sky);
                 }
             }
-            const float3 along = p + r_up * ray;
-            const float3 under = along - e.planar_plane.xyz * (2.0 * (dot(e.planar_plane.xyz, along) + e.planar_plane.w));
-            const float4 clip = to_clip(f, under);
-            if (clip.w > 1e-4) {
-                const float2 uv = clamp(float2(0.5 - 0.5 * clip.x / clip.w, 0.5 - 0.5 * clip.y / clip.w), e.planar_box.xy, e.planar_box.zw);
+            // The mirrored view along the waves' mirror direction, smeared by the ripples too small to draw:
+            // seven looks, five spread up and down the way the surface's tilt throws the image (twice the
+            // tilt: a reflection on rough water is a streak toward the eye) and two to the sides, by how much
+            // the surface leans here. (One sharp look, moved about by the swell's lean, drew the trees over
+            // the sea as swirls of camouflage, PC water_ocean2 to 7; the owner: "still doesn't look
+            // realistic". Still water leans nowhere: its mirror stays sharp.)
+            {
+                const float tilt = length(n.xz) / max(n.y, 0.2) + wind_sea.rough;
+                const float rough = min(k_streak_still + k_streak_lean * tilt, k_streak_most);
+                const float3 side = normalize(float3(-v.z, 0.0, v.x) + float3(1e-6, 0.0, 0.0));
                 Texture2D<float4> image = read_texture(e.planar);
                 Texture2D<float> image_depth = read_texture_float(e.planar_depth);
                 uint image_w, image_h;
                 image.GetDimensions(image_w, image_h);
                 const float2 size = float2(image_w, image_h);
-                // (Texel middles; the box holds the uv half a texel inside what was drawn.)
-                const float2 at_texel = uv * size - 0.5;
-                const int2 corner = int2(floor(at_texel));
-                const float2 part = at_texel - float2(corner);
                 const int2 first = int2(floor(e.planar_box.xy * size));
                 const int2 last = int2(floor(e.planar_box.zw * size));
                 float3 sum = float3(0.0, 0.0, 0.0);
                 float drawn = 0.0;
-                for (int tap = 0; tap < 4; ++tap) {
-                    const int2 step = int2(tap & 1, tap >> 1);
-                    const int2 texel = clamp(corner + step, first, last);
-                    const float weight = (step.x != 0 ? part.x : 1.0 - part.x) * (step.y != 0 ? part.y : 1.0 - part.y);
-                    const float covered = image_depth.Load(int3(texel, 0)) > 0.0 ? weight : 0.0;
-                    sum += image.Load(int3(texel, 0)).rgb * covered;
-                    drawn += covered;
+                float weighed = 0.0;
+                for (int look_at = 0; look_at < 7; ++look_at) {
+                    // (Up and down: -1.5, -0.75, 0, 0.75, 1.5 of it; to the sides 0.6.)
+                    const float up_by = look_at < 5 ? (float(look_at) - 2.0) * 0.75 : 0.0;
+                    const float side_by = look_at < 5 ? 0.0 : (look_at == 5 ? -0.6 : 0.6);
+                    const float share = look_at < 5 ? exp(-0.5 * up_by * up_by) : 0.6;
+                    float3 way = r_up + float3(0.0, 2.0 * rough * up_by, 0.0) + side * (2.0 * rough * side_by);
+                    way = normalize(float3(way.x, max(way.y, 0.01), way.z));
+                    const float3 along = p + way * ray;
+                    const float3 under = along - e.planar_plane.xyz * (2.0 * (dot(e.planar_plane.xyz, along) + e.planar_plane.w));
+                    const float4 clip = to_clip(f, under);
+                    if (!(clip.w > 1e-4)) {
+                        continue;
+                    }
+                    const float2 uv = clamp(float2(0.5 - 0.5 * clip.x / clip.w, 0.5 - 0.5 * clip.y / clip.w), e.planar_box.xy, e.planar_box.zw);
+                    // (Texel middles; the box holds the uv half a texel inside what was drawn. The middle look
+                    // weighs the four texels round it, so a still mirror is as sharp as before; the others
+                    // take the nearest.)
+                    const float2 at_texel = uv * size - 0.5;
+                    const int2 corner = int2(floor(at_texel));
+                    const float2 part = at_texel - float2(corner);
+                    weighed += share;
+                    if (look_at == 2) {
+                        for (int tap = 0; tap < 4; ++tap) {
+                            const int2 step = int2(tap & 1, tap >> 1);
+                            const int2 texel = clamp(corner + step, first, last);
+                            const float weight = (step.x != 0 ? part.x : 1.0 - part.x) * (step.y != 0 ? part.y : 1.0 - part.y);
+                            const float covered = image_depth.Load(int3(texel, 0)) > 0.0 ? weight * share : 0.0;
+                            sum += image.Load(int3(texel, 0)).rgb * covered;
+                            drawn += covered;
+                        }
+                    } else {
+                        const int2 texel = clamp(int2(floor(at_texel + 0.5)), first, last);
+                        const float covered = image_depth.Load(int3(texel, 0)) > 0.0 ? share : 0.0;
+                        sum += image.Load(int3(texel, 0)).rgb * covered;
+                        drawn += covered;
+                    }
                 }
                 if (drawn > 1e-4) {
                     // (Faded out over the image's last tenth: its box's edge was a hard line where the voxel
-                    // cone's blocky light took over.)
-                    planar = e.planar_fade * on_plane * drawn * saturate((1.0 - box) * 10.0);
+                    // cone's blocky light took over. Looks that saw nothing drawn leave their share to the sky.)
+                    planar = e.planar_fade * on_plane * (drawn / max(weighed, 1e-4)) * saturate((1.0 - box) * 10.0);
                     planar_light = min(sum / drawn, float3(60000.0, 60000.0, 60000.0));
                 }
             }
@@ -2148,7 +2455,20 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // The water's own light (all but what comes from under it).
     // (At the edge the surface fades into the bed seen through it: mirror, glint and lamps with it.)
     const float fresnel_e = fresnel * edge;
-    const float3 body = lerp(deep, foam_light * k_aerated_light, aerated * k_aerated);
+    // The sun through the waves' peaks: looking toward it, a face tilted to the eye is a thin wedge of water
+    // the light comes through, coloured by the couple of metres of water it crossed (the glow along the
+    // crests of a backlit sea).
+    float3 through_peaks = float3(0.0, 0.0, 0.0);
+    if (i.chop.z > 0.0 && sun > 0.0) {
+        const float toward = pow(saturate(dot(v, l)), 3.0);
+        // (Peaks, where the water is drawn together, not troughs; and what leans the pixel cannot show.)
+        const float lean_to_eye = saturate(-(n.x * v.x + n.z * v.z) / max(n.y, 0.05) / k_peak_slope);
+        const float facing = saturate(lean_to_eye * lean_to_eye + wind_sea.rough * wind_sea.rough / (k_peak_slope * k_peak_slope));
+        const float peak = saturate(0.35 - 2.5 * wind_sea.pinch);
+        through_peaks = f.sun_light.rgb * exp(-extinction * k_peak_water) *
+                        (k_peak_glow * sun * toward * facing * peak * (1.0 - saturate(foam)));
+    }
+    const float3 body = lerp(deep + through_peaks, foam_light * k_aerated_light, aerated * k_aerated);
     float3 own = lerp(body * (1.0 - fresnel_e) + (mirrored * fresnel + glint + lamps) * edge, foam_light, foam);
     // Ice over it: lit as a rough surface (clear ice darker: the light goes
     // on into the water), a mirror where no snow lies, the sun's glint a

@@ -107,8 +107,8 @@ void register_checkpoint_commands(ai::CommandRegistry& registry, EditorState& st
              }
              c.name = name;
              if (!std::isfinite(c.position.x) || !std::isfinite(c.position.y) || !std::isfinite(c.position.z) ||
-                 std::abs(c.position.x) > 1e7 || std::abs(c.position.y) > 1e7 || std::abs(c.position.z) > 1e7) {
-                 return CommandResult::failure("position is no place (numbers within 10,000 km)");
+                 std::abs(c.position.x) > k_world_reach || std::abs(c.position.y) > k_world_reach || std::abs(c.position.z) > k_world_reach) {
+                 return CommandResult::failure("position is no place (numbers within 100,000 km)");
              }
              float yaw = args.contains("yaw") ? args["yaw"].get<float>() : c.yaw_degrees;
              if (!std::isfinite(yaw)) yaw = 0.0f;

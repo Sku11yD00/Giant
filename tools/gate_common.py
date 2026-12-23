@@ -6,7 +6,9 @@ Gates run on a real GPU (the owner's PC), in a visible window (not
 commands, a frame each. Options after the editor's path go to it: with
 --background the window is drawn and timed as usual but never takes the
 focus and opens under the other windows, so a gate can run beside
-someone's work.
+someone's work. A flight with frames nobody saw (the window minimised or not
+drawable, as behind a sleeping display: get_engine_info's window.unseen_frames)
+is refused: their times are not the speed on screen.
 
 A flight with hitches prints where the main thread's time went in them
 (their phases, from get_engine_info's phases_since). With
@@ -452,7 +454,9 @@ class Editor:
         self.typicals = []
         self.held = []
         self.slow_over_ms = slow_over(os.environ.get("GIANT_GATE_SLOW_MS"), P99_LIMIT_MS if self.real_gpu() else 25.0)
-        return self.tool("get_engine_info")["frame_times"]["recorded"]
+        info = self.tool("get_engine_info")
+        self.unseen_before = info.get("window", {}).get("unseen_frames", 0)  # (none told by an older editor)
+        return info["frame_times"]["recorded"]
 
     def read_frames(self, times, recorded, stop=0):
         """The frames since the editor's count `recorded` (it keeps its last 240: read at least that
@@ -475,7 +479,14 @@ class Editor:
         return times, now["recorded"]
 
     def end_frames(self, times):
-        """After the last read_frames: says what was held, and writes the frames out where asked."""
+        """After the last read_frames: says what was held, and writes the frames out where asked.
+        Frames nobody saw (the window minimised, or not drawable, e.g. behind a sleeping display) are no
+        measure of the speed on screen: a run that had any is refused."""
+        unseen = self.tool("get_engine_info").get("window", {}).get("unseen_frames", 0) - getattr(self, "unseen_before", 0)
+        if unseen > 0:
+            raise RuntimeError(f"{unseen} of the timed frames were drawn unseen (the window was minimised or could not be "
+                               "drawn to: is the screen asleep?). Their times are not the speed on screen: wake the "
+                               "screen, restore the window and run again")
         if self.held:
             print(f"{self.name}: {len(self.held)} frames were held by the window being handled (moved, sized, its "
                   f"title bar held or its focus changed, or the desktop's own doing: {sum(self.held) / 1000.0:.1f} s in all, the longest "

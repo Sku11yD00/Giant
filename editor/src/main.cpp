@@ -32,6 +32,7 @@
 // --muted starts the run with every sound muted (the gates and probes, beside someone's own
 // work): the toolbar's speaker button, Ctrl+M or mute_sounds lets them be heard again. Not kept.
 #include "chat_bridge.h"
+#include "unseen_frames.h"
 #include "editor_commands.h"
 #include "lakes_filling.h"
 #include "live_snapshot.h"
@@ -48,6 +49,7 @@
 #include "particle_world.h"
 #include "event_effects.h"
 #include "water_falls.h"
+#include "water_surf.h"
 #include "water_rocks.h"
 #include "weather_effects.h"
 #include "ui/imgui_layer.h"
@@ -95,6 +97,7 @@
 #include "water_shore.h"
 #include "river_below.h"
 #include "water_wake.h"
+#include "giant/world/chop.h"
 #include "giant/world/water.h"
 #include "weather_state.h"
 #include "path_draw_tool.h"
@@ -746,6 +749,8 @@ int run(const Options& options) {
     double swash_kept = 0.0;        // the sea's swash as the shore map was last asked for it
     u64 shore_scene = 0;            // the scene it is of (EditorState::scene_generation)
     state.water_falls = &water_falls;
+    editor::WaterSurf water_surf; // spray where a sea's breakers' lips land
+    state.water_surf = &water_surf;
     editor::WaterRocks water_rocks; // what stands in running water, parting it
     state.water_rocks = &water_rocks;
     editor::NavState nav(renderer.get(), &meshes, &scatter); // after what it reads
@@ -1022,6 +1027,13 @@ int run(const Options& options) {
     editor::WaterMeshes water_meshes;    // the scene's lakes, rivers and sea, drawn
     double water_seconds = 0.0;          // the waves' clock (the game's time)
     world::SwellTrack swell_track;       // the sea's swell following the wind
+    world::Chop sea_chop;                // the wind's shorter waves over it (made only while a sea with waves shows)
+    JobSystem chop_jobs{2};              // (made beside the frame's own work: begun when the waves' clock moves, waited for when the frame is recorded)
+    bool chop_begun = false;
+    // Ripples for water that is no wind sea: made once (the renderer copies them the first frame it draws water).
+    const std::array<world::ChopField, world::k_ripple_fields> water_ripples = world::chop_ripples();
+    static_assert(render::k_water_ripple_fields == world::k_ripple_fields);
+    static_assert(render::k_water_chop_cascades == world::k_chop_cascades && render::k_water_chop_size == world::k_chop_size);
     static_assert(render::k_swell_waves == world::k_swell_waves);
     // `scene_target`: where the scene is drawn (none: not drawn this frame, an export's frame that
     // waits); `ui_target`: where the panels are (the window). Another than the scene's (an export's
@@ -1316,6 +1328,42 @@ int run(const Options& options) {
         editor::pulse_glows(state, scene_frame.glow_entities, scene_frame.skin_glows, frame_lights);
         if (!pulses.pulsing().empty()) input.lights = frame_lights;
         input.skin_glows = scene_frame.skin_glows;
+        for (u32 r = 0; r < world::k_ripple_fields; ++r) {
+            input.water_ripples.lean[r] = water_ripples[r].lean;
+            input.water_ripples.tiles[r] = water_ripples[r].tile;
+        }
+        // The wind's chop over the seas, at the waves' clock: made while a sea with waves shows.
+        if (chop_begun && !(input.settings.water && input.settings.water_chop)) {
+            sea_chop.finish(chop_jobs);
+            chop_begun = false;
+        }
+        if (input.settings.water && input.settings.water_chop) {
+            bool sea_shows = false;
+            for (const world::Water& w : state.scene.water) {
+                sea_shows = sea_shows || (w.kind == world::WaterKind::sea && w.visible && world::swell_scale(w) > 0.0f);
+            }
+            if (!sea_shows && chop_begun) {
+                sea_chop.finish(chop_jobs);
+                chop_begun = false;
+            }
+            if (sea_shows) {
+                if (chop_begun) {
+                    sea_chop.finish(chop_jobs);
+                    chop_begun = false;
+                } else {
+                    sea_chop.update(weather.wind().velocity, water_seconds); // (a frame recorded with no step before it)
+                }
+                // (A calm: no chop, the sea drawn as without it.)
+                if (sea_chop.roughness() > 0.0f || sea_chop.foam() > 0.01f) { // (foam outlasts the wind that laid it)
+                    for (u32 c = 0; c < world::k_chop_cascades; ++c) {
+                        input.water_chop.move[c] = sea_chop.field(c).move;
+                        input.water_chop.lean[c] = sea_chop.field(c).lean;
+                        input.water_chop.tiles[c] = sea_chop.field(c).tile;
+                    }
+                    input.water_chop.version = sea_chop.version();
+                }
+            }
+        }
         // The sea's swell (floated on by physics at this same clock).
         const world::Swell& swell = swell_track.swell();
         for (u32 i = 0; i < world::k_swell_waves; ++i) {
@@ -1540,10 +1588,18 @@ int run(const Options& options) {
     auto report_start = clock::now();
     u64 report_frames = 0;
     // With --frames, give up after this many frames in a row could not be
-    // drawn, so a broken swap chain fails the run instead of hanging it.
+    // drawn, so a broken swap chain fails the run instead of hanging it (no
+    // unseen frames stand in for them: the run's count is of frames shown).
     // Minimised time does not count.
     constexpr u64 k_max_skipped_frames = 1000;
     u64 skipped_in_a_row = 0;
+    // The image an unseen frame is drawn into (see the frame's beginning below), made when one is first needed.
+    rhi::TextureHandle unseen_image;
+    u32 unseen_width = 0, unseen_height = 0;
+    bool was_unseen = false;
+    bool unseen_failed = false;
+    auto mcp_spoke = clock::now(); // when the MCP client's last message was run (it drives a minimised window's frames)
+    bool first_frame_said = false;
 
     double cpu_mark = thread_cpu_ms(); // (on Windows its first call calibrates: 5 ms)
     phase_mark = clock::now();         // setup is no frame's
@@ -1552,8 +1608,11 @@ int run(const Options& options) {
         mark(editor::FramePhase::events);
         const bool window_handled = window->take_handled();
         if (mcp_reader != nullptr) {
-            if (!editor::pump_mcp(*mcp_reader, *mcp_writer, *mcp_server, state.quit_requested) ||
-                mcp_reader->finished()) {
+            usize handled = 0;
+            const bool going = editor::pump_mcp(*mcp_reader, *mcp_writer, *mcp_server, state.quit_requested,
+                                                editor::k_mcp_most_waiting_bytes, &handled);
+            if (handled > 0) mcp_spoke = clock::now();
+            if (!going || mcp_reader->finished()) {
                 log_info("editor", "MCP client disconnected; closing");
                 break;
             }
@@ -1612,8 +1671,17 @@ int run(const Options& options) {
                 photo.forget_take();
             }
         }
-        if (window->minimized()) {
-            // Nothing to show: idle instead of spinning a CPU core.
+        // Minimised with nobody driving it: nothing to show, so idle instead of spinning a CPU core.
+        // With something that waits on frames (an MCP client that speaks: a gate, a probe, an
+        // assistant; the in-editor assistant at work; an export; a --frames run) the frames go on
+        // unseen instead: a world that never streams in fails them. (unseen_frames.h.)
+        const bool minimised = window->minimized();
+        const bool unseen_wanted =
+            minimised && editor::unseen_frames_wanted(
+                             {window->pixel_width() != 0 && window->pixel_height() != 0, mcp_reader != nullptr,
+                              std::chrono::duration<double>(clock::now() - mcp_spoke).count(), chat.busy(),
+                              cutscene_export.running(), options.max_frames != 0});
+        if (minimised && !unseen_wanted) {
             window->wait_events(100);
             chat.update(); // (Claude's work goes on behind a minimised window)
             last_frame = std::chrono::steady_clock::now();
@@ -1906,6 +1974,16 @@ int run(const Options& options) {
         physics.world().set_swell(swell_track.swell(), water_seconds);
         physics.world().set_water_obstacles(water_rocks.near_physics());
         water_seconds += game_delta;
+        // The wind's chop for the frame about to be recorded, begun now beside the rest of the frame's work.
+        if (!chop_begun && state.render_settings.water && state.render_settings.water_chop) {
+            for (const world::Water& w : state.scene.water) {
+                if (w.kind == world::WaterKind::sea && w.visible && world::swell_scale(w) > 0.0f) {
+                    sea_chop.begin(weather.wind().velocity, water_seconds, chop_jobs);
+                    chop_begun = true;
+                    break;
+                }
+            }
+        }
         // What floats rides the water that moves, as the GPU last finished it.
         const bool water_surface_read = water_wake.awake() && renderer->water_sim_surface(water_sim_surface);
         water_wake.float_on(physics.world(), water_surface_read ? &water_sim_surface : nullptr);
@@ -2124,6 +2202,24 @@ int run(const Options& options) {
         water_falls.update(effects, state.scene.water, water_meshes.version(), state.camera.position, game_delta,
                            {river_below.running() ? std::string_view(river_below.river()) : std::string_view(),
                             [&river_below](usize point) { return river_below.flow_at(point); }});
+        // Spray where the breakers' lips land (the highest visible sea with surf; the waterfalls' setting and
+        // amount switch it too: it is their kind of water).
+        {
+            render::WaterBreakers breakers;
+            double sea = 0.0;
+            if (state.render_settings.water && state.render_settings.water_breakers && water_falls.settings().on && !state.scene.terrain.empty()) {
+                bool found = false;
+                for (const world::Water& w : state.scene.water) {
+                    if (w.kind != world::WaterKind::sea || !w.visible || !(world::swell_scale(w) > 0.0f)) continue;
+                    if (!(world::surf_share(w) > 0.0f) || (found && static_cast<double>(w.level) <= sea)) continue;
+                    found = true;
+                    sea = static_cast<double>(w.level);
+                    breakers = render::water_breakers(world::swell_scale(w), world::surf_share(w), weather.wind().velocity, water_seconds);
+                }
+            }
+            water_surf.update(effects, [&state](double x, double z) { return state.scene.terrain.height_at(x, z); }, sea, breakers,
+                              state.camera.position, game_delta * static_cast<double>(std::min(water_falls.settings().amount, 1.0f)));
+        }
         // The pulses' sparkles, stones and dust (after the weather's: they never take its share), sound, shake, swell.
         editor::pulse_world(state);
         mark(editor::FramePhase::effects);
@@ -2194,35 +2290,83 @@ int run(const Options& options) {
         // (Only a plain window's size is the one to open with next time.)
         if (state.game_mode && !menus.settings().fullscreen && !window->fullscreen() && !window->maximized())
             menus.note_window(window->point_width(), window->point_height());
-        if (window->take_resized()) {
+        // (Not behind a minimised window: its screen and size are looked at again once it is restored.)
+        if (!unseen_wanted && window->take_resized()) {
             swap_chain->resize(window->pixel_width(), window->pixel_height());
         }
         // HDR output as the setting asks, and the screen looked at again once a second (the
         // window may have moved to another, or HDR been switched in Windows): the back
         // buffers are made again only when what they should be changes.
-        swap_chain->set_hdr(state.render_settings.hdr_output);
-        if (const auto now = std::chrono::steady_clock::now(); now - display_checked >= std::chrono::seconds(1)) {
+        if (!unseen_wanted) swap_chain->set_hdr(state.render_settings.hdr_output);
+        if (const auto now = std::chrono::steady_clock::now(); !unseen_wanted && now - display_checked >= std::chrono::seconds(1)) {
             display_checked = now;
             swap_chain->refresh_display();
             state.display = swap_chain->display();
         }
-        rhi::CommandList* cmd = device->begin_frame(swap_chain.get());
-        mark(editor::FramePhase::begin_frame);
+        rhi::CommandList* cmd = unseen_wanted ? nullptr : device->begin_frame(swap_chain.get());
+        // A frame nobody sees (minimised and driven, or the swap chain unusable after a failed
+        // resize): drawn into an image of its own, so the world goes on streaming in, time passes
+        // and commands that wait on frames are answered. Paced here, with no screen to wait for.
+        bool unseen = false;
         if (cmd == nullptr) {
             if (device->device_lost()) {
                 log_error("editor", "the GPU device was lost; closing");
                 return 1;
             }
-            if (options.max_frames != 0 && ++skipped_in_a_row > k_max_skipped_frames) {
-                log_error("editor", "--frames: frames keep failing to draw; giving up");
-                return 1;
-            }
-            // The swap chain is unusable after a failed resize: try again at
-            // the current size, and wait a little so a lasting failure idles.
             window->wait_events(16);
-            swap_chain->resize(window->pixel_width(), window->pixel_height());
-            mark(editor::FramePhase::tail);
-            continue;
+            mark(editor::FramePhase::tail); // (the pacing's wait, as the null device's)
+            if (!unseen_wanted) {
+                // With --frames a swap chain that stays broken fails the run, as it did when its
+                // frames were skipped: a run that showed nothing is no pass.
+                // (The swap chain: tried again at the current size, each frame until it takes.)
+                swap_chain->resize(window->pixel_width(), window->pixel_height());
+                if (options.max_frames != 0) {
+                    if (++skipped_in_a_row > k_max_skipped_frames) {
+                        log_error("editor", "--frames: frames keep failing to draw; giving up");
+                        return 1;
+                    }
+                    continue; // (none drawn unseen in its place: the run's count is of frames shown)
+                }
+            }
+            const u32 width = window->pixel_width(), height = window->pixel_height();
+            if (width != 0 && height != 0 && (!unseen_image.valid() || unseen_width != width || unseen_height != height)) {
+                if (unseen_image.valid()) device->destroy(unseen_image);
+                rhi::TextureDesc desc;
+                desc.width = width;
+                desc.height = height;
+                desc.format = rhi::Format::rgba8_srgb;
+                desc.usage = rhi::TextureUsage::render_target;
+                desc.name = "unseen frame";
+                unseen_image = device->create_texture(desc);
+                unseen_width = width;
+                unseen_height = height;
+            }
+            cmd = unseen_image.valid() && width != 0 && height != 0 ? device->begin_frame(nullptr) : nullptr;
+            if (cmd == nullptr) {
+                // (No image to draw into either: said once, tried again each turn.)
+                if (!unseen_failed) log_warning("editor", "an unseen frame could not be drawn (no image for it); trying on");
+                unseen_failed = true;
+                if (unseen_wanted && options.max_frames != 0 && ++skipped_in_a_row > k_max_skipped_frames) {
+                    log_error("editor", "--frames: frames keep failing to draw; giving up");
+                    return 1;
+                }
+                mark(editor::FramePhase::tail);
+                continue;
+            }
+            unseen_failed = false;
+            unseen = true;
+            ++state.unseen_frames;
+        }
+        mark(editor::FramePhase::begin_frame);
+        if (unseen != was_unseen) {
+            log_info("editor", unseen ? (unseen_wanted ? "the window is minimised: frames go on unseen while the editor is driven"
+                                                       : "the window cannot be drawn to: frames go on unseen until it can")
+                                      : "drawing to the window again");
+            was_unseen = unseen;
+            if (!unseen && unseen_image.valid()) {
+                device->destroy(unseen_image);
+                unseen_image = {};
+            }
         }
         // An export's frame: the scene into its image (the panels on the window alone); while it takes
         // frames but this one is not drawn for it, the scene is not drawn at all.
@@ -2230,7 +2374,7 @@ int run(const Options& options) {
         // steps goes on).
         const bool export_frame = cutscene_export.capturing();
         const bool export_drawn = export_frame || cutscene_export.drawn_not_captured();
-        const rhi::TextureHandle window_image = swap_chain->current_texture();
+        const rhi::TextureHandle window_image = unseen ? unseen_image : swap_chain->current_texture();
         record_frame(*cmd, export_drawn ? export_image.target() : export_step ? rhi::TextureHandle{} : window_image, window_image);
         if (export_frame) {
             // (Its copy into a readback buffer recorded in this frame; read on a later one, handed to a worker.)
@@ -2239,7 +2383,11 @@ int run(const Options& options) {
             export_image.list = nullptr;
         }
         device->end_frame();
-        if (device->frames_completed() == 1) log_info("editor", "first frame drawn");
+        // (Said once, whatever was drawn before it: a screenshot's frame counts with the device too.)
+        if (!first_frame_said) {
+            first_frame_said = true;
+            log_info("editor", "first frame drawn");
+        }
         mark(editor::FramePhase::end_frame);
         // After the frame's cells were built from the scene: loads and
         // unloads world cells (what joins the scene draws next frame).
@@ -2270,7 +2418,7 @@ int run(const Options& options) {
         frame_wait_ms = device->last_frame_stats().wait_ms;
         frame_release_ms = device->last_frame_stats().release_ms;
         skipped_in_a_row = 0;
-        if (pace_null) {
+        if (pace_null && !unseen) { // (an unseen frame waited already)
             window->wait_events(16);
         }
 
@@ -2292,6 +2440,7 @@ int run(const Options& options) {
 
     menus.store(); // (a game: its settings as they are now, the window's size with them)
     device->wait_idle();
+    if (unseen_image.valid()) device->destroy(unseen_image);
     log_info("editor", "rendered " + std::to_string(device->frames_completed()) + " frames");
     const u32 validation_errors = device->validation_errors();
     swap_chain.reset(); // swap chains go before their device

@@ -1395,6 +1395,22 @@ struct WaterBed {
 };
 static_assert(sizeof(WaterBed) == 48);
 inline constexpr u32 k_water_bed_bytes = 48;
+// The seas' chop (water.slang's WaterChop): its fields' textures, right before the bed in the water's
+// upload. `on` 0: none.
+struct WaterChop {
+    u32 move[3];   // descriptors (rgba32_float)
+    u32 lean[3];
+    float tile[3]; // metres each repeats over
+    float at_x[3]; // the camera's place in each, metres (0 to its tile)
+    float at_z[3];
+    u32 on;             // bit 1: the chop's fields, bit 2: the ripples'
+    u32 ripple[2];      // descriptors (rgba32_float): the ripples' slopes
+    float ripple_tile[2];
+    float ripple_at_x[2]; // the camera's place in each
+    float ripple_at_z[2];
+};
+static_assert(sizeof(WaterChop) == 96);
+inline constexpr u32 k_water_chop_bytes = 96;
 struct WaterPush {
     u32 frame;
     u32 frame_offset;

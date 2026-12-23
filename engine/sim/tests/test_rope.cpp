@@ -570,6 +570,77 @@ GIANT_TEST("rope solids: a rope made running through a box stays threaded throug
     GIANT_CHECK(ropes.find(1)->solids() == 2);
 }
 
+GIANT_TEST("rope solids: a line strung over a pitched roof, its slack starting inside it, comes to lie on it") {
+    Ropes ropes;
+    // A shed, and two slabs leaning together over it.
+    RopeSolid shed;
+    shed.center = {0.0, 1.25, 0.0};
+    shed.half = {2.0f, 1.25f, 1.5f};
+    RopeSolid near_slab, far_slab;
+    near_slab.center = {0.0, 3.0, 0.8};
+    near_slab.half = {2.2f, 0.1f, 1.0f};
+    near_slab.rotation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, 0.5236f);
+    far_slab = near_slab;
+    far_slab.center.z = -0.8;
+    far_slab.rotation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -0.5236f);
+    GIANT_CHECK(ropes.set_solid(10, shed) && ropes.set_solid(11, near_slab) && ropes.set_solid(12, far_slab));
+    // Held either side of the ridge, above the eaves: the straight way between its ends is clear of the roof,
+    // its slack hangs far into it.
+    world::RopeSettings s;
+    s.end = {0.0f, 0.0f, -5.2f};
+    s.slack = 1.5f;
+    s.thickness = 0.05f;
+    world::Transform held;
+    held.position = {-1.0, 4.2, 2.6};
+    ropes.set(1, s, held);
+    const Ropes::Ground flat = [](double, double) { return std::optional<double>(0.0); };
+    run(ropes, {}, 0.05f, &flat);
+    // Threaded through nothing, and in nothing from the first step.
+    GIANT_CHECK(ropes.find(1)->solids() == 3);
+    GIANT_CHECK(deepest(ropes, 1, shed) < 0.001f && deepest(ropes, 1, near_slab) < 0.001f && deepest(ropes, 1, far_slab) < 0.001f);
+    run(ropes, {}, 20.0f, &flat);
+    const Ropes::Line& line = *ropes.find(1);
+    GIANT_CHECK(line.solids() == 3 && line.touching() >= 10);
+    GIANT_CHECK(deepest(ropes, 1, shed) < 0.001f && deepest(ropes, 1, near_slab) < 0.001f && deepest(ropes, 1, far_slab) < 0.001f);
+    float top = 0.0f;
+    for (u32 i = 0; i < line.points().size(); ++i) top = std::max(top, at(line, i, held).y);
+    std::printf("    over the roof: %u points against it, highest %.2f m, asleep %d\n", line.touching(), static_cast<double>(top), int(line.asleep()));
+    GIANT_CHECK(top < 4.21f); // nowhere above where it is held: it has come down
+    // And onto the roof's slabs, not through them onto the shed's flat top (2.5 m) under them.
+    u32 over_roof = 0;
+    for (u32 i = 0; i < line.points().size(); ++i) {
+        const Vec3 p = at(line, i, held);
+        if (std::fabs(p.z) > 1.2f) continue;
+        ++over_roof;
+        GIANT_CHECK(p.y > 2.9f);
+    }
+    GIANT_CHECK(over_roof >= 10);
+    // The same roof under a thin ceiling (thinner than a piece of rope is long): no slack is laid up through it.
+    RopeSolid ceiling;
+    ceiling.center = {40.0, 5.0, 0.0};
+    ceiling.half = {2.0f, 0.02f, 2.4f};
+    RopeSolid shed2 = shed, near2 = near_slab, far2 = far_slab;
+    shed2.center.x = near2.center.x = far2.center.x = 40.0;
+    GIANT_CHECK(ropes.set_solid(14, ceiling) && ropes.set_solid(15, shed2) && ropes.set_solid(16, near2) && ropes.set_solid(17, far2));
+    world::Transform beamed = held;
+    beamed.position.x = 39.0;
+    ropes.set(3, s, beamed);
+    run(ropes, {}, 0.05f, &flat);
+    float highest = 0.0f;
+    for (u32 i = 0; i < ropes.find(3)->points().size(); ++i) highest = std::max(highest, at(*ropes.find(3), i, beamed).y);
+    GIANT_CHECK(highest < 4.9f);
+    // The same line with a wall standing in the straight way between its ends runs through that wall still.
+    RopeSolid wall;
+    wall.center = {20.0, 4.0, 0.0};
+    wall.half = {2.0f, 3.0f, 0.2f};
+    GIANT_CHECK(ropes.set_solid(13, wall));
+    world::Transform through = held;
+    through.position.x = 20.0;
+    ropes.set(2, s, through);
+    run(ropes, {}, 10.0f, &flat);
+    GIANT_CHECK(ropes.find(2)->solids() == 0 && deepest(ropes, 2, wall) > 0.1f);
+}
+
 GIANT_TEST("rope solids: a thin wall is not jumped at speed, a turned box and a turned rope agree, bad ones are refused") {
     // Hung beside a wall 4 cm thick and thrown at it hard, again and again.
     Ropes ropes;

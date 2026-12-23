@@ -1464,8 +1464,8 @@ void VoxelScene::set_water(std::span<const WaterVertex> vertices, std::span<cons
         bool ok = true;
         for (const WaterVertex* p : v) {
             ok = ok && !p->swell && std::isfinite(p->position.x) && std::isfinite(p->position.y) &&
-                 std::isfinite(p->position.z) && std::fabs(p->position.x) < 1e7 &&
-                 std::fabs(p->position.y) < 1e7 && std::fabs(p->position.z) < 1e7;
+                 std::isfinite(p->position.z) && std::fabs(p->position.x) <= k_world_reach &&
+                 std::fabs(p->position.y) <= k_world_reach && std::fabs(p->position.z) <= k_world_reach;
         }
         if (!ok) {
             continue;

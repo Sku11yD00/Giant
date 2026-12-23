@@ -70,6 +70,11 @@ constexpr Vector3<T> lerp(const Vector3<T>& a, const Vector3<T>& b, T t) {
     return a + (b - a) * t;
 }
 
+// How far from the origin, along each axis, any place in a world may be: 100,000 km
+// (the world is flat; doubles are exact to well under a millimetre there).
+// Commands and files refuse places past it.
+inline constexpr double k_world_reach = 1e8;
+
 // The only sanctioned way to turn a world position into a float for the GPU.
 // Subtraction happens in double, so the result is exact to float precision
 // near the camera however far the camera is from the world origin.

@@ -154,6 +154,7 @@ class CutsceneExport;
 class ExportFrames;
 class WeatherEffects;
 class WaterFalls;
+class WaterSurf;
 class WaterRocks;
 class NavState;
 class WalkerState;
@@ -484,6 +485,8 @@ struct EditorState {
     WeatherEffects* weather_effects = nullptr;
     // Waterfalls' mist and spray (water_falls.h); set by main (and tests). Null: none.
     WaterFalls* water_falls = nullptr;
+    // A sea's breakers' spray (water_surf.h); set by main. Null: none.
+    WaterSurf* water_surf = nullptr;
     // What stands in running water (water_rocks.h); set by main (and tests). Null: none.
     WaterRocks* water_rocks = nullptr;
     // Where people can walk and paths over it; set by main (and tests).
@@ -587,6 +590,10 @@ struct EditorState {
     u32 water_broken_lakes = 0; // lakes not drawn: their shore crosses itself (WaterMeshes)
     float water_swell = 0.0f;   // the most the sea's swell rises now (world::swell_most, before a sea's waves)
     FrameTimes frame_times; // updated by the main loop
+    // Frames drawn where nobody sees them, since the program began: the window minimised while an MCP
+    // client drives it, or its swap chain unusable (the main loop's). They are frames like any other
+    // (the world streams in, time passes, frame_times counts them), at about 60 a second.
+    u64 unseen_frames = 0;
     // The profiler (profiler.h: frames kept whole, hitches caught); set by main (and tests). Null: none.
     Profiler* profiler = nullptr;
     bool quit_requested = false;

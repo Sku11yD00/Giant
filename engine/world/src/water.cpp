@@ -11,7 +11,7 @@ namespace giant::world {
 
 namespace {
 
-constexpr double k_max_coordinate = 1e7; // metres from the origin
+constexpr double k_max_coordinate = k_world_reach; // metres from the origin
 
 bool finite_point(double x, double z) {
     return std::isfinite(x) && std::isfinite(z) && std::fabs(x) <= k_max_coordinate &&
@@ -71,10 +71,10 @@ std::optional<std::string> check_water(const Water& w) {
         return "at most " + std::to_string(k_max_water_points) + " points";
     }
     for (const WaterPoint& p : w.outline) {
-        if (!finite_point(p.x, p.z)) return "outline points must be finite and within 10,000 km";
+        if (!finite_point(p.x, p.z)) return "outline points must be finite and within 100,000 km";
     }
     for (const RiverPoint& p : w.path) {
-        if (!finite_point(p.x, p.z)) return "path points must be finite and within 10,000 km";
+        if (!finite_point(p.x, p.z)) return "path points must be finite and within 100,000 km";
         if (!std::isfinite(p.width) || p.width < 0.5f || p.width > 2000.0f) return "path widths must be from 0.5 to 2000 metres";
         if (!level_ok(p.level)) return "path levels must be finite heights within the terrain's range";
     }
