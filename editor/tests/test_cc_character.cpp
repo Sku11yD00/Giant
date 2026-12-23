@@ -788,23 +788,33 @@ GIANT_TEST("character creator: an eye's opening is measured in its uvs from the 
 }
 
 GIANT_TEST("character creator: a painted eye's iris is measured where its map's iris ends") {
-    // A dark iris of radius 0.12 on a light white, a little noise over both.
-    const u32 size = 256;
-    std::vector<u8> rgba(static_cast<usize>(size) * size * 4);
-    for (u32 y = 0; y < size; ++y) {
-        for (u32 x = 0; x < size; ++x) {
-            const float u = (static_cast<float>(x) + 0.5f) / size - 0.5f, v = (static_cast<float>(y) + 0.5f) / size - 0.5f;
-            const bool iris = u * u + v * v < 0.12f * 0.12f;
-            const u8 level = static_cast<u8>((iris ? 90 : 210) + static_cast<int>((x * 7 + y * 13) % 9) - 4);
-            u8* p = &rgba[(static_cast<usize>(y) * size + x) * 4];
-            p[0] = p[1] = p[2] = level;
-            p[3] = 255;
+    // An eye map: a black pupil (0.05) in an iris, a dark ring fading into the white over 0.015
+    // past the iris's edge (0.12), thin veins in the white, a little noise; any size, square or not.
+    const auto eye = [](u32 width, u32 height, float iris_level, float centre_u) {
+        std::vector<u8> rgba(static_cast<usize>(width) * height * 4);
+        for (u32 y = 0; y < height; ++y) {
+            for (u32 x = 0; x < width; ++x) {
+                const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(width) - centre_u;
+                const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(height) - 0.5f;
+                const float r = std::sqrt(u * u + v * v);
+                float level = r < 0.05f ? 8.0f : r < 0.12f ? iris_level : 210.0f - 150.0f * std::max(0.0f, 1.0f - (r - 0.12f) / 0.015f);
+                if (r > 0.18f && std::abs(std::fmod(std::atan2(v, u) * 7.0f, 1.0f)) < 0.01f) level -= 60.0f; // veins
+                level += static_cast<float>(static_cast<int>((x * 7 + y * 13) % 9) - 4);
+                u8* p = &rgba[(static_cast<usize>(y) * width + x) * 4];
+                p[0] = p[1] = p[2] = static_cast<u8>(std::clamp(level, 0.0f, 255.0f));
+                p[3] = 255;
+            }
         }
+        return rgba;
+    };
+    for (const float iris : {60.0f, 140.0f}) { // (brown, then blue: its pupil's edge rises as much)
+        // (Where the ring fades into the white, 0.12 to 0.135: about its middle.)
+        GIANT_CHECK(std::abs(cc_painted_iris_radius(512, 512, eye(512, 512, iris, 0.5f)) - 0.1275f) < 0.008f);
+        GIANT_CHECK(std::abs(cc_painted_iris_radius(1024, 512, eye(1024, 512, iris, 0.5f)) - 0.1275f) < 0.008f);
     }
-    const float r = cc_painted_iris_radius(size, size, rgba);
-    GIANT_CHECK(std::abs(r - 0.12f) < 0.01f);
-    // All one colour, or too small: it can't be told.
-    std::vector<u8> flat(rgba.size(), 200);
-    GIANT_CHECK(std::isnan(cc_painted_iris_radius(size, size, flat)));
-    GIANT_CHECK(std::isnan(cc_painted_iris_radius(16, 16, rgba)));
+    // Off its centre, all one colour, or too small: it can't be told.
+    GIANT_CHECK(std::isnan(cc_painted_iris_radius(512, 512, eye(512, 512, 60.0f, 0.53f))));
+    std::vector<u8> flat(static_cast<usize>(256) * 256 * 4, 200);
+    GIANT_CHECK(std::isnan(cc_painted_iris_radius(256, 256, flat)));
+    GIANT_CHECK(std::isnan(cc_painted_iris_radius(16, 16, eye(16, 16, 60.0f, 0.5f))));
 }
