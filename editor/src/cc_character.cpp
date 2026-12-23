@@ -117,7 +117,7 @@ CcMaterial read_material(const Json& m) {
             out.hair_id = inside(member(*images, "Hair ID Map"));
         }
         if (const Json* variables = member(*custom, "Variable"); variables != nullptr && variables->is_object()) {
-            for (auto it = variables->begin(); it != variables->end() && out.numbers.size() + out.triples.size() < 512; ++it) {
+            for (auto it = variables->begin(); it != variables->end() && out.numbers.size() + out.triples.size() + out.pairs.size() < 512; ++it) {
                 if (it->is_number()) {
                     const double value = it->get<double>();
                     if (std::isfinite(value)) out.numbers.emplace(it.key(), value);
@@ -125,6 +125,9 @@ CcMaterial read_material(const Json& m) {
                            (*it)[2].is_number()) {
                     const std::array<double, 3> v{(*it)[0].get<double>(), (*it)[1].get<double>(), (*it)[2].get<double>()};
                     if (std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2])) out.triples.emplace(it.key(), v);
+                } else if (it->is_array() && it->size() == 2 && (*it)[0].is_number() && (*it)[1].is_number()) {
+                    const std::array<double, 2> v{(*it)[0].get<double>(), (*it)[1].get<double>()};
+                    if (std::isfinite(v[0]) && std::isfinite(v[1])) out.pairs.emplace(it.key(), v);
                 }
             }
         }
@@ -305,6 +308,11 @@ std::array<double, 3> CcMaterial::triple(std::string_view name, std::array<doubl
     return at == triples.end() ? otherwise : at->second;
 }
 
+std::array<double, 2> CcMaterial::pair(std::string_view name, std::array<double, 2> otherwise) const {
+    const auto at = pairs.find(name);
+    return at == pairs.end() ? otherwise : at->second;
+}
+
 std::optional<CcCharacter> read_cc_character(std::string_view text, std::string& error) {
     const Json root = Json::parse(text.begin(), text.end(), nullptr, false);
     if (root.is_discarded() || !root.is_object()) {
@@ -414,6 +422,49 @@ bool cc_is_file(const std::string& folder, const std::string& named) {
     const std::string path = MeshLibrary::normalize(folder.empty() ? named : folder + "/" + named);
     std::error_code ec;
     return path.size() <= world::k_max_mesh_path_bytes && std::filesystem::is_regular_file(from_utf8(path), ec);
+}
+
+const CcMaterial* cc_lid_shell(const CcCharacter& cc, std::string_view eye_name) {
+    const auto side = [](std::string_view name) -> char {
+        if (name.size() < 2 || name[name.size() - 2] != '_') return '\0';
+        const char c = name.back();
+        return c == 'L' || c == 'l' ? 'L' : c == 'R' || c == 'r' ? 'R' : '\0';
+    };
+    const char want = side(eye_name);
+    const CcMaterial* shell = nullptr;
+    usize shells = 0;
+    for (const auto& [name, material] : cc.materials) {
+        if (material.shader != CcShader::eye_occlusion) continue;
+        ++shells;
+        if (want != '\0' && side(name) == want) return &material;
+        if (want == '\0' || side(name) == '\0') shell = &material;
+    }
+    return want == '\0' && shells != 1 ? nullptr : shell;
+}
+
+void cc_lid_shade(const CcCharacter& cc, std::string_view eye_name, float lid_angle, float open_top, float open_bottom,
+                  world::EyeLook& eye) {
+    const CcMaterial* shell = cc_lid_shell(cc, eye_name);
+    if (shell == nullptr || !std::isfinite(lid_angle)) return;
+    const auto unit = [](double v, double lo, double hi) { return static_cast<float>(std::clamp(v, lo, hi)); };
+    eye.lid_shade = unit(shell->number("Shadow Strength", 0.312), 0.0, 1.0);
+    const auto color = shell->triple("Shadow Color", {127.5, 127.5, 127.5});
+    eye.lid_color = {unit(color[0] / 255.0, 0.0, 1.0), unit(color[1] / 255.0, 0.0, 1.0), unit(color[2] / 255.0, 0.0, 1.0)};
+    const double height = static_cast<double>(open_top) - static_cast<double>(open_bottom);
+    if (std::isfinite(height) && height > 0.02 && height <= 2.0) {
+        // (The shell's Shadow Top Range: shares of the opening's height down from the upper lid,
+        // whole to the first, gone by the second. Measured from the eye's centre instead, a
+        // range of a few hundredths shaded half her eye: the owner's PC, 2026-12-22.)
+        auto range = shell->pair("Shadow Top Range", {0.2624, 0.5785});
+        range = {std::clamp(std::min(range[0], range[1]), 0.0, 1.0), std::clamp(std::max(range[0], range[1]), 0.0, 1.0)};
+        eye.lid_to = unit(open_top - range[0] * height, -0.98, 1.0);
+        eye.lid_from = unit(std::min<double>(open_top - range[1] * height, eye.lid_to - 0.02), -1.0, 1.0);
+    } else {
+        // (Unknown: an open eye shows about an iris's height between its lids.)
+        eye.lid_from = 0.0f;
+        eye.lid_to = unit(eye.iris_radius, 0.02, 1.0);
+    }
+    eye.lid_angle = unit(lid_angle, -180.0, 180.0);
 }
 
 bool cc_is_cornea(std::string_view name) {

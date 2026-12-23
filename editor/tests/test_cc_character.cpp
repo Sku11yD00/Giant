@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <fstream>
 #include <string>
 #include <utility>
@@ -65,7 +66,7 @@ const char* k_json = R"({
               "Std_Skin_Body": {"Custom Shader": {"Shader Name": "RLHair"}}
             }
           },
-          "CC_Base_EyeOcclusion": {"Materials": {"Std_Eye_Occlusion_L": {"Custom Shader": {"Shader Name": "RLEyeOcclusion_Plus"}}}},
+          "CC_Base_EyeOcclusion": {"Materials": {"Std_Eye_Occlusion_L": {"Custom Shader": {"Shader Name": "RLEyeOcclusion_Plus", "Variable": {"Shadow Top Range": [0.6, 0.2]}}}}},
           "CC_Base_Tearline": {"Materials": {"Std_Tearline_L": {"Custom Shader": {"Shader Name": "RLEyeTearline"}}}},
           "CC_Base_Teeth": {"Materials": {"Std_Upper_Teeth": {"Custom Shader": {"Shader Name": "RLTeethGum"}}}},
           "CC_Base_Tongue": {"Materials": {"Std_Tongue": {"Custom Shader": {"Shader Name": "RLTongue", "Variable": {"Front Specular": 0.259, "Micro Roughness Scale": 0.5}}}}},
@@ -252,6 +253,32 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     CcMaterial no_map = of("Std_Cornea_L");
     no_map.base_color.clear();
     GIANT_CHECK(apply_cc_material(no_map, "Std_Cornea_L", folder.name, false, false, bare, warnings).hidden);
+    // The upper lid's shade: from the shell on its own side, none for a side with no shell.
+    if (cornea.eye) {
+        world::EyeLook left = *cornea.eye;
+        constexpr float unknown_open = std::numeric_limits<float>::quiet_NaN();
+        cc_lid_shade(*cc, "Std_Cornea_L", -90.0f, unknown_open, unknown_open, left);
+        GIANT_CHECK(std::abs(left.lid_shade - 0.312f) < 1e-6f && left.lid_angle == -90.0f &&
+                    left.lid_from == 0.0f && std::abs(left.lid_to - left.iris_radius) < 1e-6f);
+        // Its opening known (0.125 up, 0.185 down: her eye's): whole from the lid down the shell's
+        // Shadow Top Range's first share of its height, none past the second (below the centre
+        // here).
+        world::EyeLook open = *cornea.eye;
+        cc_lid_shade(*cc, "Std_Cornea_L", 180.0f, 0.125f, -0.185f, open);
+        GIANT_CHECK(std::abs(open.lid_to - (0.125f - 0.2f * 0.31f)) < 1e-5f && std::abs(open.lid_from - (0.125f - 0.6f * 0.31f)) < 1e-5f &&
+                    open.lid_angle == 180.0f);
+        // (An opening too small to say anything: as unknown.)
+        world::EyeLook shut = *cornea.eye;
+        cc_lid_shade(*cc, "Std_Cornea_L", 180.0f, 0.01f, 0.0f, shut);
+        GIANT_CHECK(shut.lid_from == 0.0f && std::abs(shut.lid_to - shut.iris_radius) < 1e-6f);
+        GIANT_CHECK(cc_lid_shell(*cc, "Std_Cornea_L") == cc->find("Std_Eye_Occlusion_L") && cc_lid_shell(*cc, "Std_Cornea_R") == nullptr);
+        world::EyeLook right = *cornea.eye;
+        cc_lid_shade(*cc, "Std_Cornea_R", 0.0f, unknown_open, unknown_open, right);
+        GIANT_CHECK(right == *cornea.eye && right.lid_shade == 0.0f);
+        world::EyeLook unknown = *cornea.eye;
+        cc_lid_shade(*cc, "Std_Cornea_L", std::numeric_limits<float>::quiet_NaN(), 0.1f, -0.1f, unknown);
+        GIANT_CHECK(unknown == *cornea.eye);
+    }
     // The lids' shade and the tear line: the eye's look gives them.
     world::Material shell;
     GIANT_CHECK(apply_cc_material(of("Std_Eye_Occlusion_L"), "Std_Eye_Occlusion_L", folder.name, false, false, shell, warnings).hidden);
@@ -546,6 +573,11 @@ GIANT_TEST("character creator: a character's parts: skin first, the eye's shells
     GIANT_CHECK(mesh.material && mesh.material->skin.has_value() && mesh.material->maps.normal == folder.at("body_Normal.png"));
     const MeshLibrary::Part* cornea = part("Std_Cornea_L");
     GIANT_CHECK(cornea != nullptr && !cornea->hidden && !cornea->cut_out && cornea->material && cornea->material->eye.has_value());
+    if (cornea != nullptr && cornea->material && cornea->material->eye) {
+        // (Its quad lies flat: its uvs say nothing of which way its upper lid is, so it takes no
+        // lid shade; cc_lid_shade and uv_up_angle are tested on their own.)
+        GIANT_CHECK(cornea->material->eye->lid_shade == 0.0f);
+    }
     const MeshLibrary::Part* hair = part("Hair_Transparency");
     GIANT_CHECK(hair != nullptr && hair->cut_out && hair->material && hair->material->hair_cards.has_value() &&
                 hair->material->alpha_cutoff == 0.3f && hair->material->maps.opacity == folder.at("hair_Opacity.png"));
@@ -678,4 +710,79 @@ GIANT_TEST("character creator: a face's wrinkles come in with the mesh: each rul
     const MeshLibrary::Loaded bare = meshes.reload(path);
     GIANT_CHECK(bare.mesh != nullptr && bare.mesh->skinned != nullptr && bare.mesh->skinned->wrinkles == nullptr &&
                 warned(bare.mesh->warnings, "wrinkle maps are missing"));
+}
+
+GIANT_TEST("character creator: an eye's upper lid is found in its uvs from which way its mesh stands up") {
+    // A grid whose height grows along a direction in its uvs; another material's triangles,
+    // leaning the other way, are not counted.
+    const auto grid = [](float degrees, float other_degrees) {
+        geometry::TriangleMesh mesh;
+        std::vector<u16> materials;
+        for (u16 m = 0; m < 2; ++m) {
+            const float a = (m == 0 ? degrees : other_degrees) * 3.14159265f / 180.0f;
+            const u32 base = static_cast<u32>(mesh.vertices.size());
+            for (int j = 0; j < 4; ++j) {
+                for (int i = 0; i < 4; ++i) {
+                    geometry::Vertex v;
+                    v.uv = {static_cast<float>(i) / 3.0f, static_cast<float>(j) / 3.0f};
+                    v.position = {static_cast<float>(i), std::sin(a) * v.uv.u + std::cos(a) * v.uv.v, static_cast<float>(j)};
+                    mesh.vertices.push_back(v);
+                }
+            }
+            for (u32 j = 0; j < 3; ++j) {
+                for (u32 i = 0; i < 3; ++i) {
+                    const u32 c = base + j * 4 + i;
+                    mesh.indices.insert(mesh.indices.end(), {c, c + 1, c + 5, c, c + 5, c + 4});
+                    materials.push_back(m);
+                    materials.push_back(m);
+                }
+            }
+        }
+        return std::pair{mesh, materials};
+    };
+    for (const float degrees : {0.0f, 90.0f, -135.0f, 180.0f}) {
+        const auto [mesh, materials] = grid(degrees, degrees + 90.0f);
+        const float found = uv_up_angle(mesh, materials, 0);
+        float off = std::abs(found - degrees);
+        off = std::min(off, 360.0f - off);
+        GIANT_CHECK(off < 0.01f);
+    }
+    // Flat, or a material with no triangles: it says nothing.
+    auto [flat, flat_materials] = grid(0.0f, 0.0f);
+    for (geometry::Vertex& v : flat.vertices) v.position.y = 170.3f;
+    GIANT_CHECK(std::isnan(uv_up_angle(flat, flat_materials, 0)));
+    const auto [mesh, materials] = grid(0.0f, 0.0f);
+    GIANT_CHECK(std::isnan(uv_up_angle(mesh, materials, 7)));
+}
+
+GIANT_TEST("character creator: an eye's opening is measured in its uvs from the shell over it") {
+    // An eye whose uvs lie on its mesh as (2u, -2v, 0) (its lid toward -v: 180 degrees), and a
+    // shell over it, a little in front, from uv v 0.4 (0.1 toward the lid) to 0.65 (0.15 away).
+    geometry::TriangleMesh mesh;
+    std::vector<u16> materials;
+    const auto put = [&](float u, float v, float z, u16 material) {
+        geometry::Vertex vertex;
+        vertex.uv = {u, v};
+        vertex.position = {2.0f * u, -2.0f * v, z};
+        mesh.indices.push_back(static_cast<u32>(mesh.vertices.size()));
+        mesh.vertices.push_back(vertex);
+        if (mesh.indices.size() % 3 == 0) materials.push_back(material);
+    };
+    for (const auto& [u, v] : std::array<std::pair<float, float>, 6>{{{0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}}}) put(u, v, 0.0f, 0);
+    for (const auto& [u, v] : std::array<std::pair<float, float>, 3>{{{0.4f, 0.4f}, {0.6f, 0.4f}, {0.5f, 0.6f}}}) put(u, v, 0.0f, 0);
+    for (const auto& [u, v] : std::array<std::pair<float, float>, 3>{{{0.3f, 0.4f}, {0.7f, 0.5f}, {0.5f, 0.65f}}}) put(u, v, 0.01f, 1);
+    // (And a back, far out in its uvs, curling away: not fitted.)
+    for (const auto& [u, v] : std::array<std::pair<float, float>, 3>{{{0.0f, 0.0f}, {0.02f, 0.5f}, {0.0f, 1.0f}}}) {
+        put(u, v, 0.0f, 0);
+        mesh.vertices.back().position = {0.3f, -1.0f + v, -1.0f};
+    }
+    const auto [top, bottom] = uv_opening(mesh, materials, 0, 1, 180.0f);
+    GIANT_CHECK(std::abs(top - 0.1f) < 1e-4f && std::abs(bottom + 0.15f) < 1e-4f);
+    // The lid the other way round: up and down swap.
+    const auto [flipped_top, flipped_bottom] = uv_opening(mesh, materials, 0, 1, 0.0f);
+    GIANT_CHECK(std::abs(flipped_top - 0.15f) < 1e-4f && std::abs(flipped_bottom + 0.1f) < 1e-4f);
+    // No shell, no angle, or an eye with no triangles: nothing.
+    GIANT_CHECK(std::isnan(uv_opening(mesh, materials, 0, 5, 180.0f)[0]));
+    GIANT_CHECK(std::isnan(uv_opening(mesh, materials, 0, 1, std::numeric_limits<float>::quiet_NaN())[0]));
+    GIANT_CHECK(std::isnan(uv_opening(mesh, materials, 7, 1, 180.0f)[1]));
 }

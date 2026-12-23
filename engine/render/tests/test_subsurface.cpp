@@ -208,6 +208,29 @@ GIANT_TEST("eyes: an eye look for the GPU keeps its values in range, the default
         bright.shade_from = 0.5f;
         GIANT_CHECK(to_gpu(bright).shade_to == 0.02f && to_gpu(bright).shade_from == 0.02f);
     }
+    {
+        // The upper lid's shade: none by default; its colour and reach in range, its angle a
+        // unit direction in the uvs (0 degrees +v, 90 +u).
+        GIANT_CHECK(plain.lid_shade == 0.0f && plain.lid_up[0] == 0.0f && plain.lid_up[1] == 1.0f);
+        EyeLook lid;
+        lid.lid_shade = 3.0f;
+        lid.lid_color = {-1.0f, 0.25f, std::numeric_limits<float>::quiet_NaN()};
+        lid.lid_from = 0.6f;
+        lid.lid_to = 0.4f;
+        lid.lid_angle = 90.0f;
+        const gpu::EyeLook l = to_gpu(lid);
+        GIANT_CHECK(l.lid_shade == 1.0f && l.lid_color[0] == 0.0f && l.lid_color[1] == 0.25f && l.lid_color[2] == 0.5f);
+        GIANT_CHECK(l.lid_to == 0.4f && std::abs(l.lid_from - 0.38f) < 1e-6f); // (fading in over 0.02 at least)
+        GIANT_CHECK(std::abs(l.lid_up[0] - 1.0f) < 1e-6f && std::abs(l.lid_up[1]) < 1e-6f);
+        lid.lid_angle = 270.0f; // (-90: toward -u)
+        GIANT_CHECK(std::abs(to_gpu(lid).lid_up[0] + 1.0f) < 1e-6f && std::abs(to_gpu(lid).lid_up[1]) < 1e-6f);
+        lid.lid_angle = std::numeric_limits<float>::infinity();
+        GIANT_CHECK(to_gpu(lid).lid_up[1] == 1.0f);
+        lid.lid_to = 0.0f; // (below the centre is allowed)
+        GIANT_CHECK(to_gpu(lid).lid_to == 0.0f && to_gpu(lid).lid_from == -0.02f);
+        lid.lid_to = -5.0f;
+        GIANT_CHECK(to_gpu(lid).lid_to == -0.98f && to_gpu(lid).lid_from == -1.0f);
+    }
     look.iris_radius = 9.0f;
     look.pupil_radius = 2.0f;
     look.iris_depth = -1.0f;

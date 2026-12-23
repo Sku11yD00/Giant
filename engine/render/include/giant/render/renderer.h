@@ -160,6 +160,14 @@ struct EyeLook {
     float iris_brightness = 1.0f;   // 0 to 2
     float shade_from = 0.0f;        // uv from the centre (0 to shade_to)
     float shade_to = 0.0f;          // uv (0.02 to 1; 0: from 1.5 iris radii to the edge, squared)
+    // The upper lid's shade over the white (Character Creator's eye occlusion shell): lid_shade
+    // (0 to 1, 0 none) of the way toward lid_color, fading in from lid_from to lid_to (uv from the
+    // centre toward the lid, -1 to 1), the lid lid_angle degrees from the uvs' +v toward +u.
+    float lid_shade = 0.0f;
+    Vec3 lid_color{0.5f, 0.5f, 0.5f};
+    float lid_from = 0.05f;
+    float lid_to = 0.3f;
+    float lid_angle = 0.0f;
 };
 
 inline constexpr u32 k_no_hair_card_look = ~0u;

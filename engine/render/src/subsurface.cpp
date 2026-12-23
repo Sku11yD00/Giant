@@ -137,6 +137,19 @@ gpu::EyeLook to_gpu(const EyeLook& look) {
     out.shade_to = finite_in(look.shade_to, 0.0f, 1.0f, d.shade_to);
     if (out.shade_to > 0.0f) out.shade_to = std::max(out.shade_to, 0.02f);
     out.shade_from = finite_in(look.shade_from, 0.0f, out.shade_to, 0.0f);
+    out.lid_shade = finite_in(look.lid_shade, 0.0f, 1.0f, d.lid_shade);
+    out.lid_color[0] = finite_in(look.lid_color.x, 0.0f, 1.0f, d.lid_color.x);
+    out.lid_color[1] = finite_in(look.lid_color.y, 0.0f, 1.0f, d.lid_color.y);
+    out.lid_color[2] = finite_in(look.lid_color.z, 0.0f, 1.0f, d.lid_color.z);
+    // (Fading in over 0.02 of the uv at least: a hard edge would crawl across the eye.)
+    // (Below the centre too: an eye whose lids part more below its centre than above.)
+    out.lid_to = std::max(finite_in(look.lid_to, -1.0f, 1.0f, d.lid_to), -0.98f);
+    out.lid_from = finite_in(look.lid_from, -1.0f, out.lid_to - 0.02f, std::min(d.lid_from, out.lid_to - 0.02f));
+    // (Any angle, round the circle: 270 is -90.)
+    const float degrees = std::isfinite(look.lid_angle) ? std::remainder(look.lid_angle, 360.0f) : d.lid_angle;
+    const float angle = degrees * (std::numbers::pi_v<float> / 180.0f);
+    out.lid_up[0] = std::sin(angle); // (+u at 90 degrees)
+    out.lid_up[1] = std::cos(angle);
     return out;
 }
 

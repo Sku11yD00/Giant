@@ -330,6 +330,12 @@ struct SkinLook {
 // `shade_from` (0 to shade_to). The white is drawn
 // `white_brightness` (0 to 2) as bright, the iris `iris_brightness` (0 to
 // 2): Character Creator's ScleraBrightness and Iris Color Brightness.
+// The upper lid shades the white under it (Character Creator's eye
+// occlusion shell, its Shadow Strength and Colour): `lid_shade` (0 to 1,
+// 0 none) of the way toward `lid_color` (linear), fading in from
+// `lid_from` to `lid_to` (uv from the eye's centre, -1 to 1, measured
+// toward the upper lid: negative below the centre), the lid lying `lid_angle` degrees (-180 to 180)
+// from the uvs' +v toward +u (imports work it out from the mesh).
 struct EyeLook {
     float iris_radius = 0.15f;
     float pupil_radius = 0.3f;
@@ -346,6 +352,11 @@ struct EyeLook {
     float iris_brightness = 1.0f;
     float shade_from = 0.0f;
     float shade_to = 0.0f;
+    float lid_shade = 0.0f;
+    Vec3 lid_color{0.5f, 0.5f, 0.5f};
+    float lid_from = 0.05f;
+    float lid_to = 0.3f;
+    float lid_angle = 0.0f;
     bool operator==(const EyeLook&) const = default;
 };
 
