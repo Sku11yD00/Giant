@@ -1,0 +1,97 @@
+// The sea's chop: the thousands of shorter waves the wind raises under the
+// swell's few long ones (water.h's Swell), worked out the way oceans are in
+// films and games (Tessendorf 2001): a wind sea's spectrum sampled on a grid
+// of wave numbers, each wave turned by its own speed, the surface built from
+// them by an inverse Fourier transform. Three squares of k_chop_size samples
+// that repeat (cascades), each for its own band of wave lengths, so the eye
+// finds no repeat and the detail runs from tens of metres down to a few
+// centimetres. Every wave also moves the water sideways toward its crest
+// (the circles water moves in), which pinches crests and flattens troughs:
+// where it would fold the surface over itself the water breaks (whitecaps).
+//
+// The spectrum is a fully grown sea's (Pierson-Moskowitz) under the wind,
+// its waves spread about the wind's direction, less the long waves the
+// swell already draws. The same wind and seconds give the same surface, on
+// every machine's own floating point to within rounding.
+#pragma once
+
+#include "giant/core/math.h"
+#include "giant/core/types.h"
+
+#include <array>
+#include <complex>
+#include <span>
+#include <vector>
+
+namespace giant::world {
+
+inline constexpr u32 k_chop_cascades = 3;
+inline constexpr u32 k_chop_size = 128; // samples a side (a power of two)
+// Metres a side each cascade repeats over (no two a whole multiple of each
+// other), and the wave lengths it holds: from its `longest` down to four of
+// its samples, where the next takes over.
+inline constexpr std::array<float, k_chop_cascades> k_chop_tiles{53.0f, 13.7f, 3.1f};
+inline constexpr float k_chop_longest = 26.0f; // metres: the first cascade's longest waves (longer: the swell's)
+inline constexpr float k_chop_pinch = 1.0f;    // how far the water moves sideways, of the circles' full radius
+inline constexpr double k_chop_ease = 8.0;     // seconds the chop takes to come most of the way to a new wind
+
+// One cascade's surface at one moment, k_chop_size squared samples, row by
+// row (z), four numbers a sample.
+//   move: metres the water there is moved along x, up, along z, and how far
+//         x's move grows a metre along z (the shear, for the fold).
+//   lean: the height's rise a metre along x and along z, and how far x's
+//         move grows a metre along x, z's along z (both under 0 where the
+//         surface is pinched; the two summed under -1: folded over).
+struct ChopField {
+    std::vector<float> move;
+    std::vector<float> lean;
+    float tile = 0.0f; // metres a side
+};
+
+// The radix-2 transform the chop is built with: `data` (size * size, row by
+// row) to its inverse discrete Fourier transform, not divided by anything:
+// out[z][x] = sum over (j, i) of in[j][i] e^(+2 pi i (i x + j z) / size).
+// `size` a power of two, at least 2.
+void chop_transform(std::span<std::complex<float>> data, u32 size);
+
+class Chop {
+public:
+    Chop();
+    // The surface at `seconds` (the water's clock) under wind `velocity`
+    // (m/s, its level part): the wind eases in over k_chop_ease, each wave's
+    // height following it while its phase only ever moves by its own speed,
+    // so nothing jumps. A bad number: as it was.
+    void update(const Vec3& velocity, double seconds);
+    const ChopField& field(u32 cascade) const { return m_fields[cascade]; }
+    // Counts up whenever the fields change.
+    u64 version() const { return m_version; }
+    // The wind the spectrum stands at now (eased).
+    Vec3 wind() const { return {m_wind_x, 0.0f, m_wind_z}; }
+    // The chop's height over the still level at (x, z), metres: the three
+    // cascades summed, each read between its samples, where the water there
+    // came to rest ignored (as the renderer's lookup for what is under it).
+    float height(double x, double z) const;
+    // How rough it is: the standard deviation of its height (metres).
+    float roughness() const { return m_rough; }
+
+private:
+    void spectrum();
+    void build(u32 cascade, double seconds);
+
+    std::array<std::vector<std::complex<float>>, k_chop_cascades> m_seed;  // each wave's fixed random part
+    std::array<std::vector<std::complex<float>>, k_chop_cascades> m_start; // its height at 0 seconds
+    std::array<std::vector<float>, k_chop_cascades> m_turn;                // radians a second it turns by
+    std::array<std::vector<std::complex<float>>, k_chop_cascades> m_work;
+    std::array<std::vector<std::complex<float>>, k_chop_cascades> m_work2;
+    std::array<ChopField, k_chop_cascades> m_fields;
+    float m_wind_x = 0.0f;
+    float m_wind_z = 0.0f;
+    float m_spectrum_x = 0.0f; // the wind m_start was made for
+    float m_spectrum_z = 0.0f;
+    float m_rough = 0.0f;
+    double m_seconds = 0.0;
+    bool m_started = false;
+    u64 m_version = 0;
+};
+
+} // namespace giant::world
