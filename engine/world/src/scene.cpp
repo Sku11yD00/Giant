@@ -971,6 +971,7 @@ Json weather_json(const Weather& w) {
     return {
         {"cloud_cover", w.cloud_cover},
         {"cloud_density", w.cloud_density},
+        {"high_clouds", w.high_clouds},
         {"cloud_base", w.cloud_base},
         {"cloud_thickness", w.cloud_thickness},
         {"cloud_scale", w.cloud_scale},
@@ -3423,6 +3424,7 @@ void read_weather(const Json& json, std::optional<Weather>& out, std::string& er
     Weather w;
     r.number("cloud_cover", w.cloud_cover, 0, 1);
     r.number("cloud_density", w.cloud_density, 0, 1);
+    r.number("high_clouds", w.high_clouds, 0, 1);
     r.number("cloud_base", w.cloud_base, 100, 10000);
     r.number("cloud_thickness", w.cloud_thickness, 100, 10000);
     r.number("cloud_scale", w.cloud_scale, 0.25, 4);

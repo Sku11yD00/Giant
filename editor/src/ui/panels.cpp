@@ -2522,6 +2522,7 @@ void EditorPanels::draw_weather() {
     };
     slider("Cloud cover", "cloud_cover", w->cloud_cover, 0.0f, 1.0f);
     slider("Cloud density", "cloud_density", w->cloud_density, 0.0f, 1.0f);
+    slider("High clouds", "high_clouds", w->high_clouds, 0.0f, 1.0f);
     slider("Cloud base", "cloud_base", w->cloud_base, 100.0f, 10000.0f, "%.0f m");
     slider("Cloud thickness", "cloud_thickness", w->cloud_thickness, 100.0f, 10000.0f, "%.0f m");
     slider("Cloud size", "cloud_scale", w->cloud_scale, 0.25f, 4.0f);

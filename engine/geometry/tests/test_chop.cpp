@@ -1,6 +1,10 @@
 #include "giant/geometry/assembly.h"
 #include "giant/geometry/chop.h"
 
+#include <array>
+
+#include <map>
+
 #include "giant_test.h"
 
 #include <cmath>
@@ -196,10 +200,9 @@ GIANT_TEST("chop: an assembly tree's trunk gives a stump, a top, an open trunk a
         const AssemblyTree tree = make_assembly_tree(kind, 7);
         const TriangleMesh& trunk = tree.wood.parts[0];
         const ChopMeshes c = make_chop_meshes(trunk);
-        // (A conifer's trunk is round here: one set, turned. A broadleaf's first branch leaves it by
-        // the notch's top: a set for each way it opens.)
+        // (A set for each way the notch opens, of the trunk's own bark: a made-up ring turned to
+        // any yaw stands in only for a trunk whose bark lies on it to a hundredth of its radius.)
         GIANT_CHECK(c.ok && c.notches.size() == c.turns * (k_chop_stages - 1) && (c.turns == 1 || c.turns == k_chop_turns));
-        GIANT_CHECK(kind != TreeKind::conifer || c.turns == 1);
         GIANT_CHECK(c.cut.radius > 0.5f * tree.trunk_radius && c.cut.radius < 1.2f * tree.trunk_radius);
         GIANT_CHECK(std::fabs(area(c.stump) + area(c.top) - area(trunk)) < 1e-3f * area(trunk));
         GIANT_CHECK(area(c.open) < area(trunk) && area(c.open) > area(trunk) - 2.0f * k_pi * c.cut.radius * k_chop_notch * 1.2f);
@@ -211,8 +214,113 @@ GIANT_TEST("chop: an assembly tree's trunk gives a stump, a top, an open trunk a
         GIANT_CHECK(c.stump_face.indices.size() == 3 * k_chop_sides && c.stump_face.vertices[0].normal.y == 1.0f);
         GIANT_CHECK(c.top_face.vertices[0].normal.y == -1.0f && faces_out(c.stump_face) && faces_out(c.top_face));
     }
+    // A finely made round tube is its own ring: one set, turned.
+    GIANT_CHECK(make_chop_meshes(tube(0.3f, 0.3f, 6.0f, 0.0f, 0.0f, 96, 60)).turns == 1);
     // A mesh the cut misses: nothing made.
     GIANT_CHECK(!make_chop_meshes(tube(0.3f, 0.2f, 1.2f)).ok);
     GIANT_CHECK(!make_chop_meshes(tube(0.3f, 0.2f, 6.0f), 1.1f, 0.35f, 1).ok);
     GIANT_CHECK(!make_chop_meshes(tube(0.3f, 0.2f, 6.0f), std::nanf("")).ok);
+}
+
+GIANT_TEST("chop: a trunk that is not round keeps its own bark round the notch") {
+    // An oval trunk, half as wide again along x.
+    TriangleMesh trunk = tube(0.3f, 0.3f, 6.0f, 0.0f, 0.0f, 48, 60);
+    for (Vertex& v : trunk.vertices) v.position.x *= 1.5f;
+    const ChopMeshes c = make_chop_meshes(trunk);
+    GIANT_CHECK(c.ok && c.turns == k_chop_turns);
+    const float band = area(slice_mesh(trunk, k_chop_height, k_chop_height + k_chop_notch));
+    for (u32 turn = 0; turn < c.turns; ++turn) {
+        float before = band;
+        for (u32 stage = 1; stage < k_chop_stages; ++stage) {
+            const TriangleMesh& bark = c.notches[turn * (k_chop_stages - 1) + stage - 1].bark;
+            GIANT_CHECK(!bark.indices.empty());
+            // Every corner lies on the trunk itself (the made-up ring stood out past it), in the band.
+            float off = 0.0f, lo = 0.0f, hi = 0.0f;
+            for (const Vertex& v : bark.vertices) {
+                const float x = v.position.x / 1.5f;
+                off = std::max(off, std::fabs(std::sqrt(x * x + v.position.z * v.position.z) - 0.3f));
+            }
+            heights(bark, lo, hi);
+            GIANT_CHECK(off < 2e-3f && lo > k_chop_height - 1e-4f && hi < k_chop_height + k_chop_notch + 1e-4f);
+            // It is the trunk's mesh, not a ring made up, and with its wood it is closed: every
+            // edge only one triangle has lies at the band's foot or its top, where the trunk
+            // goes on (a made-up wood face left gaps of centimetres to the real bark).
+            GIANT_CHECK(bark.indices.size() > 3 * 4 * k_chop_sides);
+            const TriangleMesh& wood = c.notches[turn * (k_chop_stages - 1) + stage - 1].wood;
+            GIANT_CHECK(!wood.indices.empty());
+            std::map<std::pair<std::array<i64, 3>, std::array<i64, 3>>, int> edges;
+            const auto key = [](const Vec3& p) {
+                return std::array<i64, 3>{std::llround(p.x * 2e4), std::llround(p.y * 2e4), std::llround(p.z * 2e4)};
+            };
+            for (const TriangleMesh* m : {&bark, &wood}) {
+                for (usize t = 0; t + 2 < m->indices.size(); t += 3) {
+                    for (u32 k = 0; k < 3; ++k) {
+                        auto a = key(m->vertices[m->indices[t + k]].position);
+                        auto b = key(m->vertices[m->indices[t + (k + 1) % 3]].position);
+                        if (a == b) continue;
+                        if (b < a) std::swap(a, b);
+                        ++edges[{a, b}];
+                    }
+                }
+            }
+            u32 open_edges = 0;
+            const auto on_rim = [](i64 y) {
+                return std::llabs(y - std::llround(k_chop_height * 2e4)) <= 1 ||
+                       std::llabs(y - std::llround((k_chop_height + k_chop_notch) * 2e4)) <= 1;
+            };
+            for (const auto& [e, count] : edges) {
+                if (count == 1 && !(on_rim(e.first[1]) && on_rim(e.second[1]))) ++open_edges;
+            }
+            GIANT_CHECK(open_edges == 0);
+            // And the wedge takes more of it stage by stage.
+            const float left = area(bark);
+            GIANT_CHECK(left < before);
+            before = left;
+        }
+        GIANT_CHECK(before < 0.9f * band && before > 0.3f * band);
+    }
+}
+
+GIANT_TEST("chop: a cut trunk's edges stay in place when it is simplified, so the notch's band still meets it") {
+    // A bumpy trunk of many triangles: simplified to centimetres, its cut edges would wander.
+    TriangleMesh trunk = tube(0.3f, 0.25f, 6.0f, 0.0f, 0.0f, 96, 240);
+    for (Vertex& v : trunk.vertices) {
+        const float bump = 1.0f + 0.04f * std::sin(40.0f * v.position.y) * std::sin(9.0f * std::atan2(v.position.z, v.position.x));
+        v.position.x *= bump;
+        v.position.z *= bump;
+    }
+    const ChopMeshes c = make_chop_meshes(trunk);
+    GIANT_CHECK(c.ok);
+    const std::vector<u8> locks = locks_at(c.open, c.cut.center.y, c.over.center.y);
+    usize on_cut = 0;
+    for (const u8 l : locks) on_cut += l != 0;
+    GIANT_CHECK(on_cut >= 2 * 96);
+    const auto missing = [&](const TriangleMesh& simple) {
+        usize gone = 0;
+        for (usize v = 0; v < c.open.vertices.size(); ++v) {
+            if (locks[v] == 0) continue;
+            const Vec3 p = c.open.vertices[v].position;
+            bool found = false;
+            for (const Vertex& s : simple.vertices) {
+                const Vec3 d = s.position - p;
+                if (dot(d, d) < 1e-10f) {
+                    found = true;
+                    break;
+                }
+            }
+            gone += !found;
+        }
+        return gone;
+    };
+    const TriangleMesh held = simplify_part(c.open, 0.05f, 0, locks);
+    const TriangleMesh loose = simplify_part(c.open, 0.05f);
+    GIANT_CHECK(held.indices.size() * 4 < c.open.indices.size()); // (still simplified)
+    GIANT_CHECK(missing(held) == 0);
+    GIANT_CHECK(missing(loose) > 0); // (what the lock is for)
+    // A band's open edges are found: its foot and top rings and the wedge's lips, nothing inside.
+    const TriangleMesh& bark = c.notches[3].bark;
+    const std::vector<u8> edges = locks_on_edges(bark);
+    usize open = 0;
+    for (const u8 l : edges) open += l != 0;
+    GIANT_CHECK(edges.size() == bark.vertices.size() && open > 0 && open < bark.vertices.size());
 }

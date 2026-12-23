@@ -683,6 +683,7 @@ struct Sky {
     // a round earth.
     float cloud_cover = 0.0f;    // 0 to 1
     float cloud_density = 0.5f;  // 0 to 1
+    float high_clouds = 0.0f;    // 0 to 1: thin ice cloud at 9 km, long wisps (one flat layer behind the rest)
     float cloud_base = 1500.0f;
     float cloud_top = 3000.0f;
     float cloud_tile = 32000.0f; // metres the clouds' pattern repeats (their size: about a tenth)

@@ -105,6 +105,8 @@ struct Sky {
     float cover_size;     // metres
     uint weather_flags;   // bit 0: falling; bit 1: wet and snowy surfaces; bit 2: the cover map
     float blown;          // 0 to 1: dry snow lifted off the ground by a gale (atmosphere bits 8-15)
+    float high_clouds;    // 0 to 1: thin ice cloud at k_high_cloud_height (atmosphere bits 3-7)
+    float2 high_at;       // the camera's place in the high clouds' pattern, in repeats of it
     float ice;            // 0 to 1: still water frozen over (atmosphere bits 16-31; water.slang)
     float2 place;         // the camera's x, z wrapped at k_weather_wrap metres
     float pixel_angle;    // radians a pixel spans
@@ -235,6 +237,7 @@ Sky load_sky(uint descriptor, uint offset) {
     s.pixel_angle = r14.z;
     s.atmosphere = asuint(r14.w);
     s.blown = float((s.atmosphere >> 8u) & 255u) / 255.0;
+    s.high_clouds = float((s.atmosphere >> 3u) & 31u) / 31.0;
     s.ice = float(s.atmosphere >> 16u) / 65535.0;
     s.voxel_pool = r15.x;
     s.voxel_table = r15.y;
@@ -287,6 +290,7 @@ Sky load_sky(uint descriptor, uint offset) {
     const float4 r27 = load4(b, offset + k_bolt_at);
     s.bolt_light = r27.x;
     s.bolt_near = r27.y;
+    s.high_at = r27.zw;
     s.bolt_buffer = descriptor;
     s.bolt_offset = offset + k_bolt_at + 16u;
     return s;
@@ -620,6 +624,8 @@ float3 star_light(Sky s, float3 dir) {
 float3 sky_background(Sky s, float3 dir) {
     float3 c = sample_sky(s, dir);
     const float mu = dot(dir, s.sun_direction);
+    const float4 high = high_clouds(s, dir, mu);
+    c = lerp(c, high.rgb, high.a);
     float disc = smoothstep(0.99996, 0.99999, mu); // about half a degree across
     if (s.moon > 0.5) {
         // The moon's face: its true size (0.26 degrees in radius), lit from the sun with its terminator the phase and
@@ -642,12 +648,12 @@ float3 sky_background(Sky s, float3 dir) {
             const float lit = saturate(dot(normal, s.moon_sun));
             shade = 2.0 * lit / (lit + max(view, 0.05)) / max(s.moon_lit, 0.05) + 0.01;
         }
-        c += s.sun_light * (disc * shade * 2000.0);
+        c += s.sun_light * (disc * shade * 2000.0 * (1.0 - 0.6 * high.a));
     } else {
-        c += s.sun_light * (disc * 2000.0);
+        c += s.sun_light * (disc * 2000.0 * (1.0 - 0.6 * high.a));
     }
     if (s.stars > 0.0 && dir.y > -0.05) {
-        c += star_light(s, dir) * (1.0 - disc); // (hidden behind the disc)
+        c += star_light(s, dir) * ((1.0 - disc) * (1.0 - high.a)); // (hidden behind the disc, veiled by the high cloud)
     }
     return c;
 }
@@ -659,6 +665,74 @@ float3 sky_background(Sky s, float3 dir) {
 float4 cloud_pattern(Sky s, float2 xz, float scale) {
     const float2 uv = (s.cam_xz + xz) / s.cloud_tile * scale;
     return read_texture(s.cloud_map).SampleLevel(get_sampler(k_sampler_linear_wrap), uv, 0.0);
+}
+
+// The high clouds (cirrus): thin ice cloud far above the rest, one flat
+// layer on the round earth behind everything else in the sky: rgb its light,
+// a how much of what is behind it it hides (never all: the sun and the
+// brightest stars show through). Its shape is the clouds' pattern read in a
+// frame of its own, eight times as long as wide and turned 20 degrees from
+// +x (the high winds' way, not the ground's: the wisps keep their lie as the
+// weather turns), in four reads: where there is any (a broad mask), two sizes
+// of fibre, and a slow bend of them all across their length (the hooks and
+// waves cirrus has). Smears of the pattern along the ground's wind, tried
+// first, were blobs: a second layer of puffs. The camera's place in the
+// frame comes wrapped from the CPU (`high_at`), so it is exact far out and
+// has no seam; the wind carries it with the other clouds. Lit by the sun as
+// it is up there (white when the ground's light is already orange, the last
+// cloud lit after sunset; by the moon's light at night, as faint as that
+// is), brightest round the sun (ice scatters forward), plus a little of the
+// sky's light; seen through the air between, so it pales into the horizon's
+// haze. Sky pixels only: the sky's light tables and the far reflections go
+// without (it is thin), a planar mirror and the screen's reflections show it.
+static const float k_high_cloud_height = 9000.0;   // metres above y = 0
+static const float k_high_cloud_most = 0.5;        // of what is behind, hidden where it is thickest
+static const float2 k_high_cloud_way = float2(0.9396926, 0.3420201); // the wisps' lie (renderer.cpp's k_high_cloud_*)
+static const float k_high_cloud_along = 256000.0;  // metres the frame repeats at along the wisps
+static const float k_high_cloud_across = 64000.0;  // and across them
+float4 high_clouds(Sky s, float3 dir, float mu) {
+    // (Under a shut deck nothing of it shows: not looked up.)
+    if (s.high_clouds <= 0.0 || dir.y <= 0.0 || s.cam_alt >= k_high_cloud_height ||
+        ((s.flags & 1u) != 0u && s.cloud_cover > 0.85)) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    const float t = sphere_hits(s.cam_alt, k_high_cloud_height, dir.y).y;
+    if (t <= 0.0) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    const float2 at = dir.xz * t;
+    const float2 uv = s.high_at + float2(dot(at, k_high_cloud_way) / k_high_cloud_along,
+                                         dot(at, float2(-k_high_cloud_way.y, k_high_cloud_way.x)) / k_high_cloud_across);
+    const Texture2D<float4> map = read_texture(s.cloud_map);
+    const SamplerState wrap = get_sampler(k_sampler_linear_wrap);
+    // (Whole multiples of the frame each, so every read wraps where the frame does.)
+    const float bend = (map.SampleLevel(wrap, uv * float2(8.0, 2.0) + float2(0.31, 0.17), 0.0).a - 0.5) * 0.06;
+    const float where = map.SampleLevel(wrap, uv * float2(4.0, 1.0) + float2(0.77, 0.45), 0.0).a;
+    const float2 bent = float2(uv.x, uv.y + bend);
+    float wide = map.SampleLevel(wrap, bent * float2(2.0, 4.0) + float2(0.13, 0.57), 0.0).r;
+    float fine = map.SampleLevel(wrap, bent * float2(3.0, 7.0) + float2(0.71, 0.29), 0.0).r;
+    // Towards the horizon a pixel spans the pattern's texels across the wisps (31 m the wide
+    // fibres', 18 m the fine): each gives way to the map's mean there, a veil and no shimmer
+    // (no frames blended).
+    const float spans = t * s.pixel_angle / max(dir.y, 0.02);
+    wide = lerp(0.53, wide, saturate(2.0 - spans / (k_high_cloud_across / (4.0 * 512.0))));
+    fine = lerp(0.53, fine, saturate(2.0 - spans / (k_high_cloud_across / (7.0 * 512.0))));
+    const float v = wide * 0.55 + fine * 0.45 + (where - 0.5) * 0.5;
+    // (More of it: the pattern's level falls and the wisps widen. A tenth of the sky at
+    // 0.15, a fifth at 0.3, three fifths at 1: modelled, then looked at.)
+    const float level = lerp(0.7, 0.42, s.high_clouds);
+    const float cover = smoothstep(level, level + 0.2, v) * (0.55 + 0.45 * fine) * sqrt(s.high_clouds);
+    if (cover <= 0.0) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    // The air between: beyond some 150 km of it the cloud is the horizon's haze; nothing of
+    // it cut off on the horizon's line or as the camera climbs to it.
+    const float seen = exp(-t * (1.0 + 0.5 * s.haze) / 150000.0) * smoothstep(0.0, 0.04, dir.y) *
+                       saturate((k_high_cloud_height - s.cam_alt) / 1500.0);
+    // (The moon's `sun_top` is its colour alone: its light at the ground is the measure.)
+    const float3 sun = s.moon > 0.5 ? s.sun_light : s.sun_top * sun_transmittance(k_high_cloud_height, s.sun_direction, s.haze);
+    const float3 lit = sun * (0.2 + 0.35 * min(hg_phase(mu, 0.75), 2.0)) + sky_light_of(s) * 0.15;
+    return float4(lit, cover * seen * k_high_cloud_most);
 }
 
 // The billows' noise at a point given in repeats of it (each of x, y, z

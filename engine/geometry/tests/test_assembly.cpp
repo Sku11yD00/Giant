@@ -183,3 +183,72 @@ GIANT_TEST("assembly: the same seed gives the same assembly") {
     GIANT_CHECK(a.leaves.placements == b.leaves.placements);
     GIANT_CHECK(a.wood.parts[1].indices == b.wood.parts[1].indices);
 }
+
+GIANT_TEST("assembly: a pack's twig of separate leaves is found as pieces, stalks with their blades") {
+    // Eight leaves as a pack makes them: a blade of four triangles round a middle corner (its
+    // corners shared by place, not by index: a seam down it) and a stalk of one beside it, the
+    // stalks all first in the file and the blades after.
+    TriangleMesh twig;
+    const auto corner = [&](Vec3 p) {
+        Vertex v;
+        v.position = p;
+        v.normal = {0.0f, 1.0f, 0.0f};
+        twig.vertices.push_back(v);
+        return static_cast<u32>(twig.vertices.size() - 1);
+    };
+    const auto at = [](u32 leaf) { return Vec3{0.3f * static_cast<float>(leaf), 0.0f, 0.1f * static_cast<float>(leaf % 3)}; };
+    for (u32 leaf = 0; leaf < 8; ++leaf) {
+        const Vec3 o = at(leaf) + Vec3{0.0f, 0.0f, -0.08f};
+        for (const Vec3 d : {Vec3{0.0f, 0.0f, 0.0f}, Vec3{0.01f, 0.0f, 0.03f}, Vec3{-0.01f, 0.0f, 0.03f}}) twig.indices.push_back(corner(o + d));
+    }
+    for (u32 leaf = 0; leaf < 8; ++leaf) {
+        const Vec3 o = at(leaf);
+        const Vec3 rim[4] = {{0.05f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.05f}, {-0.05f, 0.0f, 0.0f}, {0.0f, 0.0f, -0.05f}};
+        for (u32 k = 0; k < 4; ++k) {
+            twig.indices.push_back(corner(o)); // (each triangle its own corners: joined by place alone)
+            twig.indices.push_back(corner(o + rim[k]));
+            twig.indices.push_back(corner(o + rim[(k + 1) % 4]));
+        }
+    }
+    TriangleMesh pieces = twig;
+    GIANT_CHECK(leaf_pieces(pieces) == 5 && pieces.indices.size() == twig.indices.size());
+    // Each row of five: one leaf's blade and its own stalk (all within a leaf's reach of its middle).
+    for (u32 piece = 0; piece < 8; ++piece) {
+        Vec3 lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
+        for (u32 k = 0; k < 15; ++k) {
+            const Vec3& p = pieces.vertices[pieces.indices[15 * piece + k]].position;
+            lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+            hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+        }
+        GIANT_CHECK(hi.x - lo.x < 0.11f && hi.z - lo.z < 0.14f);
+    }
+    // As pieces it merges two by two; as a surface it kept every leaf.
+    const TriangleMesh far = simplify_part(pieces, 0.5f, 5);
+    GIANT_CHECK(far.indices.size() % 15 == 0 && far.indices.size() <= pieces.indices.size() / 2);
+    // And a twig that small has coarser levels of its own, down to a few leaves (a mesh of one
+    // group of pieces had none: a crown of such twigs drew every leaf at any distance).
+    const ClusterMesh levels = build_piece_clusters(pieces, 5);
+    u32 coarsest = 0;
+    for (const Cluster& c : levels.clusters) {
+        if (levels.groups[c.group].depth + 1 == levels.levels) coarsest += c.triangle_count;
+    }
+    GIANT_CHECK(levels.levels >= 2 && coarsest <= 5 * k_piece_fewest && coarsest >= 5);
+    // Not a twig of leaves: one joined surface, leaves of unlike counts, leaves too big.
+    TriangleMesh sheet = grid(4);
+    GIANT_CHECK(leaf_pieces(sheet) == 0);
+    TriangleMesh odd = twig;
+    odd.indices.resize(odd.indices.size() - 3); // (a blade one triangle short)
+    const std::vector<u32> before = odd.indices;
+    GIANT_CHECK(leaf_pieces(odd) == 0 && odd.indices == before);
+    // Two leaves grown into each other among the rest: refused (the far mesh must not take one
+    // double leaf for the size of all), as is a part of a single leaf.
+    TriangleMesh grown = twig;
+    grown.vertices[grown.indices[3 * 8 + 1]].position = grown.vertices[grown.indices[3 * 8 + 12 + 1]].position;
+    GIANT_CHECK(leaf_pieces(grown) == 0);
+    TriangleMesh single = twig;
+    single.indices.erase(single.indices.begin() + 3 * 8 + 12, single.indices.end());
+    single.indices.erase(single.indices.begin() + 3, single.indices.begin() + 3 * 8);
+    GIANT_CHECK(leaf_pieces(single) == 0);
+    TriangleMesh big = twig;
+    GIANT_CHECK(leaf_pieces(big, 4) == 0);
+}

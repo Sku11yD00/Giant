@@ -1039,7 +1039,7 @@ struct SkyParams {
     // its nearest point is, then its points and the balls round its runs.
     float bolt_light;
     float bolt_near;
-    float pad_bolt[2];
+    float high_cloud_at[2]; // the camera's place in the high clouds' pattern, in repeats of it (sky_common.slang high_clouds)
     float bolt_points[172][4]; // render::k_bolt_points
     float bolt_balls[28][4];   // render::k_bolt_runs
     float bolt_bound[4];       // a ball round all of it (a ray past it tests nothing more)
