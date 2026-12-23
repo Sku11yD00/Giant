@@ -3128,7 +3128,15 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   against the sky a grey speck), light against anything darker or far
   brighter (a sunlit wall, a lamp), so it is seldom drawn at the brightness
   behind it; at night as lit. A streak seen from under is as long as a drop
-  falls in a tenth of a second. Under a
+  falls in a tenth of a second. Snow looking up falls down a short span
+  (3.2 m) as clumps of 2.5 to 9 mm, near enough to be several pixels
+  across (radii; the cylinders' flakes up to 1.7 times theirs looking up);
+  a flake is dark from under against a sky over half as bright as its own
+  light, and under cloud takes none of the sun's light then (added over the
+  dark it came out at the sky's own brightness); its glow towards the sun
+  is bounded. The sheets stand in the world (the camera's wrapped place and
+  height are in their cells and fall), and in a gale their flakes smear
+  along the wind. Under a
   storm's middle its rain and the cloud's base take less of the sky's light
   (`k_storm_core_dark`). Settings `precipitation`, `wet_surfaces`,
   `weather_cover`. Not yet: ripples, splashes, drips, wet voxel colours for
@@ -3230,7 +3238,37 @@ moved, turned off or given other numbers, and the ground follows.
   depth as if slid towards the eye by that height over the eye's height
   above it, a quarter of the way at most), since past where
   its lift is a pixel the ground's far triangles would otherwise show
-  through. Where it is drawn does not move; shadows take its own depth.
+  through. Where it is drawn does not move; shadows take its own depth. Contact shadows,
+  found in the drawn depth, are left off a laid mesh's own surface (seen
+  low along it, the raised depth shadowed the road with itself in a dark
+  stippled streak); the sun's shadow pages still fall on it.
+  A road's side frays into the ground (`road.soft_edge`, 0 to 1): the
+  mesh's edge vertices, and its wall's, carry a mark in their u, a whole
+  4096 texture repeats out for each of up to 7 levels (`k_road_soft_shift`;
+  a wrapped texture does not see it, and levels of detail keep it, since
+  the simplifier only joins a vertex to another, and a soft edge's
+  vertices and the next ones in are locked). The shaders take it off
+  again (common.slang's `laid_uv`) and mix the corners' softness over the
+  triangle: terrain.slang's pass shades such a pixel as the ground under
+  it, at its place in the world, with the ground's layers and paint, and
+  writes how much of the ground shows (`laid_ground_share`: none in from
+  the edge, all at it, ragged by a noise fixed in the world, its cells
+  repeating with the place's 4096 m) where the ground's own pixels keep
+  far grass's light, negative to tell the two apart; resolve.slang mixes
+  the road's colour, roughness and normal with it. The road's wall is
+  shaded as level ground, not a cliff's layers. A road pixel with none of
+  the ground showing is left to the ground among its other samples, as
+  any mesh's edge is. No vertex is added and no
+  pass: the cost is the ground's shading on the roads' outermost strip.
+  (A ground with no layers has no such pass and nothing to fray into:
+  the edge stays hard there.)
+  An edge point lying on another road's surface (or on a far part of its
+  own road, a loop) is left hard, so roads join without a verge between
+  them (past a road's very end is not on it; each road lies 12 mm over
+  the one given before it, of every five, so crossing surfaces never
+  share a height and flicker); a tile is made again when
+  another road's stretch on a tile beside it, coming within its own
+  roads' box, changes.
 - **Stomped roads and trails (roads piece 3).** While simulating, each
   dent pressed (PhysicsState::take_dents: a crater, a footprint) is looked
   at by `editor/src/road_scars.h`: where a road's cover under it (its
@@ -6300,7 +6338,7 @@ distance, 1 to 3; `thickness`; `look` rope or chain; `weight` kg a
 metre). Saved with the entity (`rope`, only when set), a prefab field of
 its own; kit pieces and scatter items cannot be ropes, and the entity's
 scale is unused. What it looks like, not what it holds: it carries no
-load and nothing collides with it (`world::hangs` is true of cloth and
+load and pushes nothing (`world::hangs` is true of cloth and
 ropes: neither is a body, a walker's floor, a follower or grown).
 
 `giant/sim/rope.h` moves it: points about 0.15 m apart (3 to 64; a longer
@@ -6369,10 +6407,35 @@ twist comes in and nothing spins however it swings or whichever way its
 and `push_ropes` follow the scene's latest edits first; `push_ropes` is
 on the keys' allow-list; the `impact` command's blasts throw ropes as
 they do cloth (`Ropes::blast`: the impulse over the line's weight).
+Solids keep it out (`Ropes::set_solid`, `RopeSolid`: a box or a ball in
+the world; `RopeState` gives it the scene's entities with `body` fixed
+that are cubes or evenly scaled spheres, hidden ones too, following
+edits and undo; a cube with `swing` on is left out, it does not stand
+still). A point that would enter one stops at the face it came through
+(found along its step, so a 4 cm wall is not jumped at 25 m/s, nor a
+small ball) and slides along it, gripping as on the ground; lying on a
+face it stays on that face, so it slides over the seam between boxes
+set flush. So a rope drapes over a roof's edge, lies on a table and
+falls when the table is taken away (lines a changed solid could touch
+wake and gather their solids again; others are left asleep). Only its
+points are kept out: between two (15 cm) it cuts a corner by that much.
+A line minds the 48 solids nearest where it lies, of those its length
+can reach, and each step only those near its points; at most 8,192
+solids are kept (more are left out, with a warning in the log). As a
+rope is made or moved, a stretch of it found inside a box with free rope
+on both sides that shares no face to be beyond runs through that box (a
+rope through a wall, a chain through a crate): it stays threaded and
+that box keeps it out no more, until it is moved again; a stretch that
+only dips in (or an end dangling in) is put out by the face both sides
+are beyond. A solid put over a rope later moves all of the rope inside
+it out by one face. `get_ropes` gives `solids` and `touching`. Cost:
+32 chains of 64 points among 2,000 boxes in a storm, each minding 48,
+about 0.6 ms a frame more on one core (release build).
 Known limits: it holds nothing up (no joint between bodies yet: hang the
-load as a swinging thing beside it); it lies on the terrain only,
-passing through floors, walls and bodies, and does not slide down a
-slope; shots pass through it; the wind is sampled once for each line;
+load as a swinging thing beside it); of the scene it is kept out of
+fixed cubes and evenly scaled spheres only (below), passing through
+kits, meshes, things that fall or swing and characters, and does not
+slide down a slope; shots pass through it; the wind is sampled once for each line;
 picking uses the rest curve, not where the wind or the ground has it; a
 line that has never been near the camera shows its rest curve, which
 ignores the ground; cluster building for a new mesh runs on the main
@@ -8679,7 +8742,12 @@ arc for a jump, a fall for a drop, straight for a climb, a drop taken
 upwards climbed) for as long as that takes at its pace, with no steering and
 no stuck test meanwhile, then it is given the rest and walks on. It waits up
 to 3 s while someone walks where it would land. Over a link, a save or a new
-way asked for goes by where it lands (`standing`, `from_where`). Limits: the
+way asked for goes by where it lands (`standing`, `from_where`). A link
+taken away, switched off or moved before a walker reaches it is not
+leapt: at its start the walker checks that the link in that place of the
+list is on and still joins where it stands to where it would land, and
+otherwise looks for its way again from there (failing with `no way` when
+there is none); one already in the air lands. Limits: the
 crossing is drawn at the physics' steps (not eased between them), the
 character still stands in the world as it is moved, and animation sees only
 its speed over the ground. Cost: 2,000 links far from a way change nothing a

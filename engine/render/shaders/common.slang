@@ -415,6 +415,42 @@ float4 cluster_tangent(ByteAddressBuffer pool, uint base, Cluster c, uint local_
 float2 cluster_uv(ByteAddressBuffer pool, uint base, Cluster c, uint local_vertex) {
     return asfloat(pool.Load2(cluster_vertex_at(base, c, local_vertex) + 20));
 }
+// A laid mesh's soft edge (a road's: editor/src/road_meshes.h): a vertex on it has its u moved a
+// whole k_laid_soft_shift repeats out for each of up to k_laid_soft_levels levels. The uv as the
+// textures take it, and how soft the vertex is, 0 (not on a soft edge) to 1.
+static const float k_laid_soft_shift = 4096.0;
+static const float k_laid_soft_levels = 7.0;
+float2 laid_uv(float2 uv, out float soft) {
+    const float moved = round(uv.x / k_laid_soft_shift);
+    soft = min(abs(moved), k_laid_soft_levels) / k_laid_soft_levels;
+    return float2(uv.x - moved * k_laid_soft_shift, uv.y);
+}
+// How much of the ground shows through a laid mesh where its softness (its corners', mixed) is
+// `soft`, at a place in the world (metres, any origin that does not move with the eye): none in
+// from the edge, all of it at an edge of full softness, with a ragged outline between (patches
+// about a hand and a pace across; the same wherever the eye is: its cells repeat with the place's
+// 4096 m, k_macro_period), so the surface frays into the ground instead of ending at a line.
+float laid_hash(float2 p) {
+    return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
+}
+// (Its cells repeat every `period`: the place is known only modulo the renderer's 4096 m.)
+float laid_noise(float2 p, float period) {
+    const float2 i = floor(p);
+    const float2 u = frac(p);
+    const float2 s = u * u * (3.0 - 2.0 * u);
+    const float2 i0 = i - period * floor(i / period);
+    const float2 i1 = (i + 1.0) - period * floor((i + 1.0) / period);
+    return lerp(lerp(laid_hash(i0), laid_hash(float2(i1.x, i0.y)), s.x),
+                lerp(laid_hash(float2(i0.x, i1.y)), laid_hash(i1), s.x), s.y);
+}
+float laid_ground_share(float soft, float2 xz) {
+    if (soft <= 0.0) {
+        return 0.0;
+    }
+    const float ragged = laid_noise(xz * 1.25, 5120.0) * 0.4 + laid_noise(xz * 6.0, 24576.0) * 0.35 +
+                         laid_noise(xz * 20.0, 81920.0) * 0.25;
+    return smoothstep(ragged * 0.7, ragged * 0.7 + 0.3, soft);
+}
 // The way a vertex grows (geometry's pack_grow: two snorm12 octahedral
 // coordinates, the length in 64ths above them), in the mesh's space; zero
 // for one that does not.

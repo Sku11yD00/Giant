@@ -187,3 +187,151 @@ GIANT_TEST("nav links: a crossing's line: a jump arcs, a drop falls faster and f
     c.kind = world::NavLinkKind::climb;
     GIANT_CHECK(std::fabs(WalkerState::crossing_point(c, 0.5).y + 4.0) < 1e-9);
 }
+
+namespace {
+
+// Steps until `id` is over a link (true) or `steps` are up.
+bool step_to_crossing(Fixture& f, world::EntityId id, int steps = 400) {
+    for (int k = 0; k < steps; ++k) {
+        if (f.run("get_walker", {{"id", id}}).value["walker"].contains("crossing")) return true;
+        f.nav.update(f.state.scene);
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 0.05}}).ok);
+    }
+    return false;
+}
+
+// Steps until `id` is neither looking for a way nor walking; its walker then.
+Json step_to_rest(Fixture& f, world::EntityId id, int steps = 1200) {
+    for (int k = 0; k < steps; ++k) {
+        const Json w = f.run("get_walker", {{"id", id}}).value["walker"];
+        if (w["phase"] != "walking" && w["phase"] != "searching" && !w.contains("crossing")) break;
+        f.nav.update(f.state.scene);
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 0.05}}).ok);
+    }
+    return f.run("get_walker", {{"id", id}}).value["walker"];
+}
+
+// On the floor, and not in the wall at x = 32 (half a metre thick).
+bool on_floor_clear_of_wall(const Json& w) {
+    return std::fabs(w["feet"][1].get<double>()) < 0.1 && std::fabs(w["feet"][0].get<double>() - 32.0) > 0.25;
+}
+
+} // namespace
+
+GIANT_TEST("nav links: sent elsewhere in mid-air a walker lands first, then goes; one way over, there is no way back") {
+    Fixture f;
+    GIANT_CHECK(f.run("set_nav_link", {{"name", "over"}, {"from", {30.5, 0.0, 32.0}}, {"to", {33.5, 0.0, 32.0}}}).ok);
+    const world::EntityId p = f.person(26.0, 32.0);
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    GIANT_CHECK(f.run("walk_to", {{"id", p}, {"to", {40.0, 0.0, 32.0}}}).ok);
+    GIANT_CHECK(step_to_crossing(f, p));
+    // Sent on to another place on the far side while over the wall: it lands where the link ends and walks there.
+    GIANT_CHECK(f.run("walk_to", {{"id", p}, {"to", {36.0, 0.0, 40.0}}}).ok);
+    Json w = f.run("get_walker", {{"id", p}}).value["walker"];
+    GIANT_CHECK(w.contains("crossing")); // still over it
+    w = step_to_rest(f, p);
+    GIANT_CHECK(w["phase"] == "arrived" && on_floor_clear_of_wall(w));
+    GIANT_CHECK(std::hypot(w["feet"][0].get<double>() - 36.0, w["feet"][2].get<double>() - 40.0) < 0.7 && f.walkers.crossed() == 1);
+    // Back over a one-way link: no way, and it stays on the floor where it is.
+    const ai::CommandResult back = f.run("walk_to", {{"id", p}, {"to", {24.0, 0.0, 32.0}}});
+    w = step_to_rest(f, p);
+    GIANT_CHECK((!back.ok || w["phase"] == "failed") && on_floor_clear_of_wall(w) && w["feet"][0].get<double>() > 32.25);
+    GIANT_CHECK(f.walkers.crossed() == 1);
+}
+
+GIANT_TEST("nav links: stopped in mid-air a walker is let go where the link lands or began, never left in the air or the wall") {
+    Fixture f;
+    GIANT_CHECK(f.run("set_nav_link", {{"name", "over"}, {"from", {30.5, 0.0, 32.0}}, {"to", {33.5, 0.0, 32.0}}}).ok);
+    const world::EntityId p = f.person(26.0, 32.0);
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    GIANT_CHECK(f.run("walk_to", {{"id", p}, {"to", {40.0, 0.0, 32.0}}}).ok);
+    GIANT_CHECK(step_to_crossing(f, p));
+    GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok); // (a little way up)
+    GIANT_CHECK(f.run("stop_walker", {{"id", p}}).ok);
+    GIANT_CHECK(!f.run("get_walker", {{"id", p}}).value.contains("walker") || !f.run("get_walker", {{"id", p}}).value["walker"].contains("crossing"));
+    // The entity is where a walker let go is put: on the ground, clear of the wall.
+    const world::Entity* e = f.state.scene.find(p);
+    GIANT_CHECK(e != nullptr);
+    if (e == nullptr) return;
+    std::printf("    stopped over a link: let go at (%.2f, %.2f, %.2f)\n", e->transform.position.x, e->transform.position.y, e->transform.position.z);
+    GIANT_CHECK(std::fabs(e->transform.position.y - 0.9) < 0.15 && std::fabs(e->transform.position.x - 32.0) > 0.5);
+    // And it can be sent again from there.
+    const ai::CommandResult again = f.run("walk_to", {{"id", p}, {"to", {40.0, 0.0, 32.0}}});
+    GIANT_CHECK(again.ok);
+    const Json w = step_to_rest(f, p);
+    GIANT_CHECK(w["phase"] == "arrived" && on_floor_clear_of_wall(w));
+}
+
+GIANT_TEST("nav links: a link taken away or switched off before a walker reaches it is not leapt; in mid-air it still lands") {
+    for (const bool removed : {true, false}) {
+        Fixture f;
+        GIANT_CHECK(f.run("set_nav_link", {{"name", "over"}, {"from", {30.5, 0.0, 32.0}}, {"to", {33.5, 0.0, 32.0}}}).ok);
+        const world::EntityId p = f.person(22.0, 32.0);
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+        GIANT_CHECK(f.run("walk_to", {{"id", p}, {"to", {40.0, 0.0, 32.0}}}).ok);
+        for (int k = 0; k < 20; ++k) GIANT_CHECK(f.run("step_physics", {{"seconds", 0.05}}).ok); // on its way, not there yet
+        GIANT_CHECK(!f.run("get_walker", {{"id", p}}).value["walker"].contains("crossing"));
+        if (removed) {
+            GIANT_CHECK(f.run("remove_nav_link", {{"name", "over"}}).ok);
+        } else {
+            GIANT_CHECK(f.run("set_nav_link", {{"name", "over"}, {"from", {30.5, 0.0, 32.0}}, {"to", {33.5, 0.0, 32.0}}, {"enabled", false}}).ok);
+        }
+        double highest = 0.0, furthest = 0.0;
+        for (int k = 0; k < 1200; ++k) {
+            const Json w = f.run("get_walker", {{"id", p}}).value["walker"];
+            highest = std::max(highest, w["feet"][1].get<double>());
+            furthest = std::max(furthest, w["feet"][0].get<double>());
+            GIANT_CHECK(!w.contains("crossing"));
+            if (w["phase"] != "walking" && w["phase"] != "searching") break;
+            f.nav.update(f.state.scene);
+            GIANT_CHECK(f.run("step_physics", {{"seconds", 0.05}}).ok);
+        }
+        const Json w = f.run("get_walker", {{"id", p}}).value["walker"];
+        std::printf("    link %s on the way: ends %s at x %.2f, highest %.2f\n", removed ? "removed" : "switched off",
+                    w["phase"].get<std::string>().c_str(), w["feet"][0].get<double>(), highest);
+        // No leap, no walking through the wall: it gives up on the near side (there is no other way).
+        GIANT_CHECK(w["phase"] == "failed" && highest < 0.2 && furthest < 31.75 && f.walkers.crossed() == 0);
+    }
+    // Taken away while one is over it: that one lands where it was going and walks on.
+    Fixture f;
+    GIANT_CHECK(f.run("set_nav_link", {{"name", "over"}, {"from", {30.5, 0.0, 32.0}}, {"to", {33.5, 0.0, 32.0}}}).ok);
+    const world::EntityId p = f.person(26.0, 32.0);
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    GIANT_CHECK(f.run("walk_to", {{"id", p}, {"to", {40.0, 0.0, 32.0}}}).ok);
+    GIANT_CHECK(step_to_crossing(f, p));
+    GIANT_CHECK(f.run("remove_nav_link", {{"name", "over"}}).ok);
+    const Json w = step_to_rest(f, p);
+    GIANT_CHECK(w["phase"] == "arrived" && on_floor_clear_of_wall(w) && w["feet"][0].get<double>() > 39.0 && f.walkers.crossed() == 1);
+}
+
+GIANT_TEST("nav links: over a link both ways, walkers from each side pass and all arrive") {
+    Fixture f;
+    GIANT_CHECK(f.run("set_nav_link", {{"name", "over"}, {"from", {30.5, 0.0, 32.0}}, {"to", {33.5, 0.0, 32.0}}, {"both_ways", true}}).ok);
+    std::vector<world::EntityId> west, east;
+    for (int k = 0; k < 6; ++k) {
+        west.push_back(f.person(24.0, 28.0 + 1.5 * k));
+        east.push_back(f.person(40.0, 28.0 + 1.5 * k));
+    }
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+    for (int k = 0; k < 6; ++k) {
+        GIANT_CHECK(f.run("walk_to", {{"id", west[static_cast<usize>(k)]}, {"to", {40.0, 0.0, 26.0 + 2.0 * k}}}).ok);
+        GIANT_CHECK(f.run("walk_to", {{"id", east[static_cast<usize>(k)]}, {"to", {24.0, 0.0, 26.0 + 2.0 * k}}}).ok);
+    }
+    usize arrived = 0;
+    for (int k = 0; k < 600 && arrived < 12; ++k) {
+        f.nav.update(f.state.scene);
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 0.25}}).ok);
+        arrived = 0;
+        for (const world::EntityId id : west) {
+            const Json w = f.run("get_walker", {{"id", id}}).value["walker"];
+            arrived += w["phase"] == "arrived" && w["feet"][0].get<double>() > 32.25 ? usize{1} : usize{0};
+        }
+        for (const world::EntityId id : east) {
+            const Json w = f.run("get_walker", {{"id", id}}).value["walker"];
+            arrived += w["phase"] == "arrived" && w["feet"][0].get<double>() < 31.75 ? usize{1} : usize{0};
+        }
+    }
+    std::printf("    six from each side over one link: %zu of 12 arrived, %llu crossings\n", arrived, static_cast<unsigned long long>(f.walkers.crossed()));
+    GIANT_CHECK(arrived == 12 && f.walkers.crossed() == 12);
+}
