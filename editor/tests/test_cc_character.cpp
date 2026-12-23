@@ -768,7 +768,7 @@ GIANT_TEST("character creator: an eye's opening is measured in its uvs from the 
         mesh.vertices.push_back(vertex);
         if (mesh.indices.size() % 3 == 0) materials.push_back(material);
     };
-    for (const auto& [u, v] : std::array<std::pair<float, float>, 6>{{{0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1}}}) put(u, v, 0.0f, 0);
+    for (const auto& [u, v] : std::array<std::pair<float, float>, 6>{{{0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}}}) put(u, v, 0.0f, 0);
     for (const auto& [u, v] : std::array<std::pair<float, float>, 3>{{{0.4f, 0.4f}, {0.6f, 0.4f}, {0.5f, 0.6f}}}) put(u, v, 0.0f, 0);
     for (const auto& [u, v] : std::array<std::pair<float, float>, 3>{{{0.3f, 0.4f}, {0.7f, 0.5f}, {0.5f, 0.65f}}}) put(u, v, 0.01f, 1);
     // (And a back, far out in its uvs, curling away: not fitted.)
