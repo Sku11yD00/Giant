@@ -2550,7 +2550,7 @@ GIANT_TEST("render: d3d12 a crown's leaves share bounce light and look as when e
     const auto unlit = draw(true);
     frame.settings.gi = true;
     usize differ = 0;
-    for (usize i = 0; i < unlit.size() && i < shared.size(); ++i) differ += unlit[i] != shared[i] ? usize{1} : usize{0};
+    for (usize i = 0; i < unlit.size() && i < shared.size(); ++i) differ += unlit[i] != shared[i] ? 1 : 0;
     GIANT_CHECK(differ > shared.size() / 20);
     GIANT_CHECK(shared.size() == k_w * k_h * 4 && own.size() == shared.size());
     if (shared.size() == k_w * k_h * 4 && own.size() == shared.size()) {
