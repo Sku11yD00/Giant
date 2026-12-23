@@ -1955,16 +1955,18 @@ float bolt_segment(float3 p0, float3 p1, float3 dir, float distance, float pixel
 
 // --- The rainbow --------------------------------------------------------------
 
-static const float k_rainbow_light = 0.05;  // of the sun's light, at the bow's brightest
+static const float k_rainbow_light = 0.035; // of the sun's light, at the bow's brightest (0.05 was near neon on the PC)
 static const float k_rainbow_from = 150.0;  // metres: nearer than this no bow is seen before a thing
 static const float k_rainbow_whole = 2500.0; // and from here it is whole (rain enough before it)
 
 // The colour across a bow: `u` 0 at its violet edge to 1 at its red.
 float3 rainbow_colors(float u) {
-    const float r = smoothstep(0.4, 0.8, u) + 0.35 * saturate(1.0 - abs(u - 0.02) / 0.14);
-    const float g = saturate(1.0 - abs(u - 0.52) / 0.36);
-    const float b = saturate(1.0 - abs(u - 0.2) / 0.3);
-    return float3(r, g * g * (3.0 - 2.0 * g), b) * (smoothstep(-0.15, 0.12, u) * smoothstep(1.2, 0.9, u));
+    // (Red, orange and yellow take the outer half, as the eye sees a bow: with the red only at
+    // the rim and a violet's red inside, it was pink, green and blue on the PC, and too wide.)
+    const float r = smoothstep(0.38, 0.62, u) + 0.12 * saturate(1.0 - abs(u - 0.04) / 0.1);
+    const float g = smoothstep(0.2, 0.42, u) * smoothstep(0.98, 0.66, u);
+    const float b = smoothstep(0.5, 0.26, u);
+    return float3(r, g, b) * (smoothstep(-0.06, 0.08, u) * smoothstep(1.06, 0.92, u));
 }
 
 // The rainbow's light along a view ray (`distance`: to what the pixel shows): where rain
@@ -1987,12 +1989,12 @@ float3 rainbow(Sky s, float3 dir, float distance) {
     }
     const float a = acos(c) * 57.29578;
     float3 bow = rainbow_colors((a - 40.6) / 1.8);
-    bow += rainbow_colors((53.6 - a) / 3.2) * 0.3;
+    bow += rainbow_colors((53.6 - a) / 3.2) * 0.2;
     bow += float3(1.0, 1.0, 1.0) * (0.06 * smoothstep(36.0, 40.4, a) * smoothstep(41.2, 40.4, a));
     // (Rain as it is drawn: none from over the clouds' top, a peak or a giant's head out of a deck.)
     const float thick = max(s.cloud_top - s.cloud_base, 1.0);
     const float below_clouds = s.cloud_cover > 0.0 ? 1.0 - smoothstep(s.cloud_top - 0.3 * thick, s.cloud_top, s.cam_alt) : 1.0;
-    const float rain = saturate(s.rain * 3.0) * below_clouds * saturate(s.sun_direction.y * 20.0);
+    const float rain = saturate(s.rain * 3.0) * below_clouds * saturate(s.sun_direction.y * 60.0);
     if (rain <= 0.0) {
         return float3(0.0, 0.0, 0.0);
     }
@@ -2000,9 +2002,11 @@ float3 rainbow(Sky s, float3 dir, float distance) {
     // (The sun on the rain out there, a kilometre along the ray: a deck's shade ends it.)
     // (Whole in the open sun, none in a deck's grey light: a thin deck's tenth of sun makes no bow.)
     // (With no cloud shadows drawn, the clouds' mean shade: a shut deck still makes none.)
-    const float sun_through = (s.flags & 2u) != 0u ? cloud_shadow(s, dir * min(distance, 1000.0))
-                                                   : ((s.flags & 1u) != 0u ? cloud_mean_shade(s) : 1.0);
-    const float lit = smoothstep(0.3, 0.8, sun_through);
+    // (At two places along the ray: by one alone the bow was torn into stains under broken cloud.)
+    const float sun_through = (s.flags & 2u) != 0u
+                                  ? 0.5 * (cloud_shadow(s, dir * min(distance, 800.0)) + cloud_shadow(s, dir * min(distance, 2400.0)))
+                                  : ((s.flags & 1u) != 0u ? cloud_mean_shade(s) : 1.0);
+    const float lit = smoothstep(0.25, 0.7, sun_through);
     const float seen = fog_transmittance(s, dir, 600.0);
     return s.sun_light * bow * (k_rainbow_light * s.rainbow * rain * depth * lit * seen);
 }

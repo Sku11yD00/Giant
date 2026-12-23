@@ -4230,12 +4230,48 @@ GIANT_TEST("render: d3d12 a rainbow stands round the point opposite the sun wher
         seen.blue_at = blue > 0.0 ? seen.blue_at / blue : 0.0;
         return seen;
     };
+    // Where the bow's red crosses the picture's middle column: the reddest row, and the reddest
+    // at least 40 rows from it (the ring's other side).
+    struct Crossing {
+        int first = -1, second = -1;
+    };
+    const auto crossing = [&](const std::vector<u8>& with, const std::vector<u8>& bare) {
+        Crossing c;
+        if (with.size() != usize{k_w} * k_h * 4 || bare.size() != with.size()) return c;
+        const auto red = [&](int y) {
+            int sum = 0;
+            for (u32 x = k_w / 2 - 2; x < k_w / 2 + 2; ++x) {
+                const usize i = (static_cast<usize>(y) * k_w + x) * 4;
+                sum += (with[i] - bare[i]) - (with[i + 2] - bare[i + 2]);
+            }
+            return sum;
+        };
+        int best = 0;
+        for (int y = 0; y < static_cast<int>(k_h); ++y) {
+            if (red(y) > best) best = red(y), c.first = y;
+        }
+        best = 0;
+        for (int y = 0; y < static_cast<int>(k_h); ++y) {
+            if (c.first >= 0 && std::abs(y - c.first) >= 40 && red(y) > best) best = red(y), c.second = y;
+        }
+        return c;
+    };
     frame.sky.rainbow = 0.0f;
     const std::vector<u8> none = draw();
     frame.sky.rainbow = 1.0f;
     const std::vector<u8> full = draw();
     GIANT_CHECK(none.size() == usize{k_w} * k_h * 4);
     const Seen bow = compare(full, none);
+    const Crossing level = crossing(full, none);
+    // The camera tilted 5 degrees: the bow stays where it is in the sky (its crossings of the middle column at
+    // tan 47.2 and tan 37.2 degrees from the view's middle: 58.0 and 40.8 rows, the ring's
+    // middle 8.6 rows off the picture's).
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(-85.0f));
+    const std::vector<u8> tilted_with = draw();
+    frame.sky.rainbow = 0.0f;
+    const Crossing tilted = crossing(tilted_with, draw());
+    frame.sky.rainbow = 1.0f;
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(-90.0f));
     // No rain: none. (Against the same sky with the rainbow at 0.)
     frame.sky.rain = 0.0f;
     const std::vector<u8> dry_with = draw();
@@ -4254,6 +4290,15 @@ GIANT_TEST("render: d3d12 a rainbow stands round the point opposite the sun wher
     GIANT_CHECK(bow.lighter * 20 >= bow.differ * 19);
     GIANT_CHECK(bow.inside == 0);             // a ring, not a disc
     GIANT_CHECK(bow.red_at > bow.blue_at + 0.5 && bow.blue_at > 40.0); // red on the outside
+    std::printf("rainbow: the red crosses the middle column at rows %d and %d; tilted 5 degrees at %d and %d\n", level.first, level.second,
+                tilted.first, tilted.second);
+    // Fixed in the sky: straight down the ring is round the picture's middle, 97.5 rows across;
+    // tilted, its middle is 8.6 rows off (tan 47.2 and tan 37.2 degrees either side).
+    GIANT_CHECK(level.first >= 0 && level.second >= 0 && tilted.first >= 0 && tilted.second >= 0);
+    GIANT_CHECK(std::abs(level.first + level.second - static_cast<int>(k_h) + 1) <= 3);
+    GIANT_CHECK(std::abs(std::abs(level.first - level.second) - 97) <= 4);
+    GIANT_CHECK(std::abs(std::abs(tilted.first + tilted.second - static_cast<int>(k_h) + 1) - 17) <= 5);
+    GIANT_CHECK(std::abs(std::abs(tilted.first - tilted.second) - 99) <= 4);
     GIANT_CHECK(dry.differ == 0);
     GIANT_CHECK(moon.differ == 0);
     GIANT_CHECK(!device->device_lost());
