@@ -2148,7 +2148,9 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
             // whole cell.
             cell.dirty = !rebuild_moved(scene, meshes, out, cell, in_place);
         }
-        if (cell.dirty && !started_over && rebuilt_instances >= out.rebuild_instances_per_frame &&
+        // (Never one about to go: its instances' looks are counted off as it is rebuilt empty.)
+        const bool going = cell.ids.empty() && !cell.ground && !cell.scattered;
+        if (cell.dirty && !started_over && !going && rebuilt_instances >= out.rebuild_instances_per_frame &&
             cell.waits < SceneFrame::k_cell_most_waits) {
             ++cell.waits; // (as it was until its turn)
             ++out.cells_waiting;

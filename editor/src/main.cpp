@@ -1943,6 +1943,7 @@ int run(const Options& options) {
             if (jumped || settling) {
                 const editor::TerrainMeshStats ground = terrain_meshes.stats();
                 near_coming = u64{ground.building - ground.waiting} + scatter.stats().building;
+                near_coming += scene_frame.cells_waiting; // (changed cells past a frame's rebuild budget)
                 if (state.render_settings.voxel_world) near_coming += state.scene_stats.voxel_pending;
                 if (world_streaming.active(state.scene_generation)) near_coming += world_streaming.coming();
                 const editor::FarGroundStats chunks = far_ground.stats();

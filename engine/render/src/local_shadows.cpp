@@ -32,6 +32,15 @@ float clamped_near(const LocalLight& l, float range) {
     return std::clamp(n, 0.01f, std::max(range * 0.5f, 0.01f));
 }
 
+// The near distance a lamp's lit box is measured from: its shadow's; a lamp casting none was never
+// set for one (its own shade or fitting may sit inside the 0.1 m default and would close the box
+// round it): at least 30 cm.
+constexpr float k_room_near = 0.3f;
+float box_near(const LocalLight& l, float range) {
+    const float n = clamped_near(l, range);
+    return l.shadow_id != 0 ? n : std::max(n, std::min(k_room_near, std::max(range * 0.5f, 0.01f)));
+}
+
 } // namespace
 
 bool LocalShadows::face_sees_box(LightKind kind, const Vec3& direction, float outer, u32 face, const DVec3& light,
@@ -478,7 +487,7 @@ bool LocalShadows::bound(const LocalLight& l, DVec3& lo, DVec3& hi) const {
     const float range = light_reach(l);
     const Vec3 direction = l.kind == LightKind::spot ? unit_or(l.direction, {0.0f, -1.0f, 0.0f}) : Vec3{};
     const float outer = l.kind == LightKind::spot ? l.outer_angle : 0.0f;
-    if (!(b.direction == direction) || b.outer != outer || b.range != range || b.near != clamped_near(l, range) ||
+    if (!(b.direction == direction) || b.outer != outer || b.range != range || b.near != box_near(l, range) ||
         b.count != (l.kind == LightKind::spot ? 1u : 6u)) {
         return false;
     }
@@ -517,7 +526,7 @@ u32 LocalShadows::faces_wanted(const LocalLight& l, u32 key) const {
     const Vec3 direction = l.kind == LightKind::spot ? unit_or(l.direction, {0.0f, -1.0f, 0.0f}) : Vec3{};
     const float outer = l.kind == LightKind::spot ? l.outer_angle : 0.0f;
     if (!(b.position == l.position) || b.kind != l.kind || !(b.direction == direction) || b.outer != outer ||
-        b.range != range || b.near != clamped_near(l, range) || b.count != count) {
+        b.range != range || b.near != box_near(l, range) || b.count != count) {
         return every; // (as the lamp is now: a reading resets it)
     }
     u32 want = every & ~b.have;
@@ -561,7 +570,7 @@ void LocalShadows::measure(std::span<const ShadowCandidate> lamps, u32 budget) {
             f.position = l.position;
             face_axes(l.kind, direction, face, f.forward, f.right);
             f.tan_half = tan_half(l.kind, outer, k_local_shadow_small);
-            f.near = clamped_near(l, range);
+            f.near = box_near(l, range);
             f.range = range;
             f.first_tile = first; // (its faces share one culling)
             f.id = key;

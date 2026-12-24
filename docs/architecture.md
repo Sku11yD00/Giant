@@ -1041,7 +1041,8 @@ an offline cooker can use it without a device.
   After the plan, those binned whose box is unknown, or grown by changes
   (only the faces that see them), have those faces drawn on small tiles
   of their own past the shadow tiles (24 a frame, whole lamps, nearest
-  first; 1.5 MiB more atlas), measured and read as the rest, and shade
+  first; 1.5 MiB more atlas; a lamp casting none from 30 cm out, its
+  own shade left out), measured and read as the rest, and shade
   nothing. A lamp is not measured again before its reading is due (8
   plans), and one that moved meanwhile waits twice as long each time (to
   256: a swinging lantern's box never fits). The tower's dark room beside
@@ -5718,7 +5719,7 @@ cells that grow with her limbs) hold more fine bricks than their share of
 the budget lights, so near her the shade past 4 radii, the bounce off her
 and the ground her shadow darkens follow at the round's pace (a full pool
 of 32,768 bricks at 256 a frame: two to three seconds at 60 frames a
-second) while the coarse bricks a far view shades with (from 32 to 64 of
+second; twice that with the 65,536 a 20 GiB card gets) while the coarse bricks a far view shades with (from 32 to 64 of
 her limb's radii off) are lit again ahead of it, 16 a frame of the
 default budget. A character
 changing scale grows nothing again: the hair is resized as it hangs.

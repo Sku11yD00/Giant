@@ -732,6 +732,9 @@ GIANT_TEST("local shadows: lamps without tiles are measured for their lit boxes 
         GIANT_CHECK(f.id == (i - shadow_faces < 6 ? 11u : 12u));
     }
     GIANT_CHECK(faces[shadow_faces].first_tile == faces[shadow_faces + 5].first_tile); // (one culling a lamp)
+    // A lamp casting none is measured from 30 cm out (its own shade or fitting left out), a casting one
+    // from its shadow's near distance.
+    GIANT_CHECK(std::fabs(faces[shadow_faces].near - 0.3f) < 1e-6f && std::fabs(faces[0].near - 0.1f) < 1e-6f);
     GIANT_CHECK(faces[shadow_faces + 6].first_tile != faces[shadow_faces].first_tile);
     // They shade nothing: no shadow records for them.
     GIANT_CHECK(s.shadowed().size() == 1 && s.shadowed()[0].light == 2);

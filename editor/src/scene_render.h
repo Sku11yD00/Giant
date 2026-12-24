@@ -144,7 +144,10 @@ struct SceneFrame {
     // Changed cells rebuilt a frame: once this many instances are rebuilt, the rest wait for the
     // next frames (a hundred towers placed at once come in over a few frames, not in one long
     // one), a cell waiting more than k_cell_most_waits frames rebuilt whatever comes. Starting
-    // over (a scene loaded or made anew) builds everything at once. cells_waiting: this frame's.
+    // over (a scene loaded or made anew) builds everything at once, and a cell left empty goes at
+    // once. Meanwhile a waiting cell draws what it had (something moved out of it into a cell
+    // rebuilt already shows in both for those frames). cells_waiting: this frame's (cutscene
+    // export and a camera jump wait for them).
     usize rebuild_instances_per_frame = 32768;
     static constexpr u32 k_cell_most_waits = 30;
     u32 cells_waiting = 0;
