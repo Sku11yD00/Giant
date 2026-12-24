@@ -77,6 +77,7 @@ public:
         u64 exits = 0;
         u64 dropped = 0;             // its commands dropped this play (too many at once)
         bool seen = false;           // (still in the scene this frame)
+        bool held = false;           // restored occupied: who is inside at its next look has entered already
         bool each = true;            // (the zone's, at its last look)
         world::TriggerWho who = world::TriggerWho::player;
     };
@@ -102,6 +103,24 @@ public:
     // Turns a zone on or off for this play (enable_trigger). False: no such zone.
     bool set_enabled(const world::Scene& scene, const std::string& name, bool enabled);
     bool enabled(const world::TriggerZone& zone) const;
+    // What a game save keeps of a zone: that it fired (a `once` zone stays fired), how often, what
+    // enable_trigger said of it, how long its cooldown still runs, and whether its enter had fired for who
+    // was inside: then whoever it finds inside at its first look after a load is taken as the same (no new
+    // enter; its exit fires as they leave). A zone with commands of its enter still waiting is kept as not
+    // fired: what waits is not kept, so after a load it fires again and runs them all.
+    struct Kept {
+        std::string name;
+        bool fired_once = false;
+        std::optional<bool> enabled;
+        u64 enters = 0;
+        u64 exits = 0;
+        double quiet_for = 0.0; // seconds
+        bool occupied = false;  // its enter had fired for who was inside
+    };
+    // The zones with anything to keep, by name.
+    std::vector<Kept> kept() const;
+    // After stop(), before the play's first update: a zone as it was saved.
+    void restore(const Kept& kept);
     const Zone* zone(const std::string& name) const;
 
     const std::optional<Ran>& last() const { return m_last; }

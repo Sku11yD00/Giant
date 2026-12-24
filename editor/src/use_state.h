@@ -84,6 +84,20 @@ public:
 
     bool set_enabled(const world::Scene& scene, const std::string& name, bool enabled);
     bool enabled(const world::UsePoint& point) const;
+    // What a game save keeps of a point: that it was used (a `once` point stays used), how often, what
+    // enable_use said of it and how long its cooldown still runs. A point saved by one of its own actions
+    // with more of them still to run is kept as not used: after a load it can be used again, and runs them all.
+    struct Kept {
+        std::string name;
+        bool fired_once = false;
+        std::optional<bool> enabled;
+        u64 used = 0;
+        double quiet_for = 0.0; // seconds
+    };
+    // The points with anything to keep, by name.
+    std::vector<Kept> kept() const;
+    // After stop(), before the play's first update: a point as it was saved.
+    void restore(const Kept& kept);
     const Point* point(const std::string& name) const;
 
     // The point that can be used now (empty: none), its label and where it is.
@@ -107,6 +121,8 @@ private:
         DVec3 at;
     };
     std::unordered_map<std::string, Point> m_points;
+    std::string m_pressing;     // the point whose actions run now (press)
+    usize m_pressing_left = 0;  // and how many of them are still to run after the one running
     std::vector<Candidate> m_candidates; // (reused)
     std::vector<double> m_hidden_until;  // by the point's place in scene.uses: found hidden until then
     std::string m_shown;
