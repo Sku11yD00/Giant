@@ -2941,6 +2941,7 @@ private:
     rhi::PipelineHandle m_water_copy; // water (shaders/water.slang): the light under it, then
     rhi::PipelineHandle m_water;      // the surfaces, into m_water_light
     rhi::PipelineHandle m_water_sea;  // a sea's surface: tested against and written to m_water_depth
+    rhi::PipelineHandle m_water_lip;  // its breakers' lips: tested against it, not written
     rhi::PipelineHandle m_particle_prepare;   // particles (shaders/particles.slang): each lit once,
     rhi::PipelineHandle m_particle_draw;      // their quads into the half-size sums,
     rhi::PipelineHandle m_particle_composite; // and the sums over the light
