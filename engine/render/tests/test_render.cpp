@@ -5222,6 +5222,91 @@ GIANT_TEST("render: d3d12 a lamp behind a wall is left out, the picture the same
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 a long thin thing wholly behind a wall is culled by its box, though its sphere reaches past the wall") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    rhi::TextureDesc target_desc;
+    target_desc.width = 128;
+    target_desc.height = 64;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A floor, a wall 6 m ahead across the whole view; behind it a plank 40 m long and 5 cm
+    // thin (its sphere, 35 m round, reaches back past the camera: never hidden by a sphere),
+    // and a small cube (hidden by its sphere as by its box).
+    std::vector<Instance> instances(4);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = DVec3{-300.0, 0.0, -20.0};
+    instances[0].scale = {80.0f, 1.0f, 80.0f};
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = DVec3{-300.0, 4.0, -6.0};
+    instances[1].scale = {60.0f, 8.0f, 0.4f};
+    instances[2].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[2].position = DVec3{-300.0, 2.0, -6.6};
+    instances[2].scale = {40.0f, 0.05f, 0.3f};
+    instances[3].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[3].position = DVec3{-300.0, 2.0, -7.0};
+    instances[3].scale = {0.5f, 0.5f, 0.5f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.8f, 0.8f, 0.8f};
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.gi = false;
+    frame.view.position = {-300.0, 1.6, 0.0};
+    frame.instances = instances;
+    frame.materials = materials;
+    const auto draw = [&]() {
+        frame.instances = instances;
+        for (int i = 0; i < 12; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return renderer->last_stats();
+    };
+    RenderStats s = draw();
+    std::printf("    behind the wall: instances %u, occluded %u\n", s.instances, s.occluded_instances);
+    GIANT_CHECK(s.from_gpu && s.instances == 2); // the floor and the wall
+    // Before the wall: drawn.
+    instances[2].position = DVec3{-300.0, 2.0, -5.0};
+    GIANT_CHECK(draw().instances == 3);
+    // Turned a quarter round y (40 m deep), its near end before the wall: drawn.
+    instances[2].rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 1.5707964f);
+    instances[2].position = DVec3{-300.0, 2.0, -24.0};
+    GIANT_CHECK(draw().instances == 3);
+    // Turned and wholly behind: culled.
+    instances[2].position = DVec3{-300.0, 2.0, -27.0};
+    GIANT_CHECK(draw().instances == 2);
+    // Looking down on a floor slab: a slab hanging under it is culled (its sphere, 10 m round,
+    // reaches up past the camera), one lying on it is drawn; so is the ground far under it.
+    instances[0].position = DVec3{-300.0, -100.0, -2.0};
+    instances[1].position = DVec3{-300.0, 0.0, -2.0};
+    instances[1].scale = {60.0f, 0.3f, 60.0f};
+    instances[2].rotation = Quat{};
+    instances[2].scale = {12.0f, 0.1f, 12.0f};
+    instances[2].position = DVec3{-300.0, -0.5, -2.0};
+    instances[3].position = DVec3{-300.0, -3.0, -2.0};
+    frame.view.position = {-300.0, 1.6, -2.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707964f);
+    s = draw();
+    std::printf("    under the floor: instances %u\n", s.instances);
+    GIANT_CHECK(s.instances == 1);
+    instances[2].position = DVec3{-300.0, 0.2, -2.0};
+    GIANT_CHECK(draw().instances == 2);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 a lamp lights the floor round it, fading to nothing at its range; a spot only its cone") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

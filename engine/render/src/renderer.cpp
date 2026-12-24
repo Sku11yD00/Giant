@@ -1289,8 +1289,36 @@ struct PreparedMesh {
     std::vector<gpu::Node> nodes;
     u32 tree_levels = 0;
     float top = 0.0f;
+    Vec3 box_center{};
+    Vec3 box_half{-1.0f, -1.0f, -1.0f};
     std::shared_ptr<const GeometryStreamer::Layout> lay;
 };
+
+namespace {
+
+// The box round a mesh's vertices (half x < 0: none, no finite vertex). Every level's vertices
+// are among the original ones (simplifying only moves edges onto vertices it keeps).
+void box_of(std::span<const geometry::Vertex> vertices, Vec3& center, Vec3& half) {
+    Vec3 lo{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+    Vec3 hi = -lo;
+    bool any = false;
+    for (const geometry::Vertex& v : vertices) {
+        const Vec3 p = v.position;
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) continue;
+        lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+        hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+        any = true;
+    }
+    if (!any) {
+        center = {};
+        half = {-1.0f, -1.0f, -1.0f};
+        return;
+    }
+    center = (lo + hi) * 0.5f;
+    half = (hi - lo) * 0.5f;
+}
+
+} // namespace
 
 MeshId Renderer::add_mesh(geometry::ClusterMesh data) { return add_mesh(prepare_mesh(std::move(data))); }
 
@@ -1303,6 +1331,7 @@ std::shared_ptr<PreparedMesh> Renderer::prepare_mesh(geometry::ClusterMesh data)
     for (const geometry::Vertex& v : data.vertices) {
         if (std::isfinite(v.position.y)) out->top = std::max(out->top, v.position.y);
     }
+    box_of(data.vertices, out->box_center, out->box_half);
     out->data = std::make_shared<const geometry::ClusterMesh>(std::move(data));
     return out;
 }
@@ -1338,6 +1367,8 @@ MeshId Renderer::add_mesh(std::shared_ptr<PreparedMesh> prepared) {
     }
     mesh.tree_levels = prepared->tree_levels;
     mesh.top = prepared->top;
+    mesh.box_center = prepared->box_center;
+    mesh.box_half = prepared->box_half;
     mesh.data = std::move(prepared->data);
     mesh.live = true;
     if (id == m_meshes.size()) {
@@ -1758,6 +1789,7 @@ MeshId Renderer::add(geometry::ClusterMesh data, const std::vector<geometry::Ski
     for (const geometry::Vertex& v : data.vertices) {
         if (std::isfinite(v.position.y)) mesh.top = std::max(mesh.top, v.position.y);
     }
+    box_of(data.vertices, mesh.box_center, mesh.box_half);
     mesh.data = std::make_shared<const geometry::ClusterMesh>(std::move(data));
     mesh.live = true;
     if (mesh.skin != nullptr) {
@@ -6587,6 +6619,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         e.pose_reach = m.skin != nullptr ? m.skin->posed_reach : 0.0f;
         const geometry::Sphere& bounds = m.skin != nullptr ? m.skin->posed_bounds : m.data->bounds;
         set_bounds(e.bounds, bounds.center, bounds.radius);
+        // (A posed skin moves its vertices off the bind box: the sphere only.)
+        const bool boxed = m.skin == nullptr && m.box_half.x >= 0.0f;
+        set4(e.box_center, m.box_center, 0.0f);
+        set4(e.box_half, boxed ? m.box_half : Vec3{-1.0f, -1.0f, -1.0f}, 0.0f);
         if (used[id]) {
             // (No barriers for its buffers: they are only read, and a buffer left in common is
             // promoted to a read state by its first use, for free, decaying when the frame's

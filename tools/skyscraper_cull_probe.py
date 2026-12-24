@@ -317,6 +317,8 @@ def main() -> int:
             res = tool("capture_screenshot", {"max_width": 800, "file_name": "sky_" + label})
             r["picture"] = res.get("saved_to")
         row(r)
+        if r.get("phases"):
+            print("skyscraper:", label, "cpu_ms", r.get("cpu_ms"), "phases", r["phases"], flush=True)
         print("skyscraper:", label, {k: r.get(k) for k in ("instances", "clusters", "triangles", "occ_inst", "occ_clusters",
                                                           "lights", "casting", "shadow_no_room", "gpu_ms",
                                                           "frame_median_ms")}, flush=True)
@@ -446,8 +448,9 @@ def main() -> int:
         if "F" in sections:
             def floors_alone():
                 def show_only(k):
+                    # floor k and the one over it (its slab is k's ceiling: rightly drawn)
                     for j, eid in enumerate(tower_ids):
-                        tool("set_entity", {"id": eid, "visible": k is None or j == k})
+                        tool("set_entity", {"id": eid, "visible": k is None or j in (k, k + 1)})
                 worst = []
                 for k in sorted({1, mid, FLOORS - 2}):
                     yk = floor_y(k) + SLAB + EYE

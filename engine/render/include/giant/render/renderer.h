@@ -2668,6 +2668,10 @@ private:
         rhi::BufferHandle nodes;      // gpu::Node (shared)
         u32 tree_levels = 0;          // deepest node, plus one
         float top = 0.0f;             // the highest vertex's y (wind: what sways bends from 0 to this)
+        // The box round its vertices (mesh units; every level's are among them): occlusion tests
+        // a thin or long thing by it, not by its far rounder sphere. box_half.x < 0: none.
+        Vec3 box_center{};
+        Vec3 box_half{-1.0f, -1.0f, -1.0f};
         bool live = false;
     };
     // Buffers the GPU culling passes work in, made on first use.

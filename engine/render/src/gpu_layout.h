@@ -215,9 +215,13 @@ struct MeshEntry {
     // units), so the LOD spheres (at bind) are widened by it; else 0.
     float pose_reach;
     float bounds[4];
+    // The box round its vertices (mesh units): centre, then half sizes; half x < 0: none
+    // (skinned meshes: a pose moves them), only the sphere is tested.
+    float box_center[4];
+    float box_half[4];
 };
 inline constexpr u32 k_not_resident = 0xFFFF'FFFFu;
-static_assert(sizeof(MeshEntry) == 48);
+static_assert(sizeof(MeshEntry) == 80);
 
 // A loaded group's geometry, in the pool: per cluster, its vertices
 // (geometry::PackedVertex, 32 bytes: position, octahedral normal and

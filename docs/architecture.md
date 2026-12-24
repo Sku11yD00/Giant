@@ -252,7 +252,15 @@ an offline cooker can use it without a device.
   reprojected with the camera's movement. What it hides is kept aside and
   tested again in pass 1 against the HZB of what pass 0 just drew, so
   nothing visible is lost when the camera or objects move. The HZB of the
-  finished frame is kept for the next.
+  finished frame is kept for the next. An instance is tested by the box round
+  its mesh's vertices, turned and scaled with it (`instance_occluded`:
+  `MeshEntry::box_center`/`box_half`, where it overlaps the sphere), not by
+  its bounding sphere alone: a desk, slab or wall piece is round only in
+  its sphere, which for a 1.4 m by 5 cm desk top reached 1.2 m down through
+  the 30 cm floor it stood on into the room under it, so the skyscraper
+  probe drew 55-90% of what it drew on one storey from the storeys above
+  and below. Skinned meshes (a pose moves them off the bind box) and
+  clusters keep their spheres.
 - **Visibility buffer.** One raster pipeline draws every visible cluster:
   mesh shaders (one group per cluster, 128 threads) where the GPU has them,
   else a vertex shader that pulls 384 vertices per cluster instance. The

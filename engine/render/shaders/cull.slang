@@ -224,7 +224,7 @@ void cs_instances(uint3 id : SV_DispatchThreadID) {
             return;
         }
     }
-    if (occluded(f, read_buffer(push.hzb), c, r, push.pass == 0)) {
+    if (instance_occluded(f, read_buffer(push.hzb), inst, mesh, c, r, push.pass == 0)) {
         if (push.pass == 1) {
             return;
         }
