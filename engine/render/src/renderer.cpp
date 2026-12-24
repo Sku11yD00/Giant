@@ -7138,7 +7138,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     extras.planar_depth = data.frame.descriptor;
     // (What the water pass sees of the water, for the choice of a reflector: water_seen.)
     extras.water_seen = m_water_seen.valid() ? m_device.write_descriptor(m_water_seen) : data.frame.descriptor;
-    extras.water_seen_on = m_water_seen.valid() && frame.settings.water ? 1u : 0u;
+    extras.water_seen_on = (m_water_seen.valid() && frame.settings.water ? 1u : 0u) | ((frame.settings.water_parts_off & k_water_parts) << 8); // (bit 0: counted; from bit 8: the parts left out)
     // The shore map: a new one written into the texture not in use (three frames after the last at
     // the soonest: the frames still on the GPU read the other), then that one in use.
     extras.shore = data.frame.descriptor;

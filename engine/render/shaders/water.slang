@@ -136,6 +136,18 @@ static const float k_empty_bend_none = 0.99027; // cos 8 degrees: from here on i
 static const float k_water_cone = 0.05;      // the voxel cone's width (tangent) for the mirror (trace_reflection widens it to a sixth of its distance)
 static const float k_traced_from = 0.025;   // the mirror's share of a pixel under which the screen's ray and the voxel cone are not traced (whole by twice it)
 static const uint k_seen_step = 8;           // one water pixel in this many each way is counted (Renderer::water_seen)
+// RenderSettings::water_parts_off's bits (render::k_water_part_*): the parts of a water pixel's shading left out, to measure them.
+static const uint k_off_obstacles = 1u;   // what stands in the water parting it
+static const uint k_off_waves = 2u;       // the made-up waves' normal
+static const uint k_off_chop = 4u;        // the chop's slopes
+static const uint k_off_shadows = 8u;     // the sun's shadows and the clouds' on it
+static const uint k_off_caustics = 16u;   // the light the waves gather on the bed
+static const uint k_off_glow = 32u;       // the water's own colour
+static const uint k_off_froth = 64u;      // the shore's and white water's lumps of froth
+static const uint k_off_whitecaps = 128u; // the foam the chop laid
+static const uint k_off_sky = 256u;       // the sky in the mirror (the flat hemisphere's light in its place)
+static const uint k_off_lamps = 512u;     // the lamps' highlights
+static const uint k_off_air = 1024u;      // the air and dust in front of it
 static const float k_mirror_margin = 0.005;    // mirror.h's: the mirrored view's plane that far under the water's
 static const float k_planar_ray_least = 1.0;  // metres: the nearest the mirrored view's image is looked up along the ray
 static const float k_planar_ray_sky = 400.0;  // and the farthest (the sky, or what is that far)
@@ -1782,6 +1794,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const Extras e = load_extras(have ? push.extras : push.frame, have ? push.extras_offset : 0u);
     const bool sky_on = have && e.sky_on != 0u;
     const Sky sky = load_sky(have ? e.sky_params : push.frame, have ? e.sky_params_offset : 0u);
+    // (For measuring what each part costs: RenderSettings::water_parts_off, a bit a part left out.)
+    const uint parts_off = have ? e.water_seen_on >> 8 : 0u;
     // A pixel's width on the surface there (metres).
     const float footprint = distance * 2.0 / max(f.p11 * f.height, 1e-6) / max(abs(v.y), 0.05);
     // What stands in the water parts its current, raises and dips its
@@ -1789,7 +1803,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // worked out over a pixel or so: finer than the pixel, aliasing.)
     float2 flow = i.flow;
     float obstacle_foam = 0.0;
-    {
+    if ((parts_off & k_off_obstacles) == 0u) {
         const ObstaclesHere parted = obstacles_here(p, max(footprint, 0.01));
         if (parted.any) {
             flow += parted.flow;
@@ -1849,7 +1863,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     }
     const float rough = saturate(0.5 * saturate(speed / k_run_rough) + rapids);
     const float scale = look.waves * (1.0 + 1.5 * rough) + rough;
-    float crest;
+    float crest = 0.5;
     // (A river's plume out on a sea, riding its swell: the sea's waves stay the sea's, not carried by the
     // plume's current. Carried, the pattern slid metres within the plume's edge, where the current starts,
     // and the plume showed as a slab with a rim on the sea, PC water_light4.)
@@ -1859,7 +1873,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     wind_sea.slope = float2(0.0, 0.0);
     wind_sea.pinch = 0.0;
     wind_sea.rough = 0.0;
-    if (i.chop.z > 0.0) {
+    if (i.chop.z > 0.0 && (parts_off & k_off_chop) == 0u) {
         wind_sea = chop_at(load_chop(), i.chop.xy, footprint);
         wind_sea.slope *= i.chop.z;
         wind_sea.pinch *= i.chop.z;
@@ -1872,8 +1886,11 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // (Not a sea's own water with the chop off: that is the swell's few long waves alone.)
     const bool plain_sea = (i.look & k_swell_bit) != 0u && (fields.on & 1u) == 0u;
     const float rippled = (fields.on & 2u) != 0u && !plain_sea ? 1.0 - saturate(i.chop.z) : 0.0;
-    float3 n = flowing_normal(p.xz, carried, footprint,
-                              scale * lerp(1.0, k_chop_ripples, saturate(i.chop.z)) * lerp(1.0, k_ripple_left, rippled), crest);
+    float3 n = float3(0.0, 1.0, 0.0);
+    if ((parts_off & k_off_waves) == 0u) {
+        n = flowing_normal(p.xz, carried, footprint,
+                           scale * lerp(1.0, k_chop_ripples, saturate(i.chop.z)) * lerp(1.0, k_ripple_left, rippled), crest);
+    }
     if (i.chop.z > 0.0) {
         n = normalize(n / max(n.y, 1e-3) - float3(wind_sea.slope.x, 0.0, wind_sea.slope.y));
     }
@@ -1979,8 +1996,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float3 seen = light.Load(int3(bent_px, 0)).rgb;
     // The sun (or the moon) here: its shadows and the clouds'.
     const float3 l = f.sun_direction.xyz;
-    float sun = have ? sun_visibility(e.shadows, p, float3(0.0, 1.0, 0.0), l, footprint * shown_pixels(f)) : 1.0;
-    if (sky_on) {
+    float sun = have && (parts_off & k_off_shadows) == 0u ? sun_visibility(e.shadows, p, float3(0.0, 1.0, 0.0), l, footprint * shown_pixels(f)) : 1.0;
+    if (sky_on && (parts_off & k_off_shadows) == 0u) {
         sun *= cloud_shadow(sky, p);
     }
     // The sun's light gathered by the waves on the bed seen (as lit as the surface over it).
@@ -1993,7 +2010,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float bed_footprint = bed_distance * 2.0 / max(f.p11 * f.height, 1e-6) /
                                     max(abs(bed_point.y) / max(bed_distance, 1e-6), 0.05);
         // (Not worked out under ice, nor so deep that under a hundredth of it is left.)
-        if (frozen < 1.0 && bed_under < 5.0 * k_caustic_fade) {
+        if (frozen < 1.0 && bed_under < 5.0 * k_caustic_fade && (parts_off & k_off_caustics) == 0u) {
             gather = lerp(1.0, caustic(bed_point.xz, bed_under, bed_footprint, scale, l), caustic_weight(f, sun));
             gather = lerp(gather, 1.0, frozen); // (no waves on ice to gather it)
         }
@@ -2002,7 +2019,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // surface would be lit under the surface), where its depth hides what is under it.
     const float3 sky_up = ambient_light(f, float3(0.0, 1.0, 0.0));
     // (The same light as from below: the water_glow along the view bent into it.)
-    const float3 deep = water_glow(water_source(f, look, sun), extinction, 0.0, through_water, t_still.y);
+    const float3 deep = (parts_off & k_off_glow) == 0u ? water_glow(water_source(f, look, sun), extinction, 0.0, through_water, t_still.y) : float3(0.0, 0.0, 0.0);
     // Foam where the bed comes near (how deep straight down), broken up by
     // the waves' crests.
     // (Across the surface as it lies: on a fall's face, seen level or from below, straight down was none.)
@@ -2021,7 +2038,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // few crests alone lie in a regular lattice of dots).
     // (None on still or slow water: its crests stay clear.)
     // (Under whole ice no foam shows.)
-    const bool lumpy = rapids > 0.0 || speed > 2.0 || (shore > 0.0 && look.waves > 0.0 && frozen < 1.0);
+    const bool lumpy = (parts_off & k_off_froth) == 0u && (rapids > 0.0 || speed > 2.0 || (shore > 0.0 && look.waves > 0.0 && frozen < 1.0));
     // (Fast water's froth is drawn out along it in streaks, up to k_streak times as long as wide by 8 m/s: on
     // a fall round lumps saturated into one flat sheet: streaked_lumps.)
     // (On a fall's face the pattern runs down it: patterned by the ground place alone, the whole face's height
@@ -2171,13 +2188,13 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     }
     // (Under the chop the whitecaps are the foam its own waves lay, below: the made-up ones, soft patches by
     // the made-up waves' crests, lay over them as smooth grey ovals, PC water_ocean9.)
-    float caps = i.chop.z < 1.0 ? whitecap_foam(push.whitecaps, push.whitecap_z, crest, look.waves, footprint, at, sky_on, sky.wind,
+    float caps = i.chop.z < 1.0 && (parts_off & k_off_whitecaps) == 0u ? whitecap_foam(push.whitecaps, push.whitecap_z, crest, look.waves, footprint, at, sky_on, sky.wind,
                                                 push.rain_clock) * (1.0 - saturate(i.chop.z)) : 0.0;
     // Where the chop folded the surface over itself it broke: the foam it laid (thick and whole where it
     // has just broken, thinning to torn lace as it fades) lies on the water it was laid on, drawn through the
     // rivers' foam pattern there. More of it under some gusts than others (the fields repeat; the gusts do
     // not), and past where a pixel shows the pattern the sea carries the foam's share evenly.
-    if (i.chop.z > 0.0) {
+    if (i.chop.z > 0.0 && (parts_off & k_off_whitecaps) == 0u) {
         const float2 lies = sky.place + i.chop.xy;
         // (The fields' samples are three quarters of a metre apart, and foam read straight from them lay in
         // smooth grey ovals, PC water_ocean9: the place read is pushed about by a metre of noise so its edges
@@ -2285,7 +2302,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // lit voxel world in front of that where the screen will not show it.
     const float3 r = reflect(v, n);
     const float3 r_up = normalize(float3(r.x, max(r.y, 0.01), r.z));
-    float3 mirrored = sky_on ? clouded_sky(sky, sample_sky(sky, r_up), sky_up) : ambient_light(f, r_up);
+    float3 mirrored = sky_on && (parts_off & k_off_sky) == 0u ? clouded_sky(sky, sample_sky(sky, r_up), sky_up) : ambient_light(f, r_up);
     // The world mirrored in its still surface (planar reflections, src/mirror.h:
     // this water is the frame's reflector): what the mirrored view drew along
     // the mirror direction, sharp, behind the camera and off screen too. A
@@ -2298,7 +2315,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // (What the water pass sees of the water, for the choice of the frame's
     // reflector: one pixel in k_seen_step squared counted, the seas' apart.)
     // (A fall's sheet is none of a reflector's.)
-    if (have && e.water_seen_on != 0u && !sheet && (pixel.x % k_seen_step) == 0 && (pixel.y % k_seen_step) == 0) {
+    if (have && (e.water_seen_on & 1u) != 0u && !sheet && (pixel.x % k_seen_step) == 0 && (pixel.y % k_seen_step) == 0) {
         uint was;
         write_buffer(e.water_seen).InterlockedAdd(push.sea_on != 0u ? 0 : 4, 1u, was);
     }
@@ -2505,7 +2522,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // (Rain too far to make out roughens it.)
     const float alpha = 0.02 + 0.03 * saturate(look.waves) + 0.08 * rough + 0.06 * rain_here * (1.0 - rain_fine * saturate(1.0 - speed / 0.5)); // the glint's spread
     const float3 glint = f.sun_light.rgb * (water_highlight(n, -v, l, n_dot_v, alpha) * fresnel * sun);
-    const float3 lamps = have ? lamp_highlights(e, f, i.position.xy, p, own_view_z, n, -v, n_dot_v, alpha) : float3(0.0, 0.0, 0.0);
+    const float3 lamps = have && (parts_off & k_off_lamps) == 0u ? lamp_highlights(e, f, i.position.xy, p, own_view_z, n, -v, n_dot_v, alpha) : float3(0.0, 0.0, 0.0);
     float3 foam_light = float3(0.0, 0.0, 0.0);
     if (foam > 0.0 || aerated > 0.0) {
         // (A lip is a thin sheet of spray: the sun lights its white from either side.)
@@ -2568,12 +2585,12 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     float through = 1.0;
     float3 color = own;
     float3 air = float3(0.0, 0.0, 0.0);
-    if (sky_on) {
+    if (sky_on && (parts_off & k_off_air) == 0u) {
         float unused;
         color = under_sky_lit(sky, e, f, color, v, distance, uint2(pixel), through);
         air = under_sky_lit(sky, e, f, air, v, distance, uint2(pixel), unused);
     }
-    if (have) {
+    if (have && (parts_off & k_off_air) == 0u) {
         float unused = 1.0;
         color = apply_dust(e, f, color, v, distance, through);
         air = apply_dust(e, f, air, v, distance, unused);

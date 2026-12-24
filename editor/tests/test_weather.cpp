@@ -324,6 +324,12 @@ GIANT_TEST("weather: the wind near the ground follows it, gusting harder in a st
     GIANT_CHECK(f.run("set_render_settings", {{"supersampling", 1.5}}).ok && f.state.render_settings.supersampling == 1.5f);
     GIANT_CHECK(f.run("get_render_settings").value["supersampling"].get<float>() == 1.5f);
     GIANT_CHECK(!f.run("set_render_settings", {{"supersampling", 2.5}}).ok && !f.run("set_render_settings", {{"supersampling", 0.5}}).ok);
+    // (The water's parts left out, for measuring them: bits, none by default, no bit past the last part's.)
+    GIANT_CHECK(f.run("get_render_settings").value["water_parts_off"].get<u32>() == 0u);
+    GIANT_CHECK(f.run("set_render_settings", {{"water_parts_off", 5}}).ok && f.state.render_settings.water_parts_off == 5u);
+    GIANT_CHECK(f.run("get_render_settings").value["water_parts_off"].get<u32>() == 5u);
+    GIANT_CHECK(!f.run("set_render_settings", {{"water_parts_off", render::k_water_parts + 1u}}).ok && !f.run("set_render_settings", {{"water_parts_off", -1}}).ok);
+    GIANT_CHECK(f.run("set_render_settings", {{"water_parts_off", 0}}).ok && f.state.render_settings.water_parts_off == 0u);
     GIANT_CHECK(f.run("set_render_settings", {{"supersampling", 1}}).ok);
     // Multisampling: on as it comes, set and read back.
     GIANT_CHECK(f.run("get_render_settings").value["multisampling"].get<bool>());
