@@ -1,0 +1,28 @@
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on dummy
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] platform: gamepad: Xbox One Controller
+[info] editor: first frame drawn
+[info] editor: frame time 8.451227 ms
+[info] editor: frame time 8.547127 ms
+[info] editor: frame time 8.403018 ms
+[info] editor: frame time 8.532526 ms
+[info] editor: frame time 8.403207 ms
+[info] editor: frame time 8.517466 ms
+[info] editor: frame time 8.417235 ms
+[info] editor: frame time 8.591235 ms
+[info] editor: frame time 8.417194 ms
+[info] editor: frame time 8.546782 ms
+[info] editor: frame time 8.403066 ms
+[info] editor: frame time 8.575620 ms
+[info] editor: frame time 8.403511 ms
+[info] editor: frame time 8.531737 ms
+[info] editor: frame time 8.389114 ms
+[info] editor: frame time 8.575402 ms
+[info] editor: frame time 8.388986 ms
+[info] editor: rendered 10530 frames
