@@ -1852,8 +1852,9 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
             // (As far as it falls in the tenth of a second the eye holds a streak, and never a dot:
             // short dashes read as dust on the lens looking up, and at the feet, a quarter as long
             // there once, the ground under the eye read as a dry circle no rain fell on.
-            // At most 0.3 of its cell: longer, every streak sat at its cell's middle, a lattice.)
-            const float len = min(max(0.3 * flat / max(abs(dir.y), 0.5), 4.0 * drawn) + drawn, (up ? 0.3 : 0.45) * cell_m);
+            // At most 0.3 of its cell, up and down: longer, every streak sat at its cell's middle, a
+            // lattice, and at the feet the streaks of cells in a row joined end to end in kinked lines.)
+            const float len = min(max(0.3 * flat / max(abs(dir.y), 0.5), 4.0 * drawn) + drawn, 0.3 * cell_m);
             // (Out from the view's middle as its cell's middle lies, one way for the whole streak:
             // by each pixel's own way a long streak near the middle was bowed.)
             const float2 cell_at = (gi + 0.5) * cell_m - s.place;
