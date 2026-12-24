@@ -594,6 +594,7 @@ bool voxels_around_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, 
 // --- Reflections ----------------------------------------------------------
 
 static const uint k_reflection_steps = 48;
+static const uint k_water_reflection_steps = 32;
 static const float k_rough_reach = 12.0; // metres, over the cone's tan
 static const float k_smooth_step = 1.25; // voxels a blended step
 
@@ -648,7 +649,9 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
     const bool capped = smooth;
     // (Never under 16 voxels of the surface's own level: a far surface's ray starts 1.5 out.)
     const float reach = max(k_rough_reach / cone_tan, 16.0 * own);
-    for (uint s = 0; s < k_reflection_steps && a < 0.95; ++s) {
+    // (The water's cone: its longer steps reach as far in two thirds as many.)
+    const uint steps = (w.stand_ins & k_no_water) != 0u ? k_water_reflection_steps : k_reflection_steps;
+    for (uint s = 0; s < steps && a < 0.95; ++s) {
         const float wanted_size = max(t * cone_tan, t / 6.0);
         const float wanted = ceil(log2(max(wanted_size / voxel0, 1.0)));
         const uint level = min(max(uint(wanted), first), count - 1u);

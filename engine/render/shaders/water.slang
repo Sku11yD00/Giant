@@ -1996,7 +1996,9 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float3 seen = light.Load(int3(bent_px, 0)).rgb;
     // The sun (or the moon) here: its shadows and the clouds'.
     const float3 l = f.sun_direction.xyz;
-    float sun = have && (parts_off & k_off_shadows) == 0u ? sun_visibility(e.shadows, p, float3(0.0, 1.0, 0.0), l, footprint * shown_pixels(f)) : 1.0;
+    // (The 2 x 2 filter with no soft edge: on water a shadow's edge is broken up by its waves, and the
+    // softened 3 x 3 was 0.65 ms of a screen of sea, PC water_cost2.)
+    float sun = have && (parts_off & k_off_shadows) == 0u ? sun_visibility(e.shadows, p, float3(0.0, 1.0, 0.0), l, footprint * shown_pixels(f), false, false) : 1.0;
     if (sky_on && (parts_off & k_off_shadows) == 0u) {
         sun *= cloud_shadow(sky, p);
     }
@@ -2585,16 +2587,16 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     float through = 1.0;
     float3 color = own;
     float3 air = float3(0.0, 0.0, 0.0);
+    // (Worked out once, over nothing: the water's own light then comes through it dimmed by `through`
+    // and with the air's added. Each of the two worked out a second time over the water's light was
+    // 0.4 ms of a screen of sea, PC water_cost2.)
     if (sky_on && (parts_off & k_off_air) == 0u) {
-        float unused;
-        color = under_sky_lit(sky, e, f, color, v, distance, uint2(pixel), through);
-        air = under_sky_lit(sky, e, f, air, v, distance, uint2(pixel), unused);
+        air = under_sky_lit(sky, e, f, air, v, distance, uint2(pixel), through);
     }
     if (have && (parts_off & k_off_air) == 0u) {
-        float unused = 1.0;
-        color = apply_dust(e, f, color, v, distance, through);
-        air = apply_dust(e, f, air, v, distance, unused);
+        air = apply_dust(e, f, air, v, distance, through);
     }
+    color = own * through + air;
     // What lies under it already holds the air in front of it (and the
     // little more to the bed): that air's light taken off, the rest dimmed
     // by the water.
