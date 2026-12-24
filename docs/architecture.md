@@ -6562,8 +6562,30 @@ falls when the table is taken away (lines a changed solid could touch
 wake and gather their solids again; others are left asleep). Only its
 points are kept out: between two (15 cm) it cuts a corner by that much.
 A line minds the 48 solids nearest where it lies, of those its length
-can reach, and each step only those near its points; at most 8,192
-solids are kept (more are left out, with a warning in the log). As a
+can reach, and each step only those near its points; at most 32,768
+solids are kept (more are left out, with a warning in the log, and
+given again once there is room). A fixed plane keeps ropes out too (the
+slab half a metre thick physics gives it), and so does a kit placement:
+each of its pieces that is a cube, a plane or an evenly scaled sphere,
+placed as physics places it (`rope_solids`, a solid a piece:
+`Ropes::set_solids` by the placement's id and the piece's index). An
+edit to a kit is seen by a hash of its pieces' shapes and places each
+frame (only while there are ropes) and gives every placement's solids
+again (the same ones wake nothing; lines made running through one of
+its pieces are judged anew where they lie, `Ropes::forget_threaded`:
+piece 3 may be another wall now); a breakable kit's pieces that have
+come loose keep no rope out (`RopeState::set_loose`), so a rope strung
+over a house falls with its roof. A solid put somewhere at once (a kit
+given a taller roof, a hut put back whole when the play stops) does
+not sweep a rope along: one it came to stand over is left under it.
+Imported meshes keep no rope out: they have no collision of any kind
+yet. Stress: three towns of 49 kit houses turned and sized every way
+with 62 lines over them, as roofs come loose, a kit changes and houses
+move and go: in 21,000 looks (every half second, each line) no point
+in a standing piece and no line over a whole roof in the room under
+it; the same towns with no bodies fail half their looks. Seven
+placements of a 4,096-piece kit cost 0.13 ms a frame to watch, 4 ms
+when the kit is edited and under 1 ms a frame as one comes down. As a
 rope is made or moved, a stretch that would be taken to run through a
 box, while the straight way between free points either side of it
 (those next to it first, then ones twice as far along the rope each
