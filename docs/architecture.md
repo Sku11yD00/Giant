@@ -6623,7 +6623,24 @@ on both sides that shares no face to be beyond runs through that box (a
 rope through a wall, a chain through a crate): it stays threaded and
 that box keeps it out no more, until it is moved again; a stretch that
 only dips in (or an end dangling in) is put out by the face both sides
-are beyond. A solid put over a rope later moves all of the rope inside
+are beyond. That is for a rope made, or moved further than it is
+long. One only moved (its entity nudged or dragged, no further than
+its length, and not run through anything) is not judged anew: where the
+move would put a point of it into a solid, or carry it through one (a
+roof thinner than the nudge), the whole line stays where it lay in the
+world and only its held ends go with the move, and its length draws
+the rest after them over the next steps, adding no speed to any point
+while a piece is still too long. (Judged anew, a line lying on a roof
+and nudged three centimetres into it had its slack turned about and
+stood three metres in the air; left to its length with the speed of
+the correction, its first pieces were thrown half a metre over the
+hold.) A rope fallen into a room is so not strung over the roof again
+by a small move: by a change to it (its slack, its end), which makes
+it anew. Over 43 seeds of 150 nudges of up to 30 cm with turns, and a
+drag of a third of a metre a second down into the roof, at 60 and 144
+frames a second and over a round roof: no point in the roof, none
+above the higher hold; a dragged line of 53 points costs 0.05 ms a
+frame. A solid put over a rope later moves all of the rope inside
 it out by one face. No step hands a point through a solid: one that
 ends a step inside a solid it began outside, or whose straight way from
 where the step began passes through one (pushed out of a slab into the
