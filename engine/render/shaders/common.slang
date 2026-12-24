@@ -451,6 +451,23 @@ float laid_ground_share(float soft, float2 xz) {
                          laid_noise(xz * 20.0, 81920.0) * 0.25;
     return smoothstep(ragged * 0.7, ragged * 0.7 + 0.3, soft);
 }
+// The grain of a laid mesh with no images of its own (a road's tarmac), at its texture coordinates
+// (a repeat is the road's tiling, 4 m unless set) for a pixel `footprint` of a repeat wide: what its
+// colour is multiplied by (x) and its roughness raised by (y). Three sizes: the stones (a
+// 256th of a repeat), blotches (a 24th) and long worn patches (most of a repeat across, three
+// along). Each fades to its mean as its cells near a pixel's width: nothing here is blended over
+// frames, and finer grain than a pixel would shimmer.
+float2 laid_grain(float2 uv, float footprint) {
+    const float stones = laid_noise(frac(uv) * 256.0, 256.0) - 0.5;
+    const float blotches = laid_noise(uv * 24.0, 1024.0) - 0.5;
+    const float patches = laid_noise(uv * float2(1.3, 0.35), 64.0) - 0.5;
+    const float fine = 1.0 - smoothstep(0.2, 0.5, footprint * 256.0);
+    const float mid = 1.0 - smoothstep(0.2, 0.5, footprint * 24.0);
+    const float wide = 1.0 - smoothstep(0.2, 0.5, footprint * 1.3);
+    const float shade = stones * 0.5 * fine + blotches * 0.22 * mid + patches * 0.3 * wide;
+    // (Paler stones are the drier, rougher ones; the grain too fine to draw roughens all of it.)
+    return float2(1.0 + shade, shade * 0.25 + 0.04 * (1.0 - fine));
+}
 // The way a vertex grows (geometry's pack_grow: two snorm12 octahedral
 // coordinates, the length in 64ths above them), in the mesh's space; zero
 // for one that does not.
