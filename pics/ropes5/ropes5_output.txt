@@ -1,0 +1,177 @@
+﻿python : [info] editor: the main thread runs a step ahead of the worker threads
+At line:1 char:679
++ ... ER="dummy"; python rope_roofs_stress_probe.py "C:\Users\gagem\Downloa ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([info] editor: ... worker threads:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on dummy
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] platform: gamepad: Xbox One Controller
+[info] editor: first frame drawn
+[info] editor: imported @tree/broadleaf/1/wood: 23427 triangles, 489 clusters in 9 levels (0.11 s)
+[info] editor: imported @tree/broadleaf/1/leaves: 175896 triangles, 4662 clusters in 16 levels (0.21 s)
+[info] editor: imported @tree/broadleaf/2/wood: 25686 triangles, 526 clusters in 9 levels (0.12 s)
+[info] editor: imported @tree/broadleaf/2/leaves: 176208 triangles, 4688 clusters in 16 levels (0.18 s)
+[info] editor: imported @tree/broadleaf/3/wood: 24030 triangles, 481 clusters in 9 levels (0.11 s)
+[info] editor: imported @tree/broadleaf/3/leaves: 176064 triangles, 4687 clusters in 16 levels (0.21 s)
+[info] editor: imported @tree/conifer/1/wood: 28328 triangles, 679 clusters in 9 levels (0.17 s)
+[info] editor: imported @tree/conifer/1/leaves: 197584 triangles, 8331 clusters in 17 levels (0.36 s)
+[info] editor: imported @tree/conifer/2/wood: 35502 triangles, 862 clusters in 10 levels (0.20 s)
+[info] editor: imported @tree/conifer/2/leaves: 197000 triangles, 8314 clusters in 17 levels (0.38 s)
+[info] editor: frame time 16.562223 ms
+[info] editor: frame time 9.164566 ms
+[info] editor: frame time 9.231415 ms
+[info] editor: frame time 9.661817 ms
+[info] editor: frame time 9.943935 ms
+[info] editor: frame time 10.007043 ms
+[info] editor: frame time 9.667063 ms
+[info] editor: frame time 9.662876 ms
+[info] editor: rendered 4302 frames
+{
+  "adapter": "NVIDIA GeForce RTX 5090 (d3d12)",
+  "pixels": [
+    2560,
+    1440
+  ],
+  "lines_made": 90,
+  "lines_refused": 0,
+  "ropes_settled": {
+    "asleep": 0,
+    "distance": 80.0,
+    "drawn": 90,
+    "grounded": 0,
+    "lines": 90,
+    "max_points": 2048,
+    "max_simulated": 64,
+    "poses": 30233,
+    "resets": 0,
+    "simulated": 34,
+    "solids": 28,
+    "steps": 22,
+    "touching": 498,
+    "waiting": 0
+  },
+  "measure_settled": {
+    "lines_read": 90,
+    "unread": 0,
+    "under_their_roof": 41,
+    "deepest_under_m": 3.937,
+    "deepest_line": 144,
+    "asleep": 0,
+    "touching_a_solid": 38
+  },
+  "picture_front": {
+    "saved_to": "C:\\Users\\gagem\\Downloads\\giant-editor-windows\\ropes5\\pkg\\screenshots\\rope_roofs_front.png",
+    "median_ms": 9.27,
+    "worst_ms": 9.85
+  },
+  "camera_top": {
+    "fly_speed": 8.0,
+    "pitch": -76.52708435058594,
+    "position": [
+      -11.0,
+      50.329999923706055,
+      19.5
+    ],
+    "vertical_fov_degrees": 60.0,
+    "yaw": -26.56505012512207
+  },
+  "picture_top": {
+    "saved_to": "C:\\Users\\gagem\\Downloads\\giant-editor-windows\\ropes5\\pkg\\screenshots\\rope_roofs_top.png",
+    "median_ms": 8.26,
+    "worst_ms": 9.73
+  },
+  "camera_close": {
+    "fly_speed": 8.0,
+    "pitch": -15.17166805267334,
+    "position": [
+      -14.0,
+      25.829999923706055,
+      20.5
+    ],
+    "vertical_fov_degrees": 60.0,
+    "yaw": -40.60129165649414
+  },
+  "picture_close": {
+    "saved_to": "C:\\Users\\gagem\\Downloads\\giant-editor-windows\\ropes5\\pkg\\screenshots\\rope_roofs_close.png",
+    "median_ms": 9.6,
+    "worst_ms": 11.06
+  },
+  "push 0": {
+    "pushed": true
+  },
+  "measure_pushed 0": {
+    "lines_read": 90,
+    "unread": 0,
+    "under_their_roof": 40,
+    "deepest_under_m": 3.937,
+    "deepest_line": 144,
+    "asleep": 0,
+    "touching_a_solid": 38
+  },
+  "push 1": {
+    "pushed": true
+  },
+  "measure_pushed 1": {
+    "lines_read": 90,
+    "unread": 0,
+    "under_their_roof": 41,
+    "deepest_under_m": 3.937,
+    "deepest_line": 144,
+    "asleep": 0,
+    "touching_a_solid": 39
+  },
+  "push 2": {
+    "pushed": true
+  },
+  "measure_pushed 2": {
+    "lines_read": 90,
+    "unread": 0,
+    "under_their_roof": 38,
+    "deepest_under_m": 3.937,
+    "deepest_line": 144,
+    "asleep": 0,
+    "touching_a_solid": 36
+  },
+  "picture_pushed": {
+    "saved_to": "C:\\Users\\gagem\\Downloads\\giant-editor-windows\\ropes5\\pkg\\screenshots\\rope_roofs_pushed.png",
+    "median_ms": 9.72,
+    "worst_ms": 10.48
+  },
+  "ropes_last": {
+    "asleep": 0,
+    "distance": 80.0,
+    "drawn": 90,
+    "grounded": 0,
+    "lines": 90,
+    "max_points": 2048,
+    "max_simulated": 64,
+    "poses": 77263,
+    "resets": 0,
+    "simulated": 33,
+    "solids": 28,
+    "steps": 33,
+    "touching": 498,
+    "waiting": 0
+  },
+  "measure_last": {
+    "lines_read": 90,
+    "unread": 0,
+    "under_their_roof": 41,
+    "deepest_under_m": 3.937,
+    "deepest_line": 144,
+    "asleep": 0,
+    "touching_a_solid": 39
+  },
+  "picture_last": {
+    "saved_to": "C:\\Users\\gagem\\Downloads\\giant-editor-windows\\ropes5\\pkg\\screenshots\\rope_roofs_last.png",
+    "median_ms": 9.57,
+    "worst_ms": 10.42
+  }
+}
