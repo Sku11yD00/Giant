@@ -886,6 +886,12 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
     WaterVaryings o;
     // (A corner left out of the lips' drawing: off the screen, its triangles with it or their pixels dropped.)
     o.position = gone ? float4(2.0, 2.0, 0.5, 1.0) : to_clip(f, p);
+    if (push.sea_on == 2u && !gone) {
+        // (A lip's root lies on the crest it leaves, the same place summed in another order: tested against
+        // the sea's depth it would win or lose pixel by pixel. A thousandth nearer, reverse-Z: it wins, as
+        // it did when it was only drawn later.)
+        o.position.z *= 1.001;
+    }
     o.world = p;
     o.flow = flow;
     o.fall = float3(0.0, 0.0, 0.0);
