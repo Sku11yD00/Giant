@@ -4835,7 +4835,9 @@ A look with a `transmission_map` (linear, one channel: Character
 Creator's Transmission Map, white where she is thin) lets the map's share
 through instead, as Character Creator and its importers do (transmission =
 map x the skin's Subsurface Falloff, 255, 94, 77, `k_skin_through_tint` x
-base colour), with the same wrap and `transmission`: the profile through
+base colour), on the side facing away from the light alone (max(0, -n.l),
+as theirs: wrapped past the terminator it lit a backlit hand's whole back
+to the knuckles) times `transmission`: the profile through
 the shadow depths was right for a 15 mm slab of broad skin, but an ear's
 5 mm of a face's look passed under 2% red, and the depths' texel of slack
 left only a hard orange line on the helix (the owner's PC, 2026-12-24, 1x

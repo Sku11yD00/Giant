@@ -1542,8 +1542,8 @@ static const float k_skin_through_thin = 0.03; // metres, at a person's size
 
 // Light through thin skin from a light in direction `l` (unit) whose light
 // is `light`, crossing `thickness` metres of it (negative: not known):
-// the diffuse it gives the far side, wrapped a little past the terminator
-// (Jimenez's 0.3). `through`: the look's (shade_surface's skin_through):
+// the diffuse it gives the far side, by the profile wrapped a little past
+// the terminator (Jimenez's 0.3), by a map on the far side alone. `through`: the look's (shade_surface's skin_through):
 // y, mm of the measured profile a metre of the look's skin; w, its
 // transmission map's share here (negative: none, the profile by the
 // thickness instead); z, without a map the thickness taken at least (a
@@ -1553,12 +1553,14 @@ float3 through_skin(float3 base, float3 n, float3 l, float3 light, float thickne
     if (thickness < 0.0) {
         return float3(0.0, 0.0, 0.0);
     }
-    const float wrap = saturate(0.3 - dot(n, l)) / k_pi;
     if (through.w >= 0.0) {
+        // (Only the side facing away from the light, as Character Creator's own: max(0, -n.l).
+        // Wrapped past the terminator, as the profile is, the map lit the whole back of a
+        // backlit hand to its knuckles; the owner's PC, 2026-12-24.)
         const float open = 1.0 - smoothstep(through.z, 2.0 * through.z, thickness);
-        return k_skin_through_tint * base * (through.w * open * wrap) * light;
+        return k_skin_through_tint * base * (through.w * open * saturate(-dot(n, l)) / k_pi) * light;
     }
-    return skin_transmittance(max(thickness, through.z) * through.y) * base * wrap * light;
+    return skin_transmittance(max(thickness, through.z) * through.y) * base * (saturate(0.3 - dot(n, l)) / k_pi) * light;
 }
 
 static const uint k_hair_card_look_bytes = 192; // gpu::HairCardLook
