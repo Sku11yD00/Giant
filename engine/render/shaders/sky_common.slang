@@ -1780,6 +1780,23 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
     // (Cells about as many pixels across, half way down the span, as the cylinders': set in
     // metres alone a snowfall straight up was a quarter as thick as round it, less at 4K.)
     const float cell_m = clamp(s.pixel_angle * (flakes ? 12.0 : 40.0) * (up ? (flakes ? 2.8 : 7.0) : 2.0), flakes ? 0.03 : 0.08, flakes ? 0.2 : 0.3);
+    // The share of the span seen (the ground, or a ceiling, cuts it short), the sheets' fade at its
+    // two ends, and what evens them: the four sheets' fades summed are scaled to their mean over a
+    // pass, so as much is drawn at every moment. With sheets cut off whole at the ground and the
+    // sum left as it fell, what was seen at the feet came and went by a third: a blizzard's flakes
+    // in pulses.
+    const float reach = saturate((distance * max(abs(dir.y), 0.5) - (up ? 0.4 : 0.3)) / span);
+    if (reach <= 0.02) {
+        return;
+    }
+    const float ramp = min(0.12, 0.5 * reach);
+    float faded = 0.0;
+    [unroll] for (int j = 0; j < 4; ++j) {
+        const float a = frac(float(j) * 0.25 + cycle * laps / k_fall_cycle + s.place_y / span);
+        const float e = up ? 1.0 - a : a;
+        faded += smoothstep(0.0, ramp, e) * smoothstep(reach, reach - ramp, e);
+    }
+    const float even = min(4.0 * (reach - ramp) / max(faded, 0.25), 2.0);
     [unroll] for (int k = 0; k < 4; ++k) {
         // (The sheets stand in the world, not on the eye: the camera's height is in the fall
         // (wrapped at a whole number of every span) and its place in the cells, so a walk or a
@@ -1870,8 +1887,10 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
             alpha = 0.75 * faint * across * across * sqrt(saturate(1.0 - abs(run) / len));
             shade = lerp(0.7, 1.0, frac(u_size * 13.7));
         }
-        // (Faded in at the span's top and out at its foot: none pops.)
-        alpha *= open * steep * smoothstep(0.0, 0.12, along) * smoothstep(1.0, 0.88, along);
+        // (Faded in at the span's one end and out at its other, or where the ground (a ceiling)
+        // cuts the span short: none pops; and evened over the four sheets, see `even`.)
+        const float from_eye = up ? 1.0 - along : along;
+        alpha *= open * steep * even * smoothstep(0.0, ramp, from_eye) * smoothstep(reach, reach - ramp, from_eye);
         if (alpha <= 1.0 / 512.0) {
             continue;
         }

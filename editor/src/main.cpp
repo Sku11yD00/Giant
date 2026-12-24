@@ -1210,7 +1210,7 @@ int run(const Options& options) {
         input.view.orientation = photo.tilted(input.view.orientation); // (photo mode's tilt: the picture's alone)
         // The sun (or at night the moon) where the clock puts it.
         const editor::ClockLight lit = editor::clock_light(state.scene.lighting, time_of_day.shown());
-        input.lighting = editor::weather_lighting(lit.lighting, weather.shown(), lit.daylight);
+        input.lighting = editor::weather_lighting(lit.lighting, weather.shown(), lit.daylight, weather.ground().snow_cover);
         input.sky = editor::weather_sky(lit.lighting, weather.shown(), weather.cloud_offset(), weather.ground(),
                                         weather.time());
         const float lightning = editor::weather_storms(

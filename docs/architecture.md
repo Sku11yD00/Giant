@@ -3129,7 +3129,9 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   the sky's `sun_top` and `weather_light`, so noon is not reddened twice.
   `WeatherLight::gloom` (stops, up to 1 under a storm by day) goes to the
   renderer as `Lighting::gloom`, taken off auto exposure's compensation
-  (within its limits), so a storm is not lifted to a sunny day's brightness, and rain adds a grey haze to the fog
+  (within its limits), so a storm is not lifted to a sunny day's brightness (and under 0, to
+  `k_snow_lift` of a stop lighter by day over ground all under snow: a meter alone draws a
+  snowfield mid grey), and rain adds a grey haze to the fog
   (`world::snow_haze`, a downpour about 1.2 km of sight).
   Lightning that comes down to the ground (`StormCell::to_ground`, one
   strike in four) is drawn as a bolt. A cell keeps its newest grounded

@@ -115,10 +115,10 @@ void WeatherState::set_ground(const world::Ground& ground) {
 }
 
 render::Lighting weather_lighting(const world::Lighting& lighting, const std::optional<world::Weather>& weather,
-                                  std::optional<float> daylight) {
+                                  std::optional<float> daylight, float snow_cover) {
     render::Lighting out = scene_lighting(lighting, daylight);
     if (weather) {
-        const world::WeatherLight w = world::weather_light(lighting, *weather, daylight);
+        const world::WeatherLight w = world::weather_light(lighting, *weather, daylight, snow_cover);
         out.sun_light = w.sun_light;
         out.sky_light = w.sky_light;
         out.ground_light = w.ground_light;
