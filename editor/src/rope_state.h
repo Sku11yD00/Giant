@@ -30,7 +30,6 @@
 #include <set>
 #include <span>
 #include <unordered_map>
-#include <unordered_set>
 #include <optional>
 #include <vector>
 
@@ -154,7 +153,15 @@ private:
     std::vector<world::EntityId> m_again;                  // scratch
     std::set<world::EntityId> m_moving;                    // entities that may be movers (a body that falls or swings, a plain shape)
     std::vector<sim::RopeMover> m_movers;                  // scratch
-    std::unordered_set<u64> m_by_ropes;                    // scratch: the cells (of the ground plan) a rope reaches
+    // Scratch: the cells (of the ground plan) a rope reaches, a set kept in one block (each cell's key where
+    // it hashes to or the next free place; `m_cell_mark` in a place: filled this frame). Too many, or a rope
+    // too long to mark: all movers are asked about (`m_all_cells`).
+    static constexpr u32 k_cells = 1u << 14;
+    std::vector<u64> m_cells = std::vector<u64>(k_cells);
+    std::vector<u32> m_cell_marks = std::vector<u32>(k_cells);
+    u32 m_cell_mark = 0;
+    u32 m_cells_filled = 0;
+    bool m_all_cells = false;
     bool m_warned_movers = false;
     u64 m_kits = 0;           // the scene's kits as last followed (a hash of what of them ropes mind)
     void solids_of(const world::Scene& scene, const world::Entity* e, world::EntityId id);

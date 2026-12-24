@@ -149,7 +149,7 @@ struct RopeMover {
     RopeSolid solid;
 };
 // The most movers known at once (the first given), and the most one line
-// minds (the first given of those near it).
+// minds (the nearest of those near it).
 inline constexpr usize k_max_rope_movers = 1024;
 inline constexpr u32 k_max_line_movers = 32;
 // The most capsules one line minds at once (the first given of those near it).
@@ -238,6 +238,7 @@ public:
         u32 m_looks_still = 0; // looks running that found it where it lay
         std::vector<Vec3> m_snapshot; // where it lay at the last look
         std::vector<Vec3> m_scratch;  // a step's working copy
+        std::vector<Vec3> m_shift;    // a step's: what each point's length pass may not add to its speed
         std::vector<Vec3> m_safe;     // a step's start: where each point was last out of every solid
         Vec3 m_run{1.0f, 0.0f, 0.0f}; // the way it ran from its first point when last bounded,
         Quat m_turn;                  // and its pose's frame there
@@ -293,6 +294,8 @@ public:
         m_mover_was.reserve(k_max_rope_movers);
         m_mover_stirs.reserve(k_max_rope_movers);
         m_stepped_movers.reserve(k_max_rope_movers);
+        m_given_movers.reserve(k_max_rope_movers);
+        m_mover_order.reserve(k_max_rope_movers);
     }
 
     // Adds the line or follows changes to it: new settings make it again
@@ -410,6 +413,8 @@ private:
     std::vector<RopeSolid> m_mover_was;      // each where it was as the last step was taken (itself, for one not known then)
     std::vector<u8> m_mover_stirs;           // each: new, or moved since then (it wakes what it touches)
     std::vector<RopeMover> m_stepped_movers; // the movers as the last step was taken, by id
+    std::vector<RopeMover> m_given_movers;   // set_movers' own: the good ones as given
+    std::vector<std::pair<u64, u32>> m_mover_order; // and their order by id, then as given
     // The movers near `line` put in its space (true: one that stirs is at a point of it).
     bool gather_movers(Line& line, const world::Transform& place);
     void wake_lying_on(const RopeSolid& solid); // sleeping lines whose sphere reaches it

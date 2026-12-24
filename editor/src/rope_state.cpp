@@ -150,7 +150,6 @@ RopeState::RopeState(render::Renderer* renderer) : m_renderer(renderer) {
     m_parts.reserve(world::k_max_kit_pieces);
     m_again.reserve(256);
     m_movers.reserve(sim::k_max_rope_movers);
-    m_by_ropes.reserve(4096);
 }
 
 RopeState::~RopeState() {
@@ -260,7 +259,14 @@ void RopeState::set_movers(const world::Scene& scene, std::span<const Poses* con
         return;
     }
     // Where the ropes are, on the ground plan: a mover is asked about only in a cell one reaches (or the next).
-    m_by_ropes.clear();
+    if (++m_cell_mark == 0) std::fill(m_cell_marks.begin(), m_cell_marks.end(), 0u), m_cell_mark = 1;
+    m_cells_filled = 0;
+    m_all_cells = false;
+    const auto slot_of = [&](u64 key) { // where the key is, or the free place it would take
+        u32 at = static_cast<u32>((key * 0x9e3779b97f4a7c15ull) >> 50) & (k_cells - 1);
+        while (m_cell_marks[at] == m_cell_mark && m_cells[at] != key) at = (at + 1) & (k_cells - 1);
+        return at;
+    };
     const double reach = static_cast<double>(m_ropes.settings().distance);
     for (const world::EntityId id : m_wanted) {
         const sim::Ropes::Line* line = m_ropes.find(id);
@@ -273,15 +279,32 @@ void RopeState::set_movers(const world::Scene& scene, std::span<const Poses* con
         const double round_it = static_cast<double>(line->metres()) + 1.0;
         const i64 x0 = static_cast<i64>(std::floor((place->position.x - round_it) / k_rope_cell)), x1 = static_cast<i64>(std::floor((place->position.x + round_it) / k_rope_cell));
         const i64 z0 = static_cast<i64>(std::floor((place->position.z - round_it) / k_rope_cell)), z1 = static_cast<i64>(std::floor((place->position.z + round_it) / k_rope_cell));
-        if (x1 - x0 > 64 || z1 - z0 > 64) continue; // (numbers gone wrong)
-        for (i64 x = x0 - 1; x <= x1 + 1; ++x) {
-            for (i64 z = z0 - 1; z <= z1 + 1; ++z) m_by_ropes.insert((static_cast<u64>(x) << 32) ^ (static_cast<u64>(z) & 0xffffffffull));
+        if (!(x1 - x0 <= 64 && z1 - z0 <= 64)) { // (a rope hundreds of metres long: no cells for it)
+            m_all_cells = true;
+            break;
         }
+        for (i64 x = x0 - 1; x <= x1 + 1 && !m_all_cells; ++x) {
+            for (i64 z = z0 - 1; z <= z1 + 1; ++z) {
+                const u64 key = (static_cast<u64>(x) << 32) ^ (static_cast<u64>(z) & 0xffffffffull);
+                const u32 at = slot_of(key);
+                if (m_cell_marks[at] == m_cell_mark) continue;
+                if (m_cells_filled >= k_cells / 2) {
+                    m_all_cells = true;
+                    break;
+                }
+                m_cells[at] = key;
+                m_cell_marks[at] = m_cell_mark;
+                ++m_cells_filled;
+            }
+        }
+        if (m_all_cells) break;
     }
     usize past = 0;
     const auto give = [&](u64 id, world::Shape shape, const Vec3& scale, const DVec3& position, const Quat& rotation) {
-        // (By its middle: one within a cell's width of a rope's reach is in a marked cell.)
-        if (m_by_ropes.count(rope_cell(position.x, position.z)) == 0) return;
+        // (By its middle: one within a cell's width of a rope's reach is in a marked cell. One wider than a
+        // cell is asked about wherever it is.)
+        const bool wide = std::max({std::fabs(scale.x), std::fabs(scale.y), std::fabs(scale.z)}) > static_cast<float>(k_rope_cell);
+        if (!m_all_cells && !wide && m_cell_marks[slot_of(rope_cell(position.x, position.z))] != m_cell_mark) return;
         const std::optional<sim::RopeSolid> solid = solid_of(shape, scale, position, rotation);
         if (!solid) return;
         if (m_movers.size() >= sim::k_max_rope_movers) {
@@ -290,7 +313,7 @@ void RopeState::set_movers(const world::Scene& scene, std::span<const Poses* con
         }
         m_movers.push_back({id, *solid});
     };
-    if (!m_by_ropes.empty()) {
+    if (m_cells_filled != 0 || m_all_cells) {
         for (const world::EntityId id : m_moving) {
             const world::Entity* e = scene.find(id);
             if (e == nullptr) continue;
