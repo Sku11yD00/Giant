@@ -2409,6 +2409,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                     ray = clamp(1.0 / max(nearness, 1e-9) - to_here, k_planar_ray_least, k_planar_ray_sky);
                 }
             }
+            bool looks_empty = false; // (none of the looks below saw anything drawn)
             // The mirrored view along the waves' mirror direction, smeared by the ripples too small to draw:
             // seven looks, five spread up and down the way the surface's tilt throws the image (twice the
             // tilt: a reflection on rough water is a streak toward the eye) and two to the sides, by how much
@@ -2466,6 +2467,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                         drawn += covered;
                     }
                 }
+                looks_empty = weighed > 0.0 && drawn <= 0.0;
                 if (drawn > 1e-4) {
                     // (Faded out over the image's last tenth: its box's edge was a hard line where the voxel
                     // cone's blocky light took over. Looks that saw nothing drawn leave their share to the sky.)
@@ -2511,6 +2513,35 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                         }
                         empty_to = 0.9 * max(e.planar_far - length(p - mirrored_eye), 0.0) * bend * on_plane * empty * empty;
                     }
+                }
+            }
+            // Where the waves turn the mirror direction further than that (a choppy sea, all over): the
+            // ray from here is no ray of the mirrored view's, but each point along it is in that view
+            // somewhere, on a line across its image from this point's own texel to the direction's. Nine
+            // of them, evenly spaced as the mirrored eye sees them, out to as far as it drew: where
+            // none shows anything drawn, nor any of the looks round the direction above, the cone starts
+            // past them all. (An open sea mirrors the sky nearly all over, and the cone found that out
+            // by all its steps: 1.6 ms of a screen of it, PC water_cost4.)
+            const float to_eye = length(p - mirrored_eye);
+            const float reach = e.planar_far - to_eye;
+            if (empty_to <= 0.0 && looks_empty && r_up.y > 0.0 && reach > 0.0 && traced_shows) {
+                Texture2D<float> image_depth = read_texture_float(e.planar_depth);
+                uint image_w, image_h;
+                image_depth.GetDimensions(image_w, image_h);
+                const float2 size = float2(image_w, image_h);
+                const float most = reach / (to_eye + reach);
+                bool clear = true;
+                [loop] for (int at = 0; at < 9 && clear; ++at) {
+                    const float u = most * float(at) * 0.125;
+                    const float3 along = p + r_up * (to_eye * u / max(1.0 - u, 1e-3));
+                    const float3 under = along - e.planar_plane.xyz * (2.0 * (dot(e.planar_plane.xyz, along) + e.planar_plane.w));
+                    const float4 clip = to_clip(f, under);
+                    const float2 uv = float2(0.5 - 0.5 * clip.x / max(clip.w, 1e-4), 0.5 - 0.5 * clip.y / max(clip.w, 1e-4));
+                    clear = clip.w > 1e-4 && all(uv >= e.planar_box.xy) && all(uv <= e.planar_box.zw) &&
+                            !(image_depth.Load(int3(int2(floor(uv * size)), 0)) > 0.0);
+                }
+                if (clear) {
+                    empty_to = 0.9 * reach * on_plane;
                 }
             }
         }
