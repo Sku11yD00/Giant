@@ -3461,9 +3461,10 @@ GIANT_TEST("rope solids stress: ropes drawn back and forth across ridges of ever
                 s.end = {0.0f, -rnd(3.5f, 7.0f), 0.0f};
                 place.position = {static_cast<double>(rnd(-2.0f, 2.0f)), static_cast<double>(ridge + rnd(0.2f, 0.8f)), 2.6};
             } else {
-                s.end = {rnd(-1.0f, 1.0f), rnd(-0.4f, 0.4f), -5.2f};
+                // (Its holds over the ridge's height: its straight way is clear of the roof.)
+                s.end = {rnd(-1.0f, 1.0f), rnd(-0.3f, 0.3f), -5.2f};
                 s.slack = rnd(1.3f, 1.8f);
-                place.position = {static_cast<double>(rnd(-2.0f, 2.0f)), static_cast<double>(ridge + rnd(-0.6f, 0.5f)), 2.6};
+                place.position = {static_cast<double>(rnd(-2.0f, 2.0f)), static_cast<double>(ridge + rnd(0.5f, 1.0f)), 2.6};
             }
             ropes.set(1, s, place);
             run(ropes, {}, 15.0f, &flat);
@@ -3489,23 +3490,33 @@ GIANT_TEST("rope solids stress: ropes drawn back and forth across ridges of ever
             resets += ropes.stats().resets;
             awake += line.asleep() ? 0u : 1u;
             lying += line.touching() > 0 ? 1u : 0u;
-            if (line.threaded() > 0) {
-                ++through;
-                continue;
-            }
+            if (line.threaded() > 0) ++through;
             const float piece = longest_piece(line);
-            const float deep = std::max({deepest(ropes, 1, shed), deepest(ropes, 1, near_slab), deepest(ropes, 1, far_slab)});
-            const float below = std::max(under_top(line, to, near_slab, {4.95f, 0.0f, 1.45f}), under_top(line, to, far_slab, {4.95f, 0.0f, 1.45f}));
+            const float deep = line.threaded() > 0 ? 0.0f : std::max({deepest(ropes, 1, shed), deepest(ropes, 1, near_slab), deepest(ropes, 1, far_slab)});
+            // (Under a slab: on its own side of the ridge. On a steep roof the far slope lies under this one's
+            // plane carried on.)
+            float below = 0.0f;
+            const auto judge = [&](const Vec3& p) {
+                if (std::fabs(p.x) >= 4.95f || std::fabs(p.z) >= 1.45f || std::fabs(p.z) < 0.1f) return;
+                const RopeSolid& slab = p.z > 0.0f ? near_slab : far_slab;
+                const Vec3 q = rotate(conjugate(slab.rotation), Vec3{p.x - static_cast<float>(slab.center.x), p.y - static_cast<float>(slab.center.y), p.z - static_cast<float>(slab.center.z)});
+                if (std::fabs(q.z) < slab.half.z) below = std::max(below, slab.half.y - q.y);
+            };
+            for (u32 i = 0; i < line.points().size(); ++i) {
+                judge(at(line, i, to));
+                if (i + 1 < line.points().size()) judge((at(line, i, to) + at(line, i + 1, to)) * 0.5f);
+            }
             worst_piece = std::max(worst_piece, piece);
             worst_deep = std::max(worst_deep, deep);
             worst_under = std::max(worst_under, below);
             stretched += piece > 1.5f ? 1u : 0u;
             in_roof += deep > 0.002f ? 1u : 0u;
             under += below > 0.1f ? 1u : 0u;
-            if (piece > 1.5f || deep > 0.002f || below > 0.1f || !line.asleep())
-                std::printf("    case %u (%s): pitch %.2f, slabs %.2f thick, %.2f over each other, rope %.3f thick: longest piece %.2f, in the roof %.4f m, under it %.3f m, asleep %d\n", k, loose ? "loose" : "held",
+            if (piece > 1.5f || deep > 0.002f || below > 0.1f || !line.asleep() || line.threaded() > 0)
+                std::printf("    case %u thr %u (%s): pitch %.2f, slabs %.2f thick, %.2f over each other, rope %.3f thick: longest piece %.2f, in the roof %.4f m, under it %.3f m, asleep %d\n", k, line.threaded(), loose ? "loose" : "held",
                             static_cast<double>(pitch), static_cast<double>(thick * 2.0f), static_cast<double>(over), static_cast<double>(s.thickness), static_cast<double>(piece), static_cast<double>(deep),
                             static_cast<double>(below), line.asleep() ? 1 : 0);
+            if (piece > 1.5f && environment_path("GIANT_ROPE_CASE").string() == std::to_string(k)) for (u32 q = 0; q < line.points().size(); ++q) std::printf("P %u %.3f %.3f %.3f\n", q, double(at(line, q, to).x), double(at(line, q, to).y), double(at(line, q, to).z));
         }
     }
     std::printf("    %u ropes dragged across a ridge and back: %u lie on the roof after, %u with a piece over 1.5 of its length (longest %.2f), %u in the roof (deepest %.4f m; %.4f m while dragged), %u under it (%.3f m at most), %u run through it, %u still awake, %llu resets\n",
