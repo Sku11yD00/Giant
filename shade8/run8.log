@@ -1,0 +1,14 @@
+specs 114 14:51:30
+N0 compiled 114 / 114 14:52:36
+N0 cube rc 0 1.5 min
+N0 house rc 1 5.0 min 14:59:09
+P4 compiled 114 / 114 15:00:15
+P4 cube rc 0 1.5 min
+P4 house rc 1 5.0 min 15:06:46
+G2 compiled 114 / 114 15:08:08
+G2 cube rc 0 1.5 min
+G2 house rc 1 5.0 min 15:14:41
+G4 compiled 114 / 114 15:16:02
+G4 cube rc 0 1.5 min
+G4 house rc 1 5.0 min 15:22:34
+ALLDONE 15:22:34
