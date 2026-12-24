@@ -84,8 +84,17 @@ GIANT_TEST("ground relief: an image's heights worth the name leave out its darke
     // The whole range; one grey (nothing stands over anything: 0 everywhere, never a division by nothing).
     const ReliefImage whole = relief_image(image_of(256, 4, [](u32 x, u32) { return static_cast<u8>(x); }));
     GIANT_CHECK(whole.low < 0.03f && whole.high > 0.97f);
+    // One grey, or a few levels of it (flat sand): not stretched into stones. 16 levels at least, about
+    // its middle, held inside the range at its ends.
     const ReliefImage flat = relief_image(image_of(8, 8, [](u32, u32) { return u8{90}; }));
-    GIANT_CHECK(flat.low == flat.high && flat.stands(0.9f) == 0.0f && flat.stands(0.1f) == 0.0f);
+    GIANT_CHECK(std::abs(flat.low - 82.0f / 255.0f) < 1e-5f && std::abs(flat.high - 98.0f / 255.0f) < 1e-5f &&
+                std::abs(flat.stands(90.0f / 255.0f) - 0.5f) < 1e-5f);
+    const ReliefImage sand = relief_image(image_of(64, 64, [](u32 x, u32) { return static_cast<u8>(120 + x % 5); }));
+    GIANT_CHECK(std::abs((sand.high - sand.low) - 16.0f / 255.0f) < 1e-5f && sand.low < 120.0f / 255.0f && sand.high > 124.0f / 255.0f);
+    const ReliefImage white = relief_image(image_of(8, 8, [](u32, u32) { return u8{255}; }));
+    const ReliefImage black = relief_image(image_of(8, 8, [](u32, u32) { return u8{0}; }));
+    GIANT_CHECK(white.high == 1.0f && std::abs(white.low - 239.0f / 255.0f) < 1e-5f && black.low == 0.0f &&
+                std::abs(black.high - 16.0f / 255.0f) < 1e-5f);
     const ReliefImage none = relief_image(texture::Image{});
     GIANT_CHECK(none.low == 0.0f && none.high == 1.0f);
 }
@@ -663,49 +672,75 @@ GIANT_TEST("ground relief: an image lies in the ground's patches (turned, moved)
     usize kinds = 0;
     for (const usize l : lying) kinds += l > 0 ? 1 : 0;
     GIANT_CHECK(kinds >= 8 && (lying[4] + lying[5] + lying[6] + lying[7]) > 0 && (lying[8] + lying[9] + lying[10] + lying[11]) > 0);
-    // On a patch's edge the ways share the place by the patch's weights and their heights (the higher wins,
-    // as the colour is shared out); far from the origin and under zero too.
-    usize mixed = 0;
-    usize crossed = 0; // (two rules' edges at once: four ways mixed)
-    usize lifted = 0;  // (places where the higher way's win shows in the mesh)
-    double gained = 0.0; // (over all places: the edges stand higher than a plain mix of their ways)
-    for (const world::CellCoord cell : {world::CellCoord{0, 0}, world::CellCoord{-70, 1000}}) {
-        in.cell = cell;
-        for (double x = 0.05; x < 60.0; x += 0.011) {
-            const double wx = cell.x * world::k_cell_size + x;
-            const double wz = cell.z * world::k_cell_size + 20.0;
-            const world::TerrainPatch patch = world::terrain_patch(wx, wz, 4.0f);
-            // (The ways that have any of the place, each with its share and the height it reads.)
-            std::array<float, 4> share{}, read{}, stands{};
-            usize ways = 0;
-            float plain = 0.0f;
-            for (u32 way = 0; way < world::k_terrain_patch_ways; ++way) {
-                const float w = patch.weight(way);
-                if (w <= 0.0f) continue;
-                double u = 0.0, v = 0.0;
-                world::terrain_patch_uv(way, wx, wz, 4.0, u, v);
-                GIANT_CHECK(ways < 4);
-                if (ways >= 4) break;
-                share[ways] = w;
-                read[ways] = image->at(u, v, grid / 4.0);
-                stands[ways] = image->stands(read[ways]);
-                plain += w * read[ways];
-                ++ways;
+    // On a patch's edge the ways share the place by the patch's weights, and where the mesh is fine enough
+    // to show it (an edge four vertices wide and more: world::terrain_patch_sharp) by their heights too:
+    // the higher wins, as the colour is shared out. Far from the origin and under zero too.
+    struct Seen {
+        usize mixed = 0;   // places on an edge
+        usize crossed = 0; // two rules' edges at once: four ways mixed
+        usize lifted = 0;  // places where the higher way's win shows in the mesh
+        double gained = 0.0; // over all places: how far the edges stand over a plain mix of their ways
+        float sharp = 0.0f;
+    };
+    const auto edges = [&](float tiling, std::initializer_list<world::CellCoord> cells, double step) {
+        Seen seen;
+        in.layers[0].layer.tiling = tiling;
+        seen.sharp = world::terrain_patch_sharp(world::k_terrain_patch_edge_repeats * tiling / static_cast<float>(grid));
+        for (const world::CellCoord cell : cells) {
+            in.cell = cell;
+            for (double x = 0.05; x < 60.0; x += step) {
+                const double wx = cell.x * world::k_cell_size + x;
+                const double wz = cell.z * world::k_cell_size + 20.0;
+                const world::TerrainPatch patch = world::terrain_patch(wx, wz, tiling);
+                // (The ways that have any of the place, each with its share and the height it reads.)
+                std::array<float, 4> share{}, read{}, stands{};
+                usize ways = 0;
+                float plain = 0.0f;
+                for (u32 way = 0; way < world::k_terrain_patch_ways; ++way) {
+                    const float w = patch.weight(way);
+                    if (w <= 0.0f) continue;
+                    double u = 0.0, v = 0.0;
+                    world::terrain_patch_uv(way, wx, wz, static_cast<double>(tiling), u, v);
+                    GIANT_CHECK(ways < 4);
+                    if (ways >= 4) break;
+                    share[ways] = w;
+                    read[ways] = image->at(u, v, grid / static_cast<double>(tiling));
+                    stands[ways] = image->stands(read[ways]);
+                    plain += w * read[ways];
+                    ++ways;
+                }
+                if (ways > 1 && seen.sharp > 0.0f) share = world::terrain_patch_shares(share, stands, seen.sharp);
+                float expected = 0.0f;
+                for (usize k = 0; k < ways; ++k) expected += share[k] * read[k];
+                seen.gained += static_cast<double>(expected - plain);
+                if (expected > plain + 0.02f) ++seen.lifted;
+                if (patch.turn > 0.0f && patch.turn < 1.0f) ++seen.mixed;
+                u32 between = 0;
+                for (const float v : {patch.turn, patch.shift, patch.shift2, patch.half}) between += v > 0.0f && v < 1.0f ? 1u : 0u;
+                if (between == 2) ++seen.crossed;
+                GIANT_CHECK(std::abs(relief_at(in, x, 20.0, 0.0f, 0.0f) - (expected - 0.5f)) < 1e-5f);
             }
-            // Across an edge the way that stands higher has more of the place than its plain share.
-            if (ways > 1) share = world::terrain_patch_shares(share, stands, 1.0f);
-            float expected = 0.0f;
-            for (usize k = 0; k < ways; ++k) expected += share[k] * read[k];
-            gained += static_cast<double>(expected - plain);
-            if (expected > plain + 0.02f) ++lifted;
-            if (patch.turn > 0.0f && patch.turn < 1.0f) ++mixed;
-            u32 between = 0;
-            for (const float v : {patch.turn, patch.shift, patch.shift2, patch.half}) between += v > 0.0f && v < 1.0f ? 1u : 0u;
-            if (between == 2) ++crossed;
-            GIANT_CHECK(std::abs(relief_at(in, x, 20.0, 0.0f, 0.0f) - (expected - 0.5f)) < 1e-5f);
         }
+        return seen;
+    };
+    {
+        // The usual mesh (vertices 2 m apart here, an edge 12 cm wide): the plain mix, no teeth.
+        const Seen seen = edges(4.0f, {world::CellCoord{0, 0}, world::CellCoord{-70, 1000}}, 0.011);
+        GIANT_CHECK(seen.sharp == 0.0f && seen.mixed > 0 && seen.crossed > 0 && seen.lifted == 0 && seen.gained == 0.0);
     }
-    GIANT_CHECK(mixed > 0 && crossed > 0 && lifted > 0 && gained > 0.0);
+    {
+        // Images 300 m a repeat: an edge 9 m wide over vertices 2 m apart is shared by height in part,
+        // and stands higher than a plain mix of its ways.
+        const Seen seen = edges(300.0f,
+                                {world::CellCoord{0, 0}, world::CellCoord{3, 1}, world::CellCoord{7, -2}, world::CellCoord{11, 5},
+                                 world::CellCoord{16, 9}, world::CellCoord{22, -8}, world::CellCoord{29, 3}, world::CellCoord{-70, 1000},
+                                 world::CellCoord{37, 14}, world::CellCoord{45, -20}, world::CellCoord{54, 30}, world::CellCoord{64, 41}},
+                                0.25);
+        std::printf("    edges of 300 m images: sharp %.2f, %zu places on an edge, %zu lifted, gained %.3f\n",
+                    static_cast<double>(seen.sharp), seen.mixed, seen.lifted, seen.gained);
+        GIANT_CHECK(seen.sharp > 0.0f && seen.sharp < 1.0f && seen.lifted > 0 && seen.gained > 0.0);
+    }
+    in.layers[0].layer.tiling = 4.0f;
     in.cell = {0, 0};
     // Tiles are made again when a layer's far tiling goes on or off (its image lies otherwise), not when it only changes.
     std::vector<world::TerrainLayer> layers = {in.layers[0].layer};

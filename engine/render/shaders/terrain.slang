@@ -364,8 +364,8 @@ float terrain_patch_weight(float4 patch, uint way) {
 }
 
 // Across a patch's edge whole stones win: the ways' shares of a pixel (`w`: up to four, adding up
-// to 1, 0 for a way not there) by how high each way's image stands there (`h`: 0 to 1, its
-// brightness against its average), so the higher one covers the other over most of the edge and
+// to 1, 0 for a way not there) by how high each way's image stands there (`h`: 0 to 1: the layer's
+// height image where it has one, else its colour's brightness against its average), so the higher one covers the other over most of the edge and
 // two different stones are not seen through each other. `sharp` 0: the plain shares (where the
 // edge is a pixel or two wide, far off: no hard line to crawl), 1: all of it. As
 // world::terrain_patch_shares.

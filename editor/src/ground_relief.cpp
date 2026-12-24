@@ -100,6 +100,14 @@ ReliefImage relief_image(const texture::Image& image) {
         usize over = 0;
         usize hi = 255;
         while (hi > lo && over + counts[hi] <= aside) over += counts[hi--];
+        // (A band of a few grey levels, as flat sand has, is not stretched into stones: 16 levels at
+        // least, about its middle. So low is under high whatever the image.)
+        constexpr usize k_least = 16;
+        if (hi - lo < k_least) {
+            const usize middle = std::clamp<usize>((lo + hi) / 2, k_least / 2, 255 - k_least / 2);
+            lo = middle - k_least / 2;
+            hi = middle + k_least / 2;
+        }
         out.low = static_cast<float>(lo) / 255.0f;
         out.high = static_cast<float>(hi) / 255.0f;
     }
@@ -219,10 +227,14 @@ float relief_at(const ReliefInput& in, double x, double z, float height, float s
                 stands[ways] = in.layers[i].image->stands(h);
                 ++ways;
             } else {
-                image += w * h; // (never: four at most have any of a place)
+                image += w * h; // (not reached: four at most have any of a place)
             }
         }
-        if (ways > 1) share = world::terrain_patch_shares(share, stands, 1.0f);
+        // (As far as the mesh can show it: an edge under four vertices wide keeps the plain mix, as one
+        // under four pixels wide does in the picture. At the usual detail that is every edge: the colour
+        // then says whose stone it is, on the mixed heights of both.)
+        const float sharp = world::terrain_patch_sharp(world::k_terrain_patch_edge_repeats * static_cast<float>(tiling / grid));
+        if (ways > 1 && sharp > 0.0f) share = world::terrain_patch_shares(share, stands, sharp);
         for (usize k = 0; k < ways; ++k) image += share[k] * read[k];
         lift += shows * (image - 0.5f) * l.relief;
     }

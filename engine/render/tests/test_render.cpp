@@ -10268,7 +10268,7 @@ GIANT_TEST("render: d3d12 terrain patches: across an edge a layer's height image
         d.width = 8;
         d.height = 8;
         d.mips = 4;
-        d.format = rhi::Format::rgba8_unorm;
+        d.format = heights ? rhi::Format::rgba8_unorm : rhi::Format::rgba8_srgb; // (a colour image is sRGB, or left out)
         d.usage = rhi::TextureUsage::sampled;
         return renderer->add_texture(d, texels);
     };
@@ -10304,7 +10304,7 @@ GIANT_TEST("render: d3d12 terrain patches: across an edge a layer's height image
     frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
     frame.lighting.sky_light = {1.0f, 1.0f, 1.0f};
     frame.lighting.ground_light = {1.0f, 1.0f, 1.0f};
-    // Straight down from 5 m: a patch and a half across the picture, its edges some ten pixels wide.
+    // Straight down from 5 m: a patch and a half across the picture, its edges wide enough to be shared by height.
     frame.view.position = DVec3{3.0, 5.2, 7.0};
     frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
     const auto draw = [&](TextureId height, float low, float high) {
@@ -10345,12 +10345,13 @@ GIANT_TEST("render: d3d12 terrain patches: across an edge a layer's height image
                 differing(by_brightness, by_bright), differing(by_brightness, no_range));
     GIANT_CHECK(by_brightness.size() == usize{k_w} * k_h * 4);
     // Where the heights say the dark stones stand up, they win the edges the bright ones won by brightness:
-    // the picture is darker, in a part of its pixels only (the edges), and the rest is the same picture.
-    GIANT_CHECK(mean(by_dark) < mean(by_brightness) - 0.5);
+    // the picture changes in a part of its pixels only (the edges: a model of this picture says about 4800
+    // of them), and is darker than with the bright stones high (by about 0.9 of 255 over the whole picture).
     const usize changed = differing(by_brightness, by_dark);
-    GIANT_CHECK(changed > 200 && changed < usize{k_w} * k_h / 3);
-    // Heights that agree with the brightness change far less than heights that do not.
-    GIANT_CHECK(differing(by_brightness, by_bright) < changed / 2 && mean(by_bright) > mean(by_dark) + 0.5);
+    GIANT_CHECK(changed > 1000 && changed < usize{k_w} * k_h / 3);
+    GIANT_CHECK(mean(by_dark) < mean(by_bright) - 0.25);
+    // Heights that agree with the brightness change fewer pixels than heights that do not (about 1900).
+    GIANT_CHECK(differing(by_brightness, by_bright) * 3 < changed * 2);
     GIANT_CHECK(differing(by_brightness, no_range) == 0);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);

@@ -256,6 +256,7 @@ constexpr u32 k_feedback_materials = 1u << 16;
 constexpr u64 k_feedback_window = 32;
 // note_wanted's q for "the finest level" (past any texture's size).
 constexpr u32 k_sharpest = 31;
+constexpr u32 k_terrain_height_sharpness = 10; // a ground layer's height image: 2^10 texels a side
 
 bool is_srgb(rhi::Format f) {
     return f == rhi::Format::rgba8_srgb || f == rhi::Format::bc1_srgb || f == rhi::Format::bc7_srgb;
@@ -6222,6 +6223,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             for (const TextureId id : {l.base_color_texture, l.normal_texture, l.roughness_metal_texture}) {
                 if (id != k_no_texture) note_wanted(id, k_sharpest);
             }
+            // (The height image only says whose stone wins over a patch's edge: 1024 a side tells
+            // stones apart, as the relief's own mesh reads it, at a sixteenth of a 4096 image's memory.)
+            if (l.height_texture != k_no_texture) note_wanted(l.height_texture, k_terrain_height_sharpness);
         }
         data.terrain_layers = cmd.upload({reinterpret_cast<const u8*>(layers.data()), count * sizeof(gpu::TerrainLayer)});
         data.terrain_count = data.terrain_layers.data != nullptr ? static_cast<u32>(count) : 0u;

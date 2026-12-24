@@ -249,6 +249,25 @@ GIANT_TEST("textures: a ground layer's roughness and occlusion images cook into 
     GIANT_CHECK(e->status == TextureLibrary::Status::ready && e->warning.find("occlusion map") != std::string::npos);
 }
 
+GIANT_TEST("textures: a ground layer's height image is a one-channel texture of its own, asked for by its path") {
+    const std::filesystem::path dir = fresh_dir("giant_texture_height");
+    const std::string path = write_png(dir / "dirt_Displacement.png", 32, 32, 140, 140, 140);
+    TextureLibrary textures(nullptr, dir / "cache");
+    GIANT_CHECK(textures.request_height("") == TextureLibrary::k_no_ref);
+    const TextureLibrary::Ref height = textures.request_height(path);
+    GIANT_CHECK(height != TextureLibrary::k_no_ref);
+    // Asked again, and by another spelling: the same one. Not the ground's other textures of that image.
+    GIANT_CHECK(textures.request_height(path) == height && textures.request_height((dir / "." / "dirt_Displacement.png").generic_string()) == height);
+    world::MaterialMaps maps;
+    maps.base_color = path;
+    bool packed = false;
+    GIANT_CHECK(textures.request_ground(maps, packed)[0] != height && textures.request_ground(maps, packed)[3] == TextureLibrary::k_no_ref);
+    textures.finish();
+    const TextureLibrary::Entry* e = textures.entry(height);
+    GIANT_CHECK(e != nullptr && e->status == TextureLibrary::Status::ready && e->width == 32 && e->warning.empty() &&
+                e->key.slot == TextureLibrary::Slot::occlusion);
+}
+
 GIANT_TEST("textures: a missing or bad file fails with why; a texture that was good keeps drawing") {
     const std::filesystem::path dir = fresh_dir("giant_texture_failures");
     TextureLibrary textures(nullptr, {}); // no cache: always cooked
