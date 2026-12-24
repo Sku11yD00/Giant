@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <array>
+#include <iterator>
 #include <atomic>
 #include <cstring>
 
@@ -26,6 +27,7 @@ constexpr usize k_skin_gloss_word = 56 + SceneFrame::k_hair_key_more_words;
 constexpr usize k_eye_more_word = k_skin_gloss_word + 1;
 constexpr usize k_eye_more_words = 21;
 constexpr usize k_eye_key_words = 12 + k_eye_more_words;
+static_assert(k_eye_more_word + k_eye_more_words <= std::size(SceneFrame::MaterialKey{}.bits), "the eye's words past the material key");
 // A hair card look's key words: MaterialKey bits 42 to 51, then from k_hair_key_more on
 // (SceneFrame::k_hair_key_more_words of them: Character Creator's numbers and maps).
 constexpr usize k_hair_key_more = 56;

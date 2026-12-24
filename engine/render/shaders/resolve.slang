@@ -1799,7 +1799,7 @@ Eye eye_surface(Extras e, inout Hit s, float3 view, inout float3 n) {
 // The eye's colours over the material's (after its textures): the drawn
 // iris and pupil (not painted), the limbal ring, the lids' shade; wet all
 // over.
-void eye_colors(Eye o, inout float3 base, inout float rough, inout float metal) {
+void eye_colors(Eye o, float3 tint, inout float3 base, inout float rough, inout float metal) {
     if (!o.on) {
         return;
     }
@@ -1813,14 +1813,17 @@ void eye_colors(Eye o, inout float3 base, inout float rough, inout float metal) 
     const bool reach = o.limbal_reach.y > 0.0;
     const float reach_dark = reach ? o.limbal_darkness * smoothstep(o.limbal_reach.x, o.limbal_reach.y, o.ring) : 0.0;
     // (A painted iris's edge, soft as Character Creator draws it: the painted iris gives way to the
-    // white by it over its edge (and the painted white comes back as far past), so the thin dark
-    // outline painted round her iris drew as a dark rim, Character Creator's a soft blue-grey band:
-    // the owner's PC against Character Creator 5, 2026-12-23.)
+    // white by it over its edge (and the painted white comes back as far past), drawn as the white
+    // (its brightness, not darkened as the iris), the material's colour over it as over the map. Drawn
+    // sharp, the thin dark outline painted round her iris drew as a dark rim, Character Creator's a
+    // soft blue-grey band: the owner's PC against Character Creator 5, 2026-12-23.)
+    float soft = 0.0;
     if (o.painted && o.white_reach.y > 0.0) {
         const float2 r = o.white_reach;
-        const float soft = smoothstep(r.x, r.y, o.ring) * (1.0 - smoothstep(r.y, 2.0 * r.y - r.x, o.ring));
-        base = lerp(base, o.white_color, soft);
+        soft = smoothstep(r.x, r.y, o.ring) * (1.0 - smoothstep(r.y, 2.0 * r.y - r.x, o.ring));
+        base = lerp(base, o.white_color * tint, soft);
     }
+    const float whiter = max(sclera, soft);
     if (!o.painted) {
         const float pupil = smoothstep(o.pupil_radius * 0.92, o.pupil_radius * 1.08 + 1e-3, o.ring);
         const float3 iris = o.iris_color * (lerp(0.7, 1.0, smoothstep(o.pupil_radius, 1.0, o.ring)) * pupil);
@@ -1828,7 +1831,7 @@ void eye_colors(Eye o, inout float3 base, inout float rough, inout float metal) 
     }
     // (The white's and the iris's brightness, as Character Creator's eye draws them.)
     // (Past 1, all three scaled down together: a pale iris brightened keeps its hue.)
-    base *= lerp(o.iris_brightness, o.white_brightness, sclera);
+    base *= lerp(o.iris_brightness, o.white_brightness, whiter);
     base /= max(1.0, max(base.r, max(base.g, base.b)));
     // (The limbal ring: whole where the white starts to take over, fading out with the iris, so it
     // darkens the iris and never the white past its edge. Darkened out to 1.18 radii, it laid a grey
@@ -1836,7 +1839,7 @@ void eye_colors(Eye o, inout float3 base, inout float rough, inout float metal) 
     // (A painted image mixes iris and white already: the reach's darkening weighted (1 - sclera)
     // squared, near the iris's share of the mix, so the white in the blend is not greyed.)
     if (reach) {
-        base *= o.painted ? 1.0 - reach_dark * (1.0 - sclera) * (1.0 - sclera) : 1.0;
+        base *= o.painted ? 1.0 - reach_dark * (1.0 - whiter) * (1.0 - whiter) : 1.0;
     } else {
         const float ring = smoothstep(1.0 - 1.5 * o.limbal - 1e-3, 1.0 - o.limbal, o.ring) * (1.0 - sclera);
         base *= (1.0 - o.limbal_darkness * ring);
@@ -2078,7 +2081,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const Eye eye = eye_surface(extras, textured, safe_normalize(-from_eye, n), n);
     apply_textures(textured, base, rough, metal, occlusion);
     skin_wrinkle_colors(extras, textured, base_roughness, base, rough);
-    eye_colors(eye, base, rough, metal);
+    eye_colors(eye, base_roughness.rgb, base, rough, metal);
     variance += eye.variance;
     // (The lids hide the sky from an eye's white toward its corners: its reflections and ambient
     // light dimmed there, as Character Creator's eye occlusion shell does; without it the white

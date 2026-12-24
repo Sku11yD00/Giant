@@ -682,12 +682,13 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         }
         // Painted, its edge soft as Character Creator draws it: the iris gives way to the white by
         // it from half the limbus's width (Limbus UV Width Color) inside the painted edge out to a
-        // quarter past it, and the painted white comes back as far past that. (Its iris drawn
+        // fifth past it, and the painted white comes back as far past that. (Its iris drawn
         // sharp, the thin dark outline painted round her iris drew as a dark rim; Character
         // Creator 5 shows a soft blue-grey band there. Across her iris's edge against the owner's
-        // Character Creator 5 close-up, this 0.31 off in all, sharp 0.70, 2026-12-24.) The edge and
+        // Character Creator 5 close-up, this 0.27 off in all, sharp 0.70, 2026-12-24.) (The cornea's
+        // map alone: the eyeball under a painted cornea is not drawn.) The edge and
         // white measured from the map; one that can't be read or told: as painted.
-        if (eye.painted) {
+        if (eye.painted && cornea) {
             std::vector<u8> bytes;
             std::string error, inside;
             u32 index = 0;
@@ -699,12 +700,13 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
             texture::Image image;
             if (!bytes.empty() && texture::decode_image(bytes, image, error)) {
                 const float edge = cc_painted_iris_radius(image.width, image.height, image.rgba);
-                const Vec3 white = std::isfinite(edge) ? cc_painted_white(image.width, image.height, image.rgba, edge) : Vec3{};
+                constexpr float none = std::numeric_limits<float>::quiet_NaN();
+                const Vec3 white = std::isfinite(edge) ? cc_painted_white(image.width, image.height, image.rgba, edge) : Vec3{none, none, none};
                 const double read_width = cc.number("Limbus UV Width Color", 0.055);
                 const double width = std::isfinite(read_width) ? std::clamp(read_width, 0.005, 0.1) : 0.055;
                 if (std::isfinite(edge) && edge >= 0.6f * eye.iris_radius && edge <= 1.4f * eye.iris_radius &&
                     std::isfinite(white.x) && std::isfinite(white.y) && std::isfinite(white.z)) {
-                    eye.white_to = unit((edge + 0.25 * width) / eye.iris_radius, 0.02, 4.0);
+                    eye.white_to = unit((edge + 0.2 * width) / eye.iris_radius, 0.02, 4.0);
                     eye.white_from = unit(std::min((edge - 0.5 * width) / eye.iris_radius, double{eye.white_to} - 0.02), 0.0, 4.0);
                     eye.white_color = {unit(white.x, 0.0, 1.0), unit(white.y, 0.0, 1.0), unit(white.z, 0.0, 1.0)};
                 }

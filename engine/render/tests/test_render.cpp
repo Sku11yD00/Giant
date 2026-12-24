@@ -9784,8 +9784,14 @@ GIANT_TEST("render: d3d12 an eye: a black pupil in a coloured iris with a dark r
             looks[0].white_from = 9.0f;
             looks[0].white_to = odd;
             const std::vector<u8> stressed = draw();
-            GIANT_CHECK(at(stressed, 4, 32)[0] >= 0 && std::abs(at(stressed, 4, 32)[0] - at(sharp, 4, 32)[0]) <= 3);
+            GIANT_CHECK(std::abs(at(stressed, 4, 32)[0] - at(sharp, 4, 32)[0]) <= 3);
         }
+        // (A NaN or out-of-range white: the default's, in range.)
+        looks[0].white_from = 0.6f;
+        looks[0].white_to = 0.8f;
+        looks[0].white_color = {std::numeric_limits<float>::quiet_NaN(), 9.0f, -1.0f};
+        const auto odd_white = at(draw(), 16, 32);
+        GIANT_CHECK(odd_white[1] >= odd_white[2] && std::abs(at(draw(), 4, 32)[0] - at(sharp, 4, 32)[0]) <= 3);
         looks[0].white_from = 0.0f;
         looks[0].white_to = 0.0f;
         looks[0].painted = false;
