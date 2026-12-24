@@ -644,12 +644,21 @@ float aurora_noise(float x, uint seed) {
 
 static const int k_aurora_spans = 8; // stretches of the ray looked through for a curtain's crossings
 
+// The aurora's light by height (km): green from its foot (oxygen's 558 nm, brightest about
+// 106 km), a thin violet hem under that in a strong display, red far above.
+float3 aurora_glow(float h, float strength) {
+    const float green = smoothstep(k_aurora_foot, 106.0, h) * exp(-max(h - 106.0, 0.0) / 45.0);
+    const float red = smoothstep(150.0, 240.0, h) * smoothstep(k_aurora_top, 250.0, h) * 0.18;
+    const float hem = smoothstep(k_aurora_foot - 1.0, 100.0, h) * smoothstep(108.0, 101.0, h) * strength * strength * 0.5;
+    return float3(0.22, 1.0, 0.42) * green + float3(1.0, 0.08, 0.16) * red + float3(0.55, 0.3, 1.0) * hem;
+}
+
 // The northern lights along `dir`: five curtains hanging from 97 km up to some 290, standing
 // in the world over a round earth (a walk does not move them, and their rays, upright there,
 // draw together overhead as real ones do into a corona). Each is a wavy line over the ground
-// lying east to west: so far north of the camera (km) `x` km to its east, four waves running
-// along it both ways (the two short ones close in length, so its ripples come and go: of one
-// length they stood as a row of even beads, a twisted rope, where a curtain was seen end on).
+// lying east to west: so far north of the camera (km) `x` km to its east, three waves running
+// along it both ways (none shorter than some 300 km from crest to crest: shorter ripples
+// stood as a row of even beads, a twisted rope, where a curtain was seen end on).
 // Where the view ray, between the heights of the curtains' foot and top, crosses over a line
 // is found (no steps through the sky to show as bands): the ray's stretch is cut in eight, the
 // waves taken at the nine cuts once for all five lines (a curtain's own phase is a constant
@@ -685,20 +694,22 @@ float3 aurora_light(Sky s, float3 dir) {
     // (Along the ground to where the ray is `h` up: h = d rise + d d / 2 earth.)
     const float rag = 10.0; // km: how far a ray's foot hangs under the curtain's
     const float low = k_aurora_foot - rag - 2.0;
-    const float near = 2.0 * low / (rise + sqrt(rise * rise + 2.0 * low / earth));
-    const float far = 2.0 * k_aurora_top / (rise + sqrt(rise * rise + 2.0 * k_aurora_top / earth));
-    // The four waves at the cuts, once for every curtain: at the first cut, then turned on by
+    // (And 40 km of ground either way: a curtain the ray runs along, in its thickness, is lit
+    // though the ray crosses its middle under its foot or over its top.)
+    const float near = max(2.0 * low / (rise + sqrt(rise * rise + 2.0 * low / earth)) - 40.0, 0.0);
+    const float far = 2.0 * k_aurora_top / (rise + sqrt(rise * rise + 2.0 * k_aurora_top / earth)) + 40.0;
+    // The three waves at the cuts, once for every curtain: at the first cut, then turned on by
     // a cut's step each time (the time is in them: the waves run along the lines).
-    const float4 wave = float4(1.0 / 310.0, 1.0 / 83.0, 1.0 / 23.0, 1.0 / 31.0);
-    const float4 size = float4(70.0, 22.0, 3.5, 3.5);
-    const float4 run = turn * float4(1.0, -4.0, 16.0, -12.0);
-    float4 cut_sin[k_aurora_spans + 1];
-    float4 cut_cos[k_aurora_spans + 1];
+    const float3 wave = float3(1.0 / 310.0, 1.0 / 83.0, 1.0 / 47.0);
+    const float3 size = float3(70.0, 22.0, 7.0);
+    const float3 run = turn * float3(1.0, -4.0, 9.0);
+    float3 cut_sin[k_aurora_spans + 1];
+    float3 cut_cos[k_aurora_spans + 1];
     {
-        const float4 first = wave * (e * near) + run;
-        const float4 on = wave * (e * (far - near) / float(k_aurora_spans));
-        const float4 on_sin = sin(on);
-        const float4 on_cos = cos(on);
+        const float3 first = wave * (e * near) + run;
+        const float3 on = wave * (e * (far - near) / float(k_aurora_spans));
+        const float3 on_sin = sin(on);
+        const float3 on_cos = cos(on);
         cut_sin[0] = sin(first);
         cut_cos[0] = cos(first);
         [unroll] for (int j = 1; j <= k_aurora_spans; ++j) {
@@ -711,9 +722,9 @@ float3 aurora_light(Sky s, float3 dir) {
         const float phase = float(k) * 2.399;
         const float at = belt_at + (float(k) - 0.5 * float(k_aurora_curtains - 1)) * 130.0 + 40.0 * sin(phase * 3.1);
         // (A constant for each curtain: folded by the compiler.)
-        const float4 turned = phase * float4(1.0, 1.7, 2.9, 4.3);
-        const float4 turned_sin = sin(turned);
-        const float4 turned_cos = cos(turned);
+        const float3 turned = phase * float3(1.0, 1.7, 2.9);
+        const float3 turned_sin = sin(turned);
+        const float3 turned_cos = cos(turned);
         const float pulse = 0.6 + 0.4 * sin(turn * 5.0 + phase * 4.0);
         // (Which side of the line the ray is on at a cut: under 0 south of it.)
         float side0 = n * near - (at + dot(size, cut_sin[0] * turned_cos + cut_cos[0] * turned_sin));
@@ -723,61 +734,71 @@ float3 aurora_light(Sky s, float3 dir) {
             const float side1 = n * to - (at + dot(size, cut_sin[j + 1] * turned_cos + cut_cos[j + 1] * turned_sin));
             const float before = side0;
             side0 = side1;
-            if (before * side1 >= 0.0) {
-                continue; // no crossing in this stretch (or two close together: both left out)
-            }
-            float d0 = from;
-            float d1 = to;
-            float f0 = before;
-            float f1 = side1;
-            float d = d0 + (d1 - d0) * f0 / (f0 - f1);
-            int kept = 0; // which end the last step left in place: -1 the near one, 1 the far one
-            [unroll] for (int step = 0; step < 3; ++step) {
-                const float fd = n * d - (at + dot(size, sin(wave * (e * d) + run + turned)));
-                // (An end left in place twice running has its value halved: a plain secant stalls
-                // on a bend and left dark specks.)
-                if (fd * f0 > 0.0) {
-                    d0 = d;
-                    f0 = fd;
-                    f1 *= kept == 1 ? 0.5 : 1.0;
-                    kept = 1;
-                } else {
-                    d1 = d;
-                    f1 = fd;
-                    f0 *= kept == -1 ? 0.5 : 1.0;
-                    kept = -1;
+            // (No crossing in most stretches, or two close together, both left out: a real branch,
+            // so the search is run only where a curtain is.)
+            [branch] if (before * side1 < 0.0) {
+                float d0 = from;
+                float d1 = to;
+                float f0 = before;
+                float f1 = side1;
+                float d = d0 + (d1 - d0) * f0 / (f0 - f1);
+                int kept = 0; // which end the last step left in place: -1 the near one, 1 the far one
+                [unroll] for (int step = 0; step < 3; ++step) {
+                    const float fd = n * d - (at + dot(size, sin(wave * (e * d) + run + turned)));
+                    // (An end left in place twice running has its value halved: a plain secant stalls
+                    // on a bend and left dark specks.)
+                    if (fd * f0 > 0.0) {
+                        d0 = d;
+                        f0 = fd;
+                        f1 *= kept == 1 ? 0.5 : 1.0;
+                        kept = 1;
+                    } else {
+                        d1 = d;
+                        f1 = fd;
+                        f0 *= kept == -1 ? 0.5 : 1.0;
+                        kept = -1;
+                    }
+                    const float over = f0 - f1;
+                    d = d0 + (d1 - d0) * f0 / (abs(over) > 1.0e-9 ? over : 1.0e-9);
                 }
-                const float over = f0 - f1;
-                d = d0 + (d1 - d0) * f0 / (abs(over) > 1.0e-9 ? over : 1.0e-9);
+                // The line there, and one step of Newton's along its slope.
+                const float3 angle = wave * (e * d) + run + turned;
+                const float line_at = at + dot(size, sin(angle));
+                const float slope = dot(size * wave, cos(angle));
+                const float short_by = n * d - line_at;
+                const float found = saturate(1.0 - abs(short_by) / 3.0);
+                {
+                    const float fall = n - e * slope;
+                    const float better = d - short_by / (abs(fall) > 1.0e-3 ? fall : 1.0e-3);
+                    d = better > min(d0, d1) && better < max(d0, d1) ? better : d;
+                }
+                const float x = e * d;
+                // Its rays: fine upright streaks, some taller, their feet ragged.
+                const float r = x / 5.0 + float(k) * 17.0 + sin(turn * 32.0 + phase) * 1.5 + 4096.0;
+                const float ray = aurora_noise(r, 79u);
+                const float rays = 0.3 + 0.7 * ray * ray * (0.5 + aurora_noise(r * 0.31 + 3.0, 83u));
+                const float h = d * rise + d * d / (2.0 * earth) - rag * aurora_noise(x / 37.0 + float(k) * 5.0 + 4096.0, 89u);
+                const float off_belt = (line_at - belt_at) / belt_wide;
+                const float belt = exp(-off_belt * off_belt) * pulse;
+                // The curtain is 2 km thick: the ray is inside it for `inside` km of ground (more
+                // the more it runs along the curtain), climbing through `half` km of height either
+                // way of the crossing. Its light is the mean by height over that climb, where the
+                // curtain is lit, times the lit way: so a curtain seen end on, or from straight
+                // under, is a soft band as wide as it is thick and not a hair line.
+                const float inside = min(k_aurora_thick * sqrt(1.0 + slope * slope) / max(abs(n - e * slope), 1.0e-4), 150.0);
+                const float climb = rise + d / earth;
+                const float half = 0.5 * inside * climb;
+                const float from_h = max(h - half, k_aurora_foot - 1.0);
+                const float to_h = min(h + half, k_aurora_top);
+                [branch] if (to_h > from_h) {
+                    float3 glow = float3(0.0, 0.0, 0.0);
+                    [unroll] for (int tap = 0; tap < 4; ++tap) {
+                        glow += aurora_glow(lerp(from_h, to_h, (float(tap) + 0.5) / 4.0), strength);
+                    }
+                    const float lit = min(min((to_h - from_h) / max(climb, 1.0e-4), inside) / flat, 12.0 * k_aurora_thick);
+                    light += glow * (0.25 * rays * belt * lit * found);
+                }
             }
-            // The line there, and one step of Newton's along its slope.
-            const float4 angle = wave * (e * d) + run + turned;
-            const float line_at = at + dot(size, sin(angle));
-            const float slope = dot(size * wave, cos(angle));
-            const float short_by = n * d - line_at;
-            const float found = saturate(1.0 - abs(short_by) / 3.0);
-            {
-                const float fall = n - e * slope;
-                const float better = d - short_by / (abs(fall) > 1.0e-3 ? fall : 1.0e-3);
-                d = better > min(d0, d1) && better < max(d0, d1) ? better : d;
-            }
-            const float x = e * d;
-            // How long the ray runs through the curtain: more along it than across.
-            const float across = abs((n - e * slope) * flat) / sqrt(1.0 + slope * slope);
-            const float path = k_aurora_thick / max(across, 0.1);
-            // Its rays: fine upright streaks, some taller, their feet ragged.
-            const float r = x / 5.0 + float(k) * 17.0 + sin(turn * 32.0 + phase) * 1.5 + 4096.0;
-            const float ray = aurora_noise(r, 79u);
-            const float rays = 0.3 + 0.7 * ray * ray * (0.5 + aurora_noise(r * 0.31 + 3.0, 83u));
-            const float h = d * rise + d * d / (2.0 * earth) - rag * aurora_noise(x / 37.0 + float(k) * 5.0 + 4096.0, 89u);
-            const float off_belt = (line_at - belt_at) / belt_wide;
-            const float belt = exp(-off_belt * off_belt) * pulse;
-            // The light by height.
-            const float green = smoothstep(k_aurora_foot, 106.0, h) * exp(-max(h - 106.0, 0.0) / 45.0);
-            const float red = smoothstep(150.0, 240.0, h) * smoothstep(k_aurora_top, 250.0, h) * 0.18;
-            const float hem = smoothstep(k_aurora_foot - 1.0, 100.0, h) * smoothstep(108.0, 101.0, h) * strength * strength * 0.5;
-            const float3 glow = float3(0.22, 1.0, 0.42) * green + float3(1.0, 0.08, 0.16) * red + float3(0.55, 0.3, 1.0) * hem;
-            light += glow * (rays * belt * path * found);
         }
     }
     // (A faint display is faint: by the strength's square.)

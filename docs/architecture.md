@@ -3129,13 +3129,17 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   above, brighter where the ray runs along the curtain, in fine rays with
   ragged feet, fading out just over the horizon. Flat mirrors show it as they
   show the stars; no light on the ground from it yet, and none in water.
-  Each line is four waves running along it both ways, the two short ones
-  close in length (of one length their ripples stood as even beads, a
-  twisted rope, where a curtain was seen end on, on the PC); the time is in
-  the waves at the cuts and a curtain's own phase a constant turn of them,
-  which with the cuts' waves turned on from the first by a fixed step took
-  the cost from 0.24 ms at 1600x900 on an RTX 5090. Its light goes by the
-  strength's square (0.35 was already bright).
+  Each line is three waves running along it both ways, none under some
+  300 km from crest to crest (shorter ripples stood as even beads, a twisted
+  rope, where a curtain was seen end on, on the PC); the time is in the waves
+  at the cuts and a curtain's own phase a constant turn of them, the cuts'
+  waves turned on from the first by a fixed step, and the search for a
+  crossing is a real branch. A curtain is 2 km thick: its light is the mean
+  by height over the stretch of the ray inside it, times the lit way (four
+  taps), so one seen end on or from straight under is a soft band and not a
+  hair line of dots. Its light goes by the strength's square (0.35 was
+  already bright). Cost on an RTX 5090: 0.17 ms at 1600x900 and 0.9 ms at 4K
+  before the branch and the thickness (to be measured again).
   The rainbow
   (`Weather::rainbow`, 1 by default; `rainbow` in sky_common.slang, after the
   clouds and fog in `under_sky`) is light added round the point opposite the
