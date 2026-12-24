@@ -4,6 +4,70 @@
 # libraries' headers when our code includes them.
 include(FetchContent)
 
+# Downloads fail on CI runners for minutes at a time (504s from GitHub's
+# release assets, refusals from raw.githubusercontent.com), so every file
+# fetched here is tried again with a growing pause, and kept in .downloads/
+# at the top of the tree, shared by every build folder (CI caches it): a
+# file there that matches its pinned SHA-256 is not fetched again. The hash
+# is checked every time, kept file or fresh.
+function(giant_download url path sha256)
+  get_filename_component(file ${path} NAME)
+  set(have "")
+  if(EXISTS ${path})
+    file(SHA256 ${path} have)
+  endif()
+  foreach(pause 0 10 30 60 120)
+    if(have STREQUAL sha256)
+      break()
+    endif()
+    if(pause GREATER 0)
+      message(STATUS "Download of ${file} failed; trying again in ${pause} s")
+      execute_process(COMMAND ${CMAKE_COMMAND} -E sleep ${pause})
+    endif()
+    # No EXPECTED_HASH here: a failed download with one is a configure error.
+    file(DOWNLOAD ${url} ${path} STATUS status TLS_VERIFY ON)
+    list(GET status 0 code)
+    set(have "")
+    if(code EQUAL 0)
+      file(SHA256 ${path} have)
+    endif()
+  endforeach()
+  if(NOT have STREQUAL sha256)
+    file(REMOVE ${path})
+    message(FATAL_ERROR "Could not download ${url} (or it does not match its pinned SHA-256)")
+  endif()
+endfunction()
+
+# A release archive, handed to FetchContent as a local file.
+function(giant_fetch_release name url sha256)
+  get_filename_component(file ${url} NAME)
+  set(path ${PROJECT_SOURCE_DIR}/.downloads/${file})
+  giant_download(${url} ${path} ${sha256})
+  FetchContent_Declare(${name}
+    URL ${path}
+    URL_HASH SHA256=${sha256}
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  )
+endfunction()
+
+# One pinned file, placed at `dest`. A `dest` that already matches is left
+# alone (works offline); otherwise it is copied from .downloads/, where it is
+# kept under its hash, so two files of one name do not meet.
+function(giant_fetch_file url dest sha256)
+  if(EXISTS ${dest})
+    file(SHA256 ${dest} have)
+    if(have STREQUAL sha256)
+      return()
+    endif()
+  endif()
+  get_filename_component(file ${dest} NAME)
+  set(kept ${PROJECT_SOURCE_DIR}/.downloads/${sha256}/${file})
+  giant_download(${url} ${kept} ${sha256})
+  get_filename_component(folder ${dest} DIRECTORY)
+  file(MAKE_DIRECTORY ${folder})
+  configure_file(${kept} ${dest} COPYONLY)
+endfunction()
+
 # SDL3: windows, input, gamepads (zlib licence).
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
@@ -86,36 +150,6 @@ set(GIANT_DEFAULT_FONT ${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf CACHE IN
 # took from Feather; from the lucide-static npm archive, of which only the
 # font and its licence are unpacked). Each SHA-256 pinned; built into the
 # editor (editor/CMakeLists.txt).
-# A pinned file: kept when one that matches is there already (so it works offline), else fetched, tried
-# up to four times (a CI runner's download can be refused for a moment: HTTP 429 or 5xx), and its SHA-256
-# checked.
-function(giant_download_pinned url destination sha256)
-  if(EXISTS ${destination})
-    file(SHA256 ${destination} have)
-    if(have STREQUAL sha256)
-      return()
-    endif()
-  endif()
-  foreach(attempt RANGE 1 4)
-    file(DOWNLOAD ${url} ${destination} TLS_VERIFY ON STATUS status)
-    list(GET status 0 code)
-    if(code EQUAL 0)
-      file(SHA256 ${destination} have)
-      if(have STREQUAL sha256)
-        return()
-      endif()
-      message(FATAL_ERROR "${url}: SHA-256 ${have}, expected ${sha256}")
-    endif()
-    list(GET status 1 why)
-    message(STATUS "Download of ${url} failed (${why}), attempt ${attempt} of 4")
-    if(attempt LESS 4)
-      execute_process(COMMAND ${CMAKE_COMMAND} -E sleep 5)
-    endif()
-  endforeach()
-  file(REMOVE ${destination})
-  message(FATAL_ERROR "Could not download ${url}")
-endfunction()
-
 set(roboto_commit ab4876f650a4aeb9b661c83fee47f908c739bb70) # v2.138
 set(roboto_dir ${CMAKE_BINARY_DIR}/_deps/roboto-${roboto_commit})
 foreach(pair IN ITEMS
@@ -126,12 +160,12 @@ foreach(pair IN ITEMS
   list(GET pair 0 roboto_file)
   list(GET pair 1 roboto_hash)
   get_filename_component(roboto_name ${roboto_file} NAME)
-  giant_download_pinned(https://raw.githubusercontent.com/googlefonts/roboto/${roboto_commit}/${roboto_file}
-                        ${roboto_dir}/${roboto_name} ${roboto_hash})
+  giant_fetch_file(https://raw.githubusercontent.com/googlefonts/roboto/${roboto_commit}/${roboto_file}
+                   ${roboto_dir}/${roboto_name} ${roboto_hash})
 endforeach()
 set(lucide_dir ${CMAKE_BINARY_DIR}/_deps/lucide-static-1.96.0)
-giant_download_pinned(https://registry.npmjs.org/lucide-static/-/lucide-static-1.96.0.tgz ${lucide_dir}/lucide-static-1.96.0.tgz
-                      55faf332b704730797ac13af8158324f35ac6e700076f9850c537d342a21ee58)
+giant_fetch_file(https://registry.npmjs.org/lucide-static/-/lucide-static-1.96.0.tgz ${lucide_dir}/lucide-static-1.96.0.tgz
+                 55faf332b704730797ac13af8158324f35ac6e700076f9850c537d342a21ee58)
 if(NOT EXISTS ${lucide_dir}/package/font/lucide.ttf OR NOT EXISTS ${lucide_dir}/package/LICENSE)
   # (Two of its 7,000 files: the archive's SVGs and scripts are never unpacked.)
   file(ARCHIVE_EXTRACT INPUT ${lucide_dir}/lucide-static-1.96.0.tgz DESTINATION ${lucide_dir}
@@ -307,45 +341,6 @@ if(WIN32)
   add_library(third_party::d3d12_headers ALIAS d3d12_agility_headers)
 endif()
 
-# GitHub release downloads (Slang ships its compiler only as release assets)
-# fail with 504s for minutes at a time on CI runners, so fetch them here with
-# retries and a growing pause before handing the local file to FetchContent.
-# They land in .downloads/ at the top of the tree, shared by every build
-# folder (CI caches it).
-function(giant_fetch_release name url sha256)
-  get_filename_component(file ${url} NAME)
-  set(path ${PROJECT_SOURCE_DIR}/.downloads/${file})
-  set(have "")
-  if(EXISTS ${path})
-    file(SHA256 ${path} have)
-  endif()
-  foreach(pause 0 10 30 60 120)
-    if(have STREQUAL sha256)
-      break()
-    endif()
-    if(pause GREATER 0)
-      message(STATUS "Download of ${file} failed; trying again in ${pause} s")
-      execute_process(COMMAND ${CMAKE_COMMAND} -E sleep ${pause})
-    endif()
-    # No EXPECTED_HASH here: a failed download with one is a configure error.
-    file(DOWNLOAD ${url} ${path} STATUS status)
-    list(GET status 0 code)
-    set(have "")
-    if(code EQUAL 0)
-      file(SHA256 ${path} have)
-    endif()
-  endforeach()
-  if(NOT have STREQUAL sha256)
-    file(REMOVE ${path})
-    message(FATAL_ERROR "Could not download ${url}")
-  endif()
-  FetchContent_Declare(${name}
-    URL ${path}
-    URL_HASH SHA256=${sha256}
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-  )
-endfunction()
-
 # Slang, the shader language (Apache 2.0 with LLVM exception), as the
 # official prebuilt compiler. Shaders compile at build time; DXIL output
 # needs Microsoft's DXC (NCSA licence), which Slang loads from its own folder.
@@ -386,8 +381,8 @@ foreach(pair "AreaTex.h=1933bf43ce86ba71f7ed5f0fa94b148610c634dc3395b9bc67a817d5
   list(GET pair 1 smaa_hash)
   # Always checked against the hash: a file that already matches is kept
   # (no download, works offline); a bad or partial one is fetched again.
-  file(DOWNLOAD https://raw.githubusercontent.com/iryoku/smaa/${smaa_commit}/Textures/${smaa_file}
-       ${smaa_dir}/${smaa_file} EXPECTED_HASH SHA256=${smaa_hash} TLS_VERIFY ON)
+  giant_fetch_file(https://raw.githubusercontent.com/iryoku/smaa/${smaa_commit}/Textures/${smaa_file}
+                   ${smaa_dir}/${smaa_file} ${smaa_hash})
 endforeach()
 add_library(smaa_textures INTERFACE)
 target_include_directories(smaa_textures SYSTEM INTERFACE ${smaa_dir})
@@ -400,9 +395,8 @@ add_library(third_party::smaa ALIAS smaa_textures)
 # C++ header here (the shading is our own: engine/render/shaders/lights.slang).
 set(ltc_commit 7e89746a687bb88271253698fa108b1dd59825d0) # three.js r187
 set(ltc_dir ${CMAKE_BINARY_DIR}/_deps/ltc-${ltc_commit})
-file(DOWNLOAD https://raw.githubusercontent.com/mrdoob/three.js/${ltc_commit}/examples/jsm/lights/RectAreaLightTexturesLib.js
-     ${ltc_dir}/RectAreaLightTexturesLib.js
-     EXPECTED_HASH SHA256=6dd4043bb052594357a5eeff13dc0519f0a80b100b97ec80c12808f887897bc1 TLS_VERIFY ON)
+giant_fetch_file(https://raw.githubusercontent.com/mrdoob/three.js/${ltc_commit}/examples/jsm/lights/RectAreaLightTexturesLib.js
+                 ${ltc_dir}/RectAreaLightTexturesLib.js 6dd4043bb052594357a5eeff13dc0519f0a80b100b97ec80c12808f887897bc1)
 # (The header's folder names the recipe: a changed recipe writes a new one.)
 set(ltc_gen ${ltc_dir}/gen-1)
 if(NOT EXISTS ${ltc_gen}/ltc_tables.h)
@@ -428,9 +422,8 @@ add_library(third_party::ltc ALIAS ltc_tables)
 # the formats the cooker reads.
 set(stb_commit f58f558c120e9b32c217290b80bad1a0729fbb2c)
 set(stb_dir ${CMAKE_BINARY_DIR}/_deps/stb-${stb_commit})
-file(DOWNLOAD https://raw.githubusercontent.com/nothings/stb/${stb_commit}/stb_image.h
-     ${stb_dir}/stb_image.h
-     EXPECTED_HASH SHA256=594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3 TLS_VERIFY ON)
+giant_fetch_file(https://raw.githubusercontent.com/nothings/stb/${stb_commit}/stb_image.h
+                 ${stb_dir}/stb_image.h 594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3)
 set(stb_impl ${CMAKE_CURRENT_BINARY_DIR}/stb_image_impl.c)
 file(WRITE ${stb_impl}.in
   "#define _CRT_SECURE_NO_WARNINGS\n#define STB_IMAGE_IMPLEMENTATION\n#define STBI_NO_STDIO\n#define STBI_NO_LINEAR\n#define STBI_NO_HDR\n"
@@ -459,8 +452,8 @@ foreach(pair "rgbcx.h=111bd4c0211eca172bec9d757e2e597a47c4e4731bb122c9e8761dca85
   string(REPLACE "=" ";" pair "${pair}")
   list(GET pair 0 bc7enc_file)
   list(GET pair 1 bc7enc_hash)
-  file(DOWNLOAD https://raw.githubusercontent.com/richgel999/bc7enc_rdo/${bc7enc_commit}/${bc7enc_file}
-       ${bc7enc_dir}/${bc7enc_file} EXPECTED_HASH SHA256=${bc7enc_hash} TLS_VERIFY ON)
+  giant_fetch_file(https://raw.githubusercontent.com/richgel999/bc7enc_rdo/${bc7enc_commit}/${bc7enc_file}
+                   ${bc7enc_dir}/${bc7enc_file} ${bc7enc_hash})
 endforeach()
 add_library(bc7enc_lib STATIC ${bc7enc_dir}/rgbcx.cpp ${bc7enc_dir}/bc7enc.cpp ${bc7enc_dir}/bc7decomp.cpp)
 target_include_directories(bc7enc_lib SYSTEM PUBLIC ${bc7enc_dir})
