@@ -22,30 +22,43 @@ const world::NavLink* link_of(const world::Scene& scene, const WalkerState::Walk
 
 } // namespace
 
+// Whether the entity still shows the clip a crossing began on it (not another a command played
+// since, its saved animation set again, or animated no more).
+bool LinkClips::ours(const AnimationState& animation, const Held& h) {
+    const AnimationState::Animated* a = animation.find(h.id);
+    return a != nullptr && a->by_command && a->player.main().clip == h.clip;
+}
+
 LinkClips::LinkClips() { m_held.reserve(64); }
 
-LinkClips::Fit LinkClips::fit(float duration, double seconds, double done, bool loop) {
+LinkClips::Fit LinkClips::fit(float duration, double seconds, double done, bool loop, float tempo) {
     Fit f;
-    if (!(duration > 0.0f) || !(seconds > 0.0)) return f; // (a still pose: held)
-    const double left = std::clamp(done / seconds, 0.0, 1.0);
-    const double times = loop ? std::max(1.0, std::round(seconds / static_cast<double>(duration))) : 1.0;
-    f.speed = std::clamp(static_cast<float>(times * static_cast<double>(duration) / seconds), k_min_speed, k_max_speed);
-    f.start = loop ? 0.0f : static_cast<float>(left * static_cast<double>(duration));
+    if (!(duration > 0.0f) || !(seconds > 0.0) || !(tempo > 0.0f)) return f; // (a still pose: held)
+    const double length = static_cast<double>(duration);
+    const double gone = std::isfinite(done) ? std::clamp(done, 0.0, seconds) : 0.0;
+    // Once: ending with the crossing, from as far in as the crossing is. Round: from its start, a
+    // whole number of times over what is left of the crossing (begun part way too it ends whole).
+    const double left = loop ? std::max(seconds - gone, 1e-3) : seconds;
+    const double times = loop ? std::max(1.0, std::round(left / length)) : 1.0;
+    // (The animation plays one grown at its tempo: the clip's own speed is over that.)
+    f.speed = std::clamp(static_cast<float>(times * length / left / static_cast<double>(tempo)), k_min_speed, k_max_speed);
+    f.start = loop ? 0.0f : static_cast<float>(gone / seconds * length);
     return f;
 }
 
 void LinkClips::update(const world::Scene& scene, const MeshLibrary& meshes, const WalkerState& walkers, AnimationState& animation) {
     m_stats.crossing = 0;
     for (Held& h : m_held) h.seen = false;
+    u32 begun = 0;
     for (const auto& [id, w] : walkers.walkers()) {
         if (!w.crossing) continue;
         ++m_stats.crossing;
         const WalkerState::Walker::Crossing& c = *w.crossing;
-        auto at = std::find_if(m_held.begin(), m_held.end(), [id = id](const Held& h) { return h.id == id; });
+        const world::EntityId entity = id;
+        auto at = std::find_if(m_held.begin(), m_held.end(), [entity](const Held& h) { return h.id == entity; });
         if (at != m_held.end() && (at->from != c.from || at->to != c.to)) { // (straight onto another link)
             if (at->playing) {
-                const AnimationState::Animated* was = animation.find(id);
-                if (was != nullptr && was->by_command && was->player.main().clip == at->clip) animation.restart_saved(scene, id);
+                if (ours(animation, *at)) animation.end_play(scene, id);
                 ++m_stats.ended;
             }
             *at = Held{.id = id, .from = c.from, .to = c.to};
@@ -55,22 +68,27 @@ void LinkClips::update(const world::Scene& scene, const MeshLibrary& meshes, con
             at = m_held.end() - 1;
         }
         at->seen = true;
-        if (at->playing || at->none) continue;
+        if (at->playing || at->none || begun >= k_begun_a_frame) continue;
         // (Only one animated now, showing its own animation: a command's play is left alone.)
         const AnimationState::Animated* a = animation.find(id);
         if (a == nullptr || a->by_command || a->skinned == nullptr || animation.holds_pose(id)) continue;
         const world::NavLink* link = link_of(scene, c);
-        const std::string_view automatic = world::to_string(c.kind);
-        const std::string_view name = link != nullptr && !link->clip.empty() ? std::string_view(link->clip) : automatic;
+        const bool named = link != nullptr && !link->clip.empty();
+        const std::string_view name = named ? std::string_view(link->clip) : std::string_view(world::to_string(c.kind));
         const u32 clip = a->skinned->find_clip(name);
         if (clip == anim::k_no_clip) {
             at->none = true;
             continue;
         }
-        const bool loop = c.kind == world::NavLinkKind::climb;
-        const Fit f = fit(a->skinned->clips[clip].duration, c.seconds, c.done, loop);
+        // (A link's own clip goes round on a ladder, whichever way it is taken; the kind's own
+        // goes round when this crossing is a climb: a ledge dropped off one way is climbed the other.)
+        const bool loop = (named ? link->kind : c.kind) == world::NavLinkKind::climb;
+        const Fit f = fit(a->skinned->clips[clip].duration, c.seconds, c.done, loop, animation.tempo(id));
+        ++begun; // (each play poses at once: a crowd leaping together begins over a few frames)
         if (!animation.play(scene, meshes, id, a->skinned->clips[clip].name, k_fade, loop, f.speed, f.start).empty()) continue;
-        at->clip = clip;
+        // (The clip as the play found it: the file may have been read again since the last update.)
+        const AnimationState::Animated* now = animation.find(id);
+        at->clip = now != nullptr ? now->player.main().clip : clip;
         at->playing = true;
         ++m_stats.begun;
     }
@@ -79,23 +97,21 @@ void LinkClips::update(const world::Scene& scene, const MeshLibrary& meshes, con
     for (usize i = 0; i < m_held.size();) {
         Held& h = m_held[i];
         if (h.seen) {
-            // (Its clip taken from it: a command played another, its saved animation was set, its
-            // entity hidden or made again. Not ours now: what shows is left as it is.)
-            if (h.playing) {
-                const AnimationState::Animated* a = animation.find(h.id);
-                if (a == nullptr || !a->by_command || a->player.main().clip != h.clip) {
-                    h.playing = false;
-                    ++m_stats.ended;
-                }
+            if (h.playing && !ours(animation, h)) {
+                // Its clip taken from it. Animated no more (hidden, its file read again): begun
+                // again if it comes back while still over. Another clip by command, or its saved
+                // animation set: what was asked for stays for the rest of this crossing.
+                h.playing = false;
+                h.none = animation.find(h.id) != nullptr;
+                ++m_stats.ended;
             }
-            playing += h.playing ? 1 : 0;
+            playing += h.playing ? 1u : 0u;
             ++i;
             continue;
         }
         if (h.playing) {
             // (Unless a command played another clip since the last look: that one stays.)
-            const AnimationState::Animated* a = animation.find(h.id);
-            if (a != nullptr && a->by_command && a->player.main().clip == h.clip) animation.restart_saved(scene, h.id);
+            if (ours(animation, h)) animation.end_play(scene, h.id);
             ++m_stats.ended;
         }
         h = m_held.back();

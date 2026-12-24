@@ -9125,27 +9125,40 @@ Over a link a walker's character plays a clip of its own file
 animation's update): the one the link names (`NavLink::clip`), or with none
 named the clip called as the way it crosses, `jump`, `drop` or `climb` (a
 drop taken upwards is a climb), so a character that has clips of those
-names leaps and climbs with nothing set. A jump or a drop plays once at the
-speed that ends it with the crossing (`LinkClips::fit`; 0.05 to 20 times
-its own); a climb goes round a whole number of times, the number nearest
-its own speed. Only a character animated now and showing its own animation
-is played: one too small on screen or past the animation's budget is moved
-as it stands (and takes the clip up as far in as the crossing is if it
-becomes animated part way over), and one a command plays keeps that. A
-file with no such clip is asked once a crossing. When the crossing ends,
-or the walker goes, its own animation shows again
-(`AnimationState::restart_saved`, its usual fade); a clip a command played
-over the crossing's meanwhile stays. View state: not saved, and nothing a
-save depends on. `get_walker` tells the clip (`crossing.clip`). (Stress: 48
-characters to and fro over a ladder, a plank and a gap for five simulated
-minutes, three seeds, while commands play other clips on them, saved
-animations are set, characters are hidden, deleted and stopped, links are
-removed and renamed clips, and the simulation is turned off and on: about
-470 clips over 770 crossings; every frame whoever plays a crossing's clip
-is over a link, and afterwards nobody plays one. 1.6 us a frame for the 48;
-the frame a clip begins costs what any play does, up to 0.4 ms. Limits: a
-clip's own movement of the hips is not taken out, so a leap animated
-forward travels twice; the clip is not matched to the arc's height.)
+names leaps and climbs with nothing set (a scene made before plays them
+too; a link that names a clip the file lacks plays none). A jump or a drop
+plays once at the speed that ends it with the crossing (`LinkClips::fit`;
+0.05 to 20 times its own, over the character's tempo: one grown plays its
+clips slower, and its leap still ends as it lands); a climb goes round a
+whole number of times over what is left of the crossing (a link's own clip
+on a ladder, the kind's own whenever the crossing is a climb). Only a
+character animated now and showing its own animation is played: one with
+nothing to play or past the animation's budget is moved as it stands (and
+takes the clip up as far in as the crossing is if it becomes animated part
+way over), one a command plays keeps that, and a pose held from outside (a
+ragdoll) shows instead. At most 8 clips begin a frame (each play poses its
+character at once: 200 begun in one frame took 10 ms), the rest of a crowd
+leaping together over the next frames. A file with no such clip is asked
+once a crossing. When the crossing ends, or the walker goes, its own
+animation shows again (`AnimationState::end_play`: as `restart_saved`, but
+morphs a command holds stay held and a face goes on speaking); a clip a
+command played over the crossing's meanwhile, or a saved animation set
+meanwhile, stays for the rest of the crossing and after. View state: not
+saved, and nothing a save depends on. `get_walker` tells the clip
+(`crossing.clip`). (Stress: 48 characters to and fro over a ladder, a
+plank and a gap for five simulated minutes, three seeds, while commands
+play other clips on them, saved animations are set, characters are hidden,
+deleted and stopped, links are removed and name other clips, and the
+simulation is turned off and on: about 465 clips over 770 crossings; every
+frame whoever plays a crossing's clip is over a link, what a command
+played is still playing, and afterwards nobody plays a crossing's clip.
+1.6 us a frame for the 48. Six changes that break a rule each, made to the
+code by hand, each failed a test. Limits: a clip's own movement of the
+hips is not taken out, so a leap animated forward travels twice; the clip
+is not matched to the arc's height; a command that plays the very clip the
+crossing plays cannot be told from it and ends with the crossing; not
+tried: a ledge climbed back up, people with activities at links, a save
+loaded in mid-air.)
 
 A long way (`SearchLimits::long_trip`, 128 m, or more between its ends) is
 searched in two layers. Every tile carries a coarse map of itself

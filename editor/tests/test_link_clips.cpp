@@ -52,7 +52,7 @@ struct Fixture {
     ai::CommandRegistry commands;
     EditorState state;
     std::filesystem::path dir;
-    std::string arm;
+    std::string arm, face;
     Fixture() {
         state.physics = &physics;
         state.nav = &nav;
@@ -78,6 +78,12 @@ struct Fixture {
         write(dir / "jump.glb", geometry::testing::arm_motion("jump"));
         write(dir / "climb.glb", geometry::testing::arm_motion("climb"));
         GIANT_CHECK(run("add_animations", {{"path", arm}, {"files", {(dir / "jump.glb").generic_string(), (dir / "climb.glb").generic_string()}}}).ok);
+        // (And the arm with a face: morph targets smile and blink, and the added jump.)
+        face = (dir / "face.glb").generic_string();
+        geometry::testing::SkinOptions with_morphs;
+        with_morphs.morphs = true;
+        write(face, geometry::testing::skinned_arm(with_morphs));
+        GIANT_CHECK(run("add_animations", {{"path", face}, {"files", {(dir / "jump.glb").generic_string()}}}).ok);
     }
     ~Fixture() {
         std::error_code ignored;
@@ -94,8 +100,8 @@ struct Fixture {
         return r.ok ? r.value["id"].get<world::EntityId>() : 0;
     }
     // One of the arm, playing its `saved` clip round ("": nothing: not animated).
-    world::EntityId person(double x, double z, const char* saved = "bend") {
-        const world::EntityId id = create({{"shape", "mesh"}, {"mesh", arm}, {"position", {x, 0.0, z}}, {"body", "none"}});
+    world::EntityId person(double x, double z, const char* saved = "bend", bool with_face = false) {
+        const world::EntityId id = create({{"shape", "mesh"}, {"mesh", with_face ? face : arm}, {"position", {x, 0.0, z}}, {"body", "none"}});
         if (saved[0] != '\0') GIANT_CHECK(run("set_animation", {{"id", id}, {"clip", saved}}).ok);
         return id;
     }
@@ -124,8 +130,18 @@ GIANT_TEST("link clips: a clip is fitted to its crossing: once from as far in as
     f = LinkClips::fit(1.0f, 2.0, 1.5, false);
     GIANT_CHECK(std::fabs(f.speed - 0.5f) < 1e-6f && std::fabs(f.start - 0.75f) < 1e-6f);
     // A 0.8 s climbing round over a 10.2 s ladder: 12 or 13 rounds, whichever is nearer its own speed (12.75: 13).
-    f = LinkClips::fit(0.8f, 10.2, 3.0, true);
+    f = LinkClips::fit(0.8f, 10.2, 0.0, true);
     GIANT_CHECK(std::fabs(f.speed - 13.0f * 0.8f / 10.2f) < 1e-5f && f.start == 0.0f);
+    // Taken up 3 s in: from its start, a whole number of rounds over the 7.2 s left (9, at its own speed).
+    f = LinkClips::fit(0.8f, 10.2, 3.0, true);
+    GIANT_CHECK(std::fabs(f.speed - 1.0f) < 1e-5f && f.start == 0.0f);
+    // One grown, whose clips play at half the clock's pace: the clip's own speed doubled, so it still ends with the crossing.
+    f = LinkClips::fit(1.0f, 2.0, 1.0, false, 0.5f);
+    GIANT_CHECK(std::fabs(f.speed - 1.0f) < 1e-6f && std::fabs(f.start - 0.5f) < 1e-6f);
+    GIANT_CHECK(std::fabs(LinkClips::fit(0.8f, 10.2, 0.0, true, 0.25f).speed - 4.0f * 13.0f * 0.8f / 10.2f) < 1e-4f);
+    GIANT_CHECK(LinkClips::fit(1.0f, 2.0, 0.0, false, 0.0f).speed == 1.0f && LinkClips::fit(1.0f, 2.0, 0.0, false, -1.0f).speed == 1.0f);
+    // A crossing not begun (or a time that is none): from the clip's start.
+    GIANT_CHECK(LinkClips::fit(1.0f, 2.0, -3.0, false).start == 0.0f && LinkClips::fit(1.0f, 2.0, static_cast<double>(std::nanf("")), false).start == 0.0f);
     // A ladder shorter than half a round: one round, hurried.
     f = LinkClips::fit(2.0f, 0.5, 0.0, true);
     GIANT_CHECK(std::fabs(f.speed - 4.0f) < 1e-6f);
@@ -192,14 +208,16 @@ GIANT_TEST("link clips: the link's own clip is played instead; a climb goes roun
         if (w.contains("crossing")) {
             ++hops;
             GIANT_CHECK(w["crossing"]["clip"] == "hop" && f.by_command(named));
+            GIANT_CHECK(f.playing(named)["main"]["loop"] == false);
         }
         w = f.walker(ladder);
         if (w.contains("crossing")) {
             ++climbs;
             GIANT_CHECK(w["crossing"]["clip"] == "climb" && f.by_command(ladder));
             // Round a whole number of times over the crossing (a 1 s clip).
-            const double rounds = static_cast<double>(f.animation.find(ladder)->player.speed()) * w["crossing"]["seconds"].get<double>();
-            GIANT_CHECK(rounds > 0.5 && std::fabs(rounds - std::round(rounds)) < 1e-3);
+            const double seconds = w["crossing"]["seconds"].get<double>();
+            const double rounds = static_cast<double>(f.animation.find(ladder)->player.speed()) * seconds;
+            GIANT_CHECK(rounds >= 2.0 && std::fabs(rounds - std::round(seconds)) < 1e-3 && f.playing(ladder)["main"]["loop"] == true);
         }
         w = f.walker(ledge);
         if (w.contains("crossing")) {
@@ -269,6 +287,179 @@ GIANT_TEST("link clips: a character that becomes animated part way over takes th
     GIANT_CHECK(f.run("set_nav_link", {{"name", "ladder"}, {"clip", ""}}).value["clip"] == "");
     GIANT_CHECK(f.run("undo").ok && f.state.scene.nav_links[0].clip == "jump");
     GIANT_CHECK(f.run("redo").ok && f.state.scene.nav_links[0].clip.empty());
+}
+
+GIANT_TEST("link clips: what a command asks for over a link stays: another clip, a saved animation set, morphs held; the crossing's clip is not begun again") {
+    Fixture f;
+    GIANT_CHECK(f.run("set_nav_link", {{"name", "a"}, {"from", {30.5, 0.0, 20.0}}, {"to", {33.5, 0.0, 20.0}}}).ok);
+    GIANT_CHECK(f.run("set_nav_link", {{"name", "b"}, {"from", {30.5, 0.0, 30.0}}, {"to", {33.5, 0.0, 30.0}}}).ok);
+    GIANT_CHECK(f.run("set_nav_link", {{"name", "c"}, {"from", {30.5, 0.0, 40.0}}, {"to", {33.5, 0.0, 40.0}}}).ok);
+    GIANT_CHECK(f.run("set_nav_link", {{"name", "d"}, {"from", {30.5, 0.0, 48.0}}, {"to", {33.5, 0.0, 48.0}}}).ok);
+    const world::EntityId played = f.person(28.0, 20.0), set = f.person(28.0, 30.0), smiling = f.person(28.0, 40.0, "bend", true);
+    const world::EntityId same = f.person(28.0, 48.0);
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    f.frame();
+    GIANT_CHECK(f.run("set_morphs", {{"id", smiling}, {"weights", {{"blink", 0.9}}}}).ok);
+    const auto held = [&] { return f.playing(smiling)["held_morphs"].value("blink", 0.0); };
+    GIANT_CHECK(std::fabs(held() - 0.9) < 1e-6);
+    const world::EntityId all[] = {played, set, smiling, same};
+    const double rows[] = {20.0, 30.0, 40.0, 48.0};
+    for (int k = 0; k < 4; ++k) GIANT_CHECK(f.run("walk_to", {{"id", all[k]}, {"to", {38.0, 0.0, rows[k]}}}).ok);
+    bool told_played = false, told_set = false, told_same = false, smiled_over = false;
+    const auto walking = [&] {
+        return std::any_of(std::begin(all), std::end(all), [&](world::EntityId id) { return f.walker(id)["phase"] == "walking"; });
+    };
+    for (int k = 0; k < 800 && walking(); ++k) {
+        f.frame(0.02);
+        // Another clip by command, a few frames into the leap: it shows from then on, and the leap's is not begun again.
+        if (Json w = f.walker(played); w.contains("crossing")) {
+            if (!told_played && w["crossing"]["done"].get<double>() > 0.2) {
+                GIANT_CHECK(w["crossing"]["clip"] == "jump");
+                GIANT_CHECK(f.run("play_animation", {{"id", played}, {"clip", "bend (2)"}}).ok);
+                told_played = true;
+            } else if (told_played) {
+                GIANT_CHECK(!w["crossing"].contains("clip") && f.playing(played)["main"]["clip"] == "bend (2)" && f.by_command(played));
+            }
+        }
+        // Its saved animation set: that shows, for the rest of the crossing too.
+        if (Json w = f.walker(set); w.contains("crossing")) {
+            if (!told_set && w["crossing"]["done"].get<double>() > 0.2) {
+                GIANT_CHECK(f.run("set_animation", {{"id", set}, {"clip", "hop"}}).ok);
+                told_set = true;
+            } else if (told_set) {
+                GIANT_CHECK(!w["crossing"].contains("clip") && f.playing(set)["main"]["clip"] == "hop" && !f.by_command(set));
+            }
+        }
+        // The very clip the crossing plays, by command: the crossing's still (it cannot tell), and ends with it.
+        if (Json w = f.walker(same); w.contains("crossing") && !told_same && w["crossing"]["done"].get<double>() > 0.2) {
+            GIANT_CHECK(f.run("play_animation", {{"id", same}, {"clip", "jump"}}).ok);
+            told_same = true;
+        }
+        // A face held by command keeps its weight over the leap.
+        if (Json w = f.walker(smiling); w.contains("crossing")) {
+            smiled_over = smiled_over || w["crossing"].value("clip", "") == "jump";
+            GIANT_CHECK(std::fabs(held() - 0.9) < 1e-6);
+        }
+    }
+    GIANT_CHECK(told_played && told_set && told_same && smiled_over && !walking());
+    f.frame();
+    GIANT_CHECK(f.by_command(played) && f.playing(played)["main"]["clip"] == "bend (2)");
+    GIANT_CHECK(!f.by_command(set) && f.playing(set)["main"]["clip"] == "hop");
+    GIANT_CHECK(!f.by_command(same) && f.playing(same)["main"]["clip"] == "bend");
+    GIANT_CHECK(!f.by_command(smiling) && std::fabs(held() - 0.9) < 1e-6 && f.playing(smiling)["main"]["clip"] == "bend"); // (and after it)
+    const LinkClips::Stats s = f.clips.stats();
+    GIANT_CHECK(s.begun == 4 && s.ended == 4 && s.playing == 0);
+    // Let go by command, the face is as its clips have it: the hold was the command's, not the crossing's.
+    GIANT_CHECK(f.run("set_morphs", {{"id", smiling}, {"weights", {{"blink", nullptr}}}}).ok && !f.playing(smiling)["held_morphs"].contains("blink"));
+}
+
+GIANT_TEST("link clips: a grown character's leap still ends with its crossing; a pose held from outside is not played over; with no room to animate nothing begins") {
+    Fixture f;
+    // All play at half the clock's pace (as one grown: main's tempo_of).
+    f.animation.tempo_of = [](world::EntityId) { return 0.5f; };
+    GIANT_CHECK(f.run("set_nav_link", {{"name", "over"}, {"from", {30.5, 0.0, 32.0}}, {"to", {33.5, 0.0, 32.0}}}).ok);
+    const world::EntityId p = f.person(28.0, 32.0);
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    f.frame();
+    GIANT_CHECK(f.run("walk_to", {{"id", p}, {"to", {38.0, 0.0, 32.0}}}).ok);
+    double last_time = 0.0, last_done = 0.0, seconds = 0.0;
+    for (int k = 0; k < 800 && f.walker(p)["phase"] == "walking"; ++k) {
+        f.frame(1.0 / 60.0); // (a physics step a frame: the crossing's clock and the animation's together)
+        const Json w = f.walker(p);
+        if (!w.contains("crossing")) continue;
+        last_time = f.playing(p)["main"]["time"].get<double>();
+        last_done = w["crossing"]["done"].get<double>();
+        seconds = w["crossing"]["seconds"].get<double>();
+        // As far through its 1 s clip as through its crossing, all the way over (a frame or two ahead).
+        GIANT_CHECK(std::fabs(last_time - last_done / seconds) < 0.05);
+    }
+    GIANT_CHECK(seconds > 0.5 && last_done > 0.95 * seconds && last_time > 0.93);
+    f.animation.tempo_of = nullptr;
+
+    // A pose held from outside (a ragdoll's bones): shown instead of any clip, so none is begun.
+    const world::EntityId held = f.person(28.0, 30.0);
+    f.frame();
+    GIANT_CHECK(f.animation.hold_pose(f.state.scene, f.meshes, held).empty());
+    GIANT_CHECK(f.run("walk_to", {{"id", held}, {"to", {38.0, 0.0, 30.0}}}).ok);
+    int over = 0;
+    for (int k = 0; k < 800 && f.walker(held)["phase"] == "walking"; ++k) {
+        f.frame(0.02);
+        if (const Json w = f.walker(held); w.contains("crossing")) {
+            ++over;
+            GIANT_CHECK(!w["crossing"].contains("clip") && !f.by_command(held) && f.animation.holds_pose(held));
+        }
+    }
+    GIANT_CHECK(over > 3 && f.clips.stats().begun == 1 && f.animation.holds_pose(held));
+    f.animation.release_pose(f.state.scene, f.meshes, held);
+
+    // No room to animate one more: one with nothing of its own to play is not made animated for a link.
+    const world::EntityId late = f.person(28.0, 34.0, "");
+    f.frame();
+    f.animation.max_animated = 0;
+    GIANT_CHECK(f.run("walk_to", {{"id", late}, {"to", {38.0, 0.0, 34.0}}}).ok);
+    over = 0;
+    for (int k = 0; k < 800 && f.walker(late)["phase"] == "walking"; ++k) {
+        f.frame(0.02);
+        if (const Json w = f.walker(late); w.contains("crossing")) {
+            ++over;
+            GIANT_CHECK(!w["crossing"].contains("clip") && f.animation.find(late) == nullptr);
+        }
+    }
+    GIANT_CHECK(over > 3 && f.clips.stats().begun == 1 && f.clips.stats().playing == 0);
+}
+
+GIANT_TEST("link clips: the link is told by its ends when the list changes; back over it the same clip; a named clip goes round on a ladder only; a crowd leaping together begins a few a frame") {
+    Fixture f;
+    // Twelve gaps side by side, each with a clip of its own kind; one walker at each, none with anything to play yet.
+    const char* clips[] = {"hop", "bend (2)", "jump"};
+    std::vector<world::EntityId> crowd;
+    for (int k = 0; k < 12; ++k) {
+        const double z = 15.0 + 3.0 * k;
+        GIANT_CHECK(f.run("set_nav_link", {{"name", "gap " + std::to_string(k)}, {"from", {30.5, 0.0, z}}, {"to", {33.5, 0.0, z}},
+                                           {"both_ways", true}, {"clip", clips[k % 3]}, {"kind", k % 2 == 0 ? "jump" : "climb"}}).ok);
+        crowd.push_back(f.person(29.0, z, ""));
+    }
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    for (int k = 0; k < 12; ++k) GIANT_CHECK(f.run("walk_to", {{"id", crowd[static_cast<usize>(k)]}, {"to", {37.0, 0.0, 15.0 + 3.0 * k}}}).ok);
+    const auto crossing = [&] {
+        u32 n = 0;
+        for (const world::EntityId id : crowd) n += f.walker(id).contains("crossing") ? 1u : 0u;
+        return n;
+    };
+    int frames = 0;
+    for (; frames < 400 && crossing() < 12; ++frames) f.frame(0.02);
+    GIANT_CHECK(crossing() == 12 && f.clips.stats().begun == 0 && f.clips.stats().crossing == 12);
+    // The first link taken out of the list (every other moves up a place), then all given something to play at once.
+    GIANT_CHECK(f.run("remove_nav_link", {{"name", "gap 0"}}).ok);
+    for (const world::EntityId id : crowd) GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "bend"}}).ok);
+    f.animation.update(f.state.scene, f.meshes, f.state.scene.take_changes(), 0.0);
+    f.clips.update(f.state.scene, f.meshes, f.walkers, f.animation);
+    GIANT_CHECK(f.clips.stats().begun == LinkClips::k_begun_a_frame && f.clips.stats().playing == LinkClips::k_begun_a_frame);
+    f.clips.update(f.state.scene, f.meshes, f.walkers, f.animation);
+    // All but the one whose link is gone (it lands with the kind's own clip: a jump): each its own link's clip, round on the ladders only.
+    GIANT_CHECK(f.clips.stats().begun == 12 && f.clips.stats().playing == 12);
+    GIANT_CHECK(f.walker(crowd[0])["crossing"]["clip"] == "jump");
+    for (int k = 1; k < 12; ++k) {
+        const world::EntityId id = crowd[static_cast<usize>(k)];
+        GIANT_CHECK(f.walker(id)["crossing"]["clip"] == clips[k % 3]);
+        GIANT_CHECK(f.playing(id)["main"]["loop"] == (k % 2 == 1));
+    }
+    for (int k = 0; k < 600 && crossing() > 0; ++k) f.frame(0.02);
+    for (int k = 0; k < 400; ++k) f.frame(0.05);
+    GIANT_CHECK(f.clips.stats().ended == 12 && f.clips.stats().playing == 0);
+    // Back the other way over the second gap (a ladder that names bend (2)): the same clip, round, and ended again.
+    const world::EntityId back = crowd[1];
+    GIANT_CHECK(f.walker(back)["phase"] == "arrived" && !f.by_command(back));
+    GIANT_CHECK(f.run("walk_to", {{"id", back}, {"to", {27.0, 0.0, 18.0}}}).ok);
+    int over = 0;
+    for (int k = 0; k < 1500 && f.walker(back)["phase"] == "walking"; ++k) {
+        f.frame(0.02);
+        if (const Json w = f.walker(back); w.contains("crossing")) {
+            ++over;
+            GIANT_CHECK(w["crossing"]["clip"] == "bend (2)" && f.playing(back)["main"]["loop"] == true && w["crossing"]["to"][0].get<double>() < 31.0);
+        }
+    }
+    GIANT_CHECK(over > 3 && f.walker(back)["phase"] == "arrived" && !f.by_command(back) && f.clips.stats().begun == 13 && f.clips.stats().ended == 13);
 }
 
 // GIANT_LINK_CLIP_SEED: another crowd and other things done to it (the three below are always run).
@@ -405,7 +596,7 @@ GIANT_TEST("link clips stress: a crowd to and fro over a ladder, a plank and a g
         std::printf("    seed %u: %llu clips begun, %llu ended, most at once %u, links crossed %llu\n", seed,
                     static_cast<unsigned long long>(s.begun), static_cast<unsigned long long>(s.ended), most_playing,
                     static_cast<unsigned long long>(f.walkers.crossed()));
-        GIANT_CHECK(s.crossing == 0 && s.playing == 0 && s.begun == s.ended && s.begun >= 20 && most_playing >= 2);
+        GIANT_CHECK(s.crossing == 0 && s.playing == 0 && s.begun == s.ended && s.begun >= 100 && most_playing >= 4);
         for (usize k = 0; k < crowd.size(); ++k) {
             if (told[k] == 0) GIANT_CHECK(!f.by_command(crowd[k]));
         }

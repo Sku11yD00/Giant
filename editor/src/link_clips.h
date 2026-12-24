@@ -3,11 +3,13 @@
 // What walkers' characters play while they cross nav links (world::NavLink::clip): a leap over a
 // gap, a step off a ledge, hand over hand up a ladder, instead of sliding across as they stood.
 // A jump or a drop plays its clip once, drawn out or hurried to last the crossing; a climb's clip
-// goes round a whole number of times. Only characters animated now are played (one too small on
-// screen or over the animation's budget is moved as it stands, and takes the clip up part way
-// through if it comes near), and none whose animation a command plays. When the crossing ends the
-// entity's own animation shows again (AnimationState::restart_saved); a clip a command played over
-// the crossing's meanwhile stays (unless it is the very clip the crossing played).
+// goes round a whole number of times (a link's own clip on a ladder, the kind's own whenever
+// the crossing is a climb). Only characters animated now are played (one with nothing to play or
+// past the animation's budget is moved as it stands, and takes the clip up part way through if it
+// becomes animated), and none whose animation a command plays or whose pose is held (a ragdoll).
+// When the crossing ends the entity's own animation shows again (AnimationState::end_play: morphs
+// a command holds and speech go on); a clip a command played over the crossing's meanwhile, or a
+// saved animation set meanwhile, stays (unless it is the very clip the crossing played).
 //
 // View state, as AnimationState: not saved, nothing a save or a command's result depends on.
 // Nothing is made per frame (the list grows to the most ever crossing at once and stays).
@@ -45,13 +47,18 @@ public:
     static constexpr float k_max_speed = 20.0f;
 
     // How a clip `duration` seconds long is played over a crossing of `seconds`, `done` of them
-    // gone: once (not `loop`) at the speed that ends it with the crossing, begun as far in as the
-    // crossing is; or round a whole number of times. Speeds within k_min_speed to k_max_speed.
+    // gone, on a character whose clips play `tempo` times as fast as the clock (one grown: slower):
+    // once (not `loop`) at the speed that ends it with the crossing, begun as far in as the
+    // crossing is; or round a whole number of times over what is left. Speeds within k_min_speed
+    // to k_max_speed.
     struct Fit {
         float speed = 1.0f;
         float start = 0.0f;
     };
-    static Fit fit(float duration, double seconds, double done, bool loop);
+    static Fit fit(float duration, double seconds, double done, bool loop, float tempo = 1.0f);
+    // Clips begun a frame at most (each poses its character at once): the rest of a crowd leaping
+    // together begin theirs over the next frames, from as far in as they are.
+    static constexpr u32 k_begun_a_frame = 8;
 
 private:
     struct Held {
@@ -59,9 +66,10 @@ private:
         DVec3 from{}, to{}; // the crossing's own ends (another crossing: another clip)
         u32 clip = 0;       // in its file, while `playing`
         bool playing = false;
-        bool none = false; // its file has no clip for this crossing: not asked again
+        bool none = false; // its file has no clip for this crossing, or what a command asked for took its place: not asked again
         bool seen = false; // (this update)
     };
+    static bool ours(const AnimationState& animation, const Held& h);
     std::vector<Held> m_held;
     Stats m_stats;
 };
