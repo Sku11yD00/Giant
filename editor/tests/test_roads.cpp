@@ -448,6 +448,33 @@ GIANT_TEST("road meshes: a road's edges are soft by its setting, hard where they
         }
     }
     GIANT_CHECK(soft_points > 20 && hard_points >= 8);
+    // Hard-edged roads crossing dip the same; and a road ending on another dips its whole end row.
+    {
+        world::GroundRecipe hard;
+        hard.steps = {road({{4.0, 30.0, 6.0f}, {60.0, 30.0, 6.0f}}, 0.0f), road({{32.0, 4.0, 6.0f}, {32.0, 60.0, 6.0f}}, 0.0f),
+                      road({{20.0, 30.5, 4.0f}, {20.0, 60.0, 4.0f}}, 0.0f)};
+        RoadMeshes crossing(nullptr);
+        crossing.finish(terrain, hard);
+        usize dipped = 0, end_dipped = 0, raised = 0;
+        for (const RoadStrip& s : crossing.strips(terrain, {0, 0})) {
+            const usize rows = s.along.size(), n = s.across;
+            GIANT_CHECK(s.under.size() == s.points.size());
+            if (s.under.size() != s.points.size()) continue;
+            for (usize r = 0; r < rows; ++r) {
+                for (usize c = 0; c < n; ++c) {
+                    const float y = s.points[r * n + c].y - 5.0f - RoadMeshes::k_lift;
+                    if (s.under[r * n + c] != 0) {
+                        GIANT_CHECK(std::abs(y + RoadMeshes::k_under) < 1e-4f);
+                        ++(c == 0 || c + 1 == n ? dipped : end_dipped);
+                    } else {
+                        GIANT_CHECK(y > -1e-4f && y < 3.0f * RoadMeshes::k_over + 1e-4f);
+                        raised += y > 1e-4f ? usize{1} : usize{0};
+                    }
+                }
+            }
+        }
+        GIANT_CHECK(dipped >= 8 && end_dipped >= 1 && raised > 20);
+    }
     // A hard-edged road: no flag set.
     for (const RoadStrip& s : roads.strips(terrain, {2, 1})) {
         for (const u8 level : s.soft) GIANT_CHECK(level == 0);
