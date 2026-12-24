@@ -777,6 +777,10 @@ GIANT_TEST("terrain: tiles draw in their cells, as meshes at every distance") {
     // Patches go as the layer has them, and not without far tiling.
     GIANT_CHECK(frame.terrain_layers[0].patches && frame.terrain_layers[1].patches);
     GIANT_CHECK(frame.terrain_layers[0].variation == 0.0f);
+    scene.terrain.material.layers[0].variation = 0.4f;
+    build();
+    GIANT_CHECK(frame.terrain_layers[0].variation == 0.4f);
+    scene.terrain.material.layers[0].variation = 0.0f;
     scene.terrain.material.layers[0].patches = false;
     scene.terrain.material.layers[1].far_tiling = 1.0f;
     build();

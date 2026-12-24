@@ -307,8 +307,9 @@ float terrain_noise(float2 p, float cells) {
     const float2 t = q - i;
     const float2 u = t * t * (3.0 - 2.0 * t);
     const uint n = uint(cells);
-    const uint2 c0 = uint2(fmod(i + cells * 64.0, cells));
-    const uint2 c1 = (c0 + 1u) % n;
+    // (Wrapped in whole numbers: a float remainder may land on `cells` itself where they are no power of two.)
+    const uint2 c0 = uint2(int2(i) + int(n) * 64) % n;
+    const uint2 c1 = uint2(c0.x + 1u == n ? 0u : c0.x + 1u, c0.y + 1u == n ? 0u : c0.y + 1u);
     const float a = float(hash(c0.x + c0.y * 7919u) & 0xFFFFu) / 65535.0;
     const float b = float(hash(c1.x + c0.y * 7919u) & 0xFFFFu) / 65535.0;
     const float c = float(hash(c0.x + c1.y * 7919u) & 0xFFFFu) / 65535.0;
@@ -318,20 +319,31 @@ float terrain_noise(float2 p, float cells) {
 
 // A layer's colour drifting over a few repeats of its images (TerrainLayer::textures.w above its
 // flags, of 255): what its colour is multiplied by at xz (metres, camera_xz added). Brighter and
-// darker over about 3 and 8 repeats, warmer and cooler over about 5 (their cells no multiples of
-// each other or of the patches'), each about the same either way so the layer's average colour
-// stays. At its most a quarter of the brightness and an eighth between red and blue.
-float3 terrain_variation(TerrainLayer l, float2 xz) {
+// darker over about 3 and 9 repeats, warmer and cooler over about 5 (their cells no multiples of
+// each other or of the patches', the larger two on lattices turned 45 and 27 degrees, which still
+// wrap with the period, so no rows and columns run along the axes), each about the same either
+// way so the layer's average colour stays. At its most a quarter of the brightness and an eighth
+// between red and blue. `foot`: the ground a pixel covers, metres: a noise whose cells are under
+// four pixels fades to its middle (unfiltered, it would crawl far off: nothing smooths it after).
+float3 terrain_variation(TerrainLayer l, float2 xz, float foot) {
     const float amount = float((l.textures.w >> 8) & 0xFFu) / 255.0;
     if (!(amount > 0.0)) return float3(1.0, 1.0, 1.0);
     const float tiling = max(l.tiling, 0.05);
+    // (Cells a period, whole numbers. The turned lattices' places run 1.414 and 2.236 times as fast
+    // as the ground's, so their cells are that much larger in their own numbers.)
     const float fine = clamp(round(k_macro_period / (3.3 * tiling)), 4.0, 16384.0);
-    const float mid = clamp(round(k_macro_period / (5.3 * tiling)), 4.0, 16384.0);
-    const float wide = clamp(round(k_macro_period / (8.7 * tiling)), 4.0, 16384.0);
-    const float bright = 0.55 * terrain_noise(xz + float2(311.0, 97.0), fine) + 0.45 * terrain_noise(xz + float2(-53.0, 701.0), wide) - 0.5;
-    const float warm = terrain_noise(xz + float2(1009.0, -389.0), mid) - 0.5;
-    // (Value noise of two sizes keeps within about 0.35 of its middle: 0.7 of it is the quarter.)
-    return max(1.0 + amount * 0.7 * bright, 0.0) * (float3(1.0, 1.0, 1.0) + amount * 0.25 * warm * float3(1.0, 0.1, -1.0));
+    const float mid = clamp(round(k_macro_period / (5.3 * tiling * 1.41421)), 4.0, 16384.0);
+    const float wide = clamp(round(k_macro_period / (8.7 * tiling * 2.23607)), 4.0, 16384.0);
+    const float3 cell = k_macro_period / float3(fine, mid * 1.41421, wide * 2.23607); // metres of ground
+    const float3 seen = saturate(cell / max(4.0 * foot, 1e-6) - 1.0); // none under 4 pixels a cell, all from 8
+    const float2 p_mid = float2(xz.x + xz.y, xz.y - xz.x);
+    const float2 p_wide = float2(2.0 * xz.x + xz.y, 2.0 * xz.y - xz.x);
+    const float bright = 0.55 * seen.x * (terrain_noise(xz + float2(311.0, 97.0), fine) - 0.5) +
+                         0.45 * seen.z * (terrain_noise(p_wide + float2(-53.0, 701.0), wide) - 0.5);
+    const float warm = seen.y * (terrain_noise(p_mid + float2(1009.0, -389.0), mid) - 0.5);
+    // (Value noise of two sizes keeps within about 0.35 of its middle: 0.7 of it is the quarter. The
+    // green gives back the brightness the red takes: warmer or cooler, as bright.)
+    return (1.0 + amount * 0.7 * bright) * (float3(1.0, 1.0, 1.0) + amount * 0.25 * warm * float3(1.0, -0.2, -1.0));
 }
 
 // world::terrain_patch's noise: 0 to 1 over x and z, `cells` cells a period.
@@ -970,7 +982,8 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                     ao += shares[j] * way_a[j];
                 }
             }
-            color += w[i] * c * terrain_variation(l, world.xz + push.camera_xz);
+            // (No brighter than white, or than the layer's own colour where that is: a pale scan's brightest drift.)
+            color += w[i] * min(c * terrain_variation(l, world.xz + push.camera_xz, max(length(dpdx), length(dpdy))), max(c, float3(1.0, 1.0, 1.0)));
             roughness += w[i] * r;
             bump += w[i] * nb;
             shade += w[i] * (1.0 - ao);

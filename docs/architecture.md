@@ -551,8 +551,8 @@ an offline cooker can use it without a device.
   sharpened by the image as it lies there; the
   rule's numbers are pinned by a test on the CPU side and kept the same
   in terrain.slang. A layer's `variation` (0 by default) lets its colour drift over a few repeats of its
-  images (value noise at about 3, 5 and 9 repeats: brightness and a little red against blue, its
-  average kept), in the shader alone, so copies of one stone or patch of moss do not all look alike. A layer's `patches` (on by default; only with far tiling on) turns
+  images (value noise at about 3, 5 and 9 repeats, the larger two on turned lattices: brightness and a little red against blue, its
+  average kept; each fades out where its cells are under four to eight pixels, so nothing crawls far off), in the shader alone, so copies of one stone or patch of moss do not all look alike. A layer's `patches` (on by default; only with far tiling on) turns
   them off for a pattern with a direction, which a quarter turn would
   break: wind ripples in snow or sand, paving. A layer with
   relief keeps its own size to 64 m (`render::TerrainLayer::far_from`:

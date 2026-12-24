@@ -2028,7 +2028,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
          "_Roughness, _AO, _Displacement; PNG or JPEG; the sharpest of each), at the scan's true size: the metres a "
          "repeat covers and how high its relief stands are read from the json beside the images (its `meta`: "
          "scanArea or physicalSize, and height), so nothing is looked up by hand. `layer` given: that layer takes "
-         "the scan and keeps where it lies (its slope and height bands), its far tiling and patches, and nothing "
+         "the scan and keeps where it lies (its slope and height bands), its far tiling, patches and colour variation, and nothing "
          "else of its look (its images go, its colour becomes white so the scan shows as painted, its roughness 1 "
          "under a roughness image); left out: a new layer over the rest, everywhere (it covers the layers under it "
          "until its bands are set or it is painted on instead). A folder holding several scans is refused: name one "
