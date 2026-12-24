@@ -1,0 +1,773 @@
+// Global illumination from the lit voxel world (src/voxel_light.h).
+//
+// Every filled voxel has a light word in the light pool (one u32 per voxel,
+// brick after brick, beside the brick pool): the bounce and sky light
+// reaching it, and whether the sun does. voxel_light.slang fills them a
+// budgeted number of bricks a frame, by tracing cones from each voxel
+// through the clipmap (its coarser levels serve as the cones' wider
+// samples); what the cones meet is lit from those same words, so light
+// bounces once more each time a brick is lit again.
+//
+// Shading then looks the light up at each pixel (voxel_bounce): no rays,
+// no noise and nothing carried over from earlier frames, so the picture is
+// as sharp moving as standing still.
+//
+// Light words: 9-bit R, G, B mantissas over a shared 4-bit exponent (1-15:
+// m / 512 * 2^(e - 9); 0: not lit yet), then the sun bit (voxel::pack_light).
+#pragma once
+#include "voxel_march.slang"
+
+static const uint k_brick_voxels = 512;
+
+bool light_lit(uint w) { return ((w >> 27) & 15u) != 0u; }
+bool light_sun(uint w) { return (w >> 31) != 0u; }
+
+float3 unpack_light(uint w) {
+    const uint e = (w >> 27) & 15u;
+    if (e == 0u) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    const float scale = exp2(float(e) - 9.0) / 512.0;
+    return float3(float(w & 511u), float((w >> 9) & 511u), float((w >> 18) & 511u)) * scale;
+}
+
+uint pack_light(float3 c, bool sun) {
+    const float3 v = clamp(c, float3(0.0, 0.0, 0.0), float3(63.875, 63.875, 63.875)); // NaN: 0 (clamp's max(0, NaN))
+    const float peak = max(v.x, max(v.y, v.z));
+    uint e = 1u;
+    [loop]
+    while (e < 15u && peak >= exp2(float(e) - 9.0)) {
+        ++e;
+    }
+    float scale = 512.0 / exp2(float(e) - 9.0);
+    if (uint(floor(peak * scale + 0.5)) > 511u && e < 15u) {
+        ++e;
+        scale *= 0.5;
+    }
+    const uint3 m = min(uint3(floor(v * scale + 0.5)), uint3(511u, 511u, 511u)); // halves up, as std::lround
+    return m.x | (m.y << 9) | (m.z << 18) | (e << 27) | (sun ? 0x80000000u : 0u);
+}
+
+// The light from the sky along a direction: the ambient light (common.slang).
+float3 sky_radiance(Frame f, float3 dir) {
+    return ambient_light(f, dir);
+}
+
+static const float k_gi_pi = 3.14159265;
+
+// The light lamps give a voxel (src/voxel_lamps.h; its lamp word, beside
+// its light word: `at` is pool index * 512 + voxel), over pi as the light
+// word holds it. Kept apart from the light word: what the voxel sends on,
+// not what pixels near it take again (the lamps light those themselves).
+float3 voxel_lamp(VoxelWorld w, uint at) {
+    if (w.lamps_on == 0u) {
+        return float3(0.0, 0.0, 0.0); // (the descriptor is no lamp words then: never loaded)
+    }
+    return unpack_light(write_buffer(w.lamps).Load(at * 4));
+}
+
+// What a filled voxel sends back (diffuse, the same every way), as shading
+// lights a Lambert surface: its colour times the sun over pi (if it
+// reaches it) plus the light reaching it (ambient-like, as the flat sky
+// colours are) and the lamps'. Not lit yet: the sky colours stand in.
+float3 voxel_radiance(Frame f, uint packed, uint light, float3 lamp) {
+    const float3 albedo = unpack_color(packed);
+    const float3 n = unpack_normal(packed);
+    if (!light_lit(light)) {
+        return albedo * sky_radiance(f, n);
+    }
+    const float sun = light_sun(light) ? saturate(dot(n, f.sun_direction.xyz)) : 0.0;
+    return albedo * (f.sun_light.rgb * (sun / k_gi_pi) + unpack_light(light) + lamp);
+}
+
+// Water's Fresnel (n 1.33) for an eye looking along `dir` down at it, and
+// the sky it mirrors there.
+float water_fresnel(float3 dir) {
+    const float c = saturate(-dir.y);
+    return 0.02 + 0.98 * pow(1.0 - c, 5.0);
+}
+float3 water_sky(Frame f, float3 dir) { return sky_radiance(f, float3(dir.x, abs(dir.y), dir.z)); }
+
+// What a filled voxel sends back towards a cone looking along `dir`: its
+// diffuse light; water seen from above mirrors the sky as well (what it
+// mirrors taken from what comes up through it).
+float3 voxel_seen(Frame f, uint packed, uint light, float3 lamp, float3 dir) {
+    float3 c = voxel_radiance(f, packed, light, lamp);
+    if (water_voxel(packed) && dir.y < 0.0) {
+        const float fresnel = water_fresnel(dir);
+        c = c * (1.0 - fresnel) + fresnel * water_sky(f, dir);
+    }
+    return c;
+}
+
+// The same for the bounce light's cones (voxel_light.slang's gather), from
+// the side the cone meets: a solid voxel's light is its lit face's, as its sun bit and light word
+// were found on the side its normal faces, so a cone meeting it from behind (a room's inside
+// meeting its sunlit roof or wall) sees none of it. Before, the inside of a shut box was lit about
+// two stops under open daylight whatever its walls' thickness (indoor/outdoor probe, the owner's
+// machine, 2026-12-24). Met from its front or side on, all of it: a diffuse face is as bright seen
+// at a grazing angle as head on (the cone's share of it is its occupancy's), and a wide cone meets
+// flat ground side on far off. (Cut at side on, a sunlit street went black to every wall's
+// horizontal cones and open walls lit 2.7 times too dark: the cube probe, 2026-12-24.) From a
+// little past side on (k_facing_back) none, an occluder only. A thin voxel (opposite faces
+// cancelled, voxel::pack_thin_voxel) gives its light, found facing up, only to a cone coming down
+// on it: met from the side or under it, it only shades (else a room's thin walls glowed with the
+// sunlit outside in its corners). (Reflections keep voxel_seen: what they mirror is seen across a
+// wide cone or at grazing angles, and a thin wall's voxel side on would mirror black.)
+static const float k_facing_back = 0.1;  // dot(normal, dir) from where none is seen (behind it)
+static const float k_facing_slope = 10.0; // all of it at side on, none at k_facing_back
+float3 voxel_seen_lit_face(Frame f, uint packed, uint light, float3 lamp, float3 dir) {
+    float3 c = voxel_seen(f, packed, light, lamp, dir);
+    if (!water_voxel(packed) && !cut_voxel(packed)) {
+        const float d = dot(unpack_normal(packed), dir);
+        c *= thin_voxel(packed) ? saturate(-2.0 * d) : saturate(k_facing_slope * (k_facing_back - d));
+    }
+    return c;
+}
+
+// What a filled voxel does to a cone's sample at `p` (its centre `centre`, its size `size`): rgb what
+// it sends back along `dir`, a how much of the sample it fills (both times its opacity). A solid
+// voxel facing away from the cone with the sample on its front side is one the cone has passed by,
+// not one it meets from behind: a coarse sample is wider than the gap above the surface it leaves,
+// and caught the ground under a cone going up from a wall's foot, or the wall behind a cone going
+// out from the ground at it. Before, those were black occluders there (the foot of a big shaded
+// wall lit about 0.6 times as much as with no facing at all: the cube probe, 2026-12-24); now
+// nothing. From behind the face (a room's cone at its wall's outer face) it still only shades.
+static const float k_passed_by = 2.0; // how fast it goes once the sample is in front of the centre (per voxel)
+float4 voxel_met(Frame f, uint packed, uint light, float3 lamp, float3 dir, float3 p, float3 centre, float size) {
+    float4 met = voxel_opacity(packed) * float4(voxel_seen_lit_face(f, packed, light, lamp, dir), 1.0);
+    if (!water_voxel(packed) && !cut_voxel(packed) && !thin_voxel(packed)) {
+        const float3 n = unpack_normal(packed);
+        const float away = 1.0 - saturate(k_facing_slope * (k_facing_back - dot(n, dir)));
+        met *= 1.0 - away * saturate(k_passed_by * dot(n, p - centre) / size);
+    }
+    return met;
+}
+
+// The sea (Frame::sea_level). Met by a cone going down across it from
+// above: deep water's colour lit by the sun and the sky overhead, and its
+// mirror of the sky; nothing under it is seen. Met going up across it
+// from under it: the water's glow, dimmer (the light that gets down).
+static const float3 k_sea_color = float3(0.02, 0.05, 0.06); // (WaterLook's default; the seas' own looks are not in the frame)
+bool sea_crossed(Frame f, float3 origin, float3 dir, float t) {
+    if (f.sea_level <= k_no_sea) {
+        return false;
+    }
+    const float y = origin.y + dir.y * t;
+    return (dir.y < 0.0 && origin.y > f.sea_level && y <= f.sea_level) ||
+           (dir.y > 0.0 && origin.y < f.sea_level && y >= f.sea_level);
+}
+float3 sea_seen(Frame f, float3 dir) {
+    const float sun = saturate(f.sun_direction.y);
+    const float3 glow = k_sea_color * (f.sun_light.rgb * (sun / k_gi_pi) + sky_radiance(f, float3(0.0, 1.0, 0.0)));
+    if (dir.y > 0.0) {
+        return glow * 0.5; // from under the sea: what reaches back down through it
+    }
+    const float fresnel = water_fresnel(dir);
+    return glow * (1.0 - fresnel) + fresnel * water_sky(f, dir);
+}
+
+// The voxel at a camera-relative point on the finest level from `min_level`
+// up whose window holds it (a slot not built yet: the next coarser level).
+// False past the coarsest window. `level` is the level looked at; `index`
+// and `voxel` place a filled one (pool index, voxel in the brick), `centre`
+// its centre (camera-relative).
+bool voxel_at(VoxelWorld w, ByteAddressBuffer levels, ByteAddressBuffer pool, ByteAddressBuffer table, float3 p,
+              uint min_level, out uint level, out bool filled, out uint index, out uint voxel, out float3 centre) {
+    centre = p;
+    level = 0u;
+    filled = false;
+    index = k_no_brick;
+    voxel = 0u;
+    const int n = int(w.bricks_per_axis);
+    const uint slots = uint(n * n * n);
+    const uint count = min(w.level_count, k_max_levels);
+    for (uint i = min_level; i < count; ++i) {
+        const Level l = load_level(levels, w.levels_offset, i);
+        const int3 b = int3(floor((p - l.origin) / l.brick_size));
+        if (any(b < int3(0, 0, 0)) || any(b >= int3(n, n, n))) {
+            continue;
+        }
+        const uint found = table.Load((i * slots + slot_of(l.brick + b, n)) * 4);
+        if (found == k_unbuilt) {
+            continue;
+        }
+        level = i;
+        if (found == k_no_brick) {
+            return true;
+        }
+        const float size = l.brick_size / 8.0;
+        const float3 brick_min = l.origin + float3(b) * l.brick_size;
+        const int3 v = clamp(int3(floor((p - brick_min) / size)), int3(0, 0, 0), int3(7, 7, 7));
+        const uint at = uint(v.x + 8 * (v.y + 8 * v.z));
+        const uint word = pool.Load(found * k_brick_bytes + (at >> 5) * 4);
+        filled = ((word >> (at & 31u)) & 1u) != 0u;
+        centre = brick_min + (float3(v) + 0.5) * size;
+        index = found;
+        voxel = at;
+        return true;
+    }
+    return false;
+}
+
+// What a cone's sample at camera-relative `p` meets on `level`: the
+// 2 x 2 x 2 voxels around the point, weighted by distance, so the answer
+// changes smoothly as the point moves (the nearest voxel alone made every
+// voxel whose sample fell in the same coarse voxel take the same light, and
+// the next one over another: squares of light on the ground). rgb: what the
+// filled ones send back along `dir`, a: how much of the sample they fill
+// (both times their weights). `ground` leaves out the cone's own surface
+// (trace_cone). Bricks not built yet count as empty. `nearest` is the
+// nearest voxel's answer and `brick` its brick's pool index: returned as it
+// is within half a voxel of the window's edge, where the eight are not all
+// inside.
+float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddressBuffer levels, ByteAddressBuffer pool,
+                     ByteAddressBuffer table, float3 p, float3 dir, float4 ground, uint level, float4 nearest,
+                     uint brick) {
+    const Level l = load_level(levels, w.levels_offset, level);
+    const int n = int(w.bricks_per_axis);
+    const uint slots = uint(n * n * n);
+    const int edge = n * 8;
+    const float size = l.brick_size / 8.0;
+    const float3 g = (p - l.origin) / size - 0.5;
+    const int3 base = int3(floor(g));
+    const float3 within = g - float3(base);
+    float4 met = nearest;
+    if (all(base >= int3(0, 0, 0)) && all(base + 1 < int3(edge, edge, edge))) {
+        met = float4(0.0, 0.0, 0.0, 0.0);
+        // All eight in one empty brick (most samples: open air): nothing.
+        const bool open = brick == k_no_brick && all((base >> 3) == ((base + 1) >> 3));
+        if (!open) {
+            for (uint c = 0; c < 8; ++c) {
+                const int3 o = int3(int(c & 1u), int((c >> 1) & 1u), int(c >> 2));
+                const float3 t3 = lerp(1.0 - within, within, float3(o));
+                const float wt = t3.x * t3.y * t3.z;
+                const int3 v = base + o;
+                const uint index = table.Load((level * slots + slot_of(l.brick + (v >> 3), n)) * 4);
+                bool take = wt > 0.0 && index < k_unbuilt;
+                const int3 local = v & 7;
+                const uint at = uint(local.x + 8 * (local.y + 8 * local.z));
+                if (take) {
+                    const uint word = pool.Load(index * k_brick_bytes + (at >> 5) * 4);
+                    take = ((word >> (at & 31u)) & 1u) != 0u;
+                }
+                const float3 centre = l.origin + (float3(v) + 0.5) * size;
+                if (take) {
+                    take = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
+                }
+                if (take) {
+                    const uint packed = pool.Load(index * k_brick_bytes + 64 + at * 4);
+                    const uint lw = light.Load((index * k_brick_voxels + at) * 4);
+                    const float3 lamp = voxel_lamp(w, index * k_brick_voxels + at);
+                    met += wt * voxel_met(f, packed, lw, lamp, dir, p, centre, size);
+                }
+            }
+        }
+    }
+    return met;
+}
+
+// Cones: tan of the half angle, and how opaque a filled voxel is (a
+// surface voxel at its level's size; a little light gets past, as coarse
+// voxels are fuller than what they hold).
+static const float k_cone_tan = 0.577; // 30 degrees
+static const float k_cone_alpha = 0.85;
+static const uint k_cone_steps = 24;
+// RenderSettings::gi_smooth_cones (set by the pass that lights voxels).
+static bool g_smooth_cones = true;
+
+// The light arriving along a cone from `origin` (camera-relative) along
+// `dir` (unit), from `t` on, sampling levels `min_level` and up with
+// samples about half as wide as the cone. Filled voxels whose centre is
+// less than half a voxel above `ground` (the plane of the surface the cone
+// leaves: unit normal, offset) are its own surface, coarse voxels being
+// fuller than what they hold: left out. Whatever gets through comes from
+// the sky.
+float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origin, float3 dir, float4 ground,
+                  uint min_level, float t) {
+    ByteAddressBuffer levels = read_buffer(w.levels);
+    ByteAddressBuffer pool = read_buffer(w.pool);
+    ByteAddressBuffer table = read_buffer(w.table);
+    const uint count = min(w.level_count, k_max_levels);
+    const float voxel0 = load_level(levels, w.levels_offset, 0).brick_size / 8.0;
+    float3 color = float3(0.0, 0.0, 0.0);
+    float a = 0.0;
+    for (uint s = 0; s < k_cone_steps && a < 0.95; ++s) {
+        const float width = 2.0 * t * k_cone_tan;
+        const float wanted = floor(log2(max(width * 0.5 / voxel0, 1.0)));
+        const uint level = min(max(uint(wanted), min_level), count - 1u);
+        uint used;
+        bool filled;
+        uint index;
+        uint voxel;
+        float3 centre;
+        if (sea_crossed(f, origin, dir, t)) {
+            return color + (1.0 - a) * sea_seen(f, dir); // (the sea: all the rest)
+        }
+        if (!voxel_at(w, levels, pool, table, origin + dir * t, level, used, filled, index, voxel, centre)) {
+            break; // past the coarsest window
+        }
+        const float size = load_level(levels, w.levels_offset, used).brick_size / 8.0;
+        if (filled) {
+            filled = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
+        }
+        float4 met = float4(0.0, 0.0, 0.0, 0.0);
+        if (filled) {
+            const uint packed = pool.Load(index * k_brick_bytes + 64 + voxel * 4);
+            const uint lw = light.Load((index * k_brick_voxels + voxel) * 4);
+            const float3 lamp = voxel_lamp(w, index * k_brick_voxels + voxel);
+            met = voxel_met(f, packed, lw, lamp, dir, origin + dir * t, centre, size);
+        }
+        if (g_smooth_cones && used > min_level) {
+            // Coarser than the voxel being lit: its neighbours' samples fall
+            // in the same coarse voxels, so the nearest one alone would step.
+            // (On its own level each voxel's samples sit in the grid as its
+            // neighbours' do, a voxel over.)
+            met = voxels_around(w, light, f, levels, pool, table, origin + dir * t, dir, ground, used, met, index);
+        }
+        color += (1.0 - a) * k_cone_alpha * met.rgb;
+        a += (1.0 - a) * k_cone_alpha * met.a;
+        t += max(width * 0.5, size * 0.5);
+    }
+    return color + (1.0 - a) * sky_radiance(f, dir);
+}
+
+// Six cones over the hemisphere around `n` from a voxel whose surface's
+// plane goes through `centre` (starting at `origin`): one up the normal, five around at 60 degrees,
+// weighted by the cosine-weighted solid angle each covers (a quarter for
+// the one up, 0.15 for each of the others).
+float3 gather_cones(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origin, float3 n, float3 centre,
+                    uint min_level, float t) {
+    const float4 ground = float4(n, dot(n, centre));
+    const float3 helper = abs(n.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    const float3 tx = normalize(cross(helper, n));
+    const float3 ty = cross(n, tx);
+    float3 sum = 0.25 * trace_cone(w, light, f, origin, n, ground, min_level, t);
+    for (uint k = 0; k < 5; ++k) {
+        const float phi = float(k) * (6.2831853 / 5.0);
+        const float3 dir = n * 0.5 + (tx * cos(phi) + ty * sin(phi)) * 0.8660254;
+        sum += 0.15 * trace_cone(w, light, f, origin, dir, ground, min_level, t);
+    }
+    return sum;
+}
+
+// --- Shading's lookup -----------------------------------------------------
+
+// The light around a surface point (camera-relative, normal `n`) on one
+// level: the lit voxels of the 2 x 2 x 2 around it, weighted by distance
+// and by how much they face the same way
+// (a wall's other side, or the floor under a wall, does not count). rgb:
+// the weighted sum, a: the weights' (0: nothing lit there).
+// `around`: the same over the lit voxels that do not face away (those
+// side on count in full). rgb: the sum, a: the weights'.
+float4 bounce_on_level(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffer levels, ByteAddressBuffer pool,
+                       ByteAddressBuffer table, uint level, float3 p, float3 n, out float4 around) {
+    around = float4(0.0, 0.0, 0.0, 0.0);
+    const Level l = load_level(levels, w.levels_offset, level);
+    const int n_axis = int(w.bricks_per_axis);
+    const uint slots = uint(n_axis * n_axis * n_axis);
+    const float size = l.brick_size / 8.0;
+    // At the point itself, not pushed out along the normal: a surface on a
+    // voxel boundary (its voxel on one side, whichever way it faces) still
+    // gets half the weight.
+    const float3 g = (p - l.origin) / size - 0.5;
+    const int3 base = int3(floor(g));
+    const float3 within = g - float3(base);
+    float3 sum = float3(0.0, 0.0, 0.0);
+    float weight = 0.0;
+    const int edge = n_axis * 8;
+    for (uint c = 0; c < 8; ++c) {
+        const int3 o = int3(int(c & 1u), int((c >> 1) & 1u), int(c >> 2));
+        const int3 v = base + o;
+        if (any(v < int3(0, 0, 0)) || any(v >= int3(edge, edge, edge))) {
+            continue;
+        }
+        const int3 b = v >> 3;
+        const uint index = table.Load((level * slots + slot_of(l.brick + b, n_axis)) * 4);
+        if (index >= k_unbuilt) {
+            continue; // nothing there, or not built yet
+        }
+        const int3 local = v & 7;
+        const uint at = uint(local.x + 8 * (local.y + 8 * local.z));
+        const uint word = pool.Load(index * k_brick_bytes + (at >> 5) * 4);
+        if (((word >> (at & 31u)) & 1u) == 0u) {
+            continue;
+        }
+        const uint lw = light.Load((index * k_brick_voxels + at) * 4);
+        if (!light_lit(lw)) {
+            continue;
+        }
+        const float3 vn = unpack_normal(pool.Load(index * k_brick_bytes + 64 + at * 4));
+        const float3 t3 = lerp(1.0 - within, within, float3(o));
+        const float near = t3.x * t3.y * t3.z;
+        const float facing = dot(n, vn);
+        const float wt = near * saturate(facing * 1.25 - 0.25);
+        const float3 lit = unpack_light(lw);
+        sum += wt * lit;
+        weight += wt;
+        around += (near * saturate(facing * 2.0 + 1.0)) * float4(lit, 1.0);
+    }
+    return float4(sum, weight);
+}
+
+// How far a point is inside a level's window (metres; negative: outside).
+float inside_window(Level l, float3 p, int n) {
+    const float window = l.brick_size * float(n);
+    const float3 lo = p - l.origin;
+    const float3 hi = l.origin + window - p;
+    return min(min(min(lo.x, lo.y), lo.z), min(min(hi.x, hi.y), hi.z));
+}
+
+// One level's lookup (bounce_on_level) added to a blend of levels, finest
+// first: each level fills what the finer ones left untrusted (a weight of
+// a quarter or more is trusted whole), so where a level's voxels beside a
+// point mostly face another way (the ground at the foot of a crate, whose
+// voxels there are the crate's) the coarser level's light fades in, with
+// no step where the lookup would have switched level. `sum`: the light
+// times its trust, `have`: the trust so far.
+void bounce_add(float4 got, inout float3 sum, inout float have) {
+    if (got.w >= 1e-4) {
+        const float trust = (1.0 - have) * saturate(got.w * 4.0);
+        sum += trust * (got.rgb / got.w);
+        have += trust;
+    }
+}
+
+// What trust a blend still lacks, from its first level's lit voxels side on
+// to the surface (bounce_on_level's `around`), no brighter than the sky's
+// light it takes the place of (`open`): it only ever darkens. (A thin
+// wall's voxel holds the light of its sunlit outer face: left as it was, a
+// ceiling's edge beside it shone; the owner's machine, 2026-12-23.)
+void bounce_beside(float4 around, float3 open, inout float3 sum, inout float have) {
+    if (have < 1.0 && around.a >= 1e-4) {
+        const float fill = (1.0 - have) * saturate(around.a * 4.0);
+        const float3 lit = around.rgb / around.a;
+        const float3 k_bright = float3(0.2126, 0.7152, 0.0722);
+        sum += fill * lit * min(1.0, dot(open, k_bright) / max(dot(lit, k_bright), 1e-6));
+        have += fill;
+    }
+}
+
+// The bounce and sky light reaching a surface point, from the finest level
+// that holds it (two voxels in) and the next ones up (bounce_add);
+// blended with the same lookup a level up over the last brick before the
+// window's edge, so moving windows show no seams. rgb: the light, a: how
+// much to trust it (0: nothing lit around here, use the sky colours).
+// `beside` (a solid surface's lookup; not a leaf's, a strand's or a
+// puff's, which face every way among their voxels): where the levels'
+// voxels do not face the surface's way (the ground at a trunk's foot,
+// whose voxels there are the trunk's on every level that holds it), what
+// trust is missing is taken from the lit voxels side on to it, the first
+// level's of each blend: the light of the place, in shade if they are (not
+// a wall's other side: voxels facing away stay out). Left to the sky's
+// colours it showed a pale rim round every trunk in a shaded wood (the
+// owner's machine, 2026-12-23). No lookup more in the voxels; the sky's
+// light along `n` (`f`'s) where there is something to fill.
+float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, float3 n, bool beside) {
+    ByteAddressBuffer levels = read_buffer(w.levels);
+    ByteAddressBuffer pool = read_buffer(w.pool);
+    ByteAddressBuffer table = read_buffer(w.table);
+    const int n_axis = int(w.bricks_per_axis);
+    const uint count = min(w.level_count, k_max_levels);
+    if (count == 0u || n_axis <= 0) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    uint level = count;
+    for (uint i = 0; i < count; ++i) {
+        const Level l = load_level(levels, w.levels_offset, i);
+        if (inside_window(l, p, n_axis) >= l.brick_size / 4.0) {
+            level = i;
+            break;
+        }
+    }
+    if (level == count) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    const Level l = load_level(levels, w.levels_offset, level);
+    const float inside = inside_window(l, p, n_axis);
+    const bool seam = level + 1u < count && inside < 2.0 * l.brick_size;
+    // Two blends of at most three levels: from the first level, and at a
+    // seam from a level up. Each level is looked up once (one place in the
+    // code: the shader stays small), and only while a blend using it still
+    // lacks trust: on open ground one lookup, two at a seam.
+    float3 sum = float3(0.0, 0.0, 0.0);
+    float have = 0.0;
+    float3 sum_up = float3(0.0, 0.0, 0.0);
+    float have_up = 0.0;
+    float4 around = float4(0.0, 0.0, 0.0, 0.0);
+    float4 around_up = float4(0.0, 0.0, 0.0, 0.0);
+    const uint most = min(count - level, seam ? 4u : 3u);
+    for (uint k = 0; k < most; ++k) {
+        const bool first = k < 3u && have < 1.0;
+        const bool second = seam && k >= 1u && have_up < 1.0;
+        if (!first && !second) {
+            break;
+        }
+        float4 beside_here;
+        const float4 here = bounce_on_level(w, light, levels, pool, table, level + k, p, n, beside_here);
+        if (first) {
+            bounce_add(here, sum, have);
+        }
+        if (k == 0u) {
+            around = beside_here;
+        } else if (k == 1u) {
+            around_up = beside_here;
+        }
+        if (second) {
+            bounce_add(here, sum_up, have_up);
+        }
+    }
+    if (beside) {
+        // (Each blend from its own first level, before the two are mixed: no step at a seam.)
+        const bool lacking = (have < 1.0 && around.a >= 1e-4) || (have_up < 1.0 && around_up.a >= 1e-4);
+        if (lacking) {
+            float3 open;
+            float3 unused;
+            ambient_light2(f, n, n, open, unused);
+            bounce_beside(around, open, sum, have);
+            bounce_beside(around_up, open, sum_up, have_up);
+        }
+    }
+    if (seam) {
+        // (Trust-weighted light, so a level with nothing lit gives no colour.)
+        const float keep = saturate((inside - l.brick_size) / l.brick_size);
+        sum = lerp(sum_up, sum, keep);
+        have = lerp(have_up, have, keep);
+    }
+    return have > 1e-3 ? float4(sum / have, have) : float4(0.0, 0.0, 0.0, 0.0);
+}
+
+// RenderSettings::smooth_reflections (set by the passes that trace them).
+static bool g_smooth_reflections = true;
+
+// What a reflection's sample at camera-relative `p` meets on `level` (voxels_around for
+// reflections): the 2 x 2 x 2 voxels round the point, weighted by distance, so a ray passing close
+// by a voxel takes part of it and the next ray over a little more or less (the nearest voxel alone
+// mirrored each coarse voxel as a square: a sunlit wall in a road as a staircase of warm blocks).
+// `brick`: the pool index of the brick holding `p` (voxel_at). Held cheap, as a ray along the
+// ground takes dozens of steps beside the ground's own voxels: the corners at the cone's own
+// surface (`ground`) are dropped before anything is read, and eight in one brick read their
+// occupancy from its two to four words. False (nothing done) within half a voxel of the window's
+// edge, where the eight are not all inside.
+bool voxels_around_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddressBuffer levels,
+                              ByteAddressBuffer pool, ByteAddressBuffer table, float3 p, float3 dir, float4 ground,
+                              Level l, uint level, uint brick, out float4 met) {
+    met = float4(0.0, 0.0, 0.0, 0.0);
+    const int n = int(w.bricks_per_axis);
+    const uint slots = uint(n * n * n);
+    const int edge = n * 8;
+    const float size = l.brick_size / 8.0;
+    const float3 g = (p - l.origin) / size - 0.5;
+    const int3 base = int3(floor(g));
+    const float3 within = g - float3(base);
+    if (any(base < int3(0, 0, 0)) || any(base + 1 >= int3(edge, edge, edge))) {
+        return false;
+    }
+    const int3 own = int3(floor((p - l.origin) / l.brick_size));
+    const bool one = all((base >> 3) == ((base + 1) >> 3)) && all((base >> 3) == own);
+    if (one && brick == k_no_brick) {
+        return true; // all eight in one empty brick
+    }
+    // The corners over the cone's own surface (centres half a voxel and more above its plane), from
+    // the first corner's height and the plane's slope along each axis: the others are dropped before
+    // anything is read or weighed (near the ground most of a step's corners, at most steps).
+    const float d0 = dot(ground.xyz, l.origin + (float3(base) + 0.5) * size) - ground.w - 0.5 * size;
+    const float3 slope = ground.xyz * size;
+    uint above = 0u;
+    for (uint k = 0; k < 8; ++k) {
+        const float d = d0 + ((k & 1u) != 0u ? slope.x : 0.0) + ((k & 2u) != 0u ? slope.y : 0.0) + ((k & 4u) != 0u ? slope.z : 0.0);
+        above |= d >= 0.0 ? (1u << k) : 0u;
+    }
+    if (above == 0u) {
+        return true;
+    }
+    uint filled = above; // (bit c: corner c may be filled; not known across bricks, loaded below)
+    bool known = false;
+    if (one && brick < k_unbuilt) {
+        known = true;
+        const int3 local = base & 7;
+        filled = 0u;
+        for (uint c = 0; c < 4; ++c) {
+            const int y = local.y + int(c & 1u);
+            const int z = local.z + int(c >> 1);
+            if (((above >> (c * 2u)) & 3u) == 0u) {
+                continue; // (both of the row's under the plane)
+            }
+            const uint row = uint(8 * (y + 8 * z));
+            const uint word = pool.Load(brick * k_brick_bytes + (row >> 5) * 4);
+            const uint bits = (word >> ((row & 31u) + uint(local.x))) & 3u;
+            filled |= bits << (c * 2u);
+        }
+        filled &= above;
+        if (filled == 0u) {
+            return true;
+        }
+    }
+    for (uint c = 0; c < 8; ++c) {
+        if (((filled >> c) & 1u) == 0u) {
+            continue;
+        }
+        const int3 o = int3(int(c & 1u), int((c >> 1) & 1u), int(c >> 2));
+        const float3 t3 = lerp(1.0 - within, within, float3(o));
+        const float wt = t3.x * t3.y * t3.z;
+        const int3 v = base + o;
+        if (wt < 0.02) {
+            continue; // (next to no weight)
+        }
+        const int3 b = v >> 3;
+        const uint index = all(b == own) ? brick : table.Load((level * slots + slot_of(l.brick + b, n)) * 4);
+        if (index >= k_unbuilt) {
+            continue;
+        }
+        const int3 local = v & 7;
+        const uint at = uint(local.x + 8 * (local.y + 8 * local.z));
+        if (!known) {
+            const uint word = pool.Load(index * k_brick_bytes + (at >> 5) * 4);
+            if (((word >> (at & 31u)) & 1u) == 0u) {
+                continue;
+            }
+        }
+        const uint packed = pool.Load(index * k_brick_bytes + 64 + at * 4);
+        const uint lw = light.Load((index * k_brick_voxels + at) * 4);
+        const float3 lamp = voxel_lamp(w, index * k_brick_voxels + at);
+        met += wt * voxel_opacity(packed) * float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
+    }
+    return true;
+}
+
+// --- Reflections ----------------------------------------------------------
+
+static const uint k_reflection_steps = 48;
+static const float k_rough_reach = 12.0; // metres, over the cone's tan
+static const float k_smooth_step = 1.25; // voxels a blended step
+
+// The light reflected towards a glossy surface point (camera-relative,
+// normal `n`): a cone through the lit voxel world along the mirror
+// direction `dir`, as wide as the highlight (`cone_tan`, from roughness).
+// Samples are at least a sixth of their distance wide, so steps grow by an
+// eighth or more and 48 reach a hundred metres and more (an empty brick
+// is crossed in one step, so through open air far further); sharper detail
+// comes from the screen (reflect.slang). The surface's own voxels (centres
+// within a voxel above it) are left out; so are other voxels holding the
+// surface's plane, coarse ones further out holding the foot of what
+// stands on it too. rgb: the light the voxels gave; a: how much of the
+// cone they filled (the rest, the caller's sky or hemisphere).
+// `start`: metres along `dir` known empty (the water pass: what the mirrored view drew nothing
+// along); the cone begins there, or at its own first step if that is further.
+float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, float3 n, float3 dir,
+                        float cone_tan, float start = 0.0) {
+    ByteAddressBuffer levels = read_buffer(w.levels);
+    ByteAddressBuffer pool = read_buffer(w.pool);
+    ByteAddressBuffer table = read_buffer(w.table);
+    const int n_axis = int(w.bricks_per_axis);
+    const uint count = min(w.level_count, k_max_levels);
+    uint first = count;
+    for (uint i = 0; i < count; ++i) {
+        if (inside_window(load_level(levels, w.levels_offset, i), p, n_axis) >= 0.0) {
+            first = i;
+            break;
+        }
+    }
+    if (first == count || n_axis <= 0) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    const float voxel0 = load_level(levels, w.levels_offset, 0).brick_size / 8.0;
+    const float own = load_level(levels, w.levels_offset, first).brick_size / 8.0;
+    const float4 ground = float4(n, dot(n, p) + 0.5 * own);
+    float3 color = float3(0.0, 0.0, 0.0);
+    float a = 0.0;
+    float t = max(1.5 * own, start);
+    // The top of the filled bricks of every window it samples: a ray rising
+    // past it has nothing left to meet (the sky, over open sea, at once);
+    // but for the sea's surface above it, seen from under it.
+    float top = load_level(levels, w.levels_offset, first).top;
+    if ((w.stand_ins & k_no_water) == 0u && f.sea_level > k_no_sea && p.y < f.sea_level) {
+        top = max(top, f.sea_level);
+    }
+    const bool smooth = g_smooth_reflections && (w.stand_ins & k_no_water) == 0u;
+    // A cone reaches k_rough_reach over its tan (400 m a mirror's, 48 m at roughness 0.5):
+    // further out it is tens of metres wide and what it meets a faint, even glow the hemisphere's
+    // light stands in for; what it meets fades out over the last third. Half the steps of a rough
+    // road's ray along the ground.
+    const bool capped = smooth;
+    // (Never under 16 voxels of the surface's own level: a far surface's ray starts 1.5 out.)
+    const float reach = max(k_rough_reach / cone_tan, 16.0 * own);
+    for (uint s = 0; s < k_reflection_steps && a < 0.95; ++s) {
+        const float wanted_size = max(t * cone_tan, t / 6.0);
+        const float wanted = ceil(log2(max(wanted_size / voxel0, 1.0)));
+        const uint level = min(max(uint(wanted), first), count - 1u);
+        uint used;
+        bool filled;
+        uint index;
+        uint voxel;
+        float3 centre;
+        // (Not from the water pass: its rays leave the surface, a sea's riding the swell about its level.)
+        if ((w.stand_ins & k_no_water) == 0u && sea_crossed(f, p, dir, t)) {
+            color += (1.0 - a) * sea_seen(f, dir); // (the sea: all the rest)
+            a = 1.0;
+            break;
+        }
+        if (dir.y >= 0.0 && p.y + dir.y * t > top) {
+            break;
+        }
+        if (capped && t > reach) {
+            break;
+        }
+        const float fade = capped ? saturate((reach - t) / (reach / 3.0)) : 1.0;
+        if (!voxel_at(w, levels, pool, table, p + dir * t, level, used, filled, index, voxel, centre)) {
+            break; // past the coarsest window
+        }
+        const Level at_level = load_level(levels, w.levels_offset, used);
+        const float size = at_level.brick_size / 8.0;
+        if (index == k_no_brick && used == level) {
+            // An empty brick: on to where the ray leaves it (open air takes
+            // a dozen steps to the coarsest window's edge, not all 48 a
+            // voxel or less apart). Not a coarser one standing in for an
+            // unbuilt finer slot: finer bricks in it may be built and hold
+            // what it lost.
+            const float3 q = p + dir * t;
+            const float edge = at_level.brick_size;
+            const float3 lo = at_level.origin + floor((q - at_level.origin) / edge) * edge;
+            const float3 hi = lo + edge;
+            const float3 gone = float3(dir.x > 0.0 ? (hi.x - q.x) / dir.x : dir.x < 0.0 ? (lo.x - q.x) / dir.x : 1e30,
+                                       dir.y > 0.0 ? (hi.y - q.y) / dir.y : dir.y < 0.0 ? (lo.y - q.y) / dir.y : 1e30,
+                                       dir.z > 0.0 ? (hi.z - q.z) / dir.z : dir.z < 0.0 ? (lo.z - q.z) / dir.z : 1e30);
+            t += max(max(t * cone_tan, size * 0.75), min(min(gone.x, gone.y), gone.z) + 0.05 * size);
+            continue;
+        }
+        // Past the first level, the eight voxels round the sample (voxels_around_reflection); a
+        // blended sample takes in a voxel either side, so its steps are longer. Not for the water
+        // pass: its own surface's voxels are left out below, which the blend does not know.
+        float4 met = float4(0.0, 0.0, 0.0, 0.0);
+        if (smooth && used > first &&
+            voxels_around_reflection(w, light, f, levels, pool, table, p + dir * t, dir, ground, at_level, used, index, met)) {
+            if (met.a > 1e-4) {
+                // As opaque over its longer step as the nearest voxels' shorter steps make a
+                // wall (else thin walls let a third of the light past), and in proportion to its
+                // coverage: with the coverage in the power a third-covered sample counted double,
+                // and a sunlit wall's glow on the road came out too bright and in bands.
+                const float opaque = (1.0 - pow(1.0 - k_cone_alpha, k_smooth_step)) * saturate(met.a) * fade;
+                color += (1.0 - a) * opaque * met.rgb / met.a;
+                a += (1.0 - a) * opaque;
+            }
+            t += max(t * cone_tan, size * k_smooth_step);
+            continue;
+        } else {
+            if (filled) {
+                filled = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
+            }
+            if (filled) {
+                const uint packed = pool.Load(index * k_brick_bytes + 64 + voxel * 4);
+                if ((w.stand_ins & k_no_water) == 0u || !water_voxel(packed)) {
+                    const uint lw = light.Load((index * k_brick_voxels + voxel) * 4);
+                    const float3 lamp = voxel_lamp(w, index * k_brick_voxels + voxel);
+                    const float alpha = k_cone_alpha * voxel_opacity(packed) * fade;
+                    color += (1.0 - a) * alpha * voxel_seen(f, packed, lw, lamp, dir);
+                    a += (1.0 - a) * alpha;
+                }
+            }
+        }
+        t += max(t * cone_tan, size * 0.75);
+    }
+    return float4(color, a);
+}
