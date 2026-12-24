@@ -3,12 +3,15 @@
 // blast, sleeps when still, and its work stays bounded.
 #include "giant/sim/rope.h"
 
+#include "giant/core/text_files.h"
+
 #include "giant_test.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 
 using namespace giant;
@@ -554,7 +557,7 @@ GIANT_TEST("rope solids: a rope made running through a box stays threaded throug
     beside.half = {0.3f, 0.5f, 1.0f};
     GIANT_CHECK(ropes.set_solid(10, table) && ropes.set_solid(11, beside));
     const Ropes::Ground flat = [](double, double) { return std::optional<double>(0.0); };
-    run(ropes, {}, 20.0f, &flat);
+    run(ropes, {}, 45.0f, &flat); // (its tail, made under the ground, takes nineteen seconds or a few more to lie still)
     const Ropes::Line& line = *ropes.find(1);
     // In by its top and out by its bottom: that one keeps it out no more (the other does), and it sleeps.
     GIANT_CHECK(line.solids() == 1 && line.asleep() && deepest(ropes, 1, table) > 0.4f && deepest(ropes, 1, beside) < 0.001f);
@@ -639,6 +642,220 @@ GIANT_TEST("rope solids: a line strung over a pitched roof, its slack starting i
     ropes.set(2, s, through);
     run(ropes, {}, 10.0f, &flat);
     GIANT_CHECK(ropes.find(2)->solids() == 0 && deepest(ropes, 2, wall) > 0.1f);
+}
+
+GIANT_TEST("rope stress: lines strung every which way over pitched roofs end in none of them") {
+    // GIANT_ROPE_ROOFS: how many roofs (a release build takes 1,600, all the solids kept allow, in three minutes),
+    // GIANT_ROPE_SEED: another set.
+#ifdef NDEBUG
+    u32 roofs = 400;
+#else
+    u32 roofs = 8; // (a checked build steps a hundred times slower)
+#endif
+    // (Read as the engine reads them: not by the getenv one compiler warns of.)
+    if (const std::string asked = environment_path("GIANT_ROPE_ROOFS").string(); !asked.empty()) {
+        roofs = static_cast<u32>(std::clamp(std::atoi(asked.c_str()), 1, static_cast<int>(k_max_rope_solids / 5)));
+    }
+    RopeSettingsSim sim;
+    sim.max_simulated = roofs;
+    sim.max_points = roofs * k_max_rope_points;
+    sim.distance = 1.0e6;
+    Ropes ropes(sim);
+    u32 seed = 12345u;
+    if (const std::string asked = environment_path("GIANT_ROPE_SEED").string(); !asked.empty()) seed = static_cast<u32>(std::atoll(asked.c_str()));
+    const auto rnd = [&](float lo, float hi) {
+        seed = seed * 1664525u + 1013904223u;
+        return lo + (hi - lo) * (static_cast<float>(seed >> 8) / 16777216.0f);
+    };
+    struct Roof {
+        RopeSolid shed, near_slab, far_slab, gables[2];
+        world::Transform held;
+        world::RopeSettings rope;
+        bool clear = false; // the straight way between its ends misses the roof
+        float top_end = 0.0f; // how high its far end is held
+    };
+    std::vector<Roof> all(roofs);
+    // Does the world segment a-b pass within `pad` of the box?
+    const auto crosses = [](const RopeSolid& box, const Vec3& a, const Vec3& b, float pad) {
+        const Vec3 c{static_cast<float>(box.center.x), static_cast<float>(box.center.y), static_cast<float>(box.center.z)};
+        const Vec3 from = rotate(conjugate(box.rotation), a - c), way = rotate(conjugate(box.rotation), b - c) - from;
+        const float begin[3] = {from.x, from.y, from.z}, by[3] = {way.x, way.y, way.z};
+        const float e[3] = {box.half.x + pad, box.half.y + pad, box.half.z + pad};
+        float enter = 0.0f, leave = 1.0f;
+        for (u32 axis = 0; axis < 3; ++axis) {
+            if (std::fabs(by[axis]) < 1.0e-9f) {
+                if (std::fabs(begin[axis]) >= e[axis]) return false;
+                continue;
+            }
+            float t0 = (-e[axis] - begin[axis]) / by[axis], t1 = (e[axis] - begin[axis]) / by[axis];
+            if (t0 > t1) std::swap(t0, t1);
+            enter = std::max(enter, t0);
+            leave = std::min(leave, t1);
+        }
+        return enter < leave;
+    };
+    u32 clear_ways = 0;
+    for (u32 k = 0; k < roofs; ++k) {
+        Roof& r = all[k];
+        const double ox = 24.0 * static_cast<double>(k % 32), oz = 16.0 * static_cast<double>(k / 32);
+        const float pitch = rnd(0.2f, 0.9f), slab_long = rnd(0.8f, 1.6f), wide = rnd(1.0f, 2.5f);
+        r.shed.center = {ox, 1.25, oz};
+        // (Its walls stand where the slabs come down to its top, and its open gable ends are well clear of the
+        // line: the only way under the slabs is through them.)
+        const float eaves = 1.95f * slab_long * std::cos(pitch) - 0.05f;
+        r.shed.half = {wide + 6.0f, 1.25f, eaves};
+        r.near_slab.center = {ox, 2.5 + static_cast<double>(slab_long * std::sin(pitch)), oz + static_cast<double>(slab_long * std::cos(pitch)) * 0.95};
+        r.near_slab.half = {wide + 6.2f, rnd(0.03f, 0.15f), slab_long};
+        r.near_slab.rotation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, pitch);
+        r.far_slab = r.near_slab;
+        r.far_slab.center.z = oz - (r.near_slab.center.z - oz);
+        r.far_slab.rotation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -pitch);
+        const world::EntityId base = 1000 + 8 * k;
+        GIANT_CHECK(ropes.set_solid(base, r.shed) && ropes.set_solid(base + 1, r.near_slab) && ropes.set_solid(base + 2, r.far_slab));
+        // (And a wall in each gable end, up past the ridge: a loose rope whipping about gets in by no open end.)
+        RopeSolid gable;
+        gable.half = {0.1f, 1.5f, eaves};
+        for (u32 side = 0; side < 2; ++side) {
+            gable.center = {ox + static_cast<double>(wide + 5.9f) * (side == 0 ? 1.0 : -1.0), 4.0, oz};
+            r.gables[side] = gable;
+            GIANT_CHECK(ropes.set_solid(base + 3 + side, gable));
+        }
+        // A line from one side to the other: its ends at heights of their own, off to a side, crossing askew, slack from taut to loops.
+        const Vec3 from{rnd(-wide, wide), rnd(1.5f, 7.0f), eaves + rnd(0.5f, 2.5f)};
+        const Vec3 to{rnd(-wide, wide), rnd(1.5f, 7.0f), -eaves - rnd(0.5f, 2.5f)};
+        r.held.position = {ox + static_cast<double>(from.x), static_cast<double>(from.y), oz + static_cast<double>(from.z)};
+        r.held.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, rnd(-3.14f, 3.14f)); // the entity turned any way: its `end` is in its own space
+        r.rope.end = rotate(conjugate(r.held.rotation), to - from);
+        r.rope.slack = rnd(1.02f, 2.6f);
+        r.rope.thickness = rnd(0.01f, 0.2f);
+        r.rope.hold_end = k % 5 != 4; // one in five with its far end free
+        r.top_end = to.y;
+        const Vec3 a{static_cast<float>(r.held.position.x), from.y, static_cast<float>(r.held.position.z)};
+        const Vec3 b = a + (to - from);
+        const float pad = 0.5f * r.rope.thickness + 0.02f;
+        r.clear = r.rope.hold_end && !crosses(r.shed, a, b, pad) && !crosses(r.near_slab, a, b, pad) && !crosses(r.far_slab, a, b, pad);
+        clear_ways += r.clear ? 1u : 0u;
+        ropes.set(k + 1, r.rope, r.held);
+    }
+    const Ropes::Ground flat = [](double, double) { return std::optional<double>(0.0); };
+    // (The first frames shorter than a step, as on a fast screen: the lines are laid among the solids on the first.)
+    for (int f = 0; f < 8; ++f) ropes.step(1.0 / 144.0, {}, {}, &flat);
+    u32 threaded_clear = 0, in_roof = 0, awake = 0, on_roof = 0, in_attic = 0, aloft = 0, looked = 0;
+    float worst = 0.0f;
+    const auto look = [&](bool last) {
+        threaded_clear = in_roof = awake = on_roof = in_attic = aloft = looked = 0;
+        worst = 0.0f;
+        for (u32 k = 0; k < roofs; ++k) {
+            const Roof& r = all[k];
+            const Ropes::Line& line = *ropes.find(k + 1);
+            // (A line with the roof in its straight way may run through it: that is the rule.)
+            if (!r.clear && line.threaded() > 0) continue;
+            if (line.threaded() > 0) {
+                ++threaded_clear;
+                std::printf("    roof %u%s: runs through %u solids (slack %.2f, thickness %.3f, pitch of ends %.2f %.2f)\n", k, last ? "" : " at first", line.threaded(), static_cast<double>(r.rope.slack), static_cast<double>(r.rope.thickness), r.held.position.y, static_cast<double>(r.rope.end.y));
+            }
+            const float deep = std::max({deepest(ropes, k + 1, r.shed), deepest(ropes, k + 1, r.near_slab), deepest(ropes, k + 1, r.far_slab), deepest(ropes, k + 1, r.gables[0]), deepest(ropes, k + 1, r.gables[1])});
+            worst = std::max(worst, deep);
+            if (deep > 0.002f) {
+                ++in_roof;
+                std::printf("    roof %u%s: %.4f m inside (slack %.2f, thickness %.3f)\n", k, last ? "" : " at first", static_cast<double>(deep), static_cast<double>(r.rope.slack), static_cast<double>(r.rope.thickness));
+            }
+            // Nor in the room under the slabs (over the shed's top, under both slabs' undersides).
+            for (u32 i = 0; i < line.points().size(); ++i) {
+                const Vec3 p = at(line, i, r.held);
+                const Vec3 c{static_cast<float>(r.shed.center.x), 0.0f, static_cast<float>(r.shed.center.z)};
+                if (std::fabs(p.x - c.x) >= r.shed.half.x || std::fabs(p.z - c.z) >= r.shed.half.z || p.y <= 2.5f) continue;
+                const RopeSolid& slab = p.z >= c.z ? r.near_slab : r.far_slab;
+                const Vec3 sc{static_cast<float>(slab.center.x), static_cast<float>(slab.center.y), static_cast<float>(slab.center.z)};
+                const Vec3 q = rotate(conjugate(slab.rotation), p - sc);
+                if (q.y < -slab.half.y && std::fabs(q.z) < slab.half.z) {
+                    ++in_attic;
+                    if (last) std::printf("    roof %u: point %u under the roof's slab\n", k, i);
+                    break;
+                }
+            }
+            // Nor held up in the air: none of it above its own ends and the roof's top.
+            const float top = std::max({static_cast<float>(r.held.position.y), r.rope.hold_end ? r.top_end : 0.0f, 5.5f}) + r.rope.thickness + 0.3f;
+            for (u32 i = 0; last && i < line.points().size(); ++i) {
+                if (at(line, i, r.held).y <= top) continue;
+                ++aloft;
+                std::printf("    roof %u: point %u is %.2f m up, above its ends and the roof\n", k, i, static_cast<double>(at(line, i, r.held).y));
+                break;
+            }
+            ++looked;
+            awake += line.asleep() ? 0u : 1u;
+            on_roof += line.touching() > 0 ? 1u : 0u;
+        }
+    };
+    look(false);
+    // A minute of calm air and most rest; one still on its way down a roof is given its time.
+    float took = 62.0f;
+    run(ropes, {}, took, &flat);
+    for (; took < 300.0f && ropes.stats().asleep < roofs; took += 5.0f) run(ropes, {}, 5.0f, &flat);
+    look(true);
+    std::printf("    %u roofs, %u lines looked at (the rest run through their roof, as their straight way does), %u up in the air\n", roofs, looked, aloft);
+    std::printf("    %u roofs, %u lines with a clear straight way: %u run through a roof, %u inside one (deepest %.4f m), %u under a roof's slabs, %u lie on one, %u still awake, %llu resets\n",
+                roofs, clear_ways, threaded_clear, in_roof, static_cast<double>(worst), in_attic, on_roof, awake, static_cast<unsigned long long>(ropes.stats().resets));
+    GIANT_CHECK(roofs < 100 || (clear_ways * 3 >= roofs && looked * 2 >= roofs)); // the test tests something
+    GIANT_CHECK(threaded_clear == 0 && in_roof == 0 && in_attic == 0 && aloft == 0 && ropes.stats().resets == 0);
+    GIANT_CHECK(awake == 0 && took < 300.0f);
+    // And where each rests it lies: stirred awake, none has further to fall (one that tired while its slack still
+    // worked between two holds settles a hand's width more, no line is left in the air or part way down a roof).
+    const auto height = [&](u32 k) {
+        const Ropes::Line& line = *ropes.find(k + 1);
+        float sum = 0.0f;
+        for (u32 i = 0; i < line.points().size(); ++i) sum += at(line, i, all[k].held).y;
+        return sum / static_cast<float>(line.points().size());
+    };
+    std::vector<float> lay(roofs);
+    for (u32 k = 0; k < roofs; ++k) lay[k] = height(k);
+    for (u32 k = 0; k < roofs; ++k) ropes.push(all[k].shed.center, 30.0f, {0.0f, 1.0e-4f, 0.0f});
+    u32 woken = 0;
+    for (u32 k = 0; k < roofs; ++k) woken += ropes.find(k + 1)->asleep() ? 0u : 1u;
+    GIANT_CHECK(woken == roofs);
+    run(ropes, {}, 5.0f, &flat);
+    u32 sank = 0, settled = 0;
+    float furthest = 0.0f;
+    for (u32 k = 0; k < roofs; ++k) {
+        const float fell = lay[k] - height(k);
+        furthest = std::max(furthest, fell);
+        settled += fell > 0.05f ? 1u : 0u;
+        if (fell > 0.25f) {
+            ++sank;
+            std::printf("    roof %u: stirred, it sank %.3f m more\n", k, static_cast<double>(fell));
+        }
+    }
+    std::printf("    all at rest after %.0f s; stirred awake, %u settle more than 5 cm in five seconds (the most %.3f m)\n", static_cast<double>(took), settled, static_cast<double>(furthest));
+    GIANT_CHECK(sank == 0 && settled * 100 <= std::max(roofs, 100u));
+    // And stirred, each is still where it may be.
+    look(true);
+    GIANT_CHECK(threaded_clear == 0 && in_roof == 0 && in_attic == 0 && aloft == 0 && ropes.stats().resets == 0);
+}
+
+GIANT_TEST("rope solids: a house set down over a resting rope lifts it onto its roof") {
+    Ropes ropes;
+    world::RopeSettings s;
+    s.end = {6.0f, 0.0f, 0.0f};
+    s.slack = 1.1f;
+    world::Transform held;
+    held.position = {0.0, 3.0, 0.0};
+    ropes.set(1, s, held);
+    run(ropes, {}, 20.0f);
+    GIANT_CHECK(ropes.find(1)->asleep());
+    const float low = at(*ropes.find(1), static_cast<u32>(ropes.find(1)->points().size() / 2), held).y;
+    // A wall whose top is over the rope's middle (under its ends), and a thin slab sunk into that top.
+    RopeSolid wall, slab;
+    wall.center = {3.0, static_cast<double>(low) - 0.9, 0.0};
+    wall.half = {0.8f, 1.0f, 2.0f};
+    slab.center = {3.0, static_cast<double>(low) + 0.11, 0.0};
+    slab.half = {1.0f, 0.02f, 2.2f};
+    GIANT_CHECK(ropes.set_solid(10, wall) && ropes.set_solid(11, slab) && !ropes.find(1)->asleep());
+    run(ropes, {}, 30.0f);
+    const Ropes::Line& line = *ropes.find(1);
+    const float mid = at(line, static_cast<u32>(line.points().size() / 2), held).y;
+    std::printf("    its middle hung at %.3f m; the slab's top is at %.3f m; it lies at %.3f m\n", static_cast<double>(low), static_cast<double>(low) + 0.13, static_cast<double>(mid));
+    GIANT_CHECK(line.threaded() == 0 && deepest(ropes, 1, wall) < 0.002f && deepest(ropes, 1, slab) < 0.002f);
+    GIANT_CHECK(mid > low + 0.13f && line.touching() > 0 && ropes.stats().resets == 0);
 }
 
 GIANT_TEST("rope solids: a thin wall is not jumped at speed, a turned box and a turned rope agree, bad ones are refused") {

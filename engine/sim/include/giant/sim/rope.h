@@ -132,6 +132,8 @@ public:
         // Points against a solid at the last step, and the solids in its reach.
         u32 touching() const { return m_touching; }
         u32 solids() const { return static_cast<u32>(m_solids.size()); }
+        /// How many solids it was made running through (they do not keep it out).
+        u32 threaded() const { return static_cast<u32>(m_threaded.size()); }
 
     private:
         friend class Ropes;
@@ -141,7 +143,7 @@ public:
         float advance(float dt, const Vec3& gravity, const Vec3& wind, const Vec3& up, float air_density, u32 iterations);
         void bound();
         void reset(const Vec3& down);
-        void wake() { m_asleep = false; m_still_steps = 0; m_slow_steps = 0; m_look_steps = 0; m_looks_still = 0; }
+        void wake() { m_asleep = false; m_still_steps = 0; m_slow_steps = 0; m_look_steps = 0; m_looks_still = 0; m_calm_steps = 0; m_low = k_no_low; }
 
         world::RopeSettings m_settings;
         float m_length = 0.0f;
@@ -159,10 +161,15 @@ public:
         bool m_asleep = false;
         u32 m_still_steps = 0;
         u32 m_slow_steps = 0;
+        u32 m_let_out = 0; // steps left in which a point that began a step inside a solid is let out through others
+        static constexpr float k_no_low = 1.0e30f;
+        float m_low = k_no_low; // the lowest its points' mean height has been since it was last stirred
+        u32 m_calm_steps = 0;  // awake in calm air since it was last stirred (it tires)
         u32 m_look_steps = 0;  // since it was last looked at where it lies
         u32 m_looks_still = 0; // looks running that found it where it lay
         std::vector<Vec3> m_snapshot; // where it lay at the last look
         std::vector<Vec3> m_scratch;  // a step's working copy
+        std::vector<Vec3> m_safe;     // a step's start: where each point was last out of every solid
         Vec3 m_run{1.0f, 0.0f, 0.0f}; // the way it ran from its first point when last bounded,
         Quat m_turn;                  // and its pose's frame there
         u32 m_grounded = 0;
@@ -245,7 +252,7 @@ private:
     bool m_solids_all_stale = false;      // every line is to gather afresh (the list was cleared): no need to look for which
     void wake_near(const RopeSolid& solid);
     void gather(Line& line, const world::Transform& place);
-    void thread(Line& line);
+    void thread(Line& line, const Vec3& up);
     RopeStats m_stats;
 };
 
