@@ -4949,9 +4949,9 @@ GIANT_TEST("render: d3d12 the aurora: green curtains in the night sky, none at 0
         long lit = 0, red = 0, green = 0, blue = 0;
     };
     // What the aurora adds to the stars' sky, over four ways round.
-    const auto seen = [&](float aurora, double time, float pitch) {
+    const auto seen = [&](float aurora, double time, float pitch, int first = 0, int ways = 4) {
         Seen out;
-        for (int way = 0; way < 4; ++way) {
+        for (int way = first; way < first + ways; ++way) {
             frame.sky.time = time;
             frame.sky.aurora = 0.0f;
             const std::vector<u8> bare = draw(pitch, 90.0f * static_cast<float>(way));
@@ -4961,7 +4961,9 @@ GIANT_TEST("render: d3d12 the aurora: green curtains in the night sky, none at 0
             if (bare.size() != usize{k_w} * k_h * 4 || with.size() != bare.size()) return out;
             for (usize i = 0; i < with.size(); i += 4) {
                 const int r = with[i] - bare[i], g = with[i + 1] - bare[i + 1], b = with[i + 2] - bare[i + 2];
-                GIANT_CHECK(r >= -2 && g >= -2 && b >= -2); // (it only adds light)
+                // (It only adds light; told by the green, as the tone mapper's toe takes a little of a
+                // pixel's blue or red where the green grows.)
+                GIANT_CHECK(g >= -2);
                 out.lit += g > 24 ? 1 : 0;
                 out.red += std::max(r, 0);
                 out.green += std::max(g, 0);
@@ -4991,6 +4993,34 @@ GIANT_TEST("render: d3d12 the aurora: green curtains in the night sky, none at 0
     const Seen day = seen(1.0f, 100.0, 50.0f);
     GIANT_CHECK(day.lit == 0 && day.green == 0);
     frame.sky.stars = 10.0f;
+    // It lies towards the pole of the stars' frame: with the pole 60 degrees up over -z (north), a
+    // faint display stands in the north's sky and not the south's.
+    const float pole_up = degrees_to_radians(60.0f);
+    frame.sky.celestial = {Vec3{1.0f, 0.0f, 0.0f}, Vec3{0.0f, -std::cos(pole_up), -std::sin(pole_up)},
+                           Vec3{0.0f, std::sin(pole_up), -std::cos(pole_up)}};
+    const Seen north = seen(0.3f, 100.0, 25.0f, 0, 1);
+    const Seen south = seen(0.3f, 100.0, 25.0f, 2, 1);
+    std::printf("aurora: faint green to the north %ld, to the south %ld\n", north.green, south.green);
+    GIANT_CHECK(north.green > 0 && north.green > south.green * 2);
+    // Looking along the curtains (east), where they fold back over each other: no dark specks in
+    // them (a pixel under half of the lit ones over and under it), which a crossing search that
+    // stalls leaves.
+    frame.sky.aurora = 1.0f;
+    const std::vector<u8> along = draw(25.0f, 90.0f);
+    long specks = 0, bright = 0;
+    for (u32 y = 1; y + 1 < k_h && along.size() == usize{k_w} * k_h * 4; ++y) {
+        for (u32 x = 0; x < k_w; ++x) {
+            const int over = along[((y - 1) * k_w + x) * 4 + 1], here = along[(y * k_w + x) * 4 + 1],
+                      below = along[((y + 1) * k_w + x) * 4 + 1];
+            if (over > 80 && below > 80) {
+                ++bright;
+                specks += here * 2 < std::min(over, below) ? 1 : 0;
+            }
+        }
+    }
+    std::printf("aurora: along the curtains %ld lit pixels, %ld specks\n", bright, specks);
+    GIANT_CHECK(bright > 50 && specks * 50 < bright);
+    frame.sky.celestial = {Vec3{1.0f, 0.0f, 0.0f}, Vec3{0.0f, 1.0f, 0.0f}, Vec3{0.0f, 0.0f, 1.0f}};
     // It moves: a quarter of an hour on, the curtains hang elsewhere.
     frame.sky.aurora = 1.0f;
     frame.sky.time = 100.0;

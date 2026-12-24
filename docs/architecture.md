@@ -3112,18 +3112,24 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   moon's light at night) plus a little of the sky's, brightest round the
   sun, never hiding all behind them, each fibre size given way to the map's
   mean where a pixel spans its texels (no shimmer at the horizon), off with
+  the clouds, under a shut deck and from above their height.
   The aurora (`Weather::aurora`, 0 by default; `aurora_light` in
   sky_common.slang, added to the night's sky beside the stars and veiled by
-  the high cloud as they are): five curtains standing in the world from
-  97 km up to some 290 over a round earth, each a wavy line over the ground
-  lying east to west, towards the pole of the stars' frame and overhead at
-  strength 1. Where the view ray crosses over a line between the curtains'
-  foot and top is found with a bracketed secant (no steps through the sky, so
-  no bands), and the light taken by the ray's height there: green from the
-  foot, a violet hem in a strong display, red far above, brighter where the
-  ray runs along the curtain, in fine rays with ragged feet. No light on the
-  ground from it yet, and none in mirrors.
-  the clouds, under a shut deck and from above their height. The rainbow
+  the high cloud as they are, so it needs the scene's clock or `Sky::stars`
+  set): five curtains standing in the world from 97 km up to some 290 over a
+  round earth, each a wavy line over the ground lying east to west, towards
+  the pole of the stars' frame and overhead at strength 1. Where the view ray
+  crosses over a line between the curtains' foot and top is found, not
+  stepped through (no bands): the stretch is cut in eight, the waves taken once
+  at the cuts for all five lines, and each change of side closed in on with
+  four Illinois steps and one of Newton's, so a curtain folded back along the view shows each of
+  its faces (a first version took one crossing a curtain and lost the folds'
+  bright edges looking along them). The light is taken by the ray's height
+  there: green from the foot, a violet hem in a strong display, red far
+  above, brighter where the ray runs along the curtain, in fine rays with
+  ragged feet, fading out just over the horizon. Flat mirrors show it as they
+  show the stars; no light on the ground from it yet, and none in water.
+  The rainbow
   (`Weather::rainbow`, 1 by default; `rainbow` in sky_common.slang, after the
   clouds and fog in `under_sky`) is light added round the point opposite the
   sun where rain falls (`Sky::rain`) in the sun's light (the cloud shadow a
