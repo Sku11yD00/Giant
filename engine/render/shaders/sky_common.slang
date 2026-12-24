@@ -1964,7 +1964,7 @@ static const float k_rainbow_light = 0.024; // of the sun's light, at the bow's 
 static const float k_rainbow_from = 150.0;  // metres: nearer than this no bow is seen before a thing
 static const float k_rainbow_whole = 1500.0; // and from here it is whole (rain enough before it)
 static const float k_rainbow_tint = 0.45;    // how far what is behind a band is tinted its colour
-static const float k_rainbow_tint_warm = 0.75; // and behind its yellow to red
+static const float k_rainbow_tint_warm = 0.85; // and behind its yellow to red
 
 // The colour across a bow: `u` 0 at its violet edge to 1 at its red.
 float3 rainbow_colors(float u) {
