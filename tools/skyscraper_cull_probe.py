@@ -42,6 +42,9 @@ if os.environ.get("PROBE_SOUND") != "1":
     os.environ["SDL_AUDIO_DRIVER"] = "dummy"
 
 FLOORS = int(os.environ.get("SKY_FLOORS", "40"))
+# Modular tiles: every wall, slab and facade piece longer than this many metres is cut into pieces no
+# longer (as a game's modular kit builds a floor), so each has bounds of its own (0: whole pieces).
+TILE = float(os.environ.get("SKY_TILE", "0"))
 COMPLEX = int(os.environ.get("SKY_COMPLEX", "3"))
 STOREY = 3.6          # floor to floor
 SLAB = 0.3
@@ -200,7 +203,32 @@ def floor_kit(glass, lamps_cast=True, lamp_on=True, door_x=None):
                       lamp={"kind": "point", "on": lamp_on, "intensity": 2.5, "range": 10.0, "color": [1, 1, 1],
                             "offset": [0, -0.5, 0], "source_radius": 0.1, "shadows": lamps_cast}))
         lamps += 1
-    return p, lamps
+    return tiled(p), lamps
+
+
+def tiled(pieces):
+    """Cuts cubes longer than TILE metres along x and z into equal pieces no longer (TILE 0: as they are)."""
+    if TILE <= 0:
+        return pieces
+    out = []
+    for q in pieces:
+        if q.get("shape") != "cube" or "lamp" in q:
+            out.append(q)
+            continue
+        sx, sy, sz = q["scale"]
+        nx, nz = max(1, math.ceil(sx / TILE - 1e-6)), max(1, math.ceil(sz / TILE - 1e-6))
+        if nx == 1 and nz == 1:
+            out.append(q)
+            continue
+        x0, y0, z0 = q["position"]
+        for i in range(nx):
+            for k in range(nz):
+                t = dict(q)
+                t["name"] = f"{q['name']}_{i}_{k}"
+                t["position"] = [round(x0 - sx / 2 + (i + 0.5) * sx / nx, 3), y0, round(z0 - sz / 2 + (k + 0.5) * sz / nz, 3)]
+                t["scale"] = [round(sx / nx, 3), sy, round(sz / nz, 3)]
+                out.append(t)
+    return out
 
 
 def main() -> int:
@@ -276,6 +304,12 @@ def main() -> int:
         g = tool("get_engine_info").get("gpu", {})
         r = {"view": label, **c, "frame_median_ms": fs.get("median_ms"), "frame_worst_ms": fs.get("worst_ms"),
              "gpu_ms": g.get("frame_ms"), **(extra or {})}
+        if editor.typicals:  # the typical frame's phases (CPU, ms): where a slow frame goes
+            _, phases, cpu_ms = editor.typicals[-1]
+            if isinstance(phases, dict):
+                r["cpu_ms"] = cpu_ms
+                r["phases"] = dict(sorted(((k, v) for k, v in phases.items() if isinstance(v, (int, float))),
+                                          key=lambda kv: -kv[1])[:8])
         if passes and real:
             pm = editor.gpu_passes(20)
             r["passes"] = {k: round(v, 3) for k, v in sorted(pm.items(), key=lambda kv: -kv[1])[:14]}
@@ -692,6 +726,8 @@ def main() -> int:
                 if not with_light_occlusion(True):
                     note("popping: this editor has no light_occlusion setting")
                     return
+                # Pictures compared frame for frame: nothing that settles over time (the eye, bounce light).
+                tool("set_render_settings", {"auto_exposure": False, "gi": False})
                 every, _ = walk("every", False)
                 again, _ = walk("again", False)
                 hid, counts = walk("hide", True)
@@ -709,6 +745,7 @@ def main() -> int:
                     problem(f"hiding lamps changes the picture while moving: stop {worst_stop}, "
                             f"{change[worst_stop][0]:.2f}/255 on average (noise {floor_:.2f})")
                 with_light_occlusion(True)
+                tool("set_render_settings", {"auto_exposure": True, "gi": True})
                 time_at(12.0)
             safe("popping", popping)
 
