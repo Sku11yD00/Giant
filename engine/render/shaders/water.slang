@@ -1984,37 +1984,36 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // (At least a little: clear water over the sky still hides it, as the
     // sky behind is light post has not exposed.)
     const float3 extinction = max(look.absorption + look.turbidity * k_scatter_per_turbidity, float3(1e-3, 1e-3, 1e-3));
-    // (Too deep for any of what is under it to show, a part in 4000 at the most of the clearest colour, as
-    // nearly all of an open sea is: its bend not worked out, nor what it would show read. A fall's sheet
-    // is never that deep.)
-    const float least = min(extinction.r, min(extinction.g, extinction.b));
-    const bool shows_through = sheet || least * straight_full < 8.3;
-    int2 bent_px = pixel;
-    float under_z = straight_z;
+    const float3 t_wavy = refract(v, n, 1.0 / 1.33);
     // (Against the surface as it lies: a sloping river's own lean is no wave.)
     const float3 t_still = refract(v, normalize(float3(-lie.x, 1.0, -lie.y)), 1.0 / 1.33);
-    if (shows_through) {
-        const float3 t_wavy = refract(v, n, 1.0 / 1.33);
-        const float3 bed = p + v * straight_through + (t_wavy - t_still) * straight_through;
-        const float4 bed_clip = to_clip(f, bed);
-        if (bed_clip.w > 1e-4) {
-            const float2 bed_uv = bed_clip.xy / bed_clip.w * float2(0.5, -0.5) + 0.5;
-            const float2 size = float2(f.width, f.height);
-            bent_px = int2(clamp(bed_uv * size, float2(0.0, 0.0), size - 1.0));
-        }
-        // (Scales along the view: the scene's, and the surface's own, as a view-space z.)
-        under_z = scene_scale(f, depth, bent_px);
-        if (under_z <= own_view_z) {
-            bent_px = pixel; // the bent pixel shows something above the water: the straight one
-            under_z = straight_z;
-        }
+    const float3 bed = p + v * straight_through + (t_wavy - t_still) * straight_through;
+    const float4 bed_clip = to_clip(f, bed);
+    int2 bent_px = pixel;
+    if (bed_clip.w > 1e-4) {
+        const float2 bed_uv = bed_clip.xy / bed_clip.w * float2(0.5, -0.5) + 0.5;
+        const float2 size = float2(f.width, f.height);
+        bent_px = int2(clamp(bed_uv * size, float2(0.0, 0.0), size - 1.0));
+    }
+    // (Scales along the view: the scene's, and the surface's own, as a view-space z.)
+    float under_z = scene_scale(f, depth, bent_px);
+    if (under_z <= own_view_z) {
+        bent_px = pixel; // the bent pixel shows something above the water: the straight one
+        under_z = straight_z;
     }
     // The distance through the water to what is seen (the view's slant kept).
     // (A fall's sheet is no deeper than itself, thinner as it breaks up: the rock behind shows through its lip.)
     const float through_all = under_z >= 1.0e37 ? 1.0e6 : max(under_z - own_view_z, 0.0) * (distance / max(own_view_z, 1e-6));
     const float through_water = sheet ? min(through_all, lerp(k_sheet_thick, 0.25 * k_sheet_thick, sheet_broken)) : through_all;
-    const float3 transmitted = shows_through ? exp(-extinction * through_water) : float3(0.0, 0.0, 0.0);
-    const float3 seen = shows_through ? light.Load(int3(bent_px, 0)).rgb : float3(0.0, 0.0, 0.0);
+    // (Too deep for any of what is under it to show, a part in 4000 at the most of the clearest colour, as
+    // nearly all of an open sea is: what it would show not read.)
+    const bool shows_through = min(extinction.r, min(extinction.g, extinction.b)) * through_water < 8.3;
+    float3 transmitted = float3(0.0, 0.0, 0.0);
+    float3 seen = float3(0.0, 0.0, 0.0);
+    [branch] if (shows_through) {
+        transmitted = exp(-extinction * through_water);
+        seen = light.Load(int3(bent_px, 0)).rgb;
+    }
     // The sun (or the moon) here: its shadows and the clouds'.
     const float3 l = f.sun_direction.xyz;
     // (The 2 x 2 filter with no soft edge where there are waves: they break a shadow's edge up, and the
@@ -2409,7 +2408,6 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                     ray = clamp(1.0 / max(nearness, 1e-9) - to_here, k_planar_ray_least, k_planar_ray_sky);
                 }
             }
-            bool looks_empty = false; // (none of the looks below saw anything drawn)
             // The mirrored view along the waves' mirror direction, smeared by the ripples too small to draw:
             // seven looks, five spread up and down the way the surface's tilt throws the image (twice the
             // tilt: a reflection on rough water is a streak toward the eye) and two to the sides, by how much
@@ -2467,7 +2465,6 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                         drawn += covered;
                     }
                 }
-                looks_empty = weighed > 0.0 && drawn <= 0.0;
                 if (drawn > 1e-4) {
                     // (Faded out over the image's last tenth: its box's edge was a hard line where the voxel
                     // cone's blocky light took over. Looks that saw nothing drawn leave their share to the sky.)
@@ -2513,35 +2510,6 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                         }
                         empty_to = 0.9 * max(e.planar_far - length(p - mirrored_eye), 0.0) * bend * on_plane * empty * empty;
                     }
-                }
-            }
-            // Where the waves turn the mirror direction further than that (a choppy sea, all over): the
-            // ray from here is no ray of the mirrored view's, but each point along it is in that view
-            // somewhere, on a line across its image from this point's own texel to the direction's. Nine
-            // of them, evenly spaced as the mirrored eye sees them, out to as far as it drew: where
-            // none shows anything drawn, nor any of the looks round the direction above, the cone starts
-            // past them all. (An open sea mirrors the sky nearly all over, and the cone found that out
-            // by all its steps: 1.6 ms of a screen of it, PC water_cost4.)
-            const float to_eye = length(p - mirrored_eye);
-            const float reach = e.planar_far - to_eye;
-            if (empty_to <= 0.0 && looks_empty && r_up.y > 0.0 && reach > 0.0 && traced_shows) {
-                Texture2D<float> image_depth = read_texture_float(e.planar_depth);
-                uint image_w, image_h;
-                image_depth.GetDimensions(image_w, image_h);
-                const float2 size = float2(image_w, image_h);
-                const float most = reach / (to_eye + reach);
-                bool clear = true;
-                [loop] for (int at = 0; at < 9 && clear; ++at) {
-                    const float u = most * float(at) * 0.125;
-                    const float3 along = p + r_up * (to_eye * u / max(1.0 - u, 1e-3));
-                    const float3 under = along - e.planar_plane.xyz * (2.0 * (dot(e.planar_plane.xyz, along) + e.planar_plane.w));
-                    const float4 clip = to_clip(f, under);
-                    const float2 uv = float2(0.5 - 0.5 * clip.x / max(clip.w, 1e-4), 0.5 - 0.5 * clip.y / max(clip.w, 1e-4));
-                    clear = clip.w > 1e-4 && all(uv >= e.planar_box.xy) && all(uv <= e.planar_box.zw) &&
-                            !(image_depth.Load(int3(int2(floor(uv * size)), 0)) > 0.0);
-                }
-                if (clear) {
-                    empty_to = 0.9 * reach * on_plane;
                 }
             }
         }

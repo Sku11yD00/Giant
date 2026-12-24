@@ -7878,7 +7878,8 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     const usize looks_at = aligned(indices_at + batch.indices.size() * sizeof(u32));
     const usize waves_at = aligned(looks_at + batch.looks.size() * sizeof(gpu::WaterLook));
     // What stands in the water: right after the waves (the shader finds it there: no room in the
-    // push), a count then the nearest k_max_water_obstacles, camera-relative.
+    // push), a count and a circle round all they reach, then the nearest k_max_water_obstacles,
+    // camera-relative.
     const usize obstacles_at = aligned(waves_at + waves.size() * sizeof(gpu::WaterWave));
     const u32 obstacle_count =
         static_cast<u32>(std::min<usize>(frame.water_obstacles.size(), k_max_water_obstacles));
