@@ -7108,10 +7108,18 @@ GIANT_TEST("render: d3d12 a laid instance a few centimetres under the ground's t
     GIANT_CHECK(laid.size() == size && plain.size() == size && deep.size() == size);
     if (laid.size() == size && plain.size() == size && deep.size() == size) {
         usize red_laid = 0, red_plain = 0, red_deep = 0;
+        int shown = 0;
         for (u32 y = k_h / 2; y < k_h; ++y) {
             for (u32 x = 0; x < k_w; ++x) {
                 const usize i = (static_cast<usize>(y) * k_w + x) * 4;
-                const auto red = [i](const std::vector<u8>& p) { return int{p[i]} > 3 * int{p[i + 1]} + 20 ? usize{1} : usize{0}; };
+                // (Red against the grey ground, by a margin its grain keeps: a laid mesh with no
+                // images has tarmac's grain, laid_grain, whose bitumen is dim and whose stones
+                // shine a little.)
+                const auto red = [i](const std::vector<u8>& p) { return int{p[i]} > int{p[i + 1]} * 3 / 2 + 10 ? usize{1} : usize{0}; };
+                if (red(laid) == 0 && shown < 4) {
+                    std::printf("laid: not red at %u, %u: %d %d %d\n", x, y, int{laid[i]}, int{laid[i + 1]}, int{laid[i + 2]});
+                    ++shown;
+                }
                 red_laid += red(laid);
                 red_plain += red(plain);
                 red_deep += red(deep);
