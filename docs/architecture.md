@@ -6174,9 +6174,21 @@ damped spring per part toward where the pose puts it, driven by how the
 body's motion through the world speeds up and slows down (moving at a
 steady speed, walking or running, it sits where the pose puts it; a start,
 stop, turn or landing swings it), a giant's swinging slower by the square
-root of her height and straying as far for her size; growing and teleports
-(faster than 60 heights a second) shake nothing. Sub-steps are short
-enough for the spring to stay stable at any size. A soft joint, by name
+root of her height, but only as far as her motion plays slower (a grown
+one's clips play 1 / sqrt(size) as fast; one scaled but played at a
+person's pace swings at it, or every step would throw her soft parts to
+their reach and hold them there), and straying as far for her size;
+growing, shrinking (the swing kept as it was for her size, within her
+reach) and teleports (faster than 60 heights a second) shake nothing, nor
+does a growth pulse's swell (the springs follow the pose without it; the
+pulse's own kick swings them). A kick lands at the end of the time since
+the character was last posed, so one standing still a while is not swung a
+quarter second in one frame. Sub-steps are short enough for the spring to
+stay stable at any size. Stress tests: random frame times (0, NaN,
+seconds), sizes (0.0001 to 100,000), settings, jumps and kicks stay finite
+and within reach; a stop swings as far and as long at 20 to 240 frames a
+second and through a half-second hitch; a spring costs about 0.1
+microseconds a frame (release, 10,000 of them 1.2 ms). A soft joint, by name
 (`geometry::soft_joint_name`, by whole words: CC's breasts, a rig's glute
 or belly joints; not "Breastplate" or "Button"), moves itself and what
 hangs under it. Buttocks, belly and thighs have no joints on the usual

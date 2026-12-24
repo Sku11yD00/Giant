@@ -969,6 +969,11 @@ void AnimationState::advance(double seconds) {
             const float tempo = tempo_of(id);
             if (std::isfinite(tempo)) own *= static_cast<double>(std::clamp(tempo, 0.01f, 100.0f));
         }
+        {
+            const float speed = std::fabs(a->player.speed());
+            const float played = static_cast<float>(own / seconds) * (a->matching || !std::isfinite(speed) ? 1.0f : speed);
+            a->jiggle_tempo = std::isfinite(played) ? played : 1.0f;
+        }
         if (a->held_pose) {
             // Its clip's time moves on underneath, but that changes nothing shown: no pose to work out.
             if (!a->matching) a->player.advance(static_cast<float>(own), a->skinned->clips);
@@ -1141,6 +1146,21 @@ void AnimationState::pose(Timed timed) {
                         anim::model_matrices(s.skeleton, a.local, a.model);
                     }
                 }
+                // Swelling (a growth pulse): the pose without it too, for the soft parts' springs to
+                // follow (the swell is no motion to them; jiggle.h).
+                a.unswelled.clear();
+                if (!a.held_pose && !a.swell.empty() && a.interval <= k_jiggle_most_interval) {
+                    a.unswelled_local = a.local;
+                    for (const auto& [joint, factor] : a.swell) {
+                        if (joint < a.unswelled_local.size()) a.unswelled_local[joint].scale = a.unswelled_local[joint].scale * (1.0f / factor);
+                    }
+                    a.unswelled.resize(a.model.size());
+                    if (a.reaching) {
+                        anim::apply_reach(s.skeleton, a.reach_joints, a.reach, a.unswelled_local, a.unswelled);
+                    } else {
+                        anim::model_matrices(s.skeleton, a.unswelled_local, a.unswelled);
+                    }
+                }
                 // Jiggle (jiggle.h) only for one posed often (near: not small on screen) and its own pose;
                 // held (a ragdoll) or far, its springs start again at rest.
                 const bool jiggles = !a.held_pose && a.interval <= k_jiggle_most_interval;
@@ -1157,7 +1177,8 @@ void AnimationState::pose(Timed timed) {
                         a.jiggles = jiggle_joints(s.skeleton, rest);
                     }
                     if (!a.jiggles.empty()) {
-                        jiggle_step(jiggle_settings, a.jiggles, a.jiggle, a.at, a.model, a.jiggle_seconds, a.jiggle_kick);
+                        jiggle_step(jiggle_settings, a.jiggles, a.jiggle, a.at, a.model, a.jiggle_seconds, a.jiggle_kick,
+                                    a.jiggle_tempo, a.unswelled);
                     }
                 }
                 const double sprung = a.jiggle_seconds; // (the soft parts' morphs spring by it too, below)
@@ -1173,7 +1194,7 @@ void AnimationState::pose(Timed timed) {
                     // Its soft parts without bones spring by their morphs (jiggle.h), over the clip's.
                     if (jiggles && !s.soft_parts.empty()) {
                         jiggle_soft_parts(jiggle_settings, s.skeleton, s.soft_parts, a.soft, a.at, a.model, a.morphs, a.holding, sprung,
-                                          kick);
+                                          kick, a.jiggle_tempo, a.unswelled);
                     }
                     if (jiggles && jiggle_out(a.soft)) a.jiggling = true; // (kicked or swinging now: posed again)
                 }
