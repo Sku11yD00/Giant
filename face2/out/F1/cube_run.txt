@@ -1,0 +1,3 @@
+ERROR [Errno 22] Invalid argument
+close [Errno 22] Invalid argument
+done 14

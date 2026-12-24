@@ -1,0 +1,10 @@
+{
+ "tag": "A3",
+ "shader_dir": "C:\\Users\\gagem\\Downloads\\giant-editor-windows\\face2\\shaders_A3",
+ "errors": [
+  "OSError(22, 'Invalid argument')"
+ ],
+ "rows": [],
+ "ground_h": 0.0,
+ "total_seconds": 16
+}

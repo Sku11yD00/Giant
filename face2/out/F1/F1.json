@@ -1,0 +1,10 @@
+{
+ "tag": "F1",
+ "shader_dir": "C:\\Users\\gagem\\Downloads\\giant-editor-windows\\face2\\shaders_F1",
+ "errors": [
+  "OSError(22, 'Invalid argument')"
+ ],
+ "rows": [],
+ "ground_h": 0.0,
+ "total_seconds": 14
+}
