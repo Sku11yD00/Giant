@@ -1019,6 +1019,33 @@ def main() -> int:
         time.sleep(4.0)
         shot("slant_cross_above", [best["x"], 24, best["z"] - 1], [best["x"] + 0.5, 0, best["z"]])
         shot("slant_cross_close", [best["x"] - 12, 3, best["z"] - 10], [best["x"], 0, best["z"]])
+        # the wear (cracks, patches, potholes) spawned along the textured roads, then stomps on them
+        for at, name in enumerate(names[:2]):
+            worn = [dict(s, wear=1.0) for s in roads(name, name, third=name)]
+            _, ms = timed("set_ground_recipe", {"steps": worn})
+            time.sleep(6.0)
+            row(f"P wear {name}", ms=round(ms), roads=tool("get_terrain").get("roads"))
+            shot(f"wear_{name}_cross_above", [5, 22, -50], [5.5, 0, -49])
+            shot(f"wear_{name}_cross_close", [-6, 3, -62], [5, 0, -49])
+            shot(f"wear_{name}_cross_feet", [1, 1.2, -55], [6, 0, -49])
+            shot(f"wear_{name}_along", [main_path[10]["x"], 1.7, main_path[10]["z"] - 3], [b["x"], 0, b["z"] - 3])
+            shot(f"wear_{name}_above_road", [b["x"], 9, b["z"]], [b["x"] + 0.5, 0, b["z"] + 0.2])
+        tool("simulate", {"on": True})
+        time.sleep(1.0)
+        worst = 0.0
+        for k in range(24):  # footprints up the main road, through the crossing
+            q = main_path[16 + k % 8]
+            _, ms = timed("dent_ground", {"point": [q["x"] + (1.5 if k % 2 else -1.5) + 0.4 * k, 0, q["z"]],
+                                          "radius": 1.2, "depth": 0.45, "stretch": 2.5, "yaw": 20})
+            worst = max(worst, ms)
+        _, big = timed("dent_ground", {"point": [5, 0, -49], "radius": 7, "depth": 2.5})
+        time.sleep(3.0)
+        row("P stomps", worst_footprint_ms=round(worst, 1), crater_ms=round(big, 1), frames=frames(120),
+            roads=tool("get_terrain").get("roads"))
+        shot("stomp_cross_above", [5, 26, -50], [5.5, 0, -49])
+        shot("stomp_cross_close", [-8, 4, -64], [5, 0, -49])
+        shot("stomp_cross_rim", [-3, 1.7, -58], [5, -1, -49])
+        tool("simulate", {"on": False})
 
     try:
         info = tool("get_engine_info")
