@@ -222,7 +222,15 @@ def main() -> int:
                     break
                 felled = hit.get("felled", False)
                 if hit.get("stage") in shots:
-                    tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_" + shots.pop(hit["stage"])})
+                    name = shots.pop(hit["stage"])
+                    tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_" + name})
+                    if name == "stage8":
+                        # The notch's wood from close by, on the side the blows come from.
+                        tool("set_camera", {"position": [at[0] - aim[0] * 1.1, y + 1.6, at[2] - aim[2] * 1.1], "look_at": [at[0], y + 1.0, at[2]]})
+                        editor.hover(3)
+                        tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_notch_close"})
+                        tool("set_camera", {"position": [at[0] - aim[0] * 3.0 - aim[2] * 1.5, y + 1.7, at[2] - aim[2] * 3.0 + aim[0] * 1.5],
+                                            "look_at": [at[0], y + 1.1, at[2]]})
                 if felled:
                     print(f"chop_probe: one: the felling blow took {ms:.1f} ms, the frames after {describe(stats)}")
             print(f"chop_probe: one: {blows} blows to fell it; slowest blow {slow_command:.1f} ms, "
@@ -243,6 +251,13 @@ def main() -> int:
                                 "look_at": [at[0], y + 1.1, at[2]]})
             print(f"chop_probe: one: falling: {describe(frames(editor, 8))}")
             tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_felled"})
+            # The stump's cut wood from above it, and from a walker's eye beside it.
+            tool("set_camera", {"position": [at[0] + 0.05, y + 2.6, at[2]], "look_at": [at[0], y + 1.0, at[2]]})
+            editor.hover(3)
+            tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_stump_top"})
+            tool("set_camera", {"position": [at[0] + aim[2] * 1.6, y + 1.7, at[2] - aim[0] * 1.6], "look_at": [at[0], y + 1.0, at[2]]})
+            editor.hover(3)
+            tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_stump_side"})
             # The top lies toward the first blow: strike down along where it fell.
             logged = False
             # (Where it lies is the simulation's business: looked for all round the stump.)
@@ -272,6 +287,14 @@ def main() -> int:
                       f"struck above the ground but no tree: {misses[:8]}")
             print(f"chop_probe: one: logs rolling: {describe(frames(editor, 8))}; forest {forest(tool)}")
             tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_logs"})
+            # The logs' ends: from four sides of where the top was struck, low and near.
+            if logged and where is not None:
+                for k in range(4):
+                    turn = 0.5 * math.pi * k + 0.4
+                    sx, sz = at[0] + where[0], at[2] + where[1]
+                    tool("set_camera", {"position": [sx + 3.0 * math.cos(turn), y + 1.0, sz + 3.0 * math.sin(turn)], "look_at": [sx, y + 0.4, sz]})
+                    editor.hover(3)
+                    tool("capture_screenshot", {"max_width": 3840, "file_name": f"chop_log_ends{k}"})
 
         # --- many: lines of blows across the wood fell every tree they meet.
         steps = os.environ.get("CHOP_STEPS", "one,many,keep").split(",")
