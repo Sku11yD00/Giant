@@ -158,6 +158,10 @@ struct AssetQuery {
 struct AssetView {
     AssetQuery query;
     std::string selected;       // an asset's path
+    bool tiles = true;          // tiles with pictures, or a list
+    float tile_size = 5.5f;     // the tiles' side, in font heights (k_tile_smallest to k_tile_largest)
+    static constexpr float k_tile_smallest = 3.5f;
+    static constexpr float k_tile_largest = 12.0f;
 };
 
 struct AssetIndex {

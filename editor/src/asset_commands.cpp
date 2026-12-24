@@ -213,7 +213,7 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
         {"show_assets",
          "Sets what the Assets panel shows and opens it: a folder (\"\" the working folder), sub-folders' assets too "
          "or not, search words (\"#rock\": the tag rock), a kind (list_asset_types; \"\" any), favourites only, one tag "
-         "(\"\" any), and the asset picked there (its path). Fields "
+         "(\"\" any), the asset picked there (its path), and tiles or a list and the tiles' size. Fields "
          "left out stay as they are. View state: not undoable.",
          Json{{"type", "object"},
               {"additionalProperties", false},
@@ -225,6 +225,9 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"favorites", {{"type", "boolean"}}},
                 {"tag", {{"type", "string"}, {"maxLength", 32}}},
                 {"select", {{"type", "string"}, {"maxLength", 1024}}},
+                {"tiles", {{"type", "boolean"}, {"description", "Tiles with pictures (true) or a list (false)."}}},
+                {"tile_size", {{"type", "number"}, {"minimum", AssetView::k_tile_smallest}, {"maximum", AssetView::k_tile_largest},
+                               {"description", "The tiles' side in font heights (the panel's Size slider, Ctrl and the mouse wheel)."}}},
                 {"open_panel", {{"type", "boolean"}, {"description", "Default true; false leaves the panels as they are (the asset drawer)."}}}}}},
          false,
          [&state](const Json& args, CommandContext&) {
@@ -248,6 +251,8 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (args.contains("favorites")) view.query.favorites = args["favorites"].get<bool>();
              if (args.contains("tag")) view.query.tag = clean_tag(args["tag"].get<std::string>());
              if (args.contains("select")) view.selected = args["select"].get<std::string>();
+             if (args.contains("tiles")) view.tiles = args["tiles"].get<bool>();
+             if (args.contains("tile_size")) view.tile_size = args["tile_size"].get<float>();
              state.asset_view = std::move(view);
              if (args.value("open_panel", true)) (void)state.layout.show("Assets");
              return CommandResult::success({{"folder", state.asset_view.query.folder},
@@ -256,7 +261,9 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
                                             {"type", state.asset_view.query.type},
                                             {"favorites", state.asset_view.query.favorites},
                                             {"tag", state.asset_view.query.tag},
-                                            {"selected", state.asset_view.selected}});
+                                            {"selected", state.asset_view.selected},
+                                            {"tiles", state.asset_view.tiles},
+                                            {"tile_size", state.asset_view.tile_size}});
          }});
 }
 

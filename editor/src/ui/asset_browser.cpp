@@ -151,10 +151,11 @@ void AssetBrowser::draw() {
         ImGui::TableSetColumnIndex(1);
         // Ctrl and the mouse wheel over the tiles: their size, not a scroll.
         const ImGuiIO& io = ImGui::GetIO();
-        const bool sizing = m_tiles && io.KeyCtrl;
+        const AssetView& view_now = m_state.asset_view;
+        const bool sizing = view_now.tiles && io.KeyCtrl;
         if (ImGui::BeginChild("##asset_tiles", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None, sizing ? ImGuiWindowFlags_NoScrollWithMouse : 0)) {
             if (sizing && io.MouseWheel != 0.0f && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) {
-                m_tile_size = std::clamp(m_tile_size + io.MouseWheel * 0.5f, k_tile_smallest, k_tile_largest);
+                show({{"tile_size", std::clamp(view_now.tile_size + io.MouseWheel * 0.5f, AssetView::k_tile_smallest, AssetView::k_tile_largest)}});
             }
             const AssetAnswer* answer = scanner->answer();
             if (index.entries.empty()) {
@@ -168,7 +169,7 @@ void AssetBrowser::draw() {
                                           : q.favorites                                   ? "No favourites yet: click a tile's star to add one."
                                           : q.search.empty() && q.tag.empty() && q.type.empty() ? "Empty: drop files here from Explorer to bring them in."
                                                                                           : "Nothing here matches.");
-            } else if (m_tiles) {
+            } else if (m_state.asset_view.tiles) {
                 draw_tiles(*answer);
             } else {
                 draw_list(*answer);
@@ -248,14 +249,16 @@ void AssetBrowser::draw_bar(const AssetIndex& index) {
     if (ImGui::Checkbox("Sub-folders", &below)) show({{"below", below}});
     item_help("Show the assets in folders below this one too");
     ImGui::SameLine();
-    if (ImGui::SmallButton(m_tiles ? "List" : "Tiles")) m_tiles = !m_tiles;
+    if (ImGui::SmallButton(m_state.asset_view.tiles ? "List" : "Tiles")) show({{"tiles", !m_state.asset_view.tiles}});
+    item_help(m_state.asset_view.tiles ? "Show the assets as a list, with their sizes" : "Show the assets as tiles with pictures");
     ImGui::SameLine();
     ImGui::Checkbox("Preview", &m_preview);
     item_help("The picked asset, big, with what it is and what can be done with it");
-    if (m_tiles) {
+    if (m_state.asset_view.tiles) {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
-        ImGui::SliderFloat("##tile_size", &m_tile_size, k_tile_smallest, k_tile_largest, "Size");
+        float size = m_state.asset_view.tile_size;
+        if (ImGui::SliderFloat("##tile_size", &size, AssetView::k_tile_smallest, AssetView::k_tile_largest, "Size")) show({{"tile_size", size}});
         item_help("How big the tiles are (or hold Ctrl and turn the mouse wheel over them)");
     }
     ImGui::SameLine();
@@ -670,7 +673,8 @@ void AssetBrowser::drag_source(const AssetIndex& index, const AssetEntry& entry,
 void AssetBrowser::draw_tiles(const AssetAnswer& answer) {
     const AssetIndex& index = *answer.index;
     const ImGuiStyle& style = ImGui::GetStyle();
-    const float side = ImGui::GetFontSize() * m_tile_size;
+    const float tile_size = m_state.asset_view.tile_size;
+    const float side = ImGui::GetFontSize() * tile_size;
     const float label = ImGui::GetTextLineHeightWithSpacing();
     const float cell_w = side + style.ItemSpacing.x;
     const float width = ImGui::GetContentRegionAvail().x;
@@ -730,7 +734,7 @@ void AssetBrowser::draw_tiles(const AssetAnswer& answer) {
                     draw->AddImage(ImTextureRef(static_cast<ImTextureID>(picture.texture)), ImVec2(at.x + pad, at.y + pad),
                                    ImVec2(at.x + side - pad, at.y + side - pad), ImVec2(0.0f, picture.v0), ImVec2(1.0f, picture.v1));
                 } else {
-                    const float big = ImGui::GetFontSize() * std::clamp(m_tile_size * 0.35f, 1.2f, 3.0f);
+                    const float big = ImGui::GetFontSize() * std::clamp(tile_size * 0.35f, 1.2f, 3.0f);
                     const char* icon = kind_icon(type);
                     const ImVec2 badge = ImGui::GetFont()->CalcTextSizeA(big, FLT_MAX, 0.0f, icon);
                     draw->AddText(ImGui::GetFont(), big, ImVec2(at.x + (side - badge.x) * 0.5f, at.y + (side - badge.y) * 0.5f),

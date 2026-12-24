@@ -293,6 +293,11 @@ GIANT_TEST("asset pictures: set_asset_picture from a file, cleared, undone, move
     GIANT_CHECK(r.ok && r.value["picture"] == "scripts/hatch.cs.picture.png");
     // The editor's own files, in any case.
     GIANT_CHECK(!f.run("set_asset_picture", {{"path", "Giant_Assets.json"}, {"from", "art/red.png"}}).ok);
+    // Tiles or a list, and the tiles' size, are view state set by a command (the panel's buttons and Ctrl+wheel run it).
+    r = f.run("show_assets", {{"tiles", false}, {"tile_size", 8.0}});
+    GIANT_CHECK(r.ok && r.value["tiles"] == false && r.value["tile_size"] == 8.0 && !f.state.asset_view.tiles);
+    GIANT_CHECK(!f.run("show_assets", {{"tile_size", 40.0}}).ok && !f.run("show_assets", {{"tile_size", 1.0}}).ok);
+    GIANT_CHECK(f.state.asset_view.tile_size == 8.0f);
     // A world's snapshot: none without a window, nor over a picture of its own.
     GIANT_CHECK(!write_world_snapshot(f.state, f.dir / "worlds" / "valley").empty());
     fs::remove(f.dir / "worlds" / "valley" / "picture.png");

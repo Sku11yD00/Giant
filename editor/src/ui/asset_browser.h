@@ -79,14 +79,10 @@ private:
     EditorState& m_state;
     bool m_in_drawer = false;
     std::array<char, 256> m_search{};    // the box (show_assets' search is copied in when it differs)
-    bool m_tiles = true;
     bool m_preview = true;               // the preview pane (when the panel is wide enough)
     std::string m_preview_path;          // the pick looked up, in the list of this version
     u64 m_preview_version = ~u64{0};
     std::optional<u32> m_preview_entry;
-    float m_tile_size = 5.5f;            // in font heights
-    static constexpr float k_tile_smallest = 3.5f;
-    static constexpr float k_tile_largest = 12.0f;
     // A picture file chosen in the system's dialog for an asset (it answers later, maybe on another
     // thread): set as its picture on the next frame.
     struct Chosen {
