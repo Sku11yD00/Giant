@@ -1033,7 +1033,7 @@ an offline cooker can use it without a device.
   picking the faces that see it).
   In the voxel world (lights part L4, `src/voxel_lamps.h`): each voxel
   has a lamp word beside its light word (a second buffer the size of the
-  light pool, 64 MiB by default, made with it). When a
+  light pool, 128 MiB by default, made with it). When a
   brick is lit (`voxel_light.slang`), the CPU lists the lamps whose sphere
   touches it (a 32 m grid; at most 8, the brightest there first; a brick
   of 2 m voxels or more with more lamps takes those in each eighth of it
@@ -13214,14 +13214,15 @@ nothing carried over from earlier frames, so the image is as sharp moving
 as standing still.
 
 - Every filled voxel has a light word in the light pool, a buffer beside
-  the brick pool in the same pool indices (one u32 per voxel, 2 KiB a
-  brick, 64 MiB for the default 32768 bricks, made on the first frame with
-  GI): the bounce and sky light reaching it (RGB, 9-bit mantissas over a
+  the brick pool in the same pool indices (two u32 slots per voxel, 4 KiB a
+  brick, 128 MiB for the default 32768 bricks, made on the first frame with
+  GI; the second slot only a thin voxel's, its back face's light): the
+  bounce and sky light reaching it (RGB, 9-bit mantissas over a
   shared exponent, `voxel::pack_light`) and a bit for whether the sun
   reaches it. A word of 0 means "not lit yet".
 - The GPU lights up to `gi_bricks_per_frame` bricks a frame (256 by
   default, at least one; a 256-thread group per brick, its filled voxels
-  listed first (in order within a wave) and lit one a thread, two at most, so
+  listed first (in order within a wave; a thin voxel's two faces as two) and lit one a thread, two at most (four for a brick of thin voxels), so
   a brick takes a voxel's or two's time rather than up to eight in turn: a forest's full bricks with long
   marches made the frame wait on the slowest brick however few were lit), fewer where they cost more than `gi_ms_per_frame` (1.5 ms by
   default; 0: no cap) allows: the renderer takes the "gi" GPU timing a
@@ -13271,12 +13272,29 @@ as standing still.
   (dot with its normal over 0.1), an occluder only (`voxel_seen_lit_face`).
   A thin voxel (a wall, floor or roof thinner than the voxel: its faces'
   normals cancel to under 0.3 of their weight, `voxel::pack_thin_voxel`, a
-  normal code of its own unpacked as up) gives its light, found facing up,
-  only to cones coming down on it; met side on or from under it, it only
-  shades. (A cut at side on for every voxel darkened open outdoor walls
-  2.7 times: their horizontal cones met the sunlit street black.)
+  normal code of its own per axis, the one its faces' normals mostly lie
+  along, unpacked as that axis) is lit for each face, its back face's light
+  in its second slot (each face is listed as one to light: a thin voxel
+  costs two gathers). The bounce light's cones take the face on the side
+  of the cone's origin and then treat it as a solid voxel facing that way;
+  shading's lookup the face on the side of the point (out along its
+  normal); reflections, the far field and the voxel view the face towards
+  the eye (`face_slot`, `face_normal`, `seen_normal`): a room's thin wall
+  gives the room its inner face's light, the street its sunlit outer
+  face's. (With one word, found facing up and given only to cones coming
+  down on it, a wall a coarse voxel thick was an occluder to the street
+  beside it, and the shaded street's bounce light stepped where the levels
+  changed.) Voxels whose faces faced nowhere (crowns added as points) are
+  not thin. (A cut at side on for every voxel darkened open outdoor
+  walls 2.7 times: their horizontal cones met the sunlit street black.) A
+  solid voxel facing away with the cone's sample on its front side is one the
+  cone has passed by, not met from behind: a coarse sample is wider than
+  the gap above the surface the cone leaves (the ground under a cone going
+  up from a wall's foot), so it fades to nothing a quarter voxel in front
+  of its centre (`voxel_met`); as an occluder there it lit the foot of a
+  big shaded wall about half as much as with no facing at all.
   Reflections take it whichever way they meet it
-  (`voxel_seen`: a thin wall side on would mirror black). Before this the
+  (`voxel_seen`). Before this the
   inside of a shut box was lit by its sunlit roof and walls about two stops
   under open daylight, whatever their
   thickness (`tools/indoor_outdoor_probe.py`, 2026-12-24). What

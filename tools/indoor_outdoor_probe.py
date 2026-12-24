@@ -2,7 +2,7 @@
 """Indoor/outdoor lighting stress probe (thread "Check lighting going indoors and outdoors", 12-24): walks
 in and out of a house in the sandbox town and tries to break the light on the way. Sections (each can be
 run alone: python indoor_outdoor_probe.py exe L W):
-  L  sealed boxes (walls 0.1, 0.25, 0.5 and 1 m, no openings) at noon and with a low sun on one wall:
+  L  sealed boxes (walls 0.1, 0.25, 0.5 and 1 m; eaves; a thin ceiling under a thick roof; no openings) at noon and with a low sun on one wall:
      any light inside is a leak (scene_stops against the 1 m box; lit, light-only and bounce views)
   W  walks: from 12 m out, through the doorway, into the windowless back room and out again at 1.4 m/s
      (and a 6 m/s run at noon), the eye's exposure and the measured scene every frame, frame times;
@@ -264,6 +264,28 @@ def main() -> int:
                     ]
                     tool("create_entities", {"entities": pieces})
                     boxes_made.append((t, bx, bz, fb))
+                # Roofs whose two faces do not cancel in a coarse voxel: 0.25 m walls under a 0.3 m roof
+                # overhanging 2 m all round (eaves), and a 0.1 m ceiling with a 0.4 m roof on it
+                # overhanging 1.5 m (more roof than ceiling in one voxel): sealed all the same.
+                for i, (kind, wall, roof_t, over, ceiling) in enumerate((("eaves", 0.25, 0.3, 2.0, 0.0),
+                                                                         ("attic", 0.5, 0.4, 1.5, 0.1))):
+                    bx, bz, ih = -60.0 + (4 + i) * 9.0, -45.0, 2.6
+                    fb = h + wall
+                    top = fb + ih
+                    pieces = [
+                        cube(f"sealed {kind} floor", bx, h + wall / 2, bz, 3 + 2 * wall, wall, 3 + 2 * wall, plaster),
+                        cube(f"sealed {kind} w", bx - 1.5 - wall / 2, fb + ih / 2, bz, wall, ih, 3 + 2 * wall, plaster),
+                        cube(f"sealed {kind} e", bx + 1.5 + wall / 2, fb + ih / 2, bz, wall, ih, 3 + 2 * wall, plaster),
+                        cube(f"sealed {kind} n", bx, fb + ih / 2, bz - 1.5 - wall / 2, 3, ih, wall, plaster),
+                        cube(f"sealed {kind} s", bx, fb + ih / 2, bz + 1.5 + wall / 2, 3, ih, wall, plaster),
+                    ]
+                    if ceiling > 0.0:
+                        pieces.append(cube(f"sealed {kind} ceiling", bx, top + ceiling / 2, bz, 3 + 2 * wall, ceiling,
+                                           3 + 2 * wall, plaster))
+                    span = 3 + 2 * wall + 2 * over
+                    pieces.append(cube(f"sealed {kind} roof", bx, top + ceiling + roof_t / 2, bz, span, roof_t, span, roof))
+                    tool("create_entities", {"entities": pieces})
+                    boxes_made.append((kind, bx, bz, fb))
                 editor.hover(120)
                 results = {}
                 for sun_name, hours in (("noon", 12.0), ("low_east", 6.0), ("low_south_west", 16.5)):
@@ -285,10 +307,10 @@ def main() -> int:
                         r = results[(sun_name, t, "corner")]
                         if r.get("stops") is not None and ref.get("stops") is not None:
                             d = r["stops"] - ref["stops"]
-                            note(f"L {sun_name} sealed wall {t} m: scene {r['stops']:.2f} stops "
+                            note(f"L {sun_name} sealed {t}: scene {r['stops']:.2f} stops "
                                  f"({d:+.2f} vs the 1 m box), picture lum {r.get('lum')}")
                             if d > 1.0:
-                                problem(f"light leaks into a sealed box with {t} m walls ({sun_name}): {d:+.2f} stops")
+                                problem(f"light leaks into a sealed box ({t}, {sun_name}): {d:+.2f} stops")
                 time_at(12.0)
             safe("L", leak)
 

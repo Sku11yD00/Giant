@@ -2537,14 +2537,16 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
         device->wait_idle();
         return device->read_texture(target);
     };
-    // The middle half of the picture's green, as a mean (the walls' and floor's light there).
+    // The middle half of the picture's green, as a mean of its linear light (the walls' and
+    // floor's light there: ratios of it are ratios of light, as stops are).
     const auto middle = [](const std::vector<u8>& p) {
         if (p.size() != k_w * k_h * 4) return -1.0;
         double sum = 0.0;
         int n = 0;
         for (u32 y = k_h / 4; y < 3 * k_h / 4; ++y) {
             for (u32 x = k_w / 4; x < 3 * k_w / 4; ++x) {
-                sum += p[(static_cast<usize>(y) * k_w + x) * 4 + 1];
+                const double c = p[(static_cast<usize>(y) * k_w + x) * 4 + 1] / 255.0;
+                sum += c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
                 ++n;
             }
         }
@@ -2558,15 +2560,15 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     const double outside = middle(draw(origin + DVec3{0.0, 1.6, -4.5}, EulerDegrees{5.0f, 180.0f, 0.0f}));
     instances.pop_back(); // no roof
     const double open = middle(draw(inside, at_wall));
-    std::printf("shut room inside %.1f, open to the sky %.1f, its sunlit wall outside %.1f (lighting view, green)\n",
+    std::printf("shut room inside %.4f, open to the sky %.4f, its sunlit wall outside %.4f (lighting view, green, linear)\n",
                 shut, open, outside);
     GIANT_CHECK(shut >= 0.0 && open >= 0.0 && outside >= 0.0);
-    GIANT_CHECK(outside > 100.0);
+    GIANT_CHECK(outside > 0.12);
     // Shut: little light (none can get in; what shows is the little that gets through the cones'
-    // walls, which hold back 85% a voxel): a third of the sunlit wall's level or less in sRGB, some
-    // 3.5 stops under it (it was 2 under, about half its level). Open to the sky, in shade: the sky
-    // lights it.
-    GIANT_CHECK(shut * 3.0 < outside);
+    // walls, which hold back 85% a voxel): 3 stops or more under the sunlit wall (4 on the Windows
+    // software GPU, 2026-12-24; before the facing rule about 2). Open to the sky, in shade: the sky
+    // lights it, half again as much at least (1.9 times there).
+    GIANT_CHECK(shut * 8.0 < outside);
     GIANT_CHECK(shut * 1.5 < open);
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);

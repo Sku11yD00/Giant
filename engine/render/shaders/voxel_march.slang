@@ -100,9 +100,14 @@ bool water_voxel(uint v) { return (v >> 16) == 0u; }
 // A cut voxel (voxel::pack_cut_voxel): a far tile's woods filling a slab of
 // it, from cut_bottom to cut_top of its height, facing up.
 bool cut_voxel(uint v) { return ((v >> 16) & 255u) == 0u && (v >> 24) != 0u; }
-// A thin voxel (voxel::pack_thin_voxel): a wall, floor or roof thinner than it, facing up; which of
-// its sides its light is on is not known.
-bool thin_voxel(uint v) { return ((v >> 16) & 255u) == 127u && (v >> 24) == 255u; }
+// A thin voxel (voxel::pack_thin_voxel): a wall, floor or roof thinner than it, across an axis
+// (its normal: the axis's positive way); its light is found for each face (voxel_gi.slang's
+// light_slot).
+bool thin_voxel(uint v) { return ((v >> 16) & 255u) == 127u && (v >> 24) >= 253u; }
+float3 thin_axis(uint v) {
+    const uint code = v >> 24;
+    return code == 255u ? float3(0.0, 1.0, 0.0) : code == 253u ? float3(1.0, 0.0, 0.0) : float3(0.0, 0.0, 1.0);
+}
 float cut_bottom(uint v) { return float(v >> 28) / 16.0; }
 float cut_top(uint v) { return float(((v >> 24) & 15u) + 1u) / 16.0; }
 // A thin far wood's share of crowns kept (brick.h, pack_cut_voxel: quarters in the colour's lowest
@@ -326,6 +331,9 @@ float3 unpack_normal(uint v) {
     if (water_voxel(v) || cut_voxel(v)) {
         return float3(0.0, 1.0, 0.0);
     }
+    if (thin_voxel(v)) {
+        return thin_axis(v);
+    }
     const float u = float((v >> 16) & 255u) / 255.0 * 2.0 - 1.0;
     const float w = float((v >> 24) & 255u) / 255.0 * 2.0 - 1.0;
     float3 n = float3(u, w, 1.0 - abs(u) - abs(w));
@@ -334,6 +342,13 @@ float3 unpack_normal(uint v) {
         n.y = (1.0 - abs(u)) * sign_not_zero(w);
     }
     return safe_normalize(n, float3(0.0, 1.0, 0.0));
+}
+
+// A voxel's normal as seen along `dir`: a thin voxel's face towards it (the other way round when
+// its axis points along `dir`).
+float3 seen_normal(uint v, float3 dir) {
+    const float3 n = unpack_normal(v);
+    return thin_voxel(v) && dot(n, dir) > 0.0 ? -n : n;
 }
 
 int wrap(int v, int n) {

@@ -54,17 +54,24 @@ inline constexpr float k_crown_voxel = 4.0f;
 u32 pack_voxel(const Vec3& color, const Vec3& normal);
 Vec3 unpack_color(u32 voxel);
 Vec3 unpack_normal(u32 voxel); // unit (a zero normal packs as +Y; water's is +Y)
-// A thin voxel: a wall, floor or roof thinner than the voxel, its faces' normals cancelling, so
-// which of its sides holds the light it was given is not known. Its normal code is one pack_voxel
-// never makes (127, 255: pack_voxel writes it as 128, 255), unpacked as up. The bounce light's
-// cones take its light only from over it (as a slab's top); met from the side or under it, it
-// only shades (render/shaders/voxel_gi.slang, voxel_seen_lit_face).
-u32 pack_thin_voxel(const Vec3& color);
-constexpr bool thin_voxel(u32 voxel) { return (voxel >> 16 & 255u) == 127u && (voxel >> 24) == 255u; }
+// A thin voxel: a wall, floor or roof thinner than the voxel, its faces' normals cancelling. It
+// keeps the axis its faces lie across (`axis`: 0 x, 1 y, 2 z) in a normal code pack_voxel never
+// makes (127 then 253, 255 or 254 for x, y, z: pack_voxel writes those as 128), unpacked as that
+// axis, and its light is found for each of its two faces (render/shaders/voxel_light.slang: a
+// second light word, voxel_gi.slang's light_slot): a room's thin wall keeps the sunlit outside's
+// light off its inner face.
+u32 pack_thin_voxel(const Vec3& color, u32 axis);
+constexpr bool thin_voxel(u32 voxel) { return (voxel >> 16 & 255u) == 127u && (voxel >> 24) >= 253u; }
+// Of a thin voxel: its axis (0 x, 1 y, 2 z).
+constexpr u32 thin_axis(u32 voxel) { return (voxel >> 24) == 253u ? 0u : (voxel >> 24) == 255u ? 1u : 2u; }
 // pack_voxel, or pack_thin_voxel where the summed `normal` of faces of total `weight` is shorter
-// than k_thin_normal of it (opposite faces mostly cancelling).
+// than k_thin_normal of it (opposite faces mostly cancelling), across the axis along which the
+// faces' normals, each taken positive (`spread`: their absolute values summed), mostly lie, if
+// along it they reach k_thin_facing of `weight` (faces that faced somewhere: not a tree's crowns
+// added as points, which face nowhere).
 inline constexpr float k_thin_normal = 0.3f;
-u32 pack_faced_voxel(const Vec3& color, const Vec3& normal, float weight);
+inline constexpr float k_thin_facing = 0.5f;
+u32 pack_faced_voxel(const Vec3& color, const Vec3& normal, float weight, const Vec3& spread);
 // Water's surface (lakes and rivers: a mirror the shaders treat as one,
 // water plan W5b): its colour (what it scatters back) and a normal code
 // pack_voxel never makes (both octahedral bytes 0, a -Z pack_voxel writes
@@ -217,6 +224,7 @@ private:
     struct Part {
         Vec3 color{};
         Vec3 normal{};
+        Vec3 spread{}; // the normals' absolute values, summed as `normal` (a thin voxel's axis)
         float weight = 0.0f;
         float cover = 0.0f; // cut-out triangles' coverage times area, over the voxel's face
         bool solid = false; // a triangle with full coverage touches it
