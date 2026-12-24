@@ -7,6 +7,7 @@
 #include <initializer_list>
 #include <system_error>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace giant::editor {
@@ -290,7 +291,7 @@ AssetIndex scan_assets(const std::filesystem::path& root, const AssetTypes& type
             i64 modified = 0;
         };
         std::vector<Found> found;
-        std::unordered_map<std::string, i64> pictures; // assets' own pictures here, by the asset's name
+        std::unordered_map<std::string, std::pair<i64, Found>> pictures; // assets' own pictures here, by the asset's name
         for (; it != fs::directory_iterator{}; it.increment(error)) {
             if (error || stopped()) break;
             const fs::directory_entry& e = *it;
@@ -303,8 +304,9 @@ AssetIndex scan_assets(const std::filesystem::path& root, const AssetTypes& type
             if (kind == fs::file_type::directory) {
                 f.folder = true;
             } else if (kind == fs::file_type::regular) {
-                const bool picture = f.name.size() > k_picture_suffix.size() &&
-                                     ascii_lower(std::string_view(f.name).substr(f.name.size() - k_picture_suffix.size())) == k_picture_suffix;
+                // (The ending as it is written, case and all: its asset's name is matched exactly too, so the
+                // picture's path made from the asset's is the file's on every system.)
+                const bool picture = f.name.size() > k_picture_suffix.size() && f.name.ends_with(k_picture_suffix);
                 if (!picture && (!types.for_file(f.name) || f.name == "giant_assets.json")) continue; // (the browser's own notes)
                 std::error_code size_error, time_error; // (the entry's own: read with the listing where the system gives them)
                 const uintmax_t bytes = e.file_size(size_error);
@@ -313,15 +315,33 @@ AssetIndex scan_assets(const std::filesystem::path& root, const AssetTypes& type
                 f.modified = time_error ? 0 : std::chrono::duration_cast<std::chrono::seconds>(when.time_since_epoch()).count();
                 if (picture) {
                     // Another asset's picture, not an asset itself (its time to the file clock's tick: one
-                    // set again within the second is still a new picture).
-                    pictures[f.name.substr(0, f.name.size() - k_picture_suffix.size())] =
-                        time_error ? 1 : std::max<i64>(1, static_cast<i64>(when.time_since_epoch().count()));
+                    // set again within the second is still a new picture), if that asset is here (below).
+                    const i64 tick = time_error ? 1 : std::max<i64>(1, static_cast<i64>(when.time_since_epoch().count()));
+                    std::string owner = f.name.substr(0, f.name.size() - k_picture_suffix.size()); // (before f is moved)
+                    pictures.emplace(std::move(owner), std::pair{tick, std::move(f)});
                     continue;
                 }
             } else {
                 continue;
             }
             found.push_back(std::move(f));
+        }
+        // A picture whose asset is not here is a picture like any other (a texture someone named so).
+        {
+            std::unordered_set<std::string_view> files;
+            for (const Found& f : found) {
+                if (!f.folder) files.insert(f.name);
+            }
+            std::vector<Found> unclaimed;
+            for (auto p = pictures.begin(); p != pictures.end();) {
+                if (files.contains(p->first) || !types.for_file(p->second.second.name)) {
+                    ++p;
+                    continue;
+                }
+                unclaimed.push_back(std::move(p->second.second));
+                p = pictures.erase(p);
+            }
+            for (Found& f : unclaimed) found.push_back(std::move(f));
         }
         std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.name < b.name; });
         for (Found& f : found) {
@@ -375,7 +395,7 @@ AssetIndex scan_assets(const std::filesystem::path& root, const AssetTypes& type
             const auto picture = pictures.find(f.name);
             index.entries.push_back({std::move(path), name_at, folder, *types.for_file(f.name), f.bytes, f.modified,
                                      picture != pictures.end() ? AssetPicture::beside : AssetPicture::none,
-                                     picture != pictures.end() ? picture->second : 0});
+                                     picture != pictures.end() ? picture->second.first : 0});
         }
     }
     // Entries by folder (breadth-first order), then name; counts up the tree.

@@ -128,9 +128,9 @@ private:
     };
     struct Job {
         u64 key = 0;
-        std::filesystem::path file; // its own picture's, when own_picture
+        std::filesystem::path file;
         std::string type;
-        bool own_picture = false;
+        std::filesystem::path picture; // its own picture (empty: none)
     };
     struct Done {
         u64 key = 0;

@@ -420,7 +420,9 @@ ThumbnailRef Thumbnails::get(const std::filesystem::path& root, const AssetEntry
     if (fresh) {
         {
             const std::lock_guard lock(m_mutex);
-            m_wanted.push_back({k, own ? asset_picture_file(root, entry) : root / path_from_utf8(entry.path), own ? std::string() : type, own});
+            const bool maker_may = m_makers.contains(type) && entry.bytes <= k_max_file_bytes; // (the fallback too)
+            m_wanted.push_back({k, root / path_from_utf8(entry.path), maker_may ? type : std::string(),
+                                own ? asset_picture_file(root, entry) : std::filesystem::path{}});
             if (m_wanted.size() > k_max_wanted) {
                 // The oldest asked for (scrolled past long ago) are forgotten: asked again when seen again.
                 m_entries.erase(m_wanted.front().key);
@@ -460,7 +462,10 @@ void Thumbnails::work() {
             }
             if (!done.picture) {
                 std::string error;
-                done.picture = job.own_picture ? texture_thumbnail(job.file, error) : m_makers.at(job.type)(job.file, error);
+                // Its own picture; one that cannot be read leaves the picture drawn from it, if there is one.
+                if (!job.picture.empty()) done.picture = texture_thumbnail(job.picture, error);
+                const auto maker = m_makers.find(job.type);
+                if (!done.picture && maker != m_makers.end()) done.picture = maker->second(job.file, error);
                 if (done.picture && done.picture->side != k_thumbnail_side) done.picture.reset();
                 if (done.picture) {
                     m_made.fetch_add(1);

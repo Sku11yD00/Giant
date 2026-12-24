@@ -171,6 +171,10 @@ bool decode_image(std::span<const u8> file, Image& out, std::string& error) {
 
 bool decode_grey16(std::span<const u8> file, Grey16& out, std::string& error) {
     out = {};
+    if (is_hdr_image(file)) {
+        error = "a high dynamic range image (HDR or EXR) is not one this reads as levels";
+        return false;
+    }
     if (file.empty() || file.size() > static_cast<usize>(INT_MAX)) {
         error = "an image file is 1 byte to 2 GiB";
         return false;

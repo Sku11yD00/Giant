@@ -812,6 +812,12 @@ public:
     PhotoWriter(const PhotoWriter&) = delete;
     PhotoWriter& operator=(const PhotoWriter&) = delete;
     void write(std::filesystem::path path, u32 width, u32 height, std::vector<u8> pixels);
+    // The same fitted into `side` x `side` first (its shape kept, clear margins: an asset's picture),
+    // there and then, written whole (beside, then renamed over).
+    void write_fitted(std::filesystem::path path, u32 width, u32 height, std::vector<u8> pixels, u32 side);
+    // True once for each time since the last call that a fitted picture was written (main: the asset
+    // list is looked at again).
+    bool take_fitted_written();
     void wait(); // (tests, and before the file is read back)
     // Pictures handed over and not written yet.
     u32 waiting() const;

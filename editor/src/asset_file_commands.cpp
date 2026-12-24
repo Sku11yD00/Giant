@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <fstream>
 #include <system_error>
+#include <utility>
 
 namespace giant::editor {
 
@@ -53,12 +54,15 @@ bool reserved_name(std::string_view part) {
     return stem.size() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) && stem[3] >= '1' && stem[3] <= '9';
 }
 
+// The editor's own files (its cache, notes and layout), whatever the case of their names.
+bool editor_own(const std::string& p) {
+    const std::string top = ascii_lower(p.substr(0, std::min(p.find('/'), p.size())));
+    return top == "giant_cache" || top == "giant_assets.json" || top.starts_with("giant_assets.json.") || top == "giant_editor_layout.ini";
+}
+
 // The editor's own files and the open world's folder: renaming them under the editor would break it.
 std::string kept_path(const EditorState& state, const fs::path& root, const std::string& p) {
-    const std::string top = ascii_lower(p.substr(0, std::min(p.find('/'), p.size())));
-    if (top == "giant_cache" || top == "giant_assets.json" || top.starts_with("giant_assets.json.") || top == "giant_editor_layout.ini") {
-        return "'" + p + "' is the editor's own; it cannot be renamed or moved here";
-    }
+    if (editor_own(p)) return "'" + p + "' is the editor's own; it cannot be renamed or moved here";
     if (state.world != nullptr && state.world->is_open()) {
         std::error_code ec;
         const fs::path world = fs::weakly_canonical(state.world->folder(), ec);
@@ -220,11 +224,23 @@ bool move_asset(EditorState& state, u64 generation, const std::string& from, con
         }
         return false;
     }
-    // A file's own picture beside it goes with it (a folder's is inside it already).
+    // A file's own picture beside it goes with it (a folder's is inside it already), over any picture
+    // left at the new name with no asset of its own; a change of case only through a name of its own.
     if (std::error_code pe; fs::is_regular_file(dst, pe)) {
         const fs::path picture = asset_picture_target(*root, from, false);
         const fs::path moved = asset_picture_target(*root, to, false);
-        if (fs::is_regular_file(picture, pe) && !fs::exists(moved, pe)) fs::rename(picture, moved, pe);
+        if (fs::is_regular_file(picture, pe)) {
+            if (case_only) {
+                fs::path step = picture;
+                step += ".giant-rename";
+                fs::rename(picture, step, pe);
+                if (!pe) fs::rename(step, moved, pe);
+            } else {
+                fs::remove(moved, pe);
+                fs::rename(picture, moved, pe);
+            }
+            if (pe) log_warning("editor", "rename: its picture stayed at " + path_to_utf8(picture) + ": " + pe.message());
+        }
     }
     *references = state.scene_generation == generation ? rename_asset_paths(state.scene, from, to) : 0;
     AssetNotes notes = *state.asset_notes;
@@ -284,11 +300,11 @@ std::vector<u8> take_view(EditorState& state, u32& width, u32& height) {
     width = state.window->pixel_width();
     height = state.window->pixel_height();
     if (width == 0 || height == 0) return {};
-    state.picture_only = true;
-    state.picture_ui = false;
+    const bool was_only = std::exchange(state.picture_only, true);
+    const bool was_ui = std::exchange(state.picture_ui, false);
     std::vector<u8> pixels = state.render_screenshot();
-    state.picture_only = false;
-    state.picture_ui = true;
+    state.picture_only = was_only;
+    state.picture_ui = was_ui;
     if (pixels.size() != static_cast<usize>(width) * height * 4) return {};
     return pixels;
 }
@@ -333,15 +349,23 @@ std::string write_world_snapshot(EditorState& state, const fs::path& folder) {
     std::error_code ec;
     if (fs::exists(folder / path_from_utf8(std::string(k_folder_picture)), ec)) return "the world has a picture of its own";
     u32 width = 0, height = 0;
-    const std::vector<u8> view = take_view(state, width, height);
+    std::vector<u8> view = take_view(state, width, height);
     if (view.empty()) return "no view to take a picture of here";
+    const fs::path file = folder / path_from_utf8(std::string(k_folder_snapshot));
+    if (state.photo_writer != nullptr) {
+        // Shrunk, encoded and written on the picture writer's thread (the frame does not wait on a
+        // full window's texels); the asset list looks again once it is there (take_imports).
+        state.photo_writer->write_fitted(file, width, height, std::move(view), k_asset_picture_side);
+        return {};
+    }
     const std::string png = fitted_png(width, height, view);
-    if (png.empty() || !write_whole(folder / path_from_utf8(std::string(k_folder_snapshot)), png)) return "the snapshot could not be written";
+    if (png.empty() || !write_whole(file, png)) return "the snapshot could not be written";
     look_again(state);
     return {};
 }
 
 void take_imports(EditorState& state) {
+    if (state.photo_writer != nullptr && state.photo_writer->take_fitted_written()) look_again(state); // (a world's snapshot)
     if (state.importer == nullptr) return;
     while (const std::optional<ImportReport> r = state.importer->poll()) finish_import(state, *r);
 }
@@ -594,8 +618,20 @@ void register_asset_file_commands(ai::CommandRegistry& registry, EditorState& st
                 {"clear", {{"type", "boolean"}}}}}},
          false,
          [&state](const Json& args, CommandContext& context) {
-             const std::string path = args["path"].get<std::string>();
+             std::string path = args["path"].get<std::string>();
              if (std::string bad = bad_asset_path(path); !bad.empty()) return CommandResult::failure(bad);
+             if (editor_own(path)) return CommandResult::failure("'" + path + "' is the editor's own, not an asset");
+             // The asset's name as the list has it (on Windows "Oak.glb" opens "oak.glb": its picture is named
+             // after the file as it is, or the list would never match the two).
+             if (state.assets != nullptr) {
+                 const std::string lower = ascii_lower(path);
+                 for (const AssetEntry& e : state.assets->index().entries) {
+                     if (e.path.size() == path.size() && ascii_lower(e.path) == lower) {
+                         path = e.path;
+                         break;
+                     }
+                 }
+             }
              const bool view = args.value("view", false);
              const bool clear = args.value("clear", false);
              if (static_cast<int>(args.contains("from")) + static_cast<int>(view) + static_cast<int>(clear) != 1) {
@@ -603,7 +639,6 @@ void register_asset_file_commands(ai::CommandRegistry& registry, EditorState& st
              }
              const std::optional<fs::path> root = working_folder();
              if (!root) return CommandResult::failure("the working folder cannot be read");
-             if (std::string kept = kept_path(state, *root, path); !kept.empty() && path.rfind("giant_", 0) == 0) return CommandResult::failure(kept);
              const fs::path asset = *root / path_from_utf8(path);
              if (!path_under(asset, *root).has_value()) return CommandResult::failure("'" + path + "' is not in the working folder");
              std::error_code ec;

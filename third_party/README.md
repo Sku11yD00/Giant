@@ -17,7 +17,8 @@ pinned to an exact version and listed here before it is used.
 | [Slang](https://github.com/shader-slang/slang) compiler | 2026.19 (release binaries, SHA-256 pinned) | Apache 2.0 with LLVM exception | build time: compiles shaders | N1 part 1 |
 | [Jolt Physics](https://github.com/jrouwe/JoltPhysics) | 5.6.0 (`e77f175`) | MIT | sim (rigid bodies, collision, raycasts; double precision) | N4 part 1 |
 | [DXC](https://github.com/microsoft/DirectXShaderCompiler) | 1.9.2609.5 (NuGet, SHA-256 pinned) | University of Illinois/NCSA (BSD-style) | build time: Slang's DXIL back end, Windows | N1 part 1 |
-| [stb_image](https://github.com/nothings/stb) | 2.30 (`f58f558`, SHA-256 pinned) | public domain or MIT | texture (decodes PNG, JPEG, TGA, BMP for the cooker) | photoreal part 3a-3 |
+| [stb_image](https://github.com/nothings/stb) | 2.30 (`f58f558`, SHA-256 pinned) | public domain or MIT | texture (decodes PNG, JPEG, TGA, BMP for the cooker; Radiance HDR and the inflate tinyexr uses) | photoreal part 3a-3 |
+| [tinyexr](https://github.com/syoyo/tinyexr) | 1.0.12 (tag, SHA-256 pinned) | BSD 3-clause (with OpenEXR's BSD-licensed PIZ code) | texture (reads OpenEXR for the asset browser's pictures; inflate by stb_image, no miniz; writes nothing) | editor redesign piece 5 |
 | [bc7enc_rdo](https://github.com/richgel999/bc7enc_rdo) (rgbcx, bc7enc, bc7decomp only) | `b943862` (SHA-256 pinned) | MIT or public domain | texture (BC1, BC4, BC5, BC7 block encoding; decoding in tests) | photoreal part 3a-3 |
 | [zstd](https://github.com/facebook/zstd) (library sources only, no assembly) | 1.5.7 (`f8745da`) | BSD (dual BSD or GPLv2; used under BSD) | texture (.gtex levels compressed on disk) | smaller texture files |
 | [Roboto](https://github.com/googlefonts/roboto) Regular and Medium (the editor's text) | 2.138 (`ab4876f`, SHA-256 pinned) | Apache 2.0 | editor only (never shipped in a game) | editor redesign piece 1 |

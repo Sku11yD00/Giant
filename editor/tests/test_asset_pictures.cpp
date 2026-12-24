@@ -188,12 +188,12 @@ GIANT_TEST("asset pictures: a picture beside an asset, or in a world's folder, i
     InFolder f("own");
     write(f.dir / "scripts" / "door.cs", std::string("class Door {}"));
     write(f.dir / "scripts" / "door.cs.picture.png", png_of(4, 4, 255, 0, 0));
-    write(f.dir / "scripts" / "lonely.picture.png", png_of(4, 4, 0, 0, 255)); // (no asset of that name: nothing)
+    write(f.dir / "scripts" / "lonely.picture.png", png_of(4, 4, 0, 0, 255)); // (no asset of that name: a texture itself)
     write(f.dir / "worlds" / "valley" / "world.json", std::string("{}"));
     write(f.dir / "worlds" / "valley" / "snapshot.png", png_of(8, 4, 0, 255, 0));
     Json door = f.listed("scripts/door.cs");
     GIANT_CHECK(door.is_object() && door["picture"] == "own");
-    GIANT_CHECK(f.listed("scripts/door.cs.picture.png").is_null() && f.listed("scripts/lonely.picture.png").is_null());
+    GIANT_CHECK(f.listed("scripts/door.cs.picture.png").is_null() && f.listed("scripts/lonely.picture.png")["type"] == "texture");
     Json valley = f.listed("worlds/valley");
     GIANT_CHECK(valley.is_object() && valley["type"] == "world" && valley["picture"] == "snapshot");
     // A world's own picture wins over its snapshot.
@@ -278,6 +278,21 @@ GIANT_TEST("asset pictures: set_asset_picture from a file, cleared, undone, move
     GIANT_CHECK(!f.run("set_asset_picture", {{"path", "../out.cs"}, {"from", "art/red.png"}}).ok);
     write(f.dir / "giant_assets.json", std::string("{}"));
     GIANT_CHECK(!f.run("set_asset_picture", {{"path", "giant_assets.json"}, {"from", "art/red.png"}}).ok);
+    // A change of case only takes its picture along; a picture left at the new name with no asset gives way.
+    GIANT_CHECK(f.run("rename_asset", {{"path", "scripts/door.cs"}, {"to", "scripts/Door.cs"}}).ok);
+    GIANT_CHECK(fs::exists(f.dir / "scripts" / "Door.cs.picture.png") && f.listed("scripts/Door.cs")["picture"] == "own");
+    write(f.dir / "scripts" / "hatch.cs.picture.png", png_of(2, 2, 1, 2, 3)); // (stale: no hatch.cs)
+    GIANT_CHECK(f.listed("scripts/hatch.cs.picture.png").is_object()); // (no asset of that name: listed as a picture)
+    const std::optional<std::vector<u8>> mine = read_binary_file(f.dir / "scripts" / "Door.cs.picture.png");
+    GIANT_CHECK(f.run("rename_asset", {{"path", "scripts/Door.cs"}, {"to", "scripts/hatch.cs"}}).ok);
+    GIANT_CHECK(read_binary_file(f.dir / "scripts" / "hatch.cs.picture.png") == mine && !fs::exists(f.dir / "scripts" / "Door.cs.picture.png"));
+    GIANT_CHECK(f.listed("scripts/hatch.cs")["picture"] == "own" && f.listed("scripts/hatch.cs.picture.png").is_null());
+    // Named in another case than the file's: the picture is named after the file as it is.
+    GIANT_CHECK(f.run("rescan_assets", {{"wait", true}}).ok);
+    r = f.run("set_asset_picture", {{"path", "scripts/HATCH.cs"}, {"from", "art/red.png"}});
+    GIANT_CHECK(r.ok && r.value["picture"] == "scripts/hatch.cs.picture.png");
+    // The editor's own files, in any case.
+    GIANT_CHECK(!f.run("set_asset_picture", {{"path", "Giant_Assets.json"}, {"from", "art/red.png"}}).ok);
     // A world's snapshot: none without a window, nor over a picture of its own.
     GIANT_CHECK(!write_world_snapshot(f.state, f.dir / "worlds" / "valley").empty());
     fs::remove(f.dir / "worlds" / "valley" / "picture.png");
