@@ -745,12 +745,108 @@ def main() -> int:
                 row(f"M {key} refused", why=str(error)[:120])
         shot("base_again")
 
+    def section_n():
+        """Pictures of soft road edges on a ground of real scans (a real GPU): TRAILS_FAB names a folder beside
+        the probe with one folder a surface (unpacked texture sets; local test files, never committed)."""
+        fab = os.environ.get("TRAILS_FAB", "")
+        if not real or not fab:
+            row("N skipped", why="no real GPU" if not real else "TRAILS_FAB not set")
+            return
+        here = os.path.dirname(os.path.abspath(__file__))
+
+        def find(folder, words):
+            for root, _, names in os.walk(folder):
+                for name in sorted(names):
+                    low = name.lower()
+                    if low.endswith((".png", ".jpg", ".jpeg")) and any(w in low for w in words):
+                        return os.path.relpath(os.path.join(root, name), here).replace("\\", "/")
+            return ""
+        base = os.path.join(here, fab)
+        surfaces = sorted(d for d in os.listdir(base) if os.path.isdir(os.path.join(base, d)))
+        scans = {}
+        for name in surfaces:
+            folder = os.path.join(base, name)
+            col = find(folder, ("basecolor", "albedo", "diffuse"))
+            if not col:
+                continue
+            maps = {"base_color": col}
+            nor = find(folder, ("normal",))
+            rgh = find(folder, ("_roughness.",))
+            amb = find(folder, ("_ao", "occlusion"))
+            if nor:
+                maps["normal"] = nor
+            if rgh:
+                maps["roughness"] = rgh
+            if amb:
+                maps["occlusion"] = amb
+            scans[name] = {"base_color": [1, 1, 1], "tiling": 2.0, "maps": maps,
+                           "relief_map": find(folder, ("displacement", "height"))}
+        row("N scans", found=sorted(scans))
+        if len(scans) < 2:
+            problems.append("N: fewer than two scans found")
+            return
+
+        def pick(words, other):
+            for name in scans:
+                if any(w in name.lower() for w in words) and name != other:
+                    return name
+            return next(n for n in scans if n != other)
+        under = pick(("forest", "dirt"), "")
+        shoulder = pick(("gravel", "desert"), under)
+        main_path = [{"x": -220 + 11 * k, "z": 50 * math.sin(k * 0.22), "width": 7} for k in range(41)]
+        steps = [
+            {"kind": "path", "name": "main road", "path": main_path, "surface": "road", "layer": 1, "falloff": 6},
+            {"kind": "path", "name": "side road", "surface": "road", "layer": 1, "falloff": 6,
+             "path": [{"x": 20 + 25 * math.sin(k * 0.25), "z": -210 + 10.5 * k, "width": 5} for k in range(41)]},
+        ]
+        b = main_path[14]
+
+        def shot(name, position, look):
+            h = heights([[position[0], position[2]], [look[0], look[2]]])
+            eye = [position[0], (h[0] or 0) + position[1], position[2]]
+            tool("set_camera", {"position": eye, "look_at": [look[0], (h[1] or 0) + 0.2, look[2]]})
+            time.sleep(2.0)
+            editor.hover(90)
+            tool("capture_screenshot", {"max_width": 1920, "file_name": f"scan_{name}"})
+            row(f"N {name}", gpu_ms=gpu(), frames=frames(60))
+
+        def views(tag):
+            shot(f"edge_close_{tag}", [b["x"] - 1, 1.0, b["z"] - 6.5], [b["x"] + 3, 0, b["z"] - 3.5])
+            shot(f"edge_walk_{tag}", [b["x"] - 4, 1.7, b["z"] - 1], [b["x"] + 6, 0, b["z"] - 9])
+            shot(f"edge_above_{tag}", [b["x"], 6, b["z"] - 3.6], [b["x"] + 0.5, 0, b["z"] - 3.5])
+            shot(f"edge_along_{tag}", [main_path[10]["x"], 1.7, main_path[10]["z"] - 3], [b["x"], 0, b["z"] - 3])
+            shot(f"cross_close_{tag}", [-6, 3, -62], [5, 0, -49])
+            shot(f"cross_above_{tag}", [5, 22, -50], [5.5, 0, -49])
+            shot(f"far_{tag}", [b["x"] - 60, 30, b["z"] - 150], [b["x"] + 40, 0, b["z"]])
+        for tag, relief in (("flat", 0.0), ("relief", 0.3)):
+            ground(size=256)
+            layers = []
+            for name in (under, shoulder):
+                layer = {k: v for k, v in scans[name].items() if k != "relief_map"}
+                if relief > 0.0 and scans[name]["relief_map"]:
+                    layer["relief"] = relief
+                    layer["relief_map"] = scans[name]["relief_map"]
+                layers.append(layer)
+            _, ms = timed("set_terrain_layers", {"layers": layers})
+            row(f"N layers {tag}", ms=round(ms), under=under, shoulder=shoulder)
+            tool("set_terrain_relief", {"on": relief > 0.0, "detail": 6, "reach": 1})
+            _, ms = timed("set_ground_recipe", {"steps": steps})
+            row(f"N roads {tag}", ms=round(ms))
+            tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
+            time.sleep(6.0)  # (the scans' images arrive)
+            views(tag)
+            if tag == "flat":
+                hard = [dict(s, road={"soft_edge": 0.0}) for s in steps]
+                tool("set_ground_recipe", {"steps": hard})
+                shot("edge_close_hard", [b["x"] - 1, 1.0, b["z"] - 6.5], [b["x"] + 3, 0, b["z"] - 3.5])
+                shot("edge_above_hard", [b["x"], 6, b["z"] - 3.6], [b["x"] + 0.5, 0, b["z"] - 3.5])
+
     try:
         info = tool("get_engine_info")
         row("start", adapter=info.get("adapter"), backend=info.get("backend"), version=info.get("version"))
         for letter, fn in (("A", section_a), ("B", section_b), ("C", section_c), ("D", section_d),
                            ("E", section_e), ("F", section_f), ("G", section_g), ("H", section_h),
-                           ("I", section_i), ("J", section_j), ("K", section_k), ("L", section_l), ("M", section_m)):
+                           ("I", section_i), ("J", section_j), ("K", section_k), ("L", section_l), ("M", section_m), ("N", section_n)):
             if letter in sections:
                 safe(letter, fn)
         errors = [line for line in tool("get_log").get("lines", []) if "error" in str(line).lower()][:20]
