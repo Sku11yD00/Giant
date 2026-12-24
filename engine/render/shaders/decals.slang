@@ -13,8 +13,12 @@ struct Decal {
     float softness;
     uint shape;
     uint seed;
+    uint maps[4]; // an image's: colour, normal, roughness, height (k_decal_no_map: none)
+    float height_surface;
 };
-static const uint k_decal_bytes = 96;
+static const uint k_decal_bytes = 128;
+static const uint k_decal_image = 6;
+static const uint k_decal_no_map = 0xFFFFFFFFu; // rhi::k_no_descriptor
 static const uint k_decal_tile = 16;
 
 Decal load_decal(ByteAddressBuffer b, uint at) {
@@ -27,7 +31,33 @@ Decal load_decal(ByteAddressBuffer b, uint at) {
     d.softness = asfloat(tail.y);
     d.shape = tail.z;
     d.seed = tail.w;
+    [unroll] for (uint m = 0; m < 4; ++m) { d.maps[m] = k_decal_no_map; }
+    d.height_surface = 0.5;
+    if ((tail.z & 0xffffu) == k_decal_image) {
+        const uint4 maps = b.Load4(at + 96);
+        d.maps[0] = maps.x;
+        d.maps[1] = maps.y;
+        d.maps[2] = maps.z;
+        d.maps[3] = maps.w;
+        d.height_surface = asfloat(b.Load(at + 112));
+    }
     return d;
+}
+
+// An image decal's texture at `uv`, filtered over the pixel's footprint there (`dx`, `dy`).
+float4 decal_sample(uint descriptor, float2 uv, float2 dx, float2 dy) {
+    return read_texture_nonuniform(descriptor).SampleGrad(get_sampler(k_sampler_anisotropic_wrap), uv, dx, dy);
+}
+
+// How far (0 to 1 of its depth) an image decal's hole sinks at q: by its height map (black
+// the deepest, `surface` and brighter level), eased to nothing at the box's edges over `walls`.
+float image_profile(uint height, float surface, float2 q, float walls, float2 dx, float2 dy) {
+    const float edge = 1.0 - max(abs(q.x), abs(q.y));
+    if (edge <= 0.0) {
+        return 0.0;
+    }
+    const float h = decal_sample(height, q * 0.5 + 0.5, dx, dy).r;
+    return saturate((surface - h) / surface) * saturate(edge / walls);
 }
 
 uint hash_uint(uint x) {
@@ -172,6 +202,92 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
         const float depth = saturate((0.5 - abs(p.y)) * 8.0);
         // One pixel, in q units (q = 2 * p.xz).
         const float aa = max(pixel_size * 2.0 * max(length(d.rows[0].xyz), length(d.rows[2].xyz)), 1e-5);
+        if (shape == k_decal_image) {
+            // A picture: its maps over the stamp's face. The pixel's footprint in the picture:
+            // a pixel across the view, longer along it by how shallowly the surface is seen.
+            const float3 v = safe_normalize(from_eye, float3(0.0, 0.0, -1.0));
+            const float sink = -dot(v, up);
+            const float2 dq = 2.0 * float2(dot(d.rows[0].xyz, v), dot(d.rows[2].xyz, v));
+            const float run = length(dq);
+            const float2 along = run > 1e-6 ? dq / run : float2(1.0, 0.0);
+            const float2 dx = along * (0.5 * aa / max(abs(sink), 0.125));
+            const float2 dy = float2(-along.y, along.x) * (0.5 * aa);
+            const float w = max(d.softness, aa);
+            float2 at = p.xz * 2.0;
+            float deep = 0.0;
+            const float fade = d.color_opacity.a * facing * depth;
+            if (fade <= 0.0) {
+                continue;
+            }
+            if (hole > 0.0 && d.maps[3] != k_decal_no_map && sink > 0.0) {
+                // Sunk by its height map: where the view ray first meets the map's surface
+                // (as a hole's march, the profile read from the picture).
+                const float walls = max(d.softness, max(aa, 0.02));
+                const float run2 = max(run * run, 1e-12);
+                const float bq = dot(at, dq);
+                const float leave = (-bq + sqrt(max(bq * bq - run2 * (dot(at, at) - 2.0), 0.0))) / run2;
+                const float reach = min(hole / max(sink, 1e-4), leave);
+                const float across = reach * run / aa;
+                if (across > 1.0) {
+                    const uint steps = uint(clamp(ceil(across), 2.0, 12.0));
+                    float before = 0.0;
+                    float s = reach;
+                    for (uint k = 1; k <= steps; ++k) {
+                        const float t = reach * float(k) / float(steps);
+                        if (t * sink >= hole * image_profile(d.maps[3], d.height_surface, at + dq * t, walls, dx, dy)) {
+                            s = t;
+                            break;
+                        }
+                        before = t;
+                    }
+                    float lo = before;
+                    float hi = s;
+                    [unroll] for (uint h = 0; h < 3; ++h) {
+                        const float mid = 0.5 * (lo + hi);
+                        if (mid * sink >= hole * image_profile(d.maps[3], d.height_surface, at + dq * mid, walls, dx, dy)) {
+                            hi = mid;
+                        } else {
+                            lo = mid;
+                        }
+                    }
+                    at = at + dq * hi;
+                }
+                deep = image_profile(d.maps[3], d.height_surface, at, walls, dx, dy);
+            }
+            const float edge = 1.0 - max(abs(at.x), abs(at.y));
+            if (edge <= 0.0) {
+                continue;
+            }
+            const float2 uv = at * 0.5 + 0.5;
+            float4 colour = float4(1.0, 1.0, 1.0, 1.0);
+            if (d.maps[0] != k_decal_no_map) {
+                colour = decal_sample(d.maps[0], uv, dx, dy);
+            }
+            const float a = fade * colour.a * saturate(edge / w + 0.5 * aa / w);
+            if (a <= 0.0) {
+                continue;
+            }
+            if (d.maps[1] != k_decal_no_map) {
+                // Its normal map, in the stamp's own frame laid onto the surface.
+                const float2 xy = decal_sample(d.maps[1], uv, dx, dy).rg * 2.0 - 1.0;
+                const float3 ax = safe_normalize(d.rows[0].xyz, float3(1.0, 0.0, 0.0));
+                const float3 az = safe_normalize(d.rows[2].xyz, float3(0.0, 0.0, 1.0));
+                const float3 tx = ax - n * dot(ax, n);
+                const float3 tz = az - n * dot(az, n);
+                const float3 bent = safe_normalize(n * sqrt(saturate(1.0 - dot(xy, xy))) + tx * xy.x - tz * xy.y, n);
+                n = safe_normalize(lerp(n, bent, a), n);
+            }
+            const float shade = lerp(1.0, 0.6, deep); // (a hole's floor sees less sky)
+            base = lerp(base, d.color_opacity.rgb * colour.rgb * shade, a);
+            float rough = d.emissive_roughness.a;
+            if (d.maps[2] != k_decal_no_map) {
+                rough = decal_sample(d.maps[2], uv, dx, dy).g;
+            }
+            roughness = lerp(roughness, rough, a);
+            metallic = lerp(metallic, d.metallic, a);
+            emissive = lerp(emissive, d.emissive_roughness.rgb, a);
+            continue;
+        }
         // Cracks are thin (their distance peaks near 0.03): soften them in
         // proportion, so the default softness still stamps them fully.
         const float softness = shape == 4 ? d.softness * 0.1 : d.softness;

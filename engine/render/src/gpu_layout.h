@@ -165,8 +165,13 @@ struct Decal {
     float softness;
     u32 shape; // the shape in the low 16 bits, the hole's depth (centimetres) in the high 16
     u32 seed;
+    // An image decal's read descriptors (rhi::k_no_descriptor: none): colour, normal,
+    // roughness, height.
+    u32 maps[4];
+    float height_surface;
+    u32 pad[3];
 };
-static_assert(sizeof(Decal) == 96);
+static_assert(sizeof(Decal) == 128);
 
 // A local light (src/lights.h), camera-relative. Spot: the cone's light is
 // saturate(dot(-l, direction) * spot_scale + spot_offset)^2 (a point

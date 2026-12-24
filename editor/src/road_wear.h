@@ -59,6 +59,12 @@ public:
     void set_budgets(bool loading) { m_loading = loading; }
 
     static constexpr double k_reach = 320.0;   // metres from the camera (a 1 m pothole is a few pixels there at 4K)
+    // Each decal is drawn to a tile short of that, fading out over the last quarter (render::Decal::reach),
+    // so a tile made or dropped at the reach's rim never shows: no decal pops in or out.
+    static constexpr float k_decal_reach = static_cast<float>(k_reach - world::k_cell_size);
+    // A picture decal's picture (its color_map holds this id until the scene's frame makes it
+    // textures; null: not one of the table's).
+    const world::WearPicture* picture(u32 id) const { return id < m_pictures.size() ? &m_pictures[id] : nullptr; }
     static constexpr double k_budget_ms = 0.25; // a frame's making
     static constexpr usize k_cells_a_frame = 4;  // cells whose wear changed, drawn anew a frame
     // Per metre of path, at wear 1: a road's cracks, patches and potholes; a trail's ruts (a
@@ -81,6 +87,10 @@ public:
         Vec3 color{};
         float roughness = 0.75f;
         u64 seed = 0; // from where the path starts (and ends): the same path, the same wear
+        // Its wear pictures, and each one's place in the wear's table (RoadWear::picture; none
+        // for a bake's own style: a picture decal's seed is its index here either way).
+        std::vector<world::WearPicture> pictures;
+        std::vector<u32> picture_ids;
         std::vector<std::pair<double, double>> baked; // its baked stretches: no slots there
         u64 key = 0;  // all of the above
     };
@@ -119,6 +129,7 @@ private:
 
     std::vector<world::SurfacedPath> m_paths;
     std::vector<Style> m_styles; // in m_paths' order
+    std::vector<world::WearPicture> m_pictures; // every path's, each kind once
     world::PathTiles m_path_tiles;
     std::unordered_map<world::CellCoord, Tile, world::CellCoordHash> m_tiles;
     // The paths' baked stretches (in m_paths' order, as last seen), and their decals by the cell

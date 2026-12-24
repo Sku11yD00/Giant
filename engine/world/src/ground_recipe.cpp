@@ -308,6 +308,23 @@ std::optional<std::string> check_recipe_step(const RecipeStep& step) {
             }
             if (!(step.road_roughness >= 0.0f && step.road_roughness <= 1.0f)) return "a road's roughness must be 0 to 1";
             if (!(step.wear >= 0.0f && step.wear <= 1.0f)) return "a path's wear must be 0 to 1";
+            if (step.wear_pictures.size() > k_max_wear_pictures) {
+                return "a path takes at most " + std::to_string(k_max_wear_pictures) + " wear pictures";
+            }
+            for (const WearPicture& w : step.wear_pictures) {
+                if (!(w.size >= 0.1f && w.size <= 16.0f)) return "a wear picture's size must be 0.1 to 16 metres";
+                if (!(w.aspect >= 0.1f && w.aspect <= 10.0f)) return "a wear picture's aspect must be 0.1 to 10";
+                if (!(w.spread >= 0.0f && w.spread <= 0.9f)) return "a wear picture's spread must be 0 to 0.9";
+                if (!(w.every >= 1.0f && w.every <= 1000.0f)) return "a wear picture's every must be 1 to 1000 metres";
+                if (!(w.turn >= 0.0f && w.turn <= 1.0f)) return "a wear picture's turn must be 0 to 1";
+                if (!(w.depth >= 0.0f && w.depth <= 2.0f)) return "a wear picture's depth must be 0 to 2 metres";
+                if (!(w.height_surface >= 0.01f && w.height_surface <= 1.0f)) return "a wear picture's height_surface must be 0.01 to 1";
+                if (!(w.roughness >= 0.0f && w.roughness <= 1.0f)) return "a wear picture's roughness must be 0 to 1";
+                if (!(w.opacity >= 0.0f && w.opacity <= 1.0f)) return "a wear picture's opacity must be 0 to 1";
+                for (const float c : {w.color.x, w.color.y, w.color.z}) {
+                    if (!(c >= 0.0f && c <= 1.0f)) return "a wear picture's colour must be 0 to 1";
+                }
+            }
             if (!(step.road_soft_edge >= 0.0f && step.road_soft_edge <= 1.0f)) return "a road's soft edge must be 0 to 1";
             if (!(step.road_tiling >= k_min_road_tiling && step.road_tiling <= k_max_road_tiling)) {
                 return "a road's tiling must be 0.1 to 1000 metres";
@@ -446,7 +463,8 @@ bool RecipeStep::operator==(const RecipeStep& other) const {
            (kind != RecipeStepKind::path ||
             (surface == other.surface && layer == other.layer && edge == other.edge && dip == other.dip &&
              road_color == other.road_color && road_roughness == other.road_roughness && road_maps == other.road_maps &&
-             road_tiling == other.road_tiling && road_soft_edge == other.road_soft_edge && wear == other.wear && baked == other.baked)) &&
+             road_tiling == other.road_tiling && road_soft_edge == other.road_soft_edge && wear == other.wear && wear_pictures == other.wear_pictures &&
+             baked == other.baked)) &&
            recipe_steps_alike(*this, other);
 }
 
