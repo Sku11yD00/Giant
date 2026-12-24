@@ -6546,43 +6546,58 @@ given a taller roof, a hut put back whole when the play stops) does
 not sweep a rope along: one it came to stand over is left under it.
 Imported meshes keep no rope out: they have no collision of any kind
 yet. Solids that move keep it out as well (`RopeMover`,
-`Ropes::set_movers`, at most 1,024, a line minding the first 32 near
-it; `movers` in `get_ropes`): the editor gives, each frame
+`Ropes::set_movers`, at most 1,024, a line minding the nearest 32 of
+those near it; `movers` in `get_ropes`): the editor gives, each frame
 (`RopeState::set_movers`), the cubes and evenly scaled spheres whose
 body falls or swings, where physics and the swings have them, and the
 breakable kits' loose pieces where they lie, those in a cell of the
-ground plan (8 m) that a rope near the camera reaches. A mover is
-followed by its id from where it was as the last step was taken, and a
-point is met along the way both have come since, in the mover's own
-frame: a crate pushed into a rope carries it before it however fast
-(up to 1.5 m a frame; further is a leap, and it is taken as set down
-anew), a rope lying on a crate rides on it (its grip is on the crate,
-unless that would stretch the line), a ball rolled at it does not pass
-through. One set down over a rope at once puts it out by the nearest
-face with no speed. A sleeping line wakes when a mover that has moved
-is at one of its points, or one it could lie on is gone. Its length
-has the last word: a mover faster than the line can get out of its way
-(or that drags it over its own edge faster than it comes round) would
-leave it stretched, so after a few rounds of length and solids by
-turns a piece left over a quarter too long is put right and the line
-is in the mover for a step or two, by centimetres. Nothing pushes back
-on the mover: a crate lies on a rope as if it were not there, the rope
-under it. With frames shorter than the ropes' step a fast mover is
-ahead of the rope by up to a step's way until the step comes. Stress
-(`GIANT_ROPE_SEED`; three yards by default, nine run by hand): 60
-crates and balls of every size and turn thrown at up to 15 m/s through
-12 hanging ropes and 12 strung lines for 23 s at 60, 144 and 20 frames
-a second: none broken, none over 2% longer than it is at any frame,
-all at rest out of every mover when they stop and again when they are
-gone. Of 6,800 looks that found a line touching one (leaving out a
-mover that a line's held end is in, or was half a second before, and
-points drawn straight from a held end), 38 had a point over 1 cm in
-it, 21 over 5 cm, none over 13 cm; a frame of the 24 lines among the
-60 movers costs 0.35 ms. The pass that puts a line's length right from
-its held end makes no point faster than it was (it moved the whole
-tail below a kink each step, and that was speed to it: a rope over 5 m
-long hung against a ball thrashed at up to 30 m/s for good; now it
-calms, and rests in a minute or two). Stress: three towns of 49 kit houses turned and sized every way
+ground plan (8 m) that a rope near the camera reaches (one wider than
+a cell wherever it is). A mover is followed by its id from where it
+was as the last step was taken, and a point is met along the way both
+have come since, in the mover's own frame: a crate pushed into a rope
+carries it before it however fast (up to 1.5 m a frame, told by its
+middle; further is a leap, and it is taken as set down anew: what lay
+on it where it was wakes), a rope lying on a crate rides on it (its
+grip is on the crate, unless that would stretch the line), a ball
+rolled at it does not pass through. One set down over a rope at once
+puts it out by the nearest face with no speed. A sleeping line wakes
+when a mover that has moved is at one of its points, or one it could
+lie on is gone. Its length has the last word: a mover faster than the
+line can get out of its way, or one that draws a line held at an end
+tight across itself, would leave it stretched, so after up to 40
+rounds of length and solids by turns (only for a line a mover put a
+point of out that step) a piece left over a quarter too long is put
+right and the line is in the mover by centimetres until it comes
+free. Put by a mover through a solid that stands (a crate come down
+on it over a floor) a point goes as far as the one that stands and
+lies there, the crate on it: nothing pushes back on a mover. With
+frames shorter than the ropes' step a fast mover is ahead of the rope
+by up to a step's way until the step comes, and a line that waits its
+turn over the budget is not swept by what passed it meanwhile.
+Measured: a crate and a ball driven at 1 to 40 m/s through the middle
+of a line between posts (slack 1.3 and 1.02) are never in it; a bar
+spinning through a hanging rope at up to 60 rad/s is in it by less
+than its own thickness. Stress (`GIANT_ROPE_SEED`; six yards by
+default): 60 crates and balls of every size and turn thrown at up to
+15 m/s through 12 hanging ropes and 12 strung lines for 23 s at 60,
+144 and 20 frames a second: none broken, none over 2.4% longer than it
+is at any frame and no piece over a quarter, all at rest out of every
+mover when they stop and again when they are gone. Of 12,200 looks
+that found a line within a centimetre of a mover (not counting the
+rope by a held end that a mover is on, or was half a second before,
+4,000 looks; nor a point of a line drawn all but straight through it
+with no rope left to go round, 115 looks, the deepest 14 cm), 165 had
+a point over 1 cm in it, 55 over 5 cm, none over 15 cm, for a quarter
+of a second at the longest (most of them a strung line dragged by one
+end's side while its slack is on the other); a frame of the 24 lines
+among the 60 movers costs 0.4 ms. The pass that puts a line's length
+right from its held end makes no point of a long line faster than it
+was (it moved the whole tail below a kink each step, and that was
+speed to it: a rope over 5 m long hung against a ball thrashed at up
+to 30 m/s for good; now it calms, and rests in a minute or two). The
+rule comes in from 24 points and is whole from 32: a rope under 3.5 m
+swings, leans in a storm and is thrown by a blast or a push as it was
+before, to the millimetre (its own test). Stress: three towns of 49 kit houses turned and sized every way
 with 62 lines over them, as roofs come loose, a kit changes and houses
 move and go: in 21,000 looks (every half second, each line) no point
 in a standing piece and no line over a whole roof in the room under
