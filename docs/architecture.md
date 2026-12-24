@@ -13188,11 +13188,11 @@ as standing still.
   (when its bit says the sun reaches it) plus its own light word, so
   light bounces once more each time a brick is lit again. A solid voxel's
   light is its lit face's (its sun bit and light word were found on the
-  side its normal faces): a cone meeting it front on takes all of it, side
-  on half, from behind (a third of the way round and more) none, so it is
-  an occluder only (`voxel_seen`); where a thin wall's opposite faces
-  cancelled to +Y, a cone across it takes the sun's part only from the
-  sun's side. Before this the inside of a shut box was lit by its sunlit
+  side its normal faces): a cone meeting it front on (within 60 degrees of
+  its normal) takes all of it, less as it meets it more side on, and side
+  on or from behind none, so it is an occluder only (`voxel_seen`); a thin
+  wall whose opposite faces cancelled to +Y is so an occluder only for
+  cones across it. Before this the inside of a shut box was lit by its sunlit
   roof and walls about two stops under open daylight, whatever their
   thickness (`tools/indoor_outdoor_probe.py`, 2026-12-24). What
   gets through comes from the sky (`ambient_light`: the physical sky's

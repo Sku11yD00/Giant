@@ -96,27 +96,16 @@ float3 water_sky(Frame f, float3 dir) { return sky_radiance(f, float3(dir.x, abs
 // normal faces (voxel_light.slang's cones go out over that hemisphere), so a cone meeting it from
 // behind, the inside of a room meeting its sunlit roof or wall, sees none of that: the inside of a
 // shut box was lit as if two stops under open daylight (indoor/outdoor probe, the owner's machine,
-// 2026-12-24). Front on: all of it; side on: half; from behind (a third of the way round and more):
-// none, an occluder only. Where a thin wall's opposite faces cancelled (+Y, brick.cpp) a cone across
-// it meets it side on: the sun's part then only from the sun's side.
-static const float k_facing_slope = 1.5;
+// 2026-12-24). Front on (60 degrees off its normal and nearer): all of it; less as the cone meets
+// it more side on, as a surface seen edge on shows less of itself; side on and from behind: none,
+// an occluder only. (Half side on lit rooms' corners in lines: the wall beside, met side on there,
+// a thin one's voxel holding its sunlit outer face's light.) Where a thin wall's opposite faces
+// cancelled (+Y, brick.cpp) a cone across it meets it side on: an occluder only.
+static const float k_facing_slope = 2.0;
 float3 voxel_seen(Frame f, uint packed, uint light, float3 lamp, float3 dir) {
-    float3 c;
-    if (water_voxel(packed) || cut_voxel(packed)) {
-        c = voxel_radiance(f, packed, light, lamp);
-    } else {
-        const float3 albedo = unpack_color(packed);
-        const float3 n = unpack_normal(packed);
-        const float nd = dot(n, dir);
-        const float front = saturate(0.5 - k_facing_slope * nd);
-        if (!light_lit(light)) {
-            c = front * albedo * sky_radiance(f, n);
-        } else {
-            const float toward_sun = saturate(0.5 - k_facing_slope * dot(dir, f.sun_direction.xyz));
-            const float sun_side = lerp(toward_sun, 1.0, saturate(-k_facing_slope * nd));
-            const float sun = light_sun(light) ? saturate(dot(n, f.sun_direction.xyz)) * sun_side : 0.0;
-            c = front * albedo * (f.sun_light.rgb * (sun / k_gi_pi) + unpack_light(light) + lamp);
-        }
+    float3 c = voxel_radiance(f, packed, light, lamp);
+    if (!water_voxel(packed) && !cut_voxel(packed)) {
+        c *= saturate(-k_facing_slope * dot(unpack_normal(packed), dir));
     }
     if (water_voxel(packed) && dir.y < 0.0) {
         const float fresnel = water_fresnel(dir);

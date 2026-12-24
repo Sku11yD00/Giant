@@ -451,6 +451,26 @@ def main() -> int:
                 safe(f"W_{name}", w)
             lamp_on(False)
 
+        # ---------------------------------------------------------------------------------------- F ---
+        if "F" in sections:
+            def f():
+                tool("set_weather", {"preset": "clear", "weather_seconds": 1000, "wetness": 0})
+                outdoor = {
+                    "street": ([0.0, h + 1.7, -20.0], [0.0, h + 1.5, 20.0]),
+                    "house_sunny_wall": ([HX + 2.0, h + 1.7, HZ + 12.0], [HX, h + 1.5, HZ + Z]),
+                    "house_shade_wall": ([HX + 2.0, h + 1.7, HZ - 12.0], [HX, h + 1.5, HZ - Z]),
+                    "grove_under": ([0.0, h + 1.7, -95.0], [10.0, h + 2.5, -110.0]),
+                    "grove_up": ([0.0, h + 1.7, -95.0], [2.0, h + 12.0, -100.0]),
+                    "forest_edge": ([-60.0, h + 1.7, -60.0], [-110.0, h + 4.0, -120.0]),
+                    "town_above": ([30.0, h + 40.0, 40.0], [0.0, h, 0.0]),
+                }
+                for hours in (12.0, 18.0):
+                    time_at(hours)
+                    for vname, (pos, look) in outdoor.items():
+                        cam(pos, look)
+                        shot(f"F_{hours:04.1f}_{vname}", settle=3.0)
+            safe("F", f)
+
         # ---------------------------------------------------------------------------------------- D ---
         if "D" in sections:
             def d():
@@ -535,26 +555,6 @@ def main() -> int:
                 ex = [math.log2(e["mult"]) for e in rows if e.get("mult")]
                 note(f"D doorway turning every second: eye swings {min(ex):+.2f} to {max(ex):+.2f} stops")
             safe("D", d)
-
-        # ---------------------------------------------------------------------------------------- F ---
-        if "F" in sections:
-            def f():
-                tool("set_weather", {"preset": "clear", "weather_seconds": 1000})
-                outdoor = {
-                    "street": ([0.0, h + 1.7, -20.0], [0.0, h + 1.5, 20.0]),
-                    "house_sunny_wall": ([HX + 2.0, h + 1.7, HZ + 12.0], [HX, h + 1.5, HZ + Z]),
-                    "house_shade_wall": ([HX + 2.0, h + 1.7, HZ - 12.0], [HX, h + 1.5, HZ - Z]),
-                    "grove_under": ([0.0, h + 1.7, -95.0], [10.0, h + 2.5, -110.0]),
-                    "grove_up": ([0.0, h + 1.7, -95.0], [2.0, h + 12.0, -100.0]),
-                    "forest_edge": ([-60.0, h + 1.7, -60.0], [-110.0, h + 4.0, -120.0]),
-                    "town_above": ([30.0, h + 40.0, 40.0], [0.0, h, 0.0]),
-                }
-                for hours in (12.0, 18.0):
-                    time_at(hours)
-                    for vname, (pos, look) in outdoor.items():
-                        cam(pos, look)
-                        shot(f"F_{hours:04.1f}_{vname}", settle=3.0)
-            safe("F", f)
 
         # (A last look: anything the log complained of.)
         try:
