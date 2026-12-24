@@ -8612,7 +8612,7 @@ PictureLook picture_look(const RenderSettings& settings) {
 
 namespace {
 
-// Linear RGB to the eye's long, middle and short cones and back (post.slang's k_to_lms, k_from_lms).
+// Linear RGB to the eye's long, middle and short cones and back (the numbers of giant/display.slang's colour_filter_by).
 Vec3 to_lms(const Vec3& c) {
     return {17.8824f * c.x + 43.5161f * c.y + 4.11935f * c.z, 3.45565f * c.x + 27.1554f * c.y + 3.86714f * c.z,
             0.0299566f * c.x + 0.184309f * c.y + 1.46709f * c.z};
@@ -8661,6 +8661,11 @@ u32 colour_filter_bits(const RenderSettings& settings) {
     const float strength = std::isfinite(settings.colour_filter_strength) ? std::clamp(settings.colour_filter_strength, 0.0f, 1.0f) : 1.0f;
     const u32 amount = static_cast<u32>(std::lround(strength * 255.0f));
     return amount == 0 ? 0u : (kind << 6) | (amount << 8);
+}
+
+u32 ui_colour_filter(const RenderSettings& settings) {
+    const u32 bits = colour_filter_bits(settings);
+    return ((bits >> 6) & 3u) | (bits & 0xff00u);
 }
 
 void Renderer::post(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame, rhi::TextureHandle light,

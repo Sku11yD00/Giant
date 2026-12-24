@@ -11961,7 +11961,16 @@ and load, settings), which also route the real mouse and keys to screens.
   player's (`GameMenus::Settings`, the Accessibility page opened from the
   settings menu) is laid over a frame's settings by
   `GameMenus::lay_colour_filter` while the game is played, never over a
-  photo or an exported cutscene. The same page holds the subtitles (on,
+  photo or an exported cutscene. The game's UI drawn over the picture
+  (HUD, prompts, menus, a screen's images) takes the same filter: its
+  draw list carries the kind and strength (`rhi::UiDrawList::colour_filter`,
+  from `render::ui_colour_filter` of the frame's settings, so it is on
+  exactly where the picture's is), and the UI's pixel shader runs the
+  one function the last pass does (`colour_filter_by` in
+  `giant/display.slang`) on the colour as light, before it is blended:
+  tints, images, signed-distance text and its outlines alike, on an
+  rgba8 or an HDR10 target. Off it costs a compare a pixel; the
+  editor's own panels never take it. The same page holds the subtitles (on,
   size, band darkness, speaker names: applied to `GameUi::subtitles`,
   which `set_subtitles` also writes through) and run pressed once
   (`PlayState::run_toggles`: a press latches the run until the walk

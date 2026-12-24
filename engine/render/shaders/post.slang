@@ -283,32 +283,14 @@ float grain_of(uint2 cell, uint seed) {
 
 // A colour-blind filter on the shown colour (render::ColourFilter; flags
 // bits 6-7 the kind: 1 protanopia, 2 deuteranopia, 3 tritanopia; bits 8-15
-// how much, in 255ths): what such eyes lose of the colour (it less what
-// they see of it) is moved into the channels they see. Greys lose nothing.
-// The numbers are renderer.cpp's colour_filtered.
+// how much, in 255ths): giant/display.slang's colour_filter_by, which the
+// UI shares.
 float3 colour_filter(float3 shown) {
     const uint kind = (push.flags >> 6u) & 3u;
     if (kind == 0u) {
         return shown;
     }
-    const float amount = float((push.flags >> 8u) & 255u) / 255.0;
-    float3 lms = float3(17.8824 * shown.r + 43.5161 * shown.g + 4.11935 * shown.b,
-                        3.45565 * shown.r + 27.1554 * shown.g + 3.86714 * shown.b,
-                        0.0299566 * shown.r + 0.184309 * shown.g + 1.46709 * shown.b);
-    if (kind == 1u) {
-        lms.x = 2.02344 * lms.y - 2.52581 * lms.z;
-    } else if (kind == 2u) {
-        lms.y = 0.494207 * lms.x + 1.24827 * lms.z;
-    } else {
-        lms.z = -0.0122449719 * lms.x + 0.0720345190 * lms.y;
-    }
-    const float3 seen = float3(0.0809444479 * lms.x - 0.130504409 * lms.y + 0.116721066 * lms.z,
-                               -0.0102485335 * lms.x + 0.0540193266 * lms.y - 0.113614708 * lms.z,
-                               -0.000365296938 * lms.x - 0.00412161469 * lms.y + 0.693511405 * lms.z);
-    const float3 lost = shown - seen;
-    const float3 moved = kind == 3u ? float3(0.7 * lost.b, 0.0, 0.0) : float3(0.0, 0.7 * lost.r + lost.g, 0.7 * lost.r + lost.b);
-    const float top = max(1.0, max(shown.r, max(shown.g, shown.b)));
-    return clamp(shown + amount * moved, float3(0.0, 0.0, 0.0), float3(top, top, top));
+    return colour_filter_by(shown, kind, float((push.flags >> 8u) & 255u) / 255.0);
 }
 
 // The picture's look on the tone mapped colour (1: the paper white; an HDR

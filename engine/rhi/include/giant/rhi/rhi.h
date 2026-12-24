@@ -348,6 +348,12 @@ struct UiDrawList {
     std::span<const UiVertex> vertices;
     std::span<const u32> indices;
     std::span<const UiDrawCommand> commands;
+    // A colour-blind filter over all of it (a game's HUD and menus, as over
+    // its picture): 0 none; bits 0-1 the kind (1 protanopia, 2 deuteranopia,
+    // 3 tritanopia), bits 8-15 how much of it in 255ths (none of it: no
+    // filter). Greys (and so most text) are left as they are. Other bits
+    // are ignored.
+    u32 colour_filter = 0;
 };
 
 struct UiFrame {

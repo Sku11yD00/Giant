@@ -42,3 +42,38 @@ float3 pq_decode(float3 signal) {
 float3 hdr10_encode(float3 linear709, float paper_nits) {
     return pq_encode(max(rec709_to_rec2020(max(linear709, float3(0.0, 0.0, 0.0))), float3(0.0, 0.0, 0.0)) * paper_nits);
 }
+
+// What srgb_to_linear undoes (0 to 1).
+float3 srgb_from_linear(float3 c) {
+    c = saturate(c);
+    return select(c <= 0.0031308, c * 12.92, 1.055 * pow(c, float3(1.0 / 2.4, 1.0 / 2.4, 1.0 / 2.4)) - 0.055);
+}
+
+// A colour-blind filter on a shown colour (linear; 1 the paper white).
+// `kind`: 1 protanopia, 2 deuteranopia, 3 tritanopia (anything else: none);
+// `amount`: how much of it, 0 to 1. What such eyes lose of the colour (it
+// less what they see of it) is moved into the channels they see. Greys lose
+// nothing. The numbers are renderer.cpp's colour_filtered. Shared by the
+// renderer's last pass (the picture) and the UI (a game's HUD and menus).
+float3 colour_filter_by(float3 shown, uint kind, float amount) {
+    if (kind == 0u || kind > 3u) {
+        return shown;
+    }
+    float3 lms = float3(17.8824 * shown.r + 43.5161 * shown.g + 4.11935 * shown.b,
+                        3.45565 * shown.r + 27.1554 * shown.g + 3.86714 * shown.b,
+                        0.0299566 * shown.r + 0.184309 * shown.g + 1.46709 * shown.b);
+    if (kind == 1u) {
+        lms.x = 2.02344 * lms.y - 2.52581 * lms.z;
+    } else if (kind == 2u) {
+        lms.y = 0.494207 * lms.x + 1.24827 * lms.z;
+    } else {
+        lms.z = -0.0122449719 * lms.x + 0.0720345190 * lms.y;
+    }
+    const float3 seen = float3(0.0809444479 * lms.x - 0.130504409 * lms.y + 0.116721066 * lms.z,
+                               -0.0102485335 * lms.x + 0.0540193266 * lms.y - 0.113614708 * lms.z,
+                               -0.000365296938 * lms.x - 0.00412161469 * lms.y + 0.693511405 * lms.z);
+    const float3 lost = shown - seen;
+    const float3 moved = kind == 3u ? float3(0.7 * lost.b, 0.0, 0.0) : float3(0.0, 0.7 * lost.r + lost.g, 0.7 * lost.r + lost.b);
+    const float top = max(1.0, max(shown.r, max(shown.g, shown.b)));
+    return clamp(shown + amount * moved, float3(0.0, 0.0, 0.0), float3(top, top, top));
+}
