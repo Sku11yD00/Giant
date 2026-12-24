@@ -386,7 +386,6 @@ GIANT_TEST("jiggle: stressed with any frame times, sizes, settings, jumps and ki
         if (run % 7 == 0) at.scale.x = -size; // (mirrored)
         JiggleState st;
         const float reach = 0.03f, height = 1.7f;
-        const float most = reach * std::fabs(std::isfinite(size) ? size : 0.0f) * std::clamp(std::isfinite(set.amount) ? set.amount : 1.0f, 0.0f, 3.0f);
         Vec3 here{0.0f, 1.4f, 0.1f};
         for (int f = 0; f < 600; ++f) {
             double seconds = rng.in(1.0 / 300.0, 1.0 / 10.0);
@@ -413,7 +412,7 @@ GIANT_TEST("jiggle: stressed with any frame times, sizes, settings, jumps and ki
             if (!finite || (moving && !(std::isfinite(off.x) && std::isfinite(off.y) && std::isfinite(off.z)))) ++not_finite;
             const float now_most = reach * std::max({std::fabs(at.scale.x), std::fabs(at.scale.y), std::fabs(at.scale.z)}) *
                                    std::clamp(std::isfinite(set.amount) ? set.amount : 1.0f, 0.0f, 3.0f);
-            if (finite && length(st.offset) > std::max(now_most, most) * 1.001f + 1e-6f) ++out_of_reach;
+            if (finite && length(st.offset) > now_most * 1.001f + 1e-6f) ++out_of_reach;
         }
     }
     std::printf("    %zu steps: %zu not finite, %zu out of reach\n", steps, not_finite, out_of_reach);
@@ -599,4 +598,29 @@ GIANT_TEST("jiggle: a kick after standing still a while (posed again only now) l
     std::printf("    kicked after 1.85 s still: first frame %.2f of its reach, then up to %.2f\n", static_cast<double>(first),
                 static_cast<double>(most));
     GIANT_CHECK(first < 0.05f && most > 0.3f);
+}
+
+GIANT_TEST("jiggle: her clip slowed or paused mid-swing keeps the swing as far, not flung to its reach") {
+    // A giant 100 times as tall, played at a person's pace, kicked; then her clip slows to 0.3 or stops.
+    const auto peak = [](float later) {
+        JiggleSettings set;
+        world::Transform at;
+        at.scale = {100.0f, 100.0f, 100.0f};
+        JiggleState st;
+        const Vec3 here{0.0f, 1.4f, 0.1f};
+        Vec3 off{};
+        jiggle_point(set, 0.03f, 1.7f, 1.0f, st, at, here, 0.0, off, {}, 1.0f);
+        jiggle_point(set, 0.03f, 1.7f, 1.0f, st, at, here, 1.0 / 60.0, off, {0.3f, 0.0f, 0.0f}, 1.0f);
+        float most = 0.0f;
+        for (int f = 0; f < 60 * 60; ++f) {
+            const float tempo = f < 3 ? 1.0f : later;
+            jiggle_point(set, 0.03f, 1.7f, 1.0f, st, at, here, 1.0 / 60.0, off, {}, tempo);
+            most = std::max(most, length(st.offset) / (0.03f * 100.0f));
+        }
+        return most;
+    };
+    const float same = peak(1.0f), slowed = peak(0.3f), paused = peak(0.0f);
+    std::printf("    peak of its reach: same pace %.3f, slowed %.3f, paused %.3f\n", static_cast<double>(same), static_cast<double>(slowed),
+                static_cast<double>(paused));
+    GIANT_CHECK(slowed < same * 1.2f && paused < same * 1.2f && paused < 0.9f);
 }

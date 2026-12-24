@@ -1139,6 +1139,17 @@ void AnimationState::pose(Timed timed) {
                     }
                     open_jaw(a.cc_jaw, std::isfinite(open) ? std::clamp(open, 0.0f, 1.0f) : 0.0f, a.local, k_cc_jaw_open_degrees);
                 }
+                // Swelling (a growth pulse): the pose without it too, for the soft parts' springs to
+                // follow (the swell is no motion to them; jiggle.h). (Copied before a reach bends
+                // `local`: bent again, the hips would lean twice.)
+                a.unswelled.clear();
+                const bool unswell = !a.held_pose && !a.swell.empty() && a.interval <= k_jiggle_most_interval;
+                if (unswell) {
+                    a.unswelled_local = a.local;
+                    for (const auto& [joint, factor] : a.swell) {
+                        if (joint < a.unswelled_local.size()) a.unswelled_local[joint].scale = a.unswelled_local[joint].scale * (1.0f / factor);
+                    }
+                }
                 if (!a.held_pose) {
                     if (a.reaching) {
                         anim::apply_reach(s.skeleton, a.reach_joints, a.reach, a.local, a.model);
@@ -1146,14 +1157,7 @@ void AnimationState::pose(Timed timed) {
                         anim::model_matrices(s.skeleton, a.local, a.model);
                     }
                 }
-                // Swelling (a growth pulse): the pose without it too, for the soft parts' springs to
-                // follow (the swell is no motion to them; jiggle.h).
-                a.unswelled.clear();
-                if (!a.held_pose && !a.swell.empty() && a.interval <= k_jiggle_most_interval) {
-                    a.unswelled_local = a.local;
-                    for (const auto& [joint, factor] : a.swell) {
-                        if (joint < a.unswelled_local.size()) a.unswelled_local[joint].scale = a.unswelled_local[joint].scale * (1.0f / factor);
-                    }
+                if (unswell) {
                     a.unswelled.resize(a.model.size());
                     if (a.reaching) {
                         anim::apply_reach(s.skeleton, a.reach_joints, a.reach, a.unswelled_local, a.unswelled);

@@ -113,6 +113,7 @@ struct JiggleState {
     Quat was_turn{};
     Vec3 was_model{};
     float was_size = 0.0f; // the body's size then (carried is at it)
+    float was_omega = 0.0f; // its spring's pace then (a change keeps the swing as far: velocity rescaled)
 };
 
 // One soft point's spring: `here` where the pose puts it (model space) this step, `seconds` after
@@ -166,6 +167,10 @@ inline bool jiggle_point(const JiggleSettings& settings, float reach, float heig
         st.carried = st.carried * r;
         st.was_size = size;
     }
+    // Its spring's pace changed (her clip slowed, paused or sped up; her size): the swing kept as far,
+    // not flung out to its reach (a swing's reach is its velocity over its pace).
+    if (st.was_omega > 0.0f && st.was_omega != omega) st.velocity = st.velocity * (omega / st.was_omega);
+    st.was_omega = omega;
     if (const float far = length(st.offset); far > most) st.offset = st.offset * (most / far);
     // A kick lands now, at the end of the time since it was last posed: swinging from here on. (Taken
     // at the start, a character posed again after standing still a while swung its whole first
@@ -191,7 +196,7 @@ inline bool jiggle_point(const JiggleSettings& settings, float reach, float heig
     const Vec3 carried = moved / static_cast<float>(seconds);
     if (!(length(carried) <= k_jiggle_teleport_speed * tall)) {
         st.offset = {};
-        st.velocity = {};
+        st.velocity = kick_velocity; // (a kick the same frame still lands)
         st.carried = {};
         return false;
     }
@@ -300,13 +305,15 @@ inline void jiggle_soft_parts(const JiggleSettings& settings, const anim::Skelet
         // pulse's own kick (the owner's PC, 2026-12-23).
         const Mat4 skin = (carried.size() == model.size() ? carried : model)[part.anchor] * skeleton.inverse_bind[part.anchor];
         const Vec3 here = pose::apply(skin, part.middle);
+        // (Taken back through the skin as drawn, swell and all: the part moves its offset, within its reach.)
+        const Mat4 drawn = model[part.anchor] * skeleton.inverse_bind[part.anchor];
         Vec3 off{};
         // (Its unit is its reach at amount 1, model units, of the body's height at bind.)
         const bool moving = jiggle_point(settings, part.unit, part.unit / part.reach, part.pace, state[i], at, here, seconds, off,
                                          jiggle_kick_at(here, kick), tempo);
         Vec3 bind{};
         if (moving) {
-            const Mat4 back = anim::affine_inverse(skin);
+            const Mat4 back = anim::affine_inverse(drawn);
             bind = pose::apply(back, off) - pose::apply(back, Vec3{});
         }
         const float w[3] = {bind.x / part.unit, bind.y / part.unit, bind.z / part.unit};
