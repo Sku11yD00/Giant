@@ -3438,17 +3438,19 @@ GIANT_TEST("rope solids stress: ropes drawn back and forth across ridges of ever
         for (u32 k = 0; k < cases; ++k) {
             const float pitch = rnd(0.26f, 0.87f), thick = rnd(0.05f, 0.2f), over = rnd(0.0f, 0.15f);
             const float wide = (0.8f + over) / std::cos(pitch);
+            // (Sunk into the walls' tops at the eaves: no slit under a slab there for a rope hanging off it to swing into.)
+            const float sunk = (0.12f + over) * std::tan(pitch);
             RopeSolid shed;
             shed.center = {0.0, 1.25, 0.0};
             shed.half = {5.0f, 1.25f, 1.5f};
             RopeSolid near_slab, far_slab;
-            near_slab.center = {0.0, static_cast<double>(2.5f + wide * std::sin(pitch)), 0.8};
+            near_slab.center = {0.0, static_cast<double>(2.5f + wide * std::sin(pitch) - sunk), 0.8};
             near_slab.half = {5.2f, thick, wide};
             near_slab.rotation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, pitch);
             far_slab = near_slab;
             far_slab.center.z = -0.8;
             far_slab.rotation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -pitch);
-            const float ridge = 2.5f + 2.0f * wide * std::sin(pitch) + thick;
+            const float ridge = 2.5f + 2.0f * wide * std::sin(pitch) + thick - sunk;
             Ropes ropes;
             GIANT_CHECK(ropes.set_solid(10, shed) && ropes.set_solid(11, near_slab) && ropes.set_solid(12, far_slab));
             const bool loose = k % 2 == 1;
