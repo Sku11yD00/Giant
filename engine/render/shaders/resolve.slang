@@ -1540,6 +1540,19 @@ static const float k_skin_least_through = 0.002; // metres a size grown past 1 (
 static const float3 k_skin_through_tint = float3(1.0, 0.37, 0.3);
 static const float k_skin_through_thin = 0.03; // metres, at a person's size
 
+// A transmission map's texel as the share that passes: Character Creator's
+// maps grey the whole face and the back of the hand (0.3 to 0.45) as well as
+// white ears and nostrils (0.9) and fingers (0.6 to 0.75); taken whole, a
+// lamp behind her head lit her jaw, temple and forehead red and a backlit
+// hand glowed over its whole back (the owner's PC, 2026-12-24). Remapped
+// from k_skin_through_from (nothing) to k_skin_through_to (all), as
+// Reallusion's HDRP importer remaps its thickness: only the thin parts.
+static const float k_skin_through_from = 0.35;
+static const float k_skin_through_to = 0.85;
+float through_share(float texel) {
+    return saturate((texel - k_skin_through_from) / (k_skin_through_to - k_skin_through_from));
+}
+
 // Light through thin skin from a light in direction `l` (unit) whose light
 // is `light`, crossing `thickness` metres of it (negative: not known):
 // the diffuse it gives the far side, by the profile wrapped a little past
@@ -2169,7 +2182,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // passes: no thickness is looked up for it (most of a body).
         const uint through_map = looks.Load(skin_at + k_skin_through_look);
         if (through_map != k_no_texture && b.y > 0.0) {
-            skin_through.w = saturate(material_sample(through_map, s).r);
+            skin_through.w = through_share(material_sample(through_map, s).r);
             skin_through.z = k_skin_through_thin * (sized ? s.scale : 1.0);
             if (!(skin_through.w > 0.0)) {
                 skin_through.x = 0.0;
