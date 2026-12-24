@@ -942,6 +942,226 @@ GIANT_TEST("rope bodies: a limb pushes a hanging rope aside and carries it, a th
     GIANT_CHECK(ropes.stats().resets == 0);
 }
 
+GIANT_TEST("rope bodies stress: people walk and run through a wood of ropes; none is entered, none breaks, all rest after") {
+    // 120 lines: loose ones hanging to the ground, sagging ones strung low between posts, chains thick and thin.
+    RopeSettingsSim sim;
+    sim.distance = 1.0e6;
+    sim.max_simulated = 256;
+    sim.max_points = 256 * k_max_rope_points;
+    Ropes ropes(sim);
+    u32 seed = 4242u;
+    if (const std::string asked = environment_path("GIANT_ROPE_SEED").string(); !asked.empty()) seed = static_cast<u32>(std::atoll(asked.c_str()));
+    const u32 seeded = seed;
+    const auto rnd = [&](float lo, float hi) {
+        seed = seed * 1664525u + 1013904223u;
+        return lo + (hi - lo) * (static_cast<float>(seed >> 8) / 16777216.0f);
+    };
+    const u32 lines = 120;
+    std::vector<world::Transform> held(lines);
+    for (u32 k = 0; k < lines; ++k) {
+        world::RopeSettings s;
+        s.thickness = rnd(0.01f, 0.12f);
+        held[k].position = {static_cast<double>(rnd(-20.0f, 20.0f)), 0.0, static_cast<double>(rnd(-20.0f, 20.0f))};
+        held[k].rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, rnd(-3.14f, 3.14f));
+        if (k % 2 == 0) {
+            held[k].position.y = static_cast<double>(rnd(2.0f, 4.0f));
+            s.end = {0.0f, -rnd(1.5f, 4.5f), 0.0f}; // (some longer than their drop: their tails lie on the ground)
+            s.hold_end = false;
+            s.slack = 1.0f;
+        } else {
+            held[k].position.y = static_cast<double>(rnd(0.8f, 2.2f));
+            s.end = {rnd(2.0f, 5.0f), rnd(-0.5f, 0.5f), 0.0f};
+            s.slack = rnd(1.02f, 1.5f);
+        }
+        ropes.set(k + 1, s, held[k]);
+    }
+    const Ropes::Ground flat = [](double, double) { return std::optional<double>(0.0); };
+    run(ropes, {}, 30.0f, &flat);
+    // 24 people of 15 capsules (trunk, head, arms and legs swinging as they go) cross the wood again and again,
+    // some at a walk, some at a sprint, one in five four times the size.
+    const u32 people = 24, bones = 15;
+    std::vector<RopeBody> bodies(people);
+    std::vector<RopeCapsule> capsules(people * bones);
+    struct Walker {
+        float from_x, from_z, way, speed, size, phase;
+    };
+    std::vector<Walker> walkers(people);
+    for (u32 w = 0; w < people; ++w) walkers[w] = {rnd(-24.0f, 24.0f), rnd(-24.0f, 24.0f), rnd(-3.14f, 3.14f), w % 3 == 0 ? rnd(5.0f, 8.0f) : rnd(1.0f, 2.0f), w % 5 == 4 ? 4.0f : 1.0f, rnd(0.0f, 6.0f)};
+    const auto pose = [&](float t) {
+        for (u32 w = 0; w < people; ++w) {
+            const Walker& k = walkers[w];
+            // Back and forth along its way, 30 m each leg.
+            const float gone = std::fmod(k.speed * t, 60.0f), along = gone < 30.0f ? gone : 60.0f - gone;
+            const float cx = k.from_x + std::cos(k.way) * (along - 15.0f), cz = k.from_z + std::sin(k.way) * (along - 15.0f);
+            const float swing = std::sin(k.phase + t * 2.0f * k.speed) * 0.5f, g = k.size;
+            const Vec3 fwd{std::cos(k.way), 0.0f, std::sin(k.way)}, side{-fwd.z, 0.0f, fwd.x};
+            const auto at_body = [&](float f, float s2, float up) {
+                const Vec3 p = fwd * (f * g) + side * (s2 * g);
+                return DVec3{static_cast<double>(cx + p.x), static_cast<double>(up * g), static_cast<double>(cz + p.z)};
+            };
+            RopeCapsule* c = &capsules[w * bones];
+            u32 n = 0;
+            const auto bone = [&](const DVec3& a, const DVec3& b, float r) { c[n++] = {a, b, r * g}; };
+            bone(at_body(0.0f, 0.0f, 0.95f), at_body(0.0f, 0.0f, 1.45f), 0.16f);  // trunk
+            bone(at_body(0.0f, 0.0f, 1.6f), at_body(0.0f, 0.0f, 1.7f), 0.11f);    // head
+            bone(at_body(0.0f, -0.1f, 0.95f), at_body(0.0f, 0.1f, 0.95f), 0.14f); // hips
+            for (float lr : {-1.0f, 1.0f}) {
+                const float sw = swing * lr;
+                bone(at_body(0.0f, 0.2f * lr, 1.4f), at_body(0.25f * sw, 0.25f * lr, 1.15f), 0.05f);        // upper arm
+                bone(at_body(0.25f * sw, 0.25f * lr, 1.15f), at_body(0.55f * sw, 0.25f * lr, 0.95f), 0.04f); // forearm
+                bone(at_body(0.55f * sw, 0.25f * lr, 0.95f), at_body(0.65f * sw, 0.25f * lr, 0.88f), 0.04f); // hand
+                bone(at_body(0.0f, 0.1f * lr, 0.9f), at_body(-0.3f * sw, 0.1f * lr, 0.5f), 0.08f);           // thigh
+                bone(at_body(-0.3f * sw, 0.1f * lr, 0.5f), at_body(-0.5f * sw, 0.1f * lr, 0.1f), 0.06f);    // shin
+                bone(at_body(-0.5f * sw, 0.1f * lr, 0.1f), at_body(-0.5f * sw + 0.2f, 0.1f * lr, 0.05f), 0.05f); // foot
+            }
+            bodies[w].center = at_body(0.0f, 0.0f, 0.9f);
+            bodies[w].radius = 1.1f * g;
+            bodies[w].first = w * bones;
+            bodies[w].count = n;
+            bodies[w].id = w + 1;
+        }
+        ropes.set_bodies(bodies, capsules);
+    };
+    // How far any piece of any line is inside any limb (its middle line nearer the limb's than their radii).
+    u32 worst[4] = {};
+    // A line pulled tight by a body has no more to give and goes through a body that walks on (nothing
+    // stops the body). Tight: from a held end to the first place it meets a limb, it runs straight.
+    u32 went_through = 0, stood_on = 0;
+    float deep_lying = 0.0f, deep_fast = 0.0f;
+    const auto deepest_in = [&]() {
+        float deep = 0.0f;
+        for (u32 k = 0; k < lines; ++k) {
+            const Ropes::Line& line = *ropes.find(k + 1);
+            const float half = 0.5f * line.settings().thickness;
+            const u32 last = static_cast<u32>(line.points().size()) - 1;
+            const float piece = line.metres() / static_cast<float>(last);
+            float in_line = 0.0f;
+            u32 first_met = last + 1, last_met = 0, who = 0, limb = 0, where = 0;
+            bool low = false;
+            bool on_nail = false;
+            for (u32 w = 0; w < people && !on_nail; ++w) {
+                const DVec3 d = bodies[w].center - held[k].position;
+                if (std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z) > static_cast<double>(bodies[w].radius) + 8.0) continue;
+                for (u32 b = 0; b < bodies[w].count && !on_nail; ++b) {
+                    const RopeCapsule& c = capsules[bodies[w].first + b];
+                    const Vec3 a{static_cast<float>(c.a.x), static_cast<float>(c.a.y), static_cast<float>(c.a.z)}, e{static_cast<float>(c.b.x), static_cast<float>(c.b.y), static_cast<float>(c.b.z)};
+                    const auto within = [&](const Vec3& p, float more) {
+                        const Vec3 run_of = e - a;
+                        const float whole = length_squared(run_of);
+                        const float u = whole > 1e-12f ? std::clamp(dot(p - a, run_of) / whole, 0.0f, 1.0f) : 0.0f;
+                        return c.radius + half + more - length(p - (a + run_of * u));
+                    };
+                    // A limb that stands on a held end is not counted against that line: a nail does not move aside.
+                    on_nail = within(at(line, 0, held[k]), piece) > 0.0f || (line.settings().hold_end && within(at(line, last, held[k]), piece) > 0.0f);
+                    for (u32 i = 0; i + 1 < line.points().size(); ++i) {
+                        // (Sampled along the piece: near enough for a limb no thinner than 4 cm.)
+                        float in = -1.0f;
+                        Vec3 deepest{};
+                        for (float t : {0.0f, 0.125f, 0.25f, 0.375f, 0.5f, 0.625f, 0.75f, 0.875f, 1.0f}) {
+                            const Vec3 p = at(line, i, held[k]) * (1.0f - t) + at(line, i + 1, held[k]) * t;
+                            if (within(p, 0.0f) > in) in = within(p, 0.0f), deepest = p;
+                        }
+                        // (A limb set down on a piece that lies on the ground stands on it, as a foot does on a rope:
+                        // where the piece is deepest in it, the limb's middle is over it more than beside it.)
+                        if (in > 0.0f && deepest.y < half + 0.03f) {
+                            const Vec3 run_of = e - a;
+                            const float whole = length_squared(run_of);
+                            const Vec3 from_limb = deepest - (a + run_of * (whole > 1e-12f ? std::clamp(dot(deepest - a, run_of) / whole, 0.0f, 1.0f) : 0.0f));
+                            if (from_limb.y < 0.0f && from_limb.y * from_limb.y > 0.4f * length_squared(from_limb)) {
+                                ++stood_on;
+                                continue;
+                            }
+                        }
+                        if (in > -0.03f) first_met = std::min(first_met, i), last_met = std::max(last_met, i + 1);
+                        if (in > in_line) in_line = in, who = w, limb = b, where = i, low = deepest.y < half + 0.03f;
+                    }
+                }
+            }
+            if (on_nail) continue;
+            // (Before a sprinter: all but straight. In the few steps before he pulls it straight it cannot be
+            // swung round fast enough to keep ahead of him, and gives way already.)
+            const bool fast = walkers[who].speed > 4.0f;
+            in_line /= walkers[who].size; // (a giant's by his size: as it looks from where all of him is seen)
+            const float k_tight = fast ? 0.85f : 0.97f;
+            const bool tight = length(at(line, first_met, held[k]) - at(line, 0, held[k])) > k_tight * static_cast<float>(first_met) * piece ||
+                               (line.settings().hold_end && length(at(line, last_met, held[k]) - at(line, last, held[k])) > k_tight * static_cast<float>(last - last_met) * piece);
+            if (tight) {
+                if (in_line > 0.01f) ++went_through;
+                continue;
+            }
+            // (One that lies on the ground beside a foot that stands on the next piece of it is held there by that piece.)
+            if (low) {
+                deep_lying = std::max(deep_lying, in_line);
+                continue;
+            }
+            if (fast) {
+                deep_fast = std::max(deep_fast, in_line);
+                continue;
+            }
+            if (in_line > deep) {
+                deep = in_line;
+                worst[0] = k, worst[1] = who, worst[2] = limb, worst[3] = where;
+            }
+        }
+        return deep;
+    };
+    float deep = 0.0f;
+    u32 most_pressed = 0;
+    bool all_finite = true;
+    double spent = 0.0;
+#ifdef NDEBUG
+    const int frames = 60 * 40;
+#else
+    const int frames = 60 * 8; // (the slow builds: a shorter walk)
+#endif
+    for (int f = 0; f < frames; ++f) {
+        pose(static_cast<float>(f) / 60.0f);
+        const auto started = std::chrono::steady_clock::now();
+        ropes.step(1.0 / 60.0, {}, {}, &flat);
+        spent += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        most_pressed = std::max(most_pressed, ropes.stats().pressed);
+        if (f % 7 == 0) {
+            const float now = deepest_in();
+            if (now > deep) {
+                deep = now;
+                if (now < 0.05f) continue;
+                const Ropes::Line& l = *ropes.find(worst[0] + 1);
+                std::printf("      frame %d: %.3f m: line %u (%s, thick %.3f, %zu points, %.2f m) person %u (size %.0f, %.1f m/s) limb %u piece %u at height %.2f\n", f, static_cast<double>(now), worst[0],
+                            l.settings().hold_end ? "strung" : "loose", static_cast<double>(l.settings().thickness), l.points().size(), static_cast<double>(l.metres()), worst[1],
+                            static_cast<double>(walkers[worst[1]].size), static_cast<double>(walkers[worst[1]].speed), worst[2], worst[3], static_cast<double>(at(l, worst[3], held[worst[0]]).y));
+            }
+        }
+    }
+    const double ms = spent / frames;
+    // They stop where they are and stand for five seconds: what rests against them stays out of them.
+    for (int f = 0; f < 300; ++f) ropes.step(1.0 / 60.0, {}, {}, &flat);
+    const float deep_stood = deepest_in();
+    const u32 pressed_stood = ropes.stats().pressed;
+    for (u32 k = 0; k < lines; ++k) {
+        const Ropes::Line& line = *ropes.find(k + 1);
+        for (u32 i = 0; i < line.points().size(); ++i) all_finite = all_finite && finite(line.points()[i]);
+        // No line stretched: its pieces add up to its length, all but.
+        GIANT_CHECK(measured(line) < line.metres() * 1.05f);
+    }
+    std::printf("    seed %u: 24 people (360 limbs) through 120 lines for %d s: %.3f ms a frame, %u points pressed at most; deepest in a limb %.4f m at a walk, %.4f m at a sprint, %.4f m lying beside a foot, "
+                "%.4f m as they stand (%u points against them); %u times a line pulled tight went through, %u times a foot stood on one, %llu resets\n",
+                seeded, frames / 60, ms, most_pressed, static_cast<double>(deep), static_cast<double>(deep_fast), static_cast<double>(deep_lying), static_cast<double>(deep_stood), pressed_stood, went_through, stood_on,
+                static_cast<unsigned long long>(ropes.stats().resets));
+    GIANT_CHECK(all_finite && ropes.stats().resets == 0 && most_pressed >= 8);
+    // None is entered as they stand. One a walker drags along, laid over him, sinks no more than 5 cm into the
+    // capsules he is made of (less than they differ from his skin) until he stands or it slides off, and
+    // so a piece on the ground beside a foot that stands on the next; one a sprinter (over 4 m/s) drags, no
+    // more than 12 cm, for the few steps it takes to come round him. (Thirty seeds: 4 cm and 9 cm at most.)
+    GIANT_CHECK(deep_stood < 0.01f);
+    GIANT_CHECK(deep < 0.05f && deep_lying < 0.05f && deep_fast < 0.12f);
+    // The people gone: every line comes to rest again, none left in the air.
+    ropes.set_bodies({}, {});
+    float took = 0.0f;
+    for (; took < 300.0f && ropes.stats().asleep < lines; took += 5.0f) run(ropes, {}, 5.0f, &flat);
+    std::printf("    the people gone, all at rest after %.0f s\n", static_cast<double>(took));
+    GIANT_CHECK(ropes.stats().asleep == lines && ropes.stats().pressed == 0);
+}
+
 GIANT_TEST("rope solids: a thin wall is not jumped at speed, a turned box and a turned rope agree, bad ones are refused") {
     // Hung beside a wall 4 cm thick and thrown at it hard, again and again.
     Ropes ropes;

@@ -294,6 +294,7 @@ void RopeState::set_bodies(const sim::HitShapes& characters, const DVec3& camera
         body.radius = static_cast<float>(c.radius);
         body.first = static_cast<u32>(m_capsules.size());
         body.count = static_cast<u32>(c.character->capsules.size());
+        body.id = c.owner;
         for (const sim::HitCapsule& capsule : c.character->capsules) m_capsules.push_back({capsule.a, capsule.b, capsule.radius});
         m_bodies.push_back(body);
     }
@@ -304,6 +305,7 @@ void RopeState::set_bodies(const sim::HitShapes& characters, const DVec3& camera
         body.radius = 0.5f * static_cast<float>(std::sqrt(span.x * span.x + span.y * span.y + span.z * span.z)) + player->radius;
         body.first = static_cast<u32>(m_capsules.size());
         body.count = 1;
+        body.id = ~u64{0}; // (no entity's)
         m_capsules.push_back(*player);
         m_bodies.push_back(body);
     }

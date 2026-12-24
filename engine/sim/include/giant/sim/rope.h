@@ -119,7 +119,14 @@ struct RopeBody {
     float radius = 0.0f;
     u32 first = 0;
     u32 count = 0;
+    // Who it is, the same from frame to frame (0: no one known). A body known
+    // by it is followed from where its capsules were given last, so a limb
+    // faster than it is thick still carries a rope before it and does not
+    // step past it. One that moved more than k_rope_body_leap since (set
+    // down somewhere else) is taken as new.
+    u64 id = 0;
 };
+inline constexpr float k_rope_body_leap = 1.5f; // metres
 // The most capsules one line minds at once (the first given of those near it).
 inline constexpr u32 k_max_line_capsules = 96;
 
@@ -222,9 +229,12 @@ public:
             Vec3 a{};
             Vec3 b{};
             float radius = 0.0f;
+            Vec3 was_a{}; // where it was a step ago
+            Vec3 was_b{};
         };
         std::vector<Capsule> m_capsules;
         std::vector<u8> m_pressed_at; // scratch: its points a body's limb moved this pass
+        std::vector<Vec3> m_pressed_out; // scratch: and the way out of the limb each was moved
         u32 m_pressed = 0;
         float m_time = 0.0f; // seconds of steps not yet taken
     };
@@ -295,6 +305,9 @@ private:
     bool m_solids_all_stale = false;      // every line is to gather afresh (the list was cleared): no need to look for which
     std::vector<RopeBody> m_bodies;
     std::vector<RopeCapsule> m_body_capsules;
+    std::vector<RopeCapsule> m_body_was; // each capsule where it was given last (itself, for one not known then)
+    std::vector<RopeBody> m_last_bodies; // scratch: those given before
+    std::vector<RopeCapsule> m_last_capsules;
     void wake_near(const RopeSolid& solid);
     // The capsules near `line` put in its space (true: one of them holds a point of it).
     bool gather_capsules(Line& line, const world::Transform& place);
