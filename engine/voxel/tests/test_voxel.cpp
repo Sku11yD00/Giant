@@ -113,6 +113,40 @@ GIANT_TEST("voxel: a floor triangle fills one layer of the brick, facing up") {
     GIANT_CHECK(brick.count() == 64);
 }
 
+GIANT_TEST("voxel: a slab thinner than a voxel makes thin voxels; a thick one keeps its faces") {
+    // A floor 0.1 m thick inside voxel row 2 ([1.0, 1.5)): its top and underside cancel there.
+    // Thin voxels unpack facing up and are no water or cut voxel; pack_voxel never makes their code.
+    const auto slab = [](float y0, float y1) {
+        BrickBuilder b;
+        b.reset(0.5f);
+        b.add_triangle({-1, y1, -1}, {-1, y1, 9}, {9, y1, -1}, {0.5f, 0.5f, 0.5f});
+        b.add_triangle({-1, y0, -1}, {9, y0, -1}, {-1, y0, 9}, {0.5f, 0.5f, 0.5f});
+        return b.build();
+    };
+    const Brick thin = slab(1.2f, 1.3f);
+    u32 thins = 0;
+    for (u32 i = 0; i < k_brick_voxels; ++i) {
+        if (!thin.occupied(i)) continue;
+        GIANT_CHECK(thin_voxel(thin.voxels[i]) && !water_voxel(thin.voxels[i]) && !cut_voxel(thin.voxels[i]));
+        GIANT_CHECK(dot(unpack_normal(thin.voxels[i]), {0, 1, 0}) > 0.99f);
+        ++thins;
+    }
+    GIANT_CHECK(thins > 0);
+    // 0.6 m thick: its top in row 3, its underside in row 1, each voxel one face's.
+    const Brick thick = slab(0.8f, 1.7f);
+    u32 faced = 0;
+    for (u32 i = 0; i < k_brick_voxels; ++i) {
+        if (!thick.occupied(i)) continue;
+        GIANT_CHECK(!thin_voxel(thick.voxels[i]));
+        ++faced;
+    }
+    GIANT_CHECK(faced > 0);
+    GIANT_CHECK(!thin_voxel(pack_voxel({0.5f, 0.5f, 0.5f}, {0.0f, 1.0f, 0.0f})) &&
+                !thin_voxel(pack_voxel({0.5f, 0.5f, 0.5f}, {-0.003f, 1.0f, 0.0f})) && !thin_voxel(pack_voxel({0.5f, 0.5f, 0.5f}, {})));
+    GIANT_CHECK(thin_voxel(pack_faced_voxel({0.5f, 0.5f, 0.5f}, {0.0f, 0.2f, 0.0f}, 1.0f)) &&
+                !thin_voxel(pack_faced_voxel({0.5f, 0.5f, 0.5f}, {0.7f, 0.7f, 0.0f}, 1.0f)));
+}
+
 GIANT_TEST("voxel: a wall's underside on the ground gives its foot's voxels no facing") {
     // A wall 0.3 m thick standing on the ground (its faces at x = 0.6 and 0.9, its underside at
     // the ground's height), and the same wall hung a voxel and more over the ground.

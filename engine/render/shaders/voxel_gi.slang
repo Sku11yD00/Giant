@@ -105,17 +105,22 @@ float3 voxel_seen(Frame f, uint packed, uint light, float3 lamp, float3 dir) {
 // were found on the side its normal faces, so a cone meeting it from behind (a room's inside
 // meeting its sunlit roof or wall) sees none of it. Before, the inside of a shut box was lit about
 // two stops under open daylight whatever its walls' thickness (indoor/outdoor probe, the owner's
-// machine, 2026-12-24). Front on (within 60 degrees of its normal, the cone's half width in): all of
-// it, less as it is met more side on, and none from a little past side on (`k_facing_from`), an
-// occluder only. A thin wall whose opposite faces cancelled (+Y, brick.cpp) is met side on by a cone
-// across it. (Reflections keep voxel_seen: what they mirror is seen across a wide cone or at grazing
-// angles, and a thin wall's voxel side on would mirror black.)
-static const float k_facing_slope = 2.0;
-static const float k_facing_from = 0.0; // dot(normal, dir) where none is seen: 0 side on
+// machine, 2026-12-24). Met from its front or side on, all of it: a diffuse face is as bright seen
+// at a grazing angle as head on (the cone's share of it is its occupancy's), and a wide cone meets
+// flat ground side on far off. (Cut at side on, a sunlit street went black to every wall's
+// horizontal cones and open walls lit 2.7 times too dark: the cube probe, 2026-12-24.) From a
+// little past side on (k_facing_back) none, an occluder only. A thin voxel (opposite faces
+// cancelled, voxel::pack_thin_voxel) gives its light, found facing up, only to a cone coming down
+// on it: met from the side or under it, it only shades (else a room's thin walls glowed with the
+// sunlit outside in its corners). (Reflections keep voxel_seen: what they mirror is seen across a
+// wide cone or at grazing angles, and a thin wall's voxel side on would mirror black.)
+static const float k_facing_back = 0.1;  // dot(normal, dir) from where none is seen (behind it)
+static const float k_facing_slope = 10.0; // all of it at side on, none at k_facing_back
 float3 voxel_seen_lit_face(Frame f, uint packed, uint light, float3 lamp, float3 dir) {
     float3 c = voxel_seen(f, packed, light, lamp, dir);
     if (!water_voxel(packed) && !cut_voxel(packed)) {
-        c *= saturate(k_facing_slope * (k_facing_from - dot(unpack_normal(packed), dir)));
+        const float d = dot(unpack_normal(packed), dir);
+        c *= thin_voxel(packed) ? saturate(-2.0 * d) : saturate(k_facing_slope * (k_facing_back - d));
     }
     return c;
 }

@@ -100,6 +100,9 @@ bool water_voxel(uint v) { return (v >> 16) == 0u; }
 // A cut voxel (voxel::pack_cut_voxel): a far tile's woods filling a slab of
 // it, from cut_bottom to cut_top of its height, facing up.
 bool cut_voxel(uint v) { return ((v >> 16) & 255u) == 0u && (v >> 24) != 0u; }
+// A thin voxel (voxel::pack_thin_voxel): a wall, floor or roof thinner than it, facing up; which of
+// its sides its light is on is not known.
+bool thin_voxel(uint v) { return ((v >> 16) & 255u) == 127u && (v >> 24) == 255u; }
 float cut_bottom(uint v) { return float(v >> 28) / 16.0; }
 float cut_top(uint v) { return float(((v >> 24) & 15u) + 1u) / 16.0; }
 // A thin far wood's share of crowns kept (brick.h, pack_cut_voxel: quarters in the colour's lowest

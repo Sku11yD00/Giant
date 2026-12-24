@@ -76,7 +76,18 @@ u32 pack_voxel(const Vec3& color, const Vec3& normal) {
     if (nu == 0 && nv == 0) {
         return rgb | 255u << 16 | 255u << 24;
     }
+    // (127, 255) is a thin voxel's (pack_thin_voxel): as (128, 255), the same up.
+    if (nu == 127 && nv == 255) {
+        return rgb | 128u << 16 | 255u << 24;
+    }
     return rgb | std::max(nu, 1u) << 16 | nv << 24;
+}
+
+u32 pack_thin_voxel(const Vec3& color) { return (pack_voxel(color, {0.0f, 1.0f, 0.0f}) & 0xFFFFu) | 127u << 16 | 255u << 24; }
+
+u32 pack_faced_voxel(const Vec3& color, const Vec3& normal, float weight) {
+    // (Faces mostly cancelling, a wall or floor thinner than the voxel: a thin voxel.)
+    return weight > 0.0f && length(normal) < k_thin_normal * weight ? pack_thin_voxel(color) : pack_voxel(color, normal);
 }
 
 u32 pack_water_voxel(const Vec3& color) { return pack_voxel(color, {0.0f, 1.0f, 0.0f}) & 0xFFFFu; }
@@ -623,19 +634,19 @@ Brick BrickBuilder::build() const {
                                        : 1.0f;
                 brick.set(i, pack_cut_voxel(crown * k_leaf_voxel_shade, 0.0f, high < 31.0f / 32.0f ? high : 1.0f), true);
             } else {
-                // (Opposite faces in one voxel, a thin wall, cancel: +Y.) A stand-in's voxel is its
+                // (Opposite faces in one voxel, a thin wall, cancel: a thin voxel, facing up.) A stand-in's voxel is its
                 // own alone, the ground in it left out: where its underside is buried, what it
                 // rests on faces up in the underside's place (a house's wall and a crate are
                 // stand-ins: their foot's voxels face up and out, the ground's beside them too).
                 // (A crown's finer voxel, plain: still its leaves' colour alone where it has leaves
                 // made as triangles, so the light it gives back is not bark's.)
                 const Vec3 plain = leafy && sum.leaves > 0.0f ? sum.leaf_color / sum.leaves : color;
-                brick.set(i, pack_voxel(plain, buried ? sum.stand.normal - sum.under_stand * 2.0f : sum.stand.normal), true);
+                brick.set(i, pack_faced_voxel(plain, buried ? sum.stand.normal - sum.under_stand * 2.0f : sum.stand.normal, sum.stand.weight), true);
             }
         } else if (sum.water.weight > 0.0f && (sum.water.cover >= k_water_share || (sum.water.cover > 1e-3f && !fills(own, i)))) {
             brick.set(i, pack_water_voxel(sum.water.color / sum.water.weight));
         } else if (fills(own, i)) {
-            brick.set(i, pack_voxel(own.color / own.weight, own.normal));
+            brick.set(i, pack_faced_voxel(own.color / own.weight, own.normal, own.weight));
         }
     }
     return brick;

@@ -54,6 +54,17 @@ inline constexpr float k_crown_voxel = 4.0f;
 u32 pack_voxel(const Vec3& color, const Vec3& normal);
 Vec3 unpack_color(u32 voxel);
 Vec3 unpack_normal(u32 voxel); // unit (a zero normal packs as +Y; water's is +Y)
+// A thin voxel: a wall, floor or roof thinner than the voxel, its faces' normals cancelling, so
+// which of its sides holds the light it was given is not known. Its normal code is one pack_voxel
+// never makes (127, 255: pack_voxel writes it as 128, 255), unpacked as up. The bounce light's
+// cones take its light only from over it (as a slab's top); met from the side or under it, it
+// only shades (render/shaders/voxel_gi.slang, voxel_seen_lit_face).
+u32 pack_thin_voxel(const Vec3& color);
+constexpr bool thin_voxel(u32 voxel) { return (voxel >> 16 & 255u) == 127u && (voxel >> 24) == 255u; }
+// pack_voxel, or pack_thin_voxel where the summed `normal` of faces of total `weight` is shorter
+// than k_thin_normal of it (opposite faces mostly cancelling).
+inline constexpr float k_thin_normal = 0.3f;
+u32 pack_faced_voxel(const Vec3& color, const Vec3& normal, float weight);
 // Water's surface (lakes and rivers: a mirror the shaders treat as one,
 // water plan W5b): its colour (what it scatters back) and a normal code
 // pack_voxel never makes (both octahedral bytes 0, a -Z pack_voxel writes

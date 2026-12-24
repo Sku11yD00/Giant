@@ -13265,11 +13265,17 @@ as standing still.
   light bounces once more each time a brick is lit again. A solid voxel's
   light is its lit face's (its sun bit and light word were found on the
   side its normal faces): the bounce light's cones (the voxels' gather and
-  the shading's fill below) take all of it meeting it front on (within 60
-  degrees of its normal), less as they meet it more side on, and side on or
-  from behind none, so it is an occluder only (`voxel_seen_lit_face`); a
-  thin wall whose opposite faces cancelled to +Y is so an occluder only for
-  cones across it. Reflections take it whichever way they meet it
+  the shading's fill below) take all of it meeting it from its front or
+  side on (a diffuse face is as bright seen grazing as head on, and a wide
+  cone meets flat ground side on far off), none from a little past side on
+  (dot with its normal over 0.1), an occluder only (`voxel_seen_lit_face`).
+  A thin voxel (a wall, floor or roof thinner than the voxel: its faces'
+  normals cancel to under 0.3 of their weight, `voxel::pack_thin_voxel`, a
+  normal code of its own unpacked as up) gives its light, found facing up,
+  only to cones coming down on it; met side on or from under it, it only
+  shades. (A cut at side on for every voxel darkened open outdoor walls
+  2.7 times: their horizontal cones met the sunlit street black.)
+  Reflections take it whichever way they meet it
   (`voxel_seen`: a thin wall side on would mirror black). Before this the
   inside of a shut box was lit by its sunlit roof and walls about two stops
   under open daylight, whatever their
