@@ -1484,6 +1484,9 @@ struct RenderSettings {
     // fine waves from a real sea's slopes, sliding over still water and carried down running water, in place
     // of most of the few made-up waves. Off: those alone.
     bool water_ripples = true;
+    // For measuring what the water's shading costs: the parts of it left out, a bit each (k_water_part_*;
+    // 0: all drawn). The picture is wrong with any set: a profiling tool's, never a game's.
+    u32 water_parts_off = 0;
     // Swaying (materials with sway or flutter, in FrameInput::wind): out to
     // wind_distance metres from the camera, fading out over its last
     // third; further away they stand still (and the far field and the
@@ -1695,6 +1698,21 @@ WaterBreakers water_breakers(float waves, float surf, const Vec3& wind_velocity,
 // (0 to 1); `lean` the height's slopes along x and z, how far the moves draw the surface apart (under 0:
 // together), and the cascade's steepness over all (the same in every sample). `version` 0, a span of another size or a tile not over 0: no chop. A new version: the
 // fields have changed (they are copied to the GPU that frame, k_water_chop_bytes_a_frame).
+// RenderSettings::water_parts_off's bits: what stands in the water parting it, the made-up waves, the chop's
+// slopes, the sun's and clouds' shadows on it, caustics, the water's own colour, lumps of froth, the chop's
+// whitecaps, the sky in the mirror, the lamps' highlights, the air in front of it.
+inline constexpr u32 k_water_part_obstacles = 1u << 0;
+inline constexpr u32 k_water_part_waves = 1u << 1;
+inline constexpr u32 k_water_part_chop = 1u << 2;
+inline constexpr u32 k_water_part_shadows = 1u << 3;
+inline constexpr u32 k_water_part_caustics = 1u << 4;
+inline constexpr u32 k_water_part_glow = 1u << 5;
+inline constexpr u32 k_water_part_froth = 1u << 6;
+inline constexpr u32 k_water_part_whitecaps = 1u << 7;
+inline constexpr u32 k_water_part_sky = 1u << 8;
+inline constexpr u32 k_water_part_lamps = 1u << 9;
+inline constexpr u32 k_water_part_air = 1u << 10;
+inline constexpr u32 k_water_parts = (1u << 11) - 1u;
 inline constexpr u32 k_water_chop_cascades = 3;
 inline constexpr u32 k_water_chop_size = 128;
 inline constexpr u64 k_water_chop_bytes_a_frame =

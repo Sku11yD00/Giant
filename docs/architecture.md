@@ -7202,7 +7202,7 @@ water's window cut out of it is no change) only what lies near a body that
 changed. Ranked again when anything changed or the camera has come 4 m, by
 distance over radius (a big rock far off counts as near as a pebble close
 by); the first 32 go to the renderer
-(FrameInput::water_obstacles, uploaded after the waves: a count then each,
+(FrameInput::water_obstacles, uploaded after the waves: a count, a circle round all they reach (a pixel outside it reads none), then each,
 camera-relative) and the first 128 to physics
 (PhysicsWorld::set_water_obstacles).
 
