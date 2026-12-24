@@ -307,6 +307,21 @@ GIANT_TEST("geometry: a material's alpha mode, cutoff and sides are read") {
     // Whether a glow has a map to place it is told (the map itself is not read).
     const ImportedMaterial glow = paint(R"({"name":"p","emissiveFactor":[1,1,1],"emissiveTexture":{"index":0}})");
     GIANT_CHECK(glow.names_emissive && glow.emissive.x == 1.0f && !mask.names_emissive);
+    // Leaves said by the file (the Unreal export's extras), and how much light comes through them.
+    GIANT_CHECK(!mask.leaves && mask.through == 0.0f);
+    const ImportedMaterial leaf = paint(R"({"name":"p","extras":{"giant_leaves":true,"giant_through":0.25}})");
+    GIANT_CHECK(leaf.leaves && leaf.through == 0.25f);
+    const ImportedMaterial spaced = paint(R"({"name":"p","extras":{"other":[1,2], "giant_through" : 7.5 , "giant_leaves" :  true}})");
+    GIANT_CHECK(spaced.leaves && spaced.through == 1.0f);
+    const ImportedMaterial not_leaf = paint(R"({"name":"p","extras":{"giant_leaves":false,"giant_through":"much"}})");
+    GIANT_CHECK(!not_leaf.leaves && not_leaf.through == 0.0f);
+    // Only the extras' own keys count: not one inside a string or a nested value.
+    const ImportedMaterial hidden = paint(R"({"name":"p","extras":{"tag":"giant_leaves","in":{"giant_leaves":true,"giant_through":0.9},"giant_through":2.5e-1,"giant_leaves":true}})");
+    GIANT_CHECK(hidden.leaves && hidden.through == 0.25f);
+    const ImportedMaterial nested = paint(R"({"name":"p","extras":{"in":{"giant_leaves":true,"giant_through":0.9},"s":"a\"giant_leaves\":true"}})");
+    GIANT_CHECK(!nested.leaves && nested.through == 0.0f);
+    const ImportedMaterial others = paint(R"({"name":"p","extras":{"maker":"someone"}})");
+    GIANT_CHECK(!others.leaves && others.through == 0.0f);
 }
 
 GIANT_TEST("geometry: each triangle's material is kept, and a mesh comes apart by it") {

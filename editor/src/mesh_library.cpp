@@ -818,9 +818,12 @@ std::optional<AssemblySource> read_assembly(const std::string& path, std::string
             // also makes them layers to the shading (samples.slang: a pixel of leaf over leaf is
             // shaded once or twice, not three times; the owner's machine, 2026-12-21: a wood of a
             // Fab maple with none of this cost 31 ms of 47 in shading from above at 4K).
-            if (named_as_leaves(imported.materials[own].name) && !source.look->glass && !source.look->hair_cards) {
+            // (Or said by the file: a material the export marked as leaves, with how much light
+            // comes through them.)
+            const geometry::ImportedMaterial& file_look = imported.materials[own];
+            if ((named_as_leaves(file_look.name) || file_look.leaves) && !source.look->glass && !source.look->hair_cards) {
                 source.look->two_sided = true;
-                if (source.look->translucency <= 0.0f) source.look->translucency = 0.35f;
+                if (source.look->translucency <= 0.0f) source.look->translucency = file_look.through > 0.0f ? file_look.through : 0.35f;
                 if (source.look->canopy <= 0.0f) source.look->canopy = 0.5f;
                 // And no leaf is a mirror: an Unreal leaf's "roughness amount" (0.34 on that maple)
                 // scales a map it does not carry here, and read as its roughness it gave every
@@ -839,7 +842,8 @@ std::optional<AssemblySource> read_assembly(const std::string& path, std::string
         // twig of separate leaves can be collapsed, so a far crown kept every leaf it has (the
         // owner's machine, 2026-12-23: a wood of 2,304 Fab maples from above drew 13 million
         // triangles into 2 million pixels). As pieces they merge two by two, the cover kept.
-        const bool leaves = !imported.materials.empty() && named_as_leaves(imported.materials[own].name);
+        const bool leaves = !imported.materials.empty() &&
+                            (named_as_leaves(imported.materials[own].name) || imported.materials[own].leaves);
         const u32 leaf = leaves ? geometry::leaf_pieces(imported.mesh) : 0u;
         if (leaves && leaf == 0) {
             source.warnings.push_back("part \"" + part.name + "\": its leaves are not separate pieces of one size, so they "
@@ -1025,6 +1029,76 @@ bool apply_chop(const ChopName& name, std::optional<AssemblySource>& assembly, g
     }
     assembly.reset();
     return true;
+}
+
+namespace {
+bool valid_utf8(std::string_view text) {
+    for (usize i = 0; i < text.size();) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        const usize more = c < 0x80 ? 0 : (c >= 0xc2 && c < 0xe0) ? 1 : (c >= 0xe0 && c < 0xf0) ? 2 : (c >= 0xf0 && c < 0xf5) ? 3 : 4;
+        if (more == 4 || i + more >= text.size() + (more == 0 ? 1 : 0)) return false;
+        u32 point = more == 0 ? c : more == 1 ? c & 0x1fu : more == 2 ? c & 0x0fu : c & 0x07u;
+        for (usize k = 1; k <= more; ++k) {
+            const unsigned char next = static_cast<unsigned char>(text[i + k]);
+            if ((next & 0xc0u) != 0x80u) return false;
+            point = (point << 6) | (next & 0x3fu);
+        }
+        if ((more == 2 && point < 0x800u) || (more == 3 && point < 0x10000u) || point > 0x10ffffu ||
+            (point >= 0xd800u && point <= 0xdfffu)) {
+            return false;
+        }
+        i += more + 1;
+    }
+    return true;
+}
+} // namespace
+
+std::vector<std::string> MeshLibrary::whole_file_paths(std::string_view path, std::string& error) {
+    error.clear();
+    const std::string file = normalize(path.substr(0, path.find('|')));
+    if (path.find('|') != std::string_view::npos || tree_name(path) || path.starts_with(k_assembly_prefix) ||
+        !is_assembly_file(file)) {
+        return {normalize(path)};
+    }
+    std::ifstream in(from_utf8(file), std::ios::binary);
+    if (!in) {
+        error = "could not open the file";
+        return {};
+    }
+    std::stringstream text;
+    text << in.rdbuf();
+    const geometry::AssemblyFileResult read = geometry::parse_assembly_file(text.str());
+    if (!read.error.empty()) {
+        error = read.error;
+        return {};
+    }
+    // A material's name is the rest of a mesh path and a kit piece's name: one that neither can
+    // carry is said here (a kit of it would save and not load again, or load another material).
+    std::vector<std::string> paths;
+    const std::vector<std::string> materials = geometry::assembly_materials(read.file);
+    for (usize i = 0; i < materials.size(); ++i) {
+        const std::string& material = materials[i];
+        if (material.empty()) {
+            if (i != 0) {
+                error = "some parts name a material and later ones none (a file whole needs a name for each, or none first)";
+                return {};
+            }
+            paths.push_back(file);
+            continue;
+        }
+        const char* wrong = nullptr;
+        if (material.size() > world::k_max_name_bytes) wrong = "is longer than a name may be";
+        else if (!valid_utf8(material)) wrong = "is not UTF-8 text";
+        else if (material.find_first_of("\\/#|") != std::string::npos) wrong = "has one of \\ / # |";
+        else if (std::any_of(material.begin(), material.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20; })) wrong = "has a control character";
+        if (wrong != nullptr) {
+            error = "material " + std::to_string(i + 1) + " of its parts' " + wrong;
+            return {};
+        }
+        paths.push_back(file + "|" + material);
+    }
+    if (paths.empty()) paths.push_back(file);
+    return paths;
 }
 
 std::string MeshLibrary::normalize(std::string_view path) {

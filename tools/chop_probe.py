@@ -5,7 +5,8 @@ says what looks wrong).
     python chop_probe.py giant_editor.exe [spacing metres, default 5] [half the wood's side, default 120]
 
 A dense wood of assembly trees (kits of wood and leaves) as falling trees. CHOP_ASSEMBLY=<file.assembly>
-with CHOP_MATERIALS=<wood material>,<leaf material> plants a tree exported from elsewhere among them
+with CHOP_MATERIALS=<wood material>,<leaf material> (left out: the file whole, by create_kit's from_file)
+plants a tree exported from elsewhere among them
 (tools/unreal/export_meshes.py; such files stay on your machine), CHOP_HEIGHT and CHOP_RADIUS its
 size in metres (default 12 and 0.25).
 
@@ -49,7 +50,12 @@ def plant(tool, spacing, half):
         materials = [m for m in os.environ.get("CHOP_MATERIALS", "").split(",") if m]
         pieces = []
         began = time.perf_counter()
-        for k, material in enumerate(materials or [""]):
+        if not materials:
+            # The file whole, as an export arrives: a piece for each material its parts name.
+            made = tool("create_kit", {"name": "chop_own", "from_file": own, "sway": 0.1})
+            for piece in made.get("made_of", []):
+                print(f"chop_probe: piece {piece.get('name')}: {piece.get('mesh')}")
+        for k, material in enumerate(materials):
             path = own + ("|" + material if material else "")
             mesh = tool("import_mesh", {"path": path})
             a = mesh.get("assembly") or {}
@@ -57,7 +63,8 @@ def plant(tool, spacing, half):
                   f"stored {a.get('stored_triangles', '?')}, drawn near {a.get('drawn_triangles', '?')}")
             pieces.append({"name": f"part{k}", "mesh": path, "sway": 0.1})
         print(f"chop_probe: the file's tree made in {time.perf_counter() - began:.1f} s")
-        tool("create_kit", {"name": "chop_own", "pieces": pieces})
+        if materials:
+            tool("create_kit", {"name": "chop_own", "pieces": pieces})
         items.append({"kit": "chop_own", "weight": 2.0, "scale": [0.9, 1.1],
                       "tree": {"trunk_radius": float(os.environ.get("CHOP_RADIUS", "0.25")),
                                "height": float(os.environ.get("CHOP_HEIGHT", "12"))}})

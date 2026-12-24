@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 
 #include <cmath>
 #include <cstdlib>
@@ -1593,6 +1594,34 @@ ImportedImage read_image(const cgltf_data& data, const cgltf_texture_view& view,
     return out;
 }
 
+// What follows `"key":` among the top keys of a material's extras (a JSON object; keys inside its
+// strings and nested values are passed over), "" when not there.
+std::string_view extras_value(std::string_view extras, std::string_view key) {
+    const auto space = [&](usize i) {
+        while (i < extras.size() && (extras[i] == ' ' || extras[i] == '\t' || extras[i] == '\n' || extras[i] == '\r')) ++i;
+        return i;
+    };
+    int depth = 0;
+    for (usize i = 0; i < extras.size(); ++i) {
+        const char c = extras[i];
+        if (c == '{' || c == '[') {
+            ++depth;
+        } else if (c == '}' || c == ']') {
+            --depth;
+        } else if (c == '"') {
+            usize end = i + 1;
+            while (end < extras.size() && extras[end] != '"') end += extras[end] == '\\' ? usize{2} : usize{1};
+            if (end >= extras.size()) return {};
+            const usize after = space(end + 1);
+            if (depth == 1 && after < extras.size() && extras[after] == ':' && extras.substr(i + 1, end - i - 1) == key) {
+                return extras.substr(space(after + 1));
+            }
+            i = end;
+        }
+    }
+    return {};
+}
+
 ImportedMaterial read_material(const cgltf_data& data, const cgltf_material& m, std::vector<std::string>& warnings) {
     ImportedMaterial out;
     out.name = m.name != nullptr ? m.name : "";
@@ -1630,6 +1659,14 @@ ImportedMaterial read_material(const cgltf_data& data, const cgltf_material& m, 
     out.blended = m.alpha_mode == cgltf_alpha_mode_blend;
     out.alpha_cutoff = m.alpha_mode == cgltf_alpha_mode_mask ? unit(m.alpha_cutoff, 0.5f) : 0.5f;
     out.two_sided = m.double_sided != 0;
+    if (m.extras.data != nullptr) {
+        const std::string_view extras = m.extras.data;
+        out.leaves = extras_value(extras, "giant_leaves").starts_with("true");
+        const std::string_view through = extras_value(extras, "giant_through");
+        float said = 0.0f;
+        const auto got = std::from_chars(through.data(), through.data() + through.size(), said);
+        if (got.ec == std::errc{} && std::isfinite(said)) out.through = std::clamp(said, 0.0f, 1.0f);
+    }
     return out;
 }
 
