@@ -889,6 +889,31 @@ GIANT_TEST("water render: d3d12 running water carries its waves; rapids foam; a 
     std::printf("    in a tenth of a second still water differs at %zu pixels, running at %zu; rapids foam at %zu, "
                 "leaning differs at %zu\n", still_moved, moved, bright, leaned);
     GIANT_CHECK(moved > still_moved + 100 && bright > 64 && leaned > 256);
+    // A rock standing in the running water under the view's middle parts it: the picture changes round it.
+    // One far out of sight changes nothing; and with both, the near one still does (the far one widens the
+    // circle round all of them that a pixel must be in to read any).
+    for (WaterVertex& w : v) {
+        w.flow_z = 3.0f;
+        w.slope_x = 0.0f;
+    }
+    std::vector<WaterObstacle> rocks(1);
+    rocks[0].position = {0.0, 0.0, -4.0};
+    rocks[0].radius = 1.5f;
+    rocks[0].flow_z = 3.0f;
+    frame.water_obstacles = rocks;
+    const auto parted = draw();
+    rocks[0].position = {0.0, 0.0, -4000.0};
+    const auto parted_far = draw();
+    rocks.resize(2);
+    rocks[1] = rocks[0];
+    rocks[0].position = {0.0, 0.0, -4.0};
+    frame.water_obstacles = rocks;
+    const auto parted_both = draw();
+    frame.water_obstacles = {};
+    std::printf("    a rock in the current changes %zu pixels, one 4 km off %zu, both %zu\n", differing(running, parted),
+                differing(running, parted_far), differing(running, parted_both));
+    GIANT_CHECK(differing(running, parted) > 8 && differing(running, parted_far) == 0);
+    GIANT_CHECK(differing(parted, parted_both) == 0);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }

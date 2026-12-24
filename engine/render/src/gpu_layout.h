@@ -1383,6 +1383,9 @@ struct WaterObstacle {
     float level; // its water's surface, camera-relative
 };
 static_assert(sizeof(WaterObstacle) == 32);
+// Radii from its centre one of them reaches at most (water.slang's obstacles_here: its wake behind it,
+// r + k_obstacle_carry * 2 r / k_obstacle_strouhal * k_obstacle_eddies + 3 r = 36 r; to its sides k_obstacle_reach, 6 r).
+inline constexpr float k_water_obstacle_reach = 36.0f;
 // The sea's bed (water.slang's WaterBed): where the ground's heights are (the foliage's tiles: a hashed
 // table of tiles and their pool, GroundTileStore), right before the swell in the water's upload. All 0: none.
 struct WaterBed {

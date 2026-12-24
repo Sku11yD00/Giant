@@ -7906,6 +7906,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     {
         u32 given = 0;
         gpu::WaterObstacle* const out = reinterpret_cast<gpu::WaterObstacle*>(bytes + obstacles_at + 16);
+        float low_x = 3.0e38f, high_x = -3.0e38f, low_z = 3.0e38f, high_z = -3.0e38f;
         for (u32 i = 0; i < obstacle_count; ++i) {
             const WaterObstacle& o = frame.water_obstacles[i];
             const double x = o.position.x - frame.view.position.x, z = o.position.z - frame.view.position.z;
@@ -7918,8 +7919,19 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
             }
             out[given++] = {static_cast<float>(x), static_cast<float>(z), o.radius, o.flow_x, o.flow_z,
                             std::max(o.covered, 0.0f), o.phase - std::floor(o.phase), static_cast<float>(level)};
+            // (All any of them reaches, for the circle round them all below.)
+            const float reach = gpu::k_water_obstacle_reach * o.radius;
+            low_x = std::min(low_x, static_cast<float>(x) - reach);
+            high_x = std::max(high_x, static_cast<float>(x) + reach);
+            low_z = std::min(low_z, static_cast<float>(z) - reach);
+            high_z = std::max(high_z, static_cast<float>(z) + reach);
         }
         std::memcpy(bytes + obstacles_at, &given, sizeof(u32));
+        // After the count, a circle round all they reach (centre x and z, radius; camera-relative): a pixel
+        // outside it reads none of them (most of a sea's, every one of a lake's with nothing standing in it).
+        const float around[3] = {given > 0 ? 0.5f * (low_x + high_x) : 0.0f, given > 0 ? 0.5f * (low_z + high_z) : 0.0f,
+                                 given > 0 ? 0.5f * std::hypot(high_x - low_x, high_z - low_z) : -1.0f};
+        std::memcpy(bytes + obstacles_at + 4, around, sizeof(around));
     }
     const bool breakers = m_bed_on && m_foliage_heights->samples() > 0 && frame.settings.water_breakers;
     if (m_bed_on && m_foliage_heights->samples() > 0 && (frame.settings.water_shoaling || frame.settings.water_breakers)) {

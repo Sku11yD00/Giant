@@ -969,10 +969,13 @@ float3 wave_normal(float2 xz, float footprint, float scale, out float crest) {
         const float k = w.z;
         const float wavelength = 6.2831853 / k;
         const float seen = saturate(wavelength / max(footprint * 4.0, 1e-6) - 1.0);
+        total += 1.0;
+        if (seen <= 0.0) {
+            continue; // (too short for the pixel: nothing of it)
+        }
         const float theta = k * dot(dir, xz) + phase;
         slope += dir * (w.w * scale * seen * cos(theta));
         height += seen * sin(theta);
-        total += 1.0;
     }
     crest = saturate(0.5 + 0.5 * height / max(total * 0.5, 1.0));
     return normalize(float3(-slope.x, 1.0, -slope.y));
@@ -1301,6 +1304,13 @@ ObstaclesHere obstacles_here(float3 p, float step) {
     ByteAddressBuffer b = read_buffer(push.data);
     const uint at = obstacles_at();
     const uint count = min(b.Load(at), 32u);
+    // (Outside the circle round all any of them reaches (gpu::k_water_obstacle_reach radii each): none read.
+    // Each one's box alone, 32 of them a pixel, was 0.3 ms of a screen of open sea, PC water_cost2.)
+    const float3 around = asfloat(b.Load3(at + 4u));
+    const float2 from_all = xz - around.xy;
+    if (count == 0u || dot(from_all, from_all) > around.z * around.z || around.z < 0.0) {
+        return out;
+    }
     [loop] for (uint i = 0; i < count; ++i) {
         const uint o = at + 16u + i * 32u;
         const float4 o0 = asfloat(b.Load4(o));
@@ -1528,6 +1538,10 @@ float3 flowing_normal(float2 xz, float2 flow, float footprint, float scale, out 
         const float phase = asfloat(b.Load(at + 16u));
         const float wavelength = 6.2831853 / wave.z;
         const float seen = saturate(wavelength / max(footprint * 4.0, 1e-6) - 1.0);
+        total += 1.0;
+        if (seen <= 0.0) {
+            continue; // (too short for the pixel: nothing of it)
+        }
         const float theta0 = wave.z * dot(wave.xy, xz0) + phase;
         const float theta1 = wave.z * dot(wave.xy, xz1) + phase;
         const float a = wave.w * scale * seen;
@@ -1535,7 +1549,6 @@ float3 flowing_normal(float2 xz, float2 flow, float footprint, float scale, out 
         slope1 += wave.xy * (a * cos(theta1));
         height0 += seen * sin(theta0);
         height1 += seen * sin(theta1);
-        total += 1.0;
     }
     const float spread = lerp(1.0, rsqrt(max((1.0 - w) * (1.0 - w) + w * w, 0.5)), running);
     const float2 slope = (slope0 * (1.0 - w) + slope1 * w) * spread;
@@ -2501,7 +2514,14 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     if (!on_screen) {
         trust = 0.0;
     }
-    if (planar < 0.999 && traced_shows && have && (e.reflect_on & 1u) != 0u && e.gi_on != 0u && trust < 0.99) {
+    // (The cone by what of the pixel is left for it: the mirror's share less the mirrored view's image and
+    // what the screen's ray found. Where those two show nearly all, it was traced in full for a hundredth.)
+    // (Ice mirrors by its own share: all of it there.)
+    const float cone_left = fresnel * edge * (1.0 - foam) * (1.0 - planar) * (1.0 - trust);
+    const float cone_share = planar < 0.999 && trust < 0.99
+                                 ? min(traced_share, lerp(smoothstep(k_traced_from, 2.0 * k_traced_from, cone_left), 1.0, frozen))
+                                 : 0.0;
+    if (cone_share > 0.0 && traced_shows && have && (e.reflect_on & 1u) != 0u && e.gi_on != 0u) {
         VoxelWorld w;
         w.pool = e.voxel_pool;
         w.table = e.voxel_table;
@@ -2514,7 +2534,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         w.lamps_on = e.gi_lamps_on;
         const float4 cone = trace_reflection(w, write_buffer(e.gi_light), f, p, float3(0.0, 1.0, 0.0), r_up, k_water_cone,
                                              empty_to);
-        mirrored = lerp(mirrored, cone.rgb + (1.0 - cone.a) * mirrored, traced_share);
+        mirrored = lerp(mirrored, cone.rgb + (1.0 - cone.a) * mirrored, cone_share);
     }
     // The mirrored view's image over both: planar of it, the rest the sky's
     // or the cone's with the screen's over them (added below, against the
