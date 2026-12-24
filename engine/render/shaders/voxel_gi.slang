@@ -314,8 +314,11 @@ float3 gather_cones(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 ori
 // and by how much they face the same way
 // (a wall's other side, or the floor under a wall, does not count). rgb:
 // the weighted sum, a: the weights' (0: nothing lit there).
+// `around`: the same over the lit voxels that do not face away (those
+// side on count in full). rgb: the sum, a: the weights'.
 float4 bounce_on_level(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffer levels, ByteAddressBuffer pool,
-                       ByteAddressBuffer table, uint level, float3 p, float3 n) {
+                       ByteAddressBuffer table, uint level, float3 p, float3 n, out float4 around) {
+    around = float4(0.0, 0.0, 0.0, 0.0);
     const Level l = load_level(levels, w.levels_offset, level);
     const int n_axis = int(w.bricks_per_axis);
     const uint slots = uint(n_axis * n_axis * n_axis);
@@ -352,9 +355,13 @@ float4 bounce_on_level(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffe
         }
         const float3 vn = unpack_normal(pool.Load(index * k_brick_bytes + 64 + at * 4));
         const float3 t3 = lerp(1.0 - within, within, float3(o));
-        const float wt = t3.x * t3.y * t3.z * saturate(dot(n, vn) * 1.25 - 0.25);
-        sum += wt * unpack_light(lw);
+        const float near = t3.x * t3.y * t3.z;
+        const float facing = dot(n, vn);
+        const float wt = near * saturate(facing * 1.25 - 0.25);
+        const float3 lit = unpack_light(lw);
+        sum += wt * lit;
         weight += wt;
+        around += (near * saturate(facing * 2.0 + 1.0)) * float4(lit, 1.0);
     }
     return float4(sum, weight);
 }
@@ -382,12 +389,37 @@ void bounce_add(float4 got, inout float3 sum, inout float have) {
     }
 }
 
+// What trust a blend still lacks, from its first level's lit voxels side on
+// to the surface (bounce_on_level's `around`), no brighter than the sky's
+// light it takes the place of (`open`): it only ever darkens. (A thin
+// wall's voxel holds the light of its sunlit outer face: left as it was, a
+// ceiling's edge beside it shone; the owner's machine, 2026-12-23.)
+void bounce_beside(float4 around, float3 open, inout float3 sum, inout float have) {
+    if (have < 1.0 && around.a >= 1e-4) {
+        const float fill = (1.0 - have) * saturate(around.a * 4.0);
+        const float3 lit = around.rgb / around.a;
+        const float3 k_bright = float3(0.2126, 0.7152, 0.0722);
+        sum += fill * lit * min(1.0, dot(open, k_bright) / max(dot(lit, k_bright), 1e-6));
+        have += fill;
+    }
+}
+
 // The bounce and sky light reaching a surface point, from the finest level
 // that holds it (two voxels in) and the next ones up (bounce_add);
 // blended with the same lookup a level up over the last brick before the
 // window's edge, so moving windows show no seams. rgb: the light, a: how
 // much to trust it (0: nothing lit around here, use the sky colours).
-float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, float3 p, float3 n) {
+// `beside` (a solid surface's lookup; not a leaf's, a strand's or a
+// puff's, which face every way among their voxels): where the levels'
+// voxels do not face the surface's way (the ground at a trunk's foot,
+// whose voxels there are the trunk's on every level that holds it), what
+// trust is missing is taken from the lit voxels side on to it, the first
+// level's of each blend: the light of the place, in shade if they are (not
+// a wall's other side: voxels facing away stay out). Left to the sky's
+// colours it showed a pale rim round every trunk in a shaded wood (the
+// owner's machine, 2026-12-23). No lookup more in the voxels; the sky's
+// light along `n` (`f`'s) where there is something to fill.
+float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, float3 n, bool beside) {
     ByteAddressBuffer levels = read_buffer(w.levels);
     ByteAddressBuffer pool = read_buffer(w.pool);
     ByteAddressBuffer table = read_buffer(w.table);
@@ -418,6 +450,8 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, float3 p, float3 n)
     float have = 0.0;
     float3 sum_up = float3(0.0, 0.0, 0.0);
     float have_up = 0.0;
+    float4 around = float4(0.0, 0.0, 0.0, 0.0);
+    float4 around_up = float4(0.0, 0.0, 0.0, 0.0);
     const uint most = min(count - level, seam ? 4u : 3u);
     for (uint k = 0; k < most; ++k) {
         const bool first = k < 3u && have < 1.0;
@@ -425,12 +459,29 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, float3 p, float3 n)
         if (!first && !second) {
             break;
         }
-        const float4 here = bounce_on_level(w, light, levels, pool, table, level + k, p, n);
+        float4 beside_here;
+        const float4 here = bounce_on_level(w, light, levels, pool, table, level + k, p, n, beside_here);
         if (first) {
             bounce_add(here, sum, have);
         }
+        if (k == 0u) {
+            around = beside_here;
+        } else if (k == 1u) {
+            around_up = beside_here;
+        }
         if (second) {
             bounce_add(here, sum_up, have_up);
+        }
+    }
+    if (beside) {
+        // (Each blend from its own first level, before the two are mixed: no step at a seam.)
+        const bool lacking = (have < 1.0 && around.a >= 1e-4) || (have_up < 1.0 && around_up.a >= 1e-4);
+        if (lacking) {
+            float3 open;
+            float3 unused;
+            ambient_light2(f, n, n, open, unused);
+            bounce_beside(around, open, sum, have);
+            bounce_beside(around_up, open, sum_up, have_up);
         }
     }
     if (seam) {

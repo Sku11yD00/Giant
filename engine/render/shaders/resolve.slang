@@ -2359,7 +2359,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         } else if (own && g_bounce_pass && extras.bounce_on != 0u) {
             bounce = read_texture(extras.bounce).Load(int3(int2(pixel), 0));
         } else {
-            bounce = voxel_bounce(w, write_buffer(extras.gi_light), world, surface_n);
+            bounce = voxel_bounce(w, write_buffer(extras.gi_light), f, world, surface_n, !leaf && !lobes.hair);
         }
     }
     if (own) {
@@ -2902,11 +2902,13 @@ groupshared float4 gs_bounce_miss_at[64];
 groupshared uint gs_bounce_miss_pixel[64];
 
 // What shade_surface's lookup works with at a pixel: the point, its normal, whether it is a leaf
-// (two-sided with `canopy`). False where nothing is drawn.
-bool bounce_surface(Frame f, Extras e, uint2 pixel, out float3 world, out float3 n, out bool leaf) {
+// (two-sided with `canopy`), whether it is solid (no leaf nor blade: voxel_bounce's `beside`).
+// False where nothing is drawn.
+bool bounce_surface(Frame f, Extras e, uint2 pixel, out float3 world, out float3 n, out bool leaf, out bool solid) {
     world = float3(0.0, 0.0, 0.0);
     n = float3(0.0, 1.0, 0.0);
     leaf = false;
+    solid = true;
     if (any(pixel >= uint2(uint(f.width), uint(f.height)))) {
         return false;
     }
@@ -2925,6 +2927,7 @@ bool bounce_surface(Frame f, Extras e, uint2 pixel, out float3 world, out float3
         n = -n;
     }
     leaf = two_sided && asfloat(materials.Load(material_at + 60)) > 0.0;
+    solid = !leaf && (flags & k_material_blades) == 0u;
     return true;
 }
 
@@ -2964,6 +2967,7 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
         float3 p;
         float3 pn;
         bool unused;
+        bool solid;
         float4 light = float4(0.0, 0.0, 0.0, 0.0);
         float4 where = float4(0.0, 0.0, 0.0, 0.0);
         uint2 vis = uint2(0u, 0u);
@@ -2971,8 +2975,8 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
             vis = read_texture_uint2(push.vis).Load(int3(int2(at), 0));
         }
         gs_bounce_vis[index] = vis;
-        if (vis.x != 0u && bounce_surface(f, extras, at, p, pn, unused)) {
-            light = voxel_bounce(w, write_buffer(extras.gi_light), p, pn);
+        if (vis.x != 0u && bounce_surface(f, extras, at, p, pn, unused, solid)) {
+            light = voxel_bounce(w, write_buffer(extras.gi_light), f, p, pn, solid);
             where = float4(p, asfloat(pack_vertex_normal(pn) | 1u)); // (never 0)
         }
         gs_bounce_light[index] = light;
@@ -3023,10 +3027,11 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
         float3 world;
         float3 n;
         bool leaf;
+        bool solid;
         if (same_count > 0.0) {
             const float4 bounce = float4(same_sum / same_trust, same_trust / same_count);
             target[pixel] = float4(min(bounce.rgb, float3(60000.0, 60000.0, 60000.0)), bounce.w);
-        } else if (vis.x != 0u && bounce_surface(f, extras, pixel, world, n, leaf)) {
+        } else if (vis.x != 0u && bounce_surface(f, extras, pixel, world, n, leaf, solid)) {
             // The four points about it, those close enough and facing the same way, by their trust.
             const float most = max(k_bounce_near, k_bounce_far * length(world));
             const float facing = leaf ? k_bounce_leaf : k_bounce_facing;
@@ -3060,15 +3065,17 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
                 uint slot;
                 InterlockedAdd(gs_bounce_misses, 1u, slot);
                 gs_bounce_miss_at[slot] = float4(world, asfloat(pack_vertex_normal(n) | 1u));
-                gs_bounce_miss_pixel[slot] = index;
+                gs_bounce_miss_pixel[slot] = index | (solid ? 64u : 0u);
             }
         }
     }
     GroupMemoryBarrierWithGroupSync();
     if (index < gs_bounce_misses) {
         const float4 at = gs_bounce_miss_at[index];
-        const uint who = gs_bounce_miss_pixel[index];
-        const float4 bounce = voxel_bounce(w, write_buffer(extras.gi_light), at.xyz, unpack_vertex_normal(asuint(at.w)));
+        const uint who = gs_bounce_miss_pixel[index] & 63u;
+        const bool solid = (gs_bounce_miss_pixel[index] & 64u) != 0u;
+        const float4 bounce =
+            voxel_bounce(w, write_buffer(extras.gi_light), f, at.xyz, unpack_vertex_normal(asuint(at.w)), solid);
         const uint2 to = first + uint2(who % 8u, who / 8u);
         target[to] = float4(min(bounce.rgb, float3(60000.0, 60000.0, 60000.0)), bounce.w);
     }

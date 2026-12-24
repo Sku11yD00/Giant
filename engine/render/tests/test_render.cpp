@@ -6931,6 +6931,111 @@ GIANT_TEST("render: lamps light the voxel world's bricks under global illuminati
     GIANT_CHECK(!st.gi && st.gi_lamps == 0);
 }
 
+GIANT_TEST("render: d3d12 shaded ground at a trunk's foot is no paler than the ground about it") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    RendererDesc rd;
+    rd.voxel_clipmap.levels = 6;
+    rd.voxel_clipmap.bricks_per_axis = 16;
+    rd.voxel_bricks = 4096;
+    auto renderer = Renderer::create(*device, rd);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+
+    // Grey ground in the shade of a long wall (the sun low from -X, the shadow out to x = 2.2),
+    // under a bright sky, and a dark post half a metre thick and a metre high
+    // (seen from above it hides little of the ground at its foot) standing in that shade. The ground's
+    // voxels at the post's foot are the post's on every level that holds it, facing sideways: the
+    // ground there found no voxel facing its way and took the sky's light for what was missing, a
+    // pale rim round every trunk in a shaded wood (the owner's machine, 2026-12-23).
+    const DVec3 origin{-40'000.0, 120.0, 70'000.0};
+    std::vector<Instance> instances(3);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = origin;
+    instances[0].scale = {12.0f, 1.0f, 12.0f};
+    instances[0].material = 0;
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = origin + DVec3{-3.3, 2.0, 0.0};
+    instances[1].scale = {0.4f, 4.0f, 11.0f};
+    instances[1].material = 1;
+    instances[2].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[2].position = origin + DVec3{0.0, 0.5, 0.0};
+    instances[2].scale = {0.5f, 1.0f, 0.5f};
+    instances[2].material = 1;
+    std::vector<Material> materials(2);
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
+    materials[0].roughness = 0.9f;
+    materials[1].base_color = {0.2f, 0.15f, 0.1f};
+    materials[1].roughness = 0.9f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.ambient_occlusion = false; // (the voxels' light alone)
+    frame.settings.contact_shadows = false;
+    frame.view.position = origin + DVec3{0.0, 6.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{-0.8f, 0.6f, 0.0f});
+    frame.lighting.sun_light = {6.0f, 6.0f, 6.0f};
+    frame.lighting.sky_light = {1.0f, 1.2f, 1.5f};
+    frame.lighting.ground_light = {0.3f, 0.3f, 0.3f};
+    frame.settings.antialiasing = false;
+    frame.settings.voxel_ms_per_frame = 1000.0f;
+    frame.settings.gi = true;
+    frame.settings.gi_bricks_per_frame = 4096;
+    for (int i = 0; i < 16; ++i) {
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd != nullptr) {
+            renderer->render(*cmd, target, frame);
+            device->end_frame();
+        }
+    }
+    device->wait_idle();
+    const auto lit = device->read_texture(target);
+    const RenderStats st = renderer->last_stats();
+    GIANT_CHECK(st.gi && st.gi_lit > 0 && st.gi_waiting == 0 && st.voxel_pending == 0);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    GIANT_CHECK(lit.size() == k_w * k_h * 4);
+    if (lit.size() == k_w * k_h * 4) {
+        // About 0.108 m a pixel on the ground, the post's middle at the picture's: the ground on
+        // the voxel beside the post's faces away from the sun's side and along the wall (0.38 m
+        // from its middle), and the open shaded ground a metre and a half off.
+        const auto blue = [&](u32 x, u32 y) {
+            return int{lit[(static_cast<usize>(y) * k_w + x) * 4 + 2]};
+        };
+        const u32 cx = k_w / 2, cy = k_h / 2;
+        const int foot = std::max(blue(cx - 4, cy), blue(cx, cy - 4));
+        int open = 0;
+        for (const u32 d : {13u, 14u, 15u}) {
+            open = std::max({open, blue(cx - d, cy), blue(cx, cy - d), blue(cx, cy + d)});
+        }
+        // (To be read on the Windows software GPU: the numbers without the fix are not known.)
+        std::printf("trunk foot: the ground at the foot %d, the open shaded ground %d (blue, of 255)\n",
+                    foot, open);
+        GIANT_CHECK(open > 0 && open < 250);
+        GIANT_CHECK(foot <= open + 4);
+        GIANT_CHECK(foot >= open / 2); // (nor a dark ring in its place)
+    }
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 a lamp lights the voxel world, shadowed by it, and bounces its light") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
