@@ -1849,8 +1849,9 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
             const float width = lerp(0.00025, 0.001, u_size * u_size);
             const float drawn = min((max(width, 0.7 * px) + 0.5 * px) * lerp(1.0, k_drop_wide, look.against), 0.45 * cell_m);
             const float faint = max(saturate(width / drawn), 0.2);
-            // (Looking up, as far as it falls in the tenth of a second the eye holds a dark
-            // streak on a bright sky, and never a dot: short dashes read as dust on the lens.
+            // (As far as it falls in the tenth of a second the eye holds a streak, and never a dot:
+            // short dashes read as dust on the lens looking up, and at the feet, a quarter as long
+            // there once, the ground under the eye read as a dry circle no rain fell on.
             // At most 0.3 of its cell: longer, every streak sat at its cell's middle, a lattice.)
             const float len = min(max(0.3 * flat / max(abs(dir.y), 0.5), 4.0 * drawn) + drawn, (up ? 0.3 : 0.45) * cell_m);
             // (Out from the view's middle as its cell's middle lies, one way for the whole streak:

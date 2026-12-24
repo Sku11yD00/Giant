@@ -3779,6 +3779,9 @@ GIANT_TEST("render: d3d12 snow and rain fall in the middle of the view looking s
                         pitch > 0.0f ? "up" : "down", middle, ring);
             GIANT_CHECK(ring > 0.0);
             GIANT_CHECK(middle > ring * 0.25); // not a hole in the middle
+            // (Rain at the feet: streaks as long as a drop falling away from the eye draws, not
+            // specks. With the short ones the ground under the eye read as a dry circle on a PC.)
+            if (!snow && pitch < 0.0f) GIANT_CHECK(middle > ring * 0.5);
         }
     }
     GIANT_CHECK(!device->device_lost());
