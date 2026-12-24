@@ -3900,7 +3900,7 @@ GIANT_TEST("render: d3d12 snow at the feet does not pulse: as much is seen over 
     instances[0].material = 0;
     std::vector<LocalLight> lights(1);
     lights[0].range = 200.0f;
-    lights[0].intensity = 40.0f * 26.0f * 26.0f;
+    lights[0].intensity = 0.4f * 26.0f * 26.0f; // (0.4 at the flakes: the ground, 0.02 of it back, stays dark)
     FrameInput frame;
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
