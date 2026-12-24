@@ -420,64 +420,6 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
         u32 against = 0;
         if (m_active.empty()) return against;
         m_exit.assign(m_active.size(), -1);
-        // First its pieces: only its points are kept out of solids below, and a piece between two points that are
-        // both out of a box can run through the box's corner, or right through a slab. Drawn that way, the pull
-        // on its ends is into the box's faces and nothing slides them round its edge: a rope hanging off an eave
-        // and drawn up the roof stayed against the slab's lower end, one drawn across a ridge against the end of
-        // the slab that stands over the other, the piece between several times its length for good. Where a
-        // piece left long runs through a box that stands, the middle of its way through is pushed out by the nearest face,
-        // its ends moved by how near each is to that place, half a piece a pass at most and with no speed.
-        for (u32 i = 0; i + 1 < n; ++i) {
-            const float wa = m_inverse_mass[i], wb = m_inverse_mass[i + 1];
-            if (wa + wb == 0.0f) continue;
-            const Vec3 middle = (m_points[i] + m_points[i + 1]) * 0.5f;
-            const float span = 0.5f * length(m_points[i + 1] - m_points[i]);
-            if (span * 2.0f <= m_spacing * k_corner_stretch) continue; // (not drawn long: it lies over a corner as it lies)
-            for (const u32 k : m_active) {
-                if (k >= standing) continue;
-                const Solid& solid = solid_at(k);
-                if (solid.round) continue;
-                const float near_by = solid.reach + half + span;
-                if (length_squared(middle - solid.center) >= near_by * near_by) continue;
-                const Vec3 a = rotate(solid.to_box, m_points[i] - solid.center), b = rotate(solid.to_box, m_points[i + 1] - solid.center);
-                const float e[3] = {solid.half.x + half, solid.half.y + half, solid.half.z + half};
-                const float at[3] = {a.x, a.y, a.z}, by[3] = {b.x - a.x, b.y - a.y, b.z - a.z};
-                float enter = 0.0f, leave = 1.0f;
-                bool misses = false;
-                for (u32 axis = 0; axis < 3 && !misses; ++axis) {
-                    const float in = e[axis] - 3.0f * k_seam; // (a point lies up to a seam's depth in a face)
-                    if (std::fabs(by[axis]) < 1.0e-9f) {
-                        misses = at[axis] <= -in || at[axis] >= in;
-                        continue;
-                    }
-                    float t0 = (-in - at[axis]) / by[axis], t1 = (in - at[axis]) / by[axis];
-                    if (t0 > t1) std::swap(t0, t1);
-                    enter = std::max(enter, t0);
-                    leave = std::min(leave, t1);
-                }
-                // (An end in the box is the points' business below.)
-                if (misses || enter >= leave || enter <= 0.0f || leave >= 1.0f) continue;
-                const float t = 0.5f * (enter + leave);
-                u32 face = 0;
-                float depth = 1.0e9f;
-                for (u32 axis = 0; axis < 3; ++axis) {
-                    const float under = e[axis] - std::fabs(at[axis] + by[axis] * t);
-                    if (under < depth) depth = under, face = axis;
-                }
-                const float share = wa * (1.0f - t) * (1.0f - t) + wb * t * t;
-                if (share <= 0.0f) continue;
-                const float side = at[face] + by[face] * t < 0.0f ? -1.0f : 1.0f;
-                const float most_out = 0.5f * m_spacing;
-                Vec3 out{};
-                (face == 0 ? out.x : face == 1 ? out.y : out.z) = side * (depth + k_skin);
-                out = rotate(conjugate(solid.to_box), out);
-                const Vec3 shove_a = out * std::min(wa * (1.0f - t) / share, most_out / (depth + k_skin)), shove_b = out * std::min(wb * t / share, most_out / (depth + k_skin));
-                m_points[i] = m_points[i] + shove_a;
-                m_previous[i] = m_previous[i] + shove_a;
-                m_points[i + 1] = m_points[i + 1] + shove_b;
-                m_previous[i + 1] = m_previous[i + 1] + shove_b;
-            }
-        }
         for (u32 i = 0; i < n; ++i) {
             if (m_inverse_mass[i] == 0.0f) continue;
             bool met = false, near_one = false, by_mover = false, lies = false;
@@ -715,6 +657,75 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
                 }
             }
             m_passed[i] = m_points[i];
+        }
+        // Then its pieces: only its points are kept out of solids above, and a piece between two points that are
+        // both out of a box can run through the box's corner, or right through a slab. Drawn that way, the pull
+        // on its ends is into the box's faces and nothing slides them round its edge: a rope hanging off an eave
+        // and drawn up the roof stayed against the slab's lower end, one drawn across a ridge against the end of
+        // the slab that stands over the other, the piece between several times its length for good. Where a
+        // piece left long runs through a box that stands, the middle of its way through is pushed out by the nearest
+        // face (in by one face and out by the one across, through a slab: by the nearest of the faces between
+        // them, toward the edge it has to go round), its ends moved by how near each is to that place, half a
+        // piece a pass at most and with no speed. An end that would come into a solid by it, or through one,
+        // stays.
+        for (u32 i = 0; i + 1 < n; ++i) {
+            const float wa = m_inverse_mass[i], wb = m_inverse_mass[i + 1];
+            if (wa + wb == 0.0f) continue;
+            const Vec3 middle = (m_points[i] + m_points[i + 1]) * 0.5f;
+            const float span = 0.5f * length(m_points[i + 1] - m_points[i]);
+            if (span * 2.0f <= m_spacing * k_corner_stretch) continue; // (not drawn long: it lies over a corner as it lies)
+            for (const u32 k : m_active) {
+                if (k >= standing) continue;
+                const Solid& solid = solid_at(k);
+                if (solid.round) continue;
+                const float near_by = solid.reach + half + span;
+                if (length_squared(middle - solid.center) >= near_by * near_by) continue;
+                const Vec3 a = rotate(solid.to_box, m_points[i] - solid.center), b = rotate(solid.to_box, m_points[i + 1] - solid.center);
+                const float e[3] = {solid.half.x + half, solid.half.y + half, solid.half.z + half};
+                const float at[3] = {a.x, a.y, a.z}, by[3] = {b.x - a.x, b.y - a.y, b.z - a.z};
+                float enter = 0.0f, leave = 1.0f;
+                u32 enters_by = 3, leaves_by = 3;
+                bool misses = false;
+                for (u32 axis = 0; axis < 3 && !misses; ++axis) {
+                    const float in = e[axis] - 3.0f * k_seam; // (a point lies up to a seam's depth in a face)
+                    if (std::fabs(by[axis]) < 1.0e-9f) {
+                        misses = at[axis] <= -in || at[axis] >= in;
+                        continue;
+                    }
+                    float t0 = (-in - at[axis]) / by[axis], t1 = (in - at[axis]) / by[axis];
+                    if (t0 > t1) std::swap(t0, t1);
+                    if (t0 > enter) enter = t0, enters_by = axis;
+                    if (t1 < leave) leave = t1, leaves_by = axis;
+                }
+                // (An end in the box is the points' business.)
+                if (misses || enter >= leave || enter <= 0.0f || leave >= 1.0f) continue;
+                const float t = 0.5f * (enter + leave);
+                u32 face = 0;
+                float depth = 1.0e9f;
+                for (u32 axis = 0; axis < 3; ++axis) {
+                    if (axis == enters_by && axis == leaves_by) continue;
+                    const float under = e[axis] - std::fabs(at[axis] + by[axis] * t);
+                    if (under < depth) depth = under, face = axis;
+                }
+                const float share = wa * (1.0f - t) * (1.0f - t) + wb * t * t;
+                if (share <= 0.0f) continue;
+                const float side = at[face] + by[face] * t < 0.0f ? -1.0f : 1.0f;
+                const float most_out = 0.5f * m_spacing;
+                Vec3 out{};
+                (face == 0 ? out.x : face == 1 ? out.y : out.z) = side * (depth + k_skin);
+                out = rotate(conjugate(solid.to_box), out);
+                const Vec3 shove_a = out * std::min(wa * (1.0f - t) / share, most_out / (depth + k_skin)), shove_b = out * std::min(wb * t / share, most_out / (depth + k_skin));
+                if (wa > 0.0f && !in_one(m_points[i] + shove_a) && !went_through(m_safe[i], m_points[i] + shove_a, false, k_seam, true)) {
+                    m_points[i] = m_points[i] + shove_a;
+                    m_previous[i] = m_previous[i] + shove_a;
+                    m_passed[i] = m_points[i];
+                }
+                if (wb > 0.0f && !in_one(m_points[i + 1] + shove_b) && !went_through(m_safe[i + 1], m_points[i + 1] + shove_b, false, k_seam, true)) {
+                    m_points[i + 1] = m_points[i + 1] + shove_b;
+                    m_previous[i + 1] = m_previous[i + 1] + shove_b;
+                    m_passed[i + 1] = m_points[i + 1];
+                }
+            }
         }
         return against;
     };

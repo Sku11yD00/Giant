@@ -3485,7 +3485,7 @@ GIANT_TEST("rope solids stress: ropes drawn back and forth across ridges of ever
                 }
                 run(ropes, {}, 2.0f, &flat);
             }
-            for (int second = 0; second < 120 && !line.asleep(); ++second) run(ropes, {}, 1.0f, &flat);
+            for (int second = 0; second < 240 && !line.asleep(); ++second) run(ropes, {}, 1.0f, &flat); // (one creeping down a steep slab takes over two minutes)
             ++made;
             resets += ropes.stats().resets;
             awake += line.asleep() ? 0u : 1u;
