@@ -474,13 +474,14 @@ bool terrain_layers(const world::Scene& scene, SceneFrame& out) {
         // The relief's height image, where patches meet (the heights it is read between: GroundRelief's).
         if (out.textures != nullptr && r.patches && l.relief > 0.0f && !l.relief_map.empty()) {
             refs[3] = out.textures->request_height(l.relief_map);
-            // (Handed over once it is whole and as sharp as it is read, 1024 a side: from its small
-            // first version the edges would change hands twice more while it loads.)
+            // (Named as soon as it has an id, so the renderer wants it at the size it is read,
+            // 1024 a side; read once it is whole and that sharp: from its small first version the
+            // edges would change hands twice more while it loads.)
             const TextureLibrary::Entry* e = out.textures->entry(refs[3]);
             const u32 side = e != nullptr ? std::max(e->width, e->height) : 0u;
-            if (e != nullptr && e->status == TextureLibrary::Status::ready && !e->previewed &&
-                (side >> e->first_mip) >= std::min(side, 1024u)) {
+            if (e != nullptr && e->status == TextureLibrary::Status::ready) {
                 r.height_texture = e->id;
+                r.height_read = !e->previewed && (side >> e->first_mip) >= std::min(side, 1024u);
             }
         }
         out.terrain_layers.push_back(r);

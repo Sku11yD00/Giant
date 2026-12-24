@@ -8520,6 +8520,30 @@ GIANT_TEST("render: streamed textures change levels under a budget, oldest first
     for (u32 i = 0; i < 10 && renderer->texture_residency(b)->first_mip != 0; ++i) draw();
     GIANT_CHECK(renderer->texture_residency(b)->first_mip == 0 && renderer->last_stats().texture_bytes == 680);
 
+    // A ground layer's height image is wanted from the frame the layer names it, read or not (a
+    // caller waits for it to be sharp before it has it read: unwanted until read, it never got
+    // there), at 1024 texels a side: the whole of an image this small. Once no layer names it, it
+    // is wanted no more.
+    {
+        const TextureId h = renderer->add_texture(d, all.subspan(320), 2);
+        GIANT_CHECK(h != k_no_texture && renderer->texture_residency(h)->wanted_mip == TextureResidency::k_not_seen);
+        std::vector<TerrainLayer> ground(1);
+        ground[0].height_texture = h;
+        ground[0].height_read = false;
+        frame.terrain_layers = ground;
+        for (u32 i = 0; i < 40 && renderer->texture_residency(h)->wanted_mip != 0; ++i) draw();
+        GIANT_CHECK(renderer->texture_residency(h)->wanted_mip == 0);
+        ground[0].height_read = true;
+        frame.terrain_layers = ground;
+        for (u32 i = 0; i < 4; ++i) draw();
+        GIANT_CHECK(renderer->texture_residency(h)->wanted_mip == 0);
+        frame.terrain_layers = {};
+        for (u32 i = 0; i < 80 && renderer->texture_residency(h)->wanted_mip == 0; ++i) draw();
+        GIANT_CHECK(renderer->texture_residency(h)->wanted_mip == TextureResidency::k_not_seen);
+        renderer->remove_texture(h);
+        draw();
+    }
+
     // A trim waits for the next render(), then copies (no upload).
     GIANT_CHECK(renderer->trim_texture(a, 3));
     GIANT_CHECK(renderer->texture_residency(a)->first_mip == 0 && renderer->texture_residency(a)->target_mip == 3);
@@ -10307,8 +10331,9 @@ GIANT_TEST("render: d3d12 terrain patches: across an edge a layer's height image
     // Straight down from 5 m: a patch and a half across the picture, its edges wide enough to be shared by height.
     frame.view.position = DVec3{3.0, 5.2, 7.0};
     frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
-    const auto draw = [&](TextureId height, float low, float high) {
+    const auto draw = [&](TextureId height, float low, float high, bool read = true) {
         layers[0].height_texture = height;
+        layers[0].height_read = read;
         layers[0].height_low = low;
         layers[0].height_high = high;
         frame.terrain_layers = layers;
@@ -10340,6 +10365,7 @@ GIANT_TEST("render: d3d12 terrain patches: across an edge a layer's height image
     const std::vector<u8> by_dark = draw(dark_up, 60.0f / 255.0f, 200.0f / 255.0f);
     const std::vector<u8> by_bright = draw(bright_up, 60.0f / 255.0f, 200.0f / 255.0f);
     const std::vector<u8> no_range = draw(dark_up, 0.5f, 0.5f); // nothing between low and high: by brightness again
+    const std::vector<u8> unread = draw(dark_up, 60.0f / 255.0f, 200.0f / 255.0f, false); // named, not read yet
     std::printf("    mean green: by brightness %.2f, dark stones high %.2f, bright stones high %.2f; pixels changed %zu, %zu, %zu\n",
                 mean(by_brightness), mean(by_dark), mean(by_bright), differing(by_brightness, by_dark),
                 differing(by_brightness, by_bright), differing(by_brightness, no_range));
@@ -10353,6 +10379,7 @@ GIANT_TEST("render: d3d12 terrain patches: across an edge a layer's height image
     // Heights that agree with the brightness change fewer pixels than heights that do not (about 1900).
     GIANT_CHECK(differing(by_brightness, by_bright) * 3 < changed * 2);
     GIANT_CHECK(differing(by_brightness, no_range) == 0);
+    GIANT_CHECK(differing(by_brightness, unread) == 0);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }

@@ -345,21 +345,28 @@ GIANT_TEST("ground relief: tiles round the camera are built off the main thread,
     t.material.layers = {rocks};
     relief.update(t, camera);
     GIANT_CHECK(!relief.settled()); // (the image is read on a worker first)
-    // The renderer's layers: no height image where patches meet until the relief's own is read
-    // (the colour goes by its brightness till then), then between the image's low and high.
+    // The renderer's layers: a height image is not read where patches meet until the relief's own
+    // is read (the colour goes by its brightness till then; it stays named, so it stays wanted),
+    // then between the image's low and high.
     std::vector<render::TerrainLayer> drawn(2);
-    drawn[0].height_texture = drawn[1].height_texture = render::TextureId{7};
+    const auto name = [&] {
+        for (render::TerrainLayer& d : drawn) {
+            d.height_texture = render::TextureId{7};
+            d.height_read = true;
+        }
+    };
+    name();
     {
         GroundRelief unread(nullptr, ground);
         unread.height_ranges(t.material.layers, drawn);
-        GIANT_CHECK(drawn[0].height_texture == render::k_no_texture && drawn[1].height_texture == render::k_no_texture);
+        GIANT_CHECK(!drawn[0].height_read && !drawn[1].height_read && drawn[0].height_texture == render::TextureId{7});
     }
     relief.finish(t, camera);
-    drawn[0].height_texture = drawn[1].height_texture = render::TextureId{7};
+    name();
     relief.height_ranges(t.material.layers, drawn);
-    GIANT_CHECK(drawn[0].height_texture == render::TextureId{7} && std::abs(drawn[0].height_low - 40.0f / 255.0f) < 1e-4f &&
-                std::abs(drawn[0].height_high - 220.0f / 255.0f) < 1e-4f);
-    GIANT_CHECK(drawn[1].height_texture == render::k_no_texture); // (a layer the scene does not have)
+    GIANT_CHECK(drawn[0].height_read && drawn[0].height_texture == render::TextureId{7} &&
+                std::abs(drawn[0].height_low - 40.0f / 255.0f) < 1e-4f && std::abs(drawn[0].height_high - 220.0f / 255.0f) < 1e-4f);
+    GIANT_CHECK(!drawn[1].height_read); // (a layer the scene does not have)
     GroundReliefStats s = relief.stats();
     GIANT_CHECK(s.tiles == 9 && s.building == 0 && s.built == 9 && s.images == 1 && s.failed == 0 && relief.settled());
     GIANT_CHECK(s.triangles == 9u * 32u * 32u * 2u);

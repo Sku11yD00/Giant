@@ -154,8 +154,8 @@ public:
     bool settled() const { return m_settled; }
     // The heights each layer's height image is read between where its patches meet, for the
     // renderer's layers (`out`, as the scene's `layers` in order): the relief's own, so the colour
-    // changes hands where the mesh does. An image not read yet (or none): the texture is left out,
-    // and the colour goes by its brightness until then.
+    // changes hands where the mesh does. An image not read yet (or none): the texture is not read
+    // (it stays named, so wanted), and the colour goes by its brightness until then.
     void height_ranges(const std::vector<world::TerrainLayer>& layers, std::span<render::TerrainLayer> out) const;
     GroundReliefStats stats() const;
 

@@ -477,7 +477,7 @@ void GroundRelief::height_ranges(const std::vector<world::TerrainLayer>& layers,
         render::TerrainLayer& r = out[i];
         const auto found = i < layers.size() && has_relief(layers[i]) ? m_images.find(layers[i].relief_map) : m_images.end();
         if (found == m_images.end() || !found->second.done || !found->second.image) {
-            r.height_texture = render::k_no_texture;
+            r.height_read = false; // (still named: wanted, so it is there when the image is read)
             continue;
         }
         r.height_low = found->second.image->low;
