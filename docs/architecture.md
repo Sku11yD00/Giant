@@ -6726,12 +6726,67 @@ frame (only while there are ropes) and gives every placement's solids
 again (the same ones wake nothing; lines made running through one of
 its pieces are judged anew where they lie, `Ropes::forget_threaded`:
 piece 3 may be another wall now); a breakable kit's pieces that have
-come loose keep no rope out (`RopeState::set_loose`), so a rope strung
-over a house falls with its roof. A solid put somewhere at once (a kit
+come loose are no longer among them (`RopeState::set_loose`: they are
+movers, below), so a rope strung over a house comes down with its
+roof. A solid put somewhere at once (a kit
 given a taller roof, a hut put back whole when the play stops) does
 not sweep a rope along: one it came to stand over is left under it.
 Imported meshes keep no rope out: they have no collision of any kind
-yet. Stress: three towns of 49 kit houses turned and sized every way
+yet. Solids that move keep it out as well (`RopeMover`,
+`Ropes::set_movers`, at most 1,024, a line minding the nearest 32 of
+those near it; `movers` in `get_ropes`): the editor gives, each frame
+(`RopeState::set_movers`), the cubes and evenly scaled spheres whose
+body falls or swings, where physics and the swings have them, and the
+breakable kits' loose pieces where they lie, those in a cell of the
+ground plan (8 m) that a rope near the camera reaches (one wider than
+a cell wherever it is). A mover is followed by its id from where it
+was as the last step was taken, and a point is met along the way both
+have come since, in the mover's own frame: a crate pushed into a rope
+carries it before it however fast (up to 1.5 m a frame, told by its
+middle; further is a leap, and it is taken as set down anew: what lay
+on it where it was wakes), a rope lying on a crate rides on it (its
+grip is on the crate, unless that would stretch the line), a ball
+rolled at it does not pass through. One set down over a rope at once
+puts it out by the nearest face with no speed. A sleeping line wakes
+when a mover that has moved is at one of its points, or one it could
+lie on is gone. Its length has the last word: a mover faster than the
+line can get out of its way, or one that draws a line held at an end
+tight across itself, would leave it stretched, so after up to 40
+rounds of length and solids by turns (only for a line a mover put a
+point of out that step) a piece left over a quarter too long is put
+right and the line is in the mover by centimetres until it comes
+free. Put by a mover through a solid that stands (a crate come down
+on it over a floor) a point goes as far as the one that stands and
+lies there, the crate on it: nothing pushes back on a mover. With
+frames shorter than the ropes' step a fast mover is ahead of the rope
+by up to a step's way until the step comes, and a line that waits its
+turn over the budget is not swept by what passed it meanwhile.
+Measured: a crate and a ball driven at 1 to 40 m/s through the middle
+of a line between posts (slack 1.3 and 1.02) are never in it; a bar
+spinning through a hanging rope at up to 60 rad/s is in it by less
+than its own thickness. Stress (`GIANT_ROPE_SEED`; six yards by
+default): 60 crates and balls of every size and turn thrown at up to
+15 m/s through 12 hanging ropes and 12 strung lines for 23 s at 60,
+144 and 20 frames a second: none broken, none over 2.4% longer than it
+is at any frame and no piece over a quarter, all at rest out of every
+mover when they stop and again when they are gone. Of 12,400 looks
+that found a line within a centimetre of a mover (not counting the
+rope by a held end that a mover is on, or was half a second before,
+4,000 looks; nor a point of a line drawn all but straight through it
+with no rope left to go round, 115 looks, the deepest 16 cm), 143 had
+a point over 1 cm in it, 47 over 5 cm, none over 20 cm (the deepest
+15), for a third of a second at the longest (most of them a strung line dragged by one
+end's side while its slack is on the other); a frame of the 24 lines
+among the 60 movers costs 0.4 ms. The pass that puts a line's length
+right from its held end makes a long line as a whole no faster than
+it was, its points free to hand their speed on to one another (it
+moved the whole tail below a kink each step, and that was
+speed to it: a rope over 5 m long hung against a ball thrashed at up
+to 30 m/s for good; now it calms, and rests in a minute or two). The
+rule comes in from 24 points and is whole from 32: a rope of up to
+3.45 m leans in a storm and is thrown by a blast or a push as it was
+before (its own test, with what was measured before as its bars;
+longer ones are thrown and lean too, a little less). Stress: three towns of 49 kit houses turned and sized every way
 with 62 lines over them, as roofs come loose, a kit changes and houses
 move and go: in 21,000 looks (every half second, each line) no point
 in a standing piece and no line over a whole roof in the room under
