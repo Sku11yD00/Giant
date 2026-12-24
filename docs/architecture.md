@@ -1384,7 +1384,7 @@ triangles but draws ~245,000; a conifer ~500,000.
   next session reads it back and an export made anew builds anew. A
   file is written beside and renamed, checked by a sum and by its own
   numbers when read (a spoiled one is built again), and the folder holds
-  4 GB, the longest unread going first. Change what `build_clusters`
+  8 GB, the longest unread going first. Change what `build_clusters`
   gives for the same triangles and that version moves on.
 - **Files' parts** must sit beside the `.assembly` file or in a folder
   under it (no absolute paths, nothing up out of it).

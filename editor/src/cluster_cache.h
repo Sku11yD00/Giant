@@ -24,7 +24,7 @@ public:
     // The file's layout (what was built is geometry::k_cluster_build_version's to say).
     static constexpr u32 k_version = 1;
     // The folder's files may hold this much; the longest unread go first.
-    static constexpr u64 k_most_bytes = 4ull << 30;
+    static constexpr u64 k_most_bytes = 8ull << 30;
 
     // An empty folder: nothing kept (every build is made).
     explicit ClusterCache(std::filesystem::path folder = {});

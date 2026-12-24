@@ -1,6 +1,9 @@
 #include "cluster_cache.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <string>
@@ -32,9 +35,12 @@ u64 hash_bytes(u64 h, const void* data, usize bytes) {
     return (h ^ bytes) * k_fnv_prime;
 }
 
+// (Every one of these is 4-byte fields end to end: no padding is hashed or written.)
+static_assert(sizeof(geometry::Vertex) == 48 && sizeof(geometry::Cluster) == 36 && sizeof(geometry::ClusterGroup) == 32 &&
+              sizeof(geometry::ClusterNode) == 32 && sizeof(geometry::Sphere) == 16 && sizeof(geometry::LodBounds) == 20);
+
 template <typename T>
 u64 hash_span(u64 h, std::span<const T> items) {
-    static_assert(std::has_unique_object_representations_v<T> || std::is_floating_point_v<T> || std::is_trivially_copyable_v<T>);
     return hash_bytes(h, items.data(), items.size_bytes());
 }
 
@@ -73,6 +79,7 @@ struct Tail {
     u32 source_triangles = 0;
     geometry::Sphere bounds;
 };
+static_assert(sizeof(Tail) == 24);
 
 // What its numbers must hold for the renderer to walk it (a file from a bad disk is made again).
 bool sound(const geometry::ClusterMesh& m) {
@@ -80,15 +87,39 @@ bool sound(const geometry::ClusterMesh& m) {
     if (!m.grow.empty() && m.grow.size() != m.vertices.size()) return false;
     if (m.levels == 0 || m.levels > m.nodes.size()) return false;
     for (const geometry::Cluster& c : m.clusters) {
-        if (c.triangle_count == 0 || c.first_index > m.indices.size() || u64{c.triangle_count} * 3 > m.indices.size() - c.first_index) return false;
+        if (c.triangle_count == 0 || c.triangle_count > geometry::k_cluster_max_triangles ||
+            c.vertex_count > geometry::k_cluster_max_vertices) {
+            return false;
+        }
+        if (c.first_index > m.indices.size() || u64{c.triangle_count} * 3 > m.indices.size() - c.first_index) return false;
         if (c.group >= m.groups.size() || c.refined >= static_cast<i64>(m.groups.size())) return false;
+        if (!std::isfinite(c.bounds.radius)) return false;
     }
-    for (const geometry::ClusterGroup& g : m.groups) {
-        if (g.first_cluster > m.clusters.size() || g.cluster_count > m.clusters.size() - g.first_cluster) return false;
+    // Groups lie one after another over all the clusters, in increasing depth, each holding
+    // the clusters that name it.
+    u32 next = 0, depth = 0;
+    for (usize g = 0; g < m.groups.size(); ++g) {
+        const geometry::ClusterGroup& group = m.groups[g];
+        if (group.first_cluster != next || group.cluster_count == 0 || group.cluster_count > m.clusters.size() - next) return false;
+        if (group.depth < depth || group.depth >= m.levels) return false;
+        for (u32 c = 0; c < group.cluster_count; ++c) {
+            if (m.clusters[next + c].group != g) return false;
+        }
+        depth = group.depth;
+        next += group.cluster_count;
     }
-    for (const geometry::ClusterNode& n : m.nodes) {
-        if (n.group >= static_cast<i64>(m.groups.size())) return false;
-        if (n.child_offset > m.nodes.size() || n.child_count > m.nodes.size() - n.child_offset) return false;
+    if (next != m.clusters.size()) return false;
+    // Each node is the child of one node at most, and the roots of none: a walk down from a
+    // root never comes round again, nor to a node twice.
+    std::vector<u8> child(m.nodes.size(), 0);
+    for (const geometry::ClusterNode& node : m.nodes) {
+        if (node.group >= static_cast<i64>(m.groups.size())) return false;
+        if (node.child_offset > m.nodes.size() || node.child_count > m.nodes.size() - node.child_offset) return false;
+        for (u32 c = 0; c < node.child_count; ++c) {
+            const usize at = usize{node.child_offset} + c;
+            if (at < m.levels || child[at] != 0) return false;
+            child[at] = 1;
+        }
     }
     for (const u32 i : m.indices) {
         if (i >= m.vertices.size()) return false;
@@ -162,9 +193,17 @@ geometry::ClusterMesh ClusterCache::build(const geometry::TriangleMesh& mesh, st
     h = hash_span(h, std::span<const u32>(mesh.indices));
     h = hash_span(h, locked);
     h = hash_bytes(h, &leaf_triangles, sizeof(leaf_triangles));
+    // (The numbers the builders work to: tuned, they build anew without a thought for the version.)
+    const float tuned[] = {geometry::k_piece_error_per_radius, geometry::k_piece_error_per_move, geometry::k_piece_area_kept,
+                           static_cast<float>(geometry::k_piece_fewest), static_cast<float>(geometry::k_piece_fewest_triangles),
+                           static_cast<float>(geometry::k_cluster_max_triangles), static_cast<float>(geometry::k_cluster_max_vertices)};
+    h = hash_bytes(h, tuned, sizeof(tuned));
     // (A second hash from another start: two meshes sharing a name by chance would need both to meet.)
     u64 h2 = hash_span(k_fnv_basis ^ 0x9E3779B97F4A7C15ull, std::span<const u32>(mesh.indices));
     h2 = hash_span(h2, std::span<const geometry::Vertex>(mesh.vertices));
+    h2 = hash_span(h2, locked);
+    h2 = hash_bytes(h2, &leaf_triangles, sizeof(leaf_triangles));
+    h2 = hash_bytes(h2, &h, sizeof(h));
     const std::filesystem::path file = m_folder / (hex(h) + hex(h2) + ".gclusters");
     std::error_code ec;
     if (std::filesystem::exists(file, ec)) {
@@ -179,22 +218,23 @@ geometry::ClusterMesh ClusterCache::build(const geometry::TriangleMesh& mesh, st
             }
         }
         geometry::ClusterMesh read;
-        if (unpack(bytes, read) && read.source_triangles == mesh.indices.size() / 3) {
+        if (unpack(bytes, read)) {
             ++m_stats.read;
             // (Read now: the last to go when the folder is full.)
             std::filesystem::last_write_time(file, std::filesystem::file_time_type::clock::now(), ec);
             return read;
         }
         ++m_stats.refused;
-        log_warning("editor", "the kept clusters in " + file.filename().string() + " could not be read: built again");
+        log_warning("editor", "the kept clusters in " + hex(h) + hex(h2) + ".gclusters could not be read: built again");
     }
     geometry::ClusterMesh made = make();
     if (made.empty()) return made;
     const std::vector<u8> bytes = pack(made);
     std::filesystem::create_directories(m_folder, ec);
     // Written beside and renamed: a file cut off (the editor closed) is never one read back.
+    // (Named by this build too: two editors building the same mesh write no file together.)
     std::filesystem::path partial = file;
-    partial += ".part";
+    partial += "." + hex(static_cast<u64>(std::chrono::steady_clock::now().time_since_epoch().count()) ^ reinterpret_cast<std::uintptr_t>(this)) + ".part";
     bool written = false;
     if (std::ofstream out(partial, std::ios::binary | std::ios::trunc); out) {
         out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
@@ -207,11 +247,11 @@ geometry::ClusterMesh ClusterCache::build(const geometry::TriangleMesh& mesh, st
     }
     if (!written) {
         std::filesystem::remove(partial, ec);
-        log_warning("editor", "could not keep built clusters in " + m_folder.string() + " (they are built again next time)");
+        log_warning("editor", "could not keep a mesh's built clusters on disk (they are built again next time)");
         return made;
     }
     ++m_stats.built;
-    // Over its room: the files longest unread go (and any of another version or cut off).
+    // Over its room: the files longest unread go.
     struct Kept {
         std::filesystem::path path;
         std::filesystem::file_time_type time;
@@ -220,8 +260,16 @@ geometry::ClusterMesh ClusterCache::build(const geometry::TriangleMesh& mesh, st
     std::vector<Kept> kept;
     u64 total = 0;
     for (std::filesystem::directory_iterator it(m_folder, ec), end; !ec && it != end; it.increment(ec)) {
-        if (it->path().extension() != ".gclusters") continue;
         std::error_code e2;
+        // (A part file left by an editor that closed mid-write, an hour old or more: gone.)
+        if (it->path().extension() == ".part") {
+            const auto written_at = it->last_write_time(e2);
+            if (!e2 && std::filesystem::file_time_type::clock::now() - written_at > std::chrono::hours(1)) {
+                std::filesystem::remove(it->path(), e2);
+            }
+            continue;
+        }
+        if (it->path().extension() != ".gclusters") continue;
         Kept k{it->path(), it->last_write_time(e2), 0};
         if (e2) continue;
         k.bytes = it->file_size(e2);

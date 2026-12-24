@@ -83,11 +83,20 @@ GIANT_TEST("cluster cache: a big mesh's clusters are built once and read back th
     GIANT_CHECK(cache.stats().built == 2);
     GIANT_CHECK(same(cache.build(big, {}, 2), geometry::build_piece_clusters(big, 2)));
     GIANT_CHECK(cache.stats().built == 3 && cache.stats().read == 1);
-    GIANT_CHECK(files(folder).size() == 4);
+    // (Leaves of three triangles in a mesh whose count three does not divide: its odd ones are
+    // left out of the build, and it is read back all the same.)
+    geometry::TriangleMesh ragged = big;
+    ragged.indices.resize(ragged.indices.size() - 3);
+    GIANT_CHECK((ragged.indices.size() / 3) % 3 != 0);
+    const geometry::ClusterMesh ragged_plain = geometry::build_piece_clusters(ragged, 3);
+    GIANT_CHECK(same(cache.build(ragged, {}, 3), ragged_plain));
+    GIANT_CHECK(same(cache.build(ragged, {}, 3), ragged_plain));
+    GIANT_CHECK(cache.stats().built == 4 && cache.stats().read == 2 && cache.stats().refused == 0);
+    GIANT_CHECK(files(folder).size() == 5);
     // A small mesh is not worth a file; no folder keeps nothing.
     const geometry::TriangleMesh small = sheet(20, 0.05f);
     GIANT_CHECK(same(cache.build(small, {}), geometry::build_clusters(small)));
-    GIANT_CHECK(cache.stats().built == 3 && files(folder).size() == 4);
+    GIANT_CHECK(cache.stats().built == 4 && files(folder).size() == 5);
     ClusterCache none;
     GIANT_CHECK(same(none.build(big, {}), plain));
     GIANT_CHECK(none.stats().built == 0 && none.stats().read == 0);
@@ -122,8 +131,22 @@ GIANT_TEST("cluster cache: a file cut off or altered is refused and built again"
         bad[at] ^= 0x40;
         GIANT_CHECK(!ClusterCache::unpack(bad, read));
     }
-    // A count that claims more than the file holds, with the sum made to fit, is still refused
-    // (the lists are measured against the bytes left, and the numbers against each other).
+    // A file whose sum fits but whose numbers do not hold together (a node that is its own
+    // child: a walk of the tree would never end) is refused too.
+    {
+        geometry::ClusterMesh looped = plain;
+        looped.nodes.back().child_offset = looped.nodes.front().child_offset; // (a child of the first root's, taken twice)
+        looped.nodes.back().child_count = 1;
+        GIANT_CHECK(looped.nodes.front().child_count > 0);
+        GIANT_CHECK(!ClusterCache::unpack(ClusterCache::pack(looped), read));
+        geometry::ClusterMesh stray = plain;
+        stray.clusters.front().group = static_cast<u32>(stray.groups.size() - 1);
+        GIANT_CHECK(!ClusterCache::unpack(ClusterCache::pack(stray), read));
+        geometry::ClusterMesh far = plain;
+        far.indices.back() = static_cast<u32>(far.vertices.size());
+        GIANT_CHECK(!ClusterCache::unpack(ClusterCache::pack(far), read));
+    }
+    // The file on disk cut off: made again, and read the time after.
     {
         std::ofstream out(kept[0], std::ios::binary | std::ios::trunc);
         out.write(reinterpret_cast<const char*>(cut.data()), static_cast<std::streamsize>(cut.size()));
