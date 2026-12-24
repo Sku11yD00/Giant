@@ -639,7 +639,7 @@ int run(const Options& options) {
     }
     log_info("editor", "renderer ready"); // (start-up's steps, so a run that dies in one says which)
 
-    editor::MeshLibrary meshes(renderer.get()); // after the renderer: released first
+    editor::MeshLibrary meshes(renderer.get(), "giant_cache/clusters"); // after the renderer: released first
     editor::EditorState state;
     state.display = swap_chain->display();
     state.vsync_now = sc_desc.vsync;
