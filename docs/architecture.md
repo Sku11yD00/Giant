@@ -3208,7 +3208,10 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   take over, falling down a span over the eye (12.8 m; 2 m under it looking
   down, where they reach out to 49 degrees: the nearest cylinder is under
   the ground at the feet), a whole number of spans a cycle, new drops each
-  pass: a sheet coming down at the eye spreads as real drops do. By day a
+  pass: a sheet coming down at the eye spreads as real drops do (a rain
+  streak there lies out from the view's middle as its drop does, straight,
+  its length by one rule up and down, at most 0.3 of its cell: shorter at
+  the feet, they stood in a dry circle). By day a
   drop against something as bright as its own light (the sky, a shining wet
   road) is drawn dark and up to three times plainer (`drop_look`, once a
   pixel from the colour before any drops: half of what is behind it; a flake
@@ -6208,9 +6211,21 @@ damped spring per part toward where the pose puts it, driven by how the
 body's motion through the world speeds up and slows down (moving at a
 steady speed, walking or running, it sits where the pose puts it; a start,
 stop, turn or landing swings it), a giant's swinging slower by the square
-root of her height and straying as far for her size; growing and teleports
-(faster than 60 heights a second) shake nothing. Sub-steps are short
-enough for the spring to stay stable at any size. A soft joint, by name
+root of her height, but only as far as her motion plays slower (a grown
+one's clips play 1 / sqrt(size) as fast; one scaled but played at a
+person's pace swings at it, or every step would throw her soft parts to
+their reach and hold them there), and straying as far for her size;
+growing, shrinking (the swing kept as it was for her size, within her
+reach) and teleports (faster than 60 heights a second) shake nothing, nor
+does a growth pulse's swell (the springs follow the pose without it; the
+pulse's own kick swings them). A kick lands at the end of the time since
+the character was last posed, so one standing still a while is not swung a
+quarter second in one frame. Sub-steps are short enough for the spring to
+stay stable at any size. Stress tests: random frame times (0, NaN,
+seconds), sizes (0.0001 to 100,000), settings, jumps and kicks stay finite
+and within reach; a stop swings as far and as long at 20 to 240 frames a
+second and through a half-second hitch; a spring costs about 0.1
+microseconds a frame (release, 10,000 of them 1.2 ms). A soft joint, by name
 (`geometry::soft_joint_name`, by whole words: CC's breasts, a rig's glute
 or belly joints; not "Breastplate" or "Button"), moves itself and what
 hangs under it. Buttocks, belly and thighs have no joints on the usual
