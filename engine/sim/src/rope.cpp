@@ -32,6 +32,10 @@ constexpr u32 k_body_rounds = 4;          // more passes of the bodies as a step
 constexpr float k_body_lying = 0.02f;     // metres over the ground or less, a piece a limb meets is lying on it
 constexpr float k_body_stood = 0.5f;      // of the way from a limb's middle to a lying piece, squared: more of it downward, the limb stands on it
 constexpr float k_body_side = 0.25f;      // of a limb's reach, squared: a piece that began a step this far from its middle or more keeps that side of it
+constexpr float k_body_tight = 0.97f;     // of its length taken by the straight runs between all it touches: a line that has no more to give a body
+constexpr float k_body_whole = 1.25f;     // of its whole length a line is never left, whatever holds it
+constexpr u32 k_body_last = 3;            // passes of the bodies' last word
+constexpr float k_body_by = 0.01f;        // metres from a limb's skin a piece still counts as touching it
 constexpr float k_body_stretch = 1.1f;    // of its length a piece may be left as a step ends, laid round a body, before it is taken through it
 constexpr float k_body_carry = 0.25f;     // metres: pushed further by a body in a step, it gains no speed from it
 constexpr float k_lift = 0.005f;          // metres: lifted further by the ground in a step, it gains no speed from it
@@ -148,6 +152,7 @@ Ropes::Line::Line(const world::RopeSettings& settings, const Vec3& down) : m_set
     m_safe.resize(n);
     m_pressed_at.assign(n, 0);
     m_pressed_out.assign(n, Vec3{});
+    m_laid.assign(n, Vec3{});
     m_capsules.reserve(k_max_line_capsules);
     m_inverse_mass.assign(n, 1.0f / (m_settings.weight * m_spacing));
     m_floor.assign(n, k_no_floor);
@@ -759,6 +764,35 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
     }
     if (m_pressed > 0) {
         reach(false, k_body_stretch);
+        // The length has had its word piece by piece; the body has the last one while the line has length left
+        // to give (a piece or two by the limb is left long for a step, and the passes of the next even it out).
+        // Only a line with none left, pulled tight by a body that walks on, is taken through it: one that runs
+        // straight from each thing it touches to the next (its held ends, the limbs) for all its length.
+        m_laid.assign(m_points.begin(), m_points.end());
+        // (A few times: out of one limb may be into the next, at a hip or under an arm.)
+        for (u32 again = 0; again < k_body_last; ++again) {
+            (void)on_bodies(1.0f, 1.0f);
+            if (body_shove <= k_body_hair * k_body_hair) break;
+        }
+        for (const Capsule& c : m_capsules) {
+            const float r = c.radius + half + k_body_by;
+            for (u32 i = 0; i + 1 < n; ++i) {
+                float along = 0.0f, on_limb = 0.0f;
+                nearest_on(m_points[i], m_points[i + 1], c.a, c.b, along, on_limb);
+                if (length_squared(m_points[i] + (m_points[i + 1] - m_points[i]) * along - (c.a + (c.b - c.a) * on_limb)) < r * r) m_pressed_at[i] = m_pressed_at[i + 1] = 1;
+            }
+        }
+        float whole = 0.0f, straight = 0.0f;
+        u32 last_touch = 0;
+        for (u32 i = 1; i < n; ++i) {
+            whole += length(m_points[i] - m_points[i - 1]);
+            if (m_pressed_at[i] == 0 && m_inverse_mass[i] != 0.0f) continue;
+            // (From a free end no run is counted: the tail has itself to give.)
+            if (last_touch != 0 || m_inverse_mass[0] == 0.0f) straight += length(m_points[i] - m_points[last_touch]);
+            last_touch = i;
+        }
+        const float rest = m_spacing * static_cast<float>(n - 1);
+        if (straight > k_body_tight * rest || whole > k_body_whole * rest) std::copy(m_laid.begin(), m_laid.end(), m_points.begin());
         // (And a limb pushes it through no wall: the solids have the word over the bodies.)
         m_touching = on_solids(true);
     }

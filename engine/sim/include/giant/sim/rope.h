@@ -235,6 +235,7 @@ public:
         std::vector<Capsule> m_capsules;
         std::vector<u8> m_pressed_at; // scratch: its points a body's limb moved this pass
         std::vector<Vec3> m_pressed_out; // scratch: and the way out of the limb each was moved
+        std::vector<Vec3> m_laid;        // scratch: the line as its length left it, before the bodies' last word
         u32 m_pressed = 0;
         float m_time = 0.0f; // seconds of steps not yet taken
     };
