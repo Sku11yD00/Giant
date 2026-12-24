@@ -1,0 +1,159 @@
+﻿python : [info] editor: the main thread runs a step ahead of the worker threads
+At line:9 char:1
++ python ocean_shots.py "$d\giant_editor.exe" --muted *> ocean_run.txt
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([info] editor: ... worker threads:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on dummy
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] platform: gamepad: Xbox One Controller
+[info] editor: first frame drawn
+oc_shots: beach at z -59: waterline x 853, falls 0.069 a metre over 40 m (depth 10 m out 0.84, 20 m 1.56, 40 m 2.76)
+oc_shots: beach at z -99: waterline x 879, falls 0.072 a metre over 40 m (depth 10 m out 1.11, 20 m 1.72, 40 m 2.89)
+oc_shots: beach at z -139: waterline x 925, falls 0.105 a metre over 40 m (depth 10 m out 0.98, 20 m 2.08, 40 m 4.19)
+oc_shots: beach at z -179: waterline x 983, falls 0.102 a metre over 40 m (depth 10 m out 1.17, 20 m 2.11, 40 m 4.06)
+oc_shots: beach at z -19: waterline x 835, falls 0.033 a metre over 40 m (depth 10 m out 1.68, 20 m 1.36, 40 m 1.33)
+oc_shots: beach at z 21: waterline x 859, falls 0.015 a metre over 40 m (depth 10 m out 0.20, 20 m 0.29, 40 m 0.62)
+oc_shots: beach chosen: waterline (853, -59), slope 0.069
+[info] editor: frame time 14.694258 ms
+[info] editor: frame time 9.517281 ms
+[info] editor: frame time 8.333610 ms
+[info] editor: frame time 8.333518 ms
+[info] editor: frame time 8.332546 ms
+oc_shots: light: wind now {'gustiness': 0.24000000953674316, 'speed': 1.0, 'velocity': [-1.0, 0.0, -1.1924880638503055e-08]} shown None
+[info] editor: frame time 8.403802 ms
+oc_shots: oc_beach_light: GPU 8.19 (water 1.72, all passes 5.18, frame 7.64-8.68) ms, eye [840.0, 3.2, -62.6] look [890.1, -2.0, -41.6]
+oc_shots: oc_beach_light: surf spray {'bursts': 0, 'cut': 0, 'given': 140, 'particles': 0, 'tried': 77}, particles alive {}
+[info] editor: frame time 8.864613 ms
+oc_shots: oc_beach_light: GPU chop off 4.75 (water 1.33, all passes 4.70, frame 4.40-5.16) ms (on 8.19 (water 1.72, all passes 5.18, frame 7.64-8.68)); last frame None
+[info] editor: frame time 8.680746 ms
+oc_shots: oc_beach_light: GPU breakers off 7.79 (water 1.39, all passes 4.79, frame 5.37-8.74) ms, shoaling off too 7.92 (water 1.27, all passes 4.67, frame 4.44-8.66) ms (on 8.19 (water 1.72, all passes 5.18, frame 7.64-8.68))
+[info] editor: frame time 8.759260 ms
+oc_shots: oc_side_light: GPU 8.10 (water 2.35, all passes 5.91, frame 7.65-8.62) ms, eye [869.6, 0.9, -64.3] look [858.4, 0.3, -25.9]
+oc_shots: oc_side_light: surf spray {'bursts': 0, 'cut': 0, 'given': 223, 'particles': 0, 'tried': 79}, particles alive {}
+oc_shots: oc_side_light: GPU chop off 5.71 (water 2.01, all passes 5.59, frame 5.41-6.02) ms (on 8.10 (water 2.35, all passes 5.91, frame 7.65-8.62)); last frame None
+[info] editor: frame time 8.847681 ms
+oc_shots: oc_side_light: GPU breakers off 8.04 (water 2.14, all passes 5.78, frame 6.01-9.03) ms, shoaling off too 8.18 (water 1.99, all passes 5.55, frame 7.67-8.70) ms (on 8.10 (water 2.35, all passes 5.91, frame 7.65-8.62))
+[info] editor: frame time 8.503895 ms
+oc_shots: oc_sidein_light: GPU 8.20 (water 2.34, all passes 5.97, frame 7.64-8.84) ms, eye [863.2, 1.1, -64.1] look [855.0, 0.2, -26.9]
+oc_shots: oc_sidein_light: surf spray {'bursts': 0, 'cut': 0, 'given': 318, 'particles': 0, 'tried': 88}, particles alive {}
+[info] editor: frame time 8.649829 ms
+oc_shots: oc_sidein_light: GPU chop off 5.73 (water 2.06, all passes 5.62, frame 5.38-6.02) ms (on 8.20 (water 2.34, all passes 5.97, frame 7.64-8.84)); last frame None
+[info] editor: frame time 8.714136 ms
+oc_shots: oc_top_light: GPU 8.16 (water 3.79, all passes 7.22, frame 7.69-8.64) ms, eye [862.1, 24.0, -57.1] look [862.3, 0.0, -56.0]
+oc_shots: oc_top_light: surf spray {'bursts': 0, 'cut': 0, 'given': 403, 'particles': 0, 'tried': 79}, particles alive {}
+oc_shots: oc_top_light: GPU chop off 6.75 (water 3.31, all passes 6.74, frame 6.43-7.17) ms (on 8.16 (water 3.79, all passes 7.22, frame 7.69-8.64)); last frame None
+[info] editor: frame time 8.739457 ms
+oc_shots: oc_top_light: GPU breakers off 8.03 (water 3.70, all passes 7.11, frame 6.91-8.69) ms, shoaling off too 8.22 (water 3.51, all passes 6.95, frame 7.70-8.83) ms (on 8.16 (water 3.79, all passes 7.22, frame 7.69-8.64))
+[info] editor: frame time 8.589996 ms
+oc_shots: oc_over_light: GPU 8.16 (water 2.45, all passes 6.21, frame 7.73-8.79) ms, eye [886.4, 9.0, -90.6] look [857.6, 0.0, -41.8]
+oc_shots: oc_over_light: surf spray {'bursts': 0, 'cut': 0, 'given': 500, 'particles': 0, 'tried': 73}, particles alive {}
+[info] editor: frame time 8.940004 ms
+oc_shots: oc_over_light: GPU chop off 6.03 (water 2.11, all passes 5.98, frame 5.73-6.47) ms (on 8.16 (water 2.45, all passes 6.21, frame 7.73-8.79)); last frame None
+[info] editor: frame time 8.718268 ms
+oc_shots: oc_sea_light: GPU 8.19 (water 3.46, all passes 7.00, frame 7.63-8.67) ms, eye [891.6, 2.5, -52.6] look [850.6, 0.0, -49.0]
+oc_shots: oc_sea_light: surf spray {'bursts': 0, 'cut': 0, 'given': 526, 'particles': 0, 'tried': 87}, particles alive {}
+oc_shots: oc_sea_light: GPU chop off 6.90 (water 3.17, all passes 6.71, frame 6.54-7.20) ms (on 8.19 (water 3.46, all passes 7.00, frame 7.63-8.67)); last frame None
+[info] editor: frame time 8.589996 ms
+oc_shots: oc_open_light: GPU 8.13 (water 2.00, all passes 5.21, frame 7.67-8.67) ms, eye [953.7, 1.8, -29.2] look [1070.5, 0.0, 67.6]
+oc_shots: oc_open_light: surf spray {'bursts': 0, 'cut': 0, 'given': 543, 'particles': 0, 'tried': 78}, particles alive {}
+[info] editor: frame time 8.724308 ms
+oc_shots: oc_open_light: GPU chop off 5.05 (water 1.84, all passes 5.03, frame 4.68-5.43) ms (on 8.13 (water 2.00, all passes 5.21, frame 7.67-8.67)); last frame None
+[info] editor: frame time 8.605969 ms
+oc_shots: oc_openhigh_light: GPU 8.17 (water 1.95, all passes 4.92, frame 7.34-8.74) ms, eye [953.7, 12.0, -29.2] look [1176.4, 0.0, 77.9]
+oc_shots: oc_openhigh_light: surf spray {'bursts': 0, 'cut': 0, 'given': 543, 'particles': 0, 'tried': 76}, particles alive {}
+oc_shots: oc_openhigh_light: GPU chop off 4.75 (water 1.81, all passes 4.73, frame 4.42-5.07) ms (on 8.17 (water 1.95, all passes 4.92, frame 7.34-8.74)); last frame None
+[info] editor: frame time 8.433802 ms
+oc_shots: oc_opendown_light: GPU 8.23 (water 2.75, all passes 6.31, frame 7.69-8.76) ms, eye [953.7, 3.0, -29.2] look [956.0, 0.0, -26.4]
+oc_shots: oc_opendown_light: surf spray {'bursts': 0, 'cut': 0, 'given': 543, 'particles': 0, 'tried': 90}, particles alive {}
+[info] editor: frame time 8.849128 ms
+oc_shots: oc_opendown_light: GPU chop off 6.11 (water 2.51, all passes 6.10, frame 5.81-6.33) ms (on 8.23 (water 2.75, all passes 6.31, frame 7.69-8.76)); last frame None
+[info] editor: frame time 8.335212 ms
+[info] editor: frame time 8.332605 ms
+[info] editor: frame time 8.333792 ms
+[info] editor: frame time 8.334021 ms
+oc_shots: fresh: wind now {'gustiness': 0.5600000023841858, 'speed': 9.0, 'velocity': [-9.0, 0.0, -1.0732392752288433e-07]} shown None
+[info] editor: frame time 8.514886 ms
+oc_shots: oc_beach_fresh: GPU 8.18 (water 2.13, all passes 5.53, frame 7.36-8.72) ms, eye [840.0, 3.2, -62.6] look [890.1, -2.0, -41.6]
+oc_shots: oc_beach_fresh: surf spray {'bursts': 0, 'cut': 0, 'given': 706, 'particles': 0, 'tried': 90}, particles alive {}
+[info] editor: frame time 8.880086 ms
+oc_shots: oc_beach_fresh: GPU chop off 5.79 (water 2.19, all passes 5.60, frame 5.52-6.17) ms (on 8.18 (water 2.13, all passes 5.53, frame 7.36-8.72)); last frame None
+[info] editor: frame time 8.575198 ms
+oc_shots: oc_beach_fresh: GPU breakers off 7.77 (water 1.79, all passes 5.19, frame 5.19-8.68) ms, shoaling off too 7.73 (water 2.03, all passes 5.41, frame 5.30-8.72) ms (on 8.18 (water 2.13, all passes 5.53, frame 7.36-8.72))
+[info] editor: frame time 8.805204 ms
+oc_shots: oc_side_fresh: GPU 8.21 (water 3.48, all passes 7.32, frame 7.68-8.76) ms, eye [869.6, 0.9, -64.3] look [858.4, 0.3, -25.9]
+oc_shots: oc_side_fresh: surf spray {'bursts': 0, 'cut': 0, 'given': 862, 'particles': 0, 'tried': 86}, particles alive {}
+[info] editor: frame time 9.058555 ms
+oc_shots: oc_side_fresh: GPU chop off 7.46 (water 3.60, all passes 7.41, frame 6.70-9.50) ms (on 8.21 (water 3.48, all passes 7.32, frame 7.68-8.76)); last frame None
+oc_shots: oc_side_fresh: GPU breakers off 7.87 (water 2.43, all passes 6.18, frame 5.99-8.75) ms, shoaling off too 8.21 (water 2.88, all passes 6.64, frame 7.60-8.92) ms (on 8.21 (water 3.48, all passes 7.32, frame 7.68-8.76))
+[info] editor: frame time 8.489174 ms
+oc_shots: oc_sidein_fresh: GPU 8.18 (water 2.87, all passes 6.76, frame 7.69-8.65) ms, eye [863.2, 1.1, -64.1] look [855.0, 0.2, -26.9]
+oc_shots: oc_sidein_fresh: surf spray {'bursts': 0, 'cut': 0, 'given': 1100, 'particles': 0, 'tried': 86}, particles alive {}
+[info] editor: frame time 8.664785 ms
+oc_shots: oc_sidein_fresh: GPU chop off 6.66 (water 2.75, all passes 6.65, frame 6.35-6.98) ms (on 8.18 (water 2.87, all passes 6.76, frame 7.69-8.65)); last frame None
+[info] editor: frame time 8.734734 ms
+oc_shots: oc_top_fresh: GPU 8.28 (water 4.57, all passes 8.20, frame 8.00-8.60) ms, eye [862.1, 24.0, -57.1] look [862.3, 0.0, -56.0]
+oc_shots: oc_top_fresh: surf spray {'bursts': 0, 'cut': 0, 'given': 1295, 'particles': 0, 'tried': 84}, particles alive {}
+oc_shots: oc_top_fresh: GPU chop off 7.76 (water 4.09, all passes 7.74, frame 7.47-8.13) ms (on 8.28 (water 4.57, all passes 8.20, frame 8.00-8.60)); last frame None
+[info] editor: frame time 8.709459 ms
+oc_shots: oc_top_fresh: GPU breakers off 8.05 (water 4.05, all passes 7.66, frame 7.47-8.75) ms, shoaling off too 8.38 (water 4.79, all passes 8.30, frame 7.99-8.67) ms (on 8.28 (water 4.57, all passes 8.20, frame 8.00-8.60))
+[info] editor: frame time 8.589305 ms
+oc_shots: oc_over_fresh: GPU 8.19 (water 3.03, all passes 7.17, frame 7.49-8.76) ms, eye [886.4, 9.0, -90.6] look [857.6, 0.0, -41.8]
+oc_shots: oc_over_fresh: surf spray {'bursts': 0, 'cut': 0, 'given': 1565, 'particles': 0, 'tried': 78}, particles alive {}
+[info] editor: frame time 9.073137 ms
+oc_shots: oc_over_fresh: GPU chop off 6.82 (water 2.63, all passes 6.77, frame 6.46-7.03) ms (on 8.19 (water 3.03, all passes 7.17, frame 7.49-8.76)); last frame None
+[info] editor: frame time 8.933109 ms
+oc_shots: oc_sea_fresh: GPU 8.17 (water 4.40, all passes 8.09, frame 7.86-8.45) ms, eye [891.6, 2.5, -52.6] look [850.6, 0.0, -49.0]
+oc_shots: oc_sea_fresh: surf spray {'bursts': 0, 'cut': 0, 'given': 1743, 'particles': 0, 'tried': 83}, particles alive {}
+oc_shots: oc_sea_fresh: GPU chop off 7.40 (water 3.47, all passes 7.35, frame 7.11-7.68) ms (on 8.17 (water 4.40, all passes 8.09, frame 7.86-8.45)); last frame None
+[info] editor: frame time 8.796073 ms
+oc_shots: oc_open_fresh: GPU 8.21 (water 2.62, all passes 5.93, frame 7.76-8.85) ms, eye [953.7, 1.8, -29.2] look [1070.5, 0.0, 67.6]
+oc_shots: oc_open_fresh: surf spray {'bursts': 0, 'cut': 0, 'given': 1781, 'particles': 0, 'tried': 85}, particles alive {}
+[info] editor: frame time 8.927529 ms
+oc_shots: oc_open_fresh: GPU chop off 5.74 (water 2.46, all passes 5.73, frame 5.43-6.09) ms (on 8.21 (water 2.62, all passes 5.93, frame 7.76-8.85)); last frame None
+[info] editor: frame time 8.575186 ms
+oc_shots: oc_openhigh_fresh: GPU 8.26 (water 2.49, all passes 5.60, frame 7.74-8.75) ms, eye [953.7, 12.0, -29.2] look [1176.4, 0.0, 77.9]
+oc_shots: oc_openhigh_fresh: surf spray {'bursts': 0, 'cut': 0, 'given': 1781, 'particles': 0, 'tried': 86}, particles alive {}
+oc_shots: oc_openhigh_fresh: GPU chop off 5.24 (water 2.12, all passes 5.23, frame 4.92-5.47) ms (on 8.26 (water 2.49, all passes 5.60, frame 7.74-8.75)); last frame None
+[info] editor: frame time 8.593813 ms
+oc_shots: oc_opendown_fresh: GPU 8.14 (water 3.31, all passes 6.92, frame 7.52-8.58) ms, eye [953.7, 3.0, -29.2] look [956.0, 0.0, -26.4]
+oc_shots: oc_opendown_fresh: surf spray {'bursts': 0, 'cut': 0, 'given': 1781, 'particles': 0, 'tried': 77}, particles alive {}
+[info] editor: frame time 8.694845 ms
+oc_shots: oc_opendown_fresh: GPU chop off 6.78 (water 3.12, all passes 6.74, frame 6.42-7.02) ms (on 8.14 (water 3.31, all passes 6.92, frame 7.52-8.58)); last frame None
+[info] editor: frame time 8.432585 ms
+[info] editor: frame time 8.333833 ms
+[info] editor: frame time 8.334012 ms
+[info] editor: frame time 8.332288 ms
+oc_shots: gale: wind now {'gustiness': 0.8399999737739563, 'speed': 16.0, 'velocity': [-16.0, 0.0, -1.9079809021604888e-07]} shown None
+[info] editor: frame time 8.531490 ms
+[info] editor: frame time 8.958218 ms
+oc_shots: oc_beach_gale: GPU 8.19 (water 2.50, all passes 5.93, frame 7.66-8.79) ms, eye [840.0, 3.2, -62.6] look [890.1, -2.0, -41.6]
+oc_shots: oc_beach_gale: surf spray {'bursts': 2, 'cut': 0, 'given': 1962, 'particles': 12, 'tried': 87}, particles alive {}
+oc_shots: oc_beach_gale: GPU chop off 5.64 (water 2.04, all passes 5.46, frame 5.35-5.97) ms (on 8.19 (water 2.50, all passes 5.93, frame 7.66-8.79)); last frame None
+[info] editor: frame time 8.561880 ms
+oc_shots: oc_open_gale: GPU 8.21 (water 2.56, all passes 5.97, frame 7.76-8.81) ms, eye [953.7, 1.8, -29.2] look [1070.5, 0.0, 67.6]
+oc_shots: oc_open_gale: surf spray {'bursts': 0, 'cut': 0, 'given': 2030, 'particles': 0, 'tried': 76}, particles alive {}
+oc_shots: oc_open_gale: GPU chop off 5.56 (water 2.21, all passes 5.51, frame 5.27-5.88) ms (on 8.21 (water 2.56, all passes 5.97, frame 7.76-8.81)); last frame None
+[info] editor: frame time 8.740202 ms
+[info] editor: frame time 8.636237 ms
+oc_shots: oc_openhigh_gale: GPU 8.23 (water 2.65, all passes 5.87, frame 7.78-8.59) ms, eye [953.7, 12.0, -29.2] look [1176.4, 0.0, 77.9]
+oc_shots: oc_openhigh_gale: surf spray {'bursts': 0, 'cut': 0, 'given': 2030, 'particles': 0, 'tried': 78}, particles alive {}
+oc_shots: oc_openhigh_gale: GPU chop off 5.28 (water 2.15, all passes 5.27, frame 4.96-5.51) ms (on 8.23 (water 2.65, all passes 5.87, frame 7.78-8.59)); last frame None
+[info] editor: frame time 8.448472 ms
+oc_shots: oc_opendown_gale: GPU 8.21 (water 3.44, all passes 6.93, frame 7.60-8.74) ms, eye [953.7, 3.0, -29.2] look [956.0, 0.0, -26.4]
+oc_shots: oc_opendown_gale: surf spray {'bursts': 0, 'cut': 0, 'given': 2030, 'particles': 0, 'tried': 86}, particles alive {}
+oc_shots: oc_opendown_gale: GPU chop off 6.86 (water 3.13, all passes 6.63, frame 6.53-7.10) ms (on 8.21 (water 3.44, all passes 6.93, frame 7.60-8.74)); last frame None
+[info] editor: frame time 8.787907 ms
+oc_shots: morning: hours 5.1, sun {'azimuth_degrees': 64.1263198852539, 'direction': [0.8921473622322083, 0.1297929883003235, -0.43269720673561096], 'elevation_degrees': 7.457630157470703}
+[info] editor: frame time 8.515159 ms
+oc_shots: oc_sunsand: GPU 8.21 (water 3.26, all passes 7.07, frame 7.67-8.72) ms, eye [847.4, 2.1, -58.6] look [1115.1, -12.9, -188.4]
+[info] editor: frame time 8.636144 ms
+[info] editor: frame time 8.659036 ms
+oc_shots: oc_sunhigh: GPU 8.13 (water 2.81, all passes 6.60, frame 7.63-8.70) ms, eye [847.4, 9.4, -58.6] look [1115.1, -5.6, -188.4]
+[info] editor: rendered 33147 frames
