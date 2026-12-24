@@ -13188,12 +13188,15 @@ as standing still.
   (when its bit says the sun reaches it) plus its own light word, so
   light bounces once more each time a brick is lit again. A solid voxel's
   light is its lit face's (its sun bit and light word were found on the
-  side its normal faces): a cone meeting it front on (within 60 degrees of
-  its normal) takes all of it, less as it meets it more side on, and side
-  on or from behind none, so it is an occluder only (`voxel_seen`); a thin
-  wall whose opposite faces cancelled to +Y is so an occluder only for
-  cones across it. Before this the inside of a shut box was lit by its sunlit
-  roof and walls about two stops under open daylight, whatever their
+  side its normal faces): the bounce light's cones (the voxels' gather and
+  the shading's fill below) take all of it meeting it front on (within 60
+  degrees of its normal), less as they meet it more side on, and side on or
+  from behind none, so it is an occluder only (`voxel_seen_lit_face`); a
+  thin wall whose opposite faces cancelled to +Y is so an occluder only for
+  cones across it. Reflections take it whichever way they meet it
+  (`voxel_seen`: a thin wall side on would mirror black). Before this the
+  inside of a shut box was lit by its sunlit roof and walls about two stops
+  under open daylight, whatever their
   thickness (`tools/indoor_outdoor_probe.py`, 2026-12-24). What
   gets through comes from the sky (`ambient_light`: the physical sky's
   table, or the sky and ground colours by direction).
@@ -13227,12 +13230,15 @@ as standing still.
   first level's (those facing away stay out: not a wall's other side), and
   no brighter than the sky's light it takes the place of, so
   shaded ground there is not lit by the sky. What trust a solid surface
-  still lacks after that (under 0.99: a thin wall's inside, whose voxel
-  faces up and holds its sunlit outer face's light; a room's corners) is
-  one cone out along its normal (`cone_met`, the voxel's own level up): what
-  it meets, and the sky's colours only as far as it gets through, not the
-  open sky's colours, which lit shut rooms and drew the sky's blue in their
-  corners; on open ground the cone meets nothing and the sky is as it was.
+  still lacks after that (under 0.99) where lit voxels are round it but too
+  few face its way (a ceiling under a thin roof or floor, whose voxels face
+  up and hold the sunlit top's light; an inside corner; an eave) is one
+  short cone out along its normal (`cone_met`, 12 samples from 0.4 m, no
+  smoothing): what it meets, and the sky's colours only as far as it gets
+  through, never brighter than the sky's light (it only darkens); the open
+  sky's colours there lit shut rooms and drew the sky's blue in their
+  corners. Where nothing round is lit yet (ground just streamed in, things
+  the voxel world does not hold) the sky's colours stand in as before.
   Far voxels use their own light word.
 - Lit views (and the voxel view, which then shows voxels with their own
   light) with `voxel_world` on; the debug view `lighting` is the lit view

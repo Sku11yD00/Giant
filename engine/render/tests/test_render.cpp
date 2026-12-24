@@ -2477,8 +2477,9 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
 
     // A room 3 x 3 m inside and 2.6 m tall, walls, floor and roof 0.25 m thick (a voxel near the
     // camera: the thin walls whose sunlit outer faces lit the inside of a shut box almost as daylight,
-    // the indoor/outdoor probe on the owner's machine, 2026-12-24), on white ground, the sun high.
-    // The camera inside, looking at the far wall's foot. Shut, then with no roof.
+    // the indoor/outdoor probe on the owner's machine, 2026-12-24), on white ground, the sun high
+    // from -Z. The camera inside, looking at the far (-Z) wall's foot. Shut, then with no roof: that
+    // wall's inner face and the floor before it then in the wall's shadow, lit by the sky alone.
     const DVec3 origin{25'000.0, 40.0, -18'000.0};
     const float t = 0.25f, half = 1.5f, tall = 2.6f;
     std::vector<Instance> instances;
@@ -2517,7 +2518,7 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     frame.settings.gi = true;
     frame.settings.debug_view = DebugView::lighting; // (the light alone)
     frame.materials = materials;
-    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.85f, 0.4f});
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.85f, -0.4f});
     frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
     frame.lighting.sky_light = {0.4f, 0.45f, 0.55f};
     frame.lighting.ground_light = {0.3f, 0.3f, 0.3f};
@@ -2552,8 +2553,9 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     const DVec3 inside = origin + DVec3{0.6, t + 1.6, 0.9};
     const EulerDegrees at_wall{-20.0f, 15.0f, 0.0f};
     const double shut = middle(draw(inside, at_wall));
-    // The same room seen from outside, on the ground beside it, looking at its sunlit wall: daylight.
-    const double outside = middle(draw(origin + DVec3{0.5, 1.6, 7.0}, EulerDegrees{-5.0f, 0.0f, 0.0f}));
+    // The same room seen from outside, on the ground before its sunlit (-Z) wall, the middle half of
+    // the view on the wall: daylight.
+    const double outside = middle(draw(origin + DVec3{0.0, 1.6, -4.5}, EulerDegrees{5.0f, 180.0f, 0.0f}));
     instances.pop_back(); // no roof
     const double open = middle(draw(inside, at_wall));
     std::printf("shut room inside %.1f, open to the sky %.1f, its sunlit wall outside %.1f (lighting view, green)\n",
@@ -2562,7 +2564,8 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     GIANT_CHECK(outside > 100.0);
     // Shut: little light (none can get in; what shows is the little that gets through the cones'
     // walls, which hold back 85% a voxel): a third of the sunlit wall's level or less in sRGB, some
-    // 3.5 stops under it (it was 2 under, about half its level). Open to the sky: lit.
+    // 3.5 stops under it (it was 2 under, about half its level). Open to the sky, in shade: the sky
+    // lights it.
     GIANT_CHECK(shut * 3.0 < outside);
     GIANT_CHECK(shut * 1.5 < open);
     GIANT_CHECK(!device->device_lost());

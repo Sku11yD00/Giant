@@ -163,7 +163,7 @@ def main() -> int:
             stats = picture_stats(w, h_, px)
             for bname, box in (boxes or {}).items():
                 stats[bname] = picture_stats(w, h_, px, box)
-        r = {"shot": name, "gpu_ms": g.get("frame_ms"), **state, **stats}
+        r = {"shot": name, "gpu_ms": g.get("frame_ms"), "passes": g.get("passes"), **state, **stats}
         row(r)
         print("indoor_outdoor:", name, {k: r.get(k) for k in ("mult", "stops", "lum", "clipped", "crushed", "blue_red")},
               flush=True)
