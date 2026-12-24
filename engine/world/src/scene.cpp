@@ -221,6 +221,15 @@ const char* to_string(BodyKind body) {
     return "fixed";
 }
 
+float piece_strength(const Kit& kit, usize piece) {
+    const float strength = kit.strength > 0.0f ? kit.strength : k_default_kit_strength;
+    if (piece < kit.pieces.size()) {
+        const Material& m = kit.pieces[piece].material;
+        if (m.glass || m.surface == Surface::glass) return strength * k_glass_strength_share;
+    }
+    return strength;
+}
+
 const char* to_string(Surface surface) {
     switch (surface) {
     case Surface::standard: return "standard";

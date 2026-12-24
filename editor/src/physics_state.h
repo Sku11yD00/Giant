@@ -128,6 +128,26 @@ public:
     };
     ChopHit chop(const DVec3& origin, const Vec3& direction, float reach, float damage);
     world::EntityId blow_from() const { return m_blow_from; }
+    // The blows struck while simulating, as they come: each impact() (a footfall's: `from` its
+    // giant) and each hit of a giant's limb on something fixed (a kick, a shoulder pushing into a
+    // wall: sim::ContactHit::striker; `from` the giant whose limb it is, radius the contact's,
+    // 0). What reacts to blows with no body of its own (roadside props) takes them each frame;
+    // at most k_most_blows wait (the oldest go first).
+    enum class BlowKind : u8 { footfall, limb };
+    struct Blow {
+        BlowKind kind = BlowKind::footfall;
+        world::EntityId from = 0;
+        DVec3 point{};
+        float radius = 0.0f;
+        float impulse = 0.0f; // N s
+        Vec3 direction{};     // impact(): none (all round)
+        bool pressed = false; // a limb's blow pushing on (sim::ContactHit::pressed)
+    };
+    static constexpr usize k_most_blows = 1024;
+    std::vector<Blow> take_blows() { return std::exchange(m_blows, {}); }
+    const std::vector<Blow>& blows() const { return m_blows; }
+    // Blows of a kind since the simulation began (get_physics' `blows`).
+    u64 blow_count(BlowKind kind) const { return m_blow_counts[static_cast<usize>(kind)]; }
     u32 points_per_impact = 1u << 16;
     // Told of each blow (impact) and of the shots' hits as they are taken
     // (pushes, wear): what else they move (swinging things, cloth:
@@ -384,6 +404,9 @@ private:
     sim::Dust m_dust; // before what emits into it
     std::vector<DentMark> m_dents;
     world::EntityId m_blow_from = 0;
+    std::vector<Blow> m_blows;
+    u64 m_blow_counts[2] = {};
+    void add_blow(const Blow& blow);
     world::GroundDamage m_ground;
     world::CrushMap m_crush;
     std::vector<world::CellCoord> m_crushed; // cells whose crush changed, not yet taken

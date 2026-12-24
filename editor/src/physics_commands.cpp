@@ -133,6 +133,9 @@ Json physics_json(const EditorState& state) {
             {"broken_kits", s.broken_kits},
             {"loose_pieces", s.loose_pieces},
             {"rubble", s.rubble},
+            {"strikers", p.world().strikers()},
+            {"blows", {{"footfall", p.blow_count(PhysicsState::BlowKind::footfall)},
+                       {"limb", p.blow_count(PhysicsState::BlowKind::limb)}}},
             {"trees", {{"trunks", f.trunks},
                        {"waiting", f.waiting},
                        {"falling", f.falling},
@@ -391,7 +394,9 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
          "glossier up to how far it went in: `line` 0 to 1 of its height, `amount` 1 in the water drying to "
          "0 over 90 s of play; `count`, `in_water`, and `things` the wettest first, 64 at most, each its "
          "`entity` (0: none, as for a loose piece of a kit or a tree's trunk, or the player), `body` (0: a "
-         "character), whether a `character` and the `player` (not drawn wet: it has no body to see)).",
+         "character), whether a `character` and the `player` (not drawn wet: it has no body to see)); `strikers`: "
+         "bodies that strike what is fixed as they move into it (a giant's limbs); `blows`: since the "
+         "simulation began, `footfall` (impact) and `limb` blows (a kick, a limb pushing into a wall).",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,
          [&state](const Json&, CommandContext&) {

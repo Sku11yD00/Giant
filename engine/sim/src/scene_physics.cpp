@@ -1011,7 +1011,7 @@ std::vector<usize> ScenePhysics::strike(std::span<const Strike> strikes) {
                                            [&](const auto& p) { return p.first == s.piece; })) {
             continue; // already coming down in this batch
         }
-        const float strength = kit->strength > 0.0f ? kit->strength : world::k_default_kit_strength;
+        const float strength = world::piece_strength(*kit, s.piece);
         float* worn = nullptr;
         for (auto& [p, w] : t.wear) {
             if (p == s.piece) worn = &w;
@@ -1030,7 +1030,8 @@ std::vector<usize> ScenePhysics::strike(std::span<const Strike> strikes) {
             mine = &through.back();
         }
         // Shot out: it drops from where it was, nudged the way the shots went.
-        mine->pushes.push_back({piece, normalize_or_zero(s.direction) * k_bullet_push});
+        const float speed = std::isfinite(s.speed) && s.speed > 0.0f ? std::min(s.speed, k_max_push) : k_bullet_push;
+        mine->pushes.push_back({piece, normalize_or_zero(s.direction) * speed});
     }
     m_rays_left = m_settings.rubble_rays;
     for (const Through& th : through) {
@@ -1512,7 +1513,8 @@ void ScenePhysics::break_from_hits() {
     m_rays_left = m_settings.rubble_rays;
     // The blows on breakable kits' standing bodies, by placement.
     std::vector<std::pair<world::EntityId, std::vector<std::pair<u32, Vec3>>>> blows;
-    const auto struck = [&](BodyId body, u32 part, BodyId by, float impulse, const Vec3& away) {
+    std::vector<Strike> strikes; // a giant's limbs' (ContactHit::striker): worn through
+    const auto struck = [&](BodyId body, u32 part, BodyId by, float impulse, const Vec3& away, bool striker) {
         const auto owner = m_by_body.find(body);
         if (owner == m_by_body.end()) return;
         const auto it = m_entities.find(owner->second);
@@ -1524,8 +1526,6 @@ void ScenePhysics::break_from_hits() {
         if (const auto piece = m_piece_bodies.find(by); piece != m_piece_bodies.end() && piece->second.entity == owner->second) {
             return;
         }
-        const float strength = kit->strength > 0.0f ? kit->strength : world::k_default_kit_strength;
-        if (impulse < strength) return;
         u32 piece = 0;
         if (it->second.broken != nullptr) {
             if (part >= it->second.broken->standing_parts.size()) return;
@@ -1538,6 +1538,14 @@ void ScenePhysics::break_from_hits() {
             if (part >= parts.size()) return;
             piece = parts[part];
         }
+        const float strength = world::piece_strength(*kit, piece);
+        if (striker) {
+            // A giant's limb: its blows add up on the piece (a kick at once, a shoulder pushing
+            // into a wall over a second or so), as bullets' do.
+            strikes.push_back({owner->second, piece, impulse, away, std::min(k_max_push, 2.0f * impulse / strength)});
+            return;
+        }
+        if (impulse < strength) return;
         const float speed = std::min(k_max_push, 2.0f * impulse / strength);
         const Vec3 push = away * speed;
         for (auto& [id, list] : blows) {
@@ -1549,12 +1557,15 @@ void ScenePhysics::break_from_hits() {
         blows.push_back({owner->second, {{piece, push}}});
     };
     for (const ContactHit& h : m_physics.hits()) {
-        struck(h.b, h.part_b, h.a, h.impulse, h.normal);         // pushed along the normal (a to b)
-        struck(h.a, h.part_a, h.b, h.impulse, h.normal * -1.0f); // and a the other way
+        struck(h.b, h.part_b, h.a, h.impulse, h.normal, h.striker); // pushed along the normal (a to b)
+        if (!h.striker) struck(h.a, h.part_a, h.b, h.impulse, h.normal * -1.0f, false); // and a the other way
     }
     for (const auto& [id, list] : blows) {
         const auto it = m_entities.find(id);
         if (it != m_entities.end()) loosen(id, it->second, list);
+    }
+    if (!strikes.empty()) {
+        strike(strikes);
     }
 }
 
@@ -1588,7 +1599,6 @@ usize ScenePhysics::impact(const DVec3& point, float radius, float impulse) {
     for (const world::EntityId id : ids) {
         Tracked& t = m_entities[id];
         const world::Kit* kit = find_kit(t.look.kit);
-        const float strength = kit->strength > 0.0f ? kit->strength : world::k_default_kit_strength;
         // (Whole: the kit's shared pieces, looked at, not copied; loosen copies them if it breaks.)
         const std::shared_ptr<const Broken> keep = t.broken != nullptr ? t.broken : whole(*kit, t.look.transform.scale);
         const Broken& pieces = *keep;
@@ -1606,6 +1616,7 @@ usize ScenePhysics::impact(const DVec3& point, float radius, float impulse) {
             const float distance = std::sqrt(gap.x * gap.x + gap.y * gap.y + gap.z * gap.z);
             if (distance > radius) continue;
             const float taken = impulse * (1.0f - distance / radius);
+            const float strength = world::piece_strength(*kit, i);
             if (taken < strength) continue;
             const Vec3 centre = (p.lo + p.hi) * 0.5f;
             Vec3 away = centre - local;

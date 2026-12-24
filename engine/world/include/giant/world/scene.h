@@ -617,6 +617,9 @@ struct KitPiece {
 // meshes and materials. Changing a kit changes every placement.
 constexpr float k_default_kit_strength = 1500.0f; // a 100 kg rock at 15 m/s
 constexpr float k_max_kit_strength = 1e9f;
+// A breakable kit's glass pieces (Material::glass, or Surface::glass: windows) give way at this
+// share of its strength: a pane a person leans on holds, one bumped by a giant shatters.
+constexpr float k_glass_strength_share = 0.02f;
 
 struct Kit {
     std::string name; // unique in the scene
@@ -630,6 +633,9 @@ struct Kit {
     float strength = 0.0f;
     bool operator==(const Kit&) const = default;
 };
+// The blow a kit's piece takes before it comes loose (N s): the kit's strength, a glass piece's
+// k_glass_strength_share of it. A piece out of range: the kit's.
+float piece_strength(const Kit& kit, usize piece);
 
 // Scatter layers (rules for strewing things over the ground; see
 // giant/world/scatter.h for how they place).

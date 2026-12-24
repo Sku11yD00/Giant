@@ -147,7 +147,17 @@ void PhysicsState::take_splashes() {
     if (on_splashes) on_splashes(entries);
 }
 
+void PhysicsState::add_blow(const Blow& blow) {
+    if (m_blows.size() >= k_most_blows) m_blows.erase(m_blows.begin(), m_blows.begin() + static_cast<std::ptrdiff_t>(k_most_blows / 4));
+    m_blows.push_back(blow);
+    ++m_blow_counts[static_cast<usize>(blow.kind)];
+}
+
 void PhysicsState::after_step(u32 steps) {
+    for (const sim::ContactHit& h : m_physics.hits()) {
+        if (!h.striker) continue;
+        add_blow({BlowKind::limb, stand_in(h.a), h.point, 0.0f, h.impulse, h.normal, h.pressed});
+    }
     take_splashes();
     m_wet.after_step(m_physics, static_cast<double>(steps) * sim::PhysicsWorld::k_step_seconds);
 }
@@ -298,6 +308,8 @@ void PhysicsState::notice_scene(const world::Scene& scene) {
 void PhysicsState::set_simulating(bool on) {
     if (on == m_on) return;
     m_on = on;
+    m_blows.clear();
+    m_blow_counts[0] = m_blow_counts[1] = 0;
     if (on) {
         ++m_runs;
         m_physics.wake_in_water(); // (the water kept while editing woke nothing: what it reaches floats now)
@@ -931,6 +943,9 @@ PhysicsState::Impact PhysicsState::impact(const DVec3& point, float radius, floa
     }
     out.loosened = m_bodies.impact(point, radius, impulse);
     out.felled = m_forest.impact(point, radius, impulse);
+    if (m_on && std::isfinite(radius) && radius > 0.0f && std::isfinite(impulse) && impulse > 0.0f) {
+        add_blow({BlowKind::footfall, from, point, radius, impulse, {}, false});
+    }
     const world::EntityId outer = m_blow_from;
     m_blow_from = from;
     if (on_impact) on_impact(point, radius, impulse);

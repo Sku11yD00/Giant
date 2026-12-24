@@ -527,6 +527,114 @@ struct PhysicsWorld::Impl {
     u32 budget_room = 0;      // calls in a row that had room for more than budget_cap
     u32 bodies = 0;
 
+    // Kinematic bodies that strike the fixed bodies they move into (PhysicsWorld::set_striker),
+    // by body id, each with the parts (body id, part) it touched after the last step.
+    struct Striker {
+        float mass = 0.0f;
+        std::vector<std::pair<BodyId, u32>> touching;
+    };
+    std::map<BodyId, Striker> strikers; // (in id order: hits found the same way every run)
+    std::vector<std::pair<BodyId, u32>> striker_now; // scratch
+
+    // After a step: each striker met against the fixed bodies it overlaps, what it moves into
+    // reported as hits (ContactHit::striker).
+    void strike_fixed(float seconds, std::vector<ContactHit>& out) {
+        if (strikers.empty()) return;
+        JPH::BodyInterface& bi = bodies_interface();
+        usize left = PhysicsWorld::k_most_strikes;
+        for (auto it = strikers.begin(); it != strikers.end();) {
+            const JPH::BodyID id = from_id(it->first);
+            if (id.IsInvalid() || !bi.IsAdded(id) || bi.GetMotionType(id) != JPH::EMotionType::Kinematic) {
+                it = strikers.erase(it); // (gone, or made something else)
+                continue;
+            }
+            Striker& s = it->second;
+            const BodyId striker = it->first;
+            ++it;
+            if (left == 0) continue; // (what it touches is kept: the next step goes on from there)
+            JPH::RefConst<JPH::Shape> shape;
+            JPH::RMat44 at;
+            JPH::Vec3 v, w;
+            JPH::RVec3 centre;
+            {
+                const JPH::BodyLockRead lock(system.GetBodyLockInterface(), id);
+                if (!lock.Succeeded()) continue;
+                const JPH::Body& body = lock.GetBody();
+                shape = body.GetShape();
+                at = body.GetCenterOfMassTransform();
+                v = body.GetLinearVelocity();
+                w = body.GetAngularVelocity();
+                centre = body.GetCenterOfMassPosition();
+            }
+            // Standing still: no blow; what it rests against stays touched.
+            if (v.LengthSq() < 1e-6f && w.LengthSq() < 1e-6f) continue;
+            JPH::CollideShapeSettings collide;
+            collide.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
+            JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> all;
+            struct Struck final : JPH::BodyFilter {
+                bool ShouldCollideLocked(const JPH::Body& body) const override {
+                    return body.IsStatic() && body.GetShape()->GetSubType() != JPH::EShapeSubType::HeightField;
+                }
+            } filter;
+            const JPH::RVec3 base = at.GetTranslation();
+            system.GetNarrowPhaseQuery().CollideShape(shape, JPH::Vec3::sOne(), at, collide, base, all,
+                                                      JPH::SpecifiedBroadPhaseLayerFilter(JPH::BroadPhaseLayer(layers::fixed)),
+                                                      JPH::SpecifiedObjectLayerFilter(layers::fixed), filter);
+            striker_now.clear();
+            // The hardest contact of each part it meets (a part met at several points: once).
+            struct Met {
+                BodyId body;
+                u32 part;
+                float closing;
+                JPH::RVec3 point;
+                JPH::Vec3 normal;
+            };
+            std::vector<Met> met;
+            for (const JPH::CollideShapeResult& r : all.mHits) {
+                u32 part = 0;
+                {
+                    const JPH::BodyLockRead lock(system.GetBodyLockInterface(), r.mBodyID2);
+                    if (!lock.Succeeded()) continue;
+                    part = part_of(lock.GetBody(), r.mSubShapeID2);
+                }
+                const BodyId other = to_id(r.mBodyID2);
+                const JPH::RVec3 point = base + r.mContactPointOn2;
+                const float axis = r.mPenetrationAxis.Length();
+                if (!(axis > 1e-6f)) continue;
+                const JPH::Vec3 normal = r.mPenetrationAxis / axis; // the striker toward what it meets
+                const float closing = (v + w.Cross(JPH::Vec3(point - centre))).Dot(normal);
+                if (!std::isfinite(closing)) continue;
+                const auto same = std::find_if(met.begin(), met.end(), [&](const Met& m) { return m.body == other && m.part == part; });
+                if (same == met.end()) {
+                    met.push_back({other, part, closing, point, normal});
+                } else if (closing > same->closing) {
+                    *same = {other, part, closing, point, normal};
+                }
+            }
+            std::sort(met.begin(), met.end(), [](const Met& x, const Met& y) { return std::tie(x.body, x.part) < std::tie(y.body, y.part); });
+            for (const Met& m : met) {
+                striker_now.push_back({m.body, m.part});
+                if (m.closing < PhysicsWorld::k_least_strike_speed || left == 0) continue;
+                const bool pressed = std::find(s.touching.begin(), s.touching.end(), std::pair<BodyId, u32>{m.body, m.part}) !=
+                                     s.touching.end();
+                ContactHit hit;
+                hit.a = striker;
+                hit.b = m.body;
+                hit.part_b = m.part;
+                hit.impulse = s.mass * m.closing *
+                              (pressed ? static_cast<float>(static_cast<double>(seconds) / PhysicsWorld::k_press_seconds) : 1.0f);
+                hit.point = from_jolt_r(m.point);
+                hit.normal = from_jolt(m.normal);
+                hit.striker = true;
+                hit.pressed = pressed;
+                if (!std::isfinite(hit.impulse) || !(hit.impulse > 0.0f)) continue;
+                out.push_back(hit);
+                --left;
+            }
+            s.touching.swap(striker_now);
+        }
+    }
+
     // Where bodies awake as the last fixed step began were then (drawn between
     // there and where it left them: PhysicsWorld::drawn), by Jolt's body index;
     // an entry counts only for its own body (`id`, sequence and all) and step.
@@ -2600,6 +2708,7 @@ u32 PhysicsWorld::step(double seconds) {
             }
         }
         m_impl->hits.take(m_hits);
+        m_impl->strike_fixed(static_cast<float>(k_step_seconds), m_hits);
         if (error != JPH::EPhysicsUpdateError::None) {
             log_warning("physics", "a step ran short: too many body pairs or contacts");
         }
@@ -2624,6 +2733,17 @@ u32 PhysicsWorld::step(double seconds) {
     }
     return run;
 }
+
+void PhysicsWorld::set_striker(BodyId body, float mass) {
+    if (!std::isfinite(mass) || mass <= 0.0f || !contains(body) ||
+        m_impl->bodies_interface().GetMotionType(from_id(body)) != JPH::EMotionType::Kinematic) {
+        m_impl->strikers.erase(body);
+        return;
+    }
+    m_impl->strikers[body].mass = mass;
+}
+
+usize PhysicsWorld::strikers() const { return m_impl->strikers.size(); }
 
 CharacterId PhysicsWorld::add_character(const CharacterDesc& desc) {
     if (!valid_character(desc)) return k_no_character;

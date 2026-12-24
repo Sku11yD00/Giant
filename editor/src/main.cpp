@@ -2142,7 +2142,7 @@ int run(const Options& options) {
         {
             const auto played = play.player();
             limbs.update({state.scene, physics, animation, meshes, &growth, &walkers, &hands,
-                          played ? played->position : state.camera.position});
+                          played ? played->position : state.camera.position, game_delta});
         }
         // Those riding what hands, rides and limbs just sent (this pose's): drawn on it now, not a
         // frame behind (the player's camera too, unless a cutscene has it).

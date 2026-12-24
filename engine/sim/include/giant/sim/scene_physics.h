@@ -182,6 +182,9 @@ public:
         u32 piece = 0;
         float blow = 0.0f;
         Vec3 direction{};
+        // How fast (m/s) a piece it brings down is thrown along `direction` (0: a bullet's
+        // nudge). A giant's kick throws what it breaks.
+        float speed = 0.0f;
     };
     std::vector<usize> strike(std::span<const Strike> strikes);
     // Where the camera is (the near ring: loose pieces within
