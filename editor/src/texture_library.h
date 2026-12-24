@@ -220,7 +220,10 @@ public:
     // (k_built_in_version: raised when a recipe changes, so cached cooks are made again.)
     static constexpr std::string_view k_built_in_prefix = "@image/";
     static constexpr std::string_view k_end_grain = "@image/end_grain";
-    static constexpr u32 k_built_in_version = 1;
+    static constexpr u32 k_built_in_version = 2;
+    // The plain colour of cut wood (linear): the end grain image is a tint of it, so a cut drawn
+    // before its image is on the GPU is this colour, not white.
+    static constexpr std::array<float, 3> k_cut_wood{0.52f, 0.38f, 0.21f};
     static bool built_in_image(std::string_view path, texture::Image& out);
 
     // Grey images of roughness and of metalness made one glTF metallic-roughness image in

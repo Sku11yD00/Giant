@@ -231,10 +231,13 @@ float TrunkSection::reach(float angle) const {
 }
 
 TexCoord grain_uv(const TrunkSection& at, const Vec3& p) {
-    float widest = at.radius;
-    for (const float r : at.outline) widest = std::max(widest, r);
-    const float across = 2.0f * k_grain_margin * std::max(widest, 1e-4f);
-    return {0.5f + (p.x - at.center.x) / across, 0.5f + (p.z - at.center.z) / across};
+    const float dx = p.x - at.center.x, dz = p.z - at.center.z;
+    const float far = std::sqrt(dx * dx + dz * dz);
+    if (!(far > 1e-6f)) return {0.5f, 0.5f};
+    // (Angles as reach() takes them: from +Z toward +X.)
+    const float bark = std::max(at.reach(std::atan2(dx, dz)), 1e-4f);
+    const float r = std::min(far / bark, 1.0f) * 0.5f / k_grain_margin;
+    return {0.5f + dx / far * r, 0.5f + dz / far * r};
 }
 
 TriangleMesh make_cut_face(const TrunkSection& at, bool up, u32 sides) {

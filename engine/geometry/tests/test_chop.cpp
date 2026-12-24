@@ -132,16 +132,23 @@ GIANT_TEST("chop: a trunk that is not round gives its outline, and a cut face th
         widest_z = std::max(widest_z, std::fabs(v.position.z));
     }
     GIANT_CHECK(widest_x > 0.36f && widest_z < 0.23f && faces_out(face));
-    // Its end grain: the middle of the image at the trunk's middle, one scale along both axes,
-    // and the widest reach (about 0.4 m) just inside the image's edge.
-    float across = 0.0f;
-    for (const Vertex& v : face.vertices) across = std::max(across, std::fabs(v.position.x - s.center.x) / std::max(std::fabs(v.uv.u - 0.5f), 1e-6f) * (std::fabs(v.position.x - s.center.x) > 0.1f ? 1.0f : 0.0f));
-    GIANT_CHECK(across > 0.8f && across < 0.95f);
+    // Its end grain: the middle of the image at the trunk's middle, each point as far along its
+    // way to the bark as it is on the trunk (so the rim, wide or narrow, lies on the image's ring
+    // of bark, 0.5 / 1.1 from the middle), and on the same side.
+    u32 rim = 0;
     for (const Vertex& v : face.vertices) {
-        GIANT_CHECK(v.uv.u > 0.0f && v.uv.u < 1.0f && v.uv.v > 0.0f && v.uv.v < 1.0f);
-        GIANT_CHECK(std::fabs((v.uv.u - 0.5f) * across - (v.position.x - s.center.x)) < 1e-3f);
-        GIANT_CHECK(std::fabs((v.uv.v - 0.5f) * across - (v.position.z - s.center.z)) < 1e-3f);
+        const float du = v.uv.u - 0.5f, dv = v.uv.v - 0.5f;
+        const float dx = v.position.x - s.center.x, dz = v.position.z - s.center.z;
+        const float far = std::sqrt(dx * dx + dz * dz), on_image = std::sqrt(du * du + dv * dv);
+        if (far < 1e-4f) {
+            GIANT_CHECK(on_image < 1e-4f);
+            continue;
+        }
+        GIANT_CHECK(std::fabs(on_image - far / s.reach(std::atan2(dx, dz)) * 0.5f / k_grain_margin) < 1e-3f);
+        GIANT_CHECK(du * dx + dv * dz > 0.999f * on_image * far);
+        rim += std::fabs(on_image - 0.5f / k_grain_margin) < 1e-3f ? 1u : 0u;
     }
+    GIANT_CHECK(rim >= k_chop_sides);
     // Its notch: one set for each way it opens, each following the outline (opening toward +X the
     // wedge's wood reaches the bark there, 0.4 out; a round band turned would stop at 0.3).
     const TriangleMesh wide = [&] {

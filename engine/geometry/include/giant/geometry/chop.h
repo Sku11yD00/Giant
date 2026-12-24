@@ -78,8 +78,9 @@ bool round_enough(const TrunkSection& s);
 inline constexpr u32 k_chop_turns = 8;
 // A cut trunk's flat end at a section, facing up (a stump's top) or down (a felled trunk's foot).
 // Where a point of cut wood lies on an image of the trunk's end grain (growth rings round the
-// image's middle): the trunk's middle at (0.5, 0.5), its widest reach k_grain_margin short of
-// the image's edge, so every cut of one trunk (stump, foot, notch) shows the same rings in place.
+// image's middle): the trunk's middle at (0.5, 0.5) and its bark, round or not, on the circle
+// 0.5 / k_grain_margin from it, so the rings follow the trunk's own outline and every cut of one
+// trunk (stump, foot, notch) shows the same rings in place.
 inline constexpr float k_grain_margin = 1.1f;
 TexCoord grain_uv(const TrunkSection& at, const Vec3& p);
 

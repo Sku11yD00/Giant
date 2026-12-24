@@ -1,5 +1,7 @@
 #include "texture_library.h"
 
+#include "giant/geometry/chop.h"
+
 #include "live_snapshot.h"
 
 #include "mesh_library.h"
@@ -10,6 +12,7 @@
 #include "giant/texture/texture.h"
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -98,56 +101,73 @@ u8 srgb_byte(float linear) {
     return static_cast<u8>(std::lround(s * 255.0f));
 }
 
-// A trunk's end grain, as a cut shows it (geometry::grain_uv lays a cut on it): growth rings round
-// the middle, each a pale early wood darkening to a thin late line, wavering a little as rings
-// do; a darker heart, pale sapwood, fine rays and a few drying cracks from the pith.
+// A trunk's end grain, as a cut shows it (geometry::grain_uv lays a cut on it, the bark on the
+// circle 0.5 / k_grain_margin from the middle): growth rings round a pith a little off the middle,
+// each a pale early wood darkening to a late line, of uneven widths and wavering as rings do; a
+// heart a little darker with a soft, uneven edge; fine rays; two or three drying cracks, bent,
+// widest at the pith; the saw's faint streaks; and the dark line of the cambium under the bark.
+// Written as a tint of TextureLibrary::k_cut_wood (the cut's plain colour, drawn until the image
+// is there): each texel is its colour over that one.
 void end_grain(texture::Image& out) {
     constexpr u32 side = 512;
-    constexpr float rings = 26.0f;
-    constexpr float wood = 0.5f / 1.1f; // (the trunk's widest reach, of the image's side: geometry::k_grain_margin)
+    constexpr float rings = 17.0f;
+    constexpr float wood = 0.5f / geometry::k_grain_margin;
     out.width = side;
     out.height = side;
     out.rgba.resize(static_cast<usize>(side) * side * 4);
+    const auto& base = TextureLibrary::k_cut_wood;
     for (u32 y = 0; y < side; ++y) {
         for (u32 x = 0; x < side; ++x) {
             const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(side) - 0.5f;
             const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(side) - 0.5f;
-            const float turn = std::atan2(v, u) / 6.2831853f + 0.5f; // 0 to 1 round the pith
-            float r = std::sqrt(u * u + v * v) / wood;               // 0 at the pith, 1 at the bark
+            const float out_r = std::sqrt(u * u + v * v) / wood; // 0 at the middle, 1 at the bark
+            // The pith sits off the middle; the rings are round it there and follow the bark at
+            // the rim (the offset dies away outward).
+            const float fade = std::clamp(1.0f - out_r, 0.0f, 1.0f);
+            const float pu = u - 0.07f * wood * fade, pv = v + 0.05f * wood * fade;
+            const float turn = std::atan2(pv, pu) / 6.2831853f + 0.5f; // 0 to 1 round the pith
+            float r = std::sqrt(pu * pu + pv * pv) / wood;
             // Rings are not circles: they bulge by the side (slow, the same for every ring) and
-            // waver ring by ring.
-            // (Less toward the bark, which the cut's own outline is: the last ring follows it.)
-            const float inner = std::clamp(1.0f - r, 0.0f, 1.0f);
-            r *= 1.0f + inner * (0.12f * (grain_noise(turn * 5.0f, 0.5f, 11, 5) - 0.5f) + 0.05f * (grain_noise(turn * 13.0f, r * 3.0f, 12, 13) - 0.5f));
-            // (Wider rings near the pith, as a young tree grows fast.)
-            const float age = std::pow(std::clamp(r, 0.0f, 2.0f), 0.8f) * rings + 0.35f * (grain_noise(u * 9.0f + 40.0f, v * 9.0f + 40.0f, 13) - 0.5f);
+            // waver ring by ring; less toward the bark, which the cut's own outline is.
+            r *= 1.0f + fade * (0.25f * (grain_noise(turn * 5.0f, 0.5f, 11, 5) - 0.5f) + 0.15f * (grain_noise(turn * 13.0f, r * 3.0f, 12, 13) - 0.5f));
+            // (Wider rings near the pith, as a young tree grows fast; good years and lean ones.)
+            const float age = std::max(0.0f, std::pow(std::clamp(r, 0.0f, 2.0f), 0.8f) * rings +
+                                                 1.2f * (grain_noise(turn * 3.0f, r * 3.0f + 40.0f, 13, 3) - 0.5f) * std::clamp(r * 3.0f, 0.0f, 1.0f));
             const float in_ring = age - std::floor(age);
-            const float late = std::clamp((in_ring - 0.6f) / 0.3f, 0.0f, 1.0f) * std::clamp((1.0f - in_ring) / 0.06f, 0.0f, 1.0f);
-            const float ring_shade = 0.75f + 0.25f * grain_hash(static_cast<u32>(std::floor(age)), 7, 14); // some years darker
-            const float heart = 1.0f - std::clamp((r - 0.42f) / 0.16f, 0.0f, 1.0f);
+            const float late = std::clamp((in_ring - 0.55f) / 0.35f, 0.0f, 1.0f) * std::clamp((1.0f - in_ring) / 0.06f, 0.0f, 1.0f);
+            const float ring_shade = 0.6f + 0.4f * grain_hash(static_cast<u32>(age), 7, 14); // some years darker
+            // The heart: soft, and its edge uneven.
+            const float heart_edge = 0.38f + 0.14f * (grain_noise(turn * 4.0f, 1.5f, 18, 4) - 0.5f);
+            const float heart = 1.0f - std::clamp((r - heart_edge) / 0.3f, 0.0f, 1.0f);
             // Linear colours: sapwood, heartwood.
-            float red = 0.50f + (0.36f - 0.50f) * heart;
-            float green = 0.36f + (0.22f - 0.36f) * heart;
-            float blue = 0.20f + (0.11f - 0.20f) * heart;
-            float shade = 1.0f - 0.4f * late * ring_shade;
-            // Rays: fine pale lines from the pith out. Speckle: the saw's grain.
+            float red = 0.50f + (0.40f - 0.50f) * heart;
+            float green = 0.36f + (0.26f - 0.36f) * heart;
+            float blue = 0.20f + (0.13f - 0.20f) * heart;
+            float shade = 1.0f - 0.38f * late * ring_shade;
+            // Rays: fine pale lines from the pith out. Speckle: the wood's pores. Streaks: the saw.
             shade *= 1.0f + 0.07f * (grain_noise(turn * 220.0f, r * 2.0f, 15, 220) - 0.5f) * std::clamp(r * 4.0f, 0.0f, 1.0f);
             shade *= 0.94f + 0.12f * grain_noise(u * 180.0f + 80.0f, v * 180.0f + 80.0f, 16);
-            // Cracks: a few thin dark wedges from the pith, each its own length.
-            const float spoke = turn * 7.0f;
-            const float which = std::floor(spoke);
-            const float reach = 0.25f + 0.5f * grain_hash(static_cast<u32>(which), 3, 17);
-            const float off = std::fabs(spoke - which - 0.5f - 0.3f * (grain_hash(static_cast<u32>(which), 4, 17) - 0.5f));
-            const float thick = 0.012f * (1.0f - r / reach) / std::max(r, 0.02f);
-            if (r < reach && off < thick) shade *= 0.45f + 0.55f * (off / thick);
-            // The pith.
+            shade *= 0.96f + 0.08f * grain_noise((u * 0.93f + v * 0.37f) * 90.0f + 200.0f, (v * 0.93f - u * 0.37f) * 4.0f + 200.0f, 19);
+            // Cracks: three from the pith, each its own way and length, bent, widest at the pith.
+            for (u32 c = 0; c < 3; ++c) {
+                const float way = (static_cast<float>(c) + 0.15f + 0.7f * grain_hash(c, 3, 17)) / 3.0f;
+                const float reach = 0.3f + 0.45f * grain_hash(c, 4, 17);
+                if (r >= reach) continue;
+                float off = turn - way - 0.02f * (grain_noise(r * 9.0f, static_cast<float>(c) + 0.5f, 20) - 0.5f);
+                off = std::fabs(off - std::round(off)) * 6.2831853f * r; // across the crack, in trunk radii
+                const float thick = 0.012f * (1.0f - r / reach) + 0.002f;
+                if (off < thick) shade *= 0.4f + 0.6f * (off / thick);
+            }
+            // The pith, and the cambium's dark line under the bark (and whatever lies past it).
             shade *= 1.0f - 0.5f * std::clamp(1.0f - r / 0.025f, 0.0f, 1.0f);
-            // (No bark is drawn: a cut's edge is where its mesh ends, round or not, and past a round
-            // trunk's reach the rings go on.)
+            const float skin = std::clamp((out_r - 0.965f) / 0.025f, 0.0f, 1.0f);
+            red += (0.16f - red) * skin;
+            green += (0.11f - green) * skin;
+            blue += (0.07f - blue) * skin;
             u8* texel = &out.rgba[(static_cast<usize>(y) * side + x) * 4];
-            texel[0] = srgb_byte(red * shade);
-            texel[1] = srgb_byte(green * shade);
-            texel[2] = srgb_byte(blue * shade);
+            texel[0] = srgb_byte(red * shade / base[0]);
+            texel[1] = srgb_byte(green * shade / base[1]);
+            texel[2] = srgb_byte(blue * shade / base[2]);
             texel[3] = 255;
         }
     }

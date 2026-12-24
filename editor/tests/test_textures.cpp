@@ -276,7 +276,7 @@ GIANT_TEST("textures: a trunk's end grain is an image the library makes: rings r
     const auto grey = [&](float u, float v) {
         const u32 x = std::min<u32>(static_cast<u32>(u * 512.0f), 511), y = std::min<u32>(static_cast<u32>(v * 512.0f), 511);
         const u8* t = &image.rgba[(static_cast<usize>(y) * 512 + x) * 4];
-        GIANT_CHECK(t[3] == 255 && t[0] >= t[1] && t[1] >= t[2]); // wood: brown, and all there
+        GIANT_CHECK(t[3] == 255); // all there (a tint of the cut's plain brown: greys about 1)
         return (static_cast<float>(t[0]) + static_cast<float>(t[1]) + static_cast<float>(t[2])) / 3.0f;
     };
     // Along four radii: many rings (dark lines crossed, each darker than the wood about it), and
@@ -301,8 +301,10 @@ GIANT_TEST("textures: a trunk's end grain is an image the library makes: rings r
             if (k < 100) heart += along[k] / 100.0;
             if (k >= 250) sap += along[k] / 150.0;
         }
-        GIANT_CHECK(lines >= 12 && lines <= 40);
-        GIANT_CHECK(heart < 0.92 * sap);
+        GIANT_CHECK(lines >= 8 && lines <= 30);
+        GIANT_CHECK(heart < 0.97 * sap);
+        // The cambium's line at the rim, darker than the wood inside it.
+        GIANT_CHECK(static_cast<double>(grey(0.5f + dx * 0.995f * edge, 0.5f + dy * 0.995f * edge)) < 0.75 * sap);
     }
     // It cooks like any image a material names, by its name as it is (no file is looked for).
     const std::filesystem::path dir = fresh_dir("giant_texture_end_grain");
