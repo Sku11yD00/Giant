@@ -201,6 +201,8 @@ void RoadScars::scar(const PhysicsState::DentMark& d, bool road, const world::Te
                     best = c;
                     s.look = m_looks[run.path].first;
                     s.roughness = m_looks[run.path].second;
+                    s.chunk_color = m_surfaces[run.path].first;
+                    s.maps = m_surfaces[run.path].second;
                 }
             }
         }
@@ -288,8 +290,13 @@ void RoadScars::update(std::span<const PhysicsState::DentMark> dents, const worl
         m_tiles = world::path_tiles(m_paths, world::k_cell_size);
     }
     m_looks.clear();
+    m_surfaces.clear();
     for (const world::RecipeStep& s : recipe.steps) {
-        if (surfaced_step(s)) m_looks.emplace_back(s.road_color, s.road_roughness);
+        if (!surfaced_step(s)) continue;
+        const usize k = m_looks.size();
+        const Vec3 tint = k < m_tints.size() ? m_tints[k] : Vec3{1.0f, 1.0f, 1.0f};
+        m_looks.emplace_back(Vec3{s.road_color.x * tint.x, s.road_color.y * tint.y, s.road_color.z * tint.z}, s.road_roughness);
+        m_surfaces.emplace_back(s.road_color, s.road_maps);
     }
     if (!simulating || runs != m_runs_seen || scene != m_scene_seen) {
         clear();

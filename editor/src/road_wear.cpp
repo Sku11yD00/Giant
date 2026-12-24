@@ -259,9 +259,9 @@ void wear_piece(const world::SurfacedPath& path, const RoadWear::Style& style, u
 
 } // namespace
 
-void RoadWear::style_of(const world::RecipeStep& s, Style& st, u64 bake_key) {
+void RoadWear::style_of(const world::RecipeStep& s, Style& st, u64 bake_key, const Vec3& tint) {
     st.wear = s.wear;
-    st.color = s.road_color;
+    st.color = {s.road_color.x * tint.x, s.road_color.y * tint.y, s.road_color.z * tint.z};
     st.roughness = s.road_roughness;
     // Where it starts and which way it first goes (two roads branching from one point wear
     // apart), and where it ends (two paths sharing their first points wear apart too).
@@ -330,7 +330,7 @@ void RoadWear::follow(const world::GroundRecipe& recipe) {
             m_bake_keys[k] = key;
             baked_changed = true;
         }
-        style_of(s, m_styles[k], m_bake_keys[k]);
+        style_of(s, m_styles[k], m_bake_keys[k], k < m_tints.size() ? m_tints[k] : Vec3{1.0f, 1.0f, 1.0f});
         // Its pictures' places in the table (each kind once, whichever paths use it).
         Style& st = m_styles[k];
         if (st.picture_ids.size() != st.pictures.size()) {
@@ -425,7 +425,17 @@ world::BakedDecal RoadWear::baked_of(const render::Decal& d) {
     return b;
 }
 
-std::vector<world::BakedDecal> RoadWear::bake(const world::RecipeStep& step, double from, double to) {
+Vec3 RoadWear::tint_of(const world::GroundRecipe& recipe, usize step) const {
+    usize k = 0;
+    for (usize i = 0; i < recipe.steps.size() && i <= step; ++i) {
+        if (!surfaced_step(recipe.steps[i])) continue;
+        if (i == step) return k < m_tints.size() ? m_tints[k] : Vec3{1.0f, 1.0f, 1.0f};
+        ++k;
+    }
+    return {1.0f, 1.0f, 1.0f};
+}
+
+std::vector<world::BakedDecal> RoadWear::bake(const world::RecipeStep& step, double from, double to, const Vec3& tint) {
     std::vector<world::BakedDecal> out;
     if (!surfaced_step(step) || !(step.wear > 0.0f)) return out;
     world::GroundRecipe one;
@@ -434,7 +444,7 @@ std::vector<world::BakedDecal> RoadWear::bake(const world::RecipeStep& step, dou
     const std::vector<world::SurfacedPath> paths = world::surfaced_paths(one);
     if (paths.empty()) return out;
     Style style;
-    style_of(step, style, 0);
+    style_of(step, style, 0, tint);
     const auto take = [&](double m, double, double) { return m >= from && m < to; };
     const auto keep = [&](Kind, u64, const render::Decal& d) { out.push_back(baked_of(d)); };
     for (usize s = 0; s + 1 < paths[0].line.size(); ++s) {

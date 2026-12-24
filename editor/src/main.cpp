@@ -680,6 +680,7 @@ int run(const Options& options) {
     editor::TerrainMeshes terrain_meshes(renderer.get()); // after the renderer: released first
     editor::RoadMeshes road_meshes(renderer.get());
     editor::RoadScars road_scars; // what stomps leave on roads and trails
+    std::vector<Vec3> road_tints; // each surfaced path's colour image's average colour (scratch)
     road_scars.chunk_mesh = renderer->builtin(render::BuiltinMesh::cube);
     state.road_meshes = &road_meshes;
     state.road_scars = &road_scars;
@@ -2155,6 +2156,20 @@ int run(const Options& options) {
         footfalls.update(state.scene, physics, growth, &walkers, &animation, game_delta); // what its steps do to the world
         {
             const std::vector<editor::PhysicsState::DentMark> dents = physics.take_dents();
+            // A textured road's colour multiplies its image: its wear, scars and thrown chunks
+            // take their shades from the image's average colour too (white until it is read).
+            road_tints.clear();
+            for (const world::RecipeStep& s : state.scene.recipe.steps) {
+                if (!(s.enabled && s.kind == world::RecipeStepKind::path && s.surface != world::PathSurface::plain && s.path.size() >= 2)) continue;
+                Vec3 tint{1.0f, 1.0f, 1.0f};
+                if (!s.road_maps.base_color.empty()) {
+                    const editor::TextureLibrary::Entry* e = textures.entry(textures.request(s.road_maps)[0]);
+                    if (e != nullptr && e->status == editor::TextureLibrary::Status::ready) tint = e->summary.average[0];
+                }
+                road_tints.push_back(tint);
+            }
+            road_scars.set_tints(road_tints);
+            road_wear.set_tints(road_tints);
             road_scars.update(dents, state.scene.recipe, state.scene.terrain, physics.simulating(), physics.runs(),
                               state.scene.identity());
             road_wear.update(state.scene.recipe, state.scene.terrain, terrain_meshes.last_changes(), dents,

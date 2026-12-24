@@ -1028,9 +1028,10 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
             cell.decals.insert(cell.decals.end(), s->decals.begin(), s->decals.end());
             if (out.road_scars->chunk_mesh == render::k_no_mesh || s->chunks.empty()) continue;
             world::Material look;
-            look.base_color = s->look;
+            look.base_color = s->chunk_color;
             look.roughness = s->roughness;
-            const u32 material = material_index(look, out);
+            look.maps = s->maps; // (a slab of a textured road wears its images)
+            const u32 material = material_index(look, out, true);
             for (const RoadChunk& c : s->chunks) {
                 render::Instance i;
                 i.position = c.position;

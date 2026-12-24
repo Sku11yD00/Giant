@@ -49,6 +49,10 @@ struct RoadScar {
     bool road = true;      // a road's cracks and chunks; else a trail's mud
     Vec3 look{};           // the road's colour (chunks, the broken middle)
     float roughness = 0.75f;
+    // Its chunks' own look: the road's colour and images, as its mesh wears them (`look` above
+    // is the two together: that colour times its colour image's average).
+    Vec3 chunk_color{};
+    world::MaterialMaps maps;
     std::vector<render::Decal> decals;
     std::vector<RoadChunk> chunks;
 };
@@ -63,6 +67,8 @@ public:
     void update(std::span<const PhysicsState::DentMark> dents, const world::GroundRecipe& recipe,
                 const world::Terrain& terrain, bool simulating, u64 runs = 0, u64 scene = 0);
     // The scars on a cell (their chunks drawn with `chunk_mesh`, a 1 m cube).
+    // Each surfaced step's colour image's average colour (as RoadWear::set_tints).
+    void set_tints(std::span<const Vec3> tints) { m_tints.assign(tints.begin(), tints.end()); }
     void on(world::CellCoord cell, std::vector<const RoadScar*>& out) const;
     // Cells whose scars changed since the last call.
     std::vector<world::CellCoord> take_changed();
@@ -85,6 +91,8 @@ private:
 
     std::vector<world::SurfacedPath> m_paths;
     std::vector<std::pair<Vec3, float>> m_looks; // each surfaced step's road colour and roughness, in m_paths' order
+    std::vector<Vec3> m_tints;                   // (set_tints)
+    std::vector<std::pair<Vec3, world::MaterialMaps>> m_surfaces; // beside m_looks: the road's own colour and images
     std::vector<world::PathRun> m_runs;          // scratch
     u64 m_runs_seen = 0, m_scene_seen = 0;
     world::PathTiles m_tiles;

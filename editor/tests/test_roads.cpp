@@ -893,6 +893,69 @@ GIANT_TEST("road wear: a road's wear pictures are laid along it by their own rat
     GIANT_CHECK(baked_pictures > 5);
 }
 
+GIANT_TEST("road wear and scars: a textured road's wear, scars and thrown slabs take their shades from its image, not its colour alone") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {255, 127}}, {"samples", 64}, {"height", 5}}).ok);
+    world::Terrain& terrain = f.state.scene.terrain;
+    world::GroundRecipe recipe;
+    world::RecipeStep plain; // (a path that is no road: the tints are the surfaced ones')
+    plain.kind = world::RecipeStepKind::path;
+    plain.path = {{0.0, 100.0, 3.0f}, {250.0, 100.0, 3.0f}};
+    world::RecipeStep road;
+    road.kind = world::RecipeStepKind::path;
+    road.surface = world::PathSurface::road;
+    road.road_color = {1.0f, 1.0f, 1.0f}; // (as a textured road's is: its image shown as it is)
+    road.road_maps.base_color = "asphalt_color.png";
+    road.path = {{0.0, 40.0, 10.0f}, {250.0, 40.0, 10.0f}};
+    road.wear = 1.0f;
+    recipe.steps = {plain, road};
+    const Vec3 tint{0.2f, 0.1f, 0.05f};
+    const DVec3 camera{30.0, 0.0, 60.0};
+    const auto brightest = [&](RoadWear& wear) {
+        float most = 0.0f;
+        usize count = 0;
+        for (i32 x = 0; x < 4; ++x) {
+            const auto* decals = wear.on({x, 0});
+            if (decals == nullptr) continue;
+            for (const render::Decal& d : *decals) {
+                most = std::max({most, d.base_color.x, d.base_color.y, d.base_color.z});
+                ++count;
+            }
+        }
+        GIANT_CHECK(count > 20);
+        return most;
+    };
+    RoadWear wear;
+    wear.set_budgets(true);
+    wear.update(recipe, terrain, {}, {}, false, 0, 0, camera);
+    const float untinted = brightest(wear);
+    GIANT_CHECK(untinted > 0.9f); // (white patches: what the picture showed)
+    // Its image read: the wear made again in its shades (a patch at most 1.5 of the road's look).
+    wear.set_tints(std::vector<Vec3>{tint});
+    wear.update(recipe, terrain, {}, {}, false, 0, 0, camera);
+    for (int k = 0; k < 8; ++k) wear.update(recipe, terrain, {}, {}, false, 0, 0, camera);
+    GIANT_CHECK(brightest(wear) <= 0.2f * 1.5f + 1e-4f);
+    GIANT_CHECK(wear.tint_of(recipe, 1) == tint && wear.tint_of(recipe, 0) == (Vec3{1.0f, 1.0f, 1.0f}) &&
+                wear.tint_of(recipe, 7) == (Vec3{1.0f, 1.0f, 1.0f}));
+    // A bake keeps the shades too.
+    float baked_most = 0.0f;
+    for (const world::BakedDecal& d : RoadWear::bake(road, 0.0, 64.0, tint)) {
+        baked_most = std::max({baked_most, d.color.x, d.color.y, d.color.z});
+    }
+    GIANT_CHECK(baked_most > 0.0f && baked_most <= 0.2f * 1.5f + 1e-4f);
+    // A stomp's scar: its decals in the two together, its slabs in the road's own colour and images.
+    RoadScars scars;
+    scars.set_tints(std::vector<Vec3>{tint});
+    scars.update(std::vector{press(terrain, 60.0, 40.0, 4.0, 1.0f)}, recipe, terrain, true);
+    GIANT_CHECK(scars.scars().size() == 1);
+    if (scars.scars().size() != 1) return;
+    const RoadScar& scar = scars.scars()[0];
+    GIANT_CHECK(scar.look == tint && scar.chunk_color == road.road_color && scar.maps == road.road_maps);
+    for (const render::Decal& d : scar.decals) {
+        GIANT_CHECK(std::max({d.base_color.x, d.base_color.y, d.base_color.z}) < 0.25f);
+    }
+}
+
 GIANT_TEST("road wear: a stomp clears the wear in its bowl and fits the rest to the ground; a stop brings it back") {
     Fixture f;
     GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {255, 127}}, {"samples", 64}, {"height", 5}}).ok);
