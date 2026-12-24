@@ -13264,8 +13264,8 @@ as standing still.
   (when its bit says the sun reaches it) plus its own light word, so
   light bounces once more each time a brick is lit again. A solid voxel's
   light is its lit face's (its sun bit and light word were found on the
-  side its normal faces): the bounce light's cones (the voxels' gather and
-  the shading's fill below) take all of it meeting it from its front or
+  side its normal faces): the bounce light's cones (the voxels' gather)
+  take all of it meeting it from its front or
   side on (a diffuse face is as bright seen grazing as head on, and a wide
   cone meets flat ground side on far off), none from a little past side on
   (dot with its normal over 0.1), an occluder only (`voxel_seen_lit_face`).
@@ -13311,17 +13311,7 @@ as standing still.
   what trust is missing from the lit voxels side on to it, each blend's
   first level's (those facing away stay out: not a wall's other side), and
   no brighter than the sky's light it takes the place of, so
-  shaded ground there is not lit by the sky. What trust a solid surface
-  still lacks after that (under 0.99) where lit voxels are round it but too
-  few face its way (a ceiling under a thin roof or floor, whose voxels face
-  up and hold the sunlit top's light; an inside corner; an eave) is one
-  short cone out along its normal (`cone_met`, 12 samples from 0.4 m, no
-  smoothing): what it meets, and the sky's colours only as far as it gets
-  through, never brighter than the sky's light (it only darkens); the open
-  sky's colours there lit shut rooms and drew the sky's blue in their
-  corners. Where nothing round is lit yet (ground just streamed in, things
-  the voxel world does not hold) the sky's colours stand in as before.
-  Far voxels use their own light word.
+  shaded ground there is not lit by the sky. Far voxels use their own light word.
 - Lit views (and the voxel view, which then shows voxels with their own
   light) with `voxel_world` on; the debug view `lighting` is the lit view
   in plain white-grey, the light alone. (The voxel view without GI keeps
