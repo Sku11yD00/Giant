@@ -15,6 +15,7 @@
 #endif
 
 #include <array>
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -329,6 +330,37 @@ bool open_in_file_manager(const std::filesystem::path& folder) {
         }
     }
     return SDL_OpenURL(url.c_str());
+}
+
+namespace {
+
+// What the dialog's callback needs, kept until it is called (SDL keeps pointers to the filters).
+struct Choice {
+    std::vector<FileKind> kinds;
+    std::vector<SDL_DialogFileFilter> filters;
+    std::function<void(std::optional<std::filesystem::path>)> done;
+};
+
+void SDLCALL chosen(void* data, const char* const* files, int) {
+    std::unique_ptr<Choice> choice(static_cast<Choice*>(data));
+    std::optional<std::filesystem::path> file;
+    if (files != nullptr && files[0] != nullptr) {
+        const std::string utf8 = files[0];
+        file = std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
+    }
+    if (choice->done) choice->done(std::move(file));
+}
+
+} // namespace
+
+void choose_file(Window* window, std::vector<FileKind> kinds, std::function<void(std::optional<std::filesystem::path>)> done) {
+    auto choice = std::make_unique<Choice>();
+    choice->kinds = std::move(kinds);
+    choice->done = std::move(done);
+    for (const FileKind& k : choice->kinds) choice->filters.push_back({k.name.c_str(), k.endings.c_str()});
+    SDL_Window* sdl = window != nullptr ? window->m_impl->window : nullptr;
+    Choice* data = choice.release(); // (the callback takes it back, whatever happens: SDL always calls it)
+    SDL_ShowOpenFileDialog(chosen, data, sdl, data->filters.data(), static_cast<int>(data->filters.size()), nullptr, false);
 }
 
 bool Window::wait_events(i32 timeout_ms) {

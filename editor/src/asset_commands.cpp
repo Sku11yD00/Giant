@@ -123,7 +123,8 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
          "The asset files under the working folder (paths as entities and materials name them), from the browser's "
          "last look (rescan_assets looks again): those in `folder` (default the working folder itself) and, unless "
          "below is false, its sub-folders; whose path holds every word of `search`; of kind `type`. Returns the "
-         "folder's sub-folders, the total found and one page of assets (offset, limit).",
+         "folder's sub-folders, the total found and one page of assets (offset, limit); `picture` on one whose tile "
+         "shows a picture of its own (\"own\", set_asset_picture) or a world's snapshot from saving it (\"snapshot\").",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties",
@@ -168,6 +169,9 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
                  Json a{{"path", e.path}, {"name", std::string(e.name())}, {"type", index.types[e.type].name}, {"bytes", e.bytes}};
                  if (notes != nullptr && notes->favorite(e.path)) a["favorite"] = true;
                  if (notes != nullptr && !notes->tags_of(e.path).empty()) a["tags"] = notes->tags_of(e.path);
+                 // Its tile's picture is its own (set_asset_picture) or a world's snapshot from saving it.
+                 if (e.picture == AssetPicture::beside || e.picture == AssetPicture::own) a["picture"] = "own";
+                 if (e.picture == AssetPicture::snapshot) a["picture"] = "snapshot";
                  assets.push_back(std::move(a));
              }
              Json folders = Json::array();

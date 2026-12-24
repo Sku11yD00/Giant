@@ -19,10 +19,13 @@
 #include <imgui.h>
 
 #include <array>
+#include <filesystem>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace giant::editor {
@@ -82,6 +85,17 @@ private:
     u64 m_preview_version = ~u64{0};
     std::optional<u32> m_preview_entry;
     float m_tile_size = 5.5f;            // in font heights
+    static constexpr float k_tile_smallest = 3.5f;
+    static constexpr float k_tile_largest = 12.0f;
+    // A picture file chosen in the system's dialog for an asset (it answers later, maybe on another
+    // thread): set as its picture on the next frame.
+    struct Chosen {
+        std::mutex mutex;
+        std::optional<std::pair<std::string, std::filesystem::path>> picked; // the asset, the file
+    };
+    std::shared_ptr<Chosen> m_chosen = std::make_shared<Chosen>();
+    void choose_picture(const std::string& asset);
+    void take_chosen_picture();
 
     AssetQuery m_asked;                  // the newest search asked for
     u64 m_asked_version = ~u64{0};       // and the list it was asked of

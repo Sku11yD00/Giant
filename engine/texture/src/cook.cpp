@@ -136,6 +136,11 @@ constexpr u8 k_magic[4] = {'G', 'T', 'E', 'X'};
 
 bool decode_image(std::span<const u8> file, Image& out, std::string& error) {
     out = {};
+    if (is_dds(file)) return decode_dds(file, out, error);
+    if (is_hdr_image(file)) {
+        error = "a high dynamic range image (HDR or EXR) is not one a material takes";
+        return false;
+    }
     if (file.empty() || file.size() > static_cast<usize>(INT_MAX)) {
         error = "an image file is 1 byte to 2 GiB";
         return false;

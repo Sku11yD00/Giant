@@ -852,8 +852,13 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
 // The asset browser's: list_asset_types, list_assets, rescan_assets (asset_commands.cpp).
 void register_asset_commands(ai::CommandRegistry& registry, EditorState& state);
 // Its file work and notes: import_assets, rename_asset, make_asset_folder, reveal_asset, set_asset_favorite,
-// tag_assets, list_asset_tags (asset_file_commands.cpp).
+// tag_assets, list_asset_tags, set_asset_picture (asset_file_commands.cpp).
 void register_asset_file_commands(ai::CommandRegistry& registry, EditorState& state);
+// A saved world's snapshot for its tile in the Assets panel: the view as it is now (no editor panels)
+// fitted into k_asset_picture_side, as `folder`/snapshot.png. Not when the world has a picture of its
+// own, or there is no window to take one from. Empty: written; else why not.
+std::string write_world_snapshot(EditorState& state, const std::filesystem::path& folder);
+inline constexpr u32 k_asset_picture_side = 256;
 // find_anything, show_find_anything, show_asset_drawer (find_commands.cpp); adds the default find sources.
 void register_find_commands(ai::CommandRegistry& registry, EditorState& state);
 // get_profiler, set_profiler, save_profile (profiler_commands.cpp).

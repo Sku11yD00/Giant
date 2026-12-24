@@ -3,19 +3,26 @@
 // worker), rename_asset (renames or moves an asset on disk; the open world's
 // references follow it; undoable), make_asset_folder, reveal_asset (shows
 // it in Explorer), set_asset_favorite and tag_assets (undoable, kept in
-// giant_assets.json), list_asset_tags.
+// giant_assets.json), list_asset_tags, set_asset_picture (an asset's own picture
+// for its tile: from a picture file or the view; undoable), and the world
+// snapshot saving writes.
 #include "asset_files.h"
 #include "asset_notes.h"
+#include "asset_thumbnails.h"
 #include "editor_commands.h"
 #include "world_streaming.h"
 
 #include "giant/core/assert.h"
 #include "giant/core/log.h"
+#include "giant/core/png.h"
 #include "giant/core/text.h"
+#include "giant/core/text_files.h"
 #include "giant/platform/window.h"
+#include "giant/texture/texture.h"
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 #include <system_error>
 
 namespace giant::editor {
@@ -213,6 +220,12 @@ bool move_asset(EditorState& state, u64 generation, const std::string& from, con
         }
         return false;
     }
+    // A file's own picture beside it goes with it (a folder's is inside it already).
+    if (std::error_code pe; fs::is_regular_file(dst, pe)) {
+        const fs::path picture = asset_picture_target(*root, from, false);
+        const fs::path moved = asset_picture_target(*root, to, false);
+        if (fs::is_regular_file(picture, pe) && !fs::exists(moved, pe)) fs::rename(picture, moved, pe);
+    }
     *references = state.scene_generation == generation ? rename_asset_paths(state.scene, from, to) : 0;
     AssetNotes notes = *state.asset_notes;
     notes.rename(from, to);
@@ -238,7 +251,95 @@ Json path_list(usize max) {
     return {{"type", "array"}, {"minItems", 1}, {"maxItems", max}, {"items", {{"type", "string"}, {"minLength", 1}, {"maxLength", 1023}}}};
 }
 
+// A picture fitted into k_asset_picture_side (its shape kept, clear margins), as PNG bytes; empty: none.
+std::string fitted_png(u32 width, u32 height, const std::vector<u8>& rgba) {
+    const Thumbnail fitted = shrink_image(width, height, rgba, k_asset_picture_side);
+    if (fitted.rgba.empty()) return {};
+    return encode_png_rgba(fitted.side, fitted.side, fitted.rgba);
+}
+
+// Writes bytes whole (beside, then renamed over: a picture half written is never read). False: not written.
+bool write_whole(const fs::path& path, std::string_view bytes) {
+    fs::path part = path;
+    part += ".part";
+    {
+        std::ofstream out(part, std::ios::binary);
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        if (!out) {
+            out.close();
+            std::error_code e;
+            fs::remove(part, e);
+            return false;
+        }
+    }
+    std::error_code ec;
+    fs::rename(part, path, ec);
+    if (ec) fs::remove(part, ec);
+    return !ec;
+}
+
+// The view as it looks now, without the editor's panels; empty: none can be taken here.
+std::vector<u8> take_view(EditorState& state, u32& width, u32& height) {
+    if (!state.render_screenshot || state.window == nullptr) return {};
+    width = state.window->pixel_width();
+    height = state.window->pixel_height();
+    if (width == 0 || height == 0) return {};
+    state.picture_only = true;
+    state.picture_ui = false;
+    std::vector<u8> pixels = state.render_screenshot();
+    state.picture_only = false;
+    state.picture_ui = true;
+    if (pixels.size() != static_cast<usize>(width) * height * 4) return {};
+    return pixels;
+}
+
+// A picture file (any image a texture reads, DDS, HDR or EXR) as RGBA8; empty with the reason.
+std::vector<u8> read_picture(const fs::path& file, u32& width, u32& height, std::string& why) {
+    const std::optional<std::vector<u8>> bytes = read_binary_file(file);
+    if (!bytes) {
+        why = "could not read " + path_to_utf8(file);
+        return {};
+    }
+    texture::Image image;
+    if (texture::is_hdr_image(*bytes)) {
+        texture::HdrImage hdr;
+        if (!texture::decode_hdr_image(*bytes, hdr, why)) return {};
+        image = texture::tone_map_preview(hdr);
+    } else if (!texture::decode_image(*bytes, image, why)) {
+        return {};
+    }
+    width = image.width;
+    height = image.height;
+    return std::move(image.rgba);
+}
+
+// An asset's picture set to `bytes` (none: taken away), the asset list looked at again.
+bool put_picture(EditorState& state, const fs::path& target, const std::optional<std::string>& bytes) {
+    std::error_code ec;
+    bool ok = true;
+    if (bytes) {
+        ok = write_whole(target, *bytes);
+    } else {
+        fs::remove(target, ec);
+        ok = !ec;
+    }
+    look_again(state);
+    return ok;
+}
+
 } // namespace
+
+std::string write_world_snapshot(EditorState& state, const fs::path& folder) {
+    std::error_code ec;
+    if (fs::exists(folder / path_from_utf8(std::string(k_folder_picture)), ec)) return "the world has a picture of its own";
+    u32 width = 0, height = 0;
+    const std::vector<u8> view = take_view(state, width, height);
+    if (view.empty()) return "no view to take a picture of here";
+    const std::string png = fitted_png(width, height, view);
+    if (png.empty() || !write_whole(folder / path_from_utf8(std::string(k_folder_snapshot)), png)) return "the snapshot could not be written";
+    look_again(state);
+    return {};
+}
 
 void take_imports(EditorState& state) {
     if (state.importer == nullptr) return;
@@ -472,6 +573,83 @@ void register_asset_file_commands(ai::CommandRegistry& registry, EditorState& st
              std::shared_ptr<const AssetNotes> after = state.asset_notes;
              context.record({[&state, before] { set_notes(state, *before); }, [&state, after] { set_notes(state, *after); }});
              return CommandResult::success({{"changed", true}});
+         }});
+
+    add(registry,
+        {"set_asset_picture",
+         "Gives an asset a picture of its own, shown on its tile in the Assets panel in place of the one drawn "
+         "from it (any kind of asset: a script, a data file, a sound, a world). `path`: the asset, as assets name "
+         "them. One of: `from`, a picture file (PNG, JPEG, TGA, BMP, DDS, HDR or EXR; a path from the working "
+         "folder, or a full one); `view: true`, the view as it looks now without the editor's panels; or `clear: "
+         "true`, its picture taken away (its own one again). The picture is fitted into 256 x 256 and kept beside "
+         "the asset as <its name>.picture.png (a world's: picture.png in its folder), which moves with it when it is "
+         "renamed. Undoable. Returns `picture` (the picture file, from the working folder).",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"path"}},
+              {"properties",
+               {{"path", {{"type", "string"}, {"minLength", 1}, {"maxLength", 1023}}},
+                {"from", {{"type", "string"}, {"minLength", 1}, {"maxLength", 4096}}},
+                {"view", {{"type", "boolean"}}},
+                {"clear", {{"type", "boolean"}}}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             const std::string path = args["path"].get<std::string>();
+             if (std::string bad = bad_asset_path(path); !bad.empty()) return CommandResult::failure(bad);
+             const bool view = args.value("view", false);
+             const bool clear = args.value("clear", false);
+             if (static_cast<int>(args.contains("from")) + static_cast<int>(view) + static_cast<int>(clear) != 1) {
+                 return CommandResult::failure("give one of from, view: true or clear: true");
+             }
+             const std::optional<fs::path> root = working_folder();
+             if (!root) return CommandResult::failure("the working folder cannot be read");
+             if (std::string kept = kept_path(state, *root, path); !kept.empty() && path.rfind("giant_", 0) == 0) return CommandResult::failure(kept);
+             const fs::path asset = *root / path_from_utf8(path);
+             if (!path_under(asset, *root).has_value()) return CommandResult::failure("'" + path + "' is not in the working folder");
+             std::error_code ec;
+             bool folder_asset = false;
+             if (fs::is_directory(asset, ec)) {
+                 // Only a folder that is one asset (a world), not a folder of them.
+                 if (state.assets != nullptr) {
+                     for (const AssetType& t : state.assets->types().all()) {
+                         if (!t.folder_marker.empty() && fs::is_regular_file(asset / path_from_utf8(t.folder_marker), ec)) folder_asset = true;
+                     }
+                 }
+                 if (!folder_asset) return CommandResult::failure("'" + path + "' is a folder, not an asset");
+             } else if (!fs::is_regular_file(asset, ec)) {
+                 return CommandResult::failure("'" + path + "' is not there");
+             }
+             const fs::path target = asset_picture_target(*root, path, folder_asset);
+             std::optional<std::string> next;
+             if (!clear) {
+                 u32 width = 0, height = 0;
+                 std::vector<u8> rgba;
+                 std::string why;
+                 if (view) {
+                     rgba = take_view(state, width, height);
+                     if (rgba.empty()) return CommandResult::failure("there is no view to take a picture of here");
+                 } else {
+                     const fs::path given = path_from_utf8(args["from"].get<std::string>());
+                     rgba = read_picture(given.is_absolute() ? given : *root / given, width, height, why);
+                     if (rgba.empty()) return CommandResult::failure(why.empty() ? "the picture could not be read" : why);
+                 }
+                 std::string png = fitted_png(width, height, rgba);
+                 if (png.empty()) return CommandResult::failure("the picture could not be made");
+                 next = std::move(png);
+             } else if (!fs::exists(target, ec)) {
+                 return CommandResult::failure("'" + path + "' has no picture of its own");
+             }
+             std::optional<std::string> before;
+             if (fs::exists(target, ec)) {
+                 const std::optional<std::vector<u8>> old = read_binary_file(target);
+                 if (!old) return CommandResult::failure("its picture there now could not be read");
+                 before = std::string(old->begin(), old->end());
+             }
+             if (!put_picture(state, target, next)) return CommandResult::failure("could not write " + path_to_utf8(target));
+             context.record({[&state, target, before] { (void)put_picture(state, target, before); },
+                             [&state, target, next] { (void)put_picture(state, target, next); }});
+             std::optional<std::string> shown = path_under(target, *root);
+             return CommandResult::success({{"picture", shown ? *shown : path_to_utf8(target)}, {"cleared", clear}});
          }});
 
     add(registry,

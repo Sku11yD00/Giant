@@ -429,6 +429,8 @@ PackageResult package_game(const PackageRequest& request) {
         const fs::path within = fs::relative(file, request.world, ec);
         if (ec) return fail("the world's folder could not be read through");
         const std::string place = slashed(within);
+        // The editor's pictures of the world for its Assets panel (asset_index.h): not the game's.
+        if (place == k_folder_picture || place == k_folder_snapshot) continue;
         if (!add(file, "world/" + place)) return fail(why);
         mods_scripts = mods_scripts || (ascii_lower(place).starts_with("mods/") && extension_of(file) == ".dll");
     }

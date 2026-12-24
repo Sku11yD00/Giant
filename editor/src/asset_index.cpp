@@ -6,6 +6,7 @@
 #include <chrono>
 #include <initializer_list>
 #include <system_error>
+#include <unordered_map>
 #include <utility>
 
 namespace giant::editor {
@@ -125,7 +126,7 @@ AssetTypes default_asset_types() {
         return use;
     };
     types.add(std::move(model));
-    AssetType texture{"texture", "Texture", "IMG", {".png", ".jpg", ".jpeg", ".tga", ".bmp"}, 0xff4fae5b,
+    AssetType texture{"texture", "Texture", "IMG", {".png", ".jpg", ".jpeg", ".tga", ".bmp", ".dds"}, 0xff4fae5b,
                       "An image a material can use as a map: drag it onto a thing to paint it.", "", "", "", nullptr, nullptr};
     // Dropped on a thing: its map of the kind the file's name says (a colour map shows as painted).
     texture.drop = [](const std::string& path, const AssetDrop& drop) {
@@ -153,6 +154,8 @@ AssetTypes default_asset_types() {
         return AssetUse{"set_entity", std::move(args), std::move(label)};
     };
     types.add(std::move(texture));
+    types.add({"hdr", "HDR image", "HDR", {".hdr", ".exr"}, 0xff2f9fd8,
+               "A high dynamic range picture (Radiance HDR or OpenEXR), as a sky's or a light's is.", "", "", "", nullptr, nullptr});
     types.add({"sound", "Sound", "SND", {".wav"}, 0xff3cb8e0, "A sound (WAV).", "", "", "", nullptr, nullptr});
     types.add({"script", "Script", "C#", {".cs"}, 0xffb05fa8, "A C# script.", "", "", "", nullptr, nullptr});
     AssetType world{"world", "World", "WLD", {}, 0xff3c6ee0, "A world (a folder holding world.json): double-click to open it.",
@@ -161,6 +164,22 @@ AssetTypes default_asset_types() {
     types.add(std::move(world));
     types.add({"data", "Data", "{}", {".json"}, 0xff8c8c8c, "A text data file (JSON).", "", "", "", nullptr, nullptr});
     return types;
+}
+
+std::filesystem::path asset_picture_file(const std::filesystem::path& root, const AssetEntry& entry) {
+    const std::filesystem::path asset = root / path_from_utf8(entry.path);
+    switch (entry.picture) {
+    case AssetPicture::beside: return asset_picture_target(root, entry.path, false);
+    case AssetPicture::own: return asset / path_from_utf8(std::string(k_folder_picture));
+    case AssetPicture::snapshot: return asset / path_from_utf8(std::string(k_folder_snapshot));
+    case AssetPicture::none: break;
+    }
+    return {};
+}
+
+std::filesystem::path asset_picture_target(const std::filesystem::path& root, const std::string& path, bool folder_asset) {
+    if (folder_asset) return root / path_from_utf8(path) / path_from_utf8(std::string(k_folder_picture));
+    return root / path_from_utf8(path + std::string(k_picture_suffix));
 }
 
 std::optional<AssetUse> asset_use(const AssetType& type, const std::string& path, const DVec3& ahead) {
@@ -271,6 +290,7 @@ AssetIndex scan_assets(const std::filesystem::path& root, const AssetTypes& type
             i64 modified = 0;
         };
         std::vector<Found> found;
+        std::unordered_map<std::string, i64> pictures; // assets' own pictures here, by the asset's name
         for (; it != fs::directory_iterator{}; it.increment(error)) {
             if (error || stopped()) break;
             const fs::directory_entry& e = *it;
@@ -283,12 +303,21 @@ AssetIndex scan_assets(const std::filesystem::path& root, const AssetTypes& type
             if (kind == fs::file_type::directory) {
                 f.folder = true;
             } else if (kind == fs::file_type::regular) {
-                if (!types.for_file(f.name) || f.name == "giant_assets.json") continue; // (the browser's own notes)
+                const bool picture = f.name.size() > k_picture_suffix.size() &&
+                                     ascii_lower(std::string_view(f.name).substr(f.name.size() - k_picture_suffix.size())) == k_picture_suffix;
+                if (!picture && (!types.for_file(f.name) || f.name == "giant_assets.json")) continue; // (the browser's own notes)
                 std::error_code size_error, time_error; // (the entry's own: read with the listing where the system gives them)
                 const uintmax_t bytes = e.file_size(size_error);
                 const fs::file_time_type when = e.last_write_time(time_error);
                 f.bytes = size_error ? 0 : static_cast<u64>(bytes);
                 f.modified = time_error ? 0 : std::chrono::duration_cast<std::chrono::seconds>(when.time_since_epoch()).count();
+                if (picture) {
+                    // Another asset's picture, not an asset itself (its time to the file clock's tick: one
+                    // set again within the second is still a new picture).
+                    pictures[f.name.substr(0, f.name.size() - k_picture_suffix.size())] =
+                        time_error ? 1 : std::max<i64>(1, static_cast<i64>(when.time_since_epoch().count()));
+                    continue;
+                }
             } else {
                 continue;
             }
@@ -316,7 +345,17 @@ AssetIndex scan_assets(const std::filesystem::path& root, const AssetTypes& type
                         index.truncated = true;
                         break;
                     }
-                    index.entries.push_back({std::move(path), name_at, folder, *marked, 0, 0});
+                    AssetEntry entry{std::move(path), name_at, folder, *marked, 0, 0, AssetPicture::none, 0};
+                    // Its own picture, else the snapshot saving it last made.
+                    for (const auto& [file, kind] : {std::pair{k_folder_picture, AssetPicture::own}, std::pair{k_folder_snapshot, AssetPicture::snapshot}}) {
+                        std::error_code picture_error;
+                        const fs::file_time_type when = fs::last_write_time(where / path_from_utf8(f.name) / path_from_utf8(std::string(file)), picture_error);
+                        if (picture_error) continue;
+                        entry.picture = kind;
+                        entry.picture_modified = std::max<i64>(1, static_cast<i64>(when.time_since_epoch().count()));
+                        break;
+                    }
+                    index.entries.push_back(std::move(entry));
                     continue;
                 }
                 if (index.folders.size() >= limits.folders) {
@@ -333,7 +372,10 @@ AssetIndex scan_assets(const std::filesystem::path& root, const AssetTypes& type
                 index.truncated = true;
                 break;
             }
-            index.entries.push_back({std::move(path), name_at, folder, *types.for_file(f.name), f.bytes, f.modified});
+            const auto picture = pictures.find(f.name);
+            index.entries.push_back({std::move(path), name_at, folder, *types.for_file(f.name), f.bytes, f.modified,
+                                     picture != pictures.end() ? AssetPicture::beside : AssetPicture::none,
+                                     picture != pictures.end() ? picture->second : 0});
         }
     }
     // Entries by folder (breadth-first order), then name; counts up the tree.
@@ -375,7 +417,10 @@ bool AssetIndex::same_files(const AssetIndex& other) const {
     for (usize i = 0; i < entries.size(); ++i) {
         const AssetEntry& a = entries[i];
         const AssetEntry& b = other.entries[i];
-        if (a.path != b.path || a.bytes != b.bytes || a.modified != b.modified || a.type != b.type) return false;
+        if (a.path != b.path || a.bytes != b.bytes || a.modified != b.modified || a.type != b.type || a.picture != b.picture ||
+            a.picture_modified != b.picture_modified) {
+            return false;
+        }
     }
     for (usize i = 0; i < folders.size(); ++i) {
         if (folders[i].path != other.folders[i].path) return false;
