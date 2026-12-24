@@ -13137,7 +13137,8 @@ as standing still.
   the flat colours. A solid surface (no leaf, blade, strand or puff) whose
   levels' voxels do not face its way (the ground at a trunk's foot) takes
   what trust is missing from the lit voxels side on to it, each blend's
-  first level's (those facing away stay out: not a wall's other side), so
+  first level's (those facing away stay out: not a wall's other side), and
+  no brighter than the sky's light it takes the place of, so
   shaded ground there is not lit by the sky. Far voxels use their own light word.
 - Lit views (and the voxel view, which then shows voxels with their own
   light) with `voxel_world` on; the debug view `lighting` is the lit view

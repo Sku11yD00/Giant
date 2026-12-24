@@ -390,11 +390,16 @@ void bounce_add(float4 got, inout float3 sum, inout float have) {
 }
 
 // What trust a blend still lacks, from its first level's lit voxels side on
-// to the surface (bounce_on_level's `around`).
-void bounce_beside(float4 around, inout float3 sum, inout float have) {
+// to the surface (bounce_on_level's `around`), no brighter than the sky's
+// light it takes the place of (`open`): it only ever darkens. (A thin
+// wall's voxel holds the light of its sunlit outer face: left as it was, a
+// ceiling's edge beside it shone; the owner's machine, 2026-12-23.)
+void bounce_beside(float4 around, float3 open, inout float3 sum, inout float have) {
     if (have < 1.0 && around.a >= 1e-4) {
         const float fill = (1.0 - have) * saturate(around.a * 4.0);
-        sum += fill * (around.rgb / around.a);
+        const float3 lit = around.rgb / around.a;
+        const float3 k_bright = float3(0.2126, 0.7152, 0.0722);
+        sum += fill * lit * min(1.0, dot(open, k_bright) / max(dot(lit, k_bright), 1e-6));
         have += fill;
     }
 }
@@ -412,8 +417,9 @@ void bounce_beside(float4 around, inout float3 sum, inout float have) {
 // level's of each blend: the light of the place, in shade if they are (not
 // a wall's other side: voxels facing away stay out). Left to the sky's
 // colours it showed a pale rim round every trunk in a shaded wood (the
-// owner's machine, 2026-12-23). No lookup more.
-float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, float3 p, float3 n, bool beside) {
+// owner's machine, 2026-12-23). No lookup more in the voxels; the sky's
+// light along `n` (`f`'s) where there is something to fill.
+float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, float3 n, bool beside) {
     ByteAddressBuffer levels = read_buffer(w.levels);
     ByteAddressBuffer pool = read_buffer(w.pool);
     ByteAddressBuffer table = read_buffer(w.table);
@@ -469,8 +475,14 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, float3 p, float3 n,
     }
     if (beside) {
         // (Each blend from its own first level, before the two are mixed: no step at a seam.)
-        bounce_beside(around, sum, have);
-        bounce_beside(around_up, sum_up, have_up);
+        const bool lacking = (have < 1.0 && around.a >= 1e-4) || (have_up < 1.0 && around_up.a >= 1e-4);
+        if (lacking) {
+            float3 open;
+            float3 unused;
+            ambient_light2(f, n, n, open, unused);
+            bounce_beside(around, open, sum, have);
+            bounce_beside(around_up, open, sum_up, have_up);
+        }
     }
     if (seam) {
         // (Trust-weighted light, so a level with nothing lit gives no colour.)

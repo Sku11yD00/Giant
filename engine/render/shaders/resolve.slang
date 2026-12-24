@@ -2359,7 +2359,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         } else if (own && g_bounce_pass && extras.bounce_on != 0u) {
             bounce = read_texture(extras.bounce).Load(int3(int2(pixel), 0));
         } else {
-            bounce = voxel_bounce(w, write_buffer(extras.gi_light), world, surface_n, !leaf && !lobes.hair);
+            bounce = voxel_bounce(w, write_buffer(extras.gi_light), f, world, surface_n, !leaf && !lobes.hair);
         }
     }
     if (own) {
@@ -2976,7 +2976,7 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
         }
         gs_bounce_vis[index] = vis;
         if (vis.x != 0u && bounce_surface(f, extras, at, p, pn, unused, solid)) {
-            light = voxel_bounce(w, write_buffer(extras.gi_light), p, pn, solid);
+            light = voxel_bounce(w, write_buffer(extras.gi_light), f, p, pn, solid);
             where = float4(p, asfloat(pack_vertex_normal(pn) | 1u)); // (never 0)
         }
         gs_bounce_light[index] = light;
@@ -3075,7 +3075,7 @@ void cs_bounce(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint i
         const uint who = gs_bounce_miss_pixel[index] & 63u;
         const bool solid = (gs_bounce_miss_pixel[index] & 64u) != 0u;
         const float4 bounce =
-            voxel_bounce(w, write_buffer(extras.gi_light), at.xyz, unpack_vertex_normal(asuint(at.w)), solid);
+            voxel_bounce(w, write_buffer(extras.gi_light), f, at.xyz, unpack_vertex_normal(asuint(at.w)), solid);
         const uint2 to = first + uint2(who % 8u, who / 8u);
         target[to] = float4(min(bounce.rgb, float3(60000.0, 60000.0, 60000.0)), bounce.w);
     }
