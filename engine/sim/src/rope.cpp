@@ -51,6 +51,7 @@ constexpr float k_moved_little = 0.6f; // metres: a line whose holds are moved n
 constexpr float k_drawn_pace = 0.5f; // of a piece's length a step: how fast a kept line's holds are walked to where they are held
 constexpr u32 k_drawn_steps = 90; // at most, its holds where they are held: a line kept where it lay is drawn after them without speed
 constexpr float k_came_along = 1.0e-3f; // metres: a solid no further than this from where it was in a moved line's space moved with it
+constexpr float k_hang_clear = 0.5f; // m of free rope over a solid from which one made hanging lands on it
 constexpr float k_lay_in = 5.0e-3f; // metres: a moved line's point whose way grazes a solid no deeper than this did not go through it
 constexpr float k_calm_from = 24.0f, k_calm_whole = 32.0f; // points: from where a line's length pass may add less speed, and none
 constexpr float k_mover_stretch = 1.05f;  // a solid that moves neither holds nor carries a point where a piece would be this much too long
@@ -1762,6 +1763,31 @@ void Ropes::thread(Line& line, const Vec3& up) {
         }
     }
     m_scratch_points.resize(n);
+    // A rope with a free end, made hanging from well above something (dropped onto a roof from the air), is not
+    // through it: from the last point clear above, the rest is folded back up along itself (each piece keeps its
+    // length) where that lies free, else gathered at that point, and falls onto what is under it from there.
+    // One made in or close over a solid (a lamp's chain out of a ceiling) still hangs through it.
+    if (!line.m_settings.hold_end && n > 1 && line.m_inverse_mass[n - 1] != 0.0f) {
+        u32 first = 1;
+        while (first < n && m_free[first] == 1) ++first;
+        float above = 0.0f;
+        for (u32 i = 1; i < first && i < n; ++i) above += length(line.m_points[i] - line.m_points[i - 1]);
+        if (first < n && m_free[0] == 1 && above > k_hang_clear) {
+            const Vec3 at = line.m_points[first - 1];
+            bool clear = true;
+            for (u32 k = first; k < n && clear; ++k) {
+                m_scratch_points[k] = at * 2.0f - line.m_points[k];
+                clear = is_free(m_scratch_points[k]);
+                const Vec3 from = k == first ? at : m_scratch_points[k - 1];
+                for (u32 q = 0; q < m_solids_near.size() && clear; ++q) clear = !crossed(m_solids_local[m_solids_near[q].local], from, m_scratch_points[k]);
+            }
+            for (u32 k = first; k < n; ++k) {
+                line.m_points[k] = clear ? m_scratch_points[k] : at;
+                line.m_previous[k] = line.m_points[k];
+                m_free[k] = 1;
+            }
+        }
+    }
     for (u32 i = 1; i < n; ++i) {
         if (m_free[i] == 1 || m_free[i - 1] != 1) continue;
         u32 j = i;
