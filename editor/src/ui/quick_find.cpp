@@ -2,6 +2,8 @@
 
 #include "giant/core/log.h"
 
+#include "look.h"
+
 #include <imgui.h>
 #include <imgui_internal.h>
 
@@ -139,7 +141,7 @@ void QuickFind::draw_find(float view_min_x, float view_min_y, float view_max_x) 
                     return;
                 }
                 if (i == m_pick && m_scroll_to_pick) ImGui::SetScrollHereY();
-                if (!h.detail.empty()) ImGui::SetItemTooltip("%s", h.detail.c_str());
+                if (!h.detail.empty()) item_note(h.detail);
                 ImGui::SetCursorPos(at);
                 ImGui::TextColored(kind_colour(h.kind), "%s", h.kind.c_str());
                 ImGui::SameLine(at.x + kind_w);

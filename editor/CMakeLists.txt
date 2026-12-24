@@ -1,3 +1,24 @@
+# The editor's fonts and icons (third_party/CMakeLists.txt), built in as
+# giant::editor::fonts::text() and the others (src/ui/editor_fonts.h), and
+# their licences copied beside the editor (licenses/, packaged with it).
+set(editor_font_sources)
+foreach(font IN ITEMS text bold icons)
+  string(TOUPPER ${font} upper)
+  set(font_cpp ${CMAKE_CURRENT_BINARY_DIR}/editor_font_${font}.cpp)
+  add_custom_command(
+    OUTPUT ${font_cpp}
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${GIANT_EDITOR_FONT_${upper}} -DOUTPUT=${font_cpp} -DNAME=${font}
+            -DNAMESPACE=editor::fonts -P ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+    DEPENDS ${GIANT_EDITOR_FONT_${upper}} ${PROJECT_SOURCE_DIR}/cmake/embed_file.cmake
+    VERBATIM)
+  list(APPEND editor_font_sources ${font_cpp})
+endforeach()
+add_library(giant_editor_fonts STATIC ${editor_font_sources})
+set_target_properties(giant_editor_fonts PROPERTIES POSITION_INDEPENDENT_CODE ON)
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/licenses)
+configure_file(${GIANT_EDITOR_LICENSE_ROBOTO} ${CMAKE_CURRENT_BINARY_DIR}/licenses/Roboto-Apache-2.0.txt COPYONLY)
+configure_file(${GIANT_EDITOR_LICENSE_LUCIDE} ${CMAKE_CURRENT_BINARY_DIR}/licenses/Lucide-ISC.txt COPYONLY)
+
 add_executable(giant_editor
   src/main.cpp
   src/animation_commands.cpp
@@ -154,8 +175,10 @@ add_executable(giant_editor
   src/ui/profiler_panel.cpp
   src/ui/asset_browser.cpp
   src/ui/quick_find.cpp
+  src/ui/theme.cpp
+  src/ui/look.cpp
 )
-target_link_libraries(giant_editor PRIVATE giant::core giant::platform giant::rhi giant::geometry giant::texture giant::render giant::world giant::sim giant::nav giant::audio giant::save giant::script
+target_link_libraries(giant_editor PRIVATE giant_editor_fonts giant::core giant::platform giant::rhi giant::geometry giant::texture giant::render giant::world giant::sim giant::nav giant::audio giant::save giant::script
                       giant::ui giant::ai third_party::imgui third_party::imguizmo)
 # The main thread's stack: 8 MB as on Linux, not Windows' 1 MB. run() keeps the editor's whole state
 # on it, and a GPU driver compiling a large shader on the calling thread (the software adapter does)
@@ -355,6 +378,7 @@ if(GIANT_BUILD_TESTS)
     tests/test_translations.cpp
     tests/test_player_keys.cpp
     tests/test_profiler.cpp
+    tests/test_theme.cpp
     tests/test_soundscape.cpp tests/test_look_zones.cpp
                  src/scene_commands.cpp src/terrain_commands.cpp src/terrain_meshes.cpp src/ground_relief.cpp src/ground_scan.cpp src/far_ground.cpp src/terrain_brush_tool.cpp src/viewport_camera.cpp
                  src/scatter_brush_tool.cpp src/path_draw_tool.cpp src/road_meshes.cpp src/road_scars.cpp
@@ -368,8 +392,8 @@ if(GIANT_BUILD_TESTS)
                  src/live_snapshot.cpp src/snapshot_commands.cpp
                  src/sound_commands.cpp
                  src/look_zone_commands.cpp
-                 src/profiler.cpp src/profiler_commands.cpp)
-  target_link_libraries(giant_editor_tests PRIVATE giant::core giant::platform giant::rhi giant::geometry giant::texture
+                 src/profiler.cpp src/profiler_commands.cpp src/ui/theme.cpp)
+  target_link_libraries(giant_editor_tests PRIVATE giant_editor_fonts giant::core giant::platform giant::rhi giant::geometry giant::texture
                         giant::render giant::world giant::sim giant::nav giant::audio giant::save giant::ui giant::ai giant::test_main)
   target_include_directories(giant_editor_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/geometry/tests) # gltf_test_files.h
   giant_apply_warnings(giant_editor_tests)

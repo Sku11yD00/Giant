@@ -20,6 +20,10 @@ pinned to an exact version and listed here before it is used.
 | [stb_image](https://github.com/nothings/stb) | 2.30 (`f58f558`, SHA-256 pinned) | public domain or MIT | texture (decodes PNG, JPEG, TGA, BMP for the cooker) | photoreal part 3a-3 |
 | [bc7enc_rdo](https://github.com/richgel999/bc7enc_rdo) (rgbcx, bc7enc, bc7decomp only) | `b943862` (SHA-256 pinned) | MIT or public domain | texture (BC1, BC4, BC5, BC7 block encoding; decoding in tests) | photoreal part 3a-3 |
 | [zstd](https://github.com/facebook/zstd) (library sources only, no assembly) | 1.5.7 (`f8745da`) | BSD (dual BSD or GPLv2; used under BSD) | texture (.gtex levels compressed on disk) | smaller texture files |
+| [Roboto](https://github.com/googlefonts/roboto) Regular and Medium (the editor's text) | 2.138 (`ab4876f`, SHA-256 pinned) | Apache 2.0 | editor only (never shipped in a game) | editor redesign piece 1 |
+| [Lucide](https://github.com/lucide-icons/lucide) icon font (`lucide-static`) | 1.96.0 (npm archive, SHA-256 pinned) | ISC (the OpenBSD licence, equivalent to two-clause BSD), and MIT for the icons it took from Feather | editor only (icons for buttons, tabs and lists) | editor redesign piece 1 |
+
+Their licence texts are copied to `licenses/` beside the editor and packaged with it.
 
 The editor's chat with Claude (`scripts/Giant.Chat`, C#; the editor only,
 never part of a game) takes these from NuGet, pinned by exact version and
