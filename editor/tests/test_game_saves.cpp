@@ -22,6 +22,8 @@
 #include "../src/play_state.h"
 #include "../src/ragdoll_state.h"
 #include "../src/scatter_placer.h"
+#include "../src/trigger_state.h"
+#include "../src/use_state.h"
 #include "../src/walker_state.h"
 #include "../src/weather_state.h"
 #include "../src/world_streaming.h"
@@ -35,6 +37,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <thread>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -648,6 +652,343 @@ GIANT_TEST("game saves: the player is put back as it was: on a wall, in the air,
                 std::ofstream(e.path(), std::ios::binary) << "{\"feet\": [0, 0, 0]}"; // (missing keys: refused)
         }
         GIANT_CHECK(!run("load_game", {{"slot", "air"}, {"wait", true}}).ok);
+    }
+    std::error_code error;
+    std::filesystem::remove_all(folder, error);
+}
+
+GIANT_TEST("game saves: a use point and a trigger zone that work once stay used after a load; counts, switches and cooldowns come back") {
+    const std::filesystem::path folder = fresh_folder();
+    {
+        PhysicsState physics;
+        PlayState play{physics};
+        WorldStreaming streaming;
+        GameSaves saves;
+        UseState uses;
+        TriggerState triggers;
+        EditorState state;
+        state.physics = &physics;
+        state.play = &play;
+        state.world = &streaming;
+        state.saves = &saves;
+        state.uses = &uses;
+        state.triggers = &triggers;
+        ai::CommandRegistry commands;
+        register_scene_commands(commands, state);
+        register_physics_commands(commands, state);
+        register_save_commands(commands, state);
+        const auto run = [&](const char* name, const Json& args = Json::object()) {
+            return commands.execute(name, args, {});
+        };
+        world::Scene& scene = state.scene;
+        world::Entity floor;
+        floor.shape = world::Shape::plane;
+        floor.transform.position = {32.0, 0.0, 32.0};
+        floor.transform.scale = {60.0f, 1.0f, 60.0f};
+        scene.add(floor);
+        // Where the player stands: a lever that works once (the nearest, so it is the one shown), a bell with a
+        // cooldown, a button the game turns off; a gate zone that fires once (with a command, to be counted), a
+        // zone that fires each time with a way out, and an alarm the game turns off.
+        const auto point = [&](const char* name, bool once, float cooldown, double off, float reach) {
+            world::UsePoint u;
+            u.name = name;
+            u.position = {20.0 + off, 1.0, 32.0};
+            u.reach = reach;
+            u.once = once;
+            u.cooldown = cooldown;
+            u.look = false;
+            u.through_walls = true;
+            scene.uses.push_back(u);
+        };
+        point("lever", true, 0.0f, 0.0, 50.0f);
+        point("bell", false, 30.0f, 3.0, 50.0f);
+        point("button", false, 0.0f, 6.0, 50.0f);
+        const world::TriggerAction counted{"stop_sounds", "{}"}; // (not known here: asked for and counted all the same)
+        const auto zone = [&](const char* name, bool once, double x, float cooldown) {
+            world::TriggerZone z;
+            z.name = name;
+            z.position = {x, 1.0, 32.0};
+            z.size = {30.0f, 30.0f, 30.0f};
+            z.once = once;
+            z.cooldown = cooldown;
+            z.on_enter.push_back(counted);
+            z.on_exit.push_back(counted);
+            scene.triggers.push_back(z);
+        };
+        zone("gate", true, 20.0, 0.0f);
+        zone("alarm", false, 20.0, 0.0f);
+        zone("room", false, 20.0, 0.0f);
+        {
+            // A camp off to one side that saves the game as he walks in, and then has one more thing to do; a
+            // shrine there that does the same when used.
+            world::TriggerZone camp;
+            camp.name = "camp";
+            camp.position = {50.0, 1.0, 55.0};
+            camp.size = {6.0f, 6.0f, 6.0f};
+            camp.once = true;
+            camp.on_enter.push_back({"save_game", "{\"slot\": \"camp\"}"});
+            camp.on_enter.push_back(counted);
+            scene.triggers.push_back(camp);
+            world::UsePoint shrine;
+            shrine.name = "shrine";
+            shrine.position = {50.0, 1.0, 55.0};
+            shrine.reach = 2.5f;
+            shrine.once = true;
+            shrine.look = false;
+            shrine.through_walls = true;
+            shrine.actions.push_back({"save_game", "{\"slot\": \"shrine\"}"});
+            shrine.actions.push_back(counted);
+            scene.uses.push_back(shrine);
+        }
+        // And a crowd of others far off, to be saved used, turned and cooling: with these as many as a scene may hold.
+        const u32 crowd_uses = static_cast<u32>(world::k_max_uses) - 4, crowd_zones = static_cast<u32>(world::k_max_triggers) - 4;
+        for (u32 i = 0; i < std::max(crowd_uses, crowd_zones); ++i) {
+            char name[32];
+            std::snprintf(name, sizeof(name), "point %04u", static_cast<unsigned>(i));
+            if (i < crowd_uses) point(name, i % 2 == 0, 0.0f, 5000.0 + 10.0 * i, 1.0f);
+            std::snprintf(name, sizeof(name), "zone %04u", static_cast<unsigned>(i));
+            if (i < crowd_zones) {
+                world::TriggerZone z;
+                z.name = name;
+                z.position = {5000.0 + 10.0 * i, 1.0, 5000.0};
+                scene.triggers.push_back(z);
+            }
+        }
+        GIANT_CHECK(streaming.create(folder, scene, state.scene_generation, {}).error.empty());
+        // (As the editor's frame: with nothing playing, what a play held of them is dropped every frame.)
+        const auto frame = [&] {
+            play.before_step(scene, state.camera, state.scene_generation, 1.0 / 60.0);
+            physics.update(scene, scene.take_changes(), 1.0 / 60.0);
+            play.after_step(state.camera, 1.0 / 60.0);
+            saves.update(state, 1.0 / 60.0);
+            if (play.playing() && play.player()) {
+                UseWatch watch;
+                watch.eyes = play.player()->position;
+                uses.update(scene, watch, 1.0 / 60.0);
+                TriggerWatch in;
+                in.player = play.player()->position;
+                triggers.update(scene, in, commands, 1.0 / 60.0);
+            } else {
+                uses.stop();
+                triggers.stop();
+            }
+        };
+        const auto settle = [&] {
+            for (int i = 0; i < 30 && play.waiting_for_ground(); ++i) frame();
+            frame();
+            frame();
+        };
+        // A load as the game's: not waited for, the frames going on while it comes in.
+        const auto load = [&](const char* slot) {
+            const ai::CommandResult r = run("load_game", {{"slot", slot}});
+            for (int i = 0; i < 2000 && saves.busy(); ++i) {
+                frame();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            return r.ok && !saves.busy();
+        };
+        frame();
+        state.camera.position = {20.0, 5.0, 32.0};
+        GIANT_CHECK(run("play", {{"on", true}}).ok);
+        GIANT_CHECK(triggers.set_enabled(scene, "alarm", false)); // (before he is in it)
+        GIANT_CHECK(uses.set_enabled(scene, "button", false));
+        settle();
+        // He stands in the gate and the room: each has fired, its command run. The lever can be used.
+        GIANT_CHECK(triggers.zone("gate") != nullptr && triggers.zone("gate")->fired_once && triggers.zone("gate")->enters == 1);
+        GIANT_CHECK(triggers.zone("room")->enters == 1 && triggers.runs() == 2);
+        GIANT_CHECK(uses.shown() == "lever");
+        // Saved before he pulls it.
+        GIANT_CHECK(run("save_game", {{"slot", "before"}, {"wait", true}}).ok);
+        GIANT_CHECK(uses.press(scene, commands));
+        frame();
+        GIANT_CHECK(uses.point("lever")->fired_once && uses.point("lever")->used == 1 && uses.shown() == "bell");
+        GIANT_CHECK(uses.press(scene, commands)); // the bell: cooling now for half a minute
+        frame();
+        GIANT_CHECK(uses.shown().empty()); // (the button is off)
+        // The crowd, each its own way. What is expected back, by name as kept() gives them.
+        std::vector<UseState::Kept> want_uses;
+        std::vector<TriggerState::Kept> want_zones;
+        for (u32 i = 0; i < std::max(crowd_uses, crowd_zones); ++i) {
+            char name[32];
+            if (i < crowd_uses) {
+                std::snprintf(name, sizeof(name), "point %04u", static_cast<unsigned>(i));
+                // (Some only used, some only turned, some only cooling: each alone is worth keeping.)
+                UseState::Kept u{name, i % 4 == 0, i % 4 == 1 ? std::optional<bool>(i % 8 == 1) : std::nullopt, i % 4 == 2 ? u64{i} * 1000003u : 0u, i % 4 == 3 ? 2.5 * i : 0.0};
+                uses.restore(u);
+                want_uses.push_back(u);
+            }
+            if (i < crowd_zones) {
+                std::snprintf(name, sizeof(name), "zone %04u", static_cast<unsigned>(i));
+                TriggerState::Kept z{name, i % 2 == 1, i % 4 == 0 ? std::optional<bool>(i % 8 == 0) : std::nullopt, u64{i} + 1, u64{i} * 7u, i % 7 == 0 ? 1.25 * i : 0.0, false};
+                triggers.restore(z);
+                want_zones.push_back(z);
+            }
+        }
+        want_uses.push_back({"lever", true, std::nullopt, 1, 0.0});
+        want_uses.push_back({"bell", true, std::nullopt, 1, 30.0});
+        want_uses.push_back({"button", false, false, 0, 0.0});
+        want_zones.push_back({"gate", true, std::nullopt, 1, 0, 0.0, true});
+        want_zones.push_back({"alarm", false, false, 0, 0, 0.0, false});
+        want_zones.push_back({"room", true, std::nullopt, 1, 0, 0.0, true});
+        std::sort(want_uses.begin(), want_uses.end(), [](const auto& x, const auto& y) { return x.name < y.name; });
+        std::sort(want_zones.begin(), want_zones.end(), [](const auto& x, const auto& y) { return x.name < y.name; });
+        // (`slow`: how far a cooldown may have run on, seconds.)
+        const auto same = [&](double slow) {
+            const std::vector<UseState::Kept> now_uses = uses.kept();
+            const std::vector<TriggerState::Kept> now_zones = triggers.kept();
+            bool all = now_uses.size() == want_uses.size() && now_zones.size() == want_zones.size();
+            for (usize i = 0; all && i < now_uses.size(); ++i) {
+                const UseState::Kept& x = now_uses[i];
+                const UseState::Kept& y = want_uses[i];
+                all = x.name == y.name && x.fired_once == y.fired_once && x.enabled == y.enabled && x.used == y.used && x.quiet_for <= y.quiet_for + 1e-9 &&
+                      x.quiet_for >= y.quiet_for - slow;
+                if (!all) std::printf("    use point %s differs\n", y.name.c_str());
+            }
+            for (usize i = 0; all && i < now_zones.size(); ++i) {
+                const TriggerState::Kept& x = now_zones[i];
+                const TriggerState::Kept& y = want_zones[i];
+                all = x.name == y.name && x.fired_once == y.fired_once && x.enabled == y.enabled && x.enters == y.enters && x.exits == y.exits &&
+                      x.occupied == y.occupied && x.quiet_for <= y.quiet_for + 1e-9 && x.quiet_for >= y.quiet_for - slow;
+                if (!all) std::printf("    zone %s differs\n", y.name.c_str());
+            }
+            return all;
+        };
+        GIANT_CHECK(same(0.1));
+        GIANT_CHECK(run("save_game", {{"slot", "after"}, {"wait", true}}).ok);
+        const u64 ran_by_then = triggers.runs();
+        // Stopped: forgotten. Loaded: as it was, for the play the load starts.
+        GIANT_CHECK(run("play", {{"on", false}}).ok);
+        frame();
+        GIANT_CHECK(uses.kept().empty() && triggers.kept().empty());
+        GIANT_CHECK(load("after") && play.playing());
+        settle();
+        GIANT_CHECK(same(2.0));
+        // The lever stays pulled, the bell still cools, the button is still off: nothing can be used.
+        GIANT_CHECK(uses.shown().empty() && !uses.press(scene, commands));
+        // The gate and the room do not fire again though he stands in them (no command of theirs ran), the alarm stays off.
+        GIANT_CHECK(triggers.zone("gate")->enters == 1 && triggers.zone("room")->enters == 1 && triggers.runs() == ran_by_then);
+        GIANT_CHECK(triggers.zone("alarm")->enters == 0 && !triggers.enabled(scene.triggers[1]) && !uses.enabled(scene.uses[2]));
+        // The bell's cooldown runs out when its time has passed, not before and not never.
+        uses.hide(25.0);
+        frame();
+        GIANT_CHECK(uses.shown().empty());
+        uses.hide(6.0);
+        frame();
+        GIANT_CHECK(uses.shown() == "bell");
+        // He walks out of the room: its exit fires, though he went in before the save. (The gate's too.)
+        GIANT_CHECK(run("travel_player", {{"position", {50.0, 3.0, 32.0}}}).ok);
+        settle();
+        frame();
+        GIANT_CHECK(triggers.zone("room")->exits == 1 && triggers.zone("gate")->exits == 1 && triggers.runs() == ran_by_then + 2);
+        // The save from before he pulled it: the lever can be pulled, once.
+        u64 ran_before = triggers.runs();
+        GIANT_CHECK(load("before") && play.playing());
+        settle();
+        GIANT_CHECK(uses.shown() == "lever" && uses.point("lever") == nullptr);
+        GIANT_CHECK(triggers.zone("gate")->fired_once && triggers.zone("gate")->enters == 1 && triggers.runs() == ran_before);
+        GIANT_CHECK(uses.press(scene, commands));
+        frame();
+        GIANT_CHECK(uses.shown() == "bell" && uses.point("lever")->used == 1);
+        // A save from before this was kept (written with neither known): loads, as a new game's.
+        state.uses = nullptr;
+        state.triggers = nullptr;
+        GIANT_CHECK(run("save_game", {{"slot", "old"}, {"wait", true}}).ok);
+        state.uses = &uses;
+        state.triggers = &triggers;
+        ran_before = triggers.runs();
+        GIANT_CHECK(load("old") && play.playing());
+        settle();
+        // (All three zones fire: the alarm too, nothing having turned it off.)
+        GIANT_CHECK(uses.shown() == "lever" && triggers.zone("gate")->enters == 1 && triggers.runs() == ran_before + 3);
+        // He walks into the camp: it saves the game with one of its commands still to run. That save has the camp
+        // as not yet fired, so a load of it runs them all (kept as fired, the last would never run again).
+        const auto idle = [&] {
+            for (int i = 0; i < 2000 && saves.busy(); ++i) {
+                frame();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        };
+        GIANT_CHECK(run("travel_player", {{"position", {50.0, 3.0, 55.0}}}).ok);
+        settle();
+        idle();
+        GIANT_CHECK(triggers.zone("camp")->fired_once && triggers.zone("camp")->enters == 1);
+        ran_before = triggers.runs();
+        GIANT_CHECK(load("camp") && play.playing());
+        settle();
+        idle();
+        GIANT_CHECK(triggers.zone("camp")->enters == 2 && triggers.runs() == ran_before + 2);
+        // The shrine, used: the same. Its save has it as not used, so after a load it can be used again; a save
+        // made after its actions are through has it used.
+        GIANT_CHECK(uses.shown() == "shrine" && uses.press(scene, commands));
+        idle();
+        frame();
+        GIANT_CHECK(uses.shown() != "shrine" && uses.point("shrine")->used == 1 && uses.runs() >= 2);
+        GIANT_CHECK(run("save_game", {{"slot", "prayed"}, {"wait", true}}).ok);
+        GIANT_CHECK(load("shrine") && play.playing());
+        settle();
+        idle();
+        GIANT_CHECK(uses.shown() == "shrine" && (uses.point("shrine") == nullptr || uses.point("shrine")->used == 0));
+        GIANT_CHECK(load("prayed") && play.playing());
+        settle();
+        idle();
+        GIANT_CHECK(uses.shown() != "shrine" && uses.point("shrine")->fired_once && uses.point("shrine")->used == 1);
+        // Saved with nothing playing over a slot that had it all: none is kept, and none comes back.
+        GIANT_CHECK(run("play", {{"on", false}}).ok);
+        frame();
+        GIANT_CHECK(run("save_game", {{"slot", "after"}, {"wait", true}}).ok);
+        GIANT_CHECK(load("after"));
+        frame();
+        GIANT_CHECK(uses.kept().empty() && triggers.kept().empty());
+        // A bad section is refused whole, each way it can be bad; the most a scene may hold is taken.
+        std::string too_many = "{\"zones\": [], \"uses\": [", just_enough;
+        for (usize i = 0; i <= world::k_max_uses; ++i) {
+            if (i == world::k_max_uses) just_enough = too_many + "]}";
+            too_many += std::string(i > 0 ? "," : "") + "{\"name\": \"n" + std::to_string(i) + "\", \"fired\": true}";
+        }
+        too_many += "]}";
+        const std::string long_name(world::k_max_name_bytes + 1, 'n');
+        const std::string bad[] = {
+            "{\"uses\": 3}",
+            "{\"uses\": [], \"zones\": [], \"more\": 1}",
+            "{\"uses\": [{\"fired\": true}]}",
+            "{\"uses\": [{\"name\": \"\", \"fired\": true}]}",
+            "{\"uses\": [{\"name\": \"" + long_name + "\", \"fired\": true}]}",
+            "{\"uses\": [{\"name\": \"a\"}]}",
+            "{\"uses\": [{\"name\": \"a\", \"fired\": 1}]}",
+            "{\"uses\": [{\"name\": \"a\", \"fired\": true, \"used\": -1}]}",
+            "{\"uses\": [{\"name\": \"a\", \"fired\": true, \"used\": 1.5}]}",
+            "{\"uses\": [{\"name\": \"a\", \"fired\": true, \"used\": 9007199254740994}]}",
+            "{\"uses\": [{\"name\": \"a\", \"fired\": true, \"quiet\": -1}]}",
+            "{\"uses\": [{\"name\": \"a\", \"fired\": true, \"quiet\": 1e10}]}",
+            "{\"uses\": [{\"name\": \"a\", \"fired\": true, \"enabled\": 1}]}",
+            "{\"uses\": [{\"name\": \"a\", \"fired\": true, \"exits\": 1}]}",
+            "{\"uses\": [{\"name\": \"a\", \"fired\": true, \"inside\": true}]}",
+            "{\"zones\": [{\"name\": \"a\", \"fired\": true, \"used\": 1}]}",
+            "{\"zones\": [{\"name\": \"a\", \"fired\": true, \"inside\": 1}]}",
+            "{\"zones\": [3]}",
+            too_many,
+        };
+        const auto with_section = [&](const std::string& text) {
+            usize written = 0;
+            for (const auto& e : std::filesystem::directory_iterator(folder / "saves" / "after" / "sections")) {
+                if (e.path().filename().string().rfind("used.", 0) != 0) continue;
+                std::ofstream(e.path(), std::ios::binary) << text;
+                ++written;
+            }
+            GIANT_CHECK(written >= 1); // (the slot was saved twice: both of its copies)
+            return run("load_game", {{"slot", "after"}, {"wait", true}}).ok;
+        };
+        for (const std::string& text : bad) {
+            const bool refused = !with_section(text);
+            if (!refused) std::printf("    taken, and should not be: %.80s\n", text.c_str());
+            GIANT_CHECK(refused);
+        }
+        GIANT_CHECK(with_section(just_enough));
+        GIANT_CHECK(with_section("{}"));
+        GIANT_CHECK(with_section("{\"uses\": [{\"name\": \"a\", \"fired\": true, \"used\": 9007199254740992, \"quiet\": 1e9, \"enabled\": false}], "
+                                 "\"zones\": [{\"name\": \"a\", \"fired\": false, \"enters\": 2, \"exits\": 1, \"inside\": true}]}"));
+        frame();
+        GIANT_CHECK(uses.kept().empty() && triggers.kept().empty()); // (nothing plays: none of it is taken up)
     }
     std::error_code error;
     std::filesystem::remove_all(folder, error);

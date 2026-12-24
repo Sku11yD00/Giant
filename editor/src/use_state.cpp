@@ -55,6 +55,30 @@ void UseState::stop() {
     m_sight_checks = 0;
     m_scene = 0;
     m_asked = false;
+    m_pressing.clear();
+    m_pressing_left = 0;
+}
+
+std::vector<UseState::Kept> UseState::kept() const {
+    std::vector<Kept> out;
+    for (const auto& [name, point] : m_points) {
+        const bool unfinished = m_pressing_left > 0 && name == m_pressing;
+        const double quiet_for = unfinished ? 0.0 : std::max(0.0, point.quiet_until - m_seconds);
+        const bool fired = point.fired_once && !unfinished;
+        const u64 used = unfinished && point.used > 0 ? point.used - 1 : point.used;
+        if (!fired && used == 0 && !point.enabled && quiet_for <= 0.0) continue;
+        out.push_back({name, fired, point.enabled, used, quiet_for});
+    }
+    std::sort(out.begin(), out.end(), [](const Kept& a, const Kept& b) { return a.name < b.name; });
+    return out;
+}
+
+void UseState::restore(const Kept& kept) {
+    Point& point = m_points[kept.name];
+    point.fired_once = kept.fired_once;
+    point.enabled = kept.enabled;
+    point.used = kept.used;
+    point.quiet_until = m_seconds + (std::isfinite(kept.quiet_for) ? std::max(0.0, kept.quiet_for) : 0.0);
 }
 
 void UseState::hide(double seconds) {
@@ -179,8 +203,11 @@ bool UseState::press(const world::Scene& scene, ai::CommandRegistry& commands, c
         m_shown.clear(); // (not shown again until it may be used again)
         m_shown_label.clear();
     }
+    m_pressing = used.name;
+    m_pressing_left = used.actions.size();
     for (const world::TriggerAction& a : used.actions) {
         if (may_run && !may_run()) break;
+        --m_pressing_left;
         Ran ran{used.name, a.command, false, {}};
         const ai::Json args = ai::Json::parse(a.args, nullptr, false);
         if (std::string why = trigger_action_refusal(a, args); !why.empty()) {
@@ -203,6 +230,8 @@ bool UseState::press(const world::Scene& scene, ai::CommandRegistry& commands, c
         m_last = std::move(ran);
         ++m_runs;
     }
+    m_pressing.clear();
+    m_pressing_left = 0;
     return true;
 }
 
