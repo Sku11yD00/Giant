@@ -3530,9 +3530,9 @@ GIANT_TEST("rope solids stress: ropes drawn back and forth across ridges of ever
     std::printf("    %u ropes dragged across a ridge and back: %u lie on the roof after, %u with a piece over 1.5 of its length (longest %.2f), %u in the roof (deepest %.4f m; %.4f m while dragged), %u under it (%.3f m at most), %u run through it, %u still awake, %llu resets\n",
                 made, lying, stretched, static_cast<double>(worst_piece), in_roof, static_cast<double>(worst_deep), static_cast<double>(worst_dragged), under, static_cast<double>(worst_under), through, awake,
                 static_cast<unsigned long long>(resets));
-    // (KNOWN: over the end of a thick slab on a steep roof a piece can rest a little over 1.5 of its length:
-    // 1.53, one rope of 1,440 over 24 seeds. None rests at twice: before, 30 to 39 of every 180 did, up to 42
-    // times.)
+    // (KNOWN: over the end of a thick slab on a steep roof a piece can still rest between 1.5 and 2 of its
+    // length: 1.53 and 1.87 seen, two ropes of 1,900 over 32 seeds. None rests at twice: before, 30 to 39 of
+    // every 180 were over 1.5, up to 42 times.)
     GIANT_CHECK(stretched <= made / 100 + 1 && worst_piece < 2.0f && in_roof == 0 && worst_dragged < 0.002f && under == 0 && through == 0 && awake == 0 && resets == 0 && lying * 2 >= made);
 }
 
