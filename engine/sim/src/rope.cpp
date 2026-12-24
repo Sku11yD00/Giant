@@ -926,16 +926,36 @@ void Ropes::wake_near(const RopeSolid& solid) {
     }
 }
 
-bool Ropes::set_solid(world::EntityId id, const RopeSolid& solid) {
+usize Ropes::set_solids(world::EntityId id, std::span<const SolidPart> parts) {
+    // Those no longer among them go (few a placement loses at a time: looked up one by one).
+    for (auto it = m_solid_list.lower_bound({id, 0}); it != m_solid_list.end() && it->first.first == id;) {
+        const u32 part = it->first.second;
+        const bool stays = std::any_of(parts.begin(), parts.end(), [&](const SolidPart& p) { return p.part == part; });
+        if (stays) {
+            ++it;
+            continue;
+        }
+        wake_near(it->second);
+        it = m_solid_list.erase(it);
+    }
+    usize refused = 0;
+    for (const SolidPart& p : parts) refused += set_solid(id, p.solid, p.part) ? 0u : 1u;
+    return refused;
+}
+
+bool Ropes::set_solid(world::EntityId id, const RopeSolid& solid, u32 part) {
     RopeSolid s = solid;
     s.rotation = normalize(s.rotation);
     s.half = {std::fabs(s.half.x), std::fabs(s.half.y), std::fabs(s.half.z)};
     const bool good = std::isfinite(s.center.x) && std::isfinite(s.center.y) && std::isfinite(s.center.z) && finite(s.half) &&
                       std::isfinite(s.rotation.w) && std::isfinite(s.rotation.x) && std::isfinite(s.rotation.y) &&
                       std::isfinite(s.rotation.z) && std::max({s.half.x, s.half.y, s.half.z}) <= 1.0e6f;
-    const auto it = m_solid_list.find(id);
+    const auto it = m_solid_list.find({id, part});
     if (!good || (it == m_solid_list.end() && m_solid_list.size() >= k_max_rope_solids)) {
-        remove_solid(id);
+        if (it != m_solid_list.end()) {
+            wake_near(it->second);
+            m_solid_list.erase(it);
+        }
         return false;
     }
     if (it != m_solid_list.end()) {
@@ -944,17 +964,17 @@ bool Ropes::set_solid(world::EntityId id, const RopeSolid& solid) {
         wake_near(was); // what leant on it where it was
         it->second = s;
     } else {
-        m_solid_list.emplace(id, s);
+        m_solid_list.emplace(std::pair{id, part}, s);
     }
     wake_near(s);
     return true;
 }
 
 void Ropes::remove_solid(world::EntityId id) {
-    const auto it = m_solid_list.find(id);
-    if (it == m_solid_list.end()) return;
-    wake_near(it->second);
-    m_solid_list.erase(it);
+    for (auto it = m_solid_list.lower_bound({id, 0}); it != m_solid_list.end() && it->first.first == id;) {
+        wake_near(it->second);
+        it = m_solid_list.erase(it);
+    }
 }
 
 void Ropes::clear_solids() {

@@ -49,6 +49,7 @@
 #include <map>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace giant::sim {
@@ -107,7 +108,7 @@ struct RopeSolid {
 
 // The most solids kept (more are refused), and the most one line minds at
 // once (the nearest to where it lies, of those its length can reach).
-inline constexpr u32 k_max_rope_solids = 8192;
+inline constexpr u32 k_max_rope_solids = 32768; // (a town of houses, each a kit of pieces)
 inline constexpr u32 k_max_line_solids = 48;
 
 // A moving thing a rope cannot pass: a capsule in the world (the segment a
@@ -234,7 +235,7 @@ public:
         std::vector<Solid> m_solids;
         // Solids it was made (or moved) running through, in one face and out another:
         // it stays threaded through them, and they do not keep it out.
-        std::vector<world::EntityId> m_threaded;
+        std::vector<std::pair<world::EntityId, u32>> m_threaded; // (id, part)
         bool m_placed = true;       // made, put back at rest or moved since its solids were last gathered
         bool m_solids_stale = true; // a solid in its reach changed, or it did
         std::vector<u32> m_active; // scratch: those of them near enough to meet this step
@@ -272,8 +273,17 @@ public:
     void remove(world::EntityId id);
     void clear();
     // A solid added or changed (false: bad numbers or too many, and it is
-    // not kept), or taken away. Lines it could touch wake.
-    bool set_solid(world::EntityId id, const RopeSolid& solid);
+    // not kept), or taken away. Lines it could touch wake. One id may have
+    // many (`part`: a kit placement's pieces); remove_solid(id) takes all
+    // of them, and set_solids gives the whole of an id's at once: those
+    // not among `parts` go, those the same as before wake nothing (returns
+    // how many were refused).
+    struct SolidPart {
+        u32 part = 0;
+        RopeSolid solid;
+    };
+    bool set_solid(world::EntityId id, const RopeSolid& solid, u32 part = 0);
+    usize set_solids(world::EntityId id, std::span<const SolidPart> parts);
     void remove_solid(world::EntityId id);
     void clear_solids();
     usize solid_count() const { return m_solid_list.size(); }
@@ -332,10 +342,10 @@ private:
     u32 m_turn = 0;   // which waiting line moves next, when more are awake than the budget holds
     u32 m_turn_was = 0; // and which was first at the last step
     std::vector<std::pair<world::EntityId, Vec3>> m_waiting; // scratch: awake lines past the near half of the budget, and their wind
-    std::map<world::EntityId, RopeSolid> m_solid_list;
+    std::map<std::pair<world::EntityId, u32>, RopeSolid> m_solid_list; // by (id, part)
     struct NearSolid {
         float far = 0.0f;
-        world::EntityId id = 0;
+        std::pair<world::EntityId, u32> id{}; // (id, part)
         u32 local = 0; // which of m_solids_local
         bool operator<(const NearSolid& o) const { return far != o.far ? far < o.far : id < o.id; }
     };

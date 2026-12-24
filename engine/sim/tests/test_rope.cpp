@@ -1797,6 +1797,74 @@ GIANT_TEST("rope solids: a thin wall is not jumped at speed, a turned box and a 
     GIANT_CHECK(ropes.solid_count() == 0);
 }
 
+GIANT_TEST("rope solids: one id may have many (a kit's pieces): given whole, the same wake nothing, those left out go") {
+    // A line held at both ends whose sag lies on a table: the table is piece 3 of a house (id 7), which has a
+    // far wall (piece 9) and a ball (piece 0) too.
+    Ropes ropes;
+    world::RopeSettings s;
+    s.end = {4.0f, 0.0f, 0.0f};
+    s.slack = 1.5f;
+    s.thickness = 0.04f;
+    world::Transform high;
+    high.position = {0.0, 4.0, 0.0};
+    ropes.set(1, s, high);
+    RopeSolid table;
+    table.center = {2.0, 1.25, 0.0};
+    table.half = {0.7f, 1.25f, 1.0f};
+    RopeSolid wall = table;
+    wall.center = {300.0, 1.25, 0.0};
+    RopeSolid ball;
+    ball.center = {2.0, 0.6, 40.0};
+    ball.half = {0.6f, 0.6f, 0.6f};
+    ball.round = true;
+    std::vector<Ropes::SolidPart> house = {{3, table}, {9, wall}, {0, ball}};
+    GIANT_CHECK(ropes.set_solids(7, house) == 0 && ropes.solid_count() == 3);
+    const Ropes::Ground flat = [](double, double) { return std::optional<double>(0.0); };
+    const auto rest = [&] {
+        int f = 0;
+        for (; f < 60 * 40 && !(f > 10 && ropes.find(1)->asleep()); ++f) ropes.step(1.0 / 60.0, {}, {}, &flat);
+        return f < 60 * 40;
+    };
+    GIANT_CHECK(rest() && ropes.find(1)->touching() >= 4 && ropes.find(1)->solids() == 1 && deepest(ropes, 1, table) < 0.001f);
+    // Given again the same, in another order: nothing wakes. Its far piece moved: nothing here wakes either.
+    std::swap(house[0], house[2]);
+    GIANT_CHECK(ropes.set_solids(7, house) == 0 && ropes.solid_count() == 3 && ropes.find(1)->asleep());
+    house[1].solid.center.x = 310.0;
+    GIANT_CHECK(ropes.set_solids(7, house) == 0 && ropes.find(1)->asleep());
+    // Another id's piece 3 is another solid; taking that id away leaves this one's.
+    GIANT_CHECK(ropes.set_solid(8, wall, 3) && ropes.solid_count() == 4);
+    ropes.remove_solid(8);
+    GIANT_CHECK(ropes.solid_count() == 3 && ropes.find(1)->asleep());
+    // The table left out (come loose): gone, and the line wakes and hangs where it stood.
+    house.pop_back(); // (the table: swapped to the back)
+    GIANT_CHECK(ropes.set_solids(7, house) == 0 && ropes.solid_count() == 2 && !ropes.find(1)->asleep());
+    GIANT_CHECK(rest() && ropes.find(1)->solids() == 0 && ropes.find(1)->touching() == 0);
+    float lowest = 0.0f;
+    for (const Vec3& p : ropes.find(1)->points()) lowest = std::min(lowest, p.y);
+    GIANT_CHECK(lowest < -1.9f); // (its top was 1.5 m under the ends; the sag is 2.2 m)
+    // Back (put whole again): the line is lifted onto it.
+    house.push_back({3, table});
+    GIANT_CHECK(ropes.set_solids(7, house) == 0 && !ropes.find(1)->asleep());
+    GIANT_CHECK(rest() && ropes.find(1)->touching() >= 4 && deepest(ropes, 1, table) < 0.001f);
+    // A piece with bad numbers is refused and counted, and dropped if it was kept; the rest are kept.
+    house[0].solid.center.y = std::numeric_limits<double>::quiet_NaN(); // (the ball)
+    GIANT_CHECK(ropes.set_solids(7, house) == 1 && ropes.solid_count() == 2 && ropes.find(1)->asleep());
+    // None given: all of the id's go. An id that has none: nothing happens.
+    GIANT_CHECK(ropes.set_solids(7, {}) == 0 && ropes.solid_count() == 0 && !ropes.find(1)->asleep());
+    GIANT_CHECK(ropes.set_solids(99, {}) == 0);
+    ropes.remove_solid(99);
+    // Past the most kept, a placement's pieces are refused and counted; room made, they are taken.
+    for (u32 i = 0; i + 2 < k_max_rope_solids; ++i) {
+        RopeSolid far = wall;
+        far.center = {1000.0 + 3.0 * static_cast<double>(i % 4096), 0.0, 3.0 * static_cast<double>(i / 4096)};
+        GIANT_CHECK(ropes.set_solid(100, far, i));
+    }
+    house[0].solid = ball;
+    GIANT_CHECK(ropes.set_solids(7, house) == 1 && ropes.solid_count() == k_max_rope_solids);
+    ropes.remove_solid(100);
+    GIANT_CHECK(ropes.solid_count() == 2 && ropes.set_solids(7, house) == 0 && ropes.solid_count() == 3);
+}
+
 GIANT_TEST("rope solids: with more in reach than a line minds, it minds those where it lies, the same way every time") {
     const auto lie = [](std::vector<Vec3>& out) {
         Ropes ropes;

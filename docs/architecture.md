@@ -6527,8 +6527,19 @@ falls when the table is taken away (lines a changed solid could touch
 wake and gather their solids again; others are left asleep). Only its
 points are kept out: between two (15 cm) it cuts a corner by that much.
 A line minds the 48 solids nearest where it lies, of those its length
-can reach, and each step only those near its points; at most 8,192
-solids are kept (more are left out, with a warning in the log). As a
+can reach, and each step only those near its points; at most 32,768
+solids are kept (more are left out, with a warning in the log, and
+given again once there is room). A fixed plane keeps ropes out too (the
+slab half a metre thick physics gives it), and so does a kit placement:
+each of its pieces that is a cube, a plane or an evenly scaled sphere,
+placed as physics places it (`rope_solids`, a solid a piece:
+`Ropes::set_solids` by the placement's id and the piece's index). An
+edit to a kit is seen by a hash of its pieces' shapes and places each
+frame and gives every placement's solids again (the same ones wake
+nothing); a breakable kit's pieces that have come loose keep no rope
+out (`RopeState::set_loose`), so a rope strung over a house falls with
+its roof. Imported meshes keep no rope out: they have no collision of
+any kind yet. As a
 rope is made or moved, a stretch that would be taken to run through a
 box, while the straight way between free points either side of it
 (those next to it first, then ones twice as far along the rope each
