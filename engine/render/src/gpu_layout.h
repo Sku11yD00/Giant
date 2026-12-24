@@ -1484,7 +1484,7 @@ struct ParticleStyle {
     float color_end[3];
     float soft;
     float emissive[3];
-    u32 flags; // bit 0: streak, bit 1: lit, bit 2: usable (a bad style draws nothing)
+    u32 flags; // bit 0: streak, bit 1: lit, bit 2: usable (a bad style draws nothing), bit 3: wisp
     float wobble;
     float pad[3];
 };
@@ -1492,6 +1492,7 @@ static_assert(sizeof(ParticleStyle) == 80);
 inline constexpr u32 k_particle_style_streak = 1u;
 inline constexpr u32 k_particle_style_lit = 2u;
 inline constexpr u32 k_particle_style_usable = 4u;
+inline constexpr u32 k_particle_style_wisp = 8u;
 
 // One particle as this frame draws it (particles.slang's cs_prepare writes
 // it, vs_main reads it): where, how big, lit and fogged.

@@ -690,6 +690,12 @@ GIANT_TEST("particles: bad numbers, styles and far bursts are left out, not draw
         GIANT_CHECK(!particle_style_ok(big));
     }
     GIANT_CHECK(to_gpu(styles[1], false).flags == 0);
+    // A wisp is a shape of its own (its own bit, not a streak's); past it there is none.
+    ParticleStyle wisp = smoke();
+    wisp.shape = ParticleShape::wisp;
+    GIANT_CHECK(particle_style_ok(wisp) && (to_gpu(wisp, true).flags & 8u) != 0 && (to_gpu(wisp, true).flags & 1u) == 0);
+    wisp.shape = static_cast<ParticleShape>(3);
+    GIANT_CHECK(!particle_style_ok(wisp));
     GIANT_CHECK((to_gpu(styles[0], true).flags & gpu::k_particle_style_usable) != 0);
     std::vector<ParticleBurst> bursts(8, burst_at({}, 10));
     bursts[1].style = 1;

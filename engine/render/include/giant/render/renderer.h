@@ -816,6 +816,7 @@ inline constexpr u32 k_cover_bodies = 64;
 enum class ParticleShape : u32 {
     puff,   // a soft round blot (smoke, dust, spray, fire)
     streak, // stretched along its motion (sparks, rain splashes, chips)
+    wisp,   // a puff torn to shreds, each its own way (a veil of spray)
 };
 
 // What a particle does where it meets the world (FrameInput::particle_world): goes through
