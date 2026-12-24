@@ -1,5 +1,7 @@
 #include "lights.h"
 
+#include "local_shadows.h"
+
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
@@ -173,7 +175,8 @@ void light_bounds(const LocalLight& light, const DVec3& camera, Vec3& center, fl
 }
 
 void bin_lights(std::span<const LocalLight> lights, const View& view, float aspect,
-                const geometry::Frustum& frustum, LightBins& out) {
+                const geometry::Frustum& frustum, LightBins& out, const DepthSnapshot* drawn_depth,
+                const LocalShadows* lit_boxes) {
     out.lights.clear();
     out.sources.clear();
     out.merged_lamps.clear();
@@ -182,6 +185,11 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
     out.overflow = false;
     out.lamps = 0;
     out.merged = 0;
+    out.hidden = 0;
+    out.boxed = 0;
+    out.box_hidden = 0;
+    out.box_untried = 0;
+    out.hidden_shadows.clear();
     out.clusters.assign(usize{k_light_clusters} * 2, 0);
     if (lights.empty() || !(aspect > 0.0f)) {
         return;
@@ -202,6 +210,8 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
         float radius;
         bool merged = false;
         u32 lamps = 1; // the lamps it stands for
+        Vec3 half{};   // a lit box's half sizes (world axes; x < 0... none: the sphere)
+        bool boxed = false;
     };
     std::vector<Candidate> candidates;
     // Far lamps by merge cell: (level, cell) -> their group.
@@ -210,9 +220,75 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
     };
     std::vector<Group> groups;
     std::unordered_map<u64, u32> group_of;
-    // In the frustum and not wholly past the far distance.
-    const auto seen = [&](const Vec3& c, float r) {
-        return geometry::sphere_in_frustum(frustum, c, r) && dot(c, forward) - r <= k_light_far;
+    // In the frustum, not wholly past the far distance, and not hidden behind what a
+    // finished frame drew.
+    const bool test_depth = drawn_depth != nullptr && drawn_depth->valid;
+    // (The view looks nowhere that frame did not: a lit box's part off that frame's view is off this one's.)
+    const bool edges_seen = test_depth && light_view_within(*drawn_depth, right, up, forward, p00, p11, near_plane);
+    u32 box_tests_left = k_light_box_frame_tests;
+    const auto seen = [&](const Vec3& c, float r, u32 shadow_id) {
+        if (!geometry::sphere_in_frustum(frustum, c, r) || dot(c, forward) - r > k_light_far) return false;
+        if (test_depth && light_hidden(*drawn_depth, view.position, c, r)) {
+            ++out.hidden;
+            if (shadow_id != 0) out.hidden_shadows.push_back(shadow_id);
+            return false;
+        }
+        return true;
+    };
+    // A lamp's lit box (camera-relative, within its sphere), if its shadow tells one.
+    const auto lit_box = [&](const LocalLight& l, const Vec3& c, float r, Vec3& lo, Vec3& hi) {
+        DVec3 wlo, whi;
+        if (lit_boxes == nullptr || l.shadow_id == 0 || !lit_boxes->bound(l, wlo, whi)) return false;
+        lo = to_camera_relative(wlo, view.position);
+        hi = to_camera_relative(whi, view.position);
+        lo = {std::max(lo.x, c.x - r), std::max(lo.y, c.y - r), std::max(lo.z, c.z - r)};
+        hi = {std::min(hi.x, c.x + r), std::min(hi.y, c.y + r), std::min(hi.z, c.z + r)};
+        return finite(lo) && finite(hi);
+    };
+    // The same as `seen` for a box: in the frustum (each plane against its corner furthest in)
+    // and not hidden.
+    const auto seen_box = [&](const Vec3& lo, const Vec3& hi, u32 shadow_id) {
+        if (!(lo.x <= hi.x && lo.y <= hi.y && lo.z <= hi.z)) return false; // (lights nothing in reach)
+        for (const Vec4& p : frustum.planes) {
+            const Vec3 far{p.x >= 0.0f ? hi.x : lo.x, p.y >= 0.0f ? hi.y : lo.y, p.z >= 0.0f ? hi.z : lo.z};
+            if (p.x * far.x + p.y * far.y + p.z * far.z + p.w < 0.0f) return false;
+        }
+        const Vec3 e = (hi - lo) * 0.5f;
+        const Vec3 m = (lo + hi) * 0.5f;
+        const float ahead = dot(m, forward) - (std::fabs(forward.x) * e.x + std::fabs(forward.y) * e.y + std::fabs(forward.z) * e.z);
+        if (ahead > k_light_far) return false;
+        if (test_depth && box_tests_left == 0) ++out.box_untried;
+        if (test_depth && light_hidden_box(*drawn_depth, view.position, lo, hi, edges_seen, &box_tests_left)) {
+            ++out.hidden;
+            ++out.box_hidden;
+            if (shadow_id != 0) out.hidden_shadows.push_back(shadow_id);
+            return false;
+        }
+        return true;
+    };
+    struct BoxedLamp {
+        u32 index;
+        u32 shadow_id;
+        float key; // the box's distance (0 round the camera)
+        Vec3 lo, hi;
+    };
+    std::vector<BoxedLamp> boxed_waiting;
+    // A lamp near enough to stand alone: by its lit box where it has one, else its sphere.
+    const auto take = [&](u32 i, const LocalLight& l, const Vec3& c, float r) {
+        Vec3 lo, hi;
+        // (Its sphere out of view: so is its box. Tested first, the box is looked up for few.)
+        if (lit_boxes != nullptr && l.shadow_id != 0 &&
+            (!geometry::sphere_in_frustum(frustum, c, r) || dot(c, forward) - r > k_light_far)) {
+            return;
+        }
+        if (lit_box(l, c, r, lo, hi)) {
+            ++out.boxed;
+            // (Tried after all, nearest first: the frame's texel tests go to the lamps that matter most.)
+            const Vec3 out_of{std::max({lo.x, 0.0f, -hi.x}), std::max({lo.y, 0.0f, -hi.y}), std::max({lo.z, 0.0f, -hi.z})};
+            boxed_waiting.push_back({i, l.shadow_id, length(out_of), lo, hi});
+            return;
+        }
+        if (seen(c, r, l.shadow_id)) candidates.push_back({i, std::max(length(c) - r, 0.0f), c, r});
     };
     for (u32 i = 0; i < lights.size(); ++i) {
         const LocalLight& l = lights[i];
@@ -247,9 +323,7 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
                 continue;
             }
         }
-        if (seen(c, r)) {
-            candidates.push_back({i, key, c, r});
-        }
+        take(i, l, c, r);
     }
     // Each group: one lamp alone stays itself; more are summed into one.
     std::vector<LocalLight> merged;
@@ -261,7 +335,7 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
             float r;
             light_bounds(l, view.position, c, r);
             r += r * 1e-3f + 1e-3f;
-            if (seen(c, r)) candidates.push_back({g.lamps[0], std::max(length(c) - r, 0.0f), c, r});
+            take(g.lamps[0], l, c, r);
             continue;
         }
         Vec3 total{};
@@ -345,10 +419,19 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
         float r;
         light_bounds(m, view.position, c, r);
         r += r * 1e-3f + 1e-3f;
-        if (!finite(c) || !seen(c, r)) continue;
+        if (!finite(c) || !seen(c, r, m.shadow_id)) continue;
         candidates.push_back({static_cast<u32>(merged.size()), std::max(length(c) - r, 0.0f), c, r, true,
                               static_cast<u32>(g.lamps.size())});
         merged.push_back(m);
+    }
+    std::stable_sort(boxed_waiting.begin(), boxed_waiting.end(),
+                     [](const BoxedLamp& a, const BoxedLamp& b) { return a.key < b.key; });
+    for (const BoxedLamp& b : boxed_waiting) {
+        if (!seen_box(b.lo, b.hi, b.shadow_id)) continue;
+        Candidate cand{b.index, b.key, (b.lo + b.hi) * 0.5f, length((b.hi - b.lo) * 0.5f)};
+        cand.half = (b.hi - b.lo) * 0.5f;
+        cand.boxed = true;
+        candidates.push_back(cand);
     }
     std::stable_sort(candidates.begin(), candidates.end(),
                      [](const Candidate& a, const Candidate& b) { return a.key < b.key; });
@@ -368,18 +451,26 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
         return static_cast<u32>(std::clamp(v, 0.0f, static_cast<float>(count - 1)));
     };
     for (const Candidate& c : candidates) {
+        // Its reach along the view's axes: the sphere's radius, or a lit box's turned in.
+        const auto across = [&](const Vec3& axis) {
+            return c.boxed ? std::fabs(axis.x) * c.half.x + std::fabs(axis.y) * c.half.y + std::fabs(axis.z) * c.half.z
+                           : c.radius;
+        };
+        const float hx = across(right);
+        const float hy = across(up);
+        const float hz = across(forward);
         const float depth = dot(c.center, forward);
-        const float d0 = depth - c.radius;
-        const float d1 = depth + c.radius;
+        const float d0 = depth - hz;
+        const float d1 = depth + hz;
         Box b{0, k_light_columns - 1, 0, k_light_rows - 1, 0, 0};
         if (d0 > near_plane) {
-            // The corners of the sphere's view-space box, projected.
+            // The corners of its view-space box, projected.
             const float cx = dot(c.center, right);
             const float cy = dot(c.center, up);
-            const float x0 = p00 * std::min((cx - c.radius) / d0, (cx - c.radius) / d1);
-            const float x1 = p00 * std::max((cx + c.radius) / d0, (cx + c.radius) / d1);
-            const float y0 = p11 * std::min((cy - c.radius) / d0, (cy - c.radius) / d1);
-            const float y1 = p11 * std::max((cy + c.radius) / d0, (cy + c.radius) / d1);
+            const float x0 = p00 * std::min((cx - hx) / d0, (cx - hx) / d1);
+            const float x1 = p00 * std::max((cx + hx) / d0, (cx + hx) / d1);
+            const float y0 = p11 * std::min((cy - hy) / d0, (cy - hy) / d1);
+            const float y1 = p11 * std::max((cy + hy) / d0, (cy + hy) / d1);
             if (x1 < -1.0f || x0 > 1.0f || y1 < -1.0f || y0 > 1.0f) {
                 continue; // off screen
             }
@@ -392,6 +483,20 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
         b.z1 = std::min(light_slice(d1), k_light_slices - 1);
         boxes.push_back(b);
         out.lights.push_back(to_gpu(c.merged ? merged[c.index] : lights[c.index], view.position));
+        if (c.boxed) {
+            // Its lit box from the light: shading lights nothing outside it (lights.slang).
+            gpu::Light& g = out.lights.back();
+            g.boxed = 1u;
+            const Vec3 from{g.position[0], g.position[1], g.position[2]};
+            const Vec3 lo = c.center - c.half - from;
+            const Vec3 hi = c.center + c.half - from;
+            g.box_lo[0] = lo.x;
+            g.box_lo[1] = lo.y;
+            g.box_lo[2] = lo.z;
+            g.box_hi[0] = hi.x;
+            g.box_hi[1] = hi.y;
+            g.box_hi[2] = hi.z;
+        }
         out.sources.push_back(c.merged ? k_merged_light : c.index);
         out.merged_at.push_back(c.merged ? c.index : k_merged_light);
         out.merged += c.merged ? 1u : 0u;

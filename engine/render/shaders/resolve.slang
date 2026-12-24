@@ -897,7 +897,7 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
         const LocalLight light = load_light(b, e.local.lights + index * k_light_bytes);
         const float3 to_light = light.position - world;
         const float d2 = dot(to_light, to_light);
-        if (d2 >= light.range * light.range || d2 < 1e-8) {
+        if (d2 >= light.range * light.range || d2 < 1e-8 || !light_boxed_in(light, to_light)) {
             continue;
         }
         const bool rect = light_is_rect(light);

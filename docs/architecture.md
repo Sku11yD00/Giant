@@ -252,7 +252,17 @@ an offline cooker can use it without a device.
   reprojected with the camera's movement. What it hides is kept aside and
   tested again in pass 1 against the HZB of what pass 0 just drew, so
   nothing visible is lost when the camera or objects move. The HZB of the
-  finished frame is kept for the next.
+  finished frame is kept for the next. An instance is tested by the box round
+  its mesh's vertices, its sides turned straight into the view
+  (`instance_occluded`: `MeshEntry::box_center`/`box_half`, grown by wind,
+  relief and growing, where it overlaps the sphere; a laid road's nearest
+  depth counted a quarter nearer, as raster draws it), not by
+  its bounding sphere alone: a desk, slab or wall piece is round only in
+  its sphere, which for a 1.4 m by 5 cm desk top reached 1.2 m down through
+  the 30 cm floor it stood on into the room under it, so the skyscraper
+  probe drew 55-90% of what it drew on one storey from the storeys above
+  and below. Skinned meshes (a pose moves them off the bind box) and
+  clusters keep their spheres.
 - **Visibility buffer.** One raster pipeline draws every visible cluster:
   mesh shaders (one group per cluster, 128 threads) where the GPU has them,
   else a vertex shader that pulls 384 vertices per cluster instance. The
@@ -956,6 +966,104 @@ an offline cooker can use it without a device.
   field (which takes them from the voxel world instead, below);
   `RenderSettings::local_lights` turns them off. Lights without a shadow
   id light through walls.
+  Lamps hidden behind walls (lights part L6, `src/light_occlusion.h`,
+  found by `tools/skyscraper_cull_probe.py`: from a 40-storey tower's
+  corridor 164 lamps were shaded where one storey has 15, and past the
+  128 that cast the rest lit through walls and slabs). After the
+  frame's last HZB build its levels from the first at most 128 texels
+  across (43 KiB at 1600 x 900) are copied to a readback ring with the
+  camera that drew them; binning takes the newest the GPU has finished
+  (`k_frames_in_flight` old, at most 8) and leaves out a light, or a
+  merged group, whose bounding sphere lay wholly behind what that frame
+  drew, tested as the GPU's `occluded` does (the sphere's rectangle,
+  2 x 2 texels at its level, its nearest point farther than the
+  farthest depth there). Every surface the light reaches is inside the
+  sphere, and the air it lights in front of the wall is not in it, so
+  such a light lights no pixel that shows: it is not shaded, listed or
+  given shadow tiles (its tiles stay kept by id). The copy's age is
+  allowed for: the sphere is widened by how far the camera has gone
+  since and 0.25 m, and, when hidden so, again by the parallax of what
+  hid it (the camera's way times the sphere's distance over the
+  farthest drawn there: round a wall's edge near the eye a moving
+  camera hides nothing); a sphere not wholly inside that frame's view,
+  or reaching its near plane, is never hidden; a camera gone over 4 m
+  tests nothing. Left: what moves in front of a lamp with the camera
+  still (a door opening) shows it a copy's age late, on the pixels the
+  move uncovered. A hidden lamp that casts keeps its shadow tiles
+  (`LocalShadows::plan`'s `hidden`: given up after those of lamps out
+  of view, before any wanted one's, and not forgotten while hidden), so
+  coming into sight it is shadowed at once rather than lit through its
+  walls until its faces are drawn again. Glass, water, hair and particles are drawn after and
+  in front of the HZB, so a lamp behind a window is never hidden by
+  it. Mirrors' bins and the voxel world's lamps (bounce light) are not
+  tested. `RenderSettings::light_occlusion` (default on; with GPU and
+  occlusion culling, the lit view); `RenderStats::lights_hidden`.
+  Lamps' lit boxes (lights part L7, `LocalShadows::bound`,
+  `shaders/lamp_bounds.slang`): a lamp's sphere crosses the walls and
+  slabs of the room it is in (the tower's 9 m office lamps reached two
+  storeys up and down and into the next rooms), so L6 hid few of them
+  inside. Each lamp shadow face drawn is measured on the GPU (one group
+  a face): the box of all points its taps could call lit (each texel's
+  ray out to what it holds there, `* 1.0005`, or the range where it holds
+  nothing, over the texel and its neighbours, as `light_shadow` reads
+  them bilinearly), read back through a ring like L6's. Once all of a
+  lamp's faces are read, drawn from where it is now, it has a lit box
+  (the faces' boxes, each a texel and a half wider at its far end, 5 cm
+  more, and round the lamp to its shadow's near distance; within its
+  sphere): no point outside it is lit. Binning then places it by that
+  box, tests it for view and hides it by it (`light_hidden_box`, the box
+  in the snapshot's view, widened as the sphere is), and shading is told
+  it (`gpu::Light::boxed`, `light_boxed_in`: resolve, water and the
+  extras light nothing outside it), so a lamp without its shadow this
+  frame (past the 128, no room, a face not drawn yet) no longer leaks
+  through the walls round its room either. Casters changed near it (the
+  sun pages' changed boxes, posed skins, plants to parts: gathered
+  before binning every frame, `note_changes`, sway margin in) grow the
+  box by all they may have shadowed (from the lamp through their
+  corners out to its reach; all its reach when it is in or beside them),
+  marked with the faces that see them, until those are drawn and read
+  again after the change; a reading arriving late gets the changes
+  logged since its plan (8 plans kept). All changed, the casters'
+  cut-outs changed, sun shadows off (nothing tracks changes) or lit
+  boxes off: every box dropped and the readings already on their way
+  refused; the lamp moved, turned or changed: no box until drawn again.
+  Boxes are kept by shadow id after a lamp gives its tiles up (forgotten
+  after 3,600 frames unasked), so lamps hidden in their rooms stay
+  hidden; far lamp groups' are not kept. Mirrors bin by them too. Off
+  with `light_occlusion` (turned back on, the faces of every lamp still
+  holding tiles are drawn again, a few a frame, for readings to come).
+  Fog's lamp glow and hair are not clipped (fog takes the lamp's nearest
+  point on the ray, hair its middle).
+  A lit box is hidden texel by texel (the tower's PC run: the boxes were
+  known, 100 to 140 binned by them, yet 0 to 4 hidden; a room's box over
+  the ceiling is nearer than the ceiling's far end, so one nearest point
+  against the farthest drawn over its whole rectangle never hid it). From
+  the finest level spanning it in 2 x 2, each texel's pyramid from half
+  the near plane out to its farthest drawn is tried against the box (the
+  pyramid's six faces, then the box's three axes); a texel it misses
+  hides its part, one it meets is tried finer, and meeting one of the
+  finest copied shows the lamp. Boxed lamps are tried nearest first, at
+  most 4,096 texels a box and 40,000 a binning (under a millisecond);
+  past them shown, counted as `lamp_boxes.untried`. The copied levels
+  start at most 256 across (was 128: 256 x 128 at 1440p, whose pyramid
+  is 2048 x 1024): near the horizon a coarse texel over the ceiling
+  reaches higher above it than the slab is thick. When the view now looks
+  nowhere that frame's did not, with no nearer near plane
+  (`light_view_within`), the box's part off that frame's view, or behind
+  its eye (the room above or below spans the camera), is off this view
+  too and is cut away (behind the eye: the box round its part ahead).
+  The box is widened 2 cm (it is measured). The camera moved since the
+  copy: a ray from it to the box crosses the surface drawn round its way
+  wherever that runs on unbroken, but may slip past an edge (a door's
+  jamb before the room beyond, the sky past a roof). So round each texel,
+  as far as the nearest there swings (gone over its distance; the
+  nearest of the first level's texels under each, a second pyramid made
+  on the CPU, `DepthSnapshot::nearest`), on the level where that is one
+  texel either way: the farthest there past twice the nearest is an edge
+  and the texel is unsure (tried finer, or shown). With the reading's own
+  margin a 30 cm slab leaves about 12 cm over the ceiling: the rooms over
+  and under are hidden standing and walking (3.5 and 7 cm since the
+  copy), not running (10 cm: shown, never wrong, only not saved).
   In the world (lights part L2b), any entity can carry a `world::Lamp`
   (saved with it, only when set; kept while off) and so can a kit piece,
   lighting every placement. The editor's scene frame turns each into a

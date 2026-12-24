@@ -161,7 +161,7 @@ float4 clip_at(Frame f, float3 world) {
     precise const float4 r = transform(f.view_proj[0], f.view_proj[1], f.view_proj[2], f.view_proj[3], float4(world, 1.0));
     return r;
 }
-static const float k_laid_most = 0.25; // of the way to the eye a laid instance's depth is brought
+// (k_laid_most, common.slang: of the way to the eye a laid instance's depth is brought.)
 float4 clip_position(Frame f, Drawn d, Swayer w, uint local_vertex) {
     const float3 p = world_at(d.inst, cluster_position(read_buffer(f.pool), d.base, d.cluster, local_vertex));
     const float3 swayed = p + wind_offset(f, w, p);

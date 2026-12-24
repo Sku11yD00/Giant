@@ -1038,6 +1038,7 @@ Json render_settings_json(const EditorState& state) {
             {"subsurface_scattering", state.render_settings.subsurface_scattering},
             {"skin_relief", state.render_settings.skin_relief},
             {"local_lights", state.render_settings.local_lights},
+            {"light_occlusion", state.render_settings.light_occlusion},
             {"local_shadows", state.render_settings.local_shadows},
             {"local_shadow_faces_per_frame", state.render_settings.local_shadow_faces_per_frame},
             {"local_shadow_small_texels", state.render_settings.local_shadow_small_texels},
@@ -1110,7 +1111,10 @@ Json render_settings_json(const EditorState& state) {
               {"occluded_clusters", s.occluded_clusters}, {"overflow", s.overflow},
               {"materials", s.materials}, {"decals", s.decals}, {"decal_overflow", s.decal_overflow},
               {"lights", s.lights}, {"light_overflow", s.light_overflow}, {"lamps_in_view", s.light_lamps},
-              {"lights_merged", s.lights_merged},
+              {"lights_merged", s.lights_merged}, {"lights_hidden", s.lights_hidden},
+              {"lamp_boxes",
+               {{"binned", s.lights_boxed}, {"hidden", s.lights_box_hidden}, {"untried", s.lights_box_untried}, {"known", s.lamp_boxes_known},
+                {"faces_read", s.lamp_faces_read}, {"refused", s.lamp_readings_refused}, {"forgets", s.lamp_box_forgets}}},
               {"planar_reflection", s.planar_reflection},
               {"planar_reflector", s.planar_reflector},
               {"planar_water", s.planar_water},
@@ -2729,6 +2733,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "local_lights: the lamps entities and kit pieces carry (their lamp settings) light the scene "
          "(default on; lit views; last_frame.lights says how many were in view, light_overflow when the "
          "furthest were left out). "
+         "light_occlusion: lamps whose whole reach a recent frame's depth hid (behind walls, floors, hills) are "
+         "left out of shading and shadows (default on; needs gpu_culling and occlusion_culling; "
+         "last_frame.lights_hidden counts them). "
          "local_shadows: lamps with shadows on cast them (the nearest 128 in view; needs shadows; default on); "
          "their shadow tiles are kept and drawn again only when the lamp or something near it changes, at "
          "most local_shadow_faces_per_frame faces a frame (a spot is one, a point lamp six; default 24); "
@@ -2858,6 +2865,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"subsurface_scattering", {{"type", "boolean"}}},
                 {"skin_relief", {{"type", "boolean"}}},
                 {"local_lights", {{"type", "boolean"}}},
+                {"light_occlusion", {{"type", "boolean"}}},
                 {"local_shadows", {{"type", "boolean"}}},
                 {"local_shadow_faces_per_frame", {{"type", "integer"}, {"minimum", 1}, {"maximum", 384},
                                                   {"description", "Lamp shadow faces drawn a frame at most. Default 24."}}},
@@ -3035,6 +3043,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.subsurface_scattering = args.value("subsurface_scattering", r.subsurface_scattering);
              r.skin_relief = args.value("skin_relief", r.skin_relief);
              r.local_lights = args.value("local_lights", r.local_lights);
+             r.light_occlusion = args.value("light_occlusion", r.light_occlusion);
              r.local_shadows = args.value("local_shadows", r.local_shadows);
              r.local_shadow_faces_per_frame = args.value("local_shadow_faces_per_frame", r.local_shadow_faces_per_frame);
              r.local_shadow_small_texels = args.value("local_shadow_small_texels", r.local_shadow_small_texels);

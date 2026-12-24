@@ -8,7 +8,7 @@
 static const uint k_light_columns = 16;
 static const uint k_light_rows = 9;
 static const uint k_light_slices = 24;
-static const uint k_light_bytes = 80; // gpu::Light
+static const uint k_light_bytes = 112; // gpu::Light
 
 struct LocalLights {
     uint buffer;   // lights, clusters and entries (count 0: none)
@@ -35,6 +35,9 @@ struct LocalLight {
     float half_width; // rect (> 0): a panel at `position` facing `direction`
     float half_height;
     float3 right;     // rect: along its width
+    bool boxed;       // it lights nothing outside its lit box (src/local_shadows.h's bound):
+    float3 box_lo;    // ...from the light
+    float3 box_hi;
 };
 
 LocalLight load_light(ByteAddressBuffer b, uint at) {
@@ -54,7 +57,21 @@ LocalLight load_light(ByteAddressBuffer b, uint at) {
     l.half_width = asfloat(tail.z);
     l.half_height = asfloat(tail.w);
     l.right = asfloat(b.Load3(at + 64));
+    l.boxed = b.Load(at + 76) != 0u;
+    l.box_lo = asfloat(b.Load3(at + 80));
+    l.box_hi = asfloat(b.Load3(at + 92));
     return l;
+}
+
+// False where a light with a lit box cannot reach (`to_light`: from the point to it): its
+// shadow tiles found nothing it lights there (lights part L7). Shading so never leaks it
+// through walls past the box, shadowed or not (its faces not drawn yet, or no room for them).
+bool light_boxed_in(LocalLight light, float3 to_light) {
+    if (!light.boxed) {
+        return true;
+    }
+    const float3 d = -to_light;
+    return all(d >= light.box_lo) && all(d <= light.box_hi);
 }
 
 bool light_is_rect(LocalLight light) {
