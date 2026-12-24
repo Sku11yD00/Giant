@@ -7066,7 +7066,9 @@ GIANT_TEST("render: d3d12 a laid instance a few centimetres under the ground's t
     std::vector<Material> materials(2);
     materials[0].base_color = {0.05f, 0.05f, 0.05f};
     materials[0].roughness = 0.9f;
-    materials[1].base_color = {0.9f, 0.05f, 0.05f};
+    // (Red enough that the grain of a laid mesh with no images, laid_grain, leaves every pixel
+    // of it red: its paler stones not washed out, its bitumen not too dim to tell.)
+    materials[1].base_color = {0.6f, 0.02f, 0.02f};
     materials[1].roughness = 0.9f;
     FrameInput frame;
     frame.settings.auto_exposure = false;
@@ -7124,7 +7126,7 @@ GIANT_TEST("render: d3d12 a laid instance a few centimetres under the ground's t
     device->destroy(target);
 }
 
-GIANT_TEST("render: d3d12 a laid mesh with no images has a grain up close, and one even colour from far (nothing finer than a pixel)") {
+GIANT_TEST("render: d3d12 a laid mesh with no images has a grain up close, and nearly one colour from far (nothing finer than a pixel)") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
     desc.software_adapter = true;
@@ -7208,7 +7210,9 @@ GIANT_TEST("render: d3d12 a laid mesh with no images has a grain up close, and o
     const int close = spread(0.15), far = spread(300.0);
     std::printf("laid grain: spread %d from 0.15 m, %d from 300 m\n", close, far);
     GIANT_CHECK(close >= 6); // (a flat colour spreads 0 or 1)
-    GIANT_CHECK(far >= 0 && far <= 3);
+    // (From far only the widest stretches of older and newer surface are left, tens of metres
+    // across: a few levels over the whole picture, none of the stones' contrast.)
+    GIANT_CHECK(far >= 0 && far <= 8 && far * 4 <= close);
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
