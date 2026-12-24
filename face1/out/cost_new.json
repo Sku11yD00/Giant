@@ -1,0 +1,233 @@
+{
+ "tag": "NEW",
+ "shader_dir": null,
+ "views": {
+  "capped_street": {
+   "gi_ms": null,
+   "gi_ms_max": null,
+   "ms_per_brick": 0.0042,
+   "lit": 256.0,
+   "gpu_frame_ms": 3.3823,
+   "samples": 0
+  },
+  "capped_houses": {
+   "gi_ms": null,
+   "gi_ms_max": null,
+   "ms_per_brick": 0.0024,
+   "lit": 256.0,
+   "gpu_frame_ms": 3.3369,
+   "samples": 0
+  },
+  "capped_over": {
+   "gi_ms": null,
+   "gi_ms_max": null,
+   "ms_per_brick": 0.0015,
+   "lit": 256.0,
+   "gpu_frame_ms": 3.841,
+   "samples": 0
+  },
+  "uncapped_street": {
+   "gi_ms": null,
+   "gi_ms_max": null,
+   "ms_per_brick": 0.0021,
+   "lit": 256.0,
+   "gpu_frame_ms": 3.614,
+   "samples": 0
+  },
+  "uncapped_houses": {
+   "gi_ms": null,
+   "gi_ms_max": null,
+   "ms_per_brick": 0.0001,
+   "lit": 256.0,
+   "gpu_frame_ms": 3.3048,
+   "samples": 0
+  },
+  "uncapped_over": {
+   "gi_ms": null,
+   "gi_ms_max": null,
+   "ms_per_brick": 0.0019,
+   "lit": 256.0,
+   "gpu_frame_ms": 4.0314,
+   "samples": 0
+  }
+ },
+ "errors": [],
+ "engine_info": {
+  "adapter": "NVIDIA GeForce RTX 5090",
+  "arriving": false,
+  "backend": "d3d12",
+  "editor_version": "0.1.0",
+  "frame_times": {
+   "average_ms": 44.03423309326172,
+   "frames": 44,
+   "hitches": 12,
+   "median_ms": 8.460800170898438,
+   "p99_ms": 264.0364990234375,
+   "recent_ms": [
+    0.834600031375885,
+    41.4827995300293,
+    3.270400047302246,
+    14.562300682067871,
+    2.8538999557495117,
+    5.0528998374938965,
+    9.181000709533691,
+    7.707499980926514,
+    8.443099975585938,
+    10.11039924621582,
+    147.42550659179688,
+    151.06768798828125,
+    7.194200038909912,
+    112.76350402832031,
+    149.78079223632812,
+    4.402500152587891,
+    110.20700073242188,
+    148.2895050048828,
+    4.441100120544434,
+    158.78610229492188,
+    264.0364990234375,
+    4.571499824523926,
+    173.12640380859375,
+    254.13319396972656,
+    4.2631001472473145,
+    2.7189998626708984,
+    3.554499864578247,
+    2.371799945831299,
+    3.9384002685546875,
+    8.269100189208984,
+    8.700300216674805,
+    8.765299797058105,
+    8.411799430847168,
+    8.059900283813477,
+    8.465399742126465,
+    8.365099906921387,
+    8.262099266052246,
+    8.504300117492676,
+    7.787600040435791,
+    8.626500129699707,
+    8.471799850463867,
+    8.33799934387207,
+    8.460800170898438,
+    9.447099685668945
+   ],
+   "recorded": 44,
+   "worst_ms": 264.0364990234375
+  },
+  "frames_completed": 44,
+  "gpu": {
+   "frame_ms": 9.343680381774902,
+   "passes": [
+    {
+     "ms": 0.032735999673604965,
+     "name": "water sim"
+    },
+    {
+     "ms": 0.0055680000223219395,
+     "name": "streaming"
+    },
+    {
+     "ms": 0.01484800036996603,
+     "name": "voxels"
+    },
+    {
+     "ms": 0.9351680278778076,
+     "name": "gi"
+    },
+    {
+     "ms": 0.037567999213933945,
+     "name": "culling"
+    },
+    {
+     "ms": 0.02783999964594841,
+     "name": "raster"
+    },
+    {
+     "ms": 0.06358399987220764,
+     "name": "HZB"
+    },
+    {
+     "ms": 0.0772159993648529,
+     "name": "shadows"
+    },
+    {
+     "ms": 0.026176000013947487,
+     "name": "multisampling"
+    },
+    {
+     "ms": 0.6547840237617493,
+     "name": "sky"
+    },
+    {
+     "ms": 0.11744000017642975,
+     "name": "clouds"
+    },
+    {
+     "ms": 0.023423999547958374,
+     "name": "ambient occlusion"
+    },
+    {
+     "ms": 0.012223999947309494,
+     "name": "contact shadows"
+    },
+    {
+     "ms": 0.0541439987719059,
+     "name": "bounce light"
+    },
+    {
+     "ms": 0.030239999294281006,
+     "name": "sun shadows"
+    },
+    {
+     "ms": 0.16499200463294983,
+     "name": "air light"
+    },
+    {
+     "ms": 0.11017599701881409,
+     "name": "edge surfaces"
+    },
+    {
+     "ms": 0.7011520266532898,
+     "name": "shading"
+    },
+    {
+     "ms": 0.04374400153756142,
+     "name": "screen reflections"
+    },
+    {
+     "ms": 0.039744000881910324,
+     "name": "water"
+    },
+    {
+     "ms": 0.06755200028419495,
+     "name": "post"
+    },
+    {
+     "ms": 0.018880000337958336,
+     "name": "anti-aliasing"
+    },
+    {
+     "ms": 0.014976000413298607,
+     "name": "UI"
+    }
+   ]
+  },
+  "last_frame": {
+   "gpu_draws": 38,
+   "scene_clusters": 209,
+   "scene_draws": 6,
+   "scene_instances": 195,
+   "scene_triangles": 19980
+  },
+  "meets_minimum_spec": true,
+  "software_adapter": false,
+  "validation_enabled": false,
+  "window": {
+   "background": true,
+   "minimized": false,
+   "pixel_height": 900,
+   "pixel_width": 1600,
+   "point_height": 900,
+   "point_width": 1600,
+   "unseen_frames": 0
+  }
+ }
+}

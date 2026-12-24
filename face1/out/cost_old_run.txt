@@ -1,0 +1,6 @@
+OLD capped street {'gi_ms': None, 'gi_ms_max': None, 'ms_per_brick': 0.004, 'lit': 256.0, 'gpu_frame_ms': 3.5086, 'samples': 0}
+OLD capped houses {'gi_ms': None, 'gi_ms_max': None, 'ms_per_brick': 0.0046, 'lit': 256.0, 'gpu_frame_ms': 3.2479, 'samples': 0}
+OLD capped over {'gi_ms': None, 'gi_ms_max': None, 'ms_per_brick': 0.0016, 'lit': 256.0, 'gpu_frame_ms': 3.8012, 'samples': 0}
+OLD uncapped street {'gi_ms': None, 'gi_ms_max': None, 'ms_per_brick': 0.0012, 'lit': 256.0, 'gpu_frame_ms': 3.6659, 'samples': 0}
+OLD uncapped houses {'gi_ms': None, 'gi_ms_max': None, 'ms_per_brick': 0.0007, 'lit': 256, 'gpu_frame_ms': 3.5296, 'samples': 0}
+OLD uncapped over {'gi_ms': None, 'gi_ms_max': None, 'ms_per_brick': 0.0012, 'lit': 256.0, 'gpu_frame_ms': 3.8895, 'samples': 0}

@@ -1,0 +1,81 @@
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on dummy
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] platform: gamepad: Xbox One Controller
+[info] editor: first frame drawn
+[info] editor: imported @tree/broadleaf/1/wood: 23427 triangles, 489 clusters in 9 levels (0.13 s)
+[info] editor: imported @tree/broadleaf/1/leaves: 175896 triangles, 4662 clusters in 16 levels (0.24 s)
+[info] editor: imported @tree/broadleaf/2/wood: 25686 triangles, 526 clusters in 9 levels (0.11 s)
+[info] editor: imported @tree/broadleaf/2/leaves: 176208 triangles, 4688 clusters in 16 levels (0.22 s)
+[info] editor: imported @tree/broadleaf/3/wood: 24030 triangles, 481 clusters in 9 levels (0.11 s)
+[info] editor: imported @tree/broadleaf/3/leaves: 176064 triangles, 4687 clusters in 16 levels (0.22 s)
+[info] editor: imported @tree/conifer/1/wood: 28328 triangles, 679 clusters in 9 levels (0.16 s)
+[info] editor: imported @tree/conifer/1/leaves: 197584 triangles, 8331 clusters in 17 levels (0.41 s)
+[info] editor: imported @tree/conifer/2/wood: 35502 triangles, 862 clusters in 10 levels (0.17 s)
+[info] editor: imported @tree/conifer/2/leaves: 197000 triangles, 8314 clusters in 17 levels (0.37 s)
+[info] editor: frame time 14.976605 ms
+[info] editor: frame time 8.374772 ms
+[info] editor: frame time 8.375705 ms
+[info] editor: frame time 8.359888 ms
+[info] editor: frame time 8.376973 ms
+[info] editor: frame time 8.360741 ms
+[info] editor: frame time 8.361887 ms
+[info] editor: frame time 8.360872 ms
+[info] editor: frame time 8.361410 ms
+[info] editor: frame time 8.375438 ms
+[info] editor: frame time 8.374784 ms
+[info] editor: frame time 8.361428 ms
+[info] editor: frame time 8.359989 ms
+[info] editor: frame time 8.389906 ms
+[info] editor: frame time 8.362345 ms
+[info] editor: frame time 8.361357 ms
+[info] editor: frame time 8.375342 ms
+[info] editor: frame time 8.360638 ms
+[info] editor: frame time 8.375595 ms
+[info] editor: frame time 8.361814 ms
+[info] editor: frame time 8.360509 ms
+[info] editor: frame time 8.374685 ms
+[info] editor: frame time 8.361927 ms
+[info] editor: frame time 8.345866 ms
+[info] editor: frame time 8.376933 ms
+[info] editor: frame time 8.375234 ms
+[info] editor: frame time 8.361041 ms
+[info] editor: frame time 8.361386 ms
+[info] editor: frame time 8.375281 ms
+[info] editor: frame time 8.374872 ms
+[info] editor: frame time 8.375896 ms
+[info] editor: frame time 8.360732 ms
+[info] editor: frame time 8.362041 ms
+[info] editor: frame time 8.384517 ms
+[info] editor: frame time 8.323454 ms
+[info] editor: frame time 8.375677 ms
+[info] editor: frame time 8.360716 ms
+[info] editor: frame time 8.389416 ms
+[info] editor: frame time 8.361425 ms
+[info] editor: frame time 8.375305 ms
+[info] editor: frame time 8.375146 ms
+[info] editor: frame time 8.361256 ms
+[info] editor: frame time 8.374687 ms
+[info] editor: frame time 8.375980 ms
+[info] editor: frame time 8.348490 ms
+[info] editor: frame time 8.332091 ms
+[info] editor: frame time 8.331990 ms
+[info] editor: frame time 8.335109 ms
+[info] editor: frame time 8.334179 ms
+[info] editor: frame time 8.334086 ms
+[info] editor: frame time 8.333855 ms
+[info] editor: frame time 8.331483 ms
+[info] editor: frame time 8.334713 ms
+[info] editor: frame time 8.333761 ms
+[info] editor: frame time 8.331458 ms
+[info] editor: frame time 8.361206 ms
+[info] editor: frame time 8.362549 ms
+[info] editor: frame time 8.389443 ms
+[info] editor: frame time 8.346970 ms
+[info] editor: frame time 8.359954 ms
+[info] editor: rendered 35759 frames

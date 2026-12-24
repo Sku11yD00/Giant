@@ -1,0 +1,6 @@
+start 16:33:40 new pkg exists True
+cube_new rc 0 3.7 min 16:37:23
+house_new rc 1 5.0 min 16:42:25
+cost_old rc 0 1.7 min 16:44:06
+cost_new rc 0 1.7 min 16:45:46
+ALLDONE 16:45:46
