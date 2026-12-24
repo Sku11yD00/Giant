@@ -483,7 +483,7 @@ Renderer::~Renderer() {
           m_shadow_clear_pages, m_shadow_clear_words, m_light_clear, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_sky_ambient_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
-          m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_particle_prepare, m_particle_draw, m_particle_composite,
+          m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_particle_prepare, m_particle_draw, m_particle_composite,
           m_resolve_spread, m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
@@ -493,6 +493,7 @@ Renderer::~Renderer() {
     for (const rhi::BufferHandle b : {m_relief_patches, m_relief_triangles, m_relief_candidates}) m_device.destroy(b);
     for (const rhi::TextureHandle t : m_subsurface) m_device.destroy(t);
     m_device.destroy(m_water_light);
+    m_device.destroy(m_water_depth);
     for (const rhi::TextureHandle t : {m_glass_vis, m_glass_depth, m_glass_light}) m_device.destroy(t);
     m_device.destroy(m_glass);
     for (u32 i = 0; m_grooms != nullptr && i < m_groom_slots_made; ++i) m_device.destroy(m_grooms->slot(i).buffer);
@@ -942,6 +943,7 @@ bool Renderer::init() {
     water.vertex = shaders::water_copy_vs();
     water.pixel = shaders::water_copy_ps();
     water.color_formats[0] = rhi::Format::rgba16_float;
+    water.depth_format = rhi::Format::depth32_float; // (the pass's own depth, for the seas: m_water_sea)
     water.cull = rhi::CullMode::none;
     water.name = "water: the light under it";
     m_water_copy = m_device.create_pipeline(water);
@@ -952,6 +954,14 @@ bool Renderer::init() {
     // all other water writes its pixels whole, as without.)
     water.blend = rhi::BlendMode::alpha;
     m_water = m_device.create_pipeline(water);
+    // A sea's own surface hides itself: a breaker's crest is pushed over its own face and its lip thrown
+    // over that, a mesh folded on itself, and drawn in the mesh's order the farther triangles showed
+    // through the nearer in a saw-tooth along the surf's front (PC water_ocean20). Tested against the
+    // water pass's own depth, which only the seas write: the water drawn before lies under them and the
+    // water drawn after over them, as they did.
+    water.depth = rhi::DepthMode::test_write;
+    water.name = "water: a sea";
+    m_water_sea = m_device.create_pipeline(water);
     rhi::GraphicsPipelineDesc particles;
     particles.vertex = shaders::particles_vs();
     particles.pixel = shaders::particles_ps();
@@ -1079,7 +1089,7 @@ bool Renderer::init() {
           m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass,
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_sky_ambient_pass, m_skin, m_histogram_clear, m_histogram,
           m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
-          m_water, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
+          m_water, m_water_sea, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
           m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
         if (!p.valid()) {
@@ -2342,6 +2352,8 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
     m_particles_ready = false;
     m_device.destroy(m_water_light); // the frame's size: made again when water is drawn
     m_water_light = {};
+    m_device.destroy(m_water_depth);
+    m_water_depth = {};
     for (rhi::TextureHandle* t : {&m_glass_vis, &m_glass_depth, &m_glass_light}) { // and when glass is
         m_device.destroy(*t);
         *t = {};
@@ -7831,6 +7843,16 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         m_water_light = m_device.create_texture(desc);
         if (!m_water_light.valid()) return light; // out of memory: no water this frame
     }
+    if (!m_water_depth.valid()) {
+        rhi::TextureDesc desc;
+        desc.width = m_width;
+        desc.height = m_height;
+        desc.format = rhi::Format::depth32_float;
+        desc.usage = rhi::TextureUsage::depth_target;
+        desc.name = "water: the seas' depth";
+        m_water_depth = m_device.create_texture(desc);
+        if (!m_water_depth.valid()) return light; // out of memory: no water this frame
+    }
     // One upload: vertices, indices, looks, waves, the swell (each 16-byte aligned).
     const std::array<gpu::WaterWave, k_water_waves> waves = water_waves(frame.wind.velocity, frame.water_seconds,
                                                                         frame.view.position);
@@ -7948,6 +7970,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     cmd.barrier(m_depth, rhi::ResourceState::shader_read);
     rhi::RenderPassDesc pass;
     pass.colors[0] = {m_water_light, rhi::LoadOp::discard, {0.0f, 0.0f, 0.0f, 0.0f}}; // the copy covers it all
+    pass.depth = {m_water_depth, rhi::LoadOp::clear, 0.0f}; // (the seas' own: m_water_sea)
     cmd.begin_render_pass(pass);
     gpu::WaterPush push{};
     push.frame = data.frame.descriptor;
@@ -8003,6 +8026,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         m_stats.post_draws += 1;
     };
     draw_indices(0, under_seas);
+    if (sea_count > 0) cmd.set_pipeline(m_water_sea);
     for (u32 i = 0; i < sea_count; ++i) {
         push.sea_on = 1u;
         push.sea_level = static_cast<float>(seas[i].level - frame.view.position.y);
@@ -8027,6 +8051,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
             m_stats.water_lips = true;
         }
     }
+    if (sea_count > 0) cmd.set_pipeline(m_water);
     draw_indices(under_seas, static_cast<u32>(batch.indices.size()) - under_seas);
     if (sim_mesh.index_count > 0) {
         gpu::WaterPush sim = push;

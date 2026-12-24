@@ -2940,6 +2940,7 @@ private:
     rhi::PipelineHandle m_reflect; // screen reflections, into m_scene
     rhi::PipelineHandle m_water_copy; // water (shaders/water.slang): the light under it, then
     rhi::PipelineHandle m_water;      // the surfaces, into m_water_light
+    rhi::PipelineHandle m_water_sea;  // a sea's surface: tested against and written to m_water_depth
     rhi::PipelineHandle m_particle_prepare;   // particles (shaders/particles.slang): each lit once,
     rhi::PipelineHandle m_particle_draw;      // their quads into the half-size sums,
     rhi::PipelineHandle m_particle_composite; // and the sums over the light
@@ -3095,6 +3096,7 @@ private:
     rhi::TextureHandle m_fallback; // rgba16_float
     rhi::TextureHandle m_scene;    // rgba16_float: the light with screen reflections, before exposure
     rhi::TextureHandle m_water_light; // rgba16_float: and with water (made when first drawn)
+    rhi::TextureHandle m_water_depth; // depth32_float: the seas' own depth in the water pass (made with it)
     // Glass (Material::glass): its own visibility buffer and depth (the nearest glass in each pixel, drawn
     // after the solid world's, which it is not in), and the light with it over (made when first drawn).
     rhi::TextureHandle m_glass_vis;
