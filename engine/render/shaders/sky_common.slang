@@ -1780,7 +1780,6 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
     // (Cells about as many pixels across, half way down the span, as the cylinders': set in
     // metres alone a snowfall straight up was a quarter as thick as round it, less at 4K.)
     const float cell_m = clamp(s.pixel_angle * (flakes ? 12.0 : 40.0) * (up ? (flakes ? 2.8 : 7.0) : 2.0), flakes ? 0.03 : 0.08, flakes ? 0.2 : 0.3);
-    const float2 out_from = flat > 1e-4 ? dir.xz / flat : float2(1.0, 0.0);
     [unroll] for (int k = 0; k < 4; ++k) {
         // (The sheets stand in the world, not on the eye: the camera's height is in the fall
         // (wrapped at a whole number of every span) and its place in the cells, so a walk or a
@@ -1822,11 +1821,16 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
             const float drawn = min(max(r, 0.5 * px) + 0.6 * px, 0.45 * cell_m); // (whole in its cell)
             const float faint = max(saturate(r / drawn), 0.12);
             // (In a gale smeared along the wind, as the cylinders' flakes are along their fall.)
-            const float stretch = min(1.0 + 3.0 * gale, 0.45 * cell_m / drawn);
-            const float margin = min(drawn * stretch / cell_m, 0.45);
+            // (At most 0.3 of its cell long, as a drop's streak: longer, every smear sat at its
+            // cell's middle, and a blizzard overhead or at the feet was a lattice of dashes.)
+            const float stretch = min(1.0 + 3.0 * gale, max(0.3 * cell_m / drawn, 1.0));
+            const float2 downwind = wind > 1e-4 ? s.wind / wind : float2(1.0, 0.0);
+            // (Each way of the cell its own margin, the smear's reach that way: one margin for
+            // both, the long one, also pinned the flakes across the wind, in columns.)
+            const float2 reach = drawn * sqrt((stretch * stretch - 1.0) * downwind * downwind + 1.0);
+            const float2 margin = min(reach / cell_m, 0.45);
             const float2 centre = margin + float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u))) * (1.0 - 2.0 * margin);
             const float2 d0 = (g - gi - centre) * cell_m;
-            const float2 downwind = wind > 1e-4 ? s.wind / wind : float2(1.0, 0.0);
             const float2 d = float2(dot(d0, downwind) / stretch, dot(d0, float2(-downwind.y, downwind.x)));
             const float body = saturate(1.0 - dot(d, d) / (drawn * drawn));
             alpha = (0.9 - 0.3 * gale) * faint * body * body;
@@ -1844,15 +1848,24 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
             const float width = lerp(0.00025, 0.001, u_size * u_size);
             const float drawn = min((max(width, 0.7 * px) + 0.5 * px) * lerp(1.0, k_drop_wide, look.against), 0.45 * cell_m);
             const float faint = max(saturate(width / drawn), 0.2);
-            // (Looking up, as far as it falls in the tenth of a second the eye holds a dark
-            // streak on a bright sky, and never a dot: short dashes read as dust on the lens.
-            // At most 0.3 of its cell: longer, every streak sat at its cell's middle, a lattice.)
-            const float len = min(max((up ? 0.3 : 0.08) * flat / max(abs(dir.y), 0.5), (up ? 4.0 : 2.0) * drawn) + drawn, (up ? 0.3 : 0.45) * cell_m);
-            const float margin = min(len / cell_m, 0.45);
-            const float2 centre = margin + float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u))) * (1.0 - 2.0 * margin);
+            // (As far as it falls in the tenth of a second the eye holds a streak, and never a dot:
+            // short dashes read as dust on the lens looking up, and at the feet, a quarter as long
+            // there once, the ground under the eye read as a dry circle no rain fell on.
+            // At most 0.3 of its cell, up and down: longer, every streak sat at its cell's middle, a
+            // lattice, and at the feet the streaks of cells in a row joined end to end in kinked lines.)
+            // (Its length and its way, out from the view's middle, from where the drop itself lies, one
+            // for the whole streak: by each pixel's own a long streak near the middle was bowed.)
+            const float2 unit = float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u)));
+            const float2 drop_at = (gi + unit) * cell_m - s.place;
+            const float drop_far = length(drop_at);
+            const float2 out_drop = drop_far > 1e-4 ? drop_at / drop_far : float2(1.0, 0.0);
+            const float len = min(max(0.3 * min(drop_far / h, 2.0), 4.0 * drawn) + drawn, 0.3 * cell_m);
+            // (Each way of the cell its own margin, as the flakes': the streak's reach that way.)
+            const float2 margin = min((len * abs(out_drop) + drawn * abs(out_drop.yx)) / cell_m, 0.45);
+            const float2 centre = margin + unit * (1.0 - 2.0 * margin);
             const float2 d = (g - gi - centre) * cell_m;
-            const float run = dot(d, out_from);
-            const float side = dot(d, float2(-out_from.y, out_from.x));
+            const float run = dot(d, out_drop);
+            const float side = dot(d, float2(-out_drop.y, out_drop.x));
             const float across = saturate(1.0 - abs(side) / drawn);
             alpha = 0.75 * faint * across * across * sqrt(saturate(1.0 - abs(run) / len));
             shade = lerp(0.7, 1.0, frac(u_size * 13.7));
@@ -1959,7 +1972,7 @@ static const float k_rainbow_light = 0.024; // of the sun's light, at the bow's 
 static const float k_rainbow_from = 150.0;  // metres: nearer than this no bow is seen before a thing
 static const float k_rainbow_whole = 1500.0; // and from here it is whole (rain enough before it)
 static const float k_rainbow_tint = 0.45;    // how far what is behind a band is tinted its colour
-static const float k_rainbow_tint_warm = 0.75; // and behind its yellow to red
+static const float k_rainbow_tint_warm = 0.85; // and behind its yellow to red
 
 // The colour across a bow: `u` 0 at its violet edge to 1 at its red.
 float3 rainbow_colors(float u) {

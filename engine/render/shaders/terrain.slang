@@ -127,6 +127,9 @@ struct TerrainLayer {
     float far_tiling;
     float3 uv_offset;
     float far_from;
+    uint height_texture; // the height image (k_no_texture: none), read between height_low and height_high
+    float height_low;
+    float height_high;
 };
 
 TerrainLayer load_terrain_layer(uint i) {
@@ -150,6 +153,10 @@ TerrainLayer load_terrain_layer(uint i) {
     const float4 o = asfloat(b.Load4(at + 64));
     l.uv_offset = o.xyz;
     l.far_from = o.w;
+    l.height_texture = b.Load(at + 92);
+    const uint between = b.Load(at + 108);
+    l.height_low = float(between & 0xffffu) / 65535.0;
+    l.height_high = float(between >> 16) / 65535.0;
     return l;
 }
 
@@ -357,8 +364,8 @@ float terrain_patch_weight(float4 patch, uint way) {
 }
 
 // Across a patch's edge whole stones win: the ways' shares of a pixel (`w`: up to four, adding up
-// to 1, 0 for a way not there) by how high each way's image stands there (`h`: 0 to 1, its
-// brightness against its average), so the higher one covers the other over most of the edge and
+// to 1, 0 for a way not there) by how high each way's image stands there (`h`: 0 to 1: the layer's
+// height image where it has one, else its colour's brightness against its average), so the higher one covers the other over most of the edge and
 // two different stones are not seen through each other. `sharp` 0: the plain shares (where the
 // edge is a pixel or two wide, far off: no hard line to crawl), 1: all of it. As
 // world::terrain_patch_shares.
@@ -821,13 +828,18 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                 }
             }
             // Over a patch's edge the ways are weighed by their images' heights (terrain_patch_shares): kept
-            // here until all of a pixel's ways are read. (Only with a colour image: its brightness is the height.)
-            const bool stones = edge_a != 0u && l.textures.x != k_no_texture;
+            // here until all of a pixel's ways are read. The heights: the layer's height image where it has one
+            // (the relief's own, so the colour changes hands where the mesh's bumps do), else the colour
+            // image's brightness.
+            const bool true_height = l.height_texture != k_no_texture && l.height_high > l.height_low;
+            const bool stones = edge_a != 0u && (l.textures.x != k_no_texture || true_height);
             float mean_luma = 1.0;
             float stones_sharp = 0.0;
             if (stones) {
-                mean_luma = dot(read_texture_nonuniform(l.textures.x).SampleLevel(get_sampler(k_sampler_anisotropic_wrap), float2(0.5, 0.5), 16.0).rgb,
-                                float3(0.2126, 0.7152, 0.0722));
+                if (!true_height) {
+                    mean_luma = dot(read_texture_nonuniform(l.textures.x).SampleLevel(get_sampler(k_sampler_anisotropic_wrap), float2(0.5, 0.5), 16.0).rgb,
+                                    float3(0.2126, 0.7152, 0.0722));
+                }
                 // (All of it where the edge is 12 pixels wide and more, none under 4: the step from one way to the
                 // next is a sixth of the edge, and under a pixel or two it would crawl as the eye moves.)
                 stones_sharp = saturate((k_patch_edge_repeats * l.tiling / max(pick_size, 1e-6) - 4.0) / 8.0);
@@ -910,7 +922,15 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                                 way_r[j] = rk;
                                 way_a[j] = ak;
                                 way_w[j] = bw;
-                                way_h[j] = saturate(0.5 * luma / max(mean_luma, 1e-3));
+                                // (The height image is read only where it counts: over an edge seen close.)
+                                if (true_height) {
+                                    if (stones_sharp > 0.0) {
+                                        way_h[j] = saturate((terrain_sample(l.height_texture, uv, ux, uy).r - l.height_low) /
+                                                            (l.height_high - l.height_low));
+                                    }
+                                } else {
+                                    way_h[j] = saturate(0.5 * luma / max(mean_luma, 1e-3));
+                                }
                             } else {
                                 c += bw * ck;
                                 r += bw * rk;

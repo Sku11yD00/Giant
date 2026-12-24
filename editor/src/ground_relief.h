@@ -27,9 +27,11 @@
 #include "giant/render/renderer.h"
 #include "giant/world/terrain.h"
 
+#include <algorithm>
 #include <chrono>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -52,6 +54,15 @@ struct ReliefImage {
     // a repeat are finer than the mesh by far at any tiling worth its relief).
     std::vector<Level> levels;
     static constexpr u32 k_max_side = 1024;
+    // The heights worth the name: under `low` lie the darkest fiftieth of the image's texels,
+    // over `high` its brightest (a scan's heights often fill a part of the range only). Where
+    // patches meet, heights count between the two (stands()), on the mesh and in the colour alike.
+    float low = 0.0f;
+    float high = 1.0f;
+    // A height between low (0) and high (1).
+    float stands(float height) const {
+        return high > low ? std::clamp((height - low) / (high - low), 0.0f, 1.0f) : 0.0f;
+    }
     // At (u, v), which wrap, between the texels of the finest level whose
     // texels are at least `span` of a repeat wide (0: the image itself).
     // 0.5 (level) when there is no image.
@@ -141,6 +152,11 @@ public:
     void finish(const world::Terrain& terrain, const DVec3& camera);
     // Whether nothing in reach waits to be read, built or drawn.
     bool settled() const { return m_settled; }
+    // The heights each layer's height image is read between where its patches meet, for the
+    // renderer's layers (`out`, as the scene's `layers` in order): the relief's own, so the colour
+    // changes hands where the mesh does. An image not read yet (or none): the texture is not read
+    // (it stays named, so wanted), and the colour goes by its brightness until then.
+    void height_ranges(const std::vector<world::TerrainLayer>& layers, std::span<render::TerrainLayer> out) const;
     GroundReliefStats stats() const;
 
     // Vertices a height sample each way: 6 is a vertex every 11 cm on 1 m samples, about

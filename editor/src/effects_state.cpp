@@ -69,7 +69,9 @@ render::ParticleStyle to_style(const world::ParticleLook& l) {
     s.drag = l.drag;
     s.wind = l.wind;
     s.wobble = l.wobble;
-    s.shape = l.form == world::ParticleForm::streak ? render::ParticleShape::streak : render::ParticleShape::puff;
+    s.shape = l.form == world::ParticleForm::streak ? render::ParticleShape::streak
+              : l.form == world::ParticleForm::wisp ? render::ParticleShape::wisp
+                                                    : render::ParticleShape::puff;
     s.lit = l.lit;
     s.soft = l.soft;
     switch (l.collide) {

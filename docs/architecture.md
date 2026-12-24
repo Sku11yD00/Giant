@@ -524,9 +524,28 @@ an offline cooker can use it without a device.
   so a stone that reaches over a patch's rim fades out and is not cut
   off on a line). Where an
   edge is under 12 pixels wide the plain shares come back, all of them
-  under 4: no hard line to crawl far off. The relief keeps the plain
-  shares (its heights are mixed, not picked: within an edge a stone's
-  colour can stand on half its own bump and half the other's). The relief (GroundRelief's `relief_at`) reads its
+  under 4: no hard line to crawl far off. A layer with a relief image shares its
+  edges by its true heights: the relief's height image goes to the GPU
+  as a one-channel texture (`render::TerrainLayer::height_texture`,
+  wanted at 1024 texels a side: enough to tell stones apart, a sixteenth
+  of a 4096 image's memory; read only over an edge seen close: one more
+  sample a way there, none elsewhere), read between the image's own low
+  and high (`ReliefImage::low`, `high`: its heights but for the darkest
+  and brightest fiftieth of its texels, since a scan's heights fill a
+  part of the range only; never under 16 grey levels apart, so flat sand
+  is not stretched into stones; `GroundRelief::height_ranges` hands them
+  to the renderer's layers). The texture is handed over once it is whole
+  and that sharp, and the relief's image read: until then the edges go
+  by brightness, and change hands once. So dark stones that stand high
+  are not covered by bright sand that lies low (by brightness they
+  were). Whether the relief is drawn or switched off (`set_terrain_relief`)
+  makes no difference to it. The relief's mesh shares an edge out by the
+  same rule only where it can show it (`world::terrain_patch_sharp`: an
+  edge four vertices wide and more; at the usual detail an edge is
+  narrower than one triangle, and picking there would stand as teeth
+  along every edge), else by the plain shares: within an edge a stone's
+  colour then lies on the mixed heights of both ways. A layer without a
+  relief image goes by its colour image's brightness as before. The relief (GroundRelief's `relief_at`) reads its
   image by the same patches, so inside a patch a stone's colour stays on its bump, and its tiles are made again when a layer's far
   tiling goes on or off; a layer's edge against the one under it is
   sharpened by the image as it lies there; the
@@ -1343,6 +1362,18 @@ triangles but draws ~245,000; a conifer ~500,000.
   `canopy` 0.5, which makes its samples layers to the shading (a pixel of
   leaf over leaf shaded once or twice, not three times). Without it a
   wood of a pack's maple cost 31 of 47 ms in shading from above at 4K.
+  A file can say it itself, whatever its materials are called: a glTF
+  material's extras `"giant_leaves": true`, with `"giant_through"` (0 to
+  1) as the share of light that comes through. `tools/unreal/
+  export_meshes.py` writes both for a material of Unreal's foliage or
+  subsurface shading (the pack's subsurface colour against its base
+  tint), and the pack's base tint as the glTF base colour factor. The
+  editor's `create_kit` with `from_file` then makes a ready kit of such
+  an export: a piece for each material the assembly's parts name.
+  `tools/unreal/giant_export.py <project>.uproject <content path>` is
+  the one command for it: it finds the project's engine, runs the export
+  without a window (the project is only read) and prints the `create_kit`
+  line for each mesh.
 - **Files' parts** must sit beside the `.assembly` file or in a folder
   under it (no absolute paths, nothing up out of it).
 - **Frame budget.** Importing an assembly builds its far mesh on the
@@ -3088,7 +3119,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   kilometre along the ray: none under a shut deck, one in a shower's gap):
   the bow at 40.6 to 42.4 degrees, red outside, a fainter second at 50.4 to
   53.6 the other way round, the sky a little lighter inside the first, and what
-  is behind a band tinted a little its colour (`k_rainbow_tint`; added light alone was pastel on a blue sky); whole
+  is behind a band tinted a little its colour (`k_rainbow_tint`, more behind its yellow to red: `k_rainbow_tint_warm`; added light alone was pastel on a blue sky, and its red rim pink); whole
   past 1.5 km of rain, nothing before things nearer than 150 m, none by the
   moon, with the sun down, from over the clouds or with the rain not drawn;
   dimmed by the fog's first 600 m. No texture of its own (the cloud shadow
@@ -3177,7 +3208,10 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   take over, falling down a span over the eye (12.8 m; 2 m under it looking
   down, where they reach out to 49 degrees: the nearest cylinder is under
   the ground at the feet), a whole number of spans a cycle, new drops each
-  pass: a sheet coming down at the eye spreads as real drops do. By day a
+  pass: a sheet coming down at the eye spreads as real drops do (a rain
+  streak there lies out from the view's middle as its drop does, straight,
+  its length by one rule up and down, at most 0.3 of its cell: shorter at
+  the feet, they stood in a dry circle). By day a
   drop against something as bright as its own light (the sky, a shining wet
   road) is drawn dark and up to three times plainer (`drop_look`, once a
   pixel from the colour before any drops: half of what is behind it; a flake
@@ -3192,7 +3226,8 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   dark it came out at the sky's own brightness); its glow towards the sun
   is bounded. The sheets stand in the world (the camera's wrapped place and
   height are in their cells and fall), and in a gale their flakes smear
-  along the wind. Under a
+  along the wind (at most 0.3 of a cell long, each kept whole in its cell by a margin of
+  its own reach either way: one margin for both ways stood them in rows). Under a
   storm's middle its rain and the cloud's base take less of the sky's light
   (`k_storm_core_dark`). Settings `precipitation`, `wet_surfaces`,
   `weather_cover`. Not yet: ripples, splashes, drips, wet voxel colours for
@@ -3322,7 +3357,9 @@ moved, turned off or given other numbers, and the ground follows.
   own road, a loop) is left hard, so roads join without a verge between
   them (past a road's very end is not on it; each road lies 12 mm over
   the one given before it, of every five, so crossing surfaces never
-  share a height and flicker); a tile is made again when
+  share a height and flicker, and such an edge point dips 8 mm under
+  the lowest a road lies there, so the upper road meets the lower as one
+  surface and its step and wall draw no line across it); a tile is made again when
   another road's stretch on a tile beside it, coming within its own
   roads' box, changes.
 - **Stomped roads and trails (roads piece 3).** While simulating, each
@@ -6512,16 +6549,33 @@ box, while the straight way between free points either side of it
 try) is clear of every solid, is turned about that straight way to its
 other side (free points between them too; none of them held), where
 every point and piece of it then lies free: a line strung over a roof,
-its slack starting inside it, comes down onto it. Else a
+its slack starting inside it, comes down onto it. (A stretch counts
+as run through a box too when a piece of it lies across one no point is
+in: into a house through a roof thinner than a piece is long. Where the
+turned stretch never lies free, it is laid flatter onto the straight
+way, down to along it. Slack made under the ground is first lifted onto
+it.) Else a
 stretch of it found inside a box with free rope
 on both sides that shares no face to be beyond runs through that box (a
 rope through a wall, a chain through a crate): it stays threaded and
 that box keeps it out no more, until it is moved again; a stretch that
 only dips in (or an end dangling in) is put out by the face both sides
 are beyond. A solid put over a rope later moves all of the rope inside
-it out by one face. `get_ropes` gives `solids` and `touching`. Cost:
-32 chains of 64 points among 2,000 boxes in a storm, each minding 48,
-about 0.6 ms a frame more on one core (release build).
+it out by one face. No step hands a point through a solid: one that
+ends a step inside a solid it began outside, or whose straight way from
+where the step began passes through one (pushed out of a slab into the
+wall under it, pulled through a thin slab by its pieces), stays where
+the step began (but for two seconds after a solid near it changed: what
+a house set down on it covers goes out through the house's roof). In calm air a line nothing has stirred for ten seconds
+tires (it loses more of its speed each step, most of it by a minute),
+unless its points' mean height is still finding new lows (sliding off a
+roof, the ground dug from under it: as fresh as when stirred); a minute
+tired, it sleeps where it lies. `get_ropes` gives `solids` and
+`touching`. Cost: 32 chains of 64 points among 2,000 boxes in a storm,
+each minding 48, about 2.5 ms a frame on one core against 0.5 ms with
+no boxes (release build). The roof stress test (`GIANT_ROPE_ROOFS`,
+`GIANT_ROPE_SEED`) strings lines every which way over pitched roofs:
+400 by default in a release build, up to 1,600 a set.
 Known limits: it holds nothing up (no joint between bodies yet: hang the
 load as a swinging thing beside it); of the scene it is kept out of
 fixed cubes and evenly scaled spheres only (below), passing through

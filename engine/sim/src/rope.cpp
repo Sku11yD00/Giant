@@ -9,6 +9,14 @@ namespace {
 
 constexpr float k_drag = 1.1f;            // a cylinder across the wind
 constexpr float k_damping = 0.012f;       // share of the speed lost a step (besides the air)
+constexpr u32 k_tire_from = 600;          // steps awake in calm air before a line tires (ten seconds),
+constexpr u32 k_tire_over = 600;          // and the steps over which it tires all the way,
+constexpr float k_tired_damping = 0.15f;  // to losing this share of its speed a step;
+constexpr float k_worn_damping = 0.6f;    // this share by the time it has been awake in calm air for
+constexpr u32 k_let_out = 120;          // steps after a solid near a line changed in which what it covers goes out through others
+constexpr u32 k_low_look = 60;          // every so many steps a tiring line's height is looked at: still going down, it is not tired
+constexpr float k_low_drop = 0.01f;     // (its points' mean height, a centimetre under the lowest it has been)
+constexpr u32 k_rest_steps = 3600;        // this many steps (a minute): then it rests where it is, whatever still twitches in it
 constexpr float k_still = 1e-4f;          // metres a step: not moving
 constexpr u32 k_still_steps = 60;         // steps that still before it sleeps
 constexpr float k_slow = 6e-4f;           // metres a step: all but still
@@ -24,6 +32,7 @@ constexpr u32 k_look_steps[2] = {97, 61}; // steps between looks at where it lie
 constexpr float k_look_still = 0.01f;     // metres: no point further from where it lay at the last look: it rests
 constexpr float k_ground_change = 0.01f;  // metres: the ground under a sleeping line moved this much: it wakes
 constexpr float k_no_floor = -1.0e30f;
+constexpr float k_seam = 1.0e-3f;         // metres: deeper than this in a solid after all of them had their say, it is in a seam between two
 constexpr float k_skin = 1.0e-4f;         // metres: this little inside a solid's face is on it
 
 bool finite(const Vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
@@ -101,6 +110,7 @@ Ropes::Line::Line(const world::RopeSettings& settings, const Vec3& down) : m_set
     m_rest.resize(n);
     m_snapshot.resize(n);
     m_scratch.resize(n);
+    m_safe.resize(n);
     m_inverse_mass.assign(n, 1.0f / (m_settings.weight * m_spacing));
     m_floor.assign(n, k_no_floor);
     for (u32 i = 0; i < n; ++i) m_rest[i] = Vec3{m_spacing * static_cast<float>(i), 0.0f, 0.0f};
@@ -118,6 +128,8 @@ void Ropes::Line::reset(const Vec3& down_in) {
     m_slow_steps = 0;
     m_look_steps = 0;
     m_looks_still = 0;
+    m_calm_steps = 0;
+    m_low = k_no_low;
     m_grounded = 0;
     m_touching = 0;
     m_placed = true;
@@ -155,12 +167,23 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
     const float air = 0.5f * air_density * k_drag * m_settings.thickness / m_settings.weight;
     const float most = 3.0f * m_spacing; // a point moves at most three pieces' length a step
     float moved = 0.0f;
+    // In calm air a line that nothing has stirred for a while tires: it loses more of its speed each step,
+    // so slack caught between two holds (the ground and an eave) comes to rest and does not thrash on for good.
+    m_safe = m_points; // where the last step left each point: out of every solid
+    if (m_let_out > 0) --m_let_out;
+    const bool calm = length(wind) <= k_calm;
+    m_calm_steps = calm ? std::min(m_calm_steps + 1, k_rest_steps) : 0;
+    const float tired = std::min(static_cast<float>(m_calm_steps > k_tire_from ? m_calm_steps - k_tire_from : 0u) / static_cast<float>(k_tire_over), 1.0f);
+    // (And past that, all the way to its rest at k_rest_steps, it loses most of it.)
+    const u32 worn_from = k_tire_from + k_tire_over;
+    const float worn = static_cast<float>(m_calm_steps > worn_from ? m_calm_steps - worn_from : 0u) / static_cast<float>(k_rest_steps - worn_from);
+    const float damping = k_damping + (k_tired_damping - k_damping) * tired + (k_worn_damping - k_tired_damping) * worn;
     for (u32 i = 0; i < n; ++i) {
         if (m_inverse_mass[i] == 0.0f) {
             m_previous[i] = m_points[i];
             continue;
         }
-        Vec3 v = (m_points[i] - m_previous[i]) * ((1.0f - k_damping) / dt); // m/s
+        Vec3 v = (m_points[i] - m_previous[i]) * ((1.0f - damping) / dt); // m/s
         // The wind across the rope here (along it the air slips by).
         const Vec3 run = m_points[std::min(i + 1, n - 1)] - m_points[i > 0 ? i - 1 : 0];
         const float run2 = length_squared(run);
@@ -220,13 +243,68 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
             if (length_squared(m_solids[k].center - middle) < far * far) m_active.push_back(k);
         }
     }
+    // Is `b` in a solid near (deeper than a seam's worth), or does the straight way to it from `a` pass through
+    // one? (A solid `a` is itself in does not count: out of that one is the way it must go.)
+    const auto went_through = [&](const Vec3& a, const Vec3& b) {
+        const float moved2 = length_squared(b - a);
+        const float came = moved2 > 0.0f ? std::sqrt(moved2) : 0.0f;
+        // (While a solid has just come over it, what began in one goes out as it is put, through whatever
+        // stands in that one: a house set down on a rope lifts it onto its roof.)
+        if (m_let_out > 0) {
+            for (const u32 k : m_active) {
+                const Solid& solid = m_solids[k];
+                const Vec3 from = rotate(solid.to_box, a - solid.center);
+                const float r = solid.half.x + half - k_seam;
+                if (solid.round ? length_squared(from) < r * r
+                                : std::fabs(from.x) < r && std::fabs(from.y) < solid.half.y + half - k_seam && std::fabs(from.z) < solid.half.z + half - k_seam) {
+                    return false;
+                }
+            }
+        }
+        for (const u32 k : m_active) {
+            const Solid& solid = m_solids[k];
+            const Vec3 to_b = b - solid.center;
+            const float far = solid.reach + half + came;
+            if (length_squared(to_b) >= far * far) continue; // neither in it nor come through it
+            const Vec3 end = rotate(solid.to_box, to_b), from = rotate(solid.to_box, a - solid.center), way = end - from;
+            if (solid.round) {
+                const float r = solid.half.x + half - k_seam;
+                if (r <= 0.0f || length_squared(from) < r * r) continue;
+                if (length_squared(end) < r * r) return true;
+                if (came <= 0.0f) continue;
+                const float t = std::clamp(-dot(from, way) / moved2, 0.0f, 1.0f);
+                // (Round a ball the straight way between two places on it dips under its skin: only well in counts.)
+                if (length_squared(from + way * t) < 0.5f * r * r) return true;
+                continue;
+            }
+            const float e[3] = {solid.half.x + half - k_seam, solid.half.y + half - k_seam, solid.half.z + half - k_seam};
+            if (std::fabs(from.x) < e[0] && std::fabs(from.y) < e[1] && std::fabs(from.z) < e[2]) continue;
+            if (std::fabs(end.x) < e[0] && std::fabs(end.y) < e[1] && std::fabs(end.z) < e[2]) return true;
+            if (came <= 0.0f) continue;
+            const float at[3] = {from.x, from.y, from.z}, by[3] = {way.x, way.y, way.z};
+            float enter = 0.0f, leave = 1.0f;
+            bool misses = false;
+            for (u32 axis = 0; axis < 3 && !misses; ++axis) {
+                if (std::fabs(by[axis]) < 1.0e-9f) {
+                    misses = at[axis] <= -e[axis] || at[axis] >= e[axis];
+                    continue;
+                }
+                float t0 = (-e[axis] - at[axis]) / by[axis], t1 = (e[axis] - at[axis]) / by[axis];
+                if (t0 > t1) std::swap(t0, t1);
+                enter = std::max(enter, t0);
+                leave = std::min(leave, t1);
+            }
+            if (!misses && enter < leave) return true;
+        }
+        return false;
+    };
     const auto on_solids = [&](bool grips) {
         u32 against = 0;
         if (m_active.empty()) return against;
         m_exit.assign(m_active.size(), -1);
         for (u32 i = 0; i < n; ++i) {
             if (m_inverse_mass[i] == 0.0f) continue;
-            bool met = false;
+            bool met = false, near_one = false;
             // (How far it has come this step, the pieces' pull on it too.)
             const float came = length(m_points[i] - m_previous[i]);
             for (u32 active = 0; active < static_cast<u32>(m_active.size()); ++active) {
@@ -234,6 +312,7 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
                 const Vec3 from_centre = m_points[i] - solid.center;
                 const float most_far = solid.reach + half + came;
                 if (length_squared(from_centre) >= most_far * most_far) continue; // neither in it nor come through it
+                near_one = true;
                 Vec3 normal{}; // in the line's space, out of the solid
                 if (solid.round) {
                     const float r = solid.half.x + half;
@@ -362,6 +441,13 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
                 }
             }
             if (met) ++against;
+            // Put out of one solid into another that stands in it (a roof's slab sunk into the wall under
+            // it: the seam between them), it would be handed through: it stays where the step found it, free.
+            // (Or through and out the far side of one, by the pieces' pull after the solids had their say: the same.)
+            if (near_one && went_through(m_safe[i], m_points[i])) {
+                m_points[i] = m_safe[i];
+                m_previous[i] = m_safe[i];
+            }
         }
         return against;
     };
@@ -439,9 +525,21 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
     }
     m_touching = on_solids(true);
     m_grounded = on_ground(true); // (its grip as it lands and as it ends the step, not at each pass between)
+    float height = 0.0f;
     for (u32 i = 0; i < n; ++i) {
         if (!finite(m_points[i])) return -1.0f;
         moved = std::max(moved, length(m_points[i] - m_previous[i]));
+        height += dot(m_points[i], up);
+    }
+    // A line still on its way down (sliding off a roof, the ground dug from under it) is not one thrashing in
+    // place: lower than it has been since it was stirred, it is as fresh as then. (What thrashes in place finds
+    // no new low for long: the ground is under it.)
+    if (m_calm_steps > 0 && m_calm_steps % k_low_look == 0) {
+        height /= static_cast<float>(n);
+        if (height < m_low - k_low_drop) {
+            m_low = height;
+            m_calm_steps = 0;
+        }
     }
     return moved;
 }
@@ -579,6 +677,7 @@ void Ropes::gather(Line& line, const world::Transform& place) {
     const bool placed = line.m_placed;
     line.m_solids_stale = false;
     line.m_placed = false;
+    line.m_let_out = k_let_out;
     line.m_solids.clear();
     if (placed) line.m_threaded.clear();
     m_solids_near.clear();
@@ -605,7 +704,7 @@ void Ropes::gather(Line& line, const world::Transform& place) {
                                  static_cast<u32>(m_solids_local.size())});
         m_solids_local.push_back(local);
     }
-    if (placed && !m_solids_near.empty()) thread(line);
+    if (placed && !m_solids_near.empty()) thread(line, rotate(conjugate(place.rotation), Vec3{0.0f, 1.0f, 0.0f}));
     std::erase_if(m_solids_near, [&](const NearSolid& near) {
         return std::find(line.m_threaded.begin(), line.m_threaded.end(), near.id) != line.m_threaded.end();
     });
@@ -625,7 +724,7 @@ void Ropes::gather(Line& line, const world::Transform& place) {
 // end dangling in) is put out by that face here, at rest, so it lies on it.
 // Before either, slack that starts inside solids under a clear straight
 // way is laid over them instead (see below).
-void Ropes::thread(Line& line) {
+void Ropes::thread(Line& line, const Vec3& up) {
     const u32 n = static_cast<u32>(line.m_points.size());
     const float half = 0.5f * line.m_settings.thickness;
     // Which faces of `solid` a point is beyond, as bits (-x +x -y +y -z +z); 0: inside it.
@@ -640,6 +739,15 @@ void Ropes::thread(Line& line) {
         }
         return bits;
     };
+    // First, what is made under the ground is on it (a long line's slack): the ground would lift it there at
+    // the first step, into whatever stands on the ground above it.
+    for (u32 i = 0; i < n; ++i) {
+        if (line.m_inverse_mass[i] == 0.0f || line.m_floor[i] <= 0.5f * k_no_floor) continue;
+        const float under = line.m_floor[i] + half - dot(line.m_points[i], up);
+        if (under <= 0.0f) continue;
+        line.m_points[i] = line.m_points[i] + up * under;
+        line.m_previous[i] = line.m_points[i];
+    }
     // Free points: outside every solid (as it lay before any of it was moved here).
     m_free.assign(n, 1);
     for (u32 i = 0; i < n; ++i) {
@@ -692,15 +800,35 @@ void Ropes::thread(Line& line) {
         }
         return true;
     };
+    // A piece between two free points can still lie across a box thinner than the piece is long (a roof's
+    // slab): its far point is marked 2, free but come to through something.
+    for (u32 i = 1; i < n; ++i) {
+        if (m_free[i] == 0 || m_free[i - 1] == 0) continue;
+        for (const NearSolid& near : m_solids_near) {
+            const Line::Solid& solid = m_solids_local[near.local];
+            if (solid.round || !crossed(solid, line.m_points[i - 1], line.m_points[i])) continue;
+            m_free[i] = 2;
+            break;
+        }
+    }
     m_scratch_points.resize(n);
     for (u32 i = 1; i < n; ++i) {
-        if (m_free[i] != 0 || m_free[i - 1] == 0) continue;
+        if (m_free[i] == 1 || m_free[i - 1] != 1) continue;
         u32 j = i;
-        while (j < n && m_free[j] == 0) ++j;
+        while (j < n && m_free[j] != 1) ++j;
         if (j == n) break; // an end in a solid: no free rope after it
         // Only a stretch that would be taken to run through a box: one that dips in by a face both its sides
         // are beyond is put out by that face below, as it lies.
         bool through = false;
+        for (u32 p = i; p < j && !through; ++p) through = m_free[p] == 2;
+        // (Or one whose way in or out lies across a box no point of it is in: into the house through its roof.)
+        for (u32 p = i; p <= j && !through; ++p) {
+            for (u32 k = 0; k < m_solids_near.size() && !through; ++k) {
+                const Line::Solid& solid = m_solids_local[m_solids_near[k].local];
+                if (solid.round || beyond(solid, line.m_points[p - 1]) == 0 || beyond(solid, line.m_points[p]) == 0) continue;
+                through = crossed(solid, line.m_points[p - 1], line.m_points[p]);
+            }
+        }
         for (u32 k = 0; k < m_solids_near.size() && !through; ++k) {
             const Line::Solid& solid = m_solids_local[m_solids_near[k].local];
             if (solid.round || (beyond(solid, line.m_points[i - 1]) & beyond(solid, line.m_points[j])) != 0) continue;
@@ -712,6 +840,10 @@ void Ropes::thread(Line& line) {
         }
         // Between the free points either side of the stretch first, then between ones further out along the
         // rope (twice as far each try: the rope beside a ridge is free and still under the straight way over it).
+        // (Mirrored whole first; where that never lies free, something over the roof in its way, then flatter
+        // onto the straight way, down to along it: its pieces pressed short spring out again from there, free.)
+        bool laid = false;
+        for (const float turn : {2.0f, 1.5f, 1.25f, 1.0f}) {
         u32 lo = i - 1, hi = j, grow = 0;
         for (;;) {
             bool clear = m_free[lo] != 0 && m_free[hi] != 0;
@@ -722,7 +854,7 @@ void Ropes::thread(Line& line) {
             // (The mirrored stretch is kept in m_scratch_points until all of it is known to lie free.)
             for (u32 k = lo + 1; k < hi && clear; ++k) {
                 const Vec3 on = a + way * (dot(line.m_points[k] - a, way) / along);
-                m_scratch_points[k] = on * 2.0f - line.m_points[k];
+                m_scratch_points[k] = on * turn - line.m_points[k] * (turn - 1.0f);
                 clear = line.m_inverse_mass[k] != 0.0f && is_free(m_scratch_points[k]);
             }
             // Nor may a piece of it lie across something thinner than a piece is long (a beam over the line).
@@ -736,13 +868,17 @@ void Ropes::thread(Line& line) {
                     line.m_previous[k] = m_scratch_points[k];
                     m_free[k] = 1;
                 }
+                if (m_free[hi] == 2) m_free[hi] = 1; // (the piece into it lies clear now)
                 j = hi;
+                laid = true;
                 break;
             }
             if (lo == 0 && hi == n - 1) break;
             grow = std::max(grow * 2, 1u);
             lo -= std::min(grow, lo);
             hi += std::min(grow, n - 1 - hi);
+        }
+        if (laid) break;
         }
         i = j;
     }
@@ -885,7 +1021,8 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
         const Vec3 up = rotate(back, Vec3{0.0f, 1.0f, 0.0f});
         // The ground under each point as it lies now (a frame's move behind at most: it moves a piece's length a step).
         // (Not asked for on a frame too short for it to take a step.)
-        if (std::min(s.m_time, dt) + added >= dt) {
+        // (But for a line about to be laid among its solids: what is made under the ground is lifted onto it then.)
+        if (std::min(s.m_time, dt) + added >= dt || (s.m_solids_stale && s.m_placed)) {
             for (u32 i = 0; i < count; ++i) s.m_floor[i] = has_ground ? floor_under(i) : k_no_floor;
         }
         if (s.m_solids_stale) gather(s, place);
@@ -935,7 +1072,8 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
                     s.m_look_steps = 0;
                     rests = s.m_looks_still >= 2;
                 }
-                if ((s.m_still_steps >= k_still_steps || s.m_slow_steps >= k_slow_steps || rests) && length(m_wind[k]) <= k_calm) {
+                if ((s.m_still_steps >= k_still_steps || s.m_slow_steps >= k_slow_steps || rests || s.m_calm_steps >= k_rest_steps) &&
+                    length(m_wind[k]) <= k_calm) {
                     s.m_asleep = true;
                     break;
                 }

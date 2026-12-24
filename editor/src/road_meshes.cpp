@@ -67,7 +67,12 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
                 // fray is as wide as the strip between them.)
                 const bool soft_left = soft && s.soft[usize{r} * 2] != 0 && c <= 1;
                 const bool soft_right = soft && s.soft[usize{r} * 2 + 1] != 0 && c + 2 >= n;
-                ends.push_back(r == 0 || r + 1 == rows || soft_left || soft_right ? 1 : 0);
+                // (So do an edge dipped under another road and the point next in: a coarser level
+                // must not spread the dip inward, or drop it.)
+                const bool dips = s.under.size() == s.points.size();
+                const bool under_left = dips && s.under[usize{r} * n] != 0 && c <= 1;
+                const bool under_right = dips && s.under[usize{r} * n + n - 1] != 0 && c + 2 >= n;
+                ends.push_back(r == 0 || r + 1 == rows || soft_left || soft_right || under_left || under_right ? 1 : 0);
             }
         }
         for (u32 r = 0; r + 1 < rows; ++r) {
@@ -120,7 +125,12 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
                 ends.insert(ends.end(), {end, end});
             }
             const usize first_wall = mesh.indices.size();
+            // (None between two rows whose edge lies under another road: it is buried in that
+            // road, where it shows only to the voxel world, as a dark line of bounce light drawn
+            // across the other road along this one's edge; the owner's PC, 2026-12-23.)
+            const bool dips = s.under.size() == s.points.size();
             for (u32 r = 0; r + 1 < rows; ++r) {
+                if (dips && s.under[usize{r} * n + edge] != 0 && s.under[usize{r + 1} * n + edge] != 0) continue;
                 const u32 a = wall + r * 2, b = a + 1, d = a + 2, e = a + 3;
                 mesh.indices.insert(mesh.indices.end(), {a, b, d, d, b, e});
             }
@@ -287,7 +297,7 @@ void RoadMeshes::follow(const world::GroundRecipe& recipe) {
                 ++it;
             }
         }
-        // A soft edge is hard where it lies on another road (strips_of reads the tiles around), so a
+        // An edge is hard, and dips, where it lies on another road (strips_of reads the tiles around), so a
         // tile is made again too when a road on a tile next to it, whose stretch there comes
         // within its own roads' box, changes. (Roads that pass each other clear stay apart.)
         std::unordered_map<world::CellCoord, std::vector<std::pair<u32, const Stretch*>>, world::CellCoordHash> on_cell;
@@ -446,10 +456,22 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
         strip.side.erase(strip.side.begin() + static_cast<std::ptrdiff_t>(r));
         strip.soft.erase(strip.soft.begin() + static_cast<std::ptrdiff_t>(r * 2), strip.soft.begin() + static_cast<std::ptrdiff_t>(r * 2 + 2));
         at.erase(at.begin() + static_cast<std::ptrdiff_t>(r * across), at.begin() + static_cast<std::ptrdiff_t>((r + 1) * across));
+        strip.under.erase(strip.under.begin() + static_cast<std::ptrdiff_t>(r * across),
+                          strip.under.begin() + static_cast<std::ptrdiff_t>((r + 1) * across));
         which.erase(which.begin() + static_cast<std::ptrdiff_t>(r));
     };
+    // (Where roads cross, the one given later lies on top: each a little over the one before, so
+    // two surfaces never share a height and flicker.)
+    const double stacked = static_cast<double>(run.road % k_over_roads) * static_cast<double>(k_over);
     const auto close = [&] {
         clear_ground(strip);
+        // The ground cleared by the lift alone, each point then lies its road's share higher
+        // (RoadMeshes::k_over); but one on another road dips just under the lowest a road lies
+        // there, so the two meet as one surface, with no step or wall of the upper road's drawing
+        // a line across the lower (and still most of the lift over the ground).
+        for (usize k = 0; k < strip.points.size(); ++k) {
+            strip.points[k].y += strip.under[k] != 0 ? -k_under : static_cast<float>(stacked);
+        }
         if (!which.empty() && which.back() > run.last + 1) drop_row(which.size() - 1);
         if (!which.empty() && which.front() < run.first) drop_row(0);
         if (strip.along.size() >= 2) out.push_back(std::move(strip));
@@ -469,7 +491,7 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
         u32 road = 0, at = 0;
     };
     std::vector<Near> about;
-    if (soft_level != 0) {
+    {
         double x0 = std::numeric_limits<double>::max(), z0 = x0, x1 = std::numeric_limits<double>::lowest(), z1 = x1;
         for (u32 i = from; i <= to; ++i) {
             const double half = 0.5 * static_cast<double>(sp[i].width);
@@ -494,9 +516,6 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
             }
         }
     }
-    // (Where roads cross, the one given later lies on top: each a little over the one before, so
-    // two surfaces never share a height and flicker.)
-    const double stacked = static_cast<double>(run.road % k_over_roads) * static_cast<double>(k_over);
     const auto on_another = [&](double x, double z, double along, double width) {
         for (const Near& piece : about) {
             const std::vector<world::RecipePathSample>& os = m_roads[piece.road].spline;
@@ -538,7 +557,7 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
                 whole = false;
                 break;
             }
-            row[c] = {static_cast<float>(x - ox), static_cast<float>(*h + k_lift + stacked), static_cast<float>(z - oz)};
+            row[c] = {static_cast<float>(x - ox), static_cast<float>(*h + k_lift), static_cast<float>(z - oz)};
             row_at[c] = {x, z};
         }
         if (!whole) {
@@ -549,8 +568,13 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
         at.insert(at.end(), row_at.begin(), row_at.end());
         which.push_back(i);
         strip.along.push_back(static_cast<float>(sp[i].along));
-        for (const u32 c : {0u, across - 1}) {
-            strip.soft.push_back(soft_level != 0 && !on_another(row_at[c][0], row_at[c][1], sp[i].along, static_cast<double>(sp[i].width)) ? soft_level : u8{0});
+        // (A road's very end lying on another road: the whole row, which has no wall to hide.)
+        const bool road_end = i == 0 || usize{i} + 1 == sp.size();
+        for (u32 c = 0; c < across; ++c) {
+            const bool edge_point = c == 0 || c + 1 == across;
+            const bool joined = (edge_point || road_end) && on_another(row_at[c][0], row_at[c][1], sp[i].along, static_cast<double>(sp[i].width));
+            if (edge_point) strip.soft.push_back(!joined ? soft_level : u8{0});
+            strip.under.push_back(joined ? 1 : 0);
         }
         strip.half.push_back(static_cast<float>(half));
         strip.side.push_back({static_cast<float>(sx), 0.0f, static_cast<float>(sz)});

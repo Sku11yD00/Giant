@@ -41,6 +41,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <future>
 #include <limits>
 #include <utility>
 
@@ -237,6 +238,13 @@ gpu::TerrainLayer to_gpu(const TerrainLayer& l, const DVec3& camera, Descriptor&
         out.top_far[i][2] = static_cast<float>(turn_c);
         out.top_far[i][3] = static_cast<float>(turn_s);
     }
+    // The height image (as bits in the two floats the larger sizes' offsets leave free).
+    const u32 height = descriptor(l.height_read ? l.height_texture : k_no_texture, false);
+    const float low = finite_in(l.height_low, 0.0f, 1.0f, 0.0f);
+    const float high = finite_in(l.height_high, 0.0f, 1.0f, 1.0f);
+    const u32 between = static_cast<u32>(std::lround(low * 65535.0f)) | (static_cast<u32>(std::lround(high * 65535.0f)) << 16);
+    std::memcpy(&out.uv_offset_far[0][3], &height, sizeof(u32));
+    std::memcpy(&out.uv_offset_far[1][3], &between, sizeof(u32));
     return out;
 }
 
@@ -249,6 +257,7 @@ constexpr u32 k_feedback_materials = 1u << 16;
 constexpr u64 k_feedback_window = 32;
 // note_wanted's q for "the finest level" (past any texture's size).
 constexpr u32 k_sharpest = 31;
+constexpr u32 k_terrain_height_sharpness = 10; // a ground layer's height image: 2^10 texels a side
 
 bool is_srgb(rhi::Format f) {
     return f == rhi::Format::rgba8_srgb || f == rhi::Format::bc1_srgb || f == rhi::Format::bc7_srgb;
@@ -451,11 +460,18 @@ std::unique_ptr<Renderer> Renderer::create(rhi::Device& device, const RendererDe
     return renderer;
 }
 
+namespace {
+// The foam's pattern, begun on a thread of its own the first time a renderer is made (it takes some ten
+// milliseconds: made on the first frame water was drawn it was a frame's hitch), once for the process.
+const std::shared_future<std::vector<float>>& foam_pattern_made();
+} // namespace
+
 Renderer::Renderer(ConstructKey, rhi::Device& device, const RendererDesc& desc)
     : m_device(device), m_desc(desc), m_decal_bins(std::make_unique<DecalBins>()),
       m_light_bins(std::make_unique<LightBins>()) {
     m_mirror = std::make_unique<MirrorView>();
     m_mirror_bins = std::make_unique<LightBins>();
+    foam_pattern_made();
 }
 
 Renderer::~Renderer() {
@@ -6215,6 +6231,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             for (const TextureId id : {l.base_color_texture, l.normal_texture, l.roughness_metal_texture}) {
                 if (id != k_no_texture) note_wanted(id, k_sharpest);
             }
+            // (The height image only says whose stone wins over a patch's edge: 1024 a side tells
+            // stones apart, as the relief's own mesh reads it, at a sixteenth of a 4096 image's memory.)
+            if (l.height_texture != k_no_texture) note_wanted(l.height_texture, k_terrain_height_sharpness);
         }
         data.terrain_layers = cmd.upload({reinterpret_cast<const u8*>(layers.data()), count * sizeof(gpu::TerrainLayer)});
         data.terrain_count = data.terrain_layers.data != nullptr ? static_cast<u32>(count) : 0u;
@@ -7570,6 +7589,7 @@ constexpr float k_foam_pattern_tile = 4.0f;
 // one to a cell of a grid (wrapped). x: the lace, bright along the cells' walls (what is left of foam as it
 // thins); y: the froth's body, darker toward the walls of finer cells (thick foam is not one flat white);
 // z: a coarser lace (cells two and a half times the size), for the foam's larger tears.
+// Both laces are bent, uneven in width and torn (lace_of below).
 std::vector<float> foam_pattern() {
     const u32 n = k_water_chop_size;
     std::vector<float> out(static_cast<usize>(n) * n * 4);
@@ -7612,17 +7632,55 @@ std::vector<float> foam_pattern() {
         const float t = std::clamp((x - from) / (to - from), 0.0f, 1.0f);
         return t * t * (3.0f - 2.0f * t);
     };
+    // Smooth noise over the square, `cells` a side (wrapped), 0 to 1. (u, v from 0 to 1 only.)
+    const auto noise = [&unit](float u, float v, u32 cells, u32 seed) {
+        const float x = u * static_cast<float>(cells);
+        const float y = v * static_cast<float>(cells);
+        const float fx0 = std::floor(x);
+        const float fy0 = std::floor(y);
+        const u32 x0 = static_cast<u32>(fx0) % cells;
+        const u32 y0 = static_cast<u32>(fy0) % cells;
+        const u32 x1 = (x0 + 1u) % cells;
+        const u32 y1 = (y0 + 1u) % cells;
+        float fx = x - fx0;
+        float fy = y - fy0;
+        fx = fx * fx * (3.0f - 2.0f * fx);
+        fy = fy * fy * (3.0f - 2.0f * fy);
+        const float low = unit(x0, y0, seed) + (unit(x1, y0, seed) - unit(x0, y0, seed)) * fx;
+        const float high = unit(x0, y1, seed) + (unit(x1, y1, seed) - unit(x0, y1, seed)) * fx;
+        return low + (high - low) * fy;
+    };
+    // A lace of `cells` cells a side at (u, v). A plain net of cells' walls is straight lines of one width,
+    // which reads as wire netting, not foam: so the place read is pushed about by noise (the walls bend),
+    // the walls' width wanders from hair thin to broad, and noise takes stretches of them away (foam's
+    // lace is torn, with strands ending in nothing).
+    const auto lace_of = [&](float u, float v, u32 cells, u32 seed, float bend, float thin, float broad) {
+        const u32 coarse_cells = std::max(2u, cells / 2u);
+        const float per = bend / static_cast<float>(cells);
+        const float du = per * ((noise(u, v, coarse_cells, seed + 50u) - 0.5f) * 2.0f +
+                                (noise(u, v, coarse_cells * 3u, seed + 52u) - 0.5f) * 0.7f);
+        const float dv = per * ((noise(u, v, coarse_cells, seed + 51u) - 0.5f) * 2.0f +
+                                (noise(u, v, coarse_cells * 3u, seed + 53u) - 0.5f) * 0.7f);
+        const float uu = u + du - std::floor(u + du);
+        const float vv = v + dv - std::floor(v + dv);
+        float a = 0.0f, b = 0.0f;
+        nearest(uu, vv, cells, seed, a, b);
+        const float width = noise(u, v, coarse_cells, seed + 60u);
+        const float kept = ramp(0.25f, 0.5f, noise(u, v, coarse_cells + 2u, seed + 61u) + 0.25f * width);
+        // (Torn stretches thin to a third, not to nothing, and the walls are broad enough that the lace's
+        // mean stays near the plain net's, about a quarter: the shader's gains and the far levels' even
+        // share were set by that.)
+        return (1.0f - ramp(0.015f, thin + broad * width, b - a)) * (0.3f + 0.7f * kept);
+    };
     for (u32 j = 0; j < n; ++j) {
         for (u32 i = 0; i < n; ++i) {
             const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(n);
             const float v = (static_cast<float>(j) + 0.5f) / static_cast<float>(n);
             float a = 0.0f, b = 0.0f;
-            nearest(u, v, 10u, 11u, a, b);
-            const float lace = 1.0f - ramp(0.03f, 0.2f, b - a);
+            const float lace = lace_of(u, v, 10u, 11u, 0.45f, 0.09f, 0.27f);
             nearest(u, v, 23u, 23u, a, b);
             const float body = 0.55f + 0.45f * ramp(0.0f, 0.3f, b - a);
-            nearest(u, v, 4u, 37u, a, b);
-            const float coarse = 1.0f - ramp(0.04f, 0.22f, b - a);
+            const float coarse = lace_of(u, v, 4u, 37u, 0.5f, 0.1f, 0.28f);
             float* o = out.data() + (static_cast<usize>(j) * n + i) * 4;
             o[0] = lace;
             o[1] = body;
@@ -7631,6 +7689,11 @@ std::vector<float> foam_pattern() {
         }
     }
     return out;
+}
+
+const std::shared_future<std::vector<float>>& foam_pattern_made() {
+    static const std::shared_future<std::vector<float>> made = std::async(std::launch::async, foam_pattern).share();
+    return made;
 }
 } // namespace
 
@@ -7649,7 +7712,7 @@ void Renderer::water_foam_pattern(const FrameInput& frame, gpu::WaterChop& out) 
             m_foam_pattern = m_device.create_texture(desc);
         }
         if (!m_foam_pattern.valid()) return;
-        const std::vector<float> pattern = foam_pattern();
+        const std::vector<float>& pattern = foam_pattern_made().get(); // (long since made: begun with the renderer)
         if (!write_chop_levels(m_foam_pattern, pattern)) return; // (asked again next frame)
         m_foam_pattern_in = true;
     }

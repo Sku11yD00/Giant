@@ -7,6 +7,7 @@
 #include "giant/texture/texture.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -87,6 +88,29 @@ ReliefImage relief_image(const texture::Image& image) {
     top.height = image.height;
     top.heights.resize(usize{image.width} * image.height);
     for (usize i = 0; i < top.heights.size(); ++i) top.heights[i] = static_cast<float>(image.rgba[i * 4]) / 255.0f;
+    // The heights it fills, but for a fiftieth of its texels at each end.
+    {
+        std::array<usize, 256> counts{};
+        const usize texels = usize{image.width} * image.height;
+        for (usize i = 0; i < texels; ++i) ++counts[image.rgba[i * 4]];
+        const usize aside = texels / 50;
+        usize below = 0;
+        usize lo = 0;
+        while (lo < 255 && below + counts[lo] <= aside) below += counts[lo++];
+        usize over = 0;
+        usize hi = 255;
+        while (hi > lo && over + counts[hi] <= aside) over += counts[hi--];
+        // (A band of a few grey levels, as flat sand has, is not stretched into stones: 16 levels at
+        // least, about its middle. So low is under high whatever the image.)
+        constexpr usize k_least = 16;
+        if (hi - lo < k_least) {
+            const usize middle = std::clamp<usize>((lo + hi) / 2, k_least / 2, 255 - k_least / 2);
+            lo = middle - k_least / 2;
+            hi = middle + k_least / 2;
+        }
+        out.low = static_cast<float>(lo) / 255.0f;
+        out.high = static_cast<float>(hi) / 255.0f;
+    }
     out.levels.push_back(std::move(top));
     while (out.levels.back().width > 1 || out.levels.back().height > 1) {
         const ReliefImage::Level& from = out.levels.back();
@@ -176,6 +200,13 @@ float relief_at(const ReliefInput& in, double x, double z, float height, float s
         const world::TerrainPatch patch =
             world::terrain_layer_patches(l) ? world::terrain_patch(wx, wz, static_cast<float>(tiling)) : world::TerrainPatch{};
         float image = 0.0f;
+        // Across an edge the way that stands higher wins (world::terrain_patch_shares, as the
+        // colour is shared out by terrain.slang from the same heights): whole stones, not two
+        // half as high through each other.
+        std::array<float, 4> share{};
+        std::array<float, 4> read{};
+        std::array<float, 4> stands{};
+        usize ways = 0;
         // (Four ways at most have any of a place: the one most of it lies and those across one or two edges.)
         const bool mid[4] = {patch.turn > 0.0f && patch.turn < 1.0f, patch.shift > 0.0f && patch.shift < 1.0f,
                              patch.shift2 > 0.0f && patch.shift2 < 1.0f, patch.half > 0.0f && patch.half < 1.0f};
@@ -189,8 +220,22 @@ float relief_at(const ReliefInput& in, double x, double z, float height, float s
             double u = 0.0;
             double v = 0.0;
             world::terrain_patch_uv(way, wx, wz, tiling, u, v);
-            image += w * in.layers[i].image->at(u, v, grid / tiling);
+            const float h = in.layers[i].image->at(u, v, grid / tiling);
+            if (ways < 4) {
+                share[ways] = w;
+                read[ways] = h;
+                stands[ways] = in.layers[i].image->stands(h);
+                ++ways;
+            } else {
+                image += w * h; // (not reached: four at most have any of a place)
+            }
         }
+        // (As far as the mesh can show it: an edge under four vertices wide keeps the plain mix, as one
+        // under four pixels wide does in the picture. At the usual detail that is every edge: the colour
+        // then says whose stone it is, on the mixed heights of both.)
+        const float sharp = world::terrain_patch_sharp(world::k_terrain_patch_edge_repeats * static_cast<float>(tiling / grid));
+        if (ways > 1 && sharp > 0.0f) share = world::terrain_patch_shares(share, stands, sharp);
+        for (usize k = 0; k < ways; ++k) image += share[k] * read[k];
         lift += shows * (image - 0.5f) * l.relief;
     }
     return lift;
@@ -425,6 +470,19 @@ GroundRelief::GroundRelief(render::Renderer* renderer, TerrainMeshes& ground) : 
 GroundRelief::~GroundRelief() {
     m_jobs.wait(m_work);
     for (auto& [cell, tile] : m_tiles) drop(cell, tile);
+}
+
+void GroundRelief::height_ranges(const std::vector<world::TerrainLayer>& layers, std::span<render::TerrainLayer> out) const {
+    for (usize i = 0; i < out.size(); ++i) {
+        render::TerrainLayer& r = out[i];
+        const auto found = i < layers.size() && has_relief(layers[i]) ? m_images.find(layers[i].relief_map) : m_images.end();
+        if (found == m_images.end() || !found->second.done || !found->second.image) {
+            r.height_read = false; // (still named: wanted, so it is there when the image is read)
+            continue;
+        }
+        r.height_low = found->second.image->low;
+        r.height_high = found->second.image->high;
+    }
 }
 
 GroundReliefStats GroundRelief::stats() const {

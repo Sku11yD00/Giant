@@ -51,6 +51,12 @@ GIANT_TEST("effects commands: looks made from built-ins or defaults, changed, re
     GIANT_CHECK(f.state.scene.particle_looks.size() == 1 && f.state.scene.particle_looks[0].opacity_start == 0.3f);
     r = f.run("set_particle_look", {{"name", "steam"}, {"life_min", 2}, {"life_max", 3}, {"form", "streak"}});
     GIANT_CHECK(r.ok && r.value["created"] == true && r.value["form"] == "streak" && r.value["size_start"] == 0.2f);
+    // (A wisp by name too; the surf's spray is one.)
+    GIANT_CHECK(world::find_particle_look({}, "surf_spray")->form == world::ParticleForm::wisp);
+    r = f.run("set_particle_look", {{"name", "steam"}, {"form", "wisp"}});
+    GIANT_CHECK(r.ok && r.value["form"] == "wisp");
+    r = f.run("set_particle_look", {{"name", "steam"}, {"form", "streak"}});
+    GIANT_CHECK(r.ok && r.value["form"] == "streak");
     // Changed: only what is given.
     r = f.run("set_particle_look", {{"name", "steam"}, {"color_start", {0.9, 0.9, 0.9}}});
     GIANT_CHECK(r.ok && r.value["created"] == false && f.state.scene.particle_looks[1].life_max == 3.0f &&

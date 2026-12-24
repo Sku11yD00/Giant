@@ -287,6 +287,17 @@ def material_record(material, textures):
         rec["blend_mode"] = str(material.get_blend_mode())
     except Exception:
         pass
+    try:
+        rec["shading_model"] = str(material.get_base_material().get_editor_property("shading_model"))
+    except Exception:
+        pass
+    try:
+        # (An instance may override its parent's.)
+        over = material.get_editor_property("base_property_overrides")
+        if over.get_editor_property("override_shading_model"):
+            rec["shading_model"] = str(over.get_editor_property("shading_model"))
+    except Exception:
+        pass
     for read in (lambda: material.is_two_sided(),
                  lambda: material.get_base_material().get_editor_property("two_sided")):
         try:
@@ -422,6 +433,57 @@ def pick_texture(material, names):
     return None
 
 
+TINT_NAMES = ("color tint", "colour tint", "base color tint", "basecolor tint", "albedo tint", "tint", "tint color",
+              "color", "colour", "base color", "basecolor", "albedo color")
+INTENSITY_NAMES = ("color intensity", "colour intensity", "base color intensity", "albedo intensity", "brightness")
+
+
+def base_tint(material):
+    """The colour a pack's master material multiplies its base colour map by (a vector named as a tint,
+    times a scalar named as its intensity), for glTF's baseColorFactor: None when the instance names
+    neither. Kept within 0..1 (glTF's range): a tint brighter than that is left at 1."""
+    vectors = {k.lower(): v for k, v in material.get("vectors", {}).items()}
+    scalars = {k.lower(): v for k, v in material.get("scalars", {}).items()}
+    tint = next((vectors[n] for n in TINT_NAMES if n in vectors), None)
+    gain = next((scalars[n] for n in INTENSITY_NAMES if n in scalars), None)
+    if tint is None and gain is None:
+        return None
+    rgb = list(tint[:3]) if tint is not None else [1.0, 1.0, 1.0]
+    return [min(1.0, max(0.0, c * (gain if gain is not None else 1.0))) for c in rgb]
+
+
+SSS_NAMES = ("sss color tint", "sss colour tint", "subsurface color", "subsurface colour", "sss color", "sss tint",
+             "transmission color", "translucency color")
+SSS_INTENSITY_NAMES = ("sss color intensity", "sss intensity", "subsurface intensity", "transmission intensity")
+
+
+def brightness(rgb):
+    return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+
+
+def leaf_through(material, tint):
+    """How much of the light on a leaf's far side comes through it, for a foliage material (Unreal's
+    two-sided foliage or subsurface shading, or an instance that names a subsurface colour): the
+    subsurface colour's brightness against the base tint's, as both multiply the same map. None for
+    any other material; 0.35 (Giant's own leaves') when the instance names no subsurface colour."""
+    vectors = {k.lower(): v for k, v in material.get("vectors", {}).items()}
+    scalars = {k.lower(): v for k, v in material.get("scalars", {}).items()}
+    model = str(material.get("shading_model", "")).upper()
+    sss = next((vectors[n] for n in SSS_NAMES if n in vectors), None)
+    # Leaves: Unreal's two-sided foliage shading; or a two-sided cut-out of plain subsurface shading
+    # (not a subsurface profile: skin) or, where the shading model could not be read, one that names
+    # a subsurface colour. Wax, ice and skin name such colours too and are none of these.
+    card = bool(material.get("two_sided")) and "MASKED" in str(material.get("blend_mode", "")).upper()
+    plain = "SUBSURFACE" in model and "PROFILE" not in model
+    if not ("FOLIAGE" in model or (card and (plain or (not model and sss is not None)))):
+        return None
+    if sss is None:
+        return 0.35
+    gain = next((scalars[n] for n in SSS_INTENSITY_NAMES if n in scalars), 1.0)
+    base = brightness(tint) if tint is not None else 1.0
+    return min(1.0, max(0.05, brightness(sss[:3]) * gain / max(base, 0.05)))
+
+
 def name_glb_materials(path, record):
     """Rewrites the glb's JSON: each material named after its Unreal material, with base colour, normal
     and occlusion textures as PNG files beside the glb. Sets record["glb_materials"] (names by glb
@@ -468,6 +530,9 @@ def name_glb_materials(path, record):
         t = texture(pick_texture(src, BASE_NAMES))
         if t:
             pbr["baseColorTexture"] = t
+        tint = base_tint(src)
+        if tint is not None:
+            pbr["baseColorFactor"] = tint + [1.0]
         t = texture(pick_texture(src, NORMAL_NAMES))
         if t:
             m["normalTexture"] = t
@@ -482,6 +547,12 @@ def name_glb_materials(path, record):
             m["alphaMode"] = "BLEND"
         if src.get("two_sided"):
             m["doubleSided"] = True
+        through = leaf_through(src, tint)
+        if through is not None:
+            # (Giant's own keys, flat: its glTF reader lights such a material as leaves.)
+            extras = m.get("extras") if isinstance(m.get("extras"), dict) else {}
+            extras.update({"giant_leaves": True, "giant_through": round(through, 4)})
+            m["extras"] = extras
     if images:
         doc["images"] = [{"uri": u} for u in images]
         doc["textures"] = textures

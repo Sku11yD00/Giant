@@ -249,6 +249,25 @@ GIANT_TEST("textures: a ground layer's roughness and occlusion images cook into 
     GIANT_CHECK(e->status == TextureLibrary::Status::ready && e->warning.find("occlusion map") != std::string::npos);
 }
 
+GIANT_TEST("textures: a ground layer's height image is a one-channel texture of its own, asked for by its path") {
+    const std::filesystem::path dir = fresh_dir("giant_texture_height");
+    const std::string path = write_png(dir / "dirt_Displacement.png", 32, 32, 140, 140, 140);
+    TextureLibrary textures(nullptr, dir / "cache");
+    GIANT_CHECK(textures.request_height("") == TextureLibrary::k_no_ref);
+    const TextureLibrary::Ref height = textures.request_height(path);
+    GIANT_CHECK(height != TextureLibrary::k_no_ref);
+    // Asked again, and by another spelling: the same one. Not the ground's other textures of that image.
+    GIANT_CHECK(textures.request_height(path) == height && textures.request_height((dir / "." / "dirt_Displacement.png").generic_string()) == height);
+    world::MaterialMaps maps;
+    maps.base_color = path;
+    bool packed = false;
+    GIANT_CHECK(textures.request_ground(maps, packed)[0] != height && textures.request_ground(maps, packed)[3] == TextureLibrary::k_no_ref);
+    textures.finish();
+    const TextureLibrary::Entry* e = textures.entry(height);
+    GIANT_CHECK(e != nullptr && e->status == TextureLibrary::Status::ready && e->width == 32 && e->warning.empty() &&
+                e->key.slot == TextureLibrary::Slot::occlusion);
+}
+
 GIANT_TEST("textures: a missing or bad file fails with why; a texture that was good keeps drawing") {
     const std::filesystem::path dir = fresh_dir("giant_texture_failures");
     TextureLibrary textures(nullptr, {}); // no cache: always cooked
@@ -367,6 +386,71 @@ GIANT_TEST("textures: unused ones leave the GPU after a while and come back when
     // Another spelling of the path finds the same texture.
     const std::string spelled = (dir / "." / "a.png").string();
     GIANT_CHECK(textures.request({spelled, TextureLibrary::Slot::base_color, false, {}}) == a);
+}
+
+GIANT_TEST("textures: a ground layer's height image streams in to the size it is read at, and is read only from then on") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    rhi::TextureDesc t;
+    t.width = 16;
+    t.height = 16;
+    t.format = rhi::Format::rgba8_srgb;
+    t.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle image = device->create_texture(t);
+    const std::filesystem::path dir = fresh_dir("giant_texture_height_stream");
+    const std::string colour = write_png(dir / "dirt_Color.png", 64, 64, 120, 100, 80);
+    const std::string heights = write_png(dir / "dirt_Displacement.png", 2048, 2048, 140, 140, 140);
+    MeshLibrary meshes(renderer.get());
+    TextureLibrary textures(renderer.get(), {});
+    textures.tail_size = 256; // (as the editor's: 2048 -> 1024 -> 512 -> 256, level 3)
+    SceneFrame frame;
+    frame.textures = &textures;
+    world::Scene scene;
+    world::TerrainLayer layer;
+    layer.maps.base_color = colour;
+    layer.relief_map = heights;
+    layer.relief = 0.1f;
+    scene.terrain.material.layers.push_back(layer);
+    // As the editor's frame: the scene's layers for the renderer, the textures' turn, a frame drawn.
+    bool read_early = false;
+    u32 first_mip = 99;
+    const auto turn = [&] {
+        scene_frame(scene, *renderer, meshes, frame);
+        textures.update();
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd == nullptr) return false;
+        render::FrameInput input;
+        input.terrain_layers = frame.terrain_layers;
+        renderer->render(*cmd, image, input);
+        device->end_frame();
+        if (frame.terrain_layers.size() != 1) return false;
+        const render::TerrainLayer& l = frame.terrain_layers[0];
+        const auto r = l.height_texture != render::k_no_texture ? renderer->texture_residency(l.height_texture) : std::nullopt;
+        if (r) first_mip = r->first_mip;
+        // (Read before it is 1024 a side, level 1 of this image: the edges would change hands again.)
+        if (l.height_read && (!r || r->first_mip > 1)) read_early = true;
+        return l.height_read;
+    };
+    const auto start = std::chrono::steady_clock::now();
+    bool read = false;
+    bool tail_seen = false;
+    while (!read && std::chrono::steady_clock::now() - start < std::chrono::seconds(30)) {
+        read = turn();
+        tail_seen = tail_seen || first_mip == 3;
+        if (!read) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    // It went up small first, was wanted without being read, came in to 1024 a side (not to the
+    // whole 2048), and only then was read. (Left unwanted until read, it stayed small for good.)
+    GIANT_CHECK(read && !read_early && tail_seen);
+    GIANT_CHECK(first_mip == 1);
+    for (int i = 0; i < 20; ++i) GIANT_CHECK(turn());
+    GIANT_CHECK(first_mip == 1 && !read_early);
+    device->destroy(image);
 }
 
 GIANT_TEST("textures: the small levels go up first, sharper ones stream in where wanted and leave again") {
