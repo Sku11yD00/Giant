@@ -51,6 +51,11 @@ GIANT_TEST("weather commands: set from a preset and fields, get, clear, all undo
     GIANT_CHECK(!f.run("set_weather", {{"preset", "sunny with frogs"}}).ok);
     GIANT_CHECK(!f.run("set_weather", {{"cloud_cover", 3}}).ok);
     GIANT_CHECK(!f.run("set_weather", {{"weather", 1}}).ok);
+    // The rainbow: the same.
+    GIANT_CHECK(f.run("set_weather", {{"rainbow", 0.5}}).ok && f.state.scene.weather->rainbow == 0.5f);
+    GIANT_CHECK(f.run("get_weather").value["weather"]["rainbow"].get<float>() == 0.5f);
+    GIANT_CHECK(!f.run("set_weather", {{"rainbow", -0.5}}).ok && f.state.scene.weather->rainbow == 0.5f);
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.weather->rainbow == 1.0f);
     // The high clouds: a field as the rest, read back, refused out of range, undone.
     GIANT_CHECK(f.run("set_weather", {{"high_clouds", 0.75}}).ok && f.state.scene.weather->high_clouds == 0.75f);
     GIANT_CHECK(f.run("get_weather").value["weather"]["high_clouds"].get<float>() == 0.75f);
