@@ -6491,11 +6491,24 @@ back along itself. Numbers that stop being finite put the line back at
 rest (`resets`); wind, gravity or a step length that are not numbers are
 taken as none or the default.
 
-Work is bounded (rule 9): the nearest `max_simulated` (64) lines within
-`distance` (80 m) of the camera move (measured from the line's sphere,
-so a long rope's far end counts), at most `max_points` (2048) points
-between them (the nearest always), in fixed 1/60 s steps, at most 4 a
-frame; the rest hold their last pose. In calm air a line sleeps after a
+Work is bounded (rule 9): at most `max_simulated` (64) lines within
+`distance` (80 m) of the camera move in a frame (measured from the
+line's sphere, so a long rope's far end counts), at most `max_points`
+(2048) points between them (the nearest always), in fixed 1/60 s steps,
+at most 4 a frame. When more are awake in reach than that, the nearest
+move every frame, up to half the budget, and the rest take turns at the
+other half in order of distance (`unmoved` in `get_ropes`: how many had
+no turn last step; a frame too short for a step is no turn): they move
+slower, but all come to rest, and one
+made or moved since it was last laid among its solids has the first
+turn (half the turns at most, so ropes on moving things do not keep the
+others out). The first in turn always moves, as the nearest does, so a
+line longer than what is left of the points is not left out; a budget
+of one line goes round them all. A waiting line is `pressed` or `tight`
+only on the frames it moves. (Until this the lines past the budget held the pose they were
+made in for as long as the camera stayed: 56 of 90 lines strung over
+nine sheds stood through the roofs on a PC run.) Lines out of reach
+hold their last pose. In calm air a line sleeps after a
 second moving under 0.1 mm a step, or four seconds under 0.6 mm, or when
 two looks running (97 and 61 steps apart, so no swing keeps time with
 both) find no point 1 cm from where it lay (pieces pressing on each

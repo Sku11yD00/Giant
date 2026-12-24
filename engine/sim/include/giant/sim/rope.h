@@ -20,8 +20,11 @@
 // point never goes under it.
 //
 // Work is bounded (rule 9): at most max_simulated lines and max_points
-// points move a frame (the nearest the camera within `distance`; the rest
-// hold their last pose), in fixed steps of `step_seconds`, at most
+// points move a frame, of those within `distance` of the camera. When
+// more are awake than that, the nearest always move (half the budget)
+// and the rest take turns at the other half, so the far ones move
+// slower but none holds its pose for good (RopeStats::waiting: how many
+// had no turn last step). They move in fixed steps of `step_seconds`, at most
 // max_steps a frame (time past that is dropped). A line that has come to
 // rest in calm air sleeps until the wind rises, it is pushed, or it is
 // moved. It carries no load and pushes nothing: what it looks like,
@@ -69,6 +72,7 @@ struct RopeSettingsSim {
 struct RopeStats {
     u32 lines = 0;
     u32 simulated = 0; // last step: lines that moved
+    u32 waiting = 0;   // last step: awake lines in reach that did not (over the budget: they take turns)
     u32 asleep = 0;    // last step: within reach but resting
     u32 steps = 0;     // last step: fixed steps taken
     u32 grounded = 0;  // last step: points lying on the ground, of the lines in reach (those asleep too)
@@ -176,7 +180,8 @@ public:
         // few points far can have it called a step early, about one call in 250 in the stress test). Any line
         // is tight when its pieces add up to a quarter over its length. A line with a free end is otherwise
         // never tight: its tail has itself to give. False for a line that does not move (asleep, out of the
-        // camera's reach, over the budget). A game may read it as a trip line run into.
+        // camera's reach, or waiting for its turn when more are awake than the budget holds: such a line is
+        // pressed or tight only on the frames it moves). A game may read it as a trip line run into.
         bool tight() const { return m_tight; }
 
     private:
@@ -324,6 +329,9 @@ private:
     std::vector<u32> m_steps;                                // scratch
     std::vector<u8> m_broke;                                 // scratch
     u32 m_looked = 0; // which sleeping line's ground is looked at next
+    u32 m_turn = 0;   // which waiting line moves next, when more are awake than the budget holds
+    u32 m_turn_was = 0; // and which was first at the last step
+    std::vector<std::pair<world::EntityId, Vec3>> m_waiting; // scratch: awake lines past the near half of the budget, and their wind
     std::map<world::EntityId, RopeSolid> m_solid_list;
     struct NearSolid {
         float far = 0.0f;
