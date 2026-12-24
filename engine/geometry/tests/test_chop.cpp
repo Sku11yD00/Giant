@@ -132,6 +132,16 @@ GIANT_TEST("chop: a trunk that is not round gives its outline, and a cut face th
         widest_z = std::max(widest_z, std::fabs(v.position.z));
     }
     GIANT_CHECK(widest_x > 0.36f && widest_z < 0.23f && faces_out(face));
+    // Its end grain: the middle of the image at the trunk's middle, one scale along both axes,
+    // and the widest reach (about 0.4 m) just inside the image's edge.
+    float across = 0.0f;
+    for (const Vertex& v : face.vertices) across = std::max(across, std::fabs(v.position.x - s.center.x) / std::max(std::fabs(v.uv.u - 0.5f), 1e-6f) * (std::fabs(v.position.x - s.center.x) > 0.1f ? 1.0f : 0.0f));
+    GIANT_CHECK(across > 0.8f && across < 0.95f);
+    for (const Vertex& v : face.vertices) {
+        GIANT_CHECK(v.uv.u > 0.0f && v.uv.u < 1.0f && v.uv.v > 0.0f && v.uv.v < 1.0f);
+        GIANT_CHECK(std::fabs((v.uv.u - 0.5f) * across - (v.position.x - s.center.x)) < 1e-3f);
+        GIANT_CHECK(std::fabs((v.uv.v - 0.5f) * across - (v.position.z - s.center.z)) < 1e-3f);
+    }
     // Its notch: one set for each way it opens, each following the outline (opening toward +X the
     // wedge's wood reaches the bark there, 0.4 out; a round band turned would stop at 0.3).
     const TriangleMesh wide = [&] {

@@ -68,9 +68,95 @@ bool read_bytes(const std::filesystem::path& path, std::vector<u8>& out, std::st
     return true;
 }
 
+// A value in 0 to 1 of a point of a grid, and the grid's smooth value between its points.
+float grain_hash(u32 x, u32 y, u32 seed) {
+    u32 h = x * 0x9e3779b1u ^ (y + 0x7f4a7c15u) * 0x85ebca6bu ^ seed * 0xc2b2ae35u;
+    h ^= h >> 15;
+    h *= 0x2c1b3c6du;
+    h ^= h >> 12;
+    h *= 0x297a2d39u;
+    h ^= h >> 15;
+    return static_cast<float>(h & 0xffffffu) / 16777215.0f;
+}
+
+float grain_noise(float x, float y, u32 seed, u32 wrap_x = 0) {
+    const float fx = std::floor(x), fy = std::floor(y);
+    const float tx = x - fx, ty = y - fy;
+    const float sx = tx * tx * (3.0f - 2.0f * tx), sy = ty * ty * (3.0f - 2.0f * ty);
+    const auto at = [&](float gx, float gy) {
+        i64 ix = static_cast<i64>(gx);
+        if (wrap_x != 0) ix = ((ix % wrap_x) + wrap_x) % wrap_x;
+        return grain_hash(static_cast<u32>(ix), static_cast<u32>(static_cast<i64>(gy)), seed);
+    };
+    const float a = at(fx, fy), b = at(fx + 1.0f, fy), c = at(fx, fy + 1.0f), d = at(fx + 1.0f, fy + 1.0f);
+    return (a + (b - a) * sx) + ((c + (d - c) * sx) - (a + (b - a) * sx)) * sy;
+}
+
+u8 srgb_byte(float linear) {
+    const float c = std::clamp(linear, 0.0f, 1.0f);
+    const float s = c <= 0.0031308f ? 12.92f * c : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
+    return static_cast<u8>(std::lround(s * 255.0f));
+}
+
+// A trunk's end grain, as a cut shows it (geometry::grain_uv lays a cut on it): growth rings round
+// the middle, each a pale early wood darkening to a thin late line, wavering a little as rings
+// do; a darker heart, pale sapwood, fine rays and a few drying cracks from the pith.
+void end_grain(texture::Image& out) {
+    constexpr u32 side = 512;
+    constexpr float rings = 26.0f;
+    constexpr float wood = 0.5f / 1.1f; // (the trunk's widest reach, of the image's side: geometry::k_grain_margin)
+    out.width = side;
+    out.height = side;
+    out.rgba.resize(static_cast<usize>(side) * side * 4);
+    for (u32 y = 0; y < side; ++y) {
+        for (u32 x = 0; x < side; ++x) {
+            const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(side) - 0.5f;
+            const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(side) - 0.5f;
+            const float turn = std::atan2(v, u) / 6.2831853f + 0.5f; // 0 to 1 round the pith
+            float r = std::sqrt(u * u + v * v) / wood;               // 0 at the pith, 1 at the bark
+            // Rings are not circles: they bulge by the side (slow, the same for every ring) and
+            // waver ring by ring.
+            // (Less toward the bark, which the cut's own outline is: the last ring follows it.)
+            const float inner = std::clamp(1.0f - r, 0.0f, 1.0f);
+            r *= 1.0f + inner * (0.12f * (grain_noise(turn * 5.0f, 0.5f, 11, 5) - 0.5f) + 0.05f * (grain_noise(turn * 13.0f, r * 3.0f, 12, 13) - 0.5f));
+            // (Wider rings near the pith, as a young tree grows fast.)
+            const float age = std::pow(std::clamp(r, 0.0f, 2.0f), 0.8f) * rings + 0.35f * (grain_noise(u * 9.0f + 40.0f, v * 9.0f + 40.0f, 13) - 0.5f);
+            const float in_ring = age - std::floor(age);
+            const float late = std::clamp((in_ring - 0.6f) / 0.3f, 0.0f, 1.0f) * std::clamp((1.0f - in_ring) / 0.06f, 0.0f, 1.0f);
+            const float ring_shade = 0.75f + 0.25f * grain_hash(static_cast<u32>(std::floor(age)), 7, 14); // some years darker
+            const float heart = 1.0f - std::clamp((r - 0.42f) / 0.16f, 0.0f, 1.0f);
+            // Linear colours: sapwood, heartwood.
+            float red = 0.50f + (0.36f - 0.50f) * heart;
+            float green = 0.36f + (0.22f - 0.36f) * heart;
+            float blue = 0.20f + (0.11f - 0.20f) * heart;
+            float shade = 1.0f - 0.4f * late * ring_shade;
+            // Rays: fine pale lines from the pith out. Speckle: the saw's grain.
+            shade *= 1.0f + 0.07f * (grain_noise(turn * 220.0f, r * 2.0f, 15, 220) - 0.5f) * std::clamp(r * 4.0f, 0.0f, 1.0f);
+            shade *= 0.94f + 0.12f * grain_noise(u * 180.0f + 80.0f, v * 180.0f + 80.0f, 16);
+            // Cracks: a few thin dark wedges from the pith, each its own length.
+            const float spoke = turn * 7.0f;
+            const float which = std::floor(spoke);
+            const float reach = 0.25f + 0.5f * grain_hash(static_cast<u32>(which), 3, 17);
+            const float off = std::fabs(spoke - which - 0.5f - 0.3f * (grain_hash(static_cast<u32>(which), 4, 17) - 0.5f));
+            const float thick = 0.012f * (1.0f - r / reach) / std::max(r, 0.02f);
+            if (r < reach && off < thick) shade *= 0.45f + 0.55f * (off / thick);
+            // The pith.
+            shade *= 1.0f - 0.5f * std::clamp(1.0f - r / 0.025f, 0.0f, 1.0f);
+            // (No bark is drawn: a cut's edge is where its mesh ends, round or not, and past a round
+            // trunk's reach the rings go on.)
+            u8* texel = &out.rgba[(static_cast<usize>(y) * side + x) * 4];
+            texel[0] = srgb_byte(red * shade);
+            texel[1] = srgb_byte(green * shade);
+            texel[2] = srgb_byte(blue * shade);
+            texel[3] = 255;
+        }
+    }
+}
+
 // Decodes an image file, or an image inside a glTF ("file.glb#image2"):
 // false with the reason.
 bool load_image(const std::string& path, texture::Image& out, std::string& error) {
+    if (TextureLibrary::built_in_image(path, out)) return true;
     std::vector<u8> bytes;
     std::string file;
     u32 index = 0;
@@ -135,6 +221,8 @@ u64 hash_one_file(u64 h, const std::filesystem::path& p, bool& ok) {
 }
 
 u64 hash_file_state(u64 h, const std::string& path, bool& ok) {
+    // (An image the editor makes itself: its recipe's version is its state.)
+    if (path.starts_with(TextureLibrary::k_built_in_prefix)) return hash_u64(h, TextureLibrary::k_built_in_version);
     std::string file;
     u32 index = 0;
     if (!TextureLibrary::split_image_ref(path, file, index)) return hash_one_file(h, from_utf8(path), ok);
@@ -375,6 +463,12 @@ TextureLibrary::~TextureLibrary() {
     }
 }
 
+bool TextureLibrary::built_in_image(std::string_view path, texture::Image& out) {
+    if (path != k_end_grain) return false;
+    end_grain(out);
+    return true;
+}
+
 std::filesystem::path TextureLibrary::cache_file(const Key& key) const {
     return cache_file(key, max_size);
 }
@@ -414,7 +508,7 @@ TextureLibrary::Ref TextureLibrary::request(const Key& given) {
     if (it == m_lookup.end()) {
         // Another spelling of a known path, or new: kept by its normal spelling.
         Key key = given;
-        key.path = MeshLibrary::normalize(given.path);
+        if (!given.path.starts_with(k_built_in_prefix)) key.path = MeshLibrary::normalize(given.path);
         if (!key.normal.empty()) key.normal = MeshLibrary::normalize(given.normal);
         if (!key.second.empty()) key.second = MeshLibrary::normalize(given.second);
         if (!key.occlusion.empty()) key.occlusion = MeshLibrary::normalize(given.occlusion);

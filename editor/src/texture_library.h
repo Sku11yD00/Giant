@@ -215,6 +215,13 @@ public:
     // (the file's image 2; any name, as glTFs can be .vrm and the like).
     // False for a plain path.
     static bool split_image_ref(std::string_view path, std::string& file, u32& image);
+    // Images the editor makes itself, named where a material names an image file ("@image/...").
+    // k_end_grain: a trunk's end grain, for the wood a cut shows. True with the image for one.
+    // (k_built_in_version: raised when a recipe changes, so cached cooks are made again.)
+    static constexpr std::string_view k_built_in_prefix = "@image/";
+    static constexpr std::string_view k_end_grain = "@image/end_grain";
+    static constexpr u32 k_built_in_version = 1;
+    static bool built_in_image(std::string_view path, texture::Image& out);
 
     // Grey images of roughness and of metalness made one glTF metallic-roughness image in
     // `image` (roughness G, metallic B): `image` is the roughness one, or with `is_metal` the

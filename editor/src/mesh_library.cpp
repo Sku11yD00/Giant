@@ -1,5 +1,7 @@
 #include "mesh_library.h"
 
+#include "texture_library.h"
+
 #include "cc_character.h"
 #include "live_snapshot.h"
 
@@ -947,7 +949,10 @@ std::shared_ptr<const AssemblySource> chop_assembly(const std::string& base, std
 // The pale wood a cut shows.
 world::Material cut_wood_look() {
     world::Material look;
-    look.base_color = {0.56f, 0.42f, 0.25f}; // (fresh sapwood: paler than this glares in the sun beside bark)
+    // Its end grain (rings, heart and sapwood: an image the texture library makes) over a colour
+    // that stands in until the image is cooked, and far away (the image's mean, about).
+    look.base_color = {1.0f, 1.0f, 1.0f};
+    look.maps.base_color = std::string(TextureLibrary::k_end_grain);
     look.roughness = 0.8f;
     return look;
 }
