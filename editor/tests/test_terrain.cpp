@@ -776,6 +776,7 @@ GIANT_TEST("terrain: tiles draw in their cells, as meshes at every distance") {
     GIANT_CHECK(frame.terrain_layers[0].base_color_texture == render::k_no_texture); // no images (and no library)
     // Patches go as the layer has them, and not without far tiling.
     GIANT_CHECK(frame.terrain_layers[0].patches && frame.terrain_layers[1].patches);
+    GIANT_CHECK(frame.terrain_layers[0].patch_edge == world::k_terrain_patch_edge_default);
     scene.terrain.material.layers[0].patches = false;
     scene.terrain.material.layers[1].far_tiling = 1.0f;
     build();
@@ -895,7 +896,7 @@ GIANT_TEST("terrain commands: layers set as a whole, read back, undone, and thei
     Fixture f;
     ai::CommandResult r = f.run("set_terrain_layers",
                                 {{"layers", Json::array({Json{{"base_color", {0.1, 0.3, 0.05}}},
-                                                         Json{{"min_slope", 35}, {"tiling", 8}, {"far_tiling", 3}, {"roughness", 0.8}},
+                                                         Json{{"min_slope", 35}, {"tiling", 8}, {"far_tiling", 3}, {"roughness", 0.8}, {"patch_edge", 0.09}},
                                                          Json{{"min_height", 1500}, {"height_blend", 50}, {"patches", false}}})}});
     GIANT_CHECK(r.ok && r.value["layers"].size() == 3);
     const std::vector<world::TerrainLayer>& layers = f.state.scene.terrain.material.layers;
@@ -915,7 +916,14 @@ GIANT_TEST("terrain commands: layers set as a whole, read back, undone, and thei
         GIANT_CHECK(!world::load_scene(world::save_scene(f.state.scene), again));
         GIANT_CHECK(again.terrain.material.layers.size() == 3 && again.terrain.material.layers[0].patches &&
                     !again.terrain.material.layers[2].patches);
+        // The patches' edge width: as given, the default where not, kept by a save.
+        GIANT_CHECK(again.terrain.material.layers[1].patch_edge == 0.09f &&
+                    again.terrain.material.layers[0].patch_edge == world::k_terrain_patch_edge_default);
     }
+    GIANT_CHECK(layers[1].patch_edge == 0.09f && layers[0].patch_edge == world::k_terrain_patch_edge_default &&
+                std::abs(r.value["material"]["layers"][1]["patch_edge"].get<double>() - 0.09) < 1e-6);
+    // Out of its limits: refused, the layers as they were.
+    GIANT_CHECK(!f.run("set_terrain_layers", {{"layers", Json::array({Json{{"patch_edge", 0.5}}})}}).ok && layers.size() == 3);
     // The plain look keeps the layers.
     GIANT_CHECK(f.run("set_terrain_material", {{"roughness", 0.5}}).ok && layers.size() == 3);
     GIANT_CHECK(f.commands.undo());

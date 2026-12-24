@@ -106,7 +106,7 @@ static const float k_macro_period = 4096.0;   // metres: camera_xz's (renderer.c
 // again and turned a half in patches of their own: sixteen places and four directions, so the same stone does not stand in
 // rows a repeat apart. One sample a texture inside a patch, two over its thin edges (four where two cross).
 static const float k_patch_repeats = 0.9;
-static const float k_patch_edge = 0.01;
+static const float k_patch_edge_noise = 1.0 / 3.0; // a patch's edge: this much of the noise either side of its middle a repeat of width (world's)
 static const float2 k_patch_turned = float2(0.37, 0.61);
 static const float2 k_patch_moved = float2(0.47, 0.53);
 static const float2 k_patch_moved_again = float2(0.25, 0.75);
@@ -335,11 +335,13 @@ float patch_noise(float2 p, uint cells, uint salt) {
 
 // How much a layer of `tiling` lies turned a quarter (x), moved (y), moved again (z) and turned a
 // half (w) at xz (metres, camera_xz added).
-float4 terrain_patch(float2 xz, float tiling) {
+// (`edge`: the edges' width in repeats, terrain_patch_edge's.)
+float4 terrain_patch(float2 xz, float tiling, float edge) {
+    const float half = k_patch_edge_noise * edge;
     const uint cells = uint(clamp(round(k_macro_period / (k_patch_repeats * tiling)), 4.0, 16384.0));
     const float4 n = float4(patch_noise(xz, cells, 0x51u), patch_noise(xz, max(cells * 7u / 9u, 4u), 0xA3u),
                             patch_noise(xz, min(cells * 11u / 9u, 16384u), 0x1Du), patch_noise(xz, min(cells * 10u / 9u, 16384u), 0x77u));
-    const float4 s = smoothstep(0.5 - k_patch_edge, 0.5 + k_patch_edge, n);
+    const float4 s = smoothstep(0.5 - half, 0.5 + half, n);
     // (The last hundredths are one way: no second sample for a weight nobody sees.)
     float4 p = float4(s.x < 0.02 ? 0.0 : (s.x > 0.98 ? 1.0 : s.x), s.y < 0.02 ? 0.0 : (s.y > 0.98 ? 1.0 : s.y),
                       s.z < 0.02 ? 0.0 : (s.z > 0.98 ? 1.0 : s.z), s.w < 0.02 ? 0.0 : (s.w > 0.98 ? 1.0 : s.w));
@@ -384,8 +386,10 @@ float4 terrain_patch_shares(float4 w, float4 h, float sharp) {
     const float sum = over.x + over.y + over.z + over.w;
     return sum > 0.0 ? lerp(w, over / sum, saturate(sharp)) : w;
 }
-// How wide a patch's edge is, in repeats (about: the noise crosses k_patch_edge either side in this much).
-static const float k_patch_edge_repeats = 0.03;
+// How wide a layer's patches' edges are, in repeats (TerrainLayer::textures.w above its flags, in thousandths).
+float terrain_patch_edge(TerrainLayer l) {
+    return clamp(float((l.textures.w >> 8) & 0xFFu) * 0.001, 0.015, 0.18);
+}
 
 // Whether a layer's images lie in patches (world::terrain_layer_patches), and it has any.
 bool terrain_patched(TerrainLayer l) {
@@ -766,7 +770,7 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                     const float inv = 1.0 / l.tiling;
                     uint way = 0u;
                     if (terrain_patched(l)) {
-                        way = terrain_patch_way(terrain_patch(world.xz + push.camera_xz, l.tiling));
+                        way = terrain_patch_way(terrain_patch(world.xz + push.camera_xz, l.tiling, terrain_patch_edge(l)));
                     }
                     const float4 lie = terrain_patch_lie(float4(l.uv_offset.xz, 1.0, 0.0), way);
                     const float2 uv = terrain_turn(world.xz, lie.zw) * inv + lie.xy;
@@ -815,7 +819,7 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                 mean_ao = read_texture_nonuniform(l.textures.z).SampleLevel(get_sampler(k_sampler_anisotropic_wrap), float2(0.5, 0.5), 16.0).g;
             }
             // Patches: the layer's own size from above, where far tiling is on (x: turned a quarter, y: moved, z: moved again, w: turned a half).
-            const float4 patch = size == 0u && b.y > 0.0 && terrain_patched(l) ? terrain_patch(world.xz + push.camera_xz, l.tiling) : float4(0.0, 0.0, 0.0, 0.0);
+            const float4 patch = size == 0u && b.y > 0.0 && terrain_patched(l) ? terrain_patch(world.xz + push.camera_xz, l.tiling, terrain_patch_edge(l)) : float4(0.0, 0.0, 0.0, 0.0);
             // (The ways a pixel has any of: the one most of it lies, and over one or two rules' edges the other side's.)
             const uint main_way = terrain_patch_way(patch);
             uint edge_a = 0u;
@@ -842,7 +846,7 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                 }
                 // (All of it where the edge is 12 pixels wide and more, none under 4: the step from one way to the
                 // next is a sixth of the edge, and under a pixel or two it would crawl as the eye moves.)
-                stones_sharp = saturate((k_patch_edge_repeats * l.tiling / max(pick_size, 1e-6) - 4.0) / 8.0);
+                stones_sharp = saturate((terrain_patch_edge(l) * l.tiling / max(pick_size, 1e-6) - 4.0) / 8.0);
             }
             float3 way_c[4];
             float3 way_n[4];

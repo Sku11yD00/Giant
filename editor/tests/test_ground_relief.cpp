@@ -692,7 +692,7 @@ GIANT_TEST("ground relief: an image lies in the ground's patches (turned, moved)
     const auto edges = [&](float tiling, std::initializer_list<world::CellCoord> cells, double step) {
         Seen seen;
         in.layers[0].layer.tiling = tiling;
-        seen.sharp = world::terrain_patch_sharp(world::k_terrain_patch_edge_repeats * tiling / static_cast<float>(grid));
+        seen.sharp = world::terrain_patch_sharp(world::k_terrain_patch_edge_default * tiling / static_cast<float>(grid));
         for (const world::CellCoord cell : cells) {
             in.cell = cell;
             for (double x = 0.05; x < 60.0; x += step) {

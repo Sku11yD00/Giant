@@ -31,6 +31,9 @@ bool valid_terrain_samples(u32 samples);
 
 // Heights stay within this, either side of 0 (metres).
 constexpr float k_max_terrain_height = 10000.0f;
+constexpr float k_terrain_patch_edge_default = 0.03f; // repeats (TerrainLayer::patch_edge)
+constexpr float k_min_terrain_patch_edge = 0.015f;
+constexpr float k_max_terrain_patch_edge = 0.18f;
 
 // One of the ground's materials (render::TerrainLayer): its colour and
 // roughness, image files mapped by world position every `tiling` metres
@@ -51,6 +54,10 @@ struct TerrainLayer {
     // ways, from one to the next, so the same stone does not stand in rows. Off for a pattern with a
     // direction (wind ripples, paving), which a quarter turn would break. Only with far tiling on.
     bool patches = true;
+    // How wide the edge between two patches is, in repeats (k_min_terrain_patch_edge to
+    // k_max_terrain_patch_edge). Over it both sides are read and the higher stone wins: a wider one
+    // lets a stone that crosses the edge stand whole further, for more of the ground read twice.
+    float patch_edge = k_terrain_patch_edge_default;
     float min_slope = 0.0f;
     float max_slope = 90.0f;
     float slope_blend = 5.0f;
@@ -110,13 +117,14 @@ std::array<float, 4> terrain_patch_shares(const std::array<float, 4>& w, const s
 // How much of that shows (`sharp`) where an edge is `steps` pixels, or vertices of a mesh, wide:
 // all of it from 12, none under 4 (the step from one way to the next is a sixth of the edge:
 // under a step or two it would crawl in a picture and stand as teeth in a mesh). An edge is
-// k_terrain_patch_edge_repeats of a repeat wide. As terrain.slang's.
-constexpr float k_terrain_patch_edge_repeats = 0.03f;
+// `edge` (a layer's patch_edge) of a repeat wide. As terrain.slang's.
 constexpr float terrain_patch_sharp(float steps) {
     const float t = (steps - 4.0f) / 8.0f;
     return t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
 }
-TerrainPatch terrain_patch(double x, double z, float tiling);
+// (`edge`: a layer's patch_edge, the edges' width in repeats.)
+TerrainPatch terrain_patch(double x, double z, float tiling, float edge = k_terrain_patch_edge_default);
+float terrain_patch_edge(const TerrainLayer& layer); // a layer's patch_edge, within its limits
 u32 terrain_patch_cells(float tiling); // the first noise's cells a period (the others: 7/9, 11/9 and 10/9 of them)
 // A layer's images' place at world (x, z) in a patch's variant (bits: 1 turned a quarter, 2 moved,
 // 4 moved again, 8 turned a half), in repeats.
@@ -134,7 +142,9 @@ inline void terrain_patch_uv(u32 variant, double x, double z, double tiling, dou
 bool terrain_layer_patches(const TerrainLayer& layer);
 constexpr double k_terrain_patch_period = 4096.0; // metres: the patches repeat (the renderer's macro period)
 constexpr float k_terrain_patch_repeats = 0.9f;   // a patch cell, in repeats (no whole number: its edges cross the rows)
-constexpr float k_terrain_patch_edge = 0.01f;     // a patch's edge: this much of the noise either side of its middle
+// A patch's edge is this much of the noise either side of its middle for each repeat it is wide
+// (the noise crosses that in about so much: measured).
+constexpr float k_terrain_patch_edge_noise = 1.0f / 3.0f;
 constexpr usize k_max_terrain_layers = 8; // render::k_max_terrain_layers
 constexpr float k_min_terrain_tiling = 0.05f;
 constexpr float k_max_terrain_tiling = 1000.0f;

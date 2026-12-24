@@ -487,10 +487,16 @@ u32 terrain_patch_cells(float tiling) {
     return static_cast<u32>(std::clamp(std::round(static_cast<float>(k_terrain_patch_period) / cell), 4.0f, 16384.0f));
 }
 
-TerrainPatch terrain_patch(double x, double z, float tiling) {
+float terrain_patch_edge(const TerrainLayer& layer) {
+    return std::isfinite(layer.patch_edge) ? std::clamp(layer.patch_edge, k_min_terrain_patch_edge, k_max_terrain_patch_edge)
+                                           : k_terrain_patch_edge_default;
+}
+
+TerrainPatch terrain_patch(double x, double z, float tiling, float edge) {
+    const float half = k_terrain_patch_edge_noise * std::clamp(edge, k_min_terrain_patch_edge, k_max_terrain_patch_edge);
     const u32 cells = terrain_patch_cells(tiling);
-    const auto edge = [](float n) {
-        const float t = std::clamp((n - (0.5f - k_terrain_patch_edge)) / (2.0f * k_terrain_patch_edge), 0.0f, 1.0f);
+    const auto edge_of = [half](float n) {
+        const float t = std::clamp((n - (0.5f - half)) / (2.0f * half), 0.0f, 1.0f);
         const float s = t * t * (3.0f - 2.0f * t);
         // (The last hundredths are one way: no second sample, or image read, for a weight nobody sees.)
         return s < 0.02f ? 0.0f : (s > 0.98f ? 1.0f : s);
@@ -498,8 +504,8 @@ TerrainPatch terrain_patch(double x, double z, float tiling) {
     // (The second: other cells' numbers, and cells a little larger, so its edges are not the first's.)
     x = patch_wrapped(x);
     z = patch_wrapped(z);
-    float p[4] = {edge(patch_noise(x, z, cells, 0x51u)), edge(patch_noise(x, z, std::max(cells * 7u / 9u, 4u), 0xA3u)),
-                  edge(patch_noise(x, z, std::min(cells * 11u / 9u, 16384u), 0x1Du)), edge(patch_noise(x, z, std::min(cells * 10u / 9u, 16384u), 0x77u))};
+    float p[4] = {edge_of(patch_noise(x, z, cells, 0x51u)), edge_of(patch_noise(x, z, std::max(cells * 7u / 9u, 4u), 0xA3u)),
+                  edge_of(patch_noise(x, z, std::min(cells * 11u / 9u, 16384u), 0x1Du)), edge_of(patch_noise(x, z, std::min(cells * 10u / 9u, 16384u), 0x77u))};
     // (Two rules' edges at most cross at a place: a third and fourth there are whole, so four ways at most.)
     u32 edges = 0;
     for (float& v : p) {

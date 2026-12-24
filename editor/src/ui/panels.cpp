@@ -1151,6 +1151,7 @@ void EditorPanels::draw_terrain_layers() {
                            {"tiling", l.tiling},
                            {"far_tiling", l.far_tiling},
                            {"patches", l.patches},
+                           {"patch_edge", l.patch_edge},
                            {"min_slope", l.min_slope},
                            {"max_slope", l.max_slope},
                            {"slope_blend", l.slope_blend},
@@ -1207,6 +1208,17 @@ void EditorPanels::draw_terrain_layers() {
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("Near by the images lie in irregular patches (turned, moved), so the same stone does not\n"
                                   "stand in rows. Off for ground with a direction: wind ripples, paving. Needs far tiling on.");
+            }
+            if (l.patches) {
+                float patch_edge = l.patch_edge * 100.0f;
+                if (ImGui::SliderFloat("Patch edges (% of a repeat)", &patch_edge, world::k_min_terrain_patch_edge * 100.0f,
+                                       world::k_max_terrain_patch_edge * 100.0f, "%.1f")) {
+                    field("patch_edge", std::clamp(patch_edge * 0.01f, world::k_min_terrain_patch_edge, world::k_max_terrain_patch_edge));
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("How wide the edge between two patches is. Over it the stone that stands higher wins:\n"
+                                      "wider, a stone that crosses an edge stands whole further, for a little more cost.");
+                }
             }
             if (!l.relief_map.empty()) {
                 float relief = l.relief;

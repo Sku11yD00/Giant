@@ -8,6 +8,8 @@ never committed), GROUND_TILING metres a repeat (default 2), GROUND_RELIEF metre
 0: none), GROUND_ONLY: surface names to take, comma separated (default all, at most 8),
 GROUND_WEATHER: the weather preset the sky comes from (default clear; none: the flat sky colours),
 GROUND_SCAN=1: also as set_terrain_layer_scan lays the folder (the scan's own size and height: the "scan" pictures),
+GROUND_PATCH_EDGES: with GROUND_SCAN, the scan again with its patches' edges that wide (repeats, comma
+separated: 0.06,0.12), views down, stand and graze,
 GROUND_DIAG=1: after the plain views, the same with one light or setting changed at a time.
 Run beside gate_common.py. Pictures go to screenshots/ground_<surface>_<view>[_<variant>].png;
 the views and the sun are printed, and written to ground_views.json for the other engine."""
@@ -179,6 +181,13 @@ def main() -> int:
                 print(f"ground: {surface}: scan {json.dumps(laid['scan'])}", flush=True)
                 wait()
                 shots(surface, "scan")
+                # The same with the patches' edges at other widths (repeats): "scan_edge060" for 0.06.
+                for edge in [float(e) for e in os.environ.get("GROUND_PATCH_EDGES", "").split(",") if e]:
+                    layers = tool("get_terrain")["material"]["layers"]
+                    layers[-1]["patch_edge"] = edge
+                    tool("set_terrain_layers", {"layers": layers})
+                    wait()
+                    shots(surface, f"scan_edge{round(edge * 1000):03d}", only=("down", "stand", "graze"))
                 tool("set_terrain_relief", {"on": False})
                 tool("set_terrain_layers", {"layers": [plain]})
                 wait()

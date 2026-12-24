@@ -47,7 +47,8 @@ u64 relief_layers_key(const std::vector<world::TerrainLayer>& layers) {
             h = mix(h, bits_of(v));
         }
         h = mix(h, std::hash<std::string>{}(l.relief_map));
-        h = mix(h, world::terrain_layer_patches(l) ? world::k_terrain_patch_ways : 0u); // (how its image lies: world::terrain_patch)
+        h = mix(h, world::terrain_layer_patches(l) ? world::k_terrain_patch_ways : 0u);
+        h = mix(h, bits_of(world::terrain_patch_edge(l))); // (how its image lies: world::terrain_patch)
     }
     return h == 0 ? 1 : h;
 }
@@ -198,7 +199,7 @@ float relief_at(const ReliefInput& in, double x, double z, float height, float s
         const double tiling = std::max<double>(l.tiling, world::k_min_terrain_tiling);
         // The image lies as the ground is coloured (world::terrain_patch: terrain.slang's patches).
         const world::TerrainPatch patch =
-            world::terrain_layer_patches(l) ? world::terrain_patch(wx, wz, static_cast<float>(tiling)) : world::TerrainPatch{};
+            world::terrain_layer_patches(l) ? world::terrain_patch(wx, wz, static_cast<float>(tiling), world::terrain_patch_edge(l)) : world::TerrainPatch{};
         float image = 0.0f;
         // Across an edge the way that stands higher wins (world::terrain_patch_shares, as the
         // colour is shared out by terrain.slang from the same heights): whole stones, not two
@@ -233,7 +234,7 @@ float relief_at(const ReliefInput& in, double x, double z, float height, float s
         // (As far as the mesh can show it: an edge under four vertices wide keeps the plain mix, as one
         // under four pixels wide does in the picture. At the usual detail that is every edge: the colour
         // then says whose stone it is, on the mixed heights of both.)
-        const float sharp = world::terrain_patch_sharp(world::k_terrain_patch_edge_repeats * static_cast<float>(tiling / grid));
+        const float sharp = world::terrain_patch_sharp(world::terrain_patch_edge(l) * static_cast<float>(tiling / grid));
         if (ways > 1 && sharp > 0.0f) share = world::terrain_patch_shares(share, stands, sharp);
         for (usize k = 0; k < ways; ++k) image += share[k] * read[k];
         lift += shows * (image - 0.5f) * l.relief;

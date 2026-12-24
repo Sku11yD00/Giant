@@ -1141,6 +1141,62 @@ GIANT_TEST("terrain patches: a patch is one of sixteen ways to lie, its edges th
     }
 }
 
+GIANT_TEST("terrain patches: a layer's edges are as wide as it says, within limits, and a wider one only widens them") {
+    // The share of ground on an edge grows with the width (about in step), the default is 0.03 of a
+    // repeat (the pinned values above), and the patches' places stay: a wider edge has every place
+    // the thin one's edge has, and off both the same way lies.
+    const auto edges = [](float edge) {
+        usize on = 0;
+        usize all = 0;
+        for (double z = -60.0; z < 60.0; z += 0.31) {
+            for (double x = -60.0; x < 60.0; x += 0.29) {
+                const TerrainPatch p = terrain_patch(x, z, 2.0f, edge);
+                const float four[4] = {p.turn, p.shift, p.shift2, p.half};
+                bool between = false;
+                for (const float v : four) between = between || (v != 0.0f && v != 1.0f);
+                on += between ? 1u : 0u;
+                ++all;
+            }
+        }
+        return static_cast<double>(on) / static_cast<double>(all);
+    };
+    const double thin = edges(k_min_terrain_patch_edge);
+    const double usual = edges(k_terrain_patch_edge_default);
+    const double wide = edges(0.09f);
+    const double widest = edges(k_max_terrain_patch_edge);
+    std::printf("    ground on an edge: %.3f at %.3f of a repeat, %.3f at %.2f, %.3f at 0.09, %.3f at %.2f\n", thin,
+                static_cast<double>(k_min_terrain_patch_edge), usual, static_cast<double>(k_terrain_patch_edge_default), wide, widest,
+                static_cast<double>(k_max_terrain_patch_edge));
+    GIANT_CHECK(thin > 0.03 && thin < usual && usual > 0.07 && usual < 0.14 && wide > 2.0 * usual && wide < 3.5 * usual && widest > wide);
+    for (double x = -40.0; x < 40.0; x += 0.17) {
+        const TerrainPatch a = terrain_patch(x, 7.3, 2.0f);
+        const TerrainPatch def = terrain_patch(x, 7.3, 2.0f, k_terrain_patch_edge_default);
+        const TerrainPatch b = terrain_patch(x, 7.3, 2.0f, 0.09f);
+        GIANT_CHECK(a.turn == def.turn && a.shift == def.shift && a.shift2 == def.shift2 && a.half == def.half);
+        const float thin4[4] = {a.turn, a.shift, a.shift2, a.half};
+        const float wide4[4] = {b.turn, b.shift, b.shift2, b.half};
+        u32 wide_between = 0;
+        for (u32 k = 0; k < 4; ++k) wide_between += wide4[k] != 0.0f && wide4[k] != 1.0f ? 1u : 0u;
+        for (u32 k = 0; k < 4; ++k) {
+            // (Where the wide one is whole, the thin one is whole the same way. Where three or four
+            // rules' wide edges cross, the last are counted as one way: left out here.)
+            if ((wide4[k] == 0.0f || wide4[k] == 1.0f) && wide_between < 2) GIANT_CHECK(thin4[k] == wide4[k]);
+        }
+    }
+    // Out of range, or not a number: held to the limits (a layer's own: the default).
+    const TerrainPatch low = terrain_patch(3.3, 7.3, 2.0f, 0.0f);
+    const TerrainPatch least = terrain_patch(3.3, 7.3, 2.0f, k_min_terrain_patch_edge);
+    GIANT_CHECK(low.turn == least.turn && low.shift == least.shift);
+    TerrainLayer layer;
+    GIANT_CHECK(terrain_patch_edge(layer) == k_terrain_patch_edge_default);
+    layer.patch_edge = 5.0f;
+    GIANT_CHECK(terrain_patch_edge(layer) == k_max_terrain_patch_edge);
+    layer.patch_edge = -1.0f;
+    GIANT_CHECK(terrain_patch_edge(layer) == k_min_terrain_patch_edge);
+    layer.patch_edge = std::numeric_limits<float>::quiet_NaN();
+    GIANT_CHECK(terrain_patch_edge(layer) == k_terrain_patch_edge_default);
+}
+
 GIANT_TEST("terrain patches: across an edge the higher image wins, shares add up to 1, plain where not sharp") {
     const auto sum = [](const std::array<float, 4>& a) { return a[0] + a[1] + a[2] + a[3]; };
     // Mid-edge, two ways: the higher image takes it all; the same height shares it evenly.
