@@ -31,6 +31,7 @@ namespace giant::editor {
 
 struct FrameInfo {
     float frame_ms = 0.0f;
+    float ui_ms = 0.0f; // the panels' part of the last frame (FramePhase::ui)
     u32 ui_draw_calls = 0;
 };
 
@@ -47,7 +48,10 @@ private:
     void draw_toolbar();    // undo, redo, save, + Add, play, simulate, the layout
     void draw_add_menu();   // the toolbar's + Add (EditorLayout::placeables, the kits, a model file)
     void draw_save_as();    // saving with no world open: a folder to make one in
-    void draw_status_bar(); // what is picked, how many things, saved or not, the frame time
+    void draw_status_bar(); // what is picked, how many things, saved or not, the frame's numbers
+    void draw_find_box(float room_end); // the menu bar's Find anything (Ctrl+P), in its middle
+    void draw_play_ring(float min_x, float min_y, float max_x, float max_y); // the viewport's edge lit while playing or simulating
+    bool unsaved();         // the open world changed since it was opened or saved
     void save();            // Ctrl+S: the open world, or asks for a folder to make one
     u64 layout_signature() const; // changes when what is kept of the layout changes
     void draw_outliner();
@@ -122,6 +126,8 @@ private:
     u64 m_world_session = 0;
     u64 m_world_saves = 0;
     u64 m_changes_at_save = 0;
+    std::string m_frame_numbers; // the status bar's numbers, made again twice a second (steady to read)
+    double m_frame_numbers_at = -1.0;
 
     // The ground recipe's number being dragged (the ground is made again when it is let go, not
     // each frame: a step may lie everywhere), and the file typed for a new import step.
