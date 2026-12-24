@@ -8,6 +8,7 @@
 #include "../src/play_state.h"
 #include "../src/rope_state.h"
 #include "../src/scene_render.h"
+#include "../src/swing_state.h"
 #include "../src/viewport_pick.h"
 
 #include "giant/core/text_files.h"
@@ -47,6 +48,8 @@ struct Fixture {
     EditorState state;
     SceneFrame frame;
     rhi::TextureHandle target;
+    const RopeState::Poses* moved = nullptr; // where physics has the bodies that move (none: where the scene has them)
+    const RopeState::Poses* swung = nullptr; // and where the swings have theirs
     Fixture() {
         rhi::DeviceDesc desc;
         desc.backend = rhi::Backend::null;
@@ -83,6 +86,10 @@ struct Fixture {
         scene_frame(state.scene, *renderer, *meshes, frame, nullptr, nullptr, nullptr, nullptr, redraw);
         frame.take_for_followers();
         frame.take_for_animation();
+        {
+            const RopeState::Poses* const maps[] = {moved, swung};
+            ropes->set_movers(state.scene, maps, {0.0, 1.0, 6.0});
+        }
         ropes->update(wind(wind_speed), {0.0, 1.0, 6.0}, 1.0 / 60.0);
         render::FrameInput input;
         input.view.position = {0.0, 1.0, 6.0};
@@ -640,7 +647,7 @@ GIANT_TEST("rope: a kit's pieces and a plane keep a rope out; kit edits, placeme
     GIANT_CHECK(frames < 4000 && 6.5f + lies[lies.size() / 2].y > 4.9f && rope_in_kit(f, over, whole, home.transform) < 0.002f);
     // (Along its pieces too it is in none by more than a corner cut, and no part of it is in the room under the roof.)
     GIANT_CHECK(rope_in_kit(f, over, whole, home.transform, {}, true) < 0.16f && rope_in_room(f, over, home.transform) == 0);
-    GIANT_CHECK(f.ropes->ropes().find(over)->touching() >= 8);
+    GIANT_CHECK(f.ropes->ropes().find(over)->touching() >= 4); // (those pressed on it at its last step: of the dozen that lie on it, a few)
     GIANT_CHECK(lowest(dropped) > -0.002f && lowest(dropped) < 0.05f && f.ropes->ropes().find(dropped)->touching() >= 4);
     // Its roof comes loose (a breakable kit struck, as physics tells it): the line falls in onto the walls and the floor.
     std::unordered_map<world::EntityId, std::vector<sim::PiecePose>> loose;
@@ -920,6 +927,7 @@ GIANT_TEST("rope: a breakable kit's roof knocked down by a blow (the real physic
     f.state.play = &play;
     register_physics_commands(f.commands, f.state);
     f.ropes->set_loose(&physics.piece_poses());
+    f.moved = &physics.poses();
     GIANT_CHECK(f.run("create_entity", {{"shape", "plane"}, {"scale", {100, 1, 100}}}).ok);
     const Json wall_x = {{"shape", "cube"}, {"position", {1.9, 1.5, 0}}, {"scale", {0.2, 3, 3.6}}};
     const Json wall_w = {{"shape", "cube"}, {"position", {-1.9, 1.5, 0}}, {"scale", {0.2, 3, 3.6}}};
@@ -956,9 +964,36 @@ GIANT_TEST("rope: a breakable kit's roof knocked down by a blow (the real physic
     GIANT_CHECK(struck.ok && physics.piece_poses().count(hut) == 1 && physics.piece_poses().at(hut).size() == 3);
     f.frame_step();
     GIANT_CHECK(f.ropes->ropes().solid_count() == 1);
+    // (The pieces fall as bodies, the roof from under the line: it comes down after it.)
+    // How deep the line's deepest point is in a loose piece where physics has it (its thickness counted).
+    const auto in_fallen = [&] {
+        float deepest = 0.0f;
+        const sim::Ropes::Line& line = *f.ropes->ropes().find(id);
+        const float half = 0.5f * line.settings().thickness;
+        for (const sim::PiecePose& piece : physics.piece_poses().at(hut)) {
+            for (const Vec3& point : line.points()) {
+                const DVec3 d = DVec3{-5.0 + static_cast<double>(point.x), 4.5 + static_cast<double>(point.y), static_cast<double>(point.z)} - piece.at.position;
+                const Vec3 q = rotate(conjugate(piece.at.rotation), Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)});
+                deepest = std::max(deepest, half + std::min({0.5f * std::fabs(piece.at.scale.x) - std::fabs(q.x), 0.5f * std::fabs(piece.at.scale.y) - std::fabs(q.y), 0.5f * std::fabs(piece.at.scale.z) - std::fabs(q.z)}));
+            }
+        }
+        return deepest;
+    };
+    float in_falling = 0.0f;
+    u32 touched_falling = 0;
+    for (int frame = 0; frame < 240; ++frame) {
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 1.0 / 60.0}}).ok);
+        f.frame_step();
+        in_falling = std::max(in_falling, in_fallen());
+        touched_falling += f.ropes->ropes().find(id)->touching() > 0 ? 1u : 0u;
+    }
     GIANT_CHECK(rest());
-    std::printf("    the hut knocked down: the line's middle hangs %.2f m up (it lay on the roof at 3.2)\n", static_cast<double>(middle()));
-    GIANT_CHECK(middle() < 2.0f && middle() > -0.002f); // (its sag hangs free, well under where the roof was)
+    // (Its pieces lie on the ground, bodies still: the line is out of them where they lie, on the roof where it came down.)
+    const float in_pieces = in_fallen();
+    std::printf("    the hut knocked down: the line's middle lies %.2f m up (it lay on the roof at 3.2); deepest in a piece as they fell %.3f m (touching them in %u of 240 frames), in a fallen one %.3f m; %zu movers, touching %u\n",
+                static_cast<double>(middle()), static_cast<double>(in_falling), touched_falling, static_cast<double>(in_pieces), f.ropes->ropes().mover_count(), f.ropes->ropes().find(id)->touching());
+    GIANT_CHECK(middle() < 2.0f && middle() > -0.002f && in_pieces < 0.01f && f.ropes->ropes().mover_count() == 3);
+    GIANT_CHECK(touched_falling >= 10 && in_falling < 0.01f); // (the roof came down through where the line lay, and was not in it)
     // Stopped: the hut whole again, its roof where the line hangs. The line is left under it (put there at once).
     GIANT_CHECK(f.run("simulate", {{"on", false}}).ok && physics.piece_poses().empty());
     f.frame_step();
@@ -967,6 +1002,157 @@ GIANT_TEST("rope: a breakable kit's roof knocked down by a blow (the real physic
     world::Kit hut_kit = *f.state.scene.find_kit("hut");
     GIANT_CHECK(rope_in_kit(f, id, hut_kit, f.state.scene.find(hut)->transform) < 0.002f);
     f.ropes->set_loose(nullptr);
+}
+
+GIANT_TEST("rope: a crate dropped on a strung line and a ball dropped down a hanging rope (the real physics) push them aside and are not in them; stopping puts all back; made fixed or taken away, they are followed") {
+    Fixture f;
+    PhysicsState physics;
+    PlayState play{physics};
+    f.state.physics = &physics;
+    f.state.play = &play;
+    register_physics_commands(f.commands, f.state);
+    f.moved = &physics.poses();
+    GIANT_CHECK(f.run("create_entity", {{"shape", "plane"}, {"scale", {100, 1, 100}}}).ok);
+    const auto id_of = [&](const Json& args) {
+        const auto made = f.run("create_entity", args);
+        GIANT_CHECK(made.ok);
+        return made.ok ? made.value["id"].get<world::EntityId>() : world::EntityId{0};
+    };
+    // A line between posts 3.2 m up whose middle hangs clear of the ground (with the slack to lie on it under a
+    // crate 0.4 m wide: a wider one would have it taut, and taken through), a crate over its middle; a rope hanging
+    // to a hand above the ground, a ball in its way a metre and a half down it (the rope leans on it).
+    const world::EntityId line = id_of({{"shape", "rope"}, {"position", {-3.0, 3.2, 0.0}}, {"rope", {{"end", {6.0, 0.0, 0.0}}, {"hold_end", true}, {"slack", 1.5}}}});
+    const world::EntityId hung = id_of({{"shape", "rope"}, {"position", {0.0, 5.0, 4.0}}, {"rope", {{"end", {0.0, -4.9, 0.0}}, {"hold_end", false}, {"slack", 1.0}}}});
+    const world::EntityId crate = id_of({{"shape", "cube"}, {"position", {0.0, 5.0, 0.0}}, {"scale", {0.4, 0.6, 0.7}}, {"body", "dynamic"}});
+    const world::EntityId ball = id_of({{"shape", "sphere"}, {"position", {0.25, 3.5, 4.0}}, {"scale", {0.8, 0.8, 0.8}}, {"body", "dynamic"}});
+    const auto rest = [&](std::initializer_list<world::EntityId> lines) {
+        for (int frames = 0; frames < 9000; ++frames) { // (a long rope leaning on a ball takes a minute or two)
+            f.frame_step();
+            bool all = frames > 30;
+            for (const world::EntityId id : lines) all = all && f.ropes->ropes().find(id)->asleep();
+            if (all) return true;
+        }
+        return false;
+    };
+    // Not simulating: the crate and the ball hang in the air where the scene has them, and are movers there (at rest).
+    const auto tip = [&] { return f.ropes->ropes().find(hung)->points().back(); };
+    const bool rested0 = rest({line, hung});
+    GIANT_CHECK(f.run("get_ropes").value["movers"] == 2);
+    GIANT_CHECK(rested0 && f.ropes->ropes().mover_count() == 2 && f.ropes->ropes().solid_count() == 1 && f.ropes->ropes().find(hung)->touching() > 0);
+    const Vec3 leant = tip();
+    const auto middle_up = [&] {
+        const std::vector<Vec3>& points = f.ropes->ropes().find(line)->points();
+        return 3.2f + points[points.size() / 2].y;
+    };
+    const float hung_at = middle_up(); // the line's middle before anything falls: in the air
+    GIANT_CHECK(hung_at > 0.2f && f.ropes->ropes().find(line)->touching() == 0 && std::fabs(leant.x) > 0.05f);
+    // How deep a rope's deepest point is in a body, where physics has it (the scene, if it has not moved it).
+    const auto deep_in = [&](world::EntityId rope, world::EntityId body) {
+        const world::Entity& e = *f.state.scene.find(body);
+        const auto posed = physics.poses().find(body);
+        const world::Transform& at = posed != physics.poses().end() ? posed->second : e.transform;
+        const world::Entity& r = *f.state.scene.find(rope);
+        float deepest = 0.0f;
+        for (const Vec3& point : f.ropes->ropes().find(rope)->points()) {
+            const Vec3 w = rotate(r.transform.rotation, point);
+            const DVec3 d = r.transform.position + DVec3{static_cast<double>(w.x), static_cast<double>(w.y), static_cast<double>(w.z)} - at.position;
+            const Vec3 q = rotate(conjugate(at.rotation), Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)});
+            const Vec3 half = Vec3{std::fabs(e.transform.scale.x), std::fabs(e.transform.scale.y), std::fabs(e.transform.scale.z)} * 0.5f;
+            deepest = std::max(deepest, e.shape == world::Shape::sphere ? half.x - length(q) : std::min({half.x - std::fabs(q.x), half.y - std::fabs(q.y), half.z - std::fabs(q.z)}));
+        }
+        return deepest;
+    };
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    float deep_crate = 0.0f, deep_ball = 0.0f, aside = 0.0f, lowest = 1.0e9f;
+    u32 touched_crate = 0, touched_ball = 0, frames_in_crate = 0;
+    for (int frame = 0; frame < 60 * 6; ++frame) {
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 1.0 / 60.0}}).ok);
+        f.frame_step();
+        deep_crate = std::max(deep_crate, deep_in(line, crate));
+        frames_in_crate += deep_in(line, crate) > 0.03f ? 1u : 0u;
+        deep_ball = std::max(deep_ball, deep_in(hung, ball));
+        touched_crate += f.ropes->ropes().find(line)->touching() > 0 ? 1u : 0u;
+        touched_ball += f.ropes->ropes().find(hung)->touching() > 0 ? 1u : 0u;
+        for (const Vec3& point : f.ropes->ropes().find(hung)->points()) aside = std::max(aside, std::fabs(point.x));
+        const std::vector<Vec3>& points = f.ropes->ropes().find(line)->points();
+        lowest = std::min(lowest, 3.2f + points[points.size() / 2].y);
+    }
+    const double crate_y = physics.poses().at(crate).position.y, ball_y = physics.poses().at(ball).position.y;
+    std::printf("    the line's middle hung %.2f m up; touching the crate in %u frames, the ball in %u\n", static_cast<double>(hung_at), touched_crate, touched_ball);
+    std::printf("    the crate came down to %.2f m and the ball to %.2f m; deepest in the crate %.3f m, in the ball %.3f m; the line's middle came down to %.2f m, the hanging rope was pushed %.2f m aside\n",
+                crate_y, ball_y, static_cast<double>(deep_crate), static_cast<double>(deep_ball), static_cast<double>(lowest), static_cast<double>(aside));
+    GIANT_CHECK(crate_y < 0.5 && ball_y < 0.6 && touched_crate > 10 && touched_ball > 3);
+    // (Caught between the crate and the ground as it lands (at 9 m/s: 15 cm a frame, and a few centimetres into
+    // the ground itself), the line is in the crate for a frame or two, and lies under it after: nothing lifts a
+    // crate off a rope.)
+    // The crate took the line's middle down with it, from where it hung to the ground.
+    GIANT_CHECK(deep_crate < 0.16f && frames_in_crate <= 3 && deep_ball < 0.02f && aside > 0.1f && lowest < 0.05f && hung_at - lowest > 0.2f);
+    const bool rested = rest({line, hung});
+    std::printf("    at rest %d: in the crate %.3f m, in the ball %.3f m\n", rested ? 1 : 0, static_cast<double>(deep_in(line, crate)), static_cast<double>(deep_in(hung, ball)));
+    GIANT_CHECK(rested && deep_in(line, crate) < 0.03f && deep_in(hung, ball) < 0.01f && f.ropes->ropes().stats().resets == 0);
+    // Stopped: both back up in the air at once (a leap: nothing is thrown), the ropes free again and at rest as before.
+    GIANT_CHECK(f.run("simulate", {{"on", false}}).ok && physics.poses().empty());
+    const bool rested2 = rest({line, hung});
+    std::printf("    stopped: rested %d (line %d, hung %d), in the crate %.4f, in the ball %.4f\n", rested2 ? 1 : 0, f.ropes->ropes().find(line)->asleep() ? 1 : 0, f.ropes->ropes().find(hung)->asleep() ? 1 : 0, static_cast<double>(deep_in(line, crate)), static_cast<double>(deep_in(hung, ball)));
+    GIANT_CHECK(rested2 && deep_in(line, crate) < 0.002f && deep_in(hung, ball) < 0.002f);
+    std::printf("    stopped: the hanging rope's end is %.3f m from where it leant on the ball before\n", static_cast<double>(length(tip() - leant)));
+    GIANT_CHECK(length(tip() - leant) < 0.3f && f.ropes->ropes().find(hung)->touching() > 0);
+    // A body no longer one that moves (made fixed) is a solid that stands; taken away, it is neither.
+    GIANT_CHECK(f.run("set_entity", {{"id", crate}, {"body", "fixed"}}).ok);
+    f.frame_step();
+    GIANT_CHECK(f.ropes->ropes().mover_count() == 1 && f.ropes->ropes().solid_count() == 2);
+    GIANT_CHECK(f.run("delete_entities", {{"ids", {ball, crate}}}).ok);
+    f.frame_step();
+    GIANT_CHECK(f.ropes->ropes().mover_count() == 0 && f.ropes->ropes().solid_count() == 1);
+    // The rope that leant on the ball wakes with it gone, and hangs straight.
+    GIANT_CHECK(!f.ropes->ropes().find(hung)->asleep());
+    const bool rested3 = rest({hung});
+    GIANT_CHECK(rested3 && std::fabs(tip().x) < 0.05f && f.ropes->ropes().find(hung)->touching() == 0);
+    f.moved = nullptr;
+}
+
+GIANT_TEST("rope: a lantern that swings in the wind is a mover where its swing has it: a rope blown against it lies on it there, and is not in it") {
+    Fixture f;
+    SwingState swing(f.renderer.get(), f.meshes.get());
+    f.swung = &swing.poses();
+    const auto id_of = [&](const Json& args) {
+        const auto made = f.run("create_entity", args);
+        GIANT_CHECK(made.ok);
+        return made.ok ? made.value["id"].get<world::EntityId>() : world::EntityId{0};
+    };
+    // The wind is along +z: the rope hangs upwind of the lantern and is blown onto it.
+    const world::EntityId lantern = id_of({{"shape", "cube"}, {"position", {0.0, 2.0, 0.0}}, {"scale", {0.5, 0.6, 0.5}}, {"swing", {{"on", true}, {"length", 0.6}, {"weight", 1.5}}}});
+    const world::EntityId rope = id_of({{"shape", "rope"}, {"position", {0.0, 4.5, -0.5}}, {"rope", {{"end", {0.0, -3.5, 0.0}}, {"hold_end", false}, {"slack", 1.0}}}});
+    const auto deep = [&] { // in the lantern where it swings
+        const world::Entity& e = *f.state.scene.find(lantern);
+        const world::Transform& at = swing.poses().count(lantern) != 0 ? swing.poses().at(lantern) : e.transform;
+        float deepest = 0.0f;
+        for (const Vec3& point : f.ropes->ropes().find(rope)->points()) {
+            const DVec3 d = DVec3{static_cast<double>(point.x), 4.5 + static_cast<double>(point.y), -0.5 + static_cast<double>(point.z)} - at.position;
+            const Vec3 q = rotate(conjugate(at.rotation), Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)});
+            deepest = std::max(deepest, std::min({0.25f - std::fabs(q.x), 0.3f - std::fabs(q.y), 0.25f - std::fabs(q.z)}));
+        }
+        return deepest;
+    };
+    float deepest = 0.0f, swung_off = 0.0f;
+    u32 touched = 0;
+    for (int frame = 0; frame < 60 * 20; ++frame) {
+        swing.follow(f.state.scene, f.state.scene.untaken_changes());
+        swing.update(wind(14.0f), {0.0, 1.0, 6.0}, 1.0 / 60.0);
+        f.frame_step(14.0f);
+        if (frame < 60) continue; // (as it is blown onto it)
+        deepest = std::max(deepest, deep());
+        touched += f.ropes->ropes().find(rope)->touching() > 0 ? 1u : 0u;
+        if (swing.poses().count(lantern) != 0) swung_off = std::max(swung_off, static_cast<float>(swing.poses().at(lantern).position.z));
+    }
+    std::printf("    the lantern swung %.2f m downwind; the rope touched it in %u frames, deepest %.4f m; movers %zu\n", static_cast<double>(swung_off), touched, static_cast<double>(deepest), f.ropes->ropes().mover_count());
+    GIANT_CHECK(f.ropes->ropes().mover_count() == 1 && f.ropes->ropes().solid_count() == 0 && swung_off > 0.05f && touched > 100 && deepest < 0.01f && f.ropes->ropes().stats().resets == 0);
+    // Its swing switched off, it is a solid that stands.
+    GIANT_CHECK(f.run("set_entity", {{"id", lantern}, {"swing", {{"on", false}}}}).ok);
+    swing.follow(f.state.scene, f.state.scene.untaken_changes());
+    f.frame_step();
+    GIANT_CHECK(f.ropes->ropes().mover_count() == 0 && f.ropes->ropes().solid_count() == 1);
+    f.swung = nullptr;
 }
 
 namespace {

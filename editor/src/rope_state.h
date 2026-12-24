@@ -28,6 +28,7 @@
 
 #include <map>
 #include <set>
+#include <span>
 #include <unordered_map>
 #include <optional>
 #include <vector>
@@ -86,6 +87,13 @@ public:
     // Breakable kits' loose pieces, by placement (ScenePhysics::piece_poses; null: none are): looked at by each
     // follow, a placement's solids made again when which of its pieces stand changes. Not owned.
     void set_loose(const std::unordered_map<world::EntityId, std::vector<sim::PiecePose>>* loose) { m_loose = loose; }
+    // The solids that move, from the next update on: the entities with a plain shape (cube, evenly scaled
+    // sphere) whose body falls or swings, where `poses` have them (the first map that has one: physics', the
+    // swings'; none: where the scene has it), and the breakable kits' loose pieces (set_loose) where they
+    // lie. Only those near a rope, within the ropes' reach of the camera; no more than
+    // sim::k_max_rope_movers (said once).
+    using Poses = std::unordered_map<world::EntityId, world::Transform>;
+    void set_movers(const world::Scene& scene, std::span<const Poses* const> poses, const DVec3& camera);
     u32 meshes_per_frame = 4;
 
     // What draws each rope entity (the scene frame's rope meshes), and
@@ -143,6 +151,18 @@ private:
     const std::unordered_map<world::EntityId, std::vector<sim::PiecePose>>* m_loose = nullptr;
     std::unordered_map<world::EntityId, u64> m_loose_seen; // placements with pieces loose, and which (a hash)
     std::vector<world::EntityId> m_again;                  // scratch
+    std::set<world::EntityId> m_moving;                    // entities that may be movers (a body that falls or swings, a plain shape)
+    std::vector<sim::RopeMover> m_movers;                  // scratch
+    // Scratch: the cells (of the ground plan) a rope reaches, a set kept in one block (each cell's key where
+    // it hashes to or the next free place; `m_cell_mark` in a place: filled this frame). Too many, or a rope
+    // too long to mark: all movers are asked about (`m_all_cells`).
+    static constexpr u32 k_cells = 1u << 14;
+    std::vector<u64> m_cells = std::vector<u64>(k_cells);
+    std::vector<u32> m_cell_marks = std::vector<u32>(k_cells);
+    u32 m_cell_mark = 0;
+    u32 m_cells_filled = 0;
+    bool m_all_cells = false;
+    bool m_warned_movers = false;
     u64 m_kits = 0;           // the scene's kits as last followed (a hash of what of them ropes mind)
     void solids_of(const world::Scene& scene, const world::Entity* e, world::EntityId id);
     u64 m_scene = 0;          // identity as last followed
