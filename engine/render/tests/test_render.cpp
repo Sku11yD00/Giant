@@ -3839,28 +3839,31 @@ GIANT_TEST("render: d3d12 snow in a gale looking straight up or down is not in r
         device->wait_idle();
         return device->read_texture(target);
     };
-    // How unevenly what falls is shared out over the picture's lines (its rows, and its columns;
-    // the more uneven of the two), summed over many moments: flakes pinned to the middles of
-    // their cells across the wind pile up on the same lines, free ones fill every line alike.
-    const auto uneven = [&](float pitch, float wind) {
+    // How unevenly what falls is shared out over the lines (the rows, and the columns; the more
+    // uneven of the two) of the picture's middle, where only the level sheets draw, summed over
+    // several moments: flakes pinned to the middles of their cells pile up on the same lines,
+    // free ones fill every line alike.
+    constexpr u32 k_from = 32, k_to = 96;
+    const auto uneven = [&](float pitch, Vec3 wind) {
         frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(pitch));
-        frame.sky.wind = {wind, 0.0f, 0.0f};
+        frame.sky.wind = wind;
         frame.sky.snow = 0.0f;
         const std::vector<u8> bare = draw();
-        std::vector<double> rows(k_h, 0.0), columns(k_w, 0.0);
+        std::vector<double> rows(k_to - k_from, 0.0), columns(k_to - k_from, 0.0);
         if (bare.size() != usize{k_w} * k_h * 4) return -1.0;
-        for (int moment = 0; moment < 16; ++moment) {
+        for (int moment = 0; moment < 8; ++moment) {
             frame.sky.time = 10.0 + 1.37 * moment;
             frame.sky.snow = 1.0f;
             const std::vector<u8> with = draw();
+            GIANT_CHECK(renderer->last_stats().falling);
             GIANT_CHECK(with.size() == bare.size());
             if (with.size() != bare.size()) return -1.0;
-            for (u32 y = 0; y < k_h; ++y) {
-                for (u32 x = 0; x < k_w; ++x) {
+            for (u32 y = k_from; y < k_to; ++y) {
+                for (u32 x = k_from; x < k_to; ++x) {
                     const usize i = (usize{y} * k_w + x) * 4;
                     const int more = std::max(with[i] + with[i + 1] + with[i + 2] - bare[i] - bare[i + 1] - bare[i + 2], 0);
-                    rows[y] += more;
-                    columns[x] += more;
+                    rows[y - k_from] += more;
+                    columns[x - k_from] += more;
                 }
             }
         }
@@ -3874,12 +3877,17 @@ GIANT_TEST("render: d3d12 snow in a gale looking straight up or down is not in r
         };
         return std::max(spread(rows), spread(columns));
     };
+    // (The wind along the cells and at 45 degrees to them. In a model of the sheets the pinned
+    // flakes came out about twice as uneven as calm ones, free ones 1.2 to 1.4 times.)
     for (const float pitch : {90.0f, -90.0f}) {
-        const double calm = uneven(pitch, 0.0f);
-        const double gale = uneven(pitch, 20.0f);
-        std::printf("gale snow looking %s: lines uneven by %.3f calm, %.3f in a gale\n", pitch > 0.0f ? "up" : "down", calm, gale);
-        GIANT_CHECK(calm > 0.0 && gale > 0.0);
-        GIANT_CHECK(gale < calm * 1.6 + 0.05);
+        const double calm = uneven(pitch, {0.0f, 0.0f, 0.0f});
+        const double gale = uneven(pitch, {20.0f, 0.0f, 0.0f});
+        const double aslant = uneven(pitch, {14.0f, 0.0f, 14.0f});
+        std::printf("gale snow looking %s: lines uneven by %.3f calm, %.3f in a gale, %.3f in one aslant\n", pitch > 0.0f ? "up" : "down", calm,
+                    gale, aslant);
+        GIANT_CHECK(calm > 0.0 && gale > 0.0 && aslant > 0.0);
+        GIANT_CHECK(gale < calm * 1.5 + 0.05);
+        GIANT_CHECK(aslant < calm * 1.5 + 0.05);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);

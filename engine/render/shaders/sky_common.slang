@@ -1853,7 +1853,8 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
             // streak on a bright sky, and never a dot: short dashes read as dust on the lens.
             // At most 0.3 of its cell: longer, every streak sat at its cell's middle, a lattice.)
             const float len = min(max((up ? 0.3 : 0.08) * flat / max(abs(dir.y), 0.5), (up ? 4.0 : 2.0) * drawn) + drawn, (up ? 0.3 : 0.45) * cell_m);
-            const float margin = min(len / cell_m, 0.45);
+            // (Each way of the cell its own margin, as the flakes': the streak's reach that way.)
+            const float2 margin = min((len * abs(out_from) + drawn * abs(out_from.yx)) / cell_m, 0.45);
             const float2 centre = margin + float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u))) * (1.0 - 2.0 * margin);
             const float2 d = (g - gi - centre) * cell_m;
             const float run = dot(d, out_from);

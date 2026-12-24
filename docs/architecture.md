@@ -3079,7 +3079,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   kilometre along the ray: none under a shut deck, one in a shower's gap):
   the bow at 40.6 to 42.4 degrees, red outside, a fainter second at 50.4 to
   53.6 the other way round, the sky a little lighter inside the first, and what
-  is behind a band tinted a little its colour (`k_rainbow_tint`; added light alone was pastel on a blue sky); whole
+  is behind a band tinted a little its colour (`k_rainbow_tint`, more behind its yellow to red: `k_rainbow_tint_warm`; added light alone was pastel on a blue sky, and its red rim pink); whole
   past 1.5 km of rain, nothing before things nearer than 150 m, none by the
   moon, with the sun down, from over the clouds or with the rain not drawn;
   dimmed by the fog's first 600 m. No texture of its own (the cloud shadow
@@ -3183,7 +3183,8 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   dark it came out at the sky's own brightness); its glow towards the sun
   is bounded. The sheets stand in the world (the camera's wrapped place and
   height are in their cells and fall), and in a gale their flakes smear
-  along the wind. Under a
+  along the wind (at most 0.3 of a cell long, each kept whole in its cell by a margin of
+  its own reach either way: one margin for both ways stood them in rows). Under a
   storm's middle its rain and the cloud's base take less of the sky's light
   (`k_storm_core_dark`). Settings `precipitation`, `wet_surfaces`,
   `weather_cover`. Not yet: ripples, splashes, drips, wet voxel colours for
