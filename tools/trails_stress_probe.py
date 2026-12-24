@@ -1047,12 +1047,184 @@ def main() -> int:
         shot("stomp_cross_rim", [-3, 1.7, -58], [5, -1, -49])
         tool("simulate", {"on": False})
 
+    def section_q():
+        """Long roads thick with picture decals (a real GPU): the probe draws its own pothole and crack pictures
+        (colour with an outline, and a height image) beside itself, adds any in TRAILS_DECALS (a folder beside the
+        probe, one folder a decal; local test files, never committed), lays them every few metres along 5 km of
+        roads, and looks: does a pothole sink, how many are drawn, what a flight along them costs, and whether
+        any pops in on the way to it."""
+        if not real:
+            row("Q skipped", why="no real GPU")
+            return
+        import struct
+        import zlib
+        here = os.path.dirname(os.path.abspath(__file__))
+        made = os.path.join(here, "trails_decals_made")
+        os.makedirs(made, exist_ok=True)
+
+        def png(path, size, channels, pixel):
+            raw = bytearray()
+            for y in range(size):
+                raw.append(0)
+                for x in range(size):
+                    raw.extend(pixel(x, y))
+            def chunk(kind, data):
+                return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+            head = struct.pack(">IIBBBBB", size, size, 8, {1: 0, 4: 6}[channels], 0, 0, 0)
+            with open(path, "wb") as f:
+                f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b""))
+        r = random.Random(5)
+        size = 256
+        noise = [[r.random() for _ in range(size)] for _ in range(size)]
+        lobes = [(r.uniform(0, math.tau), r.uniform(0.04, 0.12), k) for k in range(2, 7)]
+
+        def hole(x, y):  # 0 outside to 1 at the middle, a ragged rim
+            dx, dz = (x + 0.5) / size * 2 - 1, (y + 0.5) / size * 2 - 1
+            a = math.atan2(dz, dx)
+            rim = 0.72 + sum(amp * math.sin(k * a + ph) for ph, amp, k in lobes)
+            return max(0.0, min(1.0, (rim - math.hypot(dx, dz)) / 0.25))
+        png(os.path.join(made, "pothole_color.png"), size, 4,
+            lambda x, y: (int(40 + 50 * noise[y][x]), int(36 + 45 * noise[y][x]), int(32 + 40 * noise[y][x]),
+                          int(255 * min(1.0, hole(x, y) * 3))))
+        png(os.path.join(made, "pothole_height.png"), size, 1,
+            lambda x, y: (int(204 * (1 - hole(x, y) ** 0.7) + 10 * noise[y][x] * hole(x, y)),))
+        line = [0.5 + 0.18 * math.sin(k * 0.05) + 0.05 * math.sin(k * 0.31 + 1) for k in range(size)]
+
+        def crack(x, y):
+            return max(0.0, 1 - abs((y + 0.5) / size - line[x]) / 0.02) * min(1.0, x / 20, (size - 1 - x) / 20)
+        png(os.path.join(made, "crack_color.png"), size, 4,
+            lambda x, y: (18, 17, 16, int(255 * crack(x, y))))
+        png(os.path.join(made, "crack_height.png"), size, 1, lambda x, y: (int(204 * (1 - crack(x, y))),))
+        rel = "trails_decals_made/"
+        pictures = [
+            {"maps": {"base_color": rel + "pothole_color.png"}, "height_map": rel + "pothole_height.png",
+             "height_surface": 0.8, "depth": 0.15, "size": 1.6, "spread": 0.5, "every": 4, "turn": 1},
+            {"maps": {"base_color": rel + "crack_color.png"}, "height_map": rel + "crack_height.png",
+             "height_surface": 0.8, "depth": 0.04, "size": 3.0, "spread": 0.4, "every": 3, "turn": 0.3},
+        ]
+
+        def find(folder, words, never=()):
+            for root, _, names in os.walk(folder):
+                for name in sorted(names):
+                    low = name.lower()
+                    if (low.endswith((".png", ".jpg", ".jpeg", ".tga")) and any(w in low for w in words)
+                            and not any(w in low for w in never)):
+                        return os.path.relpath(os.path.join(root, name), here).replace("\\", "/")
+            return ""
+        extra = os.environ.get("TRAILS_DECALS", "")
+        if extra and os.path.isdir(os.path.join(here, extra)):
+            for name in sorted(os.listdir(os.path.join(here, extra))):
+                folder = os.path.join(here, extra, name)
+                if not os.path.isdir(folder):
+                    continue
+                col = find(folder, ("basecolor", "base_color", "albedo", "diffuse", "_color", "_bc.", "_d."))
+                if not col:
+                    continue
+                maps = {"base_color": col}
+                for key, words in (("normal", ("normal", "_n.", "_nrm")), ("roughness", ("roughness", "_r.")),
+                                   ("opacity", ("opacity", "alpha", "mask"))):
+                    got = find(folder, words)
+                    if got:
+                        maps[key] = got
+                picture = {"maps": maps, "size": 2.0, "spread": 0.4, "every": 6, "turn": 1}
+                high = find(folder, ("height", "displacement", "_h.", "_disp"))
+                if high:
+                    picture.update(height_map=high, height_surface=0.5, depth=0.08)
+                row(f"Q decal {name}", picture=picture)
+                pictures.append(picture)
+        ground(size=1024)
+        long_road = [{"x": -950 + 19 * k, "z": 120 * math.sin(k * 0.11), "width": 8} for k in range(101)]
+        second = [{"x": -950 + 19 * k, "z": 300 + 90 * math.sin(k * 0.13 + 1), "width": 7} for k in range(101)]
+        third = [{"x": 200 * math.sin(k * 0.09), "z": -950 + 19 * k, "width": 6} for k in range(101)]
+
+        def steps(pics, wear=1.0):
+            return [{"kind": "path", "name": f"road {i}", "path": path, "surface": "road", "layer": 1, "falloff": 6,
+                     "wear": wear, "wear_pictures": pics} for i, path in enumerate((long_road, second, third))]
+
+        def stats():
+            info = tool("get_engine_info")
+            return {"gpu_ms": info.get("gpu", {}).get("frame_ms"), "decals": editor.last_frame().get("decals"),
+                    "roads": tool("get_terrain").get("roads")}
+
+        def shot(name, position, look):
+            h = heights([[position[0], position[2]], [look[0], look[2]]])
+            eye = [position[0], (h[0] or 0) + position[1], position[2]]
+            tool("set_camera", {"position": eye, "look_at": [look[0], (h[1] or 0) + 0.2, look[2]]})
+            time.sleep(2.0)
+            editor.hover(90)
+            tool("capture_screenshot", {"max_width": 1920, "file_name": f"dec_{name}"})
+            row(f"Q {name}", frames=frames(60), **stats())
+        tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
+        a = long_road[50]
+        tool("set_camera", {"position": [a["x"], 60, a["z"] - 20], "look_at": [a["x"], 20, a["z"]]})
+        try:
+            _, ms = timed("set_ground_recipe", {"steps": steps([])})
+        except Exception as error:
+            problem(f"Q: plain worn roads refused: {str(error)[:200]}")
+            return
+        time.sleep(8.0)
+        row("Q no pictures", ms=round(ms), frames=frames(120), **stats())
+        try:
+            _, ms = timed("set_ground_recipe", {"steps": steps(pictures)})
+        except Exception as error:
+            problem(f"Q: wear pictures refused: {str(error)[:200]}")
+            return
+        time.sleep(10.0)
+        row("Q with pictures", ms=round(ms), kinds=len(pictures), frames=frames(120), **stats())
+        b = long_road[51]
+        mid = [(a["x"] + b["x"]) / 2, 0, (a["z"] + b["z"]) / 2]
+        shot("above", [mid[0], 7, mid[2]], [mid[0] + 0.3, 0, mid[2] + 0.1])
+        shot("above_high", [mid[0], 40, mid[2]], [mid[0] + 0.3, 0, mid[2] + 0.1])
+        shot("walk", [a["x"], 1.7, a["z"]], [b["x"], 0, b["z"]])
+        shot("feet", [a["x"], 0.5, a["z"]], [b["x"], 0, b["z"]])
+        shot("along_far", [a["x"], 6, a["z"]], [long_road[60]["x"], 0, long_road[60]["z"]])
+        # the way to one spot on the road, from past the wear's reach to it: nothing may jump into view
+        for metres in (340, 300, 270, 250, 230, 200, 150, 80):
+            shot(f"approach_{metres}", [mid[0] - metres, 12, mid[2]], [mid[0], 0, mid[2]])
+        # flights along the whole road: a car's speed and a far faster one
+        for speed in (30.0, 90.0, 300.0):
+            hop = speed / 120.0
+            path = []
+            x = long_road[2]["x"]
+            while x < long_road[98]["x"] and len(path) < 6000:
+                z = 120 * math.sin((x + 950) / 19 * 0.11)
+                path.append(([x, 0, z], [x + 30, 0, 120 * math.sin((x + 980) / 19 * 0.11)]))
+                x += hop
+            hs = heights([[p[0][0], p[0][2]] for p in path[::40]])
+            flight = []
+            for k, (position, look) in enumerate(path):
+                y = (hs[min(k // 40, len(hs) - 1)] or 0)
+                flight.append(([position[0], y + 2.0, position[2]], [look[0], y + 0.5, look[2]]))
+            most = {"decals": 0, "wear": 0}
+
+            def each(stop, last):
+                most["decals"] = max(most["decals"], last.get("decals") or 0)
+                if stop % 200 == 0:
+                    wear = ((tool("get_terrain").get("roads") or {}).get("wear") or {})
+                    most["wear"] = max(most["wear"], wear.get("decals", 0))
+            times = sorted(editor.fly(flight, each)) or [0.0]
+            over = sum(1 for t in times if t > 2 * times[len(times) // 2])
+            row(f"Q flight {int(speed)} m/s", stops=len(flight), median=round(times[len(times) // 2], 3),
+                p99=round(times[int(len(times) * 0.99) - 1], 3), worst=round(times[-1], 3), frames_over_twice_median=over,
+                most_drawn=most["decals"], most_wear=most["wear"])
+        # stomps through the pictures
+        tool("set_camera", {"position": [mid[0] - 14, 6, mid[2] - 14], "look_at": mid})
+        time.sleep(3.0)
+        tool("simulate", {"on": True})
+        time.sleep(1.0)
+        before = stats()
+        _, big = timed("dent_ground", {"point": mid, "radius": 6, "depth": 2.0})
+        time.sleep(3.0)
+        row("Q crater", ms=round(big, 1), before=before, after=stats(), frames=frames(120))
+        shot("crater", [mid[0] - 12, 5, mid[2] - 12], mid)
+        tool("simulate", {"on": False})
+
     try:
         info = tool("get_engine_info")
         row("start", adapter=info.get("adapter"), backend=info.get("backend"), version=info.get("version"))
         for letter, fn in (("A", section_a), ("B", section_b), ("C", section_c), ("D", section_d),
                            ("E", section_e), ("F", section_f), ("G", section_g), ("H", section_h),
-                           ("I", section_i), ("J", section_j), ("K", section_k), ("L", section_l), ("M", section_m), ("N", section_n), ("O", section_o), ("P", section_p)):
+                           ("I", section_i), ("J", section_j), ("K", section_k), ("L", section_l), ("M", section_m), ("N", section_n), ("O", section_o), ("P", section_p), ("Q", section_q)):
             if letter in sections:
                 safe(letter, fn)
         errors = [line for line in tool("get_log").get("lines", []) if "error" in str(line).lower()][:20]
