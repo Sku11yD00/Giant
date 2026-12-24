@@ -86,6 +86,36 @@ set(GIANT_DEFAULT_FONT ${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf CACHE IN
 # took from Feather; from the lucide-static npm archive, of which only the
 # font and its licence are unpacked). Each SHA-256 pinned; built into the
 # editor (editor/CMakeLists.txt).
+# A pinned file: kept when one that matches is there already (so it works offline), else fetched, tried
+# up to four times (a CI runner's download can be refused for a moment: HTTP 429 or 5xx), and its SHA-256
+# checked.
+function(giant_download_pinned url destination sha256)
+  if(EXISTS ${destination})
+    file(SHA256 ${destination} have)
+    if(have STREQUAL sha256)
+      return()
+    endif()
+  endif()
+  foreach(attempt RANGE 1 4)
+    file(DOWNLOAD ${url} ${destination} TLS_VERIFY ON STATUS status)
+    list(GET status 0 code)
+    if(code EQUAL 0)
+      file(SHA256 ${destination} have)
+      if(have STREQUAL sha256)
+        return()
+      endif()
+      message(FATAL_ERROR "${url}: SHA-256 ${have}, expected ${sha256}")
+    endif()
+    list(GET status 1 why)
+    message(STATUS "Download of ${url} failed (${why}), attempt ${attempt} of 4")
+    if(attempt LESS 4)
+      execute_process(COMMAND ${CMAKE_COMMAND} -E sleep 5)
+    endif()
+  endforeach()
+  file(REMOVE ${destination})
+  message(FATAL_ERROR "Could not download ${url}")
+endfunction()
+
 set(roboto_commit ab4876f650a4aeb9b661c83fee47f908c739bb70) # v2.138
 set(roboto_dir ${CMAKE_BINARY_DIR}/_deps/roboto-${roboto_commit})
 foreach(pair IN ITEMS
@@ -96,13 +126,12 @@ foreach(pair IN ITEMS
   list(GET pair 0 roboto_file)
   list(GET pair 1 roboto_hash)
   get_filename_component(roboto_name ${roboto_file} NAME)
-  # (As the SMAA textures: a file that already matches is kept, so it works offline.)
-  file(DOWNLOAD https://raw.githubusercontent.com/googlefonts/roboto/${roboto_commit}/${roboto_file}
-       ${roboto_dir}/${roboto_name} EXPECTED_HASH SHA256=${roboto_hash} TLS_VERIFY ON)
+  giant_download_pinned(https://raw.githubusercontent.com/googlefonts/roboto/${roboto_commit}/${roboto_file}
+                        ${roboto_dir}/${roboto_name} ${roboto_hash})
 endforeach()
 set(lucide_dir ${CMAKE_BINARY_DIR}/_deps/lucide-static-1.96.0)
-file(DOWNLOAD https://registry.npmjs.org/lucide-static/-/lucide-static-1.96.0.tgz ${lucide_dir}/lucide-static-1.96.0.tgz
-     EXPECTED_HASH SHA256=55faf332b704730797ac13af8158324f35ac6e700076f9850c537d342a21ee58 TLS_VERIFY ON)
+giant_download_pinned(https://registry.npmjs.org/lucide-static/-/lucide-static-1.96.0.tgz ${lucide_dir}/lucide-static-1.96.0.tgz
+                      55faf332b704730797ac13af8158324f35ac6e700076f9850c537d342a21ee58)
 if(NOT EXISTS ${lucide_dir}/package/font/lucide.ttf OR NOT EXISTS ${lucide_dir}/package/LICENSE)
   # (Two of its 7,000 files: the archive's SVGs and scripts are never unpacked.)
   file(ARCHIVE_EXTRACT INPUT ${lucide_dir}/lucide-static-1.96.0.tgz DESTINATION ${lucide_dir}
