@@ -789,6 +789,110 @@ GIANT_TEST("road wear: none new; worn roads crack, patch and hole, trails rut an
     GIANT_CHECK(slow.stats().decals == 0 && slow.stats().tiles == 0);
 }
 
+GIANT_TEST("road wear: a road's wear pictures are laid along it by their own rates, on the surface, each naming its picture; every decal fades out before the reach") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {1023, 127}}, {"samples", 64}, {"height", 5}}).ok);
+    const world::Terrain& terrain = f.state.scene.terrain;
+    world::GroundRecipe recipe;
+    world::RecipeStep road;
+    road.kind = world::RecipeStepKind::path;
+    road.surface = world::PathSurface::road;
+    road.path = {{0.0, 40.0, 10.0f}, {1020.0, 40.0, 10.0f}};
+    road.wear = 1.0f;
+    world::WearPicture crack; // many, any way round
+    crack.maps.base_color = "crack_color.png";
+    crack.height_map = "crack_height.png";
+    crack.depth = 0.05f;
+    crack.size = 2.0f;
+    crack.every = 4.0f;
+    world::WearPicture tyre; // few, long and thin, along the road
+    tyre.maps.base_color = "tyre.png";
+    tyre.size = 6.0f;
+    tyre.aspect = 0.2f;
+    tyre.spread = 0.0f;
+    tyre.every = 40.0f;
+    tyre.turn = 0.0f;
+    road.wear_pictures = {crack, tyre};
+    recipe.steps = {road};
+    const DVec3 camera{30.0, 0.0, 60.0};
+    RoadWear wear;
+    wear.set_budgets(true);
+    wear.update(recipe, terrain, {}, {}, false, 0, 0, camera);
+    const world::SurfacedPath path = world::surfaced_paths(recipe)[0];
+    usize cracks = 0, tyres = 0, drawn = 0;
+    for (i32 x = 0; x < 6; ++x) {
+        const auto* decals = wear.on({x, 0});
+        if (decals == nullptr) continue;
+        for (const render::Decal& d : *decals) {
+            GIANT_CHECK(d.reach == RoadWear::k_decal_reach); // (the drawn kinds too)
+            if (d.shape != render::DecalShape::image) {
+                ++drawn;
+                continue;
+            }
+            const world::WearPicture* picture = wear.picture(d.color_map);
+            GIANT_CHECK(picture != nullptr);
+            if (picture == nullptr) continue;
+            GIANT_CHECK(world::path_cover(path, d.position.x, d.position.z) >= 0.99f);
+            if (*picture == crack) {
+                ++cracks;
+                GIANT_CHECK(d.depth == 0.05f && d.size.x <= 2.0f && d.size.x >= 1.39f && d.seed == 0);
+            } else {
+                ++tyres;
+                GIANT_CHECK(*picture == tyre && d.depth == 0.0f && d.size.x == 6.0f && std::abs(d.size.z - 1.2f) < 1e-4f && d.seed == 1);
+                // Along the road (which runs along x): its long side too.
+                const Vec3 along = rotate(d.rotation, Vec3{1.0f, 0.0f, 0.0f});
+                GIANT_CHECK(std::abs(along.x) > 0.999f);
+            }
+        }
+    }
+    // About 384 m of road in reach: one crack every 4 m (those that fit), a tyre mark every 40.
+    GIANT_CHECK(cracks > 50 && cracks < 130 && tyres > 3 && tyres < 20 && drawn > 20);
+    GIANT_CHECK(wear.picture(2) == nullptr);
+    // The same each time; fewer with less wear; none with the pictures taken away.
+    const usize all = wear.stats().decals;
+    RoadWear again;
+    again.set_budgets(true);
+    again.update(recipe, terrain, {}, {}, false, 0, 0, camera);
+    GIANT_CHECK(again.stats().decals == all);
+    recipe.steps[0].wear = 0.5f;
+    again.update(recipe, terrain, {}, {}, false, 0, 0, camera);
+    GIANT_CHECK(again.stats().decals < all * 3 / 4);
+    recipe.steps[0].wear = 1.0f;
+    recipe.steps[0].wear_pictures.clear();
+    wear.take_changed();
+    wear.update(recipe, terrain, {}, {}, false, 0, 0, camera);
+    GIANT_CHECK(wear.stats().decals == drawn && !wear.take_changed().empty());
+    // A picture's look changed: made again (its tiles drawn anew), the picture found by its id.
+    recipe.steps[0].wear_pictures = {tyre};
+    wear.update(recipe, terrain, {}, {}, false, 0, 0, camera);
+    wear.take_changed();
+    recipe.steps[0].wear_pictures[0].every = 10.0f;
+    wear.update(recipe, terrain, {}, {}, false, 0, 0, camera);
+    GIANT_CHECK(!wear.take_changed().empty());
+    usize more = 0;
+    for (i32 x = 0; x < 6; ++x) {
+        if (const auto* decals = wear.on({x, 0})) {
+            for (const render::Decal& d : *decals) {
+                if (d.shape != render::DecalShape::image) continue;
+                ++more;
+                GIANT_CHECK(wear.picture(d.color_map) != nullptr && wear.picture(d.color_map)->every == 10.0f);
+            }
+        }
+    }
+    GIANT_CHECK(more > 2 * tyres);
+    // Baked: a picture decal keeps its place, size and which of the path's pictures it is.
+    const std::vector<world::BakedDecal> baked = RoadWear::bake(recipe.steps[0], 0.0, 200.0);
+    usize baked_pictures = 0;
+    for (const world::BakedDecal& b : baked) {
+        if (b.shape != static_cast<u32>(render::DecalShape::image)) continue;
+        ++baked_pictures;
+        GIANT_CHECK(b.seed == 0 && b.along == 6.0f);
+        const render::Decal back = RoadWear::decal_of(b);
+        GIANT_CHECK(back.shape == render::DecalShape::image && back.seed == 0);
+    }
+    GIANT_CHECK(baked_pictures > 5);
+}
+
 GIANT_TEST("road wear: a stomp clears the wear in its bowl and fits the rest to the ground; a stop brings it back") {
     Fixture f;
     GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {255, 127}}, {"samples", 64}, {"height", 5}}).ok);
