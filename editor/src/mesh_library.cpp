@@ -1155,6 +1155,16 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
         return {nullptr, "no file given"};
     }
     const auto start = std::chrono::steady_clock::now();
+    // How long each step took, said with a slow import (over a second) so what to speed is known.
+    auto lap = start;
+    std::string steps;
+    const auto step = [&](const char* name) {
+        const auto now = std::chrono::steady_clock::now();
+        char text[48];
+        std::snprintf(text, sizeof(text), "%s%s %.2f", steps.empty() ? "" : ", ", name, std::chrono::duration<double>(now - lap).count());
+        steps += text;
+        lap = now;
+    };
     const std::filesystem::path file = from_utf8(path);
     const std::optional<TreeName> tree = tree_name(path);
     u32 leaf_triangles = 0;
@@ -1173,6 +1183,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
         if (kept == nullptr) assembly = read_assembly(source_path, why);
         if (kept == nullptr && !assembly) return {nullptr, path + ": " + why};
         const AssemblySource& read = kept != nullptr ? *kept : *assembly;
+        step("file");
         leaf_triangles = read.leaf_triangles;
         imported.warnings.insert(imported.warnings.end(), read.warnings.begin(), read.warnings.end());
         if (chop) {
@@ -1183,7 +1194,9 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
             choppable = leaf_triangles == 0 && chop_source(path, assembly->assembly, true) != nullptr;
             if (choppable) chop_assembly(path, std::make_shared<const AssemblySource>(*assembly), true);
         }
+        step("cut");
         if (assembly) imported.mesh = geometry::assembly_far_mesh(assembly->assembly);
+        step("far mesh");
         // (The whole cut tree's far mesh too: its trunk stands where it was cut, so the heights hold.)
         if (assembly && std::isfinite(cut_heights[0])) {
             chop_locks = geometry::locks_at(imported.mesh, cut_heights[0], cut_heights[1]);
@@ -1204,6 +1217,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
     if (!imported.ok()) {
         return {nullptr, path + ": " + imported.error};
     }
+    step("read");
     // Its parts: with two or more materials in use, each one's triangles as a mesh of its own.
     struct PartSource {
         u16 material = geometry::k_default_material;
@@ -1310,6 +1324,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
         }
     }
     // (A tree's leaves merge into fewer, larger ones far away, rather than simplify as a surface.)
+    step("parts");
     // (Kept on disk when big: a trunk of millions of triangles builds once, not every session.)
     geometry::ClusterMesh clusters = m_clusters.build(imported.mesh, chop_locks.size() == imported.mesh.vertices.size() ? std::span<const u8>(chop_locks) : std::span<const u8>{}, leaf_triangles);
     // (A Character Creator eye's upper lid, which way in its uvs: worked out while the
@@ -1334,6 +1349,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
             }
         }
     }
+    step("clusters");
     imported.mesh = {}; // free the source triangles before uploading
     if (clusters.empty()) {
         return {nullptr, path + ": the file has no usable triangles"};
@@ -1766,6 +1782,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
             }
         }
     }
+    step("upload");
     mesh->import_seconds =
         std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
     char seconds[32];
@@ -1776,7 +1793,8 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
                            (mesh->parts.empty() ? std::string() : ", " + std::to_string(mesh->parts.size()) + " parts") +
                            (mesh->skinned ? ", skinned: " + std::to_string(mesh->skinned->skeleton.size()) +
                                                 " joints, " + std::to_string(mesh->skinned->clips.size()) + " clips"
-                                          : std::string()));
+                                          : std::string()) +
+                           (mesh->import_seconds >= 1.0f ? "; seconds: " + steps : std::string()));
     for (const std::string& w : mesh->warnings) {
         log_warning("editor", path + ": " + w);
     }
