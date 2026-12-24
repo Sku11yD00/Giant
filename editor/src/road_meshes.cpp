@@ -125,7 +125,12 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
                 ends.insert(ends.end(), {end, end});
             }
             const usize first_wall = mesh.indices.size();
+            // (None between two rows whose edge lies under another road: it is buried in that
+            // road, where it shows only to the voxel world, as a dark line of bounce light drawn
+            // across the other road along this one's edge; the owner's PC, 2026-12-23.)
+            const bool dips = s.under.size() == s.points.size();
             for (u32 r = 0; r + 1 < rows; ++r) {
+                if (dips && s.under[usize{r} * n + edge] != 0 && s.under[usize{r + 1} * n + edge] != 0) continue;
                 const u32 a = wall + r * 2, b = a + 1, d = a + 2, e = a + 3;
                 mesh.indices.insert(mesh.indices.end(), {a, b, d, d, b, e});
             }

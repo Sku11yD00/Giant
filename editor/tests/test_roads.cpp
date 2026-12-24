@@ -366,6 +366,38 @@ GIANT_TEST("road meshes: a road clears the ground anywhere under it, in a footpr
     }
 }
 
+GIANT_TEST("road mesh: no wall between rows whose edge lies under another road; the rest of that side and the other side keep theirs") {
+    RoadStrip s;
+    s.across = 3;
+    for (u32 r = 0; r < 6; ++r) {
+        const float z = static_cast<float>(r) * 2.0f;
+        for (const float x : {-3.0f, 0.0f, 3.0f}) s.points.push_back({x, 1.0f, z});
+        s.along.push_back(z);
+        s.half.push_back(3.0f);
+        s.side.push_back({1.0f, 0.0f, 0.0f});
+        // (The left edge under another road on rows 2 to 4.)
+        s.under.insert(s.under.end(), {static_cast<u8>(r >= 2 && r <= 4 ? 1 : 0), 0, 0});
+    }
+    const geometry::TriangleMesh mesh = road_mesh({s}, 2.0f, 0.35f);
+    // Wall triangles (one corner at the skirt's foot) by side and by where along they lie.
+    usize left_buried = 0, left_open = 0, right = 0;
+    for (usize k = 0; k + 2 < mesh.indices.size(); k += 3) {
+        const Vec3 a = mesh.vertices[mesh.indices[k]].position, b = mesh.vertices[mesh.indices[k + 1]].position,
+                   c = mesh.vertices[mesh.indices[k + 2]].position;
+        if (std::min({a.y, b.y, c.y}) > 0.9f) continue; // (the top)
+        const float z = (a.z + b.z + c.z) / 3.0f;
+        if (a.x > 0.0f) {
+            ++right;
+        } else if (z > 4.0f && z < 8.0f) {
+            ++left_buried;
+        } else {
+            ++left_open;
+        }
+    }
+    GIANT_CHECK(left_buried == 0);
+    GIANT_CHECK(left_open == 3 * 2 && right == 5 * 2);
+}
+
 GIANT_TEST("road mesh: a soft edge's vertices and its wall's carry its mark, a whole 4096 repeats of u a level; the rest and a hard edge none") {
     RoadStrip s;
     s.across = 3;
