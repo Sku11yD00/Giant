@@ -57,6 +57,7 @@ static const uint k_material_bytes = 64; // gpu::Material; textures at +32, flag
 static const uint k_material_two_sided = 2u;
 static const uint k_material_cut_out = 4u;
 static const uint k_material_glass = 64u; // gpu::k_material_glass: kind 4, its own pass (never the solid world's or a shadow's)
+static const uint k_material_hair_cards = 32u;   // gpu::k_material_hair_cards
 static const uint k_material_no_shadow = 1u << 17; // gpu::k_material_no_shadow: left out of shadow passes
 static const uint k_kinds_shadow = 1u << 8;        // gpu::k_kinds_shadow: push.kinds of a shadow's pass
 
@@ -79,11 +80,34 @@ bool drawn_kind(Instance inst) {
     return ((push.kinds >> kind) & 1u) != 0u;
 }
 
-// A cut-out material's base colour (read descriptor) and alpha cutoff.
-uint2 cut_out_of(Instance inst) {
+// A cut-out material's base colour (read descriptor) and alpha cutoff. For
+// hair cards (k_cut_see_through: their shadows let light through,
+// ps_shadow_cut) the cutoff's top bit is set and its lowest four hold a
+// turn of the shadow's dither for the triangle (from its place in its
+// mesh, the mesh and the material, which stay the same from frame to
+// frame; four mantissa bits
+// move a cutoff by under a millionth).
+static const uint k_cut_see_through = 0x80000000u;
+static const uint k_cut_turn = 15u;
+
+uint2 cut_out_of(Instance inst, Cluster cluster, uint triangle) {
     const uint at = material_at(inst);
     ByteAddressBuffer materials = read_buffer(push.materials);
-    return uint2(materials.Load(at + 32), materials.Load(at + 56));
+    const uint flags = materials.Load(at + 48);
+    const uint cutoff = materials.Load(at + 56) & ~k_cut_see_through;
+    if ((flags & k_material_hair_cards) == 0u) {
+        return uint2(materials.Load(at + 32), cutoff);
+    }
+    uint h = (cluster.triangle_offset / 4u + triangle) * 0x9E3779B1u ^ cluster.group * 0x85EBCA77u ^
+             (inst.mesh * 0xC2B2AE3Du + inst.material * 0x27D4EB2Fu);
+    h ^= h >> 15u;
+    h *= 0x2C1B3C6Du;
+    h ^= h >> 12u;
+    return uint2(materials.Load(at + 32), (cutoff & ~k_cut_turn) | k_cut_see_through | (h >> 28u));
+}
+
+float cutoff_of(uint2 cut) {
+    return asfloat((cut.y & k_cut_see_through) != 0u ? cut.y & ~(k_cut_see_through | k_cut_turn) : cut.y);
 }
 
 struct Drawn {
@@ -268,7 +292,7 @@ void ms_cut(uint tid : SV_GroupThreadID, uint3 gid : SV_GroupID,
         tris[tid] = cluster_triangle(read_buffer(f.pool), d.base, d.cluster, tid);
         MsCutPrimitive p;
         p.vis = uint2(d.entry + 1, tid);
-        p.cut = cut_out_of(d.inst);
+        p.cut = cut_out_of(d.inst, d.cluster, tid);
         prims[tid] = p;
     }
 }
@@ -362,7 +386,7 @@ VsCutOut vs_cut(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID) 
     o.position = clip_position(f, d, swayer_of(f, d.inst, d.mesh), local);
     o.uv = cluster_uv(read_buffer(f.pool), d.base, d.cluster, local);
     o.vis = uint2(d.entry + 1, triangle);
-    o.cut = cut_out_of(d.inst);
+    o.cut = cut_out_of(d.inst, d.cluster, triangle);
     return o;
 }
 
@@ -428,7 +452,7 @@ bool cut_away(PsCutIn i) {
         return false;
     }
     const float alpha = cut_alpha(read_texture_nonuniform(i.cut.x), i.uv, ddx(i.uv), ddy(i.uv));
-    return alpha < asfloat(i.cut.y);
+    return alpha < cutoff_of(i.cut);
 }
 
 [shader("pixel")]
@@ -468,7 +492,7 @@ uint2 cut_samples<let N : uint>(PsCutIn i, uint covered, out uint coverage) {
         middle /= max(samples, 1.0);
         const float2 inside = i.uv + ddx(i.uv) * middle.x + ddy(i.uv) * middle.y;
         const float alpha = cut_alpha(read_texture_nonuniform(i.cut.x), inside, ddx(i.uv), ddy(i.uv));
-        const float kept = saturate((alpha - asfloat(i.cut.y)) / max(fwidth(alpha), 1.0e-4) + 0.5);
+        const float kept = saturate((alpha - cutoff_of(i.cut)) / max(fwidth(alpha), 1.0e-4) + 0.5);
         const uint count = uint(round(kept * float(n)));
         if (count == 0u) {
             discard;
@@ -552,10 +576,49 @@ void ps_shadow(PsIn i) {
     shadow_texel(i.position);
 }
 
-// Cut-out materials' shadows: only where they are not cut away.
+// Hair cards' shadows let light through by how much of the card the sun's
+// texel covers (its alpha, filtered over the texel's footprint), not by
+// the cut: seen from the sun, a texel spans many strands, the filtered
+// alpha of a clump is over the cutoff, and its shadow was as solid as a
+// wall (a grown character's hair hid the light through her ears; the
+// owner's PC, 2026-12-24). A texel casts where the coverage is over its
+// threshold in a 3 x 3 ordered dither (nine levels): the shadow filters,
+// three texels wide and more (shadow_filter's 1 - f, 1, 1, f a side, the
+// tents), average a pattern of three texels exactly wherever they sit, so
+// the share shows smooth, also in the sharp filter near what casts. The
+// dither is fixed to the sun's texels (counted from the window's place,
+// so it does not crawl as the window moves by pages of 128, not a
+// multiple of three) and its thresholds are turned by a sixteenth a step
+// for each triangle, mesh and material (cut_out_of): two cards one behind
+// the other then share about as many texels as chance would have them
+// (a turned position would pick the same or the opposite texels).
+static const float k_hair_card_shadow_dither[9] = {
+    0.5 / 9.0, 5.5 / 9.0, 2.5 / 9.0, 7.5 / 9.0, 4.5 / 9.0, 1.5 / 9.0, 3.5 / 9.0, 8.5 / 9.0, 6.5 / 9.0,
+};
+
+// Whether a hair card's pixel casts (see above).
+bool hair_card_casts(PsCutIn i) {
+    if (i.cut.x == 0xFFFFFFFFu) {
+        return true;
+    }
+    const float coverage = saturate(cut_alpha(read_texture_nonuniform(i.cut.x), i.uv, ddx(i.uv), ddy(i.uv)));
+    int2 texel = int2(i.position.xy);
+    if (push.local_size == 0u) {
+        texel += int2(push.shadow_page_x, push.shadow_page_y) * int(k_shadow_page_texels);
+    }
+    const int2 at = ((texel % 3) + 3) % 3;
+    const float turn = (float(i.cut.y & k_cut_turn) + 0.5) / 16.0;
+    return coverage > frac(k_hair_card_shadow_dither[at.y * 3 + at.x] + turn);
+}
+
+// Cut-out materials' shadows: only where they are not cut away (hair
+// cards: by their coverage, hair_card_casts).
 [shader("pixel")]
 void ps_shadow_cut(PsCutIn i) {
-    if (i.vis.x == 0u || cut_away(i)) {
+    if (i.vis.x == 0u) {
+        return;
+    }
+    if ((i.cut.y & k_cut_see_through) != 0u ? !hair_card_casts(i) : cut_away(i)) {
         return;
     }
     shadow_texel(i.position);

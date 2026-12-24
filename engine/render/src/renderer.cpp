@@ -4484,7 +4484,8 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
         m_shadows_were_on = true;
     }
     // Cut-outs cast by their texture's alpha: a cut-out coming, going or
-    // changing its cutoff or texture redraws every page (rare: an edit).
+    // changing its cutoff, texture or hair card look (hair casts by its
+    // coverage) redraws every page (rare: an edit).
     u64 cut_outs = 0xcbf29ce484222325ull;
     const auto mix = [&cut_outs](u64 v) { cut_outs = (cut_outs ^ v) * 0x100000001b3ull; };
     for (usize i = 0; i < frame.materials.size(); ++i) {
@@ -4495,6 +4496,8 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
         mix(i);
         mix(m.base_color_texture);
         mix(cutoff_bits);
+        // (Hair cards cast by their coverage, not their cut: raster.slang's ps_shadow_cut.)
+        mix(m.hair_card_look < std::min<usize>(frame.hair_card_looks.size(), k_max_hair_card_looks) ? 1u : 0u);
     }
     if (cut_outs != m_shadow_cut_outs) {
         m_shadow_cut_outs = cut_outs;

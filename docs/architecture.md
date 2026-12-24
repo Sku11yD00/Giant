@@ -5236,6 +5236,18 @@ shadows: of the others nothing says a head is in the way, so they light
 the side they are on alone); a card is shadowed on the side its light is on
 (the lookup pushed off it less as the light grazes it, so no line shows
 where the side changes).
+A hair card's shadow lets light through by its coverage, not by its cut
+(`raster.slang`'s `ps_shadow_cut`, `hair_card_casts`): seen from the sun a
+shadow texel spans many strands, so the alpha filtered over its footprint
+is the share of it the hair covers, and the texel casts where that share
+is over its threshold in a 3 x 3 ordered dither, which the shadow filters
+(three texels wide and more) average exactly into a soft share, also in
+the sharp filter near what casts (a clump's shadow was as solid as a
+wall, and hid the light through a grown character's ears). The dither is
+fixed to the sun's texels and its thresholds turned per triangle, mesh and
+material (the cutoff's top bit and lowest four, `cut_out_of`), so layers
+of cards stack about as chance would have them. Turning a material into
+hair cards or back redraws the shadow pages, as a changed cut does. It costs nothing over the cut it replaces.
 Across a card `strands` strands differ in lightness and in where their
 highlights sit by `variation` (a smooth step between neighbours, from a
 hash of the strand's number: nothing stored), fading out from where a

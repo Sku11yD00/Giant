@@ -11991,6 +11991,158 @@ GIANT_TEST("render: d3d12 cut-outs: cut-away texels show what is behind, and let
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 hair cards' shadows let light through by their coverage, smoothly, and stack") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 64, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // 4x4 white texels of one alpha (a clump of strands as the sun's
+    // texel sees it: its coverage).
+    const auto texture = [&](u8 alpha) {
+        std::vector<u8> texels(4 * 4 * 4, 255);
+        for (u32 i = 0; i < 16; ++i) texels[i * 4 + 3] = alpha;
+        return renderer->add_texture(material_desc(4, 4, rhi::Format::rgba8_srgb), texels);
+    };
+    const TextureId full = texture(255);
+    const TextureId half = texture(128);
+    const TextureId quarter = texture(64);
+    const TextureId none = texture(0);
+    GIANT_CHECK(full != k_no_texture && half != k_no_texture && quarter != k_no_texture && none != k_no_texture);
+
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.settings.antialiasing = false;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{1.0f, 1.0f, 0.0f});
+    frame.view.position = DVec3{-1.0, 6.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f); // looking down
+    std::vector<HairCardLook> looks(1);
+    frame.hair_card_looks = looks;
+    // The ground, and up to two 3 m cards 2 and 2.3 m over it, their
+    // middles 1 m to +X (their own materials, both hair or both plain
+    // cut-outs); the sun at 45 degrees lays their shadows under the camera,
+    // over ground the cards do not hide (x -2.5 to 0.2 under both; the
+    // camera sees past the cards' edge from x -0.25 on).
+    std::vector<Instance> instances(3);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {40.0f, 1.0f, 40.0f};
+    for (u32 c = 1; c < 3; ++c) {
+        instances[c].mesh = renderer->builtin(BuiltinMesh::plane);
+        instances[c].position = DVec3{1.0, c == 1 ? 2.0 : 2.3, 0.0};
+        instances[c].scale = {3.0f, 1.0f, 3.0f};
+        instances[c].material = c;
+    }
+    std::vector<Material> materials(3);
+    materials[0].base_color = {0.8f, 0.8f, 0.8f};
+    materials[0].roughness = 0.9f;
+    for (u32 c = 1; c < 3; ++c) {
+        materials[c].base_color = {1.0f, 1.0f, 1.0f};
+        materials[c].alpha_cutoff = 0.5f;
+        materials[c].two_sided = true;
+    }
+    // The ground's mean light (linear) over 11 x 11 pixels about the
+    // middle (about 1 m: many of the sun's texels), and its least and most.
+    struct Patch {
+        double mean = 0.0;
+        double least = 1.0;
+        double most = 0.0;
+    };
+    const auto draw = [&](u32 cards, TextureId t, bool hair, double shift = 0.0) {
+        for (u32 c = 1; c < 3; ++c) {
+            materials[c].base_color_texture = t;
+            materials[c].hair_card_look = hair ? 0u : k_no_hair_card_look;
+            instances[c].position.x = 1.0 + shift;
+        }
+        frame.instances = std::span<const Instance>(instances.data(), 1 + cards);
+        frame.materials = materials;
+        int quiet = 0;
+        for (int i = 0; i < 64 && (i < 8 || quiet < 4); ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+            const RenderStats& st = renderer->last_stats();
+            quiet = st.streamed_in == 0 && st.waiting == 0 && st.shadow_waiting == 0 ? quiet + 1 : 0;
+        }
+        device->wait_idle();
+        const auto image = device->read_texture(target);
+        Patch p;
+        GIANT_CHECK(image.size() == k_w * k_h * 4);
+        if (image.size() != k_w * k_h * 4) return p;
+        double sum = 0.0;
+        for (u32 y = k_h / 2 - 5; y <= k_h / 2 + 5; ++y) {
+            for (u32 x = k_w / 2 - 5; x <= k_w / 2 + 5; ++x) {
+                const double v = std::pow(image[(static_cast<usize>(y) * k_w + x) * 4] / 255.0, 2.2);
+                sum += v;
+                p.least = std::min(p.least, v);
+                p.most = std::max(p.most, v);
+            }
+        }
+        p.mean = sum / 121.0;
+        return p;
+    };
+    const Patch open = draw(0, none, true);
+    const Patch solid = draw(1, full, false);
+    const double range = open.mean - solid.mean;
+    GIANT_CHECK(range > 0.05);
+    if (range <= 0.05) return;
+    // How much of the light gets through, 0 (the plain solid card's
+    // shadow) to 1 (no card).
+    const auto through = [&](const Patch& p) { return (p.mean - solid.mean) / range; };
+    const Patch hair_full = draw(1, full, true);
+    const Patch hair_half = draw(1, half, true);
+    const Patch hair_quarter = draw(1, quarter, true);
+    const Patch hair_clear = draw(1, none, true);
+    const Patch hair_two = draw(2, half, true);
+    const Patch hair_half_moved = draw(1, half, true, 0.013); // (about a third of the sun's texel here)
+    const Patch plain_half = draw(1, half, false);
+    std::printf("    hair card shadows (light through): full %.2f, half %.2f, quarter %.2f, clear %.2f, two halves %.2f, "
+                "moved %.2f; plain cut-out half %.2f; half's spread %.2f of the range\n",
+                through(hair_full), through(hair_half), through(hair_quarter), through(hair_clear), through(hair_two),
+                through(hair_half_moved), through(plain_half), (hair_half.most - hair_half.least) / range);
+    // Fully covered hair shades as a solid card; none, not at all.
+    GIANT_CHECK(through(hair_full) < 0.1);
+    GIANT_CHECK(through(hair_clear) > 0.9);
+    // Half and a quarter let through about a half and three quarters.
+    GIANT_CHECK(through(hair_half) > 0.3 && through(hair_half) < 0.7);
+    GIANT_CHECK(through(hair_quarter) > 0.55 && through(hair_quarter) < 0.95);
+    GIANT_CHECK(through(hair_quarter) > through(hair_half) + 0.1);
+    // Two layers shade more than one (they do not pick the same texels).
+    GIANT_CHECK(through(hair_two) < through(hair_half) - 0.1);
+    // Smooth: no hard dots of full sun and full shade over the patch, and
+    // moving the card a little moves the share little.
+    GIANT_CHECK((hair_half.most - hair_half.least) / range < 0.6);
+    GIANT_CHECK(std::abs(through(hair_half_moved) - through(hair_half)) < 0.12);
+    // A plain cut-out is cut as before: alpha 0.5 is over its cutoff, solid.
+    GIANT_CHECK(through(plain_half) < 0.1);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: the light in the air is worked out before shading, with fog or dust and a light to show") {
     NullScene s;
     if (s.renderer == nullptr) return;
