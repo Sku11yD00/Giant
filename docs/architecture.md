@@ -13186,7 +13186,15 @@ as standing still.
   leaves them out the same way). What a voxel sends back is lit as
   shading lights a Lambert surface: its colour times the sun over pi
   (when its bit says the sun reaches it) plus its own light word, so
-  light bounces once more each time a brick is lit again. What
+  light bounces once more each time a brick is lit again. A solid voxel's
+  light is its lit face's (its sun bit and light word were found on the
+  side its normal faces): a cone meeting it front on takes all of it, side
+  on half, from behind (a third of the way round and more) none, so it is
+  an occluder only (`voxel_seen`); where a thin wall's opposite faces
+  cancelled to +Y, a cone across it takes the sun's part only from the
+  sun's side. Before this the inside of a shut box was lit by its sunlit
+  roof and walls about two stops under open daylight, whatever their
+  thickness (`tools/indoor_outdoor_probe.py`, 2026-12-24). What
   gets through comes from the sky (`ambient_light`: the physical sky's
   table, or the sky and ground colours by direction).
 - `VoxelLight` picks the bricks on the CPU: a brick just put in a pool
@@ -13218,7 +13226,14 @@ as standing still.
   what trust is missing from the lit voxels side on to it, each blend's
   first level's (those facing away stay out: not a wall's other side), and
   no brighter than the sky's light it takes the place of, so
-  shaded ground there is not lit by the sky. Far voxels use their own light word.
+  shaded ground there is not lit by the sky. What trust a solid surface
+  still lacks after that (under 0.99: a thin wall's inside, whose voxel
+  faces up and holds its sunlit outer face's light; a room's corners) is
+  one cone out along its normal (`cone_met`, the voxel's own level up): what
+  it meets, and the sky's colours only as far as it gets through, not the
+  open sky's colours, which lit shut rooms and drew the sky's blue in their
+  corners; on open ground the cone meets nothing and the sky is as it was.
+  Far voxels use their own light word.
 - Lit views (and the voxel view, which then shows voxels with their own
   light) with `voxel_world` on; the debug view `lighting` is the lit view
   in plain white-grey, the light alone. (The voxel view without GI keeps

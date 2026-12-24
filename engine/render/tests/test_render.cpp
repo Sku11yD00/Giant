@@ -2449,6 +2449,127 @@ GIANT_TEST("render: d3d12 global illumination bounces colour and shuts out the s
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    RendererDesc rd;
+    rd.voxel_clipmap.levels = 6;
+    rd.voxel_clipmap.bricks_per_axis = 16;
+    rd.voxel_bricks = 4096;
+    auto renderer = Renderer::create(*device, rd);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+
+    // A room 3 x 3 m inside and 2.6 m tall, walls, floor and roof 0.25 m thick (a voxel near the
+    // camera: the thin walls whose sunlit outer faces lit the inside of a shut box almost as daylight,
+    // the indoor/outdoor probe on the owner's machine, 2026-12-24), on white ground, the sun high.
+    // The camera inside, looking at the far wall's foot. Shut, then with no roof.
+    const DVec3 origin{25'000.0, 40.0, -18'000.0};
+    const float t = 0.25f, half = 1.5f, tall = 2.6f;
+    std::vector<Instance> instances;
+    const auto cube = [&](double x, double y, double z, float sx, float sy, float sz) {
+        Instance i;
+        i.mesh = renderer->builtin(BuiltinMesh::cube);
+        i.position = origin + DVec3{x, y, z};
+        i.scale = {sx, sy, sz};
+        i.material = 1;
+        instances.push_back(i);
+    };
+    Instance ground;
+    ground.mesh = renderer->builtin(BuiltinMesh::plane);
+    ground.position = origin;
+    ground.scale = {30.0f, 1.0f, 30.0f};
+    ground.material = 0;
+    instances.push_back(ground);
+    const float outer = 2.0f * (half + t);
+    cube(0.0, t / 2.0, 0.0, outer, t, outer);                                   // floor
+    cube(-(half + t / 2.0), t + tall / 2.0, 0.0, t, tall, outer);                // walls
+    cube(half + t / 2.0, t + tall / 2.0, 0.0, t, tall, outer);
+    cube(0.0, t + tall / 2.0, -(half + t / 2.0), 2.0f * half, tall, t);
+    cube(0.0, t + tall / 2.0, half + t / 2.0, 2.0f * half, tall, t);
+    cube(0.0, t + tall + t / 2.0, 0.0, outer, t, outer);                         // roof
+    std::vector<Material> materials(2);
+    materials[0].base_color = {0.8f, 0.8f, 0.8f};
+    materials[0].roughness = 0.9f;
+    materials[1].base_color = {0.7f, 0.7f, 0.7f};
+    materials[1].roughness = 0.9f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.voxel_ms_per_frame = 1000.0f;
+    frame.settings.gi_bricks_per_frame = 4096;
+    frame.settings.gi = true;
+    frame.settings.debug_view = DebugView::lighting; // (the light alone)
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.85f, 0.4f});
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.4f, 0.45f, 0.55f};
+    frame.lighting.ground_light = {0.3f, 0.3f, 0.3f};
+    const auto draw = [&](const DVec3& eye, const EulerDegrees& look) {
+        frame.instances = instances;
+        frame.view.position = eye;
+        frame.view.orientation = quat_from_euler(look);
+        for (int i = 0; i < 16; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // The middle half of the picture's green, as a mean (the walls' and floor's light there).
+    const auto middle = [](const std::vector<u8>& p) {
+        if (p.size() != k_w * k_h * 4) return -1.0;
+        double sum = 0.0;
+        int n = 0;
+        for (u32 y = k_h / 4; y < 3 * k_h / 4; ++y) {
+            for (u32 x = k_w / 4; x < 3 * k_w / 4; ++x) {
+                sum += p[(static_cast<usize>(y) * k_w + x) * 4 + 1];
+                ++n;
+            }
+        }
+        return sum / n;
+    };
+    const DVec3 inside = origin + DVec3{0.6, t + 1.6, 0.9};
+    const EulerDegrees at_wall{-20.0f, 15.0f, 0.0f};
+    const double shut = middle(draw(inside, at_wall));
+    // The same room seen from outside, on the ground beside it, looking at its sunlit wall: daylight.
+    const double outside = middle(draw(origin + DVec3{0.5, 1.6, 7.0}, EulerDegrees{-5.0f, 0.0f, 0.0f}));
+    instances.pop_back(); // no roof
+    const double open = middle(draw(inside, at_wall));
+    std::printf("shut room inside %.1f, open to the sky %.1f, its sunlit wall outside %.1f (lighting view, green)\n",
+                shut, open, outside);
+    GIANT_CHECK(shut >= 0.0 && open >= 0.0 && outside >= 0.0);
+    GIANT_CHECK(outside > 100.0);
+    // Shut: little light (none can get in; what shows is the little that gets through the cones'
+    // walls, which hold back 85% a voxel): a third of the sunlit wall's level or less in sRGB, some
+    // 3.5 stops under it (it was 2 under, about half its level). Open to the sky: lit.
+    GIANT_CHECK(shut * 3.0 < outside);
+    GIANT_CHECK(shut * 1.5 < open);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 bounce light on shaded ground changes smoothly, not in voxel-wide steps") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
