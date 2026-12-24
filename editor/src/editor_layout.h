@@ -10,6 +10,7 @@
 
 #include "giant/ai/commands.h"
 #include "giant/core/types.h"
+#include "ui/theme_settings.h"
 
 #include <functional>
 #include <optional>
@@ -118,6 +119,12 @@ public:
     }
     void mute_for_run() { m_muted_for_run = true; }
 
+    // The look: theme, accent and density (ui/theme.h; the View menu,
+    // set_editor_theme). Kept with the layout.
+    const ThemeSettings& theme() const { return m_theme; }
+    // False (nothing changed) for a theme that is not one of themes().
+    bool set_theme(const ThemeSettings& theme);
+
     // Kept between runs (in the panel layout's file): one "key=value" line
     // each. Unknown keys and bad values are ignored.
     std::vector<std::string> settings_lines() const;
@@ -138,6 +145,7 @@ private:
     std::string m_preset = "Default";
     float m_ui_scale = 0.0f;
     bool m_muted = false, m_muted_for_run = false;
+    ThemeSettings m_theme;
     bool m_settings_read = false;
     float m_settled_high = 0.0f; // the window height the UI follows (settled_ui_scale)
     float m_seen_high = 0.0f;    // the height last seen, and since when

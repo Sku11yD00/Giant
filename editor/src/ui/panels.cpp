@@ -28,6 +28,8 @@
 #include "../hair_state.h"
 #include "giant/world/weather.h"
 
+#include "look.h"
+
 #include <imgui.h>
 #include <imgui_internal.h> // DockBuilder (the layouts), settings handlers
 
@@ -268,7 +270,10 @@ void EditorPanels::draw(const FrameInfo& frame) {
     }
     for (PanelSpec& panel : layout.panels()) {
         if (!panel.open) continue;
-        if (ImGui::Begin(panel.name.c_str(), &panel.open, panel.window_flags)) {
+        const bool shown = ImGui::Begin(panel.name.c_str(), &panel.open, panel.window_flags);
+        // Its tab (or title bar) explains the panel when hovered (Begin leaves it as the last item).
+        item_help(panel.name, panel.about);
+        if (shown) {
             if (panel.draw) panel.draw();
         } else if (panel.hidden) {
             panel.hidden();
@@ -597,6 +602,36 @@ void EditorPanels::draw_menu_bar() {
         ImGui::EndMenu();
     }
     EditorLayout& layout = m_state.layout;
+    if (ImGui::BeginMenu("View")) {
+        // The look (set_editor_theme): every choice shows at once.
+        const ThemeSettings& theme = layout.theme();
+        ImGui::SeparatorText("Theme");
+        for (const ThemeColors& t : themes()) {
+            const std::string name(t.name);
+            if (ImGui::MenuItem(name.c_str(), nullptr, theme.theme == t.name)) run("set_editor_theme", {{"theme", name}});
+            item_help(t.name == "Dark"       ? "Soft graphite greys: the default."
+                      : t.name == "Midnight" ? "Near black, for a dark room or an OLED screen."
+                                             : "Light greys, for a bright room.");
+        }
+        ImGui::SeparatorText("Accent");
+        for (const AccentChoice& a : accent_choices()) {
+            const std::string label = "  " + std::string(a.name) + "##accent";
+            const bool picked = theme.accent == a.rgb;
+            // A swatch before the name.
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            if (ImGui::MenuItem(label.c_str(), nullptr, picked)) run("set_editor_theme", {{"accent", to_hex(a.rgb)}});
+            const float h = ImGui::GetFontSize();
+            ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(at.x + h * 0.4f, at.y + ImGui::GetTextLineHeight() * 0.5f), h * 0.32f,
+                                                        ImGui::ColorConvertFloat4ToU32(to_imvec(a.rgb)));
+            item_help(std::string(a.name) + ": the colour of what is picked, held or chosen.");
+        }
+        ImGui::SeparatorText("Spacing");
+        if (ImGui::MenuItem("Comfortable", nullptr, theme.density == Density::comfortable)) run("set_editor_theme", {{"density", "comfortable"}});
+        item_help("Room round every button and row: easy to hit.");
+        if (ImGui::MenuItem("Compact", nullptr, theme.density == Density::compact)) run("set_editor_theme", {{"density", "compact"}});
+        item_help("Less padding, more rows on screen. The text stays the same size.");
+        ImGui::EndMenu();
+    }
     if (ImGui::BeginMenu("Window")) {
         for (const std::string& menu : layout.menus()) {
             ImGui::SeparatorText(menu.c_str());
@@ -606,7 +641,7 @@ void EditorPanels::draw_menu_bar() {
                 if (ImGui::MenuItem(p.name.c_str(), nullptr, &open)) {
                     run("show_panel", {{"name", p.name}, {"open", open}});
                 }
-                if (!p.about.empty()) ImGui::SetItemTooltip("%s", p.about.c_str());
+                if (!p.about.empty()) item_note(p.about);
             }
         }
         ImGui::Separator();
@@ -615,7 +650,7 @@ void EditorPanels::draw_menu_bar() {
                 if (ImGui::MenuItem(preset.name.c_str(), nullptr, layout.preset() == preset.name)) {
                     run("set_editor_layout", {{"preset", preset.name}});
                 }
-                if (!preset.about.empty()) ImGui::SetItemTooltip("%s", preset.about.c_str());
+                if (!preset.about.empty()) item_note(preset.about);
             }
             ImGui::Separator();
             if (ImGui::MenuItem("Put panels back in place")) {
@@ -658,7 +693,7 @@ bool tool_button(const char* label, bool on, const char* tip, const ImVec4* tint
     }
     const bool pressed = ImGui::Button(label);
     ImGui::PopStyleColor(pushed);
-    if (tip != nullptr) ImGui::SetItemTooltip("%s", tip);
+    if (tip != nullptr) item_help(tip);
     return pressed;
 }
 
@@ -729,7 +764,7 @@ void EditorPanels::draw_toolbar() {
                 if (ImGui::Selectable(preset.name.c_str(), layout.preset() == preset.name)) {
                     run("set_editor_layout", {{"preset", preset.name}});
                 }
-                if (!preset.about.empty()) ImGui::SetItemTooltip("%s", preset.about.c_str());
+                if (!preset.about.empty()) item_note(preset.about);
             }
             ImGui::EndCombo();
         }
@@ -876,7 +911,7 @@ void EditorPanels::draw_scatter() {
                 }
             }
             if (brushing) ImGui::PopStyleColor();
-            ImGui::SetItemTooltip(l.dense ? "Erase or restore it by dragging over the ground (Scatter graph panel: its "
+            item_help(l.dense ? "Erase or restore it by dragging over the ground (Scatter graph panel: its "
                                             "settings; closing that panel turns the brush off)"
                                           : "Erase, paint or restore it by dragging over the ground (Scatter graph panel: its "
                                             "settings; closing that panel turns the brush off)");
@@ -884,7 +919,7 @@ void EditorPanels::draw_scatter() {
         if (!l.dense) {
             bool limited = l.draw_distance > 0.0f;
             if (ImGui::Checkbox("Limit draw distance", &limited)) set("draw_distance", limited ? 300.0f : 0.0f);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cells farther away draw none of this layer: small things stop near");
+            item_help("Cells farther away draw none of this layer: small things stop near");
             if (limited) {
                 float far = l.draw_distance;
                 if (ImGui::SliderFloat("Draw distance (m)", &far, world::k_min_scatter_draw_distance, world::k_max_scatter_draw_distance, "%.0f",
@@ -915,10 +950,10 @@ void EditorPanels::draw_scatter() {
             ImGui::TextDisabled("Dense: grown by the GPU round the camera");
             bool dry = l.keep_out_of_water;
             if (ImGui::Checkbox("Keep out of water", &dry)) set("keep_out_of_water", dry);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Off ground under lakes, rivers and the sea (no cost without water)");
+            item_help("Off ground under lakes, rivers and the sea (no cost without water)");
             bool bare = l.keep_off_paths;
             if (ImGui::Checkbox("Keep off trails and roads", &bare)) set("keep_off_paths", bare);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Off the ground recipe's trails and roads (no cost without any)");
+            item_help("Off the ground recipe's trails and roads (no cost without any)");
             const bool outlined = l.outline.size() >= 3;
             if (l.area || outlined || !l.erase.empty()) {
                 ImGui::TextDisabled("%s%s%zu erased dabs", l.area ? "Inside an area; " : "", outlined ? "inside an outline; " : "",
@@ -988,7 +1023,7 @@ void EditorPanels::draw_water() {
             if (ImGui::SliderFloat("Settle speed", &speed, 1.0f, 16.0f, "%.0fx")) {
                 run("set_live_water", {{"edit_speed", speed}}, 0);
             }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("How many times real time an edit's water runs before it bakes");
+            item_help("How many times real time an edit's water runs before it bakes");
         }
     }
     if (m_state.water_rocks != nullptr) {
@@ -1506,7 +1541,7 @@ void EditorPanels::draw_ground_recipe() {
                         list[i]["layer"] = layer;
                         set(std::move(list));
                     }
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The terrain layer painted over it (drawn, not stored)");
+                    item_help("The terrain layer painted over it (drawn, not stored)");
                     number("Edge (m)", "edge", s.edge, 0.05f, 0.0f, world::k_max_path_edge, "%.2f");
                     if (s.surface == world::PathSurface::trail) {
                         number("Worn dip (m)", "dip", s.dip, 0.01f, 0.0f, world::k_max_path_dip, "%.2f");
@@ -1544,13 +1579,13 @@ void EditorPanels::draw_ground_recipe() {
                                 s.baked.back().to, static_cast<unsigned>(things));
                 }
                 if (ImGui::SmallButton("Bake next 64 m")) run("bake_path", {{"step", i}, {"mode", "next"}, {"length", 64}}, 0);
-                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Freeze its wear and scatter on from where the last baked stretch ends");
+                item_help("Freeze its wear and scatter on from where the last baked stretch ends");
                 ImGui::SameLine();
                 if (ImGui::SmallButton("Bake whole")) run("bake_path", {{"step", i}, {"mode", "whole"}}, 0);
                 if (!s.baked.empty()) {
                     ImGui::SameLine();
                     if (ImGui::SmallButton("Unbake")) run("unbake_path", {{"step", i}}, 0);
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Hand every baked stretch back to the rules");
+                    item_help("Hand every baked stretch back to the rules");
                 }
                 break;
             }
@@ -1886,7 +1921,7 @@ void EditorPanels::draw_properties() {
                              ImGuiSliderFlags_AlwaysClamp)) {
             set("decal", {{"depth", std::clamp(hole, 0.0f, world::k_max_decal_depth)}});
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("A pothole or crater seen in the stamp (disc, rectangle, splat); 0: flat");
+        item_help("A pothole or crater seen in the stamp (disc, rectangle, splat); 0: flat");
     }
     if (e->shape == world::Shape::cloth) {
         float width = e->cloth.width;
@@ -2773,7 +2808,7 @@ void EditorPanels::draw_chat() {
     ImGui::SameLine();
     // (The person's own setting, and no command's: Claude cannot switch its being asked off.)
     ImGui::Checkbox("Ask me before changes", &m_state.chat_gate.asks);
-    ImGui::SetItemTooltip("Claude waits for your yes before each command that changes something.\nLooking at the scene (and taking a screenshot of it) never asks.");
+    item_help("Claude waits for your yes before each command that changes something.\nLooking at the scene (and taking a screenshot of it) never asks.");
     ImGui::PopStyleVar();
     if (busy && !m_state.chat_gate.answered()) {
         ImGui::TextColored(level_color(LogLevel::warning), "Claude is waiting for your answer");

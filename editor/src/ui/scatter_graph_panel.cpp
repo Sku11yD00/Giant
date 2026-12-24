@@ -9,6 +9,8 @@
 #include "giant/world/scatter_graph.h"
 #include "giant/world/terrain.h"
 
+#include "look.h"
+
 #include <imgui.h>
 
 #include <algorithm>
@@ -248,7 +250,7 @@ void ScatterGraphPanel::draw_target_picker() {
         m_biome_error.clear();
         ImGui::OpenPopup("biome");
     }
-    ImGui::SetItemTooltip("Ready-made layers for a forest, meadow, riverbank or rocky slope (add_scatter_biome)");
+    item_help("Ready-made layers for a forest, meadow, riverbank or rocky slope (add_scatter_biome)");
     draw_biome_popup();
     if (!ImGui::BeginTabBar("targets")) return;
     // (A tab asked for is selected from the next frame: till then the other may still show, and
@@ -283,11 +285,11 @@ void ScatterGraphPanel::draw_target_picker() {
                 ai::Json sample = {{"id", "sample"}, {"op", "sample"}, {"spacing", layer->spacing}, {"seed", layer->seed}};
                 run("set_scatter_layer", {{"name", layer->name}, {"graph", {{"nodes", {sample}}}}});
             }
-            ImGui::SetItemTooltip("A graph of one sample node at the layer's spacing (its own rules are then unused)");
+            item_help("A graph of one sample node at the layer's spacing (its own rules are then unused)");
         } else if (layer != nullptr) {
             ImGui::SameLine();
             if (ImGui::Button("Its own rules again")) run("set_scatter_layer", {{"name", layer->name}, {"graph", nullptr}});
-            ImGui::SetItemTooltip("Takes the graph away: the layer's spacing, density and the rest place it (undoable)");
+            item_help("Takes the graph away: the layer's spacing, density and the rest place it (undoable)");
         }
         ImGui::EndTabItem();
     }
@@ -310,7 +312,7 @@ void ScatterGraphPanel::draw_target_picker() {
             if (ImGui::Button("Remove")) {
                 run("set_scatter_subgraph", {{"name", m_target.name}, {"graph", nullptr}}, 0, [this] { m_target.name.clear(); });
             }
-            ImGui::SetItemTooltip("Refused while a layer or another graph runs it");
+            item_help("Refused while a layer or another graph runs it");
         }
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
         ImGui::InputTextWithHint("##new", "new graph's name", m_new_graph.data(), m_new_graph.size());
@@ -324,7 +326,7 @@ void ScatterGraphPanel::draw_target_picker() {
                 m_new_graph[0] = '\0';
             });
         }
-        ImGui::SetItemTooltip("A graph of the scene's library, run by layers' subgraph nodes (set_scatter_subgraph)");
+        item_help("A graph of the scene's library, run by layers' subgraph nodes (set_scatter_subgraph)");
         ImGui::EndTabItem();
     }
     ImGui::EndTabBar();

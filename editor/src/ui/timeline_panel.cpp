@@ -6,6 +6,8 @@
 #include "../mesh_library.h"
 #include "../play_state.h"
 
+#include "look.h"
+
 #include <imgui.h>
 
 #include <algorithm>
@@ -540,7 +542,7 @@ void TimelinePanel::draw_transport(const world::Cutscene& c) {
     const float font = ImGui::GetFontSize();
     ImGui::BeginDisabled(s == nullptr);
     if (ImGui::Button(moving ? "Pause###play" : "Play###play")) toggle_play(c);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Play from the playhead, or pause (Space).");
+    item_help("Play from the playhead, or pause (Space).");
     ImGui::SameLine();
     ImGui::BeginDisabled(!this_one);
     if (ImGui::Button("Stop")) run("stop_cutscene", ai::Json::object(), Then::played);
@@ -597,7 +599,7 @@ void TimelinePanel::draw_transport(const world::Cutscene& c) {
 void TimelinePanel::draw_edit_buttons(const world::Cutscene& c) {
     const double t = m_state.timeline_view.playhead;
     if (ImGui::Button("Key camera here")) run("key_camera_here", {{"name", c.name}, {"t", t}});
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("A camera key at the playhead from where the view is (key_camera_here; K).");
+    item_help("A camera key at the playhead from where the view is (key_camera_here; K).");
     ImGui::SameLine();
     const world::Entity* e = m_state.selected != 0 ? m_state.scene.find(m_state.selected) : nullptr;
     ImGui::BeginDisabled(e == nullptr);
@@ -627,7 +629,7 @@ void TimelinePanel::draw_edit_buttons(const world::Cutscene& c) {
         }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Frames a second: a drag and the scrub snap to them (hold Alt: no snapping), Step goes one.");
+    item_help("Frames a second: a drag and the scrub snap to them (hold Alt: no snapping), Step goes one.");
     ImGui::SameLine();
     ImGui::TextDisabled("%zu keys and events", m_rows.markers);
 }
@@ -656,7 +658,7 @@ void TimelinePanel::draw_add_event(const world::Cutscene& c) {
         take_names();
         ImGui::OpenPopup("##add_event");
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("A clip or a sound at the playhead (add_cutscene_event).");
+    item_help("A clip or a sound at the playhead (add_cutscene_event).");
     if (!ImGui::BeginPopup("##add_event")) return;
     const double t = m_state.timeline_view.playhead;
     ImGui::Text("At %.3f s", t);
@@ -776,13 +778,13 @@ void TimelinePanel::draw_export(const world::Cutscene& c) {
         m_export.width = export_side(size[0], k_export_widest);
         m_export.height = export_side(size[1], k_export_tallest);
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pixels, up to 7680 x 4320 (an odd number is made even, one less).");
+    item_help("Pixels, up to 7680 x 4320 (an odd number is made even, one less).");
     ImGui::SetNextItemWidth(font * 16.0f);
     ImGui::InputText("Folder", m_export_folder.data(), m_export_folder.size());
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Inside the working folder, '/' between parts.");
+    item_help("Inside the working folder, '/' between parts.");
     ImGui::Checkbox("Video (ffmpeg)", &m_export.video);
     ImGui::Checkbox("Keep PNG frames", &m_export.png);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Each frame also as a PNG (without it, with ffmpeg, they go straight into the video).");
+    item_help("Each frame also as a PNG (without it, with ffmpeg, they go straight into the video).");
     ImGui::SetNextItemWidth(font * 6.0f);
     if (ImGui::InputFloat("Preroll (s)", &m_export.preroll, 0.5f, 1.0f, "%.1f")) {
         m_export.preroll = std::isfinite(m_export.preroll) ? std::clamp(m_export.preroll, 0.0f, static_cast<float>(k_export_most_preroll)) : 0.0f;
@@ -791,7 +793,7 @@ void TimelinePanel::draw_export(const world::Cutscene& c) {
         ImGui::SetTooltip("Seconds the game runs before the first frame, the cutscene held at its start: cloth, hair, particles, physics and water come to rest (0 to 10).");
     }
     ImGui::Checkbox("Settle", &m_export.settle);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Each frame waits for the world near the camera to finish streaming in (120 frames at most).");
+    item_help("Each frame waits for the world near the camera to finish streaming in (120 frames at most).");
     m_export.fps = k_export_frame_rates[static_cast<usize>(m_export_fps)];
     ImGui::TextDisabled("%llu frames, %.2f s", static_cast<unsigned long long>(export_frame_count(0.0, c.seconds, m_export.fps)), c.seconds);
     if (ImGui::Button("Export")) {
@@ -813,7 +815,7 @@ void TimelinePanel::draw_export_progress() {
     ImGui::SameLine();
     if (e->running()) {
         if (ImGui::Button("Cancel##export")) run("cancel_export", ai::Json::object());
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Stop the export (cancel_export); what it wrote stays.");
+        item_help("Stop the export (cancel_export); what it wrote stays.");
         ImGui::SameLine();
     }
     ImGui::TextDisabled("%s", e->job().folder_shown.c_str());
@@ -903,7 +905,7 @@ void TimelinePanel::draw_inspector(const world::Cutscene& c) {
     }
     ImGui::SameLine();
     if (ImGui::Button("Go to")) move_playhead(c, *t);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The playhead to it (held there while previewing).");
+    item_help("The playhead to it (held there while previewing).");
     ImGui::PopID();
 }
 

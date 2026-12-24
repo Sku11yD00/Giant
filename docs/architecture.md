@@ -12355,6 +12355,46 @@ Known limit: placing a model imports it on the main thread the first time
 (as + Add's "Model from a file" does, "Frame budget"); a big model pauses
 the editor then.
 
+## The editor's look and tooltips (editor redesign, piece 1)
+
+The editor's colours, spacing and fonts come from one place
+(`ui/theme.h`, data only, and `ui/look.h`, the look in use): a theme is
+twelve greys (app, panel, raised, field, chip, picked, two lines, three
+text greys and the tooltip's), with one accent and a density over it.
+Dark (the default), Midnight (near black) and Light; six accents in the
+View menu, or any `#rrggbb`; Comfortable or Compact (padding only, never
+the text). Every theme's text, labels and hints pass 4.5:1 on each
+surface they sit on, and a filled accent button is darkened (at most 40%)
+until white text on it does (tests/test_theme.cpp). It is kept with the
+layout (`Theme=`, `Accent=`, `Density=` lines in the layout file), set by
+the View menu or `set_editor_theme`, reported by `list_panels`, and taken
+by the UI layer at the next frame: the style is made again only when it
+changed. A panel never names a colour for a part of the UI: it asks
+`look()` (text, text2, text3, accent, accent_fill, on_accent, field,
+raised, line) or the fixed meanings in theme.h (ok, warn, error, the X, Y
+and Z axes), so a new panel matches every theme by itself.
+
+Fonts: Roboto Regular for text and Roboto Medium for titles (Apache 2.0;
+its digits are all one width, so columns of numbers line up), each with
+Lucide's icon font merged in (ISC, MIT for its Feather icons), all built
+into the editor (`editor_fonts.h`; licences copied to `licenses/` beside
+it). An icon is a character of any text (`icons.h`: `icons::play` and the
+others, one square wide so labels line up), for the buttons, tabs and
+lists of the pieces that follow; its glyphs are rasterised only when first
+drawn, at the size drawn. A test checks each icon `icons.h` names is in
+the font.
+
+Tooltips: `item_help` on the item just drawn shows a card once the
+pointer has rested on it a moment (0.12 s still, then 0.25 s; disabled
+items too, so a greyed button says why): a bold title, the shortcut as a
+key chip, and the explanation wrapped at a reading width. A tooltip text
+ending in a shortcut, "Undo (Ctrl+Z)", gets the chip by itself
+(`split_help`: modifier keys, F1 to F12, named keys, or one capital letter
+or symbol; "Height (m)" and "Copy (2)" stay text). Names and paths from
+data are shown as they are (`item_note`), never parsed. Every panel's tab (or title bar) shows the panel's name
+and what it is for (`PanelSpec::about`), so a panel added later explains
+itself; the View and Window menus explain each choice.
+
 ## Asset thumbnails (editor UI plan, piece 4)
 
 Tiles show a 128-texel picture of the asset where its kind has a maker

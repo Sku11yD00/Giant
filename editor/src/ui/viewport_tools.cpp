@@ -7,6 +7,8 @@
 
 #include "giant/core/log.h"
 
+#include "look.h"
+
 #include <imgui.h>
 #include <ImGuizmo.h>
 
@@ -253,7 +255,7 @@ void ViewportTools::draw_strip(float x, float y) {
             if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
             if (ImGui::Button(label)) m_handles = h;
             if (on) ImGui::PopStyleColor();
-            ImGui::SetItemTooltip("%s", tip);
+            item_help(tip);
             ImGui::SameLine();
         };
         choice("Move", Handles::move, "Move handles (W)");
@@ -261,11 +263,11 @@ void ViewportTools::draw_strip(float x, float y) {
         choice("Size", Handles::size, "Size handles (R)");
         ImGui::BeginDisabled(m_handles == Handles::size);
         if (ImGui::Button(m_local ? "Local" : "World")) m_local = !m_local;
-        ImGui::SetItemTooltip("Handles along the thing's own axes (Local) or the world's");
+        item_help("Handles along the thing's own axes (Local) or the world's");
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::Checkbox("Snap", &m_snap);
-        ImGui::SetItemTooltip("Move in steps (hold Ctrl while dragging to do the other)");
+        item_help("Move in steps (hold Ctrl while dragging to do the other)");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 3.5f);
         if (m_handles == Handles::move) {

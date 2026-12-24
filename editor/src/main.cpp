@@ -1753,6 +1753,7 @@ int run(const Options& options) {
         (void)assets.poll(); // a finished look at the files, swapped in
         editor::take_imports(state); // files copied in from Explorer
         thumbnails.new_frame();
+        ui->set_theme(state.layout.theme());
         ui->set_ui_scale(state.layout.settled_ui_scale(static_cast<float>(window->point_height()), std::chrono::duration<double>(clock::now().time_since_epoch()).count()));
         ui->begin_frame(delta, input);
         // A menu over play takes the mouse and keys (Esc opens the pause menu).
