@@ -6630,7 +6630,36 @@ point in a solid at any step or ends under a roof, and all rest within
 four minutes, most within one.) That is only for one being made: one
 judged anew where it lies (moved far, what it ran through renumbered)
 is not folded. One made in a solid or less than about 0.4 m over it (a
-lamp's chain out of a ceiling) hangs through as before. Else a
+lamp's chain out of a ceiling) hangs through as before.
+
+Only a rope's points are kept out of solids, so a piece between two
+points that are both out of a box can run through the box's corner, or
+right through a slab. Drawn that way the pull on its ends is into the
+box's faces and nothing slides them round its edge: a rope hanging off
+an eave and drawn up the roof stayed against the slab's lower end, one
+drawn across a ridge against the end of the slab that stands over the
+other, the piece between several times its length for good. So after
+the points, each pass looks at the pieces left long (over 1.25 of their
+length) that run through a box that stands with both ends out of it.
+In by one face and out by the one across (through a slab): both ends
+go the same way, toward the nearest of the faces between, until the
+whole way through is clear of it. In by one face and out by the one
+beside it (across a corner): the middle of its way through is pushed
+out by the nearest face, and each end also goes along the face it is
+on toward the edge between the two. Half a piece a pass at most, no
+speed gained, and an end that would come into a solid by it, or through
+one, stays. With that go four smaller rules at a box's edge: a point
+slid off a face's edge is not held there by its grip; a point lying on
+a solid beside a piece drawn long has no grip; the way of a point
+beside a long piece may go round a box's edge, in by one face and out
+by the one beside it, where it ends in nothing; and a point whose way
+is refused goes back to where the step's last pass left it clear, not
+to where the step began. (Before: of 180 ropes dragged a centimetre a
+frame across ridges of 15 to 50 degrees and back, slabs 10 to 40 cm
+thick, 30 to 39 rested with a piece over 1.5 of its length, up to 42
+times. After: none of 1,200 over 20 seeds, 1.36 at most. Cost among
+2,000 boxes is unchanged within the measure's noise.) Pieces are not
+kept out of balls, nor out of solids that move. A
 stretch of it found inside a box with free rope
 on both sides that shares no face to be beyond runs through that box (a
 rope through a wall, a chain through a crate): it stays threaded and
