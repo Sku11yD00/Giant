@@ -432,10 +432,15 @@ GIANT_TEST("road meshes: a road's edges are soft by its setting, hard where they
                 const bool on_other = along_x ? std::abs(p.x - 32.0f) < 2.99f : std::abs(p.z - 30.0f) < 2.99f;
                 const bool clear = along_x ? std::abs(p.x - 32.0f) > 3.01f : std::abs(p.z - 30.0f) > 3.01f;
                 const u8 level = s.soft[r * 2 + side];
+                // (On the other road the edge dips under the lowest a road lies: the level ground's
+                // 5 m and the lift, whichever of the two roads lies on top.)
+                const float lowest = 5.0f + RoadMeshes::k_lift;
                 if (on_other) {
                     GIANT_CHECK(level == 0);
+                    GIANT_CHECK(p.y < lowest - 0.004f && p.y > lowest - 0.02f);
                     ++hard_points;
                 } else if (clear) {
+                    GIANT_CHECK(p.y > lowest - 1e-4f);
                     GIANT_CHECK(level == (along_x ? k_road_soft_levels : 4u)); // (0.5 of 7 levels, rounded)
                     ++soft_points;
                 }

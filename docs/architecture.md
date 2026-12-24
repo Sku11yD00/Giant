@@ -3313,7 +3313,9 @@ moved, turned off or given other numbers, and the ground follows.
   own road, a loop) is left hard, so roads join without a verge between
   them (past a road's very end is not on it; each road lies 12 mm over
   the one given before it, of every five, so crossing surfaces never
-  share a height and flicker); a tile is made again when
+  share a height and flicker, and such an edge point dips 8 mm under
+  the lowest a road lies there, so the upper road meets the lower as one
+  surface and its step and wall draw no line across it); a tile is made again when
   another road's stretch on a tile beside it, coming within its own
   roads' box, changes.
 - **Stomped roads and trails (roads piece 3).** While simulating, each

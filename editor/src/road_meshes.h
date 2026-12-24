@@ -121,6 +121,8 @@ public:
     // crossing roads' surfaces do not share a height.
     static constexpr float k_over = 0.012f;
     static constexpr u32 k_over_roads = 5;
+    // An edge lying on another road dips this far under the lowest a road's surface lies there.
+    static constexpr float k_under = 0.008f;
     // The most a point is raised over its own ground to clear the ground between points.
     static constexpr float k_most_raise = 0.25f;
     static constexpr float k_skirt = 0.35f;

@@ -438,6 +438,7 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
     const u32 from = run.first > 0 ? run.first - 1 : run.first;
     const u32 to = std::min<u32>(run.last + 2, static_cast<u32>(sp.size()) - 1);
     std::vector<u32> which; // the spline sample of each row of `strip`
+    std::vector<u8> under;  // each row's two edges (left, right): on another road, to dip under its surface
     const auto drop_row = [&](usize r) {
         strip.points.erase(strip.points.begin() + static_cast<std::ptrdiff_t>(r * across),
                            strip.points.begin() + static_cast<std::ptrdiff_t>((r + 1) * across));
@@ -446,16 +447,29 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
         strip.side.erase(strip.side.begin() + static_cast<std::ptrdiff_t>(r));
         strip.soft.erase(strip.soft.begin() + static_cast<std::ptrdiff_t>(r * 2), strip.soft.begin() + static_cast<std::ptrdiff_t>(r * 2 + 2));
         at.erase(at.begin() + static_cast<std::ptrdiff_t>(r * across), at.begin() + static_cast<std::ptrdiff_t>((r + 1) * across));
+        under.erase(under.begin() + static_cast<std::ptrdiff_t>(r * 2), under.begin() + static_cast<std::ptrdiff_t>(r * 2 + 2));
         which.erase(which.begin() + static_cast<std::ptrdiff_t>(r));
     };
+    // (Where roads cross, the one given later lies on top: each a little over the one before, so
+    // two surfaces never share a height and flicker.)
+    const double stacked = static_cast<double>(run.road % k_over_roads) * static_cast<double>(k_over);
     const auto close = [&] {
         clear_ground(strip);
+        // An edge on another road dips just under that road's surface (after the ground is cleared:
+        // the other road's lift clears it there): the two meet as one surface, with no step or wall
+        // of the upper road's drawing a line across the lower.
+        for (usize k = 0; k < under.size(); ++k) {
+            if (under[k] == 0) continue;
+            const usize point = (k / 2) * across + (k % 2 == 0 ? 0 : across - 1);
+            strip.points[point].y -= static_cast<float>(stacked + static_cast<double>(k_under));
+        }
         if (!which.empty() && which.back() > run.last + 1) drop_row(which.size() - 1);
         if (!which.empty() && which.front() < run.first) drop_row(0);
         if (strip.along.size() >= 2) out.push_back(std::move(strip));
         strip = RoadStrip{};
         strip.across = across;
         which.clear();
+        under.clear();
         at.clear();
     };
     std::vector<Vec3> row(across);
@@ -469,7 +483,7 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
         u32 road = 0, at = 0;
     };
     std::vector<Near> about;
-    if (soft_level != 0) {
+    {
         double x0 = std::numeric_limits<double>::max(), z0 = x0, x1 = std::numeric_limits<double>::lowest(), z1 = x1;
         for (u32 i = from; i <= to; ++i) {
             const double half = 0.5 * static_cast<double>(sp[i].width);
@@ -494,9 +508,6 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
             }
         }
     }
-    // (Where roads cross, the one given later lies on top: each a little over the one before, so
-    // two surfaces never share a height and flicker.)
-    const double stacked = static_cast<double>(run.road % k_over_roads) * static_cast<double>(k_over);
     const auto on_another = [&](double x, double z, double along, double width) {
         for (const Near& piece : about) {
             const std::vector<world::RecipePathSample>& os = m_roads[piece.road].spline;
@@ -550,7 +561,9 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
         which.push_back(i);
         strip.along.push_back(static_cast<float>(sp[i].along));
         for (const u32 c : {0u, across - 1}) {
-            strip.soft.push_back(soft_level != 0 && !on_another(row_at[c][0], row_at[c][1], sp[i].along, static_cast<double>(sp[i].width)) ? soft_level : u8{0});
+            const bool joined = on_another(row_at[c][0], row_at[c][1], sp[i].along, static_cast<double>(sp[i].width));
+            strip.soft.push_back(!joined ? soft_level : u8{0});
+            under.push_back(joined ? 1 : 0);
         }
         strip.half.push_back(static_cast<float>(half));
         strip.side.push_back({static_cast<float>(sx), 0.0f, static_cast<float>(sz)});
