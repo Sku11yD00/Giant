@@ -271,6 +271,16 @@ void LocalShadows::forget_bounds() {
     m_bounds.clear();
     m_change_log.clear();
     m_bounds_cleared_at = m_frame; // (readings of plans up to this one may hold what changed unseen)
+    ++m_forgets;
+}
+
+u32 LocalShadows::bounds_whole() const {
+    u32 n = 0;
+    for (const auto& [id, b] : m_bounds) {
+        const u32 every = (1u << b.count) - 1u;
+        if (b.count != 0 && (b.have & every) == every) ++n;
+    }
+    return n;
 }
 
 namespace {
@@ -393,7 +403,10 @@ void LocalShadows::read_bounds(u64 frame, std::span<const Face> faces, std::span
     for (usize i = 0; i < faces.size() && (i + 1) * 6 <= boxes.size(); ++i) {
         const Face& f = faces[i];
         if (f.face >= 6 || f.count == 0 || f.count > 6 || f.id == 0 || shadow_id_merged(f.id)) continue;
-        if (frame <= m_bounds_cleared_at) continue; // (drawn before what changed unseen)
+        if (frame <= m_bounds_cleared_at) { // (drawn before what changed unseen)
+            ++m_readings_refused;
+            continue;
+        }
         const float* v = &boxes[i * 6];
         bool finite = true;
         for (u32 k = 0; k < 6; ++k) finite = finite && std::isfinite(v[k]);
@@ -434,6 +447,7 @@ void LocalShadows::read_bounds(u64 frame, std::span<const Face> faces, std::span
         b.hi[f.face] = hi + Vec3{margin, margin, margin};
         b.drawn[f.face] = frame;
         b.have |= 1u << f.face;
+        ++m_faces_read;
         // A change is in what every face that sees it holds once they are all drawn after it.
         std::erase_if(b.grown, [&b](const Grown& g) {
             for (u32 k = 0; k < b.count; ++k) {

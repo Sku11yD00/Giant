@@ -186,6 +186,8 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
     out.lamps = 0;
     out.merged = 0;
     out.hidden = 0;
+    out.boxed = 0;
+    out.box_hidden = 0;
     out.hidden_shadows.clear();
     out.clusters.assign(usize{k_light_clusters} * 2, 0);
     if (lights.empty() || !(aspect > 0.0f)) {
@@ -253,6 +255,7 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
         if (ahead > k_light_far) return false;
         if (test_depth && light_hidden_box(*drawn_depth, view.position, lo, hi)) {
             ++out.hidden;
+            ++out.box_hidden;
             if (shadow_id != 0) out.hidden_shadows.push_back(shadow_id);
             return false;
         }
@@ -267,6 +270,7 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
             return;
         }
         if (lit_box(l, c, r, lo, hi)) {
+            ++out.boxed;
             if (!seen_box(lo, hi, l.shadow_id)) return;
             const Vec3 e = (hi - lo) * 0.5f;
             const Vec3 m = (lo + hi) * 0.5f;

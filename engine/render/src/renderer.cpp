@@ -6564,6 +6564,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         m_light_bins->lamps = 0;
         m_light_bins->merged = 0;
         m_light_bins->hidden = 0;
+        m_light_bins->boxed = 0;
+        m_light_bins->box_hidden = 0;
         m_light_bins->hidden_shadows.clear();
     }
     // Their shadows (with the sun's: GPU culling, a lit view): the nearest
@@ -9045,6 +9047,12 @@ void Renderer::finish_stats(const FrameData& data) {
     m_stats.light_lamps = data.light_count != 0 ? m_light_bins->lamps : 0u;
     m_stats.lights_merged = data.light_count != 0 ? m_light_bins->merged : 0u;
     m_stats.lights_hidden = m_light_bins->hidden;
+    m_stats.lights_boxed = m_light_bins->boxed;
+    m_stats.lights_box_hidden = m_light_bins->box_hidden;
+    m_stats.lamp_boxes_known = m_local_shadows->bounds_whole();
+    m_stats.lamp_faces_read = m_local_shadows->faces_read();
+    m_stats.lamp_readings_refused = m_local_shadows->readings_refused();
+    m_stats.lamp_box_forgets = m_local_shadows->forgets();
     m_stats.local_shadows = data.local_shadows;
     m_stats.local_shadow_drawn = m_local_drawn;
     m_stats.local_shadow_culls = m_local_culls;

@@ -127,6 +127,12 @@ public:
     bool bound(const LocalLight& light, DVec3& lo, DVec3& hi) const;
     u64 frame() const { return m_frame; } // this plan's number
     usize bounds_known() const { return m_bounds.size(); }
+    // What became of the readings, for the stats: lamps with every face read, faces read in all,
+    // readings refused as from before a forget, and forgets.
+    u32 bounds_whole() const;
+    u64 faces_read() const { return m_faces_read; }
+    u64 readings_refused() const { return m_readings_refused; }
+    u64 forgets() const { return m_forgets; }
 
     // The face set of a light: its axis and right (spot: from its direction).
     static void face_axes(LightKind kind, const Vec3& direction, u32 face, Vec3& forward, Vec3& right);
@@ -216,6 +222,9 @@ private:
     std::vector<std::pair<u64, std::vector<std::pair<DVec3, DVec3>>>> m_change_log; // by plan stamp
     u64 m_bounds_cleared_at = 0;
     u64 m_notes = 0;
+    u64 m_faces_read = 0;
+    u64 m_readings_refused = 0;
+    u64 m_forgets = 0;
 
     u32 m_tiles;
     std::vector<u32> m_owner; // per quarter tile: the id using it, or k_free

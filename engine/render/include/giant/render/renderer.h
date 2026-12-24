@@ -2130,6 +2130,12 @@ struct RenderStats {
     u32 light_lamps = 0;         // lamps the lights stand for (far lamps merged: each counted)
     u32 lights_merged = 0;       // of the lights, far lamps merged into one (src/lights.h)
     u32 lights_hidden = 0;       // lights in the view left out as hidden behind walls (RenderSettings::light_occlusion)
+    u32 lights_boxed = 0;        // lamps tested by the box their shadow says they light (lights part L7)
+    u32 lights_box_hidden = 0;   // of them, hidden behind walls (counted in lights_hidden too)
+    u32 lamp_boxes_known = 0;    // lamps with every shadow face read back (a lit box)
+    u64 lamp_faces_read = 0;     // shadow faces read back so far (all frames)
+    u64 lamp_readings_refused = 0; // readings dropped as drawn before casters changed unseen (all frames)
+    u64 lamp_box_forgets = 0;    // times every lit box was dropped (everything changed, a setting; all frames)
     u32 local_shadows = 0;        // lights shaded with shadows this frame
     u32 local_shadow_drawn = 0;   // shadow tile faces drawn this frame
     u32 local_shadow_culls = 0;   // GPU cullings they took (one per light: its faces share it)

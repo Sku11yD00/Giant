@@ -290,7 +290,8 @@ def main() -> int:
                 "overflow": lf.get("overflow"), "lights": lf.get("lights"), "lamps_in_view": lf.get("lamps_in_view"),
                 "light_overflow": lf.get("light_overflow"), "hidden": lf.get("lights_hidden"), "casting": ls.get("lights"), "shadow_faces": ls.get("drawn"),
                 "shadow_culls": ls.get("culls"), "shadow_no_room": ls.get("no_room"), "shadow_waiting": ls.get("waiting"),
-                "glass": lf.get("glass"), "from_gpu": lf.get("from_gpu")}
+                "glass": lf.get("glass"), "from_gpu": lf.get("from_gpu"), "boxes": lf.get("lamp_boxes"),
+                "shadow_small": ls.get("small"), "shadow_tiles": ls.get("tiles")}
 
     def settle(frames=90):
         editor.hover(frames)
@@ -426,7 +427,9 @@ def main() -> int:
                         note(f"inside {name}: lamps shaded {tower.get('lights')} (hidden {tower.get('hidden')}), casting "
                              f"{tower.get('casting')}, no room {tower.get('shadow_no_room')}; without hiding lamps "
                              f"{lamps_all.get('lights')}, casting {lamps_all.get('casting')}, no room "
-                             f"{lamps_all.get('shadow_no_room')}; gpu {tower.get('gpu_ms')} vs {lamps_all.get('gpu_ms')} ms")
+                             f"{lamps_all.get('shadow_no_room')}; gpu {tower.get('gpu_ms')} vs {lamps_all.get('gpu_ms')} ms; lit boxes "
+                             f"{tower.get('boxes')}, small tiles {tower.get('shadow_small')}, tiles {tower.get('shadow_tiles')}, "
+                             f"waiting {tower.get('shadow_waiting')}")
                     lone = measure(f"in_{name}_lone", at(p, LONE[0], LONE[1], SLAB + EYE),
                                    at(lk, LONE[0], LONE[1], SLAB + EYE), shot=False, passes=False)
                     if tower.get("clusters") and lone.get("clusters"):
@@ -585,24 +588,39 @@ def main() -> int:
                                                    1.6, [0.02, 0.02, 0.02]))["id"]
                 tool("create_entity", cube("cover floor", dark[0], floor_y(mid) + STOREY - 1.06, dark[1], 1.6, 0.04, 1.6,
                                            [0.02, 0.02, 0.02]))
+                # (The eye held: a dark room's own picture brightened by the eye would read as light let in. With
+                # bounce light, and without it: light through a wall straight from a lamp, or bounced through.)
+                tool("set_render_settings", {"auto_exposure": False})
                 results = {}
                 for cast in (False, True):
                     make_kit(state["glass"], cast, True)
                     settle(120)
                     v, rr = light_in_dark(f"leak_{'cast' if cast else 'nocast'}")
                     results[cast] = (v, rr)
+                tool("set_render_settings", {"gi": False})
+                settle(60)
+                direct, rr_direct = light_in_dark("leak_cast_no_bounce")
                 make_kit(state["glass"], True, False)  # every lamp off: the room's own floor at night
                 settle(120)
+                base_direct, _ = light_in_dark("leak_all_off_no_bounce")
+                tool("set_render_settings", {"gi": True})
+                settle(60)
                 base, _ = light_in_dark("leak_all_off")
-                note(f"light in a dark room, every other lamp on: lamps without shadows {results[False][0]}, with "
+                tool("set_render_settings", {"auto_exposure": True})
+                note(f"light in a dark room, every other lamp on (eye held): lamps without shadows {results[False][0]}, with "
                      f"shadows {results[True][0]} (casting {results[True][1].get('casting')}, no room "
-                     f"{results[True][1].get('shadow_no_room')}), all lamps off {base}")
+                     f"{results[True][1].get('shadow_no_room')}, lit boxes {results[True][1].get('boxes')}), all lamps off "
+                     f"{base}; without bounce light: casting {direct} vs all off {base_direct} (casting "
+                     f"{rr_direct.get('casting')}, lamps {rr_direct.get('lights')}, lit boxes {rr_direct.get('boxes')})")
                 if base is not None:
                     for cast in (False, True):
                         v = results[cast][0]
                         if v is not None and v > base * 1.5 + 0.002:
                             problem(f"light leaks into a dark room through walls/floors with lamps "
                                     f"{'casting shadows' if cast else 'without shadows'}: {v:.4f} vs {base:.4f} all off")
+                if base_direct is not None and direct is not None and direct > base_direct * 1.5 + 0.002:
+                    problem(f"direct lamp light leaks into a dark room through walls/floors (no bounce light, lamps "
+                            f"casting): {direct:.4f} vs {base_direct:.4f} all off")
                 make_kit(state["glass"], True, True)
                 tool("delete_entities", {"ids": [cover]})
                 time_at(12.0)

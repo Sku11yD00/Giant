@@ -68,6 +68,8 @@ struct LightBins {
     u32 merged = 0;                 // of the lights, far lamps merged into one
     u32 hidden = 0;                 // lights (or merged groups) in the view left out as hidden behind what was drawn
     std::vector<u32> hidden_shadows; // of them, the shadow ids of those that cast (their tiles are kept a while)
+    u32 boxed = 0;                  // lamps placed and tested by their lit box (LocalShadows::bound)
+    u32 box_hidden = 0;             // of them, those hidden behind what was drawn
 };
 
 // The depth slices: slice = floor(log2(depth / k_light_near) * light_slice_scale()).
