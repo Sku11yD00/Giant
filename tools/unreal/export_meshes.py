@@ -422,7 +422,8 @@ def pick_texture(material, names):
     return None
 
 
-TINT_NAMES = ("color tint", "colour tint", "base color tint", "basecolor tint", "albedo tint", "tint", "tint color")
+TINT_NAMES = ("color tint", "colour tint", "base color tint", "basecolor tint", "albedo tint", "tint", "tint color",
+              "color", "colour", "base color", "basecolor", "albedo color")
 INTENSITY_NAMES = ("color intensity", "colour intensity", "base color intensity", "albedo intensity", "brightness")
 
 
