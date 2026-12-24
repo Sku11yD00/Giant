@@ -147,6 +147,8 @@ public:
     // the metal would be, so the ground's shader reads both with one sample. The fourth is
     // unused. `occlusion_packed`: the third holds occlusion.
     std::array<Ref, 4> request_ground(const world::MaterialMaps& maps, bool& occlusion_packed);
+    // A ground layer's height image (its red, one channel) for where the layer's patches meet.
+    Ref request_height(const std::string& path);
     // Skin's detail normal map (k_no_ref for none).
     Ref request(const world::SkinLook& skin);
     // Skin relief's displacement map (heights in red, cooked as one channel; k_no_ref for none).

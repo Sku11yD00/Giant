@@ -471,6 +471,11 @@ bool terrain_layers(const world::Scene& scene, SceneFrame& out) {
             r.normal_texture = out.textures->id(refs[1]);
             r.roughness_metal_texture = out.textures->id(refs[2]);
         }
+        // The relief's height image, where patches meet (the heights it is read between: GroundRelief's).
+        if (out.textures != nullptr && r.patches && l.relief > 0.0f && !l.relief_map.empty()) {
+            refs[3] = out.textures->request_height(l.relief_map);
+            r.height_texture = out.textures->id(refs[3]);
+        }
         out.terrain_layers.push_back(r);
         out.terrain_layer_textures.push_back(refs);
     }

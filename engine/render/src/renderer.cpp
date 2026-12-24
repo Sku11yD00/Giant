@@ -237,6 +237,13 @@ gpu::TerrainLayer to_gpu(const TerrainLayer& l, const DVec3& camera, Descriptor&
         out.top_far[i][2] = static_cast<float>(turn_c);
         out.top_far[i][3] = static_cast<float>(turn_s);
     }
+    // The height image (as bits in the two floats the larger sizes' offsets leave free).
+    const u32 height = descriptor(l.height_texture, false);
+    const float low = finite_in(l.height_low, 0.0f, 1.0f, 0.0f);
+    const float high = finite_in(l.height_high, 0.0f, 1.0f, 1.0f);
+    const u32 between = static_cast<u32>(std::lround(low * 65535.0f)) | (static_cast<u32>(std::lround(high * 65535.0f)) << 16);
+    std::memcpy(&out.uv_offset_far[0][3], &height, sizeof(u32));
+    std::memcpy(&out.uv_offset_far[1][3], &between, sizeof(u32));
     return out;
 }
 

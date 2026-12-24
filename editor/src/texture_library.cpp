@@ -519,6 +519,10 @@ std::array<TextureLibrary::Ref, 4> TextureLibrary::request_ground(const world::M
             request(surface), k_no_ref};
 }
 
+TextureLibrary::Ref TextureLibrary::request_height(const std::string& path) {
+    return path.empty() ? k_no_ref : request(Key(path, Slot::occlusion));
+}
+
 render::TextureId TextureLibrary::id(Ref ref) const {
     return ref < m_entries.size() ? m_entries[ref].id : render::k_no_texture;
 }

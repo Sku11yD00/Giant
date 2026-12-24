@@ -473,6 +473,14 @@ struct TerrainLayer {
     // The roughness texture's second channel (metal's place: the ground is not metal) holds
     // ambient occlusion: the hollows between a scan's stones take less of the sky's light.
     bool occlusion_packed = false;
+    // The layer's height image (its red; the relief's own), for where its patches meet: across an
+    // edge the way that stands higher there wins, by the same heights the relief's mesh is lifted
+    // by, so a stone's colour ends where its bump does. Read between `height_low` and
+    // `height_high` (the image's darkest and brightest worth the name). None: by the colour
+    // image's brightness.
+    TextureId height_texture = k_no_texture;
+    float height_low = 0.0f;
+    float height_high = 1.0f;
     float tiling = 4.0f;    // metres (0.05 to 1000)
     // Where a repeat of the images gets small on screen (from some 64 pixels across at 1080p,
     // sooner on ground seen at a grazing angle), they are mapped this many times larger and

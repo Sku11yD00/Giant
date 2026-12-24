@@ -524,9 +524,20 @@ an offline cooker can use it without a device.
   so a stone that reaches over a patch's rim fades out and is not cut
   off on a line). Where an
   edge is under 12 pixels wide the plain shares come back, all of them
-  under 4: no hard line to crawl far off. The relief keeps the plain
-  shares (its heights are mixed, not picked: within an edge a stone's
-  colour can stand on half its own bump and half the other's). The relief (GroundRelief's `relief_at`) reads its
+  under 4: no hard line to crawl far off. A layer with relief shares its edges by its true
+  heights, colour and mesh alike: the relief's height image goes to the
+  GPU as a one-channel texture (`render::TerrainLayer::height_texture`,
+  read only over an edge seen close: one more sample a way there, none
+  elsewhere) and `relief_at` shares the ways out by the same
+  `terrain_patch_shares`, both reading heights between the image's own
+  low and high (`ReliefImage::low`, `high`: its heights but for the
+  darkest and brightest fiftieth of its texels, since a scan's heights
+  fill a part of the range only; `GroundRelief::height_ranges` hands
+  them to the renderer's layers, and leaves the texture out until the
+  image is read). So a stone's colour ends where its bump does, and dark
+  stones that stand high are not covered by bright sand that lies low
+  (by brightness they were). A layer without relief goes by its colour
+  image's brightness as before. The relief (GroundRelief's `relief_at`) reads its
   image by the same patches, so inside a patch a stone's colour stays on its bump, and its tiles are made again when a layer's far
   tiling goes on or off; a layer's edge against the one under it is
   sharpened by the image as it lies there; the

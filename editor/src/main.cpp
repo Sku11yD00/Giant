@@ -1283,6 +1283,8 @@ int run(const Options& options) {
         input.skin_wrinkles = scene_frame.skin_wrinkles;
         input.eye_looks = scene_frame.eye_looks;
         input.hair_card_looks = scene_frame.hair_card_looks;
+        // (Where a layer's patches meet, its height image is read between the relief's own low and high.)
+        ground_relief.height_ranges(state.scene.terrain.material.layers, scene_frame.terrain_layers);
         input.terrain_layers = scene_frame.terrain_layers;
         {
             // GPU foliage (dense scatter layers): its ground about the camera, and what stomps did there.

@@ -10234,6 +10234,128 @@ GIANT_TEST("render: d3d12 terrain occlusion: far tiling's larger sizes leave the
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 terrain patches: across an edge a layer's height image, not its brightness, says whose stones win") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 512, k_h = 512;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // Stones a quarter of a repeat across, bright and dark in turn; `dark_high`: the heights say the dark ones stand up.
+    const auto stones = [&](bool heights, bool dark_high) {
+        std::vector<u8> texels;
+        for (u32 size = 8; size >= 1; size /= 2) {
+            for (u32 y = 0; y < size; ++y) {
+                for (u32 x = 0; x < size; ++x) {
+                    const bool bright = size < 4 ? false : ((x * 4 / size) + (y * 4 / size)) % 2 == 0;
+                    u8 v = size < 4 ? u8{128} : (bright ? u8{230} : u8{40});
+                    if (heights && size >= 4) v = bright != dark_high ? u8{200} : u8{60};
+                    texels.insert(texels.end(), {v, v, v, 255});
+                }
+            }
+        }
+        rhi::TextureDesc d;
+        d.width = 8;
+        d.height = 8;
+        d.mips = 4;
+        d.format = rhi::Format::rgba8_unorm;
+        d.usage = rhi::TextureUsage::sampled;
+        return renderer->add_texture(d, texels);
+    };
+    const TextureId colour = stones(false, false);
+    const TextureId dark_up = stones(true, true);
+    const TextureId bright_up = stones(true, false);
+    GIANT_CHECK(colour != k_no_texture && dark_up != k_no_texture && bright_up != k_no_texture);
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {400.0f, 1.0f, 400.0f};
+    std::vector<Material> materials(1);
+    materials[0].terrain = true;
+    std::vector<TerrainLayer> layers(1);
+    layers[0].base_color = {1.0f, 1.0f, 1.0f};
+    layers[0].base_color_texture = colour;
+    layers[0].tiling = 4.0f;
+    layers[0].far_tiling = 5.0f;
+    layers[0].patches = true;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.settings.antialiasing = false;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {1.0f, 1.0f, 1.0f};
+    frame.lighting.ground_light = {1.0f, 1.0f, 1.0f};
+    // Straight down from 5 m: a patch and a half across the picture, its edges some ten pixels wide.
+    frame.view.position = DVec3{3.0, 5.2, 7.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    const auto draw = [&](TextureId height, float low, float high) {
+        layers[0].height_texture = height;
+        layers[0].height_low = low;
+        layers[0].height_high = high;
+        frame.terrain_layers = layers;
+        int quiet = 0;
+        for (int i = 0; i < 64 && (i < 3 || quiet < 4); ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+            const RenderStats& st = renderer->last_stats();
+            quiet = st.streamed_in == 0 && st.waiting == 0 ? quiet + 1 : 0;
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto mean = [](const std::vector<u8>& image) {
+        double sum = 0.0;
+        for (usize i = 1; i < image.size(); i += 4) sum += image[i];
+        return image.empty() ? -1.0 : sum / static_cast<double>(image.size() / 4);
+    };
+    const auto differing = [](const std::vector<u8>& a, const std::vector<u8>& b) {
+        usize n = 0;
+        for (usize i = 1; i < a.size() && i < b.size(); i += 4) n += std::abs(static_cast<int>(a[i]) - static_cast<int>(b[i])) > 8 ? usize{1} : usize{0};
+        return n;
+    };
+    const std::vector<u8> by_brightness = draw(k_no_texture, 0.0f, 1.0f);
+    const std::vector<u8> by_dark = draw(dark_up, 60.0f / 255.0f, 200.0f / 255.0f);
+    const std::vector<u8> by_bright = draw(bright_up, 60.0f / 255.0f, 200.0f / 255.0f);
+    const std::vector<u8> no_range = draw(dark_up, 0.5f, 0.5f); // nothing between low and high: by brightness again
+    std::printf("    mean green: by brightness %.2f, dark stones high %.2f, bright stones high %.2f; pixels changed %zu, %zu, %zu\n",
+                mean(by_brightness), mean(by_dark), mean(by_bright), differing(by_brightness, by_dark),
+                differing(by_brightness, by_bright), differing(by_brightness, no_range));
+    GIANT_CHECK(by_brightness.size() == usize{k_w} * k_h * 4);
+    // Where the heights say the dark stones stand up, they win the edges the bright ones won by brightness:
+    // the picture is darker, in a part of its pixels only (the edges), and the rest is the same picture.
+    GIANT_CHECK(mean(by_dark) < mean(by_brightness) - 0.5);
+    const usize changed = differing(by_brightness, by_dark);
+    GIANT_CHECK(changed > 200 && changed < usize{k_w} * k_h / 3);
+    // Heights that agree with the brightness change far less than heights that do not.
+    GIANT_CHECK(differing(by_brightness, by_bright) < changed / 2 && mean(by_bright) > mean(by_dark) + 0.5);
+    GIANT_CHECK(differing(by_brightness, no_range) == 0);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: two-sided materials draw visibility in a second pass, only when a frame has them") {
     NullScene s;
     if (s.renderer == nullptr) return;
