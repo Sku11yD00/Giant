@@ -809,6 +809,10 @@ void write_wind(Json& material, const Material& m) {
         if (e.shade_color != Vec3{0.0f, 0.0f, 0.0f}) eye["shade_color"] = vec3_json(e.shade_color);
         if (e.white_brightness != 1.0f) eye["white_brightness"] = e.white_brightness;
         if (e.iris_brightness != 1.0f) eye["iris_brightness"] = e.iris_brightness;
+        if (e.limbal_to != 0.0f) {
+            eye["limbal_from"] = e.limbal_from;
+            eye["limbal_to"] = e.limbal_to;
+        }
         if (e.shade_to != 0.0f) {
             eye["shade_from"] = e.shade_from;
             eye["shade_to"] = e.shade_to;
@@ -3524,6 +3528,9 @@ void read_eye(Reader& r, const std::string& path, Material& material, std::strin
         er.number("iris_depth", e.iris_depth, 0, 0.45);
         er.number("limbal", e.limbal, 0, 0.5);
         er.number("limbal_darkness", e.limbal_darkness, 0, 1);
+        er.number("limbal_to", e.limbal_to, 0, 4);
+        er.number("limbal_from", e.limbal_from, 0, 4);
+        if (e.limbal_from > e.limbal_to) er.fail("limbal_from", "must not be past limbal_to");
         er.vec3("iris_color", e.iris_color, 0, 1);
         er.boolean("painted", e.painted);
         er.number("cornea_roughness", e.cornea_roughness, 0.045, 1);

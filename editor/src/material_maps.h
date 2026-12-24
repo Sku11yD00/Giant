@@ -243,6 +243,12 @@ inline ai::Json eye_schema() {
               {"limbal", number(0, 0.5, "The dark ring round the iris: its width, of the iris radius. "
                                         "Default 0.15.")},
               {"limbal_darkness", number(0, 1, "How dark that ring is. Default 0.7.")},
+              {"limbal_to", number(0, 4, "Instead of that ring: the iris darkens limbal_darkness deep, "
+                                         "smoothly from limbal_from out to here (of the iris radius). "
+                                         "0, the default: the ring (a Character Creator import: from "
+                                         "its Limbus Dark Scale).")},
+              {"limbal_from", number(0, 4, "Where that darkening starts, of the iris radius (up to "
+                                           "limbal_to). Default 0.")},
               {"iris_color", {{"type", "array"},
                               {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
                               {"minItems", 3},
@@ -263,9 +269,9 @@ inline ai::Json eye_schema() {
                                                "(Character Creator's Eye Corner Darkness Color). Default "
                                                "black."}}},
               {"white_brightness", number(0, 2, "How bright the white is drawn, of its colour "
-                                                "(Character Creator's ScleraBrightness). Default 1.")},
+                                                "(a Character Creator import: 1.25 x its ScleraBrightness^0.65). Default 1.")},
               {"iris_brightness", number(0, 2, "How bright the iris is drawn, of its colour "
-                                               "(Character Creator's Iris Color Brightness). Default 1.")},
+                                               "(a Character Creator import: 1.5 x its Iris Color Brightness). Default 1.")},
               {"shade_to", number(0, 1, "Where the shade is whole: uv from the eye's centre (0.02 "
                                         "and up), fading in from shade_from. 0 (default): from 1.5 "
                                         "iris radii out to the edge.")},
@@ -307,6 +313,8 @@ inline void apply_eye(const ai::Json& json, std::optional<world::EyeLook>& eye) 
     e.iris_depth = json.value("iris_depth", e.iris_depth);
     e.limbal = json.value("limbal", e.limbal);
     e.limbal_darkness = json.value("limbal_darkness", e.limbal_darkness);
+    e.limbal_from = json.value("limbal_from", e.limbal_from);
+    e.limbal_to = json.value("limbal_to", e.limbal_to);
     if (const auto c = json.find("iris_color"); c != json.end()) {
         e.iris_color = {(*c)[0].get<float>(), (*c)[1].get<float>(), (*c)[2].get<float>()};
     }
@@ -331,6 +339,7 @@ inline void apply_eye(const ai::Json& json, std::optional<world::EyeLook>& eye) 
     // (Each reach's start never past its end, which scene files refuse.)
     e.shade_from = std::min(e.shade_from, e.shade_to);
     e.lid_from = std::min(e.lid_from, e.lid_to);
+    e.limbal_from = std::min(e.limbal_from, e.limbal_to);
     eye = e;
 }
 
@@ -340,6 +349,8 @@ inline ai::Json eye_json(const world::EyeLook& e) {
                   {"iris_depth", e.iris_depth},
                   {"limbal", e.limbal},
                   {"limbal_darkness", e.limbal_darkness},
+                  {"limbal_from", e.limbal_from},
+                  {"limbal_to", e.limbal_to},
                   {"iris_color", ai::Json::array({e.iris_color.x, e.iris_color.y, e.iris_color.z})},
                   {"cornea_roughness", e.cornea_roughness},
                   {"bulge", e.bulge},

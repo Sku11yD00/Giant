@@ -231,6 +231,24 @@ GIANT_TEST("eyes: an eye look for the GPU keeps its values in range, the default
         lid.lid_to = -5.0f;
         GIANT_CHECK(to_gpu(lid).lid_to == -0.98f && to_gpu(lid).lid_from == -1.0f);
     }
+    {
+        // The darkening's reach: none (the ring) by default; in range, its start before its end.
+        GIANT_CHECK(plain.limbal_from == 0.0f && plain.limbal_to == 0.0f);
+        EyeLook reach;
+        reach.limbal_from = 0.5f;
+        reach.limbal_to = 1.8f;
+        GIANT_CHECK(to_gpu(reach).limbal_from == 0.5f && to_gpu(reach).limbal_to == 1.8f);
+        reach.limbal_from = 3.0f;
+        reach.limbal_to = 9.0f;
+        GIANT_CHECK(to_gpu(reach).limbal_to == 4.0f && to_gpu(reach).limbal_from == 3.0f);
+        reach.limbal_from = 2.0f;
+        reach.limbal_to = 1.0f;
+        GIANT_CHECK(to_gpu(reach).limbal_to == 1.0f && std::abs(to_gpu(reach).limbal_from - 0.98f) < 1e-6f);
+        reach.limbal_to = 0.0f; // (the ring: no start)
+        GIANT_CHECK(to_gpu(reach).limbal_to == 0.0f && to_gpu(reach).limbal_from == 0.0f);
+        reach.limbal_to = std::numeric_limits<float>::quiet_NaN();
+        GIANT_CHECK(to_gpu(reach).limbal_to == 0.0f);
+    }
     look.iris_radius = 9.0f;
     look.pupil_radius = 2.0f;
     look.iris_depth = -1.0f;

@@ -9519,6 +9519,30 @@ GIANT_TEST("render: d3d12 an eye: a black pupil in a coloured iris with a dark r
     const auto both_iris = at(draw(), 20, 32);
     materials[0].skin_look = k_no_skin_look;
     frame.skin_looks = {};
+    // The darkening's reach (Character Creator's Limbus Dark Scale): the iris darker toward its
+    // edge from limbal_from on, the iris inside that and the white past the edge untouched.
+    {
+        looks[0].limbal_darkness = 0.0f;
+        const std::vector<u8> none = draw();
+        looks[0].limbal_darkness = 1.0f;
+        looks[0].limbal_from = 0.4f;
+        looks[0].limbal_to = 1.2f;
+        const std::vector<u8> reach = draw();
+        const int inner[2] = {at(none, 27, 32)[2], at(reach, 27, 32)[2]}; // about 0.25 of the radius out
+        const int outer[2] = {at(none, 16, 32)[2], at(reach, 16, 32)[2]}; // about 0.8
+        const int past[2] = {at(none, 4, 32)[2], at(reach, 4, 32)[2]};    // the white
+        std::printf("    reach: inner %d -> %d, outer %d -> %d, white %d -> %d\n", inner[0], inner[1], outer[0], outer[1], past[0],
+                    past[1]);
+        GIANT_CHECK(std::abs(inner[0] - inner[1]) <= 3 && outer[1] + 15 < outer[0] && std::abs(past[0] - past[1]) <= 3);
+        // (Stressed: a reach whose start is past its end, or out of range, draws and stays in range.)
+        looks[0].limbal_from = 9.0f;
+        looks[0].limbal_to = -1.0f;
+        const std::vector<u8> odd = draw();
+        GIANT_CHECK(std::abs(at(odd, 4, 32)[2] - past[0]) <= 3);
+        looks[0].limbal_from = 0.0f;
+        looks[0].limbal_to = 0.0f;
+        looks[0].limbal_darkness = EyeLook{}.limbal_darkness;
+    }
     // From 45 degrees (the camera toward +Z of it): the pupil shows nearer
     // the viewer than it does with no depth under the cornea.
     frame.view.position = {300.0, 0.35, 0.35};

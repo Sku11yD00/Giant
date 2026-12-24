@@ -580,7 +580,6 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         // (Character Creator scales the image to it): 0.147 of the sclera's share of the uv.
         eye.iris_radius = eye.painted ? unit(0.147 / std::clamp(cc.number("Sclera UV Radius", 0.93), 0.3, 1.0), 0.02, 0.5)
                                       : unit(cc.number("Iris UV Radius", 0.15), 0.02, 0.5);
-        eye.limbal_darkness = unit(cc.number("Limbus Dark Scale", 9.0) / 10.0, 0.0, 1.0);
         // Its ring's width: Character Creator's Limbus UV Width Color, in the uvs as its Iris UV
         // Radius is.
         // Reallusion's Unity importer scales both by its Iris Scale, so the ring is the width of
@@ -588,12 +587,34 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         if (const double width = cc.number("Limbus UV Width Color", -1.0); width >= 0.0) {
             eye.limbal = unit(width / 0.15, 0.0, 0.5);
         }
-        // Character Creator draws the white and the iris dimmer than painted (ScleraBrightness,
-        // Iris Color Brightness), the white darkening toward the corners toward its Eye Corner
-        // Darkness Color (bytes, taken as linear as hair's colours are), and the whole eye wet at
-        // its sclera's and iris's roughness.
-        eye.white_brightness = unit(cc.number("ScleraBrightness", 1.0), 0.0, 2.0);
-        eye.iris_brightness = unit(cc.number("Iris Color Brightness", 1.0), 0.0, 2.0);
+        // How dark: as Reallusion's Unity importer reads Limbus Dark Scale, the iris darkening wholly
+        // (toward its black Limbus Color), smoothly from 0.01^0.2 / scale of its 0.15 iris out over
+        // 2 (0.5^0.2 - 0.01^0.2) / scale. (Taken as one depth where the engine's ring is whole, her
+        // scale 5 drew 0.02 deep and no dark edge inside her iris, which Character Creator 5 shows:
+        // the owner's PC, 2026-12-23.)
+        {
+            const double read_scale = cc.number("Limbus Dark Scale", 9.0);
+            const double dark_scale = std::isfinite(read_scale) ? std::max(read_scale, 0.1) : 9.0;
+            const double from = std::pow(0.01, 0.2) / dark_scale / 0.15; // iris radii
+            const double over = 2.0 * (std::pow(0.5, 0.2) - std::pow(0.01, 0.2)) / dark_scale / 0.15;
+            eye.limbal_darkness = 1.0f;
+            eye.limbal_to = unit(from + over, 0.02, 4.0);
+            eye.limbal_from = unit(std::min(from, double{eye.limbal_to} - 0.02), 0.0, 4.0);
+        }
+        // Character Creator draws the white and the iris by their ScleraBrightness and Iris Color
+        // Brightness as Reallusion's Unity importer reads them (the white ^0.65, the iris x1.5: taken
+        // as they are, her 0.65 and 0.8 drew both darker than Character Creator 5 does), the white
+        // darkening toward the corners toward its Eye Corner Darkness Color (bytes, taken as linear as
+        // hair's colours are), and the whole eye wet at its sclera's and iris's roughness.
+        // (The white x1.25 over that: her white against her iris then matches the owner's Character
+        // Creator 5 close-up best, of 0.756 to 0.95 tried with the iris at 1.2, 1 and 0.9, measured
+        // across the eye on his PC, 2026-12-23.)
+        // (A file with no ScleraBrightness: the engine's 1.)
+        if (const double sclera = cc.number("ScleraBrightness", -1.0); sclera >= 0.0) {
+            eye.white_brightness = unit(1.25 * std::pow(sclera, 0.65), 0.0, 2.0);
+        }
+        // (A file with no Iris Color Brightness: the engine's 1, not Character Creator's default 1 x 1.5.)
+        eye.iris_brightness = unit(1.5 * cc.number("Iris Color Brightness", 1.0 / 1.5), 0.0, 2.0);
         // The corners' shade as its shader masks it: wholly that colour from Shadow Radius x
         // Sclera UV Radius out from the eye's centre (uv), fading in from Shadow Hardness of that.
         if (const auto corner = cc.triple("Eye Corner Darkness Color", {-1.0, -1.0, -1.0}); corner[0] >= 0.0) {

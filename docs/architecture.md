@@ -4436,8 +4436,16 @@ parts):
   "Sclera UV Radius"). The cornea's mesh is drawn as the eye when it has
   a colour map, and the eyeball under it is then no part at all; else
   the eyeball is the eye and the cornea no part. As Character Creator
-  draws it: the white at "ScleraBrightness" and the iris at "Iris Color
-  Brightness" (0.65 and 0.8 on the owner's character), the limbal ring
+  draws it, its numbers read as Reallusion's Unity importer reads them:
+  the white at "ScleraBrightness" to the power 0.65 and the iris at 1.5 x
+  "Iris Color Brightness" (0.65 and 0.8 on the owner's character, drawn at
+  0.76 and 1.2; taken as they are, both drew darker than Character Creator
+  5), the white then x1.25 (0.95 for her: her white against her iris
+  matched his Character Creator 5 close-up best, measured across the eye), the iris darkened as that importer darkens it by "Limbus Dark Scale"
+  (wholly, smoothly from 0.01^0.2 / scale of its 0.15 iris out over
+  2 (0.5^0.2 - 0.01^0.2) / scale: 0.53 to 1.79 iris radii for the owner's
+  scale of 5, a soft dark edge inside the iris; taken as one depth where
+  the ring is whole it was 0.02 and drew none), the limbal ring
   "Limbus UV Width Color" of its 0.15 iris wide (Reallusion's Unity
   importer scales both by its iris scale): the iris giving way to the
   white over that width inside its edge, the ring darkening the iris
