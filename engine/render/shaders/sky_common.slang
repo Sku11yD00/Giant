@@ -1853,12 +1853,17 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
             // streak on a bright sky, and never a dot: short dashes read as dust on the lens.
             // At most 0.3 of its cell: longer, every streak sat at its cell's middle, a lattice.)
             const float len = min(max(0.3 * flat / max(abs(dir.y), 0.5), 4.0 * drawn) + drawn, (up ? 0.3 : 0.45) * cell_m);
+            // (Out from the view's middle as its cell's middle lies, one way for the whole streak:
+            // by each pixel's own way a long streak near the middle was bowed.)
+            const float2 cell_at = (gi + 0.5) * cell_m - s.place;
+            const float cell_far = length(cell_at);
+            const float2 out_cell = cell_far > 1e-4 ? cell_at / cell_far : out_from;
             // (Each way of the cell its own margin, as the flakes': the streak's reach that way.)
-            const float2 margin = min((len * abs(out_from) + drawn * abs(out_from.yx)) / cell_m, 0.45);
+            const float2 margin = min((len * abs(out_cell) + drawn * abs(out_cell.yx)) / cell_m, 0.45);
             const float2 centre = margin + float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u))) * (1.0 - 2.0 * margin);
             const float2 d = (g - gi - centre) * cell_m;
-            const float run = dot(d, out_from);
-            const float side = dot(d, float2(-out_from.y, out_from.x));
+            const float run = dot(d, out_cell);
+            const float side = dot(d, float2(-out_cell.y, out_cell.x));
             const float across = saturate(1.0 - abs(side) / drawn);
             alpha = 0.75 * faint * across * across * sqrt(saturate(1.0 - abs(run) / len));
             shade = lerp(0.7, 1.0, frac(u_size * 13.7));
