@@ -30,6 +30,7 @@
 #include <span>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -1182,6 +1183,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
         if (chop) {
             for (std::future<void>& warming : m_warming) warming.wait();
             m_warming.clear();
+            step("waited");
         }
         // (A chop mesh reads the assembly its tree kept, without a copy of its own.)
         const std::shared_ptr<const AssemblySource> kept = chop ? chop_assembly(source_path) : nullptr;
@@ -1204,13 +1206,15 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
             if (choppable && m_clusters.keeps()) {
                 const float far_error = assembly->assembly.far_error;
                 for (const bool top : {false, true}) {
-                    m_warming.push_back(std::async(std::launch::async, [this, cut, top, far_error] {
-                        const geometry::TriangleMesh& trunk = top ? cut->meshes.top : cut->meshes.open;
-                        if (trunk.indices.size() / 3 < ClusterCache::k_least_triangles) return;
-                        const std::vector<u8> locks = geometry::locks_at(trunk, cut->meshes.cut.center.y, cut->meshes.over.center.y);
-                        (void)m_clusters.simplify(trunk, far_error, 0, locks);
-                        (void)m_clusters.build(trunk, locks, 0);
-                    }));
+                    try {
+                        m_warming.push_back(std::async(std::launch::async, [this, cut, top, far_error] {
+                            const geometry::TriangleMesh& trunk = top ? cut->meshes.top : cut->meshes.open;
+                            if (trunk.indices.size() / 3 < ClusterCache::k_least_triangles) return;
+                            m_clusters.prepare(trunk, geometry::locks_at(trunk, cut->meshes.cut.center.y, cut->meshes.over.center.y), far_error);
+                        }));
+                    } catch (const std::system_error&) {
+                        // (No thread to be had: prepared when asked for, as without a folder.)
+                    }
                 }
             }
             if (choppable) chop_assembly(path, std::make_shared<const AssemblySource>(*assembly), true);
@@ -1769,6 +1773,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
         }
         if (assembly) {
             // Its parts, each a mesh, then the far mesh set as the assembly of them.
+            step("upload");
             const geometry::Assembly& a = assembly->assembly;
             for (usize p = 0; p < a.parts.size(); ++p) {
                 const u32 leaf = p < a.leaf_triangles.size() ? a.leaf_triangles[p] : 0u;
@@ -1781,6 +1786,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
                 }
                 mesh->assembly_parts.push_back(id);
             }
+            step("assembly parts"); // (each part's clusters built or read back, and given to the renderer)
             std::vector<render::AssemblyPart> placed;
             placed.reserve(a.placements.size());
             for (const geometry::AssemblyPlacement& at : a.placements) {

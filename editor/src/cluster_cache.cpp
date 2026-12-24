@@ -183,11 +183,7 @@ bool ClusterCache::unpack(std::span<const u8> bytes, geometry::ClusterMesh& out)
 
 ClusterCache::ClusterCache(std::filesystem::path folder) : m_folder(std::move(folder)) {}
 
-geometry::ClusterMesh ClusterCache::build(const geometry::TriangleMesh& mesh, std::span<const u8> locked, u32 leaf_triangles) {
-    const auto make = [&] {
-        return leaf_triangles > 0 ? geometry::build_piece_clusters(mesh, leaf_triangles) : geometry::build_clusters(mesh, locked);
-    };
-    if (m_folder.empty() || mesh.indices.size() / 3 < k_least_triangles) return make();
+std::string ClusterCache::clusters_name(const geometry::TriangleMesh& mesh, std::span<const u8> locked, u32 leaf_triangles) {
     u64 h = hash_bytes(k_fnv_basis, &k_version, sizeof(k_version));
     h = hash_bytes(h, &geometry::k_cluster_build_version, sizeof(u32));
     h = hash_span(h, std::span<const geometry::Vertex>(mesh.vertices));
@@ -205,7 +201,16 @@ geometry::ClusterMesh ClusterCache::build(const geometry::TriangleMesh& mesh, st
     h2 = hash_span(h2, locked);
     h2 = hash_bytes(h2, &leaf_triangles, sizeof(leaf_triangles));
     h2 = hash_bytes(h2, &h, sizeof(h));
-    const std::filesystem::path file = m_folder / (hex(h) + hex(h2) + ".gclusters");
+    return hex(h) + hex(h2) + ".gclusters";
+}
+
+geometry::ClusterMesh ClusterCache::build(const geometry::TriangleMesh& mesh, std::span<const u8> locked, u32 leaf_triangles) {
+    const auto make = [&] {
+        return leaf_triangles > 0 ? geometry::build_piece_clusters(mesh, leaf_triangles) : geometry::build_clusters(mesh, locked);
+    };
+    if (m_folder.empty() || mesh.indices.size() / 3 < k_least_triangles) return make();
+    const std::string name = clusters_name(mesh, locked, leaf_triangles);
+    const std::filesystem::path file = m_folder / name;
     std::vector<u8> bytes = read_file(file);
     if (!bytes.empty()) {
         geometry::ClusterMesh read;
@@ -214,7 +219,7 @@ geometry::ClusterMesh ClusterCache::build(const geometry::TriangleMesh& mesh, st
             return read;
         }
         ++m_refused;
-        log_warning("editor", "the kept clusters in " + hex(h) + hex(h2) + ".gclusters could not be read: built again");
+        log_warning("editor", "the kept clusters in " + name + " could not be read: built again");
     }
     bytes = {};
     geometry::ClusterMesh made = make();
@@ -223,11 +228,7 @@ geometry::ClusterMesh ClusterCache::build(const geometry::TriangleMesh& mesh, st
     return made;
 }
 
-geometry::TriangleMesh ClusterCache::simplify(const geometry::TriangleMesh& part, float error, u32 leaf_triangles,
-                                              std::span<const u8> locked) {
-    if (m_folder.empty() || part.indices.size() / 3 < k_least_triangles) {
-        return geometry::simplify_part(part, error, leaf_triangles, locked);
-    }
+std::string ClusterCache::simple_name(const geometry::TriangleMesh& part, float error, u32 leaf_triangles, std::span<const u8> locked) {
     u64 h = hash_bytes(k_fnv_basis, &k_version, sizeof(k_version));
     h = hash_bytes(h, &geometry::k_cluster_build_version, sizeof(u32));
     h = hash_span(h, std::span<const geometry::Vertex>(part.vertices));
@@ -240,7 +241,16 @@ geometry::TriangleMesh ClusterCache::simplify(const geometry::TriangleMesh& part
     u64 h2 = hash_span(k_fnv_basis ^ 0xC2B2AE3D27D4EB4Full, std::span<const u32>(part.indices));
     h2 = hash_span(h2, std::span<const geometry::Vertex>(part.vertices));
     h2 = hash_bytes(h2, &h, sizeof(h));
-    const std::filesystem::path file = m_folder / (hex(h) + hex(h2) + ".gsimple");
+    return hex(h) + hex(h2) + ".gsimple";
+}
+
+geometry::TriangleMesh ClusterCache::simplify(const geometry::TriangleMesh& part, float error, u32 leaf_triangles,
+                                              std::span<const u8> locked) {
+    if (m_folder.empty() || part.indices.size() / 3 < k_least_triangles) {
+        return geometry::simplify_part(part, error, leaf_triangles, locked);
+    }
+    const std::string name = simple_name(part, error, leaf_triangles, locked);
+    const std::filesystem::path file = m_folder / name;
     std::vector<u8> bytes = read_file(file);
     if (!bytes.empty()) {
         geometry::TriangleMesh read;
@@ -249,13 +259,21 @@ geometry::TriangleMesh ClusterCache::simplify(const geometry::TriangleMesh& part
             return read;
         }
         ++m_refused;
-        log_warning("editor", "the kept far part in " + hex(h) + hex(h2) + ".gsimple could not be read: made again");
+        log_warning("editor", "the kept far part in " + name + " could not be read: made again");
     }
     bytes = {};
     geometry::TriangleMesh made = geometry::simplify_part(part, error, leaf_triangles, locked);
     if (made.indices.empty()) return made;
-    if (write_file(file, pack_mesh(made))) ++m_built;
+    // (A part that could not be made simpler comes back as it was: not worth a file its size.)
+    if (made.indices.size() < part.indices.size() && write_file(file, pack_mesh(made))) ++m_built;
     return made;
+}
+
+void ClusterCache::prepare(const geometry::TriangleMesh& mesh, std::span<const u8> locked, float far_error) {
+    if (m_folder.empty() || mesh.indices.size() / 3 < k_least_triangles) return;
+    std::error_code ec;
+    if (!std::filesystem::exists(m_folder / simple_name(mesh, far_error, 0, locked), ec)) (void)simplify(mesh, far_error, 0, locked);
+    if (!std::filesystem::exists(m_folder / clusters_name(mesh, locked, 0), ec)) (void)build(mesh, locked, 0);
 }
 
 std::vector<u8> ClusterCache::pack_mesh(const geometry::TriangleMesh& mesh) {
@@ -318,7 +336,7 @@ bool ClusterCache::write_file(const std::filesystem::path& file, const std::vect
     // Written beside and renamed: a file cut off (the editor closed) is never one read back.
     // (Named by this build too: two editors building the same mesh write no file together.)
     std::filesystem::path partial = file;
-    partial += "." + hex(static_cast<u64>(std::chrono::steady_clock::now().time_since_epoch().count()) ^ reinterpret_cast<std::uintptr_t>(this)) + ".part";
+    partial += "." + hex((static_cast<u64>(std::chrono::steady_clock::now().time_since_epoch().count()) ^ reinterpret_cast<std::uintptr_t>(this)) + m_parts.fetch_add(1)) + ".part";
     bool written = false;
     if (std::ofstream out(partial, std::ios::binary | std::ios::trunc); out) {
         out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));

@@ -1385,7 +1385,13 @@ triangles but draws ~245,000; a conifer ~500,000.
   file is written beside and renamed, checked by a sum and by its own
   numbers when read (a spoiled one is built again), and the folder holds
   8 GB, the longest unread going first. Change what `build_clusters`
-  gives for the same triangles and that version moves on.
+  gives for the same triangles and that version moves on. A part's
+  far form (`simplify_part`, through `assembly_far_mesh`'s `simplify`)
+  is kept the same way. A choppable tree's two cut trunks are prepared
+  on threads of their own (`ClusterCache::prepare`) while the whole
+  trunk is on the main one, so a first import takes about one trunk's
+  time, not three; a slow import's log line says its seconds step by
+  step (file, cut, far mesh, clusters, assembly parts, upload).
 - **Files' parts** must sit beside the `.assembly` file or in a folder
   under it (no absolute paths, nothing up out of it).
 - **Frame budget.** Importing an assembly builds its far mesh on the

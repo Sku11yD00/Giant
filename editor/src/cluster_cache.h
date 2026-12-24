@@ -11,6 +11,7 @@
 #include <atomic>
 #include <filesystem>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "giant/core/types.h"
@@ -40,6 +41,10 @@ public:
     // assembly's far mesh simplifies its trunk each time it is made: assembly_far_mesh's `simplify`).
     geometry::TriangleMesh simplify(const geometry::TriangleMesh& part, float error, u32 leaf_triangles, std::span<const u8> locked);
 
+    // Makes and keeps what build(mesh, locked) and simplify(mesh, far_error, 0, locked) would,
+    // unless kept already (then nothing is read): for a thread that prepares ahead of the asking.
+    void prepare(const geometry::TriangleMesh& mesh, std::span<const u8> locked, float far_error);
+
     struct Stats {
         u64 read = 0;    // builds read back
         u64 built = 0;   // builds made and kept
@@ -57,6 +62,9 @@ public:
     static bool unpack_mesh(std::span<const u8> bytes, geometry::TriangleMesh& out);
 
 private:
+    // The files' names: hashes of all that is built from.
+    static std::string clusters_name(const geometry::TriangleMesh& mesh, std::span<const u8> locked, u32 leaf_triangles);
+    static std::string simple_name(const geometry::TriangleMesh& part, float error, u32 leaf_triangles, std::span<const u8> locked);
     // The file's bytes with its time moved to now; none: no such file.
     static std::vector<u8> read_file(const std::filesystem::path& file);
     // Written whole or not at all; then the folder kept within its room.
@@ -64,6 +72,7 @@ private:
 
     std::filesystem::path m_folder;
     std::atomic<u64> m_read{0}, m_built{0}, m_refused{0};
+    std::atomic<u64> m_parts{0}; // (part files written: no two share a name)
 };
 
 } // namespace giant::editor
