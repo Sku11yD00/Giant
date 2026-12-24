@@ -1,0 +1,52 @@
+#pragma once
+
+// Big meshes' cluster hierarchies kept on disk. Building one takes a few
+// seconds per million triangles (an exported tree's trunk: three times over,
+// whole and cut), every time its file is imported; with this the editor
+// builds each once, and reads it back the next time the same triangles are
+// asked for (the next session, or the kit made again). A file is named by
+// what was built from: every vertex and index, the locks, how leaves merge
+// and the builder's version (geometry::k_cluster_build_version), so an export made anew builds anew.
+
+#include <filesystem>
+#include <span>
+
+#include "giant/core/types.h"
+#include "giant/geometry/clusters.h"
+#include "giant/geometry/mesh.h"
+
+namespace giant::editor {
+
+class ClusterCache {
+public:
+    // Smaller meshes build faster than a file is worth.
+    static constexpr usize k_least_triangles = 50'000;
+    // The file's layout (what was built is geometry::k_cluster_build_version's to say).
+    static constexpr u32 k_version = 1;
+    // The folder's files may hold this much; the longest unread go first.
+    static constexpr u64 k_most_bytes = 4ull << 30;
+
+    // An empty folder: nothing kept (every build is made).
+    explicit ClusterCache(std::filesystem::path folder = {});
+
+    // geometry::build_clusters(mesh, locked), or with `leaf_triangles` above 0
+    // geometry::build_piece_clusters(mesh, leaf_triangles): read back if kept.
+    geometry::ClusterMesh build(const geometry::TriangleMesh& mesh, std::span<const u8> locked, u32 leaf_triangles = 0);
+
+    struct Stats {
+        u64 read = 0;    // builds read back
+        u64 built = 0;   // builds made and kept
+        u64 refused = 0; // files that were not what their name said (made again)
+    };
+    const Stats& stats() const { return m_stats; }
+
+    // The file as bytes and back (its own check: a cut-off or altered file reads as nothing).
+    static std::vector<u8> pack(const geometry::ClusterMesh& mesh);
+    static bool unpack(std::span<const u8> bytes, geometry::ClusterMesh& out);
+
+private:
+    std::filesystem::path m_folder;
+    Stats m_stats;
+};
+
+} // namespace giant::editor

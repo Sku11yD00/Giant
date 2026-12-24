@@ -221,6 +221,8 @@ GIANT_TEST("assembly meshes: a kit made of a file whole has a piece for each mat
     GIANT_CHECK(made.ok);
     if (made.ok) {
         GIANT_CHECK(made.value["pieces"] == 2 && made.value["made_of"].size() == 2);
+        // (Its meshes are small: none worth keeping on disk.)
+        GIANT_CHECK(made.value["import_seconds"].get<double>() >= 0.0 && made.value["big_meshes_built"] == 0 && made.value["big_meshes_read"] == 0);
         const world::Kit* kit = state.scene.find_kit("maple");
         GIANT_CHECK(kit != nullptr && kit->pieces.size() == 2);
         if (kit != nullptr && kit->pieces.size() == 2) {

@@ -1308,8 +1308,8 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
         }
     }
     // (A tree's leaves merge into fewer, larger ones far away, rather than simplify as a surface.)
-    geometry::ClusterMesh clusters = leaf_triangles > 0 ? geometry::build_piece_clusters(imported.mesh, leaf_triangles)
-                                                        : geometry::build_clusters(imported.mesh, chop_locks.size() == imported.mesh.vertices.size() ? std::span<const u8>(chop_locks) : std::span<const u8>{});
+    // (Kept on disk when big: a trunk of millions of triangles builds once, not every session.)
+    geometry::ClusterMesh clusters = m_clusters.build(imported.mesh, chop_locks.size() == imported.mesh.vertices.size() ? std::span<const u8>(chop_locks) : std::span<const u8>{}, leaf_triangles);
     // (A Character Creator eye's upper lid, which way in its uvs: worked out while the
     // triangles are at hand.)
     // (And how far its opening reaches along that way: the eye occlusion shell over it, not drawn.)
@@ -1729,7 +1729,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
             const geometry::Assembly& a = assembly->assembly;
             for (usize p = 0; p < a.parts.size(); ++p) {
                 const u32 leaf = p < a.leaf_triangles.size() ? a.leaf_triangles[p] : 0u;
-                geometry::ClusterMesh part = leaf > 0 ? geometry::build_piece_clusters(a.parts[p], leaf) : geometry::build_clusters(a.parts[p], p < a.locked.size() ? std::span<const u8>(a.locked[p]) : std::span<const u8>{});
+                geometry::ClusterMesh part = m_clusters.build(a.parts[p], p < a.locked.size() ? std::span<const u8>(a.locked[p]) : std::span<const u8>{}, leaf);
                 const render::MeshId id = part.empty() ? render::k_no_mesh : m_renderer->add_mesh(std::move(part));
                 if (id == render::k_no_mesh) {
                     m_renderer->remove_mesh(mesh->id);

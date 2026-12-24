@@ -1374,6 +1374,18 @@ triangles but draws ~245,000; a conifer ~500,000.
   the one command for it: it finds the project's engine, runs the export
   without a window (the project is only read) and prints the `create_kit`
   line for each mesh.
+- **Big meshes prepared once**: building a mesh's cluster hierarchy
+  takes a few seconds per million triangles, and an exported tree's
+  trunk is built three times over (whole, and its two cut pieces), about
+  20 seconds in all for a pack's maple. `ClusterCache` (editor/src/
+  cluster_cache.h) keeps each hierarchy of 50,000 triangles or more in
+  `giant_cache/clusters`, named by a hash of every vertex, index and
+  lock, how leaves merge and `geometry::k_cluster_build_version`, so the
+  next session reads it back and an export made anew builds anew. A
+  file is written beside and renamed, checked by a sum and by its own
+  numbers when read (a spoiled one is built again), and the folder holds
+  4 GB, the longest unread going first. Change what `build_clusters`
+  gives for the same triangles and that version moves on.
 - **Files' parts** must sit beside the `.assembly` file or in a folder
   under it (no absolute paths, nothing up out of it).
 - **Frame budget.** Importing an assembly builds its far mesh on the

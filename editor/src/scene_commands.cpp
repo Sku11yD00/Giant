@@ -15,6 +15,7 @@
 #include "giant/core/text.h"
 
 #include <algorithm>
+#include <chrono>
 #include <memory>
 #include <cmath>
 #include <filesystem>
@@ -1572,6 +1573,8 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                  return CommandResult::failure("origin and replace_entities go with from_entities");
              }
              Json file_pieces = Json::array();
+             std::chrono::steady_clock::time_point file_started;
+             ClusterCache::Stats file_kept;
              if (args.contains("from_file")) {
                  // (Its meshes are imported on this thread, a far crown a second or more each.)
                  if (state.play != nullptr && state.play->playing()) {
@@ -1587,6 +1590,8 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                                                    " materials, more than a kit's " + std::to_string(world::k_max_kit_pieces) +
                                                    " pieces");
                  }
+                 file_started = std::chrono::steady_clock::now();
+                 file_kept = state.meshes->cluster_cache().stats();
                  for (const std::string& path : paths) {
                      // (Replacing a kit reads its file again: an export made anew is what it shows.)
                      const MeshLibrary::Loaded m = replace ? state.meshes->reload(path) : state.meshes->load(path);
@@ -1705,7 +1710,15 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              Json result = {{"name", name}, {"pieces", kit.pieces.size()},
                             {"placements", placements(state.scene, name)}};
              if (placed->id != 0) result["placed"] = placed->id;
-             if (args.contains("from_file")) result["made_of"] = file_pieces;
+             if (args.contains("from_file")) {
+                 result["made_of"] = file_pieces;
+                 // How long its meshes took, and how many big ones were made now (kept on disk for
+                 // the next time) or read back from an earlier time.
+                 const ClusterCache::Stats& now = state.meshes->cluster_cache().stats();
+                 result["import_seconds"] = std::chrono::duration<double>(std::chrono::steady_clock::now() - file_started).count();
+                 result["big_meshes_built"] = now.built - file_kept.built;
+                 result["big_meshes_read"] = now.read - file_kept.read;
+             }
              return CommandResult::success(std::move(result));
          }});
 
