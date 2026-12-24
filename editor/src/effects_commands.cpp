@@ -76,7 +76,7 @@ Json look_properties() {
         {"friction", number(0, 1, "The share of its speed along a surface it loses as it bounces (default 0.3).")},
         {"bounces", {{"type", "integer"}, {"minimum", 1}, {"maximum", world::k_max_look_bounces},
                      {"description", "Times it bounces before it rests where it lands (1 to 4, default 2)."}}},
-        {"form", {{"enum", {"puff", "streak"}},
+        {"form", {{"enum", {"puff", "streak", "wisp"}},
                   {"description", "puff: a soft round blot (smoke, dust, spray, fire; the default); streak: "
                                   "stretched along its motion (sparks, chips)."}}},
         {"lit", {{"type", "boolean"}, {"description", "Lit by sun, sky and lamps (default true; false: its "

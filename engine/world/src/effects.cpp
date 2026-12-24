@@ -188,6 +188,7 @@ std::vector<ParticleLook> make_looks() {
         l.wind = 0.8f;
         l.wobble = 0.15f;
         l.soft = 0.35f;
+        l.form = ParticleForm::wisp;
         out.push_back(l);
     }
     {
@@ -453,11 +454,14 @@ const T* find_named(std::span<const T> scene, std::span<const T> built_in, std::
 
 } // namespace
 
-const char* to_string(ParticleForm form) { return form == ParticleForm::streak ? "streak" : "puff"; }
+const char* to_string(ParticleForm form) {
+    return form == ParticleForm::streak ? "streak" : form == ParticleForm::wisp ? "wisp" : "puff";
+}
 
 std::optional<ParticleForm> particle_form_from_string(std::string_view name) {
     if (name == "puff") return ParticleForm::puff;
     if (name == "streak") return ParticleForm::streak;
+    if (name == "wisp") return ParticleForm::wisp;
     return std::nullopt;
 }
 
@@ -528,8 +532,9 @@ std::optional<std::string> check_particle_look(const ParticleLook& l) {
                    l.collide == ParticleCollision::stick || l.collide == ParticleCollision::die)
                       ? std::string{}
                       : std::string("collide must be none, bounce, stick or die"),
-                  (l.form == ParticleForm::puff || l.form == ParticleForm::streak) ? std::string{}
-                                                                                     : std::string("form must be puff or streak")});
+                  (l.form == ParticleForm::puff || l.form == ParticleForm::streak || l.form == ParticleForm::wisp)
+                      ? std::string{}
+                      : std::string("form must be puff, streak or wisp")});
 }
 
 std::optional<std::string> check_emitter(const Emitter& e) {

@@ -127,6 +127,10 @@ GIANT_TEST("effects: bad looks, emitters, effects and entity effects are refused
     GIANT_CHECK(!bad_look([](ParticleLook& l) { l.buoyancy = -k_max_look_buoyancy; }));
     GIANT_CHECK(bad_look([](ParticleLook& l) { l.drag = -1.0f; }));
     GIANT_CHECK(bad_look([](ParticleLook& l) { l.form = static_cast<ParticleForm>(7); }));
+    // A wisp is a form of its own, by name both ways; the surf's spray is one.
+    GIANT_CHECK(!bad_look([](ParticleLook& l) { l.form = ParticleForm::wisp; }));
+    GIANT_CHECK(std::string_view(to_string(ParticleForm::wisp)) == "wisp");
+    GIANT_CHECK(particle_form_from_string("wisp") == ParticleForm::wisp);
     GIANT_CHECK(!bad_look([](ParticleLook& l) { l.gravity = -2.0f; })); // falling up is allowed
 
     GIANT_CHECK(!check_effect(vent()));
