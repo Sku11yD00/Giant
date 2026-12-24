@@ -6648,18 +6648,21 @@ beside it (across a corner): the middle of its way through is pushed
 out by the nearest face, and each end also goes along the face it is
 on toward the edge between the two. Half a piece a pass at most, no
 speed gained, and an end that would come into a solid by it, or through
-one, stays. With that go four smaller rules at a box's edge: a point
-slid off a face's edge is not held there by its grip; a point lying on
-a solid beside a piece drawn long has no grip; the way of a point
-beside a long piece may go round a box's edge, in by one face and out
-by the one beside it, where it ends in nothing; and a point whose way
-is refused goes back to where the step's last pass left it clear, not
-to where the step began. (Before: of 180 ropes dragged a centimetre a
+one, stays. With that go three smaller rules: a point lying on a solid
+beside a piece drawn long has no grip on it; one lying on a face, drawn
+on, and a centimetre or less under the face beside it leaves by that
+one; and a point whose way is refused goes back to where the step's
+last pass left it clear, not to where the step began. (Before: of 180 ropes dragged a centimetre a
 frame across ridges of 15 to 50 degrees and back, slabs 10 to 40 cm
 thick, 30 to 39 rested with a piece over 1.5 of its length, up to 42
-times. After: none of 1,200 over 20 seeds, 1.36 at most. Cost among
-2,000 boxes is unchanged within the measure's noise.) Pieces are not
-kept out of balls, nor out of solids that move. A
+times. After: one of 1,440 over 24 seeds, at 1.53, over the end of a
+40 cm slab on a steep roof; the rest 1.41 at most. Cost among 2,000
+boxes is unchanged within the measure's noise.) A point's own way is
+never let round a box's edge by any of this: a rule that did took a
+taut line pulled down onto a ridge into the attic, in by each slab's
+end and out by its underside, and the test of hollow houses is there
+for that. Pieces are not kept out of balls, nor out of solids that
+move. A
 stretch of it found inside a box with free rope
 on both sides that shares no face to be beyond runs through that box (a
 rope through a wall, a chain through a crate): it stays threaded and
