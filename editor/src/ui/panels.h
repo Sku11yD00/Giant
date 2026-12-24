@@ -16,6 +16,7 @@
 #include "profiler_panel.h"
 #include "asset_browser.h"
 #include "quick_find.h"
+#include "cards.h"
 #include "viewport_tools.h"
 
 #include "giant/ai/commands.h"
@@ -49,6 +50,7 @@ private:
     void draw_add_menu();   // the toolbar's + Add (EditorLayout::placeables, the kits, a model file)
     void draw_save_as();    // saving with no world open: a folder to make one in
     void draw_status_bar(); // what is picked, how many things, saved or not, the frame's numbers
+    void draw_rail();       // the side rail: a button for every panel, by its Window-menu group
     void draw_find_box(float room_end); // the menu bar's Find anything (Ctrl+P), in its middle
     void draw_play_ring(float min_x, float min_y, float max_x, float max_y); // the viewport's edge lit while playing or simulating
     bool unsaved();         // the open world changed since it was opened or saved
@@ -126,6 +128,7 @@ private:
     u64 m_world_session = 0;
     u64 m_world_saves = 0;
     u64 m_changes_at_save = 0;
+    Cards m_details_cards; // the Details panel's cards and its Find a setting box
     std::string m_frame_numbers; // the status bar's numbers, made again twice a second (steady to read)
     double m_frame_numbers_at = -1.0;
 

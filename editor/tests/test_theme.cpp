@@ -109,6 +109,7 @@ GIANT_TEST("editor theme: check marks and grabs stand off their fields, held but
         for (const AccentChoice& a : accent_choices()) {
             const Rgb c = control_accent(t, a.rgb);
             GIANT_CHECK(contrast(c, t.field) >= 3.0f && contrast(c, t.panel) >= 3.0f);
+            GIANT_CHECK(contrast(c, t.raised) >= 3.0f); // (a card's reset dot, the rail's bar)
             GIANT_CHECK(contrast(t.text, pressed_fill(t, a.rgb)) >= 4.5f);
         }
         // One that already stands off is left as it is.
