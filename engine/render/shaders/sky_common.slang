@@ -1822,11 +1822,16 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
             const float drawn = min(max(r, 0.5 * px) + 0.6 * px, 0.45 * cell_m); // (whole in its cell)
             const float faint = max(saturate(r / drawn), 0.12);
             // (In a gale smeared along the wind, as the cylinders' flakes are along their fall.)
-            const float stretch = min(1.0 + 3.0 * gale, 0.45 * cell_m / drawn);
-            const float margin = min(drawn * stretch / cell_m, 0.45);
+            // (At most 0.3 of its cell long, as a drop's streak: longer, every smear sat at its
+            // cell's middle, and a blizzard overhead or at the feet was a lattice of dashes.)
+            const float stretch = min(1.0 + 3.0 * gale, max(0.3 * cell_m / drawn, 1.0));
+            const float2 downwind = wind > 1e-4 ? s.wind / wind : float2(1.0, 0.0);
+            // (Each way of the cell its own margin, the smear's reach that way: one margin for
+            // both, the long one, also pinned the flakes across the wind, in columns.)
+            const float2 reach = drawn * sqrt((stretch * stretch - 1.0) * downwind * downwind + 1.0);
+            const float2 margin = min(reach / cell_m, 0.45);
             const float2 centre = margin + float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u))) * (1.0 - 2.0 * margin);
             const float2 d0 = (g - gi - centre) * cell_m;
-            const float2 downwind = wind > 1e-4 ? s.wind / wind : float2(1.0, 0.0);
             const float2 d = float2(dot(d0, downwind) / stretch, dot(d0, float2(-downwind.y, downwind.x)));
             const float body = saturate(1.0 - dot(d, d) / (drawn * drawn));
             alpha = (0.9 - 0.3 * gale) * faint * body * body;
@@ -1848,7 +1853,8 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
             // streak on a bright sky, and never a dot: short dashes read as dust on the lens.
             // At most 0.3 of its cell: longer, every streak sat at its cell's middle, a lattice.)
             const float len = min(max((up ? 0.3 : 0.08) * flat / max(abs(dir.y), 0.5), (up ? 4.0 : 2.0) * drawn) + drawn, (up ? 0.3 : 0.45) * cell_m);
-            const float margin = min(len / cell_m, 0.45);
+            // (Each way of the cell its own margin, as the flakes': the streak's reach that way.)
+            const float2 margin = min((len * abs(out_from) + drawn * abs(out_from.yx)) / cell_m, 0.45);
             const float2 centre = margin + float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u))) * (1.0 - 2.0 * margin);
             const float2 d = (g - gi - centre) * cell_m;
             const float run = dot(d, out_from);
@@ -1959,7 +1965,7 @@ static const float k_rainbow_light = 0.024; // of the sun's light, at the bow's 
 static const float k_rainbow_from = 150.0;  // metres: nearer than this no bow is seen before a thing
 static const float k_rainbow_whole = 1500.0; // and from here it is whole (rain enough before it)
 static const float k_rainbow_tint = 0.45;    // how far what is behind a band is tinted its colour
-static const float k_rainbow_tint_warm = 0.75; // and behind its yellow to red
+static const float k_rainbow_tint_warm = 0.85; // and behind its yellow to red
 
 // The colour across a bow: `u` 0 at its violet edge to 1 at its red.
 float3 rainbow_colors(float u) {
