@@ -253,8 +253,10 @@ an offline cooker can use it without a device.
   tested again in pass 1 against the HZB of what pass 0 just drew, so
   nothing visible is lost when the camera or objects move. The HZB of the
   finished frame is kept for the next. An instance is tested by the box round
-  its mesh's vertices, turned and scaled with it (`instance_occluded`:
-  `MeshEntry::box_center`/`box_half`, where it overlaps the sphere), not by
+  its mesh's vertices, its sides turned straight into the view
+  (`instance_occluded`: `MeshEntry::box_center`/`box_half`, grown by wind,
+  relief and growing, where it overlaps the sphere; a laid road's nearest
+  depth counted a quarter nearer, as raster draws it), not by
   its bounding sphere alone: a desk, slab or wall piece is round only in
   its sphere, which for a 1.4 m by 5 cm desk top reached 1.2 m down through
   the 30 cm floor it stood on into the room under it, so the skyscraper

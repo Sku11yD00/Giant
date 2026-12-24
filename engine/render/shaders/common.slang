@@ -687,21 +687,35 @@ bool occluded(Frame f, ByteAddressBuffer hzb, float3 c, float r, bool previous) 
     return hzb_hides(f, hzb, aabb, f.near_plane / (v.z - r));
 }
 
-// The same for a camera-relative box (`lo` to `hi`, world axes): what
-// tells a thin slab or a long wall hidden, whose sphere reaches far past it
-// (through the floor it lies on into the room under it, say).
-bool occluded_box(Frame f, ByteAddressBuffer hzb, float3 lo, float3 hi, bool previous) {
+// Of the way to the eye a laid instance's depth is brought at most (raster.slang): its
+// depth in the HZB may be that much nearer than where it is.
+static const float k_laid_most = 0.25;
+
+// The same for a box (camera-relative centre `bc`; `axes`: its three half
+// sides as camera-relative vectors, any lengths and turns) grown by `extra`
+// metres every way, and kept within the sphere (`c`, `r`), which holds it too:
+// what tells a thin slab or a long wall hidden, whose sphere reaches far past
+// it (through the floor it lies on into the room under it, say). `depth_share`:
+// its depth may be drawn that much nearer (laid instances).
+bool occluded_box(Frame f, ByteAddressBuffer hzb, float3 bc, float3x3 axes, float extra, float3 c, float r,
+                  float depth_share, bool previous) {
     if (!hzb_usable(f, previous)) {
         return false;
     }
-    // The box in view space (its own box there: the view turns it).
-    const float3 vc = hzb_view(f, 0.5 * (lo + hi), previous);
-    const float3 half = 0.5 * (hi - lo);
-    const float3x3 rows = previous ? float3x3(f.prev_view_rows[0].xyz, f.prev_view_rows[1].xyz, f.prev_view_rows[2].xyz)
-                                   : float3x3(f.view_rows[0].xyz, f.view_rows[1].xyz, f.view_rows[2].xyz);
-    const float3 vh = float3(dot(abs(rows[0]), half), dot(abs(rows[1]), half), dot(abs(rows[2]), half));
-    const float3 vlo = vc - vh;
-    const float3 vhi = vc + vh;
+    const float3 row0 = previous ? f.prev_view_rows[0].xyz : f.view_rows[0].xyz;
+    const float3 row1 = previous ? f.prev_view_rows[1].xyz : f.view_rows[1].xyz;
+    const float3 row2 = previous ? f.prev_view_rows[2].xyz : f.view_rows[2].xyz;
+    // In view space: its centre, and how far it reaches along each view axis (the box's
+    // own sides turned into the view, then `extra`; rows are unit, so `extra` stays metres).
+    const float3 vc = hzb_view(f, bc, previous);
+    float3 reach = float3(extra, extra, extra);
+    [unroll] for (uint k = 0; k < 3; ++k) {
+        reach += float3(abs(dot(row0, axes[k])), abs(dot(row1, axes[k])), abs(dot(row2, axes[k])));
+    }
+    // (The sphere's box in view space too: where the two overlap.)
+    const float3 vs = hzb_view(f, c, previous);
+    const float3 vlo = max(vc - reach, vs - r);
+    const float3 vhi = max(min(vc + reach, vs + r), vlo);
     if (vlo.z < f.near_plane) {
         return false; // reaches the near plane (or behind the eye): never culled
     }
@@ -713,24 +727,26 @@ bool occluded_box(Frame f, ByteAddressBuffer hzb, float3 lo, float3 hi, bool pre
     // (As project_sphere: uv, y down.)
     const float4 aabb = float4(minx * f.p00, maxy * f.p11, maxx * f.p00, miny * f.p11) * float4(0.5, -0.5, 0.5, -0.5) +
                         float4(0.5, 0.5, 0.5, 0.5);
-    return hzb_hides(f, hzb, aabb, f.near_plane / vlo.z);
+    return hzb_hides(f, hzb, aabb, f.near_plane / (vlo.z * (1.0 - depth_share)));
 }
 
-// An instance hidden by its box where its mesh has one, else by its sphere
-// (`c`, `r`: grown by wind, relief and growing; the box grows by as much).
-bool instance_occluded(Frame f, ByteAddressBuffer hzb, Instance inst, MeshEntry mesh, float3 c, float r,
+// An instance hidden by its mesh's box where it has one, else by its sphere
+// (`c`, `r`). `r0`: the sphere before growing (with wind and relief): the box
+// grows by as much, and by growing worked out for the box itself (smaller).
+bool instance_occluded(Frame f, ByteAddressBuffer hzb, Instance inst, MeshEntry mesh, float3 c, float r0, float r,
                        bool previous) {
     if (mesh.box_half.x < 0.0) {
         return occluded(f, hzb, c, r, previous);
     }
-    const float extra = max(r - mesh.bounds.w * inst.max_scale, 0.0);
+    const float moves = max(r0 - mesh.bounds.w * inst.max_scale, 0.0); // wind, relief
     const float3 bc = to_world(inst, mesh.box_center);
-    const float3 bh = float3(dot(abs(inst.model[0].xyz), mesh.box_half), dot(abs(inst.model[1].xyz), mesh.box_half),
-                             dot(abs(inst.model[2].xyz), mesh.box_half)) + extra;
-    // (Both hold it: where they overlap does too.)
-    const float3 lo = max(bc - bh, c - r);
-    const float3 hi = max(min(bc + bh, c + r), lo);
-    return occluded_box(f, hzb, lo, hi, previous);
+    // Its half sides: the model's columns (scale and turn) times the mesh's half sizes.
+    const float3x3 axes = float3x3(float3(inst.model[0].x, inst.model[1].x, inst.model[2].x) * mesh.box_half.x,
+                                   float3(inst.model[0].y, inst.model[1].y, inst.model[2].y) * mesh.box_half.y,
+                                   float3(inst.model[0].z, inst.model[1].z, inst.model[2].z) * mesh.box_half.z);
+    const float holds = length(axes[0]) + length(axes[1]) + length(axes[2]) + moves; // (holds the box, moved)
+    const float extra = moves + grow_reach(f, bc, holds);
+    return occluded_box(f, hzb, bc, axes, extra, c, r, inst.laid ? k_laid_most : 0.0, previous);
 }
 
 // --- Wind (giant/core/wind.h: the same numbers in the same order) ---------------

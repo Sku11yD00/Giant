@@ -5249,7 +5249,7 @@ GIANT_TEST("render: d3d12 a long thin thing wholly behind a wall is culled by it
     instances[1].position = DVec3{-300.0, 4.0, -6.0};
     instances[1].scale = {60.0f, 8.0f, 0.4f};
     instances[2].mesh = renderer->builtin(BuiltinMesh::cube);
-    instances[2].position = DVec3{-300.0, 2.0, -6.6};
+    instances[2].position = DVec3{-300.0, 2.0, -7.5};
     instances[2].scale = {40.0f, 0.05f, 0.3f};
     instances[3].mesh = renderer->builtin(BuiltinMesh::cube);
     instances[3].position = DVec3{-300.0, 2.0, -7.0};
@@ -5286,10 +5286,10 @@ GIANT_TEST("render: d3d12 a long thin thing wholly behind a wall is culled by it
     instances[2].position = DVec3{-300.0, 2.0, -24.0};
     GIANT_CHECK(draw().instances == 3);
     // Turned and wholly behind: culled.
-    instances[2].position = DVec3{-300.0, 2.0, -27.0};
+    instances[2].position = DVec3{-300.0, 2.0, -28.0};
     GIANT_CHECK(draw().instances == 2);
     // Looking down on a floor slab: a slab hanging under it is culled (its sphere, 10 m round,
-    // reaches up past the camera), one lying on it is drawn; so is the ground far under it.
+    // reaches up past the camera), as is the ground far under it; one lying on it is drawn.
     instances[0].position = DVec3{-300.0, -100.0, -2.0};
     instances[1].position = DVec3{-300.0, 0.0, -2.0};
     instances[1].scale = {60.0f, 0.3f, 60.0f};

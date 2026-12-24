@@ -1296,8 +1296,9 @@ struct PreparedMesh {
 
 namespace {
 
-// The box round a mesh's vertices (half x < 0: none, no finite vertex). Every level's vertices
-// are among the original ones (simplifying only moves edges onto vertices it keeps).
+// The box round a mesh's vertices (half x < 0: none, no finite vertex): every level's,
+// coarse ones' too (simplifying keeps vertices where they are; merged leaf pieces' are added
+// to the same list before this sees it).
 void box_of(std::span<const geometry::Vertex> vertices, Vec3& center, Vec3& half) {
     Vec3 lo{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
     Vec3 hi = -lo;
