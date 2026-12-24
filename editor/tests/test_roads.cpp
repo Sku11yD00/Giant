@@ -366,6 +366,38 @@ GIANT_TEST("road meshes: a road clears the ground anywhere under it, in a footpr
     }
 }
 
+GIANT_TEST("road mesh: no wall between rows whose edge lies under another road; the rest of that side and the other side keep theirs") {
+    RoadStrip s;
+    s.across = 3;
+    for (u32 r = 0; r < 6; ++r) {
+        const float z = static_cast<float>(r) * 2.0f;
+        for (const float x : {-3.0f, 0.0f, 3.0f}) s.points.push_back({x, 1.0f, z});
+        s.along.push_back(z);
+        s.half.push_back(3.0f);
+        s.side.push_back({1.0f, 0.0f, 0.0f});
+        // (The left edge under another road on rows 2 to 4.)
+        s.under.insert(s.under.end(), {static_cast<u8>(r >= 2 && r <= 4 ? 1 : 0), 0, 0});
+    }
+    const geometry::TriangleMesh mesh = road_mesh({s}, 2.0f, 0.35f);
+    // Wall triangles (one corner at the skirt's foot) by side and by where along they lie.
+    usize left_buried = 0, left_open = 0, right = 0;
+    for (usize k = 0; k + 2 < mesh.indices.size(); k += 3) {
+        const Vec3 a = mesh.vertices[mesh.indices[k]].position, b = mesh.vertices[mesh.indices[k + 1]].position,
+                   c = mesh.vertices[mesh.indices[k + 2]].position;
+        if (std::min({a.y, b.y, c.y}) > 0.9f) continue; // (the top)
+        const float z = (a.z + b.z + c.z) / 3.0f;
+        if (a.x > 0.0f) {
+            ++right;
+        } else if (z > 4.0f && z < 8.0f) {
+            ++left_buried;
+        } else {
+            ++left_open;
+        }
+    }
+    GIANT_CHECK(left_buried == 0);
+    GIANT_CHECK(left_open == 3 * 2 && right == 5 * 2);
+}
+
 GIANT_TEST("road mesh: a soft edge's vertices and its wall's carry its mark, a whole 4096 repeats of u a level; the rest and a hard edge none") {
     RoadStrip s;
     s.across = 3;
@@ -432,10 +464,15 @@ GIANT_TEST("road meshes: a road's edges are soft by its setting, hard where they
                 const bool on_other = along_x ? std::abs(p.x - 32.0f) < 2.99f : std::abs(p.z - 30.0f) < 2.99f;
                 const bool clear = along_x ? std::abs(p.x - 32.0f) > 3.01f : std::abs(p.z - 30.0f) > 3.01f;
                 const u8 level = s.soft[r * 2 + side];
+                // (On the other road the edge dips under the lowest a road lies: the level ground's
+                // 5 m and the lift, whichever of the two roads lies on top.)
+                const float lowest = 5.0f + RoadMeshes::k_lift;
                 if (on_other) {
                     GIANT_CHECK(level == 0);
+                    GIANT_CHECK(p.y < lowest - 0.004f && p.y > lowest - 0.02f);
                     ++hard_points;
                 } else if (clear) {
+                    GIANT_CHECK(p.y > lowest - 1e-4f);
                     GIANT_CHECK(level == (along_x ? k_road_soft_levels : 4u)); // (0.5 of 7 levels, rounded)
                     ++soft_points;
                 }
@@ -443,6 +480,33 @@ GIANT_TEST("road meshes: a road's edges are soft by its setting, hard where they
         }
     }
     GIANT_CHECK(soft_points > 20 && hard_points >= 8);
+    // Hard-edged roads crossing dip the same; and a road ending on another dips its whole end row.
+    {
+        world::GroundRecipe hard;
+        hard.steps = {road({{4.0, 30.0, 6.0f}, {60.0, 30.0, 6.0f}}, 0.0f), road({{32.0, 4.0, 6.0f}, {32.0, 60.0, 6.0f}}, 0.0f),
+                      road({{20.0, 30.5, 4.0f}, {20.0, 60.0, 4.0f}}, 0.0f)};
+        RoadMeshes crossing(nullptr);
+        crossing.finish(terrain, hard);
+        usize dipped = 0, end_dipped = 0, raised = 0;
+        for (const RoadStrip& s : crossing.strips(terrain, {0, 0})) {
+            const usize rows = s.along.size(), n = s.across;
+            GIANT_CHECK(s.under.size() == s.points.size());
+            if (s.under.size() != s.points.size()) continue;
+            for (usize r = 0; r < rows; ++r) {
+                for (usize c = 0; c < n; ++c) {
+                    const float y = s.points[r * n + c].y - 5.0f - RoadMeshes::k_lift;
+                    if (s.under[r * n + c] != 0) {
+                        GIANT_CHECK(std::abs(y + RoadMeshes::k_under) < 1e-4f);
+                        ++(c == 0 || c + 1 == n ? dipped : end_dipped);
+                    } else {
+                        GIANT_CHECK(y > -1e-4f && y < 3.0f * RoadMeshes::k_over + 1e-4f);
+                        raised += y > 1e-4f ? usize{1} : usize{0};
+                    }
+                }
+            }
+        }
+        GIANT_CHECK(dipped >= 8 && end_dipped >= 1 && raised > 20);
+    }
     // A hard-edged road: no flag set.
     for (const RoadStrip& s : roads.strips(terrain, {2, 1})) {
         for (const u8 level : s.soft) GIANT_CHECK(level == 0);

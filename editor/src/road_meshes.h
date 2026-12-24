@@ -56,6 +56,9 @@ struct RoadStrip {
     // the ground, 1 to k_road_soft_levels (the step's road_soft_edge; 0 where the edge lies on
     // another road).
     std::vector<u8> soft;
+    // Each point (as `points`): 1 where it lies on another road and dips under that road's surface
+    // (an edge point, or any point of a road's very end); empty: none.
+    std::vector<u8> under;
 };
 // A soft edge's mark, read by the renderer's shaders (common.slang's laid_uv): the edge's
 // vertices (and its wall's) have their u moved a whole k_road_soft_shift repeats out for each
@@ -121,6 +124,8 @@ public:
     // crossing roads' surfaces do not share a height.
     static constexpr float k_over = 0.012f;
     static constexpr u32 k_over_roads = 5;
+    // An edge lying on another road dips this far under the lowest a road's surface lies there.
+    static constexpr float k_under = 0.008f;
     // The most a point is raised over its own ground to clear the ground between points.
     static constexpr float k_most_raise = 0.25f;
     static constexpr float k_skirt = 0.35f;
