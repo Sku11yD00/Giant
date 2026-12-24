@@ -90,6 +90,7 @@ add_executable(giant_editor
   src/scatter_biomes.cpp
   src/terrain_meshes.cpp
   src/ground_relief.cpp
+  src/ground_scan.cpp
   src/terrain_brush_tool.cpp
   src/scatter_brush_tool.cpp
   src/path_draw_tool.cpp
@@ -355,7 +356,7 @@ if(GIANT_BUILD_TESTS)
     tests/test_player_keys.cpp
     tests/test_profiler.cpp
     tests/test_soundscape.cpp tests/test_look_zones.cpp
-                 src/scene_commands.cpp src/terrain_commands.cpp src/terrain_meshes.cpp src/ground_relief.cpp src/far_ground.cpp src/terrain_brush_tool.cpp src/viewport_camera.cpp
+                 src/scene_commands.cpp src/terrain_commands.cpp src/terrain_meshes.cpp src/ground_relief.cpp src/ground_scan.cpp src/far_ground.cpp src/terrain_brush_tool.cpp src/viewport_camera.cpp
                  src/scatter_brush_tool.cpp src/path_draw_tool.cpp src/road_meshes.cpp src/road_scars.cpp
     src/road_wear.cpp src/road_bake.cpp src/scatter_graph_edit.cpp src/scatter_preview.cpp
                  src/scatter_placer.cpp

@@ -512,8 +512,22 @@ an offline cooker can use it without a device.
   of its middle, about 6 cm at 2 m tiling, its last hundredths counted
   as one way: about a tenth of the ground; at 0.02 it was a fifth, and
   a scan of fine detail looked softer near the eye, with doubled spots) two ways are mixed, four where
-  two edges cross (a third rule's edge there is whole: four ways at most). The relief (GroundRelief's `relief_at`) reads its
-  image by the same rule, so a stone's colour stays on its bump, and its tiles are made again when a layer's far
+  two edges cross (a third rule's edge there is whole: four ways at most).
+  They are not mixed evenly: each way's share is weighed by how high its
+  image stands there (its brightness against its average, as a layer's
+  edge is; `terrain_patch_shares`, the same on both sides and tested on
+  the CPU's), so over most of an edge the higher stone covers the other
+  and two different stones are not seen through each other (with an
+  even mix a scan of big flat stones showed half see-through ones along
+  the edges; a height counts fully mid-edge and not at all where
+  its way ends, and the step from one way to the next widens there,
+  so a stone that reaches over a patch's rim fades out and is not cut
+  off on a line). Where an
+  edge is under 12 pixels wide the plain shares come back, all of them
+  under 4: no hard line to crawl far off. The relief keeps the plain
+  shares (its heights are mixed, not picked: within an edge a stone's
+  colour can stand on half its own bump and half the other's). The relief (GroundRelief's `relief_at`) reads its
+  image by the same patches, so inside a patch a stone's colour stays on its bump, and its tiles are made again when a layer's far
   tiling goes on or off; a layer's edge against the one under it is
   sharpened by the image as it lies there; the
   rule's numbers are pinned by a test on the CPU side and kept the same
@@ -556,6 +570,15 @@ an offline cooker can use it without a device.
   materials'). The far voxel world past the meshes keeps the terrain
   material's own `base_color`. MCP `set_terrain_layers` (undoable, replaces
   them all), `get_terrain` lists them; the scene panel edits them.
+  `set_terrain_layer_scan` makes a layer from a scan's folder
+  (`editor/src/ground_scan.*`: the images found by their names' last word,
+  the metres a repeat covers and the relief's height read from the json
+  beside them), so a scan lies at its true size without numbers looked up
+  by hand: a scan laid at twice its size is half as sharp, and a relief
+  several times too high tears its stones' sides into streaks. The walk
+  is on the main thread like the other commands' file checks, and bounded:
+  two folders down, 4096 entries, eight jsons of a megabyte at most. A
+  folder of several scans is refused, never mixed into one layer.
 - **Painted terrain layers (photoreal part 5c-1).** `world::Terrain` keeps
   a tile's paint apart from its heights: `k_paint_channels` (8) bytes a
   height sample, the weights of layers 1 to 7 (the last byte spare), with
@@ -3058,7 +3081,18 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   moon's light at night) plus a little of the sky's, brightest round the
   sun, never hiding all behind them, each fibre size given way to the map's
   mean where a pixel spans its texels (no shimmer at the horizon), off with
-  the clouds, under a shut deck and from above their height. The scene's
+  the clouds, under a shut deck and from above their height. The rainbow
+  (`Weather::rainbow`, 1 by default; `rainbow` in sky_common.slang, after the
+  clouds and fog in `under_sky`) is light added round the point opposite the
+  sun where rain falls (`Sky::rain`) in the sun's light (the cloud shadow a
+  kilometre along the ray: none under a shut deck, one in a shower's gap):
+  the bow at 40.6 to 42.4 degrees, red outside, a fainter second at 50.4 to
+  53.6 the other way round, the sky a little lighter inside the first, and what
+  is behind a band tinted a little its colour (`k_rainbow_tint`; added light alone was pastel on a blue sky); whole
+  past 1.5 km of rain, nothing before things nearer than 150 m, none by the
+  moon, with the sun down, from over the clouds or with the rain not drawn;
+  dimmed by the fog's first 600 m. No texture of its own (the cloud shadow
+  map, read once), a few lines a pixel inside the two rings. The scene's
   `sun_color` is the sun's on the ground on a clear day:
   `world::sun_above_air` puts back what the air takes at 60 degrees for
   the sky's `sun_top` and `weather_light`, so noon is not reddened twice.
@@ -7232,6 +7266,16 @@ in two textures written once, and `water.slang`'s `ripple_slope` slides
 them over still water (a tile every turn of the surf's clock, each field
 twice, crossing) and carries them down running water from two starts
 cross-faded, scaled by the water's own waves and speed.
+The foam the chop lays and the breakers' froth are drawn through one
+pattern, a square of a froth's cells (`renderer.cpp`'s `foam_pattern`:
+the distances to the nearest two of points scattered one to a grid cell,
+wrapped, giving a lace along the cells' walls, a body shaded by finer
+cells and a coarser lace; made once and written to a texture with its
+smaller levels the first frame water is drawn, 4 m a tile, read at two
+sizes with the larger turned). Over the thin half of a patch's edge only
+the lace shows, then the cells fill in toward its core; a breaker's froth
+is the same cells. A spilling lip's spray is the built-in effect
+`surf_spray`, a veil of fine puffs gone in a second, with drops.
 Physics floats bodies on the swell alone, and the camera's waterline does
 not follow the chop: both are known gaps. Not timed on a GPU yet.
 
@@ -7490,7 +7534,7 @@ editor turns one into the other). An `Effect` is a named list of up to 16
 cone round a direction, at a speed, stopping on the ground or not. A spawned
 effect runs its rates for its `duration` after its bursts; an entity's
 `EntityEffect` (on, effect name, rate scale) runs it while on, turned with
-the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, mist, splash,
+the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, surf_spray, mist, splash,
 embers, debris_chips, splinters, leaves, rain_splash, grit: a look and an effect of each name, made once per
 process) is always there; the scene's own of a name stands in for the
 built-in one (`find_particle_look`, `find_effect`), so a world can retune
@@ -13118,7 +13162,12 @@ as standing still.
   colours for diffuse, and dims the sky in reflections as much as the sky
   is hidden (for surfaces too rough for traced reflections). With nothing lit around (a
   brick just built, things the voxel world does not hold) it falls back to
-  the flat colours. Far voxels use their own light word.
+  the flat colours. A solid surface (no leaf, blade, strand or puff) whose
+  levels' voxels do not face its way (the ground at a trunk's foot) takes
+  what trust is missing from the lit voxels side on to it, each blend's
+  first level's (those facing away stay out: not a wall's other side), and
+  no brighter than the sky's light it takes the place of, so
+  shaded ground there is not lit by the sky. Far voxels use their own light word.
 - Lit views (and the voxel view, which then shows voxels with their own
   light) with `voxel_world` on; the debug view `lighting` is the lit view
   in plain white-grey, the light alone. (The voxel view without GI keeps

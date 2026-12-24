@@ -129,25 +129,37 @@ ClusterMesh merge_clusters(std::vector<ClusterMesh> parts);
 ClusterMesh build_piece_clusters(const TriangleMesh& mesh, u32 piece_triangles);
 
 // The error a merged piece counts (build_piece_clusters and simplify_part, assembly.h).
-// How large (radius, in pixels) a merged piece may be drawn: five times over. (0.4 and half the
+// How large (radius, in pixels) a merged piece may be drawn: eight times over. (0.4 and half the
 // move drew a wood's edge with 70 million triangles at 4K; at half of each it is 20 million and
-// the crowns looked the same at 40, 100 and 250 m: the owner's machine, 2026-12-08.)
-inline constexpr float k_piece_error_per_radius = 0.2f;
+// the crowns looked the same at 40, 100 and 250 m: the owner's machine, 2026-12-08. At 0.12 with
+// the move at 0.08 a Fab maple's crown has half the triangles again at 60 and 100 m and hides 90
+// in 100 of the whole crown's pixels where it hid 94: measured, 2026-12-23.)
+inline constexpr float k_piece_error_per_radius = 0.12f;
 // The fewest pieces a mesh of pieces is merged down to (its coarsest level).
 inline constexpr usize k_piece_fewest = 4;
 // The fewest triangles a merged piece is thinned to (pieces of fewer keep theirs).
 inline constexpr usize k_piece_fewest_triangles = 2;
-// And how much of the way its originals' middles moved counts: a leaf may stand eight pixels from
+// And how much of the way its originals' middles moved counts: a leaf may stand twelve pixels from
 // where the two it stands for were, about its own size there. (At a quarter, a Fab maple's far
 // crown of 15,000 leaves stayed at its second level out to 100 m, 69,000 triangles for a crown
 // 130 pixels wide, the moves and not the size holding every level back: 2026-12-23.)
-inline constexpr float k_piece_error_per_move = 0.12f;
+inline constexpr float k_piece_error_per_move = 0.08f;
 // A merged piece's own error: by its size, and by how far its originals' middles moved.
 inline float piece_error(float radius, float moved) {
     return std::max(k_piece_error_per_radius * radius, k_piece_error_per_move * moved);
 }
+// The same for an assembly's far mesh (simplify_part, assembly.h), which counts more of both: its
+// merged leaves are its finest, and a wood with more plants than there is room to draw part by
+// part shows far meshes ten metres from the eye. (At the errors above a far leaf of 0.4 m stood
+// 0.6 m from its originals and passed as five centimetres.)
+inline constexpr float k_far_piece_error_per_radius = 0.2f;
+inline constexpr float k_far_piece_error_per_move = 0.12f;
+inline float far_piece_error(float radius, float moved) {
+    return std::max(k_far_piece_error_per_radius * radius, k_far_piece_error_per_move * moved);
+}
 // The share of a pair's area the merged piece takes: spread out, fewer, larger pieces overlap
-// less than the many they stand for, so the whole of both would cover more of the screen.
+// less than the many they stand for, so the whole of both would cover more of the screen. (The
+// whole of it thickened the engine's own broadleaf to twice its cover at 350 m: 2026-12-23.)
 inline constexpr float k_piece_area_kept = 0.95f;
 
 // A skinned mesh's clusters, vertices merged only where their weights

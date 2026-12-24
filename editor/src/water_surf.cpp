@@ -76,9 +76,9 @@ void WaterSurf::update(EffectsState& effects, const Ground& ground, double level
         // (What a lip throws up as it lands: by the root of the height it fell.)
         const float speed = std::sqrt(2.0f * 9.81f * h);
         render::ParticleBurst b;
-        // (Mostly the white billows of the churned water, one in three a handful of drops.)
-        const bool drops = (seed >> 7) % 3u == 0u;
-        b.count = drops ? 9 : 3;
+        // (Half a thin veil of fine spray off the crest, half a handful of drops.)
+        const bool drops = (seed >> 7) % 2u == 0u;
+        b.count = drops ? 12 : 6;
         b.spread = 0.35f * h + 0.15f;
         // Where the lip lands: ahead of the crest by its lean and its throw, if that is still over water.
         const double on = k_lean * wavelength + k_throw * stands;
@@ -94,11 +94,11 @@ void WaterSurf::update(EffectsState& effects, const Ground& ground, double level
         b.cone_degrees = 40.0f;
         b.speed_min = 0.35f * speed;
         b.speed_max = 0.8f * speed;
-        // (Billows the wave's size: the look's own are a waterfall's, metres across.)
-        b.size_scale = drops ? 1.0f : std::clamp(0.6f * h, 0.15f, 0.7f);
+        // (The veil's puffs by the wave's size.)
+        b.size_scale = drops ? 1.0f : std::clamp(0.7f * h, 0.3f, 1.0f);
         b.ground = level - 0.02;
         b.seed = seed;
-        if (effects.add_burst(drops ? "spray" : "splash", b, EffectsState::Share::water)) {
+        if (effects.add_burst(drops ? "spray" : "surf_spray", b, EffectsState::Share::water)) {
             ++m_stats.bursts;
             ++m_stats.given;
             m_stats.spray += b.count;

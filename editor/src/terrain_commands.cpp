@@ -6,6 +6,7 @@
 #include "physics_state.h"
 #include "terrain_meshes.h"
 #include "ground_relief.h"
+#include "ground_scan.h"
 #include "road_meshes.h"
 #include "road_scars.h"
 #include "road_wear.h"
@@ -2012,6 +2013,127 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              context.record(scene_change(state, [&state, before] { state.scene.terrain.material = before; },
                                          [&state, after] { state.scene.terrain.material = after; }));
              return CommandResult::success(material_json(after));
+         }});
+
+    add(registry, state,
+        {"set_terrain_layer_scan",
+         "Makes a ground layer from a scan's folder (one image a channel, named by it: ..._Basecolor, _Normal, "
+         "_Roughness, _AO, _Displacement; PNG or JPEG; the sharpest of each), at the scan's true size: the metres a "
+         "repeat covers and how high its relief stands are read from the json beside the images (its `meta`: "
+         "scanArea or physicalSize, and height), so nothing is looked up by hand. `layer` given: that layer takes "
+         "the scan and keeps where it lies (its slope and height bands), its far tiling and patches, and nothing "
+         "else of its look (its images go, its colour becomes white so the scan shows as painted, its roughness 1 "
+         "under a roughness image); left out: a new layer over the rest, everywhere (it covers the layers under it "
+         "until its bands are set or it is painted on instead). A folder holding several scans is refused: name one "
+         "scan's own. Undoable. Returns the material, and in `scan` what was found and where the sizes came from.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", Json::array({"folder"})},
+              {"properties",
+               {{"folder", {{"type", "string"},
+                            {"minLength", 1},
+                            {"description", "The scan's folder, from the editor's working folder (its images may lie "
+                                            "up to two folders down)."}}},
+                {"layer", {{"type", "integer"},
+                           {"minimum", 0},
+                           {"maximum", world::k_max_terrain_layers - 1},
+                           {"description", "The layer that takes the scan (its place in set_terrain_layers' list, 0 "
+                                           "the first), or the count of layers for a new one. Left out: a new one."}}},
+                {"tiling", number(0.05, 1000, "Metres a repeat covers, instead of the scan's own size.")},
+                {"relief", number(0, world::k_max_terrain_relief,
+                                  "Metres its relief stands, instead of the scan's own height (0: none).")},
+                {"normal_green_down", {{"type", "boolean"},
+                                       {"description", "The normal image was made for DirectX (green pointing down "
+                                                       "the image). Default: as its name says (..._NormalDX), else "
+                                                       "false."}}}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             world::TerrainMaterial& m = state.scene.terrain.material;
+             const usize at = args.value("layer", m.layers.size());
+             if (at > m.layers.size()) {
+                 return CommandResult::failure("layer " + std::to_string(at) + ": there are only " +
+                                               std::to_string(m.layers.size()) + " layers (that count adds one)");
+             }
+             if (at == world::k_max_terrain_layers) {
+                 return CommandResult::failure("the ground has its " + std::to_string(world::k_max_terrain_layers) +
+                                               " layers already: name the one that takes the scan (`layer`)");
+             }
+             std::string error;
+             // (A path copied from a file window comes in quotes.)
+             std::string folder = args["folder"].get<std::string>();
+             const auto wrapped = [](char c) { return c == '"' || c == '\'' || c == ' ' || c == '\t'; };
+             while (!folder.empty() && wrapped(folder.back())) folder.pop_back();
+             folder.erase(0, static_cast<usize>(std::find_if_not(folder.begin(), folder.end(), wrapped) - folder.begin()));
+             if (folder.empty()) return CommandResult::failure("folder: no folder named");
+             const GroundScan scan = read_ground_scan(MeshLibrary::normalize(folder), error);
+             if (!error.empty()) return CommandResult::failure(error);
+             std::vector<std::string> notes = scan.notes;
+             for (const std::string* path : {&scan.maps.base_color, &scan.maps.normal, &scan.maps.roughness,
+                                             &scan.maps.roughness_metal, &scan.maps.occlusion, &scan.relief_map}) {
+                 // (A scene keeps no longer path: saved, it would not load again.)
+                 if (MeshLibrary::normalize(*path).size() > world::k_max_mesh_path_bytes) {
+                     return CommandResult::failure("the path of " + *path + " is longer than a scene keeps (" +
+                                                   std::to_string(world::k_max_mesh_path_bytes) + " bytes)");
+                 }
+             }
+             const bool added = at == m.layers.size();
+             world::TerrainLayer l = added ? world::TerrainLayer{} : m.layers[at];
+             // The images as painted: the layer's own colour and roughness multiply them.
+             l.base_color = {1.0f, 1.0f, 1.0f};
+             // (A layer whose plain roughness stood under an image of its own gets the plain default
+             // back when the scan brings no such image.)
+             const bool had_roughness = !l.maps.roughness.empty() || !l.maps.roughness_metal.empty();
+             const bool has_roughness = !scan.maps.roughness.empty() || !scan.maps.roughness_metal.empty();
+             if (has_roughness) l.roughness = 1.0f;
+             if (!has_roughness && had_roughness) l.roughness = world::TerrainLayer{}.roughness;
+             l.maps = {};
+             l.maps.base_color = MeshLibrary::normalize(scan.maps.base_color);
+             if (!scan.maps.normal.empty()) l.maps.normal = MeshLibrary::normalize(scan.maps.normal);
+             if (!scan.maps.roughness.empty()) l.maps.roughness = MeshLibrary::normalize(scan.maps.roughness);
+             if (!scan.maps.roughness_metal.empty()) l.maps.roughness_metal = MeshLibrary::normalize(scan.maps.roughness_metal);
+             if (!scan.maps.occlusion.empty()) l.maps.occlusion = MeshLibrary::normalize(scan.maps.occlusion);
+             l.maps.normal_green_down = args.value("normal_green_down", scan.maps.normal_green_down);
+             const char* tiling_from = added ? "default" : "kept";
+             if (args.contains("tiling")) {
+                 l.tiling = args["tiling"].get<float>();
+                 tiling_from = "given";
+             } else if (scan.tiling > 0.0f) {
+                 l.tiling = scan.tiling;
+                 tiling_from = "scan";
+             }
+             // The relief: never the height the layer had under another image (a height several
+             // times a scan's own tears its stones' sides into streaks).
+             const char* relief_from = "none";
+             l.relief = 0.0f;
+             l.relief_map = scan.relief_map.empty() ? std::string() : MeshLibrary::normalize(scan.relief_map);
+             if (l.relief_map.empty()) {
+                 if (args.value("relief", 0.0f) > 0.0f) notes.push_back("`relief` given, but there is no height image to lift the ground by: none set");
+             } else if (args.contains("relief")) {
+                 l.relief = args["relief"].get<float>();
+                 relief_from = "given";
+             } else if (scan.relief > 0.0f) {
+                 l.relief = scan.relief;
+                 relief_from = "scan";
+             }
+             const world::TerrainMaterial before = m;
+             if (added) {
+                 m.layers.push_back(std::move(l));
+             } else {
+                 m.layers[at] = std::move(l);
+             }
+             const world::TerrainMaterial after = m;
+             context.record(scene_change(state, [&state, before] { state.scene.terrain.material = before; },
+                                         [&state, after] { state.scene.terrain.material = after; }));
+             Json out = material_json(after);
+             out["scan"] = {{"layer", at},
+                            {"added", added},
+                            {"tiling", after.layers[at].tiling},
+                            {"tiling_from", tiling_from},
+                            {"relief", after.layers[at].relief},
+                            {"relief_from", relief_from},
+                            {"described_by", scan.described_by},
+                            {"notes", notes}};
+             return CommandResult::success(std::move(out));
          }});
 
     // (A setting of the view, not an edit of the ground: nothing is lifted for it.)

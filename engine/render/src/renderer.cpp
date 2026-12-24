@@ -526,7 +526,7 @@ Renderer::~Renderer() {
                                       m_histogram_readback[2]}) {
         m_device.destroy(b);
     }
-    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_sky_multi,
+    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_foam_pattern, m_sky_multi,
                                        m_sky_aerial, m_sky_aerial_through, m_sky_ambient, m_air_light}) {
         m_device.destroy(t);
     }
@@ -7561,6 +7561,103 @@ void Renderer::water_ripples(const FrameInput& frame, gpu::WaterChop& out) {
     out.on |= 2u;
 }
 
+namespace {
+// How far the foam's pattern reaches before it repeats, metres.
+constexpr float k_foam_pattern_tile = 4.0f;
+
+// The pattern foam is drawn through, a square that tiles (k_water_chop_size a side, four floats a sample):
+// cells like a froth's bubbles, from the distances to the nearest and second nearest of points scattered
+// one to a cell of a grid (wrapped). x: the lace, bright along the cells' walls (what is left of foam as it
+// thins); y: the froth's body, darker toward the walls of finer cells (thick foam is not one flat white);
+// z: a coarser lace (cells two and a half times the size), for the foam's larger tears.
+std::vector<float> foam_pattern() {
+    const u32 n = k_water_chop_size;
+    std::vector<float> out(static_cast<usize>(n) * n * 4);
+    const auto unit = [](u32 x, u32 y, u32 seed) {
+        u32 h = x * 0x8da6b343u ^ y * 0xd8163841u ^ seed * 0xcb1ab31fu;
+        h ^= h >> 15;
+        h *= 0x2c1b3c6du;
+        h ^= h >> 12;
+        h *= 0x297a2d39u;
+        h ^= h >> 15;
+        return static_cast<float>(h >> 8) * (1.0f / 16777216.0f);
+    };
+    // The nearest and second nearest points' distances at (u, v) of the square, in cells of a grid `cells` a side.
+    const auto nearest = [&unit](float u, float v, u32 cells, u32 seed, float& first, float& second) {
+        const float x = u * static_cast<float>(cells);
+        const float y = v * static_cast<float>(cells);
+        const int cx = static_cast<int>(std::floor(x));
+        const int cy = static_cast<int>(std::floor(y));
+        first = 9.0f;
+        second = 9.0f;
+        for (int j = -1; j <= 1; ++j) {
+            for (int i = -1; i <= 1; ++i) {
+                const int gx = cx + i;
+                const int gy = cy + j;
+                const u32 wx = static_cast<u32>((gx % static_cast<int>(cells) + static_cast<int>(cells)) % static_cast<int>(cells));
+                const u32 wy = static_cast<u32>((gy % static_cast<int>(cells) + static_cast<int>(cells)) % static_cast<int>(cells));
+                const float px = static_cast<float>(gx) + 0.1f + 0.8f * unit(wx, wy, seed);
+                const float py = static_cast<float>(gy) + 0.1f + 0.8f * unit(wx, wy, seed + 1u);
+                const float d = std::sqrt((px - x) * (px - x) + (py - y) * (py - y));
+                if (d < first) {
+                    second = first;
+                    first = d;
+                } else if (d < second) {
+                    second = d;
+                }
+            }
+        }
+    };
+    const auto ramp = [](float from, float to, float x) {
+        const float t = std::clamp((x - from) / (to - from), 0.0f, 1.0f);
+        return t * t * (3.0f - 2.0f * t);
+    };
+    for (u32 j = 0; j < n; ++j) {
+        for (u32 i = 0; i < n; ++i) {
+            const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(n);
+            const float v = (static_cast<float>(j) + 0.5f) / static_cast<float>(n);
+            float a = 0.0f, b = 0.0f;
+            nearest(u, v, 10u, 11u, a, b);
+            const float lace = 1.0f - ramp(0.03f, 0.2f, b - a);
+            nearest(u, v, 23u, 23u, a, b);
+            const float body = 0.55f + 0.45f * ramp(0.0f, 0.3f, b - a);
+            nearest(u, v, 4u, 37u, a, b);
+            const float coarse = 1.0f - ramp(0.04f, 0.22f, b - a);
+            float* o = out.data() + (static_cast<usize>(j) * n + i) * 4;
+            o[0] = lace;
+            o[1] = body;
+            o[2] = coarse;
+            o[3] = 1.0f;
+        }
+    }
+    return out;
+}
+} // namespace
+
+// The foam's pattern into `out`: made and written once (the first frame water is drawn), read from then on.
+void Renderer::water_foam_pattern(const FrameInput& frame, gpu::WaterChop& out) {
+    if (!frame.settings.water) return;
+    if (!m_foam_pattern_in) {
+        if (!m_foam_pattern.valid()) {
+            rhi::TextureDesc desc;
+            desc.width = k_water_chop_size;
+            desc.height = k_water_chop_size;
+            desc.format = rhi::Format::rgba32_float;
+            desc.usage = rhi::TextureUsage::sampled;
+            desc.mips = rhi::full_mip_count(k_water_chop_size, k_water_chop_size);
+            desc.name = "water: foam pattern";
+            m_foam_pattern = m_device.create_texture(desc);
+        }
+        if (!m_foam_pattern.valid()) return;
+        const std::vector<float> pattern = foam_pattern();
+        if (!write_chop_levels(m_foam_pattern, pattern)) return; // (asked again next frame)
+        m_foam_pattern_in = true;
+    }
+    out.foam = m_device.read_descriptor(m_foam_pattern);
+    out.foam_tile = k_foam_pattern_tile;
+    out.on |= 4u;
+}
+
 void Renderer::water_chop(const FrameInput& frame, gpu::WaterChop& out) {
     out = {};
     const WaterChopInput& chop = frame.water_chop;
@@ -7754,6 +7851,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         gpu::WaterChop chop{};
         water_chop(frame, chop);
         water_ripples(frame, chop);
+        water_foam_pattern(frame, chop);
         if (chop.on != 0u) {
             std::memcpy(bytes + chop_at, &chop, sizeof chop);
             m_stats.water_chop = (chop.on & 1u) != 0u;
@@ -9414,6 +9512,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     p.snow_cover = unit(sky.snow_cover);
     // (The high clouds: 5 bits in atmosphere's 3 to 7; a thin layer, a thirtieth a step. Off with the clouds.)
     p.atmosphere = (p.atmosphere & ~0xf8u) | (static_cast<u32>((settings.clouds ? unit(sky.high_clouds) : 0.0f) * 31.0f + 0.5f) << 3u);
+    p.rainbow[0] = unit(sky.rainbow);
     // (Snow blown off the ground: 8 bits in atmosphere's 8 to 15.)
     p.atmosphere = (p.atmosphere & ~0xff00u) | (static_cast<u32>(unit(sky.blown) * 255.0f + 0.5f) << 8u);
     // (Still water frozen over: 16 bits in atmosphere's 16 to 31; fine steps, as the ice's

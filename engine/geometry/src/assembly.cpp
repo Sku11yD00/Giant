@@ -130,7 +130,7 @@ TriangleMesh merge_leaves(const TriangleMesh& part, float error_limit, u32 leaf_
             for (const Vertex& v : big.corners) reach = std::max(reach, length(v.position - big.center));
             // (build_piece_clusters' measure: a merged leaf's size and how far its originals moved.)
             const float moved = std::max(a.moved + length(middle - a.center), b.moved + length(middle - b.center));
-            const float error = std::max({a.error, b.error, piece_error(reach * grow, moved)});
+            const float error = std::max({a.error, b.error, far_piece_error(reach * grow, moved)});
             if (error > error_limit) { // this pair would show: both kept
                 next.push_back(std::move(a));
                 next.push_back(std::move(b));

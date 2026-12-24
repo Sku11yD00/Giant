@@ -36,6 +36,7 @@ Json weather_json(const Weather& w) {
     return {{"cloud_cover", w.cloud_cover},
             {"cloud_density", w.cloud_density},
             {"high_clouds", w.high_clouds},
+            {"rainbow", w.rainbow},
             {"cloud_base", w.cloud_base},
             {"cloud_thickness", w.cloud_thickness},
             {"cloud_scale", w.cloud_scale},
@@ -82,6 +83,7 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                 {"cloud_cover", number(0, 1, "0 clear to 1 overcast.")},
                 {"cloud_density", number(0, 1, "How thick and dark the clouds are.")},
                 {"high_clouds", number(0, 1, "Thin ice cloud far above the rest: long wisps.")},
+                {"rainbow", number(0, 1, "How plain the rainbow is where rain falls in sunlight; 0: none.")},
                 {"cloud_base", number(100, 10000, "Metres above 0.")},
                 {"cloud_thickness", number(100, 10000, "Metres from base to top.")},
                 {"cloud_scale", number(0.25, 4, "The clouds' size (1: about 3 km across).")},
@@ -132,6 +134,7 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
              field("cloud_cover", w.cloud_cover);
              field("cloud_density", w.cloud_density);
              field("high_clouds", w.high_clouds);
+             field("rainbow", w.rainbow);
              field("cloud_base", w.cloud_base);
              field("cloud_thickness", w.cloud_thickness);
              field("cloud_scale", w.cloud_scale);
