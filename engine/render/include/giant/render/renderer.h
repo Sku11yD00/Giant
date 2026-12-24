@@ -2210,9 +2210,12 @@ struct RendererDesc {
     u32 assembly_instances = 1u << 18;
     u64 foliage_ground_bytes_per_frame = 2ull << 20;
     // The voxel world: its levels, and GPU memory for its bricks (2176
-    // bytes each; the default is 68 MiB).
+    // bytes each, and 4 KiB more each for their light). 0: by the GPU's own
+    // memory (voxel_bricks_for): 32768 (68 MiB) under 10 GiB, 49152 under
+    // 20 GiB, 65536 from there (a city of towers full of rooms wants ~48,000
+    // round the camera: the rest wait, a coarser level standing in).
     voxel::ClipmapDesc voxel_clipmap{};
-    u32 voxel_bricks = 32768;
+    u32 voxel_bricks = 0;
     // Sun shadow pages of 128 x 128 depths (64 KiB each; the default is
     // 128 MiB), made on the first frame with shadows. Room for two views
     // of what is on screen: when the sun steps, the pages in use are held
@@ -2314,6 +2317,8 @@ inline constexpr double k_skin_ball_slack_texels = 0.5;
 // for lamps' tiles (each lamp is tried against each box), more than k_skin_ball_lamp_boxes.
 inline constexpr u32 k_skin_ball_boxes = 256;
 inline constexpr u32 k_skin_ball_lamp_boxes = 32;
+// RendererDesc::voxel_bricks when 0: by the GPU's dedicated memory (bytes; 0: unknown).
+u32 voxel_bricks_for(u64 video_memory);
 
 // The picture's look as the image's last pass takes it (RenderSettings'
 // grade_*, vignette and film_grain, kept in range): for the renderer, and

@@ -36,7 +36,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gate_common import Editor, decode_png, frame_stats  # noqa: E402
+from gate_common import Editor, decode_png, frame_stats, worst_frame  # noqa: E402
 
 if os.environ.get("PROBE_SOUND") != "1":
     os.environ["SDL_AUDIO_DRIVER"] = "dummy"
@@ -290,7 +290,7 @@ def main() -> int:
                 "overflow": lf.get("overflow"), "lights": lf.get("lights"), "lamps_in_view": lf.get("lamps_in_view"),
                 "light_overflow": lf.get("light_overflow"), "hidden": lf.get("lights_hidden"), "casting": ls.get("lights"), "shadow_faces": ls.get("drawn"),
                 "shadow_culls": ls.get("culls"), "shadow_no_room": ls.get("no_room"), "shadow_waiting": ls.get("waiting"),
-                "glass": lf.get("glass"), "from_gpu": lf.get("from_gpu"), "boxes": lf.get("lamp_boxes"),
+                "glass": lf.get("glass"), "from_gpu": lf.get("from_gpu"), "boxes": lf.get("lamp_boxes"), "voxels": {k: (lf.get("voxels") or {}).get(k) for k in ("bricks", "capacity", "missing", "overflow")},
                 "shadow_small": ls.get("small"), "shadow_tiles": ls.get("tiles")}
 
     def settle(frames=90):
@@ -384,6 +384,9 @@ def main() -> int:
         fs = frame_stats(times)
         note(f"tower: {FLOORS} floors, {FLOORS * n_pieces} pieces, {FLOORS * n_lamps} lamps; placed in {place_ms:.0f} ms; "
              f"next 120 frames worst {fs.get('worst_ms')} ms, median {fs.get('median_ms')} ms")
+        slowest = worst_frame(editor.slow, editor.typicals)
+        if slowest:
+            note(f"tower placed: {slowest}")
         row({"section": "B", "floors": FLOORS, "pieces": FLOORS * n_pieces, "lamps": FLOORS * n_lamps,
              "kit_ms": kit_ms, "place_ms": place_ms, **{f"after_{k}": v for k, v in fs.items()}})
         lone_id[0] = tool("create_entity", {"name": "lone floor", "kit": "sky_floor",
@@ -790,6 +793,9 @@ def main() -> int:
                 fs = frame_stats(times)
                 note(f"complex: {COMPLEX * COMPLEX} towers ({COMPLEX * COMPLEX * FLOORS} floor placements) placed in "
                      f"{ms:.0f} ms; next frames worst {fs.get('worst_ms')} ms")
+                slowest = worst_frame(editor.slow, editor.typicals)
+                if slowest:
+                    note(f"complex placed: {slowest}")
                 for name in ("office_wall", "office_window", "corridor", "stair_up"):
                     p, lk = inside_views[name]
                     measure(f"complex_{name}", at(p), at(lk))

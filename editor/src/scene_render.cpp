@@ -1049,6 +1049,46 @@ const world::Transform& drawn_at(const SceneFrame& out, const world::Entity& e) 
     return p != nullptr ? *p : e.transform;
 }
 
+// A kit's pieces as emit makes them, each at its own place in the kit, for placing again and again
+// (only where it stands and its size differ: rebuild copies them and sets those, and counts their
+// materials' users).
+struct KitMade {
+    struct Piece {
+        u32 first_instance = 0;
+        u32 instances = 0;
+        u32 first_decal = 0;
+        u32 decals = 0;
+    };
+    std::vector<Piece> pieces;
+    std::vector<render::Instance> instances;
+    std::vector<render::Decal> decals;
+};
+
+const KitMade& kit_made(const world::Kit& kit, std::unordered_map<const world::Kit*, KitMade>& made,
+                        const render::Renderer& renderer, const MeshLibrary& meshes, SceneFrame& out) {
+    const auto [it, added] = made.try_emplace(&kit);
+    KitMade& k = it->second;
+    if (!added) return k;
+    SceneFrame::Cell scratch;
+    k.pieces.resize(kit.pieces.size());
+    for (usize i = 0; i < kit.pieces.size(); ++i) {
+        const world::KitPiece& p = kit.pieces[i];
+        KitMade::Piece& m = k.pieces[i];
+        m.first_instance = static_cast<u32>(scratch.instances.size());
+        m.first_decal = static_cast<u32>(scratch.decals.size());
+        emit(p.shape, p.mesh, p.transform, p.material, p.decal, renderer, meshes, out, scratch);
+        m.instances = static_cast<u32>(scratch.instances.size()) - m.first_instance;
+        m.decals = static_cast<u32>(scratch.decals.size()) - m.first_decal;
+    }
+    // (Made, not drawn: their materials' users are counted as they are placed.)
+    for (const render::Instance& inst : scratch.instances) {
+        if (inst.material < out.users.size()) --out.users[inst.material];
+    }
+    k.instances = std::move(scratch.instances);
+    k.decals = std::move(scratch.decals);
+    return k;
+}
+
 // Rebuilds a cell's instances and decals from its entities (and its
 // terrain tile). False if a material lost its last user (the table should
 // be compacted).
@@ -1075,6 +1115,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
     cell.slots.clear();
     cell.moved.clear();
     std::sort(cell.ids.begin(), cell.ids.end());
+    std::unordered_map<const world::Kit*, KitMade> made_kits;
     for (const world::EntityId id : cell.ids) {
         const world::Entity* e = scene.find(id);
         if (e == nullptr || !e->visible) {
@@ -1129,6 +1170,35 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
         if (out.piece_poses != nullptr) {
             const auto l = out.piece_poses->find(id);
             if (l != out.piece_poses->end()) loose = &l->second;
+        }
+        if (loose == nullptr || loose->empty()) {
+            // Whole: as made once this rebuild, placed (a tower's floors are one kit many times over).
+            const KitMade& made = kit_made(*kit, made_kits, renderer, meshes, out);
+            for (u32 i = 0; i < kit->pieces.size(); ++i) {
+                const world::KitPiece& p = kit->pieces[i];
+                const KitMade::Piece& m = made.pieces[i];
+                if (m.instances == 0 && m.decals == 0 && !p.lamp.on) continue;
+                const world::Transform t = place(at, p.transform);
+                for (u32 k = m.first_instance; k < m.first_instance + m.instances; ++k) {
+                    render::Instance inst = made.instances[k];
+                    inst.position = t.position;
+                    inst.rotation = t.rotation;
+                    if (!world::hangs(p.shape)) inst.scale = t.scale;
+                    inst.moves = moves;
+                    ++out.users[inst.material];
+                    cell.instances.push_back(inst);
+                }
+                for (u32 k = m.first_decal; k < m.first_decal + m.decals; ++k) {
+                    render::Decal decal = made.decals[k];
+                    decal.position = t.position;
+                    decal.rotation = t.rotation;
+                    decal.size = t.scale;
+                    cell.decals.push_back(decal);
+                }
+                emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1));
+            }
+            slot();
+            continue;
         }
         usize next = 0;
         for (u32 i = 0; i < kit->pieces.size(); ++i) {
@@ -1938,12 +2008,14 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
             if (out.grid.count(c) != 0) roads.push_back(c);
         }
     }
+    bool started_over = false; // (everything built at once)
     if (changes.all || scene.identity() != out.scene_identity || meshes.version() != out.meshes_version) {
         out.scene_identity = scene.identity();
         out.meshes_version = meshes.version();
         out.kits = scene.kits;
         start_over(scene, terrain, far, scatter, out);
         if (scatter != nullptr) scatter->take_changed(); // all built anyway
+        started_over = true;
     } else {
         // Terrain tiles whose mesh came, went or changed; all of them for a new look.
         for (const world::CellCoord c : ground) {
@@ -2045,6 +2117,8 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     std::vector<world::CellCoord>& rebuilt = out.rebuilt;
     rebuilt.clear();
     u32 fallen_rebuilds = 0;
+    usize rebuilt_instances = 0;
+    out.cells_waiting = 0;
     for (auto it = out.grid.begin(); it != out.grid.end();) {
         SceneFrame::Cell& cell = it->second;
         bool in_place = false; // one change in place a frame (the renderer is told of one range)
@@ -2074,11 +2148,17 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
             // whole cell.
             cell.dirty = !rebuild_moved(scene, meshes, out, cell, in_place);
         }
-        if (cell.dirty) {
+        if (cell.dirty && !started_over && rebuilt_instances >= out.rebuild_instances_per_frame &&
+            cell.waits < SceneFrame::k_cell_most_waits) {
+            ++cell.waits; // (as it was until its turn)
+            ++out.cells_waiting;
+        } else if (cell.dirty) {
             const bool fresh = cell.version == 0; // not laid out yet, even with no instances
             compact = !rebuild(scene, renderer, meshes, terrain, far, scatter, it->first, out, cell) || compact;
             layout = layout || fresh;
             rebuilt.push_back(it->first);
+            rebuilt_instances += cell.instances.size();
+            cell.waits = 0;
         }
         if (cell.ids.empty() && !cell.ground && !cell.scattered) {
             layout = true;

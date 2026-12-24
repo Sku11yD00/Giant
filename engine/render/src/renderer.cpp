@@ -652,12 +652,21 @@ void Renderer::init_relief(const rhi::GraphicsPipelineDesc& raster) {
     }
 }
 
+u32 voxel_bricks_for(u64 video_memory) {
+    constexpr u64 gib = u64{1} << 30;
+    if (video_memory >= 20 * gib) return 65536;
+    if (video_memory >= 10 * gib) return 49152;
+    return 32768;
+}
+
 bool Renderer::init() {
     m_streamer = std::make_unique<GeometryStreamer>(m_device, m_desc.geometry_pool_bytes);
     if (!m_streamer->init()) {
         return false;
     }
-    m_voxels = std::make_unique<VoxelScene>(m_device, m_desc.voxel_clipmap, m_desc.voxel_bricks);
+    const u32 bricks =
+        m_desc.voxel_bricks != 0 ? m_desc.voxel_bricks : voxel_bricks_for(m_device.adapter().dedicated_video_memory);
+    m_voxels = std::make_unique<VoxelScene>(m_device, m_desc.voxel_clipmap, bricks);
     m_store = std::make_unique<InstanceStore>(m_device);
     m_paint = std::make_unique<GroundTileStore>(m_device);
     m_foliage_heights = std::make_unique<GroundTileStore>(m_device, u64{1} << 28, 4, "foliage heights");

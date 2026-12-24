@@ -175,3 +175,132 @@ GIANT_TEST("decals: a hole's depth set, read back, refused out of range, kept an
     for (const render::Decal& d : frame.decals) redrawn = redrawn || d.depth == 3.0f;
     GIANT_CHECK(redrawn);
 }
+
+GIANT_TEST("kits: placed many times in a cell, each piece's look counted once per placement; gone, their looks go") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    world::Scene scene;
+    world::Kit kit;
+    kit.name = "desk";
+    world::KitPiece top;
+    top.transform.position = {0.0, 0.75, 0.0};
+    top.transform.scale = {1.6f, 0.05f, 0.8f};
+    world::KitPiece leg = top;
+    leg.transform.position = {0.7, 0.35, 0.3};
+    leg.transform.scale = {0.05f, 0.7f, 0.05f};
+    leg.material.base_color = {0.9f, 0.1f, 0.1f};
+    world::KitPiece lamp = top;
+    lamp.shape = world::Shape::sphere;
+    lamp.transform.position = {0.5, 1.0, 0.0};
+    lamp.lamp.on = true;
+    kit.pieces = {top, leg, lamp};
+    scene.kits.push_back(kit);
+    world::Entity plain; // something else in the cell, with the default look
+    plain.transform.position = {20.0, 0.0, 20.0};
+    scene.add(plain);
+    MeshLibrary meshes(renderer.get());
+    SceneFrame frame;
+    scene_frame(scene, *renderer, meshes, frame);
+    GIANT_CHECK(frame.materials.size() == 1);
+    std::vector<world::EntityId> desks;
+    for (int i = 0; i < 3; ++i) {
+        world::Entity e;
+        e.shape = world::Shape::kit;
+        e.kit = "desk";
+        e.transform.position = {2.0 + 3.0 * i, 0.0, 5.0};
+        e.transform.rotation = quat_from_euler({0.0f, 30.0f * float(i), 0.0f});
+        desks.push_back(scene.add(e));
+    }
+    scene_frame(scene, *renderer, meshes, frame);
+    const auto drawn = [&] {
+        usize n = 0;
+        for (const render::Instance& i : frame.instances) n += i.mesh != render::k_no_mesh ? 1 : 0;
+        return n;
+    };
+    GIANT_CHECK(drawn() == 1 + 9 && frame.lights.size() == 3);
+    GIANT_CHECK(frame.materials.size() == 2);
+    u32 red = ~0u;
+    for (u32 m = 0; m < frame.materials.size(); ++m)
+        if (frame.materials[m].base_color.x > 0.5f) red = m;
+    GIANT_CHECK(red != ~0u && frame.users[red] == 3);
+    GIANT_CHECK(frame.users[red == 0 ? 1 : 0] == 1 + 6);
+    // Each placement's pieces where the kit puts them (its leg turned with it).
+    for (int i = 0; i < 3; ++i) {
+        const world::Entity* e = scene.find(desks[static_cast<usize>(i)]);
+        const world::Transform want = place(e->transform, kit.pieces[1].transform);
+        bool found = false;
+        for (const render::Instance& inst : frame.instances) {
+            found = found || (inst.material == red && std::fabs(inst.position.x - want.position.x) < 1e-5 &&
+                              std::fabs(inst.position.z - want.position.z) < 1e-5 && inst.scale == want.scale &&
+                              std::fabs(inst.rotation.x * want.rotation.x + inst.rotation.y * want.rotation.y + inst.rotation.z * want.rotation.z + inst.rotation.w * want.rotation.w) > 0.99999f);
+        }
+        GIANT_CHECK(found);
+    }
+    // Gone: the red look loses its users (no longer drawn as such: SceneFrame compacts in time).
+    for (const world::EntityId id : desks) scene.remove(id);
+    scene_frame(scene, *renderer, meshes, frame);
+    GIANT_CHECK(drawn() == 1 && frame.lights.empty());
+    GIANT_CHECK(frame.materials.size() == 1 || frame.users[red] == 0);
+}
+
+GIANT_TEST("scene frame: many cells changed at once are rebuilt a budget's worth a frame, a scene made anew at once") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    world::Scene scene;
+    MeshLibrary meshes(renderer.get());
+    SceneFrame frame;
+    frame.rebuild_instances_per_frame = 10;
+    const auto fill = [&](double x) {
+        for (int i = 0; i < 12; ++i) {
+            world::Entity e;
+            e.transform.position = {x + i, 0.0, 0.0};
+            scene.add(e);
+        }
+    };
+    fill(0.0);
+    fill(1000.0);
+    fill(2000.0);
+    scene_frame(scene, *renderer, meshes, frame); // (the first: made anew, all at once)
+    GIANT_CHECK(frame.instances.size() >= 36 && frame.cells_waiting == 0);
+    fill(5.0 + 0.5);
+    fill(1005.5);
+    fill(2005.5);
+    usize drawn = 0;
+    for (const render::Instance& i : frame.instances) drawn += i.mesh != render::k_no_mesh ? 1 : 0;
+    GIANT_CHECK(drawn == 36);
+    scene_frame(scene, *renderer, meshes, frame);
+    GIANT_CHECK(frame.cells_waiting == 2); // one cell of 24 (past the budget), two waiting
+    scene_frame(scene, *renderer, meshes, frame);
+    GIANT_CHECK(frame.cells_waiting == 1);
+    scene_frame(scene, *renderer, meshes, frame);
+    GIANT_CHECK(frame.cells_waiting == 0);
+    drawn = 0;
+    for (const render::Instance& i : frame.instances) drawn += i.mesh != render::k_no_mesh ? 1 : 0;
+    GIANT_CHECK(drawn == 72);
+    // One waiting past k_cell_most_waits frames is rebuilt whatever comes (others changing every frame).
+    frame.rebuild_instances_per_frame = 1;
+    std::vector<world::EntityId> busy;
+    for (int k = 0; k < 40; ++k) {
+        world::Entity e;
+        e.transform.position = {5000.0 + k, 0.0, 0.0};
+        busy.push_back(scene.add(e));
+    }
+    fill(3000.0);
+    int frames = 0;
+    for (; frames < 40; ++frames) {
+        // (Something changing every frame elsewhere.)
+        world::Entity* b = scene.modify(busy[0]); // (noted as changed)
+        b->transform.position.y += 0.01;
+        scene_frame(scene, *renderer, meshes, frame);
+        if (frame.cells_waiting == 0) break;
+    }
+    GIANT_CHECK(frames <= int(SceneFrame::k_cell_most_waits) + 2);
+}

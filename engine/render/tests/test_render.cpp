@@ -13228,3 +13228,11 @@ GIANT_TEST("render: d3d12 the ground under the water's level and just over it is
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
 }
+
+GIANT_TEST("render: the voxel brick pool by the GPU's memory unless set") {
+    constexpr u64 gib = u64{1} << 30;
+    GIANT_CHECK(voxel_bricks_for(0) == 32768);       // (unknown: the least)
+    GIANT_CHECK(voxel_bricks_for(8 * gib) == 32768); // an 8 GB card
+    GIANT_CHECK(voxel_bricks_for(12 * gib) == 49152); // an RTX 3060's 12 GB
+    GIANT_CHECK(voxel_bricks_for(32 * gib) == 65536);
+}

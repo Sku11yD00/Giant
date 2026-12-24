@@ -141,6 +141,13 @@ struct SceneFrame {
     // Cells rebuilt whole a frame for fallen trees coming or going (the rest
     // wait for the next frames; moving ones are made again in place).
     u32 fallen_rebuilds_per_frame = 8;
+    // Changed cells rebuilt a frame: once this many instances are rebuilt, the rest wait for the
+    // next frames (a hundred towers placed at once come in over a few frames, not in one long
+    // one), a cell waiting more than k_cell_most_waits frames rebuilt whatever comes. Starting
+    // over (a scene loaded or made anew) builds everything at once. cells_waiting: this frame's.
+    usize rebuild_instances_per_frame = 32768;
+    static constexpr u32 k_cell_most_waits = 30;
+    u32 cells_waiting = 0;
     usize scatter_room = 0; // instances reserved once for scatter to grow into (0: not yet)
     // Where entities are drawn instead of where the scene has them (the
     // physics' poses), during a scene_frame call.
@@ -295,6 +302,7 @@ struct SceneFrame {
         u32 first = 0;
         u32 capacity = 0;
         bool placed = false;
+        u32 waits = 0; // frames it has waited to be rebuilt (rebuild_instances_per_frame)
     };
     std::unordered_map<world::CellCoord, Cell, world::CellCoordHash> grid;
     // The figures (FigureDraws): a cell for each chunk of their slots, in
