@@ -36,6 +36,29 @@ def launcher_engines():
     return found
 
 
+def registered_builds():
+    """Engine folders registered for this user (source builds, and installs made outside the launcher)."""
+    found = []
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Epic Games\Unreal Engine\Builds") as key:
+            for i in range(winreg.QueryInfoKey(key)[1]):
+                found.append(str(winreg.EnumValue(key, i)[1]))
+    except (ImportError, OSError):
+        pass
+    return found
+
+
+def engine_version(folder):
+    """(major, minor) of the engine in a folder, by its Build.version; (0, 0) when it cannot be read."""
+    try:
+        with open(os.path.join(folder, "Engine", "Build", "Build.version"), encoding="utf-8-sig") as f:
+            v = json.load(f)
+        return int(v.get("MajorVersion", 0)), int(v.get("MinorVersion", 0))
+    except (OSError, ValueError):
+        return 0, 0
+
+
 def built_engine(identifier):
     """A source build's folder by the id a project names (Windows registry), or None."""
     try:
@@ -71,6 +94,16 @@ def find_engine(project, given):
         guess = os.path.join(os.environ.get("PROGRAMFILES", r"C:\Program Files"), "Epic Games", "UE_" + wants)
         if os.path.isdir(guess):
             return guess, "the usual folder of " + wants
+    # The project names an engine that is not here: the newest one that is, if it is no older (Unreal
+    # opens an older project in a newer engine without changing its files, as long as nothing is saved).
+    try:
+        asked = tuple(int(n) for n in wants.split(".")[:2])
+    except ValueError:
+        asked = (0, 0)
+    here = [f for f in list(engines.values()) + registered_builds() if editor_cmd(f)]
+    here.sort(key=engine_version)
+    if here and engine_version(here[-1]) >= asked:
+        return here[-1], "the project names %s, which is not installed: using %d.%d" % ((wants or "no engine",) + engine_version(here[-1]))
     raise SystemExit("could not find Unreal Engine %s for this project (launcher installs: %s); give --engine FOLDER"
                      % (wants or "(none named)", ", ".join(sorted(engines)) or "none"))
 
@@ -89,6 +122,8 @@ def main(argv=None):
     project = os.path.abspath(args.project)
     if not os.path.isfile(project):
         raise SystemExit("no such project file: " + project)
+    # (Git Bash on Windows turns "/Game/..." into "C:/Program Files/Git/Game/...": taken back.)
+    args.assets = [a[a.index("/Git/") + 4:] if not a.startswith("/") and "/Git/" in a else a for a in args.assets]
     for asset in args.assets:
         if not asset.startswith("/") or ";" in asset:
             raise SystemExit('a content path starts with "/" (such as /Game/Pack/Meshes/SM_Tree) and has no ";": ' + asset)
@@ -114,6 +149,8 @@ def main(argv=None):
         done = subprocess.run(line, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=args.timeout)
     except subprocess.TimeoutExpired:
         raise SystemExit("Unreal did not finish in %d seconds (stopped)" % args.timeout)
+    except OSError as e:
+        raise SystemExit("could not start %s: %s" % (cmd, e))
     log = done.stdout.decode("utf-8", "replace")
     if not os.path.isfile(record) or os.path.getmtime(record) == before:
         sys.stdout.write("\n".join(log.splitlines()[-40:]) + "\n")
