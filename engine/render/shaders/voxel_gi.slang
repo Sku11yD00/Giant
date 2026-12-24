@@ -594,7 +594,8 @@ bool voxels_around_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, 
 // --- Reflections ----------------------------------------------------------
 
 static const uint k_reflection_steps = 48;
-static const uint k_water_reflection_steps = 32;
+static const uint k_water_reflection_steps = 36;
+static const float k_water_step = 1.0;  // voxels a step of the water's cone past its own level
 static const float k_rough_reach = 12.0; // metres, over the cone's tan
 static const float k_smooth_step = 1.25; // voxels a blended step
 
@@ -649,8 +650,9 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
     const bool capped = smooth;
     // (Never under 16 voxels of the surface's own level: a far surface's ray starts 1.5 out.)
     const float reach = max(k_rough_reach / cone_tan, 16.0 * own);
-    // (The water's cone: its longer steps reach as far in two thirds as many.)
-    const uint steps = (w.stand_ins & k_no_water) != 0u ? k_water_reflection_steps : k_reflection_steps;
+    // (The water's cone: its longer steps reach as far in two thirds as many; but from the two coarsest
+    // levels there are next to none of them to take.)
+    const uint steps = (w.stand_ins & k_no_water) != 0u && first + 2u < count ? k_water_reflection_steps : k_reflection_steps;
     for (uint s = 0; s < steps && a < 0.95; ++s) {
         const float wanted_size = max(t * cone_tan, t / 6.0);
         const float wanted = ceil(log2(max(wanted_size / voxel0, 1.0)));
@@ -698,9 +700,10 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
         // blended sample takes in a voxel either side, so its steps are longer. Not for the water
         // pass: its own surface's voxels are left out below, which the blend does not know.
         float4 met = float4(0.0, 0.0, 0.0, 0.0);
-        // (The water's cone past its own level: steps as long as a blended sample's, each as opaque as
-        // the shorter ones over the same way. A grazing ray over a sea runs through coarse bricks that hold
-        // the bed, none of them empty, all 48 steps of it: two thirds more reach from each, PC water_cost1.)
+        // (The water's cone past its own level: steps a whole voxel long, each as opaque as the shorter
+        // ones over the same way; no longer, or its single samples would step over a wall one voxel thick.
+        // A grazing ray over a sea runs through coarse bricks that hold the bed, none of them empty, all
+        // its steps: a third more reach from each, PC water_cost1.)
         const bool long_steps = (w.stand_ins & k_no_water) != 0u && used > first;
         if (smooth && used > first &&
             voxels_around_reflection(w, light, f, levels, pool, table, p + dir * t, dir, ground, at_level, used, index, met)) {
@@ -724,13 +727,13 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
                 if ((w.stand_ins & k_no_water) == 0u || !water_voxel(packed)) {
                     const uint lw = light.Load((index * k_brick_voxels + voxel) * 4);
                     const float3 lamp = voxel_lamp(w, index * k_brick_voxels + voxel);
-                    const float alpha = (long_steps ? 1.0 - pow(1.0 - k_cone_alpha, k_smooth_step / 0.75) : k_cone_alpha) * voxel_opacity(packed) * fade;
+                    const float alpha = (long_steps ? 1.0 - pow(1.0 - k_cone_alpha, k_water_step / 0.75) : k_cone_alpha) * voxel_opacity(packed) * fade;
                     color += (1.0 - a) * alpha * voxel_seen(f, packed, lw, lamp, dir);
                     a += (1.0 - a) * alpha;
                 }
             }
         }
-        t += max(t * cone_tan, size * (long_steps ? k_smooth_step : 0.75));
+        t += max(t * cone_tan, size * (long_steps ? k_water_step : 0.75));
     }
     return float4(color, a);
 }

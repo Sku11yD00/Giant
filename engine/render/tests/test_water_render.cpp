@@ -1875,6 +1875,30 @@ GIANT_TEST("water render: d3d12 still water mirrors a glowing post by the mirror
     GIANT_CHECK(reds(without, 0, 64) == 0);
     GIANT_CHECK(reds(half, 34, 47) >= 12 && reds(full, 34, 47) >= 12);
     GIANT_CHECK(reds(half, 0, 32) == 0 && reds(full, 0, 32) == 0 && reds(full, 48, 64) == 0);
+    // Seen from steeply above (30 m up, 15 m short of the post, looking down at the water at its foot), where
+    // water mirrors a fiftieth and the screen's ray and the voxel cone are not traced at all (water.slang's
+    // traced_share): the mirrored view's image is still there, its fiftieth of the post's glow.
+    {
+        const auto redness = [](const std::vector<u8>& image) {
+            u64 sum = 0;
+            for (usize i = 0; i + 3 < image.size(); i += 4) {
+                sum += static_cast<u64>(std::max(0, int{image[i]} - std::max(int{image[i + 1]}, int{image[i + 2]})));
+            }
+            return sum;
+        };
+        const auto view_was = frame.view;
+        frame.view.position = origin + DVec3{6.0, 30.0, -25.0};
+        frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.148f);
+        const u64 steep_with = redness(draw());
+        GIANT_CHECK(renderer->last_stats().planar_water);
+        frame.settings.planar_water = false;
+        const u64 steep_without = redness(draw());
+        frame.settings.planar_water = true;
+        frame.view = view_was;
+        std::printf("    from steeply above: redness %llu with water's mirror, %llu without\n",
+                    static_cast<unsigned long long>(steep_with), static_cast<unsigned long long>(steep_without));
+        GIANT_CHECK(steep_with >= steep_without + 40);
+    }
     // Past its reach the mirrored view draws nothing, and where it drew nothing the water
     // keeps what it had: with the sky on (the image's sky is not taken for something
     // drawn) and the screen's reflections, the post, 40 m off with a reach of 20 m, shows

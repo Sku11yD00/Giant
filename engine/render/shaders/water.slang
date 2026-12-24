@@ -1996,9 +1996,10 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float3 seen = light.Load(int3(bent_px, 0)).rgb;
     // The sun (or the moon) here: its shadows and the clouds'.
     const float3 l = f.sun_direction.xyz;
-    // (The 2 x 2 filter with no soft edge: on water a shadow's edge is broken up by its waves, and the
-    // softened 3 x 3 was 0.65 ms of a screen of sea, PC water_cost2.)
-    float sun = have && (parts_off & k_off_shadows) == 0u ? sun_visibility(e.shadows, p, float3(0.0, 1.0, 0.0), l, footprint * shown_pixels(f), false, false) : 1.0;
+    // (The 2 x 2 filter with no soft edge where there are waves: they break a shadow's edge up, and the
+    // softened 3 x 3 was 0.65 ms of a screen of sea, PC water_cost2. Ice and waveless water keep the soft one.)
+    const bool soft_shadow = frozen > 0.0 || look.waves <= 0.0;
+    float sun = have && (parts_off & k_off_shadows) == 0u ? sun_visibility(e.shadows, p, float3(0.0, 1.0, 0.0), l, footprint * shown_pixels(f), soft_shadow, soft_shadow) : 1.0;
     if (sky_on && (parts_off & k_off_shadows) == 0u) {
         sun *= cloud_shadow(sky, p);
     }
@@ -2297,8 +2298,10 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // fortieth of the pixel and more, wholly by a twentieth: seen from steeply above, through foam or at
     // the water's thin edge, a hill's reflection in place of the sky's is a few hundredths of the pixel,
     // and its cone a third of the water pass, PC water_cost1. Ice mirrors by its own share.)
-    const float traced_share = frozen > 0.0 ? 1.0 : smoothstep(k_traced_from, 2.0 * k_traced_from, fresnel * edge * (1.0 - foam));
-    const bool mirror_shows = foam < 0.95 && traced_share > 0.0;
+    // (The mirrored view's image is no part of it: that is there to its full share at any angle.)
+    const float traced_share = lerp(smoothstep(k_traced_from, 2.0 * k_traced_from, fresnel * edge * (1.0 - foam)), 1.0, frozen);
+    const bool mirror_shows = foam < 0.95;
+    const bool traced_shows = mirror_shows && traced_share > 0.0;
     // The mirror: the sky along it (its air alone; the sun's disc is the
     // glint), or the flat hemisphere without the sky; a cone through the
     // lit voxel world in front of that where the screen will not show it.
@@ -2493,12 +2496,12 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     }
     int2 hit_px = int2(0, 0);
     float trust = 0.0;
-    const bool on_screen = planar < 0.999 && mirror_shows && have && (e.reflect_on & 2u) != 0u && screen_ray(f, depth, p + float3(0.0, 2.0 * footprint * max(-v.y, 0.05), 0.0), r_up, hit_px, trust)
+    const bool on_screen = planar < 0.999 && traced_shows && have && (e.reflect_on & 2u) != 0u && screen_ray(f, depth, p + float3(0.0, 2.0 * footprint * max(-v.y, 0.05), 0.0), r_up, hit_px, trust)
                            && trust > 0.0 && light.Load(int3(hit_px, 0)).a > 0.0;
     if (!on_screen) {
         trust = 0.0;
     }
-    if (planar < 0.999 && mirror_shows && have && (e.reflect_on & 1u) != 0u && e.gi_on != 0u && trust < 0.99) {
+    if (planar < 0.999 && traced_shows && have && (e.reflect_on & 1u) != 0u && e.gi_on != 0u && trust < 0.99) {
         VoxelWorld w;
         w.pool = e.voxel_pool;
         w.table = e.voxel_table;
@@ -2587,16 +2590,18 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     float through = 1.0;
     float3 color = own;
     float3 air = float3(0.0, 0.0, 0.0);
-    // (Worked out once, over nothing: the water's own light then comes through it dimmed by `through`
-    // and with the air's added. Each of the two worked out a second time over the water's light was
-    // 0.4 ms of a screen of sea, PC water_cost2.)
+    // (Twice over, 0.4 ms of a screen of sea, PC water_cost2; but not from one: the air tints what is behind
+    // it by colour, and falling drops hide it, which `through` alone does not say.)
     if (sky_on && (parts_off & k_off_air) == 0u) {
-        air = under_sky_lit(sky, e, f, air, v, distance, uint2(pixel), through);
+        float unused;
+        color = under_sky_lit(sky, e, f, color, v, distance, uint2(pixel), through);
+        air = under_sky_lit(sky, e, f, air, v, distance, uint2(pixel), unused);
     }
     if (have && (parts_off & k_off_air) == 0u) {
-        air = apply_dust(e, f, air, v, distance, through);
+        float unused = 1.0;
+        color = apply_dust(e, f, color, v, distance, through);
+        air = apply_dust(e, f, air, v, distance, unused);
     }
-    color = own * through + air;
     // What lies under it already holds the air in front of it (and the
     // little more to the bed): that air's light taken off, the rest dimmed
     // by the water.
