@@ -892,12 +892,140 @@ def main() -> int:
                 shot("edge_close_hard", [b["x"] - 1, 1.0, b["z"] - 6.5], [b["x"] + 3, 0, b["z"] - 3.5])
                 shot("edge_above_hard", [b["x"], 6, b["z"] - 3.6], [b["x"] + 0.5, 0, b["z"] - 3.5])
 
+    def section_p():
+        """Pictures of roads wearing real road textures, where they cross (a real GPU): TRAILS_ROADS names a
+        folder beside the probe with one folder a road surface, TRAILS_FAB the ground scans as in N (all local
+        test files, never committed)."""
+        fab = os.environ.get("TRAILS_FAB", "")
+        roads_dir = os.environ.get("TRAILS_ROADS", "")
+        if not real or not roads_dir:
+            row("P skipped", why="no real GPU" if not real else "TRAILS_ROADS not set")
+            return
+        here = os.path.dirname(os.path.abspath(__file__))
+
+        def find(folder, words, never=()):
+            for root, _, names in os.walk(folder):
+                for name in sorted(names):
+                    low = name.lower()
+                    if (low.endswith((".png", ".jpg", ".jpeg", ".tga")) and any(w in low for w in words)
+                            and not any(w in low for w in never)):
+                        return os.path.relpath(os.path.join(root, name), here).replace("\\", "/")
+            return ""
+
+        def maps_of(folder):
+            col = find(folder, ("basecolor", "base_color", "albedo", "diffuse", "_color", "_bc.", "_d."))
+            if not col:
+                return None
+            maps = {"base_color": col}
+            packed = find(folder, ("ormh", "_orm", "_arm", "occlusionroughnessmetal"))
+            for key, words, never in (("normal", ("normal", "_n.", "_nrm"), ()),
+                                      ("roughness", ("roughness", "_r."), ("ormh", "_orm")),
+                                      ("occlusion", ("_ao", "ambient", "occlusion"), ("ormh", "_orm", "roughnessmetal")),
+                                      ("metallic", ("metallic", "metalness"), ("ormh", "_orm", "roughnessmetal"))):
+                got = find(folder, words, never)
+                if got:
+                    maps[key] = got
+            if packed and "roughness" not in maps:
+                maps["roughness_metal"] = packed
+                maps.setdefault("occlusion", packed)
+            return maps
+        base = os.path.join(here, roads_dir)
+        looks = {}
+        for name in sorted(os.listdir(base)):
+            if os.path.isdir(os.path.join(base, name)):
+                maps = maps_of(os.path.join(base, name))
+                row(f"P maps {name}", maps=maps)
+                if maps:
+                    looks[name] = maps
+        if not looks:
+            problems.append("P: no road textures found")
+            return
+        ground(size=256)
+        layers = []
+        if fab and os.path.isdir(os.path.join(here, fab)):
+            for name in sorted(os.listdir(os.path.join(here, fab))):
+                folder = os.path.join(here, fab, name)
+                if os.path.isdir(folder) and any(w in name.lower() for w in ("forest", "gravel")):
+                    got = maps_of(folder)
+                    if got:
+                        layers.append({"base_color": [1, 1, 1], "tiling": 2.0,
+                                       "maps": {k: v for k, v in got.items() if k in ("base_color", "normal", "roughness", "occlusion")}})
+        if len(layers) >= 2:
+            try:
+                tool("set_terrain_layers", {"layers": layers[:2]})
+            except Exception as error:
+                row("P ground scans refused", why=str(error)[:160])
+        main_path = [{"x": -220 + 11 * k, "z": 50 * math.sin(k * 0.22), "width": 7} for k in range(41)]
+        side_path = [{"x": 20 + 25 * math.sin(k * 0.25), "z": -210 + 10.5 * k, "width": 5} for k in range(41)]
+        slant_path = [{"x": -150 + 6 * k, "z": -120 + 5.0 * k, "width": 6} for k in range(41)]
+        b = main_path[14]
+
+        def roads(first, second, tiling=4.0, soft=1.0, third=None):
+            def look(name):
+                return {"color": [1, 1, 1], "roughness": 0.8, "tiling": tiling, "maps": looks[name], "soft_edge": soft}
+            out = [{"kind": "path", "name": "main road", "path": main_path, "surface": "road", "layer": 1,
+                    "falloff": 6, "road": look(first)},
+                   {"kind": "path", "name": "side road", "path": side_path, "surface": "road", "layer": 1,
+                    "falloff": 6, "road": look(second)}]
+            if third:
+                out.append({"kind": "path", "name": "slant road", "path": slant_path, "surface": "road", "layer": 1,
+                            "falloff": 6, "road": look(third)})
+            return out
+
+        def shot(name, position, look):
+            h = heights([[position[0], position[2]], [look[0], look[2]]])
+            eye = [position[0], (h[0] or 0) + position[1], position[2]]
+            tool("set_camera", {"position": eye, "look_at": [look[0], (h[1] or 0) + 0.2, look[2]]})
+            time.sleep(2.0)
+            editor.hover(90)
+            tool("capture_screenshot", {"max_width": 1920, "file_name": f"tex_{name}"})
+            row(f"P {name}", gpu_ms=gpu(), frames=frames(60))
+        tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
+        names = sorted(looks)
+        first_set = True
+        for at, name in enumerate(names):
+            try:
+                _, ms = timed("set_ground_recipe", {"steps": roads(name, name, third=name)})
+            except Exception as error:
+                problems.append(f"P: {name} refused: {str(error)[:160]}")
+                continue
+            row(f"P roads {name}", ms=round(ms))
+            time.sleep(8.0 if first_set else 5.0)  # (the images arrive)
+            first_set = False
+            shot(f"{name}_cross_above", [5, 22, -50], [5.5, 0, -49])
+            shot(f"{name}_cross_close", [-6, 3, -62], [5, 0, -49])
+            shot(f"{name}_cross_walk", [-22, 1.7, -46.5], [10, 0, -49])
+            shot(f"{name}_cross_feet", [1, 1.2, -55], [6, 0, -49])
+            shot(f"{name}_edge_close", [b["x"] - 1, 1.0, b["z"] - 6.5], [b["x"] + 3, 0, b["z"] - 3.5])
+            shot(f"{name}_along", [main_path[10]["x"], 1.7, main_path[10]["z"] - 3], [b["x"], 0, b["z"] - 3])
+            shot(f"{name}_far", [b["x"] - 60, 30, b["z"] - 150], [b["x"] + 40, 0, b["z"]])
+            if at == 0:
+                tool("set_ground_recipe", {"steps": roads(name, name, soft=0.0, third=name)})
+                time.sleep(2.0)
+                shot(f"{name}_cross_above_hard", [5, 22, -50], [5.5, 0, -49])
+                tool("set_ground_recipe", {"steps": roads(name, name, tiling=1.5, third=name)})
+                time.sleep(2.0)
+                shot(f"{name}_cross_above_tiling1p5", [5, 22, -50], [5.5, 0, -49])
+                shot(f"{name}_cross_feet_tiling1p5", [1, 1.2, -55], [6, 0, -49])
+        if len(names) >= 2:  # two different surfaces meeting
+            for first, second in ((names[0], names[-1]), (names[-1], names[0])):
+                tool("set_ground_recipe", {"steps": roads(first, second, third=second)})
+                time.sleep(5.0)
+                shot(f"mix_{first}_x_{second}_above", [5, 22, -50], [5.5, 0, -49])
+                shot(f"mix_{first}_x_{second}_close", [-6, 3, -62], [5, 0, -49])
+        # where the slanted road meets the main one (a crossing at an angle): found by the nearest points
+        best = min(((p["x"] - q["x"]) ** 2 + (p["z"] - q["z"]) ** 2, p) for p in slant_path for q in main_path)[1]
+        tool("set_ground_recipe", {"steps": roads(names[0], names[0], third=names[0])})
+        time.sleep(4.0)
+        shot("slant_cross_above", [best["x"], 24, best["z"] - 1], [best["x"] + 0.5, 0, best["z"]])
+        shot("slant_cross_close", [best["x"] - 12, 3, best["z"] - 10], [best["x"], 0, best["z"]])
+
     try:
         info = tool("get_engine_info")
         row("start", adapter=info.get("adapter"), backend=info.get("backend"), version=info.get("version"))
         for letter, fn in (("A", section_a), ("B", section_b), ("C", section_c), ("D", section_d),
                            ("E", section_e), ("F", section_f), ("G", section_g), ("H", section_h),
-                           ("I", section_i), ("J", section_j), ("K", section_k), ("L", section_l), ("M", section_m), ("N", section_n), ("O", section_o)):
+                           ("I", section_i), ("J", section_j), ("K", section_k), ("L", section_l), ("M", section_m), ("N", section_n), ("O", section_o), ("P", section_p)):
             if letter in sections:
                 safe(letter, fn)
         errors = [line for line in tool("get_log").get("lines", []) if "error" in str(line).lower()][:20]
