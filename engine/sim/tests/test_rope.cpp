@@ -3,6 +3,8 @@
 // blast, sleeps when still, and its work stays bounded.
 #include "giant/sim/rope.h"
 
+#include "giant/core/text_files.h"
+
 #include "giant_test.h"
 
 #include <algorithm>
@@ -650,14 +652,17 @@ GIANT_TEST("rope stress: lines strung every which way over pitched roofs end in 
 #else
     u32 roofs = 8; // (a checked build steps a hundred times slower)
 #endif
-    if (const char* asked = std::getenv("GIANT_ROPE_ROOFS")) roofs = static_cast<u32>(std::clamp(std::atoi(asked), 1, static_cast<int>(k_max_rope_solids / 5)));
+    // (Read as the engine reads them: not by the getenv one compiler warns of.)
+    if (const std::string asked = environment_path("GIANT_ROPE_ROOFS").string(); !asked.empty()) {
+        roofs = static_cast<u32>(std::clamp(std::atoi(asked.c_str()), 1, static_cast<int>(k_max_rope_solids / 5)));
+    }
     RopeSettingsSim sim;
     sim.max_simulated = roofs;
     sim.max_points = roofs * k_max_rope_points;
     sim.distance = 1.0e6;
     Ropes ropes(sim);
     u32 seed = 12345u;
-    if (const char* asked = std::getenv("GIANT_ROPE_SEED")) seed = static_cast<u32>(std::atoll(asked));
+    if (const std::string asked = environment_path("GIANT_ROPE_SEED").string(); !asked.empty()) seed = static_cast<u32>(std::atoll(asked.c_str()));
     const auto rnd = [&](float lo, float hi) {
         seed = seed * 1664525u + 1013904223u;
         return lo + (hi - lo) * (static_cast<float>(seed >> 8) / 16777216.0f);
