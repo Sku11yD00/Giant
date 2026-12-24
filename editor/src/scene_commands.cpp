@@ -1399,18 +1399,20 @@ world::KitPiece piece_from(const Entity& e) {
 // drawing them would (built-in shapes, and meshes whose file has uvs).
 void request_scene_textures(EditorState& state) {
     if (state.textures == nullptr) return;
-    // Skin's own maps: its detail normals, and its displacement when it has relief to push
-    // (as scene_render's material_index asks).
+    // Skin's own maps: its detail normals, its displacement when it has relief to push and
+    // its transmission map when it lets light through (as scene_render's material_index asks).
     const auto skin_maps = [](const world::Material& m) {
         return m.skin && !m.eye &&
                (!m.skin->detail_normal.empty() ||
-                (!m.skin->displacement.empty() && m.skin->relief_levels > 0 && m.skin->displacement_depth > 0.0f));
+                (!m.skin->displacement.empty() && m.skin->relief_levels > 0 && m.skin->displacement_depth > 0.0f) ||
+                (!m.skin->transmission_map.empty() && m.skin->transmission > 0.0f));
     };
     const auto ask_skin = [&](const world::SkinLook& s) {
         if (!s.detail_normal.empty()) state.textures->request(s);
         if (!s.displacement.empty() && s.relief_levels > 0 && s.displacement_depth > 0.0f) {
             state.textures->request_displacement(s);
         }
+        if (!s.transmission_map.empty() && s.transmission > 0.0f) state.textures->request_transmission(s);
     };
     // Hair cards' own maps (Character Creator's flow, root and ID maps), the same way.
     const auto hair_maps = [](const world::Material& m) {

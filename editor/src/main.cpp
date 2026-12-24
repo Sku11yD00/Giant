@@ -2223,6 +2223,10 @@ int run(const Options& options) {
             }
             ropes.set_bodies(hit_targets.shapes(), state.camera.position, play.playing() ? &walker : nullptr);
         }
+        {
+            const editor::RopeState::Poses* const moved[] = {&physics.poses(), &swing.poses()};
+            ropes.set_movers(state.scene, moved, state.camera.position);
+        }
         ropes.update(weather.wind(), state.camera.position, game_delta, state.scene.terrain.empty() ? nullptr : &rope_ground);
         mark(editor::FramePhase::cloth);
         editor::event_effects_frame(state, game_delta); // this frame's dust thrown up, running feet
