@@ -1,0 +1,18 @@
+L noon sealed wall 0.1 m: scene -4.93 stops (+0.65 vs the 1 m box), picture lum 0.1308
+L noon sealed wall 0.25 m: scene -5.08 stops (+0.50 vs the 1 m box), picture lum 0.1525
+L noon sealed wall 0.5 m: scene -5.48 stops (+0.10 vs the 1 m box), picture lum 0.1442
+L noon sealed wall 1.0 m: scene -5.58 stops (+0.00 vs the 1 m box), picture lum 0.1437
+L low_east sealed wall 0.1 m: scene -6.04 stops (+0.79 vs the 1 m box), picture lum 0.1386
+L low_east sealed wall 0.25 m: scene -6.08 stops (+0.75 vs the 1 m box), picture lum 0.1441
+L low_east sealed wall 0.5 m: scene -7.37 stops (-0.54 vs the 1 m box), picture lum 0.0424
+L low_east sealed wall 1.0 m: scene -6.83 stops (+0.00 vs the 1 m box), picture lum 0.0614
+L low_south_west sealed wall 0.1 m: scene -5.62 stops (+0.93 vs the 1 m box), picture lum 0.1357
+L low_south_west sealed wall 0.25 m: scene -5.70 stops (+0.85 vs the 1 m box), picture lum 0.1498
+L low_south_west sealed wall 0.5 m: scene -5.95 stops (+0.60 vs the 1 m box), picture lum 0.1287
+L low_south_west sealed wall 1.0 m: scene -6.55 stops (+0.00 vs the 1 m box), picture lum 0.0844
+W noon: outside scene -2.482402801513672 stops, inside -5.213329315185547: 2.73 stops apart; eye +0.01 out / +2.74 in (+2.73); settles 10.44 s going in, 0.0 s coming out; under-shoot coming out -0.05; start/end outside differ -0.13; frames median 8.33 p99 9.05 worst 9.6 hitches 0
+W noon_run: outside scene -2.4827311038970947 stops, inside -5.213290214538574: 2.73 stops apart; eye +0.01 out / +2.74 in (+2.73); settles 4.33 s going in, 0.75 s coming out; under-shoot coming out -0.01; start/end outside differ -0.13; frames median 8.34 p99 9.02 worst 9.2 hitches 0
+W noon: room still for 60 frames, scene stops spread 0.000
+W noon: room lum 0.1521 clipped 0.0 crushed 0.0 blue/red 0.544; looking out: doorway clipped 0.002, wall lum 0.2231; back room lum 0.1514
+
+PROBLEMS:
