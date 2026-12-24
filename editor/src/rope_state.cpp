@@ -141,7 +141,12 @@ geometry::SkinnedTriangleMesh rope_mesh(const sim::Ropes::Line& line) {
     return out;
 }
 
-RopeState::RopeState(render::Renderer* renderer) : m_renderer(renderer) {}
+RopeState::RopeState(render::Renderer* renderer) : m_renderer(renderer) {
+    // (The bodies given each frame: room for a crowd from the start, nothing made on the frame one walks in.)
+    m_characters.reserve(256);
+    m_bodies.reserve(256);
+    m_capsules.reserve(4096);
+}
 
 RopeState::~RopeState() {
     if (m_renderer == nullptr) return;
@@ -273,6 +278,46 @@ void RopeState::pose(Drawn& d, const sim::Ropes::Line& line) {
         d.sent = line.version();
         ++m_poses;
     }
+}
+
+void RopeState::set_bodies(const sim::HitShapes& characters, const DVec3& camera, const sim::RopeCapsule* player) {
+    m_bodies.clear();
+    m_capsules.clear();
+    if (m_wanted.empty()) { // no ropes: nothing to keep out of
+        m_ropes.set_bodies({}, {});
+        return;
+    }
+    // (A rope further than this from the camera does not move: a body near it is not asked about.)
+    const double reach = static_cast<double>(m_ropes.settings().distance);
+    // (The player first: a line with more limbs about it than it minds leaves out the last given.)
+    if (player != nullptr) {
+        sim::RopeBody body;
+        body.center = (player->a + player->b) * 0.5;
+        const DVec3 span = player->b - player->a;
+        body.radius = 0.5f * static_cast<float>(std::sqrt(span.x * span.x + span.y * span.y + span.z * span.z)) + player->radius;
+        body.first = 0;
+        body.count = 1;
+        body.id = ~u64{0}; // (no entity's)
+        m_capsules.push_back(*player);
+        m_bodies.push_back(body);
+    }
+    characters.all(m_characters);
+    for (const sim::HitShapes::Bounded& c : m_characters) {
+        const DVec3 d = c.center - camera;
+        const double beyond = reach + c.radius;
+        if (c.character->capsules.empty() || !(d.x * d.x + d.y * d.y + d.z * d.z < beyond * beyond)) continue;
+        // (No more than there is room for: nothing grows in a frame. A crowd past it is not kept out.)
+        if (m_bodies.size() >= m_bodies.capacity() || m_capsules.size() + c.character->capsules.size() > m_capsules.capacity()) continue;
+        sim::RopeBody body;
+        body.center = c.center;
+        body.radius = static_cast<float>(c.radius);
+        body.first = static_cast<u32>(m_capsules.size());
+        body.count = static_cast<u32>(c.character->capsules.size());
+        body.id = c.owner;
+        for (const sim::HitCapsule& capsule : c.character->capsules) m_capsules.push_back({capsule.a, capsule.b, capsule.radius});
+        m_bodies.push_back(body);
+    }
+    m_ropes.set_bodies(m_bodies, m_capsules);
 }
 
 void RopeState::update(const WindState& wind, const DVec3& camera, double seconds, const sim::Ropes::Ground* ground) {

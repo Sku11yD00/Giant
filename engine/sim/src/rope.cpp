@@ -27,6 +27,17 @@ constexpr u32 k_reach_rounds = 32;        // passes along and back that see to i
 constexpr float k_max_blast_speed = 30.0f; // m/s a blast gives a line at most
 constexpr float k_ground_grip = 0.5f;     // share of its slide a point on the ground loses a step
 constexpr float k_ground_hold = 0.6f;     // how hard it holds still on the ground (of its weight)
+constexpr float k_body_hair = 0.002f;     // metres: a point this far inside a body's capsule or less lies on it
+constexpr u32 k_body_rounds = 4;          // more passes of the bodies as a step ends, while one still moves a point
+constexpr float k_body_lying = 0.02f;     // metres over the ground or less, a piece a limb meets is lying on it
+constexpr float k_body_stood = 0.5f;      // of the way from a limb's middle to a lying piece, squared: more of it downward, the limb stands on it
+constexpr float k_body_side = 0.25f;      // of a limb's reach, squared: a piece that began a step this far from its middle or more keeps that side of it
+constexpr float k_body_tight = 0.97f;     // of its length taken by the straight runs between all it touches: a line that has no more to give a body
+constexpr float k_body_whole = 1.25f;     // of its whole length a line is never left, whatever holds it
+constexpr u32 k_body_last = 6;            // passes of the bodies' last word
+constexpr float k_body_by = 0.01f;        // metres from a limb's skin a piece still counts as touching it
+constexpr float k_body_stretch = 1.1f;    // of its length a piece may be left as a step ends, laid round a body, before it is taken through it
+constexpr float k_body_carry = 0.25f;     // metres: pushed further by a body in a step, it gains no speed from it
 constexpr float k_lift = 0.005f;          // metres: lifted further by the ground in a step, it gains no speed from it
 constexpr u32 k_look_steps[2] = {97, 61}; // steps between looks at where it lies (two spans, so no swing keeps time with both)
 constexpr float k_look_still = 0.01f;     // metres: no point further from where it lay at the last look: it rests
@@ -51,6 +62,34 @@ Quat turn_between(const Vec3& from, const Vec3& to) {
     }
     const Vec3 c = cross(from, to);
     return normalize(Quat{c.x, c.y, c.z, 1.0f + d});
+}
+
+// Where two segments (p0 to p1, a to b) come nearest each other: how far along each, 0 to 1.
+void nearest_on(const Vec3& p0, const Vec3& p1, const Vec3& a, const Vec3& b, float& s, float& t) {
+    const Vec3 d1 = p1 - p0, d2 = b - a, w = p0 - a;
+    const float aa = dot(d1, d1), ee = dot(d2, d2), f = dot(d2, w);
+    s = 0.0f;
+    t = 0.0f;
+    if (aa <= 1e-12f && ee <= 1e-12f) return;
+    if (aa <= 1e-12f) {
+        t = std::clamp(f / ee, 0.0f, 1.0f);
+        return;
+    }
+    const float c1 = dot(d1, w);
+    if (ee <= 1e-12f) {
+        s = std::clamp(-c1 / aa, 0.0f, 1.0f);
+        return;
+    }
+    const float bb = dot(d1, d2), denom = aa * ee - bb * bb;
+    s = denom > 1e-12f ? std::clamp((bb * f - c1 * ee) / denom, 0.0f, 1.0f) : 0.0f;
+    t = (bb * s + f) / ee;
+    if (t < 0.0f) {
+        t = 0.0f;
+        s = std::clamp(-c1 / aa, 0.0f, 1.0f);
+    } else if (t > 1.0f) {
+        t = 1.0f;
+        s = std::clamp((bb - c1) / aa, 0.0f, 1.0f);
+    }
 }
 
 } // namespace
@@ -111,6 +150,10 @@ Ropes::Line::Line(const world::RopeSettings& settings, const Vec3& down) : m_set
     m_snapshot.resize(n);
     m_scratch.resize(n);
     m_safe.resize(n);
+    m_pressed_at.assign(n, 0);
+    m_pressed_out.assign(n, Vec3{});
+    m_laid.assign(n, Vec3{});
+    m_capsules.reserve(k_max_line_capsules);
     m_inverse_mass.assign(n, 1.0f / (m_settings.weight * m_spacing));
     m_floor.assign(n, k_no_floor);
     for (u32 i = 0; i < n; ++i) m_rest[i] = Vec3{m_spacing * static_cast<float>(i), 0.0f, 0.0f};
@@ -132,9 +175,10 @@ void Ropes::Line::reset(const Vec3& down_in) {
     m_low = k_no_low;
     m_grounded = 0;
     m_touching = 0;
+    m_pressed = 0;
+    m_tight = false;
     m_placed = true;
     m_solids_stale = true;
-    m_time = 0.0f;
     m_run = {1.0f, 0.0f, 0.0f};
     m_turn = {};
     bound();
@@ -451,7 +495,124 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
         }
         return against;
     };
+    // Bodies' limbs (capsules) keep out the line's pieces, not only its points: an arm thinner than a piece is
+    // long does not pass between two of them. Where a piece comes nearest a limb's middle line both its ends are
+    // moved, by how near each is to that place, so the place itself ends on the limb's skin.
+    float body_shove = 0.0f; // the farthest a pass of the bodies moved a point
+    // A point pushed gains the speed of the push (a limb carries it along) unless the push is far (a capsule that
+    // came down over it): then none. It does not grip them.
+    // (`to`: how far along its way since the last step each limb is taken to be, 0 to 1: a limb that came far
+    // is brought up in stages through a step's passes, the rope carried before it at each, as a slow limb
+    // carries it.)
+    const auto on_bodies = [&](float to) {
+        u32 against = 0;
+        body_shove = 0.0f;
+        if (m_capsules.empty()) return against;
+        m_pressed_at.assign(n, 0);
+        for (const Capsule& given : m_capsules) {
+            Capsule c = given;
+            c.a = given.was_a + (given.a - given.was_a) * to;
+            c.b = given.was_b + (given.b - given.was_b) * to;
+            const float r = c.radius + half;
+            for (u32 i = 0; i + 1 < n; ++i) {
+                const float w0 = m_inverse_mass[i], w1 = m_inverse_mass[i + 1];
+                if (w0 == 0.0f && w1 == 0.0f) continue;
+                float along = 0.0f, on_limb = 0.0f;
+                nearest_on(m_points[i], m_points[i + 1], c.a, c.b, along, on_limb);
+                const Vec3 at = m_points[i] + (m_points[i + 1] - m_points[i]) * along;
+                const Vec3 on = c.a + (c.b - c.a) * on_limb;
+                const Vec3 gap = at - on;
+                // Lying on the ground it cannot leave downward (the ground would lift it back into the limb, a foot
+                // set on it): it leaves along the ground, and which side it began on is judged along the ground.
+                const u32 low = dot(m_points[i], up) - m_floor[i] < dot(m_points[i + 1], up) - m_floor[i + 1] ? i : i + 1;
+                const bool lying = m_floor[low] > 0.5f * k_no_floor && dot(m_points[low], up) - m_floor[low] - half < k_body_lying;
+                const auto flat = [&](const Vec3& v) { return lying ? v - up * dot(v, up) : v; };
+                // (And a limb set down on top of it stands on it, as a foot does on a rope: it is not ploughed
+                // along, nor fetched back from behind a foot that stepped over it.)
+                const float from2 = length_squared(gap);
+                if (lying) {
+                    const float above = dot(gap, up);
+                    if (from2 >= r * r || (above < 0.0f && above * above > k_body_stood * from2)) continue;
+                }
+                Vec3 out = flat(gap);
+                // The side of the limb that place of the piece was on as the step began: pulled across the
+                // limb's middle by its own pieces (or right through and out) it is put back out on that side.
+                // (Each as the step began: the limb where it was then. So a limb that moves further in a step than
+                // it is thick still has the rope before it, and one that would step past a rope carries it.)
+                const Vec3 began = flat(m_safe[i] + (m_safe[i + 1] - m_safe[i]) * along - (given.was_a + (given.was_b - given.was_a) * on_limb));
+                const float began2 = length_squared(began);
+                bool crossed = false;
+                if (!lying && began2 > r * r * k_body_side && dot(out, began) <= 0.0f) {
+                    // (Did it pass the limb's middle within its reach on the way? Not one that swung round it at a distance.)
+                    const Vec3 way = out - began;
+                    const float whole = length_squared(way);
+                    const float t = whole > 1e-12f ? std::clamp(-dot(began, way) / whole, 0.0f, 1.0f) : 0.0f;
+                    crossed = length_squared(began + way * t) < r * r;
+                }
+                if (crossed) {
+                    out = began * (1.0f / std::sqrt(began2));
+                } else if (from2 >= r * r) {
+                    continue;
+                } else if (length_squared(out) > 1e-8f) {
+                    out = out * (1.0f / length(out));
+                } else if (began2 > 1e-8f) {
+                    out = began * (1.0f / std::sqrt(began2));
+                } else {
+                    // On the middle line itself: out the way it came (a step ago), else square to the limb, the same every time.
+                    const Vec3 was = flat(m_previous[i] + (m_previous[i + 1] - m_previous[i]) * along - on);
+                    const Vec3 axis = c.b - c.a;
+                    out = length_squared(was) > 1e-10f ? was : flat(cross(axis, std::fabs(axis.x) < 0.9f * length(axis) ? Vec3{1.0f, 0.0f, 0.0f} : Vec3{0.0f, 1.0f, 0.0f}));
+                    const float size = length(out);
+                    out = size > 1e-6f ? out * (1.0f / size) : (lying ? flat(Vec3{1.0f, 0.0f, 0.0f}) + flat(Vec3{0.0f, 0.0f, 1.0f}) * 0.001f : Vec3{0.0f, 1.0f, 0.0f});
+                    const float sized = length(out);
+                    if (sized > 1e-6f) out = out * (1.0f / sized);
+                }
+                // How far that way takes it clear of the whole limb (not only of the place on its middle line
+                // nearest now: along a foot it is on, that is past the toe).
+                float clear = 0.0f;
+                const Vec3 axis = c.b - c.a;
+                const float axis2 = length_squared(axis);
+                for (u32 hop = 0; hop < 6; ++hop) {
+                    const Vec3 q = at + out * clear;
+                    const float t = axis2 > 1e-12f ? std::clamp(dot(q - c.a, axis) / axis2, 0.0f, 1.0f) : 0.0f;
+                    const Vec3 g = q - (c.a + axis * t);
+                    const float lead = dot(g, out), inside = r * r - length_squared(g);
+                    if (inside <= 1e-9f) {
+                        // (Out of it already, but on the far side from where it began: on to the skin on its own side.)
+                        if (hop == 0 && lead < 0.0f) clear = r - lead;
+                        break;
+                    }
+                    clear += -lead + std::sqrt(lead * lead + inside) + 1e-5f;
+                }
+                if (clear <= 0.0f) continue;
+                // Each end's share (a held end takes none: the other takes it all, as far as it can).
+                const float s0 = w0 == 0.0f ? 0.0f : 1.0f - along, s1 = w1 == 0.0f ? 0.0f : along;
+                const float shares = (1.0f - along) * s0 + along * s1;
+                if (shares <= 1e-6f) continue;
+                const Vec3 push = out * (clear / shares);
+                const u32 ends[2] = {i, i + 1};
+                const float share[2] = {s0, s1};
+                for (u32 e = 0; e < 2; ++e) {
+                    if (share[e] <= 0.0f) continue;
+                    Vec3 shove = push * share[e];
+                    // (Met close by its held end, the free end's share is a long lever: no further than clears it and a piece more.)
+                    const float far_shoved = length(shove), most_shoved = clear + m_spacing;
+                    if (far_shoved > most_shoved) shove = shove * (most_shoved / far_shoved);
+                    m_points[ends[e]] = m_points[ends[e]] + shove;
+                    // (Pushed far in a step, a limb put through it at once, it gains no speed from that.)
+                    if (length_squared(shove) > k_body_carry * k_body_carry) m_previous[ends[e]] = m_previous[ends[e]] + shove;
+                    m_pressed_at[ends[e]] = 1;
+                    m_pressed_out[ends[e]] = out;
+                    body_shove = std::max(body_shove, length_squared(shove));
+                }
+            }
+        }
+        for (u32 i = 0; i < n; ++i) against += m_pressed_at[i];
+        return against;
+    };
     (void)on_solids(true);
+    u32 stage = 0; // of the three its limbs are brought up in before the step's end
+    (void)on_bodies(1.0f / 3.0f);
     (void)on_ground(true); // before the pieces pull on each other: a point pressed into it would push its neighbours along it
     for (u32 k = 0; k < iterations; ++k) {
         for (u32 i = 0; i + 1 < n; ++i) {
@@ -465,6 +626,8 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
         }
         if (k + 1 == iterations || (k & 3u) == 3u) {
             (void)on_solids(false);
+            ++stage;
+            (void)on_bodies(static_cast<float>(std::min(stage + 1, 3u)) / 3.0f);
             (void)on_ground(false);
         }
     }
@@ -484,29 +647,50 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
     // No piece left stretched: reached along from the origin's end, then (an
     // end held) back from it and along again, until none is over (as
     // an arm reaching for a point is solved; it settles in a round or two).
-    for (u32 round = 0; round < k_reach_rounds; ++round) {
-        bool over = false;
-        for (u32 i = 0; i + 1 < n; ++i) {
-            if (m_inverse_mass[i + 1] == 0.0f) continue;
-            const Vec3 d = m_points[i + 1] - m_points[i];
+    // (`round_bodies`: a point so brought up to its neighbour is put out of any limb it was brought into, on
+    // the side of it nearest, and up to its neighbour again: so the line is laid round a body from its
+    // held end, each point in its turn, and what it has beyond comes round after. The last time it is
+    // not: its length has the last word.)
+    const auto reach = [&](bool round_bodies, float most_long = k_stretch) {
+        const auto brought = [&](u32 it, u32 to) {
+            const Vec3 d = m_points[it] - m_points[to];
             const float len = length(d);
-            if (len > m_spacing * k_stretch) {
-                m_points[i + 1] = m_points[i] + d * (m_spacing / len);
-                over = true;
+            if (!(len > m_spacing * most_long)) return false;
+            m_points[it] = m_points[to] + d * (m_spacing / len);
+            if (!round_bodies) return true;
+            for (u32 twice = 0; twice < 2; ++twice) {
+                bool in = false;
+                for (const Capsule& c : m_capsules) {
+                    const Vec3 axis = c.b - c.a;
+                    const float axis2 = length_squared(axis), r = c.radius + half;
+                    const float t = axis2 > 1e-12f ? std::clamp(dot(m_points[it] - c.a, axis) / axis2, 0.0f, 1.0f) : 0.0f;
+                    const Vec3 g = m_points[it] - (c.a + axis * t);
+                    const float from2 = length_squared(g);
+                    if (from2 >= r * r || from2 < 1e-10f) continue;
+                    m_points[it] = m_points[it] + g * (r / std::sqrt(from2) - 1.0f);
+                    in = true;
+                }
+                if (!in) break;
+                // (Not past what its piece allows: round the limb toward its neighbour instead.)
+                const Vec3 e = m_points[it] - m_points[to];
+                const float far = length(e);
+                if (far > m_spacing) m_points[it] = m_points[to] + e * (m_spacing / far);
             }
-        }
-        if (!m_settings.hold_end) break;
-        for (u32 i = n - 1; i > 0; --i) {
-            if (m_inverse_mass[i - 1] == 0.0f) continue;
-            const Vec3 d = m_points[i - 1] - m_points[i];
-            const float len = length(d);
-            if (len > m_spacing * k_stretch) {
-                m_points[i - 1] = m_points[i] + d * (m_spacing / len);
-                over = true;
+            return true;
+        };
+        for (u32 round = 0; round < k_reach_rounds; ++round) {
+            bool over = false;
+            for (u32 i = 0; i + 1 < n; ++i) {
+                if (m_inverse_mass[i + 1] != 0.0f && brought(i + 1, i)) over = true;
             }
+            if (!m_settings.hold_end) break;
+            for (u32 i = n - 1; i > 0; --i) {
+                if (m_inverse_mass[i - 1] != 0.0f && brought(i - 1, i)) over = true;
+            }
+            if (!over) break;
         }
-        if (!over) break;
-    }
+    };
+    reach(false);
     // Held at both ends and all but taut, the passes can end with what is left
     // over at the first piece: shared among them all instead (reached along
     // from the origin's end once more, and each point put between the two
@@ -523,7 +707,117 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
             m_points[i] = m_scratch[i] * (1.0f - t) + m_points[i] * t;
         }
     }
-    m_touching = on_solids(true);
+    m_touching = on_solids(m_capsules.empty()); // (its grip once a step: with bodies near, after their word below)
+    // A piece pushed clear of a limb can carry its neighbour into it or into the next limb, and can be left
+    // stretched: its length given back and the limbs again, a few times, until none moves. The length has
+    // the last word: a line with no more to give is not stretched round a limb, it goes through (nothing
+    // here stops the body that walked into it).
+    // (Given back along the line and back again. A point against a limb is not drawn back into it: it gives
+    // only along the limb's skin, so the slack the line has beyond the limb slides round it to the side
+    // that is short.)
+    const auto ease = [&](u32 i) {
+        const Vec3 d = m_points[i + 1] - m_points[i];
+        const float len = length(d);
+        const float wa = m_inverse_mass[i], wb = m_inverse_mass[i + 1];
+        if (len <= m_spacing || wa + wb == 0.0f) return;
+        const Vec3 fix = d * ((len - m_spacing) / (len * (wa + wb)));
+        Vec3 da = fix * wa, db = fix * -wb;
+        if (m_pressed_at[i] != 0) da = da - m_pressed_out[i] * std::min(dot(da, m_pressed_out[i]), 0.0f);
+        if (m_pressed_at[i + 1] != 0) db = db - m_pressed_out[i + 1] * std::min(dot(db, m_pressed_out[i + 1]), 0.0f);
+        m_points[i] = m_points[i] + da;
+        m_points[i + 1] = m_points[i + 1] + db;
+    };
+    m_pressed = on_bodies(1.0f);
+    for (u32 again = 0; again < k_body_rounds && body_shove > k_body_hair * k_body_hair; ++again) {
+        // Out from each point against a limb toward both ends, the next point drawn up to it whole (the slack
+        // the line has, hanging or lying beyond, is drawn to the limb; only with none left does the held end
+        // keep its piece stretched, and the length's pass below takes the line through).
+        bool drawn = false;
+        for (u32 i = 0; i + 1 < n; ++i) {
+            drawn = (drawn || m_pressed_at[i] != 0) && m_inverse_mass[i + 1] != 0.0f && m_pressed_at[i + 1] == 0;
+            if (!drawn) {
+                ease(i);
+                continue;
+            }
+            const Vec3 d = m_points[i + 1] - m_points[i];
+            const float len = length(d);
+            if (len > m_spacing) m_points[i + 1] = m_points[i] + d * (m_spacing / len);
+        }
+        drawn = false;
+        for (u32 i = n - 1; i > 0; --i) {
+            drawn = (drawn || m_pressed_at[i] != 0) && m_inverse_mass[i - 1] != 0.0f && m_pressed_at[i - 1] == 0;
+            if (!drawn) {
+                ease(i - 1);
+                continue;
+            }
+            const Vec3 d = m_points[i - 1] - m_points[i];
+            const float len = length(d);
+            if (len > m_spacing) m_points[i - 1] = m_points[i] + d * (m_spacing / len);
+        }
+        reach(true);
+        m_pressed = std::max(m_pressed, on_bodies(1.0f));
+    }
+    m_tight = false;
+    if (m_pressed > 0) {
+        reach(false, k_body_stretch);
+        // The length has had its word piece by piece; the body has the last one while the line has length left
+        // to give (a piece or two by the limb is left long for a step, and the passes of the next even it out).
+        // Only a line with none left, pulled tight by a body that walks on, is taken through it: one that runs
+        // straight from each thing it touches to the next (its held ends, the limbs) for all its length.
+        m_laid.assign(m_points.begin(), m_points.end());
+        // (A few times: out of one limb may be into the next, at a hip or under an arm.)
+        for (u32 again = 0; again < k_body_last; ++again) {
+            (void)on_bodies(1.0f);
+            if (body_shove <= k_body_hair * k_body_hair) break;
+        }
+        for (const Capsule& c : m_capsules) {
+            const float r = c.radius + half + k_body_by;
+            for (u32 i = 0; i + 1 < n; ++i) {
+                float along = 0.0f, on_limb = 0.0f;
+                nearest_on(m_points[i], m_points[i + 1], c.a, c.b, along, on_limb);
+                if (length_squared(m_points[i] + (m_points[i + 1] - m_points[i]) * along - (c.a + (c.b - c.a) * on_limb)) < r * r) m_pressed_at[i] = m_pressed_at[i + 1] = 1;
+            }
+        }
+        float whole = 0.0f, straight = 0.0f;
+        u32 last_touch = 0;
+        for (u32 i = 1; i < n; ++i) {
+            whole += length(m_points[i] - m_points[i - 1]);
+            if (m_pressed_at[i] == 0 && m_inverse_mass[i] != 0.0f) continue;
+            straight += length(m_points[i] - m_points[last_touch]);
+            last_touch = i;
+        }
+        const float rest = m_spacing * static_cast<float>(n - 1);
+        // (A line with a free end is never tight by its runs: its tail has itself to give.)
+        m_tight = (m_inverse_mass[n - 1] == 0.0f && straight > k_body_tight * rest) || whole > k_body_whole * rest;
+        if (m_tight) std::copy(m_laid.begin(), m_laid.end(), m_points.begin());
+    }
+    if (!m_capsules.empty()) {
+        // (And a limb pushes it through no wall: the solids have the word over the bodies.)
+        m_touching = on_solids(true);
+        // What lies against a body as the step ends, pushed this step or only resting there: it does not sleep
+        // on a body, which may move from under it at any time. (Not what a foot stands on, lying on the ground.)
+        m_pressed_at.assign(n, 0);
+        for (const Capsule& c : m_capsules) {
+            const float r = c.radius + half + k_body_by;
+            for (u32 i = 0; i + 1 < n; ++i) {
+                float along = 0.0f, on_limb = 0.0f;
+                nearest_on(m_points[i], m_points[i + 1], c.a, c.b, along, on_limb);
+                const Vec3 gap = m_points[i] + (m_points[i + 1] - m_points[i]) * along - (c.a + (c.b - c.a) * on_limb);
+                const float from2 = length_squared(gap);
+                if (from2 >= r * r) continue;
+                const u32 low = dot(m_points[i], up) - m_floor[i] < dot(m_points[i + 1], up) - m_floor[i + 1] ? i : i + 1;
+                const float above = dot(gap, up);
+                if (m_floor[low] > 0.5f * k_no_floor && dot(m_points[low], up) - m_floor[low] - half < k_body_lying && above < 0.0f && above * above > k_body_stood * from2) continue;
+                m_pressed_at[i] = m_pressed_at[i + 1] = 1;
+            }
+        }
+        u32 lies_on = 0;
+        for (u32 i = 0; i < n; ++i) lies_on += m_pressed_at[i];
+        m_pressed = std::max(m_pressed, lies_on);
+    }
+
+    for (Capsule& c : m_capsules) c.was_a = c.a, c.was_b = c.b; // (a second step this frame: they have not moved again)
+    m_touching += m_pressed;
     m_grounded = on_ground(true); // (its grip as it lands and as it ends the step, not at each pass between)
     float height = 0.0f;
     for (u32 i = 0; i < n; ++i) {
@@ -713,6 +1007,125 @@ void Ropes::gather(Line& line, const world::Transform& place) {
         m_solids_near.resize(k_max_line_solids);
     }
     for (const NearSolid& near : m_solids_near) line.m_solids.push_back(m_solids_local[near.local]);
+}
+
+void Ropes::set_bodies(std::span<const RopeBody> bodies, std::span<const RopeCapsule> capsules) {
+    m_bodies.clear();
+    m_body_capsules.clear();
+    m_body_was.clear();
+    const auto good = [](const DVec3& p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z); };
+    for (const RopeBody& body : bodies) {
+        if (!good(body.center) || !std::isfinite(body.radius) || !(body.radius > 0.0f) || body.radius > 1.0e6f || body.count == 0 ||
+            body.first > capsules.size() || body.count > capsules.size() - body.first) {
+            continue;
+        }
+        RopeBody kept = body;
+        kept.first = static_cast<u32>(m_body_capsules.size());
+        kept.count = 0;
+        for (u32 k = 0; k < body.count; ++k) {
+            const RopeCapsule& c = capsules[body.first + k];
+            if (!good(c.a) || !good(c.b) || !std::isfinite(c.radius) || !(c.radius > 0.0f) || c.radius > body.radius) continue;
+            // (Within the body's sphere, as said: all but, a limb reaching out of it by its own length.)
+            const DVec3 da = c.a - body.center, db = c.b - body.center;
+            const double most_out = 4.0 * static_cast<double>(body.radius) * 4.0 * static_cast<double>(body.radius);
+            if (da.x * da.x + da.y * da.y + da.z * da.z > most_out || db.x * db.x + db.y * db.y + db.z * db.z > most_out) continue;
+            m_body_capsules.push_back(c);
+            ++kept.count;
+        }
+        if (kept.count == 0) continue;
+        m_bodies.push_back(kept);
+        // Where each of its capsules was given last: the same body then (looked for where it stood in the list first).
+        const usize at = m_bodies.size() - 1;
+        const RopeBody* before = nullptr;
+        if (kept.id != 0) {
+            if (at < m_stepped_bodies.size() && m_stepped_bodies[at].id == kept.id) {
+                before = &m_stepped_bodies[at];
+            } else {
+                for (const RopeBody& last : m_stepped_bodies) {
+                    if (last.id == kept.id) {
+                        before = &last;
+                        break;
+                    }
+                }
+            }
+        }
+        for (u32 k = 0; k < kept.count; ++k) {
+            const RopeCapsule& now = m_body_capsules[kept.first + k];
+            RopeCapsule was = now;
+            if (before != nullptr && before->count == kept.count) {
+                const RopeCapsule& then = m_stepped_capsules[before->first + k];
+                const DVec3 da = now.a - then.a, db = now.b - then.b;
+                const double leap = static_cast<double>(k_rope_body_leap) * static_cast<double>(k_rope_body_leap);
+                if (da.x * da.x + da.y * da.y + da.z * da.z <= leap && db.x * db.x + db.y * db.y + db.z * db.z <= leap) was = then;
+            }
+            m_body_was.push_back(was);
+        }
+    }
+}
+
+bool Ropes::gather_capsules(Line& line, const world::Transform& place) {
+    line.m_capsules.clear();
+    if (m_bodies.empty()) return false;
+    const float half = 0.5f * line.m_settings.thickness;
+    // (As far as a frame's steps may move a point, too.)
+    // (As far as a frame's steps may move a point, and a limb may have come since the last step.)
+    const float round_it = line.m_radius + half + 3.0f * line.m_spacing * static_cast<float>(std::max(m_settings.max_steps, 1u)) + k_rope_body_leap;
+    const Vec3 lies = rotate(place.rotation, line.m_center);
+    const DVec3 middle = place.position + DVec3{static_cast<double>(lies.x), static_cast<double>(lies.y), static_cast<double>(lies.z)};
+    const Quat back = conjugate(place.rotation);
+    const Vec3 up = rotate(back, Vec3{0.0f, 1.0f, 0.0f});
+    const auto local = [&](const DVec3& p) {
+        const DVec3 d = p - place.position;
+        return rotate(back, Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)});
+    };
+    bool holds = false;
+    for (const RopeBody& body : m_bodies) {
+        const DVec3 d = body.center - middle;
+        const double beyond = static_cast<double>(round_it) + static_cast<double>(body.radius);
+        if (d.x * d.x + d.y * d.y + d.z * d.z >= beyond * beyond) continue;
+        for (u32 k = 0; k < body.count; ++k) {
+            const RopeCapsule& c = m_body_capsules[body.first + k];
+            const RopeCapsule& w = m_body_was[body.first + k];
+            Line::Capsule mine{local(c.a), local(c.b), c.radius, local(w.a), local(w.b)};
+            // Near the line's sphere at all?
+            const Vec3 run = mine.b - mine.a, to = line.m_center - mine.a;
+            const float whole = length_squared(run);
+            const float t = whole > 1e-12f ? std::clamp(dot(to, run) / whole, 0.0f, 1.0f) : 0.0f;
+            const float reach = round_it + mine.radius;
+            if (length_squared(to - run * t) >= reach * reach) continue;
+            if (line.m_capsules.size() >= k_max_line_capsules) return holds;
+            line.m_capsules.push_back(mine);
+            if (holds || !line.m_asleep) continue; // (asked only of a sleeper: is it to wake?)
+            // Does it hold a piece of the line (by more than a hair: one that lies on it at rest does not count)?
+            const float r = std::max(mine.radius + half - k_body_hair, 0.0f);
+            for (usize i = 0; i + 1 < line.m_points.size(); ++i) {
+                float along = 0.0f, on_limb = 0.0f;
+                nearest_on(line.m_points[i], line.m_points[i + 1], mine.a, mine.b, along, on_limb);
+                const Vec3 gap = line.m_points[i] + (line.m_points[i + 1] - line.m_points[i]) * along - (mine.a + run * on_limb);
+                if (length_squared(gap) < r * r) {
+                    // (Not a limb that stands on a piece lying on the ground, as advance() has it: that one is left to lie.)
+                    const usize low = dot(line.m_points[i], up) - line.m_floor[i] < dot(line.m_points[i + 1], up) - line.m_floor[i + 1] ? i : i + 1;
+                    const float above = dot(gap, up);
+                    if (line.m_floor[low] > 0.5f * k_no_floor && dot(line.m_points[low], up) - line.m_floor[low] - half < k_body_lying && above < 0.0f &&
+                        above * above > k_body_stood * length_squared(gap)) {
+                        continue;
+                    }
+                    holds = true;
+                    break;
+                }
+                // (Or has it gone by the piece since it was given last: its middle's way from there to here.)
+                const Vec3 from = (mine.was_a + mine.was_b) * 0.5f, to_now = (mine.a + mine.b) * 0.5f;
+                if (length_squared(to_now - from) <= r * r) continue;
+                nearest_on(line.m_points[i], line.m_points[i + 1], from, to_now, along, on_limb);
+                const Vec3 by = line.m_points[i] + (line.m_points[i + 1] - line.m_points[i]) * along - (from + (to_now - from) * on_limb);
+                if (length_squared(by) < r * r) {
+                    holds = true;
+                    break;
+                }
+            }
+        }
+    }
+    return holds;
 }
 
 // As a line is made or moved, where it lies in the solids gathered
@@ -953,6 +1366,8 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
     m_stats.steps = 0;
     m_stats.grounded = 0;
     m_stats.touching = 0;
+    m_stats.pressed = 0;
+    m_stats.tight = 0;
     if (!std::isfinite(seconds) || seconds <= 0.0) return;
     const float dt = clamp_or(m_settings.step_seconds, 1.0f / 480.0f, 1.0f / 15.0f, 1.0f / 60.0f);
     const float most = dt * static_cast<float>(std::max(m_settings.max_steps, 1u));
@@ -968,12 +1383,18 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
     }
     std::sort(m_near.begin(), m_near.end());
     m_moving.clear();
+    m_moving_ids.clear();
     m_wind.clear();
     m_down.clear();
     m_up.clear();
     u32 points = 0;
     const bool has_ground = ground != nullptr && static_cast<bool>(*ground);
     const float added = static_cast<float>(std::min(seconds, static_cast<double>(most)));
+    // One clock for every line: all that move step together or none does (a body's way since the last step is
+    // then the same for each of them, and is taken once).
+    m_clock = std::min(m_clock + added, most);
+    const u32 due = static_cast<u32>(m_clock / dt);
+    m_clock -= static_cast<float>(due) * dt;
     u32 sleeping = 0; // in reach, so far
     for (const auto& [far, id] : m_near) {
         Line& s = m_lines.at(id);
@@ -998,6 +1419,8 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
             const std::optional<double> h = (*ground)(place.position.x + static_cast<double>(w.x), place.position.z + static_cast<double>(w.z));
             return h && std::isfinite(*h) ? static_cast<float>(*h - place.position.y) : k_no_floor;
         };
+        // The bodies near it now; one that has come into it wakes it.
+        if (gather_capsules(s, place)) s.wake();
         if (s.m_asleep && has_ground && sleeping++ == m_looked) {
             // One sleeping line a frame, each in its turn: has the ground under it changed (dug, raised, only now loaded)?
             for (u32 i = 0; i < static_cast<u32>(s.m_points.size()); ++i) {
@@ -1022,19 +1445,31 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
         // The ground under each point as it lies now (a frame's move behind at most: it moves a piece's length a step).
         // (Not asked for on a frame too short for it to take a step.)
         // (But for a line about to be laid among its solids: what is made under the ground is lifted onto it then.)
-        if (std::min(s.m_time, dt) + added >= dt || (s.m_solids_stale && s.m_placed)) {
+        if (due > 0 || (s.m_solids_stale && s.m_placed)) {
             for (u32 i = 0; i < count; ++i) s.m_floor[i] = has_ground ? floor_under(i) : k_no_floor;
         }
         if (s.m_solids_stale) gather(s, place);
         m_moving.push_back(&s);
+        m_moving_ids.push_back(id);
         m_wind.push_back(local_wind);
         m_down.push_back(up * -clamp_or(m_settings.gravity, 0.0f, 100.0f, 9.81f));
         m_up.push_back(up);
     }
     m_looked = sleeping > 0 ? (m_looked + 1) % sleeping : 0;
     m_solids_all_stale = false;
-    // Lines out of reach drop the time they would have stepped.
-    for (auto& [id, s] : m_lines) s.m_time = std::min(s.m_time, dt);
+    // A line that moved at the last step and does not now (asleep, out of reach, over the budget) holds its
+    // pose, but not what was said of it then: nothing presses it that it answers, and it is not tight.
+    for (Line* line : m_moving) line->m_moves = true;
+    for (const world::EntityId id : m_moved) {
+        const auto found = m_lines.find(id);
+        if (found == m_lines.end() || found->second.m_moves) continue;
+        found->second.m_touching -= std::min(found->second.m_touching, found->second.m_pressed);
+        found->second.m_pressed = 0;
+        found->second.m_tight = false;
+    }
+    m_moved.clear();
+    for (Line* line : m_moving) line->m_moves = false;
+    m_moved.assign(m_moving_ids.begin(), m_moving_ids.end());
     const u32 iterations = std::clamp(m_settings.iterations, 1u, 64u);
     const float air = clamp_or(m_settings.air_density, 0.0f, 10.0f, 1.2f);
     std::vector<u32>& steps = m_steps;
@@ -1044,11 +1479,9 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
     const auto run = [&](usize begin, usize end) {
         for (usize k = begin; k < end; ++k) {
             Line& s = *m_moving[k];
-            s.m_time = std::min(s.m_time + added, most);
             float moved = 0.0f;
             u32 taken = 0;
-            while (s.m_time >= dt) {
-                s.m_time -= dt;
+            for (u32 turn = 0; turn < due; ++turn) {
                 const float m = s.advance(dt, m_down[k], m_wind[k], m_up[k], air, iterations);
                 ++taken;
                 if (m < 0.0f) {
@@ -1072,8 +1505,9 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
                     s.m_look_steps = 0;
                     rests = s.m_looks_still >= 2;
                 }
+                // (Never while it lies against a body: that may move from under it at any time.)
                 if ((s.m_still_steps >= k_still_steps || s.m_slow_steps >= k_slow_steps || rests || s.m_calm_steps >= k_rest_steps) &&
-                    length(m_wind[k]) <= k_calm) {
+                    length(m_wind[k]) <= k_calm && s.m_pressed == 0) {
                     s.m_asleep = true;
                     break;
                 }
@@ -1091,11 +1525,21 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
         run(0, m_moving.size());
     }
     m_stats.simulated = static_cast<u32>(m_moving.size());
+    const bool stepped = due > 0;
     for (usize k = 0; k < m_moving.size(); ++k) {
+        m_stats.pressed += m_moving[k]->m_pressed;
+        m_stats.tight += m_moving[k]->m_tight ? 1u : 0u;
         m_stats.steps += steps[k];
         m_stats.resets += broke[k];
         m_stats.grounded += m_moving[k]->m_grounded;
         m_stats.touching += m_moving[k]->m_touching;
+    }
+    // The bodies' way since they were given is taken: from here on they are followed from where they are now
+    // (a frame too short for a step keeps the way it came, for the step that comes).
+    if (stepped) {
+        m_stepped_bodies = m_bodies;
+        m_stepped_capsules = m_body_capsules;
+        m_body_was = m_body_capsules;
     }
 }
 
@@ -1166,6 +1610,7 @@ RopeStats Ropes::stats() const {
     RopeStats s = m_stats;
     s.lines = static_cast<u32>(m_lines.size());
     s.solids = static_cast<u32>(m_solid_list.size());
+    s.bodies = static_cast<u32>(m_bodies.size());
     return s;
 }
 

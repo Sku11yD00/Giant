@@ -6549,10 +6549,71 @@ each minding 48, about 2.5 ms a frame on one core against 0.5 ms with
 no boxes (release build). The roof stress test (`GIANT_ROPE_ROOFS`,
 `GIANT_ROPE_SEED`) strings lines every which way over pitched roofs:
 400 by default in a release build, up to 1,600 a set.
+Characters keep it out too (`RopeCapsule`, `RopeBody`, `Ropes::set_bodies`,
+given every frame: the editor gives each character's hit capsules as posed
+this frame, of those within the ropes' reach of the camera, and the
+player's own capsule as he walks; `get_ropes` tells `bodies` and
+`pressed`). Each piece of a line (not only its points) is kept out of
+each capsule near it, the push shared by its two ends; a body known by
+its `id` is followed from where its capsules were a frame ago and
+brought up in three stages through a step's passes, so a limb that moves
+further in a step than it is thick carries the rope before it and does
+not step past it (one that moved more than 1.5 m is taken as set down
+anew; one with no `id` is new every time). As a step ends the slack a
+line has is drawn to the limb from both sides, its length given back
+from its held ends with each point put round the limb, and the limbs
+once more, four times at most; then its length has its word piece by
+piece (stretched by a tenth at most while a body is against it), and the
+bodies the last one (six passes at most: out of one limb may be into the
+next), unless the line is tight. A line held at both ends is tight when
+the way from end to end, straight between all the bodies touch of it,
+takes 97% of its length; any line is when its pieces add up to a quarter
+over its length. It is judged where the bodies pushed the line to and at
+the height they caught it: a line does not ride up a limb, and one that
+sags deep is nearly straight from each end to its lowest place, so a
+thick limb that catches it there has it tight at once (it is still kept
+out of the limb for as long as its length allows). A tight line is
+allowed through the body, since nothing stops a body (`Line::tight()`,
+`tight` in `get_ropes`: a game may read it as a trip line run into);
+one with slack left goes round it, and one with a free end always has
+its tail to give. A limb pushes it through no wall: the solids have the
+word after the bodies. A piece lying on the ground with a limb set down
+on top of it is stood on, not ploughed along. A line against a body,
+pushed or only resting on it, does not sleep; a sleeping one wakes when
+a limb comes into it or goes by it. A line that stops moving (asleep,
+out of reach, over the budget) is no longer said to be pressed or tight.
+A line minds the first 96 capsules near it (the player's is given
+first); the editor gives the characters within the ropes' reach of the
+camera, 256 of them and 4,096 capsules at most. All lines
+step on one clock, so frames too short for a step keep a body's way
+until the step comes. The stress test (`GIANT_ROPE_SEED`; three woods by
+default, 48 more run by hand) walks and sprints 24 people of 15
+capsules, one in five four times the size, through 120 lines (half
+hanging, half strung between posts) for 40 s, stops them five times,
+then takes them away: no line broken or reset, all asleep after. While
+they stand none is entered: of 240 stops with 2,399 points resting on
+people the deepest was 0.09 of a limb's reach (its radius and half the
+line's thickness), but for a thick line pinched between two limbs that
+leave it no room (an arm by the trunk, the thighs), which is in both and
+counted apart. While they move it is not exact. Most of what they meet
+(five pieces in six) is strung lines they walk on through, pulled tight
+and let through; the test checks each such call with a measure of its
+own (the way round the limbs' skins takes nine tenths of the line) and
+finds one in 280 called without that cause, a limb having thrown a few
+points far that step. Of the looks that found a moving body in a line
+that was neither tight nor pinched: at a walk one in seven is over a
+tenth of the limb's reach in and one in 80 over half; at a sprint (over
+4 m/s) two in seven and one in 36. Those are a foot swung into a line
+lying on the ground, a limb closing on a piece another holds, and the
+first pieces by a held end, which cannot move aside. Cost: 2 to 4 ms a
+frame on one core for that crowd among 120 waking lines (release
+build); nothing when no body is near a line. Only what has hit
+capsules is a body: characters with a `body` shape and the player;
+walkers and people without one are not yet.
 Known limits: it holds nothing up (no joint between bodies yet: hang the
-load as a swinging thing beside it); of the scene it is kept out of
+load as a swinging thing beside it) and stops no one who walks into it; of the scene it is kept out of
 fixed cubes and evenly scaled spheres only (below), passing through
-kits, meshes, things that fall or swing and characters, and does not
+kits, meshes and things that fall or swing, and does not
 slide down a slope; shots pass through it; the wind is sampled once for each line;
 picking uses the rest curve, not where the wind or the ground has it; a
 line that has never been near the camera shows its rest curve, which
