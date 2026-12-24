@@ -7,9 +7,8 @@ run alone: python indoor_outdoor_probe.py exe L W):
   W  walks: from 12 m out, through the doorway, into the windowless back room and out again at 1.4 m/s
      (and a 6 m/s run at noon), the eye's exposure and the measured scene every frame, frame times;
      then still views (outside at the door, the threshold, the room, the room looking out, the back room,
-     the ceiling joint over the sunlit wall, the window's sun patch) in nine weathers and hours:
-     noon, morning sun in at the door, evening sun behind, overcast, storm (rain), blizzard (snow), fog,
-     night with the room's lamp, night without it. Rain or snow inside, sky colour in rooms, flicker.
+     the ceiling joint over the sunlit wall, the window's sun patch) in every weather and the day's
+     hours (CONDITIONS; IO_ONLY=name,name runs some). Rain or snow inside, sky colour in rooms, flicker.
   F  outdoors (the street, the house's sunny and shaded walls, under the grove, looking up into it, the
      forest's edge, the town from 40 m) at noon and 6 PM: what a change to the light inside must not move
   D  changes: the door shut and opened, a wall knocked out, while looking at the room (how long the
@@ -51,6 +50,17 @@ CONDITIONS = [
     ("fog", 8.0, {"preset": "fog"}, False),
     ("night_lamp", 23.0, {"preset": "clear"}, True),
     ("night_dark", 23.0, {"preset": "clear"}, False),
+    # (the owner, 12-24: every weather going in and out)
+    ("fair", 12.0, {"preset": "fair"}, False),
+    ("cloudy", 12.0, {"preset": "cloudy"}, False),
+    ("rain", 12.0, {"preset": "rain"}, False),
+    ("thunderheads", 15.0, {"preset": "thunderheads"}, False),
+    ("snow", 12.0, {"preset": "snow"}, False),
+    ("dawn", 4.6, {"preset": "clear"}, False),        # twilight before sunrise (45 N, midsummer)
+    ("sunset", 19.6, {"preset": "fair"}, False),
+    ("dusk_lamp", 20.6, {"preset": "clear"}, True),
+    ("night_rain_lamp", 23.0, {"preset": "rain"}, True),
+    ("night_snow", 2.0, {"preset": "snow"}, False),
 ]
 
 
