@@ -97,6 +97,22 @@ GIANT_TEST("assembly meshes: an assembly file's parts of one material, the first
             const MeshLibrary::Loaded top = meshes.load((dir / "said.assembly").string() + "|MI_Crown");
             GIANT_CHECK(top.mesh != nullptr && top.mesh->material && top.mesh->material->two_sided &&
                         top.mesh->material->canopy > 0.0f && top.mesh->material->translucency == 0.25f);
+            // Names a kit piece or a mesh path cannot carry are said, not made into a kit that
+            // saves and will not load again.
+            const auto names = [&](const std::string& material, const std::string& second = {}) {
+                std::ofstream(dir / "odd.assembly", std::ios::binary)
+                    << "assembly 1\npart a said.glb " << material << "\n"
+                    << (second.empty() ? std::string() : "part b said.glb " + second + "\n") << "place a 0 0 0 0 0 0 1 1 1 1\n"
+                    << (second.empty() ? "" : "place b 0 0 0 0 0 0 1 1 1 1\n");
+                std::string why;
+                const std::vector<std::string> paths = MeshLibrary::whole_file_paths((dir / "odd.assembly").string(), why);
+                return paths.empty() ? "!" + why : std::to_string(paths.size());
+            };
+            GIANT_CHECK(names("rust") == "1" && names("rust", "MI_Crown") == "2");
+            GIANT_CHECK(names(std::string(200, 'm')).starts_with("!"));
+            GIANT_CHECK(names("bad\xff\xfe").starts_with("!"));
+            GIANT_CHECK(names("\"a#chop\"").starts_with("!") && names("a/b").starts_with("!") && names("\"a b\"") == "1");
+            GIANT_CHECK(names("caf\xc3\xa9") == "1");
         }
         // And what draws them takes those: an entity's or a kit piece's look from the file (drawn
         // from one side, the crown showed a third of its leaves), for the whole mesh too (scatter).

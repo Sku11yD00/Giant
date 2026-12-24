@@ -96,8 +96,9 @@ struct ImportedMaterial {
     bool two_sided = false;
     // A plant's leaves, said by the file itself (a glTF material's extras "giant_leaves": true, as
     // tools/unreal/export_meshes.py writes for a foliage material), and how much of the light on
-    // a leaf's far side comes through it ("giant_through", 0 to 1; 0: not said). Importers light
-    // such a material from both sides as a crown, without going by its name.
+    // a leaf's far side comes through it ("giant_through", 0 to 1; 0: not said). The editor lights
+    // a plant assembly's part of such a material from both sides as a crown and thins it far away
+    // as leaves, without going by its name.
     bool leaves = false;
     float through = 0.0f;
     float roughness = 1.0f;

@@ -315,6 +315,11 @@ GIANT_TEST("geometry: a material's alpha mode, cutoff and sides are read") {
     GIANT_CHECK(spaced.leaves && spaced.through == 1.0f);
     const ImportedMaterial not_leaf = paint(R"({"name":"p","extras":{"giant_leaves":false,"giant_through":"much"}})");
     GIANT_CHECK(!not_leaf.leaves && not_leaf.through == 0.0f);
+    // Only the extras' own keys count: not one inside a string or a nested value.
+    const ImportedMaterial hidden = paint(R"({"name":"p","extras":{"tag":"giant_leaves","in":{"giant_leaves":true,"giant_through":0.9},"giant_through":2.5e-1,"giant_leaves":true}})");
+    GIANT_CHECK(hidden.leaves && hidden.through == 0.25f);
+    const ImportedMaterial nested = paint(R"({"name":"p","extras":{"in":{"giant_leaves":true,"giant_through":0.9},"s":"a\"giant_leaves\":true"}})");
+    GIANT_CHECK(!nested.leaves && nested.through == 0.0f);
     const ImportedMaterial others = paint(R"({"name":"p","extras":{"maker":"someone"}})");
     GIANT_CHECK(!others.leaves && others.through == 0.0f);
 }

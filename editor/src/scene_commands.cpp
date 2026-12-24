@@ -1567,8 +1567,16 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              }
              // A file whole: its pieces as if given, each imported now (so what is wrong with the
              // file is said here, not by a kit that draws nothing).
+             if (!args.contains("from_entities") &&
+                 (args.contains("origin") || args.contains("replace_entities"))) {
+                 return CommandResult::failure("origin and replace_entities go with from_entities");
+             }
              Json file_pieces = Json::array();
              if (args.contains("from_file")) {
+                 // (Its meshes are imported on this thread, a far crown a second or more each.)
+                 if (state.play != nullptr && state.play->playing()) {
+                     return CommandResult::failure("playing: a file is imported while editing (play off first)");
+                 }
                  if (state.meshes == nullptr) return CommandResult::failure("meshes cannot be imported in this editor");
                  const std::string file = args["from_file"].get<std::string>();
                  std::string why;
@@ -1580,20 +1588,19 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                                                    " pieces");
                  }
                  for (const std::string& path : paths) {
-                     const MeshLibrary::Loaded m = state.meshes->load(path);
-                     if (m.mesh == nullptr) return CommandResult::failure(path + ": " + m.error);
+                     // (Replacing a kit reads its file again: an export made anew is what it shows.)
+                     const MeshLibrary::Loaded m = replace ? state.meshes->reload(path) : state.meshes->load(path);
+                     if (m.mesh == nullptr) return CommandResult::failure(m.error);
                      const usize bar = path.find('|');
-                     Json made{{"name", bar == std::string::npos ? std::string("whole") : path.substr(bar + 1)}, {"mesh", path}};
+                     const bool taken = std::any_of(paths.begin(), paths.end(), [](const std::string& other) { return other.ends_with("|whole"); });
+                     Json made{{"name", bar != std::string::npos ? path.substr(bar + 1) : taken ? std::string("unnamed") : std::string("whole")},
+                               {"mesh", path}};
                      if (args.contains("sway")) made["sway"] = args["sway"];
                      file_pieces.push_back(std::move(made));
                  }
              }
              const bool given = args.contains("pieces") || args.contains("from_file");
              const Json& pieces_given = args.contains("pieces") ? args["pieces"] : file_pieces;
-             if (!args.contains("from_entities") &&
-                 (args.contains("origin") || args.contains("replace_entities"))) {
-                 return CommandResult::failure("origin and replace_entities go with from_entities");
-             }
              world::Kit kit;
              kit.name = name;
              // Replacing keeps how it breaks unless given.

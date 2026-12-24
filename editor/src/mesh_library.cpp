@@ -842,7 +842,8 @@ std::optional<AssemblySource> read_assembly(const std::string& path, std::string
         // twig of separate leaves can be collapsed, so a far crown kept every leaf it has (the
         // owner's machine, 2026-12-23: a wood of 2,304 Fab maples from above drew 13 million
         // triangles into 2 million pixels). As pieces they merge two by two, the cover kept.
-        const bool leaves = !imported.materials.empty() && named_as_leaves(imported.materials[own].name);
+        const bool leaves = !imported.materials.empty() &&
+                            (named_as_leaves(imported.materials[own].name) || imported.materials[own].leaves);
         const u32 leaf = leaves ? geometry::leaf_pieces(imported.mesh) : 0u;
         if (leaves && leaf == 0) {
             source.warnings.push_back("part \"" + part.name + "\": its leaves are not separate pieces of one size, so they "
@@ -1030,6 +1031,28 @@ bool apply_chop(const ChopName& name, std::optional<AssemblySource>& assembly, g
     return true;
 }
 
+namespace {
+bool valid_utf8(std::string_view text) {
+    for (usize i = 0; i < text.size();) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        const usize more = c < 0x80 ? 0 : (c >= 0xc2 && c < 0xe0) ? 1 : (c >= 0xe0 && c < 0xf0) ? 2 : (c >= 0xf0 && c < 0xf5) ? 3 : 4;
+        if (more == 4 || i + more >= text.size() + (more == 0 ? 1 : 0)) return false;
+        u32 point = more == 0 ? c : more == 1 ? c & 0x1fu : more == 2 ? c & 0x0fu : c & 0x07u;
+        for (usize k = 1; k <= more; ++k) {
+            const unsigned char next = static_cast<unsigned char>(text[i + k]);
+            if ((next & 0xc0u) != 0x80u) return false;
+            point = (point << 6) | (next & 0x3fu);
+        }
+        if ((more == 2 && point < 0x800u) || (more == 3 && point < 0x10000u) || point > 0x10ffffu ||
+            (point >= 0xd800u && point <= 0xdfffu)) {
+            return false;
+        }
+        i += more + 1;
+    }
+    return true;
+}
+} // namespace
+
 std::vector<std::string> MeshLibrary::whole_file_paths(std::string_view path, std::string& error) {
     error.clear();
     const std::string file = normalize(path.substr(0, path.find('|')));
@@ -1049,9 +1072,30 @@ std::vector<std::string> MeshLibrary::whole_file_paths(std::string_view path, st
         error = read.error;
         return {};
     }
+    // A material's name is the rest of a mesh path and a kit piece's name: one that neither can
+    // carry is said here (a kit of it would save and not load again, or load another material).
     std::vector<std::string> paths;
-    for (const std::string& material : geometry::assembly_materials(read.file)) {
-        paths.push_back(material.empty() ? file : file + "|" + material);
+    const std::vector<std::string> materials = geometry::assembly_materials(read.file);
+    for (usize i = 0; i < materials.size(); ++i) {
+        const std::string& material = materials[i];
+        if (material.empty()) {
+            if (i != 0) {
+                error = "some parts name a material and later ones none (a file whole needs a name for each, or none first)";
+                return {};
+            }
+            paths.push_back(file);
+            continue;
+        }
+        const char* wrong = nullptr;
+        if (material.size() > world::k_max_name_bytes) wrong = "is longer than a name may be";
+        else if (!valid_utf8(material)) wrong = "is not UTF-8 text";
+        else if (material.find_first_of("\\/#|") != std::string::npos) wrong = "has one of \\ / # |";
+        else if (std::any_of(material.begin(), material.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20; })) wrong = "has a control character";
+        if (wrong != nullptr) {
+            error = "material " + std::to_string(i + 1) + " of its parts' " + wrong;
+            return {};
+        }
+        paths.push_back(file + "|" + material);
     }
     if (paths.empty()) paths.push_back(file);
     return paths;

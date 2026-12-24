@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 
 #include <cmath>
 #include <cstdlib>
@@ -1593,18 +1594,32 @@ ImportedImage read_image(const cgltf_data& data, const cgltf_texture_view& view,
     return out;
 }
 
-// What follows `"key":` in a material's extras (a flat JSON object of the engine's own keys, each a
-// number or true/false: no key of ours is inside a string or a nested object), "" when not there.
+// What follows `"key":` among the top keys of a material's extras (a JSON object; keys inside its
+// strings and nested values are passed over), "" when not there.
 std::string_view extras_value(std::string_view extras, std::string_view key) {
-    const std::string quoted = "\"" + std::string(key) + "\"";
-    const usize at = extras.find(quoted);
-    if (at == std::string_view::npos) return {};
-    usize i = at + quoted.size();
-    while (i < extras.size() && (extras[i] == ' ' || extras[i] == '\t' || extras[i] == '\n' || extras[i] == '\r')) ++i;
-    if (i >= extras.size() || extras[i] != ':') return {};
-    ++i;
-    while (i < extras.size() && (extras[i] == ' ' || extras[i] == '\t' || extras[i] == '\n' || extras[i] == '\r')) ++i;
-    return extras.substr(i);
+    const auto space = [&](usize i) {
+        while (i < extras.size() && (extras[i] == ' ' || extras[i] == '\t' || extras[i] == '\n' || extras[i] == '\r')) ++i;
+        return i;
+    };
+    int depth = 0;
+    for (usize i = 0; i < extras.size(); ++i) {
+        const char c = extras[i];
+        if (c == '{' || c == '[') {
+            ++depth;
+        } else if (c == '}' || c == ']') {
+            --depth;
+        } else if (c == '"') {
+            usize end = i + 1;
+            while (end < extras.size() && extras[end] != '"') end += extras[end] == '\\' ? usize{2} : usize{1};
+            if (end >= extras.size()) return {};
+            const usize after = space(end + 1);
+            if (depth == 1 && after < extras.size() && extras[after] == ':' && extras.substr(i + 1, end - i - 1) == key) {
+                return extras.substr(space(after + 1));
+            }
+            i = end;
+        }
+    }
+    return {};
 }
 
 ImportedMaterial read_material(const cgltf_data& data, const cgltf_material& m, std::vector<std::string>& warnings) {
@@ -1647,10 +1662,10 @@ ImportedMaterial read_material(const cgltf_data& data, const cgltf_material& m, 
     if (m.extras.data != nullptr) {
         const std::string_view extras = m.extras.data;
         out.leaves = extras_value(extras, "giant_leaves").starts_with("true");
-        const std::string through(extras_value(extras, "giant_through").substr(0, 31));
-        char* end = nullptr;
-        const float said = std::strtof(through.c_str(), &end);
-        if (end != through.c_str() && std::isfinite(said)) out.through = std::clamp(said, 0.0f, 1.0f);
+        const std::string_view through = extras_value(extras, "giant_through");
+        float said = 0.0f;
+        const auto got = std::from_chars(through.data(), through.data() + through.size(), said);
+        if (got.ec == std::errc{} && std::isfinite(said)) out.through = std::clamp(said, 0.0f, 1.0f);
     }
     return out;
 }

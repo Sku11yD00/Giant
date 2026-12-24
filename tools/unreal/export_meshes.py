@@ -291,6 +291,13 @@ def material_record(material, textures):
         rec["shading_model"] = str(material.get_base_material().get_editor_property("shading_model"))
     except Exception:
         pass
+    try:
+        # (An instance may override its parent's.)
+        over = material.get_editor_property("base_property_overrides")
+        if over.get_editor_property("override_shading_model"):
+            rec["shading_model"] = str(over.get_editor_property("shading_model"))
+    except Exception:
+        pass
     for read in (lambda: material.is_two_sided(),
                  lambda: material.get_base_material().get_editor_property("two_sided")):
         try:
@@ -463,7 +470,12 @@ def leaf_through(material, tint):
     scalars = {k.lower(): v for k, v in material.get("scalars", {}).items()}
     model = str(material.get("shading_model", "")).upper()
     sss = next((vectors[n] for n in SSS_NAMES if n in vectors), None)
-    if sss is None and "FOLIAGE" not in model and "SUBSURFACE" not in model:
+    # Leaves: Unreal's two-sided foliage shading; or a two-sided cut-out of plain subsurface shading
+    # (not a subsurface profile: skin) or, where the shading model could not be read, one that names
+    # a subsurface colour. Wax, ice and skin name such colours too and are none of these.
+    card = bool(material.get("two_sided")) and "MASKED" in str(material.get("blend_mode", "")).upper()
+    plain = "SUBSURFACE" in model and "PROFILE" not in model
+    if not ("FOLIAGE" in model or (card and (plain or (not model and sss is not None)))):
         return None
     if sss is None:
         return 0.35
@@ -538,7 +550,9 @@ def name_glb_materials(path, record):
         through = leaf_through(src, tint)
         if through is not None:
             # (Giant's own keys, flat: its glTF reader lights such a material as leaves.)
-            m["extras"] = {"giant_leaves": True, "giant_through": round(through, 4)}
+            extras = m.get("extras") if isinstance(m.get("extras"), dict) else {}
+            extras.update({"giant_leaves": True, "giant_through": round(through, 4)})
+            m["extras"] = extras
     if images:
         doc["images"] = [{"uri": u} for u in images]
         doc["textures"] = textures

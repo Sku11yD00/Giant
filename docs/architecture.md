@@ -1342,6 +1342,10 @@ triangles but draws ~245,000; a conifer ~500,000.
   tint), and the pack's base tint as the glTF base colour factor. The
   editor's `create_kit` with `from_file` then makes a ready kit of such
   an export: a piece for each material the assembly's parts name.
+  `tools/unreal/giant_export.py <project>.uproject <content path>` is
+  the one command for it: it finds the project's engine, runs the export
+  without a window (the project is only read) and prints the `create_kit`
+  line for each mesh.
 - **Files' parts** must sit beside the `.assembly` file or in a folder
   under it (no absolute paths, nothing up out of it).
 - **Frame budget.** Importing an assembly builds its far mesh on the
