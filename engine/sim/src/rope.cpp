@@ -1368,6 +1368,7 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
     m_stats.touching = 0;
     m_stats.pressed = 0;
     m_stats.tight = 0;
+    m_stats.waiting = 0;
     if (!std::isfinite(seconds) || seconds <= 0.0) return;
     const float dt = clamp_or(m_settings.step_seconds, 1.0f / 480.0f, 1.0f / 15.0f, 1.0f / 60.0f);
     const float most = dt * static_cast<float>(std::max(m_settings.max_steps, 1u));
@@ -1396,16 +1397,44 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
     const u32 due = static_cast<u32>(m_clock / dt);
     m_clock -= static_cast<float>(due) * dt;
     u32 sleeping = 0; // in reach, so far
+    // The budget (max_simulated lines, max_points points) when more lines are awake than it holds: the nearest
+    // always move, up to half of it; the rest take turns at the other half, each as far from the camera as it
+    // is: slower than the near ones, but none stands frozen where it was made (through a roof, as it hung
+    // before it was laid on it) for as long as the camera stays.
+    const u32 most_lines = std::max(m_settings.max_simulated, 1u), near_lines = std::max(most_lines / 2, 1u);
+    const u32 near_points = m_settings.max_points / 2;
+    bool near_full = false;
+    m_waiting.clear();
+    // One that moves this frame: the ground under it, the solids near it.
+    const auto moves = [&](Line& s, world::EntityId id, const Vec3& local_wind) {
+        const world::Transform& place = m_places.at(id);
+        const Quat back = conjugate(place.rotation);
+        const u32 count = static_cast<u32>(s.m_points.size());
+        points += count;
+        const Vec3 up = rotate(back, Vec3{0.0f, 1.0f, 0.0f});
+        // The ground under each point as it lies now (a frame's move behind at most: it moves a piece's length a step).
+        // (Not asked for on a frame too short for it to take a step.)
+        // (But for a line about to be laid among its solids: what is made under the ground is lifted onto it then.)
+        if (due > 0 || (s.m_solids_stale && s.m_placed)) {
+            for (u32 i = 0; i < count; ++i) {
+                float under = k_no_floor;
+                if (has_ground) {
+                    const Vec3 w = rotate(place.rotation, s.m_points[i]);
+                    const std::optional<double> h = (*ground)(place.position.x + static_cast<double>(w.x), place.position.z + static_cast<double>(w.z));
+                    if (h && std::isfinite(*h)) under = static_cast<float>(*h - place.position.y);
+                }
+                s.m_floor[i] = under;
+            }
+        }
+        if (s.m_solids_stale) gather(s, place);
+        m_moving.push_back(&s);
+        m_moving_ids.push_back(id);
+        m_wind.push_back(local_wind);
+        m_down.push_back(up * -clamp_or(m_settings.gravity, 0.0f, 100.0f, 9.81f));
+        m_up.push_back(up);
+    };
     for (const auto& [far, id] : m_near) {
         Line& s = m_lines.at(id);
-        if (m_moving.size() >= m_settings.max_simulated) {
-            if (s.m_asleep) {
-                ++m_stats.asleep;
-                m_stats.grounded += s.m_grounded; // (lying still, it lies there yet)
-                m_stats.touching += s.m_touching;
-            }
-            continue;
-        }
         const world::Transform& place = m_places.at(id);
         const Quat back = conjugate(place.rotation);
         // The wind at the line's middle, in its space.
@@ -1439,21 +1468,40 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
             continue;
         }
         const u32 count = static_cast<u32>(s.m_points.size());
-        if (!m_moving.empty() && points + count > m_settings.max_points) continue;
-        points += count;
-        const Vec3 up = rotate(back, Vec3{0.0f, 1.0f, 0.0f});
-        // The ground under each point as it lies now (a frame's move behind at most: it moves a piece's length a step).
-        // (Not asked for on a frame too short for it to take a step.)
-        // (But for a line about to be laid among its solids: what is made under the ground is lifted onto it then.)
-        if (due > 0 || (s.m_solids_stale && s.m_placed)) {
-            for (u32 i = 0; i < count; ++i) s.m_floor[i] = has_ground ? floor_under(i) : k_no_floor;
+        near_full = near_full || m_moving.size() >= near_lines || (!m_moving.empty() && points + count > near_points);
+        if (near_full) {
+            m_waiting.push_back({id, local_wind});
+            continue;
         }
-        if (s.m_solids_stale) gather(s, place);
-        m_moving.push_back(&s);
-        m_moving_ids.push_back(id);
-        m_wind.push_back(local_wind);
-        m_down.push_back(up * -clamp_or(m_settings.gravity, 0.0f, 100.0f, 9.81f));
-        m_up.push_back(up);
+        moves(s, id, local_wind);
+    }
+    if (!m_waiting.empty()) {
+        const u32 near_moving = static_cast<u32>(m_moving.size());
+        // From where the last frame's turns ended, in order, until the next does not fit (in order: a long
+        // line is not passed over for ever by shorter ones behind it).
+        const u32 waiting = static_cast<u32>(m_waiting.size());
+        const u32 first = m_turn % waiting;
+        u32 took = 0, laid = 0;
+        // (First those not yet laid among their solids, made or moved since: as they were made they may run
+        // through a roof.)
+        for (const auto& [id, local_wind] : m_waiting) {
+            Line& s = m_lines.at(id);
+            if (!(s.m_solids_stale && s.m_placed)) continue;
+            if (m_moving.size() >= most_lines || points + static_cast<u32>(s.m_points.size()) > m_settings.max_points) break;
+            moves(s, id, local_wind);
+            s.m_moves = true;
+            ++laid;
+        }
+        for (u32 k = 0; k < waiting; ++k, ++took) {
+            const auto& [id, local_wind] = m_waiting[(first + k) % waiting];
+            Line& s = m_lines.at(id);
+            if (s.m_moves) continue; // (laid just now: it has its turn)
+            if (m_moving.size() >= most_lines || points + static_cast<u32>(s.m_points.size()) > m_settings.max_points) break;
+            moves(s, id, local_wind);
+        }
+        // (Only a frame with a step is a turn taken: a frame too short for one moved nothing.)
+        if (due > 0) m_turn = (first + std::max(took, 1u)) % waiting;
+        m_stats.waiting = waiting - (static_cast<u32>(m_moving.size()) - near_moving);
     }
     m_looked = sleeping > 0 ? (m_looked + 1) % sleeping : 0;
     m_solids_all_stale = false;

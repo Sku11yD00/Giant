@@ -20,8 +20,11 @@
 // point never goes under it.
 //
 // Work is bounded (rule 9): at most max_simulated lines and max_points
-// points move a frame (the nearest the camera within `distance`; the rest
-// hold their last pose), in fixed steps of `step_seconds`, at most
+// points move a frame, of those within `distance` of the camera. When
+// more are awake than that, the nearest always move (half the budget)
+// and the rest take turns at the other half, so the far ones move
+// slower but none holds its pose for good (RopeStats::waiting: how many
+// had no turn last step). They move in fixed steps of `step_seconds`, at most
 // max_steps a frame (time past that is dropped). A line that has come to
 // rest in calm air sleeps until the wind rises, it is pushed, or it is
 // moved. It carries no load and pushes nothing: what it looks like,
@@ -69,6 +72,7 @@ struct RopeSettingsSim {
 struct RopeStats {
     u32 lines = 0;
     u32 simulated = 0; // last step: lines that moved
+    u32 waiting = 0;   // last step: awake lines in reach that did not (over the budget: they take turns)
     u32 asleep = 0;    // last step: within reach but resting
     u32 steps = 0;     // last step: fixed steps taken
     u32 grounded = 0;  // last step: points lying on the ground, of the lines in reach (those asleep too)
@@ -324,6 +328,8 @@ private:
     std::vector<u32> m_steps;                                // scratch
     std::vector<u8> m_broke;                                 // scratch
     u32 m_looked = 0; // which sleeping line's ground is looked at next
+    u32 m_turn = 0;   // which waiting line moves next, when more are awake than the budget holds
+    std::vector<std::pair<world::EntityId, Vec3>> m_waiting; // scratch: awake lines past the near half of the budget, and their wind
     std::map<world::EntityId, RopeSolid> m_solid_list;
     struct NearSolid {
         float far = 0.0f;

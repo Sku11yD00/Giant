@@ -257,7 +257,7 @@ GIANT_TEST("rope: its pose takes the straight rope to where it lies, turned as i
     GIANT_CHECK(line.bounds_radius() > 2.0f && line.bounds_radius() < 6.0f);
 }
 
-GIANT_TEST("rope: work is bounded: the nearest lines move, the rest hold still; far ones are not looked at") {
+GIANT_TEST("rope: work is bounded: the nearest lines move every frame, the rest in turns and none never; far ones are not looked at") {
     RopeSettingsSim limits;
     limits.max_simulated = 4;
     limits.max_points = 100;
@@ -274,6 +274,28 @@ GIANT_TEST("rope: work is bounded: the nearest lines move, the rest hold still; 
     GIANT_CHECK(stats.lines == 40 && stats.simulated == 4 && stats.steps == 4);
     const u64 fresh = ropes.find(40)->version();
     GIANT_CHECK(ropes.find(1)->version() != fresh && ropes.find(4)->version() != fresh && ropes.find(5)->version() == fresh);
+    // More are awake in reach than the budget holds: the two nearest move every frame, the others two at a
+    // time in turn, and how many had no turn is told.
+    const u32 in_reach = stats.simulated + stats.waiting;
+    GIANT_CHECK(in_reach >= 16 && in_reach < 40 && stats.waiting == in_reach - 4);
+    std::vector<u64> before(40);
+    std::vector<u32> turns(40, 0);
+    const u32 frames = 4 * in_reach;
+    for (u32 f = 0; f < frames; ++f) {
+        for (u32 i = 0; i < 40; ++i) before[i] = ropes.find(i + 1)->version();
+        ropes.step(1.0 / 60.0, blowing(8.0f), {});
+        GIANT_CHECK(ropes.stats().simulated == 4 && ropes.stats().waiting == in_reach - 4);
+        for (u32 i = 0; i < 40; ++i) turns[i] += ropes.find(i + 1)->version() != before[i] ? 1u : 0u;
+    }
+    GIANT_CHECK(turns[0] == frames && turns[1] == frames);
+    // (Each of the others once in every (in_reach - 2) / 2 frames: eight turns or so in these.)
+    for (u32 i = 2; i < in_reach; ++i) GIANT_CHECK(turns[i] >= 7 && turns[i] <= 9);
+    for (u32 i = in_reach; i < 40; ++i) GIANT_CHECK(turns[i] == 0);
+    // The wind dropped, every one of them comes to rest in its turn: none is left as it was made.
+    float took = 0.0f;
+    for (; took < 600.0f && ropes.stats().asleep < in_reach; took += 5.0f) run(ropes, {}, 5.0f);
+    std::printf("    %u lines awake in reach with a budget of 4: all at rest %.0f s after the wind dropped\n", in_reach, static_cast<double>(took));
+    GIANT_CHECK(ropes.stats().asleep == in_reach && ropes.stats().waiting == 0);
     // The point budget: 100 points is 6 lines of 16.
     limits.max_simulated = 64;
     Ropes by_points(limits);
@@ -644,22 +666,15 @@ GIANT_TEST("rope solids: a line strung over a pitched roof, its slack starting i
     GIANT_CHECK(ropes.find(2)->solids() == 0 && deepest(ropes, 2, wall) > 0.1f);
 }
 
-GIANT_TEST("rope stress: lines strung every which way over pitched roofs end in none of them") {
-    // GIANT_ROPE_ROOFS: how many roofs (a release build takes 1,600, all the solids kept allow, in three minutes),
-    // GIANT_ROPE_SEED: another set.
-#ifdef NDEBUG
-    u32 roofs = 400;
-#else
-    u32 roofs = 8; // (a checked build steps a hundred times slower)
-#endif
-    // (Read as the engine reads them: not by the getenv one compiler warns of.)
-    if (const std::string asked = environment_path("GIANT_ROPE_ROOFS").string(); !asked.empty()) {
-        roofs = static_cast<u32>(std::clamp(std::atoi(asked.c_str()), 1, static_cast<int>(k_max_rope_solids / 5)));
-    }
+// Lines strung every which way over pitched roofs. `in_turns`: with a budget for a quarter of them, so that
+// they take turns to move.
+static void roofs_stress(u32 roofs, bool in_turns) {
     RopeSettingsSim sim;
-    sim.max_simulated = roofs;
-    sim.max_points = roofs * k_max_rope_points;
+    sim.max_simulated = in_turns ? std::max(roofs / 4, 2u) : roofs;
+    sim.max_points = sim.max_simulated * k_max_rope_points;
     sim.distance = 1.0e6;
+    // (In turns each has a sixth of the steps or so: six times the time to come to rest.)
+    const float patience = in_turns ? 6.0f : 1.0f;
     Ropes ropes(sim);
     u32 seed = 12345u;
     if (const std::string asked = environment_path("GIANT_ROPE_SEED").string(); !asked.empty()) seed = static_cast<u32>(std::atoll(asked.c_str()));
@@ -791,14 +806,14 @@ GIANT_TEST("rope stress: lines strung every which way over pitched roofs end in 
     // A minute of calm air and most rest; one still on its way down a roof is given its time.
     float took = 62.0f;
     run(ropes, {}, took, &flat);
-    for (; took < 300.0f && ropes.stats().asleep < roofs; took += 5.0f) run(ropes, {}, 5.0f, &flat);
+    for (; took < 300.0f * patience && ropes.stats().asleep < roofs; took += 5.0f) run(ropes, {}, 5.0f, &flat);
     look(true);
     std::printf("    %u roofs, %u lines looked at (the rest run through their roof, as their straight way does), %u up in the air\n", roofs, looked, aloft);
     std::printf("    %u roofs, %u lines with a clear straight way: %u run through a roof, %u inside one (deepest %.4f m), %u under a roof's slabs, %u lie on one, %u still awake, %llu resets\n",
                 roofs, clear_ways, threaded_clear, in_roof, static_cast<double>(worst), in_attic, on_roof, awake, static_cast<unsigned long long>(ropes.stats().resets));
     GIANT_CHECK(roofs < 100 || (clear_ways * 3 >= roofs && looked * 2 >= roofs)); // the test tests something
     GIANT_CHECK(threaded_clear == 0 && in_roof == 0 && in_attic == 0 && aloft == 0 && ropes.stats().resets == 0);
-    GIANT_CHECK(awake == 0 && took < 300.0f);
+    GIANT_CHECK(awake == 0 && took < 300.0f * patience);
     // And where each rests it lies: stirred awake, none has further to fall (one that tired while its slack still
     // worked between two holds settles a hand's width more, no line is left in the air or part way down a roof).
     const auto height = [&](u32 k) {
@@ -813,7 +828,7 @@ GIANT_TEST("rope stress: lines strung every which way over pitched roofs end in 
     u32 woken = 0;
     for (u32 k = 0; k < roofs; ++k) woken += ropes.find(k + 1)->asleep() ? 0u : 1u;
     GIANT_CHECK(woken == roofs);
-    run(ropes, {}, 5.0f, &flat);
+    run(ropes, {}, 5.0f * patience, &flat);
     u32 sank = 0, settled = 0;
     float furthest = 0.0f;
     for (u32 k = 0; k < roofs; ++k) {
@@ -830,6 +845,35 @@ GIANT_TEST("rope stress: lines strung every which way over pitched roofs end in 
     // And stirred, each is still where it may be.
     look(true);
     GIANT_CHECK(threaded_clear == 0 && in_roof == 0 && in_attic == 0 && aloft == 0 && ropes.stats().resets == 0);
+}
+
+GIANT_TEST("rope stress: lines strung every which way over pitched roofs end in none of them") {
+    // GIANT_ROPE_ROOFS: how many roofs (a release build takes 1,600, all the solids kept allow, in three minutes),
+    // GIANT_ROPE_SEED: another set.
+#ifdef NDEBUG
+    u32 roofs = 400;
+#else
+    u32 roofs = 8; // (a checked build steps a hundred times slower)
+#endif
+    // (Read as the engine reads them: not by the getenv one compiler warns of.)
+    if (const std::string asked = environment_path("GIANT_ROPE_ROOFS").string(); !asked.empty()) {
+        roofs = static_cast<u32>(std::clamp(std::atoi(asked.c_str()), 1, static_cast<int>(k_max_rope_solids / 5)));
+    }
+    roofs_stress(roofs, false);
+}
+
+GIANT_TEST("rope stress: four times the lines the budget holds, over roofs, take turns and end in none of them") {
+    // (Found on a PC: 90 lines over nine sheds with the budget of 2,048 points. The 56 it did not hold stood as
+    // they were made, through the roofs, for as long as the camera stayed.)
+#ifdef NDEBUG
+    u32 roofs = 120;
+#else
+    u32 roofs = 8;
+#endif
+    if (const std::string asked = environment_path("GIANT_ROPE_ROOFS").string(); !asked.empty()) {
+        roofs = static_cast<u32>(std::clamp(std::atoi(asked.c_str()), 1, static_cast<int>(k_max_rope_solids / 5)));
+    }
+    roofs_stress(roofs, true);
 }
 
 GIANT_TEST("rope solids: a house set down over a resting rope lifts it onto its roof") {

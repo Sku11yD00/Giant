@@ -293,6 +293,7 @@ GIANT_TEST("rope: many ropes are made a few a frame and at most k_max_ropes are 
     const auto got = f.run("get_ropes");
     GIANT_CHECK(got.ok && got.value["waiting"] == 8);
     GIANT_CHECK(got.value["simulated"].get<u32>() <= f.ropes->ropes().settings().max_simulated);
+    GIANT_CHECK(got.value["waiting"] == 0); // (all within the budget: none waits for a turn)
     GIANT_CHECK(got.value["resets"] == 0);
 }
 
