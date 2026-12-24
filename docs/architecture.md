@@ -1334,6 +1334,14 @@ triangles but draws ~245,000; a conifer ~500,000.
   `canopy` 0.5, which makes its samples layers to the shading (a pixel of
   leaf over leaf shaded once or twice, not three times). Without it a
   wood of a pack's maple cost 31 of 47 ms in shading from above at 4K.
+  A file can say it itself, whatever its materials are called: a glTF
+  material's extras `"giant_leaves": true`, with `"giant_through"` (0 to
+  1) as the share of light that comes through. `tools/unreal/
+  export_meshes.py` writes both for a material of Unreal's foliage or
+  subsurface shading (the pack's subsurface colour against its base
+  tint), and the pack's base tint as the glTF base colour factor. The
+  editor's `create_kit` with `from_file` then makes a ready kit of such
+  an export: a piece for each material the assembly's parts name.
 - **Files' parts** must sit beside the `.assembly` file or in a folder
   under it (no absolute paths, nothing up out of it).
 - **Frame budget.** Importing an assembly builds its far mesh on the

@@ -83,6 +83,21 @@ GIANT_TEST("assembly meshes: an assembly file's parts of one material, the first
         GIANT_CHECK(crown.mesh != nullptr && crown.mesh->material && crown.mesh->material->two_sided &&
                     crown.mesh->material->canopy > 0.0f && crown.mesh->material->translucency > 0.0f);
         GIANT_CHECK(crown.mesh->material->roughness >= 0.6f); // (no reflections asked for by a leaf)
+        // Or said by the file itself, whatever the material is called, with its share of light through.
+        {
+            const std::vector<u8> said = geometry::testing::two_material_quad(
+                "normal.png", "PNGDATA1", R"({"name":"MI_Crown","extras":{"giant_leaves":true,"giant_through":0.25}})");
+            std::ofstream(dir / "said.glb", std::ios::binary).write(reinterpret_cast<const char*>(said.data()),
+                                                                    static_cast<std::streamsize>(said.size()));
+            std::ofstream(dir / "said.assembly") << "assembly 1\n"
+                                                    "part wood said.glb rust\n"
+                                                    "part crown said.glb MI_Crown\n"
+                                                    "place wood 0 0 0 0 0 0 1 1 1 1\n"
+                                                    "place crown 0 1 0 0 0 0 1 1 1 1\n";
+            const MeshLibrary::Loaded top = meshes.load((dir / "said.assembly").string() + "|MI_Crown");
+            GIANT_CHECK(top.mesh != nullptr && top.mesh->material && top.mesh->material->two_sided &&
+                        top.mesh->material->canopy > 0.0f && top.mesh->material->translucency == 0.25f);
+        }
         // And what draws them takes those: an entity's or a kit piece's look from the file (drawn
         // from one side, the crown showed a third of its leaves), for the whole mesh too (scatter).
         for (const bool whole : {false, true}) {

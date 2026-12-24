@@ -818,9 +818,12 @@ std::optional<AssemblySource> read_assembly(const std::string& path, std::string
             // also makes them layers to the shading (samples.slang: a pixel of leaf over leaf is
             // shaded once or twice, not three times; the owner's machine, 2026-12-21: a wood of a
             // Fab maple with none of this cost 31 ms of 47 in shading from above at 4K).
-            if (named_as_leaves(imported.materials[own].name) && !source.look->glass && !source.look->hair_cards) {
+            // (Or said by the file: a material the export marked as leaves, with how much light
+            // comes through them.)
+            const geometry::ImportedMaterial& file_look = imported.materials[own];
+            if ((named_as_leaves(file_look.name) || file_look.leaves) && !source.look->glass && !source.look->hair_cards) {
                 source.look->two_sided = true;
-                if (source.look->translucency <= 0.0f) source.look->translucency = 0.35f;
+                if (source.look->translucency <= 0.0f) source.look->translucency = file_look.through > 0.0f ? file_look.through : 0.35f;
                 if (source.look->canopy <= 0.0f) source.look->canopy = 0.5f;
                 // And no leaf is a mirror: an Unreal leaf's "roughness amount" (0.34 on that maple)
                 // scales a map it does not carry here, and read as its roughness it gave every
