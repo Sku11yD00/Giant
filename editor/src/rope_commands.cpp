@@ -36,7 +36,8 @@ void register_rope_commands(ai::CommandRegistry& registry, EditorState& state) {
         {"get_ropes",
          "The rope entities (shape rope: ropes and chains) and how they move: `lines` in all, how many moved in the last "
          "step (the nearest within `distance` metres of the camera, at most `max_simulated`, and at most "
-         "`max_points` points between them; farther ones hold still), how many rest asleep (calm air, "
+         "`max_points` points between them; farther ones hold still; when more are awake than that the nearest move "
+         "every frame and the rest take turns, `unmoved` of them without one last step), how many rest asleep (calm air, "
          "nothing pushing), fixed steps taken, `grounded` points lying on the ground, `touching` points against a solid "
          "(of the `solids` known: the scene's cubes and evenly scaled spheres whose `body` is fixed, hidden ones "
          "too, at most 8192, which keep ropes out; things that fall or swing, kits and meshes do not yet; a rope made "
@@ -59,6 +60,7 @@ void register_rope_commands(ai::CommandRegistry& registry, EditorState& state) {
              const sim::RopeSettingsSim& settings = ropes.settings();
              Json out = {{"lines", s.lines},
                          {"simulated", s.simulated},
+                         {"unmoved", s.waiting},
                          {"asleep", s.asleep},
                          {"steps", s.steps},
                          {"grounded", s.grounded},
