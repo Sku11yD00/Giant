@@ -422,7 +422,7 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
     h.laid_soft = dot(laid_soft, w);
     h.laid = inst.laid;
     const bool skin = (h.flags & (k_material_skin | k_material_eye | k_material_hair_cards)) != 0u;
-    if (any(h.textures != k_no_texture) || skin) {
+    if (any(h.textures != k_no_texture) || skin || h.laid) { // (a laid mesh's: its grain, laid_grain)
         // How far the uv moves to the neighbouring pixels: their rays met
         // with this triangle's plane (unclamped, so the footprint stays
         // right at its edges).
@@ -2154,6 +2154,12 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // edge-on): a normal facing away lights as grazing and sparkles.
         const float3 to_eye = safe_normalize(-from_eye, n);
         n = safe_normalize(n + to_eye * max(0.0, 0.05 - dot(n, to_eye)), n);
+    }
+    if (s.laid && s.textures.x == k_no_texture) {
+        // A road given no images of its own: tarmac's grain, not one flat colour.
+        const float2 grain = laid_grain(s.uv, sqrt(dot(s.uv_dx, s.uv_dx) + dot(s.uv_dy, s.uv_dy))); // (the footprint's diagonal)
+        base *= grain.x;
+        rough = saturate(rough + grain.y);
     }
     float far_grass_light = 1.0; // (the sun and sky through far grass, terrain.slang's far_grass)
     float layer_occlusion = 1.0; // (the ground layers' occlusion images: the sky's light in the hollows)
