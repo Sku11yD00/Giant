@@ -322,8 +322,8 @@ float terrain_noise(float2 p, float cells) {
 // darker over about 3 and 9 repeats, warmer and cooler over about 5 (their cells no multiples of
 // each other or of the patches', the larger two on lattices turned 45 and 27 degrees, which still
 // wrap with the period, so no rows and columns run along the axes), each about the same either
-// way so the layer's average colour stays. At its most a quarter of the brightness and an eighth
-// between red and blue. `foot`: the ground a pixel covers, metres: a noise whose cells are under
+// way so the layer's average colour stays. At its most four tenths of the brightness and a fifth
+// between red and blue (commonly half of those). `foot`: the ground a pixel covers, metres: a noise whose cells are under
 // four pixels fades to its middle (unfiltered, it would crawl far off: nothing smooths it after).
 float3 terrain_variation(TerrainLayer l, float2 xz, float foot) {
     const float amount = float((l.textures.w >> 8) & 0xFFu) / 255.0;
@@ -338,12 +338,14 @@ float3 terrain_variation(TerrainLayer l, float2 xz, float foot) {
     const float3 seen = saturate(cell / max(4.0 * foot, 1e-6) - 1.0); // none under 4 pixels a cell, all from 8
     const float2 p_mid = float2(xz.x + xz.y, xz.y - xz.x);
     const float2 p_wide = float2(2.0 * xz.x + xz.y, 2.0 * xz.y - xz.x);
-    const float bright = 0.55 * seen.x * (terrain_noise(xz + float2(311.0, 97.0), fine) - 0.5) +
-                         0.45 * seen.z * (terrain_noise(p_wide + float2(-53.0, 701.0), wide) - 0.5);
-    const float warm = seen.y * (terrain_noise(p_mid + float2(1009.0, -389.0), mid) - 0.5);
-    // (Value noise of two sizes keeps within about 0.35 of its middle: 0.7 of it is the quarter. The
-    // green gives back the brightness the red takes: warmer or cooler, as bright.)
-    return (1.0 + amount * 0.7 * bright) * (float3(1.0, 1.0, 1.0) + amount * 0.25 * warm * float3(1.0, -0.2, -1.0));
+    // (Value noise keeps near its middle: spread out over most of 0 to 1 first, or even all of it
+    // moved the colour a hundredth or two. Measured on a scan on the owner's PC.)
+    const float3 n = smoothstep(0.25, 0.75, float3(terrain_noise(xz + float2(311.0, 97.0), fine), terrain_noise(p_mid + float2(1009.0, -389.0), mid),
+                                                   terrain_noise(p_wide + float2(-53.0, 701.0), wide))) - 0.5;
+    const float bright = 0.55 * seen.x * n.x + 0.45 * seen.z * n.z;
+    const float warm = seen.y * n.y;
+    // (The green gives back the brightness the red takes: warmer or cooler, as bright.)
+    return (1.0 + amount * 0.8 * bright) * (float3(1.0, 1.0, 1.0) + amount * 0.4 * warm * float3(1.0, -0.2, -1.0));
 }
 
 // world::terrain_patch's noise: 0 to 1 over x and z, `cells` cells a period.

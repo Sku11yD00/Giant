@@ -436,7 +436,7 @@ Json layer_schema() {
                             "tiling on. Default true."}}},
               {"variation", number(0, 1,
                                    "The layer's colour drifts over a few repeats of its images: brighter and darker, warmer and "
-                                   "cooler (1: about a quarter either way), so copies of the same stone or patch of moss do not "
+                                   "cooler (1: up to four tenths either way, commonly a fifth; 0.3 to 0.5 for most scans), so copies of the same stone or patch of moss do not "
                                    "all look alike. For images that repeat within a few steps (a 1 m scan). Its average colour "
                                    "stays. Default 0: none.")},
               {"min_slope", number(0, 90, "Lies where the ground is at least this steep, degrees from level. Default 0.")},

@@ -10526,7 +10526,7 @@ GIANT_TEST("render: d3d12 terrain patches: across an edge a layer's height image
     std::printf("    colour variation: mean green %.2f none, %.2f at 0.4, %.2f at 1; apart %.2f and %.2f of 255\n", mean(by_brightness),
                 mean(some), mean(full), apart(by_brightness, some), apart(by_brightness, full));
     GIANT_CHECK(apart(by_brightness, some) > 0.5 && apart(by_brightness, full) > 1.5 * apart(by_brightness, some));
-    GIANT_CHECK(std::abs(mean(full) - mean(by_brightness)) < 0.12 * mean(by_brightness));
+    GIANT_CHECK(std::abs(mean(full) - mean(by_brightness)) < 0.35 * mean(by_brightness)); // (a picture a few metres across lies in one part of the drift)
     GIANT_CHECK(differing(full, draw(k_no_texture, 0.0f, 1.0f, true, 7.0f)) == 0);
     GIANT_CHECK(differing(by_brightness, draw(k_no_texture, 0.0f, 1.0f, true, -1.0f)) == 0);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
