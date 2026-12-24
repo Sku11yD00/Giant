@@ -866,7 +866,7 @@ float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough
 // `shadow_world`: where its shadows and thickness are looked up (skin relief's flat point;
 // else `world`; skin's lifted by terminator_point).
 float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 shadow_world, float3 n, float3 surface_n,
-                      float3 base, float rough, float metal, float variance, Lobes lobes, float3 skin_through,
+                      float3 base, float rough, float metal, float variance, Lobes lobes, float4 skin_through,
                       out float3 diffuse_part) {
     float3 sum = float3(0.0, 0.0, 0.0);
     diffuse_part = sum;
@@ -939,7 +939,7 @@ float3 local_lighting(Extras e, Frame f, float2 position, float3 world, float3 s
         }
         if (through) {
             const float thickness = light_thickness(e.local, b, light, shadow_world, surface_n);
-            const float3 t = through_skin(diffuse_color, n, l, light.color, thickness, skin_through.y, skin_through.z) *
+            const float3 t = through_skin(diffuse_color, n, l, light.color, thickness, skin_through) *
                              (falloff * skin_through.x);
             sum += t;
             diffuse_part += t;
@@ -1160,6 +1160,7 @@ uint skin_look_at(Extras e, uint flags) {
 // (0xFFFFFFFF: none), and the light it gives off at a pixel.
 static const uint k_skin_glow_look = 40; // gpu::SkinLook::glow
 static const uint k_skin_gloss_look = 44; // gpu::SkinLook::gloss
+static const uint k_skin_through_look = 60; // gpu::SkinLook::transmission_map
 float glow_hash(float2 p) {
     p = frac(p * float2(123.34, 456.21));
     p += dot(p, p + 45.32);
@@ -1528,16 +1529,37 @@ float3 skin_transmittance(float mm) {
 
 static const float k_skin_least_through = 0.002; // metres a size grown past 1 (a thin ear's)
 
+// With a transmission map (gpu::SkinLook::transmission_map): its share
+// passes, tinted k_skin_through_tint (Character Creator's skin Subsurface
+// Falloff, 255, 94, 77: its importers' transmission is map x falloff x base
+// colour), wherever what stands between the point and the light is no
+// thicker than k_skin_through_thin times the character's size (an ear's or
+// a finger's, with a shadow texel's slack), none past twice that (the head
+// behind a backlit ear, her other hand). The same at any size: a giant's
+// ears glow as a person's do, as Character Creator draws them.
+static const float3 k_skin_through_tint = float3(1.0, 0.37, 0.3);
+static const float k_skin_through_thin = 0.03; // metres, at a person's size
+
 // Light through thin skin from a light in direction `l` (unit) whose light
 // is `light`, crossing `thickness` metres of it (negative: not known):
 // the diffuse it gives the far side, wrapped a little past the terminator
-// (Jimenez's 0.3); `mm_per_metre` scales the look's skin to the measured
-// profile; taken `least` metres thick at least.
-float3 through_skin(float3 base, float3 n, float3 l, float3 light, float thickness, float mm_per_metre, float least) {
+// (Jimenez's 0.3). `through`: the look's (shade_surface's skin_through):
+// y, mm of the measured profile a metre of the look's skin; z, the
+// thickness taken at least (a grown character's: k_skin_least_through a
+// size grown past 1); w, its transmission map's share here (negative:
+// none, the profile by the thickness instead).
+float3 through_skin(float3 base, float3 n, float3 l, float3 light, float thickness, float4 through) {
     if (thickness < 0.0) {
         return float3(0.0, 0.0, 0.0);
     }
-    return skin_transmittance(max(thickness, least) * mm_per_metre) * base * (saturate(0.3 - dot(n, l)) / k_pi) * light;
+    const float wrap = saturate(0.3 - dot(n, l)) / k_pi;
+    if (through.w >= 0.0) {
+        // (Her size from the least thickness: 1 + z / k_skin_least_through, 1 for a person.)
+        const float thin = k_skin_through_thin * (1.0 + through.z / k_skin_least_through);
+        const float open = 1.0 - smoothstep(thin, 2.0 * thin, thickness);
+        return k_skin_through_tint * base * (through.w * open * wrap) * light;
+    }
+    return skin_transmittance(max(thickness, through.z) * through.y) * base * wrap * light;
 }
 
 static const uint k_hair_card_look_bytes = 192; // gpu::HairCardLook
@@ -2111,7 +2133,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     Lobes lobes = one_lobe();
     float scatter = 0.0;
     float scatter_strength = 0.0;
-    float3 skin_through = float3(0.0, 0.0, 0.0); // how much passes, mm of the profile per metre, least metres
+    float4 skin_through = float4(0.0, 0.0, 0.0, -1.0); // how much passes, mm of the profile per metre, least metres, the map's (through_skin)
     const uint skin_at = skin_look_at(extras, material_flags);
     if (skin_at != 0xFFFFFFFFu) {
         ByteAddressBuffer looks = read_buffer(extras.skin_looks);
@@ -2137,8 +2159,13 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // And a grown character's is at least k_skin_least_through times what she grew by
         // past 1 thick: a depth a shadow texel off read as nothing in the way left tiny red
         // specks on her shaded hand at 10x; a person's thin ears and fingers are unchanged.
-        skin_through = float3(b.y, k_skin_reach_mm / max(a.x, 1e-4),
-                              sized ? k_skin_least_through * max(s.scale - 1.0, 0.0) : 0.0);
+        skin_through = float4(b.y, k_skin_reach_mm / max(a.x, 1e-4),
+                              sized ? k_skin_least_through * max(s.scale - 1.0, 0.0) : 0.0, -1.0);
+        // Where it is thin, by its transmission map (Character Creator's), when it has one.
+        const uint through_map = looks.Load(skin_at + k_skin_through_look);
+        if (through_map != k_no_texture && b.y > 0.0) {
+            skin_through.w = saturate(material_sample(through_map, s).r);
+        }
         emissive += skin_glow(extras, skin_at, s, world, n, safe_normalize(-from_eye, n),
                               length(from_eye) * 2.0 / max(f.p11 * f.height, 1e-6));
     }
@@ -2474,7 +2501,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // pages say how much is in the way, the skin's own and any other).
         const float thickness = sun_thickness(extras.shadows, s.shadow_world, surface_n, pixel_size * shown_pixels(f));
         const float3 t = through_skin(base * (1.0 - saturate(metal)), n, f.sun_direction.xyz, f.sun_light.rgb,
-                                      thickness, skin_through.y, skin_through.z) *
+                                      thickness, skin_through) *
                          (skin_through.x * clouds);
         color += t;
         diffuse_sun += t;

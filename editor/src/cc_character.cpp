@@ -117,6 +117,7 @@ CcMaterial read_material(const Json& m) {
         }
         if (const Json* images = member(*custom, "Image")) {
             out.micro_normal = inside(member(*images, "MicroNormal"));
+            out.transmission = inside(member(*images, "Transmission Map"));
             out.hair_flow = inside(member(*images, "Hair Flow Map"));
             out.hair_root = inside(member(*images, "Hair Root Map"));
             out.hair_id = inside(member(*images, "Hair ID Map"));
@@ -395,9 +396,12 @@ std::vector<std::string> cc_image_names(const CcCharacter& character) {
                 if (!image->empty() && std::find(names.begin(), names.end(), *image) == names.end()) names.push_back(*image);
             }
         }
-        // (A displacement map only where it is used: a skin look's relief.)
-        if (takes_skin_look(drawn_as(m.shader, name)) && !m.displacement.empty() && std::find(names.begin(), names.end(), m.displacement) == names.end()) {
-            names.push_back(m.displacement);
+        // (A displacement or transmission map only where it is used: a skin look's relief, the
+        // light through its thin parts.)
+        if (takes_skin_look(drawn_as(m.shader, name))) {
+            for (const std::string* image : {&m.displacement, &m.transmission}) {
+                if (!image->empty() && std::find(names.begin(), names.end(), *image) == names.end()) names.push_back(*image);
+            }
         }
         if (m.wrinkles) {
             for (u32 set = 0; set < 3; ++set) {
@@ -635,6 +639,9 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
     const auto skin_of = [&](double tiling, float strength, float gloss) {
         world::SkinLook skin;
         skin.detail_normal = file(cc.micro_normal);
+        // Where it is thin (ears, nostrils, fingers): its Transmission Map, as Character
+        // Creator and its importers light a backlit ear by (src/subsurface.h).
+        skin.transmission_map = file(cc.transmission);
         skin.detail_tiling = unit(tiling, 1.0, 256.0);
         // (Character Creator's own depth for its fine normals: 0.4 on a face, 0.8 on a body.)
         skin.detail_strength = unit(cc.number("MicroNormal Strength", 1.0), 0.0, 1.0);

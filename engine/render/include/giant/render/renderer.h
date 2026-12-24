@@ -258,7 +258,12 @@ inline constexpr u32 k_max_skin_looks = 255;
 // Light also passes through its thin parts (ears, nostrils, fingers held up
 // to the light): how much skin lies between a point and the sun or a
 // shadowed lamp, from their shadow depths, dims it by the same profile
-// (red passes furthest), `transmission` (0 to 1) of it. `detail_normal`: a
+// (red passes furthest), `transmission` (0 to 1) of it. `transmission_map`
+// (a linear map over the mesh's uvs, red: 1 where it is thin, Character
+// Creator's Transmission Map; k_no_texture: none) says instead how much
+// gets through, reddened, the same at any size: through where nothing
+// thicker than an ear or a finger (at the character's size) stands between
+// it and the light. `detail_normal`: a
 // linear normal map (pores, fine wrinkles) over the mesh's uvs times
 // `detail_tiling`, bending the shading normal on top of the material's own
 // normal map (an unknown, removed or sRGB texture: none).
@@ -277,6 +282,7 @@ struct SkinLook {
     float lobe_roughness[2] = {0.75f, 1.3f}; // times the material's (0.1 to 4)
     float lobe_mix = 0.15f;   // 0 to 1
     float transmission = 1.0f; // 0 to 1
+    TextureId transmission_map = k_no_texture;
     TextureId detail_normal = k_no_texture;
     float detail_tiling = 16.0f; // 1 to 256
     float detail_strength = 1.0f; // 0 to 1: how deep its bumps are, of the map's

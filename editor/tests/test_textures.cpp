@@ -1334,6 +1334,16 @@ GIANT_TEST("textures: set_entity takes maps, refuses missing files, and get_text
     const auto unmapped = run("set_entity", {{"id", id}, {"skin", {{"displacement", ""}}}});
     GIANT_CHECK(unmapped.ok && !unmapped.value["skin"].contains("displacement") &&
                 state.scene.find(id)->material.skin->relief_levels == 3);
+    // Where it is thin (a transmission map): set, read back, a missing file refused, "" takes it off.
+    const auto thin = run("set_entity", {{"id", id}, {"skin", {{"transmission_map", albedo}}}});
+    GIANT_CHECK(thin.ok && thin.value["skin"]["transmission_map"] == albedo &&
+                state.scene.find(id)->material.skin->transmission_map == albedo &&
+                thin.value["skin"]["detail_strength"].get<float>() == 0.4f);
+    GIANT_CHECK(!run("set_entity", {{"id", id}, {"skin", {{"transmission_map", (dir / "none.png").generic_string()}}}}).ok);
+    GIANT_CHECK(state.scene.find(id)->material.skin->transmission_map == albedo);
+    const auto unthin = run("set_entity", {{"id", id}, {"skin", {{"transmission_map", ""}}}});
+    GIANT_CHECK(unthin.ok && !unthin.value["skin"].contains("transmission_map") &&
+                state.scene.find(id)->material.skin->transmission_map.empty());
     const auto no_file = run("set_entity", {{"id", id}, {"skin", {{"detail_normal", (dir / "none.png").generic_string()}}}});
     GIANT_CHECK(!no_file.ok && no_file.error.find("none.png") != std::string::npos);
     GIANT_CHECK(!run("set_entity", {{"id", id}, {"skin", {{"scatter", 0.5}}}}).ok);

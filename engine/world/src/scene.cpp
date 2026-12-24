@@ -783,6 +783,7 @@ void write_wind(Json& material, const Material& m) {
         skin["lobe_roughness"] = Json::array({s.lobe_roughness[0], s.lobe_roughness[1]});
         skin["lobe_mix"] = s.lobe_mix;
         skin["transmission"] = s.transmission;
+        if (!s.transmission_map.empty()) skin["transmission_map"] = s.transmission_map;
         if (!s.detail_normal.empty()) skin["detail_normal"] = s.detail_normal;
         skin["detail_tiling"] = s.detail_tiling;
         if (s.detail_strength != 1.0f) skin["detail_strength"] = s.detail_strength;
@@ -3504,6 +3505,7 @@ void read_skin(Reader& r, const std::string& path, std::optional<SkinLook>& out,
         }
         sr.number("lobe_mix", s.lobe_mix, 0, 1);
         sr.number("transmission", s.transmission, 0, 1);
+        sr.string("transmission_map", s.transmission_map, false, k_max_mesh_path_bytes);
         sr.string("detail_normal", s.detail_normal, false, k_max_mesh_path_bytes);
         sr.number("detail_tiling", s.detail_tiling, 1, 256);
         sr.number("detail_strength", s.detail_strength, 0, 1);

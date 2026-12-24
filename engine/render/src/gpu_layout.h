@@ -861,9 +861,10 @@ struct SkinLook {
     u32 displacement;
     float displacement_depth;
     u32 relief_levels;
-    u32 pad3;
+    u32 transmission_map; // read descriptor (rhi::k_no_descriptor: none): where it is thin
 };
 static_assert(sizeof(SkinLook) == 64);
+static_assert(offsetof(SkinLook, transmission_map) == 60); // resolve.slang's k_skin_through_look
 static_assert(offsetof(SkinLook, glow) == 40); // resolve.slang's k_skin_glow_look
 static_assert(offsetof(SkinLook, gloss) == 44); // resolve.slang's k_skin_gloss_look
 inline constexpr u32 k_skin_look_bytes = 64; // resolve.slang's and relief.slang's

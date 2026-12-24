@@ -4822,7 +4822,22 @@ lamps without shadows pass none. Approximations: the sun's depths are
 32-bit over 40 km, so thickness is known to a millimetre or two (lamps'
 much finer; at the default scatter a step is some 1.6 mm of the profile,
 so light through a slowly thickening part can band), and to a texel's
-slope across the nearer surface (8 mm texels on the finest level). A look's `detail_normal` (linear, e.g. BC5)
+slope across the nearer surface (8 mm texels on the finest level).
+A look with a `transmission_map` (linear, one channel: Character
+Creator's Transmission Map, white where she is thin) lets the map's share
+through instead, as Character Creator and its importers do (transmission =
+map x the skin's Subsurface Falloff, 255, 94, 77, `k_skin_through_tint` x
+base colour), with the same wrap and `transmission`: the profile through
+the shadow depths was right for a 15 mm slab of broad skin, but an ear's
+5 mm of a face's look passed under 2% red, and the depths' texel of slack
+left only a hard orange line on the helix (the owner's PC, 2026-12-24, 1x
+to 300x). The thickness still gates it: none passes past twice
+`k_skin_through_thin` (3 cm, an ear or a finger with a texel's slack) times
+the character's size, so the head behind a backlit ear or her other hand
+blocks it, and a giant's ears glow as a person's do (the size from the
+look's least thickness, 1 + z / `k_skin_least_through`). The map is
+wanted at most 1024 texels a side (`k_skin_through_sharpness`: the glow is
+an ear's breadth) and is not in streaming's feedback. A look's `detail_normal` (linear, e.g. BC5)
 is sampled at the uvs times `detail_tiling` and bends the shading normal
 in the tangent frame turned to it, over the material's own normal map
 (skin pixels rebuild uvs and tangents even without material textures);
@@ -5237,7 +5252,9 @@ of the two skins' scatter, so a person before her does not bleed onto
 her). Light through her thin parts goes by the look's own scatter, not
 the grown one: a grown hand is as thick as it looks and lets nothing
 through (at the grown scatter a 10x hand glowed red, and its shade side
-speckled red where the shadow map's depth was a texel off). Shapes, and
+speckled red where the shadow map's depth was a texel off); with a
+transmission map the map says where it is thin at any size, and only what
+is thicker than her thin parts at her size blocks it. Shapes, and
 scattered things whatever their size, keep the look's own; people's
 figures go by their look's height as their entities do.
 
