@@ -1822,11 +1822,16 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
             const float drawn = min(max(r, 0.5 * px) + 0.6 * px, 0.45 * cell_m); // (whole in its cell)
             const float faint = max(saturate(r / drawn), 0.12);
             // (In a gale smeared along the wind, as the cylinders' flakes are along their fall.)
-            const float stretch = min(1.0 + 3.0 * gale, 0.45 * cell_m / drawn);
-            const float margin = min(drawn * stretch / cell_m, 0.45);
+            // (At most 0.3 of its cell long, as a drop's streak: longer, every smear sat at its
+            // cell's middle, and a blizzard overhead or at the feet was a lattice of dashes.)
+            const float stretch = min(1.0 + 3.0 * gale, max(0.3 * cell_m / drawn, 1.0));
+            const float2 downwind = wind > 1e-4 ? s.wind / wind : float2(1.0, 0.0);
+            // (Each way of the cell its own margin, the smear's reach that way: one margin for
+            // both, the long one, also pinned the flakes across the wind, in columns.)
+            const float2 reach = drawn * sqrt((stretch * stretch - 1.0) * downwind * downwind + 1.0);
+            const float2 margin = min(reach / cell_m, 0.45);
             const float2 centre = margin + float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u))) * (1.0 - 2.0 * margin);
             const float2 d0 = (g - gi - centre) * cell_m;
-            const float2 downwind = wind > 1e-4 ? s.wind / wind : float2(1.0, 0.0);
             const float2 d = float2(dot(d0, downwind) / stretch, dot(d0, float2(-downwind.y, downwind.x)));
             const float body = saturate(1.0 - dot(d, d) / (drawn * drawn));
             alpha = (0.9 - 0.3 * gale) * faint * body * body;
