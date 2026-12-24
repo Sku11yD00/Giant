@@ -1780,7 +1780,6 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
     // (Cells about as many pixels across, half way down the span, as the cylinders': set in
     // metres alone a snowfall straight up was a quarter as thick as round it, less at 4K.)
     const float cell_m = clamp(s.pixel_angle * (flakes ? 12.0 : 40.0) * (up ? (flakes ? 2.8 : 7.0) : 2.0), flakes ? 0.03 : 0.08, flakes ? 0.2 : 0.3);
-    const float2 out_from = flat > 1e-4 ? dir.xz / flat : float2(1.0, 0.0);
     [unroll] for (int k = 0; k < 4; ++k) {
         // (The sheets stand in the world, not on the eye: the camera's height is in the fall
         // (wrapped at a whole number of every span) and its place in the cells, so a walk or a
@@ -1849,16 +1848,24 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
             const float width = lerp(0.00025, 0.001, u_size * u_size);
             const float drawn = min((max(width, 0.7 * px) + 0.5 * px) * lerp(1.0, k_drop_wide, look.against), 0.45 * cell_m);
             const float faint = max(saturate(width / drawn), 0.2);
-            // (Looking up, as far as it falls in the tenth of a second the eye holds a dark
-            // streak on a bright sky, and never a dot: short dashes read as dust on the lens.
-            // At most 0.3 of its cell: longer, every streak sat at its cell's middle, a lattice.)
-            const float len = min(max((up ? 0.3 : 0.08) * flat / max(abs(dir.y), 0.5), (up ? 4.0 : 2.0) * drawn) + drawn, (up ? 0.3 : 0.45) * cell_m);
+            // (As far as it falls in the tenth of a second the eye holds a streak, and never a dot:
+            // short dashes read as dust on the lens looking up, and at the feet, a quarter as long
+            // there once, the ground under the eye read as a dry circle no rain fell on.
+            // At most 0.3 of its cell, up and down: longer, every streak sat at its cell's middle, a
+            // lattice, and at the feet the streaks of cells in a row joined end to end in kinked lines.)
+            // (Its length and its way, out from the view's middle, from where the drop itself lies, one
+            // for the whole streak: by each pixel's own a long streak near the middle was bowed.)
+            const float2 unit = float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u)));
+            const float2 drop_at = (gi + unit) * cell_m - s.place;
+            const float drop_far = length(drop_at);
+            const float2 out_drop = drop_far > 1e-4 ? drop_at / drop_far : float2(1.0, 0.0);
+            const float len = min(max(0.3 * min(drop_far / h, 2.0), 4.0 * drawn) + drawn, 0.3 * cell_m);
             // (Each way of the cell its own margin, as the flakes': the streak's reach that way.)
-            const float2 margin = min((len * abs(out_from) + drawn * abs(out_from.yx)) / cell_m, 0.45);
-            const float2 centre = margin + float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u))) * (1.0 - 2.0 * margin);
+            const float2 margin = min((len * abs(out_drop) + drawn * abs(out_drop.yx)) / cell_m, 0.45);
+            const float2 centre = margin + unit * (1.0 - 2.0 * margin);
             const float2 d = (g - gi - centre) * cell_m;
-            const float run = dot(d, out_from);
-            const float side = dot(d, float2(-out_from.y, out_from.x));
+            const float run = dot(d, out_drop);
+            const float side = dot(d, float2(-out_drop.y, out_drop.x));
             const float across = saturate(1.0 - abs(side) / drawn);
             alpha = 0.75 * faint * across * across * sqrt(saturate(1.0 - abs(run) / len));
             shade = lerp(0.7, 1.0, frac(u_size * 13.7));
