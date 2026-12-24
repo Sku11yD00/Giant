@@ -1151,6 +1151,7 @@ void EditorPanels::draw_terrain_layers() {
                            {"tiling", l.tiling},
                            {"far_tiling", l.far_tiling},
                            {"patches", l.patches},
+                           {"variation", l.variation},
                            {"min_slope", l.min_slope},
                            {"max_slope", l.max_slope},
                            {"slope_blend", l.slope_blend},
@@ -1207,6 +1208,12 @@ void EditorPanels::draw_terrain_layers() {
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("Near by the images lie in irregular patches (turned, moved), so the same stone does not\n"
                                   "stand in rows. Off for ground with a direction: wind ripples, paving. Needs far tiling on.");
+            }
+            float variation = l.variation;
+            if (ImGui::SliderFloat("Colour variation", &variation, 0.0f, 1.0f, "%.2f")) field("variation", std::clamp(variation, 0.0f, 1.0f));
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("The colour drifts over a few repeats (brighter, darker, warmer, cooler), so copies of the\n"
+                                  "same stone or moss do not all look alike. For images that repeat within a few steps.");
             }
             if (!l.relief_map.empty()) {
                 float relief = l.relief;

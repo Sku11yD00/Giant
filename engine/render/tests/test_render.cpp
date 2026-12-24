@@ -10463,7 +10463,8 @@ GIANT_TEST("render: d3d12 terrain patches: across an edge a layer's height image
     // Straight down from 5 m: a patch and a half across the picture, its edges wide enough to be shared by height.
     frame.view.position = DVec3{3.0, 5.2, 7.0};
     frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
-    const auto draw = [&](TextureId height, float low, float high, bool read = true) {
+    const auto draw = [&](TextureId height, float low, float high, bool read = true, float variation = 0.0f) {
+        layers[0].variation = variation;
         layers[0].height_texture = height;
         layers[0].height_read = read;
         layers[0].height_low = low;
@@ -10512,6 +10513,22 @@ GIANT_TEST("render: d3d12 terrain patches: across an edge a layer's height image
     GIANT_CHECK(differing(by_brightness, by_bright) * 3 < changed * 2);
     GIANT_CHECK(differing(by_brightness, no_range) == 0);
     GIANT_CHECK(differing(by_brightness, unread) == 0);
+    // A layer's colour variation: the picture drifts brighter and darker over a few repeats (many
+    // pixels change, by more with more of it), its average about where it was; out of range as
+    // the nearest in; none: the same picture.
+    const std::vector<u8> some = draw(k_no_texture, 0.0f, 1.0f, true, 0.4f);
+    const std::vector<u8> full = draw(k_no_texture, 0.0f, 1.0f, true, 1.0f);
+    const auto apart = [](const std::vector<u8>& a, const std::vector<u8>& b) {
+        double sum = 0.0;
+        for (usize i = 1; i < a.size() && i < b.size(); i += 4) sum += std::abs(static_cast<int>(a[i]) - static_cast<int>(b[i]));
+        return a.empty() ? 0.0 : sum / static_cast<double>(a.size() / 4);
+    };
+    std::printf("    colour variation: mean green %.2f none, %.2f at 0.4, %.2f at 1; apart %.2f and %.2f of 255\n", mean(by_brightness),
+                mean(some), mean(full), apart(by_brightness, some), apart(by_brightness, full));
+    GIANT_CHECK(apart(by_brightness, some) > 0.5 && apart(by_brightness, full) > 1.5 * apart(by_brightness, some));
+    GIANT_CHECK(std::abs(mean(full) - mean(by_brightness)) < 0.12 * mean(by_brightness));
+    GIANT_CHECK(differing(full, draw(k_no_texture, 0.0f, 1.0f, true, 7.0f)) == 0);
+    GIANT_CHECK(differing(by_brightness, draw(k_no_texture, 0.0f, 1.0f, true, -1.0f)) == 0);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }

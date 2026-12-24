@@ -316,6 +316,24 @@ float terrain_noise(float2 p, float cells) {
     return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
 }
 
+// A layer's colour drifting over a few repeats of its images (TerrainLayer::textures.w above its
+// flags, of 255): what its colour is multiplied by at xz (metres, camera_xz added). Brighter and
+// darker over about 3 and 8 repeats, warmer and cooler over about 5 (their cells no multiples of
+// each other or of the patches'), each about the same either way so the layer's average colour
+// stays. At its most a quarter of the brightness and an eighth between red and blue.
+float3 terrain_variation(TerrainLayer l, float2 xz) {
+    const float amount = float((l.textures.w >> 8) & 0xFFu) / 255.0;
+    if (!(amount > 0.0)) return float3(1.0, 1.0, 1.0);
+    const float tiling = max(l.tiling, 0.05);
+    const float fine = clamp(round(k_macro_period / (3.3 * tiling)), 4.0, 16384.0);
+    const float mid = clamp(round(k_macro_period / (5.3 * tiling)), 4.0, 16384.0);
+    const float wide = clamp(round(k_macro_period / (8.7 * tiling)), 4.0, 16384.0);
+    const float bright = 0.55 * terrain_noise(xz + float2(311.0, 97.0), fine) + 0.45 * terrain_noise(xz + float2(-53.0, 701.0), wide) - 0.5;
+    const float warm = terrain_noise(xz + float2(1009.0, -389.0), mid) - 0.5;
+    // (Value noise of two sizes keeps within about 0.35 of its middle: 0.7 of it is the quarter.)
+    return max(1.0 + amount * 0.7 * bright, 0.0) * (float3(1.0, 1.0, 1.0) + amount * 0.25 * warm * float3(1.0, 0.1, -1.0));
+}
+
 // world::terrain_patch's noise: 0 to 1 over x and z, `cells` cells a period.
 float patch_noise(float2 p, uint cells, uint salt) {
     const float n = float(cells);
@@ -952,7 +970,7 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                     ao += shares[j] * way_a[j];
                 }
             }
-            color += w[i] * c;
+            color += w[i] * c * terrain_variation(l, world.xz + push.camera_xz);
             roughness += w[i] * r;
             bump += w[i] * nb;
             shade += w[i] * (1.0 - ao);

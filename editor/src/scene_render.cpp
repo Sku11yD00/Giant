@@ -454,6 +454,7 @@ bool terrain_layers(const world::Scene& scene, SceneFrame& out) {
         r.tiling = l.tiling;
         r.far_tiling = l.far_tiling;
         r.patches = world::terrain_layer_patches(l);
+        r.variation = std::isfinite(l.variation) ? std::clamp(l.variation, 0.0f, 1.0f) : 0.0f;
         // Relief (stones pushed out of the ground at the layer's own tiling) is drawn on the tiles
         // by the camera: the larger sizes start a tile out (64 m, all in by 80 m), where its stones
         // are a pixel or two. (Held to 256 m at first: on real scans the images' grid then showed

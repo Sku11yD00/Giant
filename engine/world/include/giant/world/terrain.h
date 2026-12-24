@@ -51,6 +51,10 @@ struct TerrainLayer {
     // ways, from one to the next, so the same stone does not stand in rows. Off for a pattern with a
     // direction (wind ripples, paving), which a quarter turn would break. Only with far tiling on.
     bool patches = true;
+    // Its colour drifting over a few repeats of its images (brighter and darker, warmer and
+    // cooler: 0 none, 1 about a quarter either way), so the copies of a stone or a patch of moss
+    // do not all look the same: for images that repeat within a few steps (a 1 m scan).
+    float variation = 0.0f;
     float min_slope = 0.0f;
     float max_slope = 90.0f;
     float slope_blend = 5.0f;

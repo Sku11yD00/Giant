@@ -498,6 +498,8 @@ struct TerrainLayer {
     // Near by, from above, the images lie in patches (world::terrain_patch: turned and moved, one
     // of sixteen ways, from one to the next), against rows of the same stones. Only with far tiling on.
     bool patches = true;
+    // Its colour drifting over a few repeats (0 none to 1: world::TerrainLayer::variation).
+    float variation = 0.0f;
     // No larger size nearer than this many metres (0: wherever the rule says): for a layer whose
     // relief stands near the camera at the layer's own tiling, so its stones keep their own picture.
     float far_from = 0.0f;

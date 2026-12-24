@@ -8,6 +8,8 @@ never committed), GROUND_TILING metres a repeat (default 2), GROUND_RELIEF metre
 0: none), GROUND_ONLY: surface names to take, comma separated (default all, at most 8),
 GROUND_WEATHER: the weather preset the sky comes from (default clear; none: the flat sky colours),
 GROUND_SCAN=1: also as set_terrain_layer_scan lays the folder (the scan's own size and height: the "scan" pictures),
+GROUND_VARIATIONS: with GROUND_SCAN, the scan again with its colour variation at these (0 to 1, comma
+separated: 0.2,0.35,0.5), views down, stand, graze and far,
 GROUND_DIAG=1: after the plain views, the same with one light or setting changed at a time.
 Run beside gate_common.py. Pictures go to screenshots/ground_<surface>_<view>[_<variant>].png;
 the views and the sun are printed, and written to ground_views.json for the other engine."""
@@ -179,6 +181,13 @@ def main() -> int:
                 print(f"ground: {surface}: scan {json.dumps(laid['scan'])}", flush=True)
                 wait()
                 shots(surface, "scan")
+                # The same with the layer's colour variation: "scan_vary035" for 0.35.
+                for vary in [float(v) for v in os.environ.get("GROUND_VARIATIONS", "").split(",") if v]:
+                    layers = tool("get_terrain")["material"]["layers"]
+                    layers[-1]["variation"] = vary
+                    tool("set_terrain_layers", {"layers": layers})
+                    wait()
+                    shots(surface, f"scan_vary{round(vary * 100):03d}", only=("down", "stand", "graze", "far"))
                 tool("set_terrain_relief", {"on": False})
                 tool("set_terrain_layers", {"layers": [plain]})
                 wait()

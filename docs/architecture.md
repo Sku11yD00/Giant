@@ -550,7 +550,9 @@ an offline cooker can use it without a device.
   tiling goes on or off; a layer's edge against the one under it is
   sharpened by the image as it lies there; the
   rule's numbers are pinned by a test on the CPU side and kept the same
-  in terrain.slang. A layer's `patches` (on by default; only with far tiling on) turns
+  in terrain.slang. A layer's `variation` (0 by default) lets its colour drift over a few repeats of its
+  images (value noise at about 3, 5 and 9 repeats: brightness and a little red against blue, its
+  average kept), in the shader alone, so copies of one stone or patch of moss do not all look alike. A layer's `patches` (on by default; only with far tiling on) turns
   them off for a pattern with a direction, which a quarter turn would
   break: wind ripples in snow or sand, paving. A layer with
   relief keeps its own size to 64 m (`render::TerrainLayer::far_from`:
