@@ -4487,7 +4487,15 @@ parts):
   importer scales both by its iris scale): the iris giving way to the
   white over that width inside its edge, the ring darkening the iris
   there and never the white past it (as Character Creator 5 shows her
-  eyes; darkened past the edge it laid a grey band round the iris), the white darkening toward its
+  eyes; darkened past the edge it laid a grey band round the iris), a
+  painted iris's edge soft: where the map's own iris ends is measured
+  (the outermost rise into the white, alike all round) and the iris gives
+  way to the painted white by it (its linear mean 1.1 to 1.3 iris radii
+  out, drawn as bright as the white) from half the limbus's width inside that edge to a fifth past,
+  the painted white coming back as far past again (drawn sharp, the thin
+  dark outline painted round her iris drew as a dark rim where Character
+  Creator 5 shows a soft blue-grey band; across her iris's edge against
+  his close-up this is 0.27 off in brightness in all, sharp 0.70), the white darkening toward its
   corners to "Eye Corner Darkness Color" (bytes as linear) wholly from
   "Shadow Radius" x "Sclera UV Radius" out from the centre, fading in
   from "Shadow Hardness" of that, and wet at "_Iris Roughness" (0.045 at

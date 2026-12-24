@@ -237,8 +237,8 @@ struct SceneFrame {
         // then hair cards' Character Creator numbers and their maps' refs;
         // then skin's gloss (k_skin_gloss_word); then an eye's shade colour and
         // white's and iris's brightness, the shade's reach and the upper lid's shade
-        // and the limbal ring's reach (k_eye_more_word).
-        u32 bits[73 + k_hair_key_more_words];
+        // and the limbal ring's reach and a painted iris's soft edge (k_eye_more_word).
+        u32 bits[78 + k_hair_key_more_words];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {

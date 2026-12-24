@@ -1,11 +1,16 @@
 #include "cc_character.h"
 
 #include "giant/ai/json.h"
+#include "giant/core/text_files.h"
+#include "giant/geometry/gltf.h"
+#include "giant/texture/texture.h"
 #include "mesh_library.h"
+#include "texture_library.h"
 
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <limits>
 #include <system_error>
 
 namespace giant::editor {
@@ -424,6 +429,94 @@ bool cc_is_file(const std::string& folder, const std::string& named) {
     return path.size() <= world::k_max_mesh_path_bytes && std::filesystem::is_regular_file(from_utf8(path), ec);
 }
 
+float cc_painted_iris_radius(u32 width, u32 height, const std::vector<u8>& rgba) {
+    constexpr float none = std::numeric_limits<float>::quiet_NaN();
+    if (width < 32 || height < 32 || rgba.size() < static_cast<usize>(width) * height * 4) return none;
+    const auto level = [&](double u, double v) {
+        const usize x = static_cast<usize>(std::clamp(u * width, 0.0, width - 1.0));
+        const usize y = static_cast<usize>(std::clamp(v * height, 0.0, height - 1.0));
+        const u8* p = &rgba[(y * width + x) * 4];
+        return 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+    };
+    constexpr usize k_ways = 16;
+    const double step = 1.0 / static_cast<double>(std::min(width, height));
+    // Each way's levels a texel apart from 0.03 to 0.44, summed as they go: the rise at r is the
+    // mean over a band of 0.02 just past it less the mean over one just before (the step's whole
+    // size, not how steep it is, and alike at any image size).
+    const usize band = std::max<usize>(2, static_cast<usize>(std::lround(0.02 / step)));
+    const usize gap = std::max<usize>(1, static_cast<usize>(std::lround(0.003 / step)));
+    const usize count = static_cast<usize>((0.44 - 0.03) / step) + 1;
+    std::vector<double> sums(count + 1);
+    std::array<double, k_ways> found{}, rises{};
+    for (usize w = 0; w < k_ways; ++w) {
+        const double a = 2.0 * 3.14159265358979323846 * (static_cast<double>(w) + 0.5) / k_ways;
+        const double du = std::cos(a), dv = std::sin(a);
+        for (usize i = 0; i < count; ++i) {
+            const double r = 0.03 + static_cast<double>(i) * step;
+            sums[i + 1] = sums[i] + level(0.5 + r * du, 0.5 + r * dv);
+        }
+        const auto mean = [&](usize from, usize to) { return (sums[to] - sums[from]) / static_cast<double>(to - from); };
+        const usize first = std::max(static_cast<usize>((0.06 - 0.03) / step), band + gap);
+        const usize last = std::min(static_cast<usize>((0.4 - 0.03) / step), count - band - gap - 1);
+        if (first + 2 > last) return none;
+        std::vector<double> rise(last - first + 1);
+        double most = 0.0;
+        for (usize i = first; i <= last; ++i) {
+            rise[i - first] = mean(i + gap, i + gap + band) - mean(i - gap - band, i - gap);
+            most = std::max(most, rise[i - first]);
+        }
+        // (The outermost rise of half the most at least, a peak: the iris's edge, not its pupil's,
+        // whose sharper edge into a light iris can rise as much.)
+        found[w] = -1.0;
+        for (usize k = rise.size() - 2; k >= 1; --k) {
+            if (rise[k] >= 0.5 * most && rise[k] >= rise[k - 1] && rise[k] >= rise[k + 1]) {
+                found[w] = 0.03 + static_cast<double>(first + k) * step;
+                rises[w] = rise[k];
+                break;
+            }
+        }
+    }
+    std::array<double, k_ways> sorted = found;
+    std::sort(sorted.begin(), sorted.end());
+    const double middle = 0.5 * (sorted[k_ways / 2 - 1] + sorted[k_ways / 2]);
+    std::vector<double> agreeing;
+    for (usize w = 0; w < k_ways; ++w) {
+        if (found[w] > 0.0 && std::abs(found[w] - middle) <= 0.012) agreeing.push_back(rises[w]);
+    }
+    if (agreeing.size() < 12) return none;
+    std::sort(agreeing.begin(), agreeing.end());
+    if (agreeing[agreeing.size() / 2] < 12.0) return none; // (as strong in the most of them that agree)
+    return static_cast<float>(middle);
+}
+
+Vec3 cc_painted_white(u32 width, u32 height, const std::vector<u8>& rgba, float iris) {
+    constexpr float none = std::numeric_limits<float>::quiet_NaN();
+    if (width < 32 || height < 32 || rgba.size() < static_cast<usize>(width) * height * 4 || !(iris > 0.0f) || !(iris < 0.4f)) {
+        return {none, none, none};
+    }
+    const auto linear = [](u8 c) {
+        const double v = c / 255.0;
+        return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+    };
+    // (Round the whole eye, 1.1 to 1.3 iris radii out: the white right by the iris, its veins
+    // averaged away.)
+    double sum[3] = {0.0, 0.0, 0.0};
+    usize count = 0;
+    for (usize ring = 0; ring < 5; ++ring) {
+        const double r = iris * (1.1 + 0.05 * static_cast<double>(ring));
+        for (usize w = 0; w < 256; ++w) {
+            const double a = 2.0 * 3.14159265358979323846 * (static_cast<double>(w) + 0.5) / 256.0;
+            const usize x = static_cast<usize>(std::clamp((0.5 + r * std::cos(a)) * width, 0.0, width - 1.0));
+            const usize y = static_cast<usize>(std::clamp((0.5 + r * std::sin(a)) * height, 0.0, height - 1.0));
+            const u8* p = &rgba[(y * width + x) * 4];
+            for (usize c = 0; c < 3; ++c) sum[c] += linear(p[c]);
+            ++count;
+        }
+    }
+    const double n = static_cast<double>(count);
+    return {static_cast<float>(sum[0] / n), static_cast<float>(sum[1] / n), static_cast<float>(sum[2] / n)};
+}
+
 const CcMaterial* cc_lid_shell(const CcCharacter& cc, std::string_view eye_name) {
     const auto side = [](std::string_view name) -> char {
         if (name.size() < 2 || name[name.size() - 2] != '_') return '\0';
@@ -586,6 +679,38 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
         // its 0.15 iris.
         if (const double width = cc.number("Limbus UV Width Color", -1.0); width >= 0.0) {
             eye.limbal = unit(width / 0.15, 0.0, 0.5);
+        }
+        // Painted, its edge soft as Character Creator draws it: the iris gives way to the white by
+        // it from half the limbus's width (Limbus UV Width Color) inside the painted edge out to a
+        // fifth past it, and the painted white comes back as far past that. (Its iris drawn
+        // sharp, the thin dark outline painted round her iris drew as a dark rim; Character
+        // Creator 5 shows a soft blue-grey band there. Across her iris's edge against the owner's
+        // Character Creator 5 close-up, this 0.27 off in all, sharp 0.70, 2026-12-24.) (The cornea's
+        // map alone: the eyeball under a painted cornea is not drawn.) The edge and
+        // white measured from the map; one that can't be read or told: as painted.
+        if (eye.painted && cornea) {
+            std::vector<u8> bytes;
+            std::string error, inside;
+            u32 index = 0;
+            if (TextureLibrary::split_image_ref(maps.base_color, inside, index)) {
+                if (!geometry::read_gltf_image(from_utf8(inside), index, bytes, error)) bytes.clear();
+            } else if (auto read = read_binary_file(from_utf8(maps.base_color))) {
+                bytes = std::move(*read);
+            }
+            texture::Image image;
+            if (!bytes.empty() && texture::decode_image(bytes, image, error)) {
+                const float edge = cc_painted_iris_radius(image.width, image.height, image.rgba);
+                constexpr float none = std::numeric_limits<float>::quiet_NaN();
+                const Vec3 white = std::isfinite(edge) ? cc_painted_white(image.width, image.height, image.rgba, edge) : Vec3{none, none, none};
+                const double read_width = cc.number("Limbus UV Width Color", 0.055);
+                const double width = std::isfinite(read_width) ? std::clamp(read_width, 0.005, 0.1) : 0.055;
+                if (std::isfinite(edge) && edge >= 0.6f * eye.iris_radius && edge <= 1.4f * eye.iris_radius &&
+                    std::isfinite(white.x) && std::isfinite(white.y) && std::isfinite(white.z)) {
+                    eye.white_to = unit((edge + 0.2 * width) / eye.iris_radius, 0.02, 4.0);
+                    eye.white_from = unit(std::min((edge - 0.5 * width) / eye.iris_radius, double{eye.white_to} - 0.02), 0.0, 4.0);
+                    eye.white_color = {unit(white.x, 0.0, 1.0), unit(white.y, 0.0, 1.0), unit(white.z, 0.0, 1.0)};
+                }
+            }
         }
         // How dark: as Reallusion's Unity importer reads Limbus Dark Scale, the iris darkening wholly
         // (toward its black Limbus Color), smoothly from 0.01^0.2 / scale of its 0.15 iris out over
