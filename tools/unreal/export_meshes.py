@@ -422,6 +422,24 @@ def pick_texture(material, names):
     return None
 
 
+TINT_NAMES = ("color tint", "colour tint", "base color tint", "basecolor tint", "albedo tint", "tint", "tint color")
+INTENSITY_NAMES = ("color intensity", "colour intensity", "base color intensity", "albedo intensity", "brightness")
+
+
+def base_tint(material):
+    """The colour a pack's master material multiplies its base colour map by (a vector named as a tint,
+    times a scalar named as its intensity), for glTF's baseColorFactor: None when the instance names
+    neither. Kept within 0..1 (glTF's range): a tint brighter than that is left at 1."""
+    vectors = {k.lower(): v for k, v in material.get("vectors", {}).items()}
+    scalars = {k.lower(): v for k, v in material.get("scalars", {}).items()}
+    tint = next((vectors[n] for n in TINT_NAMES if n in vectors), None)
+    gain = next((scalars[n] for n in INTENSITY_NAMES if n in scalars), None)
+    if tint is None and gain is None:
+        return None
+    rgb = list(tint[:3]) if tint is not None else [1.0, 1.0, 1.0]
+    return [min(1.0, max(0.0, c * (gain if gain is not None else 1.0))) for c in rgb]
+
+
 def name_glb_materials(path, record):
     """Rewrites the glb's JSON: each material named after its Unreal material, with base colour, normal
     and occlusion textures as PNG files beside the glb. Sets record["glb_materials"] (names by glb
@@ -468,6 +486,9 @@ def name_glb_materials(path, record):
         t = texture(pick_texture(src, BASE_NAMES))
         if t:
             pbr["baseColorTexture"] = t
+        tint = base_tint(src)
+        if tint is not None:
+            pbr["baseColorFactor"] = tint + [1.0]
         t = texture(pick_texture(src, NORMAL_NAMES))
         if t:
             m["normalTexture"] = t
