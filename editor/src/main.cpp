@@ -2182,6 +2182,19 @@ int run(const Options& options) {
         cloth.update(weather.wind(), state.camera.position, game_delta); // drawn as it moved next frame
         hair.update(weather.wind(), state.camera.position, game_delta);  // likewise
         swing.update(weather.wind(), state.camera.position, game_delta);
+        {
+            // Ropes are kept out of the characters as posed this frame, and of the player walking.
+            sim::RopeCapsule walker;
+            if (play.playing()) {
+                const sim::CharacterDesc& body = play.settings().body;
+                const DVec3 feet = play.feet();
+                const double round_it = static_cast<double>(body.radius);
+                walker.a = {feet.x, feet.y + round_it, feet.z};
+                walker.b = {feet.x, feet.y + std::max(static_cast<double>(body.height) - round_it, round_it), feet.z};
+                walker.radius = body.radius;
+            }
+            ropes.set_bodies(hit_targets.shapes(), state.camera.position, play.playing() ? &walker : nullptr);
+        }
         ropes.update(weather.wind(), state.camera.position, game_delta, state.scene.terrain.empty() ? nullptr : &rope_ground);
         mark(editor::FramePhase::cloth);
         editor::event_effects_frame(state, game_delta); // this frame's dust thrown up, running feet

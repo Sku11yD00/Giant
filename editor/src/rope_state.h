@@ -21,6 +21,7 @@
 #include "giant/core/wind.h"
 #include "giant/geometry/mesh.h"
 #include "giant/render/renderer.h"
+#include "giant/sim/hit_shapes.h"
 #include "giant/sim/rope.h"
 #include "giant/world/scene.h"
 
@@ -72,6 +73,9 @@ public:
     // posed. A rope given a new shape keeps showing its old mesh (still,
     // in its last pose) until the new one is loaded.
     void update(const WindState& wind, const DVec3& camera, double seconds, const sim::Ropes::Ground* ground = nullptr);
+    // The bodies ropes are kept out of from the next update on: every character's bone capsules as posed
+    // (those within the ropes' reach of the camera), and the player's own (none: not playing).
+    void set_bodies(const sim::HitShapes& characters, const DVec3& camera, const sim::RopeCapsule* player = nullptr);
     u32 meshes_per_frame = 4;
 
     // What draws each rope entity (the scene frame's rope meshes), and
@@ -121,6 +125,9 @@ private:
     std::unordered_map<world::EntityId, render::MeshId> m_drawn;
     std::vector<world::EntityId> m_redraw;
     std::vector<Mat4> m_skin; // scratch
+    std::vector<sim::HitShapes::Bounded> m_characters; // scratch
+    std::vector<sim::RopeBody> m_bodies;               // scratch
+    std::vector<sim::RopeCapsule> m_capsules;          // scratch
     u64 m_scene = 0;          // identity as last followed
     u64 m_poses = 0;
 };
