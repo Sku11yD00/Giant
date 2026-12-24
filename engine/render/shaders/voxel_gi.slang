@@ -254,6 +254,8 @@ float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddre
 static const float k_cone_tan = 0.577; // 30 degrees
 static const float k_cone_alpha = 0.85;
 static const uint k_cone_steps = 24;
+// voxel_bounce: a solid surface trusting its voxels' light less than this has the rest from a cone.
+static const float k_fill_below = 0.99;
 // RenderSettings::gi_smooth_cones (set by the pass that lights voxels).
 static bool g_smooth_cones = true;
 
@@ -262,10 +264,11 @@ static bool g_smooth_cones = true;
 // samples about half as wide as the cone. Filled voxels whose centre is
 // less than half a voxel above `ground` (the plane of the surface the cone
 // leaves: unit normal, offset) are its own surface, coarse voxels being
-// fuller than what they hold: left out. Whatever gets through comes from
-// the sky.
-float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origin, float3 dir, float4 ground,
-                  uint min_level, float t) {
+// fuller than what they hold: left out. rgb: the light of what it meets;
+// a: how much of the cone that fills (trace_cone adds the sky through the
+// rest), or -1 where it crossed the sea, whose light is then in rgb too.
+float4 cone_met(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origin, float3 dir, float4 ground,
+                uint min_level, float t) {
     ByteAddressBuffer levels = read_buffer(w.levels);
     ByteAddressBuffer pool = read_buffer(w.pool);
     ByteAddressBuffer table = read_buffer(w.table);
@@ -283,7 +286,7 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
         uint voxel;
         float3 centre;
         if (sea_crossed(f, origin, dir, t)) {
-            return color + (1.0 - a) * sea_seen(f, dir); // (the sea: all the rest)
+            return float4(color + (1.0 - a) * sea_seen(f, dir), -1.0); // (the sea: all the rest)
         }
         if (!voxel_at(w, levels, pool, table, origin + dir * t, level, used, filled, index, voxel, centre)) {
             break; // past the coarsest window
@@ -310,7 +313,12 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
         a += (1.0 - a) * k_cone_alpha * met.a;
         t += max(width * 0.5, size * 0.5);
     }
-    return color + (1.0 - a) * sky_radiance(f, dir);
+    return float4(color, a);
+}
+float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origin, float3 dir, float4 ground,
+                  uint min_level, float t) {
+    const float4 met = cone_met(w, light, f, origin, dir, ground, min_level, t);
+    return met.a < 0.0 ? met.rgb : met.rgb + (1.0 - met.a) * sky_radiance(f, dir);
 }
 
 // Six cones over the hemisphere around `n` from a voxel whose surface's
@@ -514,6 +522,21 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, 
         const float keep = saturate((inside - l.brick_size) / l.brick_size);
         sum = lerp(sum_up, sum, keep);
         have = lerp(have_up, have, keep);
+    }
+    if (beside && have < k_fill_below) {
+        // What trust is still missing (a thin wall's inside, whose voxel faces up and holds its sunlit
+        // outer face's light; a corner): not the open sky's colours, which lit shut rooms almost as
+        // daylight and drew the sky's blue in their corners (indoor/outdoor probe, 2026-12-24), but
+        // one cone out along the normal: what it meets, and the sky only as far as it gets through.
+        // On open ground the cone meets nothing and the sky's colours are what they were.
+        const float size = l.brick_size / 8.0;
+        const float4 met = cone_met(w, light, f, p, n, float4(n, dot(n, p)), level, size);
+        float3 open;
+        float3 unused;
+        ambient_light2(f, n, n, open, unused);
+        const float3 fill = met.a < 0.0 ? met.rgb : met.rgb + (1.0 - met.a) * open;
+        const float missing = 1.0 - have;
+        return float4((have > 1e-3 ? sum : float3(0.0, 0.0, 0.0)) + missing * fill, 1.0);
     }
     return have > 1e-3 ? float4(sum / have, have) : float4(0.0, 0.0, 0.0, 0.0);
 }
