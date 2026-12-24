@@ -1142,10 +1142,14 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             if (l != out.piece_poses->end()) loose = &l->second;
         }
         usize next = 0;
+        const bool whole_kit = world::has_whole(*kit);
+        const bool broken = loose != nullptr && !loose->empty();
         for (u32 i = 0; i < kit->pieces.size(); ++i) {
             const world::KitPiece& p = kit->pieces[i];
             while (loose != nullptr && next < loose->size() && (*loose)[next].piece < i) ++next;
             const bool fell = loose != nullptr && next < loose->size() && (*loose)[next].piece == i;
+            // (A pre-cut file's pieces: the whole look until it breaks, cut pieces once their parent split.)
+            if (!world::piece_drawn(p, whole_kit, broken, fell, fell && (*loose)[next].split)) continue;
             const world::Transform t = fell ? (*loose)[next].at : place(at, p.transform);
             emit(p.shape, p.mesh, t, p.material, p.decal, renderer, meshes, out, cell, render::k_no_mesh,
                  moves || (fell && (*loose)[next].moving()));
@@ -1347,24 +1351,39 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
                 return file->parts.empty() ? 1u : static_cast<u32>(file->parts.size());
             };
             // (Looked up once a piece: kept in the frame's scratch list.)
-            std::vector<u32>& counts = out.piece_counts;
-            counts.clear();
-            u32 decal_pieces = 0;
-            u32 piece_instances = 0;
-            for (const world::KitPiece& p : kit->pieces) {
-                decal_pieces += p.shape == world::Shape::decal ? 1u : 0u;
-                counts.push_back(instances_of(p));
-                piece_instances += counts.back();
-            }
-            if (slot->decals != decal_pieces || slot->count != piece_instances) return false;
-            u32 lamp_pieces = 0;
-            for (const world::KitPiece& p : kit->pieces) lamp_pieces += p.lamp.on ? 1u : 0u;
-            if (slot->lights != lamp_pieces + own_lamp) return false;
             const std::vector<sim::PiecePose>* loose = nullptr;
             if (out.piece_poses != nullptr) {
                 const auto l = out.piece_poses->find(id);
                 if (l != out.piece_poses->end()) loose = &l->second;
             }
+            // Which pieces are drawn now (as emit draws them: a pre-cut file's whole until it breaks).
+            const bool whole_kit = world::has_whole(*kit);
+            const bool broken = loose != nullptr && !loose->empty();
+            std::vector<u8>& drawn = out.piece_drawn;
+            drawn.assign(kit->pieces.size(), 1);
+            if (whole_kit || broken) {
+                usize at_loose = 0;
+                for (u32 k = 0; k < kit->pieces.size(); ++k) {
+                    while (loose != nullptr && at_loose < loose->size() && (*loose)[at_loose].piece < k) ++at_loose;
+                    const bool fell = loose != nullptr && at_loose < loose->size() && (*loose)[at_loose].piece == k;
+                    drawn[k] = world::piece_drawn(kit->pieces[k], whole_kit, broken, fell, fell && (*loose)[at_loose].split) ? 1 : 0;
+                }
+            }
+            std::vector<u32>& counts = out.piece_counts;
+            counts.clear();
+            u32 decal_pieces = 0;
+            u32 piece_instances = 0;
+            u32 lamp_pieces = 0;
+            for (u32 k = 0; k < kit->pieces.size(); ++k) {
+                const world::KitPiece& p = kit->pieces[k];
+                const bool shown = drawn[k] != 0;
+                decal_pieces += shown && p.shape == world::Shape::decal ? 1u : 0u;
+                counts.push_back(shown ? instances_of(p) : 0u);
+                piece_instances += counts.back();
+                lamp_pieces += shown && p.lamp.on ? 1u : 0u;
+            }
+            if (slot->decals != decal_pieces || slot->count != piece_instances) return false;
+            if (slot->lights != lamp_pieces + own_lamp) return false;
             usize next = 0;
             u32 instance = slot->first;
             u32 decal = slot->decal_first;
@@ -1374,6 +1393,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
                 const world::KitPiece& p = kit->pieces[k];
                 while (loose != nullptr && next < loose->size() && (*loose)[next].piece < k) ++next;
                 const bool fell = loose != nullptr && next < loose->size() && (*loose)[next].piece == k;
+                if (drawn[k] == 0) continue;
                 const world::Transform t = fell ? (*loose)[next].at : place(at, p.transform);
                 if (p.shape == world::Shape::decal) {
                     put_decal(cell.decals[decal++], t);
@@ -1729,7 +1749,7 @@ bool same_kit(const world::Kit& a, const world::Kit& b) {
             !(p.material.hair_cards == q.material.hair_cards) ||
             p.decal.shape != q.decal.shape || p.decal.opacity != q.decal.opacity ||
             p.decal.softness != q.decal.softness || p.decal.seed != q.decal.seed || p.decal.depth != q.decal.depth ||
-            !(p.lamp == q.lamp)) {
+            !(p.lamp == q.lamp) || p.parent != q.parent || p.whole != q.whole) {
             return false;
         }
     }

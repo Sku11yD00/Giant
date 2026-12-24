@@ -608,6 +608,24 @@ struct Prefab {
     bool operator==(const Prefab&) const = default;
 };
 
+// What a breakable piece is made of (a pre-cut file's "giant_material"): its weight, and later its
+// strength, sound and dust. `unknown`: not said (a hand-made kit's pieces).
+enum class PieceMaterial : u8 { unknown, concrete, brick, stone, wood, plaster, drywall, glass, metal };
+std::string_view piece_material_name(PieceMaterial m);
+std::optional<PieceMaterial> piece_material_from_name(std::string_view name);
+// Kilograms a cubic metre (unknown: water's, as any body).
+float piece_density(PieceMaterial m);
+
+// A breakable kit's pieces may be cut from others (a pre-cut file's levels: a wall panel cut into
+// chunks, a chunk into shards): a piece with a `parent` stands for nothing while its parent holds
+// and is neither drawn nor solid; when its parent comes loose, the parent's children come loose in
+// its place (the parent is "split": drawn no more). A `whole` piece is the thing uncut (the file's
+// "_whole" mesh): drawn while the placement has nothing loose, never solid; while it is drawn the
+// uncut pieces are not, so no seams show on what stands whole.
+constexpr u32 k_no_parent = ~0u;
+constexpr usize k_max_hull_points = 64; // a mesh piece's collision hull, points kept
+constexpr u32 k_max_piece_level = 4;
+
 // One part of a kit, placed relative to the kit entity's transform.
 struct KitPiece {
     std::string name;
@@ -617,6 +635,17 @@ struct KitPiece {
     Material material;
     DecalSettings decal;
     Lamp lamp; // when on: each placement gives its light
+    // Breakable pieces from a pre-cut file (all left as they are in a hand-made kit):
+    u32 parent = k_no_parent; // the piece it was cut from, earlier in the list
+    u32 level = 0;            // 1 to k_max_piece_level as the file names it (0: not said)
+    bool whole = false;       // the uncut look (see above)
+    // A mesh piece's collision: the corners of its convex hull in the piece's own frame (before
+    // its transform's scale). Empty: a mesh piece is not solid (as before).
+    std::vector<Vec3> hull;
+    PieceMaterial piece_material = PieceMaterial::unknown;
+    float strength = 0.0f; // N s it takes to come loose; 0: the kit's
+    bool support = false;  // carries weight (a column, a beam, a load-bearing wall): for the stress solver
+    bool anchor = false;   // fixed to the ground whatever its height
     bool operator==(const KitPiece&) const = default;
 };
 
@@ -638,6 +667,12 @@ struct Kit {
     float strength = 0.0f;
     bool operator==(const Kit&) const = default;
 };
+// Whether a kit has a whole piece (its uncut pieces are drawn only once a placement breaks).
+bool has_whole(const Kit& kit);
+// Whether a piece of a kit (`kit_has_whole`: has_whole of it) is drawn: `broken` the placement has
+// pieces loose; `loose` the piece is loose (its pose drawn), `split` it came loose as its children
+// (drawn no more).
+bool piece_drawn(const KitPiece& piece, bool kit_has_whole, bool broken, bool loose, bool split);
 
 // Scatter layers (rules for strewing things over the ground; see
 // giant/world/scatter.h for how they place).

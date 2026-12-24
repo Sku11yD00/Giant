@@ -72,6 +72,53 @@ constexpr int k_version = 1;
 
 } // namespace
 
+namespace {
+struct PieceMaterialInfo {
+    PieceMaterial material;
+    std::string_view name;
+    float density; // kg/m3
+};
+constexpr PieceMaterialInfo k_piece_materials[] = {
+    {PieceMaterial::concrete, "concrete", 2400.0f}, {PieceMaterial::brick, "brick", 1900.0f},
+    {PieceMaterial::stone, "stone", 2600.0f},       {PieceMaterial::wood, "wood", 600.0f},
+    {PieceMaterial::plaster, "plaster", 1200.0f},   {PieceMaterial::drywall, "drywall", 700.0f},
+    {PieceMaterial::glass, "glass", 2500.0f},       {PieceMaterial::metal, "metal", 7850.0f},
+};
+} // namespace
+
+std::string_view piece_material_name(PieceMaterial m) {
+    for (const PieceMaterialInfo& i : k_piece_materials) {
+        if (i.material == m) return i.name;
+    }
+    return "unknown";
+}
+
+std::optional<PieceMaterial> piece_material_from_name(std::string_view name) {
+    for (const PieceMaterialInfo& i : k_piece_materials) {
+        if (i.name == name) return i.material;
+    }
+    return std::nullopt;
+}
+
+float piece_density(PieceMaterial m) {
+    for (const PieceMaterialInfo& i : k_piece_materials) {
+        if (i.material == m) return i.density;
+    }
+    return 1000.0f;
+}
+
+bool has_whole(const Kit& kit) {
+    return std::any_of(kit.pieces.begin(), kit.pieces.end(), [](const KitPiece& p) { return p.whole; });
+}
+
+bool piece_drawn(const KitPiece& p, bool kit_has_whole, bool broken, bool loose, bool split) {
+    if (p.whole) return !broken;
+    if (split) return false;
+    if (loose) return true; // (a cut piece comes loose only once its parent split)
+    if (p.parent != k_no_parent) return false; // stands for nothing while its parent holds
+    return broken || !kit_has_whole;
+}
+
 const char* to_string(Shape shape) {
     switch (shape) {
     case Shape::cube: return "cube";
@@ -1398,6 +1445,18 @@ Json kits_json(std::span<const Kit> kits) {
             Json piece = {{"name", p.name}};
             write_look(piece, p.shape, p.mesh, {}, p.transform, p.material, p.decal);
             if (!(p.lamp == Lamp{})) piece["lamp"] = lamp_json(p.lamp);
+            if (p.parent != k_no_parent) piece["parent"] = p.parent;
+            if (p.level != 0) piece["level"] = p.level;
+            if (p.whole) piece["whole"] = true;
+            if (!p.hull.empty()) {
+                Json hull = Json::array();
+                for (const Vec3& v : p.hull) hull.push_back(vec3_json(v));
+                piece["hull"] = std::move(hull);
+            }
+            if (p.piece_material != PieceMaterial::unknown) piece["material_kind"] = std::string(piece_material_name(p.piece_material));
+            if (p.strength != 0.0f) piece["strength"] = p.strength;
+            if (p.support) piece["support"] = true;
+            if (p.anchor) piece["anchor"] = true;
             pieces.push_back(std::move(piece));
         }
         Json kit = {{"name", k.name}, {"pieces", std::move(pieces)}};
@@ -4387,6 +4446,59 @@ void read_routes(Reader& root, Routes& routes, std::string& error) {
     if (const auto bad = check_routes(routes)) error = "routes: " + *bad;
 }
 
+// A pre-cut piece's own keys (KitPiece: parent, level, whole, hull, material_kind, strength,
+// support, anchor). `index`: its place in the kit (a parent comes before it).
+void read_breakable_piece(Reader& r, const std::string& path, KitPiece& p, usize index, std::string& error) {
+    if (!r.ok()) return;
+    if (const Json* parent = r.get("parent", false)) {
+        if (!parent->is_number_unsigned() || parent->get<u64>() >= index) {
+            r.fail("parent", "must be the index of an earlier piece");
+            return;
+        }
+        p.parent = static_cast<u32>(parent->get<u64>());
+    }
+    i32 level = 0;
+    r.integer("level", level, 0, static_cast<i32>(k_max_piece_level));
+    p.level = static_cast<u32>(level);
+    r.boolean("whole", p.whole);
+    if (r.ok() && p.whole && p.parent != k_no_parent) r.fail("whole", "a whole piece is cut from nothing (no parent)");
+    if (const Json* hull = r.get("hull", false); hull != nullptr && r.ok()) {
+        if (!hull->is_array() || hull->size() < 4 || hull->size() > k_max_hull_points) {
+            r.fail("hull", "must be an array of 4 to " + std::to_string(k_max_hull_points) + " points");
+            return;
+        }
+        for (usize i = 0; i < hull->size(); ++i) {
+            const Json& v = (*hull)[i];
+            if (!v.is_array() || v.size() != 3 || !v[0].is_number() || !v[1].is_number() || !v[2].is_number()) {
+                r.fail("hull", "point " + std::to_string(i) + " must be [x, y, z]");
+                return;
+            }
+            const Vec3 point{v[0].get<float>(), v[1].get<float>(), v[2].get<float>()};
+            if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z) ||
+                std::fabs(point.x) > 1e6f || std::fabs(point.y) > 1e6f || std::fabs(point.z) > 1e6f) {
+                r.fail("hull", "point " + std::to_string(i) + " must be finite numbers within a million metres");
+                return;
+            }
+            p.hull.push_back(point);
+        }
+    }
+    std::string kind;
+    r.string("material_kind", kind, false, 32);
+    if (r.ok() && !kind.empty()) {
+        const auto m = piece_material_from_name(kind);
+        if (!m) {
+            r.fail("material_kind", "must be concrete, brick, stone, wood, plaster, drywall, glass or metal");
+            return;
+        }
+        p.piece_material = *m;
+    }
+    r.number("strength", p.strength, 0, k_max_kit_strength);
+    r.boolean("support", p.support);
+    r.boolean("anchor", p.anchor);
+    (void)path;
+    (void)error;
+}
+
 void read_kit(const Json& json, const std::string& path, Kit& k, std::string& error) {
     Reader r(json, path, error);
     r.string("name", k.name, true, k_max_name_bytes);
@@ -4404,6 +4516,7 @@ void read_kit(const Json& json, const std::string& path, Kit& k, std::string& er
                 pr.string("name", p.name, false, k_max_name_bytes);
                 read_look(pr, piece_path, p.shape, p.mesh, nullptr, p.transform, p.material, p.decal, error);
                 read_lamp(pr, piece_path, p.lamp, error);
+                read_breakable_piece(pr, piece_path, p, i, error);
                 pr.finish();
                 k.pieces.push_back(std::move(p));
             }

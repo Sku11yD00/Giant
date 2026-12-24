@@ -4,11 +4,14 @@
 #include "../src/scene_render.h"
 
 #include "giant_test.h"
+#include "gltf_test_files.h"
 
 #include "giant/rhi/rhi.h"
 
 #include <cmath>
 #include <filesystem>
+#include <fstream>
+#include <random>
 
 using namespace giant;
 using namespace giant::editor;
@@ -174,4 +177,48 @@ GIANT_TEST("decals: a hole's depth set, read back, refused out of range, kept an
     bool redrawn = false;
     for (const render::Decal& d : frame.decals) redrawn = redrawn || d.depth == 3.0f;
     GIANT_CHECK(redrawn);
+}
+
+GIANT_TEST("kits: a pre-cut breakable file makes a breakable kit of its levels, its problems said") {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("giant_precut_" + std::to_string(std::random_device{}()));
+    fs::create_directories(dir);
+    std::ofstream(dir / "house.gltf") << geometry::testing::k_breakable_house;
+    Fixture f;
+    const std::string file = MeshLibrary::normalize((dir / "house.gltf").string());
+    const auto made = f.run("create_kit", {{"name", "house"}, {"from_file", file}});
+    GIANT_CHECK(made.ok);
+    if (made.ok) {
+        GIANT_CHECK(made.value["pieces"] == 6 && made.value["whole"] == true);
+        GIANT_CHECK(made.value["levels"] == Json::array({3, 2, 0, 0})); // left, right, tiny; right's two halves
+        GIANT_CHECK(made.value["problems"].size() >= 3); // Wall, L3_lost, L1_tiny (and its material)
+        const world::Kit* kit = f.state.scene.find_kit("house");
+        GIANT_CHECK(kit != nullptr && kit->breakable && kit->pieces.size() == 6);
+        if (kit != nullptr && kit->pieces.size() == 6) {
+            GIANT_CHECK(kit->pieces[0].whole && kit->pieces[0].hull.empty() && kit->pieces[0].mesh == file + "|House_whole");
+            u32 right = world::k_no_parent;
+            for (u32 i = 0; i < kit->pieces.size(); ++i) {
+                if (kit->pieces[i].name == "L1_right") right = i;
+            }
+            GIANT_CHECK(right != world::k_no_parent);
+            usize halves = 0;
+            for (const world::KitPiece& p : kit->pieces) {
+                if (p.parent == right) {
+                    ++halves;
+                    GIANT_CHECK(p.level == 2 && p.hull.size() == 8 && p.shape == world::Shape::mesh);
+                }
+            }
+            GIANT_CHECK(halves == 2);
+            if (right != world::k_no_parent) {
+                GIANT_CHECK(kit->pieces[right].anchor && kit->pieces[right].piece_material == world::PieceMaterial::brick);
+            }
+        }
+        // Placed, and saved with the scene as any kit.
+        GIANT_CHECK(f.run("create_entities", {{"entities", {{{"kit", "house"}}}}}).ok);
+        // breakable: false says otherwise.
+        const auto still = f.run("create_kit", {{"name", "house2"}, {"from_file", file}, {"breakable", false}});
+        GIANT_CHECK(still.ok && f.state.scene.find_kit("house2") && !f.state.scene.find_kit("house2")->breakable);
+    }
+    std::error_code ignored;
+    fs::remove_all(dir, ignored);
 }

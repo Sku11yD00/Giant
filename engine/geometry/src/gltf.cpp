@@ -1,4 +1,5 @@
 #include "giant/geometry/gltf.h"
+#include "giant/geometry/breakable.h"
 
 #include "gltf_bytes.h"
 
@@ -220,8 +221,14 @@ public:
         }
         Target target;
         target.mesh = &m_result.mesh;
+        if (m_local) {
+            constexpr float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+            return mesh(node, matrix_transform(identity), target);
+        }
         return mesh(node, node_transform(node), target);
     }
+    // Nodes' meshes in their own frame (import_gltf_node), not the file's.
+    void set_local(bool local) { m_local = local; }
 
     // Per vertex of the target mesh: non-zero where the file gave its tangent
     // (generate_tangents makes the others).
@@ -992,6 +999,7 @@ private:
     std::vector<i32> m_morph_slot; // per mesh: each of its targets' morph (-1: dropped)
     std::vector<Vec3> m_delta_p, m_delta_n; // one morph target's, per primitive vertex
     u64 m_morph_values_read = 0;
+    bool m_local = false;
     u64 m_morph_values = k_max_gltf_morph_values; // read at most
     bool m_warned_morph_count = false;
     bool m_warned_morph_names = false;
@@ -1705,9 +1713,10 @@ bool import_animations_alone(const cgltf_data& data, Importer& importer, ImportR
 }
 
 // `animations_only`: as import_gltf_animations.
-ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, bool allow_files,
-                    u64 morph_values = k_max_gltf_morph_values, bool animations_only = false) {
-    ImportResult result;
+// A file parsed for import, its buffers in and checked (warnings into `result`); null with
+// result.error.
+std::unique_ptr<cgltf_data, DataDeleter> load_for_import(std::span<const u8> bytes, const std::string& path_utf8,
+                                                         bool allow_files, ImportResult& result) {
     FileContext context;
     context.allow_files = allow_files;
     if (allow_files) {
@@ -1724,14 +1733,14 @@ ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, boo
     std::unique_ptr<cgltf_data, DataDeleter> data(raw);
     if (r != cgltf_result_success) {
         result.error = describe(r);
-        return result;
+        return nullptr;
     }
     for (cgltf_size i = 0; i < data->extensions_required_count; ++i) {
         const std::string_view name = data->extensions_required[i];
         if (name.find("compression") != std::string_view::npos) {
             result.error = "compressed glTF (" + std::string(name) +
                            ") is not supported yet; re-export without compression";
-            return result;
+            return nullptr;
         }
         if (name != "KHR_mesh_quantization") {
             result.warnings.push_back("the required extension " + std::string(name) +
@@ -1744,44 +1753,78 @@ ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, boo
                        : allow_files || r != cgltf_result_file_not_found
                            ? describe(r)
                            : "the file refers to external buffers; import it from a file instead";
-        return result;
+        return nullptr;
     }
     if (cgltf_validate(data.get()) != cgltf_result_success) {
         result.error = describe(cgltf_result_invalid_gltf);
-        return result;
+        return nullptr;
     }
 
+    return data;
+}
+
+// The nodes a file shows, in order; false with result.error.
+bool shown_nodes(const cgltf_data& file, std::vector<const cgltf_node*>& shown, ImportResult& result) {
     // The default scene, else the first, else every root node.
     std::vector<const cgltf_node*> stack;
-    const cgltf_scene* scene = data->scene != nullptr        ? data->scene
-                               : data->scenes_count > 0 ? &data->scenes[0]
+    const cgltf_scene* scene = file.scene != nullptr        ? file.scene
+                               : file.scenes_count > 0 ? &file.scenes[0]
                                                         : nullptr;
     if (scene != nullptr) {
         for (cgltf_size i = scene->nodes_count; i > 0; --i) {
             stack.push_back(scene->nodes[i - 1]);
         }
     } else {
-        for (cgltf_size i = data->nodes_count; i > 0; --i) {
-            if (data->nodes[i - 1].parent == nullptr) {
-                stack.push_back(&data->nodes[i - 1]);
+        for (cgltf_size i = file.nodes_count; i > 0; --i) {
+            if (file.nodes[i - 1].parent == nullptr) {
+                stack.push_back(&file.nodes[i - 1]);
             }
         }
     }
     // The nodes shown, in order. cgltf_validate rejects cycles; the visit
     // count bounds a bad file anyway.
-    std::vector<const cgltf_node*> shown;
     while (!stack.empty()) {
         const cgltf_node* node = stack.back();
         stack.pop_back();
-        if (shown.size() > data->nodes_count) {
+        if (shown.size() > file.nodes_count) {
             result.error = "the node hierarchy has a cycle";
-            return result;
+            return false;
         }
         shown.push_back(node);
         for (cgltf_size i = node->children_count; i > 0; --i) {
             stack.push_back(node->children[i - 1]);
         }
     }
+    return true;
+}
+
+// Only the object named `only_node` of `shown`, in its own frame (import_gltf_node: a pre-cut
+// piece); false with result.error.
+bool pick_node(std::vector<const cgltf_node*>& shown, std::string_view only_node, ImportResult& result) {
+    const cgltf_node* found = nullptr;
+    for (const cgltf_node* node : shown) {
+        if (node->name == nullptr || only_node != node->name) continue;
+        if (found != nullptr) {
+            result.error = "two objects are named \"" + std::string(only_node) + "\"";
+            return false;
+        }
+        found = node;
+    }
+    if (found == nullptr || found->mesh == nullptr) {
+        result.error = "no mesh object named \"" + std::string(only_node) + "\"";
+        return false;
+    }
+    if (found->skin != nullptr) {
+        result.error = "\"" + std::string(only_node) + "\" is skinned (a piece cannot be)";
+        return false;
+    }
+    shown.assign(1, found);
+    return true;
+}
+
+// The mesh, skin and materials of `shown` (`local`: one node in its own frame).
+ImportResult finish_import(const cgltf_data& file, const std::vector<const cgltf_node*>& shown, ImportResult result,
+                           u64 morph_values, bool animations_only, bool local) {
     const cgltf_skin* skin = nullptr;
     for (const cgltf_node* node : shown) {
         if (node->mesh == nullptr || node->skin == nullptr) continue;
@@ -1792,12 +1835,13 @@ ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, boo
         skin = node->skin;
     }
     Importer importer(result, morph_values);
+    importer.set_local(local);
     if (animations_only && skin == nullptr) {
-        if (!import_animations_alone(*data, importer, result)) result.skinned.reset();
+        if (!import_animations_alone(file, importer, result)) result.skinned.reset();
         return result;
     }
     if (skin != nullptr) {
-        if (!import_skinned(*data, *skin, shown, importer, result)) {
+        if (!import_skinned(file, *skin, shown, importer, result)) {
             result.mesh = {};
             result.skinned.reset();
             return result;
@@ -1830,7 +1874,7 @@ ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, boo
         }
         // (Past the 65535th, which no file has, triangles count as the default's.)
         if (result.materials.size() < k_default_material) index_of[material] = static_cast<u16>(result.materials.size());
-        result.materials.push_back(read_material(*data, *material, result.warnings));
+        result.materials.push_back(read_material(file, *material, result.warnings));
         result.materials.back().triangles = triangles;
     }
     // Each triangle's material (the triangles were appended primitive by primitive, never reordered).
@@ -1849,6 +1893,18 @@ ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, boo
     }
     result.warnings = std::move(unique);
     return result;
+}
+
+ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, bool allow_files,
+                    u64 morph_values = k_max_gltf_morph_values, bool animations_only = false,
+                    std::string_view only_node = {}) {
+    ImportResult result;
+    const auto data = load_for_import(bytes, path_utf8, allow_files, result);
+    if (data == nullptr) return result;
+    std::vector<const cgltf_node*> shown;
+    if (!shown_nodes(*data, shown, result)) return result;
+    if (!only_node.empty() && !pick_node(shown, only_node, result)) return result;
+    return finish_import(*data, shown, std::move(result), morph_values, animations_only, !only_node.empty());
 }
 
 } // namespace
@@ -2001,6 +2057,480 @@ std::vector<std::filesystem::path> gltf_buffer_files(const std::filesystem::path
         files.push_back(file);
     }
     return files;
+}
+
+
+// Pre-cut breakable files (breakable.h).
+
+namespace {
+
+// A file parsed and its buffers in (as import's: buffers beside it only). Null with why.
+std::unique_ptr<cgltf_data, DataDeleter> parse_loaded(std::span<const u8> bytes, const std::string& path_utf8, bool allow_files,
+                                                      bool buffers, std::string& error) {
+    FileContext context;
+    context.allow_files = allow_files;
+    if (allow_files) {
+        const std::u8string u8(path_utf8.begin(), path_utf8.end());
+        context.folder = std::filesystem::path(u8).parent_path().lexically_normal();
+    }
+    cgltf_options options{};
+    options.file.read = &read_file;
+    options.file.release = &release_file;
+    options.file.user_data = &context;
+    cgltf_data* raw = nullptr;
+    cgltf_result r = cgltf_parse(&options, bytes.data(), bytes.size(), &raw);
+    std::unique_ptr<cgltf_data, DataDeleter> data(raw);
+    if (r != cgltf_result_success) {
+        error = describe(r);
+        return nullptr;
+    }
+    if (!buffers) return data;
+    r = cgltf_load_buffers(&options, data.get(), path_utf8.c_str());
+    if (r != cgltf_result_success) {
+        error = context.refusal != nullptr ? context.refusal : describe(r);
+        return nullptr;
+    }
+    if (cgltf_validate(data.get()) != cgltf_result_success) {
+        error = describe(cgltf_result_invalid_gltf);
+        return nullptr;
+    }
+    return data;
+}
+
+std::string_view node_extras(const cgltf_node* node) {
+    return node != nullptr && node->extras.data != nullptr ? std::string_view(node->extras.data) : std::string_view();
+}
+
+// An extras value read as a number (true: 1, false: 0); none: not there or not a number.
+std::optional<double> extras_number(std::string_view extras, std::string_view key) {
+    const std::string_view v = extras_value(extras, key);
+    if (v.starts_with("true")) return 1.0;
+    if (v.starts_with("false")) return 0.0;
+    double out = 0.0;
+    const auto [end, ec] = std::from_chars(v.data(), v.data() + v.size(), out);
+    if (ec != std::errc() || end == v.data() || !std::isfinite(out)) return std::nullopt;
+    return out;
+}
+
+std::string extras_text(std::string_view extras, std::string_view key) {
+    const std::string_view v = extras_value(extras, key);
+    if (!v.starts_with('"')) return {};
+    const usize end = v.find('"', 1);
+    return end == std::string_view::npos ? std::string() : std::string(v.substr(1, end - 1));
+}
+
+bool breakable_root(const cgltf_node* node) {
+    const auto v = extras_number(node_extras(node), "giant_breakable");
+    return v && *v != 0.0;
+}
+
+// The default scene's nodes (else every root), depth first, each once (a bad file bounded).
+std::vector<const cgltf_node*> scene_nodes(const cgltf_data& data) {
+    std::vector<const cgltf_node*> stack;
+    const cgltf_scene* scene = data.scene != nullptr ? data.scene : data.scenes_count > 0 ? &data.scenes[0] : nullptr;
+    if (scene != nullptr) {
+        for (cgltf_size i = scene->nodes_count; i > 0; --i) stack.push_back(scene->nodes[i - 1]);
+    } else {
+        for (cgltf_size i = data.nodes_count; i > 0; --i) {
+            if (data.nodes[i - 1].parent == nullptr) stack.push_back(&data.nodes[i - 1]);
+        }
+    }
+    std::vector<const cgltf_node*> out;
+    while (!stack.empty() && out.size() <= data.nodes_count) {
+        const cgltf_node* node = stack.back();
+        stack.pop_back();
+        out.push_back(node);
+        for (cgltf_size i = node->children_count; i > 0; --i) stack.push_back(node->children[i - 1]);
+    }
+    return out;
+}
+
+// Column-major 4x4 (as cgltf's).
+struct Affine {
+    float m[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    Vec3 point(const Vec3& p) const {
+        return {m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12], m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13],
+                m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14]};
+    }
+};
+
+Affine multiply(const Affine& a, const Affine& b) {
+    Affine out;
+    for (int c = 0; c < 4; ++c) {
+        for (int r = 0; r < 4; ++r) {
+            float sum = 0.0f;
+            for (int k = 0; k < 4; ++k) sum += a.m[k * 4 + r] * b.m[c * 4 + k];
+            out.m[c * 4 + r] = sum;
+        }
+    }
+    return out;
+}
+
+// The inverse of an affine matrix (its last row 0 0 0 1); false: not invertible.
+bool invert(const Affine& a, Affine& out) {
+    const auto e = [&a](int r, int c) { return a.m[c * 4 + r]; };
+    const float det = e(0, 0) * (e(1, 1) * e(2, 2) - e(1, 2) * e(2, 1)) - e(0, 1) * (e(1, 0) * e(2, 2) - e(1, 2) * e(2, 0)) +
+                      e(0, 2) * (e(1, 0) * e(2, 1) - e(1, 1) * e(2, 0));
+    if (!(std::fabs(det) > 1e-12f)) return false;
+    const float k = 1.0f / det;
+    float inv[3][3];
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+            const int r1 = (c + 1) % 3, r2 = (c + 2) % 3, c1 = (r + 1) % 3, c2 = (r + 2) % 3;
+            inv[r][c] = k * (e(r1, c1) * e(r2, c2) - e(r1, c2) * e(r2, c1));
+        }
+    }
+    out = Affine{};
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) out.m[c * 4 + r] = inv[r][c];
+        out.m[12 + r] = -(inv[r][0] * a.m[12] + inv[r][1] * a.m[13] + inv[r][2] * a.m[14]);
+    }
+    return true;
+}
+
+Affine world_of(const cgltf_node* node) {
+    Affine a;
+    cgltf_node_transform_world(node, a.m);
+    return a;
+}
+
+Affine local_of(const cgltf_node* node) {
+    Affine a;
+    cgltf_node_transform_local(node, a.m);
+    return a;
+}
+
+// Position, rotation and scale of an affine matrix with no shear (a mirror goes into x's scale).
+void decompose(const Affine& a, Vec3& position, Quat& rotation, Vec3& scale) {
+    position = {a.m[12], a.m[13], a.m[14]};
+    Vec3 x{a.m[0], a.m[1], a.m[2]}, y{a.m[4], a.m[5], a.m[6]}, z{a.m[8], a.m[9], a.m[10]};
+    scale = {length(x), length(y), length(z)};
+    const float det = dot(x, cross(y, z));
+    if (det < 0.0f) scale.x = -scale.x;
+    x = scale.x != 0.0f ? x * (1.0f / scale.x) : Vec3{1, 0, 0};
+    y = scale.y != 0.0f ? y * (1.0f / scale.y) : Vec3{0, 1, 0};
+    z = scale.z != 0.0f ? z * (1.0f / scale.z) : Vec3{0, 0, 1};
+    // (Rows of the rotation: r(i, j) = column j's i-th.)
+    const float trace = x.x + y.y + z.z;
+    Quat q;
+    if (trace > 0.0f) {
+        const float t = std::sqrt(trace + 1.0f) * 2.0f;
+        q = {(y.z - z.y) / t, (z.x - x.z) / t, (x.y - y.x) / t, 0.25f * t};
+    } else if (x.x > y.y && x.x > z.z) {
+        const float t = std::sqrt(1.0f + x.x - y.y - z.z) * 2.0f;
+        q = {0.25f * t, (y.x + x.y) / t, (z.x + x.z) / t, (y.z - z.y) / t};
+    } else if (y.y > z.z) {
+        const float t = std::sqrt(1.0f + y.y - x.x - z.z) * 2.0f;
+        q = {(y.x + x.y) / t, 0.25f * t, (z.y + y.z) / t, (z.x - x.z) / t};
+    } else {
+        const float t = std::sqrt(1.0f + z.z - x.x - y.y) * 2.0f;
+        q = {(z.x + x.z) / t, (z.y + y.z) / t, 0.25f * t, (x.y - y.x) / t};
+    }
+    rotation = normalize(q);
+}
+
+// A node's mesh's points (its own frame) and triangles; `inside`: some use an "Inside..." material.
+void mesh_points(const cgltf_node* node, std::vector<Vec3>& points, u64& triangles, bool& inside) {
+    if (node == nullptr || node->mesh == nullptr) return;
+    std::vector<float> unpacked;
+    for (cgltf_size p = 0; p < node->mesh->primitives_count; ++p) {
+        const cgltf_primitive& prim = node->mesh->primitives[p];
+        if (prim.type != cgltf_primitive_type_triangles) continue;
+        const cgltf_accessor* position = nullptr;
+        for (cgltf_size a = 0; a < prim.attributes_count; ++a) {
+            if (prim.attributes[a].type == cgltf_attribute_type_position) position = prim.attributes[a].data;
+        }
+        if (position == nullptr || !readable(position) || position->type != cgltf_type_vec3) continue;
+        unpacked.resize(position->count * 3);
+        if (cgltf_accessor_unpack_floats(position, unpacked.data(), unpacked.size()) != unpacked.size()) continue;
+        for (cgltf_size v = 0; v < position->count; ++v) {
+            const Vec3 point{unpacked[v * 3], unpacked[v * 3 + 1], unpacked[v * 3 + 2]};
+            if (std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z)) points.push_back(point);
+        }
+        triangles += (prim.indices != nullptr ? prim.indices->count : position->count) / 3;
+        if (prim.material != nullptr && prim.material->name != nullptr && std::string_view(prim.material->name).starts_with("Inside")) {
+            inside = true;
+        }
+    }
+}
+
+// "L<n>_..." -> n (1 to 4); 0: not a level's name.
+u32 level_of(std::string_view name) {
+    if (name.size() < 3 || name[0] != 'L' || name[2] != '_' || name[1] < '1' || name[1] > '4') return 0;
+    return static_cast<u32>(name[1] - '0');
+}
+
+BreakableFile read_breakable(std::span<const u8> bytes, const std::string& path_utf8, bool allow_files) {
+    BreakableFile out;
+    const auto data = parse_loaded(bytes, path_utf8, allow_files, true, out.error);
+    if (data == nullptr) return out;
+    const std::vector<const cgltf_node*> nodes = scene_nodes(*data);
+    const cgltf_node* root = nullptr;
+    for (const cgltf_node* n : nodes) {
+        if (!breakable_root(n)) continue;
+        if (root != nullptr) {
+            out.error = "two objects say giant_breakable; export one breakable thing per file";
+            return out;
+        }
+        root = n;
+    }
+    if (root == nullptr) {
+        out.error = "no object says giant_breakable (the root empty needs the custom property giant_breakable = 1)";
+        return out;
+    }
+    out.root = root->name != nullptr ? root->name : "";
+    Affine to_root;
+    if (!invert(world_of(root), to_root)) {
+        out.error = "the root object is scaled to nothing";
+        return out;
+    }
+    const std::string root_material = extras_text(node_extras(root), "giant_material"); // (every piece's unless it says)
+    std::unordered_set<std::string> names;
+    const auto name_of = [](const cgltf_node* n) { return n->name != nullptr ? std::string(n->name) : std::string("(unnamed)"); };
+    const auto add_piece = [&](const cgltf_node* n, u32 parent, u32 level, bool whole) -> u32 {
+        BreakablePiece p;
+        p.name = name_of(n);
+        p.parent = parent;
+        p.level = level;
+        p.whole = whole;
+        decompose(multiply(to_root, world_of(n)), p.position, p.rotation, p.scale);
+        std::vector<Vec3> points;
+        mesh_points(n, points, p.triangles, p.inside_faces);
+        if (!points.empty()) {
+            p.lo = p.hi = points.front();
+            for (const Vec3& v : points) {
+                p.lo = {std::min(p.lo.x, v.x), std::min(p.lo.y, v.y), std::min(p.lo.z, v.z)};
+                p.hi = {std::max(p.hi.x, v.x), std::max(p.hi.y, v.y), std::max(p.hi.z, v.z)};
+            }
+        }
+        const std::string_view extras = node_extras(n);
+        p.material = extras_text(extras, "giant_material");
+        if (p.material.empty()) p.material = parent != k_breakable_no_parent ? out.pieces[parent].material : root_material;
+        if (const auto v = extras_number(extras, "giant_strength"); v && *v > 0.0) p.strength = static_cast<float>(std::min(*v, 1e9));
+        if (const auto v = extras_number(extras, "giant_support")) p.support = *v != 0.0;
+        if (const auto v = extras_number(extras, "giant_anchor")) p.anchor = *v != 0.0;
+        if (!whole) {
+            // Its collision: a _col child's points in its frame, else its own.
+            std::vector<Vec3> col;
+            for (cgltf_size c = 0; c < n->children_count; ++c) {
+                const cgltf_node* child = n->children[c];
+                if (child->name == nullptr || !std::string_view(child->name).ends_with("_col")) continue;
+                std::vector<Vec3> raw;
+                u64 tris = 0;
+                bool in = false;
+                mesh_points(child, raw, tris, in);
+                const Affine local = local_of(child);
+                for (const Vec3& v : raw) col.push_back(local.point(v));
+            }
+            p.hull = hull_points(col.empty() ? points : col);
+            const Vec3 extent = p.hi - p.lo;
+            const Vec3 size{extent.x * std::fabs(p.scale.x), extent.y * std::fabs(p.scale.y), extent.z * std::fabs(p.scale.z)};
+            if (std::max({size.x, size.y, size.z}) < k_smallest_breakable_piece) {
+                out.problems.push_back(p.name + ": smaller than 5 cm across (it will turn to dust in play; cut fewer, larger pieces)");
+            }
+            if (p.triangles > k_breakable_piece_triangles) {
+                out.problems.push_back(p.name + ": " + std::to_string(p.triangles) + " triangles (keep a piece under " +
+                                       std::to_string(k_breakable_piece_triangles) + ")");
+            }
+        }
+        if (!p.material.empty() && p.material != "concrete" && p.material != "brick" && p.material != "stone" &&
+            p.material != "wood" && p.material != "plaster" && p.material != "drywall" && p.material != "glass" && p.material != "metal") {
+            out.problems.push_back(p.name + ": giant_material \"" + p.material +
+                                   "\" is not one of concrete, brick, stone, wood, plaster, drywall, glass, metal (taken as not said)");
+            p.material.clear();
+        }
+        out.pieces.push_back(std::move(p));
+        return static_cast<u32>(out.pieces.size() - 1);
+    };
+    // The whole first, then the levels depth first (each piece before its children).
+    for (cgltf_size c = 0; c < root->children_count; ++c) {
+        const cgltf_node* n = root->children[c];
+        const std::string name = name_of(n);
+        if (!name.ends_with("_whole")) continue;
+        if (n->mesh == nullptr) {
+            out.problems.push_back(name + ": has no mesh (left out)");
+            continue;
+        }
+        if (std::any_of(out.pieces.begin(), out.pieces.end(), [](const BreakablePiece& p) { return p.whole; })) {
+            out.problems.push_back(name + ": a second _whole (left out; one a file)");
+            continue;
+        }
+        names.insert(name);
+        add_piece(n, k_breakable_no_parent, 0, true);
+    }
+    struct Visit {
+        const cgltf_node* node;
+        u32 parent;
+        u32 level; // its parent's level (the root: 0)
+    };
+    std::vector<Visit> stack;
+    for (cgltf_size c = root->children_count; c > 0; --c) stack.push_back({root->children[c - 1], k_breakable_no_parent, 0});
+    bool full = false;
+    while (!stack.empty()) {
+        const Visit v = stack.back();
+        stack.pop_back();
+        const std::string name = name_of(v.node);
+        if (name.ends_with("_col") && v.level > 0) continue; // (read with its piece)
+        if (name.ends_with("_whole") && v.level == 0) continue;
+        const u32 level = level_of(name);
+        if (level == 0) {
+            out.problems.push_back(name + ": not named L1_ to L4_, _whole or _col (left out, with what is under it)");
+            continue;
+        }
+        if (level != v.level + 1) {
+            out.problems.push_back(name + ": an L" + std::to_string(level) + "_ piece under " +
+                                   (v.level == 0 ? std::string("the root") : "an L" + std::to_string(v.level) + "_ piece") +
+                                   " (it should be L" + std::to_string(v.level + 1) + "_; left out, with what is under it)");
+            continue;
+        }
+        if (v.node->mesh == nullptr) {
+            out.problems.push_back(name + ": has no mesh (left out, with what is under it)");
+            continue;
+        }
+        if (!names.insert(name).second) {
+            out.problems.push_back(name + ": a second object of this name (left out, with what is under it; names must differ)");
+            continue;
+        }
+        if (out.pieces.size() >= k_max_breakable_pieces) {
+            if (!full) out.problems.push_back("more than " + std::to_string(k_max_breakable_pieces) + " pieces: the rest are left out");
+            full = true;
+            continue;
+        }
+        const u32 index = add_piece(v.node, v.parent, level, false);
+        u32 children = 0;
+        std::vector<Visit> mine;
+        for (cgltf_size c = 0; c < v.node->children_count; ++c) {
+            const cgltf_node* child = v.node->children[c];
+            if (child->name != nullptr && std::string_view(child->name).ends_with("_col")) continue;
+            if (++children > k_max_breakable_children) {
+                out.problems.push_back(name + ": more than " + std::to_string(k_max_breakable_children) +
+                                       " pieces cut from it (the rest are left out)");
+                break;
+            }
+            mine.push_back({child, index, level});
+        }
+        for (auto it = mine.rbegin(); it != mine.rend(); ++it) stack.push_back(*it);
+    }
+    if (std::none_of(out.pieces.begin(), out.pieces.end(), [](const BreakablePiece& p) { return !p.whole; })) {
+        out.error = "it has no L1_ pieces under the root";
+    }
+    return out;
+}
+
+} // namespace
+
+bool is_breakable_gltf(const std::filesystem::path& path) {
+    std::vector<u8> bytes;
+    std::string full;
+    std::string error;
+    if (!read_gltf_bytes(path, bytes, full, error)) return false;
+    const auto data = parse_loaded(bytes, full, true, false, error);
+    if (data == nullptr) return false;
+    for (const cgltf_node* n : scene_nodes(*data)) {
+        if (breakable_root(n)) return true;
+    }
+    return false;
+}
+
+BreakableFile read_breakable_gltf(const std::filesystem::path& path) {
+    std::vector<u8> bytes;
+    std::string full;
+    BreakableFile out;
+    if (!read_gltf_bytes(path, bytes, full, out.error)) return out;
+    return read_breakable(bytes, full, true);
+}
+
+BreakableFile read_breakable_gltf_memory(std::span<const u8> data) { return read_breakable(data, std::string(), false); }
+
+ImportResult import_gltf_node(const std::filesystem::path& path, std::string_view node_name) {
+    std::vector<u8> bytes;
+    std::string full;
+    ImportResult result;
+    if (node_name.empty()) {
+        result.error = "no object named";
+        return result;
+    }
+    if (!read_gltf_bytes(path, bytes, full, result.error)) return result;
+    return import(bytes, full, true, k_max_gltf_morph_values, false, node_name);
+}
+
+std::vector<ImportResult> import_gltf_nodes(const std::filesystem::path& path, std::span<const std::string> names) {
+    std::vector<ImportResult> out(names.size());
+    std::vector<u8> bytes;
+    std::string full;
+    ImportResult base;
+    std::unique_ptr<cgltf_data, DataDeleter> data;
+    std::vector<const cgltf_node*> shown;
+    if (read_gltf_bytes(path, bytes, full, base.error)) data = load_for_import(bytes, full, true, base);
+    if (data == nullptr || !shown_nodes(*data, shown, base)) {
+        for (ImportResult& r : out) r.error = base.error;
+        return out;
+    }
+    for (usize i = 0; i < names.size(); ++i) {
+        ImportResult result = base;
+        std::vector<const cgltf_node*> one = shown;
+        if (names[i].empty()) {
+            result.error = "no object named";
+        } else if (pick_node(one, names[i], result)) {
+            result = finish_import(*data, one, std::move(result), k_max_gltf_morph_values, false, true);
+        }
+        out[i] = std::move(result);
+    }
+    return out;
+}
+
+ImportResult import_gltf_node_memory(std::span<const u8> data, std::string_view node_name) {
+    if (node_name.empty()) {
+        ImportResult result;
+        result.error = "no object named";
+        return result;
+    }
+    return import(data, std::string(), false, k_max_gltf_morph_values, false, node_name);
+}
+
+std::vector<Vec3> hull_points(std::span<const Vec3> points, usize most) {
+    std::vector<Vec3> out;
+    if (points.empty() || most == 0) return out;
+    // Few enough: each distinct point.
+    std::vector<Vec3> distinct(points.begin(), points.end());
+    std::sort(distinct.begin(), distinct.end(), [](const Vec3& a, const Vec3& b) {
+        return a.x != b.x ? a.x < b.x : a.y != b.y ? a.y < b.y : a.z < b.z;
+    });
+    distinct.erase(std::unique(distinct.begin(), distinct.end(),
+                               [](const Vec3& a, const Vec3& b) { return a.x == b.x && a.y == b.y && a.z == b.z; }),
+                   distinct.end());
+    if (distinct.size() <= most) return distinct;
+    // The farthest along `most` directions spread over the sphere (a Fibonacci spiral), each once.
+    Vec3 centre{};
+    for (const Vec3& p : distinct) centre = centre + p;
+    centre = centre * (1.0f / static_cast<float>(distinct.size()));
+    std::vector<u8> taken(distinct.size(), 0);
+    const float golden = 2.39996323f;
+    // (Several directions land on one corner: passes of more and more directions, each over the
+    // whole sphere, until `most` corners are found. One pass of many stopped part way would keep
+    // only the corners of one side.)
+    for (usize directions = most; out.size() < most && directions <= most * 8; directions *= 2) {
+        for (usize d = 0; d < directions && out.size() < most; ++d) {
+            const float y = 1.0f - 2.0f * (static_cast<float>(d) + 0.5f) / static_cast<float>(directions);
+            const float r = std::sqrt(std::max(0.0f, 1.0f - y * y));
+            const float a = golden * static_cast<float>(d);
+            const Vec3 dir{r * std::cos(a), y, r * std::sin(a)};
+            usize best = 0;
+            float far = -std::numeric_limits<float>::max();
+            for (usize i = 0; i < distinct.size(); ++i) {
+                const float along = dot(distinct[i] - centre, dir);
+                if (along > far) {
+                    far = along;
+                    best = i;
+                }
+            }
+            if (taken[best] == 0) {
+                taken[best] = 1;
+                out.push_back(distinct[best]);
+            }
+        }
+    }
+    return out;
 }
 
 } // namespace giant::geometry

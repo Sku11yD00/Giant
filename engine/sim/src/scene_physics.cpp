@@ -124,13 +124,37 @@ void part_bounds(const Part& part, Vec3& lo, Vec3& hi) {
     hi = part.offset + half;
 }
 
+// A kit piece's part: a mesh piece by its hull (a pre-cut file's), the rest as add_part.
+bool add_piece_part(const world::KitPiece& p, const Vec3& scale, const Vec3& offset, const Quat& rotation,
+                    std::vector<Part>& parts) {
+    if (p.whole) return false;
+    if (p.shape != world::Shape::mesh) return add_part(p.shape, scale, offset, rotation, parts);
+    if (p.hull.size() < 4) return false;
+    ConvexShape hull;
+    hull.points.reserve(p.hull.size());
+    for (const Vec3& v : p.hull) hull.points.push_back(mul3(v, scale));
+    parts.push_back({std::move(hull), offset, rotation});
+    return true;
+}
+
+// The blow a piece takes to come loose (N·s): its own (a pre-cut file's giant_strength), else its kit's.
+float piece_strength(const world::Kit& kit, u32 piece) {
+    if (piece < kit.pieces.size() && kit.pieces[piece].strength > 0.0f) return kit.pieces[piece].strength;
+    return kit.strength > 0.0f ? kit.strength : world::k_default_kit_strength;
+}
+
+// Whether a piece is part of what stands whole (not the uncut look, not cut from another).
+bool stands_whole(const world::KitPiece& p) { return !p.whole && p.parent == world::k_no_parent; }
+
 // Which kit piece each part of a kit's body is (pieces that collide, in order).
 std::vector<u32> kit_parts(const world::Kit& kit, const Vec3& scale) {
     std::vector<u32> out;
     std::vector<Part> scratch;
     for (u32 i = 0; i < kit.pieces.size(); ++i) {
         scratch.clear();
-        if (add_part(kit.pieces[i].shape, mul3(kit.pieces[i].transform.scale, scale), {}, {}, scratch)) out.push_back(i);
+        if (stands_whole(kit.pieces[i]) && add_piece_part(kit.pieces[i], mul3(kit.pieces[i].transform.scale, scale), {}, {}, scratch)) {
+            out.push_back(i);
+        }
     }
     return out;
 }
@@ -159,6 +183,8 @@ constexpr float k_touching = 0.02f;
 constexpr float k_footing = 0.05f;
 // Sizes of each kit whose whole pieces are kept (ScenePhysics::whole).
 constexpr usize k_whole_sizes = 8;
+// Of a cut piece's bounds, the share its hull fills (Voronoi cells: about half).
+constexpr float k_hull_fill = 0.5f;
 // Fastest a blow sends a piece flying (m/s).
 constexpr float k_max_push = 15.0f;
 // How fast a piece shot out (strike) is sent the way the shots went (m/s).
@@ -178,6 +204,8 @@ struct ScenePhysics::Broken {
         BodyId body = k_no_body; // loose: its own
         bool rubble = false;     // loose with no body: lying as rubble
         bool kept = false;       // loose as the scene's kept damage says (no body)
+        bool split = false;      // loose as its children (cut from it): drawn no more, no body
+        std::vector<u32> children; // the pieces cut from it (world::KitPiece::parent)
     };
     std::vector<Piece> pieces;
     std::vector<u32> standing_parts; // the standing body's parts: which piece each is
@@ -199,14 +227,24 @@ struct ScenePhysics::Broken {
             const Vec3 offset{static_cast<float>(p.transform.position.x) * at.scale.x,
                               static_cast<float>(p.transform.position.y) * at.scale.y,
                               static_cast<float>(p.transform.position.z) * at.scale.z};
-            if (!add_part(p.shape, mul3(p.transform.scale, at.scale), offset, p.transform.rotation, scratch)) continue;
+            if (p.parent != world::k_no_parent && p.parent < kit.pieces.size()) pieces[p.parent].children.push_back(static_cast<u32>(i));
+            if (!add_piece_part(p, mul3(p.transform.scale, at.scale), offset, p.transform.rotation, scratch)) continue;
             Piece& piece = pieces[i];
+            if (!stands_whole(p)) {
+                // Cut from another: bounds of its own (for its weight and fall when its parent
+                // splits), but no part of the standing body.
+                part_bounds(scratch.front(), piece.lo, piece.hi);
+                continue;
+            }
             piece.collides = true;
             part_bounds(scratch.front(), piece.lo, piece.hi);
             bottom = std::min(bottom, piece.lo.y);
             standing_parts.push_back(static_cast<u32>(i));
         }
-        for (Piece& p : pieces) p.footing = p.collides && p.lo.y <= bottom + k_footing;
+        for (usize i = 0; i < pieces.size(); ++i) {
+            Piece& p = pieces[i];
+            p.footing = p.collides && (p.lo.y <= bottom + k_footing || kit.pieces[i].anchor);
+        }
         lowest = bottom == std::numeric_limits<float>::max() ? 0.0f : bottom;
         // Touching: bounds within k_touching. Swept along x (sorted by their
         // low x, each looks on only while the next starts before it ends), so
@@ -356,7 +394,7 @@ BodyDesc ScenePhysics::entity_body(const world::Kit* kit, const world::Entity& e
             const Vec3 offset{static_cast<float>(p.transform.position.x) * ps.x,
                               static_cast<float>(p.transform.position.y) * ps.y,
                               static_cast<float>(p.transform.position.z) * ps.z};
-            add_part(p.shape, mul3(p.transform.scale, ps), offset, p.transform.rotation, d.parts);
+            if (stands_whole(p)) add_piece_part(p, mul3(p.transform.scale, ps), offset, p.transform.rotation, d.parts);
         }
         d.motion = Motion::fixed; // a kit never falls whole: a breakable one breaks
         d.report_parts = kit->breakable; // which piece a blow strikes
@@ -1011,7 +1049,7 @@ std::vector<usize> ScenePhysics::strike(std::span<const Strike> strikes) {
                                            [&](const auto& p) { return p.first == s.piece; })) {
             continue; // already coming down in this batch
         }
-        const float strength = kit->strength > 0.0f ? kit->strength : world::k_default_kit_strength;
+        const float strength = piece_strength(*kit, s.piece);
         float* worn = nullptr;
         for (auto& [p, w] : t.wear) {
             if (p == s.piece) worn = &w;
@@ -1213,6 +1251,22 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
             newly.push_back(i);
         }
     }
+    // A piece cut into smaller ones (a pre-cut file's levels) comes loose as them: it is split
+    // (drawn no more, no body) and its children fall in its place, thrown as it would have been.
+    std::vector<u32> split;
+    for (usize k = 0; k < newly.size(); ++k) {
+        const u32 i = newly[k];
+        if (b.pieces[i].children.empty()) continue;
+        b.pieces[i].split = true;
+        split.push_back(i);
+        for (const u32 c : b.pieces[i].children) {
+            if (b.pieces[c].loose) continue;
+            b.pieces[c].loose = true;
+            push[c] = push[i];
+            newly.push_back(c);
+        }
+    }
+    std::erase_if(newly, [&b](u32 i) { return b.pieces[i].split; });
     // The standing pieces as one fixed body again (one remake per blow).
     std::vector<BodyId> gone;
     if (t.body != k_no_body) {
@@ -1268,9 +1322,18 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
             const float to = std::max({0.9f * m, m - 0.02f, std::min(m, 0.01f)});
             return v >= 0.0f ? to : -to;
         };
-        add_part(p.shape, {shrink(at.scale.x), shrink(at.scale.y), shrink(at.scale.z)}, {}, {}, d.parts);
+        if (!add_piece_part(p, {shrink(at.scale.x), shrink(at.scale.y), shrink(at.scale.z)}, {}, {}, d.parts)) {
+            rubbled.push_back(i); // (no shape to fall with: laid as rubble)
+            continue;
+        }
+        if (p.piece_material != world::PieceMaterial::unknown) {
+            // Its weight by what it is made of (a concrete chunk 2.4 times water's), from its bounds' volume.
+            const Vec3 size = b.pieces[i].hi - b.pieces[i].lo;
+            const float volume = std::max(1e-6f, size.x * size.y * size.z) * k_hull_fill;
+            d.mass = volume * world::piece_density(p.piece_material);
+        }
         descs.push_back(std::move(d));
-        poses.push_back({i, at, 0, 0}); // moving (thrown loose)
+        poses.push_back({i, at, 0, 0, false}); // moving (thrown loose)
         m_settling.insert(id);
         bodied.push_back(i);
     }
@@ -1299,7 +1362,10 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
         poses.push_back({i,
                          rubble_at(id, kit->pieces[i], piece_place(t.look.transform, kit->pieces[i].transform),
                                    push[i], i, t.look.transform.position.y + b.lowest),
-                         PiecePose::k_still, 0});
+                         PiecePose::k_still, 0, false});
+    }
+    for (const u32 i : split) {
+        poses.push_back({i, piece_place(t.look.transform, kit->pieces[i].transform), PiecePose::k_still, 0, true});
     }
     std::sort(poses.begin(), poses.end(), [](const PiecePose& x, const PiecePose& y) { return x.piece < y.piece; });
     // Dust thrown up at the foot of what came down.
@@ -1415,7 +1481,15 @@ BodyDesc ScenePhysics::make_kept(world::EntityId id, Tracked& t, const world::Ki
         at.position = k.position;
         at.rotation = k.rotation;
         at.scale = k.scale;
-        poses.push_back({k.piece, at, PiecePose::k_still, 0});
+        poses.push_back({k.piece, at, PiecePose::k_still, 0, false});
+    }
+    // A kept piece with kept pieces cut from it came loose as them (split).
+    for (PiecePose& pose : poses) {
+        const Broken::Piece& piece = b.pieces[pose.piece];
+        if (std::any_of(piece.children.begin(), piece.children.end(), [&b](u32 c) { return b.pieces[c].kept; })) {
+            pose.split = true;
+            b.pieces[pose.piece].split = true;
+        }
     }
     std::sort(poses.begin(), poses.end(), [](const PiecePose& x, const PiecePose& y) { return x.piece < y.piece; });
     t.kept.assign(kept.begin(), kept.end());
@@ -1440,7 +1514,7 @@ BodyDesc ScenePhysics::standing_body(world::EntityId id, Tracked& t, const world
         const Vec3 offset{static_cast<float>(p.transform.position.x) * ps.x,
                           static_cast<float>(p.transform.position.y) * ps.y,
                           static_cast<float>(p.transform.position.z) * ps.z};
-        add_part(p.shape, mul3(p.transform.scale, ps), offset, p.transform.rotation, standing.parts);
+        add_piece_part(p, mul3(p.transform.scale, ps), offset, p.transform.rotation, standing.parts);
         b.standing_parts.push_back(i);
     }
     return standing;
@@ -1524,8 +1598,6 @@ void ScenePhysics::break_from_hits() {
         if (const auto piece = m_piece_bodies.find(by); piece != m_piece_bodies.end() && piece->second.entity == owner->second) {
             return;
         }
-        const float strength = kit->strength > 0.0f ? kit->strength : world::k_default_kit_strength;
-        if (impulse < strength) return;
         u32 piece = 0;
         if (it->second.broken != nullptr) {
             if (part >= it->second.broken->standing_parts.size()) return;
@@ -1538,6 +1610,8 @@ void ScenePhysics::break_from_hits() {
             if (part >= parts.size()) return;
             piece = parts[part];
         }
+        const float strength = piece_strength(*kit, piece);
+        if (impulse < strength) return;
         const float speed = std::min(k_max_push, 2.0f * impulse / strength);
         const Vec3 push = away * speed;
         for (auto& [id, list] : blows) {
@@ -1588,7 +1662,6 @@ usize ScenePhysics::impact(const DVec3& point, float radius, float impulse) {
     for (const world::EntityId id : ids) {
         Tracked& t = m_entities[id];
         const world::Kit* kit = find_kit(t.look.kit);
-        const float strength = kit->strength > 0.0f ? kit->strength : world::k_default_kit_strength;
         // (Whole: the kit's shared pieces, looked at, not copied; loosen copies them if it breaks.)
         const std::shared_ptr<const Broken> keep = t.broken != nullptr ? t.broken : whole(*kit, t.look.transform.scale);
         const Broken& pieces = *keep;
@@ -1606,6 +1679,7 @@ usize ScenePhysics::impact(const DVec3& point, float radius, float impulse) {
             const float distance = std::sqrt(gap.x * gap.x + gap.y * gap.y + gap.z * gap.z);
             if (distance > radius) continue;
             const float taken = impulse * (1.0f - distance / radius);
+            const float strength = piece_strength(*kit, i);
             if (taken < strength) continue;
             const Vec3 centre = (p.lo + p.hi) * 0.5f;
             Vec3 away = centre - local;

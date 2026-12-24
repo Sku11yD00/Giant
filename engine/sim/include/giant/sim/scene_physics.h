@@ -103,6 +103,9 @@ struct PiecePose {
     // pieces jostling one another, awake but going nowhere).
     u32 creeping = 0;
     static constexpr float k_creep = 0.05f; // m/s (and rad/s over 2)
+    // Came loose as the pieces cut from it (world::KitPiece::parent): drawn no more, no body; `at`
+    // is where it stood.
+    bool split = false;
     bool moving() const { return still < k_still; }
     // At rest for good: still, or creeping for k_still updates (its body may give way when room is
     // wanted: ScenePhysicsSettings::max_loose).
