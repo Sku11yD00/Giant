@@ -451,25 +451,62 @@ float laid_ground_share(float soft, float2 xz) {
                          laid_noise(xz * 20.0, 81920.0) * 0.25;
     return smoothstep(ragged * 0.7, ragged * 0.7 + 0.3, soft);
 }
+// A bed of stones set in bitumen at `p` (a stone a cell or so across, the cells repeating every
+// `period`): what the colour is multiplied by there. Each cell holds one stone's middle; the
+// nearest is the stone at `p` (its tone its own: most near the mean, a few pale), and where the
+// next nearest is almost as near, the dark bitumen between two.
+float laid_stones(float2 p, float period) {
+    const float2 cell = floor(p);
+    const float2 within = p - cell;
+    float nearest = 9.0;
+    float next = 9.0;
+    float tone = 0.5;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            const float2 by = float2(float(dx), float(dy));
+            const float2 at = cell + by - period * floor((cell + by) / period);
+            const float2 middle = float2(laid_hash(at), laid_hash(at + float2(57.0, 113.0)));
+            const float d = length(by + middle - within);
+            if (d < nearest) {
+                next = nearest;
+                nearest = d;
+                tone = middle.x * 0.6 + middle.y * 0.4;
+            } else {
+                next = min(next, d);
+            }
+        }
+    }
+    const float stone = smoothstep(0.02, 0.14, next - nearest);
+    return lerp(0.55, 1.0 + (tone - 0.5) * 0.5 + smoothstep(0.8, 0.95, tone) * 0.5, stone);
+}
+static const float k_laid_stones_mean = 0.93; // laid_stones' mean (measured), what it fades to
 // The grain of a laid mesh with no images of its own (a road's tarmac), at its texture coordinates
 // (a repeat is the road's tiling, 4 m unless set) for a pixel `footprint` of a repeat wide: what its
-// colour is multiplied by (x) and its roughness raised by (y). Four sizes: the stones (a
-// 256th of a repeat), blotches (a 24th), long worn patches (most of a repeat across, three
-// along) and stretches of older and newer surface (nine repeats across, thirty along: what is
-// left to see from far off and from the air). Each fades to its mean as its cells near a pixel's width: nothing here is blended over
+// colour is multiplied by (x) and its roughness raised by (y). Stones of two sizes (a 256th and
+// a 96th of a repeat: soft noise alone read as clouds on the road, the owner's PC, 2026-12-23),
+// then long worn patches (most of a repeat across, three along) and stretches of older and newer
+// surface (nine repeats across, thirty along: what is left to see from far off and from the
+// air). Each fades to its mean as its cells near a pixel's width: nothing here is blended over
 // frames, and finer grain than a pixel would shimmer.
 float2 laid_grain(float2 uv, float footprint) {
-    const float stones = laid_noise(frac(uv) * 256.0, 256.0) - 0.5;
-    const float blotches = laid_noise(uv * 24.0, 1024.0) - 0.5;
-    const float patches = laid_noise(uv * float2(1.3, 0.35), 64.0) - 0.5;
-    const float stretches = laid_noise(uv * float2(0.11, 0.033), 64.0) - 0.5;
     const float fine = 1.0 - smoothstep(0.15, 0.4, footprint * 256.0);
-    const float mid = 1.0 - smoothstep(0.15, 0.4, footprint * 24.0);
+    const float coarse = 1.0 - smoothstep(0.15, 0.4, footprint * 96.0);
     const float wide = 1.0 - smoothstep(0.15, 0.4, footprint * 1.3);
     const float widest = 1.0 - smoothstep(0.15, 0.4, footprint * 0.11);
-    const float shade = stones * 0.5 * fine + blotches * 0.22 * mid + patches * 0.3 * wide + stretches * 0.24 * widest;
+    float small = k_laid_stones_mean;
+    float large = k_laid_stones_mean;
+    if (fine > 0.0) {
+        small = lerp(small, laid_stones(frac(uv) * 256.0, 256.0), fine);
+    }
+    if (coarse > 0.0) {
+        large = lerp(large, laid_stones(frac(uv) * 96.0 + float2(7.3, 3.1), 96.0), coarse);
+    }
+    const float stones = small * large / (k_laid_stones_mean * k_laid_stones_mean);
+    const float patches = laid_noise(uv * float2(1.3, 0.35), 64.0) - 0.5;
+    const float stretches = laid_noise(uv * float2(0.11, 0.033), 64.0) - 0.5;
+    const float shade = stones * (1.0 + patches * 0.16 * wide + stretches * 0.14 * widest);
     // (Paler stones are the drier, rougher ones; the grain too fine to draw roughens all of it.)
-    return float2(1.0 + shade, shade * 0.25 + 0.04 * (1.0 - fine));
+    return float2(shade, clamp((shade - 1.0) * 0.2, -0.1, 0.1) + 0.04 * (1.0 - fine));
 }
 // The way a vertex grows (geometry's pack_grow: two snorm12 octahedral
 // coordinates, the length in 64ths above them), in the mesh's space; zero
