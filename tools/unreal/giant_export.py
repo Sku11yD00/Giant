@@ -139,10 +139,11 @@ def main(argv=None):
     env = dict(os.environ)
     env.update({"GIANT_EXPORT_ASSETS": ";".join(args.assets), "GIANT_EXPORT_OUT": out, "GIANT_EXPORT_LOD": str(args.lod),
                 "GIANT_EXPORT_TEXTURES": "0" if args.no_textures else "1"})
-    # -nullrhi: no window and no GPU; the -ini override turns Nanite foliage on for this run alone
-    # (a tree's assembly is not there to read without it) and writes nothing to the project.
-    line = [cmd, project, "-run=pythonscript", "-script=" + script, "-unattended", "-nosplash", "-nullrhi", "-nosound",
-            "-ini:Engine:[/Script/Engine.RendererSettings]:r.Nanite.Foliage=True"]
+    # -nullrhi: no window and no GPU. The project's settings are left as they are, and r.Nanite.Foliage
+    # above all: with it on, Unreal gives a tree's wood as its small stand-in mesh (the owner's
+    # machine, 2026-12-23: a maple's trunk of 2.7 million triangles came out as 3,489, a few
+    # pyramids), and a tree's parts and placements are read from its settings either way.
+    line = [cmd, project, "-run=pythonscript", "-script=" + script, "-unattended", "-nosplash", "-nullrhi", "-nosound"]
     print("Unreal Engine: %s (%s)" % (folder, why))
     print("Exporting %s to %s ..." % (", ".join(args.assets), out), flush=True)
     try:
@@ -172,6 +173,12 @@ def main(argv=None):
                     parts.update(line.split()[2] for line in f if line.startswith("part ") and len(line.split()) > 2)
             except OSError:
                 pass
+    for mesh in meshes:
+        print("  %s: %s triangles%s" % (mesh.get("file"), mesh.get("triangles", "?"),
+                                      ", a tree of %d placements" % mesh["assembly"].get("placements", 0) if mesh.get("assembly") else ""))
+        if mesh.get("nanite") and mesh.get("assembly") and int(mesh.get("triangles") or 0) < 20000:
+            print("    note: a Nanite tree's wood this small is Unreal's stand-in mesh, not its real one (is "
+                  "r.Nanite.Foliage on in the project? export with it off)")
     print("In Giant's editor (or over its control port), a kit of each, ready to place or scatter:")
     for mesh in meshes:
         tree = (mesh.get("assembly") or {}).get("file")
