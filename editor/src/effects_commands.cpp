@@ -78,7 +78,8 @@ Json look_properties() {
                      {"description", "Times it bounces before it rests where it lands (1 to 4, default 2)."}}},
         {"form", {{"enum", {"puff", "streak", "wisp"}},
                   {"description", "puff: a soft round blot (smoke, dust, spray, fire; the default); streak: "
-                                  "stretched along its motion (sparks, chips)."}}},
+                                  "stretched along its motion (sparks, chips); wisp: a puff torn to shreds, each its "
+                                  "own way (a veil of spray)."}}},
         {"lit", {{"type", "boolean"}, {"description", "Lit by sun, sky and lamps (default true; false: its "
                                                       "emissive only, for fire and sparks)."}}},
         {"soft", number(0, size, "Metres over which it fades into what it meets (default 0.3).")},
@@ -402,7 +403,7 @@ void register_effects_commands(ai::CommandRegistry& registry, EditorState& state
     add(registry,
         {"set_particle_look",
          std::string("Makes or changes a particle look (by name): how particles of it look and move (life, size, "
-                     "colour, opacity, emissive glow; gravity, buoyancy, drag and the wind; puff or streak). Only "
+                     "colour, opacity, emissive glow; gravity, buoyancy, drag and the wind; puff, streak or wisp). Only "
                      "the fields given change; a new look starts from the built-in look of its name if there is "
                      "one (") + k_built_ins + "), else from the defaults, and stands in for the built-in one. "
                      "new_name renames it (effects naming the old name are renamed with it; a look not yet the scene's is "

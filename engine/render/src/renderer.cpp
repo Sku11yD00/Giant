@@ -41,6 +41,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <future>
 #include <limits>
 #include <utility>
 
@@ -451,11 +452,18 @@ std::unique_ptr<Renderer> Renderer::create(rhi::Device& device, const RendererDe
     return renderer;
 }
 
+namespace {
+// The foam's pattern, begun on a thread of its own the first time a renderer is made (it takes some ten
+// milliseconds: made on the first frame water was drawn it was a frame's hitch), once for the process.
+const std::shared_future<std::vector<float>>& foam_pattern_made();
+} // namespace
+
 Renderer::Renderer(ConstructKey, rhi::Device& device, const RendererDesc& desc)
     : m_device(device), m_desc(desc), m_decal_bins(std::make_unique<DecalBins>()),
       m_light_bins(std::make_unique<LightBins>()) {
     m_mirror = std::make_unique<MirrorView>();
     m_mirror_bins = std::make_unique<LightBins>();
+    foam_pattern_made();
 }
 
 Renderer::~Renderer() {
@@ -7613,7 +7621,7 @@ std::vector<float> foam_pattern() {
         const float t = std::clamp((x - from) / (to - from), 0.0f, 1.0f);
         return t * t * (3.0f - 2.0f * t);
     };
-    // Smooth noise over the square, `cells` a side (wrapped), 0 to 1.
+    // Smooth noise over the square, `cells` a side (wrapped), 0 to 1. (u, v from 0 to 1 only.)
     const auto noise = [&unit](float u, float v, u32 cells, u32 seed) {
         const float x = u * static_cast<float>(cells);
         const float y = v * static_cast<float>(cells);
@@ -7648,17 +7656,20 @@ std::vector<float> foam_pattern() {
         nearest(uu, vv, cells, seed, a, b);
         const float width = noise(u, v, coarse_cells, seed + 60u);
         const float kept = ramp(0.25f, 0.5f, noise(u, v, coarse_cells + 2u, seed + 61u) + 0.25f * width);
-        return (1.0f - ramp(0.015f, thin + broad * width, b - a)) * kept;
+        // (Torn stretches thin to a third, not to nothing, and the walls are broad enough that the lace's
+        // mean stays near the plain net's, about a quarter: the shader's gains and the far levels' even
+        // share were set by that.)
+        return (1.0f - ramp(0.015f, thin + broad * width, b - a)) * (0.3f + 0.7f * kept);
     };
     for (u32 j = 0; j < n; ++j) {
         for (u32 i = 0; i < n; ++i) {
             const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(n);
             const float v = (static_cast<float>(j) + 0.5f) / static_cast<float>(n);
             float a = 0.0f, b = 0.0f;
-            const float lace = lace_of(u, v, 10u, 11u, 0.45f, 0.05f, 0.16f);
+            const float lace = lace_of(u, v, 10u, 11u, 0.45f, 0.09f, 0.27f);
             nearest(u, v, 23u, 23u, a, b);
             const float body = 0.55f + 0.45f * ramp(0.0f, 0.3f, b - a);
-            const float coarse = lace_of(u, v, 4u, 37u, 0.5f, 0.06f, 0.14f);
+            const float coarse = lace_of(u, v, 4u, 37u, 0.5f, 0.1f, 0.28f);
             float* o = out.data() + (static_cast<usize>(j) * n + i) * 4;
             o[0] = lace;
             o[1] = body;
@@ -7667,6 +7678,11 @@ std::vector<float> foam_pattern() {
         }
     }
     return out;
+}
+
+const std::shared_future<std::vector<float>>& foam_pattern_made() {
+    static const std::shared_future<std::vector<float>> made = std::async(std::launch::async, foam_pattern).share();
+    return made;
 }
 } // namespace
 
@@ -7685,7 +7701,7 @@ void Renderer::water_foam_pattern(const FrameInput& frame, gpu::WaterChop& out) 
             m_foam_pattern = m_device.create_texture(desc);
         }
         if (!m_foam_pattern.valid()) return;
-        const std::vector<float> pattern = foam_pattern();
+        const std::vector<float>& pattern = foam_pattern_made().get(); // (long since made: begun with the renderer)
         if (!write_chop_levels(m_foam_pattern, pattern)) return; // (asked again next frame)
         m_foam_pattern_in = true;
     }

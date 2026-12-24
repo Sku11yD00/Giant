@@ -3076,7 +3076,7 @@ void read_particle_looks(Reader& root, std::vector<ParticleLook>& out, std::stri
             if (const auto f = particle_form_from_string(form)) {
                 l.form = *f;
             } else {
-                r.fail("form", "must be puff or streak");
+                r.fail("form", "must be puff, streak or wisp");
             }
         }
         r.boolean("lit", l.lit);

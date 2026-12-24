@@ -190,7 +190,7 @@ struct ParticleDrawn {
     float soft;
     uint seed;
     float view_z;
-    uint streak; // 1: drawn as a streak (a capsule), even when not moving
+    uint streak; // 1: drawn as a streak (a capsule), even when not moving; 2: a wisp (a torn puff)
 };
 
 ParticleDrawn none() {
@@ -366,7 +366,7 @@ struct ParticleVaryings {
     float4 position : SV_Position;
     float2 uv : UV;          // across the quad: -1 to 1 (a streak: x past 1 along its length)
     nointerpolation float body : BODY;   // a streak: its length's half over its size (0: not moving as seen)
-    nointerpolation uint streak : STREAK; // 1: a streak (no lumps)
+    nointerpolation uint streak : STREAK; // 1: a streak (no lumps); 2: a wisp (torn by its lumps)
     nointerpolation float4 light : LIGHT; // rgb: its light, a: opacity
     nointerpolation float soft : SOFT;
     nointerpolation uint seed : SEED;
@@ -453,7 +453,10 @@ Sums ps_main(ParticleVaryings i) {
     } else if (i.streak == 2u) {
         // A wisp: the blot torn by its own lumps, coarse and fine, so that its rim is ragged and holes
         // open in it (more of it gone toward the rim: it thins out there instead of ending on a circle).
-        const float torn = 0.6 * lumps(i.uv, i.seed) + 0.4 * lumps(i.uv * 2.9, i.seed + 31u);
+        // (The fine lumps fade to their mean as a wisp gets small on screen: a few pixels across they
+        // would be read too coarsely to hold still as it drifts.)
+        const float fine = lerp(lumps(i.uv * 2.9, i.seed + 31u), 0.5, saturate(fwidth(i.uv.y) * 4.9));
+        const float torn = 0.6 * lumps(i.uv, i.seed) + 0.4 * fine;
         shape = saturate(((1.0 - r2) * 1.5 - (1.0 - torn)) * 2.5) * (1.0 - r2);
     }
     const float behind = scene_z - i.view_z;
