@@ -13036,7 +13036,10 @@ Done in N2 part 2:
   triangles' summed (a canopy's shortened, not bent out per triangle).
   Until a brick is rebuilt the old one stays; a slab that just came into
   view reads "unbuilt" and the next coarser level stands in. Bricks live in
-  a fixed GPU pool (`RendererDesc::voxel_bricks`, 32768 = 68 MiB) with one
+  a fixed GPU pool (`RendererDesc::voxel_bricks`; 0, the default, by the
+  GPU's memory, `voxel_bricks_for`: 32768 = 68 MiB under 10 GiB, 49152
+  under 20 GiB, 65536 from there: inside a block of nine 40-storey towers
+  full of rooms about 48,000 are wanted round the camera) with one
   u32 slot table per level (only the changed range is copied, with no CPU
   wait); bricks that do not fit wait for room (`missing`). `probe_voxels`
   reads a CPU copy of the occupancy. The gate scene (town and 10,000
@@ -13509,7 +13512,7 @@ as standing still.
 
 - Every filled voxel has a light word in the light pool, a buffer beside
   the brick pool in the same pool indices (one u32 per voxel, 2 KiB a
-  brick, 64 MiB for the default 32768 bricks, made on the first frame with
+  brick, 64 MiB for 32768 bricks, made on the first frame with
   GI): the bounce and sky light reaching it (RGB, 9-bit mantissas over a
   shared exponent, `voxel::pack_light`) and a bit for whether the sun
   reaches it. A word of 0 means "not lit yet".
