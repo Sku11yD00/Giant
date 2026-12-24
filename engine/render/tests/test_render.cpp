@@ -3874,6 +3874,111 @@ GIANT_TEST("render: d3d12 rain at the feet is no dry circle: as much falls strai
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 snow at the feet does not pulse: as much is seen over the ground at every moment of the sheets' pass") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 128, k_h = 128;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // Night, dark ground 1.7 m under the eye (the sheets' 2 m span is cut short), a lamp far
+    // overhead: near flakes and far ones are lit alike, so their light counts them.
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.02f, 0.02f, 0.02f};
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {128.0f, 1.0f, 128.0f};
+    instances[0].material = 0;
+    std::vector<LocalLight> lights(1);
+    lights[0].range = 200.0f;
+    lights[0].intensity = 0.4f * 26.0f * 26.0f; // (0.4 at the flakes: the ground, 0.02 of it back, stays dark)
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.physical_sky = false;
+    frame.settings.air_light = false;
+    frame.settings.air_dust = 0.0f;
+    frame.view.vertical_fov_degrees = 50.0f;
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(-90.0f));
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, -0.8f, 0.2f});
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.004f, 0.005f, 0.008f};
+    frame.lighting.ground_light = {0.002f, 0.002f, 0.002f};
+    frame.lighting.exposure = 4.0f;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.sky.on = true;
+    const auto draw = [&] {
+        for (int i = 0; i < 4; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // The flakes' light over the bare ground's at eight moments 0.06 s apart (the sheets are a
+    // quarter of their pass apart, 0.42 s: every stage of it), summed over ten places, so the
+    // luck of which flakes fall where evens out.
+    constexpr int k_moments = 8, k_places = 10;
+    double seen[k_moments] = {};
+    for (int place = 0; place < k_places; ++place) {
+        frame.view.position = {7.3 * place - 30.0, 1.7, 3.1 * place};
+        lights[0].position = frame.view.position + DVec3{0.0, 25.0, 0.0};
+        frame.lights = lights;
+        frame.sky.snow = 0.0f;
+        const std::vector<u8> bare = draw();
+        GIANT_CHECK(bare.size() == usize{k_w} * k_h * 4);
+        if (bare.size() != usize{k_w} * k_h * 4) return;
+        // (Ground dim enough that a flake over it adds light.)
+        long ground = 0;
+        for (usize i = 0; i < bare.size(); i += 4) ground += bare[i] + bare[i + 1] + bare[i + 2];
+        if (place == 0) std::printf("snow at the feet: bare ground %.1f of 255\n", static_cast<double>(ground) / (3.0 * k_w * k_h));
+        GIANT_CHECK(ground < 96L * 3 * k_w * k_h);
+        for (int moment = 0; moment < k_moments; ++moment) {
+            frame.sky.time = 10.0 + 0.06 * moment;
+            frame.sky.snow = 1.0f;
+            const std::vector<u8> with = draw();
+            GIANT_CHECK(renderer->last_stats().falling);
+            GIANT_CHECK(with.size() == bare.size());
+            if (with.size() != bare.size()) return;
+            for (usize i = 0; i < with.size(); i += 4) {
+                seen[moment] += std::max(with[i] + with[i + 1] + with[i + 2] - (bare[i] + bare[i + 1] + bare[i + 2]), 0);
+            }
+        }
+    }
+    double least = seen[0], most = seen[0];
+    for (const double s : seen) {
+        std::printf("snow at the feet: %.0f\n", s);
+        least = std::min(least, s);
+        most = std::max(most, s);
+    }
+    GIANT_CHECK(least > 0.0);
+    // (The sheets' weights summed: 2 to 3 over a pass when a sheet met the ground whole, one
+    // number now. What is left is the luck of the flakes.)
+    GIANT_CHECK(most < least * 1.3);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 snow in a gale looking straight up or down is not in rows: the smeared flakes lie as freely as calm ones") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

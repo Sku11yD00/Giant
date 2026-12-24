@@ -84,6 +84,12 @@ bool histogram_stops(std::span<const u32> bins, float low, float high, float& st
     return true;
 }
 
+float exposure_lifted(float target, float lift, float max_stops) {
+    if (!std::isfinite(target) || !std::isfinite(lift) || lift <= 0.0f) return target;
+    const float hi = std::isfinite(max_stops) ? max_stops : 16.0f;
+    return std::max(target, std::min(target + lift, hi));
+}
+
 float exposure_target(float scene_stops, float compensation, float min_stops, float max_stops, float dark_stops) {
     const float lo = std::isfinite(min_stops) ? min_stops : -16.0f;
     const float hi = std::isfinite(max_stops) ? std::max(max_stops, lo) : std::max(16.0f, lo);

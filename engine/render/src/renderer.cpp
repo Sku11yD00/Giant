@@ -8575,10 +8575,13 @@ float Renderer::update_exposure(const FrameInput& frame, bool lit_view) {
     }
     if (m_scene_measured) {
         // From the last measurement, with this frame's settings.
-        const float gloom = std::isfinite(frame.lighting.gloom) ? std::clamp(frame.lighting.gloom, 0.0f, 4.0f) : 0.0f;
-        const float target = exposure_target(m_scene_stops, std::clamp(settings.exposure_compensation, -10.0f, 10.0f) - gloom,
-                                             std::clamp(settings.exposure_min, -20.0f, 20.0f),
-                                             std::clamp(settings.exposure_max, -20.0f, 20.0f), settings.exposure_dark);
+        const float gloom = std::isfinite(frame.lighting.gloom) ? std::clamp(frame.lighting.gloom, -4.0f, 4.0f) : 0.0f;
+        // (Gloom over 0 darkens as a compensation; under 0, over snow, it lifts, never past the limit.)
+        const float target = exposure_lifted(
+            exposure_target(m_scene_stops, std::clamp(settings.exposure_compensation, -10.0f, 10.0f) - std::max(gloom, 0.0f),
+                            std::clamp(settings.exposure_min, -20.0f, 20.0f),
+                            std::clamp(settings.exposure_max, -20.0f, 20.0f), settings.exposure_dark),
+            -gloom, std::clamp(settings.exposure_max, -20.0f, 20.0f));
         if (!m_exposure_known) {
             m_exposure_known = true; // the first measurement: at once
             m_exposure_stops = target;

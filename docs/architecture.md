@@ -3129,7 +3129,11 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   the sky's `sun_top` and `weather_light`, so noon is not reddened twice.
   `WeatherLight::gloom` (stops, up to 1 under a storm by day) goes to the
   renderer as `Lighting::gloom`, taken off auto exposure's compensation
-  (within its limits), so a storm is not lifted to a sunny day's brightness, and rain adds a grey haze to the fog
+  (within its limits), so a storm is not lifted to a sunny day's brightness (and under 0, to
+  `k_snow_lift` of a stop lighter by day over ground all under snow: a meter alone draws a
+  snowfield mid grey; the lift goes by the snow in view, `editor::snow_in_view`: less under a
+  roof, none with snow not drawn, and never takes the exposure past its limit,
+  `exposure_lifted`: a room or a wood the limit holds back gets none), and rain adds a grey haze to the fog
   (`world::snow_haze`, a downpour about 1.2 km of sight).
   Lightning that comes down to the ground (`StormCell::to_ground`, one
   strike in four) is drawn as a bolt. A cell keeps its newest grounded
@@ -3211,7 +3215,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   pass: a sheet coming down at the eye spreads as real drops do (a rain
   streak there lies out from the view's middle as its drop does, straight,
   its length by one rule up and down, at most 0.3 of its cell: shorter at
-  the feet, they stood in a dry circle). By day a
+  the feet, they stood in a dry circle). Where the ground (or a ceiling) cuts the sheets' span short each sheet fades out as it meets it, and the four sheets' fades are scaled to their mean over a pass (`even`), so as much falls at the feet at every moment: cut off whole, it came and went by a third. By day a
   drop against something as bright as its own light (the sky, a shining wet
   road) is drawn dark and up to three times plainer (`drop_look`, once a
   pixel from the colour before any drops: half of what is behind it; a flake

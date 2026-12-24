@@ -655,8 +655,8 @@ struct Lighting {
     Vec3 ground_light{0.1f, 0.1f, 0.1f};  // ambient from below, times intensity
     Vec3 background{0.33f, 0.52f, 0.85f}; // linear, where nothing is drawn
     float exposure = 1.0f;
-    // Stops auto exposure aims lower by (0 to 4; a dull day under thick cloud:
-    // world/weather.h's WeatherLight::gloom), within its limits as
+    // Stops auto exposure aims lower by (-4 to 4; a dull day under thick cloud,
+    // under 0 lighter, over snow: world/weather.h's WeatherLight::gloom), within its limits as
     // exposure_compensation is; nothing with auto exposure off.
     float gloom = 0.0f;
     // Lightning's light on the land at this moment (ambient from above, as

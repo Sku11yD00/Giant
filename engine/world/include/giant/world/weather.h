@@ -42,6 +42,9 @@ struct WeatherLight {
     // clear sky, about 0.4 under an overcast, 1 under a storm): the eye
     // settles to a dull day's light but still reads it as dull, where auto
     // exposure alone would lift a storm at noon to a sunny day's brightness.
+    // Under 0 (to -k_snow_lift) over snow by day: held lighter, as a camera is
+    // set a stop over its meter in snow, or the meter brings the snow down to
+    // mid grey.
     float gloom = 0.0f;
 };
 // The sun's colour above the air for a scene whose `sun_color` is the
@@ -66,8 +69,10 @@ float sun_share(float elevation_degrees);
 float twilight_share(float elevation_degrees);
 inline constexpr float k_twilight_ends = -6.0f; // degrees: none of it from here (clock.cpp holds the moon's hand-over to it)
 
+inline constexpr float k_snow_lift = 1.0f; // stops the picture is held lighter over ground all under snow, by day
+// (`snow_cover`: the ground's, 0 to 1, as weather_ground keeps it.)
 WeatherLight weather_light(const Lighting& lighting, const Weather& weather,
-                           std::optional<float> daylight = std::nullopt);
+                           std::optional<float> daylight = std::nullopt, float snow_cover = 0.0f);
 
 // What falls: rain and snow, each 0 to 1 (together the precipitation),
 // split by temperature (all snow at -1 degrees and below, all rain at 2
