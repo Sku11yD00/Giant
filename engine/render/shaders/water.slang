@@ -1981,32 +1981,40 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float straight_z = scene_scale(f, depth, pixel);
     const float straight_full = straight_z >= 1.0e37 ? 1.0e6 : max(straight_z - own_view_z, 0.0) * (distance / max(own_view_z, 1e-6));
     const float straight_through = min(straight_full, k_refraction_reach);
-    const float3 t_wavy = refract(v, n, 1.0 / 1.33);
+    // (At least a little: clear water over the sky still hides it, as the
+    // sky behind is light post has not exposed.)
+    const float3 extinction = max(look.absorption + look.turbidity * k_scatter_per_turbidity, float3(1e-3, 1e-3, 1e-3));
+    // (Too deep for any of what is under it to show, a part in 4000 at the most of the clearest colour, as
+    // nearly all of an open sea is: its bend not worked out, nor what it would show read. A fall's sheet
+    // is never that deep.)
+    const float least = min(extinction.r, min(extinction.g, extinction.b));
+    const bool shows_through = sheet || least * straight_full < 8.3;
+    int2 bent_px = pixel;
+    float under_z = straight_z;
     // (Against the surface as it lies: a sloping river's own lean is no wave.)
     const float3 t_still = refract(v, normalize(float3(-lie.x, 1.0, -lie.y)), 1.0 / 1.33);
-    const float3 bed = p + v * straight_through + (t_wavy - t_still) * straight_through;
-    const float4 bed_clip = to_clip(f, bed);
-    int2 bent_px = pixel;
-    if (bed_clip.w > 1e-4) {
-        const float2 bed_uv = bed_clip.xy / bed_clip.w * float2(0.5, -0.5) + 0.5;
-        const float2 size = float2(f.width, f.height);
-        bent_px = int2(clamp(bed_uv * size, float2(0.0, 0.0), size - 1.0));
-    }
-    // (Scales along the view: the scene's, and the surface's own, as a view-space z.)
-    float under_z = scene_scale(f, depth, bent_px);
-    if (under_z <= own_view_z) {
-        bent_px = pixel; // the bent pixel shows something above the water: the straight one
-        under_z = straight_z;
+    if (shows_through) {
+        const float3 t_wavy = refract(v, n, 1.0 / 1.33);
+        const float3 bed = p + v * straight_through + (t_wavy - t_still) * straight_through;
+        const float4 bed_clip = to_clip(f, bed);
+        if (bed_clip.w > 1e-4) {
+            const float2 bed_uv = bed_clip.xy / bed_clip.w * float2(0.5, -0.5) + 0.5;
+            const float2 size = float2(f.width, f.height);
+            bent_px = int2(clamp(bed_uv * size, float2(0.0, 0.0), size - 1.0));
+        }
+        // (Scales along the view: the scene's, and the surface's own, as a view-space z.)
+        under_z = scene_scale(f, depth, bent_px);
+        if (under_z <= own_view_z) {
+            bent_px = pixel; // the bent pixel shows something above the water: the straight one
+            under_z = straight_z;
+        }
     }
     // The distance through the water to what is seen (the view's slant kept).
     // (A fall's sheet is no deeper than itself, thinner as it breaks up: the rock behind shows through its lip.)
     const float through_all = under_z >= 1.0e37 ? 1.0e6 : max(under_z - own_view_z, 0.0) * (distance / max(own_view_z, 1e-6));
     const float through_water = sheet ? min(through_all, lerp(k_sheet_thick, 0.25 * k_sheet_thick, sheet_broken)) : through_all;
-    // (At least a little: clear water over the sky still hides it, as the
-    // sky behind is light post has not exposed.)
-    const float3 extinction = max(look.absorption + look.turbidity * k_scatter_per_turbidity, float3(1e-3, 1e-3, 1e-3));
-    const float3 transmitted = exp(-extinction * through_water);
-    const float3 seen = light.Load(int3(bent_px, 0)).rgb;
+    const float3 transmitted = shows_through ? exp(-extinction * through_water) : float3(0.0, 0.0, 0.0);
+    const float3 seen = shows_through ? light.Load(int3(bent_px, 0)).rgb : float3(0.0, 0.0, 0.0);
     // The sun (or the moon) here: its shadows and the clouds'.
     const float3 l = f.sun_direction.xyz;
     // (The 2 x 2 filter with no soft edge where there are waves: they break a shadow's edge up, and the
@@ -2018,7 +2026,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     }
     // The sun's light gathered by the waves on the bed seen (as lit as the surface over it).
     float gather = 1.0;
-    if (under_z < 1.0e37 && scale > 0.0 && sun > 0.0) {
+    if (shows_through && under_z < 1.0e37 && scale > 0.0 && sun > 0.0) {
         const float3 bed_point = pixel_ray(f, float2(bent_px) + 0.5) * under_z;
         const float bed_under = p.y - bed_point.y;
         const float bed_distance = length(bed_point);
