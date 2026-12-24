@@ -187,11 +187,16 @@ bool LocalShadows::find_room(u32 count, bool top, u32 id, u32 rank, u32& first) 
     const u32 room = static_cast<u32>(m_owner.size());
     constexpr u32 k_never = ~0u;
     constexpr u32 k_wanted = 1024; // a wanted light's tiles against an unwanted one's
+    constexpr u32 k_hidden = 64;   // a hidden one's (under every wanted one's: k_wanted - 4 x k_max_shadowed_lights)
     const auto cost_of = [&](u32 owner) {
         if (owner == k_free) return 0u;
         if (owner == id) return k_never;
         const auto at = std::lower_bound(m_rank.begin(), m_rank.end(), std::pair<u32, u32>{owner, 0u});
-        if (at == m_rank.end() || at->first != owner) return 1u;
+        if (at == m_rank.end() || at->first != owner) {
+            // Not wanted: a light hidden behind a wall in the view gives its tiles up after those
+            // of lights out of the view.
+            return std::binary_search(m_hidden.begin(), m_hidden.end(), owner) ? k_hidden : 1u;
+        }
         // (The furthest first: each place nearer costs a little more.)
         return at->second > rank ? k_wanted - std::min(at->second, k_max_shadowed_lights) * 4u : k_never;
     };
@@ -262,8 +267,15 @@ void LocalShadows::invalidate_all() {
 }
 
 void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3& camera,
-                        std::span<const std::pair<DVec3, DVec3>> changed, bool all, u32 budget) {
+                        std::span<const std::pair<DVec3, DVec3>> changed, bool all, u32 budget,
+                        std::span<const u32> hidden) {
     ++m_frame;
+    m_hidden.assign(hidden.begin(), hidden.end());
+    std::sort(m_hidden.begin(), m_hidden.end());
+    for (const u32 id : m_hidden) {
+        const auto it = m_entries.find(id);
+        if (it != m_entries.end()) it->second.used = m_frame; // (kept: not forgotten while hidden)
+    }
     m_draws.clear();
     m_shadowed.clear();
     m_waiting = 0;

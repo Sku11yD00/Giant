@@ -125,6 +125,30 @@ GIANT_TEST("light occlusion: the camera gone on since the copy widens the test, 
     GIANT_CHECK(!hidden(fs, far.position, far.position + DVec3{0.0, 0.0, -3.0}, 1.0f));
 }
 
+GIANT_TEST("light occlusion: stepping out past a wall's edge near the eye hides nothing behind it") {
+    // A door's jamb 0.4 m ahead covers the left of the view; past its edge, the room 20 m off.
+    const View view{};
+    DepthSnapshot s = wall_ahead(view, 20.0f);
+    for (u32 level = s.first; level < s.levels; ++level) {
+        const u32 w = std::max(k_width >> level, 1u), h = std::max(k_height >> level, 1u);
+        const u64 base = light_occlusion_texels(k_width, k_height, s.first, level);
+        for (u32 y = 0; y < h; ++y) {
+            for (u32 x = 0; x < w; ++x) {
+                // (Coarse texels across the edge keep the farthest: the room's.)
+                if ((x + 1) * 2 <= w) s.depths[base + u64{y} * w + x] = view.near_plane / 0.4f;
+            }
+        }
+    }
+    // A lamp in the room behind the jamb: hidden from where the copy was drawn...
+    const DVec3 at{-1.5, 0.0, -6.0};
+    GIANT_CHECK(hidden(s, view.position, at, 0.6f));
+    // ...not once the camera has stepped 5 cm (two frames' walk) out towards the edge, nor more.
+    for (const double step : {0.05, 0.1, 0.2}) GIANT_CHECK(!hidden(s, {step, 0.0, 0.0}, at, 0.6f));
+    // A lamp far behind a wall 5 m off stays hidden a step on (its parallax is small).
+    const DepthSnapshot far_wall = wall_ahead(view, 5.0f);
+    GIANT_CHECK(hidden(far_wall, {0.05, 0.0, 0.0}, {0.0, 0.0, -30.0}, 3.0f));
+}
+
 GIANT_TEST("light occlusion: a turned camera's copy is used the way it looked") {
     View view;
     view.orientation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, degrees_to_radians(90.0f)); // looking down -x

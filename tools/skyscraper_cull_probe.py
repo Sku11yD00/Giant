@@ -10,11 +10,16 @@ python skyscraper_cull_probe.py exe B I):
      down at the floor, out of a window): what was drawn (instances, clusters, triangles), what the
      occlusion hid, the lamps shaded and casting; occlusion culling on and off; the same view in the lone
      floor beside it (drawn here / drawn there says how much the walls fail to hide); the GPU's passes
+  F  each floor alone: on floors 1, the middle and the top but one, the inside views with the whole tower
+     shown and with only that floor shown (the others hidden): what other floors add behind the slabs
   W  walking: through the rooms, the corridor, up the stair shaft ten floors and back, frame times
   O  outside: from the street, 300 m and 1.5 km, solid facade and glass windows, by day and at night with
      every room lit; occlusion on and off
   L  light through walls: at night, one room's lamp off and its neighbours on (lamps without shadows,
      with shadows, and as many casting lamps as the tower has): any light in the dark room leaked
+  E  weather: in at the street door, through an office to the corridor and out again, walking (1.4 m/s) and
+     running (6 m/s), in noon, morning, evening, overcast, storm, blizzard, fog and night: the eye's
+     exposure, the pictures' light and the frame times (the house's in/out light is the lighting thread's)
   P  popping: at night, a run (0.2 m every two frames) along the corridor, through a doorway and round an
      office, pictured every stop with lamps hidden by the depth and without (and without twice: the noise);
      a picture that differs says a lamp was hidden that lit something showing
@@ -46,8 +51,8 @@ ROOMS_A_SIDE = 4      # rooms along each face: 16 a floor
 WALL = 0.2
 GROUND = 2048.0
 LONE = (1500.0, 0.0)  # the lone floor's place
+DOOR_X = -13.5        # the street door, in the south face of the ground floor (into the first office)
 EYE = 1.6
-CROP = (321 / 1600, 57 / 900, 1264 / 1600, 638 / 900)
 
 
 def srgb_to_linear(c):
@@ -96,7 +101,7 @@ def rooms():
     return out  # 8 + 4 = 12 rooms (the corners belong to the south and north rows)
 
 
-def floor_kit(glass, lamps_cast=True, lamp_on=True):
+def floor_kit(glass, lamps_cast=True, lamp_on=True, door_x=None):
     """One storey, its origin at the slab's foot in the middle. Walls with doorways, props, lamps."""
     half = SIDE / 2
     inner = CORE / 2 + RING
@@ -125,12 +130,23 @@ def floor_kit(glass, lamps_cast=True, lamp_on=True):
     # the facade: a sill and a band over it, and between them glass or a solid wall
     for k, (dx, dz, along_x) in enumerate(((0, -half, True), (0, half, True), (-half, 0, False), (half, 0, False))):
         sx, sz = (SIDE, WALL) if along_x else (WALL, SIDE)
-        p.append(cube(f"sill{k}", dx, f + 0.45, dz, sx, 0.9, sz, concrete))
-        p.append(cube(f"band{k}", dx, f + h - 0.3, dz, sx, 0.6, sz, concrete))
         mid = dict(glass=True, base_color=[0.8, 0.85, 0.9], roughness=0.05) if glass else {}
-        pane = cube(f"pane{k}", dx, f + 0.9 + (h - 1.5) / 2, dz, sx, h - 1.5, sz * (0.25 if glass else 1), concrete)
-        pane.update(mid)
-        p.append(pane)
+        # the street door (the south face, `door_x`): 2.4 m wide, 2.6 m tall, sill and pane split round it
+        spans = [(-half, half)]
+        if door_x is not None and k == 1:
+            spans = [(-half, door_x - 1.2), (door_x + 1.2, half)]
+            p.append(cube("over door", door_x, f + 2.6 + (h - 2.6) / 2, dz, 2.4, h - 2.6, sz, concrete))
+        for j, (a0, a1) in enumerate(spans):
+            ln, mc = a1 - a0, (a0 + a1) / 2
+            p.append(cube(f"sill{k}{j}", mc if along_x else dx, f + 0.45, dz if along_x else mc,
+                          ln if along_x else sx, 0.9, sz if along_x else ln, concrete))
+            p.append(cube(f"band{k}{j}", mc if along_x else dx, f + h - 0.3, dz if along_x else mc,
+                          ln if along_x else sx, 0.6, sz if along_x else ln, concrete))
+            pane = cube(f"pane{k}{j}", mc if along_x else dx, f + 0.9 + (h - 1.5) / 2, dz if along_x else mc,
+                        ln if along_x else sx * (0.25 if glass else 1), h - 1.5,
+                        sz * (0.25 if glass else 1) if along_x else ln, concrete)
+            pane.update(mid)
+            p.append(pane)
         # mullions every 3 m
         for m in range(13):
             a = -half + m * 3.0
@@ -196,7 +212,7 @@ def main() -> int:
             options.append(a)
         else:
             letters.append(a)
-    sections = set("".join(letters).upper()) or set("BIWOLPC")
+    sections = set("".join(letters).upper()) or set("BIFWOLEPC")
     sections.add("B")  # everything stands on the tower
     here = os.path.dirname(os.path.abspath(__file__))
     out = os.path.join(here, "skyscraper_out")
@@ -292,6 +308,8 @@ def main() -> int:
         pieces, lamps = floor_kit(glass, cast, on)
         t0 = time.perf_counter()
         tool("create_kit", {"name": "sky_floor", "pieces": pieces, "replace": replace})
+        lobby, _ = floor_kit(glass, cast, on, door_x=DOOR_X)
+        tool("create_kit", {"name": "sky_lobby", "pieces": lobby, "replace": replace})
         ms = (time.perf_counter() - t0) * 1000
         times, _ = frames_after(30)
         state.update(glass=glass, cast=cast, on=on)
@@ -317,8 +335,8 @@ def main() -> int:
         # ---- B: the tower ----------------------------------------------------------------------------------
         n_pieces, n_lamps, kit_ms, kt = make_kit(False, replace=False)
         note(f"floor kit: {n_pieces} pieces, {n_lamps} lamps, made in {kit_ms:.0f} ms")
-        placements = [{"name": f"floor{k}", "kit": "sky_floor", "position": [0, round(floor_y(k), 3), 0]}
-                      for k in range(FLOORS)]
+        placements = [{"name": f"floor{k}", "kit": "sky_lobby" if k == 0 else "sky_floor",
+                       "position": [0, round(floor_y(k), 3), 0]} for k in range(FLOORS)]
         placements.append(cube("roof", 0, floor_y(FLOORS) + SLAB / 2, 0, SIDE, SLAB, SIDE, [0.4, 0.4, 0.4]))
         t0 = time.perf_counter()
         made = tool("create_entities", {"entities": placements})
@@ -389,6 +407,41 @@ def main() -> int:
                                 "lamps behind walls and floors are shaded")
             safe("inside", inside)
 
+        # ---- F: each floor alone ------------------------------------------------------------------------
+        if "F" in sections:
+            def floors_alone():
+                def show_only(k):
+                    for j, eid in enumerate(tower_ids):
+                        tool("set_entity", {"id": eid, "visible": k is None or j == k})
+                worst = []
+                for k in sorted({1, mid, FLOORS - 2}):
+                    yk = floor_y(k) + SLAB + EYE
+                    for name, (p, lk) in inside_views.items():
+                        if name.startswith("stair"):
+                            continue  # (the open shaft shows the other floors: rightly drawn)
+                        pos, look = at(p, yy=yk), at(lk, yy=yk)
+                        show_only(None)
+                        whole = measure(f"floor{k}_{name}", pos, look, shot=False, passes=False)
+                        show_only(k)
+                        alone = measure(f"floor{k}_{name}_alone", pos, look, shot=False, passes=False)
+                        extra = (whole.get("clusters") or 0) - (alone.get("clusters") or 0)
+                        extra_tri = (whole.get("triangles") or 0) - (alone.get("triangles") or 0)
+                        extra_lamps = (whole.get("lights") or 0) - (alone.get("lights") or 0)
+                        share = extra / max(whole.get("clusters") or 1, 1)
+                        row({"section": "F", "floor": k, "view": name, "extra_clusters": extra, "extra_triangles": extra_tri,
+                             "extra_lamps": extra_lamps, "share": share})
+                        worst.append((share, k, name, extra, extra_tri, extra_lamps, whole.get("gpu_ms"), alone.get("gpu_ms")))
+                        if whole.get("from_gpu") and share > 0.4 and extra > 200:
+                            problem(f"floor {k} {name}: {extra} clusters ({share:.0%}) of other floors drawn behind slabs")
+                        if extra_lamps > 2:
+                            problem(f"floor {k} {name}: {extra_lamps} lamps of other floors shaded behind slabs")
+                show_only(None)
+                worst.sort(reverse=True)
+                for share, k, name, extra, tri, lamps, g1, g2 in worst[:6]:
+                    note(f"floor {k} {name}: other floors add {extra} clusters ({share:.0%}), {tri} triangles, {lamps} "
+                         f"lamps; gpu {g1} ms vs {g2} ms alone")
+            safe("floors", floors_alone)
+
         # ---- W: walking ---------------------------------------------------------------------------------
         if "W" in sections:
             def walk():
@@ -397,10 +450,10 @@ def main() -> int:
                 pts = [at((rx, 0, rz)), at((rx, 0, r0[1] + 0.2)), at((rx, 0, c + RING / 2)),
                        at((c + RING / 2, 0, c + RING / 2)), at((c + RING / 2, 0, 0)), at((0.5, 0, 0.5)),
                        at((0.5, 10 * STOREY, 0.5)), at((0.5, 0, 0.5)), at((-SIDE / 2 + RING + 1, 0, c + RING / 2))]
-                speed = 1.4 * 4  # m/s (brisk: a run), a stop per 1/60 s
+                speed = 6.0  # m/s (a run); fly takes two frames a stop: a stop per 1/30 s at 60 frames a second
                 for a, b in zip(pts, pts[1:]):
                     d = math.dist(a, b)
-                    n = max(2, int(d / speed * 60))
+                    n = max(2, int(d / speed * 30))
                     dirv = [(b[i] - a[i]) / d for i in range(3)]
                     flat = [dirv[0], 0.0, dirv[2]] if abs(dirv[1]) < 0.9 else [0.3, 0.0, 1.0]
                     for s in range(n):
@@ -517,6 +570,77 @@ def main() -> int:
                 time_at(12.0)
             safe("leak", leak)
 
+        # ---- E: in and out of the street door in every weather -------------------------------------------
+        if "E" in sections:
+            def weathers():
+                r0_ = rooms()[0]
+                ground = SLAB + EYE
+                outside = [DOOR_X, ground, SIDE / 2 + 14.0]
+                door = [DOOR_X, ground, SIDE / 2 + 0.4]
+                office = [DOOR_X, ground, (r0_[1] + r0_[3]) / 2]
+                corridor = [DOOR_X, ground, c + RING / 2]
+                legs = [(outside, door), (door, office), (office, [DOOR_X, ground, r0_[1] + 0.3]),
+                        ([DOOR_X, ground, r0_[1] + 0.3], corridor)]
+
+                def eye():
+                    lf = editor.last_frame()
+                    e = lf.get("exposure", {})
+                    return e.get("scene_stops"), e.get("multiplier")
+
+                def walk(speed):
+                    pts = []
+                    for a, b in legs + [(bb, aa) for aa, bb in reversed(legs)]:
+                        d = math.dist(a, b)
+                        n = max(2, int(d / speed * 30))
+                        for k in range(n):
+                            t = k / n
+                            p_ = [a[i] + (b[i] - a[i]) * t for i in range(3)]
+                            fwd = [(b[i] - a[i]) / d for i in range(3)]
+                            pts.append((p_, [p_[0] + fwd[0] * 5 + 0.01, p_[1] - 0.15, p_[2] + fwd[2] * 5 + 0.01]))
+                    trace = []
+                    times = editor.fly(pts, lambda stop, lf: trace.append(
+                        (lf.get("exposure", {}).get("scene_stops"), lf.get("lights"), lf.get("lights_hidden"))))
+                    return frame_stats(times), trace
+
+                conditions = [("noon", 12.0, {"preset": "clear"}), ("morning", 7.0, {"preset": "clear"}),
+                              ("evening", 18.5, {"preset": "clear"}), ("overcast", 12.0, {"preset": "overcast"}),
+                              ("storm", 14.0, {"preset": "storm", "precipitation": 0.9, "temperature": 14}),
+                              ("blizzard", 12.0, {"preset": "blizzard"}), ("fog", 8.0, {"preset": "fog"}),
+                              ("night", 23.0, {"preset": "clear"})]
+                for name, hours, weather in conditions:
+                    try:
+                        tool("set_weather", {**weather, "weather_seconds": 1000})
+                    except Exception as e:  # noqa: BLE001
+                        problem(f"weather {name}: {e}")
+                        continue
+                    time_at(hours)
+                    settle(120)
+                    stills = {}
+                    for label, (p_, lk) in {"outside": (outside, door), "door": (door, office), "office": (office, corridor),
+                                            "corridor": (corridor, [DOOR_X + 8, ground, c + RING / 2])}.items():
+                        rr = measure(f"weather_{name}_{label}", p_, lk, settle_frames=200, passes=False)
+                        st, mult = eye()
+                        lum = None
+                        if rr.get("picture") and os.path.exists(rr["picture"]):
+                            with open(rr["picture"], "rb") as f:
+                                w, h_, px = decode_png(f.read())
+                            lum = mean_light(w, h_, px, (0.0, 0.0, 1.0, 1.0))
+                        stills[label] = (st, lum, rr.get("frame_median_ms"))
+                    fs, trace = walk(1.4)
+                    fr, _ = walk(6.0)
+                    stops = [t[0] for t in trace if t[0] is not None]
+                    row({"section": "E", "weather": name, "stills": stills, "walk": fs, "run": fr})
+                    note(f"weather {name}: scene stops outside {stills['outside'][0]}, office {stills['office'][0]}, corridor "
+                         f"{stills['corridor'][0]}; picture light outside {stills['outside'][1]}, office {stills['office'][1]}; "
+                         f"walk in/out median {fs.get('median_ms')} p99 {fs.get('p99_ms')} worst {fs.get('worst_ms')} ms; run "
+                         f"p99 {fr.get('p99_ms')} worst {fr.get('worst_ms')} ms; stops ranged {min(stops, default=None)} to "
+                         f"{max(stops, default=None)}")
+                    if real and (fs.get("p99_ms") or 0) > 12.0:
+                        problem(f"weather {name}: walking in and out, p99 {fs.get('p99_ms')} ms")
+                tool("set_weather", {"preset": "clear", "weather_seconds": 1000})
+                time_at(12.0)
+            safe("weathers", weathers)
+
         # ---- P: popping (lamps hidden from an old frame's depth, the camera moving on) ---------------------
         if "P" in sections:
             def popping():
@@ -575,9 +699,10 @@ def main() -> int:
                 floor_ = max((d[0] for d in noise if d), default=0.0)
                 worst_stop = max(range(len(change)), key=lambda k: change[k][0] if change[k] else -1)
                 row({"section": "P", "stops": len(stops), "noise": noise, "change": change, "hidden": counts})
+                worst_mean = change[worst_stop][0] if change[worst_stop] else None
                 note(f"popping walk ({len(stops)} stops at 6 m/s through a doorway, night): lamps hidden "
                      f"{min(x or 0 for x in counts)}-{max(x or 0 for x in counts)}; picture change hiding vs not: worst "
-                     f"stop {worst_stop} mean {change[worst_stop][0] if change[worst_stop] else None:.3f}/255 (same run "
+                     f"stop {worst_stop} mean {'none' if worst_mean is None else f'{worst_mean:.3f}'}/255 (same run "
                      f"twice: up to {floor_:.3f}/255)")
                 if change[worst_stop] and change[worst_stop][0] > floor_ + 0.5:
                     problem(f"hiding lamps changes the picture while moving: stop {worst_stop}, "

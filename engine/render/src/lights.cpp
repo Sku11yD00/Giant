@@ -183,6 +183,7 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
     out.lamps = 0;
     out.merged = 0;
     out.hidden = 0;
+    out.hidden_shadows.clear();
     out.clusters.assign(usize{k_light_clusters} * 2, 0);
     if (lights.empty() || !(aspect > 0.0f)) {
         return;
@@ -214,10 +215,11 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
     // In the frustum, not wholly past the far distance, and not hidden behind what a
     // finished frame drew.
     const bool test_depth = drawn_depth != nullptr && drawn_depth->valid;
-    const auto seen = [&](const Vec3& c, float r) {
+    const auto seen = [&](const Vec3& c, float r, u32 shadow_id) {
         if (!geometry::sphere_in_frustum(frustum, c, r) || dot(c, forward) - r > k_light_far) return false;
         if (test_depth && light_hidden(*drawn_depth, view.position, c, r)) {
             ++out.hidden;
+            if (shadow_id != 0) out.hidden_shadows.push_back(shadow_id);
             return false;
         }
         return true;
@@ -255,7 +257,7 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
                 continue;
             }
         }
-        if (seen(c, r)) {
+        if (seen(c, r, l.shadow_id)) {
             candidates.push_back({i, key, c, r});
         }
     }
@@ -269,7 +271,7 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
             float r;
             light_bounds(l, view.position, c, r);
             r += r * 1e-3f + 1e-3f;
-            if (seen(c, r)) candidates.push_back({g.lamps[0], std::max(length(c) - r, 0.0f), c, r});
+            if (seen(c, r, l.shadow_id)) candidates.push_back({g.lamps[0], std::max(length(c) - r, 0.0f), c, r});
             continue;
         }
         Vec3 total{};
@@ -353,7 +355,7 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
         float r;
         light_bounds(m, view.position, c, r);
         r += r * 1e-3f + 1e-3f;
-        if (!finite(c) || !seen(c, r)) continue;
+        if (!finite(c) || !seen(c, r, m.shadow_id)) continue;
         candidates.push_back({static_cast<u32>(merged.size()), std::max(length(c) - r, 0.0f), c, r, true,
                               static_cast<u32>(g.lamps.size())});
         merged.push_back(m);

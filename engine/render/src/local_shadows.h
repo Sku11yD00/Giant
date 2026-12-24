@@ -72,8 +72,13 @@ public:
     // Plans this frame: which lights keep or get tiles, which faces to draw
     // (at most `budget`). `changed`: the casters' changed boxes; `all`: all
     // casters changed.
+    // `hidden`: shadow ids of lights in the view left out as hidden behind walls
+    // (light_occlusion.h): their tiles are kept (not forgotten, and given up only after those
+    // of lights not in the view), so a lamp coming into sight round a corner is shadowed at
+    // once, not lit through its walls until its faces are drawn again.
     void plan(std::span<const ShadowCandidate> candidates, const DVec3& camera,
-              std::span<const std::pair<DVec3, DVec3>> changed, bool all, u32 budget);
+              std::span<const std::pair<DVec3, DVec3>> changed, bool all, u32 budget,
+              std::span<const u32> hidden = {});
     void invalidate_all();
     // (draws() keeps each light's faces together, in face order.)
     // This frame's faces from `from` on could not be drawn: drawn again
@@ -153,6 +158,7 @@ private:
     u32 m_tiles;
     std::vector<u32> m_owner; // per quarter tile: the id using it, or k_free
     std::unordered_map<u32, Entry> m_entries;
+    std::vector<u32> m_hidden; // this plan's hidden lights' ids, sorted
     std::vector<Face> m_draws;
     std::vector<Shadowed> m_shadowed;
     u64 m_frame = 0;

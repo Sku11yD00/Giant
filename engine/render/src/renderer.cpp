@@ -4993,11 +4993,14 @@ const DepthSnapshot* Renderer::light_depth() {
     if (best == 3) return nullptr;
     if (m_light_depth_taken != m_light_depth_frame[best] || !m_light_depth->valid) {
         const DepthSnapshot& meta = m_light_depth_meta[best];
-        const u8* bytes = m_device.mapped(m_light_depth_readback[best]);
         const u64 texels = light_occlusion_texels(meta.width, meta.height, meta.first, meta.levels);
-        if (bytes == nullptr || meta.width != m_hzb_width || meta.height != m_hzb_height || texels == 0) {
+        if (meta.width != m_hzb_width || meta.height != m_hzb_height || texels == 0) {
             return nullptr; // (copied before the size changed: its buffer is not that size)
         }
+        const u8* bytes = m_device.invalidate_readback(m_light_depth_readback[best], texels * 4)
+                              ? m_device.mapped(m_light_depth_readback[best])
+                              : nullptr;
+        if (bytes == nullptr) return nullptr;
         DepthSnapshot& d = *m_light_depth;
         d.camera = meta.camera;
         d.view = meta.view;
@@ -6430,6 +6433,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         m_light_bins->lamps = 0;
         m_light_bins->merged = 0;
         m_light_bins->hidden = 0;
+        m_light_bins->hidden_shadows.clear();
     }
     // Their shadows (with the sun's: GPU culling, a lit view): the nearest
     // shadowed lights keep or get tiles, a few faces drawn a frame.
@@ -6496,7 +6500,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             m_local_shadows->small_texels =
                 std::isfinite(settings.local_shadow_small_texels) ? std::clamp(settings.local_shadow_small_texels, 0.0f, 4.0f) : 1.0f;
             m_local_shadows->plan(candidates, frame.view.position, m_local_changed, m_shadows->changed_all(),
-                                  std::clamp<u32>(settings.local_shadow_faces_per_frame, 1u, 384u));
+                                  std::clamp<u32>(settings.local_shadow_faces_per_frame, 1u, 384u),
+                                  m_light_bins->hidden_shadows);
             m_local_planned = true;
             const std::vector<LocalShadows::Shadowed>& shadowed = m_local_shadows->shadowed();
             for (u32 i = 0; i < shadowed.size(); ++i) {

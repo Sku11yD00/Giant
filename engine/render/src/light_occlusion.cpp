@@ -30,40 +30,10 @@ bool project_sphere(const Vec3& c, float r, float near_plane, float p00, float p
     return std::isfinite(aabb[0] + aabb[1] + aabb[2] + aabb[3]);
 }
 
-} // namespace
 
-u32 light_occlusion_first_level(u32 width, u32 height, u32 levels) {
-    u32 first = 0;
-    while (first + 1 < levels &&
-           (level_side(width, first) > k_light_occlusion_width || level_side(height, first) > k_light_occlusion_width)) {
-        ++first;
-    }
-    return first;
-}
-
-u64 light_occlusion_texels(u32 width, u32 height, u32 first, u32 levels) {
-    u64 n = 0;
-    for (u32 m = first; m < levels; ++m) n += u64{level_side(width, m)} * level_side(height, m);
-    return n;
-}
-
-u64 light_occlusion_offset(u32 width, u32 height, u32 first) { return light_occlusion_texels(width, height, 0, first); }
-
-bool light_hidden(const DepthSnapshot& s, const DVec3& camera, const Vec3& center, float radius) {
-    if (!s.valid || s.levels == 0 || s.first >= s.levels || s.width == 0 || s.height == 0 ||
-        s.depths.size() < light_occlusion_texels(s.width, s.height, s.first, s.levels)) {
-        return false;
-    }
-    const Vec3 moved = to_camera_relative(camera, s.camera);
-    const float gone = length(moved);
-    if (!(gone <= k_light_occlusion_reach) || !std::isfinite(radius) || !(radius >= 0.0f)) {
-        return false;
-    }
-    // Where the sphere was from the snapshot's camera, widened by the way gone since.
-    const Vec3 p = center + moved;
-    const float r = radius + gone + k_light_occlusion_margin;
-    const Vec4 v4 = s.view * Vec4{p.x, p.y, p.z, 1.0f};
-    const Vec3 v{v4.x, v4.y, -v4.z}; // +z forward
+// The sphere (view space of the snapshot, +z forward) wholly behind what it holds; `occluder`:
+// the farthest distance drawn over it, metres.
+bool behind_drawn(const DepthSnapshot& s, const Vec3& v, float r, float& occluder) {
     float aabb[4];
     if (!project_sphere(v, r, s.near_plane, s.p00, s.p11, aabb)) {
         return false;
@@ -105,7 +75,62 @@ bool light_hidden(const DepthSnapshot& s, const DVec3& camera, const Vec3& cente
     }
     // Reverse Z: the sphere's nearest point is hidden when farther (smaller depth) than all there.
     const float nearest = s.near_plane / (v.z - r);
-    return nearest < farthest;
+    if (!(farthest > 0.0f) || !(nearest < farthest)) {
+        return false;
+    }
+    occluder = s.near_plane / farthest;
+    return true;
+}
+
+} // namespace
+
+u32 light_occlusion_first_level(u32 width, u32 height, u32 levels) {
+    u32 first = 0;
+    while (first + 1 < levels &&
+           (level_side(width, first) > k_light_occlusion_width || level_side(height, first) > k_light_occlusion_width)) {
+        ++first;
+    }
+    return first;
+}
+
+u64 light_occlusion_texels(u32 width, u32 height, u32 first, u32 levels) {
+    u64 n = 0;
+    for (u32 m = first; m < levels; ++m) n += u64{level_side(width, m)} * level_side(height, m);
+    return n;
+}
+
+u64 light_occlusion_offset(u32 width, u32 height, u32 first) { return light_occlusion_texels(width, height, 0, first); }
+
+bool light_hidden(const DepthSnapshot& s, const DVec3& camera, const Vec3& center, float radius) {
+    if (!s.valid || s.levels == 0 || s.first >= s.levels || s.width == 0 || s.height == 0 ||
+        s.depths.size() < light_occlusion_texels(s.width, s.height, s.first, s.levels)) {
+        return false;
+    }
+    const Vec3 moved = to_camera_relative(camera, s.camera);
+    const float gone = length(moved);
+    if (!(gone <= k_light_occlusion_reach) || !std::isfinite(radius) || !(radius >= 0.0f)) {
+        return false;
+    }
+    // Where the sphere was from the snapshot's camera, widened by the way gone since.
+    const Vec3 p = center + moved;
+    const Vec4 v4 = s.view * Vec4{p.x, p.y, p.z, 1.0f};
+    const Vec3 v{v4.x, v4.y, -v4.z}; // +z forward
+    float occluder = 0.0f;
+    if (!behind_drawn(s, v, radius + gone + k_light_occlusion_margin, occluder)) {
+        return false;
+    }
+    // Parallax: what was drawn at `occluder` metres moved across the view by gone / occluder
+    // as the camera went on, the sphere only by gone / its distance; widened by the difference
+    // at its distance and tested again (round a wall's edge near the eye, a moving camera
+    // hides nothing).
+    if (gone > 0.0f) {
+        const float wider = radius + gone * std::max(1.0f, (v.z + radius) / std::max(occluder, 1e-3f)) +
+                            k_light_occlusion_margin;
+        if (wider > radius + gone + k_light_occlusion_margin) {
+            return std::isfinite(wider) && behind_drawn(s, v, wider, occluder);
+        }
+    }
+    return true;
 }
 
 } // namespace giant::render

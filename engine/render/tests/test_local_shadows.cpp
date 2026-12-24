@@ -581,3 +581,32 @@ GIANT_TEST("local shadows: undoing a small face's draw marks that face") {
     s.plan(candidates(lights), DVec3{}, {}, false, 24);
     GIANT_CHECK(s.draws().size() == 3 && s.draws()[0].tile == shadowed(s, 0)->record.tile + 3);
 }
+
+GIANT_TEST("local shadows: a light hidden behind a wall keeps its tiles before one out of view, and is not forgotten") {
+    LocalShadows s(12);
+    const std::vector<LocalLight> a{lamp(1, {0.0, 0.0, 0.0})};
+    const std::vector<LocalLight> b{lamp(2, {0.0, 0.0, 0.0})};
+    const std::vector<LocalLight> c{lamp(3, {0.0, 0.0, 0.0})};
+    const std::vector<LocalLight> none;
+    const std::vector<u32> hidden_a{1};
+    plan(s, a);
+    plan(s, b);
+    GIANT_CHECK(s.tiles_used() == 12);
+    // The first is in the view but hidden, the second out of it: a third takes the second's
+    // tiles though they are newer.
+    s.plan(candidates(c), DVec3{}, {}, false, 24, hidden_a);
+    GIANT_CHECK(s.draws().size() == 6);
+    plan(s, a);
+    GIANT_CHECK(s.draws().empty()); // the hidden one kept its tiles: shadowed at once when seen
+    plan(s, b);
+    GIANT_CHECK(s.draws().size() == 6);
+    // Hidden for longer than an unused entry is kept: still not forgotten.
+    LocalShadows t(32);
+    plan(t, a);
+    for (int i = 0; i < 700; ++i) t.plan(candidates(none), DVec3{}, {}, false, 24, hidden_a);
+    GIANT_CHECK(t.tiles_used() == 6);
+    plan(t, a);
+    GIANT_CHECK(t.draws().empty());
+    for (int i = 0; i < 602; ++i) plan(t, none);
+    GIANT_CHECK(t.tiles_used() == 0);
+}
