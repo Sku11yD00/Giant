@@ -1,0 +1,20 @@
+L noon sealed wall 0.1 m: scene -6.37 stops (+0.07 vs the 1 m box), picture lum 0.1064
+L noon sealed wall 0.25 m: scene -6.13 stops (+0.32 vs the 1 m box), picture lum 0.1372
+L noon sealed wall 0.5 m: scene -6.14 stops (+0.31 vs the 1 m box), picture lum 0.1395
+L noon sealed wall 1.0 m: scene -6.45 stops (+0.00 vs the 1 m box), picture lum 0.1257
+L low_east sealed wall 0.1 m: scene -6.85 stops (+1.06 vs the 1 m box), picture lum 0.081
+L low_east sealed wall 0.25 m: scene -6.73 stops (+1.18 vs the 1 m box), picture lum 0.084
+L low_east sealed wall 0.5 m: scene -7.89 stops (+0.02 vs the 1 m box), picture lum 0.0297
+L low_east sealed wall 1.0 m: scene -7.91 stops (+0.00 vs the 1 m box), picture lum 0.0213
+L low_south_west sealed wall 0.1 m: scene -6.80 stops (+0.38 vs the 1 m box), picture lum 0.0821
+L low_south_west sealed wall 0.25 m: scene -6.50 stops (+0.68 vs the 1 m box), picture lum 0.0977
+L low_south_west sealed wall 0.5 m: scene -6.74 stops (+0.45 vs the 1 m box), picture lum 0.079
+L low_south_west sealed wall 1.0 m: scene -7.18 stops (+0.00 vs the 1 m box), picture lum 0.0452
+W noon: outside scene -2.5464019775390625 stops, inside -6.1272292137146: 3.58 stops apart; eye +0.07 out / +3.60 in (+3.53); settles 10.44 s going in, 0.0 s coming out; under-shoot coming out -0.07; start/end outside differ -0.16; frames median 8.34 p99 9.40 worst 10.6 hitches 0
+W noon_run: outside scene -2.5465035438537598 stops, inside -6.127208709716797: 3.58 stops apart; eye +0.07 out / +3.60 in (+3.53); settles 4.32 s going in, 1.38 s coming out; under-shoot coming out -0.0; start/end outside differ -0.16; frames median 8.34 p99 9.47 worst 9.8 hitches 0
+W noon: room still for 60 frames, scene stops spread 0.000
+W noon: room lum 0.1388 clipped 0.0 crushed 0.0 blue/red 0.727; looking out: doorway clipped 0.468, wall lum 0.2146; back room lum 0.1143
+
+PROBLEMS:
+light leaks into a sealed box with 0.1 m walls (low_east): +1.06 stops
+light leaks into a sealed box with 0.25 m walls (low_east): +1.18 stops

@@ -1,0 +1,10 @@
+s60_lit 10
+s60_lighting 20
+s60_bounce_light 30
+s30_lit 40
+s30_lighting 50
+s30_bounce_light 59
+s60_noao 69
+s60_nosmooth 79
+s60_nogi 89
+done 89
