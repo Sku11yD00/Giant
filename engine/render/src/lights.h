@@ -32,6 +32,7 @@
 #include "giant/geometry/clusters.h"
 #include "giant/render/renderer.h"
 #include "gpu_layout.h"
+#include "light_occlusion.h"
 
 #include <span>
 #include <vector>
@@ -63,6 +64,7 @@ struct LightBins {
     bool overflow = false;          // a limit was reached: some lights were left out somewhere
     u32 lamps = 0;                  // lamps the lights shaded stand for (each merged one counted)
     u32 merged = 0;                 // of the lights, far lamps merged into one
+    u32 hidden = 0;                 // lights (or merged groups) in the view left out as hidden behind what was drawn
 };
 
 // The depth slices: slice = floor(log2(depth / k_light_near) * light_slice_scale()).
@@ -84,7 +86,9 @@ void light_bounds(const LocalLight& light, const DVec3& camera, Vec3& center, fl
 // Cluster index of tile (x, y) in slice z.
 constexpr u32 light_cluster(u32 x, u32 y, u32 z) { return (z * k_light_rows + y) * k_light_columns + x; }
 
+// `drawn_depth`: a finished frame's depth pyramid; lights whose reach it hides are
+// left out (light_occlusion.h). Null: none are.
 void bin_lights(std::span<const LocalLight> lights, const View& view, float aspect,
-                const geometry::Frustum& frustum, LightBins& out);
+                const geometry::Frustum& frustum, LightBins& out, const DepthSnapshot* drawn_depth = nullptr);
 
 } // namespace giant::render

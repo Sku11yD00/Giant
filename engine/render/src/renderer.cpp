@@ -8,6 +8,7 @@
 #include "cells.h"
 #include "decals.h"
 #include "occluders.h"
+#include "light_occlusion.h"
 #include "lights.h"
 #include "ltc.h"
 #include "mirror.h"
@@ -468,7 +469,8 @@ const std::shared_future<std::vector<float>>& foam_pattern_made();
 
 Renderer::Renderer(ConstructKey, rhi::Device& device, const RendererDesc& desc)
     : m_device(device), m_desc(desc), m_decal_bins(std::make_unique<DecalBins>()),
-      m_light_bins(std::make_unique<LightBins>()) {
+      m_light_bins(std::make_unique<LightBins>()),
+      m_light_depth_meta(std::make_unique<DepthSnapshot[]>(3)), m_light_depth(std::make_unique<DepthSnapshot>()) {
     m_mirror = std::make_unique<MirrorView>();
     m_mirror_bins = std::make_unique<LightBins>();
     foam_pattern_made();
@@ -568,6 +570,7 @@ Renderer::~Renderer() {
     m_device.destroy(m_depth_samples);
     m_device.destroy(m_sample_groups);
     m_device.destroy(m_hzb);
+    for (const rhi::BufferHandle b : m_light_depth_readback) m_device.destroy(b);
     m_device.destroy(m_color);
     m_device.destroy(m_super);
     m_device.destroy(m_edges);
@@ -2287,6 +2290,13 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
     m_device.destroy(m_depth);
     m_device.destroy(m_vis);
     m_device.destroy(m_hzb);
+    for (rhi::BufferHandle& b : m_light_depth_readback) {
+        m_device.destroy(b); // (deferred by the device until the GPU is done with it)
+        b = {};
+    }
+    for (u64& tag : m_light_depth_frame) tag = ~u64{0};
+    m_light_depth->valid = false;
+    m_light_depth_taken = ~u64{0};
     m_device.destroy(m_color);
     m_device.destroy(m_edges);
     m_device.destroy(m_weights);
@@ -2421,6 +2431,16 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
     hzb.name = "depth pyramid (HZB)";
     m_hzb = m_device.create_buffer(hzb);
     m_hzb_valid = false;
+    // Its coarse levels' copies for the CPU (lamps hidden behind walls): a few KiB each.
+    {
+        const u32 first = light_occlusion_first_level(m_hzb_width, m_hzb_height, m_hzb_mips);
+        rhi::BufferDesc back;
+        back.size = light_occlusion_texels(m_hzb_width, m_hzb_height, first, m_hzb_mips) * 4;
+        back.usage = rhi::BufferUsage::none;
+        back.memory = rhi::Memory::readback;
+        back.name = "depth pyramid's coarse levels (read back)";
+        for (rhi::BufferHandle& b : m_light_depth_readback) b = m_device.create_buffer(back); // (none: no lamp is hidden)
+    }
     m_width = width;
     m_height = height;
     if (m_super.valid() != super || !m_depth.valid() || !m_vis.valid() || !m_hzb.valid() || !m_color.valid() || !m_edges.valid() ||
@@ -4074,6 +4094,7 @@ void Renderer::cull_on_gpu(rhi::CommandList& cmd, const FrameData& data) {
         raster(cmd, data, 1, true);
         // For the next frame's first pass.
         build_hzb(cmd);
+        copy_light_depth(cmd);
     }
 
 }
@@ -4940,6 +4961,59 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
     }
     cmd.barrier(m_shadow_atlas, rhi::ResourceState::shader_read);
     cmd.end_timing();
+}
+
+void Renderer::copy_light_depth(rhi::CommandList& cmd) {
+    const u64 frame_index = m_device.frames_completed();
+    const u32 slot = static_cast<u32>(frame_index % 3);
+    m_light_depth_frame[slot] = ~u64{0}; // (until its meta is set, at the end of culling)
+    const rhi::BufferHandle back = m_light_depth_readback[slot];
+    if (!back.valid() || m_hzb_mips == 0) return;
+    const u32 first = light_occlusion_first_level(m_hzb_width, m_hzb_height, m_hzb_mips);
+    const u64 texels = light_occlusion_texels(m_hzb_width, m_hzb_height, first, m_hzb_mips);
+    cmd.barrier(m_hzb, rhi::ResourceState::copy_source);
+    cmd.copy_buffer(back, 0, m_hzb, light_occlusion_offset(m_hzb_width, m_hzb_height, first) * 4, texels * 4);
+    cmd.barrier(m_hzb, rhi::ResourceState::shader_read);
+    m_light_depth_copied = true;
+    m_light_depth_slot = slot;
+    m_light_depth_index = frame_index;
+}
+
+const DepthSnapshot* Renderer::light_depth() {
+    // The newest copy the GPU is done with, no more than 8 frames old.
+    const u64 now = m_device.frames_completed();
+    u32 best = 3;
+    for (u32 i = 0; i < 3; ++i) {
+        const u64 tag = m_light_depth_frame[i];
+        if (tag != ~u64{0} && tag + rhi::Device::k_frames_in_flight <= now && now - tag <= 8 &&
+            (best == 3 || tag > m_light_depth_frame[best])) {
+            best = i;
+        }
+    }
+    if (best == 3) return nullptr;
+    if (m_light_depth_taken != m_light_depth_frame[best] || !m_light_depth->valid) {
+        const DepthSnapshot& meta = m_light_depth_meta[best];
+        const u8* bytes = m_device.mapped(m_light_depth_readback[best]);
+        const u64 texels = light_occlusion_texels(meta.width, meta.height, meta.first, meta.levels);
+        if (bytes == nullptr || meta.width != m_hzb_width || meta.height != m_hzb_height || texels == 0) {
+            return nullptr; // (copied before the size changed: its buffer is not that size)
+        }
+        DepthSnapshot& d = *m_light_depth;
+        d.camera = meta.camera;
+        d.view = meta.view;
+        d.p00 = meta.p00;
+        d.p11 = meta.p11;
+        d.near_plane = meta.near_plane;
+        d.width = meta.width;
+        d.height = meta.height;
+        d.first = meta.first;
+        d.levels = meta.levels;
+        d.depths.resize(texels);
+        std::memcpy(d.depths.data(), bytes, texels * 4);
+        d.valid = true;
+        m_light_depth_taken = m_light_depth_frame[best];
+    }
+    return m_light_depth.get();
 }
 
 void Renderer::water_seen(float seen[2]) const {
@@ -6333,7 +6407,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     // Local lights near enough, binned into the view's clusters (lit views).
     if (!frame.lights.empty() && settings.local_lights && lit_view) {
-        bin_lights(frame.lights, frame.view, aspect, frustum, *m_light_bins);
+        const bool hide = settings.light_occlusion && settings.occlusion_culling && settings.gpu_culling &&
+                          settings.debug_view == DebugView::lit;
+        bin_lights(frame.lights, frame.view, aspect, frustum, *m_light_bins, hide ? light_depth() : nullptr);
         if (m_mirror->on) {
             // And into the mirrored view's: those reaching what the reflector can show (not
             // all behind the camera, nor those behind the glass), their places kept relative
@@ -6353,6 +6429,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         m_light_bins->overflow = false;
         m_light_bins->lamps = 0;
         m_light_bins->merged = 0;
+        m_light_bins->hidden = 0;
     }
     // Their shadows (with the sun's: GPU culling, a lit view): the nearest
     // shadowed lights keep or get tiles, a few faces drawn a frame.
@@ -6632,9 +6709,25 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         m_hzb_p00 = k.p00;
         m_hzb_p11 = k.p11;
         m_hzb_near = near_plane;
+        if (m_light_depth_copied) {
+            const u32 slot = m_light_depth_slot;
+            const u64 frame_index = m_light_depth_index;
+            DepthSnapshot& meta = m_light_depth_meta[slot];
+            meta.camera = frame.view.position;
+            meta.view = view;
+            meta.p00 = k.p00;
+            meta.p11 = k.p11;
+            meta.near_plane = near_plane;
+            meta.width = m_hzb_width;
+            meta.height = m_hzb_height;
+            meta.levels = m_hzb_mips;
+            meta.first = light_occlusion_first_level(m_hzb_width, m_hzb_height, m_hzb_mips);
+            m_light_depth_frame[slot] = frame_index;
+        }
     } else {
         m_hzb_valid = false;
     }
+    m_light_depth_copied = false;
 
     // Shade each pixel once from the visibility buffer.
     cmd.barrier(m_vis, rhi::ResourceState::shader_read);
@@ -8811,6 +8904,7 @@ void Renderer::finish_stats(const FrameData& data) {
     m_stats.light_overflow = m_light_bins->overflow;
     m_stats.light_lamps = data.light_count != 0 ? m_light_bins->lamps : 0u;
     m_stats.lights_merged = data.light_count != 0 ? m_light_bins->merged : 0u;
+    m_stats.lights_hidden = m_light_bins->hidden;
     m_stats.local_shadows = data.local_shadows;
     m_stats.local_shadow_drawn = m_local_drawn;
     m_stats.local_shadow_culls = m_local_culls;

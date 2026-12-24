@@ -173,7 +173,7 @@ void light_bounds(const LocalLight& light, const DVec3& camera, Vec3& center, fl
 }
 
 void bin_lights(std::span<const LocalLight> lights, const View& view, float aspect,
-                const geometry::Frustum& frustum, LightBins& out) {
+                const geometry::Frustum& frustum, LightBins& out, const DepthSnapshot* drawn_depth) {
     out.lights.clear();
     out.sources.clear();
     out.merged_lamps.clear();
@@ -182,6 +182,7 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
     out.overflow = false;
     out.lamps = 0;
     out.merged = 0;
+    out.hidden = 0;
     out.clusters.assign(usize{k_light_clusters} * 2, 0);
     if (lights.empty() || !(aspect > 0.0f)) {
         return;
@@ -210,9 +211,16 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
     };
     std::vector<Group> groups;
     std::unordered_map<u64, u32> group_of;
-    // In the frustum and not wholly past the far distance.
+    // In the frustum, not wholly past the far distance, and not hidden behind what a
+    // finished frame drew.
+    const bool test_depth = drawn_depth != nullptr && drawn_depth->valid;
     const auto seen = [&](const Vec3& c, float r) {
-        return geometry::sphere_in_frustum(frustum, c, r) && dot(c, forward) - r <= k_light_far;
+        if (!geometry::sphere_in_frustum(frustum, c, r) || dot(c, forward) - r > k_light_far) return false;
+        if (test_depth && light_hidden(*drawn_depth, view.position, c, r)) {
+            ++out.hidden;
+            return false;
+        }
+        return true;
     };
     for (u32 i = 0; i < lights.size(); ++i) {
         const LocalLight& l = lights[i];

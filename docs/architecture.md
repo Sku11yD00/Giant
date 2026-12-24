@@ -956,6 +956,29 @@ an offline cooker can use it without a device.
   field (which takes them from the voxel world instead, below);
   `RenderSettings::local_lights` turns them off. Lights without a shadow
   id light through walls.
+  Lamps hidden behind walls (lights part L6, `src/light_occlusion.h`,
+  found by `tools/skyscraper_cull_probe.py`: from a 40-storey tower's
+  corridor 164 lamps were shaded where one storey has 15, and past the
+  128 that cast the rest lit through walls and slabs). After the
+  frame's last HZB build its levels from the first at most 128 texels
+  across (43 KiB at 1600 x 900) are copied to a readback ring with the
+  camera that drew them; binning takes the newest the GPU has finished
+  (`k_frames_in_flight` old, at most 8) and leaves out a light, or a
+  merged group, whose bounding sphere lay wholly behind what that frame
+  drew, tested as the GPU's `occluded` does (the sphere's rectangle,
+  2 x 2 texels at its level, its nearest point farther than the
+  farthest depth there). Every surface the light reaches is inside the
+  sphere, and the air it lights in front of the wall is not in it, so
+  such a light lights no pixel that shows: it is not shaded, listed or
+  given shadow tiles (its tiles stay kept by id). The copy's age is
+  allowed for: the sphere is widened by how far the camera has gone
+  since and 0.25 m; a sphere not wholly inside that frame's view, or
+  reaching its near plane, is never hidden; a camera gone over 4 m
+  tests nothing. Glass, water, hair and particles are drawn after and
+  in front of the HZB, so a lamp behind a window is never hidden by
+  it. Mirrors' bins and the voxel world's lamps (bounce light) are not
+  tested. `RenderSettings::light_occlusion` (default on; with GPU and
+  occlusion culling, the lit view); `RenderStats::lights_hidden`.
   In the world (lights part L2b), any entity can carry a `world::Lamp`
   (saved with it, only when set; kept while off) and so can a kit piece,
   lighting every placement. The editor's scene frame turns each into a

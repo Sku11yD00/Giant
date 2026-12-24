@@ -3,6 +3,7 @@ giant_module(render
     src/renderer.cpp
     src/decals.cpp
     src/occluders.cpp
+    src/light_occlusion.cpp
     src/lights.cpp
     src/ltc.cpp
     src/mirror.cpp
@@ -158,6 +159,7 @@ giant_module_tests(render
     tests/test_occluders.cpp
     tests/test_particles.cpp
     tests/test_hair_render.cpp
+    tests/test_light_occlusion.cpp
     tests/test_lights.cpp
     tests/test_mirror.cpp
     tests/test_local_shadows.cpp
