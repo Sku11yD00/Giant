@@ -1,0 +1,10 @@
+{
+ "tag": "N_ci",
+ "shader_dir": "C:\\Users\\gagem\\Downloads\\giant-editor-windows\\face3\\shaders_N_ci",
+ "errors": [
+  "RuntimeError('the editor closed the connection during tools/call')"
+ ],
+ "rows": [],
+ "ground_h": 0.0,
+ "total_seconds": 21
+}

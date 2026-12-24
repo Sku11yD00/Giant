@@ -1,0 +1,10 @@
+{
+ "tag": "N_look1",
+ "shader_dir": "C:\\Users\\gagem\\Downloads\\giant-editor-windows\\face3\\shaders_N_look1",
+ "errors": [
+  "OSError(22, 'Invalid argument')"
+ ],
+ "rows": [],
+ "ground_h": 0.0,
+ "total_seconds": 16
+}

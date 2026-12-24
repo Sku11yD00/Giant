@@ -1,0 +1,7 @@
+specs 114 17:06:34
+N_look1 compiled 114 / 114 17:07:58
+N_look1 cube rc 0 0.3 min DEVICE LOST/ERROR
+N_ci compiled 114 / 114 17:09:45
+N_ci cube rc 0 0.4 min DEVICE LOST/ERROR
+stop: the CI-toolchain untouched set did not run clean; no variants
+ALLDONE 17:10:07
