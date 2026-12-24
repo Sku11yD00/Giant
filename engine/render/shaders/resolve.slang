@@ -167,6 +167,7 @@ struct Hit {
     float3 face_n; // the triangle's own normal, on the side its corners' normals lean to
     uint instance; // into the frame's instances
     uint material;
+    uint copy_tone; // the instance's tone (common.slang Instance::copy_tone)
     uint cluster;  // the visible list's cluster index
     uint level;
     float3 center; // the instance's bounding sphere, camera-relative
@@ -195,6 +196,7 @@ Hit no_hit() {
     h.face_n = h.n;
     h.instance = 0xFFFFFFFFu;
     h.material = 0;
+    h.copy_tone = 0;
     h.cluster = 0;
     h.level = 0;
     h.center = float3(0.0, 0.0, 0.0);
@@ -445,6 +447,7 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
     }
     h.instance = entry.x;
     h.material = inst.material;
+    h.copy_tone = inst.copy_tone;
     h.cluster = entry.y & ~k_relief_refined;
     h.level = cluster.level;
     h.center = to_world(inst, mesh.bounds.xyz);
@@ -452,6 +455,22 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
     h.scale = inst.max_scale;
     h.always_mesh = inst.always_mesh;
     return h;
+}
+
+// --- Grime (gpu::MaterialGrime) ----------------------------------------------
+
+// What the colour is times for this copy of its thing: 1 - copy_tone / 2 to 1 + copy_tone / 2 by
+// its tone (each placed copy its own, render::Instance::seed), so a kit's walls and curbs do not
+// look cloned. 1 where its material has none (or no material has any grime this frame).
+float grime_tone(Extras e, Hit s) {
+    if (e.grime_on == 0u) {
+        return 1.0;
+    }
+    const uint at = e.grime_offset + min(s.material, e.grime_count) * 16u;
+    const float amount = asfloat(read_buffer(e.grime).Load(at));
+    // (The tones' middles, evenly from -1/2 to 1/2.)
+    const float tone = (float(s.copy_tone) + 0.5) / float(k_copy_tones) - 0.5;
+    return 1.0 + amount * tone;
 }
 
 // --- Material textures ------------------------------------------------------
@@ -2204,6 +2223,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         const float3 to_eye = safe_normalize(-from_eye, n);
         n = safe_normalize(n + to_eye * max(0.0, 0.05 - dot(n, to_eye)), n);
     }
+    base *= grime_tone(extras, s);
     if (s.laid && s.textures.x == k_no_texture) {
         // A road given no images of its own: tarmac's grain, not one flat colour.
         const float2 grain = laid_grain(s.uv, sqrt(dot(s.uv_dx, s.uv_dx) + dot(s.uv_dy, s.uv_dy))); // (the footprint's diagonal)

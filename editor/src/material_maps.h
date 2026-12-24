@@ -680,4 +680,41 @@ inline ai::Json maps_json(const world::MaterialMaps& maps) {
     return j;
 }
 
+// A material's grime over MCP (world::Grime): the "grime" argument entities and scatter items
+// share. Each value is automatic (its surface's, world::grime_of) until given; null makes it
+// automatic again.
+inline ai::Json grime_schema() {
+    return {{"type", "object"},
+            {"additionalProperties", false},
+            {"properties",
+             {{"copy_tone",
+               {{"type", {"number", "null"}},
+                {"minimum", 0},
+                {"maximum", 1},
+                {"description", "How much copies of it differ in brightness: each placed copy (entity, kit "
+                                "piece, scattered item) keeps a tone of its own, its colour times 1 - v/2 to "
+                                "1 + v/2, so repeated walls, curbs, crates and rocks do not look cloned. "
+                                "Automatic by surface (brick and wood 0.18, concrete 0.14, metal 0.08, dirt "
+                                "0.22, others 0.12; skin, eyes, hair cards and glass none); 0 turns it off; "
+                                "null: automatic again."}}}}},
+            {"description", "Grime laid over the material where it is drawn, automatic by its surface "
+                            "until a value is given. Under decals; not on the ground (its layers have "
+                            "their own drift), skin, eyes, hair cards or glass."}};
+}
+
+// Applies `json` (grime_schema) to `grime`.
+inline void apply_grime(const ai::Json& json, world::Grime& grime) {
+    if (json.contains("copy_tone")) {
+        const ai::Json& v = json["copy_tone"];
+        grime.copy_tone = v.is_null() ? std::optional<float>{} : std::optional<float>{v.get<float>()};
+    }
+}
+
+// How it reads back: what is drawn (`copy_tone`), and which values were given (`given`).
+inline ai::Json grime_json(const world::Material& m) {
+    ai::Json given = ai::Json::array();
+    if (m.grime.copy_tone) given.push_back("copy_tone");
+    return {{"copy_tone", world::grime_of(m).copy_tone}, {"given", std::move(given)}};
+}
+
 } // namespace giant::editor

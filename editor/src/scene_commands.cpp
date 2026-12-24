@@ -110,6 +110,7 @@ Json entity_json(const Entity& e) {
             {"refraction", e.material.refraction},
             {"alpha_cutoff", e.material.alpha_cutoff},
             {"canopy", e.material.canopy},
+            {"grime", grime_json(e.material)},
             {"visible", e.visible},
             {"body", world::to_string(e.body)}};
     if (e.mass != 0.0f) {
@@ -588,6 +589,7 @@ Json entity_properties() {
                                 "thing (its bounding sphere), so a crown of leaf cards is lit as one soft rounded "
                                 "mass, near and far (0.5 to 0.8 for leaves on a tree split from its trunk). "
                                 "Default 0: as modelled.")},
+        {"grime", grime_schema()},
         {"maps", maps_schema()},
         {"skin", skin_schema()},
         {"eye", eye_schema()},
@@ -854,6 +856,7 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
     if (args.contains("refraction")) e.material.refraction = args["refraction"].get<float>();
     if (args.contains("alpha_cutoff")) e.material.alpha_cutoff = args["alpha_cutoff"].get<float>();
     if (args.contains("canopy")) e.material.canopy = args["canopy"].get<float>();
+    if (args.contains("grime")) apply_grime(args["grime"], e.material.grime);
     if (args.contains("maps")) {
         if (std::string bad = apply_maps(args["maps"], e.material.maps); !bad.empty()) return bad;
     }

@@ -140,6 +140,57 @@ GIANT_TEST("scene cells: a kit change rebuilds the cells placing it, and unused 
     GIANT_CHECK(c.frame.materials[c.frame.instances[2].material].base_color.x == 1.0f);
 }
 
+GIANT_TEST("scene cells: copies share one material and keep tones of their own, automatic by surface") {
+    Cells c;
+    if (c.renderer == nullptr) return;
+    // Three brick walls and a kit of two pieces: one material for the walls (automatic grime), each copy
+    // its own seed, kept as it moves and as the cell is laid out again.
+    std::vector<world::EntityId> walls;
+    for (int k = 0; k < 3; ++k) {
+        world::Entity e;
+        e.transform.position = {10.0 + k * 3.0, 0.0, 10.0};
+        e.material.surface = world::Surface::brick;
+        walls.push_back(c.scene.add(e));
+    }
+    world::Kit kit;
+    kit.name = "pair";
+    kit.pieces.push_back({});
+    kit.pieces.push_back({});
+    kit.pieces[1].transform.position = {1.0, 0.0, 0.0};
+    c.scene.kits.push_back(kit);
+    world::Entity pair;
+    pair.shape = world::Shape::kit;
+    pair.kit = "pair";
+    pair.transform.position = {20.0, 0.0, 10.0};
+    c.scene.add(pair);
+    c.build();
+    std::vector<render::Instance> now = c.live();
+    GIANT_CHECK(now.size() == 5);
+    if (now.size() != 5) return;
+    GIANT_CHECK(now[0].material == now[1].material && now[1].material == now[2].material);
+    GIANT_CHECK(c.frame.materials[now[0].material].copy_tone == 0.18f);  // brick's
+    GIANT_CHECK(c.frame.materials[now[3].material].copy_tone == 0.12f);  // a plain piece's
+    std::vector<u32> seeds;
+    for (const render::Instance& i : now) seeds.push_back(i.seed);
+    for (usize a = 0; a < seeds.size(); ++a) {
+        for (usize b = a + 1; b < seeds.size(); ++b) GIANT_CHECK(seeds[a] != seeds[b]);
+    }
+    // Moved and built again: the same seed (from what it is, not where).
+    c.scene.modify(walls[1])->transform.position.x += 50.0;
+    c.build();
+    bool found = false;
+    for (const render::Instance& i : c.live()) found = found || (i.position.x > 50.0 && i.seed == seeds[1]);
+    GIANT_CHECK(found);
+    // Given 0: off, and a material of its own.
+    c.scene.modify(walls[2])->material.grime.copy_tone = 0.0f;
+    c.build();
+    bool off = false;
+    for (const render::Instance& i : c.live()) {
+        off = off || (i.seed == seeds[2] && c.frame.materials[i.material].copy_tone == 0.0f);
+    }
+    GIANT_CHECK(off);
+}
+
 GIANT_TEST("scene cells: a new scene starts over") {
     Cells c;
     if (c.renderer == nullptr) return;
