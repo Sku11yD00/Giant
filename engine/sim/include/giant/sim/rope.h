@@ -242,6 +242,7 @@ public:
         std::vector<Vec3> m_safe;     // a step's start: where each point was last out of every solid
         std::vector<float> m_drawn_speed; // a step's: each point's speed before its length pass, while drawn
         bool m_kept = false; // scratch (Ropes::gather): moved, it stays where it lay
+        bool m_fresh = false; // made (or made again by `reset`) and not judged among the solids yet
         u32 m_drawn = 0; // steps left in which it is drawn after holds moved from it (its length adds no speed)
         Vec3 m_run{1.0f, 0.0f, 0.0f}; // the way it ran from its first point when last bounded,
         Quat m_turn;                  // and its pose's frame there
@@ -426,7 +427,7 @@ private:
     bool gather_movers(Line& line, const world::Transform& place);
     void wake_lying_on(const RopeSolid& solid); // sleeping lines whose sphere reaches it
     void gather(Line& line, const world::Transform& place);
-    void thread(Line& line, const Vec3& up);
+    void thread(Line& line, const Vec3& up, bool made);
     void lift(Line& line, const Vec3& up);
     u32 lay_moved(Line& line, const world::Transform& place);
     RopeStats m_stats;
