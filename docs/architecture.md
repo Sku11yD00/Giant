@@ -6472,16 +6472,33 @@ box, while the straight way between free points either side of it
 try) is clear of every solid, is turned about that straight way to its
 other side (free points between them too; none of them held), where
 every point and piece of it then lies free: a line strung over a roof,
-its slack starting inside it, comes down onto it. Else a
+its slack starting inside it, comes down onto it. (A stretch counts
+as run through a box too when a piece of it lies across one no point is
+in: into a house through a roof thinner than a piece is long. Where the
+turned stretch never lies free, it is laid flatter onto the straight
+way, down to along it. Slack made under the ground is first lifted onto
+it.) Else a
 stretch of it found inside a box with free rope
 on both sides that shares no face to be beyond runs through that box (a
 rope through a wall, a chain through a crate): it stays threaded and
 that box keeps it out no more, until it is moved again; a stretch that
 only dips in (or an end dangling in) is put out by the face both sides
 are beyond. A solid put over a rope later moves all of the rope inside
-it out by one face. `get_ropes` gives `solids` and `touching`. Cost:
-32 chains of 64 points among 2,000 boxes in a storm, each minding 48,
-about 0.6 ms a frame more on one core (release build).
+it out by one face. No step hands a point through a solid: one that
+ends a step inside a solid it began outside, or whose straight way from
+where the step began passes through one (pushed out of a slab into the
+wall under it, pulled through a thin slab by its pieces), stays where
+the step began (but for two seconds after a solid near it changed: what
+a house set down on it covers goes out through the house's roof). In calm air a line nothing has stirred for ten seconds
+tires (it loses more of its speed each step, most of it by a minute),
+unless its points' mean height is still finding new lows (sliding off a
+roof, the ground dug from under it: as fresh as when stirred); a minute
+tired, it sleeps where it lies. `get_ropes` gives `solids` and
+`touching`. Cost: 32 chains of 64 points among 2,000 boxes in a storm,
+each minding 48, about 2.5 ms a frame on one core against 0.5 ms with
+no boxes (release build). The roof stress test (`GIANT_ROPE_ROOFS`,
+`GIANT_ROPE_SEED`) strings lines every which way over pitched roofs:
+400 by default in a release build, up to 1,600 a set.
 Known limits: it holds nothing up (no joint between bodies yet: hang the
 load as a swinging thing beside it); of the scene it is kept out of
 fixed cubes and evenly scaled spheres only (below), passing through
