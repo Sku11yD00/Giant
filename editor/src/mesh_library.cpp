@@ -1236,6 +1236,16 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
         if (!node_file.empty()) {
             // One piece of a pre-cut file ("house.glb|L1_wall_03"): that object alone, in its own
             // frame (read with the others by read_file_objects, else now).
+            if (!m_read_objects.contains(path) && geometry::is_breakable_gltf(from_utf8(node_file))) {
+                // (A scene's pre-cut kit loading: its other pieces are asked for next, so all of the
+                // file's are read now, once, rather than the file once a piece. Another file's left
+                // unasked are let go.)
+                std::erase_if(m_read_objects, [&](const auto& o) { return !o.first.starts_with(node_file + "|"); });
+                const geometry::BreakableFile pieces = geometry::read_breakable_gltf(from_utf8(node_file));
+                std::vector<std::string> names;
+                for (const geometry::BreakablePiece& b : pieces.pieces) names.push_back(b.name);
+                if (std::find(names.begin(), names.end(), node_name) != names.end()) read_file_objects(node_file, names, replace != nullptr);
+            }
             if (const auto read = m_read_objects.find(path); read != m_read_objects.end()) {
                 imported = std::move(read->second);
                 m_read_objects.erase(read);

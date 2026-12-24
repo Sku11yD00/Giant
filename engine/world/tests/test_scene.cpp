@@ -2445,7 +2445,7 @@ GIANT_TEST("world: a pre-cut kit's levels, hulls and what each piece is made of 
     top.mesh = "pillar.glb|L1_top";
     top.level = 1;
     top.hull = {{-0.5f, -0.5f, -0.5f}, {0.5f, -0.5f, -0.5f}, {0.0f, 0.5f, -0.5f}, {0.125f, 0.1f, 0.5f}};
-    top.piece_material = PieceMaterial::concrete;
+    top.material.surface = Surface::concrete;
     top.strength = 2500.0f;
     top.support = true;
     top.anchor = true;
@@ -2454,7 +2454,7 @@ GIANT_TEST("world: a pre-cut kit's levels, hulls and what each piece is made of 
     half.mesh = "pillar.glb|L2_top_a";
     half.parent = 1;
     half.level = 2;
-    half.piece_material = PieceMaterial::glass;
+    half.material.surface = Surface::drywall;
     half.strength = 0.0f;
     half.support = false;
     half.anchor = false;
@@ -2464,7 +2464,7 @@ GIANT_TEST("world: a pre-cut kit's levels, hulls and what each piece is made of 
     kit.pieces.push_back(plain);
     scene.kits.push_back(kit);
     const std::string text = save_scene(scene);
-    GIANT_CHECK(text.find("\"material_kind\": \"glass\"") != std::string::npos && text.find("\"whole\": true") != std::string::npos);
+    GIANT_CHECK(text.find("\"surface\": \"drywall\"") != std::string::npos && text.find("\"whole\": true") != std::string::npos);
     Scene loaded;
     GIANT_CHECK(!load_scene(text, loaded).has_value());
     GIANT_CHECK(loaded.kits.size() == 1 && loaded.kits[0] == kit);
@@ -2476,8 +2476,8 @@ GIANT_TEST("world: a pre-cut kit's levels, hulls and what each piece is made of 
     GIANT_CHECK(piece_drawn(top, false, false, false, false)); // (no whole look: the pieces stand drawn)
     GIANT_CHECK(!piece_drawn(top, true, true, true, true) && piece_drawn(top, true, true, true, false));
     GIANT_CHECK(!piece_drawn(half, true, true, false, false) && piece_drawn(half, true, true, true, false));
-    GIANT_CHECK(piece_material_from_name("brick") == PieceMaterial::brick && !piece_material_from_name("jelly"));
-    GIANT_CHECK(piece_density(PieceMaterial::concrete) > piece_density(PieceMaterial::wood));
+    GIANT_CHECK(surface_from_string("plaster") == Surface::plaster && !surface_from_string("jelly"));
+    GIANT_CHECK(surface_density(Surface::concrete) > surface_density(Surface::wood));
     for (const char* bad_scene :
          {R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{"parent": 0}]}]})",
           R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{}, {"parent": 1}]}]})",
@@ -2485,10 +2485,25 @@ GIANT_TEST("world: a pre-cut kit's levels, hulls and what each piece is made of 
           R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{}, {"parent": 0, "whole": true}]}]})",
           R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{"hull": [[0,0,0],[1,0,0],[0,1,0]]}]}]})",
           R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{"hull": [[0,0,0],[1,0,0],[0,1,0],[0,0]]}]}]})",
-          R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{"material_kind": "jelly"}]}]})",
           R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{"strength": -1}]}]})",
           R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{"anchor": 1}]}]})"}) {
         Scene bad;
         GIANT_CHECK(load_scene(bad_scene, bad).has_value());
     }
+}
+
+GIANT_TEST("world: a pre-cut piece is cut from a piece that can come loose, a level below it, 64 at most") {
+    for (const char* bad_scene :
+         {R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{"whole": true}, {"parent": 0}]}]})",
+          R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{"level": 1}, {"parent": 0, "level": 3}]}]})",
+          R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{"hull": [[0,0,0],[1,0,0],[0,1,0],[0,0,1e300]]}]}]})"}) {
+        Scene bad;
+        GIANT_CHECK(load_scene(bad_scene, bad).has_value());
+    }
+    std::string many = R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{"level": 1})";
+    for (int i = 0; i < 64; ++i) many += R"(, {"parent": 0, "level": 2})";
+    Scene ok;
+    GIANT_CHECK(!load_scene(many + "]}]}", ok).has_value());
+    Scene bad;
+    GIANT_CHECK(load_scene(many + R"(, {"parent": 0, "level": 2}]}]})", bad).has_value());
 }

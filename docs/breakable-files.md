@@ -22,7 +22,8 @@ House                (an empty; extras: giant_breakable = 1, giant_material = "b
 - **Root**: any object whose extras (Blender: Custom Properties, exported
   with "Include > Custom Properties") have `giant_breakable` = 1. Only its
   children are read; the rest of the file is ignored. A file without such
-  a root is an ordinary mesh file.
+  a root is an ordinary mesh file. The root's own place, turn and size are
+  not kept (pieces are read relative to it): place and size the kit in Giant.
 - **`<anything>_whole`**: the uncut look. Drawn while the placement stands;
   never solid. Optional (without it the first-level pieces are drawn
   standing).
@@ -39,7 +40,7 @@ House                (an empty; extras: giant_breakable = 1, giant_material = "b
 | Property | Meaning | Default |
 | --- | --- | --- |
 | `giant_breakable` | 1 on the root | (required) |
-| `giant_material` | concrete, brick, stone, wood, plaster, drywall, glass or metal: a piece's weight (density) and, later, its dust, sound and cracks | its parent's, then the root's |
+| `giant_material` | concrete, brick, stone, wood, plaster, drywall, glass or metal: the piece's material `surface` in Giant (its weight, and its bullet, sound and dust behaviour) | its parent's, then the root's, else what its look says |
 | `giant_strength` | the blow in N·s it takes to come loose | the kit's (1500) |
 | `giant_support` | 1: it carries weight (a column, a beam, a load-bearing wall) | 0 |
 | `giant_anchor` | 1: it stands as if on the ground whatever its height | 0 |
@@ -50,8 +51,9 @@ At most 2000 pieces a file, 64 children a piece, 2000 triangles a piece
 and pieces at least 5 cm across; collision hulls keep at most 64 points.
 `create_kit` with `from_file` lists every object that breaks a rule in its
 result's `problems` (a name without a level, a level that does not follow
-its parent's, an unknown material, too small, too many triangles, a
-duplicate name) and keeps what it can.
+its parent's, an unknown material, too small, too many triangles, flat
+with no depth, a name used twice in the file or with `| / \ #` in it) and
+keeps what it can. A piece left out takes the pieces cut from it with it.
 
 ## In the engine
 

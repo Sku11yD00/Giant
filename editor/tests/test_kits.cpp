@@ -210,7 +210,7 @@ GIANT_TEST("kits: a pre-cut breakable file makes a breakable kit of its levels, 
             }
             GIANT_CHECK(halves == 2);
             if (right != world::k_no_parent) {
-                GIANT_CHECK(kit->pieces[right].anchor && kit->pieces[right].piece_material == world::PieceMaterial::brick);
+                GIANT_CHECK(kit->pieces[right].anchor && kit->pieces[right].material.surface == world::Surface::brick);
             }
         }
         // Placed, and saved with the scene as any kit.

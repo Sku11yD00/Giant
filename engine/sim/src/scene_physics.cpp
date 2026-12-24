@@ -114,14 +114,53 @@ void part_bounds(const Part& part, Vec3& lo, Vec3& hi) {
         half = {x.x + y.x + z.x, x.y + y.y + z.y, x.z + y.z + z.z};
     } else if (const auto* sphere = std::get_if<SphereShape>(&part.shape)) {
         half = {sphere->radius, sphere->radius, sphere->radius};
-    } else if (const auto* hull = std::get_if<ConvexShape>(&part.shape)) {
+    } else if (const auto* hull = std::get_if<ConvexShape>(&part.shape); hull != nullptr && !hull->points.empty()) {
+        // (A pre-cut piece's hull need not be centred on its origin: its own reach each way.)
+        Vec3 low{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+        Vec3 high = low * -1.0f;
         for (const Vec3& p : hull->points) {
-            const Vec3 r = abs3(rotate(part.rotation, p));
-            half = {std::max(half.x, r.x), std::max(half.y, r.y), std::max(half.z, r.z)};
+            const Vec3 r = rotate(part.rotation, p);
+            low = {std::min(low.x, r.x), std::min(low.y, r.y), std::min(low.z, r.z)};
+            high = {std::max(high.x, r.x), std::max(high.y, r.y), std::max(high.z, r.z)};
         }
+        lo = part.offset + low;
+        hi = part.offset + high;
+        return;
     }
     lo = part.offset - half;
     hi = part.offset + half;
+}
+
+// A size a hair smaller (2 cm across at most, and never under a centimetre: a sphere needs that), so a
+// loose piece comes out of the gap it filled rather than wedge in it.
+float loose_size(float v) {
+    const float m = std::fabs(v);
+    const float to = std::max({0.9f * m, m - 0.02f, std::min(m, 0.01f)});
+    return v >= 0.0f ? to : -to;
+}
+
+// A mesh piece's hull at `scale` (its points times it); `shrunk`: each way loose_size of its size,
+// about its own middle (its origin may be far from it). None for too few points.
+std::optional<ConvexShape> piece_hull(const world::KitPiece& p, const Vec3& scale, bool shrunk) {
+    if (p.hull.size() < 4) return std::nullopt;
+    ConvexShape hull;
+    hull.points.reserve(p.hull.size());
+    Vec3 low{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+    Vec3 high = low * -1.0f;
+    for (const Vec3& v : p.hull) {
+        const Vec3 q = mul3(v, scale);
+        hull.points.push_back(q);
+        low = {std::min(low.x, q.x), std::min(low.y, q.y), std::min(low.z, q.z)};
+        high = {std::max(high.x, q.x), std::max(high.y, q.y), std::max(high.z, q.z)};
+    }
+    if (shrunk) {
+        const Vec3 middle = (low + high) * 0.5f;
+        const Vec3 size = high - low;
+        const auto by = [](float s) { return s > 1e-6f ? loose_size(s) / s : 1.0f; };
+        const Vec3 f{by(size.x), by(size.y), by(size.z)};
+        for (Vec3& q : hull.points) q = middle + mul3(q - middle, f);
+    }
+    return hull;
 }
 
 // A kit piece's part: a mesh piece by its hull (a pre-cut file's), the rest as add_part.
@@ -129,11 +168,9 @@ bool add_piece_part(const world::KitPiece& p, const Vec3& scale, const Vec3& off
                     std::vector<Part>& parts) {
     if (p.whole) return false;
     if (p.shape != world::Shape::mesh) return add_part(p.shape, scale, offset, rotation, parts);
-    if (p.hull.size() < 4) return false;
-    ConvexShape hull;
-    hull.points.reserve(p.hull.size());
-    for (const Vec3& v : p.hull) hull.points.push_back(mul3(v, scale));
-    parts.push_back({std::move(hull), offset, rotation});
+    std::optional<ConvexShape> hull = piece_hull(p, scale, false);
+    if (!hull) return false;
+    parts.push_back({std::move(*hull), offset, rotation});
     return true;
 }
 
@@ -363,6 +400,7 @@ bool ScenePhysics::clear(usize others) {
     m_tiles_leaving.clear();
     m_kits.clear();
     m_whole.clear();
+    m_hulls.clear();
     m_scene = 0;
     return whole;
 }
@@ -398,6 +436,7 @@ BodyDesc ScenePhysics::entity_body(const world::Kit* kit, const world::Entity& e
         }
         d.motion = Motion::fixed; // a kit never falls whole: a breakable one breaks
         d.report_parts = kit->breakable; // which piece a blow strikes
+        hull_shapes(*kit, ps); // (its loose hull pieces' shapes made ahead, off this thread)
         return d;
     }
     add_part(e.shape, e.transform.scale, {}, {}, d.parts);
@@ -759,6 +798,7 @@ void ScenePhysics::sync(world::Scene& scene, std::span<const world::EntityId> ch
         const std::vector<std::string> kits = changed_kits(m_kits, scene.kits);
         m_kits = scene.kits;
         m_whole.clear();
+    m_hulls.clear();
         for (auto& [id, t] : m_entities) {
             if (t.look.shape == world::Shape::kit && std::find(kits.begin(), kits.end(), t.look.kit) != kits.end()) {
                 t.remake = true;
@@ -1253,8 +1293,11 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
     }
     // A piece cut into smaller ones (a pre-cut file's levels) comes loose as them: it is split
     // (drawn no more, no body) and its children fall in its place, thrown as it would have been.
+    // One level a blow: a child with children of its own comes loose whole (it breaks again when
+    // struck again).
     std::vector<u32> split;
-    for (usize k = 0; k < newly.size(); ++k) {
+    const usize first_level = newly.size();
+    for (usize k = 0; k < first_level; ++k) {
         const u32 i = newly[k];
         if (b.pieces[i].children.empty()) continue;
         b.pieces[i].split = true;
@@ -1275,9 +1318,14 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
         t.body = k_no_body;
     }
     std::vector<BodyDesc> descs;
+    std::vector<PreparedShape> shapes;
     BodyDesc standing = standing_body(id, t, *kit);
     const bool any_standing = !standing.parts.empty();
-    if (any_standing) descs.push_back(std::move(standing));
+    if (any_standing) {
+        shapes.push_back(m_physics.prepare(standing));
+        descs.push_back(std::move(standing));
+    }
+    const std::shared_ptr<HullShapes> hulls = hull_shapes(*kit, t.look.transform.scale);
     // Each loose piece a body of its own, where it is drawn: near the
     // camera, as many as there is room for; the rest come down as rubble.
     std::vector<PiecePose>& poses = m_piece_poses[id];
@@ -1317,27 +1365,35 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
         // A hair smaller than drawn (2 cm across at most, and never under a
         // centimetre: a sphere needs that), so it comes out of the gap it
         // filled rather than wedge in it.
-        const auto shrink = [](float v) {
-            const float m = std::fabs(v);
-            const float to = std::max({0.9f * m, m - 0.02f, std::min(m, 0.01f)});
-            return v >= 0.0f ? to : -to;
-        };
-        if (!add_piece_part(p, {shrink(at.scale.x), shrink(at.scale.y), shrink(at.scale.z)}, {}, {}, d.parts)) {
+        // A hull piece's shape made ahead (hull_shapes) when it is ready, else made now.
+        PreparedShape shape;
+        if (p.shape == world::Shape::mesh) {
+            if (hulls != nullptr && hulls->done.load(std::memory_order_acquire) && i < hulls->shapes.size()) shape = hulls->shapes[i];
+            if (!shape.valid()) {
+                std::optional<ConvexShape> hull = piece_hull(p, at.scale, true);
+                if (hull) d.parts.push_back({std::move(*hull), {}, {}});
+            }
+        } else if (!p.whole) {
+            add_part(p.shape, {loose_size(at.scale.x), loose_size(at.scale.y), loose_size(at.scale.z)}, {}, {}, d.parts);
+        }
+        if (!shape.valid() && d.parts.empty()) {
             rubbled.push_back(i); // (no shape to fall with: laid as rubble)
             continue;
         }
-        if (p.piece_material != world::PieceMaterial::unknown) {
+        if (p.material.surface != world::Surface::standard) {
             // Its weight by what it is made of (a concrete chunk 2.4 times water's), from its bounds' volume.
             const Vec3 size = b.pieces[i].hi - b.pieces[i].lo;
             const float volume = std::max(1e-6f, size.x * size.y * size.z) * k_hull_fill;
-            d.mass = volume * world::piece_density(p.piece_material);
+            d.mass = volume * world::surface_density(p.material.surface);
         }
+        if (!shape.valid()) shape = m_physics.prepare(d);
+        shapes.push_back(std::move(shape));
         descs.push_back(std::move(d));
         poses.push_back({i, at, 0, 0, false}); // moving (thrown loose)
         m_settling.insert(id);
         bodied.push_back(i);
     }
-    const std::vector<BodyId> ids = m_physics.add_many(descs);
+    const std::vector<BodyId> ids = m_physics.add_many(descs, shapes);
     usize k = 0;
     if (any_standing) {
         t.body = ids[k++];
@@ -1399,6 +1455,37 @@ std::shared_ptr<const ScenePhysics::Broken> ScenePhysics::whole(const world::Kit
     // scatter's) are made each time, as before, not kept without end.
     if (made.size() < k_whole_sizes) made.push_back({scale, pieces});
     return pieces;
+}
+
+std::shared_ptr<ScenePhysics::HullShapes> ScenePhysics::hull_shapes(const world::Kit& kit, const Vec3& scale) const {
+    if (!kit.breakable) return nullptr;
+    std::vector<Hulls>& made = m_hulls[kit.name];
+    for (const Hulls& h : made) {
+        if (h.scale == scale) return h.made;
+    }
+    if (made.size() >= k_whole_sizes) return nullptr; // (a scatter of every size: made when they come loose)
+    std::shared_ptr<HullShapes> hulls;
+    if (std::any_of(kit.pieces.begin(), kit.pieces.end(),
+                    [](const world::KitPiece& p) { return !p.whole && p.shape == world::Shape::mesh && p.hull.size() >= 4; })) {
+        hulls = std::make_shared<HullShapes>();
+        hulls->shapes.resize(kit.pieces.size());
+        // (The pieces copied: the kit may change while it works; a change starts afresh.)
+        m_builder.submit(m_builds, [hulls, pieces = kit.pieces, scale, &physics = m_physics] {
+            for (usize i = 0; i < pieces.size(); ++i) {
+                const world::KitPiece& p = pieces[i];
+                if (p.whole || p.shape != world::Shape::mesh) continue;
+                std::optional<ConvexShape> hull = piece_hull(p, mul3(p.transform.scale, scale), true);
+                if (!hull) continue;
+                BodyDesc d;
+                d.motion = Motion::dynamic;
+                d.parts.push_back({std::move(*hull), {}, {}});
+                hulls->shapes[i] = physics.prepare(d);
+            }
+            hulls->done.store(true, std::memory_order_release);
+        });
+    }
+    made.push_back({scale, hulls});
+    return hulls;
 }
 
 usize ScenePhysics::retire_still(usize want) {
@@ -1489,6 +1576,7 @@ BodyDesc ScenePhysics::make_kept(world::EntityId id, Tracked& t, const world::Ki
         if (std::any_of(piece.children.begin(), piece.children.end(), [&b](u32 c) { return b.pieces[c].kept; })) {
             pose.split = true;
             b.pieces[pose.piece].split = true;
+            --m_kept; // (down as the pieces cut from it, counted)
         }
     }
     std::sort(poses.begin(), poses.end(), [](const PiecePose& x, const PiecePose& y) { return x.piece < y.piece; });

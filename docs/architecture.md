@@ -4179,8 +4179,10 @@ root extra is an ordinary mesh file.
 its pieces: each a mesh piece "file|object" (the mesh library imports one
 node of a file, `geometry::import_gltf_node`, drawn in its own frame), with
 the new `KitPiece` fields `parent`, `level`, `whole`, `hull`,
-`piece_material`, `strength`, `support` and `anchor` (saved in the scene,
-`material_kind` for the material). Its result counts the pieces by level
+`strength`, `support` and `anchor` (saved in the scene), each with its
+file's look, and what it is made of in its material's `surface` (the file's
+`giant_material`; `stone`, `plaster` and `drywall` were added to the
+surfaces for it). Its result counts the pieces by level
 and lists the problems.
 
 In `ScenePhysics` only first-level pieces (no parent, not the whole) stand:
@@ -4189,16 +4191,29 @@ is drawn while the placement stands and the first-level pieces only once it
 breaks (`world::piece_drawn`). A piece with children that comes loose is
 *split*: its children come loose in its place with its push, each its own
 body of its hull, weighing its bounds' volume times half (a Voronoi cell's
-share) times its material's density; the split piece is a `PiecePose` with
+share) times its surface's density (`surface_density`); the split piece is a `PiecePose` with
 `split` set, drawn no more. A piece's own `strength` wins over its kit's,
 for contacts, shots and blows; an `anchor` piece stands as if on the ground
 (a sign hung off a wall). `support` is read and kept for the stress solver
 (destruction PR 3).
 
-Known limits: children come loose with their parent, all at once (a loose
-piece breaking again when it lands is destruction PR 4); a "file|object"
-mesh reads the file once per piece (a file of 2000 pieces is read 2000
-times at import).
+A blow splits one level: a child with children of its own comes loose
+whole, as a body of its hull. A hull's shape is costly to make (64 of them
+took 14 ms on the main thread), so each breakable kit's loose hull shapes
+are made ahead on the physics builder thread when it is first placed at a
+size (`hull_shapes`, at most 8 sizes a kit, as `whole`), each shrunk about
+its own middle; a piece that comes loose before they are ready is made
+then. Bounds of a hull are its own points' reach each way, however far the
+piece's origin is from them (Blender leaves pieces split off one object
+with that object's origin).
+
+The mesh library reads a pre-cut file's pieces at once
+(`MeshLibrary::read_file_objects`, `geometry::import_gltf_nodes`): at
+`create_kit`, and when a scene's kit asks for the first of them, rather than
+reading and parsing the file once a piece.
+
+Known limits: a loose piece does not break again when it lands
+(destruction PR 4); its weight is from its bounds, not its hull's volume.
 
 ### Falling trees (N4 part 5)
 

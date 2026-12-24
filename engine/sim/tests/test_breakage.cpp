@@ -664,7 +664,7 @@ world::Kit precut() {
     k.pieces.push_back(whole);
     world::KitPiece bottom = cube({0.0, 0.5, 0.0}, {1.0f, 1.0f, 1.0f});
     bottom.level = 1;
-    bottom.piece_material = world::PieceMaterial::concrete;
+    bottom.material.surface = world::Surface::concrete;
     k.pieces.push_back(bottom);
     world::KitPiece top;
     top.shape = world::Shape::mesh;
@@ -672,7 +672,7 @@ world::Kit precut() {
     top.level = 1;
     top.hull = block_hull();
     top.transform.position = {0.0, 1.5, 0.0};
-    top.piece_material = world::PieceMaterial::concrete;
+    top.material.surface = world::Surface::concrete;
     k.pieces.push_back(top);
     for (const double y : {1.25, 1.75}) {
         world::KitPiece half;
@@ -683,7 +683,7 @@ world::Kit precut() {
         half.hull = block_hull();
         half.transform.position = {0.0, y, 0.0};
         half.transform.scale = {1.0f, 0.5f, 1.0f};
-        half.piece_material = world::PieceMaterial::concrete;
+        half.material.surface = world::Surface::concrete;
         k.pieces.push_back(half);
     }
     return k;
@@ -769,4 +769,57 @@ GIANT_TEST("breakage: a piece's own strength wins over its kit's; an anchored pi
     // The board knocked out: the lamp falls with it.
     GIANT_CHECK(follow.impact({23.0, 5.0, 0.2}, 0.3f, 6000.0f) == 2);
     GIANT_CHECK(loose(follow, s, 1) != nullptr && loose(follow, s, 2) != nullptr);
+}
+
+GIANT_TEST("breakage: a hull piece's bounds are its own however far its origin, and a blow splits one level at a time") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ScenePhysics follow(physics);
+    Scene scene;
+    ground(scene);
+    world::Kit k;
+    k.name = "offset";
+    k.breakable = true;
+    // A bottom block, and a top block whose hull sits 1 to 2 m up from an origin at the kit's (as
+    // Blender leaves pieces split off one object).
+    k.pieces.push_back(cube({0.0, 0.5, 0.0}, {1.0f, 1.0f, 1.0f}));
+    world::KitPiece top;
+    top.shape = world::Shape::mesh;
+    top.level = 1;
+    for (const Vec3& v : block_hull()) top.hull.push_back(v + Vec3{0.0f, 1.5f, 0.0f});
+    k.pieces.push_back(top);
+    // Cut from the top: two halves, the upper cut again into two quarters.
+    for (const float y : {1.25f, 1.75f}) {
+        world::KitPiece half;
+        half.shape = world::Shape::mesh;
+        half.parent = 1;
+        half.level = 2;
+        for (const Vec3& v : block_hull()) half.hull.push_back(Vec3{v.x, v.y * 0.5f, v.z} + Vec3{0.0f, y, 0.0f});
+        k.pieces.push_back(half);
+    }
+    for (const float x : {-0.25f, 0.25f}) {
+        world::KitPiece quarter;
+        quarter.shape = world::Shape::mesh;
+        quarter.parent = 3;
+        quarter.level = 3;
+        for (const Vec3& v : block_hull()) quarter.hull.push_back(Vec3{v.x * 0.5f, v.y * 0.5f, v.z} + Vec3{x, 1.75f, 0.0f});
+        k.pieces.push_back(quarter);
+    }
+    scene.kits.push_back(k);
+    const EntityId t = place(scene, "offset", {0.0, 0.0, 0.0});
+    run(physics, follow, scene, 1);
+    const auto top_hit = physics.raycast({0.0, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}, 20.0);
+    GIANT_CHECK(top_hit && std::fabs(top_hit->point.y - 2.0) < 0.02);
+    // The top alone comes loose (its bounds 1 to 2 m, not -2 to 2: the bottom keeps its footing),
+    // as its two halves; the upper half falls whole, its quarters for another blow.
+    GIANT_CHECK(follow.impact({0.6, 1.5, 0.0}, 0.3f, 6000.0f) == 2);
+    GIANT_CHECK(loose(follow, t, 0) == nullptr);
+    GIANT_CHECK(loose(follow, t, 1) != nullptr && loose(follow, t, 1)->split);
+    GIANT_CHECK(loose(follow, t, 2) != nullptr && loose(follow, t, 2)->moving());
+    GIANT_CHECK(loose(follow, t, 3) != nullptr && !loose(follow, t, 3)->split && loose(follow, t, 3)->moving());
+    GIANT_CHECK(loose(follow, t, 4) == nullptr && loose(follow, t, 5) == nullptr);
+    // Each falls where its mesh is drawn: the halves start at their own heights, not about the origin.
+    for (int i = 0; i < 600 && (loose(follow, t, 2)->moving() || loose(follow, t, 3)->moving()); ++i) run(physics, follow, scene, 1);
+    const auto after = physics.raycast({0.0, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}, 20.0);
+    GIANT_CHECK(after && after->point.y < 1.6);
 }

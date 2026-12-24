@@ -76,7 +76,29 @@ GIANT_TEST("breakable: a pre-cut file's levels, whole, extras and hulls are read
     GIANT_CHECK(has_problem(f, "L1_tiny: smaller than 5 cm"));
     GIANT_CHECK(has_problem(f, "L1_tiny: giant_material \"jelly\""));
     GIANT_CHECK(find(f, "Wall") == nullptr && find(f, "L3_lost") == nullptr);
-    GIANT_CHECK(find(f, "L1_tiny") != nullptr && find(f, "L1_tiny")->material.empty());
+    // (A material no one knows is taken as not said: the root's.)
+    GIANT_CHECK(find(f, "L1_tiny") != nullptr && find(f, "L1_tiny")->material == "brick");
+}
+
+GIANT_TEST("breakable: names that cannot address a piece, and flat pieces, are said") {
+    std::string text(testing::k_breakable_house);
+    const auto rename = [&text](std::string_view from, std::string_view to) {
+        const usize at = text.find(std::string("\"name\":\"") + std::string(from) + "\"");
+        if (at != std::string::npos) text.replace(at + 8, from.size(), to);
+    };
+    // The stray "Wall" renamed L1_left: both left out (the kept one could not be imported by name),
+    // and L1_right named with a slash.
+    rename("Wall", "L1_left");
+    rename("L1_right", "L1_ri/ght");
+    const BreakableFile f = read_breakable_gltf_memory(bytes(text));
+    GIANT_CHECK(f.ok());
+    GIANT_CHECK(find(f, "L1_left") == nullptr && has_problem(f, "L1_left: another object in the file has this name"));
+    GIANT_CHECK(find(f, "L1_ri/ght") == nullptr && find(f, "L2_right_a") == nullptr && has_problem(f, "L1_ri/ght: its name has"));
+    // A pane with no depth: no hull, said.
+    std::string pane(testing::k_breakable_house);
+    pane.replace(pane.find("\"scale\":[0.01,0.01,0.01]"), 24, "\"scale\":[1,1,0.0001]");
+    const BreakableFile g = read_breakable_gltf_memory(bytes(pane));
+    GIANT_CHECK(find(g, "L1_tiny") != nullptr && find(g, "L1_tiny")->hull.empty() && has_problem(g, "L1_tiny: flat"));
 }
 
 GIANT_TEST("breakable: a file without a breakable root is said, and one object can be imported alone") {

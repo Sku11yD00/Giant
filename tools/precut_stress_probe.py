@@ -42,7 +42,7 @@ def cube_buffer():
     return pos, idx
 
 
-def glb(nodes, root_children):
+def glb(nodes, root_children, breakable=True):
     """A GLB of a root empty (giant_breakable) over `nodes` (dicts of glTF node fields, children by
     index into `nodes`), each mesh 0 (an outside cube) or 1 (a cut one)."""
     pos, idx = cube_buffer()
@@ -59,7 +59,7 @@ def glb(nodes, root_children):
         "meshes": [{"name": "outside", "primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "material": 0}]},
                    {"name": "cut", "primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "material": 1}]}],
         "nodes": [{"name": "Building", "children": [c + 1 for c in root_children],
-                   "extras": {"giant_breakable": 1, "giant_material": "concrete"}}]
+                   "extras": {"giant_breakable": 1, "giant_material": "concrete"} if breakable else {}}]
         + [dict(n, children=[c + 1 for c in n["children"]]) if n.get("children") else n for n in nodes],
         "scenes": [{"nodes": [0]}],
         "scene": 0,
@@ -72,7 +72,7 @@ def glb(nodes, root_children):
             + struct.pack("<2I", len(bin_chunk), 0x004E4942) + bin_chunk)
 
 
-def building(side=SIDE, eighths=True):
+def building(side=SIDE, eighths=True, breakable=True):
     """A solid block of side^3 first-level blocks, each cut into its 8 corners, with a _whole."""
     nodes = [{"name": "Building_whole", "mesh": 0, "translation": [0, side * BLOCK / 2, 0], "scale": [side * BLOCK] * 3}]
     roots = [0]
@@ -94,7 +94,7 @@ def building(side=SIDE, eighths=True):
                     # (Children in the parent's frame: half its size, a quarter out.)
                     nodes.append({"name": f"L2_{i}_{j}_{k}_{c}", "mesh": 1,
                                   "translation": [o * 0.5 for o in off], "scale": [0.5] * 3})
-    return glb(nodes, roots)
+    return glb(nodes, roots, breakable)
 
 
 def chain(depth):
@@ -337,15 +337,15 @@ def main() -> int:
                 "five_deep": (chain(5), False),
                 "tiny": (flat(3, scale=0.01), False),
                 "jelly": (flat(3, extras={"giant_material": "jelly"}), False),
-                "unnamed": (flat(3, prefix="Wall_"), False),
+                "unnamed": (flat(3, prefix="Wall_"), True),  # (no L1_ pieces at all: refused, said why)
             }
             for name, (data, fails) in bad.items():
                 path = write(name + ".glb", data)
                 made = timed(f"bad_{name}", "create_kit", {"name": f"bad_{name}", "from_file": path}, expect_fail=fails)
-                if not fails and made is not None and not made.get("problems"):
+                if not fails and made is not None and not made.get("problems") and name != "unnamed":
                     failures.append(f"bad_{name}: no problem said")
             # Not breakable at all (no root extra): an ordinary mesh file, one piece.
-            plain = house_bytes.replace(b'"giant_breakable":1,', b"")
+            plain = building(side=2, breakable=False)
             made = timed("no_root", "create_kit", {"name": "no_root", "from_file": write("no_root.glb", plain)})
             if made and made.get("pieces") != 1:
                 failures.append(f"no_root: {made.get('pieces')} pieces")

@@ -2260,6 +2260,40 @@ u32 level_of(std::string_view name) {
     return static_cast<u32>(name[1] - '0');
 }
 
+bool known_material(std::string_view m) {
+    return m == "concrete" || m == "brick" || m == "stone" || m == "wood" || m == "plaster" || m == "drywall" ||
+           m == "glass" || m == "metal";
+}
+
+// Why a piece's name cannot address its mesh ("file.glb|name"); "" when it can.
+std::string unusable_name(const std::string& name, const std::unordered_map<std::string, u32>& count) {
+    if (const auto it = count.find(name); it != count.end() && it->second > 1) {
+        return "another object in the file has this name (names must differ)";
+    }
+    if (name.find_first_of("|/\\#") != std::string::npos) return "its name has | / \\ or # in it (rename it)";
+    return {};
+}
+
+// Whether every point lies within a millimetre of one plane (a pane with no depth: no hull).
+bool flat(std::span<const Vec3> points) {
+    const Vec3 a = points[0];
+    Vec3 normal{};
+    float best = 0.0f;
+    for (usize i = 1; i < points.size(); ++i) {
+        for (usize j = i + 1; j < points.size(); ++j) {
+            const Vec3 n = cross(points[i] - a, points[j] - a);
+            const float l = dot(n, n);
+            if (l > best) {
+                best = l;
+                normal = n;
+            }
+        }
+    }
+    if (best <= 1e-12f) return true; // (all on a line)
+    normal = normal * (1.0f / std::sqrt(best));
+    return std::all_of(points.begin(), points.end(), [&](const Vec3& p) { return std::fabs(dot(p - a, normal)) < 0.001f; });
+}
+
 BreakableFile read_breakable(std::span<const u8> bytes, const std::string& path_utf8, bool allow_files) {
     BreakableFile out;
     const auto data = parse_loaded(bytes, path_utf8, allow_files, true, out.error);
@@ -2284,7 +2318,20 @@ BreakableFile read_breakable(std::span<const u8> bytes, const std::string& path_
         out.error = "the root object is scaled to nothing";
         return out;
     }
-    const std::string root_material = extras_text(node_extras(root), "giant_material"); // (every piece's unless it says)
+    std::string root_material = extras_text(node_extras(root), "giant_material"); // (every piece's unless it says)
+    if (!known_material(root_material)) {
+        if (!root_material.empty()) {
+            out.problems.push_back(out.root + ": giant_material \"" + root_material +
+                                   "\" is not one of concrete, brick, stone, wood, plaster, drywall, glass, metal (taken as not said)");
+        }
+        root_material.clear();
+    }
+    // Names used more than once anywhere in the file: such a piece cannot be told from the other
+    // when its mesh is imported by name, so both are left out.
+    std::unordered_map<std::string, u32> name_count;
+    for (cgltf_size i = 0; i < data->nodes_count; ++i) {
+        if (data->nodes[i].name != nullptr) ++name_count[data->nodes[i].name];
+    }
     std::unordered_set<std::string> names;
     const auto name_of = [](const cgltf_node* n) { return n->name != nullptr ? std::string(n->name) : std::string("(unnamed)"); };
     const auto add_piece = [&](const cgltf_node* n, u32 parent, u32 level, bool whole) -> u32 {
@@ -2305,6 +2352,11 @@ BreakableFile read_breakable(std::span<const u8> bytes, const std::string& path_
         }
         const std::string_view extras = node_extras(n);
         p.material = extras_text(extras, "giant_material");
+        if (!p.material.empty() && !known_material(p.material)) {
+            out.problems.push_back(p.name + ": giant_material \"" + p.material +
+                                   "\" is not one of concrete, brick, stone, wood, plaster, drywall, glass, metal (taken as not said)");
+            p.material.clear();
+        }
         if (p.material.empty()) p.material = parent != k_breakable_no_parent ? out.pieces[parent].material : root_material;
         if (const auto v = extras_number(extras, "giant_strength"); v && *v > 0.0) p.strength = static_cast<float>(std::min(*v, 1e9));
         if (const auto v = extras_number(extras, "giant_support")) p.support = *v != 0.0;
@@ -2323,6 +2375,12 @@ BreakableFile read_breakable(std::span<const u8> bytes, const std::string& path_
                 for (const Vec3& v : raw) col.push_back(local.point(v));
             }
             p.hull = hull_points(col.empty() ? points : col);
+            std::vector<Vec3> as_placed; // (its scale counted: one of 0 flattens it too)
+            for (const Vec3& v : p.hull) as_placed.push_back({v.x * p.scale.x, v.y * p.scale.y, v.z * p.scale.z});
+            if (p.hull.size() >= 4 && flat(as_placed)) {
+                out.problems.push_back(p.name + ": flat (no thickness: it will not be solid; give it some depth)");
+                p.hull.clear();
+            }
             const Vec3 extent = p.hi - p.lo;
             const Vec3 size{extent.x * std::fabs(p.scale.x), extent.y * std::fabs(p.scale.y), extent.z * std::fabs(p.scale.z)};
             if (std::max({size.x, size.y, size.z}) < k_smallest_breakable_piece) {
@@ -2332,12 +2390,6 @@ BreakableFile read_breakable(std::span<const u8> bytes, const std::string& path_
                 out.problems.push_back(p.name + ": " + std::to_string(p.triangles) + " triangles (keep a piece under " +
                                        std::to_string(k_breakable_piece_triangles) + ")");
             }
-        }
-        if (!p.material.empty() && p.material != "concrete" && p.material != "brick" && p.material != "stone" &&
-            p.material != "wood" && p.material != "plaster" && p.material != "drywall" && p.material != "glass" && p.material != "metal") {
-            out.problems.push_back(p.name + ": giant_material \"" + p.material +
-                                   "\" is not one of concrete, brick, stone, wood, plaster, drywall, glass, metal (taken as not said)");
-            p.material.clear();
         }
         out.pieces.push_back(std::move(p));
         return static_cast<u32>(out.pieces.size() - 1);
@@ -2349,6 +2401,10 @@ BreakableFile read_breakable(std::span<const u8> bytes, const std::string& path_
         if (!name.ends_with("_whole")) continue;
         if (n->mesh == nullptr) {
             out.problems.push_back(name + ": has no mesh (left out)");
+            continue;
+        }
+        if (const std::string why = unusable_name(name, name_count); !why.empty()) {
+            out.problems.push_back(name + ": " + why + " (left out)");
             continue;
         }
         if (std::any_of(out.pieces.begin(), out.pieces.end(), [](const BreakablePiece& p) { return p.whole; })) {
@@ -2385,6 +2441,10 @@ BreakableFile read_breakable(std::span<const u8> bytes, const std::string& path_
         }
         if (v.node->mesh == nullptr) {
             out.problems.push_back(name + ": has no mesh (left out, with what is under it)");
+            continue;
+        }
+        if (const std::string why = unusable_name(name, name_count); !why.empty()) {
+            out.problems.push_back(name + ": " + why + " (left out, with what is under it)");
             continue;
         }
         if (!names.insert(name).second) {

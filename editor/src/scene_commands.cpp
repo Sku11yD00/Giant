@@ -561,7 +561,7 @@ Json entity_properties() {
         {"metallic", number(0, 1, "0 for non-metals, 1 for metals. Default 0.")},
         {"emissive", triple(0, 1000, "Linear RGB light it gives off. Default none.")},
         {"surface",
-         {{"enum", {"standard", "flesh", "wood", "glass", "dirt", "foliage", "brick", "concrete", "metal"}},
+         {{"enum", {"standard", "flesh", "wood", "glass", "dirt", "foliage", "brick", "concrete", "metal", "stone", "plaster", "drywall"}},
           {"description", "What bullets meet (how far they go through, whether they glance off: "
                           "get_ballistics); not drawn. Default standard, a middling solid. A kit's pieces "
                           "keep the surfaces of the entities it was made from."}}},
@@ -1412,7 +1412,10 @@ std::optional<std::vector<world::KitPiece>> breakable_pieces(const std::string& 
     } forget{meshes};
     for (const geometry::BreakablePiece& b : read.pieces) {
         world::KitPiece p;
-        p.name = b.name.substr(0, world::k_max_name_bytes);
+        // (Cut whole characters only: a cut through one is no UTF-8, which a scene cannot save.)
+        usize keep = std::min(b.name.size(), world::k_max_name_bytes);
+        while (keep > 0 && keep < b.name.size() && (static_cast<unsigned char>(b.name[keep]) & 0xC0) == 0x80) --keep;
+        p.name = b.name.substr(0, keep);
         p.shape = world::Shape::mesh;
         p.mesh = file + "|" + b.name;
         if (p.mesh.size() > world::k_max_mesh_path_bytes) {
@@ -1426,7 +1429,6 @@ std::optional<std::vector<world::KitPiece>> breakable_pieces(const std::string& 
         p.level = b.level;
         p.whole = b.whole;
         if (!b.whole && b.hull.size() >= 4) p.hull = b.hull;
-        if (const auto m = world::piece_material_from_name(b.material)) p.piece_material = *m;
         p.strength = b.strength;
         p.support = b.support;
         p.anchor = b.anchor;
@@ -1435,6 +1437,9 @@ std::optional<std::vector<world::KitPiece>> breakable_pieces(const std::string& 
             why = m.error;
             return std::nullopt;
         }
+        // Its file's look, and what it is made of as the file says (else as its look says: kept).
+        take_file_look(*m.mesh, p.material, Json::object());
+        if (const auto s = world::surface_from_string(b.material)) p.material.surface = *s;
         if (!b.whole && p.hull.empty()) problems.push_back(b.name + ": too few points for a collision hull (it will not be solid)");
         out.push_back(std::move(p));
     }
@@ -1703,6 +1708,9 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              DVec3 origin{};
              if (precut) {
                  kit.pieces = std::move(*precut);
+                 if (args.contains("sway")) {
+                     for (world::KitPiece& p : kit.pieces) p.material.sway = args["sway"].get<float>();
+                 }
              } else if (given) {
                  usize index = 0;
                  for (const Json& item : pieces_given) {

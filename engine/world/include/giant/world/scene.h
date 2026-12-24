@@ -265,8 +265,8 @@ struct Transform {
 // What a thing is made of, as a bullet meets it (giant/sim/ballistics.h):
 // how hard it is to go through, whether shots glance off it. `standard`
 // is a middling solid (unset); the ground is dirt.
-enum class Surface : u8 { standard, flesh, wood, glass, dirt, foliage, brick, concrete, metal };
-constexpr usize k_surface_count = 9;
+enum class Surface : u8 { standard, flesh, wood, glass, dirt, foliage, brick, concrete, metal, stone, plaster, drywall };
+constexpr usize k_surface_count = 12;
 const char* to_string(Surface surface);
 std::optional<Surface> surface_from_string(std::string_view name);
 
@@ -608,13 +608,9 @@ struct Prefab {
     bool operator==(const Prefab&) const = default;
 };
 
-// What a breakable piece is made of (a pre-cut file's "giant_material"): its weight, and later its
-// strength, sound and dust. `unknown`: not said (a hand-made kit's pieces).
-enum class PieceMaterial : u8 { unknown, concrete, brick, stone, wood, plaster, drywall, glass, metal };
-std::string_view piece_material_name(PieceMaterial m);
-std::optional<PieceMaterial> piece_material_from_name(std::string_view name);
-// Kilograms a cubic metre (unknown: water's, as any body).
-float piece_density(PieceMaterial m);
+// Kilograms a cubic metre of what a surface is (a breakable piece's weight, by its material's
+// surface: a pre-cut file's "giant_material"); standard and the rest: water's, as any body.
+float surface_density(Surface s);
 
 // A breakable kit's pieces may be cut from others (a pre-cut file's levels: a wall panel cut into
 // chunks, a chunk into shards): a piece with a `parent` stands for nothing while its parent holds
@@ -625,6 +621,7 @@ float piece_density(PieceMaterial m);
 constexpr u32 k_no_parent = ~0u;
 constexpr usize k_max_hull_points = 64; // a mesh piece's collision hull, points kept
 constexpr u32 k_max_piece_level = 4;
+constexpr usize k_max_piece_children = 64; // pieces cut from one (a pre-cut file's limit)
 
 // One part of a kit, placed relative to the kit entity's transform.
 struct KitPiece {
@@ -642,7 +639,6 @@ struct KitPiece {
     // A mesh piece's collision: the corners of its convex hull in the piece's own frame (before
     // its transform's scale). Empty: a mesh piece is not solid (as before).
     std::vector<Vec3> hull;
-    PieceMaterial piece_material = PieceMaterial::unknown;
     float strength = 0.0f; // N s it takes to come loose; 0: the kit's
     bool support = false;  // carries weight (a column, a beam, a load-bearing wall): for the stress solver
     bool anchor = false;   // fixed to the ground whatever its height
