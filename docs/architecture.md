@@ -6470,7 +6470,7 @@ line's sphere, so a long rope's far end counts), at most `max_points`
 (2048) points between them (the nearest always), in fixed 1/60 s steps,
 at most 4 a frame. When more are awake in reach than that, the nearest
 move every frame, up to half the budget, and the rest take turns at the
-other half in order of distance (`waiting` in `get_ropes`: how many had
+other half in order of distance (`unmoved` in `get_ropes`: how many had
 no turn last step): they move slower, but all come to rest, and one
 made or moved since it was last laid among its solids has the first
 turn. (Until this the lines past the budget held the pose they were

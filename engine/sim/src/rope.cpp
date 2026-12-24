@@ -1481,7 +1481,7 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
         // line is not passed over for ever by shorter ones behind it).
         const u32 waiting = static_cast<u32>(m_waiting.size());
         const u32 first = m_turn % waiting;
-        u32 took = 0, laid = 0;
+        u32 took = 0;
         // (First those not yet laid among their solids, made or moved since: as they were made they may run
         // through a roof.)
         for (const auto& [id, local_wind] : m_waiting) {
@@ -1490,7 +1490,6 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
             if (m_moving.size() >= most_lines || points + static_cast<u32>(s.m_points.size()) > m_settings.max_points) break;
             moves(s, id, local_wind);
             s.m_moves = true;
-            ++laid;
         }
         for (u32 k = 0; k < waiting; ++k, ++took) {
             const auto& [id, local_wind] = m_waiting[(first + k) % waiting];
