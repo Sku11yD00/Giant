@@ -55,6 +55,34 @@ Quat turn_between(const Vec3& from, const Vec3& to) {
     return normalize(Quat{c.x, c.y, c.z, 1.0f + d});
 }
 
+// Where two segments (p0 to p1, a to b) come nearest each other: how far along each, 0 to 1.
+void nearest_on(const Vec3& p0, const Vec3& p1, const Vec3& a, const Vec3& b, float& s, float& t) {
+    const Vec3 d1 = p1 - p0, d2 = b - a, w = p0 - a;
+    const float aa = dot(d1, d1), ee = dot(d2, d2), f = dot(d2, w);
+    s = 0.0f;
+    t = 0.0f;
+    if (aa <= 1e-12f && ee <= 1e-12f) return;
+    if (aa <= 1e-12f) {
+        t = std::clamp(f / ee, 0.0f, 1.0f);
+        return;
+    }
+    const float c1 = dot(d1, w);
+    if (ee <= 1e-12f) {
+        s = std::clamp(-c1 / aa, 0.0f, 1.0f);
+        return;
+    }
+    const float bb = dot(d1, d2), denom = aa * ee - bb * bb;
+    s = denom > 1e-12f ? std::clamp((bb * f - c1 * ee) / denom, 0.0f, 1.0f) : 0.0f;
+    t = (bb * s + f) / ee;
+    if (t < 0.0f) {
+        t = 0.0f;
+        s = std::clamp(-c1 / aa, 0.0f, 1.0f);
+    } else if (t > 1.0f) {
+        t = 1.0f;
+        s = std::clamp((bb - c1) / aa, 0.0f, 1.0f);
+    }
+}
+
 } // namespace
 
 world::RopeSettings clean(const world::RopeSettings& s) {
@@ -459,70 +487,64 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
     // jumped). It gains the speed of that push (a limb carries it along)
     // unless the push is far (a capsule that came down over it): then none.
     // It does not grip them.
+    // Bodies' limbs (capsules) keep out the line's pieces, not only its points: an arm thinner than a piece is
+    // long does not pass between two of them. Where a piece comes nearest a limb's middle line both its ends are
+    // moved, by how near each is to that place, so the place itself ends on the limb's skin.
     const auto on_bodies = [&]() {
         u32 against = 0;
         if (m_capsules.empty()) return against;
-        for (u32 i = 0; i < n; ++i) {
-            if (m_inverse_mass[i] == 0.0f) continue;
-            bool met = false;
-            for (const Capsule& c : m_capsules) {
-                const float r = c.radius + half;
-                // The nearest points of the step (p0 to p1) and the capsule's middle line (a to b).
-                const Vec3 p0 = m_previous[i], d1 = m_points[i] - p0, d2 = c.b - c.a, w = p0 - c.a;
-                const float a = dot(d1, d1), e = dot(d2, d2), f = dot(d2, w);
-                float s = 0.0f, t = 0.0f;
-                if (a <= 1e-12f && e <= 1e-12f) {
-                    // both points
-                } else if (a <= 1e-12f) {
-                    t = std::clamp(f / e, 0.0f, 1.0f);
-                } else {
-                    const float c1 = dot(d1, w);
-                    if (e <= 1e-12f) {
-                        s = std::clamp(-c1 / a, 0.0f, 1.0f);
-                    } else {
-                        const float b = dot(d1, d2), denom = a * e - b * b;
-                        s = denom > 1e-12f ? std::clamp((b * f - c1 * e) / denom, 0.0f, 1.0f) : 0.0f;
-                        t = (b * s + f) / e;
-                        if (t < 0.0f) {
-                            t = 0.0f;
-                            s = std::clamp(-c1 / a, 0.0f, 1.0f);
-                        } else if (t > 1.0f) {
-                            t = 1.0f;
-                            s = std::clamp((b - c1) / a, 0.0f, 1.0f);
-                        }
-                    }
-                }
-                Vec3 on = c.a + d2 * t;       // on the middle line
-                Vec3 at = p0 + d1 * s;        // on the step
-                // Where it has ended up counts first: only a step that passed through and out is taken back.
-                const Vec3 end_on = c.a + d2 * (e > 1e-12f ? std::clamp(dot(m_points[i] - c.a, d2) / e, 0.0f, 1.0f) : 0.0f);
-                if (length_squared(m_points[i] - end_on) < r * r) {
-                    on = end_on;
-                    at = m_points[i];
-                } else if (length_squared(at - on) >= r * r) {
-                    continue;
-                }
+        m_pressed_at.assign(n, 0);
+        for (const Capsule& c : m_capsules) {
+            const float r = c.radius + half;
+            for (u32 i = 0; i + 1 < n; ++i) {
+                const float w0 = m_inverse_mass[i], w1 = m_inverse_mass[i + 1];
+                if (w0 == 0.0f && w1 == 0.0f) continue;
+                float along = 0.0f, on_limb = 0.0f;
+                nearest_on(m_points[i], m_points[i + 1], c.a, c.b, along, on_limb);
+                const Vec3 at = m_points[i] + (m_points[i + 1] - m_points[i]) * along;
+                const Vec3 on = c.a + (c.b - c.a) * on_limb;
                 Vec3 out = at - on;
-                const float from = length(out);
-                if (from > 1e-6f) {
+                const float from2 = length_squared(out);
+                // The side of the limb that place of the piece was on as the step began: pulled across the
+                // limb's middle by its own pieces (or right through and out) it is put back out on that side.
+                const Vec3 began = m_safe[i] + (m_safe[i + 1] - m_safe[i]) * along - on;
+                const float began2 = length_squared(began);
+                float from = std::sqrt(from2);
+                if (began2 > r * r * 0.25f && dot(out, began) <= 0.0f) {
+                    out = began * (1.0f / std::sqrt(began2));
+                    from = dot(at - on, out); // (under 0: how far past the middle)
+                } else if (from2 >= r * r) {
+                    continue;
+                } else if (from > 1e-6f) {
                     out = out * (1.0f / from);
                 } else {
-                    // On the middle line itself: out square to it (any way, the same every time).
-                    const Vec3 along = e > 1e-12f ? d2 * (1.0f / std::sqrt(e)) : Vec3{0.0f, 1.0f, 0.0f};
-                    out = cross(along, std::fabs(along.x) < 0.9f ? Vec3{1.0f, 0.0f, 0.0f} : Vec3{0.0f, 1.0f, 0.0f});
-                    out = out * (1.0f / std::max(length(out), 1e-6f));
+                    // On the middle line itself: out the way it came (a step ago), else square to the limb, the same every time.
+                    const Vec3 was = m_previous[i] + (m_previous[i + 1] - m_previous[i]) * along - on;
+                    const Vec3 axis = c.b - c.a;
+                    out = length_squared(was) > 1e-10f ? was : cross(axis, std::fabs(axis.x) < 0.9f * length(axis) ? Vec3{1.0f, 0.0f, 0.0f} : Vec3{0.0f, 1.0f, 0.0f});
+                    const float size = length(out);
+                    out = size > 1e-6f ? out * (1.0f / size) : Vec3{0.0f, 1.0f, 0.0f};
                 }
-                const Vec3 put = on + out * r;
-                const Vec3 push = put - m_points[i];
-                m_points[i] = put;
-                if (length_squared(push) > k_body_carry * k_body_carry) m_previous[i] = m_previous[i] + push;
-                met = true;
+                // Each end's share (a held end takes none: the other takes it all, as far as it can).
+                const float s0 = w0 == 0.0f ? 0.0f : 1.0f - along, s1 = w1 == 0.0f ? 0.0f : along;
+                const float shares = (1.0f - along) * s0 + along * s1;
+                if (shares <= 1e-6f) continue;
+                const Vec3 push = out * ((r - from) / shares);
+                const u32 ends[2] = {i, i + 1};
+                const float share[2] = {s0, s1};
+                for (u32 e = 0; e < 2; ++e) {
+                    if (share[e] <= 0.0f) continue;
+                    const Vec3 shove = push * share[e];
+                    m_points[ends[e]] = m_points[ends[e]] + shove;
+                    // (Pushed far in a step, a limb put through it at once, it gains no speed from that.)
+                    if (length_squared(shove) > k_body_carry * k_body_carry) m_previous[ends[e]] = m_previous[ends[e]] + shove;
+                    m_pressed_at[ends[e]] = 1;
+                }
             }
-            if (met) ++against;
         }
+        for (u32 i = 0; i < n; ++i) against += m_pressed_at[i];
         return against;
     };
-    (void)on_solids(true);
     (void)on_bodies();
     (void)on_ground(true); // before the pieces pull on each other: a point pressed into it would push its neighbours along it
     for (u32 k = 0; k < iterations; ++k) {
@@ -842,12 +864,13 @@ bool Ropes::gather_capsules(Line& line, const world::Transform& place) {
             if (line.m_capsules.size() >= k_max_line_capsules) return holds;
             line.m_capsules.push_back(mine);
             if (holds) continue;
-            // Does it hold a point of the line (by more than a hair: one that lies on it at rest does not count)?
+            // Does it hold a piece of the line (by more than a hair: one that lies on it at rest does not count)?
             const float r = std::max(mine.radius + half - k_body_hair, 0.0f);
-            for (const Vec3& p : line.m_points) {
-                const Vec3 from = p - mine.a;
-                const float s = whole > 1e-12f ? std::clamp(dot(from, run) / whole, 0.0f, 1.0f) : 0.0f;
-                if (length_squared(from - run * s) < r * r) {
+            for (usize i = 0; i + 1 < line.m_points.size(); ++i) {
+                float along = 0.0f, on_limb = 0.0f;
+                nearest_on(line.m_points[i], line.m_points[i + 1], mine.a, mine.b, along, on_limb);
+                const Vec3 gap = line.m_points[i] + (line.m_points[i + 1] - line.m_points[i]) * along - (mine.a + run * on_limb);
+                if (length_squared(gap) < r * r) {
                     holds = true;
                     break;
                 }

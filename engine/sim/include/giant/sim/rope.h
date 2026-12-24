@@ -224,6 +224,7 @@ public:
             float radius = 0.0f;
         };
         std::vector<Capsule> m_capsules;
+        std::vector<u8> m_pressed_at; // scratch: its points a body's limb moved this pass
         u32 m_pressed = 0;
         float m_time = 0.0f; // seconds of steps not yet taken
     };
