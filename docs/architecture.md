@@ -3333,6 +3333,14 @@ moved, turned off or given other numbers, and the ground follows.
   found in the drawn depth, are left off a laid mesh's own surface (seen
   low along it, the raised depth shadowed the road with itself in a dark
   stippled streak); the sun's shadow pages still fall on it.
+  A laid mesh whose material has no base colour image (a road given no
+  `road.maps`) gets tarmac's grain from resolve.slang (common.slang's
+  `laid_grain`): stones set in bitumen at two sizes (a 256th and a 96th
+  of a repeat: one stone's middle a cell, the nearest the stone, the
+  bitumen where the next is as near), then long worn patches and stretches
+  of older and newer surface seen from far, on its colour
+  and roughness, each fading to its mean as its cells near a pixel's
+  width, so nothing finer than a pixel shimmers. No texture, no memory.
   A road's side frays into the ground (`road.soft_edge`, 0 to 1): the
   mesh's edge vertices, and its wall's, carry a mark in their u, a whole
   4096 texture repeats out for each of up to 7 levels (`k_road_soft_shift`;
@@ -12007,6 +12015,28 @@ and load, settings), which also route the real mouse and keys to screens.
   `checkpoint` section every time (none when not playing, so a slot
   saved over keeps no old one). Nothing is made per frame: `update` reads
   the player's state and writes three small values.
+- **What a play has used, in game saves.** A save's `used` section keeps
+  the use points and trigger zones of the scene that have anything to
+  keep (`UseState::kept`, `TriggerState::kept`): that it fired (one that
+  works `once` stays used after a load; until this a lever pulled or a
+  one-time zone crossed worked again in a loaded game), its counts, what
+  `enable_use` or `enable_trigger` said of it, the seconds left of its
+  cooldown, and for a zone whether its enter had fired for who stood in
+  it (`inside`). They are given back (`restore`) to the play a load
+  starts, before its first frame; a save from before the section has
+  none, as a new game, and a load that leaves nothing playing brings
+  none back (a save made with nothing playing holds none). A zone
+  restored with `inside` takes whoever stands in it at its first look as
+  entered already: no second enter, and its exit fires when they leave.
+  One saved without it (nobody in, or its enter kept back by a cooldown)
+  enters anew. A point or a zone whose own commands were still running
+  when the save was made (a camp that saves the game and then does
+  more) is kept as not yet fired, so a load of that save runs them all
+  again instead of losing the rest for good; which entities stood in a
+  zone is not kept by name. A file with more entries than a scene may
+  hold (1,024 each), an unknown key, a bad name or a number out of range
+  is refused whole. Stress: a scene's full 1,024 points and 1,024 zones,
+  each with its own counts, switch and cooldown, come back the same.
 - **Trigger zones.** A scene or world may hold zones that run commands
   as things go in or come out while it is played (`world::TriggerZone`,
   `Scene::triggers`, Godot's Area3D and s&box's triggers): a box (sides,

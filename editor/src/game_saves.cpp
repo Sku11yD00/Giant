@@ -242,6 +242,8 @@ struct GameSaves::Sections {
     std::map<std::string, bool> sounds_switched; // emitters a game turned on or off (play_sound_emitter)
     std::optional<Checkpoint> checkpoint;        // the checkpoint reached (set_checkpoint)
     u32 respawns = 0;
+    std::vector<UseState::Kept> uses_kept;       // use points used, turned on or off, cooling
+    std::vector<TriggerState::Kept> zones_kept;  // trigger zones fired, turned on or off, cooling
 };
 
 struct GameSaves::Pending {
@@ -536,6 +538,33 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
             reached = {{"name", c->name}, {"position", vec_json(c->position)}, {"yaw", c->yaw_degrees}};
         }
         sections["checkpoint"] = Json{{"reached", std::move(reached)}, {"respawns", playing ? state.checkpoints->respawns() : 0u}}.dump(1) + "\n";
+    }
+    // What the play has used: the use points pressed and the trigger zones fired (one that works once stays
+    // used), those enable_use and enable_trigger turned, and the cooldowns still running.
+    // (Written when not playing too, as none: a slot saved over does not keep the last play's.)
+    if (state.uses != nullptr || state.triggers != nullptr) {
+        Json uses = Json::array(), zones = Json::array();
+        if (playing && state.uses != nullptr) {
+            for (const UseState::Kept& k : state.uses->kept()) {
+                // (Only of points the scene has: a name it had once is not carried from save to save.)
+                if (std::none_of(state.scene.uses.begin(), state.scene.uses.end(), [&](const world::UsePoint& u) { return u.name == k.name; })) continue;
+                // (Within what a load takes back.)
+                Json one{{"name", k.name}, {"fired", k.fired_once}, {"used", std::min(k.used, u64{1} << 53)}, {"quiet", std::min(k.quiet_for, 1.0e9)}};
+                if (k.enabled) one["enabled"] = *k.enabled;
+                uses.push_back(std::move(one));
+            }
+        }
+        if (playing && state.triggers != nullptr) {
+            for (const TriggerState::Kept& k : state.triggers->kept()) {
+                if (std::none_of(state.scene.triggers.begin(), state.scene.triggers.end(), [&](const world::TriggerZone& z) { return z.name == k.name; })) continue;
+                Json one{{"name", k.name}, {"fired", k.fired_once}, {"enters", std::min(k.enters, u64{1} << 53)}, {"exits", std::min(k.exits, u64{1} << 53)},
+                         {"quiet", std::min(k.quiet_for, 1.0e9)}};
+                if (k.enabled) one["enabled"] = *k.enabled;
+                if (k.occupied) one["inside"] = true;
+                zones.push_back(std::move(one));
+            }
+        }
+        sections["used"] = Json{{"uses", std::move(uses)}, {"zones", std::move(zones)}}.dump(1) + "\n";
     }
     // The sound emitters the game turned on or off this play (play_sound_emitter).
     if (state.audio != nullptr) {
@@ -1128,6 +1157,56 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                         return fail(file + ": a bad switched sound emitter");
                     p->sections.sounds_switched[emitter] = on.get<bool>();
                 }
+            } else if (name == "used") {
+                const Json uses = j.value("uses", Json::array()), zones = j.value("zones", Json::array());
+                if (!only_keys(j, {"uses", "zones"}) || !uses.is_array() || !zones.is_array() || uses.size() > world::k_max_uses ||
+                    zones.size() > world::k_max_triggers)
+                    return fail(file + ": bad used points and zones");
+                // (One entry of either: its name, whether it fired, its counts and what is left of its cooldown.)
+                const auto read = [](const Json& e, bool zone, std::string& entry, bool& fired, std::optional<bool>& enabled, double counts[2],
+                                     double& quiet, bool& inside) {
+                    if (!e.is_object() || !e.contains("name") || !e["name"].is_string() || !e.contains("fired") || !e["fired"].is_boolean())
+                        return false;
+                    if (zone ? !only_keys(e, {"name", "fired", "enters", "exits", "quiet", "enabled", "inside"})
+                             : !only_keys(e, {"name", "fired", "used", "quiet", "enabled"}))
+                        return false;
+                    entry = e["name"].get<std::string>();
+                    if (entry.empty() || entry.size() > world::k_max_name_bytes) return false;
+                    fired = e["fired"].get<bool>();
+                    if (e.contains("enabled")) {
+                        if (!e["enabled"].is_boolean()) return false;
+                        enabled = e["enabled"].get<bool>();
+                    }
+                    inside = false;
+                    if (e.contains("inside")) {
+                        if (!e["inside"].is_boolean()) return false;
+                        inside = e["inside"].get<bool>();
+                    }
+                    counts[0] = counts[1] = quiet = 0.0;
+                    const char* keys[2] = {zone ? "enters" : "used", "exits"};
+                    for (int k = 0; k < (zone ? 2 : 1); ++k) {
+                        // (Whole and under 2^53: a count read back as it was written.)
+                        if (e.contains(keys[k]) && (!e[keys[k]].is_number_unsigned() || !finite_in(e[keys[k]], 0.0, 9007199254740992.0, counts[k])))
+                            return false;
+                    }
+                    return !e.contains("quiet") || finite_in(e["quiet"], 0.0, 1.0e9, quiet);
+                };
+                for (const Json& e : uses) {
+                    UseState::Kept k;
+                    double counts[2] = {};
+                    bool inside = false;
+                    if (!read(e, false, k.name, k.fired_once, k.enabled, counts, k.quiet_for, inside)) return fail(file + ": a bad used point");
+                    k.used = static_cast<u64>(counts[0]);
+                    p->sections.uses_kept.push_back(std::move(k));
+                }
+                for (const Json& e : zones) {
+                    TriggerState::Kept k;
+                    double counts[2] = {};
+                    if (!read(e, true, k.name, k.fired_once, k.enabled, counts, k.quiet_for, k.occupied)) return fail(file + ": a bad fired zone");
+                    k.enters = static_cast<u64>(counts[0]);
+                    k.exits = static_cast<u64>(counts[1]);
+                    p->sections.zones_kept.push_back(std::move(k));
+                }
             } else if (name == "checkpoint") {
                 const Json none(nullptr);
                 const Json& reached = j.contains("reached") ? j["reached"] : none;
@@ -1466,6 +1545,17 @@ void GameSaves::finish_load(EditorState& state) {
     // The checkpoint the game had reached (none: a save from before any).
     // (For the play this load started; a load that left nothing playing: none.)
     if (state.checkpoints != nullptr) state.checkpoints->restore(state, s.checkpoint, s.respawns);
+    // The use points and trigger zones the game had used (a save from before they were kept: none, as new).
+    // (Only into a play: with nothing playing there is nothing to have used them. Names the scene no longer has
+    // are kept without harm: nothing asks for them.)
+    if (state.play != nullptr && state.play->playing()) {
+        if (state.uses != nullptr) {
+            for (const UseState::Kept& k : s.uses_kept) state.uses->restore(k);
+        }
+        if (state.triggers != nullptr) {
+            for (const TriggerState::Kept& k : s.zones_kept) state.triggers->restore(k);
+        }
+    }
     // The sound emitters the game had switched.
     if (state.audio != nullptr) {
         state.audio->clear_emitter_overrides();
